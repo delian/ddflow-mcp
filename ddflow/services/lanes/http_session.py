@@ -24,6 +24,8 @@ DEFAULT_ROUTES: dict[str, tuple[str, str]] = {
     "messages": ("GET", "/session/{id}/message"),
     "events": ("GET", "/event"),
 }
+#: routes that act on one session (their path carries `{id}`); the others are server-wide.
+PER_SESSION = frozenset({"prompt", "abort", "children", "messages"})
 METHODS = ("GET", "POST", "PUT", "DELETE", "PATCH")
 _ID = re.compile(r"[A-Za-z0-9._-]{1,200}")
 
@@ -40,6 +42,9 @@ def routes_from(overrides: Iterable[str]) -> tuple[dict[str, tuple[str, str]], l
             problems.append(f"{entry!r}: name is one of {sorted(DEFAULT_ROUTES)}")
         elif method not in METHODS or not path.startswith("/"):
             problems.append(f"{entry!r}: want name=METHOD /path")
+        elif (name.strip() in PER_SESSION) != ("{id}" in path):
+            need = "must" if name.strip() in PER_SESSION else "must not"
+            problems.append(f"{entry!r}: the {name.strip()} route {need} contain {{id}}")
         else:
             routes[name.strip()] = (method, path)
     return routes, problems
@@ -60,7 +65,7 @@ def parse_sse(text: str) -> list[dict[str, Any]]:
     """The JSON object of every ``data:`` frame; comments, keepalives and bad frames are skipped."""
     out: list[dict[str, Any]] = []
     # split on LF only (after CRLF): str.splitlines would cut a JSON string at U+2028
-    for frame in re.split(r"\n\n", text.replace("\r\n", "\n")):
+    for frame in re.split(r"\n\n", text.replace("\r\n", "\n").replace("\r", "\n")):
         data = "\n".join(
             line[5:].lstrip() for line in frame.split("\n") if line.startswith("data:")
         )
@@ -81,6 +86,11 @@ def _get(obj: Any, *keys: str) -> Any:
     return obj
 
 
+def _kind(event: dict[str, Any]) -> str:
+    k = event.get("type")
+    return k if isinstance(k, str) else ""
+
+
 def event_session(event: dict[str, Any]) -> str:
     """The session an event belongs to ("" for a server-wide one)."""
     for path in (
@@ -90,7 +100,7 @@ def event_session(event: dict[str, Any]) -> str:
     ):
         if isinstance(v := _get(event, *path), str):
             return v
-    if event.get("type", "").startswith("session.") and isinstance(
+    if _kind(event).startswith("session.") and isinstance(
         v := _get(event, "properties", "info", "id"), str
     ):
         return v
@@ -107,7 +117,7 @@ def summarize(events: Iterable[dict[str, Any]], session: str) -> dict[str, Any]:
     state, text, error = "unknown", "", ""
     cost, tokens = 0.0, 0
     for e in mine:
-        kind = e.get("type", "")
+        kind = _kind(e)
         if kind == "session.idle":
             state = "idle"
         elif kind == "session.error":

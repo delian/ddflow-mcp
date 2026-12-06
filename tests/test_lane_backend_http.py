@@ -259,6 +259,7 @@ def test_the_child_walk_is_bounded_by_the_knob(repo):
     got = be.stop(repo, "L1", agent="L1")
     assert len(got.data["aborted"]) == 3  # two children and the session
     assert got.data["children_cut"] is True
+    assert got.exit == O.FAIL and "http_max_children" in got.reason  # not a success
 
 
 def test_a_failing_child_abort_is_named_and_the_session_is_still_aborted(repo):
@@ -366,3 +367,47 @@ def test_the_service_names_no_agent():
     src = Path(HS.__file__).read_text() + Path(LBH.__file__).read_text()
     for name in ("claude", "codex", "gemini", "kilo", "opencode", "copilot"):
         assert f'"{name}"' not in src and f"'{name}'" not in src
+
+
+def test_malformed_replies_are_failures_not_idle_or_empty(repo):
+    _lane(repo)
+    be, client = _be()
+    client.when("GET", f"{URL}/session/status", body="<html>login</html>")
+    _children(client, "ses_oc1", [])
+    got = be.status(repo, "L1", agent="L1")
+    assert got.exit == O.FAIL and "status" in got.reason
+    client2 = FakeHttpClient().when("GET", f"{URL}/session/ses_oc1/children", body='{"error":"x"}')
+    got = LBH.HttpSessionBackend(client=client2, env=FakeEnv()).unblock(repo, "L1", agent="L1")
+    assert got.exit == O.FAIL and list(got.data["failed"]) == ["children of ses_oc1"]
+    client3 = FakeHttpClient().when("GET", f"{URL}/session/ses_oc1/message", body="oops")
+    assert (
+        LBH.HttpSessionBackend(client=client3, env=FakeEnv()).report(repo, "L1", agent="L1").exit
+        == O.FAIL
+    )
+
+
+def test_an_empty_injected_env_is_not_replaced_by_the_real_one(repo, monkeypatch):
+    _lane(repo)
+    _cfg(repo, http_user="u", http_password_env="LANE_PW")
+    monkeypatch.setenv("LANE_PW", SECRET)
+    be, client = _be({})
+    client.when("POST", f"{URL}/session/ses_oc1/prompt_async", status=204)
+    be.steer(repo, "L1", "hi", agent="L1")
+    assert "Authorization" not in client.calls[0].headers
+
+
+def test_hardening_of_events_routes_and_sse():
+    assert HS.summarize([{"type": None, "properties": {"sessionID": "s"}}], "s")["events"] == 1
+    assert HS.event_session({"type": None}) == ""
+    _, bad = HS.routes_from(["prompt=POST /session/prompt", "status=GET /s/{id}"])
+    assert len(bad) == 2
+    assert [e["n"] for e in HS.parse_sse('data: {"n":1}\r\rdata: {"n":2}\r\r')] == [1, 2]
+
+
+def test_a_timeout_is_told_by_its_kind_not_by_words_in_the_url(repo):
+    _lane(repo)
+    _cfg(repo, http_url="http://127.0.0.1:1/timeout-path")
+    client = FakeHttpClient().when("GET", None, prefix=True, raises="connection")
+    got = LBH.HttpSessionBackend(client=client, env=FakeEnv()).logs(repo, "L1", agent="L1")
+    assert got.data["unavailable"] and got.data["error_kind"] == "connection"
+    assert "no events" not in got.reason

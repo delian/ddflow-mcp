@@ -63,7 +63,7 @@ class HttpSessionBackend(B.BackendBase):
             raise _Stop(O.refused(f"lane.{verb}", "lanes.http_routes: " + "; ".join(problems)))
         headers = {}
         pw = (
-            (self._env or _env.DEFAULT).get(lc.http_password_env, "")
+            (_env.DEFAULT if self._env is None else self._env).get(lc.http_password_env, "")
             if lc.http_password_env
             else ""
         )
@@ -71,8 +71,10 @@ class HttpSessionBackend(B.BackendBase):
             headers["Authorization"] = HS.basic_auth(lc.http_user, pw)
         return lc, session, routes, headers
 
-    def _unavailable(self, verb: str, why: str) -> O.Outcome:
-        return O.nothing(f"lane.{verb}", why, unavailable=True, backend=self.name, verb=verb)
+    def _unavailable(self, verb: str, why: str, **extra: Any) -> O.Outcome:
+        return O.nothing(
+            f"lane.{verb}", why, unavailable=True, backend=self.name, verb=verb, **extra
+        )
 
     def _send(self, lc, routes, headers, route, session, verb, *, body=None, max_bytes=None):
         method, path = routes[route]
@@ -97,7 +99,9 @@ class HttpSessionBackend(B.BackendBase):
             raise _Stop(O.failed(f"lane.{verb}", f"{method} {path} answered {exc.status}")) from exc
         except H.HttpError as exc:
             raise _Stop(
-                self._unavailable(verb, f"server {lc.http_url} did not answer: {exc.kind}")
+                self._unavailable(
+                    verb, f"server {lc.http_url} did not answer: {exc.kind}", error_kind=exc.kind
+                )
             ) from exc
 
     @staticmethod
@@ -106,6 +110,16 @@ class HttpSessionBackend(B.BackendBase):
             return json.loads(resp.body.decode() or "null")
         except ValueError:
             return None
+
+    def _expect(self, resp, kind: type, what: str, verb: str) -> Any:
+        """The decoded body when it is a ``kind``; a reply of another shape is a failure, never
+        read as an empty or idle answer."""
+        got = self._json(resp)
+        if not isinstance(got, kind):
+            raise _Stop(
+                O.failed(f"lane.{verb}", f"the server's {what} reply is not a {kind.__name__}")
+            )
+        return got
 
     def _run(self, repo, lane, verb, agent, fn) -> O.Outcome:
         try:
@@ -144,7 +158,12 @@ class HttpSessionBackend(B.BackendBase):
             except _Stop as stop:
                 failed[f"children of {cur}"] = stop.out.reason
                 continue
-            for kid in HS.child_ids(self._json(resp)):
+            try:
+                rows = self._expect(resp, list, "children", verb)
+            except _Stop as stop:
+                failed[f"children of {cur}"] = stop.out.reason
+                continue
+            for kid in HS.child_ids(rows):
                 if kid in seen or kid == session:
                     continue
                 if len(seen) >= lc.http_max_children:
@@ -175,6 +194,9 @@ class HttpSessionBackend(B.BackendBase):
             if failed:
                 why = "; ".join(f"{k}: {v}" for k, v in failed.items())
                 return O.failed(f"lane.{verb}", f"abort failed for {why}", failed=failed, **data)
+            if cut:
+                why = f"child list cut at lanes.http_max_children ({lc.http_max_children}); more remain"
+                return O.failed(f"lane.{verb}", why, **data)
             return O.ok(f"lane.{verb}", text=f"Aborted {len(done)} session(s) of {lane}.", **data)
 
         return self._run(repo, lane, verb, agent, go)
@@ -188,12 +210,10 @@ class HttpSessionBackend(B.BackendBase):
 
     def status(self, repo, lane, agent=""):
         def go(lc, session, routes, headers):
-            state = HS.state_of(
-                self._json(self._send(lc, routes, headers, "status", "", "status")), session
-            )
-            kids = HS.child_ids(
-                self._json(self._send(lc, routes, headers, "children", session, "status"))
-            )
+            resp = self._send(lc, routes, headers, "status", "", "status")
+            state = HS.state_of(self._expect(resp, dict, "status", "status"), session)
+            resp = self._send(lc, routes, headers, "children", session, "status")
+            kids = HS.child_ids(self._expect(resp, list, "children", "status"))
             return O.ok("lane.status", lane=lane, session=session, state=state, children=kids,
                         text=f"{lane}: {state}, {len(kids)} child session(s)")  # fmt: skip
 
@@ -201,9 +221,8 @@ class HttpSessionBackend(B.BackendBase):
 
     def report(self, repo, lane, agent=""):
         def go(lc, session, routes, headers):
-            rep = HS.last_report(
-                self._json(self._send(lc, routes, headers, "messages", session, "report"))
-            )
+            resp = self._send(lc, routes, headers, "messages", session, "report")
+            rep = HS.last_report(self._expect(resp, list, "messages", "report"))
             return O.ok(
                 "lane.report",
                 lane=lane,
@@ -220,7 +239,7 @@ class HttpSessionBackend(B.BackendBase):
                     lc, routes, headers, "events", "", "logs", max_bytes=lc.http_events_max_bytes
                 )
             except _Stop as stop:
-                if stop.out.data.get("unavailable") and "timeout" in stop.out.reason:
+                if stop.out.data.get("error_kind") == "timeout":
                     return self._unavailable(
                         "logs", f"no events from {lc.http_url} within {lc.http_timeout_s}s"
                     )
