@@ -110,13 +110,19 @@ def step_stop(proj, worker):
 
 
 def step_quota(proj, worker):
-    lane, st = _run(proj, worker, "budget", s=90)
-    classes = [e["class"] for e in proj.ended(lane)]
-    if classes != ["budget_stopped"]:
-        usage = [e for e in st["events"] if e["event"] == "usage"]
+    FA.set_mode(proj.rec, worker, "budget")
+    proj.templates((worker, worker))
+    lane = proj.start(worker, MASTER)
+    try:
+        proj.wait_state(lane, "ended", "failed", "gone", s=20)
+    except AssertionError:  # still running: the stream's usage never crossed the USD cap
+        usage = [e for e in proj.status(lane)["events"] if e["event"] == "usage"]
+        proj.spawn("stop", lane)
         if usage and not any("cost" in e["fields"] for e in usage):
             return P.NOT_RUN, "the stream reports tokens only, no USD: no budget stop to play"
-        raise AssertionError(f"budget stop expected, got {classes}")
+        raise
+    classes = [e["class"] for e in proj.ended(lane)]
+    assert classes == ["budget_stopped"], classes
     FA.set_mode(proj.rec, worker, "ok")  # BEFORE resume: the resumed fake reads its mode at start
     code, _got, raw = proj.spawn("resume", lane)
     if code != 0:
