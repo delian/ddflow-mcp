@@ -11,7 +11,9 @@ LEGACY = {"tool_input": {"file_path": "src/legacy.py"}}
 
 
 def _normalize(harness: str, payload: dict):
-    return hookio.normalize(hookio.plan_for(harness).normalizer, "pre_tool", harness, json.dumps(payload))
+    return hookio.normalize(
+        hookio.plan_for(harness).normalizer, "pre_tool", harness, json.dumps(payload)
+    )
 
 
 def test_an_empty_declared_args_object_names_no_paths():
