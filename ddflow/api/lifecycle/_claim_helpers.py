@@ -9,15 +9,18 @@ lives here, so `claim.py` stays small (Bcf17254965). `claim.py` imports `_bind_t
 from __future__ import annotations
 
 import contextlib
+import time
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from ...core import outcome as O
+from ...core.model import fold
 from ...infra import fsio
 from ...infra import worktree as W
 from ...services import flow as FS
 from ...services import leases as L
 from ...services import ports as PT
+from ...services.leaseclock import localize
 from .claim_tree import _is_items_tree, _recorded_tree, _worktree_held_by
 
 
@@ -89,11 +92,21 @@ def _rebind(repo: Path, log, cfg, st, item: str, want, recorded: Path) -> _Bound
     return _Bound(wt, ours=not it.adopted, rebound=True, was_adopted=bool(it.adopted))
 
 
+def _state_now(log):
+    """The log folded NOW, as `claim` folds it (same clock localisation).
+
+    `_adopt` runs under the tree's reservation and judges conflicts on this, never on the
+    snapshot the claim folded before its lease: that one is older than a peer's adoption of
+    the same tree (B1eb29ea912).
+    """
+    return localize(fold(log.read_all(), strict=False), log, time.time())
+
+
 def _adopt(
     repo: Path, log, cfg, st, item: str, want, held_before: bool, adopted
 ) -> _Bound | O.Outcome:
     stored = W.store_path(repo, adopted.path)
-    held = _worktree_held_by(st, stored, item, repo, cfg)
+    held = _worktree_held_by(_state_now(log), stored, item, repo, cfg)
     if held:
         # RELEASE before refusing -- see the module docstring.
         _undo_claim(log, item, held_before, "claim refused: worktree conflict")
