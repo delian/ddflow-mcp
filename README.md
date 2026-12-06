@@ -27,8 +27,8 @@ shorthand. Everything below it is detail.*
 **What ddflow is.** A work queue with rules the tools enforce, for projects that agents
 build. Work is phases and tasks with dependencies and declared file globs. Each task gets
 a lease and its own git worktree, then passes a gate pipeline: a check that could not run
-is `unavailable`, never `passed`; one reviewer must be from another model family; a bug
-closes only with a regression test that failed first. Everything is recorded in an
+is `unavailable`, never `passed`; a reviewer from a different model family is preferred and a different model is accepted, recorded as tier `model`; a bug
+closes with a regression test that failed first, and the record says how it was proven. The exact guarantees and the recorded exception paths are [defined once](docs/ddflow/drivers/implement-phase.md#the-four-enforced-rules). Everything is recorded in an
 append-only log in `.ddflow/events/`, committed with the code. ddflow writes none of your
 project's code — you do; it adds only its own config, a rules block and git hooks.
 Every operation is both a shell command (`ddflow …`) and an MCP tool (`ddflow_…`).
@@ -70,8 +70,8 @@ follow, every prompt an agent is handed (including the instructions it receives 
 moment it connects), the slash-command workflows, your own `[[macro]]` modes, the export
 document templates, the branching and release model, parallelism and lease limits,
 cadences, enforcement strictness, and the per-agent driver docs. Nothing is hard-wired
-except the four enforced rules at the top of this page, and even those are tuned through
-documented knobs, never silently bypassed.
+except the [four enforced rules](docs/ddflow/drivers/implement-phase.md#the-four-enforced-rules), and even those are tuned through
+documented knobs; every way past one is recorded, never silent.
 
 Three ways to change anything, all validated before anything is written:
 
@@ -118,7 +118,7 @@ It is a queue, a set of rules the tools enforce, and a log of everything that ha
 |---|---|
 | You decide what each agent does next, and keep the plan in your head or a chat. | The plan is a queue of phases and tasks with dependencies. `ddflow next` says what can start now and **why everything else is blocked**. |
 | Parallel agents step on each other. | `ddflow claim` gives each task a lease and its own git worktree; tasks that declare overlapping files are refused, not merged over. |
-| "Done" means the agent said so. | Every task passes a gate pipeline you configure. A gate that could not run is recorded **unavailable, never passed**; at least one reviewer must come from a **different model family** than the author; a bug cannot be closed without a regression test that failed first. |
+| "Done" means the agent said so. | Every task passes a gate pipeline you configure. A gate that could not run is recorded **unavailable, never passed**; a reviewer from a **different model family** than the author is preferred, and a different model is accepted and recorded as tier `model`; a bug closes with a regression test that failed first (the record says how it was proven). A gate is never *recorded* passed when it was not; the [exception paths](docs/ddflow/drivers/implement-phase.md#the-four-enforced-rules) (forced completion, accepted partials, could-not-run bug closes, passed on refutation) are all logged. |
 | A crash loses work. | `ddflow recover` finds orphaned worktrees and reports what each holds. It never deletes work. |
 | Every session starts from zero. | Lessons, decisions, research verdicts, bugs and your own prompts are recorded as you go. `ddflow brief` hands the agent the ones relevant to *this* task in a bounded amount of context, and `ddflow recall` searches all of it. The same brief also names the project's own skills, commands and rules files (`.claude/skills`, `.claude/commands`, `.cursor/rules`, `.clinerules`, AGENTS.md/CLAUDE.md) that bear on the task, by name and path only. |
 | History is a transcript. | An append-only event log, committed in git. The board, the index and the reports are rebuilt from it; `ddflow replay` reconstructs the project's decisions from the log alone. |
@@ -322,7 +322,7 @@ flowchart TD
     C -- "exit 3: refused<br/>(lease or file-glob conflict)" --> N
     C --> P["Task pipeline<br/>satisfy every gate in order"]
     P --> M["ddflow merge<br/>lands the branch from the primary checkout"]
-    M --> D["ddflow complete<br/>checks every gate has an outcome<br/>+ a different-family review"]
+    M --> D["ddflow complete<br/>checks every gate has an outcome<br/>+ an independent-reviewer tier"]
     D -- "exit 3: refused" --> P
     D -- done --> N
 ```
