@@ -1,0 +1,2 @@
+{"agent":"mc-lane-ownership-any-harness-kilo-monster3-kcck","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"ea27fccc5f48b4d67a258cf79","kind":"ddflow.seen","lamport":289841,"schema":1,"subject":"ddflow","ts":"2026-12-05T11:32:02.620556Z"}
+{"agent":"mc-lane-ownership-any-harness-kilo-monster3-kcck","data":{"gate":"unit_tests"},"id":"ea5ec1c73b5d20067d32494c8","kind":"gate.started","lamport":289842,"schema":1,"subject":"MC-lane-ownership-any-harness","ts":"2026-12-05T11:32:02.872440Z"}

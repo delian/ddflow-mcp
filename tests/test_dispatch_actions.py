@@ -459,9 +459,43 @@ def test_approve_off_never_validates_or_emits_malformed_approval(cfg, monkeypatc
     }
     out = contract(cfg, [row], controller="controller")
     assert len(out["actions"]) == 1
-    assert out["actions"][0]["verb"] == "approve-relay"
-    assert out["actions"][0]["mode"] == "off"
-    assert "agent_action" not in out["actions"][0]
+    blocked = out["actions"][0]
+    assert blocked["verb"] == "approve-relay"
+    assert blocked["mode"] == "off"
+    assert blocked["state"] == "operator_unavailable"
+    assert blocked["blocker"]["kind"] == "approval_identity"
+    assert blocked["next_call"]["cli"].startswith("ddflow digest ")
+    assert blocked["next_call"]["mcp"]["tool"] == "ddflow_digest"
+    assert "agent_action" not in blocked
+
+
+def test_approval_relay_identity_distinguishes_renewals_and_queue_kinds(cfg):
+    from ddflow.services.dispatch.actions import mechanical_action
+
+    first = {"id": "A1", "digest": "D1", "expires_at": "E1"}
+    renewed = {"id": "A2", "digest": "D2", "expires_at": "E2"}
+    actions = [
+        mechanical_action(cfg, "approve-relay", item="ITEM", lane="lane", approval=first),
+        mechanical_action(cfg, "approve-relay", item="ITEM", lane="lane", approval=renewed),
+        mechanical_action(
+            cfg, "approve-relay", item="ITEM", lane="lane", approval=first, queue_kind="gate_skip"
+        ),
+    ]
+    assert len({action["id"] for action in actions}) == 3
+    assert actions[0]["id"] == mechanical_action(
+        cfg, "approve-relay", item="ITEM", lane="lane", approval=first
+    )["id"]
+
+
+def test_blocked_cursor_keeps_action_accounting_consistent():
+    from ddflow.api.dispatch_reservation import _apply_blocked_cursor
+
+    stream = {"fingerprint": "f" * 24, "actions_total": 3, "actions_omitted": 2}
+    _apply_blocked_cursor(stream, stream["fingerprint"])
+
+    assert stream["unchanged"] is True
+    assert stream["actions"] == []
+    assert stream["actions_omitted"] == stream["actions_total"] == 3
 
 
 def test_passive_recovery_and_wait_rows_share_cap(cfg):
@@ -532,11 +566,12 @@ def test_launch_allowance_uses_actual_recent_launch_history(repo):
     "paused, release, verb, remaining",
     [
         (False, {"holder": "worker"}, "fill", 0),
-        (True, {"holder": "worker"}, "resume", 1),
+        ("item", {"holder": "worker"}, "resume", 1),
+        ("lane", {"holder": "worker"}, "resume", 1),
         (False, {"holder": "worker", "transfer": True}, "recover", 1),
         (False, {"holder": "other", "event": "another-claim"}, "recover", 1),
     ],
-    ids=["refill", "resume", "transfer", "stale-release"],
+    ids=["refill", "item-resume", "lane-resume", "transfer", "stale-release"],
 )
 def test_launch_allowance_recounts_fresh_refill_after_release(
     cfg, paused, release, verb, remaining
@@ -568,7 +603,7 @@ def test_launch_allowance_recounts_fresh_refill_after_release(
     if paused:
         events.append(
             event(
-                "item.paused",
+                "lane.parked" if paused == "lane" else "item.paused",
                 earlier + 80,
                 {"worktree": ".ddflow/worktrees/WORK", "uncommitted": 0, "note": "resume later"},
             )

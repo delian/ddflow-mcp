@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.http_timeout_s"
+new = '10'
+why = "CP-backend-opencode: Seconds one request to the agent server may take."
+impact = "additive"

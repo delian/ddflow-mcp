@@ -384,6 +384,10 @@ class EventLog(_GuardMixin, _ReadMixin):
                 hook(self, ev, size, size + len(line))
         return ev
 
+    def redact_data(self, kind: str, data: dict[str, Any]) -> dict[str, Any]:
+        """Preview the committed representation without appending an event."""
+        return self._redact_data(kind, data)
+
     def _redact_data(self, kind: str, data: dict[str, Any]) -> dict[str, Any]:
         """``data`` with the free-text fields of ``kind`` redacted (`core.redact.LOG_TEXT_FIELDS`).
 

@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "spawn.max_starts"
+new = '0'
+why = "CP-backend-iface: the most lanes one caller may have started that the registry still keeps (the bot start cap of D-control-planes); 0 sets no cap."
+impact = "additive"

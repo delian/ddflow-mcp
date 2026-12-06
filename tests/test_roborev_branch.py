@@ -349,3 +349,31 @@ def test_the_printed_label_is_the_one_the_family_check_judges_by(tmp_path, monke
     monkeypatch.setenv("FAKE_AGENT", "kilo")
     monkeypatch.setenv("FAKE_MODEL", "glm-5")
     assert RB.run(repo, "main", 5).reviewer == RR.Review(7, "kilo", "glm-5").reviewer
+
+
+def test_an_unrecognised_reviewer_name_prints_how_to_declare_its_family(
+    tmp_path, monkeypatch, capsys
+):
+    """B23fcf77608: a provider-aliased model name printed as `--model` has no family, so the
+    gate record was refused later with no hint; the output names the `[agent].families` route."""
+    repo, _log = _setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_AGENT", "kilo")
+    monkeypatch.setenv("FAKE_MODEL", "elmkimi/model-x")
+    RB.main(["--repo", str(repo), "--base", "main", "--wait-s", "5"])
+    out = capsys.readouterr().out
+    assert "family: unrecognised" in out and "[agent].families" in out
+    monkeypatch.setenv("FAKE_MODEL", "glm-5")
+    RB.main(["--repo", str(repo), "--base", "main", "--wait-s", "5"])
+    assert "family: unrecognised" not in capsys.readouterr().out
+
+
+def test_a_bare_configured_family_value_prints_no_unrecognised_hint(tmp_path, monkeypatch, capsys):
+    """B024d9c5487: the gate accepts a bare `[agent].families` VALUE (family_name_of) as a
+    reviewer identity, so the label `alibaba` must not print the 'unrecognised' hint."""
+    repo, _log = _setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_AGENT", "alibaba")
+    monkeypatch.setenv("FAKE_MODEL", "")
+    RB.main(["--repo", str(repo), "--base", "main", "--wait-s", "5"])
+    out = capsys.readouterr().out
+    assert "reviewer: alibaba " in out, out
+    assert "family: unrecognised" not in out, out

@@ -919,21 +919,29 @@
     'ddflow_session': '''
       {
        "name": "ddflow_session",
-       "description": "The session log. Set `action`; required arguments in brackets: note(text), end(session), prompt(text), start, ask(verb), asks, withdraw(id), message(to,text), inbox, work.",
+       "description": "The session log. Set `action`; required arguments in brackets: note(text), end(session), prompt(text), start, ask(verb), asks, withdraw(id), message(to,text), inbox, work, assign(text).",
        "inputSchema": {
         "type": "object",
         "properties": {
          "session": {
           "type": "string",
-          "description": "Session id; omit for the latest open."
+          "description": "Session ID (default: latest open)."
          },
          "text": {
           "type": "string",
-          "description": "Untrusted notice text."
+          "description": "Note or ordered item IDs."
          },
          "item": {
           "type": "string",
           "description": "Item it concerns."
+         },
+         "lane": {
+          "type": "string",
+          "description": "Lane to assign."
+         },
+         "handle": {
+          "type": "string",
+          "description": "Native handle, if known."
          },
          "as_agent": {
           "type": "string",
@@ -945,7 +953,7 @@
          },
          "relayed_by": {
           "type": "string",
-          "description": "The coordinator (agent) that relayed the words, when the operator's answer reached this agent through a coordinator ..."
+          "description": "Coordinator who relayed the prompt."
          },
          "model": {
           "type": "string",
@@ -953,7 +961,7 @@
          },
          "tool": {
           "type": "string",
-          "description": "Your harness, e.g. 'claude-code'."
+          "description": "Harness name."
          },
          "mailbox": {
           "type": "boolean",
@@ -1021,7 +1029,8 @@
            "withdraw",
            "message",
            "inbox",
-           "work"
+           "work",
+           "assign"
           ],
           "description": "What to do; see the tool description for each action's arguments."
          }
@@ -1138,6 +1147,10 @@
          "parent": {
           "type": "string",
           "description": "Move the task under this phase (or task); empty makes it top level. ..."
+         },
+         "estimate_lines": {
+          "type": "integer",
+          "description": "Planning estimate in changed lines."
          },
          "resources": {
           "type": "string",
@@ -1488,6 +1501,7 @@
            "adopt",
            "advise",
            "approve",
+           "assign",
            "batch",
            "brief",
            "contention",
@@ -1495,8 +1509,10 @@
            "directive",
            "discard",
            "ended",
+           "estimate",
            "fleet",
            "forecast",
+           "foreign",
            "killed",
            "lanes",
            "lead",
@@ -1522,27 +1538,31 @@
          },
          "lane": {
           "type": "string",
-          "description": "Lane name (or a unique part); with view=brief, resume or approve."
+          "description": "Lane or template name."
          },
          "coordinator": {
           "type": "boolean",
-          "description": "Coordinator screen: suites, lease holders, pending approvals, ready work; with item, its blocked-by chain."
+          "description": "Show coordinator status."
          },
          "text": {
           "type": "string",
-          "description": "With directive: the prompt; log: filter."
+          "description": "Directive, log filter or ordered item IDs."
          },
          "agent_id": {
           "type": "string",
-          "description": "With directive: harness agent id."
+          "description": "Native harness handle."
          },
          "brief_path": {
           "type": "string",
-          "description": "With directive: brief file path."
+          "description": "Directive brief file."
          },
          "epoch": {
           "type": "integer",
-          "description": "With adopt: epoch seen in owners (fails if moved)."
+          "description": "Ownership epoch from lanes owners."
+         },
+         "backend": {
+          "type": "string",
+          "description": "foreign: the lane backend that owns the handle."
          },
          "run": {
           "type": "boolean",

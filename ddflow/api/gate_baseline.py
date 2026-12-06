@@ -282,7 +282,7 @@ def _probe_and_ids(
     if gate == "ci":
         probe = _unit_tests_def(repo, cfg) or gdef
         ids = _ci_ids(repo, cfg, ev, ids)
-        if TS.fail_fast(probe.command):
+        if TS.fail_fast(probe.command, cfg=cfg, root=repo):
             ids = []  # a run stopped at its first failure lists one of possibly many
     elif gate == "unit_tests":
         ids = _unit_ids(repo, ev, ids)

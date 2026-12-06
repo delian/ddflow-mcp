@@ -62,7 +62,10 @@ SPELLINGS = {
 def test_no_spelling_of_a_person_only_setting_gets_through(repo, name, layer):
     res = _agent_write(repo, SPELLINGS[name], layer)
     assert isinstance(res.error, CW.KeyRefused), res
-    assert "person" in res.error, res.error
+    if layer == "file" and name == "premerge off":
+        assert "operator-only" in res.error, res.error
+    else:
+        assert "person" in res.error, res.error
     assert _text(repo, layer) == ""
 
 

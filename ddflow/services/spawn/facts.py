@@ -144,8 +144,10 @@ def _descriptor_argv(hl: Any) -> list[str]:
         # command it gives (`grok -p <brief>`)
         flag = getattr(hl, "prompt_flag", "")
         argv += [flag, BRIEF] if flag else [BRIEF]
-    if hl.output_flag and hl.output_format:
-        argv += [hl.output_flag, hl.output_format]
+    if hl.output_flag:
+        argv.append(hl.output_flag)
+        if hl.output_format:
+            argv.append(hl.output_format)
     return argv
 
 

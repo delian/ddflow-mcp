@@ -23,8 +23,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _tags(repo: Path, cwd: Path | None = None) -> list[str]:
+    target = cwd or repo
+    cmd = ["git", "--git-dir", str(target)] if cwd is not None else ["git", "-C", str(target)]
     out = subprocess.run(
-        ["git", "-C", str(cwd or repo), "tag", "--list"],
+        [*cmd, "tag", "--list"],
         capture_output=True,
         text=True,
         check=True,

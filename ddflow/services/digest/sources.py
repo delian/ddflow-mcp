@@ -312,6 +312,8 @@ EXEMPT_SITES: dict[str, str] = {
     "lanes.auth_revoke": "a pending request for it is an 'approval' entry; nothing else pends in State",
     "lanes.plugin_consent": "a pending request for it is an 'approval' entry; nothing else pends in State",
     "lanes.plugin_revoke": "a pending request for it is an 'approval' entry; nothing else pends in State",
+    "lanes.project_plugin_consent": "a pending request for it is an 'approval' entry; nothing else pends in State",
+    "lanes.project_plugin_revoke": "a pending request for it is an 'approval' entry; nothing else pends in State",
     "record.correct": "a pending request for it is an 'approval' entry; nothing else pends in State",
     "review.force": "a pending request for it is an 'approval' entry; nothing else pends in State",
     "roadmap.apply": "a pending request for it is an 'approval' entry; the open proposals are read by `ddflow roadmap review list`",

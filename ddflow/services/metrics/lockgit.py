@@ -10,15 +10,18 @@ clean.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Protocol
 
 from ...core import bookkeeping
+from ...core.defaults import DEFAULT_RENDER_DIR
 from ...infra import git as G
 from ..perf.suitewaste import tree_key
 from ..probe import CLEAN, CONFLICT
 from ..probe import run as probe_run
+from ..shared_files import VIEW_NAMES
 
 
 class Probes(Protocol):
@@ -32,9 +35,41 @@ class Probes(Protocol):
         """Would merging ``head`` onto ``base`` conflict textually; None when git cannot say."""
 
 
+_DEFAULT_LINE_EXCLUSIONS = (
+    *(f"{directory}**" for directory in bookkeeping.LOG_LAYER),
+    *(f"{DEFAULT_RENDER_DIR}/{name}" for name in VIEW_NAMES),
+    "**/*.ambr",
+)
+_COMMIT = re.compile(r"[0-9a-f]{7,64}")
+
+
+def _changed_lines(rows: list[str]) -> int | None:
+    lines = 0
+    entries = iter(rows)
+    for row in entries:
+        try:
+            added, removed, path = row.split("\t", 2)
+        except ValueError:
+            return None
+        if not (added.isdecimal() and removed.isdecimal()):
+            return None  # git reports '-' in both count fields for a binary change
+        if not path:
+            # In NUL-delimited numstat, an empty path announces the old and new names.
+            if not (next(entries, "") and next(entries, "")):
+                return None
+        lines += int(added) + int(removed)
+    return lines
+
+
 class GitProbes:
     def __init__(
-        self, repo: Path, timeout_s: float, min_git: str, doc_globs: Sequence[str] = ()
+        self,
+        repo: Path,
+        timeout_s: float,
+        min_git: str,
+        doc_globs: Sequence[str] = (),
+        *,
+        churn_exclude: Sequence[str] = (),
     ) -> None:
         # Both knobs are REQUIRED so GitProbes has no private copy of a config default that could
         # drift from [locks].probe_timeout_s / probe_merge_tree_min_git (the caller passes them).
@@ -43,12 +78,33 @@ class GitProbes:
         self.min_git = min_git
         #: [gates].doc_globs: documents `code_tree` leaves out (the caller passes the knob).
         self.doc_globs = tuple(doc_globs)
+        self.line_pathspec = tuple(
+            f":(glob,exclude){path}" for path in (*_DEFAULT_LINE_EXCLUSIONS, *churn_exclude) if path
+        )
+
+    def _diff(self, *args: str, timeout: float | None = G.LISTING_TIMEOUT) -> list[str] | None:
+        return G.paths(self.repo, "diff", *args, timeout=timeout)
 
     def files(self, before: str, after: str) -> list[str] | None:
         if not (before and after):
             return None
-        got = G.paths(self.repo, "diff", "--name-only", before, after)
+        got = self._diff("--name-only", before, after)
         return None if got is None else [p for p in got if not bookkeeping.is_state(p)]
+
+    def landed_lines(self, before: str, after: str) -> int | None:
+        """Added and deleted lines across an actual landing, excluding generated output."""
+        if not (_COMMIT.fullmatch(before) and _COMMIT.fullmatch(after)):
+            return None
+        rows = self._diff(
+            "--numstat",
+            "--find-renames",
+            before,
+            after,
+            "--",
+            *self.line_pathspec,
+            timeout=self.timeout_s,
+        )
+        return None if rows is None else _changed_lines(rows)
 
     def code_tree(self, sha: str) -> str | None:
         if not sha:

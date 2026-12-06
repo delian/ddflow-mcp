@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from typing import Any
 
 _NODE = re.compile(r"[\w./-]+\.py::[^\s`]+")
 
@@ -37,6 +38,44 @@ def _checkable(probe: str) -> bool:
         or "/" in text
         or len(text.split()) >= _CHECKABLE_WORDS
     )
+
+
+def _location_markup(before: str, opening: str, after: str) -> bool:
+    """Recognize emphasis attached to a label and the start of a table cell."""
+    emphasis = ("", "*", "**", "***")
+    if before.endswith(":") and opening in emphasis[1:]:
+        closing = rf"(?::[0-9]+(?:[:-][0-9]+)*)?{re.escape(opening)}(?![\w*])"
+        return re.match(closing, after) is not None
+    if opening.startswith("|") and opening.lstrip("|") in emphasis:
+        left = before.rsplit("\n", 1)[-1].lstrip()
+        right = after.partition("\n")[0].rstrip()
+        return left.startswith("|") and right.endswith("|")
+    return False
+
+
+def _probe_mentions_location(probe: str, finding_dict: dict[str, Any]) -> bool:
+    """Accept a named path or basename, including in emphasis or a table cell."""
+    if finding_dict.get("malformed"):
+        return True
+    path = str(finding_dict.get("location") or "").split(":", 1)[0].strip()
+    if not path:
+        return True
+
+    def named(name: str) -> bool:
+        pattern = rf"(?<![\w./\\)\]-])(?:\./|/)?{re.escape(name)}(?![\w-]|\.\w)"
+        for match in re.finditer(pattern, probe):
+            prefix = probe[: match.start()]
+            glue = re.search(r"[@+~%#$&^|!*\"'`]*\Z", prefix)[0]
+            before = prefix.removesuffix(glue)
+            if not glue or not before or before[-1] in " \t\n([{<":
+                return True
+            if not re.search(r"[@+~%#$&^|!*]", glue):
+                return True
+            if _location_markup(before, glue, probe[match.end() :]):
+                return True
+        return False
+
+    return named(path) or named(path.rsplit("/", 1)[-1])
 
 
 #: A file path: an explicit root, at least two relative directories with a named final segment,

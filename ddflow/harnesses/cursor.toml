@@ -20,6 +20,7 @@ native_why = "Cursor ranks project rules ABOVE AGENTS.md, so AGENTS.md alone is 
 
 [hooks]
 style = "cursor"
+read_tools = ["read_file", "grep_search"]
 file = ".cursor/hooks.json"
 emitter = "additional_context_snake"
 block = "exit2"

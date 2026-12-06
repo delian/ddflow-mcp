@@ -147,6 +147,8 @@ class Request:
     handoff_by: str = ""
     binary: OC.Binary | None = None
     log: Any = None  #: an event log to write the audit note to; None writes none
+    session: str = ""  #: re-invoke this agent session ([headless].resume_flag); "" = a fresh run
+    resume_prompt: str = ""  #: the prompt a resumed session gets instead of the item's seed
 
 
 def _check_template(t: T.Template, cfg: Config, root: Path | None = None) -> list[str]:
@@ -312,6 +314,7 @@ def _prepare(req: Request, ext: PR.Extension, binary: OC.Binary, prompt: str) ->
             cfg=req.cfg,
             binary=binary,
             template=t,
+            session=req.session,
         )
     )
     if isinstance(prep, LH.Consent):
@@ -326,6 +329,18 @@ def _prepare(req: Request, ext: PR.Extension, binary: OC.Binary, prompt: str) ->
             (f"hook level {prep.level!r} is below the template's min_hooks {t.min_hooks!r}",)
         )
     return prep
+
+
+def _prompt(req: Request, cfg: Config) -> tuple[Any, str]:
+    """(the item's seed, the prompt sent): a resumed session gets its resume prompt, not the seed."""
+    seed = SP.build(
+        SP.from_state(
+            req.state, req.repo, req.item, handoff=req.handoff, handoff_by=req.handoff_by
+        ),
+        SP.Knobs.from_config(cfg),
+    )
+    prompt = (req.resume_prompt or SP.render(seed)) if req.session else SP.render(seed)
+    return seed, prompt
 
 
 def launch(req: Request) -> Launched | Refused:
@@ -356,13 +371,8 @@ def launch(req: Request) -> Launched | Refused:
         return Refused(
             (f"binary {binary.name!r} is not the approved template's harness {t.harness!r}",)
         )
-    seed = SP.build(
-        SP.from_state(
-            req.state, req.repo, req.item, handoff=req.handoff, handoff_by=req.handoff_by
-        ),
-        SP.Knobs.from_config(cfg),
-    )
-    prep = _prepare(req, ext, binary, SP.render(seed))
+    seed, prompt = _prompt(req, cfg)
+    prep = _prepare(req, ext, binary, prompt)
     if isinstance(prep, Refused):
         return prep
     drv = driver_for(ext.transport)
@@ -394,6 +404,7 @@ def launch(req: Request) -> Launched | Refused:
             "budget_usd": t.budget_usd,
             "budget_stop_enabled": cfg.swarm.budget_stop_enabled,
             "seed_dropped": list(seed.dropped),
+            **({"resumed_session": req.session} if req.session else {}),
             **({"prep_notes": list(prep.notes)} if getattr(prep, "notes", ()) else {}),
         },
         sort_keys=True,

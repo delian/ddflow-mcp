@@ -31,7 +31,7 @@ lives only in these events; the folded state carries nothing (``core/handlers/la
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
@@ -45,6 +45,7 @@ from .. import harnessreg as HR
 from .. import sessions as S
 
 KIND = "lane.owned"
+_COORDINATOR_ENV = "DDFLOW_COORDINATOR"
 #: Why a row is in each class, worst first: the order the view lists them in.
 CLASSES = ("orphan", "unowned", "mine", "peer")
 #: Items a row names (the rest are counted): rows stay short whatever a lane holds.
@@ -68,6 +69,8 @@ class Owned:
     prev_session: str
     at: float
     event: str
+    launch_parent: bool = False
+    launch_parent_pidns: str = ""
 
     @property
     def instance(self) -> PO.Instance:
@@ -103,6 +106,8 @@ def _owned(e: Event) -> Owned:
         prev_session=str(d.get("prev_session") or ""),
         at=CK.epoch(e.ts),
         event=e.id,
+        launch_parent=d.get("launch_parent") is True,
+        launch_parent_pidns=str(d.get("launch_parent_pidns") or ""),
     )
 
 
@@ -127,34 +132,59 @@ def _last_of_top(recs: list[Owned]) -> Owned:
 
 
 def current_instance(cfg: Config) -> PO.Instance | None:
-    """The control session this command runs under; None when it runs under none."""
+    """Resolve the harness session or bind a declared coordinator to the launch parent."""
     own = cfg.lane_owner.sessions_dir
-    return PO.current(
+    environ = ENV.snapshot()
+    discovered = PO.current(
         (own,) if own else HR.session_dirs(),
         HR.session_pid_vars(),
         HR.session_env_vars(),
-        ENV.snapshot(),
+        environ,
     )
+    declared = PO.declared_parent(PV.clean(environ.get(_COORDINATOR_ENV, "")))
+    if discovered is None:
+        return declared
+    if declared is not None and discovered.key == declared.key:
+        # Discovery may become available after the same process used the declaration.
+        return replace(discovered, session=declared.session)
+    return discovered
 
 
 def _same(rec: Owned, here: PO.Instance) -> bool:
-    """``here`` is the session ``rec`` names (by id), or exactly its process life."""
-    return bool(rec.session and rec.session == here.session) or rec.instance.key == here.key
+    """Use named sessions when available and process life for older unnamed records."""
+    if rec.session and here.session:
+        return rec.session == here.session
+    return rec.instance.key == here.key
+
+
+def _same_process(rec: Owned, here: PO.Instance) -> bool:
+    """Compare process evidence across native and declared discovery transitions."""
+    instance = rec.instance
+    if rec.launch_parent:
+        instance = replace(instance, pidns=rec.launch_parent_pidns)
+    return instance.key == here.key
 
 
 def _data(lane: str, here: PO.Instance, epoch: int, via: str, prev: Owned | None) -> dict[str, Any]:
+    launch_parent = isinstance(here, PO.DeclaredParent)
     return {
         "lane": lane,
         "epoch": epoch,
         "via": via,
         "session": PV.clean(here.session),
         "boot_id": PV.clean(here.boot_id),
-        "pidns": PV.clean(here.pidns),
+        # Older readers compare namespaces before deciding process liveness.
+        "pidns": "" if launch_parent else PV.clean(here.pidns),
         "host": PV.clean(here.host),
         "pid": here.pid,
         "start": PV.clean(here.start),
         "prev_epoch": prev.epoch if prev else 0,
         "prev_session": PV.clean(prev.session) if prev else "",
+        **(
+            {"launch_parent": True, "launch_parent_pidns": PV.clean(here.pidns)}
+            if launch_parent
+            else {}
+        ),
     }
 
 
@@ -166,7 +196,16 @@ def _write(
     refreshes the instance at the same epoch: the owner did not change. ``refresh`` writes that
     same-epoch record for the same process too: a granted claim dates its owner record, so
     the record is never older than the lease it was made with (`not_the_claimer`)."""
-    if cur is not None and cur.instance.key == here.key and not refresh:
+    if (
+        cur is not None
+        and not cur.launch_parent
+        and isinstance(here, PO.DeclaredParent)
+        and cur.session == here.session
+        and _same_process(cur, here)
+    ):
+        # Bd11bad4fe7: verified process identity outranks a temporarily absent harness file.
+        here = cur.instance
+    if cur is not None and _same_process(cur, here) and cur.session == here.session and not refresh:
         return None
     if cur is not None and _same(cur, here):
         epoch = cur.epoch
@@ -218,6 +257,8 @@ def _judge(
     """(class, decided, why) of the lane whose owner is ``rec``, seen from ``here``."""
     if here is not None and _same(rec, here):
         return "mine", True, "this control session owns it"
+    if rec.launch_parent:
+        return "peer", False, f"owner {PV.clean(rec.session)} has launch parent evidence only"
     state, why = PO.verdict(rec.instance, here)
     if state == "dead":
         return "orphan", True, f"owner session {PV.clean(rec.session) or '?'}: {why}"
@@ -238,6 +279,23 @@ def _holds(st: Any) -> dict[str, list[str]]:
         if ls is not None and not it.terminal and not getattr(it, "removed", False):
             out.setdefault(ls.holder, []).append(iid)
     return out
+
+
+def unowned_notes(events: Sequence[Event], st: Any, cfg: Config) -> list[str]:
+    """Name unfinished lanes with no owner, regardless of the owner-recording write knob."""
+    lanes = sorted(_holds(st).keys() - latest(events).keys())
+    cap = int(cfg.lanes.fleet_max_rows)
+    shown = lanes[:cap] if cap > 0 else lanes
+    notes = [
+        f"lane {PV.clean(lane)} has unfinished leases and no owner on record. "
+        f"Set {_COORDINATOR_ENV} before launch when the harness has no session discovery."
+        for lane in shown
+    ]
+    if len(shown) < len(lanes):
+        notes.append(
+            f"{len(lanes) - len(shown)} more unowned lanes. Run `ddflow lanes owners --all`."
+        )
+    return notes
 
 
 def view(
@@ -377,6 +435,11 @@ def _refusal(
         )
     if _same(cur, here):
         return ""
+    if cur.launch_parent:
+        return (
+            f"lane {lane} has only launch parent evidence for {PV.clean(cur.session)}. "
+            "Contact that coordinator or ask the operator to resolve ownership."
+        )
     cls, decided, why = _judge(cfg, st, cur, here, now)
     stalled = cfg.lane_owner.ttl_s > 0 and now - beat(st, cur, lane) > cfg.lane_owner.ttl_s
     if cls == "peer" and decided:

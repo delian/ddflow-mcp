@@ -19,6 +19,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from readme_corpus import readme_corpus
@@ -324,6 +326,30 @@ def test_repo_linked_worktree_config_local_refuses_the_shared_primary_layer(repo
     assert not (tree / ".ddflow" / "local" / "config.toml").exists(), (
         "writing the worktree's own file would be a file nothing reads"
     )
+
+
+@pytest.mark.parametrize("surface", ["cli", "mcp"])
+def test_detached_linked_worktree_refuses_a_local_write(repo, surface):
+    from helpers import git_quiet as _git
+
+    from ddflow.surfaces.tools import _common as TC
+
+    tree = repo.parent / "lane-detached"
+    _git(repo, "worktree", "add", "-q", "--detach", str(tree))
+    if surface == "cli":
+        code, out, err = _worktree_cli(tree, "config", "--set", "ci.timeout_s", "120", "--local")
+        text = out + err
+    else:
+        outcome = TC._configure_reported(
+            repo, {"set": "ci.timeout_s", "value": "120", "local": True}, "", called_from=tree
+        )
+        assert outcome is not None
+        code, text = outcome.exit, outcome.reason
+
+    assert code == 3, text
+    assert ".ddflow/local/config.toml" in text
+    assert not (repo / ".ddflow" / "local" / "config.toml").exists()
+    assert not (tree / ".ddflow" / "local" / "config.toml").exists()
 
 
 def test_repo_linked_worktree_empty_local_set_is_still_a_write(repo):

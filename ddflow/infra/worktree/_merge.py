@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from ...config import Config
@@ -57,12 +58,18 @@ def checked_out_at(repo: Path, branch: str) -> Path | None:
     return None
 
 
-def merge(repo: Path, cfg: Config, wt: Worktree, *, message: str = "") -> G.GitResult:
-    """Merge the task branch into base, never switching any checkout's branch."""
-    return merge_into(repo, cfg, wt.base, wt.branch, message=message or f"merge {wt.item}")
+def merge(
+    repo: Path, cfg: Config, wt: Worktree, *, message: str = "", base_sha: str = ""
+) -> G.GitResult:
+    """Merge the task branch into base, optionally binding it to a verified target commit."""
+    return merge_into(
+        repo, cfg, wt.base, wt.branch, message=message or f"merge {wt.item}", base_sha=base_sha
+    )
 
 
-def merge_into(repo: Path, cfg: Config, target: str, source: str, *, message: str) -> G.GitResult:
+def merge_into(
+    repo: Path, cfg: Config, target: str, source: str, *, message: str, base_sha: str = ""
+) -> G.GitResult:
     """Merge ``source`` into ``target`` without switching any checkout's branch.
 
     Three cases, by where ``target`` is checked out:
@@ -100,7 +107,7 @@ def merge_into(repo: Path, cfg: Config, target: str, source: str, *, message: st
             attempted=False,
         )
     if where is not None:
-        return _merge_here(root, cfg, source, message)
+        return _merge_at(root, cfg, source, message, base_sha)
     wt_root = (root / cfg.worktree.root).resolve()
     wt_root.mkdir(parents=True, exist_ok=True)
     _ignore_inside(root, wt_root)
@@ -112,10 +119,30 @@ def merge_into(repo: Path, cfg: Config, target: str, source: str, *, message: st
                 f"could not stage a merge of {target}: {s.add.err}",
                 attempted=False,
             )
-        r = _merge_here(s.path, cfg, source, message)
-        if not r.ok:
+        r = _merge_at(s.path, cfg, source, message, base_sha)
+        if not r.ok and not base_sha:
             _W.git(s.path, "merge", "--abort")
         return r
+
+
+def _merge_at(tree: Path, cfg: Config, source: str, message: str, base_sha: str) -> G.GitResult:
+    if not base_sha:
+        return _merge_here(tree, cfg, source, message)
+    # Prepare the configured merge from the proved commit in isolation. Promotion
+    # uses the existing staged ff compare-and-swap and cannot incorporate a newer tip.
+    with scratch_tree(tree, base_sha, detach=True, prefix="ddflow-proved-") as prepared:
+        if prepared.path is None:
+            return replace(prepared.add, attempted=False)
+        result = _merge_here(prepared.path, cfg, source, message)
+        if not result.ok:
+            return replace(result, attempted=False)
+        merge_sha = head_sha(prepared.path)
+        if not merge_sha:
+            return G.GitResult(
+                GIT_REFUSED, "", "could not read the prepared merge", attempted=False
+            )
+        promote = replace(cfg, worktree=replace(cfg.worktree, merge_strategy="ff-only"))
+        return _merge_here(tree, promote, merge_sha, message, expected_start=base_sha)
 
 
 def _stale_merge_head(tree: Path) -> str:
@@ -136,7 +163,17 @@ def _stale_merge_head(tree: Path) -> str:
     return head.out
 
 
-def _premerge(tree: Path) -> tuple[G.GitResult | None, bool | None]:
+def _premerge(tree: Path, expected_start: str = "") -> tuple[G.GitResult | None, bool | None]:
+    if expected_start and head_sha(tree) != expected_start:
+        return (
+            G.GitResult(
+                GIT_REFUSED,
+                "",
+                "target moved after standalone proof; run ddflow merge again",
+                attempted=False,
+            ),
+            None,
+        )
     """The pre-merge state, with a stale MERGE_HEAD cleared first.
 
     Returns ``(refusal, was_merging)``. ``refusal`` is set only when a stale MERGE_HEAD
@@ -175,10 +212,12 @@ def _after_lost_race(
     source: str,
     start: str,
     provenance: object,
+    *,
+    may_retry: bool = True,
 ) -> tuple[G.GitResult, str, bool, object]:
-    """One bounded retry, with a fresh token and first observation for that new attempt."""
+    """One bounded retry, unless a standalone proof pinned the first target."""
     squash = False  # staged as no-ff --no-commit even for squash
-    if r.ok or was_merging is not False or not _lost_race(r.err or r.out):
+    if not may_retry or r.ok or was_merging is not False or not _lost_race(r.err or r.out):
         return r, start, False, provenance
     refusal = _put_back_refusal(tree, source, start, r, provenance=provenance)
     if refusal is not None:
@@ -412,7 +451,9 @@ def _finish_ff_only(tree: Path, r: G.GitResult, start: str, provenance: object) 
     return G.GitResult(0, updated.out or r.out, updated.err)
 
 
-def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResult:
+def _merge_here(
+    tree: Path, cfg: Config, source: str, message: str, *, expected_start: str = ""
+) -> G.GitResult:
     # NO blanket dirty check here. An earlier version refused whenever the primary had
     # any modified tracked file, on the stated grounds that "a merge would mix them
     # into the result". That premise is FALSE, and a probe says so: merging with an
@@ -431,10 +472,10 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
         # in SQUASH_MSG. The validated marker is dropped before the one-parent commit below.
         args += ["--no-ff", "--no-commit"]
     args += ["-m", message, source]
-    refusal, was_merging = _premerge(tree)
+    refusal, was_merging = _premerge(tree, expected_start)
     if refusal is not None:
         return refusal
-    start = head_sha(tree)  # what this attempt merges into; HEAD may move under it
+    start = expected_start or head_sha(tree)
     ff_only = cfg.worktree.merge_strategy == "ff-only" and bool(start)
     if ff_only:
         blocked = _ff_only_precheck(tree, source, start)
@@ -446,7 +487,7 @@ def _merge_here(tree: Path, cfg: Config, source: str, message: str) -> G.GitResu
     r = _merge_retrying_stash(tree, _merge_attempt_args(args, attempt), cfg)
     provenance = _observe_merge_attempt(tree, attempt, source, squash=squash)
     r, start, protected, provenance = _after_lost_race(
-        tree, args, cfg, r, was_merging, source, start, provenance
+        tree, args, cfg, r, was_merging, source, start, provenance, may_retry=not expected_start
     )
     finished = _finish_failed_merge(
         tree, source, r, was_merging, start, protected, provenance, squash=squash

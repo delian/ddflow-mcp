@@ -15,6 +15,7 @@ from ...infra import worktree as W
 from ...infra.log._lock import AppendLockTimeout
 from ...services import gates as GD
 from ...services import identity as ID
+from ...services import review as RV
 from ...services.completion import changed_paths
 from ...services.gates import measured as GR
 from ...services.gates import running as RUN
@@ -152,6 +153,27 @@ def _unknown_item(repo: Path, item: str, agent: str, gate: str) -> O.Outcome | N
     return O.failed("review", f"no such item {item!r}{gone}", id=item, gate=gate)
 
 
+def _review_gate_names(gate: str) -> list[str]:
+    return list(dict.fromkeys(name.strip() for name in gate.split(",") if name.strip())) or [gate]
+
+
+def review_gate_refusal(
+    repo: Path, item: str, gate: str, *, definitions: dict[str, GD.GateDef] | None = None
+) -> O.Outcome | None:
+    """Validate all names before reviewing, recording a cancellation, or launching a job."""
+    if definitions is None:
+        definitions = GD.load_gates(repo, Config.load(repo))
+    undeclared = [name for name in _review_gate_names(gate) if name not in definitions]
+    if not undeclared:
+        return None
+    # A reviewer can name a custom gate without a separate [gate.*] block.
+    routed = {name for reviewer in RV.load_reviewers(repo) for name in reviewer.gates}
+    for name in undeclared:
+        if name not in routed:
+            return O.refused("review", f"unknown review gate {name!r}", id=item, gate=name)
+    return None
+
+
 def _misplaced(repo, item, agent, gate, branch, commit, called_from, force, reason):
     """A refusal (B8b2dafcbf3) for a review of a finished item, or from the wrong tree."""
     if not item:
@@ -265,7 +287,6 @@ def _terminated(
     `_keep_reviewed_round` for why a delta never over a round this run already recorded
     (Bed9d75dd1c)."""
     repo, item = args["repo"], args["item"]
-    gate_names = [g.strip() for g in args["gate"].split(",") if g.strip()]
     fallback = (
         f"the review was terminated by {signame} before a reviewer finished: {_NOTHING_REVIEWED}"
     )
@@ -274,8 +295,10 @@ def _terminated(
     log, cfg, st = _load(repo, args["agent"])
     it = st.items.get(item) if item else None
     gates = GD.load_gates(repo, cfg)
-    if it is not None and gate_names:  # an id no item has is never recorded (B8d9e8108f8)
-        for g in gate_names:
+    if (refused := review_gate_refusal(repo, item, args["gate"], definitions=gates)) is not None:
+        return refused
+    if it is not None:  # an id no item has is never recorded (B8d9e8108f8)
+        for g in _review_gate_names(args["gate"]):
             rec = it.gates.get(g) if it else None
             if rec and rec.outcome and clock.epoch(rec.at) >= clock.epoch(started_at):
                 kept.append(f"{g} = {rec.outcome}")  # this run already recorded it

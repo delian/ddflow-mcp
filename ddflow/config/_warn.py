@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
 from ..config_sections import _compat as CV
 from ._tree import _CODE_TREE
@@ -65,6 +66,23 @@ def _warn_unknown(
         f"{'. It sets '.join(what)}. (This ddflow: {_CODE_TREE}.) The config is newer "
         f"than this code: {fix} (or, if it is a typo, fix it; `ddflow doctor` lists each)."
     )
+
+
+def _dropped_list_entries(below: Any, value: Any) -> list[Any] | None:
+    """Entries ``value`` (a later layer's list) dropped that ``below`` (the accumulated,
+    higher layer's list) held: the entries whose set the lower layer replaced out of
+    existence (D-config-layer-order: lists replace). ``None`` when there is no list
+    replacement or nothing was dropped. Duplicates are dropped (``==``-based, so the
+    elements need not be hashable, and they are not always strings: `docs.extract` is
+    `list[dict]`)."""
+    if not isinstance(below, list) or not isinstance(value, list) or not below:
+        return None
+    dropped: list[Any] = []
+    for entry in below:
+        if entry in dropped or entry in value:
+            continue
+        dropped.append(entry)
+    return dropped or None
 
 
 def _warn_dropped(notes: list[str], root: Path) -> None:

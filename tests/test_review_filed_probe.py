@@ -9,6 +9,7 @@ counts only in the explicit `filed as <id>` form.
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -106,6 +107,24 @@ def test_filed_as_an_open_task_is_a_filing(repo, tmp_path):
     _passed_over_it(repo)
     assert BLOCKER not in _complete(repo)[1]
     assert HELD not in _status(repo)
+
+
+def test_failed_review_status_tracks_live_filing(repo, tmp_path):
+    _setup(repo, tmp_path)
+    _confirmed(repo, probe="filed as T7")
+    before = json.loads(_cli(repo, "--json", "gate", "status", "T1"))
+    assert "critic" in before["blocked_by"]
+
+    _task(repo, "T7")
+    filed = json.loads(_cli(repo, "--json", "gate", "status", "T1"))
+    assert dict(filed["rows"])["critic"] == "failed"
+    assert "critic" in filed["done"]
+    assert "critic" not in filed["blocked_by"]
+
+    _cli(repo, "remove", "T7", "--reason", "filed by mistake")
+    removed = json.loads(_cli(repo, "--json", "gate", "status", "T1"))
+    assert "critic" in removed["blocked_by"]
+    assert "critic" not in removed["done"]
 
 
 def _bug(repo: Path, summary: str) -> str:

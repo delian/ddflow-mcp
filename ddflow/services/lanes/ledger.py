@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
+import ddflow.services.lanes.foreign_ids as FI
 import ddflow.services.lanes.states as S
 
 from ...config import Config
@@ -19,6 +20,8 @@ from ...core.records import Item, State
 from ...core.schedule import Plan
 from .. import waiting as WG
 from ..gates import pipeline_for, required_gates
+from .chain_records import ADVANCED, ASSIGNED, Assignment, ChainLedger
+from .chain_records import ENDED as CHAIN_ENDED
 from .ended import CLASSES, UNCHECKED, ends_by_lane_item, move_for
 from .safe import safe
 
@@ -82,9 +85,16 @@ class Lane:
     #: "no claim made: ..." for a stopped lane whose last words say work is still running
     #: and for which no live pid is recorded (rule r-never-trust-reports); "" otherwise.
     claim: str = ""
+    assignment: Assignment | None = None
+    #: Handles other systems gave the lane (CP-foreign-ids): data, shown through `safe` only.
+    foreign_ids: tuple[FI.ForeignId, ...] = ()
 
     def as_dict(self, now: float) -> dict[str, Any]:
         d = asdict(self)
+        d.pop("assignment")
+        d["foreign_ids"] = [f.display() for f in self.foreign_ids]
+        if self.assignment is not None:
+            d.update(self.assignment.display())
         d["stalls"] = [s.as_dict() for s in self.stalls]
         d["ready"] = list(self.ready)
         d["waits"] = list(self.waits)
@@ -126,9 +136,11 @@ def _note_lane_end(facts: dict[str, _Facts], e: Event) -> None:
 
 
 def _note_activity(f: _Facts, e: Event) -> None:
-    """Keep the newest live-session/lane activity as a boundary for stale end records. Later
-    item completion, merge and release bookkeeping does not erase a still-live ownership epoch."""
-    if e.kind not in ("session.ended", "lane.ended") and e.kind.startswith(("session.", "lane.")):
+    """Use live operations as the boundary for stale end records. Queue and chain bookkeeping
+    keep the existing ownership epoch, including a supervisor's recorded end."""
+    if e.kind in ("session.ended", "lane.ended", ASSIGNED, ADVANCED, CHAIN_ENDED, FI.KIND):
+        return
+    if e.kind.startswith(("session.", "lane.")):
         f.activity_ts = max(f.activity_ts, e.ts)
 
 
@@ -508,7 +520,20 @@ def build(
     ends = ends_by_lane_item(events)
     lanes = []
     wait_rows: list[dict[str, Any]] | None = None
-    for name, f in _scan(events).items():
+    facts = _scan(events)
+    assignments = ChainLedger.from_events(events).by_lane if cfg.lanes.chain_ledger else {}
+    for name, assignment in assignments.items():
+        fact = facts.setdefault(name, _Facts())
+        fact.lane = True
+        if assignment.assigned_at > fact.last_ts:
+            fact.last_ts, fact.last_kind = assignment.assigned_at, ASSIGNED
+    foreign = FI.ledger(events, cfg.lanes.foreign_ids_max)
+    for name, ids in foreign.items():
+        fact = facts.setdefault(name, _Facts())
+        fact.lane = True
+        if ids[-1].at > fact.last_ts:
+            fact.last_ts, fact.last_kind = ids[-1].at, FI.KIND
+    for name, f in facts.items():
         if not f.lane:
             continue
         held = _held(st, name)
@@ -520,6 +545,9 @@ def build(
             end = ends.get(name, {}).get(displayed_item)
             lane = _lane(name, f, st, cfg, now, plan, mid_gates, end)
             matches = _proven_run_end(f, end, lane.item, include_unchecked=True)
+            lane = replace(
+                lane, assignment=assignments.get(name), foreign_ids=foreign.get(name, ())
+            )
             lanes.append(_with_waits(_with_end(lane, end, matches), wait_rows))
     return with_no_claim(sorted(lanes, key=lambda ln: ln.name), st, cfg, probe)
 

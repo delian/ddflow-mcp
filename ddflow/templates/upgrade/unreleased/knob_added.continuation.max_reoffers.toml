@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "continuation.max_reoffers"
+new = "2"
+why = "A session that does not take an offered item must not be re-offered it after every answer."
+effect = "how many times the same ready item is offered to a session before the offer is parked for it; a park survives the operator speaking."
+impact = "additive"

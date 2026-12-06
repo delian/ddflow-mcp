@@ -202,13 +202,215 @@ def test_a_leaf_that_becomes_a_directory_before_its_unlink_is_not_removed(tmp_pa
     root = tmp_path / "lane"
     root.mkdir()
     fsio.write_beneath(root, REL, b"x", mode=0o400)
-    real_unlink = os.unlink
+    real_stat = os.stat
+    swapped = {"done": False}
 
-    def swapped(path, *a, **kw):  # the stat saw a file; by the unlink it is a directory
-        if Path(str(path)).name == REL.name and kw.get("dir_fd") is not None:
-            raise IsADirectoryError(21, "Is a directory")
-        return real_unlink(path, *a, **kw)
+    def racing_stat(path, *a, **kw):  # the stat saw a file; before removal it becomes a directory
+        res = real_stat(path, *a, **kw)
+        if (
+            not swapped["done"]
+            and Path(str(path)).name == REL.name
+            and kw.get("dir_fd") is not None
+        ):
+            swapped["done"] = True
+            (root / REL).chmod(0o600)
+            (root / REL).unlink()
+            (root / REL).mkdir()
+        return res
 
-    monkeypatch.setattr(os, "unlink", swapped)
+    monkeypatch.setattr(os, "stat", racing_stat)
     with pytest.raises(fsio.NotRemoved):
         fsio.unlink_beneath(root, REL)
+    monkeypatch.undo()
+    assert (root / REL).is_dir()
+
+
+def test_a_leaf_swapped_for_a_fifo_before_unlink_is_not_removed(tmp_path, real_home, monkeypatch):
+    import stat as st
+
+    lane = tmp_path / "lane"
+    private = lane / "p"
+    AU.place(lane, private, ("~/" + str(REL),), real_home)
+    real_stat = os.stat
+    swapped = {"done": False}
+
+    def racing_stat(path, *a, **kw):
+        res = real_stat(path, *a, **kw)
+        if (
+            not swapped["done"]
+            and Path(str(path)).name == REL.name
+            and kw.get("dir_fd") is not None
+        ):
+            swapped["done"] = True
+            (lane / REL).chmod(0o600)
+            (lane / REL).unlink()
+            os.mkfifo(lane / REL)
+        return res
+
+    monkeypatch.setattr(os, "stat", racing_stat)
+    with pytest.raises(AU.AuthError, match="not removed"):
+        AU.remove(lane, private)
+    monkeypatch.undo()
+    assert st.S_ISFIFO((lane / REL).stat(follow_symlinks=False).st_mode)
+    assert str(REL) in (private / AU.MANIFEST).read_text()
+
+
+def test_a_leaf_swapped_for_a_socket_before_unlink_is_not_removed(tmp_path, monkeypatch):
+    import socket
+    import stat as st
+
+    root = tmp_path / "lane"
+    root.mkdir()
+    fsio.write_beneath(root, REL, b"x", mode=0o400)
+    real_stat = os.stat
+    swapped = {"done": False}
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+
+    def racing_stat(path, *a, **kw):
+        res = real_stat(path, *a, **kw)
+        if (
+            not swapped["done"]
+            and Path(str(path)).name == REL.name
+            and kw.get("dir_fd") is not None
+        ):
+            swapped["done"] = True
+            (root / REL).chmod(0o600)
+            (root / REL).unlink()
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(root / REL.parent)
+                sock.bind(REL.name)
+            finally:
+                os.chdir(old_cwd)
+        return res
+
+    try:
+        monkeypatch.setattr(os, "stat", racing_stat)
+        with pytest.raises(fsio.NotRemoved):
+            fsio.unlink_beneath(root, REL)
+        monkeypatch.undo()
+        assert st.S_ISSOCK((root / REL).stat(follow_symlinks=False).st_mode)
+    finally:
+        sock.close()
+
+
+def test_unlink_beneath_handles_long_filename_and_non_replacing_restore(tmp_path, monkeypatch):
+    root = tmp_path / "lane"
+    root.mkdir()
+    long_name = "x" * 240
+    (root / long_name).write_bytes(b"ok")
+    assert fsio.unlink_beneath(root, long_name) is True
+    assert not (root / long_name).exists()
+
+    # If a writer publishes a fresh file while a swapped FIFO is in quarantine, restore must not overwrite it.
+    (root / ".claude").mkdir(exist_ok=True)
+    fsio.write_beneath(root, REL, b"old", mode=0o400)
+    real_stat = os.stat
+    stage = {"n": 0}
+
+    def racing_stat(path, *a, **kw):
+        res = real_stat(path, *a, **kw)
+        if Path(str(path)).name == REL.name and kw.get("dir_fd") is not None:
+            stage["n"] += 1
+            if stage["n"] == 1:
+                (root / REL).chmod(0o600)
+                (root / REL).unlink()
+                os.mkfifo(root / REL)
+            elif stage["n"] == 2:
+                (root / REL).write_bytes(b"fresh")
+        return res
+
+    monkeypatch.setattr(os, "stat", racing_stat)
+    with pytest.raises(fsio.NotRemoved):
+        fsio.unlink_beneath(root, REL)
+    monkeypatch.undo()
+    assert (root / REL).read_bytes() == b"fresh"
+
+
+def test_directory_restore_does_not_overwrite_concurrent_directory(tmp_path, monkeypatch):
+    root = tmp_path / "lane"
+    (root / ".claude").mkdir(parents=True)
+    fsio.write_beneath(root, REL, b"old", mode=0o400)
+    real_stat = os.stat
+    stage = {"n": 0}
+
+    def racing_stat(path, *a, **kw):
+        res = real_stat(path, *a, **kw)
+        if Path(str(path)).name == REL.name and kw.get("dir_fd") is not None:
+            stage["n"] += 1
+            if stage["n"] == 1:
+                (root / REL).chmod(0o600)
+                (root / REL).unlink()
+                (root / REL).mkdir()
+                ((root / REL) / "quarantined").write_text("q")
+            elif stage["n"] == 2:
+                (root / REL).mkdir()
+        return res
+
+    monkeypatch.setattr(os, "stat", racing_stat)
+    with pytest.raises(fsio.NotRemoved):
+        fsio.unlink_beneath(root, REL)
+    monkeypatch.undo()
+    assert (root / REL).is_dir() and not ((root / REL) / "quarantined").exists()
+
+    # Without renameat2 (_LIBC=None), directory restore leaves the entry in quarantine rather than
+    # risking a replacing os.rename over a concurrent entry.
+    import shutil
+
+    shutil.rmtree(root / REL)
+    fsio.write_beneath(root, REL, b"old", mode=0o400)
+    stage["n"] = 0
+    monkeypatch.setattr(fsio, "_LIBC", None)
+    monkeypatch.setattr(os, "stat", racing_stat)
+    with pytest.raises(fsio.NotRemoved) as exc_info:
+        fsio.unlink_beneath(root, REL)
+    monkeypatch.undo()
+    assert exc_info.value.quarantined_in is not None
+    assert (root / REL).is_dir() and not ((root / REL) / "quarantined").exists()
+    assert (
+        (root / REL.parent / exc_info.value.quarantined_in / REL.name) / "quarantined"
+    ).read_text() == "q"
+
+
+def test_unlink_beneath_succeeds_under_restrictive_umask(tmp_path):
+    root = tmp_path / "lane"
+    (root / REL.parent).mkdir(parents=True)
+    fsio.write_beneath(root, REL, b"x", mode=0o400)
+    old = os.umask(0o777)
+    try:
+        assert fsio.unlink_beneath(root, REL) is True
+    finally:
+        os.umask(old)
+    assert not (root / REL).exists()
+
+
+def test_remove_records_quarantined_entry_when_restore_blocked_by_replacement(
+    tmp_path, real_home, monkeypatch
+):
+    lane = tmp_path / "lane"
+    private = lane / "p"
+    AU.place(lane, private, ("~/" + str(REL),), real_home)
+    real_stat = os.stat
+    stage = {"n": 0}
+
+    def racing_stat(path, *a, **kw):
+        res = real_stat(path, *a, **kw)
+        if Path(str(path)).name == REL.name and kw.get("dir_fd") is not None:
+            stage["n"] += 1
+            if stage["n"] == 1:
+                (lane / REL).chmod(0o600)
+                (lane / REL).unlink()
+                os.mkfifo(lane / REL)
+            elif stage["n"] == 2:
+                (lane / REL).write_bytes(b"fresh")
+        return res
+
+    monkeypatch.setattr(os, "stat", racing_stat)
+    with pytest.raises(AU.AuthError, match=r"\.rm\."):
+        AU.remove(lane, private)
+    monkeypatch.undo()
+    assert (lane / REL).read_bytes() == b"fresh"
+    # Retry still sees the quarantined FIFO on the manifest and refuses to drop the manifest.
+    with pytest.raises(AU.AuthError, match=r"\.rm\."):
+        AU.remove(lane, private)
+    assert (private / AU.MANIFEST).exists()

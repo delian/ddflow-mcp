@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/config_sections/baseline.py:MAX_COUNT_PATTERNS" = 'Structural cap on the number of literal headline shapes checked for each failure comparison.'
+"ddflow/config_sections/baseline.py:MAX_COUNT_PATTERN_CHARS" = 'Structural cap on the size of one headline pattern accepted by the parser.'

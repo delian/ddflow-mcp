@@ -27,7 +27,7 @@ raw, a template's family would miss every ledger cell and look independent of it
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from ...config import Config
@@ -218,6 +218,7 @@ def pull_for(
     *,
     role: str = "author",
     author_family: str = "",
+    chain_step: tuple[str, str] | None = None,
 ) -> Answer:
     """What the idle lane ``name`` should take now."""
     if missing := gaps(src):
@@ -225,17 +226,27 @@ def pull_for(
     if held := slots.held():
         return Answer(HOLD, name, why=(held,))
     lane = lane_of(name, src)
-    d = score.pull(lane, items, world, w, role=role, author_family=author_family)
+    successor, explanation = chain_step or ("", "")
+    preferred = [item for item in items if item.id == successor] if successor else []
+    chosen_step = (
+        score.pull(lane, preferred, world, w, role=role, author_family=author_family)
+        if preferred
+        else None
+    )
+    d = chosen_step or score.pull(lane, items, world, w, role=role, author_family=author_family)
+    chain_reason = (explanation,) if explanation and (chosen_step or not successor) else ()
     if d is not None:
+        if chain_reason:
+            d = replace(d, reasons=chain_reason + d.reasons)
         return Answer(OFFER, name, d.item, note(d, bounds, role=role), d.reasons, d)
     if not items:
-        return Answer(NONE, name, why=("no item to offer",))
+        return Answer(NONE, name, why=(*chain_reason, "no item to offer"))
     rows = [
         f"{it.id}: "
         + "; ".join(score.refusals(it, lane, world, w, role=role, author_family=author_family))
         for it in sorted(items, key=lambda i: i.id)
     ]
-    return Answer(NONE, name, why=_bounded(rows, bounds))
+    return Answer(NONE, name, why=(*chain_reason, *_bounded(rows, bounds)))
 
 
 def place(

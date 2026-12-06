@@ -132,6 +132,9 @@ def test_plan_alias_and_view_family_share_the_same_contract(repo):
     assert code == 0, out + err
     body = json.loads(out)
     assert body["schema"] == "dispatch@2"
+    plain_code, plain_out, plain_err = run_cli(repo, "--json", "dispatch", agent="controller")
+    assert plain_code == 0, plain_out + plain_err
+    assert json.loads(plain_out) == body
 
     from ddflow.surfaces.mcp import Server
 

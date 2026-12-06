@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.full_suite_interval_s"
+new = "14400"
+why = "How often the deferred whole-suite run may start (0 turns the deferral off)."
+impact = "additive"

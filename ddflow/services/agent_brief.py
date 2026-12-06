@@ -18,12 +18,19 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from ..config import id_problem
 from . import prompts as P
 from .guidance import inject as GI
 from .guidance.resolve import GLOBS
 
 SECTION = re.compile(r"^<!--\s*section:\s*([a-z_]+)\s*-->[ \t]*\n?", re.M)
 AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+@dataclass(frozen=True)
+class Lesson:
+    id: str
+    line: str
 
 
 @dataclass
@@ -42,7 +49,7 @@ class Facts:
     note: str = ""
     extra: str = ""
     decisions: list[str] = field(default_factory=list)  # one fenced line each, ranked
-    lessons: list[str] = field(default_factory=list)
+    lessons: list[Lesson] = field(default_factory=list)
     rules: list[str] = field(default_factory=list)  # the rules charter, a line per rule
     decisions_all: int = 0  # how many decisions govern the item, shown or not
     lean_note: str = ""  # the closing line of a LEAN brief (services.launchbrief)
@@ -67,7 +74,7 @@ def _listing(title: str, lead: str, lines: list[str], cut: str) -> str:
     return "\n".join(out + (["", cut] if cut else []))
 
 
-def _variables(f: Facts, n_dec: int, n_les: int) -> dict[str, object]:
+def _variables(f: Facts, n_dec: int, n_les: int, lesson_note: str = "") -> dict[str, object]:
     cut = f"_{f.decisions_all - n_dec} more not shown: `ddflow decision applicable {f.item}`._"
     return {
         "agent": f.agent,
@@ -91,15 +98,14 @@ def _variables(f: Facts, n_dec: int, n_les: int) -> dict[str, object]:
         "lessons_text": _listing(
             "Lessons that bear on this task",
             "_Ranked against the task text._",
-            f.lessons[:n_les],
-            "",
+            [lesson.line for lesson in f.lessons[:n_les]],
+            lesson_note,
         ),
     }
 
 
-def _sections(tmpl, f: Facts, off: set[str], n_dec: int, n_les: int) -> dict[str, str]:
+def _sections(tmpl, off: set[str], variables: dict[str, object]) -> dict[str, str]:
     """Each section rendered, in template order; those switched off or empty are absent."""
-    variables = _variables(f, n_dec, n_les)
     out: dict[str, str] = {}
     for name, body in split(tmpl.text):
         if name in off:
@@ -116,6 +122,10 @@ def _nbytes(text: str) -> int:
     return len(text.encode("utf-8", "replace"))
 
 
+def _join_sections(sections: dict[str, str], lean_note: str) -> str:
+    return "\n\n".join([*sections.values(), *([lean_note] if lean_note else [])]) + "\n"
+
+
 def render(tmpl, f: Facts, *, off: set[str] | tuple[str, ...] = (), max_chars: int = 0) -> dict:
     """The brief: ``{"text", "sections", "decisions_shown", "lessons_shown", "over"}``.
 
@@ -123,23 +133,32 @@ def render(tmpl, f: Facts, *, off: set[str] | tuple[str, ...] = (), max_chars: i
 
     Over the ceiling the last lesson goes first, then the last decision; the rest is the
     standard text, which is never cut, so a ceiling below it is simply exceeded
-    (``over`` says so)."""
+    (``over`` says so). A lesson lookup uses any space left after trimming lessons."""
     off = set(off)
     n_dec, n_les = len(f.decisions), len(f.lessons)
     while True:
-        sections = _sections(tmpl, f, off, n_dec, n_les)
-        text = "\n\n".join([*sections.values(), *([f.lean_note] if f.lean_note else [])]) + "\n"
+        sections = _sections(tmpl, off, _variables(f, n_dec, n_les))
+        text = _join_sections(sections, f.lean_note)
         if not max_chars or _nbytes(text) <= max_chars or not (n_dec or n_les):
             break
         if n_les:
             n_les -= 1
         else:
             n_dec -= 1
+    if n_les < len(f.lessons) and "lessons" not in off:
+        omitted = f.lessons[n_les:]
+        lesson_id = next((lesson.id for lesson in omitted if not id_problem(lesson.id)), "")
+        hint = f" Run `ddflow lesson show {lesson_id}`." if lesson_id else ""
+        note = f"_{len(omitted)} omitted.{hint}_"
+        noted = _sections(tmpl, off, _variables(f, n_dec, n_les, lesson_note=note))
+        noted_text = _join_sections(noted, f.lean_note)
+        if _nbytes(noted_text) <= max_chars:
+            sections, text = noted, noted_text
     return {
         "text": text,
         "sections": sections,
         "decisions_shown": n_dec,
-        "lessons_shown": n_les,
+        "lessons_shown": sum(lesson.line in text for lesson in f.lessons[:n_les]),
         "over": bool(max_chars and _nbytes(text) > max_chars),
     }
 

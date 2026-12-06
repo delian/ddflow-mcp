@@ -278,7 +278,9 @@ def test_live_foreign_reservation_without_audit_stays_reserved(repo, sleeper):
     assert pending_state not in {"ours", "dead"}
 
     assert api._begin_tick(EventLog(repo, "controller"), stream) is None
-    assert pending.exists()
+    preserved = api.FS.read_json(pending)
+    assert preserved["reservation_id"] == "foreign-reservation"
+    assert preserved["tick_id"] == stream["tick_id"]
     assert not done.exists()
     assert not [ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.acted"]
 
@@ -437,11 +439,13 @@ def _expunge_audits_preserving_history(log):
 def test_growing_derived_markers_keep_valid_pause_and_done_evidence(repo):
     from ddflow.api import dispatch as api
 
-    log, fingerprint, _paused_path, done = _build_large_markers(repo)
+    log, fingerprint, paused_path, done = _build_large_markers(repo)
     result = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
 
     assert result.exit == 0
     assert result.data["fingerprint"] == fingerprint
+    assert paused_path.stat().st_size > api._PENDING_MAX_BYTES
+    assert api._pause_state(log) is False
     audits = [
         event
         for event in log.read_all()

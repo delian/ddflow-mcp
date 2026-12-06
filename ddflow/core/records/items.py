@@ -32,6 +32,7 @@ class Lease:
     #: Physical resources this lease holds (`gpu:4`, `vllm-fleet`). See
     #: `schedule.resource_shortfall`.
     resources: list[str] = field(default_factory=list)
+    complexity_estimate: dict[str, Any] = field(default_factory=dict, metadata={"omit_empty": True})
     #: Set when a `lease.expired` event was folded. The lease is KEPT so recovery can
     #: still see which worktree it pointed at.
     expired_at: str = ""
@@ -174,6 +175,7 @@ class Item:
     #: on an 8-GPU box. Counted against `[schedule] resources` capacities.
     resources: list[str] = field(default_factory=list)
     body: str = ""
+    estimate_lines: int | None = field(default=None, metadata={"omit_empty": True})
     tags: list[str] = field(default_factory=list)
     priority: int = 100
     state: str = OPEN

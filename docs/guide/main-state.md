@@ -63,9 +63,17 @@ red test also uses is not by itself a reason to hold.
 infrastructure, an unknown file type, an unreadable import graph) the named tests run first and then
 the whole suite, the command as written, on the same merged tree, queued for the host's suite slot
 and under its worker limit. It passes when every failure is one already red on the target. A known
-red test that is among the named tests covers the change: whether the change causes it cannot be
-told, so the merge is held and says so. A new failure, a failure that cannot be named, a suite that
+red test that the change owns or reaches covers it: whether the change causes it cannot be told, so
+the merge is held and says so. A new failure, a failure that cannot be named, a suite that
 stops at its first failure, times out, is partial or could not run holds too.
+
+**A red that does not cover the change does not hold** (D-promiscuous-tolerate-main-red-2026-12-02).
+A failing named test is tolerated, and recorded as `tolerated` in the proof, when it is red on the
+target with the same failure text (the digest the target's suite record keeps; a record or run with
+no text compares nothing and does not claim a new failure) and it is neither a test the change adds
+or modifies nor one that reaches the change: a changed, declared or directly or doubly imported
+test. An always-run guard and a pick by a shared string are named, but they do not reach the
+change, so such a guard red on main with the same failure no longer blocks every merge.
 
 The merge is also held when a test of the change fails, when a changed code file has no covering
 test, when the command is unset or does not run pytest, and when a run is unavailable, times out, is

@@ -1,0 +1,6 @@
+[exempt]
+"ddflow/core/complexity.py:_MAX_COEFFICIENT" = "Input schema bound for finite ridge coefficients. Every coefficient within the domain is configurable."
+"ddflow/core/complexity.py:_MIN_MARGIN" = "Positive lower schema bound keeps the saturation calculation in the finite floating-point range."
+"ddflow/core/complexity.py:_MAX_MARGIN" = "Upper schema bound for finite planning multipliers. Projects choose the multiplier within this domain."
+"ddflow/core/complexity.py:_MAX_TERMS" = "Input schema bound limits the work to evaluate each configurable word table."
+"ddflow/core/complexity.py:_MAX_PREDICTED_LINES" = "Automatic estimate output saturates before exponentiation can overflow."

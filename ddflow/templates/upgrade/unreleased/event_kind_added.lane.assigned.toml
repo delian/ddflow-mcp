@@ -1,0 +1,5 @@
+[[change]]
+kind = "event_kind_added"
+key = "lane.assigned"
+why = "Records the controller and ordered work assigned to a lane."
+impact = "additive"

@@ -58,6 +58,7 @@ def cmd_task_add(a, c: Ctx) -> int:
                 needs=a.needs or "",
                 globs=a.globs or "",
                 body=a.body or "",
+                estimate_lines=getattr(a, "estimate_lines", None),
                 tags=a.tags or "",
                 priority=a.priority,
                 line=a.line or "",

@@ -94,6 +94,7 @@ def outcome_table(ctx: Context, group_by: str) -> list[dict]:
     rows = []
     for name, c in sorted(groups.items()):
         total = sum(c.values())
+        ran = sum(c[v] for v in RAN)
         rows.append(
             {
                 "group": name,
@@ -103,7 +104,7 @@ def outcome_table(ctx: Context, group_by: str) -> list[dict]:
                 "failure_rate": rate(c["failed"], total, minimum),
                 "partial_rate": rate(c["partial"], total, minimum),
                 "skip_rate": rate(c["skipped"], total, minimum),
-                "unavailable_rate": rate(c["unavailable"], total, minimum),
+                "unavailable_rate": rate(c["unavailable"], ran, minimum),
             }
         )
     return rows

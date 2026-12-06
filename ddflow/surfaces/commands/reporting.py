@@ -314,6 +314,16 @@ def cmd_research_show(a, c: Ctx) -> int:
     return _show(a, c, only="research")
 
 
+def _show_worktree_and_estimate(c: Ctx, it, item_data: dict) -> None:
+    if it.worktree:
+        wt = R.worktree_path(c.repo, it.worktree)
+        print(f"  worktree {wt} [{it.branch}]{_stale_worktree_note(c, it, wt)}")
+    if plan := item_data.get("complexity_estimate"):
+        print(
+            f"  planning estimate {plan['lines']} changed lines ({plan['size']}, {plan['source']})"
+        )
+
+
 def _show(a, c: Ctx, only: str = "") -> int:  # noqa: C901 -- print dispatch, one branch per field
     out = A.show(c.repo, a.id, agent=c.requested_agent, history=bool(getattr(a, "history", False)))
     if out.exit == FAIL:
@@ -356,9 +366,7 @@ def _show(a, c: Ctx, only: str = "") -> int:  # noqa: C901 -- print dispatch, on
             f"  lease {it.lease.holder} ({it.lease.left_text(time.time(), c.cfg.lease.grace_s)}){held}"
             + taken_over_note(it)
         )
-    if it.worktree:
-        wt = R.worktree_path(c.repo, it.worktree)
-        print(f"  worktree {wt} [{it.branch}]{_stale_worktree_note(c, it, wt)}")
+    _show_worktree_and_estimate(c, it, out.data["item"])
     if it.body:
         print(f"\n{it.body}\n")
     print(out.data["_render"]["gate_status"].render())

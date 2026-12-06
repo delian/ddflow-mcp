@@ -1,8 +1,10 @@
-"""The `dispatch` command, declared once: the dispatcher's plan (DX-dispatch-plan).
+"""The `dispatch` command, declared once: the dispatcher's plan (DX-dispatch-plan) and, with
+`launch`, dispatch mode launch (P-agent-parity.dispatch-launch).
 
 `surfaces/parsers/` registers the command line half and `surfaces/tools/__init__.py`
 takes the MCP entry. Plan is read-only; tick writes a fingerprint-collapsed audit and
-pause/resume records a drain flag. It starts nothing (D-sched-no-daemon).
+pause/resume records a drain flag. It starts nothing unless `launch` runs under
+dispatch.mode=launch (D-sched-no-daemon, D-no-daemon-r2).
 """
 
 from __future__ import annotations
@@ -12,15 +14,18 @@ from ..registry import Command, Param, by_tool
 
 
 def _call(repo, a, agent):
-    """Import the read half lazily, inside the call (the api reaches jinja2)."""
-    from ...api.dispatch import dispatch
+    """Import the api half lazily, inside the call (the api reaches jinja2)."""
+    from ...api.dispatch_launch import route
 
     if a.get("pause") and a.get("resume"):
         reason = "Choose either pause or resume for one dispatch call."
         return refused("dispatch", reason, text=reason)
-    return dispatch(
+    return route(
         repo,
-        mode="tick" if a.get("tick") else "plan",
+        state=a.get("switch") or "",
+        launch_it=bool(a.get("launch")),
+        backend=a.get("backend") or "",
+        tick=bool(a.get("tick")),
         phase=a.get("phase") or "",
         item=a.get("item") or "",
         agent=agent,
@@ -47,11 +52,15 @@ COMMANDS: tuple[Command, ...] = (
         description=(
             "Return the bounded, actor-neutral dispatch@2 action stream: recover, complete, "
             "resume, verify, approve-relay, refill, park, wait and stop, each with a stable id, "
-            "mode, lane, item, evidence and exact CLI/MCP call. The control session performs "
-            "refill/resume; no daemon or native session-resume primitive is assumed. Reuse a "
-            "fingerprint with since to suppress unchanged actions. tick records at most one "
-            "dispatch.acted event per fingerprint; pause records a drain flag. Hard stop: "
-            ".ddflow/local/dispatch.stop. Never starts or claims an agent itself."
+            "mode, lane, item, evidence and exact CLI/MCP call. The ordered starts also retain "
+            "the free-slot plan, priority, lane, globs and legacy RESUME, YIELD or NUDGE moves. "
+            "Reuse a fingerprint with since to suppress unchanged actions. tick records at most "
+            "one dispatch.acted event per fingerprint; pause records a drain flag. The action "
+            "stream's hard stop is .ddflow/local/dispatch.stop. Without launch it never starts "
+            "or claims an agent. launch=true (operator-set dispatch.mode=launch, "
+            "dispatch.enabled, no kill file) starts at most dispatch.launch_max planned lanes "
+            "through the named lane backend, only from templates a person approved at their "
+            "current digest; switch=off|on|status is the launch kill switch."
         ),
         call=_call,
         payload=(
@@ -74,6 +83,15 @@ COMMANDS: tuple[Command, ...] = (
             "peers",
             "chains",
             "text",
+            "backend",
+            "started",
+            "skipped",
+            "held",
+            "launching",
+            "enabled",
+            "kill_file",
+            "kill_file_present",
+            "refused",
         ),
         render=_text,
         params=(
@@ -105,6 +123,25 @@ COMMANDS: tuple[Command, ...] = (
                 type="boolean",
                 help="Clear the recorded drain flag without resuming a native session.",
                 cli_help="clear the drain flag (no native session resumption is assumed)",
+            ),
+            Param(
+                "launch",
+                type="boolean",
+                help="Launch mode: START the planned lanes through the lane backend (dispatch.mode=launch, operator-set, approved templates only, kill switch, caps).",
+                cli_help="start the planned lanes through the lane backend (needs dispatch.mode=launch)",
+            ),
+            Param(
+                "backend",
+                help="With launch: the lane backend to start through (default dispatch.backend), any name in the backend registry.",
+                cli_help="with --launch: the lane backend (default dispatch.backend)",
+            ),
+            Param(
+                "switch",
+                help="The launch kill switch: off (stop launching at once), on, or status.",
+                cli_help="launch kill switch: `ddflow dispatch off|on|status`",
+                choices=("on", "off", "status"),
+                positional=True,
+                nargs="?",
             ),
             Param(
                 "phase",

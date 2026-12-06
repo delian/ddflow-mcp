@@ -41,6 +41,10 @@ class LocksConfig:
             "a write to a file another agent's lease covers is refused, not logged",
         ),
     )
+    write_tools: list[str] = knob(
+        factory=list,
+        doc="Additional exact tool names whose file-path arguments go through the pre-tool lease check, such as project-provided file writers. Built-in classifications still apply. For project hooks with a matcher, pick up new names with `ddflow hooks install --harness <name>`. Private lane matchers read the names when the lane starts. Hooks that receive every tool call read the setting on each call. Set by file, `ddflow config locks.write_tools`, DDFLOW_LOCKS_WRITE_TOOLS or MCP.",
+    )
     acquire: str = knob(
         "declared",
         doc="How a claim takes its leases (D-lock-lifecycle-answers / DX-lease-lazy-acquire): 'declared' (today) acquires the whole declaring globs as exclusive leases at claim and refuses on prefix overlap; 'lazy' records the globs as ADVISORY intent only and the pre-edit hook acquires a lease on the EXACT files at first write, when the file is free (shared and new-file globs stay exempt), queuing or refusing with the holder named when not. The exact files are released when the item merges or the lease lapses. Change it for the project (`ddflow config locks.acquire ...`), for this machine (add --local), per run (DDFLOW_LOCKS_ACQUIRE), or over MCP with `ddflow_configure`; an organisation locks it in its shared config.",

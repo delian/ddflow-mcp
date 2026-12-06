@@ -51,13 +51,18 @@ def pre_merge_blockers(
     the refusal arrives after the merge, when it can no longer stop anything. So the
     verdict is computed as if the merge gate had passed, and anything left is a reason
     not to ask anyone yet. A branch not merged yet is no such reason: the request is what
-    merges it.
+    merges it. Likewise a fix task's still-open bug: it closes with the task once the fix
+    has landed (`--regression-test`, checked then), and the request is what lands it.
     """
     hypo = copy.deepcopy(st)
     it = hypo.items[item_id]
     it.gates["merge"] = GateRecord(gate="merge", outcome="passed")
     blockers = CM.verdict(hypo, cfg, item_id, repo=repo, model=model).blockers
-    return [b for b in blockers if CM.UNMERGED_BLOCKER not in b]
+    return [
+        b
+        for b in blockers
+        if CM.UNMERGED_BLOCKER not in b and not b.startswith(CM.OPEN_BUG_BLOCKER)
+    ]
 
 
 def pr_body(

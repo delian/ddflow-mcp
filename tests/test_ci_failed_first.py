@@ -90,15 +90,22 @@ def test_default_order_reports_the_failure_at_its_position(tmp_path):
 
 def test_the_rerun_with_the_ids_runs_the_failing_test_first(tmp_path):
     root = _suite(tmp_path)
+    # Control just the plugin's clock in the child pytest process. Collection and
+    # process scheduling can take several seconds even when the order is correct.
+    (root / "conftest.py").write_text(
+        "from types import SimpleNamespace\n"
+        "import ddflow_failed_first\n\n"
+        "timestamps = iter((10.0, 13.0))\n"
+        "ddflow_failed_first.time = SimpleNamespace(time=lambda: next(timestamps))\n"
+    )
     with FF.session(FF.Plan(ids=("test_many.py::test_37",)), parent_env=_env({})) as sess:
         ran = _pytest(root, sess.env)
         found = sess.outcome()
     assert ran[0] == "test_many.py::test_37"
     assert sorted(ran) == sorted(f"test_many.py::test_{i:02d}" for i in range(1, 41))
     assert found["ran_failed_first"] == ["test_many.py::test_37"]  # noted by the plugin itself
-    # the failure is reported before the second test could have finished: far below the 3.7 s
-    # the default order needs, and below the time of test 1 plus 2 s
-    assert found["first_failure_at_s"] < SLOW + 2.0
+    assert found["first_failure_id"] == "test_many.py::test_37"
+    assert found["first_failure_at_s"] == 3.0
 
 
 def test_tests_of_touched_files_come_after_the_failed_ids_and_before_the_rest(tmp_path):

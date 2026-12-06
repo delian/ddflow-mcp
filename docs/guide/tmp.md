@@ -35,6 +35,10 @@ one folder per lane, and never in the system temp directory unless you opt in.
 | `tmp.tests_in_project` | `true` | the test command of a gate or ci run (pytest's `tmp_path`, xdist workers) makes its temp files in the lane folder |
 | `tmp.pytest_keep` | `1` | pytest run directories that stay after a run, newest first (a green run's is always removed at once; 0 removes a red run's too) |
 | `tmp.keep_failed_hours` | `24` | hours a red run's directory is kept, within those slots |
+| `tmp.spill_env` | `[]` | extra variables a lane child gets set to its lane folder, for a harness that spills tool output through its own variable |
+| `tmp.spill_unrelocatable` | `[]` | harness ids known to spill outside the lane folder; a lane for one launches with a "not isolated" note |
+| `tmp.spill_globs` | `["*tool-output*"]` | spill file and folder names in the lane folder that `spill_max_bytes` bounds |
+| `tmp.spill_max_bytes` | `1073741824` | most bytes of spill files per lane; the oldest go at the next launch, ci or gate run |
 
 ## What a test run leaves
 

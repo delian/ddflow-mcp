@@ -1,0 +1,9 @@
+# Event kinds owned by the lane foreign ids: handles another system gave a lane.
+
+[[kind]]
+name = "lane.foreign_id"
+doc = "A handle another system gave a lane (a control plane agent id, a harness or native session id, a terminal handle, a tmux target), recorded with the backend that owns it."
+fields = { backend = ["str"], kind = ["str"], value = ["str"] }
+text = ["value"]
+lookup = { backend = "the lane backend that owns the handle: a plain token", kind = "what the handle names: a plain token" }
+exempt = "a recorded handle from another system: two plain tokens and one redacted opaque value, checked on write and on read"

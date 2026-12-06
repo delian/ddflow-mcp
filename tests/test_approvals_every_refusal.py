@@ -44,6 +44,39 @@ def _ask_id(text: str) -> str:
     return found.group(1)
 
 
+def test_pins_json_refusal_exposes_pending_approval_without_running_recipe(repo):
+    run_cli(repo, "init")
+    command = ["{python}", "-c", "from pathlib import Path\nPath('recipe-ran').touch()"]
+    recipe = json.dumps(command)
+    (repo / ".ddflow" / "pins.toml").write_text(
+        '[[pin]]\nname = "fixture-pin"\nfiles = ["README.md"]\n'
+        f"check = {recipe}\nregen = {recipe}\n"
+    )
+
+    code, out, err = run_cli(
+        repo,
+        "--json",
+        "pins",
+        "regenerate",
+        "--only",
+        "fixture-pin",
+        "--approval",
+        "request",
+        agent="bot",
+    )
+
+    assert code == 3 and not err, (out, err)
+    payload = json.loads(out)
+    assert payload["schema"] == "pins@1"
+    refusal = payload["refusal"]
+    assert (refusal["exit"], refusal["outcome"]) == (3, "refused")
+    ask_id = _ask_id(refusal["reason"])
+    rows = asks_of(fold(EventLog(repo, "probe").read_all(), strict=False))
+    assert rows[ask_id]["verb"] == "pins.regenerate"
+    assert rows[ask_id]["digest"]
+    assert not (repo / "recipe-ran").exists()
+
+
 def test_a_pending_request_lists_its_digest_and_answer_form(repo):
     run_cli(repo, "init")
     filed = _file(repo)

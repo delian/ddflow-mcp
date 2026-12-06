@@ -23,6 +23,18 @@ BISECT_DEFAULT_GLOB = "tests/**/test_*.py"
 def _bisect_text(out, a) -> str:
     """`bisect`'s report: the polluters, or why there is nothing to report, then each run."""
     d = out.data
+    if d.get("mode") == "members":
+        return "\n".join(
+            [
+                f"victim: {d['victim']}",
+                f"changes in the range: {d['candidates'] if d['candidates'] >= 0 else 'unknown'} ({d['probes']} probe run(s))",
+                f"{d['state']}: {d['summary']}",
+                *(f"  culprit: {n}" for n in d["polluters"]),
+                *(f"  context (adds the failing test): {n}" for n in d["context"]),
+                *(f"  cleared: {n}" for n in d["cleared"]),
+                *(f"  suspect: {n}" for n in d["suspects"]),
+            ]
+        )
     lines = [f"victim: {d['victim']}", f"candidates before it: {d['candidates']}", ""]
     if d["state"] == "found":
         lines.append("Run before the victim, these make it fail (remove any one and it passes):")
@@ -351,15 +363,34 @@ COMMANDS: tuple[Command, ...] = (
                 default=200,
                 cli_help="stop after this many runs",
             ),
+            Param(
+                "members",
+                cli_only=True,
+                default="",
+                cli_help="BASE..HEAD: which change in that range makes the test(s) fail (comma-separated ids)",
+            ),
         ),
         tool_order=("victim", "cmd", "candidates", "timeout"),
         flag_exempt={
             "--glob": "where candidates come from stays the default tests/**/test_*.py over MCP; an agent names `candidates` when the suite lives elsewhere (tools/list byte budget)",
             "--repeat": "re-running each probe is a terminal-side choice for a flaky pollution (tools/list byte budget)",
             "--max-runs": "the run budget is the operator's, set at a terminal; the default 200 bounds an agent's call (tools/list byte budget)",
+            "--members": "the member search runs tests per subset for minutes and is started by ddflow itself or at a terminal (tools/list byte budget)",
         },
         call=lambda repo, a, agent: _bisect(repo, a),
-        payload=("state", "victim", "polluters", "candidates", "summary", "runs"),
+        payload=(
+            "state",
+            "victim",
+            "polluters",
+            "candidates",
+            "summary",
+            "runs",
+            "mode",
+            "cleared",
+            "suspects",
+            "context",
+            "probes",
+        ),
         render=_bisect_text,
     ),
     Command(
@@ -461,9 +492,9 @@ COMMANDS: tuple[Command, ...] = (
                 positional=True,
                 nargs="?",
                 default="status",
-                choices=("run", "status", "record", "failed-first", "log"),
+                choices=("run", "status", "record", "failed-first", "log", "deferred"),
                 cli_only=True,
-                cli_help="run: check the merge result; status (default): what would run, and whether it can; failed-first: the tests the next run of the item puts first; log: the newest kept full-output logs of the item",
+                cli_help="run: check the merge result; status (default): what would run, and whether it can; failed-first: the tests the next run of the item puts first; log: the newest kept full-output logs of the item; deferred: the merges awaiting the scheduled whole-suite run (--run runs it now)",
             ),
             Param(
                 "ref",
@@ -516,17 +547,28 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="run: seconds this run may take instead of [ci].timeout_s (at most [gates].max_run_timeout_s)",
             ),
             Param(
+                "run",
+                type="boolean",
+                cli_only=True,
+                cli_help="deferred: run the scheduled whole-suite run now instead of only listing what awaits it",
+            ),
+            Param(
                 "list_guards",
                 type="boolean",
                 cli_only=True,
                 cli_help="print the guard tier a selected run takes for every item: each test file, what it cost, why it is in, and what the budget left out",
             ),
-            Param("action", help="run | status (default) | failed-first | log.", mcp_only=True),
+            Param(
+                "action",
+                help="run | status (default) | failed-first | log | deferred (full runs the deferred suite now).",
+                mcp_only=True,
+            ),
         ),
         tool_order=("action", "ref", "base", "command", "full", "timeout"),
         flag_exempt={
             "--stage": "`ci record` is for the pre-push hook script, which has a shell and no MCP session",
             "--result": "`ci record`: see --stage",
+            "--run": "`ci deferred`: over MCP the same run is action=deferred with full=true",
             "--report": "`ci record`: see --stage",
             "--sha": "`ci record`: see --stage",
             "--list-guards": "the guard tier is read at a terminal (tools/list byte budget); an agent reads `guard_tier` in the ci gate evidence",

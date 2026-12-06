@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.http_max_children"
+new = '32'
+why = "CP-backend-opencode: Most child sessions stop and unblock walk and abort."
+impact = "additive"

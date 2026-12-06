@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.http_allow_remote"
+new = 'false'
+why = "CP-backend-opencode: Allow the http-session backend a non-loopback address; off by default."
+impact = "additive"

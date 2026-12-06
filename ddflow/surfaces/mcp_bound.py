@@ -315,9 +315,11 @@ def bound_decisions(body: Any, args: dict[str, Any]) -> tuple[Any, str | None]:
 def bound_recall(body: Any, args: dict[str, Any]) -> tuple[Any, str | None]:
     """`ddflow_recall`: each hit's id, kind, headline and body -- not the raw record. The
     budget (`max_chars`, default 4000) is enforced once, in the API's context pack, so what
-    arrives here is already within it; the outcome's reason says what that left out."""
+    arrives here is already within it. Item recall has separate lists of record IDs."""
     if not isinstance(body, dict):
         return body, None
+    if args.get("item"):
+        return {key: body[key] for key in ("shown", "left_out") if key in body}, None
     out = {
         k: [{f: v for f, v in hit.items() if f != "raw"} for hit in hits]
         for k, hits in body.items()

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
+from ...adapters import git as GIT
 from ...config import csv_list
 from ...core import outcome as O
+from ...core.redact_errors import FAILED_MARKER
 from ...services import eventcommit as EC
 from ...services import handoff_pack as HP
 from ...services import inbox as IB
@@ -258,6 +261,193 @@ def session_adopt_orphans(repo: Path, *, agent: str = "") -> O.Outcome:
 
     log, _cfg, _st = _load(repo, agent)
     return O.ok("session.adopted", adopted=S.adopt_orphans(log))
+
+
+def _event_shards(log, event_id: str) -> list[Path]:
+    found: list[Path] = []
+    for shard in log.shards():
+        lines = shard.read_text(encoding="utf-8").splitlines()
+        for raw in lines:
+            try:
+                if json.loads(raw).get("id") == event_id:
+                    found.append(shard)
+                    break
+            except (ValueError, TypeError, AttributeError):
+                continue
+    return found
+
+
+def _has_event_id(text: str, event_id: str) -> bool:
+    for raw in text.splitlines():
+        try:
+            if json.loads(raw).get("id") == event_id:
+                return True
+        except (ValueError, TypeError, AttributeError):
+            continue
+    return False
+
+
+def _head_commit_state(toplevel: Path, rel: str, event_id: str) -> str:
+    head = GIT.run(toplevel, "rev-parse", "--verify", "HEAD")
+    if not head.ok:
+        err = (head.err or "").lower()
+        return (
+            "uncommitted"
+            if ("needed a single revision" in err or "unknown revision" in err)
+            else "unknown"
+        )
+    res = GIT.run(toplevel, "show", f"HEAD:{rel}")
+    if res.ok:
+        return "committed" if _has_event_id(res.text(), event_id) else "uncommitted"
+    err = (res.err or "").lower()
+    return "uncommitted" if ("does not exist" in err or "not in 'head'" in err) else "unknown"
+
+
+def _index_commit_state(toplevel: Path, rel: str, event_id: str) -> str:
+    ls = GIT.run(toplevel, "ls-files", "--error-unmatch", rel)
+    if not ls.ok:
+        err = (ls.err or "").lower()
+        return "uncommitted" if "did not match any file" in err else "unknown"
+    idx = GIT.run(toplevel, "show", f":{rel}")
+    if not idx.ok:
+        return "unknown"
+    return "staged" if _has_event_id(idx.text(), event_id) else "uncommitted"
+
+
+def _history_commit_state(toplevel: Path, rel: str, event_id: str) -> str:
+    hist = GIT.run(toplevel, "log", "-n", "1", "--all", "-S", event_id, "--format=%H", "--", rel)
+    if hist.ok:
+        return "committed" if hist.text().strip() else "uncommitted"
+    err = (hist.err or "").lower()
+    if "does not have any commits yet" in err or "bad default revision" in err:
+        return "uncommitted"
+    return "unknown"
+
+
+def _commit_state(root: Path, shard: Path, event_id: str, *, with_history: bool = True) -> str:
+    """Return 'committed', 'staged', 'uncommitted', or 'unknown' (fail-closed)."""
+    top = GIT.run(root, "rev-parse", "--show-toplevel")
+    if not top.ok:
+        err = (top.err or "").lower()
+        return "uncommitted" if "not a git repository" in err else "unknown"
+    toplevel = Path(top.text().strip())
+    try:
+        rel = shard.resolve().relative_to(toplevel.resolve()).as_posix()
+    except ValueError:
+        return "unknown"
+    if with_history:
+        hist_state = _history_commit_state(toplevel, rel, event_id)
+        if hist_state != "uncommitted":
+            return hist_state
+    head_state = _head_commit_state(toplevel, rel, event_id)
+    if head_state != "uncommitted":
+        return head_state
+    return _index_commit_state(toplevel, rel, event_id)
+
+
+def _check_uncommitted_shards(
+    root: Path, shards: list[Path], event_id: str, *, with_history: bool
+) -> O.Outcome | None:
+    for shard in shards:
+        state = _commit_state(root, shard, event_id, with_history=with_history)
+        if state == "committed":
+            return O.refused(
+                "session.redacted",
+                f"event {event_id!r} is already committed to git history; redacting the "
+                "working copy will not remove it from git history (a person must scrub "
+                "history and rotate any secret)",
+                id=event_id,
+            )
+        if state == "staged":
+            return O.refused(
+                "session.redacted",
+                f"event {event_id!r} is staged in the git index; unstage the shard before "
+                "redacting so git commit cannot record the unredacted copy",
+                id=event_id,
+            )
+        if state != "uncommitted":
+            return O.failed(
+                "session.redacted",
+                f"cannot determine whether event {event_id!r} is committed to git history",
+                id=event_id,
+            )
+    return None
+
+
+def session_redact(
+    repo: Path,
+    event_id: str,
+    *,
+    field: str = "text",
+    reason: str = "",
+    agent: str = "",
+) -> O.Outcome:
+    """Redact one free-text field of an uncommitted event in place, keeping log validity."""
+
+    log, _cfg, _st = _load(repo, agent)
+    # Run the expensive git history probe outside the append lock, then re-verify index/HEAD under it.
+    try:
+        pre_shards = _event_shards(log, event_id)
+    except OSError as exc:
+        return O.failed(
+            "session.redacted", f"cannot verify shard history for {event_id!r}: {exc}", id=event_id
+        )
+    if pre_shards:
+        refusal = _check_uncommitted_shards(log.root, pre_shards, event_id, with_history=True)
+        if refusal is not None:
+            return refusal
+    with log.transaction():
+        ev = log._find_event(event_id)
+        if ev is None:
+            return O.failed("session.redacted", f"no event {event_id!r}", id=event_id)
+        if field not in ev.data:
+            return O.failed(
+                "session.redacted", f"no field {field!r} in event {event_id!r}", id=event_id
+            )
+        try:
+            shards = _event_shards(log, event_id)
+        except OSError as exc:
+            return O.failed(
+                "session.redacted",
+                f"cannot verify shard history for {event_id!r}: {exc}",
+                id=event_id,
+            )
+        if not shards:
+            return O.failed(
+                "session.redacted", f"no shard found for event {event_id!r}", id=event_id
+            )
+        refusal = _check_uncommitted_shards(log.root, shards, event_id, with_history=False)
+        if refusal is not None:
+            return refusal
+        redacted = None
+        for _ in range(len(shards)):
+            if log._find_event(event_id) is None:
+                break
+            _original, redacted = log.redact_event_text(event_id, field, FAILED_MARKER)
+        assert redacted is not None
+        refusal = _check_uncommitted_shards(log.root, shards, event_id, with_history=False)
+        if refusal is not None:
+            note_subject = ev.subject if ev.kind.startswith("session.") else ""
+            why = reason.strip() or "manual redaction"
+            log.append(
+                "session.note",
+                note_subject,
+                {"text": f"redacted event {redacted.id} ({field}): {why}", "item": ""},
+            )
+            return O.Outcome(
+                refusal.kind,
+                {**refusal.data, "redacted_id": redacted.id},
+                exit=refusal.exit,
+                reason=f"{refusal.reason} (working copy updated to {redacted.id})",
+            )
+        note_subject = ev.subject if ev.kind.startswith("session.") else ""
+        why = reason.strip() or "manual redaction"
+        log.append(
+            "session.note",
+            note_subject,
+            {"text": f"redacted event {redacted.id} ({field}): {why}", "item": ""},
+        )
+    return O.ok("session.redacted", id=redacted.id, original_id=event_id, field=field)
 
 
 def session_end(repo: Path, session: str, *, summary: str = "", agent: str = "") -> O.Outcome:

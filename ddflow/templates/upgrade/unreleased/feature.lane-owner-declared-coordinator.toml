@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "lane-owner-declared-coordinator"
+why = "Claims from a harness without session discovery can record the declared coordinator and its launch parent. Doctor names lanes whose unfinished leases have no recorded owner."
+effect = "Set DDFLOW_COORDINATOR in the launch environment to identify the coordinator for CLI and MCP claims from such a harness."
+impact = "additive"

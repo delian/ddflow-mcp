@@ -22,14 +22,16 @@ function.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core.digest import content_digest
 from ..infra import worktree as W
 from . import baseline_store as BS
 from . import ci as CI
+from .ci import deferred_run as DR
 from .gates.defs import load_gates
 
 GREEN = "green"
@@ -501,19 +503,40 @@ def suite_command(repo: Path, cfg: Any) -> str:
     return gate.command if gate is not None else ""
 
 
+def red_digests(repo: Path, cfg: Any, state: MainState) -> dict[str, str]:
+    """The failure digest of each id the record behind ``state`` names red ({} when none is
+    stored): what a failure of a standalone run is compared with."""
+    command = suite_command(repo, cfg)
+    rec = (
+        BS.load(repo, state.record, command, keep_days=int(cfg.baseline.keep))
+        if state.record and command
+        else None
+    )
+    return dict(rec.failing) if rec is not None else {}
+
+
 def base_branch(repo: Path, cfg: Any, target: str = "") -> str:
     return target or cfg.worktree.base_ref or W.default_branch(W.repo_root(repo))
 
 
-def bug_scope(repo: Path, branch: str) -> BugScope:
-    """Keep unowned historical filings on the default and recognize known owners' branches."""
-    default = W.default_branch(W.repo_root(repo)).removeprefix("refs/heads/")
+def _default_branch(repo: Path) -> str:
+    return W.default_branch(W.repo_root(repo))
+
+
+def bug_scope(repo: Path, branch: str, default: str = "") -> BugScope:
+    """Keep unowned historical filings on the default and recognize known owners' branches.
+    ``default``: the default branch when the caller already resolved it (each resolution is
+    three git processes, and `status` calls this once per call)."""
+    default = (default or _default_branch(repo)).removeprefix("refs/heads/")
     return BugScope(branch.removeprefix("refs/heads/"), default)
 
 
 def current(repo: Path, cfg: Any, st: Any, branch: str = "") -> MainState:
     """The state of the working branch of ``repo``. Never raises: git or the store missing
     reads as ``unknown``."""
+    default = ""
+    if not (branch or cfg.worktree.base_ref):
+        default = branch = _default_branch(repo)  # resolved once: it is also the bug scope's
     branch = base_branch(repo, cfg, branch)
     head = W.rev(repo, branch)
     if not head:
@@ -532,7 +555,7 @@ def current(repo: Path, cfg: Any, st: Any, branch: str = "") -> MainState:
         result = W.git(repo, "merge-base", "--is-ancestor", sha, head)
         return result.ok if result.code in (0, 1) else None
 
-    return evaluate(
+    state = evaluate(
         st,
         cfg,
         head=head,
@@ -540,8 +563,26 @@ def current(repo: Path, cfg: Any, st: Any, branch: str = "") -> MainState:
         load=load,
         branch=branch,
         check_scope=check_scope,
-        bug_scope=bug_scope(repo, branch),
+        bug_scope=bug_scope(repo, branch, default),
     )
+    return _awaiting_run(repo, cfg, state)
+
+
+def _awaiting_run(repo: Path, cfg: Any, state: MainState) -> MainState:
+    """An unknown main with a deferred whole-suite run pending says so (status, doctor, brief):
+    the run is what will settle it. Never raises; a store that cannot be read says nothing."""
+    if state.state != UNKNOWN or cfg.ci.full_suite_interval_s <= 0:
+        return state
+    try:
+        pending = DR.store_for(repo).requests()
+        line = DR.awaiting_line(
+            pending, now=CLOCK.wall(), max_wait_s=float(cfg.ci.full_suite_max_wait_s)
+        )
+    except (OSError, ValueError, OverflowError) as exc:
+        # unreadable (or a row no time can be made of) is not "nothing pending": say so
+        note = f"the deferred-run store cannot be read now ({type(exc).__name__}): a full run may be pending"
+        return replace(state, why="; ".join(filter(None, (state.why, note))))
+    return replace(state, why=line) if line else state
 
 
 # ---- what `merge` does with it -------------------------------------------------------------

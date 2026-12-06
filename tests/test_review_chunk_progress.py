@@ -5,11 +5,13 @@ Split from tests/test_review_chunks.py, which is at the file-size limit.
 
 from __future__ import annotations
 
+import shlex
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
-from test_review_chunks import _api_repo
+from test_review_chunks import _api_repo, _new_file
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -76,3 +78,80 @@ def test_progress_is_reported_as_each_chunk_settles(repo, tmp_path, monkeypatch,
     quick, slow = _first_chunk_order(lines)
     assert quick is not None and slow is not None and quick < slow, f"order: {lines}"
     assert any("waiting" in line for line in lines[:slow]), f"no word while waiting: {lines}"
+
+
+@pytest.mark.parametrize(
+    ("kind", "assignment", "prefix"),
+    [
+        ("openai", "api_key: ", ""),
+        ("openai", "", "glpat-"),
+        ("openai", "proxy_identity: ", ""),
+        ("command", "api_key: ", ""),
+    ],
+    ids=["default-label", "provider-shape", "configured-pattern", "command-wrapper"],
+)
+def test_a_reviewer_http_error_masks_secrets_in_both_cli_sinks(
+    tmp_path, monkeypatch, capsys, kind, assignment, prefix
+):
+    from ddflow.core import outcome
+    from ddflow.services import review as RV
+    from ddflow.surfaces.commands.review import _report_refusal
+
+    meta = tmp_path / ".ddflow"
+    meta.mkdir()
+    (meta / "config.toml").write_text(
+        "[session]\nredact_extra = ['proxy_identity: \\S+']\n", encoding="utf-8"
+    )
+    synthetic_identifier = prefix + "0123456789abcdef" * 4
+    error = f"HTTP 429: rate limit for {assignment}{synthetic_identifier}. Limit type: parallel."
+    script = f"printf '%s\\n' {shlex.quote(error)} >&2; exit 1"
+    monkeypatch.setattr(RV, "_post_json", lambda *args: (None, error))
+    reviewer = RV.Reviewer(
+        name="fake",
+        kind=kind,
+        command=f"sh -c {shlex.quote(script)}" if kind == "command" else "",
+        base_url="https://example.invalid/v1",
+        model="synthetic",
+        hedge=1,
+    )
+    progress: list[str] = []
+    result = RV.review(
+        reviewer, _new_file("a.py", 1), "add a file", repo=tmp_path, on_progress=progress.append
+    )
+    assert result.status == RV.UNAVAILABLE
+
+    bodies: list[dict] = []
+    cli = SimpleNamespace(json=True, out=lambda _text, data: bodies.append(data))
+    _report_refusal(SimpleNamespace(gate="critic"), cli, outcome.nothing("review", result.reason))
+
+    streams = ("\n".join(progress), capsys.readouterr().err, bodies[0]["refusal"]["reason"])
+    for stream in streams:
+        leaked = stream.count(synthetic_identifier)
+        assert leaked == 0
+        assert "HTTP 429" in stream
+        assert f"{assignment}[REDACTED]" in stream
+        assert "Limit type: parallel" in stream
+
+
+@pytest.mark.parametrize(
+    "config", ["[session\n", "[session]\nredact_extra = ['[']\n"], ids=["bad-toml", "bad-regex"]
+)
+def test_an_unreadable_redaction_policy_prevents_the_reviewer_request(
+    tmp_path, monkeypatch, config
+):
+    from ddflow.services import review as RV
+
+    meta = tmp_path / ".ddflow"
+    meta.mkdir()
+    (meta / "config.toml").write_text(config, encoding="utf-8")
+
+    def unexpected_request(*_args):
+        pytest.fail("a reviewer request was sent without a usable redaction policy")
+
+    monkeypatch.setattr(RV, "_post_json", unexpected_request)
+    reviewer = RV.Reviewer(
+        name="fake", base_url="https://example.invalid/v1", model="synthetic", hedge=1
+    )
+    result = RV.review(reviewer, _new_file("a.py", 1), "add a file", repo=tmp_path)
+    assert result.status == RV.UNAVAILABLE
+    assert "could not load the project's redaction policy" in result.reason

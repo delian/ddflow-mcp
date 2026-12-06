@@ -511,29 +511,25 @@ def test_person_adoptions_survive_and_wait_rows_share_auto_cap(cfg):
 
     cfg.dispatch.actions_max = 2
     moves = [
+        *[Move("NUDGE", f"own-{n}", "nudge") for n in range(3)],
         Move("RESUME", "orphan-a", "adopt a"),
         Move("RESUME", "orphan-b", "adopt b"),
-        *[Move("NUDGE", f"own-{n}", "nudge") for n in range(3)],
+        Move("RESUME", "orphan-c", "adopt c"),
     ]
     lanes = {
         "orphan-a": {"item": "A", "owner": ""},
         "orphan-b": {"item": "B", "owner": ""},
+        "orphan-c": {"item": "C", "owner": ""},
         **{f"own-{n}": {"item": f"I{n}", "owner": "controller"} for n in range(3)},
     }
-    out = contract(cfg, [], rest=Rest(moves=moves, lanes=lanes), controller="controller")
-    resumes = [a for a in out["actions"] if a["verb"] == "resume"]
-    assert [a["lane"] for a in resumes] == ["orphan-a", "orphan-b"]
-    assert not [a for a in out["actions"] if a["verb"] == "wait"]
 
-    out = contract(
-        cfg,
-        _rows(cfg)[:1],
-        rest=Rest(moves=moves[2:], lanes=lanes),
-        controller="controller",
-    )
+    out = contract(cfg, [], rest=Rest(moves=moves, lanes=lanes), controller="controller")
+
+    resumes = [a for a in out["actions"] if a["verb"] == "resume"]
+    assert [a["lane"] for a in resumes] == ["orphan-a", "orphan-b", "orphan-c"]
     automatic = [a for a in out["actions"] if a.get("mode") == "auto"]
     assert len(automatic) == 2
-    assert out["actions_omitted"] == 2
+    assert {a["verb"] for a in automatic} == {"wait"}
 
 
 @pytest.mark.parametrize("verb", ["verify", "wait"])

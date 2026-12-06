@@ -54,8 +54,8 @@ def test_the_flags_a_tool_omits_on_purpose_are_declared_with_their_reasons():
             "--local",
             "--yes",
         },
-        "ddflow_bisect": {"--glob", "--repeat", "--max-runs"},
-        "ddflow_ci": {"--stage", "--result", "--report", "--sha", "--list-guards"},
+        "ddflow_bisect": {"--glob", "--repeat", "--max-runs", "--members"},
+        "ddflow_ci": {"--stage", "--result", "--report", "--sha", "--list-guards", "--run"},
     }.items():
         assert {f for (t, f) in FLAG_EXEMPT if t == tool} == flags
         assert all(FLAG_EXEMPT[(tool, f)] for f in flags)

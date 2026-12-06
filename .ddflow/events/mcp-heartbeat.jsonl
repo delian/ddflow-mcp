@@ -1,0 +1,2 @@
+{"agent":"mcp-heartbeat","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"ee7d88f5965cb2d5fa371d2e7","kind":"ddflow.seen","lamport":285609,"schema":1,"subject":"ddflow","ts":"2026-12-04T17:01:31.535969Z"}
+{"agent":"mcp-heartbeat","data":{"at":1796403691.054855,"holder":"mcp-first-worker"},"id":"e5ab2598b76a69cdcf199338d","kind":"lease.renewed","lamport":285610,"schema":1,"subject":"MCP-progress-all-calls","ts":"2026-12-04T17:01:31.654262Z"}

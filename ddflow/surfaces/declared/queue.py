@@ -246,6 +246,7 @@ COMMANDS: tuple[Command, ...] = (
                 needs=a.get("needs", "") or "",
                 globs=a.get("globs", "") or "",
                 body=a.get("body", "") or "",
+                estimate_lines=a.get("estimate_lines"),
                 tags=a.get("tags", "") or "",
                 priority=None if a.get("priority") is None else int(a["priority"]),
                 line=a.get("line", "") or "",
@@ -272,6 +273,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param("tags", help="Comma-separated tags.", cli_help=""),
             Param("body", help="Detail and acceptance criteria.", cli_help=""),
+            Param("estimate_lines", type="integer", help="Planning estimate in changed lines."),
             Param(
                 "kind",
                 help="Work kind: task (default), doc, research or job (its gate pipeline).",
@@ -343,6 +345,7 @@ COMMANDS: tuple[Command, ...] = (
             "needs",
             "globs",
             "body",
+            "estimate_lines",
             "tags",
             "resources",
             "priority",

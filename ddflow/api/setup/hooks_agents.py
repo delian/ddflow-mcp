@@ -14,6 +14,7 @@ from ...services import enforce as E
 from ...services import harnessreg as HR
 from ...services import hookwriters as HW
 from ...services import launchers as LA
+from . import hooks_plugin as HP
 
 
 def _hook_line(name: str, armed) -> str:
@@ -90,6 +91,8 @@ def _harness_hooks(repo: Path, action: str, harness: str) -> O.Outcome:
     h = HR.get(harness)
     if h is None:
         return O.failed("hooks", f"no harness {harness!r}; known: {', '.join(HR.ids())}")
+    if h.hooks is not None and h.hooks.style == "plugin":  # kilo, opencode: a JS plugin file
+        return HP.apply(repo, h, action)
     try:
         msgs = HW.apply(repo, h, action)
     except HW.Unsupported as exc:

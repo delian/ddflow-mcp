@@ -236,8 +236,11 @@ def _cut(lines: list[str], head: str, max_tokens: int) -> str:
         lines = lines[:-1]
     kept: list[str] = []
     used = approx_tokens(head)
+    lane_cut = False
     for ln in lines:
-        if used + approx_tokens(ln) > max_tokens and kept:
+        lane = f'kind="{NT.KIND}"' in ln
+        if (lane and lane_cut) or (kept and used + approx_tokens(ln) > max_tokens):
+            lane_cut |= lane
             more += 1
             continue
         kept.append(ln)
@@ -275,7 +278,18 @@ def pending(
         binding_kinds=_binding_kinds(),
         clean=_clean(cfg),
     )
+    found.extend(lane_milestones(repo, events, cfg, reader, base))
     return found, mark, sizes, cur
+
+
+def lane_milestones(
+    repo: Path, events: list[Event], cfg: Config, reader: str, since: int
+) -> list[CF.Entry]:
+    """The controller's concise lane reports for both implicit and explicit change doors."""
+    clean = _clean(cfg)
+    return [
+        CF.lane_milestone(report, clean) for report in NT.milestones(repo, events, reader, since)
+    ]
 
 
 def _masters_lanes(
@@ -458,6 +472,7 @@ def push(
         )
         if e.binding or not cfg.changes.inject_binding_only
     ]
+    found.extend(lane_milestones(repo, events, cfg, reader, int(cur.mark or 0)))
     found = _unshown(found, cur)
     if not found:
         SN.advance(

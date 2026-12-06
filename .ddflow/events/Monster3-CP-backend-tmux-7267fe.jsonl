@@ -1,0 +1,2 @@
+{"agent":"Monster3-CP-backend-tmux-7267fe","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"e31f3dac24f37e9a799951bb6","kind":"ddflow.seen","lamport":294836,"schema":1,"subject":"ddflow","ts":"2026-12-06T18:01:27.279141Z"}
+{"agent":"Monster3-CP-backend-tmux-7267fe","data":{"path":".ddflow/worktrees/fix-B-redproof-merge-queue"},"id":"e76a267fa803be0d05e9834ba","kind":"worktree.removed","lamport":294837,"schema":1,"subject":"fix-B-redproof-merge-queue","ts":"2026-12-06T18:01:27.491249Z"}

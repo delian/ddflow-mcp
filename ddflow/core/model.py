@@ -158,6 +158,7 @@ from .handlers.links import (
 from .handlers.pausing import PAUSE_HANDLERS
 from .handlers.probe import PROBE_HANDLERS
 from .handlers.record_update import UPDATE_HANDLERS
+from .handlers.recovery import _h_recovery_resumed
 from .handlers.sessions import (
     CI_RESULTS_KEPT,
     _h_ci_result,

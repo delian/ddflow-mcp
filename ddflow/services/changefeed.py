@@ -128,7 +128,17 @@ def _lane_entry(ev: Event, clean: Callable[[str], str]) -> Entry:
         kind=NT.KIND, id=_one_line(lane, clean), verb=NT.verb_of(str(d.get("class") or "")),
         by=_one_line(ev.agent, clean), at=ev.ts, lamport=ev.lamport, binding=True,
         summary=_one_line(NT.summary_of({**d, "lane": lane}), clean),
-        why=_one_line(d.get("detail"), clean), event_id=_event_id(ev),
+        event_id=_event_id(ev),
+    )  # fmt: skip
+
+
+def lane_milestone(report: NT.Milestone, clean: Callable[[str], str]) -> Entry:
+    """Render a milestone already scoped to the consuming controller."""
+    event = report.event
+    return Entry(
+        kind=NT.KIND, id=_one_line(report.lane, clean), verb=report.verb,
+        by=_one_line(report.by, clean), at=event.ts, lamport=report.lamport, binding=True,
+        summary=_one_line(report.summary, clean), event_id=_event_id(event),
     )  # fmt: skip
 
 

@@ -14,9 +14,14 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config
+from ...core import clock
 from ...core import outcome as O
+from ...core.digest import content_digest
+from ...core.handlers.asks import asks_of
 from ...services import gates as GD
 from ...services import review as RV
+from ...services.approvals import consume as CN
+from ...services.approvals.canon import Canon
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.gates.rounds import full_rounds as _full_rounds
 from ...services.gates.rounds import rounds_used as _rounds_used
@@ -211,6 +216,41 @@ def _any_out_of_rounds(cfg, it, gates: list[str], _args: dict[str, Any]) -> bool
     return _any_gate_over_cap(it, gates, cfg.review.max_rounds)
 
 
+def _review_force_approved(cfg, st, item: str, gate: str, args, agent_id: str) -> bool:
+    """True when ``args['approval']`` is a valid, unspent approval for ``item.gate``."""
+    approval = str(args["approval"])
+    if approval in ("", "request"):
+        return False
+    it = st.items.get(item)
+    done = _rounds_used(it, gate) if it is not None else 0
+    canon = Canon(
+        verb="review.force",
+        agent=agent_id,
+        item=item,
+        target=gate,
+        args={"round": str(done + 1)},
+        state=content_digest(f"{item}.{gate}:rounds={done}"),
+    )
+    row = asks_of(st).get(approval)
+    level = CN.E.verified_level(row, cfg) if row is not None else 0
+    return not CN._problem(row, canon, clock.now_utc().timestamp(), level, cfg)
+
+
+def _combined_why(
+    cfg, st, item: str, asked: list[str], args, lines: int, under: int, agent_id: str
+) -> str:
+    """Why a combined review is running (or pending approval) before any reviewer starts."""
+    over_cap = _any_gate_over_cap(st.items.get(item), asked, cfg.review.max_rounds)
+    if args["force"] and args["approval"] and over_cap and cfg.review.on_exceed != "warn":
+        if not _review_force_approved(cfg, st, item, asked[0], args, agent_id):
+            return f"{lines} changed line(s), pending approval for a forced round"
+    if lines < under:
+        return f"{lines} changed line(s), under [review].combined_under_lines = {under}"
+    if over_cap and cfg.review.on_exceed == "warn":
+        return f"{lines} changed line(s), past max_rounds ([review].on_exceed = warn)"
+    return f"{lines} changed line(s) in an explicitly approved forced round"
+
+
 def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome:
     say_out: list[str] = []
 
@@ -230,11 +270,7 @@ def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome
         + "; ".join(f"{g}: {_LENSES[g]}" for g in asked)
         + "."
     )
-    why = (
-        f"{lines} changed line(s), under [review].combined_under_lines = {under}"
-        if lines < under
-        else f"{lines} changed line(s) in an explicitly approved forced round"
-    )
+    why = _combined_why(cfg, st, item, asked, args, lines, under, log.agent_id)
     say(f"combined review {rid}: {why}, so one review stands for {names}")
     # A FULL round whatever `delta_default` or an approved forced `--delta` says: every gate
     # copies one record, whose coverage must therefore span all of their earlier findings.
@@ -251,7 +287,8 @@ def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome
     _l, _c, st = _load(args["repo"], args["agent"])
     rec = st.items[item].gates.get(asked[0]) if item in st.items else None
     gates = GD.load_gates(args["repo"], cfg)
-    if rec is not None and (rec.evidence or {}).get("review_id") == rid:
+    ran = rec is not None and (rec.evidence or {}).get("review_id") == rid
+    if ran:
         for g in asked[1:]:
             ev = {**rec.evidence, **_rounds_for(st.items[item], g, rec.evidence)}
             # a copy of the first gate's record, its measurement included
@@ -284,7 +321,7 @@ def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome
             GD.record(log, cfg, item, g, "unavailable", reason=out.reason, gates=gates)
             say(f"recorded {item}.{g} = unavailable (the combined review {rid} could not run)")
     _l, _c, st = _load(args["repo"], args["agent"])
-    if line := _charged_line(cfg, st.items.get(item), asked, rec):
+    if line := _charged_line(cfg, st.items.get(item), asked, rec if ran else None):
         say(line)
     data = {**out.data, "gates": asked, "review_id": rid}
     data["text"] = "\n".join([say_out[0], data.get("text", ""), *say_out[1:]]).strip()

@@ -626,47 +626,68 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
     return hits[-1] if hits else None
 
 
+def _root_depth(source: str, roots: Any) -> int:
+    """How deep the deepest of ``roots`` holding the file ``source`` is (0: none holds it).
+    One unresolvable root is skipped, never the rest."""
+    best = 0
+    for r in roots:
+        try:
+            root = Path(r).expanduser().resolve()
+            if Path(source).expanduser().resolve().is_relative_to(root):
+                best = max(best, len(root.parts) + 1)
+        except (OSError, ValueError, RuntimeError, KeyError):
+            continue
+    return best
+
+
+def _under(source: str, roots: Any) -> bool:
+    """Whether the file ``source`` lies below one of ``roots`` (symlinks resolved)."""
+    return _root_depth(source, roots) > 0
+
+
+def _transcript_owner(source: str) -> Any:
+    """The descriptor whose `[transcripts].root` most specifically holds ``source`` (a fact
+    read from the descriptors, never a name written here), or None."""
+    held = [
+        (_root_depth(source, h.transcripts.root), h) for h in harnessreg.load() if h.transcripts
+    ]
+    held = [x for x in held if x[0]]
+    return max(held, key=lambda x: x[0])[1] if held else None
+
+
+def _reply_owner(source: str, namespace: str, exact: bool, cfg: Config | None) -> Any:
+    """The descriptor a reply proof is checked against, or None. An exact (legacy) proof names
+    no harness, so the one whose root holds ``source`` is used (any transcript harness when
+    only a configured dir does); a namespaced one names its harness, which must not be
+    another's: a descriptor root holding the file for a different harness refuses it."""
+    holder = _transcript_owner(source)
+    if exact:
+        if holder is None and cfg is not None and _under(source, cfg.approvals.transcript_dirs):
+            return next((h for h in harnessreg.load() if h.transcripts), None)
+        return holder
+    named = next((h for h in harnessreg.load() if h.id == namespace and h.transcripts), None)
+    return None if holder is not None and named and holder.id != named.id else named
+
+
 def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     """Whether ``hit`` is the answer the recorded ``proof`` names. A reply-tool proof recorded
     before the tool named it holds its harness's id there, with the same ``<call>:<index>``.
     Only a harness that writes transcripts counts, so never ``typed:``, which grants more."""
     tool, _, place = hit.tool_use_id.partition(":")
     namespace, _, recorded = str(proof).partition(":")
-    if hit.tool_use_id == str(proof) and tool != CODEX_WORK_QUESTION:
+    exact = hit.tool_use_id == str(proof)
+    if exact and tool != CODEX_WORK_QUESTION:
         return True
-    if hit.tool_use_id == str(proof):
-        namespace = "codex"
-        recorded = place
-    if namespace != "codex":
-        return False
-    if tool != CODEX_WORK_QUESTION or recorded != place:
-        return False
     source = hit.file.strip()
-    if not source:
+    if not source or tool != CODEX_WORK_QUESTION or (recorded if not exact else place) != place:
         return False
-    source_name = Path(source).name.lower()
-    if not (source_name.startswith("rollout-") and source_name.endswith(".jsonl")):
+    owner = _reply_owner(source, namespace, exact, cfg)
+    name = Path(source).name.lower()
+    if owner is None or not (name.startswith("rollout-") and name.endswith(".jsonl")):
         return False
-    roots: list[str] = []
-    codex = next((h for h in harnessreg.load() if h.id == "codex"), None)
-    if codex is not None and codex.transcripts:
-        roots.extend(codex.transcripts.root)
-    if cfg is not None:
-        roots.extend(cfg.approvals.transcript_dirs)
-    if not roots:
-        return False
-    try:
-        hit_path = Path(source).expanduser()
-        hit_path = hit_path.resolve()
-        for root in roots:
-            try:
-                if hit_path.is_relative_to(Path(root).expanduser().resolve()):
-                    return True
-            except (OSError, ValueError):
-                continue
-        return False
-    except (OSError, ValueError):
-        return False
+    return _under(
+        source, [*owner.transcripts.root, *(cfg.approvals.transcript_dirs if cfg else ())]
+    )
 
 
 def verify(row: dict[str, Any], cfg: Config) -> bool:

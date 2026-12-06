@@ -107,7 +107,7 @@ def test_the_launch_spec_puts_model_autonomy_and_json_after_exec():
 def test_spawn_facts_plan_codex_exec_with_the_brief_and_a_cwd_flag():
     f = SF.load("codex")
     assert f.where == "descriptor"
-    assert f.argv == ("{binary}", "exec", "{brief}")
+    assert f.argv == ("{binary}", "exec", "{brief}", "--json")
     assert f.cwd_flag == "-C"
     assert f.permissions["workspace-write"] == ("--sandbox", "workspace-write")
     assert any("budget" in u for u in f.unverified)  # no cost cap flag: said, not guessed

@@ -2,9 +2,10 @@
 
 `ddflow lanes approve <template>` refused the operator with "this command runs under an agent
 identity (--agent <host>-<repo>-<hash>)": the name is the TREE-DERIVED default, which nobody
-typed. A declared command with no CLI policy is called with the RESOLVED identity as its
-``agent`` (`cliexec._call`), and `identity.agent_marker` read any name there as an explicit
-``--agent``. No untagged harness declaration was involved: none was on record.
+typed. Previously, a declared command with no CLI policy was called with the RESOLVED identity
+as its ``agent`` (`cliexec._call`), and `identity.agent_marker` read any name there as an
+explicit ``--agent``. No untagged harness declaration was involved: none was on record.
+Now `cliexec._call` passes `ctx.requested_agent` for every declared command.
 
 The other half is the security side: every real marker of an agent (``--agent``,
 ``DDFLOW_AGENT``, a harness's shell variable, the MCP surface, a non-operator token, an
@@ -14,6 +15,7 @@ identity came from.
 
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 import sys
@@ -28,6 +30,7 @@ from ddflow.infra.log import EventLog
 from ddflow.services import harnessreg as HR
 from ddflow.services import identity as ID
 from ddflow.services import identity_alias as AL
+from ddflow.surfaces import cliexec, declared
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -169,8 +172,8 @@ def test_an_explicit_agent_flag_is_still_refused(proj):
 
 
 def test_a_typed_agent_that_is_a_live_alias_is_still_refused(proj):
-    """`--agent <alias>` resolves to the lease holder under the layer ``alias``: the command
-    is handed the holder's name, which the caller did ask for, through its alias."""
+    """`--agent <alias>` is passed as `ctx.requested_agent` (`shell-a`): the caller typed
+    `--agent shell-a`, so it is still refused as an agent and names `--agent shell-a`."""
     log = EventLog(proj, "seed")
     log.append("phase.added", "P1", {"title": "p"})
     log.append("task.added", "T1", {"parent": "P1", "title": "T1", "globs": ["t1/*"]})
@@ -178,7 +181,7 @@ def test_a_typed_agent_that_is_a_live_alias_is_still_refused(proj):
     ok, msg = AL.declare(proj, "T1", "shell-a", by="lane-a")
     assert ok, msg
     code, out, err = cli(proj, "--agent", "shell-a", "lanes", "approve", "ds", env=person_env())
-    assert code == 3 and "person's act" in err and "--agent lane-a" in err, (code, out, err)
+    assert code == 3 and "person's act" in err and "--agent shell-a" in err, (code, out, err)
     granted = [e for e in EventLog(proj, "seed").read_all() if e.kind == "approval.granted"]
     assert granted == []
 
@@ -230,3 +233,31 @@ def test_a_tagged_declaration_names_its_own_session_only(proj):
     assert code == 0, (out, err)
     code, out, err = cli(proj, "lanes", "approve", "ds", env=person_env())
     assert code == 0, (out, err)
+
+
+def test_every_declared_command_receives_requested_agent_not_resolved_id(monkeypatch):
+    """Bda481fa782: `cliexec._call` must pass `ctx.requested_agent` (not `ctx.log.agent_id`)
+    to every declared command, with or without a `CliPolicy`, so no-policy commands do not
+    see a person's resolved id as if the caller had typed `--agent`."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    cmds = [c for c in declared.all_commands() if c.call is not None]
+    assert cmds
+    for requested in ("", "impl-x"):
+        for cmd in cmds:
+            seen: list[str] = []
+            probe = SimpleNamespace(
+                cli=cmd.cli,
+                wants_called_from=cmd.wants_called_from,
+                call=lambda _repo, _args, agent, _seen=seen, **_kw: _seen.append(agent),
+            )
+            ctx = SimpleNamespace(
+                repo="R",
+                requested_agent=requested,
+                log=SimpleNamespace(agent_id="resolved-id"),
+                _start="S",
+                called_from="CF",
+            )
+            cliexec._call(probe, {}, ctx)
+            assert seen == [requested], (cmd.path, cmd.cli, seen)

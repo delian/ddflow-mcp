@@ -54,4 +54,6 @@ def brief_body(out, a) -> Any:
     """The `--json` body of `brief`: the session pack's, or the launch brief's sections."""
     if out.exit == L.FAIL or "sections" not in out.data:
         return L.brief_body(out, a)
-    return out.body(("brief", "item", "for_agent", "sections", "over", "approx_tokens"))
+    return out.body(
+        ("brief", "item", "for_agent", "sections", "lessons_shown", "over", "approx_tokens")
+    )

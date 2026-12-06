@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from ddflow.config import Config
 from ddflow.infra import paths
 from ddflow.services import lane_driver as ld
 from ddflow.services import modelreg
@@ -435,3 +436,15 @@ def test_the_final_text_line_settles_the_turn_with_its_text():
     settled = [e for e in evs if e.event == "settled"]
     assert settled and settled[-1].fields == {"text": "Edited src/a.py; tests pass."}
     assert [e.event for e in evs][-1] == "usage"  # step_finish still carries the cost
+
+
+def test_a_lane_for_a_harness_listed_unrelocatable_carries_the_spill_note(tmp_path, tree):
+    """The opencode/kilo prepare path reports an unrelocatable tool-output spill like the
+    generic one, instead of claiming isolation (DX-lane-tool-output-tmp)."""
+    cfg = Config()
+    p = prep(tmp_path, tree, cfg=cfg)
+    assert not p.notes
+    cfg2 = Config()
+    cfg2.tmp.spill_unrelocatable = [p.binary.name]
+    q = prep(tmp_path, tree, cfg=cfg2, home=tree[2] / "again")
+    assert any("tool-output spill" in n for n in q.notes)

@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/testrunner/__init__.py:_CACHE_MAX" = "A memory bound on the per-root config cache, not a behaviour: the oldest root is dropped first, and a dropped root is simply read again."

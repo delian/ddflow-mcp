@@ -46,19 +46,15 @@ def arguments(cmd: Command, ns: argparse.Namespace) -> dict[str, Any]:
 
 
 def _call(cmd: Command, args: dict[str, Any], ctx: Any) -> Any:
-    """``cmd.call`` for the parsed ``args``, as the identity and from the place its policy
-    says (`registry.CliPolicy`)."""
+    """``cmd.call`` for the parsed ``args``, as the identity the caller asked for and from
+    the place its policy says (`registry.CliPolicy`)."""
     policy = cmd.cli
-    if policy is not None and policy.typed_agent:
-        agent = ctx.requested_agent
-    else:
-        agent = ctx.log.agent_id if getattr(ctx, "log", None) else ""
     more: dict[str, Any] = {}
     if cmd.wants_called_from:
         more["called_from"] = ctx.called_from
     if policy is not None and policy.call_kwargs is not None:
         more.update(policy.call_kwargs(ctx))
-    return cmd.call(ctx.repo, args, agent, **more)
+    return cmd.call(ctx.repo, args, ctx.requested_agent, **more)
 
 
 def _run_policy(cmd: Command, args: dict[str, Any], out: Any, ctx: Any) -> int:

@@ -58,6 +58,11 @@ class SpawnConfig:
         doc="Most bytes of a spawned worker's events a lane keeps under `.ddflow/local/lanes/` for `ddflow spawn status`; events past it are counted, not kept. The committed record of the run is its `lane.ended` event.",
         check=_whole,
     )
+    max_resumes: int = knob(
+        3,
+        doc="Most times `ddflow spawn resume <lane>` may re-invoke one lane's agent session (its stream's session id, the descriptor's `[headless].resume_flag`), same identity, worktree and lease. 0 refuses every resume.",
+        check=_whole,
+    )
     allow_blocking: bool = knob(
         False,
         doc="Whether `ddflow spawn --worker W --item I --blocking` may start a supervised lane and then wait for it (at most `wait_timeout_s`). false (the default) refuses `--blocking` and names this knob: a master that blocks on a long worker holds its own session; start the lane and read it with `ddflow spawn wait <lane>` instead.",
@@ -85,6 +90,11 @@ class SpawnConfig:
     max_children: int = knob(
         3,
         doc="Most workers one master may have running at once. The plan states the cap in force; it cannot count workers started by hand, which no record names (that count is `unverified` in the plan). 0 refuses every spawn.",
+        check=_whole,
+    )
+    max_starts: int = knob(
+        0,
+        doc="Most lanes one caller (a person's session or a trusted bot) may have started that the lane registry still keeps (ended lanes stay for `spawn.keep_ended`): a caller at the cap is refused, every start has the caller's identity in its claim. 0 (the default) sets no cap. The start gate for bots: only operator-approved templates start at all.",
         check=_whole,
     )
     max_depth: int = knob(

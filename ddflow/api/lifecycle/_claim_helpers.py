@@ -8,14 +8,19 @@ lives here, so `claim.py` stays small (Bcf17254965). `claim.py` imports `_bind_t
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
+from ...core.model import fold
+from ...infra import fsio
 from ...infra import worktree as W
 from ...services import flow as FS
 from ...services import leases as L
 from ...services import ports as PT
+from ...services.leaseclock import localize
 from .claim_tree import _is_items_tree, _recorded_tree, _worktree_held_by
 
 
@@ -46,12 +51,32 @@ def _bind_tree(
     """The tree this claim binds the item to, or the refusal that undid the claim."""
     if not cfg.worktree.enabled or no_worktree:
         return _Bound()
-    recorded = _recorded_tree(repo, st.items.get(item))
-    if recorded is not None:
-        return _rebind(repo, log, cfg, st, item, want, recorded)
-    adopted = W.current(called_from or repo) if cfg.worktree.adopt_existing else None
-    if adopted is not None:
-        return _adopt(repo, log, cfg, st, item, want, held_before, adopted)
+    held = st.items.get(item)
+    # A removal of a tree this claim may bind runs without the log's lock (see
+    # `worktree._reserve`): wait it out (bounded), then look again, so a tree is never bound
+    # while it is being deleted. The item's own tree is protected once recorded on its lease;
+    # a tree ADOPTED from the caller's directory is held for the whole adoption, because the
+    # lease that protects it names no path until `_adopt` has attached it.
+    try:
+        if held is not None and held.worktree:
+            # held through the rebind and its lease append, not only waited on
+            with W.reserve(
+                W.repo_root(repo), W.load_path(repo, held.worktree), cfg.worktree.removal_wait_s
+            ):
+                recorded = _recorded_tree(repo, held)
+                if recorded is not None:
+                    return _rebind(repo, log, cfg, st, item, want, recorded)
+        recorded = None
+        adopted = W.current(called_from or repo) if cfg.worktree.adopt_existing else None
+        if adopted is not None:
+            with W.reserve(W.repo_root(repo), adopted.path, cfg.worktree.removal_wait_s):
+                if adopted.path.exists():
+                    return _adopt(repo, log, cfg, st, item, want, held_before, adopted)
+    except fsio.LockTimeout as exc:
+        _undo_claim(log, item, held_before, "claim refused: tree removal still running")
+        return O.nothing(
+            "item.claimed", f"a tree is still being removed ({exc}); retry the claim", id=item
+        )
     return _create_tree(repo, log, cfg, st, item, want, held_before)
 
 
@@ -67,11 +92,21 @@ def _rebind(repo: Path, log, cfg, st, item: str, want, recorded: Path) -> _Bound
     return _Bound(wt, ours=not it.adopted, rebound=True, was_adopted=bool(it.adopted))
 
 
+def _state_now(log):
+    """The log folded NOW, as `claim` folds it (same clock localisation).
+
+    `_adopt` runs under the tree's reservation and judges conflicts on this, never on the
+    snapshot the claim folded before its lease: that one is older than a peer's adoption of
+    the same tree (B1eb29ea912).
+    """
+    return localize(fold(log.read_all(), strict=False), log, CLOCK.wall())
+
+
 def _adopt(
     repo: Path, log, cfg, st, item: str, want, held_before: bool, adopted
 ) -> _Bound | O.Outcome:
     stored = W.store_path(repo, adopted.path)
-    held = _worktree_held_by(st, stored, item, repo, cfg)
+    held = _worktree_held_by(_state_now(log), stored, item, repo, cfg)
     if held:
         # RELEASE before refusing -- see the module docstring.
         _undo_claim(log, item, held_before, "claim refused: worktree conflict")
@@ -100,32 +135,37 @@ def _create_tree(
             # The branching model decides the fork point: gitflow's develop or
             # production, or a dependency's unmerged branch when stacking.
             base, branch = FS.fork_point(repo, cfg, st, st.items[item])
-        wt = W.create(repo, cfg, item, base=base, branch=branch)
-        if not wt.created:
-            # `W.create` reuses whatever tree sits at the default path. One on
-            # ANOTHER branch is not this item's: binding it recorded a branch
-            # that is not checked out there, and `merge` merged the wrong work.
-            if not _is_items_tree(repo, wt.path, wt.branch):
-                head = W.git(wt.path, "rev-parse", "--abbrev-ref", "HEAD")
-                there = head.out if head.ok else "something else"
-                there = "a detached HEAD" if there == "HEAD" else there
-                _undo_claim(log, item, held_before, "claim refused: worktree path occupied")
-                return O.refused(
-                    "item.claimed",
-                    f"{wt.path} already exists with {there} checked out, not {wt.branch}: it is not "
-                    f"{item}'s tree. Inspect it first: `git -C {wt.path} status`. If it is yours to "
-                    f"discard, `git worktree remove {wt.path}` then `ddflow claim {item}`; else claim from a tree of your own.",
-                    id=item,
-                    path=str(wt.path),
-                )
-        stored = W.store_path(repo, wt.path)
-        log.append(
-            "worktree.created",
-            item,
-            {"path": stored, "branch": wt.branch, "base": wt.base, "base_sha": wt.base_sha},
-        )
-        L.acquire(log, cfg, item, worktree=stored, branch=wt.branch, globs=want, force=True)
-        return _Bound(wt, ours=True)
+        # the reservation is held until the tree and its path-bearing lease are recorded
+        with contextlib.ExitStack() as hold:
+            wt = W.create(repo, cfg, item, base=base, branch=branch, hold=hold)
+            if not wt.created:
+                # `W.create` reuses whatever tree sits at the default path. One on
+                # ANOTHER branch is not this item's: binding it recorded a branch
+                # that is not checked out there, and `merge` merged the wrong work.
+                if not _is_items_tree(repo, wt.path, wt.branch):
+                    head = W.git(wt.path, "rev-parse", "--abbrev-ref", "HEAD")
+                    there = head.out if head.ok else "something else"
+                    there = "a detached HEAD" if there == "HEAD" else there
+                    _undo_claim(log, item, held_before, "claim refused: worktree path occupied")
+                    return O.refused(
+                        "item.claimed",
+                        f"{wt.path} already exists with {there} checked out, not {wt.branch}: it is not "
+                        f"{item}'s tree. Inspect it first: `git -C {wt.path} status`. If it is yours to "
+                        f"discard, `git worktree remove {wt.path}` then `ddflow claim {item}`; else claim from a tree of your own.",
+                        id=item,
+                        path=str(wt.path),
+                    )
+            stored = W.store_path(repo, wt.path)
+            log.append(
+                "worktree.created",
+                item,
+                {"path": stored, "branch": wt.branch, "base": wt.base, "base_sha": wt.base_sha},
+            )
+            L.acquire(log, cfg, item, worktree=stored, branch=wt.branch, globs=want, force=True)
+            return _Bound(wt, ours=True)
+    except W.TreeBusy as exc:  # could not run (exit 2), not a failure: the claim is undone
+        _undo_claim(log, item, held_before, "claim refused: tree removal still running")
+        return O.nothing("item.claimed", str(exc), id=item)
     except W.GitError as exc:
         return O.failed("item.claimed", f"lease held, but worktree creation failed: {exc}", id=item)
 

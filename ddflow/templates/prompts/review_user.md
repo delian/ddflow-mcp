@@ -24,6 +24,10 @@ is not in this part may be in the manifest's other files, so check it there befo
 reporting something as absent.
 {% endif %}
 
+A diff can omit unchanged imports, definitions, callers, and configuration.
+Verify absence in the reviewed revision before claiming that any of these is missing.
+When the surrounding source is unavailable, report defects supported by the evidence shown.
+
 ## Diff (part {{ chunk_index }} of {{ chunk_total }})
 
 {{ fence }}diff

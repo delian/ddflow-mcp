@@ -21,6 +21,7 @@ claude_md = "no"
 
 [hooks]
 style = "gemini"
+read_tools = ["read_file", "read_many_files", "search_file_content", "list_directory"]
 file = ".gemini/settings.json"
 emitter = "json_context"
 block = "exit2"

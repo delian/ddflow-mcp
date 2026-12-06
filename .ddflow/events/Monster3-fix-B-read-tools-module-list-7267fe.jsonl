@@ -1,0 +1,2 @@
+{"agent":"Monster3-fix-B-read-tools-module-list-7267fe","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"e3c82d34d492d8c882bcec60d","kind":"ddflow.seen","lamport":294650,"schema":1,"subject":"ddflow","ts":"2026-12-06T17:24:34.780957Z"}
+{"agent":"Monster3-fix-B-read-tools-module-list-7267fe","data":{"path":".ddflow/worktrees/fix-B59d80c6444"},"id":"e7839619928c35e2b95dfe1fd","kind":"worktree.removed","lamport":294651,"schema":1,"subject":"fix-B59d80c6444","ts":"2026-12-06T17:24:34.927733Z"}

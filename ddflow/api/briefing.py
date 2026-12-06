@@ -45,16 +45,17 @@ def _decision_lines(cfg, st, item: str) -> tuple[list[str], int]:
     return lines, len(lines)
 
 
-def _lesson_lines(cfg, store, st, query: str, count: int) -> list[str]:
+def _lessons(cfg, store, st, query: str, count: int) -> list[AB.Lesson]:
     hits = SC.search_table(store, "lessons", query, count) if query and count > 0 else []
-    lines = []
+    lessons = []
     for ls in hits:
+        lesson_id = ls.get("id", "")
         rule = LS.snippet(ls, cfg.lessons.snippet_chars)
-        rec = st.lessons.get(ls.get("id", ""))
+        rec = st.lessons.get(lesson_id)
         origin = PV.lesson_origin(rec) if rec else PV.Origin(PV.UNKNOWN)
         text = f"**{ls.get('title', '')}** — {rule}"
-        lines.append("- " + PV.fence("lesson", ls.get("id", ""), text, origin))
-    return lines
+        lessons.append(AB.Lesson(lesson_id, "- " + PV.fence("lesson", lesson_id, text, origin)))
+    return lessons
 
 
 def brief_role(
@@ -113,7 +114,7 @@ def agent_brief(
             rules=[charter] if charter else [],
             decisions=decisions,
             decisions_all=total,
-            lessons=_lesson_lines(
+            lessons=_lessons(
                 cfg,
                 store,
                 st,
@@ -137,6 +138,7 @@ def agent_brief(
         item=item,
         for_agent=for_agent,
         sections=got["sections"],
+        lessons_shown=got["lessons_shown"],
         over=got["over"],
         approx_tokens=approx_tokens(got["text"]),
     )

@@ -89,6 +89,23 @@ HOOK_STYLES = frozenset(
 COMMAND_HOOK_STYLES = HOOK_STYLES - {"plugin", "none"}
 
 BLOCK_MODES = frozenset({"exit2", "json", "throw", "cancel", "none"})
+#: The names `[hooks] deny` may take: the keys of `hookio.DENY_REPLIES` (a test pins the two
+#: together) and "none". A name outside it would silently send no refusal, so it is refused.
+DENY_DIALECTS = frozenset(
+    {
+        "none",
+        "plain",
+        "plain_deny_decision",
+        "json_context",
+        "silent_deny_block",
+        "additional_context",
+        "additional_context_snake",
+        "decision_deny",
+        "decision_block",
+        "cancel",
+        "exit2",
+    }
+)
 #: Tri-state answers for "does it read X", with `nv` = not verified.
 SUPPORT = frozenset({"yes", "no", "conditional", "config", "fallback", "nv"})
 NATIVE_FORMS = frozenset({"whole", "block", "aider-conf"})
@@ -150,7 +167,7 @@ class Instructions:
 
 
 #: A ``[hooks.fields]`` table maps each of these fact names to a list of dotted stdin paths.
-HOOK_FIELDS = frozenset({"session", "prompt", "source", "model", "cwd", "tool"})
+HOOK_FIELDS = frozenset({"session", "prompt", "source", "model", "cwd", "tool", "args", "command"})
 
 
 @dataclass(frozen=True)
@@ -163,6 +180,16 @@ class Hooks:
     emitter: str = ""  #: the stdout emit VARIANT (resolved by the hook core's closed list)
     inject: tuple[str, ...] = ()  #: canonical events at which a hook's output reaches the model
     block: str = "none"  #: how a hook blocks: one of BLOCK_MODES
+    #: the pre-tool DENY dialect (a key of `hookio.DENY_REPLIES`, or "none" for no reply);
+    #: empty means the one the emit variant carries
+    deny: str = ""
+    #: tool names that run a shell command, besides the common ones (the guard judges their command)
+    shell_tools: tuple[str, ...] = ()
+    #: file-write tool name -> the argument keys that name the path it writes, where those are
+    #: outside the common keys (read from a recorded payload, never guessed)
+    write_paths: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    #: tool names that only read (the lane guard takes the union over every descriptor): never judged as writes
+    read_tools: tuple[str, ...] = ()
     session_id: str = ""  #: stdin field that carries the session id
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> native name
 
@@ -350,6 +377,8 @@ def _validate_hooks(hk: Hooks, where: str) -> None:
         raise DescriptorError(f"{where}: hooks.style must be one of {sorted(HOOK_STYLES)}")
     if hk.block not in BLOCK_MODES:
         raise DescriptorError(f"{where}: hooks.block must be one of {sorted(BLOCK_MODES)}")
+    if hk.deny and hk.deny not in DENY_DIALECTS:
+        raise DescriptorError(f"{where}: hooks.deny must be one of {sorted(DENY_DIALECTS)}")
     bad = sorted(set(hk.events) - set(CANONICAL_EVENTS))
     if bad:
         raise DescriptorError(f"{where}: hooks.events has non-canonical key(s) {', '.join(bad)}")

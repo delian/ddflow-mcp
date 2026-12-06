@@ -25,6 +25,7 @@ from . import inbox as IB
 from . import jobs as J
 from . import mergequeue as MQ
 from .completion import changed_paths
+from .lanes.reuse import ChainStep
 from .redact_report import redactor
 
 EVENT = "lane.released_for_gate"
@@ -86,12 +87,17 @@ def event_data(author: str, lane: str, tree: str, judgement: list[str], gates: l
     return {"holder": lane, "author": author, "tree": tree, "judgement": judgement, "gates": gates}
 
 
-def ready_text(item: str) -> str:
-    return (
+def ready_text(item: str, *, lane: str = "", step: ChainStep | None = None) -> str:
+    freed = (
         f"{item} was handed to the merge queue: the integrator runs the remaining machine "
-        f"gates, merges and completes it. You hold no lease on it; claim your next item "
-        f"(`ddflow next`)."
+        f"gates, merges and completes it. You hold no lease on it"
     )
+    if not step:
+        return f"{freed}; claim your next item (`ddflow next`)."
+    text = f"{freed}. {step.explanation()}."
+    if step.item and lane:
+        return f"{text} Check the next step with `ddflow next --lane {shlex.quote(lane)}`."
+    return f"{text} Claim your next item (`ddflow next`)."
 
 
 def resume_brief(e: MQ.Entry, it, why: str) -> str:

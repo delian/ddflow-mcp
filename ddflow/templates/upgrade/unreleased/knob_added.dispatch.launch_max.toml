@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.launch_max"
+new = '3'
+why = "Most lanes one dispatch launch tick starts."
+impact = "additive"

@@ -381,6 +381,29 @@ def test_cold_rebuild_cannot_resume_away_a_concurrent_pause(repo, monkeypatch):
     assert [ev.data.get("paused") for ev in pause_events()] == [True, False]
 
 
+def test_cold_rebuild_rejects_same_mark_content_substitution(repo, monkeypatch):
+    from ddflow.api import dispatch as dispatch_api
+
+    log = EventLog(repo, "controller")
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    original_transaction = EventLog.transaction
+
+    def transaction(reader):
+        original = reader.shard.read_bytes()
+        if b'"paused": false' in original:
+            replaced = original.replace(b'"paused": false', b'"paused": true ')
+        else:
+            replaced = original.replace(b'"paused": true ', b'"paused": false')
+        assert len(replaced) == len(original)
+        reader.shard.write_bytes(replaced)
+        return original_transaction(reader)
+
+    monkeypatch.setattr(EventLog, "transaction", transaction)
+
+    assert dispatch_api._rebuild_index(log) is None
+    assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
+
+
 def test_dispatch_regression_files_stay_within_the_size_limit():
     """B9035dda3ba: the dispatch regressions were split by responsibility; keep each one small."""
     limit = 30000

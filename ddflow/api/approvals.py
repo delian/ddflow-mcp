@@ -18,6 +18,7 @@ from ..services import actors as A
 from ..services.approvals import audit as AU
 from ..services.approvals import class_states as CS
 from ..services.approvals import gate_skip as GS
+from ..services.approvals import policy as PO
 from ..services.approvals import request as R
 from ..services.approvals import state as PS
 from ..services.approvals import view as V
@@ -165,7 +166,7 @@ def approvals_request(
                       state=provider(st, item, target, {}))  # fmt: skip
     except (UnknownVerb, ValueError) as exc:
         return O.failed("approvals.request", str(exc))
-    filed = R.file(log, cfg, st, canon, reason=reason)
+    filed = R.file(log, cfg, st, canon, reason=reason, dedupe=not PO.retry_armed(cfg, canon))
     word = "requested" if filed.new else "is still waiting"
     return O.ok(
         "approvals.request", id=filed.id, new=filed.new, digest=filed.digest,

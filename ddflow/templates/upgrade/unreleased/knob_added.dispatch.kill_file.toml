@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.kill_file"
+new = '".ddflow/local/dispatch.off"'
+why = "The kill file of dispatch launching; ddflow dispatch off creates it."
+impact = "additive"

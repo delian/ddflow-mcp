@@ -108,6 +108,22 @@ def test_a_fix_round_does_not_spend_the_budget(repo, tmp_path):
     assert _review(repo).exit == 3
 
 
+def test_automatic_delta_can_recheck_a_free_fix_past_the_cap(repo, tmp_path):
+    _setup(repo, tmp_path, "[review]\nmax_rounds = 1\ndelta_default = true\n")
+    assert _review(repo).data["outcome"] == "failed"
+    _commit(repo, "x.py", "x = 2\ny = 2\n")
+
+    assert _review(repo, delta=True).exit == 3
+    assert _review(repo, full=True).exit == 3
+    out = _review(repo)
+    assert out.exit == 0, out.reason
+    assert _ev(repo)["fix_round"] is True
+    assert "rounds used 1/1" in out.data["text"]
+
+    _commit(repo, "z.py", "z = 1\n")
+    assert _review(repo).exit == 3
+
+
 def test_extensionless_files_and_dash_content_lines():
     diff = (
         "--- a/Makefile\n+++ b/Makefile\n@@ -9,3 +9,3 @@\n k\n-all:\n+all2:\n z\n"

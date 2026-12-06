@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.http_user"
+new = '""'
+why = "CP-backend-opencode: Basic-auth user name for that server."
+impact = "additive"

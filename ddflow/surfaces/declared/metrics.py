@@ -57,6 +57,8 @@ COMMANDS: tuple[Command, ...] = (
             "(glob, kind) signature past [metrics].contention_threshold files a DX-split-hot-file "
             "research task after its backoff window ([metrics].contention_backoff_min_s .. _max_s); "
             "--trigger file the tasks due. "
+            "view=estimate: compare filed and calibrated planning estimates against completed "
+            "landings after the calibration cutoff. --since and --phase narrow the comparison. "
             "A figure under [metrics].min_samples is n/a, never 0; exit 2 = not enough data."
         ),
         call=lambda repo, a, agent: _api().run_metrics(
@@ -74,8 +76,8 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "view",
-                help="summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention.",
-                cli_help="summary (default), forecast, retro <id>, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed or contention",
+                help="summary (default), forecast, retro, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed, contention or estimate.",
+                cli_help="summary (default), forecast, retro <id>, skips, lanes, stages, locks, tiny, paths, variants, swarm, slo, batch, suitewaste, killed, contention or estimate",
                 positional=True,
                 nargs="?",
                 choices=VIEWS,

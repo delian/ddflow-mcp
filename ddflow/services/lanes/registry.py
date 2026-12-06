@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
+from ...core import naming
 from ...infra import fsio
 from .. import jobs as J
 
@@ -32,6 +33,8 @@ STOP_SUFFIX = ".stop"
 MAX_ENTRIES = 500
 #: Most bytes of one registry file read (a bigger file is not ours: it reads as missing).
 MAX_ENTRY_BYTES = 65_536
+#: Room a resume leaves under the bound for the fields the supervisor fills in after admission.
+ENTRY_HEADROOM = 1_024
 #: A lane registered but whose supervisor pid is still unrecorded after this many seconds is dead
 #: (the verb died between writing the file and starting the supervisor): it no longer counts.
 STARTING_GRACE_S = 60.0
@@ -65,6 +68,10 @@ class Entry:
     started_at: float = 0.0
     ended_at: float = 0.0
     detail: str = ""  #: why it failed, or how it ended (one line)
+    session: str = ""  #: the agent session a resume re-invokes ("" = a fresh run)
+    task: str = ""  #: the resume's task text (the supervisor sends it as the prompt)
+    harness: str = ""  #: the harness the lane started on (a resume must stay on it)
+    resumes: int = 0  #: how many times this lane was resumed (spawn.max_resumes caps it)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -112,6 +119,11 @@ def clear_stop(repo: Path | str, lane: str) -> None:
 def valid_name(lane: str) -> bool:
     """A lane id is a plain file stem: no separator, no dot-prefix."""
     return bool(lane) and "/" not in lane and "\\" not in lane and not lane.startswith(".")
+
+
+def serialized_size(entry: Entry) -> int:
+    """Bytes ``write`` persists: admission rejects an entry readers would refuse as oversized."""
+    return len((json.dumps(entry.to_dict(), indent=1, sort_keys=True) + "\n").encode("utf-8"))
 
 
 def write(entry: Entry, *, exclusive: bool = False) -> None:
@@ -168,28 +180,87 @@ def read(repo: Path | str, lane: str) -> Entry | None:
     return read_checked(repo, lane)[0]
 
 
+def _lane_names(repo: Path | str) -> list[str]:
+    try:
+        return [
+            p.name[: -len(SUFFIX)]
+            for p in directory(repo).iterdir()
+            if p.name.endswith(SUFFIX) and not p.name.endswith(EVENTS_SUFFIX) and p.is_file()
+        ]
+    except FileNotFoundError:
+        return []
+
+
 def entries(repo: Path | str) -> list[Entry]:
     """Every lane's entry, oldest first (at most ``MAX_ENTRIES``)."""
-    d = directory(repo)
     try:
-        names = sorted(p.name for p in d.iterdir() if p.is_file() and p.name.endswith(SUFFIX))
+        names = sorted(_lane_names(repo))[:MAX_ENTRIES]
     except OSError:
         return []
-    names = [n for n in names if not n.endswith(EVENTS_SUFFIX)][:MAX_ENTRIES]
-    got = [read(repo, n[: -len(SUFFIX)]) for n in names]
+    got = [read(repo, name) for name in names]
     return sorted((e for e in got if e is not None), key=lambda e: (e.started_at, e.lane))
 
 
 def all_entries(repo: Path | str) -> list[Entry]:
     """Every lane's entry with no listing cap (pruning must see them all), oldest first. No lane
     directory is no lanes; a directory that cannot be read raises `OSError` (never "no lanes")."""
-    d = directory(repo)
-    try:
-        names = [p.name for p in d.iterdir() if p.is_file() and p.name.endswith(SUFFIX)]
-    except FileNotFoundError:
-        return []
-    got = [read(repo, n[: -len(SUFFIX)]) for n in names if not n.endswith(EVENTS_SUFFIX)]
+    got = [read(repo, name) for name in _lane_names(repo)]
     return sorted((e for e in got if e is not None), key=lambda e: (e.started_at, e.lane))
+
+
+def reserve_name(
+    repo: Path | str,
+    lane: str,
+    *,
+    now: float,
+    max_age_s: int,
+    timeout_s: float,
+    entry: Entry | None = None,
+) -> None:
+    """Serialize allocation between prepared plans and real supervised lanes in one checkout.
+
+    Prepared plans only write private reservation files, so they never count as live workers.
+    Expire unused reservations with the same age limit as plan briefs. A supervised launch's
+    reservation is the registry entry itself.
+    """
+    plans = directory(repo) / "plans"
+    marker = plans / lane
+    with fsio.file_lock(directory(repo) / ".identity.lock", timeout_s):
+        if plans.exists() and not plans.is_dir():
+            raise NotADirectoryError(f"the launch reservation path is not a directory: {plans}")
+        used = _active_plan_names(plans, now, max_age_s)
+        used.update(map(naming.fold, _lane_names(repo)))
+        if naming.fold(lane) in used or path(repo, lane).exists():
+            raise FileExistsError(lane)
+        if entry is None:
+            fsio.atomic_write(marker, "", mode=0o600, exclusive=True)
+        else:
+            write(entry, exclusive=True)
+
+
+def _active_plan_names(plans: Path, now: float, max_age_s: int) -> set[str]:
+    if not plans.is_dir():
+        return set()
+    active = set()
+    for p in plans.iterdir():
+        try:
+            if max_age_s > 0 and p.is_file() and now - p.stat().st_mtime > max_age_s:
+                p.unlink()
+                continue
+        except OSError:
+            pass
+        active.add(naming.fold(p.name))
+    return active
+
+
+def identity_names(repo: Path | str) -> tuple[str, ...]:
+    """All registry names, including lane stems whose entry could not be decoded."""
+    lanes = _lane_names(repo)
+    aliases = []
+    for lane in lanes:
+        if entry := read(repo, lane):
+            aliases.extend(name for name in (entry.holder, entry.master) if name)
+    return (*lanes, *aliases)
 
 
 def prune(repo: Path | str, *, keep: int, now: float) -> list[str]:
@@ -206,22 +277,30 @@ def prune(repo: Path | str, *, keep: int, now: float) -> list[str]:
 
 
 def _remove_lane(repo: Path | str, e: Entry, d: Path) -> bool:
-    """Remove one ended lane's files, its entry last and only when the rest is gone."""
+    """Remove one settled lane's files, its entry last and only when the rest is gone.
+
+    Prune selected ``e`` before this call. Recheck it under resume's per-lane lock so a newly
+    admitted lane and every file its supervisor will use survives this stale selection.
+    """
     try:
-        for p in (
-            events_path(repo, e.lane),
-            stop_path(repo, e.lane),
-            Path(e.log) if e.log else None,
-        ):
-            if p is not None and _inside(p, d):
-                p.unlink(missing_ok=True)
-        home = Path(e.home).resolve() if e.home else None
-        if home is not None and _inside(home, d) and home.is_dir():
-            fsio.rmtree_owned(home)
-            if home.exists():
-                return False  # a file in it could not go: keep the entry, retry next time
-        path(repo, e.lane).unlink(missing_ok=True)
-    except OSError:
+        with fsio.file_lock(fsio.lock_path_for(path(repo, e.lane))):
+            current = read(repo, e.lane)
+            if current is not None and current.to_dict() != e.to_dict():
+                return False
+            for p in (
+                events_path(repo, e.lane),
+                stop_path(repo, e.lane),
+                Path(e.log) if e.log else None,
+            ):
+                if p is not None and _inside(p, d):
+                    p.unlink(missing_ok=True)
+            home = Path(e.home).resolve() if e.home else None
+            if home is not None and _inside(home, d) and home.is_dir():
+                fsio.rmtree_owned(home)
+                if home.exists():
+                    return False  # a file in it could not go: keep the entry, retry next time
+            path(repo, e.lane).unlink(missing_ok=True)
+    except (OSError, fsio.LockTimeout):
         return False
     return True
 
@@ -235,7 +314,7 @@ def _inside(p: Path, d: Path) -> bool:
 
 
 def update(repo: Path | str, lane: str, **changes: Any) -> Entry | None:
-    """Rewrite the lane's entry with ``changes`` (None when it is gone)."""
+    """Rewrite the lane's file with ``changes`` (None when it is gone)."""
     e = read(repo, lane)
     if e is None:
         return None
@@ -244,6 +323,26 @@ def update(repo: Path | str, lane: str, **changes: Any) -> Entry | None:
             setattr(e, k, v)
     write(e)
     return e
+
+
+def update_if_current(repo: Path | str, lane: str, expected: Entry, **changes: Any) -> Entry | None:
+    """Apply ``changes`` only if the entry still equals ``expected``; one bounded, locked step.
+
+    A competing state transition (or a lost lock race) returns None, so the caller starts nothing
+    from its stale admission judgement.
+    """
+    try:
+        with fsio.file_lock(fsio.lock_path_for(path(repo, lane))):
+            current = read(repo, lane)
+            if current is None or current.to_dict() != expected.to_dict():
+                return None
+            for k, v in changes.items():
+                if k in _FIELDS:
+                    setattr(current, k, v)
+            write(current)
+            return current
+    except fsio.LockTimeout:
+        return None
 
 
 def supervisor_alive(e: Entry) -> bool:

@@ -53,3 +53,61 @@ def test_two_different_gates_are_refused(repo, capsys):
     )
     assert R.cmd_review(a, NS(repo=repo, json=False)) == 1
     assert "twice" in capsys.readouterr().err
+
+
+def test_flag_like_agent_token_after_review_is_refused_and_never_recorded(repo):
+    """B98798c8b54: a flag-like token (such as '--agent <name>' passed as one argument or
+    after --gate) must be refused with a clear message and never recorded as a gate."""
+    import json
+
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "phase", "add", "P1", "--title", "p")[0] == 0
+    assert run_cli(repo, "task", "add", "T1", "--phase", "P1", "--title", "t", "--new")[0] == 0
+
+    for argv, expected in (
+        (("review", "T1", "--agent myagent"), "--agent myagent"),
+        (("review", "T1", "--gate", "--agent myagent"), "--agent myagent"),
+        (("review", "T1", "--gate", "--agent", "myagent"), "expected one argument"),
+        (("review", "T1", "--", "--agent"), "--agent"),
+        (("review", "--agent myagent"), "--agent myagent"),
+    ):
+        code, out, err = run_cli(repo, *argv)
+        assert code != 0, (argv, out, err)
+        combined = out + err
+        assert expected in combined and "gate" in combined.lower(), (argv, combined)
+        assert "Recording UNAVAILABLE" not in combined, (argv, combined)
+
+    raw_events = [
+        json.loads(line)
+        for p in (repo / ".ddflow" / "events").glob("*.jsonl")
+        for line in p.read_text().splitlines()
+        if line.strip()
+    ]
+    assert not any(ev.get("kind", "").startswith("gate.") for ev in raw_events), raw_events
+    assert not any(
+        str(ev.get("agent") or "").startswith("-")
+        or str((ev.get("data") or {}).get("gate") or "").startswith("-")
+        for ev in raw_events
+    ), raw_events
+
+    # Separate-token `--agent myagent` after `review` is accepted by
+    # `_accept_global_options_anywhere` as the agent identity, never as a gate name.
+    run_cli(repo, "review", "T1", "--agent", "myagent")
+    myagent_events = [
+        json.loads(line)
+        for line in (repo / ".ddflow" / "events" / "myagent.jsonl").read_text().splitlines()
+        if line.strip()
+    ]
+    gate_events = [ev for ev in myagent_events if str(ev.get("kind") or "").startswith("gate.")]
+    assert gate_events and all(
+        (ev.get("data") or {}).get("gate") == "critic" for ev in gate_events
+    ), gate_events
+
+
+def test_leading_dash_item_after_double_dash_is_still_accepted(repo):
+    """Explicit `--` marks a leading-dash positional as an item id, not a stray flag."""
+    assert run_cli(repo, "init")[0] == 0
+    _code, out, err = run_cli(repo, "review", "--", "--detach")
+    combined = out + err
+    assert "looks like a flag" not in combined, combined
+    assert "no such item '--detach'" in combined, combined

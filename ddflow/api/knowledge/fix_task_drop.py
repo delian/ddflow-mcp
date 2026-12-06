@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ...core.model import ABANDONED, OPEN, fold
 from ...services import leases as L
+from ...services.lanes.chain_writes import append_prepared_terminals, prepare_terminal_ledger
 
 
 def _ended_by_abandon(log, item: str) -> bool:
     """Whether the item's last ending event was an abandonment (by this very call)."""
     it = fold(log.read_all(), strict=False).items.get(item)
     return it is not None and it.state == ABANDONED
+
+
+def _fix_task_snapshot(log, *, chain_ledger: bool):
+    events = log.read_all()
+    return fold(events, strict=False), prepare_terminal_ledger(
+        log, enabled=chain_ledger, events=events
+    )
 
 
 #: Why `bug invalid` left a fix task alone (`fix_task_kept`), with the words the surfaces
@@ -29,11 +39,38 @@ NOTHING_TO_REMOVE: dict[str, str] = {
 
 
 def _drop_fix_task(
-    log, st, rec, *, reason: str = "", closed: str = "as invalid"
+    log, st, rec, *, ledger, reason: str = "", closed: str = "as invalid"
 ) -> tuple[str, str]:
-    removed, why = _drop_fix_task_unchecked(log, st, rec, reason=reason, closed=closed)
+    removed, why = _drop_fix_task_unchecked(
+        log, st, rec, ledger=ledger, reason=reason, closed=closed
+    )
     assert not why or why in STILL_QUEUED or why in NOTHING_TO_REMOVE, why
     return removed, why
+
+
+def _end_fix_task_landed(log, fresh, bug: str, sha: str, *, ledger) -> dict[str, Any]:
+    """End the bug's fix task using the snapshot checked under the append lock."""
+    rec = fresh.bugs.get(bug)
+    if rec is None:
+        return {}
+    removed, kept = _drop_fix_task(
+        log,
+        fresh,
+        rec,
+        ledger=ledger,
+        reason=f"the fix already landed in {sha[:12]}",
+        closed="as fixed",
+    )
+    abandoned = removed if removed and _ended_by_abandon(log, removed) else ""
+    task = fresh.items.get(rec.fix_task) if rec.fix_task else None
+    holder = task.lease.holder if kept == "held" and task and task.lease else ""
+    return {
+        "fix_task": rec.fix_task,
+        "fix_task_removed": "" if abandoned else removed,
+        "fix_task_abandoned": abandoned,
+        "fix_task_kept": kept,
+        "fix_task_holder": holder,
+    }
 
 
 def _finished(t, mine: bool) -> bool:
@@ -50,7 +87,7 @@ def _finished(t, mine: bool) -> bool:
 
 
 def _drop_fix_task_unchecked(
-    log, st, rec, *, reason: str = "", closed: str = "as invalid"
+    log, st, rec, *, ledger, reason: str = "", closed: str = "as invalid"
 ) -> tuple[str, str]:
     """Take a false finding's fix task out of the queue, when nothing else wants it: it is
     still OPEN -- or, under the CALLER's own lease, in any non-terminal state (RUNNING,
@@ -83,8 +120,10 @@ def _drop_fix_task_unchecked(
         return "", "needed"
     why = f"bug {rec.id} closed {closed}" + (f": {reason}" if reason else "")
     if mine:  # the caller's own lease: end the task and release it, as `abandon` does
-        log.append("item.abandoned", t.id, {"reason": why, "kind": t.kind})
+        append_prepared_terminals(
+            log, [("item.abandoned", t.id, {"reason": why, "kind": t.kind})], ledger
+        )
         L.release(log, t.id, note=f"abandoned: {why}")
         return t.id, ""
-    log.append("task.removed", t.id, {"reason": why})
+    append_prepared_terminals(log, [("task.removed", t.id, {"reason": why})], ledger)
     return t.id, ""

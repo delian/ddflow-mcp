@@ -1,0 +1,323 @@
+"""The PROJECT-level plugin for opencode-style harnesses (kilo, opencode) (XA-opencode-project-plugin).
+
+These harnesses have no command-hook file: their hooks are JavaScript plugins. The lane-private
+plugin (``lanehooks_plugin``) only judges a tool call for one lane; nothing a project installs
+reached ``ddflow hooks run``, so an interactive session got no session-start brief, no prompt
+capture, no in-flight note on compaction and no ``stop --auto`` at its end. This plugin routes
+the descriptor's events to ``ddflow hooks run <canonical> --harness <id>`` with ddflow's
+canonical stdin (``session_id``, ``prompt``, ``cwd``, ``source``), so the descriptor's own
+``sessionID`` spelling never has to be read.
+
+Executable code, so it is shown to the operator as a diff and approved once per TEMPLATE
+(``digest``): the launch argv list, the harness id and the event names are data (JSON literals), never
+code (the plugin runs no shell). It fails open (a ddflow that cannot run never blocks the turn it observes) and only the
+stop reply can act: a ``{"continue": "<prompt>"}`` reply re-prompts the session through the
+host's ``session.promptAsync`` (the continuation mechanism of P-agent-parity.continuation).
+``pre_tool`` is routed too (XA-project-plugin-deny): ``hooks run pre_tool`` exits 2 with the
+reason on stderr when the call breaks ``[hooks].forbidden_commands`` or the agent's lease
+(the descriptor's ``deny = "exit2"``), and the plugin throws that reason, which the host
+(``block = "throw"``) turns into a refused tool call. Any other exit, or a ddflow that cannot
+start, allows the call. That a live kilo/opencode refuses on the throw is documented
+(docs/ddflow/research) and NOT observed by ddflow: the descriptors mark it unverified.
+``post_tool`` is not routed.
+"""
+
+from __future__ import annotations
+
+import difflib
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+from ...core.digest import content_digest
+from ...infra.fsio import replace_text
+from .. import approval, harnessreg
+from ..approvals.canon import Canon
+
+#: Bump when the template text changes: an approval names the digest of the TEMPLATE.
+VERSION = 2
+FILE_NAME = "ddflow-project-hook.js"
+#: The line that marks a file as ours: uninstall never removes a file without it.
+MARKER = "// ddflow project hook"
+#: The canonical events the plugin routes (the rest of the descriptor's events are not).
+ROUTED = ("session_start", "prompt", "pre_tool", "pre_compact", "stop", "session_end")
+_LAUNCH, _HARNESS, _EVENTS = "__DDFLOW_LAUNCH__", "__DDFLOW_HARNESS__", "__DDFLOW_EVENTS__"
+
+TEMPLATE = """// ddflow project hook v2 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
+// Routes the session events to `ddflow hooks run <event> --harness <id>` (ddflow's canonical stdin).
+// A ddflow that cannot run never blocks the turn it observes (fails open); only a stop reply of
+// {"continue": "<prompt>"} acts: it re-prompts the session (session.promptAsync); and a pre_tool
+// check that exits 2 throws its reason, which refuses the tool call.
+import { spawnSync } from "node:child_process";
+
+const LAUNCH = __DDFLOW_LAUNCH__;
+const HARNESS = __DDFLOW_HARNESS__;
+const EVENTS = __DDFLOW_EVENTS__;
+
+function launch(event, payload) {
+  // No shell: each candidate is an argv array (data); the first that can start answers.
+  for (const c of LAUNCH) {
+    try {
+      const r = spawnSync(c.argv[0], [...c.argv.slice(1), event, "--harness", HARNESS], {
+        input: JSON.stringify(payload),
+        encoding: "utf8",
+        timeout: 60000,
+        env: { ...process.env, ...(c.env || {}) },
+      });
+      if (r.error) continue;
+      return r;
+    } catch (e) {}
+  }
+  return null;
+}
+
+function run(event, payload) {
+  const r = launch(event, payload);
+  return r && r.status === 0 ? (r.stdout || "").trim() : "";
+}
+
+export const DdflowProjectHook = async (ctx) => {
+  const cwd = (ctx && (ctx.worktree || ctx.directory)) || process.cwd();
+  const sid = (p) => (p && ((p.info && p.info.id) || p.sessionID)) || "";
+  const handlers = {};
+  handlers.event = async ({ event }) => {
+    if (!event) return;
+    const p = event.properties || {};
+    if (event.type === EVENTS.session_start) {
+      run("session_start", { session_id: sid(p), cwd, source: "startup" });
+    } else if (event.type === EVENTS.stop) {
+      const reply = run("stop", { session_id: sid(p), cwd });
+      let next = "";
+      try {
+        const parsed = JSON.parse(reply);
+        if (parsed && typeof parsed.continue === "string") next = parsed.continue;
+      } catch (e) {}
+      if (next && ctx && ctx.client && ctx.client.session && ctx.client.session.promptAsync) {
+        try {
+          await ctx.client.session.promptAsync({
+            path: { id: sid(p) },
+            body: { parts: [{ type: "text", text: next }] },
+          });
+        } catch (e) {}
+      }
+    } else if (event.type === EVENTS.session_end) {
+      run("session_end", { session_id: sid(p), cwd });
+    }
+  };
+  if (EVENTS.prompt) {
+    handlers[EVENTS.prompt] = async (input, output) => {
+      const parts = (output && output.parts) || [];
+      const prompt = parts.filter((x) => x && x.type === "text").map((x) => x.text).join("\\n");
+      run("prompt", { session_id: (input && input.sessionID) || "", prompt, cwd });
+    };
+  }
+  if (EVENTS.pre_tool) {
+    handlers[EVENTS.pre_tool] = async (input, output) => {
+      const r = launch("pre_tool", {
+        session_id: (input && input.sessionID) || "",
+        tool_name: (input && input.tool) || "",
+        tool_input: (output && output.args) || {},
+        cwd,
+      });
+      // only a refusal (exit 2) acts; anything else, or no ddflow, allows the call
+      if (r && r.status === 2) throw new Error((r.stderr || "").trim() || "ddflow: refused");
+    };
+  }
+  if (EVENTS.pre_compact) {
+    handlers[EVENTS.pre_compact] = async (input, output) => {
+      const out = run("pre_compact", { session_id: (input && input.sessionID) || "", cwd });
+      if (out && output && Array.isArray(output.context)) output.context.push(out);
+    };
+  }
+  return handlers;
+};
+"""
+
+
+def digest() -> str:
+    """What the operator approves: the template with its placeholders, version included."""
+    return content_digest(TEMPLATE, "sha256")
+
+
+def consent_subject(harness: str) -> str:
+    return f"project-plugin:{harness}"
+
+
+def consent_diff() -> str:
+    """The plugin template as an added file: what the operator reads before approving."""
+    lines = TEMPLATE.splitlines(keepends=True)
+    return "".join(difflib.unified_diff([], lines, "/dev/null", f"project/{FILE_NAME}"))
+
+
+def _esc(value: Any) -> str:
+    # json.dumps output is a valid JS literal except U+2028/2029 in old engines: escape them.
+    return json.dumps(value).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
+def render(launch: list[dict[str, Any]], harness: str, events: dict[str, str]) -> str:
+    """The plugin text for one project: JSON literals substituted for the three placeholders.
+
+    ``events`` maps each canonical event to the harness's native name; only ``ROUTED`` ones
+    are carried, so the file never names an event the descriptor does not declare."""
+    if (
+        not isinstance(launch, list)
+        or not launch
+        or not all(
+            isinstance(c, dict)
+            and isinstance(c.get("argv"), list)
+            and c["argv"]
+            and all(isinstance(a, str) for a in c["argv"])
+            for c in launch
+        )
+        or not isinstance(harness, str)
+        or not harness
+        or not isinstance(events, dict)
+    ):
+        raise ValueError(
+            "the plugin needs the launch argv list, the harness id and its event names"
+        )
+    routed = {k: v for k, v in events.items() if k in ROUTED and isinstance(v, str) and v}
+    if not routed:
+        raise ValueError(f"{harness}: its descriptor maps none of {', '.join(ROUTED)}")
+    values = {_LAUNCH: _esc(launch), _HARNESS: _esc(harness), _EVENTS: _esc(routed)}
+    # one pass: a value that contains a marker is never substituted again
+    return re.sub("|".join(values), lambda m: values[m.group()], TEMPLATE)
+
+
+#: CLI names, approval-catalog verbs and the digest a revocation is recorded at.
+GRANT_NAME = "project-plugin:"
+REVOKE_NAME = "revoke-project-plugin:"
+VERB_CONSENT = "lanes.project_plugin_consent"
+VERB_REVOKE = "lanes.project_plugin_revoke"
+REVOKED = "revoked"
+
+
+def _plugin_harness(harness: str) -> None:
+    """Only a plugin-style harness has a project plugin whose code could be consented."""
+    h = harnessreg.get(harness)
+    hk = getattr(h, "hooks", None)
+    if hk is None or getattr(hk, "style", "") != "plugin":
+        raise approval.ApprovalRefused(
+            f"{harness} has no project hook plugin whose code could be consented"
+        )
+
+
+def canon(agent: str, harness: str, *, revoking: bool = False) -> Canon:
+    """The exact person decision an agent may relay, bound to this harness and template digest."""
+    _plugin_harness(harness)
+    dig = digest()  # read once: the digest shown and the digest bound are the same value
+    args: dict[str, Any] = {"harness": harness, "plugin_digest": dig}
+    if not revoking:
+        args.update(plugin_file=FILE_NAME, version=str(VERSION), preview=consent_diff())
+    return Canon(
+        verb=VERB_REVOKE if revoking else VERB_CONSENT,
+        agent=agent,
+        target=harness,
+        args=args,
+        state=REVOKED if revoking else dig,
+    )
+
+
+def _noted(harness: str, action: str, note: str) -> str:
+    what = f"{action} project hook plugin {FILE_NAME} for {harness} at template digest {digest()}"
+    return f"{what} -- {note.strip()}" if note.strip() else what
+
+
+def _record(
+    log: Any, harness: str, at: str, action: str, who: str, proxy: dict | None, note: str
+) -> approval.Approval:
+    """The one writer of a consent row: a person's grant at ``at`` (a digest or ``REVOKED``)."""
+    _plugin_harness(harness)
+    return approval.grant(
+        log,
+        consent_subject(harness),
+        at,
+        note=_noted(harness, action, note),
+        requested_agent=who,
+        proxy=proxy,
+    )
+
+
+def grant(
+    log: Any, harness: str, *, requested_agent: str = "", proxy=None, note: str = ""
+) -> approval.Approval:
+    """A person consents to the current template; the proxy stamp relays their decision."""
+    return _record(log, harness, digest(), "consent to", requested_agent, proxy, note)
+
+
+def revoke(
+    log: Any, harness: str, *, requested_agent: str = "", proxy=None, note: str = ""
+) -> approval.Approval:
+    """A person withdraws the consent; the latest grant decides at the next install."""
+    return _record(log, harness, REVOKED, "revoke", requested_agent, proxy, note)
+
+
+def missing_consent(harness: str, state: Any) -> str:
+    """Why these plugin bytes are not approved, or "" when a PERSON approved this digest.
+
+    ``approval.check`` owns digest matching (an earlier digest, an agent's row or none all
+    fail), so a changed template needs approving again. A revocation is a later standing grant
+    at ``REVOKED``: only a person grant of the CURRENT digest after it passes, so consenting to
+    other bytes never resurrects consent to revoked ones on a rollback."""
+    subject, dig = consent_subject(harness), digest()
+    if state is not None:
+        rows = [r for r in getattr(state, "approvals", {}).get(subject, []) if r.get("human")]
+        at = dict.fromkeys((dig, REVOKED), -1)
+        for position, row in enumerate(rows):
+            if row.get("digest") in at:
+                at[row["digest"]] = position
+        if at[dig] > at[REVOKED] and approval.check(state, subject, dig).ok:
+            return ""
+    return (
+        f"{harness} runs this plugin code in every session of the project. A person approves "
+        f"this plugin template at digest {dig} with `ddflow lanes approve {GRANT_NAME}{harness}` "
+        f"(an agent: add `--approval request`, the operator answers in chat), then re-run; an "
+        f"agent never approves it. Consent may be withdrawn with "
+        f"`ddflow lanes approve {REVOKE_NAME}{harness}`.\n" + consent_diff()
+    )
+
+
+def path_for(repo: Path, hooks_file: str) -> Path:
+    """Where the plugin lives: the descriptor's plugin directory in the project."""
+    p = Path(hooks_file)
+    if not p.parts or p.is_absolute() or ".." in p.parts or any(c in hooks_file for c in "~$:\\"):
+        raise ValueError(f"{hooks_file} is not a project directory ddflow writes")
+    return Path(repo) / p / FILE_NAME
+
+
+def _ours(path: Path) -> bool:
+    try:
+        return path.read_text(encoding="utf-8").splitlines()[0].startswith(MARKER)
+    except (OSError, IndexError, UnicodeDecodeError):
+        return False
+
+
+def installed(path: Path) -> bool | None:
+    """True when our plugin is there, False when absent, None when a foreign file holds the name."""
+    if not (path.exists() or path.is_symlink()):
+        return False
+    return True if _ours(path) and not path.is_symlink() else None
+
+
+def install(path: Path, text: str) -> str:
+    """Write (or refresh) the plugin. A file with our name that is not ours is never touched."""
+    if installed(path) is None:
+        raise FileExistsError(f"{path} exists and is not a ddflow plugin; not touching it")
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return f"the ddflow project plugin is already in {path}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existed = path.exists()
+    replace_text(path, text)
+    return f"{'updated' if existed else 'added'} the ddflow project plugin {path}"
+
+
+def uninstall(path: Path) -> str:
+    """Remove only our file; an empty plugin directory ddflow made is left (never guessed)."""
+    state = installed(path)
+    if state is None:
+        raise FileExistsError(f"{path} exists and is not a ddflow plugin; not removing it")
+    if not state:
+        return f"no ddflow project plugin at {path}; nothing to remove"
+    path.unlink(missing_ok=True)
+    return f"removed the ddflow project plugin {path}"

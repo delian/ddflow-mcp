@@ -199,10 +199,13 @@ def claim_fields(state: State, cfg, item_id: str, repo: Path) -> dict[str, str]:
 def add_notice(
     verdict, state: State, cfg, item_id: str, repo: Path, read: Callable | None = None
 ) -> None:
-    """Put the undeclared-write notice on ``verdict`` as a blocker or a warning."""
+    """Put the undeclared-write and untouched-glob notices on ``verdict``."""
     text, blocks = verdict_notice(state, cfg, item_id, repo, read=read)
     if text:
         (verdict.blockers if blocks else verdict.warnings).append(text)
+    untouched = untouched_report(state, cfg, item_id, repo=repo, read=read)
+    if untouched:
+        verdict.warnings.append(untouched)
 
 
 def learned_report(

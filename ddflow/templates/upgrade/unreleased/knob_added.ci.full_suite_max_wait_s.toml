@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.full_suite_max_wait_s"
+new = "86400"
+why = "The longest a merge waits for its deferred whole-suite run."
+impact = "additive"

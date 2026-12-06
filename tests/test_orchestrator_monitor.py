@@ -20,7 +20,6 @@ Refill is advised here and performed by the control session (D-autodrive-answers
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import subprocess
 import time
@@ -29,6 +28,7 @@ from types import SimpleNamespace
 
 from conftest import run_cli
 
+from ddflow.adapters import proc as PROC
 from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.api.dispatch import _foreign_recovery_blocks, dispatch
 from ddflow.config import Config
@@ -396,7 +396,7 @@ def _own_recovery_lanes(repo: Path, monkeypatch) -> None:
     """Make claims in this test belong to the control session that runs the tick."""
     from test_lane_owner_epoch import _controller
 
-    _controller(monkeypatch, repo.parent, "s-recovery-controller", os.getpid())
+    _controller(monkeypatch, repo.parent, "s-recovery-controller", PROC.current_pid())
 
 
 def _committed_paused_worktree(repo: Path) -> Path:

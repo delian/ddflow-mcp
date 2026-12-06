@@ -418,3 +418,96 @@ def test_a_request_merged_by_a_person_over_a_failed_review_gate_is_not_completed
     assert it.state == "blocked", f"completed past a failed review gate: {it.state}"
     why = [e.data["reason"] for e in EventLog(repo).read_all() if e.kind == "item.blocked"]
     assert why and BLOCKER in why[-1], why
+
+
+# --- B-review-assembled-full-coverage-holds-confirmed: a full diff finished chunk by chunk ---
+from types import SimpleNamespace  # noqa: E402
+
+from ddflow.services.gates import failed_review as FR  # noqa: E402
+
+_OLD = {"digest": "d-old", "title": "old bug"}
+
+
+def _assembled(**over):
+    """The record a rerun of a partial full review's missing chunk leaves: kind `chunk`, every
+    chunk of the original cut reviewed, the same diff, reviewer and head."""
+    ev = {
+        "review_kind": "chunk",
+        "status": "REVIEWED",
+        "reviewed_head": "h1",
+        "reviewer": "fake",
+        "diff_sha": "s1",
+        "chunks_total": 3,
+        "reviewed": [1, 2, 3],
+        "unreviewed": [],
+        "chunk_findings": [],
+        "delta_rounds": 0,
+    }
+    return {**ev, **over}
+
+
+def _runs(*evs):
+    return [SimpleNamespace(evidence=e) for e in evs]
+
+
+_FIRST = {
+    "review_kind": "full", "status": "PARTIAL", "reviewed_head": "h1", "reviewer": "fake",
+    "diff_sha": "s1", "chunk_findings": [_OLD],
+}  # fmt: skip
+_BEFORE = {"review_kind": "full", "status": "REVIEWED", "reviewed_head": "h0",
+           "chunk_findings": [_OLD]}  # fmt: skip
+
+
+@pytest.mark.parametrize("delta_rounds", [0, 2])
+def test_an_assembled_full_coverage_chunk_record_clears_an_older_confirmed_finding(delta_rounds):
+    runs = _runs(_BEFORE, _FIRST, _assembled(delta_rounds=delta_rounds))
+    assert FR._complete_full_review(runs[-1].evidence, runs[:-1])
+    assert FR._cleared_after_delta(runs, "d-old")
+
+
+def test_an_assembled_record_that_still_carries_the_finding_clears_nothing():
+    carried = _assembled(chunk_findings=[_OLD])
+    assert not FR._cleared_after_delta(_runs(_BEFORE, _FIRST, carried), "d-old")
+
+
+@pytest.mark.parametrize(
+    "narrowed",
+    [
+        {"reviewed": [1, 3], "unreviewed": [{"chunk": 2}]},  # a chunk is missing
+        {"reviewed": [1, 2, 3], "unreviewed": [{"chunk": 2}]},  # a gap still on record
+        {"wanted": [2]},  # an intentionally narrowed retry
+        {"wanted": 2},  # malformed, fails closed
+        {"reviewed": [1, "2", 3]},  # malformed, fails closed
+        {"reviewed": 2},  # malformed, fails closed
+        {"reviewed": True},
+        {"delta_raised": []},  # even empty delta findings identify a delta cut
+        {"delta_from": "h0"},  # an earlier head identifies a delta cut
+        {"delta_raised": [], "delta_from": "h0"},  # a chunk re-run of a delta cut
+        {"status": "PARTIAL"},
+        {"chunk_findings": None},  # no readable verdict
+        {"diff_sha": ""},
+        {"reviewed_head": ""},
+        {"chunks_total": 0, "reviewed": []},
+        {"diff_sha": "other"},  # not the patch the full round reviewed
+        {"reviewer": "other"},  # not that round's reviewer
+        {"reviewed_head": "h9"},  # not that round's head
+    ],
+)
+def test_a_narrowed_or_incomplete_chunk_record_is_not_full_coverage(narrowed):
+    ev = _assembled(**narrowed, unchanged_delta_fixed={"reviewed_head": "h1", "digests": ["d-old"]})
+    runs = _runs(_BEFORE, _FIRST, ev)
+    assert not FR._complete_full_review(ev, runs[:-1])
+    assert not FR._cleared_after_delta(runs, "d-old")
+    assert not FR._cleared_by_unchanged_delta(ev, "d-old", runs[:-1])
+
+
+def test_an_assembled_record_with_no_full_round_to_complete_is_not_full_coverage():
+    ev = _assembled()
+    assert not FR._complete_full_review(ev)
+    assert not FR._complete_full_review(ev, _runs(_BEFORE))
+    assert FR._complete_full_review(ev, _runs(_BEFORE, _FIRST))  # the verified positive
+
+
+def test_an_assembled_record_carries_an_unchanged_delta_adjudication():
+    ev = _assembled(unchanged_delta_fixed={"reviewed_head": "h1", "digests": ["d-old"]})
+    assert FR._cleared_by_unchanged_delta(ev, "d-old", _runs(_BEFORE, _FIRST))

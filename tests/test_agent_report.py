@@ -23,7 +23,7 @@ from ddflow.services import report_render as RT
 TEST_FILE = "def test_a():\n    pass\n"
 
 
-def _land(repo, late: bool = False):
+def _land(repo, late: bool = False, main_moves: bool = False):
     """T1: worked in its worktree, every gate passed (the reviewers by a cross-family model),
     merged and completed, with a bug filed against it."""
     run_cli(repo, "init")
@@ -42,6 +42,10 @@ def _land(repo, late: bool = False):
         (tree / "b.py").write_text("b = 2\n")
         _git(tree, "add", "b.py")
         _git(tree, "commit", "-qm", "late")
+    if main_moves:  # the base gains a file the item never touched, after the gates passed
+        (repo / "other.py").write_text("o = 1\n")
+        _git(repo, "add", "other.py")
+        _git(repo, "commit", "-qm", "unrelated work on main")
     code, out, err = run_cli(repo, "merge", "T1", "--model", "claude-opus-5")
     assert code == 0, out + err
     code, out, err = run_cli(repo, "complete", "T1", "--model", "claude-opus-5")
@@ -167,6 +171,11 @@ def test_the_launch_brief_ends_the_run_with_this_report(repo):
 def test_a_gate_that_ran_before_the_last_commit_is_marked_as_an_earlier_tree(repo):
     out = report(_land(repo, late=True))
     assert "ran on an earlier tree" in out.split("## Gates")[1].split("##")[0]
+
+
+def test_main_moving_in_unrelated_files_is_not_an_earlier_tree(repo):
+    out = report(_land(repo, main_moves=True))
+    assert "earlier tree" not in out.split("## Gates")[1].split("##")[0]
 
 
 def test_a_gate_that_ran_on_the_landed_tree_is_not(done):

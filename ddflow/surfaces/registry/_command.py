@@ -26,14 +26,11 @@ MAX_VIA = 2
 class CliPolicy:
     """How the CLI executor (`cliexec.run`) differs from its default for one command.
 
-    A command with no policy prints as the rule verbs do: the caller is the resolved
-    identity, a refusal under ``--json`` is the body with the MCP tool's lead, and the human
-    reads ``render``. The work-loop verbs keep what they always did, and a command with a
-    policy prints as these fields say (``typed_agent`` is on unless the policy turns it off):
+    A command with no policy prints as the rule verbs do: a refusal under ``--json`` is the
+    body with the MCP tool's lead, and the human reads ``render``. Every declared command
+    is handed ``ctx.requested_agent`` (``""`` when the caller typed no ``--agent``), and a
+    command with a policy prints as these fields say:
 
-    * ``typed_agent``: the ``agent`` given to ``call`` is the ``--agent`` the caller typed
-      (``""`` for none), not the resolved id: passing the resolved one makes a person at
-      a terminal look like an agent that said so, which `agent_marker` reads;
     * ``shown``: the exit codes whose result is printed (stdout, or the ``--json`` body), or
       a predicate on the Outcome; any other exit prints only ``out.reason`` on stderr (or
       what ``reason`` makes of it). ``None``: every exit;
@@ -50,7 +47,6 @@ class CliPolicy:
       directory the caller's shell stands in).
     """
 
-    typed_agent: bool = True
     shown: tuple[int, ...] | Callable[[Any], bool] | None = None
     reason: Callable[[Any], str] | None = None
     body_always: bool = False

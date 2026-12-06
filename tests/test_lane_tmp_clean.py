@@ -133,7 +133,7 @@ def test_clean_names_what_it_kept_and_implies_tmp(repo):
 
     assert code == 0, out + err
     data = json.loads(out)
-    assert data["removed"] == []
+    assert "pytest-of-someone/pytest-7" not in data["removed"]
     assert {"name": "pytest-of-someone/pytest-7", "why": "a live pytest run owns it"} in data[
         "kept"
     ]
@@ -154,8 +154,11 @@ def test_a_removal_that_fails_is_kept_not_reported_removed(repo, monkeypatch):
         repo, lane, TR.ScratchRule("ddflow-ci.", Path, PL._owner_alive), now=1e12, quiet_after_s=0
     )
 
-    assert removed == []
-    assert kept and "could not be removed" in kept[0]["why"]
+    assert "pytest-of-someone/pytest-3" not in removed
+    assert {
+        "name": "pytest-of-someone/pytest-3",
+        "why": "could not be removed (permissions or I/O)",
+    } in kept
 
 
 @needs_proc
@@ -229,8 +232,10 @@ def test_with_no_quiet_period_a_markerless_run_is_never_removed(repo):
     assert old.exists() and any(k["name"] == "pytest-of-other/pytest-2" for k in kept)
 
 
-def test_clean_on_a_system_temp_root_says_so_and_exits_2(repo):
+def test_clean_on_a_system_temp_root_says_so_and_exits_2(repo, monkeypatch):
     _init(repo)
+    monkeypatch.delenv("DDFLOW_TMP_ROOT", raising=False)
+    monkeypatch.delenv("DDFLOW_TMP_ALLOW_SYSTEM", raising=False)
     code, _out, err = run_cli(repo, "config", "--set", "tmp.allow_system", "true")
     assert code == 0, err
 

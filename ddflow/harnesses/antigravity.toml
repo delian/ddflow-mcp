@@ -18,6 +18,8 @@ claude_md = "no"
 style = "antigravity"
 file = ".agents/hooks.json"
 emitter = "empty_json"
+deny = "decision_deny"
+shell_tools = ["run_command"]
 block = "json"
 session_id = "conversationId"
 inject = ["prompt"]
@@ -28,6 +30,17 @@ source = []
 model = ["modelName"]
 cwd = ["workspacePaths.0"]
 tool = ["toolCall.name"]
+args = ["toolCall.args"]
+command = ["CommandLine"]
+
+[hooks.write_paths]
+write_file = ["Path"]
+
+[facts."hooks.emitter"]
+s = "unverified"
+src = "https://antigravity.google/docs/hooks"
+d = "2026-12-04"
+note = "payload: toolCall.name/args read from the page (run_command carries args.CommandLine). deny = decision_deny: the page names a required `decision` field whose \"deny\" value hard-blocks and a `reason`, but shows no deny example and no exit-code rule; not observed to block a live client. One real PreToolUse payload of a file write was recorded 2026-12-04 (agy 1.5.13, tests/fixtures/harness/antigravity-pre-tool-write-file.json): tool `write_file`, args `Path` and `Content`; `[hooks.write_paths]` carries that pair. Other write tools (edit_file, ...) were not observed: their names and keys stay undocumented, so a call whose args carry a standard path key is judged unless its tool is a known read tool"
 
 [hooks.events]
 prompt = "PreInvocation"

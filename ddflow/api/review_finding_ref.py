@@ -18,7 +18,8 @@ def resolve(ref, found: list[dict], where: str) -> tuple[int, str]:
     """The 1-based number of the finding ``ref`` names, or ``(0, why)``.
 
     ``ref`` is a number (int or "3" or "#3") or a unique prefix, at least MIN_PREFIX hex
-    characters, of one finding's digest. ``found`` is the gate's recorded findings.
+    characters, of a digest. Rows with the same digest share one triage identity.
+    ``found`` is the gate's recorded findings.
     """
     text = str(ref if ref is not None else "").strip().lstrip("#").lower()
     listing = "\n".join(
@@ -33,7 +34,8 @@ def resolve(ref, found: list[dict], where: str) -> tuple[int, str]:
         return int(text), ""
     if len(text) >= MIN_PREFIX and _HEX.fullmatch(text):
         hits = [n for n, f in enumerate(found, 1) if str(f.get("digest", "")).startswith(text)]
-        if len(hits) == 1:
+        digests = {str(found[n - 1].get("digest", "")) for n in hits}
+        if len(digests) == 1:
             return hits[0], ""
         if hits:
             return (

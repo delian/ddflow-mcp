@@ -19,6 +19,7 @@ from ddflow.infra.log import EventLog
 from ddflow.services import completion as CO
 from ddflow.services import gates as G
 from ddflow.services.docsonly import TRIVIAL_EXCUSED_GATES, diff_is_docs_only, diff_is_trivial
+from ddflow.services.testscope import unit_tests_scope
 
 
 def _state(repo):
@@ -86,6 +87,19 @@ def test_a_logic_change_does_not_accept_the_trivial_tier(repo):
     s = _pipeline(repo, cfg)
     assert "rubber_duck" in s.pipeline and "critic" in s.pipeline and "ci" in s.pipeline, s.pipeline
     assert CO.needs_independent_reviewer(it, cfg, CO.changed_paths(repo, it), repo)
+
+
+def test_an_event_log_only_change_keeps_the_review_and_ci_gates(repo):
+    cfg = _with_ci(Config.load(repo))
+    cfg.gates.unit_tests_scope = "selected"
+    it = _worktree_change(repo, ".ddflow/events/fixture.jsonl", "", "\n")
+    tree = W.load_path(repo, it.worktree)
+
+    status = _pipeline(repo, cfg)
+    scope = unit_tests_scope(cfg, _state(repo), it, "uv run pytest -q", tree)
+
+    assert set(TRIVIAL_EXCUSED_GATES) <= set(status.pipeline)
+    assert (scope.scope, scope.needs_ci) == ("full", True)
 
 
 def test_a_logic_change_already_landed_is_not_trivial_from_the_primary(repo):

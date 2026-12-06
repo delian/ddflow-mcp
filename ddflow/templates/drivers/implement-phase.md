@@ -107,6 +107,9 @@ it follows this loop for that item, claims only when its brief/plan says to, run
 gates, merges and completes its own work. It never applies controller intake recursively,
 delegates its item onward or starts a child; depth and child caps remain backstops.
 
+Controllers and workers follow [Reconcile drift before work](#reconcile-drift-before-work)
+when intake or recovery identifies a drifted item.
+
 ### 2a. Pick work
 
 ```sh
@@ -175,6 +178,48 @@ If your task needs to write outside its declared globs, run
 `ddflow update <ID> --globs "<every glob, old and new>"` **first**, so the conflict
 detector can see it. It REPLACES the list (and moves your lease to it), and prints
 anything it dropped.
+
+#### Reconcile drift before work
+
+When `brief`, `claim` or `sync --check` reports drift on selected or paused work,
+inspect the recorded lease, worktree and integration base. Preserve existing commits
+and local changes. A controller can have the designated worker reconcile its own
+claim before editing.
+
+When a live peer holds the lease, send the item and the next sync action to that owner.
+Use `ddflow --json wait --lease <HELD-ID> --timeout <seconds>`, with the blocking
+item's ID, to observe the release. Keep the structured blocker and wake data with
+the recorded lease owner and next action.
+The controller owns the follow-up until the holder acknowledges the handoff. The designated
+worker takes the next claim. Resume through the wait's token when
+available, or recheck at the recorded deadline within the stated retry budget. If the
+lease lapses, use `ddflow recover --item <ID>`. If the budget expires without a safe next
+action, assign the blocker or surface the exact operator decision.
+
+1. From the item's worktree and under its recorded identity, run `ddflow sync --check <ID>`
+   [`ddflow_sync`], then `ddflow sync <ID>` to bring in changes from its recorded base.
+   When it reports current, proceed to the evidence check. Preserve local edits in a
+   clean checkpoint before syncing, or use `--keep-local` in your worktree to set
+   them aside and restore them.
+   If a conflict prevents progress, preserve the tree with `ddflow pause <ID> --note <NOTE>`.
+   Include the blocker and exact next command in the note and follow the returned
+   continuation's owner, deadline and attempt budget.
+2. Read the integration base's history and compare its current behavior with the full
+   acceptance criteria. When they are all satisfied, record the actual landing and
+   verify it against the existing evidence. For a bug, use
+   `ddflow bug fixed <BUG> --landed <SHA> --regression-test <TEST>` for an existing fix.
+   Link any other redundant task to the landing and retire only that outstanding task
+   through its normal disposition, preserving branch evidence.
+3. For work that remains, revise the task to match the current scope, or confirm its
+   existing scope with evidence and the `fresh:<base-sha>` tag named by `claim`.
+   Then resume the normal gates and completion.
+
+**Ports and adapters.** The managed rules live in the adoption service. The driver and
+delegation prompt are templates. Their commands use the existing CLI and MCP lifecycle
+API. Lease and item state use `LogStore`. Worktrees and sync use `Fs` and `Git`. Pause
+continuations use `Clock`, and lease waits reuse the existing bounded wait loop. The
+executable example lives in the adoption tests. This guidance adds no runtime ports or
+adapters.
 
 ### 2c. Run the task pipeline
 
@@ -335,6 +380,14 @@ research outputs there (and the conclusions in ddflow records). `spawn --run` wr
 there at launch; `ddflow handoff` RISKS names a running lane whose recorded brief is only under `/tmp`
 (WORK_ONLY_IN_TMP).
 
+**See what a launched lane said** (RS-lane-io-log). By default, ddflow keeps a redacted, hash-chained,
+size-capped log of the prompt, output and exit for each lane it launches. The log lives at
+`.ddflow/local/work/<lane>/io.jsonl` and uses the `[lane_io]` settings. After a restart or
+`ddflow lanes adopt`, use `ddflow lanes log <lane>` to see the assignment and recent frames within
+a token budget. Use `--kind stderr`, `--text <text>` or `--since <seq>` to filter frames, and `--check`
+to verify the chain. Frames written by a superseded owner are marked `FENCED`. Use the transcript
+reader for harness subagents launched outside ddflow.
+
 **After a restart** (RS-restart-finding). When the machine's boot id changes, `ddflow health` (and the
 brief) shows ONE `restarted` finding in place of ten IDLE/ORPHAN_WAIT alarms: when it was seen, the
 lanes whose lease predates the boot (they died with it) with the time each lease has left, the
@@ -409,6 +462,15 @@ Exit 2 means none due. `complete <phase>` refuses while a phase-counted pass
 These are the passes a per-task gate structurally cannot do: integration tests,
 architecture review, mutation testing, a duplication sweep across files, lessons
 compression.
+
+`ddflow cadence` also lists the weekly-by-default `roadmap_review` and the
+`phase_review:<phase>` and `roadmap_full_review` passes when due. Run
+`ddflow roadmap review run` for the routine mechanical queue review. For a
+read-only review, use `ddflow roadmap review full` for the whole roadmap or
+`ddflow roadmap review full --phase <phase>` for one phase, then use
+`ddflow roadmap review collect <run>` to gather findings. Proposals wait for
+operator approval. `ddflow roadmap review rollback <run>` undoes a run if the
+affected items have stayed unchanged.
 
 ---
 

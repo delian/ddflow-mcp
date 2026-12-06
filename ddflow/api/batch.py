@@ -19,7 +19,8 @@ from ..core import outcome as O
 from ..core.graph import find_cycles
 from ..core.stuck import gone
 from ..services import leases as L
-from ._base import _load, _load_fresh
+from ..services.lanes.chain_writes import append_prepared_terminals, prepare_terminal_ledger
+from ._base import _load, _load_fresh, events_of
 from .items import ItemEdit, plan_edit
 
 #: ItemEdit fields a batch entry may not set: they act on the checkout, not on the plan --
@@ -159,7 +160,7 @@ def _retargets(log, cfg, plans, kind):
 
 
 def _record(
-    log, cfg, st, plans, abandon, kind, result, retargets, alongside=(), first=False
+    log, st, plans, abandon, kind, result, retargets, alongside=(), first=False, *, ledger=None
 ) -> O.Outcome:
     """Append the planned events (the caller holds the lock and planned ``retargets``), then the
     ``alongside`` events -- ``(event kind, subject, data)`` -- a caller wants in the SAME decision
@@ -167,14 +168,22 @@ def _record(
     that was not made, which a rollback refuses, never a change with no audit)."""
     if first:
         for ev_kind, subject, data in alongside:
-            log.append(ev_kind, subject, data)
+            event = log.append(ev_kind, subject, data)
+            if ledger is not None:
+                ledger.observe(event)
         alongside = ()
     for it, fields in plans:
         log.append(f"{it.family}.updated", it.id, fields)
     for it, lease, globs, res in retargets:
         L.retarget(log, it.id, lease, globs, res)
-    for iid, why in abandon.items():
-        log.append("item.abandoned", iid, {"reason": why, "kind": st.items[iid].kind})
+    append_prepared_terminals(
+        log,
+        (
+            ("item.abandoned", iid, {"reason": why, "kind": st.items[iid].kind})
+            for iid, why in abandon.items()
+        ),
+        ledger,
+    )
     for ev_kind, subject, data in alongside:
         log.append(ev_kind, subject, data)
     return O.ok(kind, **result)
@@ -240,11 +249,20 @@ def apply(
             first=alongside_first,
         )
     log, _cfg, _st = _load(repo, agent)
+
     # Planned AGAIN under the lock, from the state read there: two batches racing would
     # otherwise each pass the cycle check against the same snapshot and both commit.
     # The fold is made outside the lock and the log proved unchanged under it
     # (`decide_then_append`), so a racing batch still re-plans from the state it lands on.
-    with log.decide_then_append(lambda: _load_fresh(repo, agent)) as loaded:
+    def read_decision():
+        loaded = _load_fresh(repo, agent)
+        current_log, cfg, st = loaded
+        ledger = prepare_terminal_ledger(
+            current_log, enabled=bool(abandon) and cfg.lanes.chain_ledger, events=events_of(st)
+        )
+        return loaded, ledger
+
+    with log.decide_then_append(read_decision) as (loaded, ledger):
         return _decide(
             *loaded,
             entries,
@@ -253,11 +271,22 @@ def apply(
             dry_run=False,
             alongside=alongside,
             first=alongside_first,
+            ledger=ledger,
         )
 
 
 def _decide(
-    log, cfg, st, entries, abandon, kind, *, dry_run: bool, alongside=None, first: bool = False
+    log,
+    cfg,
+    st,
+    entries,
+    abandon,
+    kind,
+    *,
+    dry_run: bool,
+    alongside=None,
+    first: bool = False,
+    ledger=None,
 ) -> O.Outcome:
     """Plan the batch from ``st``, check it, and record it unless ``dry_run``."""
     if callable(entries):
@@ -295,7 +324,7 @@ def _decide(
     )  # a dry run must not promise what the real run refuses
     if dry_run:
         return O.ok(kind, **result)
-    return _record(log, cfg, st, plans, abandon, kind, result, retargets, more, first)
+    return _record(log, st, plans, abandon, kind, result, retargets, more, first, ledger=ledger)
 
 
 def _fold_entries(st, a, b, why: str) -> tuple[dict[str, dict[str, Any]], list[str]]:

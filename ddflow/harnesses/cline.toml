@@ -20,8 +20,11 @@ native_why = "Cline reads .clinerules/, not AGENTS.md"
 
 [hooks]
 style = "cline"
+read_tools = ["read_file", "search_files"]
 file = ".cline/hooks/"
 emitter = "context_modification"
+deny = "cancel"
+shell_tools = ["run_commands"]
 block = "cancel"
 session_id = "taskId"
 inject = ["prompt"]
@@ -31,7 +34,15 @@ session = ["taskId"]
 prompt = ["userPromptSubmit.prompt", "prompt"]
 source = []
 cwd = ["workspaceRoots.0"]
-tool = ["preToolUse.toolName"]
+tool = ["preToolUse.toolName", "tool_call.name"]
+args = ["tool_call.input"]
+command = ["command"]
+
+[facts."hooks.emitter"]
+s = "unverified"
+src = "https://github.com/cline/cline/tree/main/sdk/examples/hooks"
+d = "2026-12-05"
+note = "deny = cancel: the SDK hooks README lists the PreToolUse reply fields cancel (cancels the pending tool call) and errorMessage (surfaced to the agent) and requires JSON-only stdout; the example PreToolUse_BlockDestructive.sh replies {cancel: true, errorMessage} and reads tool_call.name and tool_call.input.command for tool run_commands. The README states no exit-code rule, and no payload of the VS Code extension (preToolUse.toolName) was recorded; not observed to block a live client"
 
 [hooks.events]
 session_start = "agent_start"

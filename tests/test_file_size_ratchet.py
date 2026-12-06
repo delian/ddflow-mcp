@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ddflow.config import Config
 from ddflow.config_sections.quality import QualityConfig
+from ddflow.services import archdeps as A
 from ddflow.services import file_size as FS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +27,65 @@ def test_default_limit_is_30k():
 def test_no_new_oversized_file_and_no_baselined_file_grew():
     bad = FS.violations(ROOT, LIMIT)
     assert not bad, "r-small-files:\n" + "\n".join(bad)
+
+
+def _oversized(paths: list[Path], limit: int, root: Path = ROOT) -> list[str]:
+    return [
+        f"{path.relative_to(root)} is {path.stat().st_size} bytes"
+        for path in paths
+        if limit > 0 and path.stat().st_size > limit  # 0 disables the ratchet
+    ]
+
+
+def _merge_race_violations(limit: int) -> list[str]:
+    paths = [
+        ROOT / "ddflow/infra/worktree/_mergeroll.py",
+        ROOT / "tests/test_merge_head_race.py",
+        *(ROOT / "ddflow/infra/worktree").glob("_mergeroll_*.py"),
+        *(ROOT / "tests").glob("test_merge_head_race_*.py"),
+    ]
+    return _oversized(paths, limit)
+
+
+def test_merge_race_modules_stay_under_the_size_limit():
+    bad = _merge_race_violations(LIMIT)
+    assert not bad, "merge-race modules must stay split:\n" + "\n".join(bad)
+
+
+def test_the_configured_zero_limit_reaches_the_merge_race_check_as_off():
+    """`quality.max_file_bytes = 0` disables the ratchet: the config value is what the check reads."""
+    assert _merge_race_violations(QualityConfig(max_file_bytes=0).max_file_bytes) == []
+    assert _merge_race_violations(1), (
+        "a positive limit still reports (the real files exceed 1 byte)"
+    )
+
+
+def test_a_zero_limit_turns_the_merge_race_size_check_off(tmp_path):
+    """`quality.max_file_bytes = 0` disables the ratchet (as it does for `FS.violations`)."""
+    big = tmp_path / "big.py"
+    big.write_text("#" * (FIXTURE_LIMIT + 10))
+    assert _oversized([big], FIXTURE_LIMIT, tmp_path) == [f"big.py is {FIXTURE_LIMIT + 10} bytes"]
+    assert _oversized([big], 0, tmp_path) == []
+
+
+def _split_helper_native_imports(path: Path) -> set[str]:
+    imported = A._external_roots(path)
+    assert imported is not None, f"{path}: could not parse architecture imports"
+    return set(imported) & {"os", "sys"}
+
+
+def test_split_mergeroll_helpers_keep_os_and_sys_in_the_facade():
+    """Split-declared helpers must not become new clock-env architecture owners."""
+    for path in (ROOT / "ddflow/infra/worktree").glob("_mergeroll_*.py"):
+        assert not _split_helper_native_imports(path), (
+            f"{path.relative_to(ROOT)} gains a clock-env import"
+        )
+
+
+def test_split_helper_guard_rejects_from_os_and_sys_imports(tmp_path):
+    path = tmp_path / "_mergeroll_from_import.py"
+    path.write_text("from os import environ\nfrom sys import argv\n")
+    assert _split_helper_native_imports(path) == {"os", "sys"}
 
 
 def test_baseline_lines_name_a_reason():

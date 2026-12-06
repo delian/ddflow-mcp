@@ -111,6 +111,9 @@ def _h_lease_acquired(st: State, ev: Event) -> None:
         globs=list(d.get("globs", [])),
         note=d.get("note", ""),
         resources=list(d.get("resources", [])),
+        complexity_estimate=dict(d["complexity_estimate"])
+        if isinstance(d.get("complexity_estimate"), dict)
+        else {},
         clone=str(d.get("clone", "")),
         optimistic=list(d.get("optimistic", [])),
         mode=_mode_of(d),
@@ -313,11 +316,11 @@ def _h_lease_renewed(st: State, ev: Event) -> None:
 def _attach_fields(it: Item, d: dict[str, Any]) -> None:
     """A whole-lease renewal's attachment fields: a present key updates that field, an
     absent one leaves it alone (a heartbeat never clears an attachment). ``globs`` /
-    ``held`` / ``resources`` are lists and ``mode`` is a string."""
+    ``held`` / ``optimistic`` / ``resources`` are lists and ``mode`` is a string."""
 
     if it.lease is None:
         return
-    for field in ("globs", "held", "resources"):
+    for field in ("globs", "held", "optimistic", "resources"):
         if field in d:
             setattr(it.lease, field, list(d[field]))
     if "mode" in d:

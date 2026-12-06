@@ -51,6 +51,7 @@ def run(h) -> dict:
             h.hooks.emitter,
             h.hooks.inject,
             dict(h.hooks.events),
+            h.hooks.deny,
         )
         # The field map resolves for any `[hooks.fields]` table (missing facts default,
         # unknown names drop), so the emit variant is the descriptor resolution that can
@@ -60,6 +61,11 @@ def run(h) -> dict:
             checks["hooks"] = {
                 "status": "failed",
                 "detail": f"unresolved emit variant {plan.emitter!r}",
+            }
+        elif plan.deny and plan.deny != "none" and plan.deny not in hookio.DENY_REPLIES:
+            checks["hooks"] = {
+                "status": "failed",
+                "detail": f"unresolved deny dialect {plan.deny!r}",
             }
         else:
             checks["hooks"] = {
