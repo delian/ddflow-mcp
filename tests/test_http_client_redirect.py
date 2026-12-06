@@ -54,6 +54,11 @@ def two_servers():
                 self.send_response(200)
                 self.end_headers()
                 return
+            if self.path == "/ftp-hop":
+                self.send_response(302)
+                self.send_header("Location", "ftp://127.0.0.1:1/secret")
+                self.end_headers()
+                return
             if self.path == "/bad-port-hop":
                 self.send_response(302)
                 self.send_header("Location", "http://127.0.0.1:notaport/land")
@@ -154,3 +159,14 @@ def test_a_malformed_redirect_target_is_a_status_never_an_uncaught_error(two_ser
                 "GET", url + "bad-port-hop", headers={"Authorization": "Basic SECRET"},
                 timeout=5, redirects=mode,
             )  # fmt: skip
+
+
+def test_a_redirect_to_a_non_http_scheme_is_refused(two_servers):
+    url, _seen = two_servers
+    # the safe opener is in use when a policy is asked for or a credential is carried
+    for mode, headers in (("same-origin", {}), ("follow", {"Authorization": "Basic SECRET"})):
+        with pytest.raises(H.HttpStatusError) as err:
+            H.UrllibHttpClient().request(
+                "GET", url + "ftp-hop", headers=headers, timeout=5, redirects=mode
+            )
+        assert err.value.status == 302

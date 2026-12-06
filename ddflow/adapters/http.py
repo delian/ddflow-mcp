@@ -279,6 +279,8 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if new is None:
             return None
+        if urllib.parse.urlsplit(new.full_url).scheme.lower() not in ("http", "https"):
+            return None  # urllib also follows to ftp:; this client is http(s) only
         try:
             moved = _origin(req.full_url) != _origin(new.full_url)
         except ValueError:  # a Location this server made up (port "x", port 99999): no hop
