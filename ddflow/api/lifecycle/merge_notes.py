@@ -27,7 +27,7 @@ def _red_proof_deferred(it, proof) -> bool:
     )
 
 
-def _record_red_proof_deferral(log, cfg, repo, it, proof, *, sha: str = "", say=None) -> None:
+def _record_red_proof_deferral(log, cfg, repo, it, proof, *, sha: str, say=None) -> None:
     """Make a deferral that only the red-main proof knows durable: the item's ci gate becomes a
     deferred partial, the record the request store is rebuilt from, so a request lost with
     the local store (or a lock timeout) is found again. Never raises: it rides a merge; a record
@@ -54,14 +54,18 @@ def _record_red_proof_deferral(log, cfg, repo, it, proof, *, sha: str = "", say=
 
 def _say_unrecorded(say, it, err) -> None:
     """Say that a red-proof deferral record was not written (when there is someone to say it to)."""
-    if say is not None:
+    if say is None:
+        return
+    try:
         say(
             f"deferred whole-suite run: the durable record for {it.id} was NOT written ({err}); "
             "only the local request store holds it"
         )
+    except OSError:
+        pass  # a sink that cannot be written to: the merge is the act
 
 
-def _record_nonci_deferral(log, cfg, repo, it, proof, sha="", say=None) -> None:
+def _record_nonci_deferral(log, cfg, repo, it, proof, sha, say=None) -> None:
     """The durable record of a red-proof deferral whose item's ci did not run (absent, skipped,
     unavailable): a `deferred_run` partial the request store is rebuilt from. The ci gate is left
     as it was, since a deferred ci partial there would fabricate a ci result. Never raises."""

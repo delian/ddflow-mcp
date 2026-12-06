@@ -61,10 +61,10 @@ def awaits_red_proof_run(item: Any) -> bool:
     covered = isinstance(scope, Mapping) and scope.get("scope") == "deferred-run"
     if not covered or ci is None:
         return True
-    landed, settled = (rec.evidence or {}).get("sha"), scope.get("sha")
-    if landed and settled:  # the run names the landing it settled: that, not the clock, decides
-        return landed != settled
-    # an older record or run names no landing: a settlement older than the record is an earlier one
+    landed = (rec.evidence or {}).get("sha")
+    if landed:  # the record names its landing: only a run that settled that landing settles it
+        return landed != scope.get("sha")
+    # an older record names no landing: a settlement older than the record is an earlier one
     return not _not_before(ci.at, rec.at)
 
 

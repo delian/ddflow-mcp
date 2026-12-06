@@ -374,7 +374,7 @@ def test_a_settled_red_proof_deferral_is_not_rebuilt(repo, tmp_path):
     it.merged_sha = "a" * 40
     it.gates["ci"] = GateRecord(
         gate="ci", outcome="passed", at="9999-01-01T00:00:00Z",
-        evidence={"ci_scope": {"scope": "deferred-run"}},
+        evidence={"ci_scope": {"scope": "deferred-run", "sha": "a" * 40}},
     )  # fmt: skip
     store = D.Store(tmp_path / "deferred.json")
     assert DR.rebuild_from_gates(store, {"T1": it}, now=5.0) == 0
@@ -457,3 +457,27 @@ def test_a_failed_deferral_record_write_is_said(repo, monkeypatch):
         say=said.append,
     )
     assert any("disk full" in line and "deferred" in line for line in said), said
+
+
+def test_a_run_that_names_no_landing_does_not_settle_a_record_that_does(repo, tmp_path):
+    from ddflow.services.ci import deferred_run as DR
+
+    it = _settled_by(repo, "", "9999-01-01T00:00:00Z")  # a later run, naming no sha
+    assert DR.rebuild_from_gates(D.Store(tmp_path / "d.json"), {"T1": it}, now=5.0) == 1
+
+
+def test_a_sink_that_cannot_be_written_to_does_not_break_the_merge(repo, monkeypatch):
+    from ddflow.api.lifecycle import merge_notes as MN
+
+    _item(repo)
+    log, cfg, st = _load(repo, "")
+    monkeypatch.setattr(
+        MN.GM, "record_measured", lambda *a, **k: (_ for _ in ()).throw(OSError("x"))
+    )
+
+    def broken(_line):
+        raise BrokenPipeError("closed")
+
+    MN._record_red_proof_deferral(
+        log, cfg, repo, st.items["T1"], NS(result="deferred", why="w"), sha="c" * 40, say=broken
+    )
