@@ -1512,6 +1512,40 @@
           window_s`. Both use this same value and become unavailable when their
           respective count is exhausted; 0 disables both unattended routes. Guidance-
           only dispatch scope and person questions remain separate.
+      dispatch.mode = 'propose'   [default]
+          What `ddflow dispatch` does with the plan: 'propose' (default) only advises,
+          'launch' lets `ddflow dispatch --launch` (a tick run by a control session,
+          cron or a scheduler job) START the planned lanes through the lane backend
+          `dispatch.backend`, from operator-approved launch templates only. Operator-
+          only: a committed project file cannot turn launching on; set it in
+          .ddflow/local/config.toml or with `ddflow config --local --set
+          dispatch.mode=launch`. Launching also needs `dispatch.enabled`, no kill file
+          and the backend's own start gate (for `spawn`: `spawn.enabled`, its caps and
+          kill file). An unrecognised value in a config file is warned about, reported
+          by `doctor` and falls back to 'propose', the strictest (dispatch only
+          advises and never starts a lane); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
+      dispatch.enabled = True   [default]
+          The kill switch of launching (default true, which launches nothing by
+          itself: `dispatch.mode` still says propose). false refuses every `ddflow
+          dispatch --launch` at once; `ddflow dispatch --switch off` also creates the
+          kill file (`dispatch.kill_file`) for the same effect without a config write.
+          Stops no lane that already runs (`ddflow spawn stop` does).
+      dispatch.kill_file = '.ddflow/local/dispatch.off'   [default]
+          The kill file of dispatch launching, relative to the project: while it
+          exists `ddflow dispatch --launch` starts nothing. `ddflow dispatch --switch
+          off` creates it, `--switch on` removes it.
+      dispatch.backend = 'spawn'   [default]
+          The lane backend `ddflow dispatch --launch` starts lanes through when the
+          call names none (default `spawn`, the in-process engine); any name
+          registered in `services.lanes.backend.BACKENDS` (tmux, paseo, orca, http,
+          cloud agent) works with no change here. Operator-only, as it decides what
+          runs the lane.
+      dispatch.launch_max = 3   [default]
+          Most lanes one `ddflow dispatch --launch` tick starts (default 3), on top of
+          the free slots (`schedule.max_parallel_tasks`) and the backend's own caps. 0
+          starts none.
       docs.severity = 'warn'   [default]
           What a finding from `ddflow docs check` costs. 'warn' (default) reports it
           and leaves the docs gate skippable with a reason. 'block' keeps the docs

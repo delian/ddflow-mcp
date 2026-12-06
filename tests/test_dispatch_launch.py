@@ -1,0 +1,141 @@
+"""Dispatch mode launch: the gate, the kill switch, the backend registry and approved templates."""
+
+from __future__ import annotations
+
+import pytest
+from conftest import run_cli, write_config
+
+from ddflow.api import dispatch as dispatch_api
+from ddflow.api import dispatch_launch as DLA
+from ddflow.config import Config
+from ddflow.core import outcome as O
+from ddflow.services.approval import Verdict
+from ddflow.infra.log import EventLog
+from ddflow.services.dispatch import launch as DL
+from ddflow.services.lanes import backend as BE
+from ddflow.services.lanes.launch_template import Template
+
+
+class FakeBackend(BE.BackendBase):
+    name = "fakeback"
+
+    def __init__(self):
+        self.started: list[tuple[str, str]] = []
+        self.refuse = False
+
+    def start(self, repo, *, template, item, agent=""):
+        if self.refuse:
+            return O.refused("fake", "the fake start gate is shut")
+        self.started.append((template, item))
+        return O.ok("fake", lane={"id": f"lane-{item}"})
+
+
+ROWS = [{"item": f"T{n}", "agent": "tpl", "lane": "tpl", "note": "", "globs": []} for n in range(5)]
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    be = FakeBackend()
+    BE.BACKENDS.register(be, "fakeback")
+    monkeypatch.setattr(
+        dispatch_api, "dispatch", lambda *a, **k: O.ok("dispatch", starts=list(ROWS), text="")
+    )
+    tpl = Template(name="tpl", harness="fixture", route="local", family="fixture")
+    monkeypatch.setattr(DLA.T, "load", lambda *_a, **_k: ({"tpl": tpl}, {}))
+    monkeypatch.setattr(DLA.T, "approved", lambda _st, _t: Verdict(True, ""))
+    yield be
+    BE.BACKENDS.unregister("fakeback")
+
+
+def _arm(repo, *pairs):
+    base = [("dispatch.mode", "launch"), ("dispatch.backend", "fakeback")]
+    err, _ = write_config(repo, [*base, *pairs], local=True)
+    assert not err
+
+
+def _notes(repo):
+    return [e for e in EventLog(repo, "x").read_all() if e.data.get("source") == "dispatch.launch"]
+
+
+def test_gate_pure():
+    ok = DL.Gate("launch", True, False, 3)
+    assert DL.refusals(ok) == ()
+    codes = {r.code for r in DL.refusals(DL.Gate("propose", False, True, 0))}
+    assert codes == {"mode-propose", "disabled", "kill-file", "launch-max"}
+    assert len(DL.pick(ROWS, 2).take) == 2 and len(DL.pick(ROWS, 2).held) == 3
+
+
+def test_default_mode_is_propose_and_starts_nothing(repo, fake):
+    run_cli(repo, "init")
+    got = DLA.launch(repo, backend="fakeback")
+    assert got.exit == O.REFUSED and fake.started == []
+    assert "mode-propose" in {r["code"] for r in got.data["refused"]}
+
+
+def test_project_file_cannot_enable_launch(repo, fake):
+    run_cli(repo, "init")
+    err, _ = write_config(repo, [("dispatch.mode", "launch")])  # the committed layer
+    assert err
+    assert Config.load(repo).dispatch.mode == "propose"
+
+
+def test_launch_starts_planned_lanes_through_the_named_backend(repo, fake):
+    run_cli(repo, "init")
+    _arm(repo)
+    got = DLA.launch(repo, backend="fakeback")
+    assert got.exit == O.OK, got.reason
+    assert fake.started == [("tpl", "T0"), ("tpl", "T1"), ("tpl", "T2")]  # launch_max 3
+    assert [h["item"] for h in got.data["held"]] == ["T3", "T4"]
+    assert len(_notes(repo)) == 1  # one audit note per tick
+
+
+def test_kill_switch_file_stops_the_tick(repo, fake):
+    run_cli(repo, "init")
+    _arm(repo)
+    off = DLA.switch(repo, "off")
+    assert off.exit == O.OK and off.data["launching"] is False
+    got = DLA.launch(repo, backend="fakeback")
+    assert got.exit == O.REFUSED and fake.started == []
+    assert "kill-file" in {r["code"] for r in got.data["refused"]}
+    assert DLA.switch(repo, "on").data["launching"] is True
+    assert DLA.launch(repo, backend="fakeback").exit == O.OK
+
+
+def test_enabled_knob_is_a_kill_switch(repo, fake):
+    run_cli(repo, "init")
+    _arm(repo, ("dispatch.enabled", "false"))
+    assert DLA.launch(repo, backend="fakeback").exit == O.REFUSED
+    assert fake.started == []
+
+
+def test_unapproved_template_never_starts(repo, fake, monkeypatch):
+    run_cli(repo, "init")
+    _arm(repo)
+    monkeypatch.setattr(DLA.T, "approved", lambda _st, _t: Verdict(False, "digest changed"))
+    got = DLA.launch(repo, backend="fakeback")
+    assert fake.started == [] and len(got.data["skipped"]) == 3
+    assert "not approved" in got.data["skipped"][0]["why"]
+
+
+def test_backend_gate_refusal_stops_the_tick(repo, fake):
+    run_cli(repo, "init")
+    _arm(repo)
+    fake.refuse = True
+    got = DLA.launch(repo, backend="fakeback")
+    assert got.data["started"] == [] and len(got.data["skipped"]) == 3
+    assert "start gate" in got.data["skipped"][1]["why"]
+
+
+def test_unknown_backend_is_unavailable(repo, fake):
+    run_cli(repo, "init")
+    _arm(repo)
+    got = DLA.launch(repo, backend="nonesuch")
+    assert got.exit == O.NOTHING and got.data.get("unavailable")
+
+
+def test_cli_switch_and_launch_surface(repo, fake):
+    run_cli(repo, "init")
+    code, out, _err = run_cli(repo, "dispatch", "--switch", "status")
+    assert code == 0 and "dispatch launching is off" in out
+    code, out, err = run_cli(repo, "dispatch", "--launch")
+    assert code == O.REFUSED and "dispatch only proposes" in out + err

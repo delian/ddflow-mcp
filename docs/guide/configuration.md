@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1095 knobs across 104 sections, every one documented in place and listed, with its default
+1100 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=f7bf677f4465 -->
-<details><summary>All 1095 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=fc8ee1bb7513 -->
+<details><summary>All 1100 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -304,6 +304,11 @@ README, so that a new knob never pushes the front door past its line limit.
 | `dispatch.nudge_max_items` | `5` |  |
 | `dispatch.actions_max` | `8` |  |
 | `dispatch.resume_per_lane_h` | `2` |  |
+| `dispatch.mode` | `"propose"` | `propose` \| `launch` |
+| `dispatch.enabled` | `true` |  |
+| `dispatch.kill_file` | `".ddflow/local/dispatch.off"` |  |
+| `dispatch.backend` | `"spawn"` |  |
+| `dispatch.launch_max` | `3` |  |
 | `docs.severity` | `"warn"` | `block` \| `warn` \| `off` |
 | `docs.check_links` | `"local"` | `off` \| `local` \| `network` |
 | `docs.link_timeout_s` | `10` |  |

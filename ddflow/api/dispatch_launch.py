@@ -1,0 +1,169 @@
+"""`ddflow dispatch --launch` and `--switch on|off|status`: dispatch mode launch.
+
+The tick plans (`api.dispatch.dispatch`, advise only), then starts the admitted `fill` rows
+through the lane BACKEND registry (`services.lanes.backend.BACKENDS`: the call names a backend,
+the config names the default), one backend call per row, never a harness directly. What it
+adds to the planner: the operator-only mode, the kill switch (knob and file), the per-tick cap
+(`dispatch.launch_max`), the rule that only a template a person approved at its CURRENT digest
+starts (an agent-written or edited template never does, whatever the backend), and one audit note
+per tick. The backend's own start gate (for `spawn`: `spawn.enabled`, caps, kill file, budget,
+key names) still applies and a refusal there stops the tick: the rows after it would meet the
+same gate. The pure decisions are `services.dispatch.launch`.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from ..adapters.clock import DEFAULT as CLOCK
+from ..core import outcome as O
+from ..services.dispatch import launch as DL
+from ..services.lanes import backend as BE
+from ..services.lanes import launch_template as T
+from . import dispatch as _dispatch
+from ._base import _load
+
+KIND = "dispatch.launch"
+SWITCHES = ("on", "off", "status")
+
+
+def _kill_path(repo: Path, cfg: Any) -> Path:
+    return Path(repo) / cfg.dispatch.kill_file
+
+
+def _kill_state(repo: Path, cfg: Any) -> dict[str, Any]:
+    return {
+        "enabled": cfg.dispatch.enabled,
+        "kill_file": cfg.dispatch.kill_file,
+        "kill_file_present": _kill_path(repo, cfg).exists(),
+        "mode": cfg.dispatch.mode,
+    }
+
+
+def switch(repo: Path, state: str, *, agent: str = "") -> O.Outcome:
+    """The kill switch: `off` creates the kill file (launching stops at once), `on` removes it,
+    `status` reads it. The file is a local, git-ignored marker; it needs no config write."""
+    if state not in SWITCHES:
+        return O.failed(
+            "dispatch.switch", f"unknown switch {state!r}: one of {', '.join(SWITCHES)}"
+        )
+    _log, cfg, _st = _load(repo, agent)
+    path = _kill_path(repo, cfg)
+    try:
+        if state == "off":
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                "dispatch launching is off: remove this file or `ddflow dispatch --switch on`\n"
+            )
+        elif state == "on":
+            path.unlink(missing_ok=True)
+    except OSError as exc:
+        return O.failed("dispatch.switch", f"the kill file could not be changed: {exc}")
+    facts = _kill_state(repo, cfg)
+    launching = facts["mode"] == "launch" and facts["enabled"] and not facts["kill_file_present"]
+    text = (
+        f"dispatch launching is {'ARMED' if launching else 'off'} "
+        f"(mode {facts['mode']}, enabled {facts['enabled']}, "
+        f"kill file {'present' if facts['kill_file_present'] else 'absent'})"
+    )
+    return O.ok("dispatch.switch", text=text, launching=launching, **facts)
+
+
+def _refused(refs: tuple[DL.Refusal, ...]) -> O.Outcome:
+    rows = [{"code": r.code, "reason": r.reason, "next": r.next} for r in refs]
+    text = "dispatch --launch refused, nothing started:\n" + "\n".join(
+        f"  {r['code']}: {r['reason']}\n    next: {r['next']}" for r in rows
+    )
+    return O.refused(KIND, "; ".join(r["reason"] for r in rows), refused=rows, text=text)
+
+
+def _template_refusal(templates: dict, st: Any, name: str) -> str:
+    """ "" when a person approved ``name`` at its current digest, else why it may not start."""
+    t = templates.get(name)
+    if t is None:
+        return f"no launch template {name!r}"
+    verdict = T.approved(st, t)
+    return (
+        ""
+        if verdict.ok
+        else f"template {name!r} is not approved: {verdict.reason or 'not approved'}"
+    )
+
+
+def launch(
+    repo: Path,
+    *,
+    backend: str = "",
+    phase: str = "",
+    item: str = "",
+    agent: str = "",
+    now: float | None = None,
+) -> O.Outcome:
+    """One launching tick: the admitted starts, run through ``backend`` (default
+    `dispatch.backend`), at most `dispatch.launch_max` of them."""
+    repo = Path(repo)
+    log, cfg, st = _load(repo, agent)
+    now = CLOCK.wall() if now is None else now
+    name = backend or cfg.dispatch.backend
+    gate = DL.Gate(
+        mode=cfg.dispatch.mode,
+        enabled=cfg.dispatch.enabled,
+        kill_file_present=_kill_path(repo, cfg).exists(),
+        launch_max=cfg.dispatch.launch_max,
+    )
+    if refs := DL.refusals(gate):
+        return _refused(refs)
+    be = BE.backend_for(name, "start")
+    if isinstance(be, O.Outcome):
+        return be
+    if "start" not in be.verbs:
+        return O.nothing(KIND, f"lane backend {name!r} cannot start lanes", unavailable=True)
+    planned = _dispatch.dispatch(
+        repo, mode="plan", phase=phase, item=item, agent=agent, briefs=False, now=now
+    )
+    if planned.exit != O.OK:
+        return planned
+    picked = DL.pick(planned.data["starts"], gate.launch_max)
+    templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
+    started: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    stopped = ""
+    for row in picked.take:
+        if stopped:
+            skipped.append({"item": row["item"], "template": row["agent"], "why": stopped})
+            continue
+        why = _template_refusal(templates, st, row["agent"])
+        if why:
+            skipped.append({"item": row["item"], "template": row["agent"], "why": why})
+            continue
+        got = BE.call(name, "start", repo, template=row["agent"], item=row["item"], agent=agent)
+        entry = {"item": row["item"], "template": row["agent"], "backend": name}
+        if got.exit == O.OK:
+            started.append({**entry, "lane": got.data.get("lane", {})})
+        else:
+            skipped.append({**entry, "why": got.reason or "the backend refused", "exit": got.exit})
+            if got.exit == O.REFUSED:
+                stopped = f"the backend's start gate refused the tick: {got.reason}"
+    held = [
+        {"item": r["item"], "template": r["agent"], "why": "dispatch.launch_max"}
+        for r in picked.held
+    ]
+    text = (
+        f"dispatch --launch via {name}: started {len(started)}, skipped {len(skipped)}, "
+        f"held {len(held)}"
+        + "".join(f"\n  started {s['item']} on {s['template']}" for s in started)
+        + "".join(f"\n  skipped {s['item']}: {s['why']}" for s in skipped)
+    )
+    log.append(
+        "session.note",
+        cfg.agent.id or log.agent_id or "swarm",
+        {
+            "text": text,
+            "source": KIND,
+            "backend": name,
+            "started": [s["item"] for s in started],
+            "skipped": [s["item"] for s in skipped],
+        },
+    )
+    return O.ok(KIND, text=text, backend=name, started=started, skipped=skipped, held=held)

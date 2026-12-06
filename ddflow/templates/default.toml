@@ -186,6 +186,11 @@ nudge_max_chars = 400
 nudge_max_items = 5
 actions_max = 8
 resume_per_lane_h = 2
+mode = "propose"
+enabled = true
+kill_file = ".ddflow/local/dispatch.off"
+backend = "spawn"
+launch_max = 3
 
 [docs]
 severity = "warn"
