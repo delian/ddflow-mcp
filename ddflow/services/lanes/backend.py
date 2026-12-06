@@ -75,6 +75,7 @@ class BackendBase:
 #: backend name -> backend. A taken name with another definition is refused.
 BACKENDS: Registry[BackendBase] = Registry("lane backend")
 BACKENDS.lazy("spawn", "ddflow.api.lane_backend:SPAWN")
+BACKENDS.lazy("http-session", "ddflow.api.lane_backend_http:HTTP_SESSION")
 
 
 def backends() -> tuple[str, ...]:
