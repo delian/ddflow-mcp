@@ -26,7 +26,8 @@ from typing import Any
 
 from ...core.digest import content_digest
 from ...infra.fsio import replace_text
-from .. import approval
+from .. import approval, harnessreg
+from ..approvals.canon import Canon
 
 #: Bump when the template text changes: an approval names the digest of the TEMPLATE.
 VERSION = 1
@@ -160,17 +161,106 @@ def render(launch: list[dict[str, Any]], harness: str, events: dict[str, str]) -
     return re.sub("|".join(values), lambda m: values[m.group()], TEMPLATE)
 
 
+#: CLI names, approval-catalog verbs and the digest a revocation is recorded at.
+GRANT_NAME = "project-plugin:"
+REVOKE_NAME = "revoke-project-plugin:"
+VERB_CONSENT = "lanes.project_plugin_consent"
+VERB_REVOKE = "lanes.project_plugin_revoke"
+REVOKED = "revoked"
+
+
+def _plugin_harness(harness: str) -> None:
+    """Only a plugin-style harness has a project plugin whose code could be consented."""
+    h = harnessreg.get(harness)
+    hk = getattr(h, "hooks", None)
+    if hk is None or getattr(hk, "style", "") != "plugin":
+        raise approval.ApprovalRefused(
+            f"{harness} has no project hook plugin whose code could be consented"
+        )
+
+
+def canon(agent: str, harness: str, *, revoking: bool = False) -> Canon:
+    """The exact person decision an agent may relay, bound to this harness and template digest."""
+    _plugin_harness(harness)
+    args: dict[str, Any] = {"harness": harness, "plugin_digest": digest()}
+    if not revoking:
+        args.update(plugin_file=FILE_NAME, version=str(VERSION), preview=consent_diff())
+    return Canon(
+        verb=VERB_REVOKE if revoking else VERB_CONSENT,
+        agent=agent,
+        target=harness,
+        args=args,
+        state=REVOKED if revoking else digest(),
+    )
+
+
+def _noted(harness: str, action: str, note: str) -> str:
+    what = f"{action} project hook plugin {FILE_NAME} for {harness} at template digest {digest()}"
+    return f"{what} -- {note.strip()}" if note.strip() else what
+
+
+def grant(
+    log: Any,
+    harness: str,
+    *,
+    requested_agent: str = "",
+    proxy: dict[str, Any] | None = None,
+    note: str = "",
+) -> approval.Approval:
+    """A person consents to the current template; the proxy stamp relays their decision."""
+    _plugin_harness(harness)
+    return approval.grant(
+        log,
+        consent_subject(harness),
+        digest(),
+        note=_noted(harness, "consent to", note),
+        requested_agent=requested_agent,
+        proxy=proxy,
+    )
+
+
+def revoke(
+    log: Any,
+    harness: str,
+    *,
+    requested_agent: str = "",
+    proxy: dict[str, Any] | None = None,
+    note: str = "",
+) -> approval.Approval:
+    """A person withdraws the consent; the latest grant decides at the next install."""
+    _plugin_harness(harness)
+    return approval.grant(
+        log,
+        consent_subject(harness),
+        REVOKED,
+        note=_noted(harness, "revoke", note),
+        requested_agent=requested_agent,
+        proxy=proxy,
+    )
+
+
 def missing_consent(harness: str, state: Any) -> str:
     """Why these plugin bytes are not approved, or "" when a PERSON approved this digest.
 
     ``approval.check`` owns digest matching (an earlier digest, an agent's row or none all
-    fail), so a changed template needs approving again."""
-    if state is not None and approval.check(state, consent_subject(harness), digest()).ok:
-        return ""
+    fail), so a changed template needs approving again. A revocation is a later standing grant
+    at ``REVOKED``: only a person grant of the CURRENT digest after it passes, so consenting to
+    other bytes never resurrects consent to revoked ones on a rollback."""
+    subject, dig = consent_subject(harness), digest()
+    if state is not None:
+        rows = [r for r in getattr(state, "approvals", {}).get(subject, []) if r.get("human")]
+        at = dict.fromkeys((dig, REVOKED), -1)
+        for position, row in enumerate(rows):
+            if row.get("digest") in at:
+                at[row["digest"]] = position
+        if at[dig] > at[REVOKED] and approval.check(state, subject, dig).ok:
+            return ""
     return (
         f"{harness} runs this plugin code in every session of the project. A person approves "
-        f"this plugin template at digest {digest()} (subject {consent_subject(harness)}), then "
-        "re-run; an agent never approves it.\n" + consent_diff()
+        f"this plugin template at digest {dig} with `ddflow lanes approve {GRANT_NAME}{harness}` "
+        f"(an agent: add `--approval request`, the operator answers in chat), then re-run; an "
+        f"agent never approves it. Consent may be withdrawn with "
+        f"`ddflow lanes approve {REVOKE_NAME}{harness}`.\n" + consent_diff()
     )
 
 
