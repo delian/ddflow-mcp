@@ -101,6 +101,12 @@ def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.
     return O.failed("item.checked", "\n".join(lines), **data)
 
 
+def _deferred_fields(v) -> dict[str, Any]:
+    """``deferred_covered`` (the gates only the scheduled whole-suite run settles) when any:
+    its own class on the record, never `forced`."""
+    return {"deferred_covered": list(v.deferred_covered)} if v.deferred_covered else {}
+
+
 def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the verdict is one story
     repo: Path,
     item: str,
@@ -295,7 +301,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
             **who,
             **stamp,
             # Optional: gates only the scheduled whole-suite run settles; not `forced`.
-            **({"deferred_covered": list(v.deferred_covered)} if v.deferred_covered else {}),
+            **_deferred_fields(v),
             # Optional, like `changelog`: the sub-tasks a settled umbrella completed with.
             **({"umbrella": umbrella} if umbrella else {}),
             # Optional (B-complete-requires-model-even-when-recorded): the author model
@@ -355,8 +361,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     )  # lazy, never raises; its events ride the commit
     extra.update(_commit_events(log, cfg, f"complete {item}", "complete"))
     extra.update(_inbox(repo, cfg, cfg.agent.id or log.agent_id, consume=False))
-    if v.deferred_covered:
-        extra["deferred_covered"] = list(v.deferred_covered)
+    extra.update(_deferred_fields(v))
     return O.ok("item.completed", forced=forced, woke=waiting, **who, **base, **extra)
 
 

@@ -216,6 +216,19 @@ def _deferred_covered(cfg: Config, it: Item, s, required, state: State | None) -
     ]
 
 
+def _set_coverage(v: Verdict, cfg, it, s, required, state, missing) -> None:
+    """Fill ``deferred_covered`` and ``coverage_gaps`` (a covered gate is never a gap) and warn."""
+    v.deferred_covered = _deferred_covered(cfg, it, s, required, state)
+    gaps = [g for g in s.unavailable if g not in v.deferred_covered]
+    v.coverage_gaps = gaps + _skipped_gaps(it, missing)
+    if v.deferred_covered:
+        v.warnings.append(
+            f"gate(s) {', '.join(v.deferred_covered)} are covered by the scheduled whole-suite "
+            f"run, not passed: a failed run names this merge among its suspects "
+            f"([ci].full_suite_interval_s)."
+        )
+
+
 def _unsettled(
     cfg: Config, it: Item, excused, s, required, state: State | None = None
 ) -> list[str]:
@@ -474,16 +487,7 @@ def verdict(
     # (Bb67dc543b6, filtered through the SAME `_unsettled` set, so a non-required skip that
     # legitimately settled is never a gap). The standing `complete_unavailable` rule answers a
     # routine completion over any of them alike. `_coverage_note` separates the three kinds.
-    v.deferred_covered = _deferred_covered(cfg, it, s, required, state)
-    v.coverage_gaps = [g for g in s.unavailable if g not in v.deferred_covered] + _skipped_gaps(
-        it, missing
-    )
-    if v.deferred_covered:
-        v.warnings.append(
-            f"gate(s) {', '.join(v.deferred_covered)} are covered by the scheduled whole-suite "
-            f"run, not passed: a failed run names this merge among its suspects "
-            f"([ci].full_suite_interval_s)."
-        )
+    _set_coverage(v, cfg, it, s, required, state, missing)
     v.warnings += _accepted_warnings(state, it, s, required, missing, cfg)
     if missing:
         v.blockers.append(
