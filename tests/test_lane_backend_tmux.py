@@ -495,3 +495,24 @@ def test_a_successful_steer_runs_both_sends_while_it_holds_the_lane_lock(world, 
     monkeypatch.setattr(fsio, "file_lock", lock)
     assert be.steer(repo, LANE, "go").exit == O.OK
     assert held == [("enter", f"{LANE}.steer.lock"), ("exit", 2)]  # both sends happened inside
+
+
+def test_a_tmux_that_vanishes_after_the_probe_keeps_the_unavailable_exit_and_cleans_up(
+    world, monkeypatch
+):
+    repo, fake, be, _sock, _ = world
+    released = []
+    monkeypatch.setattr(spawn_run, "release", lambda *a, **k: released.append(a) or O.ok("r"))
+    monkeypatch.setattr(REG, "update", lambda *a, **k: None)
+    entry = REG.Entry(lane="lane-new", repo=str(repo), item="X", log=str(repo / "l.log"))
+    _failing(fake, "new-session", LBT.TmuxResult(127, err="gone", available=False))
+    ctx = LBT._Ctx(repo, Config(), fake)
+    got = spawn_run._detach(repo, entry, "c", lambda r, e, c: be._launch(ctx, r, e))
+    assert got.exit == O.NOTHING and got.data["unavailable"] is True and released
+    _failing(fake, "pipe-pane", LBT.TmuxResult(127, err="gone", available=False))
+    real = fake.run
+    fake.run = lambda s, a, timeout_s: (
+        LBT.TmuxResult(0, "4242\n") if a[0] == "new-session" else real(s, a, timeout_s=timeout_s)
+    )
+    again = be._launch(ctx, repo, entry)
+    assert again.exit == O.NOTHING and again.data["unavailable"] is True

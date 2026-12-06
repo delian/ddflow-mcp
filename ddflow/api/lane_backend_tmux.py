@@ -146,9 +146,10 @@ class TmuxBackend(B.BackendBase):
             done = ctx.run(step)
             if not done.ok:
                 left = self._cleanup(ctx, session)
-                return O.failed(
-                    "spawn", f"tmux {step[0]} failed: {done.err.strip() or done.code}{left}"
-                )
+                why = f"tmux {step[0]} failed: {done.err.strip() or done.code}{left}"
+                if not done.available:
+                    return _no("start", why)
+                return O.failed("spawn", why)
         return O.ok("spawn", pid=_digits(made.out), id="", session=session)
 
     def _maybe_left(self, ctx: _Ctx, session: str) -> str:
