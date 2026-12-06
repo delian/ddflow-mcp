@@ -341,7 +341,8 @@ def _merged_item_with_skipped_ci(repo, outcome):
     from ddflow.services.gates.defs import load_gates
 
     _item(repo)
-    run_cli(repo, "gate", "record", "T1", "ci", "--outcome", outcome, "--reason", "no ci here")
+    if outcome != "absent":
+        run_cli(repo, "gate", "record", "T1", "ci", "--outcome", outcome, "--reason", "no ci here")
     log, cfg, st = _load(repo, "")
     it = st.items["T1"]
     it.merged_sha = "a" * 40
@@ -350,13 +351,14 @@ def _merged_item_with_skipped_ci(repo, outcome):
     return _load(repo, "")[2].items["T1"]
 
 
-@pytest.mark.parametrize("outcome", ["unavailable", "skipped"])
+@pytest.mark.parametrize("outcome", ["unavailable", "skipped", "absent"])
 def test_a_red_proof_deferral_without_a_ci_run_is_rebuilt_from_the_gates(repo, outcome, tmp_path):
     from ddflow.services.ci import deferred_run as DR
 
     it = _merged_item_with_skipped_ci(repo, outcome)
     it.merged_sha = "a" * 40
-    assert it.gates["ci"].outcome == outcome  # the ci record is not fabricated
+    # the ci record is not fabricated
+    assert (it.gates["ci"].outcome if "ci" in it.gates else "absent") == outcome
     store = D.Store(tmp_path / "deferred.json")  # the local store was lost
     assert DR.rebuild_from_gates(store, {"T1": it}, now=5.0) == 1
     assert [r.item for r in store.requests()] == ["T1"]
@@ -369,7 +371,22 @@ def test_a_settled_red_proof_deferral_is_not_rebuilt(repo, tmp_path):
     it = _merged_item_with_skipped_ci(repo, "unavailable")
     it.merged_sha = "a" * 40
     it.gates["ci"] = GateRecord(
-        gate="ci", outcome="passed", evidence={"ci_scope": {"scope": "deferred-run"}}
-    )
+        gate="ci", outcome="passed", at="9999-01-01T00:00:00Z",
+        evidence={"ci_scope": {"scope": "deferred-run"}},
+    )  # fmt: skip
     store = D.Store(tmp_path / "deferred.json")
     assert DR.rebuild_from_gates(store, {"T1": it}, now=5.0) == 0
+
+
+def test_a_settlement_older_than_the_red_proof_record_does_not_settle_it(repo, tmp_path):
+    from ddflow.core.model import GateRecord
+    from ddflow.services.ci import deferred_run as DR
+
+    it = _merged_item_with_skipped_ci(repo, "unavailable")
+    it.merged_sha = "a" * 40
+    it.gates["ci"] = GateRecord(
+        gate="ci", outcome="passed", at="2000-01-01T00:00:00Z",
+        evidence={"ci_scope": {"scope": "deferred-run"}},
+    )  # fmt: skip
+    store = D.Store(tmp_path / "deferred.json")
+    assert DR.rebuild_from_gates(store, {"T1": it}, now=5.0) == 1  # a re-landing awaits again
