@@ -97,7 +97,10 @@ console.log(JSON.stringify(calls));
 def _idle_calls(tmp_path: Path, reply: str) -> list:
     """Run the rendered plugin under node with a fake ddflow that answers the stop with ``reply``."""
     fake = tmp_path / "fake-ddflow"
-    fake.write_text("#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n" + reply + "\nEOF\n")
+    asked = tmp_path / "asked"
+    fake.write_text(
+        f"#!/bin/sh\necho \"$*\" >> {asked}\ncat >/dev/null\ncat <<'EOF'\n" + reply + "\nEOF\n"
+    )
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     plugin = tmp_path / "plugin.mjs"
     plugin.write_text(PP.render([{"argv": [str(fake)]}], "kilo", {"stop": "session.idle"}))
@@ -106,6 +109,9 @@ def _idle_calls(tmp_path: Path, reply: str) -> list:
     got = subprocess.run(["node", str(driver), str(plugin)], capture_output=True, text=True,
                          timeout=60)  # fmt: skip
     assert got.returncode == 0, got.stderr
+    # the plugin asked ddflow for the stop reply of this harness, not for some other event
+    assert asked.read_text().strip() == "stop --harness kilo"
+    asked.unlink()
     return json.loads(got.stdout)
 
 
