@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from ddflow.config import Config
 from ddflow.surfaces.tools import families as F
 from ddflow.surfaces.tools import profiles as PR
 
@@ -34,5 +35,7 @@ def test_guide_says_the_default_profile_does_not_list_the_cleanup_family():
     for profile in ("families", "hot+families"):
         assert profile in PR.PROFILES and family in PR.advertised_names(profile)
         assert f'"{profile}"' in section
+    assert hasattr(Config().mcp, "tools")  # the key the guide tells a user to set
+    assert "`action=cleanup`" in section and "`apply=true`" in section
     assert 'tools = "families"' in section and "under `[mcp]`" in section
     assert "--item <id> --apply" in section
