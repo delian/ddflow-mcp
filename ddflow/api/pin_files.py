@@ -304,7 +304,7 @@ def _regenerate_tail(
         return _after_merge_note(primary, repo, cfg, before, watched, check=check)
     stamp: dict[str, object] = {}
     pending = None
-    if not check and (unknown := _unknown_only(repo, cfg, only)):
+    if not check and (unknown := _unknown_only(repo, cfg, only)) is not None:
         return unknown  # refused BEFORE any approval is asked or bound to the name (B332eccdbdb)
     # An agent re-records pins only with a valid approval; omitting ``--approval`` must not
     # bypass the pins-are-stale gate (B90b8d3fe89: the check used to apply only when an
