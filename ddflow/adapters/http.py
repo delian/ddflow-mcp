@@ -208,6 +208,21 @@ def local_endpoint(base_url: str) -> bool:
     return False
 
 
+def loopback_endpoint(base_url: str) -> bool:
+    """``True`` when ``base_url`` names this machine only: `localhost`, `127.0.0.0/8` or `::1`
+    (stricter than `local_endpoint`, which also takes a private LAN address)."""
+    try:
+        host = (urllib.parse.urlparse(base_url).hostname or "").lower()
+    except ValueError:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class _Tracked:
     """A connection's socket, offered to a caller that must be able to cut it off.
 
