@@ -441,7 +441,10 @@ class _ReadMixin:
         self._discard_disabled_snapshots()
         live = self.shards()
         self._verified_stamps: dict[str, tuple[int, str, int]] = {}
-        with read_memo({}), paused():
+        memo = _READ_MEMO.get()
+        if memo is not None:
+            memo.pop((self.dir, snapshot), None)
+        with paused():
             events = self.read_all(snapshot=snapshot)
         stamps = self._verified_stamps
         marks: list[list] = [

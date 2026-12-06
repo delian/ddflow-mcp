@@ -528,6 +528,15 @@ def test_person_adoptions_survive_and_wait_rows_share_auto_cap(cfg):
     resumes = [a for a in out["actions"] if a["verb"] == "resume"]
     assert [a["lane"] for a in resumes] == ["orphan-a", "orphan-b", "orphan-c"]
     automatic = [a for a in out["actions"] if a.get("mode") == "auto"]
+    assert automatic == []  # Person questions already carry this pass's visible route.
+
+    out = contract(
+        cfg,
+        [],
+        rest=Rest(moves=moves[:3], lanes=lanes),
+        controller="controller",
+    )
+    automatic = [a for a in out["actions"] if a.get("mode") == "auto"]
     assert len(automatic) == 2
     assert {a["verb"] for a in automatic} == {"wait"}
 
