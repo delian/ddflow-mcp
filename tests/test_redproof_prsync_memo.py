@@ -75,3 +75,15 @@ def test_a_run_that_could_not_be_made_is_not_remembered(calls, tmp_path: Path) -
     _ask(tmp_path)
     _ask(tmp_path)
     assert len(calls) == 2
+
+
+def test_a_changed_configuration_is_proved_again(calls, tmp_path: Path) -> None:
+    _ask(tmp_path)
+    cfg = Config()
+    cfg.merge.when_main_red = "promiscuous"
+    cfg.merge.when_main_red = "hold" if False else "promiscuous"
+    cfg.flow.remote = "elsewhere"
+    RP.forge_merge_hold(
+        tmp_path, cfg, None, "T1", base="main", head_sha=HEAD, tip=lambda: TIP, queued=lambda: False
+    )
+    assert len(calls) == 2

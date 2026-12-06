@@ -24,20 +24,22 @@ _FILE = "red-proof-memo.json"
 _RUNS = Path(".ddflow") / "runs"
 
 
-def _key(head: str, tip: str, red: Sequence[str]) -> str:
-    return hashlib.sha256("\0".join([head, tip, *sorted(red)]).encode()).hexdigest()
+def _key(head: str, tip: str, red: Sequence[str], context: str) -> str:
+    return hashlib.sha256("\0".join([head, tip, context, *sorted(red)]).encode()).hexdigest()
 
 
 def _path(repo: Path, item: str) -> Path:
     return Path(repo) / _RUNS / item / _FILE
 
 
-def recall(repo: Path, item: str, head: str, tip: str, red: Sequence[str]) -> Proof | None:
+def recall(
+    repo: Path, item: str, head: str, tip: str, red: Sequence[str], context: str
+) -> Proof | None:
     from .red_proof import Proof
 
     try:
-        row = json.loads(_path(repo, item).read_text())
-        if row.get("key") != _key(head, tip, red):
+        row = fsio.read_json(_path(repo, item))
+        if isinstance(row, fsio.Unreadable) or row.get("key") != _key(head, tip, red, context):
             return None
         names = {f.name for f in fields(Proof)}
         data = {k: tuple(v) if isinstance(v, list) else v for k, v in row["proof"].items()}
@@ -46,13 +48,15 @@ def recall(repo: Path, item: str, head: str, tip: str, red: Sequence[str]) -> Pr
         return None
 
 
-def remember(repo: Path, item: str, head: str, tip: str, red: Sequence[str], proof: Proof) -> None:
+def remember(
+    repo: Path, item: str, head: str, tip: str, red: Sequence[str], context: str, proof: Proof
+) -> None:
     try:
         runs = fsio.ensure_ignored_dir(
             Path(repo) / _RUNS, comment="gate run output logs: machine-local, never committed"
         )
         (runs / item).mkdir(exist_ok=True)
-        text = json.dumps({"key": _key(head, tip, red), "proof": proof.evidence()})
+        text = json.dumps({"key": _key(head, tip, red, context), "proof": proof.evidence()})
         fsio.replace_text(_path(repo, item), text, fsync=False)
     except OSError:
         pass  # a memo that was not written costs one more run, never a wrong answer
@@ -64,13 +68,24 @@ def prove_once(
     head: str,
     tip: str,
     red: Sequence[str],
+    context: str,
     unavailable: str,
     run: Callable[[], Proof],
 ) -> Proof:
-    """The remembered proof for these inputs, else ``run()``, remembered unless it could not run."""
-    if (found := recall(repo, item, head, tip, red)) is not None:
+    """The remembered proof for these inputs (``context``: everything else the run depends on:
+    the configuration, the test command and the red digests), else ``run()``, remembered unless it could not run."""
+    if (found := recall(repo, item, head, tip, red, context)) is not None:
         return found
     proof = run()
     if proof.result != unavailable:
-        remember(repo, item, head, tip, red, proof)
+        remember(repo, item, head, tip, red, context, proof)
     return proof
+
+
+def run_context(cfg: object, gate: object, digests: object) -> str:
+    """A fingerprint of what a proof depends on besides the head, tip and red ids."""
+    from dataclasses import asdict, is_dataclass
+
+    body = asdict(cfg) if is_dataclass(cfg) and not isinstance(cfg, type) else repr(cfg)
+    text = json.dumps([body, repr(gate), digests], sort_keys=True, default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
