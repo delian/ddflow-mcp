@@ -152,6 +152,30 @@ def test_prefix_digest_is_bounded_nofollow_and_rejects_short_reads(tmp_path):
     assert F.digest_regular_file_nofollow(link, upto=4) is None
 
 
+def test_regular_file_token_rejects_special_files_and_observes_rewrites(tmp_path):
+    target = tmp_path / 'quote "-\N{ROCKET}.jsonl'
+    target.write_bytes(b"false")
+    before = F.regular_file_token_nofollow(target)
+    assert before is not None
+    assert F.regular_file_token_nofollow(target) == before
+    assert fsio.regular_file_token_nofollow(target) == before
+    target.write_bytes(b"true ")
+    assert F.regular_file_token_nofollow(target) != before
+    assert F.regular_file_token_nofollow(tmp_path / "missing") is None
+    assert F.regular_file_token_nofollow(tmp_path) is None
+
+    link = tmp_path / "substituted"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("cannot create symlinks on this platform")
+    assert F.regular_file_token_nofollow(link) is None
+    if hasattr(os, "mkfifo"):
+        fifo = tmp_path / "events.fifo"
+        os.mkfifo(fifo)
+        assert F.regular_file_token_nofollow(fifo) is None
+
+
 def test_fake_records_calls_and_moves_directories():
     f = FakeFs({"/r/x/a": b"A", "/r/x/b/c": b"C"})
     f.move("/r/x", "/r/y")

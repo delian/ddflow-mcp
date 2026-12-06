@@ -62,7 +62,7 @@ def _verified_stamps(deltas: list[tuple[Path, _Delta]]) -> dict[str, tuple[int, 
         p.name: (
             d.stamp[0],
             d.stamp[1],
-            max((event.lamport for event in d.whole), default=0),
+            d.whole[-1].lamport if d.whole else 0,
         )
         for p, d in deltas
         if d.stamp is not None
@@ -441,8 +441,8 @@ class _ReadMixin:
         self._discard_disabled_snapshots()
         live = self.shards()
         self._verified_stamps: dict[str, tuple[int, str, int]] = {}
-        with paused():
-            events = self._read_all_uncached(live, snapshot)
+        with read_memo({}), paused():
+            events = self.read_all(snapshot=snapshot)
         stamps = self._verified_stamps
         marks: list[list] = [
             [name, size, high] for name, (size, _digest, high) in stamps.items()

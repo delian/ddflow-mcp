@@ -388,14 +388,13 @@ def test_cold_rebuild_rejects_same_mark_content_substitution(repo, monkeypatch):
     log = EventLog(repo, "controller")
     log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
     original_transaction = EventLog.transaction
-    original_check = pause_api._pause_prefix_matches
-    validations = []
+    original_tokens = pause_api._pause_file_tokens
+    observations = []
 
-    def checked(event_log, marks, proof):
-        matches = original_check(event_log, marks, proof)
-        actual = dispatch_api._make_pause_proof(event_log, marks)["digests"]
-        validations.append((matches, proof["digests"], actual))
-        return matches
+    def observed_tokens(event_log, marks):
+        tokens = original_tokens(event_log, marks)
+        observations.append(tokens)
+        return tokens
 
     def transaction(reader):
         original = reader.shard.read_bytes()
@@ -413,12 +412,13 @@ def test_cold_rebuild_rejects_same_mark_content_substitution(repo, monkeypatch):
         return original_transaction(reader)
 
     monkeypatch.setattr(EventLog, "transaction", transaction)
-    monkeypatch.setattr(pause_api, "_pause_prefix_matches", checked)
+    monkeypatch.setattr(pause_api, "_pause_file_tokens", observed_tokens)
 
     result = dispatch_api._rebuild_index(log)
-    assert result is None, validations
-    assert [entry[0] for entry in validations] == [False, False]
-    assert all(expected != actual for _match, expected, actual in validations)
+    assert result is None, observations
+    assert len(observations) == 4
+    # Initial and in-transaction identities differ on both bounded attempts.
+    assert all(before != after for before, after in zip(observations[::2], observations[1::2]))
     assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
 
 

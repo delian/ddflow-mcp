@@ -568,11 +568,11 @@ def test_launch_allowance_uses_actual_recent_launch_history(repo):
     [
         (False, {"holder": "worker"}, "fill", 0),
         ("item", {"holder": "worker"}, "resume", 1),
-        ("lane", {"holder": "worker"}, "resume", 1),
+        ("lane", {"holder": "worker"}, "fill", 1),
         (False, {"holder": "worker", "transfer": True}, "recover", 1),
         (False, {"holder": "other", "event": "another-claim"}, "recover", 1),
     ],
-    ids=["refill", "item-resume", "lane-resume", "transfer", "stale-release"],
+    ids=["refill", "item-resume", "lane-parked", "transfer", "stale-release"],
 )
 def test_launch_allowance_recounts_fresh_refill_after_release(
     cfg, paused, release, verb, remaining

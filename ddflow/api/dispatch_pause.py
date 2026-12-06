@@ -210,6 +210,20 @@ def _make_pause_proof(log, mark: Any) -> dict[str, Any]:
     return {"format": _PAUSE_PROOF, "digests": digests}
 
 
+def _pause_file_tokens(log, mark: Any) -> dict[str, tuple[int, ...]] | None:
+    """Cheaply identify every marked regular file for optimistic revalidation."""
+    tokens = {}
+    try:
+        for name, _size, _high in mark:
+            token = FS.regular_file_token_nofollow(_shard_file(log, name))
+            if token is None:
+                return None
+            tokens[name] = token
+    except (OSError, ValueError, TypeError, IndexError, AttributeError):
+        return None
+    return tokens
+
+
 def _pause_prefix_matches(log, before: Any, proof: Any) -> bool:
     """License a warm pause read only by the exact bytes of every persisted prefix."""
     try:
@@ -687,12 +701,13 @@ def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -
     for _ in range(2):
         events, marks, digests = log.read_verified(snapshot=False)
         audits = tools["audit_locations"](log)
+        tokens = _pause_file_tokens(log, marks)
         proof = tools["pause_proof"](log, marks)
-        # Bind the later proof to the exact bytes parsed above before taking the lock.
-        if not isinstance(proof, dict) or proof.get("digests") != digests:
+        # Bind both observations to the exact bytes parsed above before taking the lock.
+        if tokens is None or not isinstance(proof, dict) or proof.get("digests") != digests:
             continue
         with log.transaction():
-            if not _pause_prefix_matches(log, marks, proof):
+            if tokens != _pause_file_tokens(log, marks):
                 continue
             if marks != _shard_mark(log):
                 continue

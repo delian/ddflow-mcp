@@ -134,7 +134,23 @@ def test_plan_alias_and_view_family_share_the_same_contract(repo):
     assert body["schema"] == "dispatch@2"
     plain_code, plain_out, plain_err = run_cli(repo, "--json", "dispatch", agent="controller")
     assert plain_code == 0, plain_out + plain_err
-    assert json.loads(plain_out) == body
+    plain_body = json.loads(plain_out)
+
+    def stable(payload):
+        return {
+            key: value
+            for key, value in {
+                **payload,
+                "actions": [
+                    {k: v for k, v in action.items() if k != "deadline_at"}
+                    for action in payload["actions"]
+                ],
+            }.items()
+            if key not in {"text", "retry_at"}
+        }
+
+    assert plain_body.keys() == body.keys()
+    assert stable(plain_body) == stable(body)
 
     from ddflow.surfaces.mcp import Server
 

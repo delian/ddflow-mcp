@@ -509,6 +509,7 @@ def test_person_adoptions_survive_and_wait_rows_share_auto_cap(cfg):
     from ddflow.services.dispatch.actions import Rest, contract
 
     cfg.dispatch.actions_max = 2
+    cfg.dispatch.act = {**cfg.dispatch.act, "wait": "auto"}
     moves = [
         *[Move("NUDGE", f"own-{n}", "nudge") for n in range(3)],
         Move("RESUME", "orphan-a", "adopt a"),
