@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
-import re
 import socket
 import ssl
 import urllib.error
@@ -178,9 +177,8 @@ def has_userinfo(url: str) -> bool:
     in a credential setting, never in an address that is logged, echoed or stored."""
     try:
         return "@" in urllib.parse.urlsplit(url).netloc
-    except ValueError:  # an unparsable address is not "clean": read its authority by hand
-        authority = re.split(r"[/?#]", url.split("://", 1)[-1], maxsplit=1)[0]
-        return "@" in authority
+    except ValueError:  # an unparsable address is never "clean": any "@" in it is taken as userinfo
+        return "@" in url
 
 
 def server_label(url: str) -> str:

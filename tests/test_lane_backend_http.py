@@ -451,5 +451,6 @@ def test_server_label_brackets_ipv6_and_has_userinfo_fails_closed_on_an_unparsab
 
     assert H.server_label("http://[::1]:8080/x?y=1") == "[::1]:8080"
     assert H.server_label("http://user:pw@127.0.0.1:9/") == "127.0.0.1:9"
-    assert H.has_userinfo("http://alice:s3cret@[::1/")  # urlsplit raises: still caught
+    for bad in ("http://alice:s3cret@[::1/", "//alice:s3cret@[::1/", "http:\n//alice:s3cret@[::1/"):
+        assert H.has_userinfo(bad)  # urlsplit raises: an "@" in it is still taken as userinfo
     assert H.has_userinfo("http://alice@host:1/") and not H.has_userinfo("http://h:1/a@b")
