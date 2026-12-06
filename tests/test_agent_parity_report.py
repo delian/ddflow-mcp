@@ -1,0 +1,90 @@
+"""P-agent-parity.suite: the parity report grades evidence and run state apart, never says "passed".
+
+FALSIFIER: a fake-run cell reads as proof against the real client, or a step resting on an
+unverified row reads as known (the weakest-link grade cases fail)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from ddflow.services import harnessreg as HR
+from ddflow.views import parity as P
+
+BASELINE = Path(__file__).with_name("agent_parity") / "baseline.json"
+
+
+def test_every_step_rests_on_real_catalog_rows():
+    assert P.unknown_rows() == []
+    assert len(set(P.step_ids())) == len(P.STEPS) == 11
+
+
+def test_a_step_is_as_strong_as_its_weakest_row():
+    step = P.Step("s", "t", ("a", "b"))
+    assert P.grade({"a": P.VERIFIED, "b": P.DOCS}, step) == P.DOCS
+    assert P.grade({"a": P.VERIFIED, "b": P.UNVERIFIED}, step) == P.UNVERIFIED
+    assert P.grade({"a": P.DOCS}, step) == P.UNVERIFIED  # a missing row is not known
+    assert P.grade({"a": P.DOCS, "b": P.NONE}, step) == P.NONE
+    assert P.grade({}, P.Step("e", "t", ())) == P.UNVERIFIED
+
+
+def test_every_shipped_agent_has_every_cell_and_no_silence():
+    rows = P.matrix()
+    assert {r["agent"] for r in rows} == {h.id for h in HR.load()}
+    for r in rows:
+        assert set(r["cells"]) == set(P.step_ids())
+        for c in r["cells"].values():
+            assert c["evidence"] in (P.VERIFIED, P.DOCS, P.NONE, P.UNVERIFIED)
+            assert c["run"] == P.NOT_RUN  # no runs given: nothing is claimed run
+
+
+def test_a_run_state_of_passed_is_refused():
+    h = HR.load()[0]
+    with pytest.raises(ValueError, match="passed"):
+        P.matrix([h], {h.id: {"claim": "passed"}})
+
+
+def test_runs_fill_only_their_cells():
+    h = HR.load()[0]
+    (row,) = P.matrix([h], {h.id: {"claim": P.FAKE_RUN, "stop": P.FAILED}})
+    assert row["cells"]["claim"]["run"] == P.FAKE_RUN
+    assert row["cells"]["stop"]["run"] == P.FAILED
+    assert row["cells"]["offboard"]["run"] == P.NOT_RUN
+    assert P.ran([row])[h.id] == 1
+
+
+def test_the_report_names_what_a_fake_run_is_not():
+    text = P.render(P.matrix())
+    assert "NOT" in text and "passed against the real client" in text
+    assert P.region(P.matrix()).startswith("<!-- ddflow:begin agent-parity sha=")
+
+
+def test_the_score_only_moves_up():
+    base = json.loads(BASELINE.read_text())["score"]
+    now = {r["agent"]: r["score"] for r in P.matrix()}
+    assert set(now) == set(base), (
+        "a descriptor was added or removed: regenerate with agent-parity --write-baseline"
+    )
+    low = {a: (base[a], now[a]) for a in now if now[a] < base[a]}
+    assert not low, f"parity score fell (baseline, now): {low}"
+
+
+def test_the_script_renders_runs_and_refuses_an_unreadable_file(tmp_path):
+    import subprocess
+    import sys
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "agent-parity"
+    runs = tmp_path / "runs.json"
+    runs.write_text(json.dumps({"claude": {"claim": "fake-run"}}))
+    ok = subprocess.run(
+        [sys.executable, str(script), "--runs", str(runs)], capture_output=True, text=True
+    )
+    assert ok.returncode == 0 and "/ fake-run" in ok.stdout
+    bad = subprocess.run(
+        [sys.executable, str(script), "--runs", str(tmp_path / "none")],
+        capture_output=True,
+        text=True,
+    )
+    assert bad.returncode == 2

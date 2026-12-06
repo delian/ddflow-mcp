@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""The agent parity report (P-agent-parity.suite): `agent-parity [--runs FILE] [--region] [--write-baseline]`.
+
+Prints the evidence x run matrix. ``--runs`` is the JSON the scenario test writes
+(``{agent: {step: fake-run|failed}}``); without it every cell is not-run. ``--write-baseline`` pins
+today's scores (tests/agent_parity/baseline.json). Exit 0 always for a report; 2 on an unreadable runs file."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from ddflow.views import parity as P  # noqa: E402
+
+BASELINE = ROOT / "tests" / "agent_parity" / "baseline.json"
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="agent-parity")
+    ap.add_argument("--runs")
+    ap.add_argument("--region", action="store_true")
+    ap.add_argument("--write-baseline", action="store_true")
+    a = ap.parse_args(argv)
+    try:
+        runs = json.loads(Path(a.runs).read_text()) if a.runs else {}
+        rows = P.matrix(runs=runs)
+    except (OSError, ValueError) as e:
+        print(f"agent-parity: {e}", file=sys.stderr)
+        return 2
+    if a.write_baseline:
+        BASELINE.write_text(
+            json.dumps({"score": {r["agent"]: r["score"] for r in rows}}, indent=1, sort_keys=True)
+            + "\n"
+        )
+    print(P.region(rows) if a.region else P.render(rows))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
