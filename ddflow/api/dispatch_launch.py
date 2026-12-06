@@ -41,6 +41,18 @@ def _kill_state(repo: Path, cfg: Any) -> dict[str, Any]:
     }
 
 
+MARKER = "dispatch launching is off"
+
+
+def _is_marker(path: Path) -> bool:
+    """True when ``path`` is a kill file ddflow or a person made: empty (`touch`) or our text.
+    A configured path that names any other file is never overwritten or removed."""
+    try:
+        return path.is_file() and (path.stat().st_size == 0 or MARKER in path.read_text()[:200])
+    except OSError:
+        return False
+
+
 def switch(repo: Path, state: str, *, agent: str = "") -> O.Outcome:
     """The kill switch: `off` creates the kill file (launching stops at once), `on` removes it,
     `status` reads it. The file is a local, git-ignored marker; it needs no config write."""
@@ -50,12 +62,16 @@ def switch(repo: Path, state: str, *, agent: str = "") -> O.Outcome:
         )
     _log, cfg, _st = _load(repo, agent)
     path = _kill_path(repo, cfg)
+    if state != "status" and path.exists() and not _is_marker(path):
+        return O.refused(
+            "dispatch.switch",
+            f"{cfg.dispatch.kill_file} exists and is not a kill file: refusing to change it; "
+            "point dispatch.kill_file at a dedicated path",
+        )
     try:
         if state == "off":
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
-                "dispatch launching is off: remove this file or `ddflow dispatch --switch on`\n"
-            )
+            path.write_text(f"{MARKER}: remove this file or `ddflow dispatch --switch on`\n")
         elif state == "on":
             path.unlink(missing_ok=True)
     except OSError as exc:

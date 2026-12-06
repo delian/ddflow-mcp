@@ -139,3 +139,13 @@ def test_cli_switch_and_launch_surface(repo, fake):
     assert code == 0 and "dispatch launching is off" in out
     code, out, err = run_cli(repo, "dispatch", "--launch")
     assert code == O.REFUSED and "dispatch only proposes" in out + err
+
+
+def test_switch_never_touches_a_file_that_is_not_a_kill_file(repo, fake):
+    run_cli(repo, "init")
+    (repo / "keep.txt").write_text("tracked\n")
+    err, _ = write_config(repo, [("dispatch.kill_file", "keep.txt")])
+    assert not err
+    for state in ("on", "off"):
+        assert DLA.switch(repo, state).exit == O.REFUSED
+    assert (repo / "keep.txt").read_text() == "tracked\n"
