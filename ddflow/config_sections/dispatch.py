@@ -5,8 +5,23 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import PurePosixPath, PureWindowsPath
 
 from ._docs import declare, knob
+
+
+def _inside(v: object) -> str:
+    """A path inside the project: not absolute (POSIX, drive or UNC), no backslash start, no `..`."""
+    ok = (
+        isinstance(v, str)
+        and bool(v)
+        and not PurePosixPath(v).is_absolute()
+        and not PureWindowsPath(v).is_absolute()
+        and not PureWindowsPath(v).drive
+        and not v.startswith(("/", "\\"))
+        and ".." not in PurePosixPath(v.replace("\\", "/")).parts
+    )
+    return "" if ok else "a path inside the project (relative, no `..`)"
 
 
 def _whole(v: object) -> str:
@@ -62,9 +77,7 @@ class DispatchConfig:
     kill_file: str = knob(
         ".ddflow/local/dispatch.off",
         doc="The kill file of dispatch launching, relative to the project: while it exists `ddflow dispatch --launch` starts nothing. `ddflow dispatch off` creates it, `on` removes it.",
-        check=lambda v: (
-            "" if isinstance(v, str) and v and not v.startswith("/") else "a relative path"
-        ),
+        check=_inside,
     )
     backend: str = knob(
         "spawn",

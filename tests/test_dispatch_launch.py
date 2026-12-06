@@ -236,5 +236,38 @@ def test_a_file_that_only_quotes_the_marker_is_not_a_kill_file(repo, fake):
     (repo / "notes.txt").write_text(f"see: {DLA.MARKER}\n")
     err, _ = write_config(repo, [("dispatch.kill_file", "notes.txt")])
     assert not err
+    got = DLA.switch(repo, "on")
+    assert got.exit == O.REFUSED and "not a kill file" in got.reason
+    (repo / "notes.txt").write_text(DLA.KILL_TEXT + "operator notes\n")  # same prefix, more text
     assert DLA.switch(repo, "on").exit == O.REFUSED
     assert (repo / "notes.txt").exists()
+
+
+def test_switch_refuses_a_symlink_and_a_fifo_and_the_path_must_stay_inside(repo, fake):
+    import os
+
+    run_cli(repo, "init")
+    (repo / "target.txt").write_text("keep\n")
+    (repo / "link").symlink_to(repo / "target.txt")
+    os.mkfifo(repo / "pipe")
+    for name in ("link", "pipe"):
+        err, _ = write_config(repo, [("dispatch.kill_file", name)])
+        assert not err
+        for state in ("on", "off"):
+            assert DLA.switch(repo, state).exit == O.REFUSED  # a FIFO must not hang the switch
+    assert (repo / "target.txt").read_text() == "keep\n"
+    for bad in ("../x", "C:\\tmp\\x", "\\\\server\\share", "/abs"):
+        err, _ = write_config(repo, [("dispatch.kill_file", bad)])
+        assert err, bad
+
+
+def test_a_lock_timeout_inside_the_tick_is_not_reported_as_the_launch_lock(repo, fake, monkeypatch):
+    run_cli(repo, "init")
+    _arm(repo)
+
+    def boom(*_a, **_k):
+        raise DLA.fsio.LockTimeout("ledger lock", 1.0)
+
+    monkeypatch.setattr(dispatch_api, "dispatch", boom)
+    with pytest.raises(DLA.fsio.LockTimeout):
+        DLA.launch(repo, backend="fakeback")

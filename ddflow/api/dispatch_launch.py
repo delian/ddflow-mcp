@@ -12,6 +12,8 @@ key names) still applies to every row; a refusal skips that row. The pure decisi
 
 from __future__ import annotations
 
+import contextlib
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -44,17 +46,18 @@ def _kill_state(repo: Path, cfg: Any) -> dict[str, Any]:
 
 
 MARKER = "dispatch launching is off"
+KILL_TEXT = f"{MARKER}: remove this file or `ddflow dispatch on`\n"
 
 
 def _is_marker(path: Path) -> bool:
-    """True when ``path`` is a kill file ddflow wrote (its marker text). Any other file, empty or
-    not, is never overwritten or removed: a typo in `dispatch.kill_file` must not eat a tracked
-    file. (A bare `touch` file still blocks launching; remove it by hand.)"""
+    """True when ``path`` is exactly the kill file ddflow writes. Any other file (empty, a typo'd
+    tracked file, a symlink, a FIFO, a file that quotes the text) is never overwritten or removed.
+    A bare `touch` file still blocks launching; remove it by hand."""
     try:
-        if not path.is_file():
+        if not stat.S_ISREG(path.lstat().st_mode):  # lstat: a symlink or FIFO is not ours
             return False
         with path.open("rb") as fh:
-            return fh.read(len(MARKER)) == MARKER.encode()
+            return fh.read(len(KILL_TEXT) + 1) == KILL_TEXT.encode()
     except OSError:
         return False
 
@@ -68,7 +71,7 @@ def switch(repo: Path, state: str, *, agent: str = "") -> O.Outcome:
         )
     _log, cfg, _st = _load(repo, agent)
     path = _kill_path(repo, cfg)
-    if state != "status" and path.exists() and not _is_marker(path):
+    if state != "status" and (path.exists() or path.is_symlink()) and not _is_marker(path):
         return O.refused(
             "dispatch.switch",
             f"{cfg.dispatch.kill_file} exists and is not a kill file: refusing to change it; "
@@ -77,7 +80,7 @@ def switch(repo: Path, state: str, *, agent: str = "") -> O.Outcome:
     try:
         if state == "off":
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(f"{MARKER}: remove this file or `ddflow dispatch on`\n")
+            path.write_text(KILL_TEXT)
         elif state == "on":
             path.unlink(missing_ok=True)
     except OSError as exc:
@@ -160,16 +163,19 @@ def launch(
     """One launching tick, one at a time per project: plan and start are one step under a lock,
     so two ticks cannot both see the same free slot (the plan reserves nothing itself)."""
     repo = Path(repo)
-    lock = repo / LOCK
-    try:
-        with fsio.file_lock(lock, Config.load(repo).dispatch.launch_lock_wait_s):
-            return _tick(repo, backend, phase, item, agent, now)
+    held = contextlib.ExitStack()
+    try:  # only the ACQUISITION may time out here; a lock timeout inside the tick is its own
+        held.enter_context(
+            fsio.file_lock(repo / LOCK, Config.load(repo).dispatch.launch_lock_wait_s)
+        )
     except fsio.LockTimeout:
         return O.refused(
             KIND,
             "another dispatch --launch tick holds the launch lock",
             text="another dispatch --launch tick is running; run this one again when it ends",
         )
+    with held:
+        return _tick(repo, backend, phase, item, agent, now)
 
 
 def _tick(
