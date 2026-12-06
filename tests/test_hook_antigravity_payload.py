@@ -61,7 +61,7 @@ def test_a_nested_read_outside_the_lease_is_allowed_and_a_write_is_not(repo, mon
     args = {"path": str(repo / "src/b.py")}
     read = {"toolCall": {"name": "read_file", "args": args}}
     assert _run(repo, read)["result"] == "allowed"
-    # The write tool names are undocumented; a name outside READ_TOOLS is judged like a write.
+    # The write tool names are undocumented; a name outside the descriptors read tools is judged like a write.
     write = {"toolCall": {"name": "write_to_file", "args": args}}
     assert _run(repo, write)["result"] == "denied"
 
