@@ -30,6 +30,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ...config_sections.hooks import HooksConfig
 from ...core.digest import content_digest
 from ...infra.fsio import atomic_write, replace_text
 from .. import approval, harnessreg
@@ -44,8 +45,6 @@ MARKER = "// ddflow project hook"
 ROUTED = ("session_start", "prompt", "pre_tool", "pre_compact", "stop", "session_end")
 _LAUNCH, _HARNESS, _EVENTS = "__DDFLOW_LAUNCH__", "__DDFLOW_HARNESS__", "__DDFLOW_EVENTS__"
 _TIMEOUT = "__DDFLOW_TIMEOUT__"
-#: The hook timeout when no ``[hooks].plugin_timeout_s`` is given (the config default).
-DEFAULT_TIMEOUT_S = 60
 
 TEMPLATE = """// ddflow project hook v3 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
 // Routes the session events to `ddflow hooks run <event> --harness <id>` (ddflow's canonical stdin).
@@ -188,12 +187,14 @@ def render(
     launch: list[dict[str, Any]],
     harness: str,
     events: dict[str, str],
-    timeout_s: int = DEFAULT_TIMEOUT_S,
+    timeout_s: int | None = None,
 ) -> str:
     """The plugin text for one project: JSON literals substituted for the four placeholders.
 
     ``events`` maps each canonical event to the harness's native name; only ``ROUTED`` ones
     are carried, so the file never names an event the descriptor does not declare."""
+    if timeout_s is None:  # the config default: one definition, `[hooks].plugin_timeout_s`
+        timeout_s = HooksConfig().plugin_timeout_s
     _check_inputs(launch, harness, events, timeout_s)
     routed = {k: v for k, v in events.items() if k in ROUTED and isinstance(v, str) and v}
     if not routed:

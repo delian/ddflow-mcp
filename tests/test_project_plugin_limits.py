@@ -32,7 +32,7 @@ def test_render_carries_the_timeout_as_data_not_a_template_constant():
     assert "const TIMEOUT_MS = 60000;" in PP.render([{"argv": ["l"]}], "kilo", EVENTS)
 
 
-@pytest.mark.parametrize("bad", [0, -1, 1.5, "5", True, None])
+@pytest.mark.parametrize("bad", [0, -1, 1.5, "5", True])
 def test_a_bad_timeout_is_refused_not_rendered(bad):
     with pytest.raises(ValueError, match="timeout"):
         PP.render([{"argv": ["l"]}], "kilo", EVENTS, timeout_s=bad)

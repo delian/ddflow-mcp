@@ -51,7 +51,7 @@ class HooksConfig:
     plugin_timeout_s: int = knob(
         default=60,
         check=int_at_least(1),
-        doc="Seconds the project plugin ddflow writes for a plugin-style harness (kilo, opencode) waits for one `ddflow hooks run` before it gives up and lets the turn go on (the hook fails open). The value is written into the plugin file by `ddflow hooks install --harness <id>`, so a change takes effect at the next install.",
+        doc='Seconds the project plugin ddflow writes for a plugin-style harness (a descriptor with `[hooks] style = "plugin"`) waits for one `ddflow hooks run` before it gives up and lets the turn go on (the hook fails open). The value is written into the plugin file by `ddflow hooks install --harness <id>`, so a change takes effect at the next install.',
     )
 
     refresh_on_upgrade: str = knob(
