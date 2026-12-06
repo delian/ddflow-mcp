@@ -46,3 +46,9 @@ def test_the_project_knob_names_a_shell_tool_the_hook_judges(repo):
 
 def test_an_undeclared_tool_name_is_not_judged_as_a_shell(repo):
     assert _run(repo, "hermes", "exec_it", "git push origin main")["result"] == "allowed"
+
+
+@pytest.mark.parametrize("harness", ["hermes", "openhands", "vibe", "goose", "devin", "vscode"])
+@pytest.mark.parametrize("tool", ["bash", "Bash", "shell", "run_shell_command"])
+def test_the_built_in_shell_tool_names_are_still_judged_for_every_harness(repo, harness, tool):
+    assert _run(repo, harness, tool, "git push origin main")["result"] == "denied"
