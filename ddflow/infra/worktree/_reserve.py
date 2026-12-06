@@ -75,10 +75,10 @@ def _drop_unlocked(common: Path, admin: Path) -> str:
     try:
         os.rename(admin, held)
     except FileNotFoundError:
-        # gone -- or held by a peer that may put it back (a locked entry): only "gone" is done
-        if any(common.glob(f"ddflow-forgetting-{admin.name}-*")) or admin.exists():
-            return f"its registration {admin} is being changed by another process; retry"
-        return ""
+        # The entry was there a moment ago and a peer has it now: it may put it back (a locked
+        # one), so "gone" cannot be told from "held" without a check-then-act. Refuse; the next
+        # call no longer finds the entry in `worktrees/` and then answers for what is true.
+        return f"its registration {admin} is being changed by another process; retry"
     except OSError as exc:
         return f"its registration {admin} could not be removed: {exc}"
     if (held / "locked").exists():
