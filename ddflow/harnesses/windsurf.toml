@@ -16,6 +16,7 @@ claude_md = "no"
 
 [hooks]
 style = "cascade"
+read_tools = ["view_file", "grep_search"]
 file = ".devin/hooks.json"
 emitter = "silent"
 deny = "exit2"

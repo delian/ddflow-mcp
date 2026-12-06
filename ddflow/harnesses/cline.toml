@@ -20,6 +20,7 @@ native_why = "Cline reads .clinerules/, not AGENTS.md"
 
 [hooks]
 style = "cline"
+read_tools = ["read_file", "search_files"]
 file = ".cline/hooks/"
 emitter = "context_modification"
 deny = "cancel"

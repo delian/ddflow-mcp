@@ -13,7 +13,13 @@ Executable code, so it is shown to the operator as a diff and approved once per 
 code (the plugin runs no shell). It fails open (a ddflow that cannot run never blocks the turn it observes) and only the
 stop reply can act: a ``{"continue": "<prompt>"}`` reply re-prompts the session through the
 host's ``session.promptAsync`` (the continuation mechanism of P-agent-parity.continuation).
-``pre_tool`` and ``post_tool`` are NOT routed: refusing a tool call is a separate template.
+``pre_tool`` is routed too (XA-project-plugin-deny): ``hooks run pre_tool`` exits 2 with the
+reason on stderr when the call breaks ``[hooks].forbidden_commands`` or the agent's lease
+(the descriptor's ``deny = "exit2"``), and the plugin throws that reason, which the host
+(``block = "throw"``) turns into a refused tool call. Any other exit, or a ddflow that cannot
+start, allows the call. That a live kilo/opencode refuses on the throw is documented
+(docs/ddflow/research) and NOT observed by ddflow: the descriptors mark it unverified.
+``post_tool`` is not routed.
 """
 
 from __future__ import annotations
@@ -30,25 +36,26 @@ from .. import approval, harnessreg
 from ..approvals.canon import Canon
 
 #: Bump when the template text changes: an approval names the digest of the TEMPLATE.
-VERSION = 1
+VERSION = 2
 FILE_NAME = "ddflow-project-hook.js"
 #: The line that marks a file as ours: uninstall never removes a file without it.
 MARKER = "// ddflow project hook"
 #: The canonical events the plugin routes (the rest of the descriptor's events are not).
-ROUTED = ("session_start", "prompt", "pre_compact", "stop", "session_end")
+ROUTED = ("session_start", "prompt", "pre_tool", "pre_compact", "stop", "session_end")
 _LAUNCH, _HARNESS, _EVENTS = "__DDFLOW_LAUNCH__", "__DDFLOW_HARNESS__", "__DDFLOW_EVENTS__"
 
-TEMPLATE = """// ddflow project hook v1 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
+TEMPLATE = """// ddflow project hook v2 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
 // Routes the session events to `ddflow hooks run <event> --harness <id>` (ddflow's canonical stdin).
 // A ddflow that cannot run never blocks the turn it observes (fails open); only a stop reply of
-// {"continue": "<prompt>"} acts: it re-prompts the session (session.promptAsync).
+// {"continue": "<prompt>"} acts: it re-prompts the session (session.promptAsync); and a pre_tool
+// check that exits 2 throws its reason, which refuses the tool call.
 import { spawnSync } from "node:child_process";
 
 const LAUNCH = __DDFLOW_LAUNCH__;
 const HARNESS = __DDFLOW_HARNESS__;
 const EVENTS = __DDFLOW_EVENTS__;
 
-function run(event, payload) {
+function launch(event, payload) {
   // No shell: each candidate is an argv array (data); the first that can start answers.
   for (const c of LAUNCH) {
     try {
@@ -59,10 +66,15 @@ function run(event, payload) {
         env: { ...process.env, ...(c.env || {}) },
       });
       if (r.error) continue;
-      return r.status === 0 ? (r.stdout || "").trim() : "";
+      return r;
     } catch (e) {}
   }
-  return "";
+  return null;
+}
+
+function run(event, payload) {
+  const r = launch(event, payload);
+  return r && r.status === 0 ? (r.stdout || "").trim() : "";
 }
 
 export const DdflowProjectHook = async (ctx) => {
@@ -98,6 +110,18 @@ export const DdflowProjectHook = async (ctx) => {
       const parts = (output && output.parts) || [];
       const prompt = parts.filter((x) => x && x.type === "text").map((x) => x.text).join("\\n");
       run("prompt", { session_id: (input && input.sessionID) || "", prompt, cwd });
+    };
+  }
+  if (EVENTS.pre_tool) {
+    handlers[EVENTS.pre_tool] = async (input, output) => {
+      const r = launch("pre_tool", {
+        session_id: (input && input.sessionID) || "",
+        tool_name: (input && input.tool) || "",
+        tool_input: (output && output.args) || {},
+        cwd,
+      });
+      // only a refusal (exit 2) acts; anything else, or no ddflow, allows the call
+      if (r && r.status === 2) throw new Error((r.stderr || "").trim() || "ddflow: refused");
     };
   }
   if (EVENTS.pre_compact) {
