@@ -699,6 +699,7 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
 def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -> bool | None:
     """Compute cold markers outside the lock; None means revalidation was unavailable."""
     for _ in range(2):
+        before = _shard_mark(log)
         events, marks, digests = log.read_verified(snapshot=False)
         audits = tools["audit_locations"](log)
         tokens = _pause_file_tokens(log, marks)
@@ -709,7 +710,7 @@ def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -
         with log.transaction():
             if tokens != _pause_file_tokens(log, marks):
                 continue
-            if marks != _shard_mark(log):
+            if before != _shard_mark(log):
                 continue
             return _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerprint)
     # Continued concurrent movement is an explicit recoverable gap, not permission to
