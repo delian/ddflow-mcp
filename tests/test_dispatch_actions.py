@@ -482,9 +482,10 @@ def test_approval_relay_identity_distinguishes_renewals_and_queue_kinds(cfg):
         ),
     ]
     assert len({action["id"] for action in actions}) == 3
-    assert actions[0]["id"] == mechanical_action(
-        cfg, "approve-relay", item="ITEM", lane="lane", approval=first
-    )["id"]
+    assert (
+        actions[0]["id"]
+        == mechanical_action(cfg, "approve-relay", item="ITEM", lane="lane", approval=first)["id"]
+    )
 
 
 def test_blocked_cursor_keeps_action_accounting_consistent():

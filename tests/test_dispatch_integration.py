@@ -9,7 +9,6 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import run_cli
-from test_dispatch_actions import _rows
 
 from ddflow.api.dispatch import dispatch
 from ddflow.core.events import Event
