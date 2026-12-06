@@ -72,7 +72,7 @@ def test_the_foreign_id_naming_convention_is_valid_for_the_standard_pairs():
     for backend, kind in B.STANDARD_IDS:
         assert FI.problem(backend, kind, "v1") == ""
     assert ("paseo", "agent-id") in B.STANDARD_IDS and ("tmux", "target") in B.STANDARD_IDS
-    assert B.foreign("claude", B.SESSION_ID) == ("claude", "session-id")
+    assert B.foreign("tmux", "target") == ("tmux", "target")
 
 
 def _inputs(started, **kw):

@@ -2,7 +2,7 @@
 status of a lane, whatever runs it (CP-backend-iface).
 
 A BACKEND is a registry entry (`BACKENDS`, one `Registry`): the in-process `spawn` engine is the
-first; tmux, paseo, orca, opencode-http and cloud-agent backends register the same way, with no
+first; tmux, paseo, orca, http and cloud-agent backends register the same way, with no
 change here. It is the level ABOVE the `Lane` transport contract (`adapters.lanes`): that one
 drives one agent process; a backend owns a whole lane (claim, worktree, supervisor, end record).
 
@@ -11,7 +11,7 @@ A backend overrides only the verbs it has. Every other verb is answered `unavail
 
 Foreign-id naming (`docs/ddflow/lane-backend.md`): a backend records the handles it was given
 through `api.lane_foreign_id` as ``(backend, kind)`` where ``backend`` is the backend or harness
-that owns the handle: `paseo/agent-id`, `tmux/target`, `orca/terminal`, `<harness>/session-id`.
+that owns the handle: `paseo/agent-id`, `tmux/target`, `orca/terminal`, `<harness>/session-id` (the harness name comes from its descriptor).
 """
 
 from __future__ import annotations
@@ -28,9 +28,6 @@ STANDARD_IDS = (
     ("paseo", "agent-id"),
     ("tmux", "target"),
     ("orca", "terminal"),
-    ("claude", SESSION_ID),
-    ("opencode", SESSION_ID),
-    ("codex", SESSION_ID),
 )
 
 
