@@ -91,3 +91,26 @@ def test_the_mcp_payload_keeps_the_class_only_when_present():
 
     assert "deferred_covered" in L.complete_mcp_payload({"deferred_covered": ["unit_tests"]})
     assert "deferred_covered" not in L.complete_mcp_payload({})
+
+
+def test_the_real_writer_of_the_deferral_record_yields_the_class(repo):
+    """End to end: the gate runner's own writer (`_left_to_the_run`) records the partial, and the
+    verdict reads it back from the event log as deferred-covered."""
+    from ddflow.api.gates import _run
+    from ddflow.services import gates as G
+    from ddflow.services import testscope as TSC
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "a.py")
+    log = EventLog(repo, "agent-test")
+    cfg = Config.load(repo)
+    it = fold(log.read_all(), strict=False).items["T1"]
+    _run._left_to_the_run(
+        log, cfg, repo, it, "unit_tests", repo, TSC.Scope("deferred", "ci left it"),
+        G.load_gates(repo, cfg), False,
+    )  # fmt: skip
+    st = fold(EventLog(repo, "agent-test").read_all(), strict=False)
+    assert st.items["T1"].gate_outcome("unit_tests") == "partial"
+    v = CM.verdict(st, cfg, "T1", repo=repo)
+    assert v.deferred_covered == ["unit_tests"]
+    assert not _says_unit_tests_unmet(v), v.blockers
