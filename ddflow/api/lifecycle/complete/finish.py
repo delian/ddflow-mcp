@@ -294,6 +294,8 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
             "overridden": v.blockers if force else [],
             **who,
             **stamp,
+            # Optional: gates only the scheduled whole-suite run settles; not `forced`.
+            **CM.deferred_fields(v),
             # Optional, like `changelog`: the sub-tasks a settled umbrella completed with.
             **({"umbrella": umbrella} if umbrella else {}),
             # Optional (B-complete-requires-model-even-when-recorded): the author model
@@ -353,6 +355,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     )  # lazy, never raises; its events ride the commit
     extra.update(_commit_events(log, cfg, f"complete {item}", "complete"))
     extra.update(_inbox(repo, cfg, cfg.agent.id or log.agent_id, consume=False))
+    extra.update(CM.deferred_fields(v))
     return O.ok("item.completed", forced=forced, woke=waiting, **who, **base, **extra)
 
 

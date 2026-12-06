@@ -36,13 +36,15 @@ from .. import observed_globs as OG
 from .. import review_exclude as RX
 from ..cadence import phase_overdue
 from ..docsonly import diff_is_docs_only, diff_is_trivial
-from ..gates import deferred_outcome as DO
 from ..gates import reviewers as GR
 from ..gates.evidence import head_of
 from ..gates.evidence import tree_being_completed as _tree_being_completed
 from ..review.model import named_families
+from . import deferred_cover as DC
 from ._changed import changed_paths
 from ._lineage import descends_by_state_only
+from .deferred_cover import deferred_ci_settles as _deferred_ci_settles  # noqa: F401
+from .deferred_cover import deferred_fields  # noqa: F401
 from .rules_notes import (  # noqa: F401  (the names this module's callers and tests still read here)
     _DOC_SUFFIXES,
     _TEST_DOC_DIRS,
@@ -90,6 +92,10 @@ class Verdict:
     #: EXACTLY these, so a completion site can tell a gap that is only unavailable/partial
     #: from one that is a failure, silence or something else, without restating the list.
     unmet_gates: list[str] = field(default_factory=list)
+    #: Required gates that settle ONLY because the scheduled whole-suite run will settle them
+    #: (`deferred_cover.deferred_covered`): a class of their own, neither passed, nor a coverage gap, nor forced.
+    #: Recorded on the completion event; a later failed run names the covered merges as suspects.
+    deferred_covered: list[str] = field(default_factory=list)
     independence: str = ""
     kind: str = "task"
     #: "gate: why" for each gate the ACTUAL diff excused (`applies_when`), with the paths
@@ -188,14 +194,17 @@ def _reported_bug_warnings(state: State, cfg: Config, item_id: str) -> list[str]
     ]
 
 
-def _deferred_ci_settles(cfg: Config, it: Item, gate: str) -> bool:
-    """A deferred `ci` partial (its whole suite left to the scheduled run) is settled while that
-    run is still scheduled: with the deferral off nothing would ever settle it."""
-    return (
-        gate in ("ci", "unit_tests")
-        and cfg.ci.full_suite_interval_s > 0
-        and DO.awaits_deferred_run(it, gate)
-    )
+def _set_coverage(v: Verdict, cfg, it, s, required, state, missing) -> None:
+    """Fill ``deferred_covered`` and ``coverage_gaps`` (a covered gate is never a gap) and warn."""
+    v.deferred_covered = DC.deferred_covered(cfg, it, s, required, state)
+    gaps = [g for g in s.unavailable if g not in v.deferred_covered]
+    v.coverage_gaps = gaps + _skipped_gaps(it, missing)
+    if v.deferred_covered:
+        v.warnings.append(
+            f"gate(s) {', '.join(v.deferred_covered)} are covered by the scheduled whole-suite "
+            f"run, not passed: a failed run names this merge among its suspects "
+            f"([ci].full_suite_interval_s)."
+        )
 
 
 def _unsettled(
@@ -212,7 +221,7 @@ def _unsettled(
         and not (
             CO.skipped_ok(cfg, it, excused, g)
             or it.gate_satisfied(g, True)
-            or _deferred_ci_settles(cfg, it, g)
+            or DC.deferred_ci_settles(cfg, it, g)
             or (state is not None and GA.accepted(state, it, g, cfg).ok)
         )
     ]
@@ -456,7 +465,7 @@ def verdict(
     # (Bb67dc543b6, filtered through the SAME `_unsettled` set, so a non-required skip that
     # legitimately settled is never a gap). The standing `complete_unavailable` rule answers a
     # routine completion over any of them alike. `_coverage_note` separates the three kinds.
-    v.coverage_gaps = list(s.unavailable) + _skipped_gaps(it, missing)
+    _set_coverage(v, cfg, it, s, required, state, missing)
     v.warnings += _accepted_warnings(state, it, s, required, missing, cfg)
     if missing:
         v.blockers.append(
