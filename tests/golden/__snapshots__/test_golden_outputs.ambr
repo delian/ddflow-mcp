@@ -6530,7 +6530,7 @@
           keeps more of a long lane and costs more tokens. 0 reads none.
       spawn.tmux_timeout_s = 10.0   [default]
           Seconds one tmux command may take before it is stopped and the verb answers
-          failed. 0 or less uses 10.
+          failed. 0 or less uses 10; more than a day (86400) is refused.
       spawn.max_depth = 1   [default]
           Deepest chain of spawns: a caller that is itself a worker at this depth may
           not spawn another (1: a worker never spawns). The plan refuses when the
