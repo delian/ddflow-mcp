@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._docs import declare, knob
+from ._docs import declare, int_at_least, knob
 
 #: What `[hooks].refresh_on_upgrade` accepts (WF-hooks-drift-doctor).
 HOOK_REFRESH_ON_UPGRADE = ("off", "propose", "apply")
@@ -46,6 +46,12 @@ class HooksConfig:
     fixture_max_reply_bytes: int = knob(
         default=65536,
         doc="`ddflow harness record` keeps an MCP reply in session/mcp.json up to this many bytes, after redaction. A longer reply is replaced by `_truncated` with its size and this cap, so a fixture never reads as complete when it is not.",
+    )
+
+    plugin_timeout_s: int = knob(
+        default=60,
+        check=int_at_least(1),
+        doc="Seconds the project plugin ddflow writes for a plugin-style harness (kilo, opencode) waits for one `ddflow hooks run` before it gives up and lets the turn go on (the hook fails open). The value is written into the plugin file by `ddflow hooks install --harness <id>`, so a change takes effect at the next install.",
     )
 
     refresh_on_upgrade: str = knob(
