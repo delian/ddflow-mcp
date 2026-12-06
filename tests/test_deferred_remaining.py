@@ -390,3 +390,10 @@ def test_a_settlement_older_than_the_red_proof_record_does_not_settle_it(repo, t
     )  # fmt: skip
     store = D.Store(tmp_path / "deferred.json")
     assert DR.rebuild_from_gates(store, {"T1": it}, now=5.0) == 1  # a re-landing awaits again
+
+
+def test_settlement_times_compare_as_times_not_as_text():
+    from ddflow.services.gates.deferred_outcome import _not_before
+
+    assert _not_before("2026-01-01T00:00:01Z", "2026-01-01T00:00:00.500000Z")
+    assert not _not_before("2026-01-01T00:00:00Z", "2026-01-01T00:00:00.500000Z")

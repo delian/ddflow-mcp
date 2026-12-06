@@ -9,6 +9,7 @@ which only a ddflow tool that ran the command can write (`Evidence.ci_scope`).
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
 REASON = (
@@ -57,4 +58,17 @@ def awaits_red_proof_run(item: Any) -> bool:
     scope = ((ci.evidence or {}).get("ci_scope") or {}) if ci is not None else {}
     covered = isinstance(scope, Mapping) and scope.get("scope") == "deferred-run"
     # a settlement older than this record belongs to an earlier landing of the item
-    return not (covered and ci is not None and ci.at >= rec.at)
+    return not (covered and ci is not None and _not_before(ci.at, rec.at))
+
+
+def _not_before(at: str, other: str) -> bool:
+    """Whether the time ``at`` is not earlier than ``other`` (ISO-8601, any precision or zone
+    spelling); a time that cannot be read compares as text, as it was written."""
+    try:
+        a = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        b = datetime.fromisoformat(other.replace("Z", "+00:00"))
+        if (a.tzinfo is None) == (b.tzinfo is None):
+            return a >= b
+    except ValueError:
+        pass
+    return at >= other
