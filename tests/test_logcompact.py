@@ -20,7 +20,9 @@ def _log(tmp_path: Path, n: int, seed: int) -> EventLog:
 
 
 def _shards(tmp_path: Path) -> dict[str, bytes]:
-    return {p.name: p.read_bytes() for p in sorted((tmp_path / ".ddflow" / "events").glob("*.jsonl"))}
+    return {
+        p.name: p.read_bytes() for p in sorted((tmp_path / ".ddflow" / "events").glob("*.jsonl"))
+    }
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
@@ -93,3 +95,14 @@ def test_cli_refuses_without_yes(tmp_path):
     _log(tmp_path, 500, 1)
     assert C.main(["--root", str(tmp_path), "apply"]) == 3
     assert C.main(["--root", str(tmp_path), "plan", "--no-verify"]) == 0
+
+
+def test_a_second_restore_is_refused_and_inserts_nothing(tmp_path):
+    log = _log(tmp_path, 1500, 3)
+    before = _shards(tmp_path)
+    out = C.apply(log, older_than_s=-1e12, now=NOW)
+    arch = tmp_path / out["archive"]
+    C.restore(EventLog(tmp_path), arch)
+    with pytest.raises(FileNotFoundError):
+        C.restore(EventLog(tmp_path), arch)
+    assert _shards(tmp_path) == before
