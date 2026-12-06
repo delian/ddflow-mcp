@@ -45,15 +45,27 @@ def test_replaying_the_manifest_gives_this_releases_knobs_and_event_kinds():
     )
 
 
-def test_the_failure_hint_never_recommends_the_destructive_backfill():
-    """A stale branch must not be told to run `backfill`: it deletes tracked fragments."""
-    text = open(__file__, encoding="utf-8").read()
-    advice = [ln for ln in text.splitlines() if re.search(r"\bRun `\{FIX\}`", ln)]
-    assert not advice, f"a failure message still says Run `{{FIX}}`: {advice}"
-    assert "git merge main" in FIX and "unreleased/" in FIX
-    for sentence in re.split(r"[;,]\s", FIX):
-        if "backfill" in sentence:
-            assert re.search(r"\bdo not\b|\bnever\b", sentence), sentence
+def test_the_failure_hint_never_recommends_the_destructive_backfill(monkeypatch):
+    """A stale branch must not be told to run `backfill`: it deletes tracked fragments.
+
+    Drive the real failure paths (an unannounced knob, an unannounced event kind) and read
+    the messages an operator would see.
+    """
+    here = UM.knob_defaults()
+    monkeypatch.setattr(UM, "knob_defaults", lambda: {**here, "zz.fake_knob": 1})
+    monkeypatch.setattr(UM, "event_kinds", lambda: set(UM.event_kinds.__wrapped__()) | {"zz.fake"}
+                        if hasattr(UM.event_kinds, "__wrapped__") else {"zz.fake"})
+    messages = []
+    for _ in range(2):
+        with pytest.raises(AssertionError) as raised:
+            test_replaying_the_manifest_gives_this_releases_knobs_and_event_kinds()
+        messages.append(str(raised.value))
+        monkeypatch.setattr(UM, "knob_defaults", lambda: here)
+    for msg in messages:
+        assert "git merge main" in msg and "unreleased/" in msg, msg
+        for sentence in re.split(r"[;,.]\s", msg):
+            if "backfill" in sentence:
+                assert re.search(r"\bdo not\b|\bnever\b", sentence), sentence
 
 
 def test_unreleased_fragments_store_defaults_json_encoded():
