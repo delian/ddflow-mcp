@@ -59,7 +59,9 @@ def test_the_repo_config_decides_what_is_forbidden(tmp_path, monkeypatch, capsys
     repo, other = tmp_path / "repo", tmp_path / "elsewhere"
     for d, forbidden in ((repo, "rm -rf"), (other, "git push")):
         (d / ".ddflow").mkdir(parents=True)
-        (d / ".ddflow" / "config.toml").write_text(f'[hooks]\nforbidden_commands = ["{forbidden}"]\n')
+        (d / ".ddflow" / "config.toml").write_text(
+            f'[hooks]\nforbidden_commands = ["{forbidden}"]\n'
+        )
     refused = {"tool_name": "bash", "tool_input": {"command": "rm -rf x"}, "cwd": str(other)}
     assert run(repo, monkeypatch, capsys, refused)[0] == CK.REFUSE
     pushed = {"tool_name": "bash", "tool_input": {"command": "git push"}, "cwd": str(other)}
