@@ -234,3 +234,12 @@ def test_a_whole_one_line_repr_with_a_new_or_repeated_offender_is_new():
     assert BR._differs(TID, _whole_branch([MAIN[0], MAIN[0]]), base)
     assert BR._differs(TID, {TID: "assert not ['" + MAIN[0] + "', 3]"}, base)
     assert BR._differs(TID, {TID: "assert not []"}, base)
+
+
+def test_a_whole_repr_compares_with_tree_paths_and_addresses_blanked():
+    """Roborev job 7038: the branch and the base scratch tree print different roots."""
+    here, there = "/home/u/.ddflow/worktrees/item", "/tmp/ddflow-base.abcd1234"
+    base = {TID: f"AssertionError: r:\n{there}/pkg/a.cpp is 9 bytes\n{there}/pkg/b.cpp is 8 bytes"}
+    mine = {TID: f"assert not ['{here}/pkg/a.cpp is 9 bytes']"}
+    assert not BR._differs(TID, mine, base)
+    assert BR._differs(TID, {TID: f"assert not ['{here}/pkg/c.cpp is 9 bytes']"}, base)

@@ -254,7 +254,7 @@ def _differs(
     return not (
         _same_failure(branch, base)
         or _subset_lines(branch, base, count_patterns)
-        or echo_within(branch, base)
+        or echo_within(_norm(branch), _norm(base))
     )
 
 
