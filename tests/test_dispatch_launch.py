@@ -304,3 +304,12 @@ def test_kill_file_round_trips_byte_for_byte(repo, fake):
     kill = repo / Config.load(repo).dispatch.kill_file
     assert kill.read_bytes() == DLA.KILL_TEXT.encode()  # no newline translation
     assert DLA.switch(repo, "on").exit == O.OK and not kill.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs symlink privileges")
+def test_switch_refuses_a_symlink_loop_in_the_parent(repo, fake):
+    run_cli(repo, "init")
+    (repo / "loop").symlink_to("loop")
+    err, _ = write_config(repo, [("dispatch.kill_file", "loop/dispatch.off")])
+    assert not err
+    assert DLA.switch(repo, "off").exit == O.REFUSED

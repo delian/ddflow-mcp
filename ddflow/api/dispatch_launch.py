@@ -66,7 +66,7 @@ def _inside_repo(repo: Path, path: Path) -> bool:
     """The kill file's parent, symlinks resolved, stays under the project root."""
     try:
         path.parent.resolve().relative_to(Path(repo).resolve())
-    except (ValueError, OSError):
+    except (ValueError, OSError, RuntimeError):  # RuntimeError: a symlink loop (py<=3.12)
         return False
     return True
 
