@@ -1340,6 +1340,13 @@ impact = "additive"
 
 [[release.change]]
 kind = "knob_added"
+key = "lease.renew_log_local_s"
+new = "600"
+why = "Window for writing lease.renewed when the heartbeat is also kept in the local liveness file, so a lane writes about one renewal per 10 minutes."
+impact = "additive"
+
+[[release.change]]
+kind = "knob_added"
 key = "lease.renew_long_commands"
 new = "true"
 why = "Whether a long command (gate run, review, ci run, pins regenerate) renews the caller's own lease while it runs; renewal is liveness, never progress."

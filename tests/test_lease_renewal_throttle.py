@@ -1,0 +1,71 @@
+"""B7db9dbf0f6: lease heartbeats are written at most once per window; the rest is liveness
+carried by an uncommitted local file, and every reader of this clone still sees the lease live."""
+
+from __future__ import annotations
+
+import time as _time
+
+from ddflow.config import Config
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import leases as L
+from ddflow.services.leaseclock import localize
+
+T0 = 1_800_000_000.0
+
+
+def _beat(repo, monkeypatch, *, every_s: float, n: int):
+    log = EventLog(repo, "holder")
+    clock = {"t": T0}
+    monkeypatch.setattr(_time, "time", lambda: clock["t"])
+    cfg = Config.load(repo)
+    log.append("task.added", "T1", {"title": "t", "globs": ["a.py"]})
+    L.acquire(log, cfg, "T1", holder="holder")
+    for _ in range(n):
+        clock["t"] += every_s
+        assert L.renew(log, "T1", "holder")
+    return log, clock
+
+
+def _renewals(log) -> int:
+    return len([e for e in log.read_all() if e.kind == "lease.renewed"])
+
+
+def test_renewal_events_per_hour_are_bounded_at_the_default_window(repo, monkeypatch):
+    """A hook heartbeat every 20 s for an hour: the default writes about one per 10 minutes."""
+    log, _ = _beat(repo, monkeypatch, every_s=20, n=180)
+    assert _renewals(log) <= 10  # the claim's own + one per window, never one per 2 minutes (30)
+
+
+def test_lease_stays_live_for_this_clone_between_written_renewals(repo, monkeypatch):
+    log, clock = _beat(repo, monkeypatch, every_s=20, n=60)
+    other_lane = EventLog(repo, "lane-b")  # another reader of the same clone
+    lease = localize(fold(other_lane.read_all(), strict=False), other_lane, clock["t"]).items["T1"].lease
+    assert lease.renewed_at == clock["t"]  # the last heartbeat, not the last written one
+    assert lease.live(clock["t"])
+
+
+def test_a_silent_holder_still_expires(repo, monkeypatch):
+    log, clock = _beat(repo, monkeypatch, every_s=20, n=60)
+    cfg = Config.load(repo)
+    later = clock["t"] + cfg.lease.ttl_s + cfg.lease.grace_s + 1
+    lease = localize(fold(log.read_all(), strict=False), log, later).items["T1"].lease
+    assert not lease.live(later, cfg.lease.grace_s)
+
+
+def test_an_observer_without_the_local_file_never_sees_a_kept_lease_expired(repo, monkeypatch):
+    log, clock = _beat(repo, monkeypatch, every_s=20, n=180)
+    cfg = Config.load(repo)
+    bare = fold(log.read_all(), strict=False).items["T1"].lease  # shards copied, no local state
+    assert bare.live(clock["t"], cfg.lease.grace_s)
+
+
+def test_a_liveness_file_that_cannot_be_written_falls_back_to_an_event(repo, monkeypatch):
+    from ddflow.services import leaseclock
+
+    log, clock = _beat(repo, monkeypatch, every_s=20, n=1)
+    before = _renewals(log)
+    monkeypatch.setattr(leaseclock, "note_live", lambda *a, **k: False)
+    clock["t"] += 20
+    assert L.renew(log, "T1", "holder")
+    assert _renewals(log) == before + 1

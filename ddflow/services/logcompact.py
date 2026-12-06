@@ -1,0 +1,306 @@
+"""One-time, reversible compaction of old `lease.renewed` runs (B7db9dbf0f6).
+
+A run is consecutive events of ONE subject that are plain renewals (`at`, `holder` only) of the
+same holder with a non-decreasing `at`, all older than a cutoff. The fold takes only the newest
+renewal of a lease (`renewed_at` moves forward only, and a contest window widens to the newest
+`at`), and no other event of the subject sits between the run's members, so every member but the
+last is subsumed by it: the compacted log folds to the same lease state (`lease`,
+`lease_contest`, `displaced`), which `apply` re-checks before it writes anything.
+
+The last member becomes the SUMMARY: the same event (agent, lamport, ts) whose data gains
+`compacted: {count, first_at, archive, sha256}`; its id is recomputed so `verify` still holds. The
+dropped lines and the summary's original line go to `.ddflow/archive/lease-renewed-<stamp>.jsonl`,
+which is committed, and `restore` puts every shard back byte for byte. Nothing else changes.
+
+Writers and readers: `apply` and `restore` hold the append lock, and rewrite each shard
+atomically. A clone that had seen a shard before reports it under "Lost events" until
+`ddflow doctor --accept-lost-events`; this is the cost of any rewrite of a committed log.
+
+Run: `python -m ddflow.services.logcompact [--root DIR] plan|apply --yes|restore ARCHIVE`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+import time
+from collections import defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ..core.events import Event
+from ..core.model import fold
+from ..infra import fsio
+from ..infra.log import EventLog
+
+ARCHIVE_DIR = ".ddflow/archive"
+ARCHIVE_PREFIX = "lease-renewed-"
+DEFAULT_OLDER_THAN_S = 7 * 86400
+_PLAIN_KEYS = {"at", "holder", "schema"}
+
+
+@dataclass
+class Plan:
+    drop: set[str] = field(default_factory=set)  # event ids removed
+    summarize: dict[str, int] = field(default_factory=dict)  # kept-last id -> dropped count
+    first_at: dict[str, float] = field(default_factory=dict)  # kept-last id -> first run `at`
+    events: int = 0
+    renewals: int = 0
+
+    @property
+    def dropped(self) -> int:
+        return len(self.drop)
+
+
+def _iso_cutoff(now: float, older_than_s: float) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now - older_than_s))
+
+
+def _eligible(ev: Event, cutoff: str) -> bool:
+    return (
+        ev.kind == "lease.renewed"
+        and "at" in ev.data
+        and "holder" in ev.data
+        and set(ev.data) <= _PLAIN_KEYS
+        and ev.ts < cutoff
+    )
+
+
+def plan(events: list[Event], cutoff: str) -> Plan:
+    """The compaction of ``events`` (Lamport-sorted, as `EventLog.read_all` returns them)."""
+    out = Plan(events=len(events))
+    by_subject: dict[str, list[Event]] = defaultdict(list)
+    for ev in events:
+        by_subject[ev.subject].append(ev)
+        out.renewals += ev.kind == "lease.renewed"
+    for seq in by_subject.values():
+        run: list[Event] = []
+        for ev in [*seq, None]:  # None: a sentinel that closes the last run
+            if ev is not None and _eligible(ev, cutoff):
+                if run and (
+                    ev.data["holder"] != run[-1].data["holder"]
+                    or float(ev.data["at"]) < float(run[-1].data["at"])
+                ):
+                    _close(run, out)
+                    run = []
+                run.append(ev)
+                continue
+            _close(run, out)
+            run = []
+    return out
+
+
+def _close(run: list[Event], out: Plan) -> None:
+    if len(run) < 2:
+        return
+    last = run[-1]
+    out.drop.update(e.id or e.compute_id() for e in run[:-1])
+    out.summarize[last.id or last.compute_id()] = len(run) - 1
+    out.first_at[last.id or last.compute_id()] = float(run[0].data["at"])
+
+
+def lease_state(events: list[Event]) -> dict[str, str]:
+    """What the compaction must preserve: every item's lease, its contest and displaced claims."""
+    items = fold(events, strict=False).items
+    return {k: repr((it.lease, it.lease_contest, it.displaced)) for k, it in items.items()}
+
+
+def _digest(raws: list[str]) -> str:
+    return hashlib.sha256("\n".join(raws).encode()).hexdigest()
+
+
+def _id_of(raw: str) -> str:
+    try:
+        got = json.loads(raw).get("id")
+    except (ValueError, TypeError, AttributeError):
+        return ""
+    return got if isinstance(got, str) else ""
+
+
+def _shard_lines(log: EventLog) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for shard in log.shards():
+        text = shard.read_text(encoding="utf-8")
+        if text and not text.endswith("\n"):
+            raise RuntimeError(f"{shard.name} ends in a torn line; repair it before compacting")
+        out[shard.name] = text.splitlines()
+    return out
+
+
+def summary_of(ev: Event, count: int, first_at: float, archive: str, sha: str) -> Event:
+    data = {**ev.data, "compacted": {"count": count, "first_at": first_at, "archive": archive, "sha256": sha}}
+    new = Event(ev.kind, ev.subject, data, ev.agent, ev.lamport, ev.ts, "", ev.schema)
+    return Event(**{**new.__dict__, "id": new.compute_id()})
+
+
+def report(log: EventLog, *, older_than_s: float = DEFAULT_OLDER_THAN_S, verify: bool = True) -> dict[str, Any]:
+    """The dry run: what `apply` would do, and (with ``verify``) proof that the lease state of
+    the compacted log equals the original's. Writes nothing."""
+    events = log.read_all()
+    p = plan(events, _iso_cutoff(time.time(), older_than_s))
+    out: dict[str, Any] = {
+        "events": p.events,
+        "renewals": p.renewals,
+        "dropped": p.dropped,
+        "summaries": len(p.summarize),
+        "events_after": p.events - p.dropped,
+        "older_than_s": older_than_s,
+    }
+    if verify:
+        out["lease_state_equal"] = _compacted_state(events, p) == lease_state(events)
+    return out
+
+
+def _compacted_state(events: list[Event], p: Plan) -> dict[str, str]:
+    kept = [
+        summary_of(e, p.summarize[e.id], p.first_at[e.id], "", "") if e.id in p.summarize else e
+        for e in events
+        if (e.id or e.compute_id()) not in p.drop
+    ]
+    return lease_state(kept)
+
+
+def apply(log: EventLog, *, older_than_s: float = DEFAULT_OLDER_THAN_S, now: float | None = None) -> dict[str, Any]:
+    """Compact the log under the append lock. Refuses unless the lease state is proven equal."""
+    now = time.time() if now is None else now
+    with log.transaction():
+        events = log.read_all()
+        p = plan(events, _iso_cutoff(now, older_than_s))
+        if not p.drop:
+            return {"dropped": 0, "archive": ""}
+        if _compacted_state(events, p) != lease_state(events):
+            raise RuntimeError("compaction would change a lease's state; nothing was written")
+        lines = _shard_lines(log)
+        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+        rel = f"{ARCHIVE_DIR}/{ARCHIVE_PREFIX}{stamp}.jsonl"
+        by_id = {e.id or e.compute_id(): e for e in events}
+        entries: list[dict[str, Any]] = []
+        rewritten: dict[str, list[str]] = {}
+        raws_of_summary: dict[str, list[str]] = defaultdict(list)
+        # pass 1: dropped lines, per shard, in order; remember which summary each belongs to
+        runs = _runs_of(events, p)
+        for name, shard_lines in lines.items():
+            for i, raw in enumerate(shard_lines):
+                rid = _id_of(raw)
+                if rid in p.drop:
+                    entries.append({"shard": name, "line": i, "raw": raw, "id": rid})
+                    raws_of_summary[runs[rid]].append(raw)
+        for name, shard_lines in lines.items():
+            keep: list[str] = []
+            for i, raw in enumerate(shard_lines):
+                rid = _id_of(raw)
+                if rid in p.drop:
+                    continue
+                if rid in p.summarize:
+                    sha = _digest(raws_of_summary[rid])
+                    new = summary_of(by_id[rid], p.summarize[rid], p.first_at[rid], rel, sha)
+                    entries.append(
+                        {"shard": name, "line": i, "raw": raw, "id": rid, "summary_id": new.id}
+                    )
+                    raw = new.to_json()
+                keep.append(raw)
+            if len(keep) != len(shard_lines):
+                rewritten[name] = keep
+        header = {
+            "kind": "compaction.archive",
+            "version": 1,
+            "created": stamp,
+            "older_than_s": older_than_s,
+            "lines_before": {n: len(v) for n, v in lines.items() if n in rewritten},
+        }
+        archive = log.root / rel
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        body = "\n".join(json.dumps(x, sort_keys=True) for x in [header, *entries]) + "\n"
+        fsio.atomic_write(archive, body)  # the archive is durable before any shard changes
+        for name, keep in rewritten.items():
+            fsio.atomic_write(log.dir / name, "\n".join(keep) + "\n")
+        return {"dropped": p.dropped, "summaries": len(p.summarize), "archive": rel}
+
+
+def _runs_of(events: list[Event], p: Plan) -> dict[str, str]:
+    """For each dropped id, the id of the summary of its run."""
+    out: dict[str, str] = {}
+    pending: list[str] = []
+    seq_by_subject: dict[str, list[Event]] = defaultdict(list)
+    for ev in events:
+        seq_by_subject[ev.subject].append(ev)
+    for seq in seq_by_subject.values():
+        pending = []
+        for ev in seq:
+            eid = ev.id or ev.compute_id()
+            if eid in p.drop:
+                pending.append(eid)
+            elif eid in p.summarize:
+                out.update({d: eid for d in pending})
+                pending = []
+            else:
+                pending = []
+    return out
+
+
+def restore(log: EventLog, archive: Path) -> dict[str, Any]:
+    """Put every shard back as it was before the compaction that wrote ``archive``."""
+    rows = [json.loads(x) for x in archive.read_text(encoding="utf-8").splitlines() if x.strip()]
+    header, entries = rows[0], rows[1:]
+    if header.get("kind") != "compaction.archive":
+        raise RuntimeError(f"{archive} is not a compaction archive")
+    for e in entries:
+        if Event.from_json(e["raw"]).compute_id() != e["id"]:
+            raise RuntimeError(f"archive line for {e['id']} does not hash to its id; refusing")
+    with log.transaction():
+        lines = _shard_lines(log)
+        done = 0
+        for name, before in header["lines_before"].items():
+            mine = {e["line"]: e for e in entries if e["shard"] == name}
+            cur = iter(lines.get(name, []))
+            out: list[str] = []
+            for i in range(before):
+                if i in mine and "summary_id" not in mine[i] and mine[i]["id"] in _dropped_ids(entries):
+                    out.append(mine[i]["raw"])
+                    done += 1
+                    continue
+                got = next(cur, None)
+                if got is None:
+                    raise RuntimeError(f"{name} is shorter than the archive expects; refusing")
+                if i in mine:  # the summary line goes back to the original event
+                    if _id_of(got) != mine[i]["summary_id"]:
+                        raise RuntimeError(f"{name} line {i} is not the summary; refusing")
+                    got = mine[i]["raw"]
+                out.append(got)
+            out.extend(cur)  # appended since the compaction
+            fsio.atomic_write(log.dir / name, "\n".join(out) + "\n")
+    return {"restored": done}
+
+
+def _dropped_ids(entries: list[dict[str, Any]]) -> set[str]:
+    return {e["id"] for e in entries if "summary_id" not in e}
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m ddflow.services.logcompact", description=__doc__)
+    ap.add_argument("verb", choices=("plan", "apply", "restore"))
+    ap.add_argument("archive", nargs="?", help="restore: the archive file")
+    ap.add_argument("--root", default=".", help="the repository root")
+    ap.add_argument("--older-than-s", type=float, default=DEFAULT_OLDER_THAN_S)
+    ap.add_argument("--no-verify", action="store_true", help="plan: skip the lease-state check")
+    ap.add_argument("--yes", action="store_true", help="apply/restore: really rewrite the log")
+    a = ap.parse_args(argv)
+    log = EventLog(Path(a.root).resolve())
+    if a.verb == "plan":
+        print(json.dumps(report(log, older_than_s=a.older_than_s, verify=not a.no_verify), indent=2))
+        return 0
+    if not a.yes:
+        print("refusing: this rewrites the committed log; pass --yes (see plan first)", file=sys.stderr)
+        return 3
+    if a.verb == "apply":
+        print(json.dumps(apply(log, older_than_s=a.older_than_s), indent=2))
+    else:
+        print(json.dumps(restore(log, Path(a.archive)), indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

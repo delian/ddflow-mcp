@@ -64,6 +64,17 @@ unoptimised path's.
   (the fold keeps only the newest renewal, and `_late_renewal` widens a window from it, so
   the same bound applies there). A claim, a re-claim and anything that changes the worktree,
   branch, globs or resources is always written (`services/logcoalesce.py`).
+- **Renewals are throttled to one per `[lease].renew_log_local_s` (600 s) per lane.** The
+  heartbeats in between are kept in the uncommitted `.ddflow/local/lease-live` file and
+  overlaid on this clone's own leases by `leaseclock.localize`, so `lanes`, expiry and takeover
+  here see the newest heartbeat; a file that cannot be written makes the heartbeat write its
+  event. Another clone sees the last written renewal, at most a third of the TTL behind.
+  Old runs are compacted once, reversibly, by `python -m ddflow.services.logcompact`
+  (`plan`, `apply --yes`, `restore ARCHIVE`): the last renewal of each run of one lease's
+  plain renewals becomes a summary (`compacted: {count, ...}`), the rest and the summary's
+  original line go to `.ddflow/archive/lease-renewed-<stamp>.jsonl`, and the lease state of the
+  compacted log is proven equal first. A clone that had seen a rewritten shard reports it as
+  lost events until `ddflow doctor --accept-lost-events`.
 - **Large gate evidence lives out of line (opt-in, `[log].evidence_blobs`).** A value under a `[log].evidence_blob_keys` key
   of at least `evidence_blob_min_bytes` is stored once under `.ddflow/blobs/<aa>/<sha256>.json`
   and the event keeps `{"$blob": "sha256:…", "bytes": n}`. The event id hashes the reference

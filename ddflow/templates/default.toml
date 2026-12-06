@@ -522,6 +522,7 @@ ttl_s = 1800
 heartbeat_s = 300
 renew_long_commands = true
 renew_log_min_s = 120
+renew_log_local_s = 600
 grace_s = 120
 acquire_timeout_s = 30
 fold_retries = 3

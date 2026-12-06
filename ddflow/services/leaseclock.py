@@ -29,6 +29,64 @@ from ..infra.localstore import LocalStore
 #: `{"renewed_at": <as recorded>, "seen": <our clock when first seen>}`.
 LEDGER = "lease-seen"
 LEDGER_SCHEMA = 1
+#: The document of this clone's heartbeats that were not written to the log (B7db9dbf0f6):
+#: `data` maps a lease's granting event id to the time of its newest heartbeat. Local, derived,
+#: never committed; losing it only makes the lease read as renewed at its last WRITTEN renewal.
+LIVE = "lease-live"
+LIVE_SCHEMA = 1
+LIVE_KEEP_S = 86400.0
+
+
+def note_live(log: Any, lease_event: str, at: float) -> bool:
+    """Keep a heartbeat of this clone's lease that is not worth an event. True when it is
+    durably kept; False (never raises) when it is not, and the caller writes the event."""
+    if not lease_event:
+        return False
+
+    def bump(cur: Any) -> dict[str, Any]:
+        out = {
+            k: v
+            for k, v in (cur if isinstance(cur, dict) else {}).items()
+            if isinstance(v, (int, float)) and v > at - LIVE_KEEP_S
+        }
+        out[lease_event] = max(float(out.get(lease_event, 0.0)), float(at))
+        return out
+
+    try:
+        LocalStore(log.root / ".ddflow" / "local", clock=lambda: at).update(
+            LIVE, bump, schema=LIVE_SCHEMA, default={}, derived=True
+        )
+    except Exception:
+        return False
+    return True
+
+
+def _overlay_live(st: State, log: Any, mine: str, now: float) -> None:
+    """Move each live lease of THIS clone to its newest kept heartbeat (see `note_live`)."""
+    own = [
+        it.lease
+        for it in st.items.values()
+        if it.lease is not None
+        and it.lease.event
+        and not foreign(it.lease, mine)
+        and not it.lease.expired_at
+        and not getattr(it.lease, "_localized", False)
+    ]
+    if not own:
+        return
+    try:
+        live = LocalStore(log.root / ".ddflow" / "local", clock=lambda: now).read(
+            LIVE, schema=LIVE_SCHEMA, default={}, derived=True
+        )
+    except Exception:
+        live = {}
+    live = live if isinstance(live, dict) else {}
+    for lz in own:
+        at = live.get(lz.event)
+        if isinstance(at, (int, float)) and lz.renewed_at < at <= now:
+            lz._written_at = lz.renewed_at  # type: ignore[attr-defined]
+            lz.renewed_at = float(at)
+        lz._localized = True  # type: ignore[attr-defined]
 
 
 def foreign(lease: Any, mine: str) -> bool:
@@ -44,6 +102,7 @@ def localize(st: State, log: Any, now: float) -> State:
     the lease timed from ``now`` (live for one more TTL), the safe direction.
     """
     mine = log.clone_id(create=False)
+    _overlay_live(st, log, mine, now)
     others = [
         it.lease
         for it in st.items.values()

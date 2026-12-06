@@ -20,8 +20,9 @@ from ...infra.log import EventLog
 from .. import leases as _leases
 from .. import parking as PK
 from .. import waiting as WG
+from .. import leaseclock as _clock
 from ..leaseclock import foreign
-from ..logcoalesce import quiet_renewal, renew_window
+from ..logcoalesce import local_window, quiet_renewal, renew_window  # noqa: F401  (re-exported)
 from .common import _assert_scope, _clash_text, _clone_field, _fold, glob_clash
 from .model import LeaseError
 from .remote import _remote_drop, _remote_renew, _remote_take
@@ -106,6 +107,17 @@ def _park(
         )
 
 
+def _quiet_and_kept(log: EventLog, lease: Lease) -> bool:
+    """True when this heartbeat need not be an event AND is kept in the local liveness file; a
+    heartbeat the file cannot keep is written (B7db9dbf0f6)."""
+    now = _leases.time.time()
+    cfg = Config.load(log.root)
+    mine = log.clone_id(create=False)
+    if not quiet_renewal(lease, now, local_window(cfg), mine):
+        return False
+    return _clock.note_live(log, lease.event, now)
+
+
 def renew(log: EventLog, item_id: str, holder: str = "") -> bool:
     """Extend MY lease. Refuses on someone else's: a renewal is a claim of possession."""
     holder = holder or log.agent_id
@@ -133,12 +145,7 @@ def renew(log: EventLog, item_id: str, holder: str = "") -> bool:
         holder=holder,
         payload=lambda _lease: {"at": _leases.time.time(), "holder": holder},
         refuse=lapsed_onto_a_live_claim,
-        quiet=lambda lease: quiet_renewal(
-            lease,
-            _leases.time.time(),
-            renew_window(Config.load(log.root)),
-            log.clone_id(create=False),
-        ),
+        quiet=lambda lease: _quiet_and_kept(log, lease),
     )
     if ok:
         # A claim someone else took over on the remote is not renewed: False, as for any

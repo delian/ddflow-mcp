@@ -1,0 +1,95 @@
+"""B7db9dbf0f6: the one-time compaction of old lease.renewed runs is fold-equivalent and reversible."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import logcompact as C
+from ddflow.services import logfixture
+
+NOW = 1_900_000_000.0
+
+
+def _log(tmp_path: Path, n: int, seed: int) -> EventLog:
+    logfixture.generate(tmp_path / ".ddflow" / "events", n, seed=seed, beat_gap_s=20.0, beats=30)
+    return EventLog(tmp_path)
+
+
+def _shards(tmp_path: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted((tmp_path / ".ddflow" / "events").glob("*.jsonl"))}
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_compacted_log_folds_to_the_same_lease_state(tmp_path, seed):
+    log = _log(tmp_path, 3000, seed)
+    events = log.read_all()
+    p = C.plan(events, "9999")  # everything counts as old
+    assert p.dropped > 100
+    before = C.lease_state(events)
+    assert C._compacted_state(events, p) == before
+    # and the whole item state, not only the lease fields
+    kept = [
+        C.summary_of(e, 1, 0.0, "", "") if (e.id or e.compute_id()) in p.summarize else e
+        for e in events
+        if (e.id or e.compute_id()) not in p.drop
+    ]
+    assert repr(fold(kept, strict=False).items) == repr(fold(events, strict=False).items)
+
+
+def test_recent_renewals_are_left_alone(tmp_path):
+    events = _log(tmp_path, 1500, 1).read_all()
+    assert C.plan(events, "0000").dropped == 0
+
+
+def test_dry_run_writes_nothing_and_reports(tmp_path):
+    log = _log(tmp_path, 2000, 1)
+    before = _shards(tmp_path)
+    out = C.report(log, older_than_s=-1e12)  # a cutoff in the far future: all old
+    assert out["lease_state_equal"] is True and out["dropped"] > 0
+    assert out["events_after"] == out["events"] - out["dropped"]
+    assert _shards(tmp_path) == before and not (tmp_path / ".ddflow" / "archive").exists()
+
+
+def test_apply_shrinks_the_log_and_restore_is_byte_identical(tmp_path):
+    log = _log(tmp_path, 2500, 2)
+    before = _shards(tmp_path)
+    state = C.lease_state(log.read_all())
+    out = C.apply(log, older_than_s=-1e12, now=NOW)
+    assert out["dropped"] > 0
+    after = _shards(tmp_path)
+    assert sum(map(len, after.values())) < sum(map(len, before.values()))
+    log2 = EventLog(tmp_path)
+    events = log2.read_all()
+    assert len(events) == len(log.read_all()) and C.lease_state(events) == state
+    assert any("compacted" in e.data for e in events)
+    assert all(e.id == e.compute_id() for e in events)  # verify still holds
+    assert C.apply(log2, older_than_s=-1e12, now=NOW)["dropped"] == 0  # idempotent
+    C.restore(log2, tmp_path / out["archive"])
+    assert _shards(tmp_path) == before
+
+
+def test_restore_keeps_events_appended_after_the_compaction(tmp_path):
+    log = _log(tmp_path, 1500, 3)
+    out = C.apply(log, older_than_s=-1e12, now=NOW)
+    EventLog(tmp_path, "late").append("task.added", "LATE", {"title": "t"})
+    C.restore(EventLog(tmp_path), tmp_path / out["archive"])
+    assert any(e.subject == "LATE" for e in EventLog(tmp_path).read_all())
+
+
+def test_restore_refuses_a_tampered_archive(tmp_path):
+    log = _log(tmp_path, 1500, 3)
+    out = C.apply(log, older_than_s=-1e12, now=NOW)
+    arch = tmp_path / out["archive"]
+    arch.write_text(arch.read_text().replace("lease.renewed", "lease.xenewed", 1))
+    with pytest.raises(RuntimeError):
+        C.restore(EventLog(tmp_path), arch)
+
+
+def test_cli_refuses_without_yes(tmp_path):
+    _log(tmp_path, 500, 1)
+    assert C.main(["--root", str(tmp_path), "apply"]) == 3
+    assert C.main(["--root", str(tmp_path), "plan", "--no-verify"]) == 0
