@@ -145,7 +145,7 @@ def paths_of(
 ) -> list[str]:
     """File paths a tool call may write, read from its arguments (`tool_args`); for Copilot's
     ``apply_patch`` also from the patch's headers, in a bare patch text or a field of one."""
-    inp = args or tool_args(payload)
+    inp = tool_args(payload) if args is None else args
     tool_name = (
         str(payload.get("tool_name") or payload.get("toolName") or "")
         if isinstance(payload, dict)
