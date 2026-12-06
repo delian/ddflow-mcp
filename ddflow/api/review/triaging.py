@@ -32,6 +32,7 @@ from .findings import (
 from .records import _item_intent, _prior_evidence
 from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _BARE_TEST,
+    _FILE,
     _NODE,
     _PY_PATH,
     _RUN_ARG,
@@ -245,7 +246,7 @@ def _is_numbered_ref(ref, count: int) -> bool:
 
 def _names_only_a_test(probe: str) -> bool:
     """The probe names a test id and no other file: nothing in it can point at another finding."""
-    return bool(_NODE.search(probe)) and not _PY_PATH.search(_NODE.sub(" ", probe))
+    return bool(_NODE.search(probe)) and not _FILE.search(_NODE.sub(" ", probe))
 
 
 def _location_unkeyed(it, gate: str, raw_finding, found: list[dict], probe: str, f: dict) -> bool:

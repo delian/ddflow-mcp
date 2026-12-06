@@ -121,3 +121,18 @@ def test_test_id_beside_another_file_location_is_still_refused(repo):
     )
     assert out.exit != OK
     assert _triaged(repo) == []
+
+
+def test_test_id_beside_a_non_python_path_is_still_refused(repo):
+    _setup_two_gates(repo)
+    _write_test(repo)
+    out = api.triage(
+        repo,
+        "T1",
+        gate="rubber_duck",
+        finding=1,
+        verdict="confirmed",
+        probe="docs/design.md:7 tests/test_x.py::test_y",
+    )
+    assert out.exit != OK
+    assert _triaged(repo) == []
