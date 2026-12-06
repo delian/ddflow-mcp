@@ -1,4 +1,5 @@
 """Bounded routing identity, operator-text and admission regressions."""
+
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -28,29 +29,29 @@ def test_operator_routes_are_unique_shell_quoted_and_admission_safe(cfg):
         configured, "controller", action, kind="launch_budget", why="wait", instruction="Start"
     )["question"].endswith(exact)
     already_rendered = "ddflow claim ITEM --repo '/tmp/a root'"
-    assert (
-        _configured_wait(
-            configured,
-            "controller",
-            {**action, "next_call": {"cli": already_rendered}},
-            kind="launch_budget",
-            why="wait",
-            instruction="Start",
-        )["question"].endswith(already_rendered)
-    )
+    assert _configured_wait(
+        configured,
+        "controller",
+        {**action, "next_call": {"cli": already_rendered}},
+        kind="launch_budget",
+        why="wait",
+        instruction="Start",
+    )["question"].endswith(already_rendered)
 
     ordinary = {"id": "resume:lane:ITEM", "verb": "resume"}
     adoption = _adopt_resume(cfg, "lane", "ITEM", "controller", None, "renew", epoch=7)
     later = _adopt_resume(cfg, "lane", "ITEM", "controller", None, "renew", epoch=8)
     assert len({ordinary["id"], adoption["id"], later["id"]}) == 3
-    assert adoption["id"] == _adopt_resume(
-        cfg, "lane", "ITEM", "controller", None, "renew", epoch=7
-    )["id"]
+    assert (
+        adoption["id"]
+        == _adopt_resume(cfg, "lane", "ITEM", "controller", None, "renew", epoch=7)["id"]
+    )
 
     item = Item("REAL", "task", globs=["src/scope.py"])
-    assert _at_conflict(
-        State(items={item.id: item}), cfg, item, "controller", {}, [None], "fill"
-    ) is False
+    assert (
+        _at_conflict(State(items={item.id: item}), cfg, item, "controller", {}, [None], "fill")
+        is False
+    )
 
 
 def test_launch_allowance_charges_old_acquisition_once_inside_window(cfg):
@@ -103,6 +104,10 @@ def test_adoptable_yield_stays_advisory_without_park_execution(cfg):
         vars(move),
         vars(nudge),
     ]
-    assert _allowed_resume_moves(
-        [vars(move), vars(nudge)], [{"verb": "wait", "mode": "off"}, {"verb": "park", "mode": "off"}]
-    ) == []
+    assert (
+        _allowed_resume_moves(
+            [vars(move), vars(nudge)],
+            [{"verb": "wait", "mode": "off"}, {"verb": "park", "mode": "off"}],
+        )
+        == []
+    )

@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from ddflow.adapters import proc as PROC
 from ddflow.adapters import fs as F
+from ddflow.adapters import proc as PROC
 from ddflow.adapters.fakes import FAKES
 from ddflow.adapters.fakes.fs import FakeFs
 from ddflow.adapters.fs import Fs
