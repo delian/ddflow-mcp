@@ -156,11 +156,11 @@ note = "--format default|json"
 [facts."headless.output_format"]
 s = "verified"
 src = "probe: kilo run --help"
-d = "2026-11-14"
-ver = "7.8.27"
-probe = "kilo run --help"
-by = "read-only probe, lane-xa-headless-facts"
-note = "json = raw JSON events; the event line shapes were read live on 7.8.18 by SW-live-smoke (opencode.py STREAM_RULES), not re-run here"
+d = "2026-12-06"
+ver = "7.8.40"
+probe = "two kilo run --format json calls (2026-12-06): a Gateway model (401, exit 1) and the local elmkimi/moonshotai/Kimi-K3.1-Pro (exit 0)"
+by = "one approved headless probe, lane-kilo-first"
+note = "Read live on 7.8.40. SUCCESS run (exit 0, 15 s): step_start, tool_use (part.tool write, part.state.status completed, input.filePath, output), step_finish (part.reason tool-calls, part.tokens.total per step, part.cost 0, part.metrics.generation), step_start, tool_use read, step_finish, step_start, text (part.text), step_finish (reason stop). sessionID is top level on every event. ERROR run: exit 1, one error event (error.data.message, statusCode 401 when the Gateway login lapsed). Recordings: tests/fixtures/harness/kilo-run-json-stream.jsonl and kilo-run-json-error.jsonl. The STREAM_RULES in services/lanes/opencode.py map both unchanged (tests/test_kilo_run_stream.py)"
 
 [facts."headless.resume_flag"]
 s = "verified"
@@ -205,7 +205,7 @@ record = "R-hx-kilo"
 probe = "kilo --version -> 7.8.27; kilo --help; kilo run --help; kilo acp --help; kilo mcp --help; kilo debug --help (read-only, 2026-11-14)"
 unverified = [
   "[headless] max_turns_flag: kilo run --help lists no turn cap, so none is set; whether a hidden one exists was not run",
-  "[headless] exit codes of a run (success, error, permission denied); probe: kilo run --format json --auto -m <provider/model> \"say ok\"; echo $? (one model call)",
+  "[headless] exit codes of a run other than an auth failure (exit 1, read 2026-12-06 on 7.8.40); success and permission denied; probe: kilo run --format json --auto -m <provider/model> \"say ok\"; echo $? (one model call)",
   "[headless] mcp_flag: kilo run --help has no MCP flag; MCP servers come from the config file (kilo.json, `mcp` key); probe: kilo debug config",
   "[detect] env: the only KILO-prefixed variable seen on a running kilo child (read from /proc, names only) was KILO_TREE_SITTER_WASM_DIR, an internal path; whether the agent's tool subprocesses inherit it, and any session id variable, were not read; probe: kilo run --help lists none",
   "[acp] whether kilo acp speaks ACP on stdio or on the --port it lists (it starts a server, so a person runs it); probe: kilo acp --port 0 < /dev/null",

@@ -80,11 +80,11 @@ FACTS = {
     ),
     "acp subcommand": ("opencode 1.19.0 acp --help", "exists; not used (later transport)"),
     "json stream shape (step_start, tool_use, step_finish, error)": (
-        "kilo 7.8.18 run --format json, read live (SW-live-smoke)",
+        "kilo 7.8.18 (SW-live-smoke) and 7.8.40 run --format json, read live; tests/test_kilo_run_stream.py",
         "verified",
     ),
     "usage tokens in stream": (
-        "kilo 7.8.18 step_finish part.tokens.total and part.cost (SW-live-smoke)",
+        "kilo 7.8.18 (SW-live-smoke) and 7.8.40 step_finish part.tokens.total (per step) and part.cost (0 on a local model)",
         "verified",
     ),
 }
