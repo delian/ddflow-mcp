@@ -256,8 +256,8 @@ def _bounded_result_view(read, stream):
 
 def _allowed_resume_moves(move_rows, actions):
     """Project legacy steering only from the actions admitted by mode, off and the cap."""
-    # A legacy NUDGE follows an automatic wait. YIELD stays an advisory projection of
-    # an exact park row (also in ask mode); off produces no such row. Other work is auto.
+    # A legacy NUDGE follows an automatic wait. An exact ask/auto park row also supplies
+    # admitted work; the separate advisory-only YIELD case is handled in keep below.
     admitted = {
         (row.get("lane"), row.get("item"), row.get("verb"))
         for row in actions
@@ -272,6 +272,17 @@ def _allowed_resume_moves(move_rows, actions):
     }
 
     def keep(move):
+        move_lane = move.get("lane")
+        if str(move.get("verb") or "").upper() == "YIELD":
+            # A legacy YIELD is advisory, not an executable lease-yield/park command.
+            # Preserve it for unowned/adoptable lanes; actual foreign peers are removed
+            # separately. Only an explicitly off park action withdraws that advisory.
+            return not any(
+                row.get("verb") == "park"
+                and row.get("mode") == "off"
+                and row.get("lane") == move_lane
+                for row in actions
+            )
         required = verbs.get(str(move.get("verb") or "").upper(), {"wait"})
         return any(
             verb in required
