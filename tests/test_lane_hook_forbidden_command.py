@@ -54,14 +54,16 @@ def test_a_command_key_on_a_non_shell_tool_is_not_judged(tmp_path, monkeypatch, 
 
 
 def test_the_repo_config_decides_what_is_forbidden(tmp_path, monkeypatch, capsys):
-    (tmp_path / ".ddflow").mkdir()
-    (tmp_path / ".ddflow" / "config.toml").write_text('[hooks]\nforbidden_commands = ["rm -rf"]\n')
-    other = tmp_path / "elsewhere"
-    other.mkdir()
+    """The config is read from --repo, never from the call's cwd: the cwd is a sibling of the
+    repo (outside it) and carries its own, different config."""
+    repo, other = tmp_path / "repo", tmp_path / "elsewhere"
+    for d, forbidden in ((repo, "rm -rf"), (other, "git push")):
+        (d / ".ddflow").mkdir(parents=True)
+        (d / ".ddflow" / "config.toml").write_text(f'[hooks]\nforbidden_commands = ["{forbidden}"]\n')
     refused = {"tool_name": "bash", "tool_input": {"command": "rm -rf x"}, "cwd": str(other)}
-    assert run(tmp_path, monkeypatch, capsys, refused)[0] == CK.REFUSE
+    assert run(repo, monkeypatch, capsys, refused)[0] == CK.REFUSE
     pushed = {"tool_name": "bash", "tool_input": {"command": "git push"}, "cwd": str(other)}
-    assert run(tmp_path, monkeypatch, capsys, pushed)[0] == 0  # not in this repo's list
+    assert run(repo, monkeypatch, capsys, pushed)[0] == 0  # not in --repo's list
 
 
 def test_a_refusal_is_recorded_as_a_session_note_and_a_log_failure_still_refuses(
