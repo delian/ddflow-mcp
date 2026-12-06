@@ -392,6 +392,9 @@ def _write_pause(
         proof = _make_pause_proof(log, shards)
     if transition is None and checkpoint is not None:
         transition = checkpoint.get("transition")
+    if transition is None and paused is False:
+        # Explicitly distinguish an authoritative absence from a legacy missing pointer.
+        transition = {"absent": True, "paused": False}
     record = {"paused": paused, "controller": controller, "mark": shards, "proof": proof}
     if transition is not None:
         record["transition"] = transition

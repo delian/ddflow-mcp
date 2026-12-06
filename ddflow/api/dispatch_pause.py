@@ -588,6 +588,11 @@ def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
         # A legacy or restored resume cannot authorize work without its winning flag.
         # The caller's bounded cold rebuild resolves it from the authoritative log.
         return None
+    if transition.get("absent") is True:
+        if paused:
+            return None
+    elif _saved_transition(transition) in (None, ()):
+        return None
     if paused is None:
         return None
     if checkpoint is not None:
