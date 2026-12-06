@@ -1512,6 +1512,45 @@
           window_s`. Both use this same value and become unavailable when their
           respective count is exhausted; 0 disables both unattended routes. Guidance-
           only dispatch scope and person questions remain separate.
+      dispatch.mode = 'propose'   [default]
+          What `ddflow dispatch` does with the plan: 'propose' (default) only advises,
+          'launch' lets `ddflow dispatch --launch` (a tick run by a control session,
+          cron or a scheduler job) START the planned lanes through the lane backend
+          `dispatch.backend`, from operator-approved launch templates only. Operator-
+          only: a committed project file cannot turn launching on; set it in
+          .ddflow/local/config.toml or with `ddflow config --local --set
+          dispatch.mode=launch`. Launching also needs `dispatch.enabled`, no kill file
+          and the backend's own start gate (for `spawn`: `spawn.enabled`, its caps and
+          kill file). An unrecognised value in a config file is warned about, reported
+          by `doctor` and falls back to 'propose', the strictest (dispatch only
+          advises and never starts a lane); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
+      dispatch.enabled = True   [default]
+          The kill switch of launching (default true, which launches nothing by
+          itself: `dispatch.mode` still says propose). false refuses every `ddflow
+          dispatch --launch` at once; `ddflow dispatch off` also creates the kill file
+          (`dispatch.kill_file`) for the same effect without a config write. Stops no
+          lane that already runs (`ddflow spawn stop` does).
+      dispatch.kill_file = '.ddflow/local/dispatch.off'   [default]
+          The kill file of dispatch launching, relative to the project: while it
+          exists `ddflow dispatch --launch` starts nothing. `ddflow dispatch off`
+          creates it, `on` removes it.
+      dispatch.backend = 'spawn'   [default]
+          The lane backend `ddflow dispatch --launch` starts lanes through when the
+          call names none (default `spawn`, the in-process engine); any name
+          registered in `services.lanes.backend.BACKENDS` (tmux, paseo, orca, http,
+          cloud agent) works with no change here. Operator-only, as it decides what
+          runs the lane.
+      dispatch.launch_max = 3   [default]
+          Most lanes one `ddflow dispatch --launch` tick starts (default 3), on top of
+          the free slots (`schedule.max_parallel_tasks`) and the backend's own caps. 0
+          starts none.
+      dispatch.launch_lock_wait_s = 30   [default]
+          Seconds a `ddflow dispatch --launch` tick waits for another tick's per-
+          project launch lock before it is refused (default 30). Plan and start are
+          one step under the lock, so two ticks never plan the same free slot. 0 tries
+          once.
       docs.severity = 'warn'   [default]
           What a finding from `ddflow docs check` costs. 'warn' (default) reports it
           and leaves the docs gate skippable with a reason. 'block' keeps the docs
@@ -5088,7 +5127,7 @@
           an exempt one that grew (the exemptions are the shrink-only baseline
           tests/file_size_baseline.txt). An organisation that wants the limit held for
           every clone sets and locks it in its shared config. 0 turns the check off.
-      quality.default_toml_max_bytes = 41000   [default]
+      quality.default_toml_max_bytes = 42000   [default]
           The packaged `ddflow/templates/default.toml` may be up to this many BYTES.
           It is a generated catalog of every knob, default and doc, not a hand-held
           source file, so it does not share the r-small-files `max_file_bytes` bound;
@@ -6503,6 +6542,40 @@
           `spawn.keep_ended`): a caller at the cap is refused, every start has the
           caller's identity in its claim. 0 (the default) sets no cap. The start gate
           for bots: only operator-approved templates start at all.
+      spawn.tmux_binary = 'tmux'   [default]
+          The tmux program the `tmux` lane backend runs (a name on PATH or a path). It
+          always names a private socket (`-L`), so it never touches a person's own
+          tmux server. A missing program makes every tmux verb answer `unavailable`,
+          never a pass.
+      spawn.tmux_scope = []   [default]
+          An argv prefix put before the command that may START the tmux server (`new-
+          session`), so the server leaves the lane's own process group: a server
+          started from a lane shell dies with it. [] (the default) runs tmux directly;
+          a site on systemd may set `["systemd-run", "--user", "--scope"]`. The words
+          are run as given: only a person sets this.
+      spawn.tmux_socket_prefix = 'ddflow'   [default]
+          The start of the private tmux socket name (`<prefix>-<8 hex of the project
+          path>`): one server per project, named so a person can find it with `tmux -L
+          <name> ls`. 1 to 24 characters of a-z, 0-9, dash and underscore; anything
+          else reads as `ddflow`.
+      spawn.tmux_columns = 200   [default]
+          Width in columns of a tmux lane's pane: what `capture-pane` wraps at, so a
+          wider pane keeps long tool lines whole. 0 uses 200.
+      spawn.tmux_rows = 50   [default]
+          Height in rows of a tmux lane's pane. 0 uses 50.
+      spawn.tmux_steer_max_bytes = 4000   [default]
+          Most bytes one `steer` may type into a tmux lane's pane (one printable line;
+          a newline or a control character is refused). 0 refuses every steer.
+      spawn.tmux_capture_lines = 200   [default]
+          Most pane lines `report` reads back from a tmux lane (secrets masked),
+          newest last. 0 reads none.
+      spawn.tmux_log_tail_bytes = 65536   [default]
+          Most bytes of a tmux lane's log `report` (once the session has ended) and
+          `logs` read, newest end: a longer log is cut at the start, so a bigger value
+          keeps more of a long lane and costs more tokens. 0 reads none.
+      spawn.tmux_timeout_s = 10.0   [default]
+          Seconds one tmux command may take before it is stopped and the verb answers
+          failed. 0 or less uses 10; more than a day (86400) is refused.
       spawn.max_depth = 1   [default]
           Deepest chain of spawns: a caller that is itself a worker at this depth may
           not spawn another (1: a worker never spawns). The plan refuses when the

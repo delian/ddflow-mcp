@@ -186,6 +186,12 @@ nudge_max_chars = 400
 nudge_max_items = 5
 actions_max = 8
 resume_per_lane_h = 2
+mode = "propose"
+enabled = true
+kill_file = ".ddflow/local/dispatch.off"
+backend = "spawn"
+launch_max = 3
+launch_lock_wait_s = 30
 
 [docs]
 severity = "warn"
@@ -828,7 +834,7 @@ anchor_interval_s = 900
 
 [quality]
 max_file_bytes = 30000
-default_toml_max_bytes = 41000
+default_toml_max_bytes = 42000
 
 [quota]
 stale_after_s = 900
@@ -1094,6 +1100,15 @@ list_rows = 20
 route_order = ["native", "process", "manual"]
 max_children = 3
 max_starts = 0
+tmux_binary = "tmux"
+tmux_scope = []
+tmux_socket_prefix = "ddflow"
+tmux_columns = 200
+tmux_rows = 50
+tmux_steer_max_bytes = 4000
+tmux_capture_lines = 200
+tmux_log_tail_bytes = 65536
+tmux_timeout_s = 10.0
 max_depth = 1
 default_profile = ""
 require_model = true

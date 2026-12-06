@@ -18,6 +18,7 @@ claude_md = "yes"
 
 [hooks]
 style = "claude"
+read_tools = ["read", "grep", "glob", "ls"]
 file = ".claude/settings.json"
 emitter = "plain"
 block = "exit2"
