@@ -176,10 +176,7 @@ def on_base(
             and (
                 i not in cached_sigs
                 or (len(cached_sigs[i]) == LINE_CHARS and i not in whole)
-                or (
-                    whole.get(i) != SIG_DETAILED
-                    and _stale_cut((before or {}).get(i), cached_sigs[i])
-                )
+                or _stale_cut((before or {}).get(i), cached_sigs[i], whole.get(i))
             )
         )
     ]
@@ -196,12 +193,14 @@ def on_base(
             "outcome": "failed" if found["red"] or "failed" in outcomes else last}  # fmt: skip
 
 
-def _stale_cut(branch: str | None, cached: str) -> bool:
+def _stale_cut(branch: str | None, cached: str, marker: str | None = None) -> bool:
     """Is ``cached`` a one-line cut text (measured before the whole lines were kept) while the
     branch's text is built from those lines? The two cannot be compared; measure the base again
-    (B17ded97c5f)."""
+    (B17ded97c5f). Not when the entry's ``marker`` says the base was already measured with details
+    and gave none (`SIG_DETAILED`): measuring it again would give the same cut text (B199ddfcd37)."""
     return (
-        bool(branch)
+        marker != SIG_DETAILED
+        and bool(branch)
         and "\n" in branch
         and "\n" not in cached
         and "..." in cached
