@@ -4,6 +4,7 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from ._docs import declare, knob
@@ -145,7 +146,9 @@ class SpawnConfig:
         10.0,
         doc="Seconds one tmux command may take before it is stopped and the verb answers failed. 0 or less uses 10.",
         check=lambda v: (
-            "" if isinstance(v, (int, float)) and not isinstance(v, bool) else "a number of seconds"
+            ""
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+            else "a finite number of seconds"
         ),
     )
     max_depth: int = knob(

@@ -402,6 +402,8 @@ def test_a_gone_session_is_told_from_a_failure_to_run():
     assert not TmuxResult(124, err="tmux timed out").gone
     assert not TmuxResult(127, err="no server running", available=False).gone
     assert not TmuxResult(1, err="duplicate session: x").gone
+    assert TmuxResult(1, err="error connecting to /tmp/s (No such file or directory)").gone
+    assert not TmuxResult(1, err="error connecting to /tmp/s (Permission denied)").gone
 
 
 def test_a_taken_session_name_is_never_killed_by_a_failed_launch(world, monkeypatch):
@@ -441,3 +443,13 @@ def test_a_steer_waits_for_the_lanes_other_steer_and_fails_honestly_when_it_cann
 
 def test_zero_lines_reads_none_not_everything():
     assert LBT._last(["a", "b"], 0) == [] and LBT._last(["a", "b"], 1) == ["b"]
+
+
+def test_a_non_finite_timeout_is_refused_by_its_knob_check():
+    from ddflow.config_sections._docs import KNOB
+    from ddflow.config_sections.spawn import SpawnConfig
+
+    check = SpawnConfig.__dataclass_fields__["tmux_timeout_s"].metadata[KNOB].check
+    for bad in (float("inf"), float("nan"), True, "10"):
+        assert check(bad)
+    assert not check(5) and not check(0.5)

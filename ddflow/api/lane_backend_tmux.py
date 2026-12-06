@@ -134,7 +134,7 @@ class TmuxBackend(B.BackendBase):
         if not made.ok:
             # only a timeout can have created the session: any other refusal (a taken name
             # included) made none, and a session that exists is not this launch's to kill
-            left = self._cleanup(ctx, session) if made.code == 124 else ""
+            left = self._cleanup(ctx, session) if made.timed_out else ""
             return O.failed(
                 "spawn", f"tmux new-session failed: {made.err.strip() or made.code}{left}"
             )
