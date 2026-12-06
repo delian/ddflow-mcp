@@ -205,7 +205,7 @@ record = "R-hx-kilo"
 probe = "kilo --version -> 7.8.27; kilo --help; kilo run --help; kilo acp --help; kilo mcp --help; kilo debug --help (read-only, 2026-11-14)"
 unverified = [
   "[headless] max_turns_flag: kilo run --help lists no turn cap, so none is set; whether a hidden one exists was not run",
-  "[headless] exit codes of a run other than an auth failure (exit 1, read 2026-12-06 on 7.8.40); success and permission denied; probe: kilo run --format json --auto -m <provider/model> \"say ok\"; echo $? (one model call)",
+  "[headless] exit code of a run denied a permission (exit 0 on success and exit 1 on an auth failure were read 2026-12-06 on 7.8.40); probe: kilo run --format json -m <provider/model> with a task that needs a denied tool; echo $? (one model call)",
   "[headless] mcp_flag: kilo run --help has no MCP flag; MCP servers come from the config file (kilo.json, `mcp` key); probe: kilo debug config",
   "[detect] env: the only KILO-prefixed variable seen on a running kilo child (read from /proc, names only) was KILO_TREE_SITTER_WASM_DIR, an internal path; whether the agent's tool subprocesses inherit it, and any session id variable, were not read; probe: kilo run --help lists none",
   "[acp] whether kilo acp speaks ACP on stdio or on the --port it lists (it starts a server, so a person runs it); probe: kilo acp --port 0 < /dev/null",
