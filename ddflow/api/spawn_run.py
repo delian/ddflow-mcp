@@ -175,7 +175,8 @@ def _inputs(
 ) -> tuple[R.Inputs, T.Template | None]:
     """Every fact the refusals judge, read once, and the template it judged (the one to start)."""
     now = CLOCK.wall()
-    live = [e for e in REG.entries(repo) if REG.live(e, now)]
+    kept = REG.entries(repo)
+    live = [e for e in kept if REG.live(e, now)]
     templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
     t = templates.get(template)
     cap = cfg.swarm.launch_max_budget_usd
@@ -201,6 +202,7 @@ def _inputs(
         caller=caller,
         caller_depth=_depth_of(caller, depth, live),
         live=tuple(live),
+        started=tuple(kept),
         key_missing=key,
         endpoint_refusals=slots,
         plugin_reason=plugin_missing.how if plugin_missing else "",

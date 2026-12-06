@@ -1084,6 +1084,7 @@ brief_max_age_s = 604800
 list_rows = 20
 route_order = ["native", "process", "manual"]
 max_children = 3
+max_starts = 0
 max_depth = 1
 default_profile = ""
 require_model = true
