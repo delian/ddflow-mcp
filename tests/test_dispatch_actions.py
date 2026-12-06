@@ -570,6 +570,7 @@ def test_launch_allowance_charges_old_acquisition_once_inside_window(cfg):
     from ddflow.services.orchestrator import remaining_launches
 
     old = 1_000.0
+    cfg.dispatch.launches_per_h = 1
     events = [
         Event(
             kind="lease.acquired",
