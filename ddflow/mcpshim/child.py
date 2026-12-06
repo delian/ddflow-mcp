@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from typing import Any, Protocol
 
 from . import proto as WP
+from .stale import record, scan
 from .wire import log, read_line
 
 
@@ -19,6 +20,9 @@ class Shim(Protocol):
     type is named here rather than imported back)."""
 
     lim: dict[str, Any]
+
+    src_root: Any
+    repo: Any
 
     def on_frame(self, worker: Any, frame: dict[str, Any]) -> None: ...
 
@@ -30,6 +34,8 @@ class Worker:
 
     def __init__(self, shim: Shim, argv: list[str], env: Mapping[str, str] | None):
         self.shim = shim
+        self.src = scan(shim.src_root) if shim.lim["stale_swap"] else {}  # what the source looked like BEFORE the child imports it
+        record(shim.repo, shim.src_root, self.src, bool(shim.lim["stale_swap"]))
         self.proc = subprocess.Popen(  # fixed argv, no shell, stderr is the client's log
             argv,
             stdin=subprocess.PIPE,

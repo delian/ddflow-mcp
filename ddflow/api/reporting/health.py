@@ -37,6 +37,7 @@ from ...services import harness_suspend as HSUS
 from ...services import lanerelease as LR
 from ...services import lanerotate as LROT
 from ...services import launchers as LA
+from ...services import mcpfresh as MCPF
 from ...services import leasebreak as LBR
 from ...services import leases as L
 from ...services import logblobs as LB
@@ -521,6 +522,7 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     _rules_findings(repo, st.highest_version, problems, notes)
 
     _launcher_findings(repo, problems, notes, cfg.enforce.commit_without_lease)
+    notes.extend(MCPF.doctor_notes(repo))  # a stale or legacy MCP server (B183a60f80a)
     found, extra = stale_references(repo, parser, tools)
     problems += found
     notes += extra
