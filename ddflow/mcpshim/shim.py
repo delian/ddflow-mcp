@@ -264,6 +264,7 @@ class Shim:
                     restart_agent=True,
                 )
                 return None, self.fatal
+            ST.record_worker(self, w)
             return w, None
 
     def conn(self) -> dict[str, Any]:

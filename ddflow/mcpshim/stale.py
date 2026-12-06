@@ -6,6 +6,9 @@ served old code (`ddflow_claim`: `Lease.__init__() got an unexpected keyword arg
 BEFORE it started a worker (`scan`: relative path -> (mtime_ns, size), bounded) and compares
 it with the files now (`changed`); the shim swaps the worker when they differ.
 
+Ports and adapters: none. This is the stdlib-only shim package (the shim imports this module and
+must stay small), so its filesystem, pid and PATH reads are direct, as `wire`, `clientstore` and
+`child` already do; the doctor service reaches them only through this module.
 Stdlib only (the shim imports this module); a scan never raises: what it cannot stat is skipped.
 `stamp` is a short digest of a scan, for logs, swap results and the registry doctor reads.
 """
@@ -133,3 +136,8 @@ def script_installed(name: str = "ddflow-mcp") -> bool:
     entry point has neither)?"""
     dirs = [str(Path(sys.executable).parent), *os.environ.get("PATH", "").split(os.pathsep)]
     return any(d and os.access(os.path.join(d, name), os.X_OK) for d in dirs)
+
+
+def record_worker(shim, worker) -> None:
+    """Register `worker` as the one `shim` now serves with (called once it IS current)."""
+    record(shim.repo, shim.src_root, worker.src, bool(shim.lim["stale_swap"]))

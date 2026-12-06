@@ -175,3 +175,22 @@ def test_the_stamp_names_the_source_and_changes_with_it(tmp_path):
     a = ST.stamp(ST.scan(tmp_path))
     (tmp_path / "a.py").write_text("22")
     assert ST.stamp(ST.scan(tmp_path)) != a and len(a) == 12
+
+
+def _registered_stamp(c):
+    return json.loads((c.shim.repo / ".ddflow/local/mcp-servers" / f"{os.getpid()}.json").read_text())
+
+
+def test_the_registry_names_the_source_of_the_current_worker_only(conn):
+    from ddflow.mcpshim import stale as ST
+
+    c = conn(limits={"stale_swap": 0})
+    c.pid(1)
+    assert _registered_stamp(c)["stamp"] == ST.stamp(ST.scan(c.src)), "recorded even with swap off"
+    c2 = conn()
+    c2.pid(1)
+    before = _registered_stamp(c2)["stamp"]
+    c2.edit()
+    c2.shim.env = {**c2.wenv, "FAKE_MODE": "silent"}
+    assert c2.call("tools/call", 2)["error"]["data"]["ddflow"]["code"] == "worker_stale"
+    assert _registered_stamp(c2)["stamp"] == before, "a worker that never became current is not it"
