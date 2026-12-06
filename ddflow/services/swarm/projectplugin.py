@@ -333,6 +333,8 @@ def install(path: Path, text: str) -> str:
         try:
             atomic_write(path, text, exclusive=True)
         except FileExistsError:
+            if installed(path) and path.read_text(encoding="utf-8") == text:
+                return f"the ddflow project plugin is already in {path}"  # a parallel install won
             raise FileExistsError(
                 f"{path} appeared while installing and is not ours; not touching it"
             ) from None

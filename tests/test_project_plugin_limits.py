@@ -80,3 +80,16 @@ def test_a_foreign_file_that_appears_after_the_check_is_never_overwritten(tmp_pa
     with pytest.raises(FileExistsError):
         PP.install(target, PP.TEMPLATE)
     assert target.read_text() == "// theirs\n"
+
+
+def test_a_parallel_install_of_the_same_plugin_is_idempotent_not_an_error(tmp_path, monkeypatch):
+    target = tmp_path / ".kilo" / "plugin" / PP.FILE_NAME
+    target.parent.mkdir(parents=True)
+    target.write_text(PP.TEMPLATE)  # the other install won the create
+    real = PP.installed
+    calls = iter([False])  # this install saw the file absent
+    monkeypatch.setattr(
+        PP, "installed", lambda path: next(calls, None) if False else (next(calls, real(path)))
+    )
+    assert "already" in PP.install(target, PP.TEMPLATE)
+    assert target.read_text() == PP.TEMPLATE
