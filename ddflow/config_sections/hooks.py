@@ -37,7 +37,7 @@ class HooksConfig:
     )
     shell_tools: list[str] = knob(
         factory=list,
-        doc="Extra tool names, beside the built-in shell tools and the `[hooks] shell_tools` each harness descriptor declares, whose `command` the lane guard (`ddflow.services.swarm.lanehooks_check`, run by a lane's private hook and the kilo/opencode plugin) judges against forbidden_commands. Compared case-insensitively. [] (default) adds none: a new agent whose shell tool has another name lists it here, or declares it in its descriptor.",
+        doc="Extra tool names, beside the built-in shell tools and the `[hooks] shell_tools` each harness descriptor declares, whose `command` the lane guard (`ddflow.services.swarm.lanehooks_check`, run by a lane's private hook and a plugin-based harness) judges against forbidden_commands. Compared case-insensitively. [] (default) adds none: a new agent whose shell tool has another name lists it here, or declares it in its descriptor.",
     )
     fixture_max_age_months: int = knob(
         default=6,
