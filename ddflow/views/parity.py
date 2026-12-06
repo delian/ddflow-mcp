@@ -105,21 +105,20 @@ def matrix(
     never a run). A run state outside RUN_STATES is refused, so a result can not smuggle in "passed"."""
     runs = runs or {}
     hs = list(HR.load() if harnesses is None else harnesses)
-    if harnesses is None:
-        stray = sorted(set(runs) - {h.id for h in hs})
-        if stray:
-            raise ValueError(f"runs name no shipped agent: {stray}")
     for agent, got in runs.items():
         unknown = sorted(set(got) - set(step_ids()))
         if unknown:
             raise ValueError(f"{agent}: runs name no scenario step: {unknown}")
+        bad = {v for v in got.values() if v not in RUN_STATES}
+        if bad:
+            raise ValueError(f"{agent}: run state {sorted(bad)} is not one of {RUN_STATES}")
+    stray = sorted(set(runs) - {h.id for h in hs})
+    if stray:
+        raise ValueError(f"runs name no agent in this report: {stray}")
     out = []
     for h in hs:
         ev = evidence(h)
         got = runs.get(h.id, {})
-        bad = {v for v in got.values() if v not in RUN_STATES}
-        if bad:
-            raise ValueError(f"{h.id}: run state {sorted(bad)} is not one of {RUN_STATES}")
         cells = {s: {"evidence": ev[s], "run": got.get(s, NOT_RUN)} for s in step_ids()}
         out.append({"agent": h.id, "cells": cells, "score": score(ev)})
     return sorted(out, key=lambda r: r["agent"])

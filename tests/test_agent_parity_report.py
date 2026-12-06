@@ -91,7 +91,7 @@ def test_the_script_renders_runs_and_refuses_an_unreadable_file(tmp_path):
 
 
 def test_runs_naming_no_agent_or_step_are_refused():
-    with pytest.raises(ValueError, match="no shipped agent"):
+    with pytest.raises(ValueError, match="no agent in this report"):
         P.matrix(runs={"nosuch": {"claim": "fake-run"}})
     with pytest.raises(ValueError, match="no scenario step"):
         P.matrix(runs={"claude": {"claime": "fake-run"}})
@@ -129,3 +129,10 @@ def test_a_pretty_printed_runs_object_is_read_too(tmp_path):
         [sys.executable, str(script), "--runs", str(runs)], capture_output=True, text=True
     )
     assert ok.returncode == 0, ok.stderr
+
+
+def test_runs_are_checked_against_an_explicit_harness_list_too():
+    with pytest.raises(ValueError, match="passed"):
+        P.matrix([], {"typo-agent": {"claim": "passed"}})
+    with pytest.raises(ValueError, match="no agent in this report"):
+        P.matrix([], {"typo-agent": {"claim": "fake-run"}})
