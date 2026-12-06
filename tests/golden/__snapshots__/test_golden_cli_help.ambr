@@ -1983,7 +1983,9 @@
                           lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty
                           <lane>, parked, park <item>, discard <item> or approve <template>
                           (auth:<harness> / revoke-auth:<harness>: login pass-through;
-                          plugin:<harness> / revoke-plugin:<harness>: current plugin bytes)
+                          plugin:<harness> / revoke-plugin:<harness>: current plugin bytes; project-
+                          plugin:<harness> / revoke-project-plugin:<harness>: the project hook
+                          plugin template)
     lane                  with brief, resume or approve: the lane name (for approve, the template
                           name), or a unique part of it
   
