@@ -124,6 +124,8 @@ class TmuxBackend(B.BackendBase):
             command=spawn_run.supervisor_argv(repo, entry.lane),
         )  # fmt: skip
         made = ctx.run(argv)
+        if not made.available:
+            return _no("start", f"tmux is not available: {made.err}")
         if not made.ok:
             gone = self._cleanup(ctx, session)
             return O.failed(

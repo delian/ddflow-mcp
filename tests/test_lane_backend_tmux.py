@@ -347,17 +347,23 @@ def test_a_log_that_does_not_exist_yet_is_empty_not_an_error(world):
     assert got.exit == O.OK and "empty" in got.data["text"]
 
 
-def test_the_log_tail_is_bounded_by_its_knob(world):
-    _repo, _fake, _be, _sock, log = world
+def test_the_log_tail_is_bounded_by_its_knob(world, monkeypatch):
+    repo, _fake, be, _sock, log = world
     log.write_text("".join(f"row{i:04d}\n" for i in range(2000)))
     assert Config().spawn.tmux_log_tail_bytes == 65536
+    cfg = Config()
+    cfg.spawn.tmux_log_tail_bytes = 40
+    monkeypatch.setattr(LBT, "_load", lambda r, a: (None, cfg, None))
+    through = be.logs(repo, LANE)  # the knob reaches the reader: only the last rows fit
+    assert through.exit == O.OK and through.data["text"].splitlines()[-1] == "row1999"
+    assert len(through.data["text"]) <= 40
     text = LBT._log_tail(str(log), 10_000, 90)
     assert text.splitlines()[-1] == "row1999" and len(text) <= 90
     assert LBT._log_tail(str(log), 10, 0) == ""
 
 
 def test_a_launch_that_cannot_clean_up_says_the_session_may_still_run(world, monkeypatch):
-    repo, fake, be, _sock, _ = world
+    repo, fake, be, sock, _ = world
     _engine(monkeypatch, repo, [])
     _failing(fake, "pipe-pane", LBT.TmuxResult(1, err="boom"))
     real = fake.run
@@ -372,7 +378,7 @@ def test_a_launch_that_cannot_clean_up_says_the_session_may_still_run(world, mon
     assert (
         got.exit == O.FAIL
         and "may still run" in got.reason
-        and "kill-session -t =lane-new" in got.reason
+        and f"-L {sock} kill-session -t =lane-new" in got.reason
     )
 
 
@@ -381,6 +387,11 @@ def test_the_attach_hint_names_the_configured_program(world, monkeypatch):
     _engine(monkeypatch, repo, [])
     got = be.start(repo, template="t", item="X")
     assert f"attach: tmux -L {sock} attach -t =lane-new" in got.data["text"]
+    cfg = Config()
+    cfg.spawn.tmux_binary = "/opt/t/bin/tmux"
+    monkeypatch.setattr(LBT, "_load", lambda r, a: (None, cfg, None))
+    again = LBT.TmuxBackend(FakeTmux()).start(repo, template="t", item="X")
+    assert f"attach: /opt/t/bin/tmux -L {sock} attach" in again.data["text"]
 
 
 def test_a_gone_session_is_told_from_a_failure_to_run():
