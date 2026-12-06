@@ -53,8 +53,9 @@ class HookPayload:
     model: str = ""
     cwd: str = ""
     tool: str = ""  #: the tool name on a tool event
-    #: the tool call's argument object (`[hooks.fields] args`); {} when the dialect declares none
-    args: dict[str, Any] = field(default_factory=dict)
+    #: the tool call's argument object (`[hooks.fields] args`); {} when it is present and empty,
+    #: None when no declared path holds one (the lane check then reads the legacy keys)
+    args: dict[str, Any] | None = None
     command: str = ""  #: the shell command in `args` (`[hooks.fields] command`)
     #: the parsed stdin, for a handler that needs more
     raw: dict[str, Any] = field(default_factory=dict)
@@ -121,7 +122,7 @@ def normalize(normalizer: FieldMap, event: str, harness: str, stdin: str) -> Hoo
         cwd=_first_text(raw, fm.cwd) or "",
         tool=_first_text(raw, fm.tool) or "",
         args=args,
-        command=_first_text(args, fm.command) or "",
+        command=_first_text(args or {}, fm.command) or "",
         raw=raw,
         malformed=malformed,
     )
@@ -148,8 +149,8 @@ def _first_text(raw: dict[str, Any], paths: tuple[str, ...]) -> str | None:
     return None
 
 
-def _first_object(raw: dict[str, Any], paths: tuple[str, ...]) -> dict[str, Any]:
-    """The first path holding an object, or a JSON string of one; {} when none does."""
+def _first_object(raw: dict[str, Any], paths: tuple[str, ...]) -> dict[str, Any] | None:
+    """The first path holding an object, or a JSON string of one; None when none does."""
     for p in paths:
         v = _dig(raw, p)
         if isinstance(v, str):
@@ -159,7 +160,7 @@ def _first_object(raw: dict[str, Any], paths: tuple[str, ...]) -> dict[str, Any]
                 continue
         if isinstance(v, dict):
             return v
-    return {}
+    return None
 
 
 def parse_stdin(stdin: str) -> dict[str, Any]:

@@ -70,11 +70,8 @@ REPLIES = {
     "cursor": _cursor,
     "cline": lambda r: {"cancel": True, "errorMessage": r},
 }
-#: A hook ddflow can run but sends no deny reply for, and says so (`[hooks] deny = "none"`): no
-#: reply found in the documentation (none now), no door reads stdout (kilo, opencode: a plugin).
-UNENFORCED = {"kilo", "opencode"}
-#: Refused by exit code 2, not by a reply (`[hooks] deny = "exit2"`): see test_hook_cline_windsurf_deny.
-EXIT_ROUTE = {"windsurf"}
+#: Refused by exit code 2, not by a reply (`[hooks] deny = "exit2"`): see test_hook_cline_windsurf_deny and test_project_plugin_deny (kilo, opencode: the plugin throws).
+EXIT_ROUTE = {"windsurf", "kilo", "opencode"}
 
 
 def test_every_hooked_agent_with_a_pre_tool_door_states_its_deny_dialect():
@@ -83,13 +80,11 @@ def test_every_hooked_agent_with_a_pre_tool_door_states_its_deny_dialect():
         if hookio.plan_for(h.id) and "pre_tool" in h.hooks.events:
             dialect = h.hooks.deny or h.hooks.emitter
             assert dialect == "none" or dialect in hookio.DENY_REPLIES, h.id
-            if h.id in UNENFORCED:
-                assert h.hooks.deny == "none", h.id
 
 
 def test_every_hooked_agent_is_either_answered_or_listed_as_unenforced():
     hooked = {h.id for h in HR.load() if hookio.plan_for(h.id) and "pre_tool" in h.hooks.events}
-    assert hooked == set(REPLIES) | UNENFORCED | EXIT_ROUTE
+    assert hooked == set(REPLIES) | EXIT_ROUTE
 
 
 def _expected(harness, reason):
@@ -107,11 +102,6 @@ def test_the_deny_reply_has_the_documented_shape(harness):
     out = hookio.emit_deny(plan, "pre_tool", "why")
     assert out is not None, f"{harness}: no deny reply"
     assert json.loads(out) == _expected(harness, "why")
-
-
-@pytest.mark.parametrize("harness", sorted(UNENFORCED))
-def test_an_agent_without_a_known_reply_is_not_claimed_blocked(harness):
-    assert hookio.emit_deny(hookio.plan_for(harness), "pre_tool", "why") is None
 
 
 #: harness -> a refused shell call in ITS payload shape (only those whose shell call is read).
