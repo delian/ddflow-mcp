@@ -26,13 +26,14 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
 
 from ...config_sections.hooks import HooksConfig
 from ...core.digest import content_digest
-from ...infra.fsio import atomic_write, replace_text
+from ...infra.fsio import atomic_write
 from .. import approval, harnessreg
 from ..approvals.canon import Canon
 
@@ -343,8 +344,49 @@ def install(path: Path, text: str) -> str:
             return f"added the ddflow project plugin {path}"
     if path.read_text(encoding="utf-8") == text:
         return f"the ddflow project plugin is already in {path}"
-    replace_text(path, text)
+    side = _claim(path)
+    if side is not None and not _ours_file(side):
+        _put_back(side, path)
+        raise FileExistsError(f"{path} was replaced by a file that is not ours; not touching it")
+    try:
+        atomic_write(path, text, exclusive=True)
+    except FileExistsError:
+        if side is not None:
+            side.unlink(missing_ok=True)  # ours, superseded; the newcomer is left alone
+        raise FileExistsError(f"{path} appeared while updating; not touching it") from None
+    if side is not None:
+        side.unlink(missing_ok=True)
     return f"updated the ddflow project plugin {path}"
+
+
+def _claim(path: Path) -> Path | None:
+    """Take the file by an atomic rename to a name of our own: whatever sits at ``path`` at that
+    instant is now ours to judge, and no other writer can swap it between the check and the act.
+    None when nothing was there."""
+    side = path.with_name(f".{path.name}.claim-{os.getpid()}-{os.urandom(4).hex()}")
+    try:
+        os.rename(path, side)
+    except FileNotFoundError:
+        return None
+    return side
+
+
+def _ours_file(side: Path) -> bool:
+    return _ours(side) and not side.is_symlink()
+
+
+def _put_back(side: Path, path: Path) -> None:
+    """Give a claimed foreign file its name back, never replacing a newcomer: a hard link fails
+    when the name is taken, and then the file is kept under its claim name and named."""
+    try:
+        os.link(side, path)
+    except FileExistsError:
+        raise FileExistsError(
+            f"{path} is taken again; the file that was there is kept at {side}"
+        ) from None
+    except OSError:  # no hard links here: an exclusive rename is not available either
+        raise FileExistsError(f"the file that was at {path} is kept at {side}") from None
+    side.unlink(missing_ok=True)
 
 
 def uninstall(path: Path) -> str:
@@ -354,5 +396,11 @@ def uninstall(path: Path) -> str:
         raise FileExistsError(f"{path} exists and is not a ddflow plugin; not removing it")
     if not state:
         return f"no ddflow project plugin at {path}; nothing to remove"
-    path.unlink(missing_ok=True)
+    side = _claim(path)
+    if side is None:
+        return f"no ddflow project plugin at {path}; nothing to remove"
+    if not _ours_file(side):
+        _put_back(side, path)
+        raise FileExistsError(f"{path} was replaced by a file that is not ours; not removing it")
+    side.unlink(missing_ok=True)
     return f"removed the ddflow project plugin {path}"
