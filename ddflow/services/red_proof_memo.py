@@ -15,12 +15,15 @@ from dataclasses import asdict, fields, is_dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .. import __version__
 from ..infra import fsio
 
 if TYPE_CHECKING:
     from .red_proof import Proof
 
 _FILE = "red-proof-memo.json"
+#: Bump when what a proof decides, or the saved Proof, changes: older records then miss.
+REVISION = 1
 _RUNS = Path(".ddflow") / "runs"
 
 
@@ -107,7 +110,7 @@ def run_context(cfg: object, gate: object, digests: object) -> str:
     """A fingerprint of what a proof depends on besides the head, tip and red ids. One that cannot
     be made the same in every process is "", which switches the memo off for that run."""
     try:
-        text = json.dumps(_canon([cfg, gate, digests]), sort_keys=True)
+        text = json.dumps(_canon([REVISION, __version__, cfg, gate, digests]), sort_keys=True)
     except (TypeError, ValueError, RecursionError):
         return ""
     return hashlib.sha256(text.encode()).hexdigest()

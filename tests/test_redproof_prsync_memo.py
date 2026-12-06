@@ -143,3 +143,9 @@ def test_a_cyclic_structure_switches_the_memo_off() -> None:
     loop: list = []
     loop.append(loop)
     assert M.run_context(loop, None, {}) == ""
+
+
+def test_a_record_of_another_revision_is_a_miss(monkeypatch) -> None:
+    before = M.run_context({}, None, {})
+    monkeypatch.setattr(M, "REVISION", M.REVISION + 1)
+    assert M.run_context({}, None, {}) != before
