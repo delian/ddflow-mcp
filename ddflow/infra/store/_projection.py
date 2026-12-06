@@ -27,6 +27,7 @@ from ._fingerprint import (
     _environmental,
     collect_over_cap,
 )
+from ._foldseed import seeded_fold
 from ._tables import (
     _fill_trigram,
     _insert_similar,
@@ -101,7 +102,8 @@ class _ProjectionMixin:
         events = log.read_all()
         if cls._folded_these(folded, folded_from, events):
             return folded
-        return fold(events, strict=False)
+        # The loader's own fold of these very events (`_foldseed`), before a second one.
+        return seeded_fold(events) or fold(events, strict=False)
 
     def _rebuild_locked(
         self, log: EventLog, folded: State | None = None, folded_from: list | None = None
@@ -181,7 +183,7 @@ class _ProjectionMixin:
         if self._folded_these(folded, folded_from, events):
             state = folded
         else:
-            state = fold(events, strict=False)
+            state = seeded_fold(events) or fold(events, strict=False)
         # Temp files left by a rebuild that died -- ours, `index.db-rebuilding.*`, and the
         # fixed `index.rebuilding*` an older, lock-less ddflow used -- go only once they
         # are older than any rebuild should take. Age, not the lock, decides: the lock is
