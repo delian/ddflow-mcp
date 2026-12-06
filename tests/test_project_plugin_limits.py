@@ -93,3 +93,16 @@ def test_a_parallel_install_of_the_same_plugin_is_idempotent_not_an_error(tmp_pa
     )
     assert "already" in PP.install(target, PP.TEMPLATE)
     assert target.read_text() == PP.TEMPLATE
+
+
+def test_a_parallel_install_with_other_text_refreshes_our_file_instead_of_failing(
+    tmp_path, monkeypatch
+):
+    target = tmp_path / ".kilo" / "plugin" / PP.FILE_NAME
+    target.parent.mkdir(parents=True)
+    target.write_text(PP.TEMPLATE)  # ours, rendered with another timeout
+    real = PP.installed
+    calls = iter([False])
+    monkeypatch.setattr(PP, "installed", lambda path: next(calls, real(path)))
+    assert "updated" in PP.install(target, PP.TEMPLATE + "// newer\n")
+    assert target.read_text().endswith("// newer\n")
