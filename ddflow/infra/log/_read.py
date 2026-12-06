@@ -447,8 +447,6 @@ class _ReadMixin:
         marks: list[list] = [
             [name, size, high] for name, (size, _digest, high) in stamps.items()
         ]
-        if len(marks) < _MAX_LOCAL_SHARDS:
-            marks.append(["", 0, 0])
         return events, marks, {name: value[1] for name, value in stamps.items()}
 
     def read_all(self, *, snapshot: bool = True) -> list[Event]:
