@@ -411,3 +411,13 @@ def test_a_timeout_is_told_by_its_kind_not_by_words_in_the_url(repo):
     got = LBH.HttpSessionBackend(client=client, env=FakeEnv()).logs(repo, "L1", agent="L1")
     assert got.data["unavailable"] and got.data["error_kind"] == "connection"
     assert "no events" not in got.reason
+
+
+def test_no_request_follows_a_redirect_and_a_redirect_answer_is_a_failure(repo):
+    _lane(repo)
+    _cfg(repo, http_url=URL, http_user="op", http_password_env="LANE_PW")
+    be, client = _be({"LANE_PW": SECRET})
+    client.when("POST", f"{URL}/session/ses_oc1/prompt_async", status=307)
+    got = be.steer(repo, "L1", "hi", agent="L1")
+    assert got.exit == O.FAIL and "307" in got.reason and SECRET not in repr(got)
+    assert client.calls and all(c.follow_redirects is False for c in client.calls)

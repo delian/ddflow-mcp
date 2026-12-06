@@ -240,9 +240,42 @@ class _Tracked:
             pass
 
 
-def _tracked_opener(on_connect: Callable[[Any], None]) -> urllib.request.OpenerDirector:
+#: Headers that carry a credential: dropped when a redirect leaves the origin that was asked.
+_CREDENTIAL_HEADERS = ("authorization", "proxy-authorization", "cookie")
+
+
+def _origin(url: str) -> tuple[str, str, int]:
+    scheme = urllib.parse.urlsplit(url).scheme.lower()
+    host, port = endpoint_address(url)
+    return scheme, host.lower(), port
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib's redirects, except that a hop to another origin (scheme, host or port) carries
+    no credential header (urllib copies every header to the next request), and that a caller
+    can refuse redirects altogether (the answer is then the 3xx status itself)."""
+
+    def __init__(self, follow: bool = True) -> None:
+        self._follow = follow
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not self._follow:
+            return None  # urllib then raises the 3xx as an HTTPError
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and _origin(req.full_url) != _origin(new.full_url):
+            for store in (new.headers, new.unredirected_hdrs):
+                for name in [n for n in store if n.lower() in _CREDENTIAL_HEADERS]:
+                    del store[name]
+        return new
+
+
+def _tracked_opener(
+    on_connect: Callable[[Any], None] | None, follow: bool = True
+) -> urllib.request.OpenerDirector:
     """`urlopen`'s own opener -- proxies, redirects, TLS defaults -- except that each
-    connection hands its socket to `on_connect` once connected."""
+    connection hands its socket to `on_connect` once connected, and redirects are safe."""
+    if on_connect is None:
+        return urllib.request.build_opener(_SafeRedirect(follow))
 
     class _HTTP(http.client.HTTPConnection):
         def connect(self) -> None:
@@ -262,13 +295,11 @@ def _tracked_opener(on_connect: Callable[[Any], None]) -> urllib.request.OpenerD
         def https_open(self, req):
             return self.do_open(_HTTPS, req, context=self._context)
 
-    return urllib.request.build_opener(_HTTPHandler, _HTTPSHandler)
+    return urllib.request.build_opener(_HTTPHandler, _HTTPSHandler, _SafeRedirect(follow))
 
 
-def _open(req: urllib.request.Request, timeout: float, on_connect):
-    if on_connect is None:
-        return urllib.request.urlopen(req, timeout=timeout)  # nosec B310 -- scheme checked
-    return _tracked_opener(on_connect).open(req, timeout=timeout)  # nosec B310 -- scheme checked
+def _open(req: urllib.request.Request, timeout: float, on_connect, follow: bool = True):
+    return _tracked_opener(on_connect, follow).open(req, timeout=timeout)  # nosec B310 -- scheme checked
 
 
 @port
@@ -293,11 +324,14 @@ class HttpClient(Protocol):
         max_bytes: int | None = None,
         raise_for_status: bool = True,
         on_connect: Callable[[Any], None] | None = None,
+        follow_redirects: bool = True,
     ) -> HttpResponse:
         """Send the request; an `HttpResponse` (status, headers, body bytes). Raises only
         `HttpError` subclasses: `HttpTimeout`, `HttpConnectionError` (`HttpTlsError`,
         `HttpSchemeError`), `HttpProtocolError` and, unless `raise_for_status` is false,
-        `HttpStatusError`. `on_connect` receives an object with `abort()` once connected."""
+        `HttpStatusError`. `on_connect` receives an object with `abort()` once connected.
+        A redirect to another origin never carries `Authorization`, `Proxy-Authorization` or
+        `Cookie`; `follow_redirects=False` returns the 3xx itself (an `HttpStatusError`)."""
 
 
 class UrllibHttpClient:
@@ -314,6 +348,7 @@ class UrllibHttpClient:
         max_bytes: int | None = None,
         raise_for_status: bool = True,
         on_connect: Callable[[Any], None] | None = None,
+        follow_redirects: bool = True,
     ) -> HttpResponse:
         """One exchange. Raises only `HttpError` subclasses (see the module docstring).
 
@@ -332,7 +367,9 @@ class UrllibHttpClient:
             on_connect(handle)  # type: ignore[misc]  # only installed when on_connect is set
 
         try:
-            with _open(req, timeout, connected if on_connect is not None else None) as resp:
+            with _open(
+                req, timeout, connected if on_connect is not None else None, follow_redirects
+            ) as resp:
                 opened = True
                 return HttpResponse(resp.status, dict(resp.headers), resp.read(max_bytes))
         except urllib.error.HTTPError as exc:

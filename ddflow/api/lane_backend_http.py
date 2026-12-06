@@ -87,7 +87,7 @@ class HttpSessionBackend(B.BackendBase):
         try:
             return (self._client or H.default_client()).request(
                 method, url, headers=hdrs, body=data, timeout=float(lc.http_timeout_s),
-                max_bytes=max_bytes,
+                max_bytes=max_bytes, follow_redirects=False,
             )  # fmt: skip
         except H.HttpStatusError as exc:
             if exc.status in (401, 403):
