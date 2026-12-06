@@ -31,6 +31,9 @@ def _record_red_proof_deferral(log, cfg, repo, it, proof) -> None:
     """Make a deferral that only the red-main proof knows durable: the item's ci gate becomes a
     deferred partial, the record the request store is rebuilt from, so a request lost with
     the local store (or a lock timeout) is found again. Never raises: it rides a merge."""
+    if getattr(proof, "result", "") == "deferred" and not _red_proof_deferred(it, proof):
+        _record_nonci_deferral(log, cfg, repo, it, proof)  # no ci ran: its own durable record
+        return
     if not _red_proof_deferred(it, proof):
         return
     try:
@@ -41,6 +44,22 @@ def _record_red_proof_deferral(log, cfg, repo, it, proof) -> None:
                 "note": f"red-main proof: {proof.why}",
                 "ci_scope": {"scope": "selected", "deferred": True, "red_proof": True},
             },
+        )  # fmt: skip
+    except (ValueError, OSError, TimeoutError):
+        pass  # the request store still holds it; the merge is the act
+
+
+def _record_nonci_deferral(log, cfg, repo, it, proof) -> None:
+    """The durable record of a red-proof deferral whose item's ci did not run (absent, skipped,
+    unavailable): a `deferred_run` partial the request store is rebuilt from. The ci gate is left
+    as it was, since a deferred ci partial there would fabricate a ci result. Never raises."""
+    if DO.awaits_red_proof_run(it):
+        return
+    try:
+        GM.record_measured(
+            log, cfg, repo, it, DO.RED_PROOF_GATE, "partial",
+            gates=G.load_gates(repo, cfg), reason=DO.REASON,
+            evidence={"note": f"red-main proof: {proof.why}", "red_proof": True},
         )  # fmt: skip
     except (ValueError, OSError, TimeoutError):
         pass  # the request store still holds it; the merge is the act
