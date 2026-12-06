@@ -188,7 +188,7 @@ class Hooks:
     #: file-write tool name -> the argument keys that name the path it writes, where those are
     #: outside the common keys (read from a recorded payload, never guessed)
     write_paths: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    #: tool names that only read, besides the common ones (`lanehooks_check.READ_TOOLS`): never judged as writes
+    #: tool names that only read (the lane guard takes the union over every descriptor): never judged as writes
     read_tools: tuple[str, ...] = ()
     session_id: str = ""  #: stdin field that carries the session id
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> native name
