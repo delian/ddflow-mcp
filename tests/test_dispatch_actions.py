@@ -716,6 +716,27 @@ def test_ask_mode_refill_never_becomes_an_automatic_nudge_start(repo):
     assert "X" * 500 not in compact
 
 
+def test_adoptable_yield_stays_advisory_without_park_execution(cfg):
+    from ddflow.api.dispatch_projection import _allowed_resume_moves
+    from ddflow.services.dispatch.actions import Move, Rest, contract
+
+    move = Move("YIELD", "adoptable-lane", "over the parallel limit")
+    out = contract(
+        cfg,
+        [],
+        rest=Rest(
+            moves=[move],
+            lanes={move.lane: {"item": "SHARED"}},
+            owners={move.lane: "adoptable:unowned"},
+        ),
+        controller="controller",
+    )
+
+    assert out["actions"] == []
+    assert out["peers"] == []
+    assert _allowed_resume_moves([vars(move)], out["actions"]) == [vars(move)]
+
+
 def test_wait_off_preserves_visible_bounded_idle_stream(repo):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "config", "dispatch.act.wait", "off")
