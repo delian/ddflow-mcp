@@ -85,3 +85,9 @@ def test_the_complete_projection_carries_the_class():
     assert "deferred_covered" in L.COMPLETE_OPTIONAL
     assert "deferred_covered" not in L.COMPLETE_BODY
 
+
+def test_the_mcp_payload_keeps_the_class_only_when_present():
+    from ddflow.surfaces.declared import lifecycle_cli as L
+
+    assert "deferred_covered" in L.complete_mcp_payload({"deferred_covered": ["unit_tests"]})
+    assert "deferred_covered" not in L.complete_mcp_payload({})

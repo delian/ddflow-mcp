@@ -531,7 +531,7 @@ def complete_mcp_payload(data: dict[str, Any]) -> tuple[str, ...]:
         "kept_reason",
         "chore",
     )
-    optional = tuple(k for k in ("release", "override_by") if k in data)
+    optional = tuple(k for k in ("release", "override_by", "deferred_covered") if k in data)
     return keys + optional
 
 
