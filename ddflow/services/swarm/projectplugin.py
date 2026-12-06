@@ -34,7 +34,7 @@ from typing import Any
 
 from ...config_sections.hooks import HooksConfig
 from ...core.digest import content_digest
-from ...infra.fsio import atomic_write
+from ...infra.fsio import atomic_write, replace_path
 from .. import approval, harnessreg
 from ..approvals.canon import Canon
 
