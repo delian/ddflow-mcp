@@ -1,0 +1,233 @@
+"""The `tmux` lane backend: a lane's supervisor held in a tmux pane (CP-backend-tmux).
+
+Start is the spawn engine's own gate (kill file, `spawn.enabled`, an operator-approved template,
+the caps, the claim, the registry): `spawn_run.run` with a tmux launcher in place of the detached
+job. The session carries the lane id as its name, on a private per-project socket
+(`tmux_plan.socket_name`), and the pane's output is piped to the lane's log from the first byte.
+The handle is recorded as the `tmux/target` foreign id.
+
+* ``steer`` types ONE printable line into the pane (`send-keys -l`, then Enter), bounded.
+* ``report`` reads the pane back (`capture-pane`), secrets masked; once the session is gone it
+  reads the lane's log, so a finished lane still reports.
+* ``stop`` is the engine's stop (the supervisor is signalled, the end record is written); a
+  session left behind by a supervisor that is gone is killed.
+* ``status`` is the engine's, plus whether the session is alive.
+
+What the pane holds is the lane's SUPERVISOR: steered text reaches the lane as far as the thing in
+the pane reads its terminal. tmux is reached only through the `Tmux` port (`adapters.tmux`); a
+missing program answers `unavailable`, never a pass.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from ..adapters.tmux import Tmux, TmuxCli, TmuxResult
+from ..core import outcome as O
+from ..infra import fsio
+from ..services.lanes import backend as B
+from ..services.lanes import registry as REG
+from ..services.lanes import tmux_plan as P
+from ..services.redact_report import redact_secrets
+from . import lane_foreign_ids as LFI
+from . import spawn_run
+from ._base import _load
+
+TAIL_BYTES = 65536  #: the most of a lane's log a report or `logs` reads
+DEFAULT_TIMEOUT_S = 10.0
+
+
+class _Ctx:
+    """What one verb needs: the knobs, the adapter and the project's private socket."""
+
+    def __init__(self, repo: Path, cfg: Any, tmux: Tmux | None) -> None:
+        sp = cfg.spawn
+        self.cfg = cfg
+        self.tmux = tmux or TmuxCli(sp.tmux_binary, sp.tmux_scope)
+        self.socket = P.socket_name(sp.tmux_socket_prefix, repo)
+        self.timeout = sp.tmux_timeout_s if sp.tmux_timeout_s > 0 else DEFAULT_TIMEOUT_S
+        self.columns = sp.tmux_columns or 200
+        self.rows = sp.tmux_rows or 50
+
+    def run(self, args: list[str]) -> TmuxResult:
+        return self.tmux.run(self.socket, args, timeout_s=self.timeout)
+
+
+def _no(verb: str, why: str) -> O.Outcome:
+    return O.nothing(f"lane.{verb}", why, unavailable=True, backend="tmux", verb=verb)
+
+
+def _digits(text: str) -> int:
+    word = text.strip().split()[0] if text.strip() else ""
+    return int(word) if word.isdigit() else 0
+
+
+def _log_tail(path: str, lines: int) -> str:
+    """The last ``lines`` lines of the lane's log, from at most TAIL_BYTES of it; "" if unreadable."""
+    try:
+        raw, _size = fsio.read_tail_nofollow(path, TAIL_BYTES)
+    except OSError:
+        return ""
+    return "\n".join(raw.decode("utf-8", "replace").splitlines()[-lines:])
+
+
+class TmuxBackend(B.BackendBase):
+    name = "tmux"
+
+    def __init__(self, tmux: Tmux | None = None) -> None:
+        self._tmux = tmux
+
+    def _ctx(self, repo: Path, agent: str) -> _Ctx:
+        return _Ctx(repo, _load(repo, agent)[1], self._tmux)
+
+    def _lane(self, repo: Path, lane: str, verb: str) -> tuple[REG.Entry | None, O.Outcome | None]:
+        e = REG.read(repo, lane)
+        if e is None or not P.session_for(lane):
+            return None, O.failed(f"lane.{verb}", f"no tmux lane {lane!r}")
+        return e, None
+
+    # -- start --------------------------------------------------------------------------------
+    def start(self, repo: Any, *, template: str, item: str, agent: str = "") -> O.Outcome:
+        repo = Path(repo)
+        ctx = self._ctx(repo, agent)
+        probe = ctx.run(["-V"])
+        if not probe.available:
+            return _no("start", f"tmux is not available: {probe.err}; nothing was claimed")
+
+        def launch(root: Path, entry: REG.Entry, caller: str) -> O.Outcome:
+            return self._launch(ctx, root, entry)
+
+        got = spawn_run.run(repo, template=template, item=item, agent=agent, launcher=launch)
+        if got.exit != O.OK:
+            return got
+        lane = got.data.get("lane", {})
+        target = P.handle(ctx.socket, lane.get("id", ""))
+        recorded = LFI.lane_foreign_id(repo, lane["id"], "tmux", "target", target, agent=agent).ok
+        lane["tmux"] = {"target": target, "foreign_id": recorded}
+        got.data["text"] = (
+            f"{got.data.get('text', '')}\n  tmux: tmux -L {ctx.socket} attach -t ={lane['id']}"
+        )
+        return got
+
+    def _launch(self, ctx: _Ctx, repo: Path, entry: REG.Entry) -> O.Outcome:
+        session = P.session_for(entry.lane)
+        if not session:
+            return O.failed("spawn", f"lane id {entry.lane!r} cannot be a tmux session name")
+        argv = P.new_session(
+            session, columns=ctx.columns, rows=ctx.rows, cwd=str(repo.resolve()),
+            command=spawn_run.supervisor_argv(repo, entry.lane),
+        )  # fmt: skip
+        made = ctx.run(argv)
+        if not made.ok:
+            return O.failed("spawn", f"tmux new-session failed: {made.err.strip() or made.code}")
+        try:
+            Path(entry.log).touch(mode=0o600, exist_ok=True)
+        except OSError:
+            pass  # the pipe's own cat creates it; the log is best effort for a report
+        for step in (P.pipe_log(session, entry.log), P.release(session)):
+            done = ctx.run(step)
+            if not done.ok:
+                ctx.run(P.kill(session))
+                why = done.err.strip() or done.code
+                return O.failed("spawn", f"tmux {step[0]} failed, the session was killed: {why}")
+        return O.ok("spawn", pid=_digits(made.out), id="", session=session)
+
+    # -- steer --------------------------------------------------------------------------------
+    def steer(self, repo: Any, lane: str, text: str, agent: str = "") -> O.Outcome:
+        repo = Path(repo)
+        ctx = self._ctx(repo, agent)
+        _e, bad = self._lane(repo, lane, "steer")
+        if bad is not None:
+            return bad
+        if why := P.steer_problem(text, ctx.cfg.spawn.tmux_steer_max_bytes):
+            return O.refused("lane.steer", why, lane=lane)
+        session = P.session_for(lane)
+        alive = ctx.run(P.has(session))
+        if not alive.available:
+            return _no("steer", f"tmux is not available: {alive.err}")
+        if not alive.ok:
+            return O.refused("lane.steer", f"lane {lane} has no live tmux session", lane=lane)
+        for step in (P.type_text(session, text), P.release(session)):
+            done = ctx.run(step)
+            if not done.ok:
+                return O.failed(
+                    "lane.steer", f"tmux send-keys failed: {done.err.strip() or done.code}"
+                )
+        return O.ok(
+            "lane.steer",
+            text=f"typed {len(text.encode())} bytes into lane {lane}'s pane; read the effect with report",
+            lane={"id": lane, "bytes": len(text.encode()), "delivery": "typed"},
+        )
+
+    # -- report / logs ------------------------------------------------------------------------
+    def report(self, repo: Any, lane: str, agent: str = "") -> O.Outcome:
+        repo = Path(repo)
+        ctx = self._ctx(repo, agent)
+        e, bad = self._lane(repo, lane, "report")
+        if bad is not None or e is None:
+            return bad if bad is not None else O.failed("lane.report", f"no tmux lane {lane!r}")
+        lines = ctx.cfg.spawn.tmux_capture_lines
+        if lines <= 0:
+            return O.refused(
+                "lane.report", "spawn.tmux_capture_lines is 0: nothing is read", lane=lane
+            )
+        session = P.session_for(lane)
+        cap = ctx.run(P.capture(session, lines))
+        if cap.ok:
+            source, text = "pane", "\n".join(P.tidy(cap.out).split("\n")[-lines:])
+        elif not cap.available:
+            return _no("report", f"tmux is not available: {cap.err}")
+        else:
+            source, text = "log", P.tidy(_log_tail(e.log, lines))
+        clean, masked = redact_secrets(text, ctx.cfg)
+        return O.ok(
+            "lane.report",
+            text=clean or "(no output yet)",
+            lane={"id": lane, "source": source, "lines": len(clean.split("\n")) if clean else 0,
+                  "masked": masked, "alive": source == "pane"},
+        )  # fmt: skip
+
+    def logs(self, repo: Any, lane: str, agent: str = "") -> O.Outcome:
+        repo = Path(repo)
+        e, bad = self._lane(repo, lane, "logs")
+        if bad is not None or e is None:
+            return bad if bad is not None else O.failed("lane.logs", f"no tmux lane {lane!r}")
+        cfg = _load(repo, agent)[1]
+        clean, masked = redact_secrets(
+            P.tidy(_log_tail(e.log, max(1, cfg.spawn.tmux_capture_lines))), cfg
+        )
+        return O.ok(
+            "lane.logs", text=clean or "(log is empty)", lane={"id": lane, "masked": masked}
+        )
+
+    # -- stop / status ------------------------------------------------------------------------
+    def stop(self, repo: Any, lane: str, agent: str = "") -> O.Outcome:
+        repo = Path(repo)
+        got = spawn_run.stop(repo, lane, agent)
+        if got.exit == O.OK or "gone:" not in (got.reason or ""):
+            return got
+        session = P.session_for(lane)
+        if session:  # the supervisor is gone: a session it left behind is not the lane's
+            ctx = self._ctx(repo, agent)
+            if ctx.run(P.has(session)).ok and ctx.run(P.kill(session)).ok:
+                got.data["tmux_session_killed"] = True
+        return got
+
+    def status(self, repo: Any, lane: str, agent: str = "") -> O.Outcome:
+        repo = Path(repo)
+        got = spawn_run.status(repo, lane, agent)
+        session = P.session_for(lane)
+        if got.exit != O.OK or not session:
+            return got
+        ctx = self._ctx(repo, agent)
+        alive = ctx.run(P.has(session))
+        info = {
+            "target": P.handle(ctx.socket, session),
+            "alive": alive.ok if alive.available else None,
+        }
+        got.data["lane"]["tmux"] = info
+        return got
+
+
+TMUX = TmuxBackend()
