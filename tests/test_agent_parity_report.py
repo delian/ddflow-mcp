@@ -136,3 +136,17 @@ def test_runs_are_checked_against_an_explicit_harness_list_too():
         P.matrix([], {"typo-agent": {"claim": "passed"}})
     with pytest.raises(ValueError, match="no agent in this report"):
         P.matrix([], {"typo-agent": {"claim": "fake-run"}})
+
+
+def test_a_malformed_runs_record_is_exit_2_not_a_traceback(tmp_path):
+    import subprocess
+    import sys
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "agent-parity"
+    for body in ('{"step": "claim", "state": "fake-run"}\n{"agent": "x"}', '[{"agent": "claude"}]'):
+        runs = tmp_path / "runs.jsonl"
+        runs.write_text(body)
+        got = subprocess.run(
+            [sys.executable, str(script), "--runs", str(runs)], capture_output=True, text=True
+        )
+        assert got.returncode == 2 and "Traceback" not in got.stderr, got.stderr

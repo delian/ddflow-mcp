@@ -44,11 +44,14 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--runs")
     ap.add_argument("--region", action="store_true")
     ap.add_argument("--write-baseline", action="store_true")
+    ap.add_argument(
+        "--allow-drop", action="store_true", help="with --write-baseline: accept a removed agent"
+    )
     a = ap.parse_args(argv)
     try:
         runs = load_runs(Path(a.runs).read_text()) if a.runs else {}
         rows = P.matrix(runs=runs)
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         print(f"agent-parity: {e}", file=sys.stderr)
         return 2
     if a.write_baseline:
