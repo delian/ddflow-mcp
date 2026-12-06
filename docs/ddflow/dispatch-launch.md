@@ -24,3 +24,8 @@ A tick starts nothing unless all of these hold:
 Each tick records one `session.note` (source `dispatch.launch`); each started lane is on the lane
 ledger and the registry like any other lane. Supervision of stopped lanes stays with
 `ddflow dispatch` actions (resume/recover) and the watchdog.
+
+Known limits (bug filed, not hidden): a lane already being started when `ddflow dispatch off` runs
+is not recalled (the next row and tick are refused); a quota or governor pause is not a launch input
+yet (P-governor.lane-guards owns it), so only the planner's own flow caps and the backend's start gate
+stop a tick; a backend must itself verify the template it resolves (the spawn engine does).

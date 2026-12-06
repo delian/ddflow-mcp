@@ -124,6 +124,15 @@ def _config_refusal(repo: Path) -> str:
     return "dispatch launching was switched off during the tick (dispatch.enabled / dispatch.mode)"
 
 
+def _fresh_template_refusal(repo: Path, row: dict[str, Any], agent: str) -> str:
+    """The approval and the template file read AGAIN just before the backend call, so a template
+    edited after the first check does not start under the old approval (a backend still verifies
+    what it resolves itself; the spawn engine does)."""
+    _log, cfg, st = _load(repo, agent)
+    templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
+    return _template_refusal(templates, st, row["agent"])
+
+
 def _run_rows(
     repo: Path, name: str, rows: Any, agent: str, kill: Path
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -138,7 +147,7 @@ def _run_rows(
         why = (
             "the dispatch kill file appeared during the tick"
             if kill.exists()
-            else _config_refusal(repo)
+            else _config_refusal(repo) or _fresh_template_refusal(repo, row, agent)
         )
         if why:
             skipped.append({**entry, "why": why})

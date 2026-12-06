@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from itertools import chain, repeat
+
 import pytest
 from conftest import run_cli, write_config
 
@@ -271,3 +273,14 @@ def test_a_lock_timeout_inside_the_tick_is_not_reported_as_the_launch_lock(repo,
     monkeypatch.setattr(dispatch_api, "dispatch", boom)
     with pytest.raises(DLA.fsio.LockTimeout):
         DLA.launch(repo, backend="fakeback")
+
+
+def test_template_edited_after_the_first_check_does_not_start(repo, fake, monkeypatch):
+    run_cli(repo, "init")
+    _arm(repo, ("dispatch.launch_max", "1"))
+    answers = iter([Verdict(True, "")] * len(ROWS))  # the filter passes every row ...
+    answers = chain(answers, repeat(Verdict(False, "digest changed")))  # ... then it was edited
+    monkeypatch.setattr(DLA.T, "approved", lambda _st, _t: next(answers))
+    got = DLA.launch(repo, backend="fakeback")
+    assert fake.started == []
+    assert "not approved" in got.data["skipped"][0]["why"]
