@@ -580,7 +580,7 @@ def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
         paused = marker["paused"]
     local["current_mark"] = current_marks
     transition = local.get("transition")
-    if transition is not None and (
+    if (
         not isinstance(transition, dict)
         or type(transition.get("paused")) is not bool
         or transition["paused"] != paused

@@ -22,6 +22,7 @@ from .actions_common import (
     _action_id,
     _adoptable,
     _call,
+    _command_text,
     _has_approval_identity,
     _incomplete_approval,
     _lane_facts,
@@ -229,7 +230,7 @@ def _launch_budget_row(action: dict[str, Any], remaining: int | None) -> dict[st
         "owner": "operator",
         "attempt_budget": 0,
         "blocker": {"kind": "launch_budget", "detail": detail},
-        "question": f"{detail}. To start it explicitly: {action['next_call']['cli']}",
+        "question": f"{detail}. To start it explicitly: {_command_text(action['next_call']['cli'])}",
     }
     bounded.pop("agent_action", None)
     return bounded
@@ -512,6 +513,7 @@ def _adopt_resume(
     cli = _target(command, args, controller, repo)
     action.update(
         {
+            "id": f"{action['id']}:adopt:{epoch}",
             "mode": "off" if _mode(cfg, "resume") == "off" else "ask",
             "state": "waiting_operator",
             "owner": "operator",
@@ -614,7 +616,7 @@ def _zero_cap(selected: dict[str, Any]) -> dict[str, Any]:
         },
         "question": (
             f"{selected['verb'].capitalize()} {selected['item']} manually: "
-            f"{selected['next_call']['cli']}. dispatch.actions_max is zero."
+            f"{_command_text(selected['next_call']['cli'])}. dispatch.actions_max is zero."
         ),
     }
     # Preserve the exact question and tool-call, but never copy executable delegation.

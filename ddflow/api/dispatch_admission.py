@@ -121,7 +121,8 @@ def _admit_rows(
         if enabled:
             slots = _consume_capacity(slots, row, item, reserved)
             if row["state"] == "actionable" and row["verb"] in {"recover", "resume", "fill"}:
-                offered.append(item)
+                if item is not None:
+                    offered.append(item)
         else:
             row["mode"] = "off"
         rows.append(row)

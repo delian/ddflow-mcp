@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shlex
 import time
 from types import SimpleNamespace
@@ -11,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import run_cli
 
+from ddflow.adapters import proc as PROC
 from ddflow.api.dispatch import dispatch
 from ddflow.core.events import Event
 from ddflow.infra.log import EventLog
@@ -196,6 +196,9 @@ def test_conflicting_pause_flags_do_not_record_a_transition(repo):
     assert result["_meta"]["exit"] == 3
     assert "Choose either pause or resume" in result["content"][0]["text"]
     assert not [event for event in EventLog(repo).read_all() if event.kind == "dispatch.paused"]
+    plain_code, plain_out, plain_err = run_cli(repo, "--json", "dispatch", agent="controller")
+    assert plain_code == 0, plain_out + plain_err
+    assert json.loads(plain_out)["state"] != "paused"
 
 
 def test_descriptor_capabilities_drive_generic_send_fallback(cfg):
@@ -541,9 +544,9 @@ def test_adoption_routes_execute_with_observed_epoch(repo, monkeypatch, tmp_path
     fixture_owner = owner_adapter.current_instance(cfg)
     assert fixture_owner is not None
     owner_adapter.record_claim(EventLog(repo, "fixture-old"), cfg, lane, fixture_owner)
-    os.kill(old.pid, 9)
+    PROC.signal_pid(old.pid, 9)
     time.sleep(0.3)
-    _controller(monkeypatch, tmp_path, "s-new", os.getpid())
+    _controller(monkeypatch, tmp_path, "s-new", PROC.current_pid())
     monkeypatch.setattr(
         "ddflow.api.dispatch.PLAN.steer",
         lambda _view: [Move("RESUME", lane, "fixture controller died")],

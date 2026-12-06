@@ -123,7 +123,7 @@ def _configured_wait(cfg, controller, action, *, kind: str, why: str, instructio
         bounded.pop("question", None)
         bounded.pop("retry_after_s", None)
     else:
-        bounded["question"] = f"{why}. {instruction}: {action['next_call']['cli']}"
+        bounded["question"] = f"{why}. {instruction}: {ACT._command_text(action['next_call']['cli'])}"
         bounded["retry_after_s"] = cfg.next_check_s
     if zero_budget:
         bounded["why"] = f"{bounded['why']}; no automatic action budget remains"

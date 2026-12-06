@@ -17,6 +17,13 @@ ACTOR = {
 }
 
 
+def _command_text(cli: str | list[str] | tuple[str, ...]) -> str:
+    """Render an operator-executable call without stringifying an argv list."""
+    if isinstance(cli, (list, tuple)):
+        return shlex.join(cli)
+    return cli
+
+
 def _call(cli: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
     return {"cli": cli, "mcp": {"tool": tool, "arguments": arguments}}
 

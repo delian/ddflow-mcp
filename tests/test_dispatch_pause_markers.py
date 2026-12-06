@@ -178,6 +178,11 @@ def test_pending_tick_marker_recovers_authoritatively(repo):
     assert _begin_tick(read.log, stream) == "reserve"
     pending, done = _tick_paths(repo, fingerprint)
     assert pending.exists() and not done.exists()
+    incumbent = json.loads(pending.read_text())
+    assert _begin_tick(read.log, stream) == "reserve"
+    resumed_pending = json.loads(pending.read_text())
+    assert resumed_pending["tick_id"] == incumbent["tick_id"]
+    assert resumed_pending["reservation_id"] == incumbent["reservation_id"]
 
     _audit_tick(read, stream)
 
@@ -506,4 +511,12 @@ def test_legacy_or_wrong_pause_proof_cannot_authorize_warm_cache(repo):
         assert dispatch_api._pause_state(log) is None
     stale = {**valid, "proof": {**valid["proof"], "digests": {}}}
     FS.atomic_write(marker_path, json.dumps(stale))
+    assert dispatch_api._pause_state(log) is None
+    digests = dict(valid["proof"]["digests"])
+    name = next(iter(digests))
+    digests[name] = "0" * len(digests[name])
+    FS.atomic_write(marker_path, json.dumps({**valid, "proof": {**valid["proof"], "digests": digests}}))
+    assert dispatch_api._pause_state(log) is None
+    legacy = {key: value for key, value in valid.items() if key != "transition"}
+    FS.atomic_write(marker_path, json.dumps(legacy))
     assert dispatch_api._pause_state(log) is None

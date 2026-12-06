@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
-import os
 import shlex
 from types import SimpleNamespace
 
 import pytest
 from conftest import run_cli
 
+from ddflow.adapters import proc as PROC
+from ddflow.adapters.env import DEFAULT as ENV
 from ddflow.api.dispatch import dispatch
 from ddflow.core.events import Event
 from ddflow.infra.log import EventLog
@@ -212,7 +213,6 @@ def test_verify_off_does_not_invoke_verifier(repo, monkeypatch):
 
 
 def test_umbrella_scope_verifies_children_and_repo_is_pinned(repo, tmp_path):
-    import subprocess
     import sys
     from pathlib import Path
 
@@ -233,8 +233,8 @@ def test_umbrella_scope_verifies_children_and_repo_is_pinned(repo, tmp_path):
     assert action["next_call"]["mcp"]["arguments"]["id"] == "CHILD"
     args = [sys.executable, "-m", "ddflow", *cli[1:]]
     assert "--repo" in args and str(repo) in args
-    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
-    proc = subprocess.run(
+    env = {**ENV.snapshot(), "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    proc = PROC.run(
         args,
         cwd=str(tmp_path),
         env=env,

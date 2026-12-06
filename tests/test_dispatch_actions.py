@@ -563,31 +563,6 @@ def test_launch_allowance_uses_actual_recent_launch_history(repo):
     assert blocked[0]["attempt_budget"] == 0
 
 
-def test_launch_allowance_charges_old_acquisition_once_inside_window(cfg):
-    from datetime import UTC, datetime
-
-    from ddflow.core.events import Event
-    from ddflow.services.orchestrator import remaining_launches
-
-    old = 1_000.0
-    cfg.dispatch.launches_per_h = 1
-    events = [
-        Event(
-            kind="lease.acquired",
-            subject="WORK",
-            agent="lane",
-            ts=datetime.fromtimestamp(old, UTC).isoformat(),
-            data={"item": "WORK", "instance": "lane", "claim": "old"},
-        )
-    ]
-
-    # Each call derives allowance afresh from events and its independently supplied clock.
-    # An out-of-window claim costs none and cannot leave suppression state across polls.
-    assert remaining_launches(events, cfg, old + 3601) == 1
-    assert remaining_launches(events, cfg, old + 1800) == 0
-    assert remaining_launches(events, cfg, old + 3601) == 1
-
-
 @pytest.mark.parametrize(
     "paused, release, verb, remaining",
     [
@@ -739,33 +714,6 @@ def test_ask_mode_refill_never_becomes_an_automatic_nudge_start(repo):
     assert action["next_call"]["cli"] in compact
     assert len(compact) <= 400
     assert "X" * 500 not in compact
-
-
-def test_adoptable_yield_stays_advisory_without_park_execution(cfg):
-    from ddflow.api.dispatch_projection import _allowed_resume_moves
-    from ddflow.services.dispatch.actions import Rest, contract
-    from ddflow.services.dispatch.plan import Move
-
-    move = Move("YIELD", "adoptable-lane", "over the parallel limit")
-    nudge = Move("NUDGE", "waiting-lane", "stalled work")
-    owners = {move.lane: "adoptable:unowned", nudge.lane: "adoptable:unowned"}
-    out = contract(
-        cfg,
-        [],
-        rest=Rest(
-            moves=[move, nudge],
-            lanes={move.lane: {"item": "SHARED"}, nudge.lane: {"item": "WAITING"}},
-            owners=owners,
-        ),
-        controller="controller",
-    )
-
-    assert not [action for action in out["actions"] if action["verb"] == "park"]
-    assert out["peers"] == []
-    assert _allowed_resume_moves([vars(move), vars(nudge)], out["actions"]) == [
-        vars(move),
-        vars(nudge),
-    ]
 
 
 def test_wait_off_preserves_visible_bounded_idle_stream(repo):

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -11,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import run_cli
 
+from ddflow.adapters import proc as PROC
 from ddflow.api.dispatch import dispatch
 from ddflow.infra.log import EventLog
 
@@ -179,7 +179,7 @@ def test_foreign_live_pending_tick_is_never_stolen(repo, sleeper, monkeypatch):
     assert pending.exists() and not done.exists()
     assert not [e for e in read.log.read_all() if e.kind == "dispatch.acted"]
 
-    os.kill(owner.pid, 9)
+    PROC.signal_pid(owner.pid, 9)
     time.sleep(0.3)
     finished = api._dispatch_result(read, blocked_fingerprint)
     assert finished.exit == 0
@@ -251,6 +251,9 @@ def test_live_foreign_audit_rebuilds_done_without_replay(repo, sleeper):
     assert api._begin_tick(EventLog(repo, "controller"), stream) == "done"
     assert done.exists()
     assert not pending.exists()
+    rebuilt = api.FS.read_json(done)
+    assert rebuilt["fingerprint"] == stream["fingerprint"]
+    assert rebuilt["tick_id"] == stream["tick_id"]
     assert len([ev for ev in EventLog(repo).read_all() if ev.kind == "dispatch.acted"]) == 1
 
 
@@ -572,6 +575,8 @@ def test_wait_modes_and_budget_preserve_bounded_inspection(
     fingerprint = planned.data["fingerprint"]
     stream = {"fingerprint": fingerprint, "tick_id": planned.data["tick_id"]}
     assert api._begin_tick(EventLog(repo, "other-session"), stream) == "reserve"
+    _pending, _done = api._tick_paths(repo, fingerprint)
+    reservation_before = api.FS.read_json(_pending)
     run_cli(repo, "config", "dispatch.act.wait", wait_mode)
     run_cli(repo, "config", "dispatch.actions_max", str(max_actions))
     read = SimpleNamespace(repo=repo, me="controller", cfg=Config.load(repo))
@@ -595,8 +600,8 @@ def test_wait_modes_and_budget_preserve_bounded_inspection(
         blocked = dispatch(repo, agent="controller", mode="tick", briefs=False)
         assert blocked.exit == 2
         assert blocked.data["actions"][0]["mode"] == "off"
-        _pending, _done = api._tick_paths(repo, fingerprint)
         assert _pending.exists()
+        assert api.FS.read_json(_pending) == reservation_before
 
 
 def test_rebuild_returns_valid_unpaused_boolean_not_unavailability(repo):

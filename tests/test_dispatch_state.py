@@ -723,15 +723,20 @@ def test_durable_audit_precedes_done_marker_finalization(repo, monkeypatch):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "READY", "--title", "ready")
     original = dispatch_api._complete_marker
+    calls = []
 
     def checked(log, stream, done, pending=None):
         fingerprint = stream["fingerprint"]
         assert fingerprint in acted_fingerprints(log.read_all()), (
             "done marker finalized before authoritative audit arrived"
         )
+        calls.append(fingerprint)
         return original(log, stream, done, pending)
 
     monkeypatch.setattr(dispatch_api, "_complete_marker", checked)
     result = dispatch(repo, agent="controller", mode="tick", briefs=False)
     assert result.exit == 0
     assert len([e for e in EventLog(repo).read_all() if e.kind == "dispatch.acted"]) == 1
+    assert calls == [result.data["fingerprint"]]
+    _pending, done = dispatch_api._tick_paths(repo, calls[0])
+    assert json.loads(done.read_text())["fingerprint"] == calls[0]

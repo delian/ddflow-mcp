@@ -1,0 +1,108 @@
+"""Bounded routing identity, operator-text and admission regressions."""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+
+def test_operator_routes_are_unique_shell_quoted_and_admission_safe(cfg):
+    import shlex
+
+    from ddflow.api.dispatch_admission import _at_conflict
+    from ddflow.api.dispatch_reservation import _configured_wait
+    from ddflow.core.model import Item, State
+    from ddflow.services.dispatch.actions import _adopt_resume, _launch_budget_row, _zero_cap
+
+    tokens = ["ddflow", "claim", "item 'é-\N{ROCKET}", "--repo", "/tmp/a root"]
+    configured = SimpleNamespace(act={"wait": "auto"}, actions_max=0, next_check_s=60)
+    action = {
+        "verb": "refill",
+        "lane": "lane",
+        "item": "ITEM",
+        "state": "actionable",
+        "next_call": {"cli": tokens},
+    }
+    exact = shlex.join(tokens)
+    assert _launch_budget_row(action, 0)["question"].endswith(exact)
+    assert _zero_cap(action)["question"].endswith(f"{exact}. dispatch.actions_max is zero.")
+    assert _configured_wait(
+        configured, "controller", action, kind="launch_budget", why="wait", instruction="Start"
+    )["question"].endswith(exact)
+    already_rendered = "ddflow claim ITEM --repo '/tmp/a root'"
+    assert (
+        _configured_wait(
+            configured,
+            "controller",
+            {**action, "next_call": {"cli": already_rendered}},
+            kind="launch_budget",
+            why="wait",
+            instruction="Start",
+        )["question"].endswith(already_rendered)
+    )
+
+    ordinary = {"id": "resume:lane:ITEM", "verb": "resume"}
+    adoption = _adopt_resume(cfg, "lane", "ITEM", "controller", None, "renew", epoch=7)
+    later = _adopt_resume(cfg, "lane", "ITEM", "controller", None, "renew", epoch=8)
+    assert len({ordinary["id"], adoption["id"], later["id"]}) == 3
+    assert adoption["id"] == _adopt_resume(
+        cfg, "lane", "ITEM", "controller", None, "renew", epoch=7
+    )["id"]
+
+    item = Item("REAL", "task", globs=["src/scope.py"])
+    assert _at_conflict(
+        State(items={item.id: item}), cfg, item, "controller", {}, [None], "fill"
+    ) is False
+
+
+def test_launch_allowance_charges_old_acquisition_once_inside_window(cfg):
+    from datetime import UTC, datetime
+
+    from ddflow.core.events import Event
+    from ddflow.services.orchestrator import remaining_launches
+
+    old = 1_000.0
+    cfg.dispatch.launches_per_h = 1
+    events = [
+        Event(
+            kind="lease.acquired",
+            subject="WORK",
+            agent="lane",
+            ts=datetime.fromtimestamp(old, UTC).isoformat(),
+            data={"item": "WORK", "instance": "lane", "claim": "old"},
+        )
+    ]
+
+    # Each call derives allowance afresh from events and its independently supplied clock.
+    # An out-of-window claim costs none and cannot leave suppression state across polls.
+    assert remaining_launches(events, cfg, old + 3601) == 1
+    assert remaining_launches(events, cfg, old + 1800) == 0
+    assert remaining_launches(events, cfg, old + 3601) == 1
+
+
+def test_adoptable_yield_stays_advisory_without_park_execution(cfg):
+    from ddflow.api.dispatch_projection import _allowed_resume_moves
+    from ddflow.services.dispatch.actions import Rest, contract
+    from ddflow.services.dispatch.plan import Move
+
+    move = Move("YIELD", "adoptable-lane", "over the parallel limit")
+    nudge = Move("NUDGE", "waiting-lane", "stalled work")
+    owners = {move.lane: "adoptable:unowned", nudge.lane: "adoptable:unowned"}
+    out = contract(
+        cfg,
+        [],
+        rest=Rest(
+            moves=[move, nudge],
+            lanes={move.lane: {"item": "SHARED"}, nudge.lane: {"item": "WAITING"}},
+            owners=owners,
+        ),
+        controller="controller",
+    )
+
+    assert not [action for action in out["actions"] if action["verb"] == "park"]
+    assert out["peers"] == []
+    assert _allowed_resume_moves([vars(move), vars(nudge)], out["actions"]) == [
+        vars(move),
+        vars(nudge),
+    ]
+    assert _allowed_resume_moves(
+        [vars(move), vars(nudge)], [{"verb": "wait", "mode": "off"}, {"verb": "park", "mode": "off"}]
+    ) == []

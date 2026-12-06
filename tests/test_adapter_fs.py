@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 from pathlib import Path
 
 import pytest
 
+from ddflow.adapters import proc as PROC
 from ddflow.adapters import fs as F
 from ddflow.adapters.fakes import FAKES
 from ddflow.adapters.fakes.fs import FakeFs
@@ -171,10 +171,12 @@ def test_regular_file_token_rejects_special_files_and_observes_rewrites(tmp_path
     except OSError:
         pytest.skip("cannot create symlinks on this platform")
     assert F.regular_file_token_nofollow(link) is None
-    if hasattr(os, "mkfifo"):
-        fifo = tmp_path / "events.fifo"
-        os.mkfifo(fifo)
-        assert F.regular_file_token_nofollow(fifo) is None
+    fifo = tmp_path / "events.fifo"
+    try:
+        PROC.run(["mkfifo", str(fifo)], check=True)
+    except OSError:
+        pytest.skip("unless the host supports FIFO creation, the port has no fixture")
+    assert F.regular_file_token_nofollow(fifo) is None
 
 
 def test_fake_records_calls_and_moves_directories():
