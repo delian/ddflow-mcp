@@ -213,3 +213,49 @@ def test_a_repeated_item_needs_a_printed_line_per_repeat():
 
 def test_the_first_message_line_is_proven_past_the_exception_name():
     assert _sig(["AssertionError: a", "b", "assert not ['a', 'b']"]) == ["AssertionError: a", "b"]
+
+
+def _whole_branch(offenders: list[str]) -> dict:
+    """What a branch whose container repr pytest did NOT cut keeps: one whole reason line, no details."""
+    return {TID: "assert not [" + ", ".join(repr(o) for o in offenders) + "]"}
+
+
+def test_a_whole_one_line_repr_that_is_a_subset_of_a_detail_backed_base_is_not_new():
+    """Bf0de4d1bd9 (and its duplicate Bb9478b6878): the improved branch is short enough for pytest
+    to print the list whole, the base was cut and is read from its detail lines."""
+    base = BR._base_signatures(F.failure_evidence(_out(MAIN)), [TID])
+    assert not BR._differs(TID, _whole_branch(MAIN[:3]), base)
+    assert not BR._differs(TID, _whole_branch(MAIN), base)
+
+
+def test_a_whole_one_line_repr_with_a_new_or_repeated_offender_is_new():
+    base = BR._base_signatures(F.failure_evidence(_out(MAIN)), [TID])
+    assert BR._differs(TID, _whole_branch([*MAIN[:2], "pkg/new.cpp is 999 bytes"]), base)
+    assert BR._differs(TID, _whole_branch([MAIN[0], MAIN[0]]), base)
+    assert BR._differs(TID, {TID: "assert not ['" + MAIN[0] + "', 3]"}, base)
+    assert BR._differs(TID, {TID: "assert not []"}, base)
+
+
+def test_a_whole_repr_compares_with_tree_paths_and_addresses_blanked():
+    """Roborev job 7038: the branch and the base scratch tree print different roots."""
+    here, there = "/home/u/.ddflow/worktrees/item", "/tmp/ddflow-base.abcd1234"
+    base = {TID: f"AssertionError: r:\n{there}/pkg/a.cpp is 9 bytes\n{there}/pkg/b.cpp is 8 bytes"}
+    mine = {TID: f"assert not ['{here}/pkg/a.cpp is 9 bytes']"}
+    assert not BR._differs(TID, mine, base)
+    assert BR._differs(TID, {TID: f"assert not ['{here}/pkg/c.cpp is 9 bytes']"}, base)
+
+
+def test_a_changed_offender_line_is_new_on_the_whole_repr_path_as_on_the_multiline_one():
+    """Count tolerance applies to a headline only; a shrunk offender line is a different one."""
+    base = {TID: "AssertionError: r:\npkg/a.cpp is 1000 bytes\npkg/b.cpp is 2000 bytes"}
+    shrunk = {TID: "AssertionError: r:\npkg/a.cpp is 900 bytes\npkg/b.cpp is 2000 bytes"}
+    assert BR._differs(TID, shrunk, base)
+    assert BR._differs(
+        TID, {TID: "assert not ['pkg/a.cpp is 900 bytes', 'pkg/b.cpp is 2000 bytes']"}, base
+    )
+
+
+def test_a_whole_repr_holding_an_ellipsis_is_never_read_as_whole():
+    """pytest's own cut sits inside an item and looks the same, so it proves nothing."""
+    base = {TID: "AssertionError: r:\npkg/a...b.cpp is 9 bytes\npkg/c.cpp is 9 bytes"}
+    assert BR._differs(TID, {TID: "assert not ['pkg/a...b.cpp is 9 bytes']"}, base)

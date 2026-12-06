@@ -89,6 +89,19 @@ def failure_sig(ev: dict[str, Any], test_id: str) -> str:
     return "\n".join(lines) if len(lines) >= _MIN_LINES else reason
 
 
+def echo_within(branch: str, base: str) -> bool:
+    """Is ``branch`` one WHOLE container repr line (``assert not ['a', 'b']``, never cut) whose items
+    are each a distinct-count offender line of the multi-line, detail-backed ``base`` signature
+    (headline first)? A branch that improved enough for pytest to print the list whole keeps no
+    details (Bf0de4d1bd9); its items are the very lines the base's details hold. The line carries
+    no headline, so the base's is not compared: only the items are proven."""
+    lines = [x.strip() for x in base.splitlines() if x.strip()]
+    one = branch.strip()
+    if len(lines) < _MIN_LINES or "\n" in one or _ELLIPSIS in one or not is_container_repr(one):
+        return False
+    return _covered(_items(one), Counter(lines[1:]))
+
+
 def uncompared_why(
     ids: list[str],
     known: dict[str, bool],

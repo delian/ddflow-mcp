@@ -26,6 +26,9 @@ password is sent as a basic-auth header and never put in an outcome), `http_allo
 non-loopback address is refused), `http_timeout_s`, `http_events_max_bytes`, `http_max_children`,
 `http_routes`.
 
+A children reply is read strictly: every row must be an object with a plain non-empty id, else the verb
+fails (`stop`, `unblock` and `status` never report "Aborted 0" for a list they could not read).
+
 ## Ports and adapters
 
 No new port. All HTTP goes through the existing `HttpClient` port (`adapters/http.py`, fake `FakeHttpClient`)
