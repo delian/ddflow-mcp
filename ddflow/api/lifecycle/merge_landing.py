@@ -244,7 +244,12 @@ def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome 
     if cfg.merge.stale_pins != "refuse" or not wt.path.is_dir():
         return None
     try:
-        with merge_tree(repo, W.head_sha(wt.path), wt.base, lambda: pin_files(repo, cfg)) as (
+        with merge_tree(
+            repo,
+            W.rev(repo, wt.branch) or W.head_sha(wt.path),
+            wt.base,
+            lambda: pin_files(repo, cfg),
+        ) as (
             tree,
             _why,
         ):
