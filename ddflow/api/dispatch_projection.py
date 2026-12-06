@@ -256,12 +256,14 @@ def _bounded_result_view(read, stream):
 
 def _allowed_resume_moves(move_rows, actions):
     """Project legacy steering only from the actions admitted by mode, off and the cap."""
-    # A legacy NUDGE follows an automatic wait. Other moves need automatic actionable work.
+    # A legacy NUDGE follows an automatic wait. YIELD stays an advisory projection of
+    # an exact park row (also in ask mode); off produces no such row. Other work is auto.
     admitted = {
         (row.get("lane"), row.get("item"), row.get("verb"))
         for row in actions
-        if row.get("mode") == "auto"
-        and (row.get("verb") == "wait" or row.get("state") == "actionable")
+        if row.get("verb") == "wait"
+        or (row.get("verb") == "park" and row.get("mode") != "off")
+        or (row.get("mode") == "auto" and row.get("state") == "actionable")
     }
     verbs = {
         "RESUME": {"refill", "recover", "resume"},
