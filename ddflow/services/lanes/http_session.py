@@ -172,11 +172,18 @@ def state_of(statuses: Any, session: str) -> str:
 
 
 def child_ids(rows: Any) -> list[str]:
-    return (
-        [r["id"] for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)]
-        if isinstance(rows, list)
-        else []
-    )
+    """The ids of a children reply. Every row must be an object with a plain, non-empty string id;
+    a malformed row raises `ValueError` (never skipped: a skipped child is a session left running
+    while the caller reports "nothing to abort")."""
+    if not isinstance(rows, list):
+        raise ValueError("the children reply is not a list")
+    out: list[str] = []
+    for row in rows:
+        kid = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(kid, str) or not _ID.fullmatch(kid) or set(kid) == {"."}:
+            raise ValueError("the children reply has a row without a plain session id")
+        out.append(kid)
+    return out
 
 
 def session_of(foreign: Iterable[Any]) -> str:
