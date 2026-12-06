@@ -36,6 +36,33 @@ class NewerView(NewerContent):
 
 
 @dataclass(frozen=True, slots=True)
+class LogStamp:
+    """Where in the event log a view's body was rendered: the newest event's time (``as_of``),
+    its id (``head``) and how many events the log held (``events``). All three are a pure
+    function of the log, never the wall clock or the host, so the same log gives the same
+    bytes on every machine (`render_views`' contract)."""
+
+    as_of: str
+    head: str
+    events: int
+
+
+def log_stamp(events) -> LogStamp | None:
+    """The `LogStamp` of ``events`` (anything with ``ts`` and ``id``), or None for an empty log.
+    The newest is the greatest ``(ts, id)``: shard order and read order do not change it."""
+    n = 0
+    top: tuple[str, str] | None = None
+    for e in events:
+        n += 1
+        key = (e.ts or "", e.id or "")
+        if top is None or key > top:
+            top = key
+    if top is None:
+        return None
+    return LogStamp(as_of=top[0], head=top[1][:12], events=n)
+
+
+@dataclass(frozen=True, slots=True)
 class ViewHead:
     """What a written view's first line says (D-compat-json-views): the digest of the body
     that followed it and the FORMAT LEVEL. No ddflow version: a version stamp would rewrite
@@ -44,6 +71,9 @@ class ViewHead:
 
     sha: str | None
     fmt: int = 1
+    #: the log position the body was rendered at (None: an unstamped view, written before
+    #: `LogStamp` existed)
+    log: LogStamp | None = None
 
 
 def split_view(text: str) -> tuple[ViewHead | None, str]:
@@ -54,20 +84,28 @@ def split_view(text: str) -> tuple[ViewHead | None, str]:
     if m is None:
         return None, text
     fmt = 1
+    extra: dict[str, str] = {}
     for pair in m.group("extra").split():
         k, _, v = pair.partition("=")
+        extra[k] = v
         level = parse_level(v) if k == "fmt" else None
         if level is not None:
             fmt = level
-    return ViewHead(m.group("sha"), fmt), rest
+    log = None
+    if {"as-of", "log-head", "events"} <= extra.keys() and extra["events"].isdigit():
+        log = LogStamp(extra["as-of"], extra["log-head"], int(extra["events"]))
+    return ViewHead(m.group("sha"), fmt, log), rest
 
 
-def stamp_view(text: str, fmt: int | None = None) -> str:
+def stamp_view(text: str, fmt: int | None = None, log: LogStamp | None = None) -> str:
     """``text`` (a view starting with ``GENERATED``) with its first line carrying the body's
-    digest, and the format level when above 1 (as exports do: level 1 adds nothing)."""
+    digest, the format level when above 1 (as exports do: level 1 adds nothing) and, given
+    ``log``, the log position it was rendered at (`as-of`, `log-head`, `events`)."""
     level = FORMAT_LEVEL if fmt is None else fmt
     _first, _nl, body = text.partition("\n")
     tail = f" fmt={level}" if level != 1 else ""
+    if log is not None:
+        tail += f" as-of={log.as_of} log-head={log.head} events={log.events}"
     digest = content_digest(body, length=12)
     return f"{GENERATED_PREFIX} body-sha256={digest}{tail} -->\n{body}"
 

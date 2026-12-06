@@ -136,7 +136,11 @@ def render(
     committed_cfg = Config.load(repo, env={})
     try:
         files = render_md.write_views(
-            repo, Store(repo, cfg).ensure(log), committed_cfg, subdir=out_dir
+            repo,
+            Store(repo, cfg).ensure(log),
+            committed_cfg,
+            subdir=out_dir,
+            log=render_md.log_stamp(log.read_all()),
         )
     except render_md.NewerView as exc:
         return O.refused("render", str(exc))

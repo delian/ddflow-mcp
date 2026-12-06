@@ -24,9 +24,11 @@ _SUBMODULE_OF = {
     # head
     "GENERATED": "head",
     "GENERATED_PREFIX": "head",
+    "LogStamp": "head",
     "NewerView": "head",
     "ViewHead": "head",
     "_VIEW_HEAD": "head",
+    "log_stamp": "head",
     "split_view": "head",
     "stamp_view": "head",
     "view_difference": "head",

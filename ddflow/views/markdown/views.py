@@ -15,7 +15,7 @@ from ...core.model import ABANDONED, BLOCKED, DONE, OUTCOME_MARK, REVIEW, RUNNIN
 from ...infra.fsio import FORMAT_LEVEL, replace_text
 from ...services.gates import pipeline_for
 from ...services.redact_report import redactor
-from .head import GENERATED, NewerView, split_view, stamp_view
+from .head import GENERATED, LogStamp, NewerView, split_view, stamp_view, view_difference
 
 # Marks come from model.OUTCOME_MARK -- the board and the gate-status view must agree,
 # and two copies of a lookup table are two copies that drift.
@@ -361,19 +361,33 @@ VIEWS: tuple[tuple[str, Callable[[State, Config | None], str]], ...] = (
 )
 
 
-def render_views(state: State, cfg: Config | None = None) -> dict[str, str]:
-    """filename -> the exact text a view file must hold for this state."""
-    return {name: stamp_view(fn(state, cfg).rstrip() + "\n") for name, fn in VIEWS}
+def render_views(
+    state: State, cfg: Config | None = None, log: LogStamp | None = None
+) -> dict[str, str]:
+    """filename -> the exact text a view file must hold for this state. ``log`` is where in
+    the event log it is rendered (`log_stamp`); it only changes the first line, which no
+    comparison reads (`view_difference`)."""
+    return {name: stamp_view(fn(state, cfg).rstrip() + "\n", log=log) for name, fn in VIEWS}
 
 
 def write_views(
-    root: Path, state: State, cfg: Config | None = None, *, subdir: str = "docs/ddflow"
+    root: Path,
+    state: State,
+    cfg: Config | None = None,
+    *,
+    subdir: str = "docs/ddflow",
+    log: LogStamp | None = None,
 ) -> list[Path]:
     """Regenerate every human view. Same state in, same bytes out -- which the commit
-    hook now HOLDS it to (B18): a staged view that differs from this is refused."""
+    hook now HOLDS it to (B18): a staged view that differs from this is refused.
+
+    ``log`` stamps each view with the log position it was rendered at. A view whose body is
+    already right and that already carries a stamp is left alone, so a render does not
+    rewrite four committed files (and conflict across clones) when nothing changed: the
+    stamp says where the BODY was last rendered, and `doctor` judges its age."""
     d = Path(root) / subdir
     d.mkdir(parents=True, exist_ok=True)
-    views = render_views(state, cfg)
+    views = render_views(state, cfg, log)
     # All checked before any is written: a view a newer ddflow wrote is not downgraded.
     for name in views:
         p = d / name
@@ -383,7 +397,12 @@ def write_views(
     written = []
     for name, new in views.items():
         p = d / name
-        if not p.exists() or p.read_text("utf-8") != new:
+        have = p.read_text("utf-8") if p.exists() else None
+        old = split_view(have)[0] if have is not None else None
+        stamped = old is not None and old.log is not None
+        if have == new or (stamped and log is not None and view_difference(have or "", new) == ""):
+            pass  # right already; a stamped, current body keeps the stamp of the render that wrote it
+        else:
             replace_text(p, new)
         written.append(p)
     return written
