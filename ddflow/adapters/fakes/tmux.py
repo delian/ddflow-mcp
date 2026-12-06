@@ -151,6 +151,8 @@ class FakeTmux:
                     s.lines.append(s.typing)
                     s.typing = ""
                     s.released = True
+                else:  # not a key this fake knows: tmux types it
+                    s.typing += key
         return TmuxResult(0)
 
     def _capture_pane(self, socket: str, a: list[str]) -> TmuxResult:

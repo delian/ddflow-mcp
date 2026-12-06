@@ -29,7 +29,24 @@ by typing, on top of the same supervised lane the `spawn` backend starts.
   reaches the lane as far as that process reads its terminal; the per-lane IO log, not tmux logging alone,
   stays the capture path for a restored agent.
 
+## Ports and adapters
+
+New port `Tmux` (`ddflow/adapters/tmux.py`: default adapter `TmuxCli`, fake `FakeTmux`): the one place a tmux
+process is run. The pure planning (names, targets, argv, text checks) is `services/lanes/tmux_plan.py`; the
+backend (`api/lane_backend_tmux.py`) reuses the spawn engine (`api/spawn_run.py`, through its launcher seam),
+the lane registry, the foreign-id writer, `adapters.fsio` for the log tail and the redaction engine for output.
+No network, no clock and no environment beyond the knobs below.
+
+A tmux call that times out or cannot run is reported as such (`failed`, or `alive: null` in `status`); only
+tmux's own "no such session / no server" answer means the session ended and selects the log.
+
+## Known limits
+
+- `spawn.tmux_scope` defaults to none: a server started from a lane shell then lives in the lane's cgroup and can
+  die with it on a user-manager stop. A site on systemd sets the scope prefix (`systemd-run --user --scope`); ddflow
+  does not guess the init system.
+
 ## Knobs
 
 `spawn.tmux_binary`, `tmux_scope`, `tmux_socket_prefix`, `tmux_columns`, `tmux_rows`, `tmux_steer_max_bytes`,
-`tmux_capture_lines`, `tmux_timeout_s` (`ddflow config --explain spawn.tmux_binary`).
+`tmux_capture_lines`, `tmux_log_tail_bytes`, `tmux_timeout_s` (`ddflow config --explain spawn.tmux_binary`).

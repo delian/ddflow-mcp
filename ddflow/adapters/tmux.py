@@ -24,6 +24,9 @@ from .ports import port
 
 #: The commands that may start a server, and so take the scope prefix.
 STARTERS = frozenset({"new-session", "start-server"})
+#: What tmux says when the session (or its whole server) is not there: the one answer that means
+#: "ended", as against a timeout or a failure to run, which prove nothing about the session.
+GONE = ("can't find session", "no server running", "error connecting to", "no sessions")
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,11 @@ class TmuxResult:
     @property
     def ok(self) -> bool:
         return self.available and self.code == 0
+
+    @property
+    def gone(self) -> bool:
+        """tmux ran and said the session or server does not exist (not a timeout, not a failure)."""
+        return self.available and self.code == 1 and any(m in self.err.lower() for m in GONE)
 
 
 @port

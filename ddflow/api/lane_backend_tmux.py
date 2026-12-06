@@ -34,7 +34,6 @@ from . import lane_foreign_ids as LFI
 from . import spawn_run
 from ._base import _load
 
-TAIL_BYTES = 65536  #: the most of a lane's log a report or `logs` reads
 DEFAULT_TIMEOUT_S = 10.0
 
 
@@ -63,12 +62,17 @@ def _digits(text: str) -> int:
     return int(word) if word.isdigit() else 0
 
 
-def _log_tail(path: str, lines: int) -> str:
-    """The last ``lines`` lines of the lane's log, from at most TAIL_BYTES of it; "" if unreadable."""
-    try:
-        raw, _size = fsio.read_tail_nofollow(path, TAIL_BYTES)
-    except OSError:
+def _log_tail(path: str, lines: int, limit: int) -> str | None:
+    """The last ``lines`` lines of the lane's log, from at most ``limit`` bytes of it: "" when the
+    log does not exist yet, None when it exists but cannot be read (not the same as empty)."""
+    if limit <= 0:
         return ""
+    try:
+        raw, _size = fsio.read_tail_nofollow(path, limit)
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return None
     return "\n".join(raw.decode("utf-8", "replace").splitlines()[-lines:])
 
 
@@ -106,7 +110,8 @@ class TmuxBackend(B.BackendBase):
         recorded = LFI.lane_foreign_id(repo, lane["id"], "tmux", "target", target, agent=agent).ok
         lane["tmux"] = {"target": target, "foreign_id": recorded}
         got.data["text"] = (
-            f"{got.data.get('text', '')}\n  tmux: tmux -L {ctx.socket} attach -t ={lane['id']}"
+            f"{got.data.get('text', '')}\n  attach: {ctx.cfg.spawn.tmux_binary} -L {ctx.socket}"
+            f" attach -t ={lane['id']}"
         )
         return got
 
@@ -120,7 +125,10 @@ class TmuxBackend(B.BackendBase):
         )  # fmt: skip
         made = ctx.run(argv)
         if not made.ok:
-            return O.failed("spawn", f"tmux new-session failed: {made.err.strip() or made.code}")
+            gone = self._cleanup(ctx, session)
+            return O.failed(
+                "spawn", f"tmux new-session failed: {made.err.strip() or made.code}{gone}"
+            )
         try:
             Path(entry.log).touch(mode=0o600, exist_ok=True)
         except OSError:
@@ -128,10 +136,21 @@ class TmuxBackend(B.BackendBase):
         for step in (P.pipe_log(session, entry.log), P.release(session)):
             done = ctx.run(step)
             if not done.ok:
-                ctx.run(P.kill(session))
-                why = done.err.strip() or done.code
-                return O.failed("spawn", f"tmux {step[0]} failed, the session was killed: {why}")
+                left = self._cleanup(ctx, session)
+                return O.failed(
+                    "spawn", f"tmux {step[0]} failed: {done.err.strip() or done.code}{left}"
+                )
         return O.ok("spawn", pid=_digits(made.out), id="", session=session)
+
+    def _cleanup(self, ctx: _Ctx, session: str) -> str:
+        """Kill a half-started session and say honestly what is known: " (the session was killed)",
+        or the exact command that kills it when that could not be confirmed."""
+        if ctx.run(P.kill(session)).ok or ctx.run(P.has(session)).gone:
+            return " (no session is left)"
+        return (
+            f"; the session may still run, and the lane's item was released: "
+            f"{ctx.cfg.spawn.tmux_binary} -L {ctx.socket} kill-session -t ={session}"
+        )
 
     # -- steer --------------------------------------------------------------------------------
     def steer(self, repo: Any, lane: str, text: str, agent: str = "") -> O.Outcome:
@@ -146,6 +165,11 @@ class TmuxBackend(B.BackendBase):
         alive = ctx.run(P.has(session))
         if not alive.available:
             return _no("steer", f"tmux is not available: {alive.err}")
+        if not alive.ok and not alive.gone:
+            return O.failed(
+                "lane.steer",
+                f"tmux could not say whether lane {lane} lives: {alive.err.strip() or alive.code}",
+            )
         if not alive.ok:
             return O.refused("lane.steer", f"lane {lane} has no live tmux session", lane=lane)
         for step in (P.type_text(session, text), P.release(session)):
@@ -178,8 +202,16 @@ class TmuxBackend(B.BackendBase):
             source, text = "pane", "\n".join(P.tidy(cap.out).split("\n")[-lines:])
         elif not cap.available:
             return _no("report", f"tmux is not available: {cap.err}")
+        elif not cap.gone:
+            why = cap.err.strip() or cap.code
+            return O.failed("lane.report", f"tmux could not read lane {lane}'s pane: {why}")
         else:
-            source, text = "log", P.tidy(_log_tail(e.log, lines))
+            tail = _log_tail(e.log, lines, ctx.cfg.spawn.tmux_log_tail_bytes)
+            if tail is None:
+                return O.failed(
+                    "lane.report", f"the session ended and its log {e.log} cannot be read"
+                )
+            source, text = "log", P.tidy(tail)
         clean, masked = redact_secrets(text, ctx.cfg)
         return O.ok(
             "lane.report",
@@ -194,9 +226,10 @@ class TmuxBackend(B.BackendBase):
         if bad is not None or e is None:
             return bad if bad is not None else O.failed("lane.logs", f"no tmux lane {lane!r}")
         cfg = _load(repo, agent)[1]
-        clean, masked = redact_secrets(
-            P.tidy(_log_tail(e.log, max(1, cfg.spawn.tmux_capture_lines))), cfg
-        )
+        tail = _log_tail(e.log, max(1, cfg.spawn.tmux_capture_lines), cfg.spawn.tmux_log_tail_bytes)
+        if tail is None:
+            return O.failed("lane.logs", f"the log {e.log} cannot be read")
+        clean, masked = redact_secrets(P.tidy(tail), cfg)
         return O.ok(
             "lane.logs", text=clean or "(log is empty)", lane={"id": lane, "masked": masked}
         )
@@ -208,7 +241,9 @@ class TmuxBackend(B.BackendBase):
         if got.exit == O.OK or "gone:" not in (got.reason or ""):
             return got
         session = P.session_for(lane)
-        if session:  # the supervisor is gone: a session it left behind is not the lane's
+        if (
+            session
+        ):  # the supervisor is gone, so the pane has nothing left to run: clear the leftover
             ctx = self._ctx(repo, agent)
             if ctx.run(P.has(session)).ok and ctx.run(P.kill(session)).ok:
                 got.data["tmux_session_killed"] = True
@@ -224,7 +259,9 @@ class TmuxBackend(B.BackendBase):
         alive = ctx.run(P.has(session))
         info = {
             "target": P.handle(ctx.socket, session),
-            "alive": alive.ok if alive.available else None,
+            "alive": True
+            if alive.ok
+            else (False if alive.gone else None),  # None: tmux could not say
         }
         got.data["lane"]["tmux"] = info
         return got

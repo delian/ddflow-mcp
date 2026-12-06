@@ -6486,6 +6486,10 @@
       spawn.tmux_capture_lines = 200   [default]
           Most pane lines `report` reads back from a tmux lane (secrets masked),
           newest last. 0 reads none.
+      spawn.tmux_log_tail_bytes = 65536   [default]
+          Most bytes of a tmux lane's log `report` (once the session has ended) and
+          `logs` read, newest end: a longer log is cut at the start, so a bigger value
+          keeps more of a long lane and costs more tokens. 0 reads none.
       spawn.tmux_timeout_s = 10.0   [default]
           Seconds one tmux command may take before it is stopped and the verb answers
           failed. 0 or less uses 10.

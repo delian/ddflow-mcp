@@ -72,8 +72,8 @@ def test_the_pane_command_waits_for_the_log_pipe_before_it_runs_the_lane():
 
 @pytest.mark.parametrize(
     "text, ok",
-    [("hello there", True), ("tab\tok", True), ("", False), ("   ", False), ("a\nb", False),
-     ("a\rb", False), ("esc\x1b[A", False), ("nul\x00", False), ("x" * 13, False)],
+    [("hello there", True), ("tab\tok", False), ("", False), ("   ", False), ("a\nb", False),
+     ("a\rb", False), ("esc\x1b[A", False), ("nul\x00", False), ("a\tb", False), ("\ud800", False), ("x" * 13, False)],
 )  # fmt: skip
 def test_steer_text_is_one_printable_bounded_line(text, ok):
     assert (P.steer_problem(text, 12) == "") is ok
@@ -301,3 +301,93 @@ def test_the_tmux_backend_is_a_registry_entry_with_every_verb():
     be = B.backend_for("tmux")
     assert not isinstance(be, O.Outcome) and be.verbs == frozenset(B.VERBS)
     assert "tmux" in B.backends() and "spawn" in B.backends()
+
+
+# -- honest failures (review round 1) -------------------------------------------------------------
+def _failing(fake, verb, result):
+    real = fake.run
+
+    def run(socket, args, *, timeout_s):
+        return result if args[0] == verb else real(socket, args, timeout_s=timeout_s)
+
+    fake.run = run
+
+
+def test_a_tmux_timeout_is_not_read_as_the_lane_having_ended(world):
+    repo, fake, be, sock, log = world
+    log.write_text("stale\n")
+    _open(fake, sock)
+    _failing(fake, "capture-pane", LBT.TmuxResult(124, err="tmux timed out"))
+    got = be.report(repo, LANE)
+    assert (
+        got.exit == O.FAIL and "could not read" in got.reason
+    )  # not the stale log, not alive=False
+    _failing(fake, "has-session", LBT.TmuxResult(124, err="tmux timed out"))
+    steer = be.steer(repo, LANE, "hi")
+    assert steer.exit == O.FAIL and "could not say" in steer.reason
+
+
+def test_status_says_unknown_not_dead_when_tmux_could_not_answer(world, monkeypatch):
+    repo, fake, be, _sock, _ = world
+    monkeypatch.setattr(spawn_run, "status", lambda r, lane, agent="": O.ok("s", lane={"id": lane}))
+    _failing(fake, "has-session", LBT.TmuxResult(124, err="tmux timed out"))
+    assert be.status(repo, LANE).data["lane"]["tmux"]["alive"] is None
+
+
+def test_an_unreadable_log_is_a_failure_not_an_empty_report(world, tmp_path):
+    repo, _fake, be, _sock, log = world
+    log.mkdir()  # exists, but is no file
+    assert be.report(repo, LANE).exit == O.FAIL
+    assert be.logs(repo, LANE).exit == O.FAIL
+
+
+def test_a_log_that_does_not_exist_yet_is_empty_not_an_error(world):
+    repo, _fake, be, _sock, _log = world
+    got = be.logs(repo, LANE)
+    assert got.exit == O.OK and "empty" in got.data["text"]
+
+
+def test_the_log_tail_is_bounded_by_its_knob(world):
+    _repo, _fake, _be, _sock, log = world
+    log.write_text("".join(f"row{i:04d}\n" for i in range(2000)))
+    assert Config().spawn.tmux_log_tail_bytes == 65536
+    text = LBT._log_tail(str(log), 10_000, 90)
+    assert text.splitlines()[-1] == "row1999" and len(text) <= 90
+    assert LBT._log_tail(str(log), 10, 0) == ""
+
+
+def test_a_launch_that_cannot_clean_up_says_the_session_may_still_run(world, monkeypatch):
+    repo, fake, be, _sock, _ = world
+    _engine(monkeypatch, repo, [])
+    _failing(fake, "pipe-pane", LBT.TmuxResult(1, err="boom"))
+    real = fake.run
+
+    def run(socket, args, *, timeout_s):
+        if args[0] in ("kill-session", "has-session"):
+            return LBT.TmuxResult(124, err="tmux timed out")
+        return real(socket, args, timeout_s=timeout_s)
+
+    fake.run = run
+    got = be.start(repo, template="t", item="X")
+    assert (
+        got.exit == O.FAIL
+        and "may still run" in got.reason
+        and "kill-session -t =lane-new" in got.reason
+    )
+
+
+def test_the_attach_hint_names_the_configured_program(world, monkeypatch):
+    repo, _fake, be, sock, _ = world
+    _engine(monkeypatch, repo, [])
+    got = be.start(repo, template="t", item="X")
+    assert f"attach: tmux -L {sock} attach -t =lane-new" in got.data["text"]
+
+
+def test_a_gone_session_is_told_from_a_failure_to_run():
+    from ddflow.adapters.tmux import TmuxResult
+
+    assert TmuxResult(1, err="can't find session: x").gone
+    assert TmuxResult(1, err="no server running on /tmp/x").gone
+    assert not TmuxResult(124, err="tmux timed out").gone
+    assert not TmuxResult(127, err="no server running", available=False).gone
+    assert not TmuxResult(1, err="duplicate session: x").gone

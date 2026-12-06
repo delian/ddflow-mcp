@@ -114,7 +114,7 @@ class SpawnConfig:
     tmux_socket_prefix: str = knob(
         "ddflow",
         doc="The start of the private tmux socket name (`<prefix>-<8 hex of the project path>`): one server per project, named so a person can find it with `tmux -L <name> ls`. 1 to 24 characters of a-z, 0-9, dash and underscore; anything else reads as `ddflow`.",
-        check=lambda v: "" if isinstance(v, str) and v else "a non-empty socket name prefix",
+        check=lambda v: "" if isinstance(v, str) else "a socket name prefix (text)",
     )
     tmux_columns: int = knob(
         200,
@@ -136,10 +136,17 @@ class SpawnConfig:
         doc="Most pane lines `report` reads back from a tmux lane (secrets masked), newest last. 0 reads none.",
         check=_whole,
     )
+    tmux_log_tail_bytes: int = knob(
+        65536,
+        doc="Most bytes of a tmux lane's log `report` (once the session has ended) and `logs` read, newest end: a longer log is cut at the start, so a bigger value keeps more of a long lane and costs more tokens. 0 reads none.",
+        check=_whole,
+    )
     tmux_timeout_s: float = knob(
         10.0,
         doc="Seconds one tmux command may take before it is stopped and the verb answers failed. 0 or less uses 10.",
-        check=_usd,
+        check=lambda v: (
+            "" if isinstance(v, (int, float)) and not isinstance(v, bool) else "a number of seconds"
+        ),
     )
     max_depth: int = knob(
         1,

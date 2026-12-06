@@ -84,15 +84,19 @@ def kill(session: str) -> list[str]:
 
 def steer_problem(text: str, max_bytes: int) -> str:
     """Why ``text`` may not be typed into a pane ("" when it may): one printable line, bounded.
-    A control character or a newline would be a key press, not text."""
+    A control character (a tab included) or a newline would be a key press, not text."""
     if not text.strip():
         return "give the text to type into the lane"
-    if len(text.encode()) > max_bytes:
+    try:
+        size = len(text.encode())
+    except UnicodeEncodeError:
+        return "the text is not valid UTF-8 (an unpaired surrogate cannot be typed)"
+    if size > max_bytes:
         return f"the text is over {max_bytes} bytes (spawn.tmux_steer_max_bytes)"
     if "\n" in text or "\r" in text:
         return "give one line: a newline would submit part of it as a separate key press"
-    if any(not c.isprintable() and c != "\t" for c in text):
-        return "the text holds a control character, which tmux would read as a key"
+    if any(not c.isprintable() for c in text):
+        return "the text holds a control character or a tab, which the pane would read as a key"
     return ""
 
 
