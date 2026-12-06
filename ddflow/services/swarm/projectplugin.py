@@ -200,44 +200,33 @@ def _noted(harness: str, action: str, note: str) -> str:
     return f"{what} -- {note.strip()}" if note.strip() else what
 
 
-def grant(
-    log: Any,
-    harness: str,
-    *,
-    requested_agent: str = "",
-    proxy: dict[str, Any] | None = None,
-    note: str = "",
+def _record(
+    log: Any, harness: str, at: str, action: str, who: str, proxy: dict | None, note: str
 ) -> approval.Approval:
-    """A person consents to the current template; the proxy stamp relays their decision."""
+    """The one writer of a consent row: a person's grant at ``at`` (a digest or ``REVOKED``)."""
     _plugin_harness(harness)
     return approval.grant(
         log,
         consent_subject(harness),
-        digest(),
-        note=_noted(harness, "consent to", note),
-        requested_agent=requested_agent,
+        at,
+        note=_noted(harness, action, note),
+        requested_agent=who,
         proxy=proxy,
     )
+
+
+def grant(
+    log: Any, harness: str, *, requested_agent: str = "", proxy=None, note: str = ""
+) -> approval.Approval:
+    """A person consents to the current template; the proxy stamp relays their decision."""
+    return _record(log, harness, digest(), "consent to", requested_agent, proxy, note)
 
 
 def revoke(
-    log: Any,
-    harness: str,
-    *,
-    requested_agent: str = "",
-    proxy: dict[str, Any] | None = None,
-    note: str = "",
+    log: Any, harness: str, *, requested_agent: str = "", proxy=None, note: str = ""
 ) -> approval.Approval:
     """A person withdraws the consent; the latest grant decides at the next install."""
-    _plugin_harness(harness)
-    return approval.grant(
-        log,
-        consent_subject(harness),
-        REVOKED,
-        note=_noted(harness, "revoke", note),
-        requested_agent=requested_agent,
-        proxy=proxy,
-    )
+    return _record(log, harness, REVOKED, "revoke", requested_agent, proxy, note)
 
 
 def missing_consent(harness: str, state: Any) -> str:
