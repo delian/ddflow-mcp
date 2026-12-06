@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, fields, is_dataclass
 from pathlib import Path
@@ -53,10 +52,9 @@ def remember(
     repo: Path, item: str, head: str, tip: str, red: Sequence[str], context: str, proof: Proof
 ) -> None:
     try:
-        runs = fsio.ensure_ignored_dir(
-            Path(repo) / _RUNS, comment="gate run output logs: machine-local, never committed"
+        fsio.ensure_ignored_dir(
+            _path(repo, item).parent, comment="red-proof memo: machine-local, never committed"
         )
-        (runs / item).mkdir(exist_ok=True)
         text = json.dumps({"key": _key(head, tip, red, context), "proof": proof.evidence()})
         fsio.replace_text(_path(repo, item), text, fsync=False)
     except (OSError, TypeError, ValueError):
@@ -75,6 +73,8 @@ def prove_once(
 ) -> Proof:
     """The remembered proof for these inputs (``context``: everything else the run depends on:
     the configuration, the test command and the red digests), else ``run()``, remembered unless it could not run."""
+    if not context:
+        return run()
     if (found := recall(repo, item, head, tip, red, context)) is not None:
         return found
     proof = run()
@@ -97,9 +97,9 @@ def _plain(value: object) -> object:
 
 def run_context(cfg: object, gate: object, digests: object) -> str:
     """A fingerprint of what a proof depends on besides the head, tip and red ids. One that cannot
-    be made the same in every process is unique, so the memo misses instead of going stale."""
+    be made the same in every process is "", which switches the memo off for that run."""
     try:
         text = json.dumps([cfg, gate, digests], sort_keys=True, default=_plain)
     except (TypeError, ValueError):
-        return f"unstable-{uuid.uuid4().hex}"
+        return ""
     return hashlib.sha256(text.encode()).hexdigest()

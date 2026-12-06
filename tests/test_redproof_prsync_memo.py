@@ -14,6 +14,7 @@ import pytest
 from ddflow.config import Config
 from ddflow.services import mainwatch as MW
 from ddflow.services import red_proof as RP
+from ddflow.services import red_proof_memo as M
 
 HEAD = "c" * 40
 TIP = "a" * 40
@@ -114,4 +115,14 @@ def test_the_fingerprint_is_the_same_in_every_process(tmp_path: Path) -> None:
         ).stdout
         for seed in ("1", "2", "3")
     }
-    assert len(seen) == 1 and not seen.pop().startswith("unstable")
+    assert len(seen) == 1 and seen.pop().strip() != ""
+
+
+def test_a_fingerprint_that_cannot_be_made_stable_switches_the_memo_off(
+    calls, monkeypatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(RP, "run_context", lambda *a: "")
+    _ask(tmp_path)
+    _ask(tmp_path)
+    assert len(calls) == 2
+    assert M.run_context(object(), None, {}) == ""
