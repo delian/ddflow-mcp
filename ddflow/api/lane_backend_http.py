@@ -50,11 +50,21 @@ class HttpSessionBackend(B.BackendBase):
             raise _Stop(
                 self._unavailable(verb, "lanes.http_url is not set (the agent server's address)")
             )
+        if H.has_userinfo(lc.http_url):
+            raise _Stop(
+                O.refused(
+                    f"lane.{verb}",
+                    "lanes.http_url carries credentials in the address; remove them and use "
+                    "lanes.http_user with lanes.http_password_env",
+                    backend=self.name,
+                )
+            )
         if not lc.http_allow_remote and not H.loopback_endpoint(lc.http_url):
             raise _Stop(
                 O.refused(
                     f"lane.{verb}",
-                    f"{lc.http_url} is not a loopback address; set lanes.http_allow_remote",
+                    f"{H.server_label(lc.http_url) or 'the server'} is not a loopback address; "
+                    "set lanes.http_allow_remote",
                     backend=self.name,
                 )
             )
@@ -100,7 +110,9 @@ class HttpSessionBackend(B.BackendBase):
         except H.HttpError as exc:
             raise _Stop(
                 self._unavailable(
-                    verb, f"server {lc.http_url} did not answer: {exc.kind}", error_kind=exc.kind
+                    verb,
+                    f"server {H.server_label(lc.http_url)} did not answer: {exc.kind}",
+                    error_kind=exc.kind,
                 )
             ) from exc
 
@@ -241,7 +253,8 @@ class HttpSessionBackend(B.BackendBase):
             except _Stop as stop:
                 if stop.out.data.get("error_kind") == "timeout":
                     return self._unavailable(
-                        "logs", f"no events from {lc.http_url} within {lc.http_timeout_s}s"
+                        "logs",
+                        f"no events from {H.server_label(lc.http_url)} within {lc.http_timeout_s}s",
                     )
                 raise
             events = HS.for_session(HS.parse_sse(resp.body.decode("utf-8", "replace")), session)

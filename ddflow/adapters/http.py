@@ -172,6 +172,26 @@ def endpoint_address(url: str) -> tuple[str, int]:
     return endpoint.hostname or "", port
 
 
+def has_userinfo(url: str) -> bool:
+    """``True`` when ``url`` carries ``user[:password]@`` in its authority: a secret that belongs
+    in a credential setting, never in an address that is logged, echoed or stored."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    return "@" in parts.netloc
+
+
+def server_label(url: str) -> str:
+    """``host:port`` of ``url`` and nothing else (no userinfo, path or query): how an outcome or a
+    log line names a server. "" when ``url`` is not a valid address."""
+    try:
+        host, port = endpoint_address(url)
+    except ValueError:
+        return ""
+    return f"{host}:{port}" if host else ""
+
+
 def require_http_url(url: str) -> None:
     """Raise `HttpSchemeError` unless ``url`` is http(s): `urlopen` follows `file:` too, and
     an address from a config file must never read a local file (bandit B310)."""
