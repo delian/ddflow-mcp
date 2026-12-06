@@ -517,6 +517,15 @@ def test_legacy_or_wrong_pause_proof_cannot_authorize_warm_cache(repo):
     digests[name] = "0" * len(digests[name])
     FS.atomic_write(marker_path, json.dumps({**valid, "proof": {**valid["proof"], "digests": digests}}))
     assert dispatch_api._pause_state(log) is None
-    legacy = {key: value for key, value in valid.items() if key != "transition"}
+    current_marks = dispatch_api._shard_mark(log)
+    legacy = {
+        key: value
+        for key, value in {
+            **valid,
+            "mark": current_marks,
+            "proof": dispatch_api._make_pause_proof(log, current_marks),
+        }.items()
+        if key != "transition"
+    }
     FS.atomic_write(marker_path, json.dumps(legacy))
     assert dispatch_api._pause_state(log) is None
