@@ -253,15 +253,16 @@ def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome 
         return None
     names = [p.name for p in rep.stale] if rep is not None and not rep.problem else []
     held = PRM.read(repo, cfg) if names else None
-    if held is not None and held.sha == W.rev(repo, wt.base):
+    if held is not None:  # a live refresh owner's list is main's, whichever commit it saw
         names = [n for n in names if n not in held.stale]
     if not names:
         return None
     return O.refused(
         "worktree.merged",
         f"pins STALE in {wt.branch} merged with {wt.base}: {', '.join(names)}. Re-record them "
-        "with `ddflow pins regenerate` (an agent: `--approval request`), commit, and merge "
-        "again; nothing was merged. ([merge].stale_pins = warn lands it and only says so.)",
+        "with `ddflow pins regenerate` (an agent: `--approval request`; merge the base into the "
+        "branch first when the drift is the base's), commit, and merge again; nothing was "
+        "merged. ([merge].stale_pins = warn lands it and only says so.)",
         id=item,
         stale_pins=names,
     )
