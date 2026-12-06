@@ -17,6 +17,7 @@ from ..services import approval as AP
 from ..services import coordinator_view as CV
 from ..services import fleet as FR
 from ..services import flowstate as FL
+from ..services import harnessreg as HR
 from ..services import lanes as LN
 from ..services import suitelock as SL
 from ..services.approvals import consume as CN
@@ -38,6 +39,7 @@ from .lanes_pty import lanes_pty
 from .lifecycle.planning import plan_for
 from .reporting.waitcycles import wait_moves, wait_report
 from .resume_lanes import resume_plan
+from .setup import hooks_plugin as HP
 
 #: Every view `lanes()` answers (the declared surface lists all but `lease`, an internal one).
 VIEWS = (
@@ -220,9 +222,6 @@ def _login_consent(
 def _project_data(harness: str, cfg) -> str:
     """The rendered data of the project plugin for the consent preview; "" for a harness with no
     plugin (the canonical request then refuses it by name)."""
-    from ..services import harnessreg as HR
-    from .setup import hooks_plugin as HP
-
     h = HR.get(harness)
     if h is None or h.hooks is None or h.hooks.style != "plugin":
         return ""
