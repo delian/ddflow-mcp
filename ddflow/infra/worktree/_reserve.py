@@ -86,5 +86,7 @@ def _drop_unlocked(common: Path, admin: Path) -> str:
     try:
         fsio.rmtree_owned(held, ignore_errors=False)
     except (OSError, ValueError) as exc:
+        with contextlib.suppress(OSError):  # leave it where a retry finds it, not stranded
+            os.rename(held, admin)
         return f"its registration {admin} could not be removed: {exc}"
     return ""

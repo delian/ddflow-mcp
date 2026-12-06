@@ -40,3 +40,16 @@ def test_a_lock_taken_while_the_registration_is_removed_is_not_lost(repo, monkey
     listed = git_raw(repo, "worktree", "list", "--porcelain")
     assert locked, "the entry was never removed"
     assert locked[0] != 0 or str(tree) in listed, "a successful lock vanished with its entry"
+
+
+def test_a_failed_removal_leaves_the_entry_where_a_retry_finds_it(repo, monkeypatch):
+    tree = repo.parent / "stuck-tree"
+    _git(repo, "worktree", "add", "-q", str(tree), "-b", "stuck-work")
+    shutil.rmtree(tree)
+
+    def refuse(path, **kw):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(R.fsio, "rmtree_owned", refuse)
+    assert "could not be removed" in R.forget_registration(repo, tree)
+    assert str(tree) in git_raw(repo, "worktree", "list", "--porcelain")
