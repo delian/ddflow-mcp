@@ -354,7 +354,7 @@ def command_verdict(
     that can only throw on exit 2 (B-hook-deny-plugin-kilo-opencode)."""
     if not isinstance(payload, dict):
         return 0, ""
-    tool = str(payload.get("tool_name") or payload.get("tool") or "")
+    tool = str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
     command = tool_args(payload).get("command")
     if tool.lower() not in shell_tools() or not isinstance(command, str):
         return 0, ""

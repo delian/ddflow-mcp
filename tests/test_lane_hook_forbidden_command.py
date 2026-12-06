@@ -77,3 +77,10 @@ def test_a_refusal_is_recorded_as_a_session_note_and_a_log_failure_still_refuses
 
     monkeypatch.setattr(FB, "record", boom)
     assert run(tmp_path, monkeypatch, capsys, payload)[0] == CK.REFUSE
+
+
+def test_a_camel_case_payload_shape_is_judged_too(tmp_path, monkeypatch, capsys):
+    shape = {"toolName": "bash", "toolArgs": {"command": "git push"}, "cwd": str(tmp_path)}
+    assert run(tmp_path, monkeypatch, capsys, shape)[0] == CK.REFUSE
+    ok = {"toolName": "bash", "toolArgs": {"command": "ls"}, "cwd": str(tmp_path)}
+    assert run(tmp_path, monkeypatch, capsys, ok)[0] == 0
