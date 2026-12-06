@@ -564,3 +564,12 @@ def test_a_timeout_on_the_text_call_says_the_delivery_is_unknown(world):
     _failing(fake, "send-keys", LBT.TmuxResult(124, err="tmux timed out"))
     got = be.steer(repo, LANE, "go")
     assert got.exit == O.FAIL and "may already be typed" in got.reason
+
+
+def test_a_cut_that_lands_on_a_line_start_keeps_that_whole_line(world):
+    _repo, _fake, _be, _sock, log = world
+    log.write_text("old\nlast line\n")
+    assert LBT._log_tail(str(log), 50, 10) == "last line"  # the window is exactly the last line
+    assert (
+        LBT._log_tail(str(log), 50, 9) == ""
+    )  # one byte less cuts it mid-line: dropped, not shown

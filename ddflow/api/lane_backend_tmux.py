@@ -79,14 +79,18 @@ def _log_tail(path: str, lines: int, limit: int) -> str | None:
     if limit <= 0:
         return ""
     try:
-        raw, size = fsio.read_tail_nofollow(path, limit)
+        raw, size = fsio.read_tail_nofollow(
+            path, limit + 1
+        )  # one byte of context before the window
     except FileNotFoundError:
         return ""
     except OSError:
         return None
-    if size > len(raw):  # cut mid-line: a fragment could hide the start of a secret from the masker
-        _head, nl, rest = raw.partition(b"\n")
-        raw = rest if nl else b""
+    if size > limit:  # cut: keep from a line start, never a fragment a masker could not recognise
+        before, raw = raw[:1], raw[1:]
+        if before != b"\n":
+            _head, nl, raw = raw.partition(b"\n")
+            raw = raw if nl else b""
     return "\n".join(_last(raw.decode("utf-8", "replace").splitlines(), lines))
 
 
