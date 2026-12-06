@@ -255,5 +255,5 @@ def test_a_changed_offender_line_is_new_on_the_whole_repr_path_as_on_the_multili
 
 def test_a_whole_repr_holding_an_ellipsis_is_never_read_as_whole():
     """pytest's own cut sits inside an item and looks the same, so it proves nothing."""
-    base = {TID: "AssertionError: r:\\npkg/a...b.cpp is 9 bytes\\npkg/c.cpp is 9 bytes".replace("\\\\n", "\\n")}
+    base = {TID: "AssertionError: r:\npkg/a...b.cpp is 9 bytes\npkg/c.cpp is 9 bytes"}
     assert BR._differs(TID, {TID: "assert not ['pkg/a...b.cpp is 9 bytes']"}, base)
