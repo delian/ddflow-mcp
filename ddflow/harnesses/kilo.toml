@@ -158,9 +158,9 @@ s = "verified"
 src = "probe: kilo run --help"
 d = "2026-12-06"
 ver = "7.8.40"
-probe = "two kilo run --format json calls (2026-12-06): a Gateway model (401, exit 1) and the local elmkimi/moonshotai/Kimi-K3.1-Pro (exit 0)"
-by = "one approved headless probe, lane-kilo-first"
-note = "Read live on 7.8.40. SUCCESS run (exit 0, 15 s): step_start, tool_use (part.tool write, part.state.status completed, input.filePath, output), step_finish (part.reason tool-calls, part.tokens.total per step, part.cost 0, part.metrics.generation), step_start, tool_use read, step_finish, step_start, text (part.text), step_finish (reason stop). sessionID is top level on every event. ERROR run: exit 1, one error event (error.data.message, statusCode 401 when the Gateway login lapsed). Recordings: tests/fixtures/harness/kilo-run-json-stream.jsonl and kilo-run-json-error.jsonl. The STREAM_RULES in services/lanes/opencode.py map both unchanged (tests/test_kilo_run_stream.py)"
+probe = "kilo run --help"
+by = "read-only probe, lane-xa-headless-facts; stream lines read by two model-backed runs, lane-kilo-first"
+note = "Read live on 7.8.40 by two model-backed kilo run --format json calls (2026-12-06; the verified flag itself is re-read by the read-only probe). SUCCESS run (exit 0, 15 s): step_start, tool_use (part.tool write, part.state.status completed, input.filePath, output), step_finish (part.reason tool-calls, part.tokens.total per step, part.cost 0, part.metrics.generation), step_start, tool_use read, step_finish, step_start, text (part.text), step_finish (reason stop). sessionID is top level on every event. ERROR run: exit 1, one error event (error.data.message, statusCode 401 when the Gateway login lapsed). Recordings: tests/fixtures/harness/kilo-run-json-stream.jsonl and kilo-run-json-error.jsonl. The STREAM_RULES in services/lanes/opencode.py map both unchanged (tests/test_kilo_run_stream.py)"
 
 [facts."headless.resume_flag"]
 s = "verified"
