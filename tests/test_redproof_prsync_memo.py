@@ -1,0 +1,77 @@
+"""B-redproof-prsync-reruns: a request held on a red base is not re-proved at every `pr sync`
+while the head and the base tip are the same; a new head or tip, or a run that could not be
+made, is run again."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from ddflow.config import Config
+from ddflow.services import mainwatch as MW
+from ddflow.services import red_proof as RP
+
+HEAD = "c" * 40
+TIP = "a" * 40
+RED = ("tests/test_red.py::test_red",)
+
+
+class _Calls(list):
+    outcome: dict
+
+
+@pytest.fixture
+def calls(monkeypatch, tmp_path: Path) -> _Calls:
+    ran = _Calls()
+    state = MW.MainState(state="red", head=TIP, branch="main", failing=RED)
+    monkeypatch.setattr(RP.MW, "current", lambda *a, **k: state)
+    monkeypatch.setattr(RP.MW, "red_digests", lambda *a, **k: {})
+    monkeypatch.setattr(RP.MW, "fixes_main", lambda *a, **k: False)
+    monkeypatch.setattr(RP.MW, "merge_verdict", lambda cfg, st, item, proof=None: ("", ""))
+    outcome = {"result": RP.PASSED}
+
+    def prove(repo, cfg, *, source_sha, target_sha, **kw):
+        ran.append((source_sha, target_sha))
+        return RP.Proof(source_sha, target_sha, outcome["result"], tests=("t.py::a",))
+
+    monkeypatch.setattr(RP, "prove", prove)
+    ran.outcome = outcome
+    return ran
+
+
+def _ask(tmp_path: Path, head: str = HEAD, tip: str = TIP):
+    cfg = Config()
+    cfg.merge.when_main_red = "promiscuous"
+    return RP.forge_merge_hold(
+        tmp_path,
+        cfg,
+        None,
+        "T1",
+        base="main",
+        head_sha=head,
+        tip=lambda: tip,
+        queued=lambda: False,
+    )
+
+
+def test_the_same_head_and_base_tip_is_proved_once(calls, tmp_path: Path) -> None:
+    held1, proof1 = _ask(tmp_path)
+    held2, proof2 = _ask(tmp_path)
+    assert not held1 and not held2
+    assert len(calls) == 1
+    assert proof2 == proof1
+
+
+def test_a_new_head_or_a_new_tip_is_proved_again(calls, tmp_path: Path) -> None:
+    _ask(tmp_path)
+    _ask(tmp_path, head="d" * 40)
+    _ask(tmp_path, tip="b" * 40)
+    assert len(calls) == 3
+
+
+def test_a_run_that_could_not_be_made_is_not_remembered(calls, tmp_path: Path) -> None:
+    calls.outcome["result"] = RP.UNAVAILABLE
+    _ask(tmp_path)
+    _ask(tmp_path)
+    assert len(calls) == 2

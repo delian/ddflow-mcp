@@ -59,6 +59,7 @@ from .red_proof_exec import (  # noqa: F401  (re-exported: the proof's helpers k
     _stopped,
     _summary,
 )
+from .red_proof_memo import prove_once
 
 UNAVAILABLE = "unavailable"
 #: No bounded set of tests could be named for the change, so nothing was run.
@@ -685,14 +686,22 @@ def forge_merge_hold(
             else f"{base} is red and whether it has a merge queue cannot be asked {mode}"
         ), None
     # Only what is red on the tip that would be landed on may fail: the local base's reds are not.
-    proof = prove(
+    proof = prove_once(
         repo,
-        cfg,
-        source_sha=head_sha,
-        target_sha=before,
-        red_ids=remote.failing,
-        red_digests=MW.red_digests(repo, cfg, remote),
-        **run,
+        item,
+        head_sha,
+        before,
+        remote.failing,
+        UNAVAILABLE,
+        lambda: prove(
+            repo,
+            cfg,
+            source_sha=head_sha,
+            target_sha=before,
+            red_ids=remote.failing,
+            red_digests=MW.red_digests(repo, cfg, remote),
+            **run,
+        ),
     )
     refusal = MW.merge_verdict(cfg, state, item, proof=proof)[0]
     if not refusal and proof.result == DEFERRED:  # the forge's merge records no deferral
