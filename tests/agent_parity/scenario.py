@@ -114,9 +114,9 @@ def step_quota(proj, worker):
     proj.templates((worker, worker))
     lane = proj.start(worker, MASTER)
     try:
-        proj.wait_state(lane, "ended", "failed", "gone", s=20)
+        proj.wait_state(lane, "ended", "failed", "gone", s=1)  # scaled: ~24 s
     except AssertionError:  # still running: the stream's usage never crossed the USD cap
-        usage = [e for e in proj.status(lane)["events"] if e["event"] == "usage"]
+        usage = [e for e in proj.status(lane)["events"] if e["event"] in ("usage", "settled")]
         proj.spawn("stop", lane)
         if usage and not any("cost" in e["fields"] for e in usage):
             return P.NOT_RUN, "the stream reports tokens only, no USD: no budget stop to play"
