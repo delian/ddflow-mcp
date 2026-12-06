@@ -2813,6 +2813,12 @@
           `ddflow harness record` keeps an MCP reply in session/mcp.json up to this
           many bytes, after redaction. A longer reply is replaced by `_truncated` with
           its size and this cap, so a fixture never reads as complete when it is not.
+      hooks.plugin_timeout_s = 60   [default]
+          Seconds the project plugin ddflow writes for a plugin-style harness (a
+          descriptor with `[hooks] style = "plugin"`) waits for one `ddflow hooks run`
+          before it gives up and lets the turn go on (the hook fails open). The value
+          is written into the plugin file by `ddflow hooks install --harness <id>`, so
+          a change takes effect at the next install.
       hooks.refresh_on_upgrade = 'propose'   [default]
           Whether `ddflow upgrade` refreshes the managed harness hooks
           (`.claude/settings.json`, `.gemini/settings.json`): a hook the descriptor
@@ -6536,6 +6542,40 @@
           `spawn.keep_ended`): a caller at the cap is refused, every start has the
           caller's identity in its claim. 0 (the default) sets no cap. The start gate
           for bots: only operator-approved templates start at all.
+      spawn.tmux_binary = 'tmux'   [default]
+          The tmux program the `tmux` lane backend runs (a name on PATH or a path). It
+          always names a private socket (`-L`), so it never touches a person's own
+          tmux server. A missing program makes every tmux verb answer `unavailable`,
+          never a pass.
+      spawn.tmux_scope = []   [default]
+          An argv prefix put before the command that may START the tmux server (`new-
+          session`), so the server leaves the lane's own process group: a server
+          started from a lane shell dies with it. [] (the default) runs tmux directly;
+          a site on systemd may set `["systemd-run", "--user", "--scope"]`. The words
+          are run as given: only a person sets this.
+      spawn.tmux_socket_prefix = 'ddflow'   [default]
+          The start of the private tmux socket name (`<prefix>-<8 hex of the project
+          path>`): one server per project, named so a person can find it with `tmux -L
+          <name> ls`. 1 to 24 characters of a-z, 0-9, dash and underscore; anything
+          else reads as `ddflow`.
+      spawn.tmux_columns = 200   [default]
+          Width in columns of a tmux lane's pane: what `capture-pane` wraps at, so a
+          wider pane keeps long tool lines whole. 0 uses 200.
+      spawn.tmux_rows = 50   [default]
+          Height in rows of a tmux lane's pane. 0 uses 50.
+      spawn.tmux_steer_max_bytes = 4000   [default]
+          Most bytes one `steer` may type into a tmux lane's pane (one printable line;
+          a newline or a control character is refused). 0 refuses every steer.
+      spawn.tmux_capture_lines = 200   [default]
+          Most pane lines `report` reads back from a tmux lane (secrets masked),
+          newest last. 0 reads none.
+      spawn.tmux_log_tail_bytes = 65536   [default]
+          Most bytes of a tmux lane's log `report` (once the session has ended) and
+          `logs` read, newest end: a longer log is cut at the start, so a bigger value
+          keeps more of a long lane and costs more tokens. 0 reads none.
+      spawn.tmux_timeout_s = 10.0   [default]
+          Seconds one tmux command may take before it is stopped and the verb answers
+          failed. 0 or less uses 10; more than a day (86400) is refused.
       spawn.max_depth = 1   [default]
           Deepest chain of spawns: a caller that is itself a worker at this depth may
           not spawn another (1: a worker never spawns). The plan refuses when the
