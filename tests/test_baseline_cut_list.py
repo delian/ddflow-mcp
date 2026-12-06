@@ -296,3 +296,24 @@ def test_an_entry_measured_by_the_current_code_is_not_measured_again_for_a_stale
 
 def test_an_entry_from_before_detail_extraction_is_still_measured_again(tmp_path, monkeypatch):
     assert _remeasures(tmp_path, monkeypatch, stamped=False)
+
+
+def test_a_legacy_entry_is_measured_once_then_stamped_and_left_alone(tmp_path, monkeypatch):
+    """Roborev 7065/review: the write side too: the measurement stores the marker, the next run skips."""
+    monkeypatch.setattr(BR.W, "rev", lambda *_: "base")
+    gate = SimpleNamespace(command="pytest")
+    path = BL._path(tmp_path, "base", gate.command)
+    path.parent.mkdir(parents=True)
+    legacy = {TID: [True, BL.CLOCK.wall(), _CUT, "whole"]}
+    path.write_text(json.dumps({"sha": "base", "ids": legacy}))
+    ran: list[int] = []
+
+    def measure(*_a, **_k):  # what the real `_run_chunks` does: measure, then `cache_store`
+        ran.append(1)
+        BL.cache_store(tmp_path, "base", {TID: True}, 3600, gate.command, {TID: _CUT})
+        return "not run"
+
+    monkeypatch.setattr(BR, "_run_chunks", measure)
+    for _ in range(3):
+        BR.on_base(tmp_path, "main", gate, [TID], None, ttl_s=3600, before=_BRANCH)
+    assert len(ran) == 1
