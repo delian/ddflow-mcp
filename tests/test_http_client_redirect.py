@@ -42,14 +42,20 @@ def two_servers():
 
     class Redirector(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path == "/same-origin-landed":
+                seen.append({"auth": None, "cookie": None, "proxy": None, "path": self.path})
+                self.send_response(200)
+                self.end_headers()
+                return
             self.send_response(307)
             self.send_header("Location", where)
             self.end_headers()
 
         def do_POST(self):
             self.rfile.read(int(self.headers.get("Content-Length", 0)))
-            self.send_response(302)  # urllib would replay this POST as a bodiless GET
-            self.send_header("Location", where)
+            # same origin: urllib would replay this POST as a bodiless GET
+            self.send_response(302)
+            self.send_header("Location", "/same-origin-landed")
             self.end_headers()
 
         def log_message(self, *a):
