@@ -116,7 +116,9 @@ def step_quota(proj, worker):
     assert [e["class"] for e in proj.ended(lane)] == ["budget_stopped"], proj.ended(lane)
     code, _got, raw = proj.spawn("resume", lane)
     if code != 0:
-        return P.NOT_RUN, f"budget stop played; resume refused: {raw[:160]}"
+        # a descriptor that names no resume flag cannot resume headless: documented, not a failure
+        assert "no_resume_flag" in raw, f"resume refused unexpectedly: {raw[:200]}"
+        return P.NOT_RUN, "budget stop played; the descriptor names no resume flag"
     FA.set_mode(proj.rec, worker, "ok")
     st = proj.wait_state(lane, "ended", "failed", "gone", s=60)
     assert st["state"] == "ended" and st["resumes"] >= 1, st

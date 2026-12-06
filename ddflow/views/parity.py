@@ -133,7 +133,7 @@ LEGEND = (
     "Cell = EVIDENCE / RUN. Evidence: VERIFIED (checked live by an overlay), DOCS (declared by the "
     "descriptor, not checked), NONE (documented absence), unverified (no recorded source). Run: "
     "fake-run (a scripted FAKE agent played the step through the launcher; the real client was NOT "
-    "run), failed, not-run. No cell means passed against the real client."
+    "run), failed, not-run. No cell is passed against the real client: it was never run."
 )
 
 
