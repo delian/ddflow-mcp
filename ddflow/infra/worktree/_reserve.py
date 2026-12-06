@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -70,7 +71,7 @@ def _drop_unlocked(common: Path, admin: Path) -> str:
     (one atomic rename, on one filesystem), where git no longer finds it, so a concurrent lock
     either landed before the move -- and is seen below -- or fails visibly. A locked entry is
     moved back."""
-    held = common / f"ddflow-forgetting-{admin.name}-{os.getpid()}"
+    held = common / f"ddflow-forgetting-{admin.name}-{os.getpid()}-{time.time_ns()}"
     try:
         os.rename(admin, held)
     except FileNotFoundError:
@@ -86,7 +87,9 @@ def _drop_unlocked(common: Path, admin: Path) -> str:
     try:
         fsio.rmtree_owned(held, ignore_errors=False)
     except (OSError, ValueError) as exc:
-        with contextlib.suppress(OSError):  # leave it where a retry finds it, not stranded
+        try:  # leave it where a retry finds it, not stranded
             os.rename(held, admin)
+        except OSError:  # never lose a registration silently: say where it is
+            return f"its registration could not be removed ({exc}) nor put back from {held}"
         return f"its registration {admin} could not be removed: {exc}"
     return ""

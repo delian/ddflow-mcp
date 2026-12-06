@@ -53,3 +53,23 @@ def test_a_failed_removal_leaves_the_entry_where_a_retry_finds_it(repo, monkeypa
     monkeypatch.setattr(R.fsio, "rmtree_owned", refuse)
     assert "could not be removed" in R.forget_registration(repo, tree)
     assert str(tree) in git_raw(repo, "worktree", "list", "--porcelain")
+
+
+def test_a_registration_that_cannot_be_put_back_is_reported_where_it_is(repo, monkeypatch):
+    tree = repo.parent / "stranded-tree"
+    _git(repo, "worktree", "add", "-q", str(tree), "-b", "stranded-work")
+    shutil.rmtree(tree)
+    real_rename = R.os.rename
+
+    def refuse(path, **kw):
+        raise PermissionError("denied")
+
+    def no_way_back(src, dst):
+        if Path(src).name.startswith("ddflow-forgetting-"):
+            raise OSError("occupied")
+        real_rename(src, dst)
+
+    monkeypatch.setattr(R.fsio, "rmtree_owned", refuse)
+    monkeypatch.setattr(R.os, "rename", no_way_back)
+    why = R.forget_registration(repo, tree)
+    assert "ddflow-forgetting-" in why and "put back" in why, why
