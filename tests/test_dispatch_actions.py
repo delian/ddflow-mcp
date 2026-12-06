@@ -574,6 +574,17 @@ def test_launch_allowance_uses_actual_recent_launch_history(repo):
     ],
     ids=["refill", "item-resume", "lane-parked", "transfer", "stale-release"],
 )
+def test_launch_allowance_charges_old_acquisition_once_inside_window(cfg):
+    from ddflow.services.orchestrator import remaining_launches
+
+    old = 1_000.0
+    events = [event("lease.acquired", old, {"item": "WORK", "instance": "lane", "claim": "old"})]
+
+    assert remaining_launches(events, cfg, old + 3601) == 1
+    assert remaining_launches(events, cfg, old + 1800) == 0
+    assert remaining_launches(events, cfg, old + 3601) == 1
+
+
 def test_launch_allowance_recounts_fresh_refill_after_release(
     cfg, paused, release, verb, remaining
 ):
