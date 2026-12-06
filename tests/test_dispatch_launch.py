@@ -196,10 +196,10 @@ def test_switch_survives_a_binary_or_empty_file_named_as_kill_file(repo, fake):
     assert (repo / ".gitkeep").exists() and (repo / "logo.bin").exists()
 
 
-def test_two_ticks_never_plan_at_once(repo, fake, monkeypatch):
+def test_two_ticks_never_plan_at_once(repo, fake):
     run_cli(repo, "init")
     _arm(repo)
-    monkeypatch.setattr(DLA, "LOCK_WAIT_S", 0.0)
+    write_config(repo, [("dispatch.launch_lock_wait_s", "0")])
     with DLA.fsio.file_lock(repo / DLA.LOCK):
         got = DLA.launch(repo, backend="fakeback")
     assert got.exit == O.REFUSED and fake.started == []

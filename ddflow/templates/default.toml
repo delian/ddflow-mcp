@@ -191,6 +191,7 @@ enabled = true
 kill_file = ".ddflow/local/dispatch.off"
 backend = "spawn"
 launch_max = 3
+launch_lock_wait_s = 30
 
 [docs]
 severity = "warn"

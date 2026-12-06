@@ -77,3 +77,8 @@ class DispatchConfig:
         doc="Most lanes one `ddflow dispatch --launch` tick starts (default 3), on top of the free slots (`schedule.max_parallel_tasks`) and the backend's own caps. 0 starts none.",
         check=_whole,
     )
+    launch_lock_wait_s: int = knob(
+        30,
+        doc="Seconds a `ddflow dispatch --launch` tick waits for another tick's per-project launch lock before it is refused (default 30). Plan and start are one step under the lock, so two ticks never plan the same free slot. 0 tries once.",
+        check=_whole,
+    )

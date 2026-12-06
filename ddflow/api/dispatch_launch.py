@@ -27,7 +27,6 @@ from ._base import _load
 
 KIND = "dispatch.launch"
 LOCK = ".ddflow/local/dispatch.launch.lock"
-LOCK_WAIT_S = 30.0
 SWITCHES = ("on", "off", "status")
 
 
@@ -163,7 +162,7 @@ def launch(
     repo = Path(repo)
     lock = repo / LOCK
     try:
-        with fsio.file_lock(lock, LOCK_WAIT_S):
+        with fsio.file_lock(lock, Config.load(repo).dispatch.launch_lock_wait_s):
             return _tick(repo, backend, phase, item, agent, now)
     except fsio.LockTimeout:
         return O.refused(
