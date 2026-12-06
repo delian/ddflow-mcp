@@ -87,3 +87,10 @@ def test_a_keyless_lan_route_reaches_the_lane_home_and_the_model_name_matches(tm
     prov_id, _, served = prep.model.partition("/")
     assert served in doc["provider"][prov_id]["models"]
     assert doc["model"] == prep.model
+
+
+def test_success_fixture_keeps_distinct_ids_per_part_and_step():
+    rows = [json.loads(x) for x in STREAM.read_text("utf-8").splitlines()]
+    assert len({r["part"]["id"] for r in rows}) == len(rows)  # one id per part
+    assert len({r["part"]["messageID"] for r in rows}) == 3  # one message per step
+    assert len({r["sessionID"] for r in rows}) == 1
