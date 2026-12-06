@@ -50,7 +50,8 @@ def freshen(shim: Shim) -> dict[str, Any] | None:
         return None
     now = time.monotonic()
     if now - shim.src_checked < shim.lim["stale_check_every_s"]:
-        return shim.stale_refusal
+        shim.stale_refusal = refusal if done.is_set() else None
+    return refusal
     shim.src_checked, shim.stale_refusal = now, None
     old = shim.worker
     if old is None or old.dead or not (files := ST.changed(old.src, ST.scan(shim.src_root))):
@@ -72,9 +73,11 @@ def freshen(shim: Shim) -> dict[str, Any] | None:
         done.wait(0.02)  # the switch, not the drain of the old worker, ends the wait
     if shim.worker is not old and shim.worker is not None:
         return None
+    if not done.is_set():
+        shim.src_checked = float("-inf")  # still swapping: this refusal is not cached, look again
     why = out.get("code", "swap_pending")
     log(f"the stale worker could not be replaced ({why}): the call is refused")
-    shim.stale_refusal = fail(
+    refusal = fail(
         None,
         WORKER_UNAVAILABLE,
         f"ddflow's source changed on disk ({ST.describe(files)}) and a worker on the new code "
@@ -84,4 +87,5 @@ def freshen(shim: Shim) -> dict[str, Any] | None:
         retry=True,
         changed=len(files),
     )
-    return shim.stale_refusal
+    shim.stale_refusal = refusal if done.is_set() else None
+    return refusal
