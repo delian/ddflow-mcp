@@ -50,9 +50,15 @@ def routes_from(overrides: Iterable[str]) -> tuple[dict[str, tuple[str, str]], l
     return routes, problems
 
 
+def plain_id(value: object) -> bool:
+    """``True`` for a session id that is a plain token (it is data from a server): the one test
+    both a path fill and a children reply use."""
+    return isinstance(value, str) and bool(_ID.fullmatch(value)) and set(value) != {"."}
+
+
 def fill(path: str, session: str) -> str:
     """``path`` with ``{id}`` replaced; the id must be a plain token (it is data from a server)."""
-    if not _ID.fullmatch(session) or set(session) == {"."}:
+    if not plain_id(session):
         raise ValueError("not a plain session id")
     return path.replace("{id}", session)
 
@@ -172,11 +178,18 @@ def state_of(statuses: Any, session: str) -> str:
 
 
 def child_ids(rows: Any) -> list[str]:
-    return (
-        [r["id"] for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)]
-        if isinstance(rows, list)
-        else []
-    )
+    """The ids of a children reply. Every row must be an object with a plain, non-empty string id;
+    a malformed row raises `ValueError` (never skipped: a skipped child is a session left running
+    while the caller reports "nothing to abort")."""
+    if not isinstance(rows, list):
+        raise ValueError("the children reply is not a list")
+    out: list[str] = []
+    for row in rows:
+        kid = row.get("id") if isinstance(row, dict) else None
+        if not plain_id(kid):
+            raise ValueError("the children reply has a row without a plain session id")
+        out.append(str(kid))
+    return out
 
 
 def session_of(foreign: Iterable[Any]) -> str:
