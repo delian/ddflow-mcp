@@ -197,7 +197,7 @@ def test_a_server_that_is_not_listening_is_unavailable_and_says_so(repo):
     client = FakeHttpClient().when(None, None, prefix=True, raises="connection")
     be = LBH.HttpSessionBackend(client=client, env=FakeEnv())
     got = be.steer(repo, "L1", "hi", agent="L1")
-    assert got.exit == O.NOTHING and got.data["unavailable"] and URL in got.reason
+    assert got.exit == O.NOTHING and got.data["unavailable"] and "127.0.0.1:4096" in got.reason
 
 
 def test_a_remote_server_is_refused_unless_the_knob_allows_it(repo):
@@ -421,3 +421,36 @@ def test_requests_refuse_cross_origin_redirects_and_a_redirect_answer_is_a_failu
     got = be.steer(repo, "L1", "hi", agent="L1")
     assert got.exit == O.FAIL and "307" in got.reason and SECRET not in repr(got)
     assert client.calls and all(c.redirects == "same-origin" for c in client.calls)
+
+
+def test_a_url_with_userinfo_is_refused_and_never_echoed(repo):
+    _lane(repo)
+    _cfg(repo, http_url="http://op:hunter2@127.0.0.1:4096/")
+    be, client = _be()
+    got = be.steer(repo, "L1", "hi", agent="L1")
+    assert got.exit == O.REFUSED and "http_password_env" in got.reason
+    assert client.calls == []
+    assert "hunter2" not in repr(got) and "hunter2" not in repr(got.data)
+
+
+def test_outcomes_name_the_server_by_host_and_port_only(repo):
+    _lane(repo)
+    _cfg(repo, http_url="http://127.0.0.1:4096/base?token=qs-secret")
+    client = FakeHttpClient().when(None, None, prefix=True, raises="connection")
+    be = LBH.HttpSessionBackend(client=client, env=FakeEnv())
+    got = be.steer(repo, "L1", "hi", agent="L1")
+    assert "127.0.0.1:4096" in got.reason and "qs-secret" not in repr(got)
+    _cfg(repo, http_url="https://agents.example.com/p?token=qs-secret")
+    got = be.steer(repo, "L1", "hi", agent="L1")
+    assert got.exit == O.REFUSED and "agents.example.com:443" in got.reason
+    assert "qs-secret" not in repr(got)
+
+
+def test_server_label_brackets_ipv6_and_has_userinfo_fails_closed_on_an_unparsable_address():
+    from ddflow.adapters import http as H
+
+    assert H.server_label("http://[::1]:8080/x?y=1") == "[::1]:8080"
+    assert H.server_label("http://user:pw@127.0.0.1:9/") == "127.0.0.1:9"
+    for bad in ("http://alice:s3cret@[::1/", "//alice:s3cret@[::1/", "http:\n//alice:s3cret@[::1/"):
+        assert H.has_userinfo(bad)  # urlsplit raises: an "@" in it is still taken as userinfo
+    assert H.has_userinfo("http://alice@host:1/") and not H.has_userinfo("http://h:1/a@b")
