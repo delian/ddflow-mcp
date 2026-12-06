@@ -76,4 +76,6 @@ class TmuxCli:
             return TmuxResult(124, err=f"tmux timed out after {timeout_s}s")
         if not got.ran:
             return TmuxResult(127, err=str(got.error), available=False)
-        return TmuxResult(got.returncode or 0, got.stdout, got.stderr)
+        return TmuxResult(
+            got.returncode if got.returncode is not None else 1, got.stdout, got.stderr
+        )

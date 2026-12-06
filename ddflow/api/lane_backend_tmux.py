@@ -62,6 +62,11 @@ def _digits(text: str) -> int:
     return int(word) if word.isdigit() else 0
 
 
+def _last(rows: list[str], n: int) -> list[str]:
+    """The last ``n`` rows ([] for n <= 0: a slice ``[-0:]`` would be all of them)."""
+    return rows[-n:] if n > 0 else []
+
+
 def _log_tail(path: str, lines: int, limit: int) -> str | None:
     """The last ``lines`` lines of the lane's log, from at most ``limit`` bytes of it: "" when the
     log does not exist yet, None when it exists but cannot be read (not the same as empty)."""
@@ -73,7 +78,7 @@ def _log_tail(path: str, lines: int, limit: int) -> str | None:
         return ""
     except OSError:
         return None
-    return "\n".join(raw.decode("utf-8", "replace").splitlines()[-lines:])
+    return "\n".join(_last(raw.decode("utf-8", "replace").splitlines(), lines))
 
 
 class TmuxBackend(B.BackendBase):
@@ -127,9 +132,11 @@ class TmuxBackend(B.BackendBase):
         if not made.available:
             return _no("start", f"tmux is not available: {made.err}")
         if not made.ok:
-            gone = self._cleanup(ctx, session)
+            # only a timeout can have created the session: any other refusal (a taken name
+            # included) made none, and a session that exists is not this launch's to kill
+            left = self._cleanup(ctx, session) if made.code == 124 else ""
             return O.failed(
-                "spawn", f"tmux new-session failed: {made.err.strip() or made.code}{gone}"
+                "spawn", f"tmux new-session failed: {made.err.strip() or made.code}{left}"
             )
         try:
             Path(entry.log).touch(mode=0o600, exist_ok=True)
@@ -150,7 +157,7 @@ class TmuxBackend(B.BackendBase):
         if ctx.run(P.kill(session)).ok or ctx.run(P.has(session)).gone:
             return " (no session is left)"
         return (
-            f"; the session may still run, and the lane's item was released: "
+            f"; the session may still run (the engine releases the lane's item): "
             f"{ctx.cfg.spawn.tmux_binary} -L {ctx.socket} kill-session -t ={session}"
         )
 
@@ -174,12 +181,17 @@ class TmuxBackend(B.BackendBase):
             )
         if not alive.ok:
             return O.refused("lane.steer", f"lane {lane} has no live tmux session", lane=lane)
-        for step in (P.type_text(session, text), P.release(session)):
-            done = ctx.run(step)
-            if not done.ok:
-                return O.failed(
-                    "lane.steer", f"tmux send-keys failed: {done.err.strip() or done.code}"
-                )
+        try:  # two tmux calls: serialised per lane so two steers never interleave their characters
+            with fsio.file_lock(repo / REG.DIR / f"{lane}.steer.lock", ctx.timeout):
+                for step in (P.type_text(session, text), P.release(session)):
+                    done = ctx.run(step)
+                    if not done.ok:
+                        why = done.err.strip() or done.code
+                        return O.failed("lane.steer", f"tmux send-keys failed: {why}")
+        except fsio.LockTimeout:
+            return O.failed("lane.steer", f"another steer of lane {lane} is in progress; retry")
+        except OSError as exc:
+            return O.failed("lane.steer", f"the steer lock of lane {lane} cannot be taken: {exc}")
         return O.ok(
             "lane.steer",
             text=f"typed {len(text.encode())} bytes into lane {lane}'s pane; read the effect with report",
@@ -201,7 +213,7 @@ class TmuxBackend(B.BackendBase):
         session = P.session_for(lane)
         cap = ctx.run(P.capture(session, lines))
         if cap.ok:
-            source, text = "pane", "\n".join(P.tidy(cap.out).split("\n")[-lines:])
+            source, text = "pane", "\n".join(_last(P.tidy(cap.out).split("\n"), lines))
         elif not cap.available:
             return _no("report", f"tmux is not available: {cap.err}")
         elif not cap.gone:

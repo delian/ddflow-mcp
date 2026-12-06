@@ -402,3 +402,42 @@ def test_a_gone_session_is_told_from_a_failure_to_run():
     assert not TmuxResult(124, err="tmux timed out").gone
     assert not TmuxResult(127, err="no server running", available=False).gone
     assert not TmuxResult(1, err="duplicate session: x").gone
+
+
+def test_a_taken_session_name_is_never_killed_by_a_failed_launch(world, monkeypatch):
+    repo, fake, be, sock, _ = world
+    _engine(monkeypatch, repo, [])
+    _open(fake, sock, "lane-new")  # a live session already holds the name
+    got = be.start(repo, template="t", item="X")
+    assert got.exit == O.FAIL and "duplicate session" in got.reason
+    assert fake.session(sock, "lane-new") is not None
+    assert not [c for c in fake.calls if c[1][0] == "kill-session"]
+
+
+def test_a_timeout_of_new_session_is_cleaned_up_because_it_may_have_created_one(world, monkeypatch):
+    repo, fake, be, _sock, _ = world
+    _engine(monkeypatch, repo, [])
+    _failing(fake, "new-session", LBT.TmuxResult(124, err="tmux timed out"))
+    got = be.start(repo, template="t", item="X")
+    assert got.exit == O.FAIL and [c for c in fake.calls if c[1][0] == "kill-session"]
+
+
+def test_a_steer_waits_for_the_lanes_other_steer_and_fails_honestly_when_it_cannot(
+    world, monkeypatch
+):
+    from ddflow.infra import fsio
+
+    repo, fake, be, sock, _ = world
+    _open(fake, sock)
+    cfg = Config()
+    cfg.spawn.tmux_timeout_s = 0.2
+    monkeypatch.setattr(LBT, "_load", lambda r, a: (None, cfg, None))
+    with fsio.file_lock(repo / REG.DIR / f"{LANE}.steer.lock"):
+        got = be.steer(repo, LANE, "second")
+    assert got.exit == O.FAIL and "in progress" in got.reason
+    assert not [c for c in fake.calls if c[1][0] == "send-keys"]
+    assert be.steer(repo, LANE, "after").exit == O.OK
+
+
+def test_zero_lines_reads_none_not_everything():
+    assert LBT._last(["a", "b"], 0) == [] and LBT._last(["a", "b"], 1) == ["b"]
