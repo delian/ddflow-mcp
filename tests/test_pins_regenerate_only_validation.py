@@ -13,9 +13,7 @@ from ddflow.infra.log import EventLog
 
 
 def _approval_events(repo: Path) -> int:
-    return sum(
-        1 for e in EventLog(repo, "t").read_all() if str(e.kind).startswith("approval")
-    )
+    return sum(1 for e in EventLog(repo, "t").read_all() if str(e.kind).startswith("approval"))
 
 
 def test_an_unknown_only_name_fails_before_any_approval_is_asked(repo: Path):

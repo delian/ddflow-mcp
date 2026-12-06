@@ -487,6 +487,8 @@ COMPLETE_OPTIONAL = (
     "wake",
     # B650483d96e: who set the conditions aside (a standing rule, an approval, --force)
     "override_by",
+    # the gates only the scheduled whole-suite run settles: its own class, not `forced`
+    "deferred_covered",
 )
 
 
@@ -529,7 +531,7 @@ def complete_mcp_payload(data: dict[str, Any]) -> tuple[str, ...]:
         "kept_reason",
         "chore",
     )
-    optional = tuple(k for k in ("release", "override_by") if k in data)
+    optional = tuple(k for k in ("release", "override_by", "deferred_covered") if k in data)
     return keys + optional
 
 
