@@ -47,7 +47,7 @@ def routes_from(overrides: Iterable[str]) -> tuple[dict[str, tuple[str, str]], l
 
 def fill(path: str, session: str) -> str:
     """``path`` with ``{id}`` replaced; the id must be a plain token (it is data from a server)."""
-    if not _ID.fullmatch(session):
+    if not _ID.fullmatch(session) or set(session) == {"."}:
         raise ValueError("not a plain session id")
     return path.replace("{id}", session)
 
@@ -59,9 +59,10 @@ def basic_auth(user: str, password: str) -> str:
 def parse_sse(text: str) -> list[dict[str, Any]]:
     """The JSON object of every ``data:`` frame; comments, keepalives and bad frames are skipped."""
     out: list[dict[str, Any]] = []
-    for frame in re.split(r"\r?\n\r?\n", text):
+    # split on LF only (after CRLF): str.splitlines would cut a JSON string at U+2028
+    for frame in re.split(r"\n\n", text.replace("\r\n", "\n")):
         data = "\n".join(
-            line[5:].lstrip() for line in frame.splitlines() if line.startswith("data:")
+            line[5:].lstrip() for line in frame.split("\n") if line.startswith("data:")
         )
         if not data:
             continue

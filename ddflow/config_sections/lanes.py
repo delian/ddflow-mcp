@@ -179,11 +179,12 @@ class LanesConfig:
     )
     http_password_env: str = knob(
         "DDFLOW_LANE_HTTP_PASSWORD",
-        doc="NAME of the environment variable holding the server's basic-auth password (never the password itself). Empty or unset: no Authorization header is sent. The password is never written to an outcome or the log.",
+        doc="NAME of the environment variable holding the server's basic-auth password (never the password itself). Empty or unset: no Authorization header is sent. The password is never written to an outcome or the log. Operator-only: an agent cannot point it at another secret.",
+        operator_only=True,
     )
     http_allow_remote: bool = knob(
         False,
-        doc="Whether the `http-session` backend may talk to a server at a non-loopback, non-private address. Off: such an address is refused (nothing leaves the machine without consent).",
+        doc="Whether the `http-session` backend may talk to a server at a non-loopback address (localhost, 127.0.0.0/8, ::1), a private LAN address included. Off: such an address is refused (nothing leaves the machine without consent).",
         operator_only=True,
         check=lambda v: "" if isinstance(v, bool) else "must be true or false",
     )

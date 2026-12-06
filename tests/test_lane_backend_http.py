@@ -48,7 +48,7 @@ def _lane(repo, lane="L1", session="ses_oc1", backend="agentx"):
     _cfg(repo, http_url=URL)
 
 
-def _be(env=None, **routes):
+def _be(env=None):
     client = FakeHttpClient()
     return LBH.HttpSessionBackend(client=client, env=FakeEnv(env or {})), client
 
@@ -74,6 +74,24 @@ def test_a_session_id_is_filled_in_only_when_it_is_a_plain_token():
     assert HS.fill("/session/{id}/abort", "ses_oc1") == "/session/ses_oc1/abort"
     with pytest.raises(ValueError):
         HS.fill("/session/{id}/abort", "../x")
+
+
+def test_dot_segment_ids_and_u2028_in_sse_are_handled():
+    for bad in (".", "..", "..."):
+        with pytest.raises(ValueError):
+            HS.fill("/s/{id}", bad)
+    ev = HS.parse_sse('data: {"type":"x","t":"a\u2028b"}\n\n')
+    assert ev and ev[0]["t"] == "a\u2028b"
+
+
+def test_a_private_lan_address_is_not_loopback():
+    from ddflow.adapters import http as H
+
+    assert H.loopback_endpoint("http://127.0.0.1:1") and H.loopback_endpoint("http://localhost:1")
+    assert H.loopback_endpoint("http://[::1]:1")
+    assert not H.loopback_endpoint("http://192.168.1.10:1") and not H.loopback_endpoint(
+        "http://x.example"
+    )
 
 
 def test_basic_auth_header():
@@ -184,7 +202,7 @@ def test_a_server_that_is_not_listening_is_unavailable_and_says_so(repo):
 
 def test_a_remote_server_is_refused_unless_the_knob_allows_it(repo):
     _lane(repo)
-    _cfg(repo, http_url="https://agents.example.com")
+    _cfg(repo, http_url="https://agents.example.com")  # and a LAN address is no better
     be, client = _be()
     got = be.steer(repo, "L1", "hi", agent="L1")
     assert got.exit == O.REFUSED and "http_allow_remote" in got.reason and client.calls == []
@@ -330,7 +348,7 @@ def test_logs_with_no_events_in_the_window_say_so(repo):
     client = FakeHttpClient().when("GET", f"{URL}/event", raises="timeout")
     be = LBH.HttpSessionBackend(client=client, env=FakeEnv())
     got = be.logs(repo, "L1", agent="L1")
-    assert got.exit == O.NOTHING and "no events" in got.reason
+    assert got.exit == O.NOTHING and "no events" in got.reason and got.data["unavailable"]
 
 
 # -- the knobs ------------------------------------------------------------------------------

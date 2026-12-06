@@ -3288,11 +3288,12 @@
       lanes.http_password_env = 'DDFLOW_LANE_HTTP_PASSWORD'   [default]
           NAME of the environment variable holding the server's basic-auth password
           (never the password itself). Empty or unset: no Authorization header is
-          sent. The password is never written to an outcome or the log.
+          sent. The password is never written to an outcome or the log. Operator-only:
+          an agent cannot point it at another secret.
       lanes.http_allow_remote = False   [default]
-          Whether the `http-session` backend may talk to a server at a non-loopback,
-          non-private address. Off: such an address is refused (nothing leaves the
-          machine without consent).
+          Whether the `http-session` backend may talk to a server at a non-loopback
+          address (localhost, 127.0.0.0/8, ::1), a private LAN address included. Off:
+          such an address is refused (nothing leaves the machine without consent).
       lanes.http_timeout_s = 10   [default]
           Seconds one request to the agent server may take, and how long the event
           stream is read for `logs` before it ends with no events.

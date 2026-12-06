@@ -50,11 +50,11 @@ class HttpSessionBackend(B.BackendBase):
             raise _Stop(
                 self._unavailable(verb, "lanes.http_url is not set (the agent server's address)")
             )
-        if not lc.http_allow_remote and not H.local_endpoint(lc.http_url):
+        if not lc.http_allow_remote and not H.loopback_endpoint(lc.http_url):
             raise _Stop(
                 O.refused(
                     f"lane.{verb}",
-                    f"{lc.http_url} is not a loopback or private address; set lanes.http_allow_remote",
+                    f"{lc.http_url} is not a loopback address; set lanes.http_allow_remote",
                     backend=self.name,
                 )
             )
@@ -221,8 +221,8 @@ class HttpSessionBackend(B.BackendBase):
                 )
             except _Stop as stop:
                 if stop.out.data.get("unavailable") and "timeout" in stop.out.reason:
-                    return O.nothing(
-                        "lane.logs", f"no events from {lc.http_url} within {lc.http_timeout_s}s"
+                    return self._unavailable(
+                        "logs", f"no events from {lc.http_url} within {lc.http_timeout_s}s"
                     )
                 raise
             events = HS.for_session(HS.parse_sse(resp.body.decode("utf-8", "replace")), session)
