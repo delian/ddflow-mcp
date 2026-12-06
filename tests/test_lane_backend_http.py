@@ -89,7 +89,7 @@ def test_a_private_lan_address_is_not_loopback():
 
     assert H.loopback_endpoint("http://127.0.0.1:1") and H.loopback_endpoint("http://localhost:1")
     assert H.loopback_endpoint("http://[::1]:1")
-    assert not H.loopback_endpoint("http://192.168.1.10:1") and not H.loopback_endpoint(
+    assert not H.loopback_endpoint("http://box.home.arpa:1") and not H.loopback_endpoint(
         "http://x.example"
     )
 
