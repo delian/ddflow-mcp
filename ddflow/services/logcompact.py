@@ -39,6 +39,7 @@ from ..infra.log import EventLog
 ARCHIVE_DIR = ".ddflow/archive"
 ARCHIVE_PREFIX = "lease-renewed-"
 DEFAULT_OLDER_THAN_S = 7 * 86400
+MIN_RUN = 2  # a run of one has nothing to fold into
 _PLAIN_KEYS = {"at", "holder", "schema"}
 
 
@@ -94,7 +95,7 @@ def plan(events: list[Event], cutoff: str) -> Plan:
 
 
 def _close(run: list[Event], out: Plan) -> None:
-    if len(run) < 2:
+    if len(run) < MIN_RUN:
         return
     last = run[-1]
     out.drop.update(e.id or e.compute_id() for e in run[:-1])
@@ -211,8 +212,9 @@ def apply(
                     entries.append(
                         {"shard": name, "line": i, "raw": raw, "id": rid, "summary_id": new.id}
                     )
-                    raw = new.to_json()
-                keep.append(raw)
+                    keep.append(new.to_json())
+                else:
+                    keep.append(raw)
             if len(keep) != len(shard_lines):
                 rewritten[name] = keep
         header = {
@@ -245,7 +247,7 @@ def _runs_of(events: list[Event], p: Plan) -> dict[str, str]:
             if eid in p.drop:
                 pending.append(eid)
             elif eid in p.summarize:
-                out.update({d: eid for d in pending})
+                out.update(dict.fromkeys(pending, eid))
                 pending = []
             else:
                 pending = []

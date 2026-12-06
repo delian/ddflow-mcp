@@ -38,7 +38,7 @@ def test_renewal_events_per_hour_are_bounded_at_the_default_window(repo, monkeyp
 
 
 def test_lease_stays_live_for_this_clone_between_written_renewals(repo, monkeypatch):
-    log, clock = _beat(repo, monkeypatch, every_s=20, n=60)
+    _log, clock = _beat(repo, monkeypatch, every_s=20, n=60)
     other_lane = EventLog(repo, "lane-b")  # another reader of the same clone
     lease = (
         localize(fold(other_lane.read_all(), strict=False), other_lane, clock["t"])
