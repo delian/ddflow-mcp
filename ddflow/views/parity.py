@@ -104,6 +104,8 @@ def matrix(
     ``runs`` is ``{agent: {step: fake-run|failed}}``; every other cell is ``not-run`` (silence is
     never a run). A run state outside RUN_STATES is refused, so a result can not smuggle in "passed"."""
     runs = runs or {}
+    if typos := unknown_rows():  # a step resting on a missing catalog row would silently weaken
+        raise ValueError(f"scenario steps name no catalog row: {typos}")
     hs = list(HR.load() if harnesses is None else harnesses)
     for agent, got in runs.items():
         unknown = sorted(set(got) - set(step_ids()))
