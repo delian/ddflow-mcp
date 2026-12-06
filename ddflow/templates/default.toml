@@ -1291,6 +1291,7 @@ merge_strategy = "no-ff"
 remove_on_merge = true
 dispose_finished = true
 sweep_min_age_s = 3600
+removal_wait_s = 600.0
 sweep_interval_s = 900
 stash_retries = 4
 stash_retry_pause_s = 0.25

@@ -78,6 +78,7 @@ from .hooks import (  # noqa: F401
     _state_line,
     _synth_stdin,
     hooks,
+    refusal_exit,
 )
 from .prompts import _prompts_get, prompts  # noqa: F401
 from .session import (  # noqa: F401
@@ -148,6 +149,7 @@ __all__ = [
     "hooks",
     "init_project",
     "prompts",
+    "refusal_exit",
     "refuse_local_from_worktree",
     "release_proposal",
     "report_budget_change",

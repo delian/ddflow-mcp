@@ -68,10 +68,13 @@ REPLIES = {
     "hermes": _decision_block,
     "copilot": _permission,
     "cursor": _cursor,
+    "cline": lambda r: {"cancel": True, "errorMessage": r},
 }
 #: A hook ddflow can run but sends no deny reply for, and says so (`[hooks] deny = "none"`): no
-#: reply found in the documentation (windsurf, cline), no door reads stdout (kilo, opencode: a plugin).
-UNENFORCED = {"cline", "windsurf", "kilo", "opencode"}
+#: reply found in the documentation (none now), no door reads stdout (kilo, opencode: a plugin).
+UNENFORCED = {"kilo", "opencode"}
+#: Refused by exit code 2, not by a reply (`[hooks] deny = "exit2"`): see test_hook_cline_windsurf_deny.
+EXIT_ROUTE = {"windsurf"}
 
 
 def test_every_hooked_agent_with_a_pre_tool_door_states_its_deny_dialect():
@@ -86,7 +89,7 @@ def test_every_hooked_agent_with_a_pre_tool_door_states_its_deny_dialect():
 
 def test_every_hooked_agent_is_either_answered_or_listed_as_unenforced():
     hooked = {h.id for h in HR.load() if hookio.plan_for(h.id) and "pre_tool" in h.hooks.events}
-    assert hooked == set(REPLIES) | UNENFORCED
+    assert hooked == set(REPLIES) | UNENFORCED | EXIT_ROUTE
 
 
 def _expected(harness, reason):
