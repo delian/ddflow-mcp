@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "spawn.tmux_capture_lines"
+new = '200'
+why = "CP-backend-tmux: most pane lines report reads back from a tmux lane."
+impact = "additive"

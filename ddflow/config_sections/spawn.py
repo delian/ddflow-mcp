@@ -4,11 +4,15 @@ Re-exported from `ddflow.config`, which assembles `Config` from every section.""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 from ._docs import declare, knob
 
 #: The routes a plan may choose, as the knob and the planner both spell them.
+MAX_TMUX_TIMEOUT_S = (
+    86400  #: a day: past it a timeout is no bound (and a huge int cannot become a float)
+)
 ROUTES = ("native", "process", "manual")
 
 
@@ -96,6 +100,62 @@ class SpawnConfig:
         0,
         doc="Most lanes one caller (a person's session or a trusted bot) may have started that the lane registry still keeps (ended lanes stay for `spawn.keep_ended`): a caller at the cap is refused, every start has the caller's identity in its claim. 0 (the default) sets no cap. The start gate for bots: only operator-approved templates start at all.",
         check=_whole,
+    )
+    tmux_binary: str = knob(
+        "tmux",
+        doc="The tmux program the `tmux` lane backend runs (a name on PATH or a path). It always names a private socket (`-L`), so it never touches a person's own tmux server. A missing program makes every tmux verb answer `unavailable`, never a pass.",
+        check=lambda v: "" if isinstance(v, str) and v.strip() else "a program name or path",
+    )
+    tmux_scope: list[str] = knob(
+        factory=list,
+        doc='An argv prefix put before the command that may START the tmux server (`new-session`), so the server leaves the lane\'s own process group: a server started from a lane shell dies with it. [] (the default) runs tmux directly; a site on systemd may set `["systemd-run", "--user", "--scope"]`. The words are run as given: only a person sets this.',
+        check=lambda v: (
+            ""
+            if isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+            else "a list of non-empty strings"
+        ),
+    )
+    tmux_socket_prefix: str = knob(
+        "ddflow",
+        doc="The start of the private tmux socket name (`<prefix>-<8 hex of the project path>`): one server per project, named so a person can find it with `tmux -L <name> ls`. 1 to 24 characters of a-z, 0-9, dash and underscore; anything else reads as `ddflow`.",
+        check=lambda v: "" if isinstance(v, str) else "a socket name prefix (text)",
+    )
+    tmux_columns: int = knob(
+        200,
+        doc="Width in columns of a tmux lane's pane: what `capture-pane` wraps at, so a wider pane keeps long tool lines whole. 0 uses 200.",
+        check=_whole,
+    )
+    tmux_rows: int = knob(
+        50,
+        doc="Height in rows of a tmux lane's pane. 0 uses 50.",
+        check=_whole,
+    )
+    tmux_steer_max_bytes: int = knob(
+        4000,
+        doc="Most bytes one `steer` may type into a tmux lane's pane (one printable line; a newline or a control character is refused). 0 refuses every steer.",
+        check=_whole,
+    )
+    tmux_capture_lines: int = knob(
+        200,
+        doc="Most pane lines `report` reads back from a tmux lane (secrets masked), newest last. 0 reads none.",
+        check=_whole,
+    )
+    tmux_log_tail_bytes: int = knob(
+        65536,
+        doc="Most bytes of a tmux lane's log `report` (once the session has ended) and `logs` read, newest end: a longer log is cut at the start, so a bigger value keeps more of a long lane and costs more tokens. 0 reads none.",
+        check=_whole,
+    )
+    tmux_timeout_s: float = knob(
+        10.0,
+        doc="Seconds one tmux command may take before it is stopped and the verb answers failed. 0 or less uses 10; more than a day (86400) is refused.",
+        check=lambda v: (
+            ""
+            if isinstance(v, int | float)
+            and not isinstance(v, bool)
+            and (isinstance(v, int) or math.isfinite(v))
+            and v <= MAX_TMUX_TIMEOUT_S
+            else f"a number of seconds, at most {MAX_TMUX_TIMEOUT_S}"
+        ),
     )
     max_depth: int = knob(
         1,

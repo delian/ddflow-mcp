@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "spawn.tmux_rows"
+new = '50'
+why = "CP-backend-tmux: pane height of a tmux lane."
+impact = "additive"

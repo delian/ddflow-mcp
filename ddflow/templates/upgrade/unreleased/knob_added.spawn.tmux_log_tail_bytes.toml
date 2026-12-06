@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "spawn.tmux_log_tail_bytes"
+new = '65536'
+why = "CP-backend-tmux: most bytes of a tmux lane's log that report and logs read."
+impact = "additive"

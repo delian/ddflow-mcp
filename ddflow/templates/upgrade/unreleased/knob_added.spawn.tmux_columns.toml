@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "spawn.tmux_columns"
+new = '200'
+why = "CP-backend-tmux: pane width of a tmux lane."
+impact = "additive"

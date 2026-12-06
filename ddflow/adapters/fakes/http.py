@@ -23,6 +23,7 @@ from ..http import (
     HttpStatusError,
     HttpTimeout,
     HttpTlsError,
+    check_redirect_mode,
     require_http_url,
 )
 from . import fake
@@ -58,6 +59,7 @@ class HttpCall:
     timeout: float
     max_bytes: int | None
     raise_for_status: bool
+    redirects: str = "follow"
 
 
 class FakeConnection:
@@ -129,11 +131,22 @@ class FakeHttpClient:
         max_bytes: int | None = None,
         raise_for_status: bool = True,
         on_connect: Callable[[Any], None] | None = None,
+        redirects: str = "follow",
     ) -> HttpResponse:
         self.calls.append(
-            HttpCall(method, url, dict(headers or {}), body, timeout, max_bytes, raise_for_status)
+            HttpCall(
+                method,
+                url,
+                dict(headers or {}),
+                body,
+                timeout,
+                max_bytes,
+                raise_for_status,
+                redirects,
+            )
         )
         require_http_url(url)
+        check_redirect_mode(redirects)  # the real client fails closed the same way
         for rule in self._rules:
             if rule.once and rule.used:
                 continue

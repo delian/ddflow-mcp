@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/api/lane_backend_tmux.py:DEFAULT_TIMEOUT_S" = 'the value `spawn.tmux_timeout_s` falls back to when the knob is 0 or less (its doc says "0 or less uses 10"); the knob is the setting, this is its stated fallback'

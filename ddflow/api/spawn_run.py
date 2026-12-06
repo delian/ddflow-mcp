@@ -13,6 +13,7 @@ from __future__ import annotations
 import shlex
 import signal
 import sys
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -239,8 +240,10 @@ def launch_brief(repo: Path, item: str, lane: str, caller: str) -> str:
     return str(written) if written else ""
 
 
-def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.Outcome:
-    """Reserve a unique lane, claim the item for it and start its supervisor."""
+def _start(
+    repo: Path, t: T.Template, item: str, caller: str, depth: int, launcher: Launcher | None = None
+) -> O.Outcome:
+    """Reserve a unique lane, claim the item for it and start its supervisor (``launcher``)."""
     log, cfg, st = _load(repo, caller)
     try:
         entry = _reserve(repo, cfg, t, item, caller, depth, log, st)
@@ -275,7 +278,7 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
             )
         return O.failed("spawn", why)
     brief_file = launch_brief(repo, item, lane, caller)
-    job = _detach(repo, entry, caller)
+    job = _detach(repo, entry, caller, launcher)
     if job.exit != O.OK:
         return job
     pid = int(job.data["pid"])
@@ -297,21 +300,41 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
     )  # fmt: skip
 
 
-def _detach(repo: Path, entry: REG.Entry, caller: str) -> O.Outcome:
-    """Start the lane's supervisor with the one detached launcher: the job's outcome (exit 0, its
-    ``pid``), or a failed Outcome (the entry marked failed, the item released)."""
-    here = repo.resolve()
-    lane, item = entry.lane, entry.item
-    command = " ".join(shlex.quote(a) for a in (sys.executable, "-m", SUPERVISOR, str(here), lane))
-    job = job_detach(
-        repo, item, command, cwd=str(repo), log_file=entry.log, agent=caller,
-        resume=f"ddflow spawn status {lane}",
+def supervisor_argv(repo: Path, lane: str) -> list[str]:
+    """The argv of the lane's supervisor: what every launcher runs, whatever holds the process."""
+    return [sys.executable, "-m", SUPERVISOR, str(repo.resolve()), lane]
+
+
+def _detached(repo: Path, entry: REG.Entry, caller: str) -> O.Outcome:
+    """The default launcher: the one detached job launcher (its own session, a log, a job record)."""
+    command = " ".join(shlex.quote(a) for a in supervisor_argv(repo, entry.lane))
+    return job_detach(
+        repo, entry.item, command, cwd=str(repo), log_file=entry.log, agent=caller,
+        resume=f"ddflow spawn status {entry.lane}",
     )  # fmt: skip
+
+
+#: A launcher starts the supervisor of an admitted, claimed, registered lane and answers an Outcome
+#: whose ``data["pid"]`` is the process it started (a backend such as tmux supplies its own).
+Launcher = Callable[[Path, REG.Entry, str], O.Outcome]
+
+
+def _detach(
+    repo: Path, entry: REG.Entry, caller: str, launcher: Launcher | None = None
+) -> O.Outcome:
+    """Start the lane's supervisor with ``launcher`` (default: the one detached job launcher): its
+    outcome (exit 0, its ``pid``), or a failed Outcome (the entry marked failed, the item released)."""
+    lane, item = entry.lane, entry.item
+    job = (launcher or _detached)(repo, entry, caller)
     if job.exit != O.OK:
         why = f"the supervisor did not start: {job.reason}"
         # Keep STARTING through cleanup: a later resume must not renew a lease this failure releases.
         release(repo, item, note=f"spawn {lane} did not start", agent=entry.holder or lane)
         REG.update(repo, lane, state=REG.FAILED, detail=why)
+        if (getattr(job, "data", None) or {}).get(
+            "unavailable"
+        ):  # could not run is not a failure to run: keep the exit 2
+            return O.nothing("spawn", why, unavailable=True)
         return O.failed("spawn", why)
     return job
 
@@ -408,8 +431,13 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
     )  # fmt: skip
 
 
-def run(repo: Path, *, template: str, item: str, depth: int = 0, agent: str = "") -> O.Outcome:
-    """Start one worker lane from an approved template, detached; see the module docstring."""
+def run(
+    repo: Path, *, template: str, item: str, depth: int = 0, agent: str = "",
+    launcher: Launcher | None = None,
+) -> O.Outcome:  # fmt: skip
+    """Start one worker lane from an approved template, detached; see the module docstring.
+    ``launcher`` is how the supervisor is held (a backend's own: tmux); every refusal, the claim and
+    the registry are the same whatever launcher runs it."""
     repo = Path(repo)
     log, cfg, st = _load(repo, agent)
     inp, t = _inputs(repo, cfg, st, template=template, item=item, caller=log.agent_id, depth=depth)
@@ -418,7 +446,7 @@ def run(repo: Path, *, template: str, item: str, depth: int = 0, agent: str = ""
     if t is None:  # refusals() names a missing template; this only narrows the type
         return O.failed("spawn", f"no lane template {template!r}")
     _prune(repo, cfg)
-    return _start(repo, t, item, log.agent_id, inp.caller_depth)
+    return _start(repo, t, item, log.agent_id, inp.caller_depth, launcher)
 
 
 def _prune(repo: Path, cfg: Any) -> None:
