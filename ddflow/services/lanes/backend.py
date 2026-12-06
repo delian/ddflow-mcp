@@ -76,6 +76,7 @@ class BackendBase:
 BACKENDS: Registry[BackendBase] = Registry("lane backend")
 BACKENDS.lazy("spawn", "ddflow.api.lane_backend:SPAWN")
 BACKENDS.lazy("http-session", "ddflow.api.lane_backend_http:HTTP_SESSION")
+BACKENDS.lazy("tmux", "ddflow.api.lane_backend_tmux:TMUX")
 
 
 def backends() -> tuple[str, ...]:

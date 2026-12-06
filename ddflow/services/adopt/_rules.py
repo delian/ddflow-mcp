@@ -32,7 +32,7 @@ LEGACY_END = "<!-- DDFLOW:END -->"
 # would be a second copy that drifts from the first, and the first is the one the model
 # actually reads at call time. So this block carries only what a tool description
 # cannot: that this project HAS a queue, that you must claim before you edit, and the
-# three rules that are enforced rather than requested.
+# four rules that are enforced rather than requested (defined once in the driver).
 #
 # Projects that drive ddflow from a shell instead get the same block plus a pointer to
 # the full driver, which is where the long form lives.
@@ -62,14 +62,11 @@ turns create no item or lease. Managed workers implement their item and never de
 Then: `ddflow_next` → `ddflow_claim` → work in the worktree → `ddflow_gate_status`
 and satisfy each gate → `ddflow_merge` → `ddflow_complete`. Before ending: `ddflow stop`.
 
-**Four rules are enforced, not requested:**
-
-- A tool or reviewer that could not run is recorded `unavailable`, never `passed`.
-- Every gate needs an outcome; silence is not a pass. An explicit
-  `ddflow gate skip <id> <gate> --reason "..."` is the only way past one.
-- Prefer another model family for reviews; another model is accepted (unless family-pinned),
-  recorded as tier `model`. The author's own model never counts.
-- A bug is not closed without a regression test that fails against the unfixed code.
+**Four rules are enforced** (defined once, with the recorded exception paths, in the
+driver: `{driver_path}#the-four-enforced-rules`): a gate that could not run is `unavailable`, never
+`passed`; every gate has a recorded outcome; reviewer independence (a different family
+preferred, a different model accepted as tier `model`, never the author's own); a bug
+closes with a regression test, and the record says how it was proven. Terms: `{driver_path}#glossary`.
 
 **After a restart:** if the brief shows `RESUME LANES`, ask once, resume under the SAME
 identity, heartbeat first; never touch `PEER_LIVE`.
@@ -100,6 +97,7 @@ def project_body(docs_dir: str = "docs/ddflow") -> str:
     behave.
     """
     return _SECTION.format(
+        driver_path=f"{docs_dir}/drivers/implement-phase.md",
         driver_line=_DRIVER_LINE.format(
             driver=f"{docs_dir}/drivers/implement-phase.md",
             deltas=f"{docs_dir}/drivers/deltas",
