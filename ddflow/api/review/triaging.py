@@ -243,6 +243,18 @@ def _is_numbered_ref(ref, count: int) -> bool:
     return text.isascii() and text.isdigit() and 1 <= int(text) <= count
 
 
+def _location_unkeyed(it, gate: str, raw_finding, found: list[dict], probe: str, f: dict) -> bool:
+    """A numbered finding on a gate whose numbering differs, with a probe that neither mentions
+    the finding's location nor names a test id (which `_probe_refusal` found to exist and which
+    can be re-run, B0e0e0799e0)."""
+    return (
+        _is_numbered_ref(raw_finding, len(found))
+        and _per_gate_numbering_differs(it, gate, found)
+        and not _probe_mentions_location(probe, f)
+        and not _NODE.search(probe)
+    )
+
+
 def triage(
     repo: Path,
     item: str,
@@ -310,14 +322,7 @@ def triage(
     if not finding:
         return bad(why, findings=len(found))
     f = found[finding - 1]
-    if (
-        _is_numbered_ref(raw_finding, len(found))
-        and _per_gate_numbering_differs(it, gate, found)
-        and not _probe_mentions_location(probe, f)
-        and not _NODE.search(
-            probe
-        )  # an existing test id (checked above) can be re-run (B0e0e0799e0)
-    ):
+    if _location_unkeyed(it, gate, raw_finding, found, probe, f):
         loc = f.get("location", "")
         listing = _numbered_listing(it, gate)
         return bad(
