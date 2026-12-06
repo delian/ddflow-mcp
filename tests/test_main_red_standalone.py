@@ -646,7 +646,9 @@ def test_a_suite_command_that_is_not_pytest_is_unavailable(repo: Path) -> None:
     assert "test runner" in proof.why
 
 
-def test_only_reds_of_the_remote_tip_are_tolerated_for_a_forge_merge(monkeypatch) -> None:
+def test_only_reds_of_the_remote_tip_are_tolerated_for_a_forge_merge(
+    monkeypatch, tmp_path: Path
+) -> None:
     """A stale red local base decides that a run is needed, not what may fail in it."""
     tip = "c" * 40
     states = {
@@ -664,7 +666,7 @@ def test_only_reds_of_the_remote_tip_are_tolerated_for_a_forge_merge(monkeypatch
 
     monkeypatch.setattr(RP, "prove", prove)
     held, _ = RP.forge_merge_hold(
-        Path(), Config(), object(), "T1", base="main", head_sha="d" * 40, tip=lambda: tip, queued=lambda: False,
+        tmp_path, Config(), object(), "T1", base="main", head_sha="d" * 40, tip=lambda: tip, queued=lambda: False,
     )  # fmt: skip
     assert held and asked == [()]
 

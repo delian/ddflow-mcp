@@ -34,6 +34,13 @@ def launchers() -> list[dict]:
     return [{**c, "argv": [*c["argv"], "hooks", "run"]} for c in (first, {"argv": ["ddflow"]})]
 
 
+def consent_data(h: Harness, cfg) -> str:
+    """What this install would write into the plugin's placeholders, for the consent preview."""
+    hk = h.hooks
+    timeout = cfg.hooks.plugin_timeout_s if cfg is not None else None
+    return PP.data_preview(launchers(), h.id, dict(hk.events), timeout)
+
+
 def apply(repo: Path, h: Harness, action: str) -> O.Outcome:
     hk = h.hooks
     if hk is None or hk.style != "plugin":
@@ -46,7 +53,7 @@ def apply(repo: Path, h: Harness, action: str) -> O.Outcome:
             msg = PP.uninstall(path)
             return O.ok("hooks", message=msg, installed=E.installed(repo))
         _log, cfg, st = _load(repo, "")
-        why = PP.missing_consent(h.id, st)
+        why = PP.missing_consent(h.id, st, consent_data(h, cfg))
         if why:
             return O.refused("hooks", why, message=why, installed=E.installed(repo))
         timeout = cfg.hooks.plugin_timeout_s if cfg is not None else None
