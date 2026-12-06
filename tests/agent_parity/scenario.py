@@ -110,16 +110,19 @@ def step_stop(proj, worker):
 
 
 def step_quota(proj, worker):
-    if worker == "hermes":
-        return P.NOT_RUN, "hermes reports tokens only, no USD (XA-cost-estimate)"
-    lane, _st = _run(proj, worker, "budget", s=90)
-    assert [e["class"] for e in proj.ended(lane)] == ["budget_stopped"], proj.ended(lane)
+    lane, st = _run(proj, worker, "budget", s=90)
+    classes = [e["class"] for e in proj.ended(lane)]
+    if classes != ["budget_stopped"]:
+        usage = [e for e in st["events"] if e["event"] == "usage"]
+        if usage and not any("cost" in e["fields"] for e in usage):
+            return P.NOT_RUN, "the stream reports tokens only, no USD: no budget stop to play"
+        raise AssertionError(f"budget stop expected, got {classes}")
+    FA.set_mode(proj.rec, worker, "ok")  # BEFORE resume: the resumed fake reads its mode at start
     code, _got, raw = proj.spawn("resume", lane)
     if code != 0:
         # a descriptor that names no resume flag cannot resume headless: documented, not a failure
         assert "no_resume_flag" in raw, f"resume refused unexpectedly: {raw[:200]}"
         return P.NOT_RUN, "budget stop played; the descriptor names no resume flag"
-    FA.set_mode(proj.rec, worker, "ok")
     st = proj.wait_state(lane, "ended", "failed", "gone", s=60)
     assert st["state"] == "ended" and st["resumes"] >= 1, st
     return P.FAKE_RUN, ""

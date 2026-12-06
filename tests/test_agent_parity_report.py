@@ -106,6 +106,7 @@ def test_the_script_reads_the_json_lines_the_scenario_writes(tmp_path):
         {"agent": "claude", "step": "claim", "state": "fake-run"},
         {"agent": "kilo", "step": "stop", "state": "fake-run"},
         {"agent": "kilo", "step": "stop", "state": "failed"},
+        {"agent": "kilo", "step": "stop", "state": "fake-run"},  # a later retry does not hide it
     ]
     runs = tmp_path / "runs.jsonl"
     runs.write_text("\n".join(json.dumps(r) for r in lines) + "\n")
@@ -115,3 +116,16 @@ def test_the_script_reads_the_json_lines_the_scenario_writes(tmp_path):
     assert ok.returncode == 0, ok.stderr
     kilo = next(ln for ln in ok.stdout.splitlines() if ln.startswith("| kilo "))
     assert "/ failed" in kilo and "/ fake-run" not in kilo  # the worst state wins
+
+
+def test_a_pretty_printed_runs_object_is_read_too(tmp_path):
+    import subprocess
+    import sys
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "agent-parity"
+    runs = tmp_path / "runs.json"
+    runs.write_text(json.dumps({"claude": {"claim": "fake-run"}}, indent=2))
+    ok = subprocess.run(
+        [sys.executable, str(script), "--runs", str(runs)], capture_output=True, text=True
+    )
+    assert ok.returncode == 0, ok.stderr

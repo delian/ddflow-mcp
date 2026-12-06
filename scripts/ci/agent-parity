@@ -22,10 +22,12 @@ def load_runs(text: str) -> dict:
     """The runs: one JSON object ``{agent: {step: state}}``, or the JSON lines the scenario test
     appends (``{"agent", "step", "state"}`` each); a step run twice keeps its worst state."""
     text = text.strip()
-    if text.startswith("{") and "\n" not in text:
-        first = json.loads(text)
-        if "agent" not in first:
-            return first
+    try:
+        whole = json.loads(text)
+    except ValueError:
+        whole = None  # several lines: JSON lines
+    if isinstance(whole, dict) and "agent" not in whole:
+        return whole
     runs: dict = {}
     weight = {P.FAKE_RUN: 1, P.NOT_RUN: 0, P.FAILED: 2}
     for line in filter(None, (ln.strip() for ln in text.splitlines())):
@@ -50,6 +52,14 @@ def main(argv: list[str]) -> int:
         print(f"agent-parity: {e}", file=sys.stderr)
         return 2
     if a.write_baseline:
+        new = {r["agent"]: r["score"] for r in rows}
+        old = json.loads(BASELINE.read_text())["score"] if BASELINE.is_file() else {}
+        fell = {k: (v, new.get(k)) for k, v in old.items() if k in new and new[k] < v}
+        if fell:  # the ratchet only moves up: lowering it is a decision, not a regeneration
+            print(
+                f"agent-parity: refusing to lower the baseline (old, new): {fell}", file=sys.stderr
+            )
+            return 1
         BASELINE.write_text(
             json.dumps({"score": {r["agent"]: r["score"] for r in rows}}, indent=1, sort_keys=True)
             + "\n"
