@@ -92,7 +92,7 @@ class Shim:
         self.snapshot: dict[str, Any] | None = None
         self.src_root = Path(src_root) if src_root else ST.package_root()
         self.src_checked = float("-inf")  # monotonic time of the last source look
-        self.stale_refusal: dict[str, Any] | None = None
+        self.stale_refusal: tuple[dict[str, Any], Any] | None = None
 
     # -- the client side ---------------------------------------------------------------------------
 
