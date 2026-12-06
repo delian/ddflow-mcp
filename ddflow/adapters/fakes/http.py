@@ -15,6 +15,7 @@ from typing import Any
 
 from ..http import (
     OK_STATUSES,
+    REDIRECT_MODES,
     HttpConnectionError,
     HttpIncompleteRead,
     HttpProtocolError,
@@ -145,6 +146,8 @@ class FakeHttpClient:
             )
         )
         require_http_url(url)
+        if redirects not in REDIRECT_MODES:  # the real client fails closed the same way
+            raise ValueError(f"redirects must be one of {REDIRECT_MODES}, not {redirects!r}")
         for rule in self._rules:
             if rule.once and rule.used:
                 continue

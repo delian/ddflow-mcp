@@ -313,6 +313,10 @@ def _tracked_opener(
 
 
 def _open(req: urllib.request.Request, timeout: float, on_connect, follow: str = "follow"):
+    carries_credentials = any(n.lower() in _CREDENTIAL_HEADERS for n, _ in req.header_items())
+    if on_connect is None and follow == "follow" and not carries_credentials:
+        # nothing to protect and no policy to apply: urlopen's own opener, as before
+        return urllib.request.urlopen(req, timeout=timeout)  # nosec B310 -- scheme checked
     return _tracked_opener(on_connect, follow).open(req, timeout=timeout)  # nosec B310 -- scheme checked
 
 
@@ -343,7 +347,8 @@ class HttpClient(Protocol):
         """Send the request; an `HttpResponse` (status, headers, body bytes). Raises only
         `HttpError` subclasses: `HttpTimeout`, `HttpConnectionError` (`HttpTlsError`,
         `HttpSchemeError`), `HttpProtocolError` and, unless `raise_for_status` is false,
-        `HttpStatusError`. `on_connect` receives an object with `abort()` once connected.
+        `HttpStatusError`. `on_connect` receives an object with `abort()` once connected. An unknown
+        `redirects` value raises `ValueError` (a programming error, never read as `follow`).
         A redirect to another origin never carries `Authorization`, `Proxy-Authorization` or
         `Cookie`; `redirects` is `follow` (default), `same-origin` (a hop to another origin, or of a
         body-carrying method, is refused) or `refuse` (the 3xx itself is the answer: an `HttpStatusError`)."""
@@ -365,7 +370,8 @@ class UrllibHttpClient:
         on_connect: Callable[[Any], None] | None = None,
         redirects: str = "follow",
     ) -> HttpResponse:
-        """One exchange. Raises only `HttpError` subclasses (see the module docstring).
+        """One exchange. Raises only `HttpError` subclasses (see the module docstring), and
+        `ValueError` for an unknown `redirects` mode.
 
         `max_bytes` caps the body read (None reads it all); `raise_for_status=False`
         returns a failing status as an `HttpResponse` instead of raising `HttpStatusError`;

@@ -106,3 +106,13 @@ def test_same_origin_mode_never_replays_a_post_as_a_get(two_servers):
     with pytest.raises(H.HttpStatusError):
         H.UrllibHttpClient().request("POST", url, body=b"{}", timeout=5, redirects="same-origin")
     assert seen == []
+
+
+def test_the_fake_fails_closed_on_an_unknown_redirect_mode_like_the_real_client():
+    from ddflow.adapters.fakes.http import FakeHttpClient
+
+    fake = FakeHttpClient().when(None, None, prefix=True, status=200)
+    for bad in (False, "same_origin"):
+        with pytest.raises(ValueError):
+            fake.request("GET", "http://127.0.0.1:1/", timeout=1, redirects=bad)
+    assert fake.request("GET", "http://127.0.0.1:1/", timeout=1, redirects="refuse").status == 200
