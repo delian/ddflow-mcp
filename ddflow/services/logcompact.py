@@ -22,7 +22,6 @@ Run: `python -m ddflow.services.logcompact [--root DIR] plan|apply --yes|restore
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 import time
@@ -31,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..adapters.digest import content_digest
 from ..core.events import Event
 from ..core.model import fold
 from ..infra import fsio
@@ -110,7 +110,7 @@ def lease_state(events: list[Event]) -> dict[str, str]:
 
 
 def _digest(raws: list[str]) -> str:
-    return hashlib.sha256("\n".join(raws).encode()).hexdigest()
+    return content_digest("\n".join(raws))
 
 
 def _id_of(raw: str) -> str:
@@ -297,6 +297,10 @@ def restore(log: EventLog, archive: Path) -> dict[str, Any]:
     return {"restored": done}
 
 
+def _say(text: str) -> None:
+    sys.stdout.write(text + "\n")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m ddflow.services.logcompact", description=__doc__)
     ap.add_argument("verb", choices=("plan", "apply", "restore"))
@@ -308,22 +312,17 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     log = EventLog(Path(a.root).resolve())
     if a.verb == "plan":
-        print(
-            json.dumps(report(log, older_than_s=a.older_than_s, verify=not a.no_verify), indent=2)
-        )
+        _say(json.dumps(report(log, older_than_s=a.older_than_s, verify=not a.no_verify), indent=2))
         return 0
     if not a.yes:
-        print(
-            "refusing: this rewrites the committed log; pass --yes (see plan first)",
-            file=sys.stderr,
-        )
+        sys.stderr.write("refusing: this rewrites the committed log; pass --yes (see plan first)\n")
         return 3
     if a.verb == "restore" and not a.archive:
         ap.error("restore needs the archive file")
     if a.verb == "apply":
-        print(json.dumps(apply(log, older_than_s=a.older_than_s), indent=2))
+        _say(json.dumps(apply(log, older_than_s=a.older_than_s), indent=2))
     else:
-        print(json.dumps(restore(log, Path(a.archive)), indent=2))
+        _say(json.dumps(restore(log, Path(a.archive)), indent=2))
     return 0
 
 

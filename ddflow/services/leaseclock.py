@@ -52,13 +52,13 @@ def note_live(log: Any, lease_event: str, at: float) -> bool:
         out[lease_event] = max(float(out.get(lease_event, 0.0)), float(at))
         return out
 
-    try:
+    kept = False
+    with contextlib.suppress(Exception):
         LocalStore(log.root / ".ddflow" / "local", clock=lambda: at).update(
             LIVE, bump, schema=LIVE_SCHEMA, default={}, derived=True
         )
-    except Exception:
-        return False
-    return True
+        kept = True
+    return kept
 
 
 def _overlay_live(st: State, log: Any, mine: str, now: float) -> None:
@@ -74,12 +74,11 @@ def _overlay_live(st: State, log: Any, mine: str, now: float) -> None:
     ]
     if not own:
         return
-    try:
+    live: Any = {}
+    with contextlib.suppress(Exception):
         live = LocalStore(log.root / ".ddflow" / "local", clock=lambda: now).read(
             LIVE, schema=LIVE_SCHEMA, default={}, derived=True
         )
-    except Exception:
-        live = {}
     live = live if isinstance(live, dict) else {}
     for lz in own:
         at = live.get(lz.event)
