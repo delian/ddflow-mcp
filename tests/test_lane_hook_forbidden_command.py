@@ -23,7 +23,9 @@ def _no_lift(monkeypatch):
         monkeypatch.delenv(k, raising=False)
 
 
-@pytest.mark.parametrize("tool", ["bash", "Bash", "run_shell_command"])
+@pytest.mark.parametrize(
+    "tool", ["bash", "Bash", "run_shell_command", "shell", "run_commands", "run_command"]
+)
 def test_a_forbidden_command_is_refused_with_exit_2(tmp_path, monkeypatch, capsys, tool):
     code, err = run(
         tmp_path, monkeypatch, capsys,
@@ -47,3 +49,14 @@ def test_a_command_key_on_a_non_shell_tool_is_not_judged(tmp_path, monkeypatch, 
         {"tool_name": "read", "tool_input": {"command": "git push"}, "cwd": str(tmp_path)},
     )  # fmt: skip
     assert code == 0
+
+
+def test_the_repo_config_decides_what_is_forbidden(tmp_path, monkeypatch, capsys):
+    (tmp_path / ".ddflow").mkdir()
+    (tmp_path / ".ddflow" / "config.toml").write_text('[hooks]\nforbidden_commands = ["rm -rf"]\n')
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    refused = {"tool_name": "bash", "tool_input": {"command": "rm -rf x"}, "cwd": str(other)}
+    assert run(tmp_path, monkeypatch, capsys, refused)[0] == CK.REFUSE
+    pushed = {"tool_name": "bash", "tool_input": {"command": "git push"}, "cwd": str(other)}
+    assert run(tmp_path, monkeypatch, capsys, pushed)[0] == 0  # not in this repo's list

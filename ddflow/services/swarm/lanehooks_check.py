@@ -33,6 +33,7 @@ from ...core.bookkeeping import SELF_MANAGED
 from ...core.globs import inside
 from ...infra.log import EventLog
 from ...services import forbidden as FB
+from ...services import harnessreg
 from ...services.leases.lifecycle import acquire_files
 from ...services.leases.model import LeaseError
 
@@ -65,8 +66,20 @@ READ_TOOLS = frozenset(
     }
 )
 #: Tool names whose `command` is a shell line judged against `[hooks].forbidden_commands`
-#: (compared lower-cased; the same names `hooks run pre_tool` starts from).
+#: (compared lower-cased): the built-in shell tools (the names `hooks run pre_tool` starts from)
+#: and every `[hooks] shell_tools` a harness descriptor declares, so a new agent's shell tool is data.
 SHELL_TOOLS = ("bash", "run_shell_command", "shell")
+
+
+def shell_tools() -> frozenset[str]:
+    return frozenset(
+        (
+            *SHELL_TOOLS,
+            *(t.lower() for h in harnessreg.load() if h.hooks for t in h.hooks.shell_tools),
+        )
+    )
+
+
 #: The lines of an ``apply_patch`` patch text that name a file it writes.
 PATCH_HEADER = re.compile(
     r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)[ \t\r]*$", re.MULTILINE
@@ -341,7 +354,7 @@ def command_verdict(payload: Any, cfg: Config, cwd: Path) -> tuple[int, str]:
         return 0, ""
     tool = str(payload.get("tool_name") or payload.get("tool") or "")
     command = tool_args(payload).get("command")
-    if tool.lower() not in SHELL_TOOLS or not isinstance(command, str):
+    if tool.lower() not in shell_tools() or not isinstance(command, str):
         return 0, ""
     refusal = FB.check(command, cfg, cwd=cwd)
     return (REFUSE, refusal.message()) if refusal is not None else (0, "")
