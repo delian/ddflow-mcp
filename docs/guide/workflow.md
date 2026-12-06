@@ -24,8 +24,8 @@ $ ddflow workflow
 ```
 
 One answer to "what are the rules here": every gate in order, which are commands and
-which you perform, which are required, which need evidence, which need a
-different-family reviewer, which have been **proven able to fail** — plus the
+which you perform, which are required, which need evidence, which need an
+independent reviewer (different family preferred), which have been **proven able to fail** — plus the
 completion rules, the caps, the reviewers, and **where each value came from**, so a
 deliberate choice is distinguishable from a default nobody touched.
 
@@ -600,15 +600,15 @@ Ten gates, in order, configurable per project:
 | 1 | `research` | agent | State a falsifiable claim; probe it before building on it |
 | 2 | `rules` | agent | Load project rules + the lessons relevant to *this* task |
 | 3 | `implement` | agent | Write the change, in its own worktree |
-| 4 | `rubber_duck` | **different-family** model | Try to *refute* the change |
-| 5 | `critic` | **different-family** critic | Where does the diff disagree with the intent? |
+| 4 | `rubber_duck` | reviewer model, different family preferred | Try to *refute* the change |
+| 5 | `critic` | critic, different family preferred | Where does the diff disagree with the intent? |
 | 6 | `standards` | tooling | Linters, architecture review, coding-standards MCP |
 | 7 | `unit_tests` | tooling | The project's suite, actually executed |
 | 8 | `bug_hunt` | agent | Hunt the recurring classes across everything touched |
 | 9 | `dedupe` | agent | Did this re-implement something already present? |
 | 10 | `merge` | ddflow | Land it, from the primary checkout, with no checkout |
 
-Four things are enforced rather than requested:
+Four rules are enforced rather than requested, [defined once](../ddflow/drivers/implement-phase.md#the-four-enforced-rules) (with the recorded exception paths and a [glossary](../ddflow/drivers/implement-phase.md#glossary)); this section is the long form of each:
 
 **Silence is not a pass.** Every gate in the pipeline must carry *some* outcome before
 an item completes — passed, failed, unavailable, partial, or an explicit
@@ -1292,8 +1292,8 @@ part that matters.
   (`ddflow prompts eject mcp_instructions`), so the workflow is text you edit, not code
   you fork.
 * **Gates are enforced, not suggested.** `ddflow complete` refuses on a required gate
-  that has not passed, on open sub-tasks, on a silent gate under `require_outcome`, on a
-  requirement no pipeline runs, and on a reviewer from the author's own family. Refusals
+  that has not passed (absent a recorded exception), on open sub-tasks, on a silent gate under `require_outcome`, on a
+  requirement no pipeline runs, and on a review with no independence tier (a different model of the author's family is accepted, recorded as tier `model`). Refusals
   list *every* unmet condition, not the first — an agent that cannot see how many more
   are coming reaches for `--force`.
 * **Conflicts are refused at claim time**, by glob overlap, with an alternative named.
