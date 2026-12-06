@@ -16,6 +16,7 @@ claude_md = "nv"
 
 [hooks]
 style = "toml_hooks"
+shell_tools = ["file_system.bash"]
 file = ".vibe/hooks.toml"
 emitter = "silent"
 deny = "decision_deny"
