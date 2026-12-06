@@ -29,7 +29,7 @@ def test_a_running_shim_whose_source_changed_is_flagged(tmp_path):
     [rec] = MF.stale_servers(tmp_path)
     assert rec["pid"] == os.getpid()
     [note] = [n for n in MF.doctor_notes(tmp_path) if "changed since" in n]
-    assert "next tool call" in note
+    assert "next request" in note
 
 
 def test_a_shim_with_swap_off_is_told_to_reconnect(tmp_path):

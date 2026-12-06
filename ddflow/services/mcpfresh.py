@@ -62,7 +62,7 @@ def doctor_notes(repo: Path) -> list[str]:
     try:
         for rec in stale_servers(repo):
             how = (
-                "it swaps its worker to the new code on the next tool call"
+                "it swaps its worker to the new code on the next request"
                 if rec.get("swap")
                 else "its swap is off ([mcp].on_upgrade = off): reconnect the MCP server"
             )

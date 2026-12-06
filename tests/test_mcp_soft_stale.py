@@ -135,11 +135,11 @@ def test_a_failed_swap_answers_worker_stale_and_does_not_run_the_call(conn):
     assert c.pid(3) != first
 
 
-def test_reads_that_are_not_tool_calls_do_not_wait_for_a_swap(conn):
+def test_any_forwarded_request_gets_the_fresh_worker_not_just_tool_calls(conn):
     c = conn()
     first = c.pid(1)
     c.edit()
-    assert c.call("resources/list", 2)["result"]["pid"] == first
+    assert c.call("resources/list", 2)["result"]["pid"] != first
 
 
 def test_the_switch_is_off_with_stale_swap_zero(conn):

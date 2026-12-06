@@ -2,7 +2,7 @@
 
 Stdlib only (plus the package version). `servable` picks the interface snapshot a connection may
 be answered from (SU-init-fast); `freshen` swaps a worker whose source changed since it started
-(B183a60f80a), or says it could not, before a tool call runs on old code.
+(B183a60f80a), or says it could not, before a request runs on old code.
 """
 
 from __future__ import annotations
@@ -42,9 +42,9 @@ def servable(shim: Shim, want: Any) -> dict[str, Any] | None:
 
 
 def freshen(shim: Shim) -> dict[str, Any] | None:
-    """Before a tool call: swap a worker whose source changed since it started. None when the
+    """Before a forwarded request: swap a worker whose source changed since it started. None when the
     worker is current (or was just replaced); a `worker_stale` error when the source changed and
-    no worker on it could be brought up (the call is then NOT run on old code). The look is
+    no worker on it could be brought up (the request is then NOT run on old code). The look is
     bounded: at most every `stale_check_every_s`, and the swap by the shim's hello timeout."""
     if not shim.lim["stale_swap"]:
         return None
