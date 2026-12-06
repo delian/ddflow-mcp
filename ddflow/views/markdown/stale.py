@@ -31,7 +31,7 @@ def stale_views(
     for name, want in sorted(views.items()):
         path = Path(repo) / _VIEW_DIR / name
         try:
-            have = path.read_text("utf-8")
+            have = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
         head, _body = split_view(have)
