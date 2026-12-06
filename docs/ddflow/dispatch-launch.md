@@ -5,14 +5,14 @@ backend registry (`ddflow/services/lanes/backend.py`), so one control session of
 run lanes driven by any other (or by itself as subagents) with no agent name in a service.
 
 Verbs: `ddflow dispatch --launch [--backend NAME]` (MCP `ddflow_dispatch launch=true backend=NAME`)
-and `ddflow dispatch --switch off|on|status` (MCP `switch=`).
+and `ddflow dispatch off|on|status` (MCP `switch=`).
 
 A tick starts nothing unless all of these hold:
 
 - `dispatch.mode = "launch"`. Operator-only: the committed file cannot set it; use
   `ddflow config --local --set dispatch.mode=launch`. Default `propose`.
 - `dispatch.enabled` is true and the kill file (`dispatch.kill_file`) is absent.
-  `ddflow dispatch --switch off` creates the file: launching stops at once, lanes already running are
+  `ddflow dispatch off` creates the file: launching stops at once, lanes already running are
   untouched (`ddflow spawn stop` stops those).
 - the plan admits the item (free slots, `schedule.max_parallel_tasks`, conflicts, quota and
   governor guards of the planner), at most `dispatch.launch_max` per tick.

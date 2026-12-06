@@ -105,8 +105,10 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "switch",
                 help="The launch kill switch: off (stop launching at once), on, or status.",
-                cli_help="launch kill switch: on|off|status",
+                cli_help="launch kill switch: `ddflow dispatch off|on|status`",
                 choices=("on", "off", "status"),
+                positional=True,
+                nargs="?",
             ),
             Param(
                 "phase",

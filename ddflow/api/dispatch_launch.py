@@ -1,4 +1,4 @@
-"""`ddflow dispatch --launch` and `--switch on|off|status`: dispatch mode launch.
+"""`ddflow dispatch --launch` and `dispatch on|off|status`: dispatch mode launch.
 
 The tick plans (`api.dispatch.dispatch`, advise only), then starts the admitted `fill` rows
 through the lane BACKEND registry (`services.lanes.backend.BACKENDS`: the call names a backend,
@@ -17,6 +17,7 @@ from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
+from ..infra import fsio
 from ..services.dispatch import launch as DL
 from ..services.lanes import backend as BE
 from ..services.lanes import launch_template as T
@@ -24,6 +25,8 @@ from . import dispatch as _dispatch
 from ._base import _load
 
 KIND = "dispatch.launch"
+LOCK = ".ddflow/local/dispatch.launch.lock"
+LOCK_WAIT_S = 30.0
 SWITCHES = ("on", "off", "status")
 
 
@@ -70,7 +73,7 @@ def switch(repo: Path, state: str, *, agent: str = "") -> O.Outcome:
     try:
         if state == "off":
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(f"{MARKER}: remove this file or `ddflow dispatch --switch on`\n")
+            path.write_text(f"{MARKER}: remove this file or `ddflow dispatch dispatch on`\n")
         elif state == "on":
             path.unlink(missing_ok=True)
     except OSError as exc:
@@ -112,7 +115,7 @@ def _run_rows(
     """Start each row through backend ``name``: (started, skipped). The backend gates every row
     itself (a key or endpoint refusal is per template, a cap refusal repeats), and the tick is
     bounded by `dispatch.launch_max`, so a refusal skips that row only. The dispatch kill file
-    is read again before each row: `--switch off` stops an in-flight tick at the next row."""
+    is read again before each row: `off` stops an in-flight tick at the next row."""
     started: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     for row in rows:
@@ -142,9 +145,31 @@ def launch(
     agent: str = "",
     now: float | None = None,
 ) -> O.Outcome:
+    """One launching tick, one at a time per project: plan and start are one step under a lock,
+    so two ticks cannot both see the same free slot (the plan reserves nothing itself)."""
+    repo = Path(repo)
+    lock = repo / LOCK
+    try:
+        with fsio.file_lock(lock, LOCK_WAIT_S):
+            return _tick(repo, backend, phase, item, agent, now)
+    except fsio.LockTimeout:
+        return O.refused(
+            KIND,
+            "another dispatch --launch tick holds the launch lock",
+            text="another dispatch --launch tick is running; run this one again when it ends",
+        )
+
+
+def _tick(
+    repo: Path,
+    backend: str,
+    phase: str,
+    item: str,
+    agent: str,
+    now: float | None,
+) -> O.Outcome:
     """One launching tick: the admitted starts, run through ``backend`` (default
     `dispatch.backend`), at most `dispatch.launch_max` of them."""
-    repo = Path(repo)
     log, cfg, st = _load(repo, agent)
     now = CLOCK.wall() if now is None else now
     name = backend or cfg.dispatch.backend

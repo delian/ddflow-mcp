@@ -57,11 +57,11 @@ class DispatchConfig:
     )
     enabled: bool = knob(
         True,
-        doc="The kill switch of launching (default true, which launches nothing by itself: `dispatch.mode` still says propose). false refuses every `ddflow dispatch --launch` at once; `ddflow dispatch --switch off` also creates the kill file (`dispatch.kill_file`) for the same effect without a config write. Stops no lane that already runs (`ddflow spawn stop` does).",
+        doc="The kill switch of launching (default true, which launches nothing by itself: `dispatch.mode` still says propose). false refuses every `ddflow dispatch --launch` at once; `ddflow dispatch off` also creates the kill file (`dispatch.kill_file`) for the same effect without a config write. Stops no lane that already runs (`ddflow spawn stop` does).",
     )
     kill_file: str = knob(
         ".ddflow/local/dispatch.off",
-        doc="The kill file of dispatch launching, relative to the project: while it exists `ddflow dispatch --launch` starts nothing. `ddflow dispatch --switch off` creates it, `--switch on` removes it.",
+        doc="The kill file of dispatch launching, relative to the project: while it exists `ddflow dispatch --launch` starts nothing. `ddflow dispatch off` creates it, `on` removes it.",
         check=lambda v: (
             "" if isinstance(v, str) and v and not v.startswith("/") else "a relative path"
         ),

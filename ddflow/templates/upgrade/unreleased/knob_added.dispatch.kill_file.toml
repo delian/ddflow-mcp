@@ -4,5 +4,5 @@
 kind = "knob_added"
 key = "dispatch.kill_file"
 new = '".ddflow/local/dispatch.off"'
-why = "The kill file of dispatch launching; ddflow dispatch --switch off creates it."
+why = "The kill file of dispatch launching; ddflow dispatch off creates it."
 impact = "additive"

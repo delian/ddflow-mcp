@@ -151,7 +151,7 @@ def test_unknown_backend_is_unavailable(repo, fake):
 
 def test_cli_switch_and_launch_surface(repo, fake):
     run_cli(repo, "init")
-    code, out, _err = run_cli(repo, "dispatch", "--switch", "status")
+    code, out, _err = run_cli(repo, "dispatch", "status")
     assert code == 0 and "dispatch launching is off" in out
     code, out, err = run_cli(repo, "dispatch", "--launch")
     assert code == O.REFUSED and "dispatch only proposes" in out + err
@@ -165,3 +165,13 @@ def test_switch_never_touches_a_file_that_is_not_a_kill_file(repo, fake):
     for state in ("on", "off"):
         assert DLA.switch(repo, state).exit == O.REFUSED
     assert (repo / "keep.txt").read_text() == "tracked\n"
+
+
+def test_two_ticks_never_plan_at_once(repo, fake, monkeypatch):
+    run_cli(repo, "init")
+    _arm(repo)
+    monkeypatch.setattr(DLA, "LOCK_WAIT_S", 0.0)
+    with DLA.fsio.file_lock(repo / DLA.LOCK):
+        got = DLA.launch(repo, backend="fakeback")
+    assert got.exit == O.REFUSED and fake.started == []
+    assert DLA.launch(repo, backend="fakeback").exit == O.OK
