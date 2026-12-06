@@ -60,3 +60,13 @@ def test_the_approve_route_builds_its_request_with_the_data(monkeypatch):
     )
     preview = dict(seen["canon"].args)["preview"]
     assert HP.launchers()[0]["argv"][0] in preview and "timeout:  9 s" in preview
+
+
+def test_a_descriptor_the_plugin_cannot_render_gives_no_preview_data_not_a_traceback(monkeypatch):
+    def boom(h, cfg):
+        raise ValueError("maps none of the routed events")
+
+    monkeypatch.setattr(HP, "consent_data", boom)
+    assert (
+        LV._project_data("kilo", SimpleNamespace(hooks=SimpleNamespace(plugin_timeout_s=9))) == ""
+    )

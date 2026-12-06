@@ -226,7 +226,10 @@ def _project_data(harness: str, cfg) -> str:
     h = HR.get(harness)
     if h is None or h.hooks is None or h.hooks.style != "plugin":
         return ""
-    return HP.consent_data(h, cfg)
+    try:
+        return HP.consent_data(h, cfg)
+    except ValueError:  # a descriptor the plugin cannot be rendered from: no data to show
+        return ""
 
 
 def _plugin_consent(
