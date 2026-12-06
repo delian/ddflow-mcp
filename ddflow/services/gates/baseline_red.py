@@ -32,7 +32,7 @@ from .. import testselect as TS
 from ..ci.failure_text import normalise as normalise_paths
 from ..flakes import LINE_CHARS
 from .baseline import cache_snapshot, cache_store
-from .baseline_sig import failure_sig, is_container_repr, uncompared_why
+from .baseline_sig import echo_within, failure_sig, is_container_repr, uncompared_why
 from .testcmd import counts_of
 
 GATES = ("ci", "unit_tests")
@@ -251,7 +251,11 @@ def _differs(
     branch = (before or {}).get(test_id)
     if not branch:
         return False
-    return not (_same_failure(branch, base) or _subset_lines(branch, base, count_patterns))
+    return not (
+        _same_failure(branch, base)
+        or _subset_lines(branch, base, count_patterns)
+        or echo_within(branch, base)
+    )
 
 
 def _count_matcher(pattern: str) -> re.Pattern[str]:
