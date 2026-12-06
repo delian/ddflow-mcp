@@ -18,6 +18,12 @@ CI_SUITE_SCOPES = ("auto", "off", "required")
 #: on both sides (r-bounded-everything); `services.ci.outlog` clamps to the same numbers.
 CI_TAIL_CHARS_RANGE = (100, 200_000)
 CI_LOG_BYTES_RANGE = (1_000, 100_000_000)
+#: The bounds of the failure-evidence caps `[ci].detail_lines`, `detail_chars`, `detail_tests` and
+#: `details_max_chars` (0 turns the details off; r-bounded-everything).
+CI_DETAIL_LINES_RANGE = (0, 10_000)
+CI_DETAIL_CHARS_RANGE = (0, 100_000)
+CI_DETAIL_TESTS_RANGE = (0, 1_000)
+CI_DETAILS_MARKER_RANGE = (0, 50_000_000)
 #: `[ci].keep_log`'s values.
 CI_KEEP_LOG_MODES = ("off", "failed", "always")
 
@@ -62,6 +68,26 @@ class CiConfig:
         4000,
         doc="How many characters of the END of a ci run's output are printed after a failure and recorded as its `output_tail` (default 4000, from 100 to 200000). The whole output is in the `keep_log` file.",
         check=int_between(*CI_TAIL_CHARS_RANGE),
+    )
+    detail_lines: int = knob(
+        100,
+        doc="The most message lines of one failing test's failure section a gate keeps as `failed_details` (default 100, from 0 to 10000; 0 keeps none). A longer section is not kept at all, since a partial offender list would read as fewer offenders. They stand in for a failure reason pytest CUT, so the baseline-red comparison can still tell an improvement from a new offender (B17ded97c5f).",
+        check=int_between(*CI_DETAIL_LINES_RANGE),
+    )
+    detail_chars: int = knob(
+        300,
+        doc="The longest single line of a failure section a gate keeps as `failed_details` (default 300, from 0 to 100000): a section holding a longer line is not kept. See `detail_lines`.",
+        check=int_between(*CI_DETAIL_CHARS_RANGE),
+    )
+    detail_tests: int = knob(
+        10,
+        doc="How many failing tests of one run keep `failed_details` (default 10, from 0 to 1000; 0 keeps none). See `detail_lines`.",
+        check=int_between(*CI_DETAIL_TESTS_RANGE),
+    )
+    details_max_chars: int = knob(
+        200_000,
+        doc="The most characters of the `ddflow-ci-details` line a `ddflow ci run` prints for the gate that records its output (default 200000, from 0 to 50000000; 0 prints none). Past it the gate keeps the cut reasons, which compare conservatively (B3747ef9738).",
+        check=int_between(*CI_DETAILS_MARKER_RANGE),
     )
     workers: str = knob(
         "auto",

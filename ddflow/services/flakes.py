@@ -105,8 +105,9 @@ def failure_tails(text: str) -> list[dict[str, str]]:
     return tails
 
 
-def failure_evidence(text: str) -> dict[str, Any]:
-    """The evidence a gate keeps about the tests that failed in ``text`` ({} when none)."""
+def failure_evidence(text: str, cfg: Config | None = None) -> dict[str, Any]:
+    """The evidence a gate keeps about the tests that failed in ``text`` ({} when none).
+    ``cfg`` sets the caps on the whole failure lines (`[ci].detail_*`); without it the defaults."""
     found = failed_tests(text)
     if not found:
         return {}
@@ -130,9 +131,17 @@ def failure_evidence(text: str) -> dict[str, Any]:
     # and the details line a `ddflow ci run` printed wins, since its own output keeps only capped
     # tails (B3747ef9738).
     printed = {i: v for i, v in parse_details(text).items() if i in reasons}
-    if details := {**failure_details(text, reasons), **printed}:
+    if details := {**failure_details(text, reasons, **_detail_caps(cfg)), **printed}:
         ev["failed_details"] = details
     return {**ev, **errors}
+
+
+def _detail_caps(cfg: Config | None) -> dict[str, int]:
+    """`failure_details`'s caps from ``cfg``'s `[ci]` knobs ({} for the defaults)."""
+    if cfg is None:
+        return {}
+    ci = cfg.ci
+    return {"lines": ci.detail_lines, "chars": ci.detail_chars, "tests": ci.detail_tests}
 
 
 def _error_fields(
