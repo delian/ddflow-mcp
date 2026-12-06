@@ -113,8 +113,8 @@ def summarize(events: Iterable[dict[str, Any]], session: str) -> dict[str, Any]:
             state = "error"
             error = str(_get(e, "properties", "error", "data", "message") or "error")
         elif kind in ("message.updated", "message.part.updated"):
-            if state == "idle":
-                state = "busy"
+            if state in ("idle", "unknown"):
+                state = "busy"  # work seen and no idle after it, even in a window cut mid-turn
             if isinstance(t := _get(e, "properties", "part", "text"), str):
                 text = t
             info = _get(e, "properties", "info")

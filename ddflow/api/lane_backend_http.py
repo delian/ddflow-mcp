@@ -46,6 +46,10 @@ class HttpSessionBackend(B.BackendBase):
             raise _Stop(
                 self._unavailable(verb, f"lane {lane} has no recorded session id (foreign id)")
             )
+        if not lc.http_url:
+            raise _Stop(
+                self._unavailable(verb, "lanes.http_url is not set (the agent server's address)")
+            )
         if not lc.http_allow_remote and not H.local_endpoint(lc.http_url):
             raise _Stop(
                 O.refused(
@@ -127,13 +131,19 @@ class HttpSessionBackend(B.BackendBase):
         return self._run(repo, lane, "steer", agent, go)
 
     def _walk(self, lc, session, routes, headers, verb):
-        """Descendants of ``session`` breadth first, at most `http_max_children`; deepest last."""
+        """Descendants of ``session`` breadth first, at most `http_max_children`. A children
+        request that fails is named in ``failed`` and the walk goes on with the rest."""
         seen: list[str] = []
+        failed: dict[str, str] = {}
         queue = [session]
         cut = False
-        while queue:
+        while queue and not cut:
             cur = queue.pop(0)
-            resp = self._send(lc, routes, headers, "children", cur, verb)
+            try:
+                resp = self._send(lc, routes, headers, "children", cur, verb)
+            except _Stop as stop:
+                failed[f"children of {cur}"] = stop.out.reason
+                continue
             for kid in HS.child_ids(self._json(resp)):
                 if kid in seen or kid == session:
                     continue
@@ -142,7 +152,7 @@ class HttpSessionBackend(B.BackendBase):
                     break
                 seen.append(kid)
                 queue.append(kid)
-        return seen, cut
+        return seen, cut, failed
 
     def _abort(self, lc, routes, headers, ids, verb):
         done: list[str] = []
@@ -157,9 +167,10 @@ class HttpSessionBackend(B.BackendBase):
 
     def _stop(self, repo, lane, verb, agent, *, parent: bool):
         def go(lc, session, routes, headers):
-            kids, cut = self._walk(lc, session, routes, headers, verb)
+            kids, cut, failed = self._walk(lc, session, routes, headers, verb)
             order = list(reversed(kids)) + ([session] if parent else [])
-            done, failed = self._abort(lc, routes, headers, order, verb)
+            done, bad = self._abort(lc, routes, headers, order, verb)
+            failed |= bad
             data = {"lane": lane, "session": session, "aborted": done, "children_cut": cut}
             if failed:
                 why = "; ".join(f"{k}: {v}" for k, v in failed.items())

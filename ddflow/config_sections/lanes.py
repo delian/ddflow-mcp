@@ -169,8 +169,8 @@ class LanesConfig:
         doc="Environment variable NAMES a launched lane inherits from the launching process, besides its own private home and the key names its launch spec lists. Everything else is dropped, so the operator's credentials and settings do not reach the lane.",
     )
     http_url: str = knob(
-        "http://127.0.0.1:4096",
-        doc="Address of the agent server the `http-session` lane backend steers (a `serve` command that exposes sessions over HTTP). Loopback by default; a non-loopback address is refused unless `http_allow_remote` is true. Not verified against a running server on this host.",
+        "",
+        doc="Address of the agent server the `http-session` lane backend steers (a `serve` command that exposes sessions over HTTP), e.g. `http://127.0.0.1:<port>`. Empty (the default): the backend answers unavailable, never a guessed address. A non-loopback address is refused unless `http_allow_remote` is true. Not verified against a running server on this host.",
         operator_only=True,
     )
     http_user: str = knob(

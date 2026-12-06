@@ -21,10 +21,18 @@ session the server does not know: the server answers 404 and the verb fails with
 
 ## Knobs (`[lanes]`)
 
-`http_url` (loopback default, operator-only), `http_user`, `http_password_env` (the variable NAME; the
+`http_url` (empty by default: unavailable until the operator sets it; operator-only), `http_user`, `http_password_env` (the variable NAME; the
 password is sent as a basic-auth header and never put in an outcome), `http_allow_remote` (off: a
 non-loopback address is refused), `http_timeout_s`, `http_events_max_bytes`, `http_max_children`,
 `http_routes`.
+
+## Ports and adapters
+
+No new port. All HTTP goes through the existing `HttpClient` port (`adapters/http.py`, fake `FakeHttpClient`)
+and the password is read through the `Env` port (fake `FakeEnv`). `services/lanes/http_session.py` is the
+pure protocol layer (routes, basic-auth header, SSE parse, summaries: no I/O); `api/lane_backend_http.py`
+holds the backend and is the only code that reaches the network. The backend keeps no state: the session id
+is the lane's foreign id and every call re-reads it.
 
 ## Unverified
 

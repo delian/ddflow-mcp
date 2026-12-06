@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -31,11 +32,12 @@ SECRET = "s3cr3t-pw"
 
 
 def _cfg(repo, **knobs):
-    lines = "\n".join(f"{k} = {json.dumps(v)}" for k, v in knobs.items())
+    """Merge ``knobs`` into the local layer's `[lanes]` table (operator-only knobs live there)."""
     path = Path(repo) / ".ddflow" / "local" / "config.toml"
     path.parent.mkdir(parents=True, exist_ok=True)
-    old = path.read_text() if path.exists() else ""
-    path.write_text(old + f"\n[lanes]\n{lines}\n")
+    have = tomllib.loads(path.read_text()).get("lanes", {}) if path.exists() else {}
+    lines = "\n".join(f"{k} = {json.dumps(v)}" for k, v in (have | knobs).items())
+    path.write_text(f"[lanes]\n{lines}\n")
 
 
 def _lane(repo, lane="L1", session="ses_oc1", backend="agentx"):
@@ -43,6 +45,7 @@ def _lane(repo, lane="L1", session="ses_oc1", backend="agentx"):
 
     run_cli(repo, "init")
     assert LFI.lane_foreign_id(repo, lane, backend, "session-id", session, agent=lane).exit == 0
+    _cfg(repo, http_url=URL)
 
 
 def _be(env=None, **routes):
@@ -94,6 +97,13 @@ def test_the_event_summary_for_one_session():
     assert s["state"] == "idle" and s["text"] == "Edited src/a.py; tests pass."
     assert s["cost"] == pytest.approx(0.0043) and s["tokens"] == 2090
     assert HS.summarize(events, "other")["events"] == 0
+
+
+def test_a_window_cut_mid_turn_reads_busy_not_unknown():
+    ev = [
+        {"type": "message.part.updated", "properties": {"part": {"sessionID": "s", "text": "work"}}}
+    ]
+    assert HS.summarize(ev, "s")["state"] == "busy"
 
 
 def test_a_session_error_event_is_reported():
@@ -152,6 +162,16 @@ def test_a_lane_with_no_session_id_is_unavailable_not_guessed(repo):
     got = be.steer(repo, "nolane", "hi", agent="x")
     assert got.exit == O.NOTHING and got.data["unavailable"] and "session id" in got.reason
     assert client.calls == []
+
+
+def test_no_server_address_is_unavailable_not_guessed(repo):
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    LFI.lane_foreign_id(repo, "L1", "agentx", "session-id", "ses_1", agent="L1")
+    be, client = _be()
+    got = be.steer(repo, "L1", "hi", agent="L1")
+    assert got.exit == O.NOTHING and "lanes.http_url" in got.reason and client.calls == []
 
 
 def test_a_server_that_is_not_listening_is_unavailable_and_says_so(repo):
@@ -231,8 +251,35 @@ def test_a_failing_child_abort_is_named_and_the_session_is_still_aborted(repo):
     client.when("POST", f"{URL}/session/c1/abort", status=500)
     client.when("POST", f"{URL}/session/ses_oc1/abort", body="true")
     got = be.stop(repo, "L1", agent="L1")
-    assert got.exit == O.FAIL and "c1" in got.reason
+    assert got.exit == O.FAIL and list(got.data["failed"]) == ["c1"]
     assert got.data["aborted"] == ["ses_oc1"]
+    assert [c.url for c in client.calls if c.method == "POST"] == [
+        f"{URL}/session/c1/abort",
+        f"{URL}/session/ses_oc1/abort",
+    ]
+
+
+def test_a_failing_children_request_does_not_stop_the_rest_of_the_walk(repo):
+    _lane(repo)
+    be, client = _be()
+    _children(client, "ses_oc1", ["c1", "c2"])
+    client.when("GET", f"{URL}/session/c1/children", status=500)
+    _children(client, "c2", [])
+    client.when("POST", f"{URL}/session/", prefix=True, body="true")
+    got = be.stop(repo, "L1", agent="L1")
+    assert got.exit == O.FAIL and list(got.data["failed"]) == ["children of c1"]
+    assert got.data["aborted"] == ["c2", "c1", "ses_oc1"]
+
+
+def test_the_walk_makes_no_request_after_the_cap_is_hit(repo):
+    _lane(repo)
+    _cfg(repo, http_max_children=1)
+    be, client = _be()
+    _children(client, "ses_oc1", ["c1", "c2"])
+    _children(client, "c1", ["g1"])
+    client.when("POST", f"{URL}/session/", prefix=True, body="true")
+    be.stop(repo, "L1", agent="L1")
+    assert [c.url for c in client.calls if c.method == "GET"] == [f"{URL}/session/ses_oc1/children"]
 
 
 # -- status, report, logs -------------------------------------------------------------------
@@ -289,7 +336,7 @@ def test_logs_with_no_events_in_the_window_say_so(repo):
 # -- the knobs ------------------------------------------------------------------------------
 def test_the_knobs_exist_and_the_default_is_loopback_without_a_remote_pass():
     lanes = Config().lanes
-    assert lanes.http_url.startswith("http://127.0.0.1")
+    assert lanes.http_url == ""  # never a guessed address
     assert lanes.http_allow_remote is False
     assert (
         lanes.http_timeout_s > 0 and lanes.http_events_max_bytes > 0 and lanes.http_max_children > 0

@@ -3275,11 +3275,13 @@
           process, besides its own private home and the key names its launch spec
           lists. Everything else is dropped, so the operator's credentials and
           settings do not reach the lane.
-      lanes.http_url = 'http://127.0.0.1:4096'   [default]
+      lanes.http_url = ''   [default]
           Address of the agent server the `http-session` lane backend steers (a
-          `serve` command that exposes sessions over HTTP). Loopback by default; a
-          non-loopback address is refused unless `http_allow_remote` is true. Not
-          verified against a running server on this host.
+          `serve` command that exposes sessions over HTTP), e.g.
+          `http://127.0.0.1:<port>`. Empty (the default): the backend answers
+          unavailable, never a guessed address. A non-loopback address is refused
+          unless `http_allow_remote` is true. Not verified against a running server on
+          this host.
       lanes.http_user = ''   [default]
           User name of the server's basic authentication. Used only when the variable
           named by `http_password_env` holds a password.

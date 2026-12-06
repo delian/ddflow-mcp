@@ -149,7 +149,7 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=f3a17578aa1f -->
+<!-- ddflow:begin README/knobs sha=dd293ff3a1c2 -->
 <details><summary>All 1103 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
@@ -554,7 +554,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.job_unit` | `"auto"` | `auto` \| `off` \| `required` |
 | `lanes.job_park` | `true` |  |
 | `lanes.pass_env` | (long: see `ddflow config --explain`) |  |
-| `lanes.http_url` | `"http://127.0.0.1:4096"` |  |
+| `lanes.http_url` | `""` |  |
 | `lanes.http_user` | `""` |  |
 | `lanes.http_password_env` | `"DDFLOW_LANE_HTTP_PASSWORD"` |  |
 | `lanes.http_allow_remote` | `false` |  |
