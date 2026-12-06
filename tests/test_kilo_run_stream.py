@@ -42,7 +42,17 @@ def test_recorded_success_stream_maps_session_tools_usage_and_final_text():
     rules = stream_map.parse_rules(list(OC.STREAM_RULES))
     evs = list(stream_map.map_stream(lines, rules))
     kinds = [e.event for e in evs]
-    assert kinds == ["started", "tool", "usage", "started", "tool", "usage", "started", "settled", "usage"]
+    assert kinds == [
+        "started",
+        "tool",
+        "usage",
+        "started",
+        "tool",
+        "usage",
+        "started",
+        "settled",
+        "usage",
+    ]
     assert evs[0].fields["session"].startswith("ses_REDACTED")
     assert [e.fields["name"] for e in evs if e.event == "tool"] == ["write", "read"]
     assert all(e.fields["status"] == "completed" for e in evs if e.event == "tool")
