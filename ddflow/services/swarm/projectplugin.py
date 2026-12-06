@@ -28,6 +28,7 @@ import difflib
 import json
 import os
 import re
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -348,12 +349,17 @@ def install(path: Path, text: str) -> str:
     if side is not None and not _ours_file(side):
         _put_back(side, path)
         raise FileExistsError(f"{path} was replaced by a file that is not ours; not touching it")
+    mode = stat.S_IMODE(side.stat().st_mode) if side is not None else None
     try:
-        atomic_write(path, text, exclusive=True)
+        atomic_write(path, text, exclusive=True, mode=mode)
     except FileExistsError:
         if side is not None:
             side.unlink(missing_ok=True)  # ours, superseded; the newcomer is left alone
         raise FileExistsError(f"{path} appeared while updating; not touching it") from None
+    except OSError:  # the write failed (disk full, no permission): the old plugin comes back
+        if side is not None:
+            _put_back(side, path)
+        raise
     if side is not None:
         side.unlink(missing_ok=True)
     return f"updated the ddflow project plugin {path}"
@@ -379,7 +385,7 @@ def _put_back(side: Path, path: Path) -> None:
     """Give a claimed foreign file its name back, never replacing a newcomer: a hard link fails
     when the name is taken, and then the file is kept under its claim name and named."""
     try:
-        os.link(side, path)
+        os.link(side, path, follow_symlinks=False)
     except FileExistsError:
         raise FileExistsError(
             f"{path} is taken again; the file that was there is kept at {side}"
