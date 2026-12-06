@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import re
 import socket
 import ssl
 import urllib.error
@@ -176,10 +177,10 @@ def has_userinfo(url: str) -> bool:
     """``True`` when ``url`` carries ``user[:password]@`` in its authority: a secret that belongs
     in a credential setting, never in an address that is logged, echoed or stored."""
     try:
-        parts = urllib.parse.urlsplit(url)
-    except ValueError:
-        return False
-    return "@" in parts.netloc
+        return "@" in urllib.parse.urlsplit(url).netloc
+    except ValueError:  # an unparsable address is not "clean": read its authority by hand
+        authority = re.split(r"[/?#]", url.split("://", 1)[-1], maxsplit=1)[0]
+        return "@" in authority
 
 
 def server_label(url: str) -> str:
@@ -189,7 +190,9 @@ def server_label(url: str) -> str:
         host, port = endpoint_address(url)
     except ValueError:
         return ""
-    return f"{host}:{port}" if host else ""
+    if not host:
+        return ""
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
 
 
 def require_http_url(url: str) -> None:

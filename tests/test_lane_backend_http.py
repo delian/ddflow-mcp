@@ -444,3 +444,12 @@ def test_outcomes_name_the_server_by_host_and_port_only(repo):
     got = be.steer(repo, "L1", "hi", agent="L1")
     assert got.exit == O.REFUSED and "agents.example.com:443" in got.reason
     assert "qs-secret" not in repr(got)
+
+
+def test_server_label_brackets_ipv6_and_has_userinfo_fails_closed_on_an_unparsable_address():
+    from ddflow.adapters import http as H
+
+    assert H.server_label("http://[::1]:8080/x?y=1") == "[::1]:8080"
+    assert H.server_label("http://user:pw@127.0.0.1:9/") == "127.0.0.1:9"
+    assert H.has_userinfo("http://alice:s3cret@[::1/")  # urlsplit raises: still caught
+    assert H.has_userinfo("http://alice@host:1/") and not H.has_userinfo("http://h:1/a@b")
