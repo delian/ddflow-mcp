@@ -9,10 +9,10 @@ lives here, so `claim.py` stays small (Bcf17254965). `claim.py` imports `_bind_t
 from __future__ import annotations
 
 import contextlib
-import time
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
 from ...core.model import fold
 from ...infra import fsio
@@ -99,7 +99,7 @@ def _state_now(log):
     snapshot the claim folded before its lease: that one is older than a peer's adoption of
     the same tree (B1eb29ea912).
     """
-    return localize(fold(log.read_all(), strict=False), log, time.time())
+    return localize(fold(log.read_all(), strict=False), log, CLOCK.wall())
 
 
 def _adopt(
