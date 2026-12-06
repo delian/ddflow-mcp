@@ -2,10 +2,9 @@
 
 Two recordings. ``kilo-run-json-stream.jsonl`` is a SUCCESS run (a local kimi model, exit 0, a write
 then a read tool call and a final text; scratch paths and ids redacted). ``kilo-run-json-error.jsonl``
-is the ERROR path only: the Kilo Gateway login had lapsed (HTTP 401), so the run
-exited 1 after one ``error`` event and no model was reached. A success stream (step_start,
-tool_use, step_finish) was NOT recorded this run; its shapes stay those of kilo 7.8.18
-(SW-live-smoke) and the synthetic ``harness/kilo/engines/stream.json``.
+is the ERROR path: the Kilo Gateway login had lapsed (HTTP 401), so that run exited 1 after one
+``error`` event and no model was reached. The success shapes (step_start, tool_use, step_finish,
+text) are read from the success recording; kilo 7.8.18 (SW-live-smoke) read the same shapes before.
 """
 
 from __future__ import annotations
