@@ -304,6 +304,8 @@ def _regenerate_tail(
         return _after_merge_note(primary, repo, cfg, before, watched, check=check)
     stamp: dict[str, object] = {}
     pending = None
+    if not check and (unknown := _unknown_only(repo, cfg, only)) is not None:
+        return unknown  # refused BEFORE any approval is asked or bound to the name (B332eccdbdb)
     # An agent re-records pins only with a valid approval; omitting ``--approval`` must not
     # bypass the pins-are-stale gate (B90b8d3fe89: the check used to apply only when an
     # approval WAS passed, so a bare agent `pins regenerate` re-recorded pins ungated). The
@@ -345,6 +347,20 @@ def _regenerate_tail(
         _spend_deferred(primary, agent, pending, out)
         out.data["approval"] = stamp
     return out
+
+
+def _unknown_only(repo: Path, cfg, only: str) -> O.Outcome | None:
+    """The refusal for an ``--only`` name that is no recipe (the message `PN.regenerate` gives),
+    else None; a broken recipes file is left for the regeneration itself to report."""
+    if not only:
+        return None
+    try:
+        names = {r.name for r in PN.load_recipes(repo, cfg)}
+    except ValueError:
+        return None
+    if only in names:
+        return None
+    return O.failed("pins", f"no pin named {only!r} in {cfg.pins.recipes_file}")
 
 
 def _after_merge_note(primary: Path, repo: Path, cfg, before, watched, *, check: bool) -> O.Outcome:
