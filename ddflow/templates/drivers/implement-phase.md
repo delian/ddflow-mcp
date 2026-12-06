@@ -20,6 +20,9 @@ per iteration and adds what an unsupervised run needs: the only four cases in wh
 loop may stop, keeping it running across turns, when to ask the operator, and the
 termination checklist. Your delta says how your harness loops it.
 
+Terms used here (phase, task, lane, `partial`, ...) are in the [glossary](#glossary); what ddflow
+enforces, and the recorded ways past it, is [defined once](#the-four-enforced-rules).
+
 ---
 
 ## 0. Open the session (once)
@@ -160,7 +163,7 @@ ddflow claim <ID> --globs "<paths this task will write>"   # [ddflow_claim]
 
 **Keep the claim short.** Claim when you are ready to edit, not when you start reading;
 run the gates promptly; and do not sit on file globs while only a slow review or roborev
-is pending -- record that gate `partial`, merge, and read the result later. `heartbeat`,
+is pending -- record that gate `partial` (fine for a non-required review gate; a required gate left `partial` still needs a person's acceptance to complete), merge, and read the result later. `heartbeat`,
 `release` and `brief` name who waits on you: that is your cue to finish. Releasing globs
 before the merge is deliberately not a command: the next agent would edit files whose
 unmerged changes then conflict at merge.
@@ -235,15 +238,17 @@ the ten steps below; `.ddflow/gates.toml` changes it per project.
 | 1 | `research` | you | `ddflow research ...` then `gate record` |
 | 2 | `rules` | you | `ddflow brief --item <ID>` |
 | 3 | `implement` | you | `gate record <ID> implement --outcome passed` |
-| 4 | `rubber_duck` | a **different-family** model | `gate record ... --model <reviewer model>` |
-| 5 | `critic` | a **different-family** critic | same |
+| 4 | `rubber_duck` | a reviewer model (different family preferred) | `gate record ... --model <reviewer model>` |
+| 5 | `critic` | a critic (different family preferred) | same |
 | 6 | `standards` | tooling | `ddflow gate run <ID> standards`; for roborev: `roborev review <sha>` (an explicit sha, never `HEAD` from a worktree), then `roborev wait --job <job>` (a bare `roborev wait <job>` reads the number as a sha prefix and says "No job found"; job ids are daemon-wide; `roborev show --job <job>` of an unfinished job says "no review found", and `roborev list` is scoped to the cwd's repo and branch), then `gate record ... --reviewed-sha <sha>` |
 | 7 | `unit_tests` | tooling | `ddflow gate run <ID> unit_tests` |
 | 8 | `bug_hunt` | you | `gate record` + a probe per finding |
 | 9 | `dedupe` | you | `gate record` |
 | 10 | `merge` | ddflow | `ddflow merge <ID>` |
 
-Four rules bind across all of them:
+Four working rules apply across all of them. They are practice, not the four *enforced*
+rules (those are defined once, [below](#the-four-enforced-rules); terms are in the
+[glossary](#glossary)):
 
 1. **UNAVAILABLE is never a pass.** If a reviewer, endpoint or tool could not run, record
    `--outcome unavailable --reason "<why>"`. Recording it as passed is how an entire
@@ -560,3 +565,135 @@ disposable on purpose.
   from `ddflow export eject <doc>`), then `ddflow export <doc> --update`. Printing writes
   nothing; `ddflow export` lists what is selected and each document's state.
 - If something goes sideways, **stop and re-plan**. Do not keep pushing.
+
+---
+
+## The four enforced rules
+
+<!-- four-enforced-rules:definition -->
+
+This is the one place the four enforced rules are defined (a ratchet test pins that).
+Every other document links here; none restates them as a different four. (The driver's "working rules" and the
+guide's lists are practice advice, not these.) Terms such as `passed` and `partial` are
+in the [glossary](#glossary).
+
+What ddflow guarantees is a record, not a block on every path: an outcome is **never
+recorded as `passed` unless it passed**. Each rule below says what the code does and which
+recorded exception paths exist. An exception is always an event in the log, never a silent
+gap.
+
+### 1. Unavailable is never passed
+
+A tool, endpoint or reviewer that could not run is recorded `unavailable` (or `partial`
+when it ran in part), with a reason. `gate record --outcome passed` for something that did
+not run is the defect this rule exists to prevent. `[gates].unavailable_is_failure = true`
+makes an unavailable gate block like a failure; the default is false, but the outcome is
+always kept distinct from a pass.
+
+### 2. Every gate has an outcome
+
+With `[gates].require_outcome = true` (the default) `ddflow complete` refuses while a
+pipeline gate has no recorded outcome. The outcomes are `passed`, `failed`, `unavailable`,
+`partial`, or `skipped` through `ddflow gate skip <id> <gate> --reason "..."`. Silence is
+not a pass.
+
+What settles a gate for completion depends on whether it is **required**
+(`[gates].required`, default `implement`, `unit_tests`, `merge`): a required gate must be
+`passed`, unless a recorded exception below applies; a non-required gate settles on any
+recorded outcome. So the guarantee for a non-required gate is "has an outcome", and for a
+required one "passed or a named exception". Neither says the gate passed when it did not.
+
+### 3. Reviewer independence
+
+A reviewer from a **different model family** than the author is preferred. A different
+**model** of the author's own family is accepted and recorded as tier `model`. The author's
+own model never counts, and a model that no family map recognises establishes nothing.
+`[agent].reviewer_independence` sets the level: `family` (a different family only; the
+strictest, pinnable by a lock), `model` (the default), `off` (nothing demanded). Pass
+`--model` on every review so the tier can be recorded; `ddflow complete` refuses a review
+with no tier unless the level is `off`.
+
+### 4. A bug needs a regression test that failed first
+
+`ddflow bug fixed` wants a regression test, and checks it fails on the pre-fix tree and
+passes on the fixed one. The close records how it was checked in `regression_verified`:
+`verified`, `verified-by-mutation` (a test-only fix, proven by a mutation), `exempt-lint`
+(a CI-filed lint bug with no test to write, with the reason), `overridden` (the check was
+switched off, with the reason), `not-applicable`, or `could-not-run` (no source to run it
+against; recorded, and the bug still closes). `could-not-run`, `overridden` and `exempt-lint` are real exits, so
+the guarantee is that the record says how far the test was proven.
+
+### Recorded exception paths
+
+These are the ways past a rule. Each leaves an event; none is silent.
+
+- **Forced completion.** `ddflow complete --force` completes over unmet conditions and
+  records the override. An agent needs a person's approval for it. A failed review and an
+  unmerged own branch are not lifted by it. Since 2026-11-29 about 13% of completions were
+  forced (34 of 254 at the 2026-12-06 audit), mostly an unavailable or partial
+  `unit_tests`; the rate is reported, not hidden.
+- **Accepted partial and standing rules.** A person may accept a recorded `partial`
+  (`approve.partial`). Standing policy rules (`[approvals].policy`, for example
+  `complete_unavailable`, `accept_baseline_red`, `skip_after_unavailable`) answer such an
+  act inside a bounded window and record the answer as `policy:<id>`, not a person.
+- **A skipped gate.** `gate skip --reason` is allowed (`allow_skip_with_reason`); for a
+  required gate it shows as a coverage gap that a recorded exception must still answer.
+  A skip files a follow-up to re-run the gate (`skip_followup`).
+- **Chore excusal.** A chore a person approved is judged on the paths it changed and is
+  excused the gates it skipped on the record.
+- **Deferred whole-suite run.** A `ci`/`unit_tests` partial whose suite is left to the
+  scheduled full run is settled while that run is scheduled
+  (`[ci].full_suite_interval_s > 0`). A completion path that records which deferred run
+  covers it, so it is not counted as a forced completion, is **planned**
+  (`GATE-deferred-covered-completion`).
+- **Bug closes without a proven test.** `could-not-run`, `overridden` and `exempt-lint`
+  as listed under rule 4. Since 2026-11-29: 372 bugs fixed, 247 `verified`, 12
+  `verified-by-mutation`, 90 `could-not-run`, 18 `overridden`, 5 `exempt-lint`.
+- **Passed on refutation.** A gate passes in five ways: a command gate exits 0; an agent
+  records `passed` with evidence; a reviewer's review is clean; every finding was
+  confirmed and then fixed (`findings_fixed`); or, after the review round cap, every
+  remaining finding was triaged **refuted**. The last is flagged `passed_on_refutation`,
+  and it is the weakest: the **author of the change triages the findings that decide the
+  pass**, so the author's own judgment closes the review. It is always visible
+  (`gate status`, and `ddflow gate list --refuted` for the operator's spot-check); a finding
+  later re-triaged confirmed turns the gate back to `failed`.
+
+---
+
+## Glossary
+
+Terms ddflow documents use, in one place. The rules they feed are defined once in
+[the four enforced rules](#the-four-enforced-rules).
+
+### Work
+
+- **Task**: one unit of work with an id, dependencies (`needs`), write globs and a gate
+  pipeline. One agent leases it and works it in its own git worktree.
+- **Phase**: a task-like item that groups tasks and has its own pipeline
+  (`phase_pipeline`). It completes only when its tasks are done.
+- **Umbrella**: any item with work beneath it, a phase or a task split into sub-tasks.
+  `ddflow complete` refuses an umbrella while its children are open.
+
+### Who works
+
+- **Session**: one run of a coding agent in a harness, from connect to `ddflow stop`.
+- **Lane**: a named stream of work run by one agent identity (`--agent <name>`); it holds
+  leases, and its event shard is `.ddflow/events/<name>.jsonl`.
+- **Worker**: a managed lane that implements one item and never delegates onward.
+- **Control session / coordinator**: the session that selects or files triaged items,
+  follows the `ddflow-delegate` plan to start workers, and relays the operator's answers.
+  It implements nothing itself by default.
+
+### Gate outcomes
+
+- **passed**: the gate ran and its check held. Evidence is attached where
+  `gates.evidence_required` asks.
+- **failed**: the gate ran and the check did not hold.
+- **unavailable**: the tool, endpoint or reviewer could not run. Never a pass.
+- **partial**: it ran in part (for example a baseline-red suite, or a review deferred).
+  Not a pass; a person may accept it, and a required gate then settles on that record.
+- **skipped**: deliberately not run, through `ddflow gate skip --reason`. The reason is
+  recorded and a follow-up is filed.
+- **passed on refutation**: a pass recorded after the review round cap because every
+  remaining finding was triaged refuted by the author. Flagged and listed for the
+  operator's spot-check; see the exception paths in the enforced-rules section.
