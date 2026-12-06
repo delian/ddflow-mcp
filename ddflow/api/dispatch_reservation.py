@@ -197,6 +197,7 @@ def _apply_blocked_cursor(stream: dict[str, Any], since: str) -> None:
     """Suppress a wait only after the current blocker has been reassessed."""
     if since == stream["fingerprint"]:
         stream.update(unchanged=True, actions=[])
+        stream["actions_omitted"] = stream.get("actions_total", 0)
 
 
 def _pending_absent(path: Path) -> bool:

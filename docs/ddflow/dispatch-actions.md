@@ -100,13 +100,13 @@ resume actions. Both evidence records remain attached.
 
 - `recover`, `complete`, `resume`, `verify`, `refill`, and the non-mutating `wait` default to `auto`.
 - `approve-relay`, `park`, and `stop` default to `ask`.
-- `off` omits cost-bearing automatic/ask work and counts it under `actions_omitted`. `approve-relay` and `wait` keep a non-executing `mode=off` visibility row instead.
+- `off` omits cost-bearing automatic/ask work and counts it under `actions_omitted`. `approve-relay` and `wait` keep a non-executing `mode=off` visibility row instead. A malformed approval remains `operator_unavailable` with a digest/next-call route rather than disappearing; a valid approval keeps its exact relay call. The disabled `resume` verb keeps its non-executing operator instruction instead of losing its owner.
 
 The caps are set by config file, `ddflow config`, or the existing configuration MCP route:
 
 | Knob | Default | Effect |
 |---|---:|---|
-| `dispatch.enabled` | `true` | false drains new recover/resume/refill advice without killing running work |
+| `dispatch.enabled` | `true` | false drains new recover/resume/refill advice and refuses planned launching without killing running work; the independent stop and launch kill files retain their separate routes |
 | `dispatch.verify_window_s` | `3600` | Completed items inside this window, in scope and still done, get an executable verify action through `services.verify.check` (at most `actions_max` candidates); 0 disables this producer. Failures, unknown evidence and unavailable git remain honest |
 | `dispatch.actions_max` | `8` | Automatic work *and waits* per pass (automatic work fills the cap first). Pending approvals and explicit person-only recovery/adoption questions stay exact and visible; passive zero-cap fallback preserves the established single manual route |
 | `dispatch.resume_per_lane_h` | `2` | Durable per-item/lane recovery and resume attempt circuit |

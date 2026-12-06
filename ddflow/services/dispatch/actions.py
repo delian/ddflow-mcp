@@ -109,8 +109,10 @@ def mechanical_action(
     }.get(verb, verb)
     result = {
         "schema": ACTION_SCHEMA,
-        "id": _action_id(verb, lane, item),
-        "verb": verb,
+            "id": _contract_action_id(
+                {"approval": approved or {}, "queue_kind": queue_kind}, verb, lane, item
+            ),
+            "verb": verb,
         "mode": mode,
         "state": "actionable" if verb not in {"wait", "stop"} else verb,
         "lane": lane,
@@ -276,9 +278,13 @@ def _blocked_launch(
 def _contract_action_id(row: dict[str, Any], verb: str, lane: str, item: str) -> str:
     ident = str(row.get("id") or _action_id(verb, lane, item))
     if ident.startswith("fill:"):
-        return "refill:" + ident.removeprefix("fill:")
+        ident = "refill:" + ident.removeprefix("fill:")
     if ident.startswith("question:"):
-        return "approve-relay:" + ident.removeprefix("question:")
+        ident = "approve-relay:" + ident.removeprefix("question:")
+    if verb == "approve-relay" and _has_approval_identity(row.get("approval")):
+        approved = _approval_identity(row["approval"])
+        queue_kind = str(row.get("queue_kind") or "approval")
+        ident = f"{ident}:{queue_kind}:{approved['id']}:{approved['digest']}"
     return ident
 
 
@@ -317,6 +323,10 @@ def _off_visibility(cfg, row, verb, item, lane, controller, repo) -> dict[str, A
     if verb == "approve-relay" and _has_approval_identity(row.get("approval")):
         result = _attach_approval(result, row, str(row.get("verb") or "approve-relay"))
         result["next_call"] = _monitor_call(cfg, row, verb, item, lane, controller, repo)
+    elif verb == "approve-relay":
+        result = _incomplete_approval(result["id"], item, lane, controller, repo, None)
+        result.pop("agent_action", None)
+        result["mode"] = "off"
     return result
 
 

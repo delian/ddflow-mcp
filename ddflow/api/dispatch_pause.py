@@ -685,11 +685,15 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
 def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -> bool | None:
     """Compute cold markers outside the lock; None means revalidation was unavailable."""
     for _ in range(2):
-        marks = _shard_mark(log)
-        events = log.read_all()
+        events, marks, digests = log.read_verified(snapshot=False)
         audits = tools["audit_locations"](log)
         proof = tools["pause_proof"](log, marks)
+        # Bind the later proof to the exact bytes parsed above before taking the lock.
+        if not isinstance(proof, dict) or proof.get("digests") != digests:
+            continue
         with log.transaction():
+            if not _pause_prefix_matches(log, marks, proof):
+                continue
             if marks != _shard_mark(log):
                 continue
             return _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerprint)
