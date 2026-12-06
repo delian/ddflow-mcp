@@ -68,14 +68,16 @@ READ_TOOLS = frozenset(
 )
 #: Tool names whose `command` is a shell line judged against `[hooks].forbidden_commands`
 #: (compared lower-cased): the built-in shell tools (the names `hooks run pre_tool` starts from)
-#: and every `[hooks] shell_tools` a harness descriptor declares, so a new agent's shell tool is data.
+#: and every `[hooks] shell_tools` a harness descriptor declares, and the project's `[hooks].shell_tools`, so a new agent's shell tool is data.
 SHELL_TOOLS = ("bash", "run_shell_command", "shell")
 
 
-def shell_tools() -> frozenset[str]:
+def shell_tools(extra: Collection[str] = ()) -> frozenset[str]:
+    """The shell tool names, lower-cased: built-ins, descriptors', and ``extra`` (`[hooks].shell_tools`)."""
     return frozenset(
         (
             *SHELL_TOOLS,
+            *(t.lower() for t in extra),
             *(t.lower() for h in harnessreg.load() if h.hooks for t in h.hooks.shell_tools),
         )
     )
@@ -357,7 +359,7 @@ def command_verdict(
         return 0, ""
     tool = str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
     command = tool_args(payload).get("command")
-    if tool.lower() not in shell_tools() or not isinstance(command, str):
+    if tool.lower() not in shell_tools(cfg.hooks.shell_tools) or not isinstance(command, str):
         return 0, ""
     refusal = FB.check(command, cfg, cwd=cwd)
     if refusal is None:

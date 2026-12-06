@@ -35,6 +35,10 @@ class HooksConfig:
         factory=lambda: ["ddflow review --force --reason"],
         doc='Commands exempt from forbidden_commands, in the same word-sequence form: the one `--force` ddflow itself documents, `ddflow review --force --reason "..."` for an extra review round. A command matching an entry here is allowed even when it also matches a forbidden one.',
     )
+    shell_tools: list[str] = knob(
+        factory=list,
+        doc="Extra tool names, beside the built-in shell tools and the `[hooks] shell_tools` each harness descriptor declares, whose `command` the lane guard (`ddflow.services.swarm.lanehooks_check`, run by a lane's private hook and the kilo/opencode plugin) judges against forbidden_commands. Compared case-insensitively. [] (default) adds none: a new agent whose shell tool has another name lists it here, or declares it in its descriptor.",
+    )
     fixture_max_age_months: int = knob(
         default=6,
         doc="A recorded payload fixture or a walked tier-2 checklist older than this many whole months is flagged for re-recording: by `ddflow harness record <id>`, and in the fixture gap report. A flag, never a failure.",
