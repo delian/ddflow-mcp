@@ -5,11 +5,13 @@ lease and nothing else. The hook calls it as ``python -m ddflow.services.swarm.l
 --repo R --agent LANE`` with the harness's tool-call JSON on stdin; exit 2 refuses the call and
 puts the reason on stderr (the exit-2 block mode of the command-hook dialects, and what the
 plugin template turns into a throw). It reads `.ddflow/local/lease-snapshot.json`
-(`enforce.hooksnap`), never the event log. It FAILS OPEN: a crash or an unreadable lease allows the
+(`enforce.hooksnap`), never the event log, for the lease and path decisions; only a refused shell
+command reads and appends one audit session note (best effort, the refusal stands if that fails). It FAILS OPEN: a crash or an unreadable lease allows the
 call with one fixed line, because a guard that fails closed on its own bug stops every lane.
 
-Only calls that carry a file path are judged; a shell command carries none, so a write done
-through one is caught by the lane's git pre-commit hook (detection, not prevention).
+A call that carries a file path is judged against the lease; a shell command is judged against
+`[hooks].forbidden_commands` (`command_verdict`). A file write done THROUGH a shell command carries
+no path, so it is caught by the lane's git pre-commit hook (detection, not prevention).
 ``PROBE_DIR`` is refused whatever the lease says: the hook-fires probe uses it to prove the
 door works without needing a lease.
 """
@@ -21,7 +23,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -31,6 +33,8 @@ from ...core import leasesnap as hooksnap
 from ...core.bookkeeping import SELF_MANAGED
 from ...core.globs import inside
 from ...infra.log import EventLog
+from ...services import forbidden as FB
+from ...services import harnessreg
 from ...services.leases.lifecycle import acquire_files
 from ...services.leases.model import LeaseError
 
@@ -62,6 +66,21 @@ READ_TOOLS = frozenset(
         "list_directory",
     }
 )
+#: Tool names whose `command` is a shell line judged against `[hooks].forbidden_commands`
+#: (compared lower-cased): the built-in shell tools (the names `hooks run pre_tool` starts from)
+#: and every `[hooks] shell_tools` a harness descriptor declares, so a new agent's shell tool is data.
+SHELL_TOOLS = ("bash", "run_shell_command", "shell")
+
+
+def shell_tools() -> frozenset[str]:
+    return frozenset(
+        (
+            *SHELL_TOOLS,
+            *(t.lower() for h in harnessreg.load() if h.hooks for t in h.hooks.shell_tools),
+        )
+    )
+
+
 #: The lines of an ``apply_patch`` patch text that name a file it writes.
 PATCH_HEADER = re.compile(
     r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)[ \t\r]*$", re.MULTILINE
@@ -328,6 +347,29 @@ def verdict(
     return 0, ""
 
 
+def command_verdict(
+    payload: Any, cfg: Config, cwd: Path, on_refusal: Callable[[Any], None] | None = None
+) -> tuple[int, str]:
+    """(REFUSE, reason) when the call is a shell command that breaks `[hooks].forbidden_commands`,
+    else (0, ""): the same refusal `hooks run pre_tool` gives, for a harness whose hook is a plugin
+    that can only throw on exit 2 (B-hook-deny-plugin-kilo-opencode)."""
+    if not isinstance(payload, dict):
+        return 0, ""
+    tool = str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
+    command = tool_args(payload).get("command")
+    if tool.lower() not in shell_tools() or not isinstance(command, str):
+        return 0, ""
+    refusal = FB.check(command, cfg, cwd=cwd)
+    if refusal is None:
+        return 0, ""
+    if on_refusal is not None:
+        try:  # the audit note is best effort: a refusal never becomes an allowed call
+            on_refusal(refusal)
+        except _FAIL_OPEN as exc:
+            return REFUSE, f"{refusal.message()} (not recorded: {type(exc).__name__})"
+    return REFUSE, refusal.message()
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="lanehooks_check")
     ap.add_argument("--repo", required=True)
@@ -339,8 +381,20 @@ def main(argv: list[str] | None = None) -> int:
         payload = json.loads(raw) if raw.strip() else {}
         cwd = Path(payload.get("cwd") or os.getcwd()) if isinstance(payload, dict) else Path.cwd()
         repo = Path(a.repo)
-        paths = paths_of(payload, Config.load(repo).locks.write_tools)
+        cfg = Config.load(repo)
+        paths = paths_of(payload, cfg.locks.write_tools)
         code, msg = verdict(repo, a.agent, paths, cwd, Path(a.worktree) if a.worktree else None)
+        if code == 0:  # a refused path needs no second reason; a note (allowed) stays beside it
+            ccode, cmsg = command_verdict(
+                payload,
+                cfg,
+                cwd,
+                lambda r: FB.record(
+                    EventLog(repo, a.agent, log_cfg=cfg.log), cfg, r, "", "lane-plugin"
+                ),
+            )
+            if ccode:
+                code, msg = ccode, cmsg
     except _FAIL_OPEN:  # fail open, no traceback
         print(NOTE_CRASH, file=sys.stderr)
         return 0
