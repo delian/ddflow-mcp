@@ -49,6 +49,7 @@ def test_bare_existing_test_id_refutation_is_accepted(repo):
         probe="tests/test_x.py::test_y",
     )
     assert out.exit == OK, out
+    assert len(_triaged(repo)) == 1
 
 
 def test_missing_test_id_is_refused_loudly(repo):
