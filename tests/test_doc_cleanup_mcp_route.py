@@ -26,7 +26,8 @@ def test_guide_says_the_default_profile_does_not_list_the_cleanup_family():
     family, _ = F.placement("ddflow_cleanup")
     section = _cleanup_section()
     assert f"`{family}`" in section
-    if family not in PR.advertised_names(PR.DEFAULT_PROFILE):
-        assert re.search(r"lean`? MCP profile[^.]*not list", section), section
-        assert "[mcp].tools" in section
-        assert "--item <id> --apply" in section
+    # Unconditional: a profile change must force the guide and this test to be updated.
+    assert family not in PR.advertised_names(PR.DEFAULT_PROFILE)
+    assert re.search(r"lean`? MCP profile[^.]*not list", section), section
+    assert "[mcp].tools" in section
+    assert "--item <id> --apply" in section
