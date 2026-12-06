@@ -159,16 +159,8 @@ def _esc(value: Any) -> str:
     return json.dumps(value).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
 
-def render(
-    launch: list[dict[str, Any]],
-    harness: str,
-    events: dict[str, str],
-    timeout_s: int = DEFAULT_TIMEOUT_S,
-) -> str:
-    """The plugin text for one project: JSON literals substituted for the four placeholders.
-
-    ``events`` maps each canonical event to the harness's native name; only ``ROUTED`` ones
-    are carried, so the file never names an event the descriptor does not declare."""
+def _check_inputs(launch: Any, harness: Any, events: Any, timeout_s: Any) -> None:
+    """Refuse what the plugin cannot be written from: each is data that becomes a JS literal."""
     if (
         not isinstance(launch, list)
         or not launch
@@ -190,6 +182,19 @@ def render(
         raise ValueError(
             f"the plugin's hook timeout must be a whole number of seconds >= 1, not {timeout_s!r}"
         )
+
+
+def render(
+    launch: list[dict[str, Any]],
+    harness: str,
+    events: dict[str, str],
+    timeout_s: int = DEFAULT_TIMEOUT_S,
+) -> str:
+    """The plugin text for one project: JSON literals substituted for the four placeholders.
+
+    ``events`` maps each canonical event to the harness's native name; only ``ROUTED`` ones
+    are carried, so the file never names an event the descriptor does not declare."""
+    _check_inputs(launch, harness, events, timeout_s)
     routed = {k: v for k, v in events.items() if k in ROUTED and isinstance(v, str) and v}
     if not routed:
         raise ValueError(f"{harness}: its descriptor maps none of {', '.join(ROUTED)}")
