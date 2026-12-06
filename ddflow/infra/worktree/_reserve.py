@@ -75,7 +75,10 @@ def _drop_unlocked(common: Path, admin: Path) -> str:
     try:
         os.rename(admin, held)
     except FileNotFoundError:
-        return ""  # a peer already dropped it
+        # gone -- or held by a peer that may put it back (a locked entry): only "gone" is done
+        if any(common.glob(f"ddflow-forgetting-{admin.name}-*")):
+            return f"its registration {admin} is being changed by another process; retry"
+        return ""
     except OSError as exc:
         return f"its registration {admin} could not be removed: {exc}"
     if (held / "locked").exists():

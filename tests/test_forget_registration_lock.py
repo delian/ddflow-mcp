@@ -73,3 +73,12 @@ def test_a_registration_that_cannot_be_put_back_is_reported_where_it_is(repo, mo
     monkeypatch.setattr(R.os, "rename", no_way_back)
     why = R.forget_registration(repo, tree)
     assert "ddflow-forgetting-" in why and "put back" in why, why
+
+
+def test_a_registration_held_by_a_peer_is_not_reported_dropped(repo):
+    tree = repo.parent / "peer-tree"
+    _git(repo, "worktree", "add", "-q", str(tree), "-b", "peer-work")
+    shutil.rmtree(tree)
+    admin = next((repo / ".git" / "worktrees").iterdir())
+    admin.rename(repo / ".git" / f"ddflow-forgetting-{admin.name}-1-2")  # a peer holds it
+    assert R._drop_unlocked(repo / ".git", admin) != ""
