@@ -12,6 +12,7 @@ then finds no tree and makes a new one -- exactly what the global lock gave, for
 from __future__ import annotations
 
 import contextlib
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -57,10 +58,33 @@ def forget_registration(root: Path, tree: Path) -> str:
         # a relative gitdir (worktree.useRelativePaths) is relative to its admin directory
         if (admin / recorded).resolve() != want:
             continue
-        if (admin / "locked").exists():
-            return f"its registration {admin} is locked (`git worktree unlock` first)"
+        return _drop_unlocked(admin_root.parent, admin)
+    return ""
+
+
+def _drop_unlocked(common: Path, admin: Path) -> str:
+    """Remove the registration ``admin`` unless it is locked, with no window for a lock to be lost.
+
+    Checking `locked` and then removing is two steps: a `git worktree lock` between them was
+    deleted with the entry (B7039e5dfa1). The entry is first moved OUT of git's `worktrees/`
+    (one atomic rename, on one filesystem), where git no longer finds it, so a concurrent lock
+    either landed before the move -- and is seen below -- or fails visibly. A locked entry is
+    moved back."""
+    held = common / f"ddflow-forgetting-{admin.name}-{os.getpid()}"
+    try:
+        os.rename(admin, held)
+    except FileNotFoundError:
+        return ""  # a peer already dropped it
+    except OSError as exc:
+        return f"its registration {admin} could not be removed: {exc}"
+    if (held / "locked").exists():
         try:
-            fsio.rmtree_owned(admin, ignore_errors=False)
-        except (OSError, ValueError) as exc:
-            return f"its registration {admin} could not be removed: {exc}"
+            os.rename(held, admin)
+        except OSError as exc:  # never lose a lock: say where the entry is
+            return f"its registration is locked and could not be put back from {held}: {exc}"
+        return f"its registration {admin} is locked (`git worktree unlock` first)"
+    try:
+        fsio.rmtree_owned(held, ignore_errors=False)
+    except (OSError, ValueError) as exc:
+        return f"its registration {admin} could not be removed: {exc}"
     return ""

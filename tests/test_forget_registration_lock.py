@@ -1,0 +1,42 @@
+"""`forget_registration` cannot lose a `git worktree lock` that lands mid-removal (B7039e5dfa1).
+
+It checked the registration's `locked` file and then removed the entry: a lock taken between
+the two was deleted with it. The window is made deterministic by running the lock at the
+moment the entry is removed. A lock must then either fail visibly or survive.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from helpers import git_quiet as _git
+from helpers import git_raw
+
+from ddflow.infra import fsio
+from ddflow.infra.worktree import _reserve as R
+
+
+def test_a_lock_taken_while_the_registration_is_removed_is_not_lost(repo, monkeypatch):
+    tree = repo.parent / "gone-tree"
+    _git(repo, "worktree", "add", "-q", str(tree), "-b", "gone-work")
+    shutil.rmtree(tree)  # the directory is missing: its registration is what remains
+    real, locked = fsio.rmtree_owned, []
+
+    def lock_then_remove(path, **kw):
+        locked.append(
+            subprocess.run(
+                ["git", "-C", str(repo), "worktree", "lock", str(tree)], capture_output=True
+            ).returncode
+        )
+        real(path, **kw)
+
+    monkeypatch.setattr(R.fsio, "rmtree_owned", lock_then_remove)
+    R.forget_registration(repo, tree)
+
+    listed = git_raw(repo, "worktree", "list", "--porcelain")
+    assert locked, "the entry was never removed"
+    assert locked[0] != 0 or str(tree) in listed, "a successful lock vanished with its entry"
