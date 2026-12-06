@@ -107,3 +107,28 @@ def test_a_current_view_is_never_stale_and_zero_turns_the_note_off(tmp_path: Pat
     cfg2.docs.view_stale_s = 0
     assert SF.stale_views(tmp_path / "x", cfg2, want) == []
 
+
+def test_doctor_findings_carry_the_stale_note(tmp_path: Path) -> None:
+    """`doctor` hands `findings` the rendered views; the note comes out of them."""
+    from ddflow.services import shared_files as SH
+
+    cfg, want = _stale_setup(tmp_path, None)
+    _problems, notes = SH.findings(tmp_path, cfg, want)
+    assert any("docs/ddflow/QUEUE.md is stale" in n and "ddflow render" in n for n in notes)
+    _p, plain = SH.findings(tmp_path, cfg, dict(want))
+    assert not any("is stale" in n for n in plain)
+
+
+def test_doctor_reports_a_stale_view(tmp_path: Path) -> None:
+    """End to end: `ddflow doctor` names a view the log has moved past and the fix."""
+    import subprocess
+    import sys
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    run = [sys.executable, "-m", "ddflow", "--repo", str(tmp_path)]
+    subprocess.run([*run, "init"], check=True, capture_output=True)
+    d = tmp_path / "docs/ddflow"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "QUEUE.md").write_text(stamp_view(GENERATED + "\n# an older body\n"))
+    out = subprocess.run([*run, "doctor"], capture_output=True, text=True)
+    assert "docs/ddflow/QUEUE.md is stale" in out.stdout + out.stderr

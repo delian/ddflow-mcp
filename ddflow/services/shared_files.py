@@ -408,7 +408,10 @@ def findings(
         *conflicted_layers(repo),
         *conflicted_views(repo, views),
     ]
-    notes: list[str] = []
+    # A generated view that fell behind the log (DOC-queue-render-stamp). `views` is a
+    # `RenderedViews`, which knows how to judge them; a plain dict has nothing to say.
+    stale = getattr(views, "stale_notes", None)
+    notes: list[str] = stale(repo, cfg) if callable(stale) else []
     for g in [*cfg.lease.shared_globs, *cfg.lease.append_only_globs]:
         try:
             regex(g, True)
