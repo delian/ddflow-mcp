@@ -346,19 +346,18 @@ def install(path: Path, text: str) -> str:
     if path.read_text(encoding="utf-8") == text:
         return f"the ddflow project plugin is already in {path}"
     side = _claim(path)
-    if side is not None and not _ours_file(side):
-        _put_back(side, path)
+    if side is not None and not _judge(side, path):
         raise FileExistsError(f"{path} was replaced by a file that is not ours; not touching it")
-    mode = stat.S_IMODE(side.stat().st_mode) if side is not None else None
     try:
+        mode = stat.S_IMODE(side.stat().st_mode) if side is not None else None
         atomic_write(path, text, exclusive=True, mode=mode)
     except FileExistsError:
         if side is not None:
             side.unlink(missing_ok=True)  # ours, superseded; the newcomer is left alone
         raise FileExistsError(f"{path} appeared while updating; not touching it") from None
-    except OSError:  # the write failed (disk full, no permission): the old plugin comes back
+    except OSError as exc:  # the old plugin comes back; the write error stays the one reported
         if side is not None:
-            _put_back(side, path)
+            _restore(side, path, exc)
         raise
     if side is not None:
         side.unlink(missing_ok=True)
@@ -379,6 +378,28 @@ def _claim(path: Path) -> Path | None:
 
 def _ours_file(side: Path) -> bool:
     return _ours(side) and not side.is_symlink()
+
+
+def _judge(side: Path, path: Path) -> bool:
+    """Whether the claimed file is ours. A foreign one is given its name back before False; a
+    failure of the check itself puts ours back too and is re-raised."""
+    try:
+        ours = _ours_file(side)
+    except OSError as exc:
+        _restore(side, path, exc)
+        raise
+    if not ours:
+        _put_back(side, path)
+    return ours
+
+
+def _restore(side: Path, path: Path, exc: OSError) -> None:
+    """Best effort after a failure: the claimed file gets its name back. If that fails too, the
+    original error is raised, naming where the file is kept."""
+    try:
+        _put_back(side, path)
+    except OSError as lost:
+        raise OSError(f"{exc}; the previous file is kept at {side} ({lost})") from exc
 
 
 def _put_back(side: Path, path: Path) -> None:
@@ -405,8 +426,7 @@ def uninstall(path: Path) -> str:
     side = _claim(path)
     if side is None:
         return f"no ddflow project plugin at {path}; nothing to remove"
-    if not _ours_file(side):
-        _put_back(side, path)
+    if not _judge(side, path):
         raise FileExistsError(f"{path} was replaced by a file that is not ours; not removing it")
     side.unlink(missing_ok=True)
     return f"removed the ddflow project plugin {path}"

@@ -117,3 +117,31 @@ def test_a_foreign_symlink_is_put_back_as_a_symlink(plugin, tmp_path, monkeypatc
     with pytest.raises(FileExistsError):
         PP.uninstall(plugin)
     assert plugin.is_symlink() and plugin.resolve() == target.resolve()
+
+
+def test_a_metadata_failure_after_the_claim_also_puts_the_old_plugin_back(plugin, monkeypatch):
+    real = PP.Path.stat
+
+    def stat_(self, *a, **k):
+        if self.name.startswith("." + PP.FILE_NAME + ".claim-"):
+            raise OSError(5, "io error")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(PP.Path, "stat", stat_)
+    with pytest.raises(OSError, match="io error") as ei:
+        PP.install(plugin, PP.TEMPLATE + "// newer\n")
+    monkeypatch.undo()
+    assert "kept at" not in str(ei.value), ei.value
+    assert [q.name for q in plugin.parent.iterdir()] == [PP.FILE_NAME], list(
+        plugin.parent.iterdir()
+    )
+    assert plugin.read_text() == PP.TEMPLATE
+
+
+def test_a_put_back_that_fails_keeps_the_write_error_and_names_the_kept_file(plugin, monkeypatch):
+    monkeypatch.setattr(
+        PP, "atomic_write", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "full"))
+    )
+    monkeypatch.setattr(PP, "_put_back", lambda s, p: (_ for _ in ()).throw(OSError(13, "denied")))
+    with pytest.raises(OSError, match=r"full.*kept at .*claim-"):
+        PP.install(plugin, PP.TEMPLATE + "// newer\n")
