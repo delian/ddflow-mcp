@@ -20,6 +20,7 @@ from .actions_common import (
     ACTOR,
     Rest,
     _action_id,
+    _adoptable,
     _call,
     _has_approval_identity,
     _incomplete_approval,

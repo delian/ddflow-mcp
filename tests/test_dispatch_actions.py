@@ -718,7 +718,8 @@ def test_ask_mode_refill_never_becomes_an_automatic_nudge_start(repo):
 
 def test_adoptable_yield_stays_advisory_without_park_execution(cfg):
     from ddflow.api.dispatch_projection import _allowed_resume_moves
-    from ddflow.services.dispatch.actions import Move, Rest, contract
+    from ddflow.services.dispatch.actions import Rest, contract
+    from ddflow.services.dispatch.plan import Move
 
     move = Move("YIELD", "adoptable-lane", "over the parallel limit")
     out = contract(
