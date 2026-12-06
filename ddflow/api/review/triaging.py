@@ -246,7 +246,9 @@ def _is_numbered_ref(ref, count: int) -> bool:
 
 def _names_only_a_test(probe: str) -> bool:
     """The probe names a test id and no other file: nothing in it can point at another finding."""
-    return bool(_NODE.search(probe)) and not _FILE.search(_NODE.sub(" ", probe))
+    nodes = [m.group(0) for m in _NODE.finditer(probe)]
+    in_tests = all(Path(n.split("::", 1)[0]).name.startswith("test") for n in nodes)
+    return bool(nodes) and in_tests and not _FILE.search(_NODE.sub(" ", probe))
 
 
 def _location_unkeyed(it, gate: str, raw_finding, found: list[dict], probe: str, f: dict) -> bool:

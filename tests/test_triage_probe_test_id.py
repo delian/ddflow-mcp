@@ -136,3 +136,19 @@ def test_test_id_beside_a_non_python_path_is_still_refused(repo):
     )
     assert out.exit != OK
     assert _triaged(repo) == []
+
+
+def test_source_node_id_is_not_a_test_id(repo):
+    _setup_two_gates(repo)
+    (repo / "pkg").mkdir()
+    (repo / "pkg" / "queue.py").write_text("class Queue:\n    def push(self):\n        pass\n")
+    out = api.triage(
+        repo,
+        "T1",
+        gate="rubber_duck",
+        finding=1,
+        verdict="confirmed",
+        probe="pkg/queue.py::Queue::push",
+    )
+    assert out.exit != OK
+    assert _triaged(repo) == []
