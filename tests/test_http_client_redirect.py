@@ -58,12 +58,13 @@ def test_a_cross_origin_redirect_does_not_carry_authorization(two_servers):
     assert all(row["auth"] is None for row in seen)
 
 
-def test_follow_redirects_false_refuses_the_hop(two_servers):
+def test_redirects_refuse_and_same_origin_refuse_the_cross_origin_hop(two_servers):
     url, seen = two_servers
-    with pytest.raises(H.HttpStatusError) as err:
-        H.UrllibHttpClient().request(
-            "GET", url, headers={"Authorization": "Basic SECRET"}, timeout=5,
-            follow_redirects=False,
-        )  # fmt: skip
-    assert err.value.status == 307
+    for mode in ("refuse", "same-origin"):
+        with pytest.raises(H.HttpStatusError) as err:
+            H.UrllibHttpClient().request(
+                "GET", url, headers={"Authorization": "Basic SECRET"}, timeout=5,
+                redirects=mode,
+            )  # fmt: skip
+        assert err.value.status == 307
     assert seen == []

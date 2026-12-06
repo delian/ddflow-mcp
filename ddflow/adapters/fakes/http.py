@@ -58,7 +58,7 @@ class HttpCall:
     timeout: float
     max_bytes: int | None
     raise_for_status: bool
-    follow_redirects: bool = True
+    redirects: str = "follow"
 
 
 class FakeConnection:
@@ -130,11 +130,19 @@ class FakeHttpClient:
         max_bytes: int | None = None,
         raise_for_status: bool = True,
         on_connect: Callable[[Any], None] | None = None,
-        follow_redirects: bool = True,
+        redirects: str = "follow",
     ) -> HttpResponse:
         self.calls.append(
-            HttpCall(method, url, dict(headers or {}), body, timeout, max_bytes, raise_for_status,
-                     follow_redirects)
+            HttpCall(
+                method,
+                url,
+                dict(headers or {}),
+                body,
+                timeout,
+                max_bytes,
+                raise_for_status,
+                redirects,
+            )
         )
         require_http_url(url)
         for rule in self._rules:

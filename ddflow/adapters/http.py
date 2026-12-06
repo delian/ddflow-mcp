@@ -253,15 +253,22 @@ def _origin(url: str) -> tuple[str, str, int]:
 class _SafeRedirect(urllib.request.HTTPRedirectHandler):
     """urllib's redirects, except that a hop to another origin (scheme, host or port) carries
     no credential header (urllib copies every header to the next request), and that a caller
-    can refuse redirects altogether (the answer is then the 3xx status itself)."""
+    can restrict them: `same-origin` follows only hops that stay on the origin asked, `refuse`
+    follows none (the answer is then the 3xx status itself, an `HttpStatusError`)."""
 
-    def __init__(self, follow: bool = True) -> None:
-        self._follow = follow
+    def __init__(self, mode: str = "follow") -> None:
+        self._mode = mode
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not self._follow:
+        if self._mode == "refuse":
             return None  # urllib then raises the 3xx as an HTTPError
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if (
+            new is not None
+            and self._mode == "same-origin"
+            and _origin(req.full_url) != _origin(new.full_url)
+        ):
+            return None
         if new is not None and _origin(req.full_url) != _origin(new.full_url):
             for store in (new.headers, new.unredirected_hdrs):
                 for name in [n for n in store if n.lower() in _CREDENTIAL_HEADERS]:
@@ -270,7 +277,7 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _tracked_opener(
-    on_connect: Callable[[Any], None] | None, follow: bool = True
+    on_connect: Callable[[Any], None] | None, follow: str = "follow"
 ) -> urllib.request.OpenerDirector:
     """`urlopen`'s own opener -- proxies, redirects, TLS defaults -- except that each
     connection hands its socket to `on_connect` once connected, and redirects are safe."""
@@ -298,7 +305,7 @@ def _tracked_opener(
     return urllib.request.build_opener(_HTTPHandler, _HTTPSHandler, _SafeRedirect(follow))
 
 
-def _open(req: urllib.request.Request, timeout: float, on_connect, follow: bool = True):
+def _open(req: urllib.request.Request, timeout: float, on_connect, follow: str = "follow"):
     return _tracked_opener(on_connect, follow).open(req, timeout=timeout)  # nosec B310 -- scheme checked
 
 
@@ -324,14 +331,15 @@ class HttpClient(Protocol):
         max_bytes: int | None = None,
         raise_for_status: bool = True,
         on_connect: Callable[[Any], None] | None = None,
-        follow_redirects: bool = True,
+        redirects: str = "follow",
     ) -> HttpResponse:
         """Send the request; an `HttpResponse` (status, headers, body bytes). Raises only
         `HttpError` subclasses: `HttpTimeout`, `HttpConnectionError` (`HttpTlsError`,
         `HttpSchemeError`), `HttpProtocolError` and, unless `raise_for_status` is false,
         `HttpStatusError`. `on_connect` receives an object with `abort()` once connected.
         A redirect to another origin never carries `Authorization`, `Proxy-Authorization` or
-        `Cookie`; `follow_redirects=False` returns the 3xx itself (an `HttpStatusError`)."""
+        `Cookie`; `redirects` is `follow` (default), `same-origin` (a hop to another origin is
+        refused) or `refuse` (the 3xx itself is the answer: an `HttpStatusError`)."""
 
 
 class UrllibHttpClient:
@@ -348,7 +356,7 @@ class UrllibHttpClient:
         max_bytes: int | None = None,
         raise_for_status: bool = True,
         on_connect: Callable[[Any], None] | None = None,
-        follow_redirects: bool = True,
+        redirects: str = "follow",
     ) -> HttpResponse:
         """One exchange. Raises only `HttpError` subclasses (see the module docstring).
 
@@ -368,7 +376,7 @@ class UrllibHttpClient:
 
         try:
             with _open(
-                req, timeout, connected if on_connect is not None else None, follow_redirects
+                req, timeout, connected if on_connect is not None else None, redirects
             ) as resp:
                 opened = True
                 return HttpResponse(resp.status, dict(resp.headers), resp.read(max_bytes))
