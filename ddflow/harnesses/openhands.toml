@@ -16,6 +16,7 @@ claude_md = "yes"
 
 [hooks]
 style = "claude"
+shell_tools = ["terminal"]
 file = ".openhands/hooks.json"
 emitter = "plain_deny_decision"
 block = "exit2"
