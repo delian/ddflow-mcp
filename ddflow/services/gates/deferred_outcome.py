@@ -9,8 +9,10 @@ which only a ddflow tool that ran the command can write (`Evidence.ci_scope`).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
+
+from ...core.clock import parse_ts
 
 REASON = (
     "the whole suite is deferred to the scheduled run ([ci].full_suite_interval_s): this run "
@@ -62,13 +64,12 @@ def awaits_red_proof_run(item: Any) -> bool:
 
 
 def _when(text: str) -> datetime | None:
-    """An ISO-8601 time (``Z`` or ``z`` for UTC, any precision) as an aware time; a time with no
-    zone is read as UTC; None when it cannot be read."""
+    """An ISO-8601 time (``Z`` or ``z`` for UTC, any precision; a time with no zone is UTC) read by
+    the shared clock; None when it cannot be read."""
     try:
-        t = datetime.fromisoformat(text.strip().replace("Z", "+00:00").replace("z", "+00:00"))
-    except (ValueError, AttributeError):
+        return parse_ts(text.upper() if text.endswith("z") else text, strip=True)
+    except (ValueError, TypeError):
         return None
-    return t if t.tzinfo is not None else t.replace(tzinfo=UTC)
 
 
 def _not_before(at: str, other: str) -> bool:
