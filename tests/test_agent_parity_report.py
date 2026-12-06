@@ -107,6 +107,8 @@ def test_the_script_reads_the_json_lines_the_scenario_writes(tmp_path):
         {"agent": "kilo", "step": "stop", "state": "fake-run"},
         {"agent": "kilo", "step": "stop", "state": "failed"},
         {"agent": "kilo", "step": "stop", "state": "fake-run"},  # a later retry does not hide it
+        {"agent": "kilo", "step": "claim", "state": "fake-run"},
+        {"agent": "kilo", "step": "claim", "state": "not-run"},  # not-run is worse than fake-run
     ]
     runs = tmp_path / "runs.jsonl"
     runs.write_text("\n".join(json.dumps(r) for r in lines) + "\n")
@@ -115,7 +117,8 @@ def test_the_script_reads_the_json_lines_the_scenario_writes(tmp_path):
     )
     assert ok.returncode == 0, ok.stderr
     kilo = next(ln for ln in ok.stdout.splitlines() if ln.startswith("| kilo "))
-    assert "/ failed" in kilo and "/ fake-run" not in kilo  # the worst state wins
+    assert "/ failed" in kilo and "/ not-run" in kilo  # the worst state wins
+    assert "/ fake-run" not in kilo
 
 
 def test_a_pretty_printed_runs_object_is_read_too(tmp_path):

@@ -29,12 +29,14 @@ def load_runs(text: str) -> dict:
     if isinstance(whole, dict) and "agent" not in whole:
         return whole
     runs: dict = {}
-    weight = {P.FAKE_RUN: 1, P.NOT_RUN: 0, P.FAILED: 2}
+    weight = {P.FAKE_RUN: 0, P.NOT_RUN: 1, P.FAILED: 2}  # worst last: failed > not-run > fake-run
     for line in filter(None, (ln.strip() for ln in text.splitlines())):
         r = json.loads(line)
         cur = runs.setdefault(r["agent"], {})
         old = cur.get(r["step"])
-        if old is None or weight.get(r["state"], 3) >= weight.get(old, 3):
+        if r["state"] not in weight:
+            raise ValueError(f"run state {r['state']!r} is not one of {tuple(weight)}")
+        if old is None or weight[r["state"]] >= weight[old]:
             cur[r["step"]] = r["state"]
     return runs
 
