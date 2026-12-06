@@ -58,3 +58,33 @@ def test_success_fixture_holds_no_scratch_path_or_key():
     assert "/tmp/SCRATCH" in text and "kilo-probe" not in text
     for leak in ("apiKey", "Bearer", "Authorization"):
         assert leak not in text
+
+
+_LAN_KIMI = """
+[route.lan-kimi]
+class = "local"
+endpoint = { v = { kind = "openai", base_url = "http://192.0.2.7:8000/v1", api_key_env = "", model = "moonshotai/Kimi-K3.1-Pro" }, s = "verified", src = "t", d = "2026-12-06" }
+tool_call = { v = true, s = "verified", src = "kilo run probe, 2026-12-06", d = "2026-12-06" }
+streaming = { v = true, s = "verified", src = "t", d = "2026-12-06" }
+concurrency = { v = 2, s = "verified", src = "t", d = "2026-12-06" }
+"""
+
+
+def test_a_keyless_lan_route_reaches_the_lane_home_and_the_model_name_matches(tmp_path):
+    """The lane's private HOME has no ~/.config/kilo/kilo.jsonc, so the route block must carry the
+    provider: kilo is told ``--model ddflow-lan-kimi/<served id>`` and finds that provider and model
+    in the block under ``<home>/.config/kilo`` (offline; no kilo run)."""
+    from ddflow.services import modelreg
+    from ddflow.services.lanes import endpoint as E
+
+    (tmp_path / "models.toml").write_text(_LAN_KIMI)
+    cat = modelreg.load(local_dir=tmp_path)
+    home = tmp_path / "home"
+    prep = E.prepare(cat, "lan-kimi", "kilo", home)
+    assert isinstance(prep, E.Prepared), prep
+    assert prep.model == "ddflow-lan-kimi/moonshotai/Kimi-K3.1-Pro"
+    assert prep.config.is_relative_to(home / ".config" / "kilo")
+    doc = json.loads(prep.config.read_text("utf-8"))
+    prov_id, _, served = prep.model.partition("/")
+    assert served in doc["provider"][prov_id]["models"]
+    assert doc["model"] == prep.model
