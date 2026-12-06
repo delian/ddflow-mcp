@@ -240,6 +240,9 @@ class _Tracked:
             pass
 
 
+#: What a caller may ask of redirects; anything else is a programming error, never "follow".
+REDIRECT_MODES = ("follow", "same-origin", "refuse")
+
 #: Headers that carry a credential: dropped when a redirect leaves the origin that was asked.
 _CREDENTIAL_HEADERS = ("authorization", "proxy-authorization", "cookie")
 
@@ -257,11 +260,15 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
     follows none (the answer is then the 3xx status itself, an `HttpStatusError`)."""
 
     def __init__(self, mode: str = "follow") -> None:
+        if mode not in REDIRECT_MODES:
+            raise ValueError(f"redirects must be one of {REDIRECT_MODES}, not {mode!r}")
         self._mode = mode
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if self._mode == "refuse":
             return None  # urllib then raises the 3xx as an HTTPError
+        if self._mode == "same-origin" and req.get_method() not in ("GET", "HEAD"):
+            return None  # urllib would replay a POST as a bodiless GET: refuse, never lose a body
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         if (
             new is not None
@@ -338,8 +345,8 @@ class HttpClient(Protocol):
         `HttpSchemeError`), `HttpProtocolError` and, unless `raise_for_status` is false,
         `HttpStatusError`. `on_connect` receives an object with `abort()` once connected.
         A redirect to another origin never carries `Authorization`, `Proxy-Authorization` or
-        `Cookie`; `redirects` is `follow` (default), `same-origin` (a hop to another origin is
-        refused) or `refuse` (the 3xx itself is the answer: an `HttpStatusError`)."""
+        `Cookie`; `redirects` is `follow` (default), `same-origin` (a hop to another origin, or of a
+        body-carrying method, is refused) or `refuse` (the 3xx itself is the answer: an `HttpStatusError`)."""
 
 
 class UrllibHttpClient:
@@ -365,6 +372,8 @@ class UrllibHttpClient:
         `on_connect` receives an object with `abort()` once the socket is connected.
         """
         require_http_url(url)
+        if redirects not in REDIRECT_MODES:
+            raise ValueError(f"redirects must be one of {REDIRECT_MODES}, not {redirects!r}")
         req = urllib.request.Request(url, data=body, headers=dict(headers or {}), method=method)
         opened = False
         up = False  # the socket was handed over (only known when the caller asked for it)

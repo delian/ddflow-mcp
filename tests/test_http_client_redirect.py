@@ -46,6 +46,12 @@ def two_servers():
             self.send_header("Location", where)
             self.end_headers()
 
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.send_response(302)  # urllib would replay this POST as a bodiless GET
+            self.send_header("Location", where)
+            self.end_headers()
+
         def log_message(self, *a):
             pass
 
@@ -78,4 +84,19 @@ def test_redirects_refuse_and_same_origin_refuse_the_cross_origin_hop(two_server
                 redirects=mode,
             )  # fmt: skip
         assert err.value.status == 307
+    assert seen == []
+
+
+def test_an_unknown_redirect_mode_fails_closed(two_servers):
+    url, seen = two_servers
+    for bad in (False, "same_origin", "REFUSE"):
+        with pytest.raises(ValueError):
+            H.UrllibHttpClient().request("GET", url, timeout=5, redirects=bad)
+    assert seen == []
+
+
+def test_same_origin_mode_never_replays_a_post_as_a_get(two_servers):
+    url, seen = two_servers
+    with pytest.raises(H.HttpStatusError):
+        H.UrllibHttpClient().request("POST", url, body=b"{}", timeout=5, redirects="same-origin")
     assert seen == []
