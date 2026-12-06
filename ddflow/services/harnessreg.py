@@ -102,6 +102,8 @@ DENY_DIALECTS = frozenset(
         "additional_context_snake",
         "decision_deny",
         "decision_block",
+        "cancel",
+        "exit2",
     }
 )
 #: Tri-state answers for "does it read X", with `nv` = not verified.

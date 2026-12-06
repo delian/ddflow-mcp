@@ -325,6 +325,17 @@ def _deny_cursor(native: str, reason: str) -> dict[str, Any]:
     return {"permission": "deny", "user_message": reason, "agent_message": reason}
 
 
+def _deny_cancel(native: str, reason: str) -> dict[str, Any]:
+    """Cline's SDK hooks: `cancel` stops the pending tool call, `errorMessage` goes to the agent."""
+    return {"cancel": True, "errorMessage": reason}
+
+
+def _deny_exit_code(native: str, reason: str) -> dict[str, Any]:
+    """A dialect that answers by exit code, not stdout: no reply object (`emit_deny` prints
+    nothing, the reason goes to stderr, `deny_exit_code` names the exit)."""
+    return {}
+
+
 def _deny_json_context(native: str, reason: str) -> dict[str, Any]:
     """The JSON-context agents: Gemini and Tabnine document `decision`, VS Code the nested
     `hookSpecificOutput`. One reply carries both; that either ignores the other's keys is NOT
@@ -344,7 +355,12 @@ DENY_REPLIES: dict[str, Deny] = {
     "additional_context_snake": _deny_cursor,
     "decision_deny": _deny_decision,
     "decision_block": _deny_block,
+    "cancel": _deny_cancel,
+    "exit2": _deny_exit_code,
 }
+
+#: The deny dialects that refuse by exit code (the value), with an empty stdout.
+DENY_EXIT_CODES: dict[str, int] = {"exit2": 2}
 
 #: The variants `harness list` reports as a native pre-tool door. Deliberately narrower than
 #: `DENY_REPLIES`: the other replies are documented only, and the table claims no blocking that
@@ -366,4 +382,12 @@ def emit_deny(plan: Plan, event: str, reason: str) -> str | None:
     reply = DENY_REPLIES.get(plan.deny_dialect)
     if reply is None:
         return None
+    if plan.deny_dialect in DENY_EXIT_CODES:
+        return ""
     return json.dumps(reply(plan.events.get(event) or "PreToolUse", reason))
+
+
+def deny_exit_code(plan: Plan) -> int:
+    """The exit code a refusal must end with under ``plan``'s dialect: 2 for an exit-code
+    dialect, 0 for one that answers on stdout (and for a hook that is not refusing)."""
+    return DENY_EXIT_CODES.get(plan.deny_dialect, 0)
