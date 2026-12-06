@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1110 knobs across 104 sections, every one documented in place and listed, with its default
+1120 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=cf7b712fd9ec -->
-<details><summary>All 1110 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=b870e6aeae32 -->
+<details><summary>All 1120 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -489,6 +489,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `hooks.shell_tools` | `[]` |  |
 | `hooks.fixture_max_age_months` | `6` |  |
 | `hooks.fixture_max_reply_bytes` | `65536` |  |
+| `hooks.plugin_timeout_s` | `60` |  |
 | `hooks.refresh_on_upgrade` | `"propose"` | `off` \| `propose` \| `apply` |
 | `ids.bug` | `"{prefix}{hash}"` |  |
 | `ids.lesson` | `"{prefix}{hash}"` |  |
@@ -1080,6 +1081,15 @@ README, so that a new knob never pushes the front door past its line limit.
 | `spawn.route_order` | `["native", "process", "manual"]` |  |
 | `spawn.max_children` | `3` |  |
 | `spawn.max_starts` | `0` |  |
+| `spawn.tmux_binary` | `"tmux"` |  |
+| `spawn.tmux_scope` | `[]` |  |
+| `spawn.tmux_socket_prefix` | `"ddflow"` |  |
+| `spawn.tmux_columns` | `200` |  |
+| `spawn.tmux_rows` | `50` |  |
+| `spawn.tmux_steer_max_bytes` | `4000` |  |
+| `spawn.tmux_capture_lines` | `200` |  |
+| `spawn.tmux_log_tail_bytes` | `65536` |  |
+| `spawn.tmux_timeout_s` | `10.0` |  |
 | `spawn.max_depth` | `1` |  |
 | `spawn.default_profile` | `""` |  |
 | `spawn.require_model` | `true` |  |

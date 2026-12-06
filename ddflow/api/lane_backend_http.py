@@ -50,11 +50,21 @@ class HttpSessionBackend(B.BackendBase):
             raise _Stop(
                 self._unavailable(verb, "lanes.http_url is not set (the agent server's address)")
             )
+        if H.has_userinfo(lc.http_url):
+            raise _Stop(
+                O.refused(
+                    f"lane.{verb}",
+                    "lanes.http_url carries credentials in the address; remove them and use "
+                    "lanes.http_user with lanes.http_password_env",
+                    backend=self.name,
+                )
+            )
         if not lc.http_allow_remote and not H.loopback_endpoint(lc.http_url):
             raise _Stop(
                 O.refused(
                     f"lane.{verb}",
-                    f"{lc.http_url} is not a loopback address; set lanes.http_allow_remote",
+                    f"{H.server_label(lc.http_url) or 'the server'} is not a loopback address; "
+                    "set lanes.http_allow_remote",
                     backend=self.name,
                 )
             )
@@ -87,7 +97,7 @@ class HttpSessionBackend(B.BackendBase):
         try:
             return (self._client or H.default_client()).request(
                 method, url, headers=hdrs, body=data, timeout=float(lc.http_timeout_s),
-                max_bytes=max_bytes,
+                max_bytes=max_bytes, redirects="same-origin",
             )  # fmt: skip
         except H.HttpStatusError as exc:
             if exc.status in (401, 403):
@@ -100,7 +110,9 @@ class HttpSessionBackend(B.BackendBase):
         except H.HttpError as exc:
             raise _Stop(
                 self._unavailable(
-                    verb, f"server {lc.http_url} did not answer: {exc.kind}", error_kind=exc.kind
+                    verb,
+                    f"server {H.server_label(lc.http_url)} did not answer: {exc.kind}",
+                    error_kind=exc.kind,
                 )
             ) from exc
 
@@ -144,6 +156,17 @@ class HttpSessionBackend(B.BackendBase):
 
         return self._run(repo, lane, "steer", agent, go)
 
+    def _children_of(self, resp, verb: str) -> list[str]:
+        """The child ids of a children reply; a reply of the wrong shape or with a malformed row
+        is a failure, never an empty list."""
+        rows = self._expect(resp, list, "children", verb)
+        try:
+            return HS.child_ids(rows)
+        except ValueError as exc:
+            raise _Stop(
+                O.failed(f"lane.{verb}", f"the server's children reply is bad: {exc}")
+            ) from exc
+
     def _walk(self, lc, session, routes, headers, verb):
         """Descendants of ``session`` breadth first, at most `http_max_children`. A children
         request that fails is named in ``failed`` and the walk goes on with the rest."""
@@ -155,15 +178,11 @@ class HttpSessionBackend(B.BackendBase):
             cur = queue.pop(0)
             try:
                 resp = self._send(lc, routes, headers, "children", cur, verb)
+                kids = self._children_of(resp, verb)
             except _Stop as stop:
                 failed[f"children of {cur}"] = stop.out.reason
                 continue
-            try:
-                rows = self._expect(resp, list, "children", verb)
-            except _Stop as stop:
-                failed[f"children of {cur}"] = stop.out.reason
-                continue
-            for kid in HS.child_ids(rows):
+            for kid in kids:
                 if kid in seen or kid == session:
                     continue
                 if len(seen) >= lc.http_max_children:
@@ -213,7 +232,7 @@ class HttpSessionBackend(B.BackendBase):
             resp = self._send(lc, routes, headers, "status", "", "status")
             state = HS.state_of(self._expect(resp, dict, "status", "status"), session)
             resp = self._send(lc, routes, headers, "children", session, "status")
-            kids = HS.child_ids(self._expect(resp, list, "children", "status"))
+            kids = self._children_of(resp, "status")
             return O.ok("lane.status", lane=lane, session=session, state=state, children=kids,
                         text=f"{lane}: {state}, {len(kids)} child session(s)")  # fmt: skip
 
@@ -241,7 +260,8 @@ class HttpSessionBackend(B.BackendBase):
             except _Stop as stop:
                 if stop.out.data.get("error_kind") == "timeout":
                     return self._unavailable(
-                        "logs", f"no events from {lc.http_url} within {lc.http_timeout_s}s"
+                        "logs",
+                        f"no events from {H.server_label(lc.http_url)} within {lc.http_timeout_s}s",
                     )
                 raise
             events = HS.for_session(HS.parse_sse(resp.body.decode("utf-8", "replace")), session)

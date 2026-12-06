@@ -3,7 +3,7 @@
 One interface for how a controller runs a lane (CP-backend-iface): `start`, `steer`, `report`, `stop`,
 `status`, `logs` (`ddflow/services/lanes/backend.py`). A backend is a registry entry in `BACKENDS`; the in-process
 `spawn` engine (`spawn --run`) is the first (`ddflow/api/lane_backend.py`). `http-session` (`lane-backend-http.md`: steer, stop with child abort, status, report and logs over a
-session HTTP API), tmux, paseo, orca and cloud-agent backends register the same way. This is the level above the `Lane` transport contract
+session HTTP API), `tmux` (`lane-backend-tmux.md`: a lane in a tmux pane with steer by typed line, report by pane capture, start through the spawn gate), paseo, orca and cloud-agent backends register the same way. This is the level above the `Lane` transport contract
 (`adapters.lanes`), which drives one agent process.
 
 A backend overrides only the verbs it has. Any other verb answers `unavailable` (exit 2, `unavailable`
