@@ -29,5 +29,10 @@ def test_guide_says_the_default_profile_does_not_list_the_cleanup_family():
     # Unconditional: a profile change must force the guide and this test to be updated.
     assert family not in PR.advertised_names(PR.DEFAULT_PROFILE)
     assert re.search(r"lean`? MCP profile[^.]*not list", section), section
-    assert "[mcp].tools" in section
+    assert PR.DEFAULT_PROFILE == "lean"  # the name the guide documents
+    # The remedy is valid TOML naming profiles that really list the family.
+    for profile in ("families", "hot+families"):
+        assert profile in PR.PROFILES and family in PR.advertised_names(profile)
+        assert f'"{profile}"' in section
+    assert 'tools = "families"' in section and "under `[mcp]`" in section
     assert "--item <id> --apply" in section
