@@ -54,6 +54,11 @@ def two_servers():
                 self.send_response(200)
                 self.end_headers()
                 return
+            if self.path == "/bad-port-hop":
+                self.send_response(302)
+                self.send_header("Location", "http://127.0.0.1:notaport/land")
+                self.end_headers()
+                return
             if self.path == "/same-origin-hop":
                 self.send_response(302)
                 self.send_header("Location", "/same-origin-landed")
@@ -139,3 +144,13 @@ def test_same_origin_mode_follows_a_get_hop_within_the_origin(two_servers):
     assert resp.status == 200
     assert [row["path"] for row in seen] == ["/same-origin-landed"]
     assert seen[0]["auth"] == "Basic SECRET"  # the origin is the one that was asked
+
+
+def test_a_malformed_redirect_target_is_a_status_never_an_uncaught_error(two_servers):
+    url, _seen = two_servers
+    for mode in ("follow", "same-origin", "refuse"):
+        with pytest.raises(H.HttpError):
+            H.UrllibHttpClient().request(
+                "GET", url + "bad-port-hop", headers={"Authorization": "Basic SECRET"},
+                timeout=5, redirects=mode,
+            )  # fmt: skip

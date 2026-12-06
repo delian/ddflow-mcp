@@ -270,13 +270,15 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
         if self._mode == "same-origin" and req.get_method() not in ("GET", "HEAD"):
             return None  # urllib would replay a POST as a bodiless GET: refuse, never lose a body
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if (
-            new is not None
-            and self._mode == "same-origin"
-            and _origin(req.full_url) != _origin(new.full_url)
-        ):
+        if new is None:
             return None
-        if new is not None and _origin(req.full_url) != _origin(new.full_url):
+        try:
+            moved = _origin(req.full_url) != _origin(new.full_url)
+        except ValueError:  # a Location this server made up (port "x", port 99999): no hop
+            return None
+        if moved and self._mode == "same-origin":
+            return None
+        if moved:
             for store in (new.headers, new.unredirected_hdrs):
                 for name in [n for n in store if n.lower() in _CREDENTIAL_HEADERS]:
                     del store[name]
