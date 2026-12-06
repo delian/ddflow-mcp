@@ -451,5 +451,9 @@ def uninstall(path: Path) -> str:
         return f"no ddflow project plugin at {path}; nothing to remove"
     if not _judge(side, path):
         raise FileExistsError(f"{path} was replaced by a file that is not ours; not removing it")
-    side.unlink(missing_ok=True)
+    try:
+        side.unlink(missing_ok=True)
+    except OSError as exc:  # the removal failed: the plugin goes back where it was
+        _restore(side, path, exc)
+        raise
     return f"removed the ddflow project plugin {path}"

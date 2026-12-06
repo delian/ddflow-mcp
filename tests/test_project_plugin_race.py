@@ -145,3 +145,18 @@ def test_a_put_back_that_fails_keeps_the_write_error_and_names_the_kept_file(plu
     monkeypatch.setattr(PP, "_put_back", lambda s, p: (_ for _ in ()).throw(OSError(13, "denied")))
     with pytest.raises(OSError, match=r"full.*kept at .*claim-"):
         PP.install(plugin, PP.TEMPLATE + "// newer\n")
+
+
+def test_a_failed_removal_after_the_claim_puts_the_plugin_back(plugin, monkeypatch):
+    real = PP.Path.unlink
+
+    def unlink(self, *a, **k):
+        if ".claim-" in self.name:
+            raise OSError(5, "io error")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(PP.Path, "unlink", unlink)
+    with pytest.raises(OSError, match="io error"):
+        PP.uninstall(plugin)
+    monkeypatch.undo()
+    assert plugin.read_text() == PP.TEMPLATE
