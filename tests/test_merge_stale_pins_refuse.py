@@ -71,3 +71,44 @@ def test_warn_still_lands_and_says_the_pin_is_stale(repo):
     code, out, err = run_cli(repo, "--json", "merge", "T1")
     assert code == 0, out + err
     assert "pins STALE after this merge: fast-table" in out + err
+
+
+FRESH_RECIPES = """\
+[[pin]]
+name = "fast-table"
+files = ["table.txt"]
+check = ["{python}", "-c", "import sys; sys.exit(open('table.txt').read().strip() != 'ok')"]
+regen = ["{python}", "-c", "pass"]
+"""
+
+
+def _fresh_base_then_branch(repo: Path, branch_text: str) -> None:
+    """The pin is CURRENT on main; the branch writes ``branch_text`` into the pinned file."""
+    run_cli(repo, "init")
+    (repo / ".ddflow" / "pins.toml").write_text(FRESH_RECIPES)
+    (repo / "table.txt").write_text("ok\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "ddflow")
+    code, _o, err = run_cli(repo, "config", "merge.stale_pins", "refuse")
+    assert code == 0, err
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "cfg")
+    run_cli(repo, "task", "add", "T1", "--title", "edit", "--globs", "table.txt")
+    code, out, err = run_cli(repo, "--json", "claim", "T1", agent="bot")
+    assert code == 0, out + err
+    tree = Path(json.loads(out)["worktree"])
+    (tree / "table.txt").write_text(branch_text)
+    _git(tree, "add", "table.txt")
+    _git(tree, "commit", "-qm", "edit")
+
+
+def test_refuse_names_a_pin_only_the_branch_made_stale(repo):
+    _fresh_base_then_branch(repo, "drifted\n")
+    out = api.merge_item(repo, "T1", agent="bot")
+    assert out.exit == 3 and "fast-table" in out.reason, (out.exit, out.reason)
+
+
+def test_refuse_lands_a_branch_whose_pins_are_current(repo):
+    _fresh_base_then_branch(repo, "ok  \n")
+    out = api.merge_item(repo, "T1", agent="bot")
+    assert out.exit == 0, out.reason
