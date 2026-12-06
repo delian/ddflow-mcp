@@ -22,6 +22,8 @@ from ...services import leases as LS
 from ...services import merge_force as MF
 from ...services import pins_dirt as PD
 from ...services import pins_merge as PM
+from ...services import pins_refresh_main as PRM
+from ...services.pins import regenerate as regenerate_pins
 from ...services.cleanup import dispose_tree, stands_in
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
@@ -226,7 +228,38 @@ def _landing_refusal(
     empty = None if allow_empty else _lands_nothing(repo, it, wt)
     if empty is not None:
         return empty
-    return _wrong_base(st, it, wt, f"{cfg.flow.remote}/{wt.base}", item)
+    wrong = _wrong_base(st, it, wt, f"{cfg.flow.remote}/{wt.base}", item)
+    return wrong or _stale_pin_refusal(repo, cfg, wt, item)
+
+
+def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome | None:
+    """`[merge].stale_pins = refuse` (Bb24dd5d331): the landing tree carries a stale pin file.
+
+    A read-only, bounded `pins regenerate --check` in the branch tree. A pin stale on main with
+    a live refresh owner is main's, not this item's, and never refuses; a check that cannot
+    finish is unknown, never a refusal."""
+    if cfg.merge.stale_pins != "refuse" or cfg.pins.merge_check == "off" or not wt.path.is_dir():
+        return None
+    try:
+        rep = regenerate_pins(wt.path, cfg, check=True, bounded=True)
+    except Exception:  # a guard that cannot run does not stop a merge; the post-merge line says
+        return None
+    names = [p.name for p in rep.stale]
+    if rep.problem or not names:
+        return None
+    held = PRM.read(repo, cfg)
+    if held is not None and held.sha == W.rev(repo, wt.base):
+        names = [n for n in names if n not in held.stale]
+    if not names:
+        return None
+    return O.refused(
+        "worktree.merged",
+        f"pins STALE in {wt.branch}: {', '.join(names)}. Re-record them with "
+        "`ddflow pins regenerate` (an agent: `--approval request`), commit, and merge again; "
+        "nothing was merged. ([merge].stale_pins = warn lands it and only says so.)",
+        id=item,
+        stale_pins=names,
+    )
 
 
 def _record_landing(
