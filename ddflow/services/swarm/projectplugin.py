@@ -182,7 +182,8 @@ def _plugin_harness(harness: str) -> None:
 def canon(agent: str, harness: str, *, revoking: bool = False) -> Canon:
     """The exact person decision an agent may relay, bound to this harness and template digest."""
     _plugin_harness(harness)
-    args: dict[str, Any] = {"harness": harness, "plugin_digest": digest()}
+    dig = digest()  # read once: the digest shown and the digest bound are the same value
+    args: dict[str, Any] = {"harness": harness, "plugin_digest": dig}
     if not revoking:
         args.update(plugin_file=FILE_NAME, version=str(VERSION), preview=consent_diff())
     return Canon(
@@ -190,7 +191,7 @@ def canon(agent: str, harness: str, *, revoking: bool = False) -> Canon:
         agent=agent,
         target=harness,
         args=args,
-        state=REVOKED if revoking else digest(),
+        state=REVOKED if revoking else dig,
     )
 
 

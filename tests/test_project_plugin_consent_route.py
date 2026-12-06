@@ -189,3 +189,14 @@ def test_prefixes_are_reserved_and_the_verbs_join_the_catalog():
         assert sites.BY_VERB[verb].command == command
         assert sites.BY_VERB[verb].tier == sites.T2
     assert len({PP.VERB_CONSENT, PP.VERB_REVOKE, LH.VERB_CONSENT, LH.VERB_REVOKE}) == 4
+
+
+def test_an_ask_made_for_one_digest_cannot_be_spent_after_the_template_changed(proj, monkeypatch):
+    text, refused = mcp(proj, view="approve", lane="project-plugin:kilo", approval="request")
+    assert refused
+    ask = asked(text)
+    assert person_approves(proj, ask) == 0
+    monkeypatch.setattr(PP, "TEMPLATE", PP.TEMPLATE + "\n// edited after the person looked\n")
+    text, refused = mcp(proj, view="approve", lane="project-plugin:kilo", approval=ask)
+    assert refused, text
+    assert PP.missing_consent("kilo", project_state(proj))  # nothing was recorded
