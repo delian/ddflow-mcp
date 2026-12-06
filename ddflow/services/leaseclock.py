@@ -69,7 +69,7 @@ def _overlay_live(st: State, log: Any, mine: str, now: float) -> None:
         if it.lease is not None
         and it.lease.event
         and not foreign(it.lease, mine)
-        and not it.lease.expired_at
+        and not getattr(it.lease, "expired_at", "")
         and not getattr(it.lease, "_localized", False)
     ]
     if not own:
