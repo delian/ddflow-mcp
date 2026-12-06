@@ -255,7 +255,7 @@ def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _
             else:
                 return _HookResult(result="denied", deny=denial, note=denial)
     command = p.command or CK.tool_args(p.raw).get("command")
-    shells = ("bash", "run_shell_command", "shell", *(t.lower() for t in plan.shell_tools))
+    shells = CK.shell_tools((*cfg.hooks.shell_tools, *plan.shell_tools))
     if p.tool.lower() not in shells or not isinstance(command, str):
         return (
             _HookResult(result="logged", note=logged) if logged else _HookResult(result="allowed")

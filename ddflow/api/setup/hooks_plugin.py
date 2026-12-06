@@ -45,11 +45,12 @@ def apply(repo: Path, h: Harness, action: str) -> O.Outcome:
         if action != "install":
             msg = PP.uninstall(path)
             return O.ok("hooks", message=msg, installed=E.installed(repo))
-        _log, _cfg, st = _load(repo, "")
+        _log, cfg, st = _load(repo, "")
         why = PP.missing_consent(h.id, st)
         if why:
             return O.refused("hooks", why, message=why, installed=E.installed(repo))
-        msg = PP.install(path, PP.render(launchers(), h.id, dict(hk.events)))
+        timeout = cfg.hooks.plugin_timeout_s if cfg is not None else None
+        msg = PP.install(path, PP.render(launchers(), h.id, dict(hk.events), timeout))
     except (ValueError, OSError) as exc:
         return O.failed("hooks", str(exc), message=str(exc), installed=E.installed(repo))
     return O.ok("hooks", message=msg, installed=E.installed(repo))

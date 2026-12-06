@@ -20,6 +20,7 @@ claude_md = "fallback"
 
 [hooks]
 style = "claude"
+shell_tools = ["terminal"]
 file = "~/.hermes/config.yaml"
 emitter = "silent_deny_block"
 block = "exit2"

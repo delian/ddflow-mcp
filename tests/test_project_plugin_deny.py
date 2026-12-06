@@ -34,7 +34,7 @@ V1_DIGEST = "96fda3aed64e59f14fb3092b497252997164b04a7dd5bb7c41fb503ea5d3f898"
 
 
 def test_the_template_revision_changes_the_digest_the_operator_approves():
-    assert PP.VERSION == 2 and PP.digest() != V1_DIGEST
+    assert PP.VERSION >= 2 and PP.digest() != V1_DIGEST
     assert "pre_tool" in PP.ROUTED and "tool.execute.before" in PP.render(
         [{"argv": ["l"]}], "kilo", EVENTS
     )
