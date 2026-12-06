@@ -43,8 +43,20 @@ def two_servers():
     class Redirector(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path == "/same-origin-landed":
-                seen.append({"auth": None, "cookie": None, "proxy": None, "path": self.path})
+                seen.append(
+                    {
+                        "auth": self.headers.get("Authorization"),
+                        "cookie": self.headers.get("Cookie"),
+                        "proxy": self.headers.get("Proxy-Authorization"),
+                        "path": self.path,
+                    }
+                )
                 self.send_response(200)
+                self.end_headers()
+                return
+            if self.path == "/same-origin-hop":
+                self.send_response(302)
+                self.send_header("Location", "/same-origin-landed")
                 self.end_headers()
                 return
             self.send_response(307)
@@ -116,3 +128,14 @@ def test_the_fake_fails_closed_on_an_unknown_redirect_mode_like_the_real_client(
         with pytest.raises(ValueError):
             fake.request("GET", "http://127.0.0.1:1/", timeout=1, redirects=bad)
     assert fake.request("GET", "http://127.0.0.1:1/", timeout=1, redirects="refuse").status == 200
+
+
+def test_same_origin_mode_follows_a_get_hop_within_the_origin(two_servers):
+    url, seen = two_servers
+    resp = H.UrllibHttpClient().request(
+        "GET", url + "same-origin-hop", headers={"Authorization": "Basic SECRET"},
+        timeout=5, redirects="same-origin",
+    )  # fmt: skip
+    assert resp.status == 200
+    assert [row["path"] for row in seen] == ["/same-origin-landed"]
+    assert seen[0]["auth"] == "Basic SECRET"  # the origin is the one that was asked
