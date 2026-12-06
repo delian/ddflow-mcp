@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import json
 import os
-import re
+import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -24,11 +25,6 @@ def test_the_plugin_and_driver_mechanisms_have_replies():
     assert json.loads(CS.emit("plugin-idle-prompt", "go on")) == {"continue": "go on"}
     assert json.loads(CS.emit("external-driver", "go on")) == {"reinvoke": "go on"}
     assert CS.emit("none", "x") is None and CS.emit("followup-message", "x") is None
-    # the reply the plugin template acts on is exactly the key the emitter writes
-    assert re.search(
-        r"typeof parsed\.continue === \"string\"[^;]*\n?[^;]*next = parsed\.continue;", PP.TEMPLATE
-    )
-    assert "promptAsync" in PP.TEMPLATE.split("next = parsed.continue;")[1]
 
 
 @pytest.mark.parametrize("hid", ["kilo", "opencode"])
@@ -85,3 +81,38 @@ def test_the_cap_bounds_the_plugin_continuations(proj):
         for _ in range(4)
     ]
     assert sum(1 for r in replies if r.startswith("{")) == 2, replies
+
+
+_STOP_DRIVER = """
+import { pathToFileURL } from "node:url";
+const mod = await import(pathToFileURL(process.argv[2]).href);
+const calls = [];
+const ctx = { directory: "/proj", client: { session: { promptAsync: async (a) => calls.push(a) } } };
+const h = await mod.DdflowProjectHook(ctx);
+await h.event({ event: { type: "session.idle", properties: { sessionID: "s1" } } });
+console.log(JSON.stringify(calls));
+"""
+
+
+def _idle_calls(tmp_path: Path, reply: str) -> list:
+    """Run the rendered plugin under node with a fake ddflow that answers the stop with ``reply``."""
+    fake = tmp_path / "fake-ddflow"
+    fake.write_text("#!/bin/sh\ncat >/dev/null\ncat <<'EOF'\n" + reply + "\nEOF\n")
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    plugin = tmp_path / "plugin.mjs"
+    plugin.write_text(PP.render([{"argv": [str(fake)]}], "kilo", {"stop": "session.idle"}))
+    driver = tmp_path / "run.mjs"
+    driver.write_text(_STOP_DRIVER)
+    got = subprocess.run(["node", str(driver), str(plugin)], capture_output=True, text=True,
+                         timeout=60)  # fmt: skip
+    assert got.returncode == 0, got.stderr
+    return json.loads(got.stdout)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is needed to run the plugin")
+def test_the_reply_the_emitter_writes_is_the_one_the_plugin_re_prompts_with(tmp_path):
+    """Behaviour, not template text: the REAL emitter reply reaches session.promptAsync."""
+    calls = _idle_calls(tmp_path, CS.emit("plugin-idle-prompt", "go on"))
+    assert calls == [{"path": {"id": "s1"}, "body": {"parts": [{"type": "text", "text": "go on"}]}}]
+    for silent in ("", "{}", '{"continue": 5}', '{"reinvoke": "go on"}', "not json"):
+        assert _idle_calls(tmp_path, silent) == [], silent
