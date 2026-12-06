@@ -193,4 +193,23 @@ def test_the_registry_names_the_source_of_the_current_worker_only(conn):
     c2.edit()
     c2.shim.env = {**c2.wenv, "FAKE_MODE": "silent"}
     assert c2.call("tools/call", 2)["error"]["data"]["ddflow"]["code"] == "worker_stale"
+    assert _registered_stamp(c2)["stamp"] == before
     assert _registered_stamp(c2)["stamp"] == before, "a worker that never became current is not it"
+
+
+def test_a_notification_is_not_swallowed_by_a_stale_refusal(conn, tmp_path, monkeypatch):
+    import time
+
+    log = tmp_path / "fake.log"
+    monkeypatch.setenv("FAKE_LOG", str(log))
+    c = conn()
+    c.pid(1)
+    c.edit()
+    c.shim.env = {**c.wenv, "FAKE_MODE": "silent"}  # a swap would fail: requests are refused
+    c.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/progress"}) + "\n")
+    c.stdin.flush()
+    end = time.monotonic() + 15
+    while "req notifications/progress" not in log.read_text() and time.monotonic() < end:
+        time.sleep(0.05)
+    assert "req notifications/progress" in log.read_text(), "the old worker never got it"
+    assert log.read_text().count("start") == 1, "no new worker was started for a notification"

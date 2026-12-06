@@ -276,10 +276,8 @@ class Shim:
         }
 
     def forward(self, msg: dict[str, Any], cid: Any, has_id: bool, method: str) -> None:
-        if (bad := F.freshen(self)) is not None:
-            if has_id:
-                self.write({**bad, "id": cid})
-            return
+        if has_id and (bad := F.freshen(self)) is not None:  # a notification just follows the worker
+            return self.write({**bad, "id": cid})
         w, bad = self.ensure_worker()
         if bad is not None:
             if has_id:
