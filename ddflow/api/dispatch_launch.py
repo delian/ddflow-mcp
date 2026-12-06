@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..config import Config
 from ..core import outcome as O
 from ..infra import fsio
 from ..services.dispatch import launch as DL
@@ -47,10 +48,14 @@ MARKER = "dispatch launching is off"
 
 
 def _is_marker(path: Path) -> bool:
-    """True when ``path`` is a kill file ddflow or a person made: empty (`touch`) or our text.
-    A configured path that names any other file is never overwritten or removed."""
+    """True when ``path`` is a kill file ddflow wrote (its marker text). Any other file, empty or
+    not, is never overwritten or removed: a typo in `dispatch.kill_file` must not eat a tracked
+    file. (A bare `touch` file still blocks launching; remove it by hand.)"""
     try:
-        return path.is_file() and (path.stat().st_size == 0 or MARKER in path.read_text()[:200])
+        if not path.is_file():
+            return False
+        with path.open("rb") as fh:
+            return MARKER.encode() in fh.read(200)
     except OSError:
         return False
 
@@ -109,6 +114,14 @@ def _template_refusal(templates: dict, st: Any, name: str) -> str:
     )
 
 
+def _config_refusal(repo: Path) -> str:
+    """ "" while launching is still allowed by the config now; read again for each row."""
+    now = Config.load(repo).dispatch
+    if now.enabled and now.mode == "launch":
+        return ""
+    return "dispatch launching was switched off during the tick (dispatch.enabled / dispatch.mode)"
+
+
 def _run_rows(
     repo: Path, name: str, rows: Any, templates: dict, st: Any, agent: str, kill: Path
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -123,7 +136,7 @@ def _run_rows(
         why = (
             "the dispatch kill file appeared during the tick"
             if kill.exists()
-            else _template_refusal(templates, st, row["agent"])
+            else _config_refusal(repo) or _template_refusal(templates, st, row["agent"])
         )
         if why:
             skipped.append({**entry, "why": why})

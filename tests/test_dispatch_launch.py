@@ -167,6 +167,35 @@ def test_switch_never_touches_a_file_that_is_not_a_kill_file(repo, fake):
     assert (repo / "keep.txt").read_text() == "tracked\n"
 
 
+def test_enabled_knob_turned_off_mid_tick_stops_the_next_row(repo, fake):
+    run_cli(repo, "init")
+    _arm(repo)
+    first = fake.start
+
+    def start_then_disable(repo_, *, template, item, agent=""):
+        out = first(repo_, template=template, item=item, agent=agent)
+        err, _ = write_config(repo_, [("dispatch.enabled", "false")])
+        assert not err
+        return out
+
+    fake.start = start_then_disable
+    got = DLA.launch(repo, backend="fakeback")
+    assert [s["item"] for s in got.data["started"]] == ["T0"]
+    assert "switched off" in got.data["skipped"][0]["why"]
+
+
+def test_switch_survives_a_binary_or_empty_file_named_as_kill_file(repo, fake):
+    run_cli(repo, "init")
+    (repo / "logo.bin").write_bytes(b"\xff\xfe\x00binary")
+    (repo / ".gitkeep").write_text("")
+    for name in ("logo.bin", ".gitkeep"):
+        err, _ = write_config(repo, [("dispatch.kill_file", name)])
+        assert not err
+        for state in ("on", "off"):
+            assert DLA.switch(repo, state).exit == O.REFUSED
+    assert (repo / ".gitkeep").exists() and (repo / "logo.bin").exists()
+
+
 def test_two_ticks_never_plan_at_once(repo, fake, monkeypatch):
     run_cli(repo, "init")
     _arm(repo)
