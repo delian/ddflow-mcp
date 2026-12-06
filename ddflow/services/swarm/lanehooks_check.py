@@ -22,7 +22,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -346,7 +346,9 @@ def verdict(
     return 0, ""
 
 
-def command_verdict(payload: Any, cfg: Config, cwd: Path) -> tuple[int, str]:
+def command_verdict(
+    payload: Any, cfg: Config, cwd: Path, on_refusal: Callable[[Any], None] | None = None
+) -> tuple[int, str]:
     """(REFUSE, reason) when the call is a shell command that breaks `[hooks].forbidden_commands`,
     else (0, ""): the same refusal `hooks run pre_tool` gives, for a harness whose hook is a plugin
     that can only throw on exit 2 (B-hook-deny-plugin-kilo-opencode)."""
@@ -357,7 +359,14 @@ def command_verdict(payload: Any, cfg: Config, cwd: Path) -> tuple[int, str]:
     if tool.lower() not in shell_tools() or not isinstance(command, str):
         return 0, ""
     refusal = FB.check(command, cfg, cwd=cwd)
-    return (REFUSE, refusal.message()) if refusal is not None else (0, "")
+    if refusal is None:
+        return 0, ""
+    if on_refusal is not None:
+        try:  # the audit note is best effort: a refusal never becomes an allowed call
+            on_refusal(refusal)
+        except _FAIL_OPEN as exc:
+            return REFUSE, f"{refusal.message()} (not recorded: {type(exc).__name__})"
+    return REFUSE, refusal.message()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -375,7 +384,14 @@ def main(argv: list[str] | None = None) -> int:
         paths = paths_of(payload, cfg.locks.write_tools)
         code, msg = verdict(repo, a.agent, paths, cwd, Path(a.worktree) if a.worktree else None)
         if code == 0:  # a refused path needs no second reason; a note (allowed) stays beside it
-            ccode, cmsg = command_verdict(payload, cfg, cwd)
+            ccode, cmsg = command_verdict(
+                payload,
+                cfg,
+                cwd,
+                lambda r: FB.record(
+                    EventLog(repo, a.agent, log_cfg=cfg.log), cfg, r, "", "lane-plugin"
+                ),
+            )
             if ccode:
                 code, msg = ccode, cmsg
     except _FAIL_OPEN:  # fail open, no traceback

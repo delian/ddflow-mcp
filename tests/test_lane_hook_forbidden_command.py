@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from ddflow.infra.log import EventLog
+from ddflow.services import forbidden as FB
 from ddflow.services.swarm import lanehooks_check as CK
 
 
@@ -19,7 +21,7 @@ def run(tmp_path, monkeypatch, capsys, payload, *extra):
 
 @pytest.fixture(autouse=True)
 def _no_lift(monkeypatch):
-    for k in ("DDFLOW_ALLOW_FORBIDDEN", "DDFLOW_LIFT_FORBIDDEN"):
+    for k in (FB.ENV_ALLOW, "DDFLOW_ALLOW_FORBIDDEN", "DDFLOW_LIFT_FORBIDDEN"):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -60,3 +62,18 @@ def test_the_repo_config_decides_what_is_forbidden(tmp_path, monkeypatch, capsys
     assert run(tmp_path, monkeypatch, capsys, refused)[0] == CK.REFUSE
     pushed = {"tool_name": "bash", "tool_input": {"command": "git push"}, "cwd": str(other)}
     assert run(tmp_path, monkeypatch, capsys, pushed)[0] == 0  # not in this repo's list
+
+
+def test_a_refusal_is_recorded_as_a_session_note_and_a_log_failure_still_refuses(
+    tmp_path, monkeypatch, capsys
+):
+    payload = {"tool_name": "bash", "tool_input": {"command": "git push"}, "cwd": str(tmp_path)}
+    assert run(tmp_path, monkeypatch, capsys, payload)[0] == CK.REFUSE
+    notes = [e for e in EventLog(tmp_path, "lane-x").read_all() if e.kind == "session.note"]
+    assert any("forbidden-command" in str(e.data.get("source")) for e in notes), notes
+
+    def boom(*a, **k):
+        raise OSError("log is read-only")
+
+    monkeypatch.setattr(FB, "record", boom)
+    assert run(tmp_path, monkeypatch, capsys, payload)[0] == CK.REFUSE
