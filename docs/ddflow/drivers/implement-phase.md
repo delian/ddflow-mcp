@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=77c14b219b22 -->
+<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=95d940d652fd -->
 # Driver: `implement phase <NAME>`
 
 **This file is the canonical, agent-agnostic driver.** Every agent — Claude Code, Gemini
@@ -620,8 +620,8 @@ with no tier unless the level is `off`.
 passes on the fixed one. The close records how it was checked in `regression_verified`:
 `verified`, `verified-by-mutation` (a test-only fix, proven by a mutation), `exempt-lint`
 (a CI-filed lint bug with no test to write, with the reason), `overridden` (the check was
-switched off, with the reason), `not-applicable`, or `could-not-run` (no source to run it
-against; recorded, and the bug still closes). `could-not-run`, `overridden` and `exempt-lint` are real exits, so
+switched off, with the reason), `not-applicable` (the named regression targets hold no pytest node id, so nothing was run and the gap is recorded as unchecked), or `could-not-run` (no source to run it
+against; recorded, and the bug still closes). `could-not-run`, `overridden`, `exempt-lint` and `not-applicable` are real exits, so
 the guarantee is that the record says how far the test was proven.
 
 ### Recorded exception paths
@@ -639,7 +639,7 @@ These are the ways past a rule. Each leaves an event; none is silent.
   act inside a bounded window and record the answer as `policy:<id>`, not a person.
 - **A skipped gate.** `gate skip --reason` is allowed (`allow_skip_with_reason`); for a
   required gate it shows as a coverage gap that a recorded exception must still answer.
-  A skip files a follow-up to re-run the gate (`skip_followup`).
+  The skip and its reason are always recorded; with `skip_followup = "auto"` (the default) it also files a follow-up to re-run the gate, `warn` only reports it and `off` does neither.
 - **Chore excusal.** A chore a person approved is judged on the paths it changed and is
   excused the gates it skipped on the record.
 - **Deferred whole-suite run.** A `ci`/`unit_tests` partial whose suite is left to the
@@ -647,8 +647,8 @@ These are the ways past a rule. Each leaves an event; none is silent.
   (`[ci].full_suite_interval_s > 0`). A completion path that records which deferred run
   covers it, so it is not counted as a forced completion, is **planned**
   (`GATE-deferred-covered-completion`).
-- **Bug closes without a proven test.** `could-not-run`, `overridden` and `exempt-lint`
-  as listed under rule 4. Since 2026-11-29: 372 bugs fixed, 247 `verified`, 12
+- **Bug closes without a proven test.** `could-not-run`, `overridden`, `exempt-lint` and
+  `not-applicable` as listed under rule 4. Since 2026-11-29: 372 bugs fixed, 247 `verified`, 12
   `verified-by-mutation`, 90 `could-not-run`, 18 `overridden`, 5 `exempt-lint`.
 - **Passed on refutation.** A gate passes in five ways: a command gate exits 0; an agent
   records `passed` with evidence; a reviewer's review is clean; every finding was
@@ -694,7 +694,7 @@ Terms ddflow documents use, in one place. The rules they feed are defined once i
 - **partial**: it ran in part (for example a baseline-red suite, or a review deferred).
   Not a pass; a person may accept it, and a required gate then settles on that record.
 - **skipped**: deliberately not run, through `ddflow gate skip --reason`. The reason is
-  recorded and a follow-up is filed.
+  recorded, and under the default `skip_followup = "auto"` a follow-up is filed.
 - **passed on refutation**: a pass recorded after the review round cap because every
   remaining finding was triaged refuted by the author. Flagged and listed for the
   operator's spot-check; see the exception paths in the enforced-rules section.
