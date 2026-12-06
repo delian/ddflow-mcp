@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1104 knobs across 104 sections, every one documented in place and listed, with its default
+1119 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=475a0a706d0f -->
-<details><summary>All 1104 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=8ec8601520bb -->
+<details><summary>All 1119 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -304,6 +304,12 @@ README, so that a new knob never pushes the front door past its line limit.
 | `dispatch.nudge_max_items` | `5` |  |
 | `dispatch.actions_max` | `8` |  |
 | `dispatch.resume_per_lane_h` | `2` |  |
+| `dispatch.mode` | `"propose"` | `propose` \| `launch` |
+| `dispatch.enabled` | `true` |  |
+| `dispatch.kill_file` | `".ddflow/local/dispatch.off"` |  |
+| `dispatch.backend` | `"spawn"` |  |
+| `dispatch.launch_max` | `3` |  |
+| `dispatch.launch_lock_wait_s` | `30` |  |
 | `docs.severity` | `"warn"` | `block` \| `warn` \| `off` |
 | `docs.check_links` | `"local"` | `off` \| `local` \| `network` |
 | `docs.link_timeout_s` | `10` |  |
@@ -854,7 +860,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `pty_sup.call_timeout_s` | `5.0` |  |
 | `pty_sup.anchor_interval_s` | `900` |  |
 | `quality.max_file_bytes` | `30000` |  |
-| `quality.default_toml_max_bytes` | `41000` |  |
+| `quality.default_toml_max_bytes` | `42000` |  |
 | `quota.stale_after_s` | `900` |  |
 | `quota.claude_state` | `""` |  |
 | `quota.claude_projects` | `""` |  |
@@ -1074,6 +1080,15 @@ README, so that a new knob never pushes the front door past its line limit.
 | `spawn.route_order` | `["native", "process", "manual"]` |  |
 | `spawn.max_children` | `3` |  |
 | `spawn.max_starts` | `0` |  |
+| `spawn.tmux_binary` | `"tmux"` |  |
+| `spawn.tmux_scope` | `[]` |  |
+| `spawn.tmux_socket_prefix` | `"ddflow"` |  |
+| `spawn.tmux_columns` | `200` |  |
+| `spawn.tmux_rows` | `50` |  |
+| `spawn.tmux_steer_max_bytes` | `4000` |  |
+| `spawn.tmux_capture_lines` | `200` |  |
+| `spawn.tmux_log_tail_bytes` | `65536` |  |
+| `spawn.tmux_timeout_s` | `10.0` |  |
 | `spawn.max_depth` | `1` |  |
 | `spawn.default_profile` | `""` |  |
 | `spawn.require_model` | `true` |  |

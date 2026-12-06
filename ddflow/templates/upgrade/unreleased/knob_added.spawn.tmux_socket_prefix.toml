@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "spawn.tmux_socket_prefix"
+new = '"ddflow"'
+why = "CP-backend-tmux: the start of the private tmux socket name, one server per project."
+impact = "additive"
