@@ -250,6 +250,12 @@ After the worker exits, its coordinator can run `ddflow cleanup --item <id> --ap
 from outside the worker's checkout. It disposes only the finished, released item using
 the same retention settings and safety checks as completion.
 
+The default `lean` MCP profile does not list `ddflow_doctor`, so a delegated caller limited to
+listed tools gets `Unknown tool` for it, although the route exists. Set `[mcp].tools = families`
+(or `hot+families`) in `.ddflow/config.toml` and restart the server to list it, then call
+`ddflow_doctor` with `action=cleanup`, `item=<id>`, `apply=true`; or have the coordinator run
+`ddflow cleanup --item <id> --apply` in a shell.
+
 | class | meaning | `--apply` |
 |---|---|---|
 | `merged` | fully on the base, or only a landed item's merge and pin commits | removes the tree and its branch |
