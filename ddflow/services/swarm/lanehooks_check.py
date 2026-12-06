@@ -47,29 +47,23 @@ ARG_KEYS = ("tool_input", "toolArgs", "toolInput", "args")
 #: The Copilot tools that write files. Its hook has no matcher, so reads arrive too: judging
 #: one would refuse it, and under a lazy lease would lock the file it only read.
 COPILOT_WRITE_TOOLS = ("create", "edit", "str_replace_editor", "apply_patch")
-#: Tool names that only read, across the hooks that send every call (no matcher). A read names
-#: a path too, and judged like a write it would be refused now that the deny reply is printed.
-#: Compared lower-cased.
-READ_TOOLS = frozenset(
-    {
-        "read",
-        "read_file",
-        "read_many_files",
-        "view",
-        "view_file",
-        "grep",
-        "grep_search",
-        "search_files",
-        "search_file_content",
-        "glob",
-        "ls",
-        "list_directory",
-    }
-)
+#: Tool names that only read are descriptor data (`[hooks] read_tools` of each harness): see
+#: `known_read_tools`. A read names a path too, and judged like a write it would be refused now
+#: that the deny reply is printed; hooks that send every call (no matcher) deliver reads.
 #: Tool names whose `command` is a shell line judged against `[hooks].forbidden_commands`
 #: (compared lower-cased): the built-in shell tools (the names `hooks run pre_tool` starts from)
 #: and every `[hooks] shell_tools` a harness descriptor declares, and the project's `[hooks].shell_tools`, so a new agent's shell tool is data.
 SHELL_TOOLS = ("bash", "run_shell_command", "shell")
+
+
+def known_read_tools(extra: Collection[str] = ()) -> frozenset[str]:
+    """The read-only tool names, lower-cased: every descriptor's `[hooks] read_tools` and ``extra``."""
+    return frozenset(
+        (
+            *(t.lower() for t in extra),
+            *(t.lower() for h in harnessreg.load() if h.hooks for t in h.hooks.read_tools),
+        )
+    )
 
 
 def shell_tools(extra: Collection[str] = ()) -> frozenset[str]:
@@ -151,7 +145,7 @@ def paths_of(
         if isinstance(payload, dict)
         else ""
     ) or tool
-    if tool_name.lower() in READ_TOOLS or tool_name.lower() in {t.lower() for t in read_tools}:
+    if tool_name.lower() in known_read_tools(read_tools):
         return []
     if isinstance(payload, dict) and "toolArgs" in payload:
         named = _copilot_paths(payload, inp, tool_name, write_tools)
