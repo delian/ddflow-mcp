@@ -393,7 +393,7 @@ def _claim(path: Path) -> Path | None:
     None when nothing was there."""
     side = path.with_name(f".{path.name}.claim-{os.getpid()}-{os.urandom(4).hex()}")
     try:
-        os.rename(path, side)
+        replace_path(path, side)
     except FileNotFoundError:
         return None
     return side
