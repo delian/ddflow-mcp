@@ -57,6 +57,18 @@ from ._parse import (
 from ._skew import running_version
 
 
+def _verified_stamps(deltas: list[tuple[Path, _Delta]]) -> dict[str, tuple[int, str, int]]:
+    return {
+        p.name: (
+            d.stamp[0],
+            d.stamp[1],
+            max((event.lamport for event in d.whole), default=0),
+        )
+        for p, d in deltas
+        if d.stamp is not None
+    }
+
+
 class _ReadMixin:
     # -- reading -------------------------------------------------------------------
     def _read_shard(self, path: Path) -> tuple[list[Event], int]:
@@ -479,15 +491,7 @@ class _ReadMixin:
                 continue
             deltas.append((p, d))
             self.skipped_lines += d.skipped
-        self._verified_stamps = {
-            p.name: (
-                d.stamp[0],
-                d.stamp[1],
-                max((event.lamport for event in d.whole), default=0),
-            )
-            for p, d in deltas
-            if d.stamp is not None
-        }
+        self._verified_stamps = _verified_stamps(deltas)
         torn = [e for _, d in deltas for e in d.torn]
         if not self.log_cfg.reuse_parsed or any(d.parsed is None for _, d in deltas):
             if self.log_cfg.reuse_parsed:
