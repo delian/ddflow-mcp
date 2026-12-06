@@ -154,7 +154,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "view",
                 help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log, pty or approve <template>.",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template> (auth:<harness> / revoke-auth:<harness>: login pass-through; plugin:<harness> / revoke-plugin:<harness>: current plugin bytes)",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template> (auth:<harness> / revoke-auth:<harness>: login pass-through; plugin:<harness> / revoke-plugin:<harness>: current plugin bytes; project-plugin:<harness> / revoke-project-plugin:<harness>: the project hook plugin template)",
                 positional=True,
                 nargs="?",
                 choices=(
