@@ -17,6 +17,7 @@ from ..services import approval as AP
 from ..services import coordinator_view as CV
 from ..services import fleet as FR
 from ..services import flowstate as FL
+from ..services import harnessreg as HR
 from ..services import lanes as LN
 from ..services import suitelock as SL
 from ..services.approvals import consume as CN
@@ -38,6 +39,7 @@ from .lanes_pty import lanes_pty
 from .lifecycle.planning import plan_for
 from .reporting.waitcycles import wait_moves, wait_report
 from .resume_lanes import resume_plan
+from .setup import hooks_plugin as HP
 
 #: Every view `lanes()` answers (the declared surface lists all but `lease`, an internal one).
 VIEWS = (
@@ -217,6 +219,18 @@ def _login_consent(
     )
 
 
+def _project_data(harness: str, cfg) -> str:
+    """The rendered data of the project plugin for the consent preview; "" for a harness with no
+    plugin (the canonical request then refuses it by name)."""
+    h = HR.get(harness)
+    if h is None or h.hooks is None or h.hooks.style != "plugin":
+        return ""
+    try:
+        return HP.consent_data(h, cfg)
+    except ValueError:  # a descriptor the plugin cannot be rendered from: no data to show
+        return ""
+
+
 def _plugin_consent(
     name: str, cfg, log, agent: str, approval: str = "", note: str = "", *, mod=LH, what="lane"
 ) -> O.Outcome:
@@ -232,11 +246,14 @@ def _plugin_consent(
     if not harness:
         prefix = mod.REVOKE_NAME if revoking else mod.GRANT_NAME
         return O.failed("lanes", f"name the harness: `ddflow lanes approve {prefix}<harness>`")
+    data = "" if revoking or mod is not PP else _project_data(harness, cfg)
     try:
         proxy = _stamp(
             log,
             cfg,
-            lambda who: mod.canon(who, harness, revoking=revoking),
+            lambda who: mod.canon(
+                who, harness, revoking=revoking, **({"data": data} if data else {})
+            ),
             agent,
             approval,
             note,
@@ -250,7 +267,12 @@ def _plugin_consent(
     except AP.ApprovalRefused as exc:
         return O.refused("lanes.approve", str(exc) + PERSON)
     action = "revoked" if revoking else "approved"
-    preview = "" if revoking else "\n\nApproved plugin diff:\n" + mod.consent_diff()
+    preview = (
+        ""
+        if revoking
+        else "\n\nApproved plugin diff:\n"
+        + (mod.consent_diff(data) if data else mod.consent_diff())
+    )
     return O.ok(
         "lanes.approve",
         name=name,
