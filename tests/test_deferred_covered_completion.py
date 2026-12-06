@@ -71,3 +71,17 @@ def test_the_coverage_gap_knob_does_not_block_a_covered_gate(repo):
     v = _verdict(repo, {"scope": "deferred"}, knob=True)
     assert v.deferred_covered == ["unit_tests"]
     assert not any("coverage gap blocks" in b for b in v.blockers), v.blockers
+
+
+def test_the_completion_event_writers_share_one_field_helper(repo):
+    v = _verdict(repo, {"scope": "deferred"})
+    assert CM.deferred_fields(v) == {"deferred_covered": ["unit_tests"]}
+    assert CM.deferred_fields(CM.Verdict(item="T1")) == {}
+
+
+def test_the_complete_projection_carries_the_class():
+    from ddflow.surfaces.declared import lifecycle_cli as L
+
+    assert "deferred_covered" in L.COMPLETE_OPTIONAL
+    assert "deferred_covered" not in L.COMPLETE_BODY
+

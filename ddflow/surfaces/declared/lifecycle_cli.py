@@ -487,6 +487,8 @@ COMPLETE_OPTIONAL = (
     "wake",
     # B650483d96e: who set the conditions aside (a standing rule, an approval, --force)
     "override_by",
+    # the gates only the scheduled whole-suite run settles: its own class, not `forced`
+    "deferred_covered",
 )
 
 

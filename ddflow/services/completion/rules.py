@@ -229,6 +229,12 @@ def _set_coverage(v: Verdict, cfg, it, s, required, state, missing) -> None:
         )
 
 
+def deferred_fields(v: Verdict) -> dict[str, list[str]]:
+    """The optional ``deferred_covered`` field every ``item.completed`` writer adds (one helper, so
+    `complete` and the PR settlement cannot drift): its own class on the record, never `forced`."""
+    return {"deferred_covered": list(v.deferred_covered)} if v.deferred_covered else {}
+
+
 def _unsettled(
     cfg: Config, it: Item, excused, s, required, state: State | None = None
 ) -> list[str]:
