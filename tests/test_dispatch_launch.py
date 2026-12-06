@@ -117,13 +117,29 @@ def test_unapproved_template_never_starts(repo, fake, monkeypatch):
     assert "not approved" in got.data["skipped"][0]["why"]
 
 
-def test_backend_gate_refusal_stops_the_tick(repo, fake):
+def test_backend_gate_refusal_skips_each_row_and_never_starts_one(repo, fake):
     run_cli(repo, "init")
     _arm(repo)
     fake.refuse = True
     got = DLA.launch(repo, backend="fakeback")
     assert got.data["started"] == [] and len(got.data["skipped"]) == 3
     assert "start gate" in got.data["skipped"][1]["why"]
+
+
+def test_kill_file_created_mid_tick_stops_the_next_row(repo, fake):
+    run_cli(repo, "init")
+    _arm(repo)
+    first = fake.start
+
+    def start_then_kill(repo_, *, template, item, agent=""):
+        out = first(repo_, template=template, item=item, agent=agent)
+        DLA.switch(repo_, "off")
+        return out
+
+    fake.start = start_then_kill
+    got = DLA.launch(repo, backend="fakeback")
+    assert [s["item"] for s in got.data["started"]] == ["T0"]
+    assert "kill file" in got.data["skipped"][0]["why"]
 
 
 def test_unknown_backend_is_unavailable(repo, fake):

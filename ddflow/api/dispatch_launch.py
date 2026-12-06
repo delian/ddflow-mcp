@@ -7,8 +7,7 @@ adds to the planner: the operator-only mode, the kill switch (knob and file), th
 (`dispatch.launch_max`), the rule that only a template a person approved at its CURRENT digest
 starts (an agent-written or edited template never does, whatever the backend), and one audit note
 per tick. The backend's own start gate (for `spawn`: `spawn.enabled`, caps, kill file, budget,
-key names) still applies and a refusal there stops the tick: the rows after it would meet the
-same gate. The pure decisions are `services.dispatch.launch`.
+key names) still applies to every row; a refusal skips that row. The pure decisions are `services.dispatch.launch`.
 """
 
 from __future__ import annotations
@@ -108,26 +107,29 @@ def _template_refusal(templates: dict, st: Any, name: str) -> str:
 
 
 def _run_rows(
-    repo: Path, name: str, rows: Any, templates: dict, st: Any, agent: str
+    repo: Path, name: str, rows: Any, templates: dict, st: Any, agent: str, kill: Path
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Start each row through backend ``name``: (started, skipped). A backend refusal ends the
-    tick: the rows after it would meet the same start gate."""
+    """Start each row through backend ``name``: (started, skipped). The backend gates every row
+    itself (a key or endpoint refusal is per template, a cap refusal repeats), and the tick is
+    bounded by `dispatch.launch_max`, so a refusal skips that row only. The dispatch kill file
+    is read again before each row: `--switch off` stops an in-flight tick at the next row."""
     started: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
-    stopped = ""
     for row in rows:
         entry = {"item": row["item"], "template": row["agent"], "backend": name}
-        why = stopped or _template_refusal(templates, st, row["agent"])
+        why = (
+            "the dispatch kill file appeared during the tick"
+            if kill.exists()
+            else _template_refusal(templates, st, row["agent"])
+        )
         if why:
             skipped.append({**entry, "why": why})
             continue
         got = BE.call(name, "start", repo, template=row["agent"], item=row["item"], agent=agent)
         if got.exit == O.OK:
             started.append({**entry, "lane": got.data.get("lane", {})})
-            continue
-        skipped.append({**entry, "why": got.reason or "the backend refused", "exit": got.exit})
-        if got.exit == O.REFUSED:
-            stopped = f"the backend's start gate refused the tick: {got.reason}"
+        else:
+            skipped.append({**entry, "why": got.reason or "the backend refused", "exit": got.exit})
     return started, skipped
 
 
@@ -166,7 +168,9 @@ def launch(
         return planned
     picked = DL.pick(planned.data["starts"], gate.launch_max)
     templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
-    started, skipped = _run_rows(repo, name, picked.take, templates, st, agent)
+    started, skipped = _run_rows(
+        repo, name, picked.take, templates, st, agent, _kill_path(repo, cfg)
+    )
     held = [
         {"item": r["item"], "template": r["agent"], "why": "dispatch.launch_max"}
         for r in picked.held

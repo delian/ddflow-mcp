@@ -19,7 +19,7 @@ A tick starts nothing unless all of these hold:
 - the template (the planned row's lane) exists in `swarm.launch_templates_file` and a person approved it at
   its CURRENT digest. An agent-written or edited template is never started.
 - the backend (`--backend`, default `dispatch.backend`, operator-only) accepts the start; for `spawn`
-  its own gate applies (`spawn.enabled`, caps, budget, key names). A backend refusal stops the tick.
+  its own gate applies (`spawn.enabled`, caps, budget, key names). A backend refusal skips that row; the kill file is read again before each row.
 
 Each tick records one `session.note` (source `dispatch.launch`); each started lane is on the lane
 ledger and the registry like any other lane. Supervision of stopped lanes stays with
