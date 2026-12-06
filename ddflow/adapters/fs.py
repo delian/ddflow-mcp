@@ -16,7 +16,7 @@ import shutil
 import stat
 import sys
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from . import proc as P
 from .fsio_beneath import _EXEC_DIR_FLAGS, _walk_beneath
@@ -417,10 +417,29 @@ def scan_files(root: Path | str, suffix: str, limit: int) -> dict[str, tuple[int
     return found
 
 
-# Re-export the small bounded family only after both modules have their definitions.
-from .fs_structures import (  # noqa: E402,F401
-    digest_regular_file_nofollow,
-    encode_json_bounded,
-    read_regular_file_nofollow,
-    regular_file_token_nofollow,
-)
+def read_regular_file_nofollow(path: Path | str, *, limit: int | None = None) -> bytes | None:
+    """Read a bounded regular file through the deferred-lower-layer adapter."""
+    from .fs_structures import read_regular_file_nofollow as read_bounded
+
+    return read_bounded(path, limit=limit)
+
+
+def digest_regular_file_nofollow(path: Path | str, *, upto: int) -> str | None:
+    """Stream a regular-file prefix digest through the deferred-lower-layer adapter."""
+    from .fs_structures import digest_regular_file_nofollow as digest_bounded
+
+    return digest_bounded(path, upto=upto)
+
+
+def regular_file_token_nofollow(path: Path | str) -> tuple[int, ...] | None:
+    """Return a regular-file revalidation token without eagerly importing its adapter."""
+    from .fs_structures import regular_file_token_nofollow as regular_token
+
+    return regular_token(path)
+
+
+def encode_json_bounded(value: Any, *, limit: int, sort_keys: bool = False) -> str | None:
+    """Encode JSON incrementally through the deferred-lower-layer adapter."""
+    from .fs_structures import encode_json_bounded as encode_bounded
+
+    return encode_bounded(value, limit=limit, sort_keys=sort_keys)
