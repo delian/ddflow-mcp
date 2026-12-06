@@ -32,6 +32,9 @@ Requests are made with `redirects="same-origin"`: a redirect within the server's
 followed for GET, any other (another origin, a non-GET method) is refused as a failure, so the credential
 never leaves the address the operator configured.
 
+A children reply is read strictly: every row must be an object with a plain non-empty id, else the verb
+fails (`stop`, `unblock` and `status` never report "Aborted 0" for a list they could not read).
+
 ## Ports and adapters
 
 No new port. All HTTP goes through the existing `HttpClient` port (`adapters/http.py`, fake `FakeHttpClient`)

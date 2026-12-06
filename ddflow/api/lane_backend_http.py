@@ -156,6 +156,17 @@ class HttpSessionBackend(B.BackendBase):
 
         return self._run(repo, lane, "steer", agent, go)
 
+    def _children_of(self, resp, verb: str) -> list[str]:
+        """The child ids of a children reply; a reply of the wrong shape or with a malformed row
+        is a failure, never an empty list."""
+        rows = self._expect(resp, list, "children", verb)
+        try:
+            return HS.child_ids(rows)
+        except ValueError as exc:
+            raise _Stop(
+                O.failed(f"lane.{verb}", f"the server's children reply is bad: {exc}")
+            ) from exc
+
     def _walk(self, lc, session, routes, headers, verb):
         """Descendants of ``session`` breadth first, at most `http_max_children`. A children
         request that fails is named in ``failed`` and the walk goes on with the rest."""
@@ -167,15 +178,11 @@ class HttpSessionBackend(B.BackendBase):
             cur = queue.pop(0)
             try:
                 resp = self._send(lc, routes, headers, "children", cur, verb)
+                kids = self._children_of(resp, verb)
             except _Stop as stop:
                 failed[f"children of {cur}"] = stop.out.reason
                 continue
-            try:
-                rows = self._expect(resp, list, "children", verb)
-            except _Stop as stop:
-                failed[f"children of {cur}"] = stop.out.reason
-                continue
-            for kid in HS.child_ids(rows):
+            for kid in kids:
                 if kid in seen or kid == session:
                     continue
                 if len(seen) >= lc.http_max_children:
@@ -225,7 +232,7 @@ class HttpSessionBackend(B.BackendBase):
             resp = self._send(lc, routes, headers, "status", "", "status")
             state = HS.state_of(self._expect(resp, dict, "status", "status"), session)
             resp = self._send(lc, routes, headers, "children", session, "status")
-            kids = HS.child_ids(self._expect(resp, list, "children", "status"))
+            kids = self._children_of(resp, "status")
             return O.ok("lane.status", lane=lane, session=session, state=state, children=kids,
                         text=f"{lane}: {state}, {len(kids)} child session(s)")  # fmt: skip
 
