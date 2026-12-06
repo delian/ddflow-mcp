@@ -175,3 +175,8 @@ def test_two_ticks_never_plan_at_once(repo, fake, monkeypatch):
         got = DLA.launch(repo, backend="fakeback")
     assert got.exit == O.REFUSED and fake.started == []
     assert DLA.launch(repo, backend="fakeback").exit == O.OK
+
+
+def test_kill_file_refusal_names_the_real_command():
+    (ref,) = [r for r in DL.refusals(DL.Gate("launch", True, True, 3)) if r.code == "kill-file"]
+    assert ref.next == "ddflow dispatch on"

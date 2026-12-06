@@ -73,7 +73,7 @@ def switch(repo: Path, state: str, *, agent: str = "") -> O.Outcome:
     try:
         if state == "off":
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(f"{MARKER}: remove this file or `ddflow dispatch dispatch on`\n")
+            path.write_text(f"{MARKER}: remove this file or `ddflow dispatch on`\n")
         elif state == "on":
             path.unlink(missing_ok=True)
     except OSError as exc:
