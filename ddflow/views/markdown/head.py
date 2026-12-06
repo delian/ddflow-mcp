@@ -97,7 +97,7 @@ def split_view(text: str) -> tuple[ViewHead | None, str]:
         and extra["events"].isascii()
         and extra["events"].isdigit()
     ):
-        log = LogStamp(extra["as-of"], extra["log-head"], int(extra["events"]))
+        log = LogStamp(extra["as-of"].replace("_", " "), extra["log-head"], int(extra["events"]))
     return ViewHead(m.group("sha"), fmt, log), rest
 
 
