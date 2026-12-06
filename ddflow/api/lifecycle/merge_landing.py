@@ -24,13 +24,13 @@ from ...services import pins_dirt as PD
 from ...services import pins_merge as PM
 from ...services import pins_refresh_main as PRM
 from ...services.ci.scratch import merge_tree
-from ...services.pins import pin_files
-from ...services.pins import regenerate as regenerate_pins
 from ...services.cleanup import dispose_tree, stands_in
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
 from ...services.gates.evidence import _is_ancestor, head_of, normal_fingerprint
+from ...services.pins import pin_files
+from ...services.pins import regenerate as regenerate_pins
 from .merge_refresh import _refresh_documents
 
 
