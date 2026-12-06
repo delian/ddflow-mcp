@@ -16,6 +16,7 @@ from pathlib import Path
 from ..config import Config
 from ..core.model import State, fold
 from ..infra.log import EventLog, read_memo  # noqa: F401  (read_memo: the CLI executor's scope)
+from ..infra.store import seed_fold
 from ..services import identity as ID
 from ..services import shardmarks as SM
 from ..services.choices import overlay
@@ -51,6 +52,7 @@ _FOLDED_FROM: dict[int, tuple[weakref.ref, list]] = {}
 def remember_events(st: State, events: list) -> None:
     key = id(st)
     _FOLDED_FROM[key] = (weakref.ref(st, lambda _r, k=key: _FOLDED_FROM.pop(k, None)), events)
+    seed_fold(st, events)  # the index asks for it before folding the same events again
 
 
 def events_of(st: State) -> list | None:
