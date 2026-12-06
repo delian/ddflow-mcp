@@ -51,21 +51,23 @@ def test_the_failure_hint_never_recommends_the_destructive_backfill(monkeypatch)
     Drive the real failure paths (an unannounced knob, an unannounced event kind) and read
     the messages an operator would see.
     """
-    here = UM.knob_defaults()
-    monkeypatch.setattr(UM, "knob_defaults", lambda: {**here, "zz.fake_knob": 1})
-    monkeypatch.setattr(UM, "event_kinds", lambda: set(UM.event_kinds.__wrapped__()) | {"zz.fake"}
-                        if hasattr(UM.event_kinds, "__wrapped__") else {"zz.fake"})
-    messages = []
-    for _ in range(2):
-        with pytest.raises(AssertionError) as raised:
+    here, kinds = UM.knob_defaults(), UM.event_kinds()
+    with monkeypatch.context() as m:  # an unannounced knob: the first failure message
+        m.setattr(UM, "knob_defaults", lambda: {**here, "zz.fake_knob": 1})
+        with pytest.raises(AssertionError) as knob:
             test_replaying_the_manifest_gives_this_releases_knobs_and_event_kinds()
-        messages.append(str(raised.value))
-        monkeypatch.setattr(UM, "knob_defaults", lambda: here)
-    for msg in messages:
+    with monkeypatch.context() as m:  # an unannounced event kind: the second
+        m.setattr(UM, "event_kinds", lambda: kinds | {"zz.fake"})
+        with pytest.raises(AssertionError) as kind:
+            test_replaying_the_manifest_gives_this_releases_knobs_and_event_kinds()
+    for msg in (str(knob.value), str(kind.value)):
         assert "git merge main" in msg and "unreleased/" in msg, msg
-        for sentence in re.split(r"[;,.]\s", msg):
-            if "backfill" in sentence:
-                assert re.search(r"\bdo not\b|\bnever\b", sentence), sentence
+        # every mention of `backfill` must be the prohibition itself, never advice to run it
+        assert "do not run" in msg.lower(), msg
+        stripped = re.sub(
+            r"do not run `[^`]*backfill`", "", msg, flags=re.IGNORECASE
+        )
+        assert "backfill" not in stripped, stripped
 
 
 def test_unreleased_fragments_store_defaults_json_encoded():
