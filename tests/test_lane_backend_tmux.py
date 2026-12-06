@@ -501,7 +501,7 @@ def test_a_successful_steer_runs_both_sends_while_it_holds_the_lane_lock(world, 
 def test_a_tmux_that_vanishes_after_the_probe_keeps_the_unavailable_exit_and_cleans_up(
     world, monkeypatch
 ):
-    repo, fake, be, _sock, _ = world
+    repo, fake, be, sock, _ = world
     released = []
     monkeypatch.setattr(spawn_run, "release", lambda *a, **k: released.append(a) or O.ok("r"))
     monkeypatch.setattr(REG, "update", lambda *a, **k: None)
@@ -510,13 +510,12 @@ def test_a_tmux_that_vanishes_after_the_probe_keeps_the_unavailable_exit_and_cle
     ctx = LBT._Ctx(repo, Config(), fake)
     got = spawn_run._detach(repo, entry, "c", lambda r, e, c: be._launch(ctx, r, e))
     assert got.exit == O.NOTHING and got.data["unavailable"] is True and released
-    _failing(fake, "pipe-pane", LBT.TmuxResult(127, err="gone", available=False))
-    real = fake.run
-    fake.run = lambda s, a, timeout_s: (
-        LBT.TmuxResult(0, "4242\n") if a[0] == "new-session" else real(s, a, timeout_s=timeout_s)
-    )
-    again = be._launch(ctx, repo, entry)
+    second = FakeTmux()  # a fresh server: new-session works, pipe-pane then cannot run
+    _failing(second, "pipe-pane", LBT.TmuxResult(127, err="gone", available=False))
+    again = be._launch(LBT._Ctx(repo, Config(), second), repo, entry)
     assert again.exit == O.NOTHING and again.data["unavailable"] is True
+    assert second.session(sock, "lane-new") is None  # the half-started session was cleaned up
+    assert not [c for c in second.calls if c[1][0] == "send-keys"]  # never released without a pipe
 
 
 def test_a_steer_with_tmux_vanishing_mid_way_is_unavailable_and_names_the_partial_delivery(world):
