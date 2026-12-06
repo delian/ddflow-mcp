@@ -412,8 +412,9 @@ def write_views(
         have = p.read_text("utf-8") if p.exists() else None
         old = split_view(have)[0] if have is not None else None
         stamped = old is not None and old.log is not None
-        if have == new or (stamped and log is not None and view_difference(have or "", new) == ""):
-            pass  # right already; a stamped, current body keeps the stamp of the render that wrote it
+        if have == new or ((stamped or log is None) and view_difference(have or "", new) == ""):
+            pass  # right already; a current body keeps the stamp of the render that wrote it (a render
+            # given no log position never strips it)
         else:
             replace_text(p, new)
         written.append(p)

@@ -105,7 +105,8 @@ def stamp_view(text: str, fmt: int | None = None, log: LogStamp | None = None) -
     _first, _nl, body = text.partition("\n")
     tail = f" fmt={level}" if level != 1 else ""
     if log is not None:
-        tail += f" as-of={log.as_of} log-head={log.head} events={log.events}"
+        as_of = "_".join(log.as_of.split())  # one header token: the reader splits on whitespace
+        tail += f" as-of={as_of} log-head={log.head} events={log.events}"
     digest = content_digest(body, length=12)
     return f"{GENERATED_PREFIX} body-sha256={digest}{tail} -->\n{body}"
 

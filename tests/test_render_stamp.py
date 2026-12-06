@@ -132,3 +132,18 @@ def test_doctor_reports_a_stale_view(tmp_path: Path) -> None:
     (d / "QUEUE.md").write_text(stamp_view(GENERATED + "\n# an older body\n"))
     out = subprocess.run([*run, "doctor"], capture_output=True, text=True)
     assert "docs/ddflow/QUEUE.md is stale" in out.stdout + out.stderr
+
+
+def test_a_render_without_a_log_position_keeps_the_stamp(tmp_path: Path) -> None:
+    cfg, st = Config(), State()
+    write_views(tmp_path, st, cfg, log=STAMP)
+    q = tmp_path / "docs/ddflow/QUEUE.md"
+    before = q.read_text()
+    write_views(tmp_path, st, cfg)
+    assert q.read_text() == before
+
+
+def test_a_timestamp_with_a_space_still_round_trips() -> None:
+    log = LogStamp("2026-12-06 12:00:00", "abc123", 5)
+    head, _ = split_view(stamp_view(GENERATED + "\n# b\n", log=log))
+    assert head is not None and head.log == LogStamp("2026-12-06_12:00:00", "abc123", 5)
