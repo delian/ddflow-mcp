@@ -166,10 +166,6 @@ class HttpSessionBackend(B.BackendBase):
             cur = queue.pop(0)
             try:
                 resp = self._send(lc, routes, headers, "children", cur, verb)
-            except _Stop as stop:
-                failed[f"children of {cur}"] = stop.out.reason
-                continue
-            try:
                 kids = self._children_of(resp, verb)
             except _Stop as stop:
                 failed[f"children of {cur}"] = stop.out.reason
