@@ -40,3 +40,4 @@
 {"agent":"lane-gate-covered","data":{"gate":"ci"},"id":"ec37f3f83f6990169a15913c7","kind":"gate.started","lamport":295664,"schema":1,"subject":"GATE-deferred-covered-completion","ts":"2026-12-06T20:15:52.858470Z"}
 {"agent":"lane-gate-covered","data":{"gate":"rubber_duck"},"id":"ee029e131762dbd8cffc2ba0d","kind":"gate.started","lamport":295670,"schema":1,"subject":"GATE-deferred-covered-completion","ts":"2026-12-06T20:16:42.913966Z"}
 {"agent":"lane-gate-covered","data":{"at":1796588354.908729,"holder":"lane-gate-covered"},"id":"e0df3cb75259aac3dae279f7e","kind":"lease.renewed","lamport":295697,"schema":1,"subject":"GATE-deferred-covered-completion","ts":"2026-12-06T20:19:15.647152Z"}
+{"agent":"lane-gate-covered","data":{"at":1796589061.2620234,"holder":"lane-gate-covered"},"id":"ed9f0025c02628889dee0d345","kind":"lease.renewed","lamport":295779,"schema":1,"subject":"GATE-deferred-covered-completion","ts":"2026-12-06T20:31:03.202278Z"}
