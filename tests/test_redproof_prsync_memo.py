@@ -132,3 +132,8 @@ def test_the_fingerprint_canonicalises_nested_sets_and_paths() -> None:
     a = {"s": {frozenset({"a", "b"}), frozenset({"b", "c"})}, "p": {Path("x"), Path("y")}}
     b = {"p": {Path("y"), Path("x")}, "s": {frozenset({"c", "b"}), frozenset({"b", "a"})}}
     assert M.run_context(a, None, {}) == M.run_context(b, None, {}) != ""
+
+
+def test_a_non_text_dict_key_switches_the_memo_off() -> None:
+    assert M.run_context({1: "a"}, None, {}) == ""
+    assert M.run_context({"1": "a"}, None, {}) != ""

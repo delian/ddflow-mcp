@@ -93,7 +93,9 @@ def _canon(value: object) -> object:
     if isinstance(value, (set, frozenset)):
         return sorted((_canon(v) for v in value), key=lambda v: json.dumps(v, sort_keys=True))
     if isinstance(value, dict):
-        return {str(k): _canon(v) for k, v in value.items()}
+        if not all(isinstance(k, str) for k in value):  # str(1) == "1": not injective
+            raise TypeError("dict key")
+        return {k: _canon(v) for k, v in value.items()}
     if isinstance(value, Path):
         return str(value)
     if is_dataclass(value) and not isinstance(value, type):
