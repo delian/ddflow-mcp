@@ -22,7 +22,14 @@ def two_servers():
 
     class Target(BaseHTTPRequestHandler):
         def do_GET(self):
-            seen.append({"auth": self.headers.get("Authorization"), "path": self.path})
+            seen.append(
+                {
+                    "auth": self.headers.get("Authorization"),
+                    "cookie": self.headers.get("Cookie"),
+                    "proxy": self.headers.get("Proxy-Authorization"),
+                    "path": self.path,
+                }
+            )
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"ok")
@@ -52,10 +59,14 @@ def two_servers():
 def test_a_cross_origin_redirect_does_not_carry_authorization(two_servers):
     url, seen = two_servers
     resp = H.UrllibHttpClient().request(
-        "GET", url, headers={"Authorization": "Basic SECRET"}, timeout=5
-    )
-    assert resp.status == 200 and seen  # the plain hop is still followed
-    assert all(row["auth"] is None for row in seen)
+        "GET",
+        url,
+        headers={"Authorization": "Basic SECRET", "Cookie": "s=SECRET",
+                 "Proxy-Authorization": "Basic SECRET"},
+        timeout=5,
+    )  # fmt: skip
+    assert resp.status == 200 and len(seen) == 1  # the plain hop is still followed, once
+    assert seen[0]["auth"] is None and seen[0]["cookie"] is None and seen[0]["proxy"] is None
 
 
 def test_redirects_refuse_and_same_origin_refuse_the_cross_origin_hop(two_servers):
