@@ -430,7 +430,9 @@ class _ReadMixin:
         if order is not None:
             yield marshal.dumps(("\0order", order))
 
-    def read_verified(self, *, snapshot: bool = False) -> tuple[list[Event], list[list], dict[str, str]]:
+    def read_verified(
+        self, *, snapshot: bool = False
+    ) -> tuple[list[Event], list[list], dict[str, str]]:
         """Read events and their exact consumed-prefix marks/digests from one uncached pass.
 
         A metadata-only mark cannot show that the parsed bytes are still current. Returning
@@ -439,7 +441,6 @@ class _ReadMixin:
         """
         self.skipped_lines = 0
         self._discard_disabled_snapshots()
-        live = self.shards()
         self._verified_stamps: dict[str, tuple[int, str, int]] = {}
         memo = _READ_MEMO.get()
         if memo is not None:
@@ -447,9 +448,7 @@ class _ReadMixin:
         with paused():
             events = self.read_all(snapshot=snapshot)
         stamps = self._verified_stamps
-        marks: list[list] = [
-            [name, size, high] for name, (size, _digest, high) in stamps.items()
-        ]
+        marks: list[list] = [[name, size, high] for name, (size, _digest, high) in stamps.items()]
         return events, marks, {name: value[1] for name, value in stamps.items()}
 
     def read_all(self, *, snapshot: bool = True) -> list[Event]:

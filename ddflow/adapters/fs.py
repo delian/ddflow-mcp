@@ -418,7 +418,7 @@ def scan_files(root: Path | str, suffix: str, limit: int) -> dict[str, tuple[int
 
 
 # Re-export the small bounded family only after both modules have their definitions.
-from .fs_structures import (  # noqa: E402
+from .fs_structures import (  # noqa: E402,F401
     digest_regular_file_nofollow,
     encode_json_bounded,
     read_regular_file_nofollow,

@@ -418,7 +418,9 @@ def test_cold_rebuild_rejects_same_mark_content_substitution(repo, monkeypatch):
     assert result is None, observations
     assert len(observations) == 4
     # Initial and in-transaction identities differ on both bounded attempts.
-    assert all(before != after for before, after in zip(observations[::2], observations[1::2]))
+    assert all(
+        before != after for before, after in zip(observations[::2], observations[1::2], strict=True)
+    )
     assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
 
 

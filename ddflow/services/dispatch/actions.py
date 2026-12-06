@@ -110,10 +110,10 @@ def mechanical_action(
     }.get(verb, verb)
     result = {
         "schema": ACTION_SCHEMA,
-            "id": _contract_action_id(
-                {"approval": approved or {}, "queue_kind": queue_kind}, verb, lane, item
-            ),
-            "verb": verb,
+        "id": _contract_action_id(
+            {"approval": approved or {}, "queue_kind": queue_kind}, verb, lane, item
+        ),
+        "verb": verb,
         "mode": mode,
         "state": "actionable" if verb not in {"wait", "stop"} else verb,
         "lane": lane,
