@@ -137,3 +137,9 @@ def test_the_fingerprint_canonicalises_nested_sets_and_paths() -> None:
 def test_a_non_text_dict_key_switches_the_memo_off() -> None:
     assert M.run_context({1: "a"}, None, {}) == ""
     assert M.run_context({"1": "a"}, None, {}) != ""
+
+
+def test_a_cyclic_structure_switches_the_memo_off() -> None:
+    loop: list = []
+    loop.append(loop)
+    assert M.run_context(loop, None, {}) == ""

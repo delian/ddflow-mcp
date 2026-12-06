@@ -108,6 +108,6 @@ def run_context(cfg: object, gate: object, digests: object) -> str:
     be made the same in every process is "", which switches the memo off for that run."""
     try:
         text = json.dumps(_canon([cfg, gate, digests]), sort_keys=True)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, RecursionError):
         return ""
     return hashlib.sha256(text.encode()).hexdigest()
