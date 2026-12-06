@@ -126,3 +126,9 @@ def test_a_fingerprint_that_cannot_be_made_stable_switches_the_memo_off(
     _ask(tmp_path)
     assert len(calls) == 2
     assert M.run_context(object(), None, {}) == ""
+
+
+def test_the_fingerprint_canonicalises_nested_sets_and_paths() -> None:
+    a = {"s": {frozenset({"a", "b"}), frozenset({"b", "c"})}, "p": {Path("x"), Path("y")}}
+    b = {"p": {Path("y"), Path("x")}, "s": {frozenset({"c", "b"}), frozenset({"b", "a"})}}
+    assert M.run_context(a, None, {}) == M.run_context(b, None, {}) != ""

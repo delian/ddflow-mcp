@@ -83,15 +83,21 @@ def prove_once(
     return proof
 
 
-def _plain(value: object) -> object:
-    """JSON-encodable and the same in every process: sets sorted, paths as text, dataclasses as
-    their fields; anything else cannot be told apart across processes and raises."""
+def _canon(value: object) -> object:
+    """``value`` as JSON-native data that is the same in every process: sets as sorted lists,
+    paths as text, dataclasses as their fields, all of it recursively. Anything else raises."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_canon(v) for v in value]
     if isinstance(value, (set, frozenset)):
-        return sorted(value, key=repr)
+        return sorted((_canon(v) for v in value), key=lambda v: json.dumps(v, sort_keys=True))
+    if isinstance(value, dict):
+        return {str(k): _canon(v) for k, v in value.items()}
     if isinstance(value, Path):
         return str(value)
     if is_dataclass(value) and not isinstance(value, type):
-        return asdict(value)
+        return _canon(asdict(value))
     raise TypeError(type(value).__name__)
 
 
@@ -99,7 +105,7 @@ def run_context(cfg: object, gate: object, digests: object) -> str:
     """A fingerprint of what a proof depends on besides the head, tip and red ids. One that cannot
     be made the same in every process is "", which switches the memo off for that run."""
     try:
-        text = json.dumps([cfg, gate, digests], sort_keys=True, default=_plain)
+        text = json.dumps(_canon([cfg, gate, digests]), sort_keys=True)
     except (TypeError, ValueError):
         return ""
     return hashlib.sha256(text.encode()).hexdigest()
