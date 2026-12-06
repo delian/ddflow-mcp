@@ -47,6 +47,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--region", action="store_true")
     ap.add_argument("--write-baseline", action="store_true")
     ap.add_argument(
+        "--baseline", default=str(BASELINE), help="the baseline file (default: the pinned one)"
+    )
+    ap.add_argument(
         "--allow-drop", action="store_true", help="with --write-baseline: accept a removed agent"
     )
     a = ap.parse_args(argv)
@@ -57,18 +60,20 @@ def main(argv: list[str]) -> int:
         print(f"agent-parity: {e}", file=sys.stderr)
         return 2
     if a.write_baseline:
+        base = Path(a.baseline)
         new = {r["agent"]: r["score"] for r in rows}
-        old = json.loads(BASELINE.read_text())["score"] if BASELINE.is_file() else {}
-        fell = {k: (v, new.get(k)) for k, v in old.items() if k in new and new[k] < v}
-        if fell:  # the ratchet only moves up: lowering it is a decision, not a regeneration
+        old = json.loads(base.read_text())["score"] if base.is_file() else {}
+        fell = {k: (v, new[k]) for k, v in old.items() if k in new and new[k] < v}
+        gone = sorted(set(old) - set(new))
+        if (fell or gone) and not a.allow_drop:
+            # the ratchet only moves up: lowering or dropping an entry is a decision, not a regeneration
             print(
-                f"agent-parity: refusing to lower the baseline (old, new): {fell}", file=sys.stderr
+                f"agent-parity: refusing to lower the baseline (old, new): {fell}; dropped: {gone} "
+                "(a removed descriptor: --allow-drop)",
+                file=sys.stderr,
             )
             return 1
-        BASELINE.write_text(
-            json.dumps({"score": {r["agent"]: r["score"] for r in rows}}, indent=1, sort_keys=True)
-            + "\n"
-        )
+        base.write_text(json.dumps({"score": new}, indent=1, sort_keys=True) + "\n")
     print(P.region(rows) if a.region else P.render(rows))
     return 0
 

@@ -153,3 +153,30 @@ def test_a_malformed_runs_record_is_exit_2_not_a_traceback(tmp_path):
             [sys.executable, str(script), "--runs", str(runs)], capture_output=True, text=True
         )
         assert got.returncode == 2 and "Traceback" not in got.stderr, got.stderr
+
+
+def _write_baseline(script, base, *extra):
+    import subprocess
+    import sys
+
+    return subprocess.run(
+        [sys.executable, str(script), "--write-baseline", "--baseline", str(base), *extra],
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_baseline_is_never_lowered_or_shrunk_without_allow_drop(tmp_path):
+    script = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "agent-parity"
+    base = tmp_path / "baseline.json"
+    now = {r["agent"]: r["score"] for r in P.matrix()}
+    high = {**now, "claude": now["claude"] + 5}
+    base.write_text(json.dumps({"score": high}))
+    got = _write_baseline(script, base)
+    assert got.returncode == 1 and "claude" in got.stderr
+    assert json.loads(base.read_text())["score"] == high  # untouched
+    base.write_text(json.dumps({"score": {**now, "removed-agent": 3}}))
+    got = _write_baseline(script, base)
+    assert got.returncode == 1 and "removed-agent" in got.stderr
+    assert _write_baseline(script, base, "--allow-drop").returncode == 0
+    assert json.loads(base.read_text())["score"] == now
