@@ -112,3 +112,14 @@ def test_refuse_lands_a_branch_whose_pins_are_current(repo):
     _fresh_base_then_branch(repo, "ok  \n")
     out = api.merge_item(repo, "T1", agent="bot")
     assert out.exit == 0, out.reason
+
+
+def test_refuse_holds_with_merge_check_off(repo):
+    """roborev: `[pins].merge_check = off` only silences the post-merge line."""
+    _fresh_base_then_branch(repo, "drifted\n")
+    code, _o, err = run_cli(repo, "config", "pins.merge_check", "off")
+    assert code == 0, err
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "cfg2")
+    out = api.merge_item(repo, "T1", agent="bot")
+    assert out.exit == 3 and "fast-table" in out.reason, (out.exit, out.reason)

@@ -23,6 +23,8 @@ from ...services import merge_force as MF
 from ...services import pins_dirt as PD
 from ...services import pins_merge as PM
 from ...services import pins_refresh_main as PRM
+from ...services.ci.scratch import merge_tree
+from ...services.pins import pin_files
 from ...services.pins import regenerate as regenerate_pins
 from ...services.cleanup import dispose_tree, stands_in
 from ...services.gates import failed_gate as OC
@@ -233,30 +235,33 @@ def _landing_refusal(
 
 
 def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome | None:
-    """`[merge].stale_pins = refuse` (Bb24dd5d331): the landing tree carries a stale pin file.
+    """`[merge].stale_pins = refuse` (Bb24dd5d331): the tree this landing makes carries a stale pin.
 
-    A read-only, bounded `pins regenerate --check` in the branch tree. A pin stale on main with
-    a live refresh owner is main's, not this item's, and never refuses; a check that cannot
-    finish is unknown, never a refusal."""
-    if cfg.merge.stale_pins != "refuse" or cfg.pins.merge_check == "off" or not wt.path.is_dir():
+    A read-only, bounded `pins regenerate --check` in a scratch tree of the committed branch head
+    with the base merged in (what ci checks), so a drift the target made counts too. A pin stale
+    on main with a live refresh owner is main's, not this item's; a merge that cannot be made or
+    a check that cannot finish is unknown, never a refusal."""
+    if cfg.merge.stale_pins != "refuse" or not wt.path.is_dir():
         return None
     try:
-        rep = regenerate_pins(wt.path, cfg, check=True, bounded=True)
-    except Exception:  # a guard that cannot run does not stop a merge; the post-merge line says
+        with merge_tree(repo, W.head_sha(wt.path), wt.base, lambda: pin_files(repo, cfg)) as (
+            tree,
+            _why,
+        ):
+            rep = None if tree is None else regenerate_pins(tree, cfg, check=True, bounded=True)
+    except Exception:  # a guard that cannot run does not stop a merge; `[pins].merge_check` says
         return None
-    names = [p.name for p in rep.stale]
-    if rep.problem or not names:
-        return None
-    held = PRM.read(repo, cfg)
+    names = [p.name for p in rep.stale] if rep is not None and not rep.problem else []
+    held = PRM.read(repo, cfg) if names else None
     if held is not None and held.sha == W.rev(repo, wt.base):
         names = [n for n in names if n not in held.stale]
     if not names:
         return None
     return O.refused(
         "worktree.merged",
-        f"pins STALE in {wt.branch}: {', '.join(names)}. Re-record them with "
-        "`ddflow pins regenerate` (an agent: `--approval request`), commit, and merge again; "
-        "nothing was merged. ([merge].stale_pins = warn lands it and only says so.)",
+        f"pins STALE in {wt.branch} merged with {wt.base}: {', '.join(names)}. Re-record them "
+        "with `ddflow pins regenerate` (an agent: `--approval request`), commit, and merge "
+        "again; nothing was merged. ([merge].stale_pins = warn lands it and only says so.)",
         id=item,
         stale_pins=names,
     )
