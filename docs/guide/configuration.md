@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1101 knobs across 104 sections, every one documented in place and listed, with its default
+1110 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=aa97bed8d44b -->
-<details><summary>All 1101 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=cf7b712fd9ec -->
+<details><summary>All 1110 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -486,6 +486,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `health.host_units` | `["claude-rc@*.service"]` |  |
 | `hooks.forbidden_commands` | (long: see `ddflow config --explain`) |  |
 | `hooks.allowed_commands` | `["ddflow review --force --reason"]` |  |
+| `hooks.shell_tools` | `[]` |  |
 | `hooks.fixture_max_age_months` | `6` |  |
 | `hooks.fixture_max_reply_bytes` | `65536` |  |
 | `hooks.refresh_on_upgrade` | `"propose"` | `off` \| `propose` \| `apply` |
@@ -560,6 +561,14 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.job_unit` | `"auto"` | `auto` \| `off` \| `required` |
 | `lanes.job_park` | `true` |  |
 | `lanes.pass_env` | (long: see `ddflow config --explain`) |  |
+| `lanes.http_url` | `""` |  |
+| `lanes.http_user` | `""` |  |
+| `lanes.http_password_env` | `"DDFLOW_LANE_HTTP_PASSWORD"` |  |
+| `lanes.http_allow_remote` | `false` |  |
+| `lanes.http_timeout_s` | `10` |  |
+| `lanes.http_events_max_bytes` | `65536` |  |
+| `lanes.http_max_children` | `32` |  |
+| `lanes.http_routes` | `[]` |  |
 | `lanes.stream_rules_dir` | `".ddflow/streams.d"` |  |
 | `lanes.auth` | `{}` |  |
 | `lanes.endpoint_slots` | `1` |  |
@@ -851,7 +860,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `pty_sup.call_timeout_s` | `5.0` |  |
 | `pty_sup.anchor_interval_s` | `900` |  |
 | `quality.max_file_bytes` | `30000` |  |
-| `quality.default_toml_max_bytes` | `41000` |  |
+| `quality.default_toml_max_bytes` | `42000` |  |
 | `quota.stale_after_s` | `900` |  |
 | `quota.claude_state` | `""` |  |
 | `quota.claude_projects` | `""` |  |

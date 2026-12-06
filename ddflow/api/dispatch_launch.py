@@ -266,3 +266,24 @@ def _tick(
         },
     )
     return O.ok(KIND, text=text, backend=name, started=started, skipped=skipped, held=held)
+
+
+def route(
+    repo: Path,
+    *,
+    state: str = "",
+    launch_it: bool = False,
+    backend: str = "",
+    tick: bool = False,
+    phase: str = "",
+    item: str = "",
+    agent: str = "",
+) -> O.Outcome:
+    """The one entry of the `dispatch` command: the kill switch, a launching tick, or the plan."""
+    if state:
+        return switch(repo, state, agent=agent)
+    if launch_it:
+        return launch(repo, backend=backend, phase=phase, item=item, agent=agent)
+    return _dispatch.dispatch(
+        repo, mode="tick" if tick else "plan", phase=phase, item=item, agent=agent
+    )

@@ -12,26 +12,15 @@ from ..registry import Command, Param, by_tool
 
 
 def _call(repo, a, agent):
-    """Import the read half lazily, inside the call (the api reaches jinja2)."""
-    from ...api.dispatch import dispatch
+    """Import the api half lazily, inside the call (the api reaches jinja2)."""
+    from ...api.dispatch_launch import route
 
-    if a.get("switch"):
-        from ...api.dispatch_launch import switch
-
-        return switch(repo, a["switch"], agent=agent)
-    if a.get("launch"):
-        from ...api.dispatch_launch import launch
-
-        return launch(
-            repo,
-            backend=a.get("backend") or "",
-            phase=a.get("phase") or "",
-            item=a.get("item") or "",
-            agent=agent,
-        )
-    return dispatch(
+    return route(
         repo,
-        mode="tick" if a.get("tick") else "plan",
+        state=a.get("switch") or "",
+        launch_it=bool(a.get("launch")),
+        backend=a.get("backend") or "",
+        tick=bool(a.get("tick")),
         phase=a.get("phase") or "",
         item=a.get("item") or "",
         agent=agent,

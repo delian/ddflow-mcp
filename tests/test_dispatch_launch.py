@@ -313,3 +313,10 @@ def test_switch_refuses_a_symlink_loop_in_the_parent(repo, fake):
     err, _ = write_config(repo, [("dispatch.kill_file", "loop/dispatch.off")])
     assert not err
     assert DLA.switch(repo, "off").exit == O.REFUSED
+
+
+def test_route_is_the_single_entry_of_the_command(repo, fake):
+    run_cli(repo, "init")
+    assert DLA.route(repo, state="status").exit == O.OK
+    assert DLA.route(repo, launch_it=True, backend="fakeback").exit == O.REFUSED  # propose mode
+    assert "starts" in DLA.route(repo).data
