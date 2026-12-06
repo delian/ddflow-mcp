@@ -220,10 +220,11 @@ def _login_consent(
 def _plugin_consent(
     name: str, cfg, log, agent: str, approval: str = "", note: str = "", *, mod=LH, what="lane"
 ) -> O.Outcome:
-    """Consent to (or withdraw) the exact lane hook plugin bytes for one harness.
+    """Consent to (or withdraw) the exact hook plugin bytes for one harness.
 
-    CLI and MCP reach this same path through ``lanes approve``. The canonical request carries
-    the authoritative ``lanehooks.consent_diff`` preview, file/version metadata and digest;
+    ``mod`` picks the plugin (``lanehooks``: the lane's private plugin; ``projectplugin``: the
+    project plugin). CLI and MCP reach this same path through ``lanes approve``. The canonical
+    request carries ``mod.consent_diff``, the authoritative preview, with file/version metadata and digest;
     ``_stamp`` validates every agent-presented approval id against that current state.
     """
     revoking = name.startswith(mod.REVOKE_NAME)
