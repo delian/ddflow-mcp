@@ -3275,6 +3275,34 @@
           process, besides its own private home and the key names its launch spec
           lists. Everything else is dropped, so the operator's credentials and
           settings do not reach the lane.
+      lanes.http_url = 'http://127.0.0.1:4096'   [default]
+          Address of the agent server the `http-session` lane backend steers (a
+          `serve` command that exposes sessions over HTTP). Loopback by default; a
+          non-loopback address is refused unless `http_allow_remote` is true. Not
+          verified against a running server on this host.
+      lanes.http_user = ''   [default]
+          User name of the server's basic authentication. Used only when the variable
+          named by `http_password_env` holds a password.
+      lanes.http_password_env = 'DDFLOW_LANE_HTTP_PASSWORD'   [default]
+          NAME of the environment variable holding the server's basic-auth password
+          (never the password itself). Empty or unset: no Authorization header is
+          sent. The password is never written to an outcome or the log.
+      lanes.http_allow_remote = False   [default]
+          Whether the `http-session` backend may talk to a server at a non-loopback,
+          non-private address. Off: such an address is refused (nothing leaves the
+          machine without consent).
+      lanes.http_timeout_s = 10   [default]
+          Seconds one request to the agent server may take, and how long the event
+          stream is read for `logs` before it ends with no events.
+      lanes.http_events_max_bytes = 65536   [default]
+          Most bytes of the server's event stream `logs` reads in one call.
+      lanes.http_max_children = 32   [default]
+          Most child sessions of a lane's session `stop` and `unblock` will walk and
+          abort (breadth first); the result says when the list was cut.
+      lanes.http_routes = []   [default]
+          Overrides of the session routes the `http-session` backend calls, each
+          `name=METHOD /path` with `{id}` for the session (names: prompt, abort,
+          status, children, messages, events). Empty: the defaults.
       lanes.stream_rules_dir = '.ddflow/streams.d'   [default]
           Project directory (relative to the repository root) holding one
           `<harness>.toml` of `[[rule]]` stream rules per harness that a descriptor-

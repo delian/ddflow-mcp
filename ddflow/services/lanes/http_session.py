@@ -1,0 +1,178 @@
+"""The session HTTP protocol a lane backend speaks (CP-backend-opencode): pure, no I/O.
+
+A coding-agent server that exposes sessions over HTTP (a `serve` command, one route to queue a
+prompt, one to abort, a status map, a child-session list, a message list and an SSE event stream)
+is steered the same way whatever agent it is. Routes are data (`DEFAULT_ROUTES`, overridable by
+`[lanes].http_routes`); the facts are written from the server's own API document and are
+UNVERIFIED against a recorded exchange (`docs/ddflow/lane-backend-http.md`).
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+from collections.abc import Iterable
+from typing import Any
+
+#: name -> (method, path); `{id}` is the session id.
+DEFAULT_ROUTES: dict[str, tuple[str, str]] = {
+    "prompt": ("POST", "/session/{id}/prompt_async"),
+    "abort": ("POST", "/session/{id}/abort"),
+    "status": ("GET", "/session/status"),
+    "children": ("GET", "/session/{id}/children"),
+    "messages": ("GET", "/session/{id}/message"),
+    "events": ("GET", "/event"),
+}
+METHODS = ("GET", "POST", "PUT", "DELETE", "PATCH")
+_ID = re.compile(r"[A-Za-z0-9._-]{1,200}")
+
+
+def routes_from(overrides: Iterable[str]) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    """The routes with ``name=METHOD /path`` overrides applied, and a problem per bad entry."""
+    routes = dict(DEFAULT_ROUTES)
+    problems: list[str] = []
+    for entry in overrides or ():
+        name, eq, rest = str(entry).partition("=")
+        method, _, path = rest.strip().partition(" ")
+        path = path.strip()
+        if not eq or name.strip() not in DEFAULT_ROUTES:
+            problems.append(f"{entry!r}: name is one of {sorted(DEFAULT_ROUTES)}")
+        elif method not in METHODS or not path.startswith("/"):
+            problems.append(f"{entry!r}: want name=METHOD /path")
+        else:
+            routes[name.strip()] = (method, path)
+    return routes, problems
+
+
+def fill(path: str, session: str) -> str:
+    """``path`` with ``{id}`` replaced; the id must be a plain token (it is data from a server)."""
+    if not _ID.fullmatch(session):
+        raise ValueError("not a plain session id")
+    return path.replace("{id}", session)
+
+
+def basic_auth(user: str, password: str) -> str:
+    return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+
+
+def parse_sse(text: str) -> list[dict[str, Any]]:
+    """The JSON object of every ``data:`` frame; comments, keepalives and bad frames are skipped."""
+    out: list[dict[str, Any]] = []
+    for frame in re.split(r"\r?\n\r?\n", text):
+        data = "\n".join(
+            line[5:].lstrip() for line in frame.splitlines() if line.startswith("data:")
+        )
+        if not data:
+            continue
+        try:
+            obj = json.loads(data)
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            out.append(obj)
+    return out
+
+
+def _get(obj: Any, *keys: str) -> Any:
+    for k in keys:
+        obj = obj.get(k) if isinstance(obj, dict) else None
+    return obj
+
+
+def event_session(event: dict[str, Any]) -> str:
+    """The session an event belongs to ("" for a server-wide one)."""
+    for path in (
+        ("properties", "sessionID"),
+        ("properties", "info", "sessionID"),
+        ("properties", "part", "sessionID"),
+    ):
+        if isinstance(v := _get(event, *path), str):
+            return v
+    if event.get("type", "").startswith("session.") and isinstance(
+        v := _get(event, "properties", "info", "id"), str
+    ):
+        return v
+    return ""
+
+
+def for_session(events: Iterable[dict[str, Any]], session: str) -> list[dict[str, Any]]:
+    return [e for e in events if event_session(e) == session]
+
+
+def summarize(events: Iterable[dict[str, Any]], session: str) -> dict[str, Any]:
+    """State, last text, cost and tokens of ``session`` read from its events."""
+    mine = for_session(events, session)
+    state, text, error = "unknown", "", ""
+    cost, tokens = 0.0, 0
+    for e in mine:
+        kind = e.get("type", "")
+        if kind == "session.idle":
+            state = "idle"
+        elif kind == "session.error":
+            state = "error"
+            error = str(_get(e, "properties", "error", "data", "message") or "error")
+        elif kind in ("message.updated", "message.part.updated"):
+            if state == "idle":
+                state = "busy"
+            if isinstance(t := _get(e, "properties", "part", "text"), str):
+                text = t
+            info = _get(e, "properties", "info")
+            if isinstance(info, dict) and isinstance(info.get("cost"), int | float):
+                cost += float(info["cost"])
+                tokens += _tokens(info)
+    return {"state": state, "text": text, "error": error, "cost": cost, "tokens": tokens,
+            "events": len(mine)}  # fmt: skip
+
+
+def _tokens(info: dict[str, Any]) -> int:
+    t = info.get("tokens")
+    if not isinstance(t, dict):
+        return 0
+    return sum(v for k in ("input", "output") if isinstance(v := t.get(k), int))
+
+
+def last_report(messages: Any) -> dict[str, Any]:
+    """Last assistant text, and the summed cost and tokens of every assistant message."""
+    text, cost, tokens = "", 0.0, 0
+    for m in messages if isinstance(messages, list) else ():
+        info = _get(m, "info")
+        if not isinstance(info, dict) or info.get("role") != "assistant":
+            continue
+        if isinstance(info.get("cost"), int | float):
+            cost += float(info["cost"])
+        tokens += _tokens(info)
+        parts = [
+            p["text"]
+            for p in (m.get("parts") or ())
+            if isinstance(p, dict) and p.get("type") == "text" and isinstance(p.get("text"), str)
+        ]
+        if parts:
+            text = "\n".join(parts)
+    return {"text": text, "cost": cost, "tokens": tokens}
+
+
+def state_of(statuses: Any, session: str) -> str:
+    """`busy`, `retry` or `idle`; a session absent from the map is idle (UNVERIFIED: the map is
+    read as listing only the sessions that are working)."""
+    row = statuses.get(session) if isinstance(statuses, dict) else None
+    kind = row.get("type") if isinstance(row, dict) else None
+    return kind if isinstance(kind, str) and kind else "idle"
+
+
+def child_ids(rows: Any) -> list[str]:
+    return (
+        [r["id"] for r in rows if isinstance(r, dict) and isinstance(r.get("id"), str)]
+        if isinstance(rows, list)
+        else []
+    )
+
+
+def session_of(foreign: Iterable[Any]) -> str:
+    """The session id recorded on a lane: `http-session/session-id` first, else any
+    ``<harness>/session-id`` (newest last in the ledger, so the last one wins)."""
+    ids = [f for f in foreign if f.kind == "session-id"]
+    for f in reversed(ids):
+        if f.backend == "http-session":
+            return f.value
+    return ids[-1].value if ids else ""

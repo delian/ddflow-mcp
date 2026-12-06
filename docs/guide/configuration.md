@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1095 knobs across 104 sections, every one documented in place and listed, with its default
+1103 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -149,8 +149,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=f7bf677f4465 -->
-<details><summary>All 1095 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=f3a17578aa1f -->
+<details><summary>All 1103 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -554,6 +554,14 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.job_unit` | `"auto"` | `auto` \| `off` \| `required` |
 | `lanes.job_park` | `true` |  |
 | `lanes.pass_env` | (long: see `ddflow config --explain`) |  |
+| `lanes.http_url` | `"http://127.0.0.1:4096"` |  |
+| `lanes.http_user` | `""` |  |
+| `lanes.http_password_env` | `"DDFLOW_LANE_HTTP_PASSWORD"` |  |
+| `lanes.http_allow_remote` | `false` |  |
+| `lanes.http_timeout_s` | `10` |  |
+| `lanes.http_events_max_bytes` | `65536` |  |
+| `lanes.http_max_children` | `32` |  |
+| `lanes.http_routes` | `[]` |  |
 | `lanes.stream_rules_dir` | `".ddflow/streams.d"` |  |
 | `lanes.auth` | `{}` |  |
 | `lanes.endpoint_slots` | `1` |  |

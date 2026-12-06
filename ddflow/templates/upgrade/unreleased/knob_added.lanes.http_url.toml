@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.http_url"
+new = '"http://127.0.0.1:4096"'
+why = "CP-backend-opencode: Address of the agent server the http-session lane backend steers; loopback by default."
+impact = "additive"

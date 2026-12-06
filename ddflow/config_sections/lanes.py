@@ -23,6 +23,11 @@ def _exit_code(v: object) -> str:
     return "" if ok else "must be a whole number from 0 to 255"
 
 
+def _positive(v: object) -> str:
+    ok = isinstance(v, int) and not isinstance(v, bool) and v >= 1
+    return "" if ok else "a whole number of one or more"
+
+
 @declare("lanes")
 @dataclass
 class LanesConfig:
@@ -162,6 +167,44 @@ class LanesConfig:
     pass_env: list[str] = knob(
         factory=lambda: ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"],
         doc="Environment variable NAMES a launched lane inherits from the launching process, besides its own private home and the key names its launch spec lists. Everything else is dropped, so the operator's credentials and settings do not reach the lane.",
+    )
+    http_url: str = knob(
+        "http://127.0.0.1:4096",
+        doc="Address of the agent server the `http-session` lane backend steers (a `serve` command that exposes sessions over HTTP). Loopback by default; a non-loopback address is refused unless `http_allow_remote` is true. Not verified against a running server on this host.",
+        operator_only=True,
+    )
+    http_user: str = knob(
+        "",
+        doc="User name of the server's basic authentication. Used only when the variable named by `http_password_env` holds a password.",
+    )
+    http_password_env: str = knob(
+        "DDFLOW_LANE_HTTP_PASSWORD",
+        doc="NAME of the environment variable holding the server's basic-auth password (never the password itself). Empty or unset: no Authorization header is sent. The password is never written to an outcome or the log.",
+    )
+    http_allow_remote: bool = knob(
+        False,
+        doc="Whether the `http-session` backend may talk to a server at a non-loopback, non-private address. Off: such an address is refused (nothing leaves the machine without consent).",
+        operator_only=True,
+        check=lambda v: "" if isinstance(v, bool) else "must be true or false",
+    )
+    http_timeout_s: int = knob(
+        10,
+        doc="Seconds one request to the agent server may take, and how long the event stream is read for `logs` before it ends with no events.",
+        check=_positive,
+    )
+    http_events_max_bytes: int = knob(
+        65536,
+        doc="Most bytes of the server's event stream `logs` reads in one call.",
+        check=_positive,
+    )
+    http_max_children: int = knob(
+        32,
+        doc="Most child sessions of a lane's session `stop` and `unblock` will walk and abort (breadth first); the result says when the list was cut.",
+        check=_positive,
+    )
+    http_routes: list[str] = knob(
+        factory=list,
+        doc="Overrides of the session routes the `http-session` backend calls, each `name=METHOD /path` with `{id}` for the session (names: prompt, abort, status, children, messages, events). Empty: the defaults.",
     )
     stream_rules_dir: str = knob(
         ".ddflow/streams.d",
