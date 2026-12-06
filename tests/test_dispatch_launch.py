@@ -213,7 +213,7 @@ def test_two_ticks_never_plan_at_once(repo, fake):
 
 def test_kill_file_refusal_names_the_real_command():
     (ref,) = [r for r in DL.refusals(DL.Gate("launch", True, True, 3)) if r.code == "kill-file"]
-    assert ref.next == "ddflow dispatch on"
+    assert ref.next.startswith("ddflow dispatch on") and "remove it by hand" in ref.next
 
 
 def test_unusable_template_does_not_spend_a_launch_max_slot(repo, fake, monkeypatch):

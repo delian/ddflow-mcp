@@ -72,7 +72,7 @@ def switch(repo: Path, state: str, *, agent: str = "") -> O.Outcome:
         return O.refused(
             "dispatch.switch",
             f"{cfg.dispatch.kill_file} exists and is not a kill file: refusing to change it; "
-            "point dispatch.kill_file at a dedicated path",
+            "point dispatch.kill_file at a dedicated path, or remove a hand-made kill file yourself",
         )
     try:
         if state == "off":

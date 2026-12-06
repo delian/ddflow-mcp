@@ -57,7 +57,7 @@ def refusals(g: Gate) -> tuple[Refusal, ...]:
             Refusal(
                 "kill-file",
                 "the dispatch kill file exists",
-                "ddflow dispatch on",
+                "ddflow dispatch on (a kill file made by hand with touch: remove it by hand)",
             )
         )
     if g.launch_max <= 0:
