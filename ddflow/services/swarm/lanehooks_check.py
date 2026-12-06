@@ -5,7 +5,8 @@ lease and nothing else. The hook calls it as ``python -m ddflow.services.swarm.l
 --repo R --agent LANE`` with the harness's tool-call JSON on stdin; exit 2 refuses the call and
 puts the reason on stderr (the exit-2 block mode of the command-hook dialects, and what the
 plugin template turns into a throw). It reads `.ddflow/local/lease-snapshot.json`
-(`enforce.hooksnap`), never the event log. It FAILS OPEN: a crash or an unreadable lease allows the
+(`enforce.hooksnap`), never the event log, for the lease and path decisions; only a refused shell
+command reads and appends one audit session note (best effort, the refusal stands if that fails). It FAILS OPEN: a crash or an unreadable lease allows the
 call with one fixed line, because a guard that fails closed on its own bug stops every lane.
 
 A call that carries a file path is judged against the lease; a shell command is judged against
