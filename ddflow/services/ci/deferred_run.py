@@ -25,7 +25,7 @@ from .. import deferred as D
 from .. import jobs
 from .. import suitelock as SL
 from .. import testrunner as TRN
-from ..gates.deferred_outcome import awaits_deferred_run
+from ..gates.deferred_outcome import awaits_deferred_run, awaits_red_proof_run
 from ..gates.defs import load_gates
 
 
@@ -318,8 +318,8 @@ def tick_after_merge(
         if lost:  # said, never silent: the item's ci gate still holds it for a rebuild
             say(
                 f"deferred whole-suite run: the request for {item} was NOT recorded ({lost[0]}); "
-                "`ddflow ci deferred --run` rebuilds it from the item's awaiting ci gate (an item "
-                "whose ci did not run has none: merge its change again once main is green)"
+                "`ddflow ci deferred --run` rebuilds it from the item's awaiting ci gate, or "
+                "from its deferred_run record when its ci did not run"
             )
         return
     try:
@@ -346,7 +346,7 @@ def rebuild_from_gates(store: D.Store, items: Mapping[str, Any], *, now: float) 
     wanted = [
         D.Request(item_id, it.merged_sha, now)
         for item_id, it in items.items()
-        if getattr(it, "merged_sha", "") and awaits_deferred_run(it)
+        if getattr(it, "merged_sha", "") and (awaits_deferred_run(it) or awaits_red_proof_run(it))
     ]
     return store.add_missing(wanted)  # one locked change: no request is added twice or lost
 
