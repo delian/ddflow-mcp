@@ -214,3 +214,27 @@ def test_two_ticks_never_plan_at_once(repo, fake):
 def test_kill_file_refusal_names_the_real_command():
     (ref,) = [r for r in DL.refusals(DL.Gate("launch", True, True, 3)) if r.code == "kill-file"]
     assert ref.next == "ddflow dispatch on"
+
+
+def test_unusable_template_does_not_spend_a_launch_max_slot(repo, fake, monkeypatch):
+    run_cli(repo, "init")
+    _arm(repo, ("dispatch.launch_max", "1"))
+    rows = [
+        {"item": "A", "agent": "ghost", "lane": "ghost", "note": "", "globs": []},
+        {"item": "B", "agent": "tpl", "lane": "tpl", "note": "", "globs": []},
+    ]
+    monkeypatch.setattr(
+        dispatch_api, "dispatch", lambda *a, **k: O.ok("dispatch", starts=rows, text="")
+    )
+    got = DLA.launch(repo, backend="fakeback")
+    assert fake.started == [("tpl", "B")]
+    assert [s["item"] for s in got.data["skipped"]] == ["A"]
+
+
+def test_a_file_that_only_quotes_the_marker_is_not_a_kill_file(repo, fake):
+    run_cli(repo, "init")
+    (repo / "notes.txt").write_text(f"see: {DLA.MARKER}\n")
+    err, _ = write_config(repo, [("dispatch.kill_file", "notes.txt")])
+    assert not err
+    assert DLA.switch(repo, "on").exit == O.REFUSED
+    assert (repo / "notes.txt").exists()
