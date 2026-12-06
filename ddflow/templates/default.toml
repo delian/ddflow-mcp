@@ -204,6 +204,7 @@ ignore_names = []
 extract = []
 count = []
 cli_command = []
+view_stale_s = 604800
 command_timeout_s = 20
 
 [enforce]

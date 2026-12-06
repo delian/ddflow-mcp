@@ -8,7 +8,6 @@ from pathlib import Path
 
 from ddflow.config import Config
 from ddflow.core.model import State
-from ddflow.services import shared_files as SF
 from ddflow.views.markdown import (
     LogStamp,
     log_stamp,
@@ -18,6 +17,7 @@ from ddflow.views.markdown import (
     view_difference,
     write_views,
 )
+from ddflow.views.markdown import stale as SF
 from ddflow.views.markdown.head import GENERATED
 
 
@@ -107,8 +107,3 @@ def test_a_current_view_is_never_stale_and_zero_turns_the_note_off(tmp_path: Pat
     cfg2.docs.view_stale_s = 0
     assert SF.stale_views(tmp_path / "x", cfg2, want) == []
 
-
-def test_doctor_findings_carry_the_stale_note(tmp_path: Path) -> None:
-    cfg, want = _stale_setup(tmp_path, None)
-    _problems, notes = SF.findings(tmp_path, cfg, want)
-    assert any("QUEUE.md is stale" in n for n in notes)

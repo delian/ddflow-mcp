@@ -29,6 +29,7 @@ _SUBMODULE_OF = {
     "ViewHead": "head",
     "_VIEW_HEAD": "head",
     "log_stamp": "head",
+    "stale_views": "stale",
     "split_view": "head",
     "stamp_view": "head",
     "view_difference": "head",
