@@ -1,0 +1,2 @@
+{"agent":"Monster3-fix-B-upgrade-manifest-backfill-hint-7267fe","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"eb01bd1996d196dd2e2aa9465","kind":"ddflow.seen","lamport":296896,"schema":1,"subject":"ddflow","ts":"2026-12-06T22:40:49.725434Z"}
+{"agent":"Monster3-fix-B-upgrade-manifest-backfill-hint-7267fe","data":{"gate":"ci"},"id":"ecd1199d57a385439ce086dab","kind":"gate.started","lamport":296897,"schema":1,"subject":"fix-B-upgrade-manifest-backfill-hint","ts":"2026-12-06T22:40:49.919324Z"}
