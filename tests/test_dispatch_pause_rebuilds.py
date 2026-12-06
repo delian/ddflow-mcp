@@ -387,6 +387,14 @@ def test_cold_rebuild_rejects_same_mark_content_substitution(repo, monkeypatch):
     log = EventLog(repo, "controller")
     log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
     original_transaction = EventLog.transaction
+    original_check = dispatch_api._pause_prefix_matches
+    validations = []
+
+    def checked(event_log, marks, proof):
+        matches = original_check(event_log, marks, proof)
+        actual = dispatch_api._make_pause_proof(event_log, marks)["digests"]
+        validations.append((matches, proof["digests"], actual))
+        return matches
 
     def transaction(reader):
         original = reader.shard.read_bytes()
@@ -399,8 +407,12 @@ def test_cold_rebuild_rejects_same_mark_content_substitution(repo, monkeypatch):
         return original_transaction(reader)
 
     monkeypatch.setattr(EventLog, "transaction", transaction)
+    monkeypatch.setattr(dispatch_api, "_pause_prefix_matches", checked)
 
-    assert dispatch_api._rebuild_index(log) is None
+    result = dispatch_api._rebuild_index(log)
+    assert result is None, validations
+    assert [entry[0] for entry in validations] == [False, False]
+    assert all(expected != actual for _match, expected, actual in validations)
     assert not (dispatch_api._index_dir(repo) / "ready.json").exists()
 
 
