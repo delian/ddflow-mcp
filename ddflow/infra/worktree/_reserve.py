@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import contextlib
 import os
-import time
 from collections.abc import Iterator
 from pathlib import Path
 
 from ...adapters import digest
+from ...adapters.clock import DEFAULT as CLOCK
 from .. import fsio
 from .. import worktree as _W
 
@@ -71,7 +71,7 @@ def _drop_unlocked(common: Path, admin: Path) -> str:
     (one atomic rename, on one filesystem), where git no longer finds it, so a concurrent lock
     either landed before the move -- and is seen below -- or fails visibly. A locked entry is
     moved back."""
-    held = common / f"ddflow-forgetting-{admin.name}-{os.getpid()}-{time.time_ns()}"
+    held = common / f"ddflow-forgetting-{admin.name}-{os.getpid()}-{CLOCK.wall_ns()}"
     try:
         fsio.replace_path(admin, held)
     except FileNotFoundError:
