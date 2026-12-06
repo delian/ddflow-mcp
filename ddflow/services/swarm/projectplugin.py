@@ -30,21 +30,23 @@ import re
 from pathlib import Path
 from typing import Any
 
+from ...config_sections.hooks import HooksConfig
 from ...core.digest import content_digest
-from ...infra.fsio import replace_text
+from ...infra.fsio import atomic_write, replace_text
 from .. import approval, harnessreg
 from ..approvals.canon import Canon
 
 #: Bump when the template text changes: an approval names the digest of the TEMPLATE.
-VERSION = 2
+VERSION = 3
 FILE_NAME = "ddflow-project-hook.js"
 #: The line that marks a file as ours: uninstall never removes a file without it.
 MARKER = "// ddflow project hook"
 #: The canonical events the plugin routes (the rest of the descriptor's events are not).
 ROUTED = ("session_start", "prompt", "pre_tool", "pre_compact", "stop", "session_end")
 _LAUNCH, _HARNESS, _EVENTS = "__DDFLOW_LAUNCH__", "__DDFLOW_HARNESS__", "__DDFLOW_EVENTS__"
+_TIMEOUT = "__DDFLOW_TIMEOUT__"
 
-TEMPLATE = """// ddflow project hook v2 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
+TEMPLATE = """// ddflow project hook v3 -- written and removed by `ddflow hooks install|uninstall --harness <id>`.
 // Routes the session events to `ddflow hooks run <event> --harness <id>` (ddflow's canonical stdin).
 // A ddflow that cannot run never blocks the turn it observes (fails open); only a stop reply of
 // {"continue": "<prompt>"} acts: it re-prompts the session (session.promptAsync); and a pre_tool
@@ -54,6 +56,7 @@ import { spawnSync } from "node:child_process";
 const LAUNCH = __DDFLOW_LAUNCH__;
 const HARNESS = __DDFLOW_HARNESS__;
 const EVENTS = __DDFLOW_EVENTS__;
+const TIMEOUT_MS = __DDFLOW_TIMEOUT__;
 
 function launch(event, payload) {
   // No shell: each candidate is an argv array (data); the first that can start answers.
@@ -62,7 +65,7 @@ function launch(event, payload) {
       const r = spawnSync(c.argv[0], [...c.argv.slice(1), event, "--harness", HARNESS], {
         input: JSON.stringify(payload),
         encoding: "utf8",
-        timeout: 60000,
+        timeout: TIMEOUT_MS,
         env: { ...process.env, ...(c.env || {}) },
       });
       if (r.error) continue;
@@ -144,10 +147,12 @@ def consent_subject(harness: str) -> str:
     return f"project-plugin:{harness}"
 
 
-def consent_diff() -> str:
-    """The plugin template as an added file: what the operator reads before approving."""
+def consent_diff(data: str = "") -> str:
+    """The plugin template as an added file: what the operator reads before approving, then the
+    ``data_preview`` of what will be written into its placeholders (not part of the digest)."""
     lines = TEMPLATE.splitlines(keepends=True)
-    return "".join(difflib.unified_diff([], lines, "/dev/null", f"project/{FILE_NAME}"))
+    diff = "".join(difflib.unified_diff([], lines, "/dev/null", f"project/{FILE_NAME}"))
+    return f"{diff}\n{data}" if data else diff
 
 
 def _esc(value: Any) -> str:
@@ -155,11 +160,8 @@ def _esc(value: Any) -> str:
     return json.dumps(value).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
 
-def render(launch: list[dict[str, Any]], harness: str, events: dict[str, str]) -> str:
-    """The plugin text for one project: JSON literals substituted for the three placeholders.
-
-    ``events`` maps each canonical event to the harness's native name; only ``ROUTED`` ones
-    are carried, so the file never names an event the descriptor does not declare."""
+def _check_inputs(launch: Any, harness: Any, events: Any, timeout_s: Any) -> None:
+    """Refuse what the plugin cannot be written from: each is data that becomes a JS literal."""
     if (
         not isinstance(launch, list)
         or not launch
@@ -177,10 +179,55 @@ def render(launch: list[dict[str, Any]], harness: str, events: dict[str, str]) -
         raise ValueError(
             "the plugin needs the launch argv list, the harness id and its event names"
         )
+    if not isinstance(timeout_s, int) or isinstance(timeout_s, bool) or timeout_s < 1:
+        raise ValueError(
+            f"the plugin's hook timeout must be a whole number of seconds >= 1, not {timeout_s!r}"
+        )
+
+
+def data_preview(
+    launch: list[dict[str, Any]],
+    harness: str,
+    events: dict[str, str],
+    timeout_s: int | None = None,
+) -> str:
+    """The values `render` writes into the placeholders, for the person to read before consenting.
+
+    The consent digest covers the template only (a changed launcher path needs no new approval);
+    this is what shows the data that goes with it. The same checks as `render` apply."""
+    if timeout_s is None:
+        timeout_s = HooksConfig().plugin_timeout_s
+    _check_inputs(launch, harness, events, timeout_s)
+    routed = {k: v for k, v in events.items() if k in ROUTED and isinstance(v, str) and v}
+    return (
+        "Data written into the plugin (not part of the approved digest):\n"
+        f"  harness:  {harness}\n  launch:   {json.dumps(launch)}\n"
+        f"  events:   {json.dumps(routed)}\n  timeout:  {timeout_s} s\n"
+    )
+
+
+def render(
+    launch: list[dict[str, Any]],
+    harness: str,
+    events: dict[str, str],
+    timeout_s: int | None = None,
+) -> str:
+    """The plugin text for one project: JSON literals substituted for the four placeholders.
+
+    ``events`` maps each canonical event to the harness's native name; only ``ROUTED`` ones
+    are carried, so the file never names an event the descriptor does not declare."""
+    if timeout_s is None:  # the config default: one definition, `[hooks].plugin_timeout_s`
+        timeout_s = HooksConfig().plugin_timeout_s
+    _check_inputs(launch, harness, events, timeout_s)
     routed = {k: v for k, v in events.items() if k in ROUTED and isinstance(v, str) and v}
     if not routed:
         raise ValueError(f"{harness}: its descriptor maps none of {', '.join(ROUTED)}")
-    values = {_LAUNCH: _esc(launch), _HARNESS: _esc(harness), _EVENTS: _esc(routed)}
+    values = {
+        _LAUNCH: _esc(launch),
+        _HARNESS: _esc(harness),
+        _EVENTS: _esc(routed),
+        _TIMEOUT: str(timeout_s * 1000),
+    }
     # one pass: a value that contains a marker is never substituted again
     return re.sub("|".join(values), lambda m: values[m.group()], TEMPLATE)
 
@@ -203,13 +250,13 @@ def _plugin_harness(harness: str) -> None:
         )
 
 
-def canon(agent: str, harness: str, *, revoking: bool = False) -> Canon:
+def canon(agent: str, harness: str, *, revoking: bool = False, data: str = "") -> Canon:
     """The exact person decision an agent may relay, bound to this harness and template digest."""
     _plugin_harness(harness)
     dig = digest()  # read once: the digest shown and the digest bound are the same value
     args: dict[str, Any] = {"harness": harness, "plugin_digest": dig}
     if not revoking:
-        args.update(plugin_file=FILE_NAME, version=str(VERSION), preview=consent_diff())
+        args.update(plugin_file=FILE_NAME, version=str(VERSION), preview=consent_diff(data))
     return Canon(
         verb=VERB_REVOKE if revoking else VERB_CONSENT,
         agent=agent,
@@ -253,7 +300,7 @@ def revoke(
     return _record(log, harness, REVOKED, "revoke", requested_agent, proxy, note)
 
 
-def missing_consent(harness: str, state: Any) -> str:
+def missing_consent(harness: str, state: Any, data: str = "") -> str:
     """Why these plugin bytes are not approved, or "" when a PERSON approved this digest.
 
     ``approval.check`` owns digest matching (an earlier digest, an agent's row or none all
@@ -274,7 +321,7 @@ def missing_consent(harness: str, state: Any) -> str:
         f"this plugin template at digest {dig} with `ddflow lanes approve {GRANT_NAME}{harness}` "
         f"(an agent: add `--approval request`, the operator answers in chat), then re-run; an "
         f"agent never approves it. Consent may be withdrawn with "
-        f"`ddflow lanes approve {REVOKE_NAME}{harness}`.\n" + consent_diff()
+        f"`ddflow lanes approve {REVOKE_NAME}{harness}`.\n" + consent_diff(data)
     )
 
 
@@ -301,15 +348,26 @@ def installed(path: Path) -> bool | None:
 
 
 def install(path: Path, text: str) -> str:
-    """Write (or refresh) the plugin. A file with our name that is not ours is never touched."""
-    if installed(path) is None:
+    """Write (or refresh) the plugin. A file with our name that is not ours is never touched:
+    a new file is created exclusively, so one that appears after the check is refused too."""
+    state = installed(path)
+    if state is None:
         raise FileExistsError(f"{path} exists and is not a ddflow plugin; not touching it")
-    if path.exists() and path.read_text(encoding="utf-8") == text:
+    if not state:
+        try:
+            atomic_write(path, text, exclusive=True)
+        except FileExistsError:
+            if installed(path) is not True:  # a foreign file won the race: never touch it
+                raise FileExistsError(
+                    f"{path} appeared while installing and is not ours; not touching it"
+                ) from None
+            # a parallel install of ours won: fall through to refresh or accept it
+        else:
+            return f"added the ddflow project plugin {path}"
+    if path.read_text(encoding="utf-8") == text:
         return f"the ddflow project plugin is already in {path}"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    existed = path.exists()
     replace_text(path, text)
-    return f"{'updated' if existed else 'added'} the ddflow project plugin {path}"
+    return f"updated the ddflow project plugin {path}"
 
 
 def uninstall(path: Path) -> str:

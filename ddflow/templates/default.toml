@@ -403,6 +403,7 @@ allowed_commands = ["ddflow review --force --reason"]
 shell_tools = []
 fixture_max_age_months = 6
 fixture_max_reply_bytes = 65536
+plugin_timeout_s = 60
 refresh_on_upgrade = "propose"
 
 [ids]
