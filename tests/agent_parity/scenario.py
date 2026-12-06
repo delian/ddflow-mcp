@@ -149,7 +149,7 @@ def step_offboard(proj, worker):
     assert st["state"] == "ended", st
     assert len(proj.ended(lane)) == 1, proj.ended(lane)
     names = {e["event"] for e in st["events"]}
-    assert {"usage", "settled"} & names, names  # the cost is settled, not dropped
+    assert "settled" in names, names  # the cost is settled, not dropped
     assert FA.final(worker) in json.dumps(proj.spawn("status", lane, "--result")[1])
     return P.FAKE_RUN, ""
 

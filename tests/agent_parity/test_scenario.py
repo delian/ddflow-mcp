@@ -31,16 +31,16 @@ def test_every_played_step_is_a_step_of_the_report():
 @pytest.mark.parametrize("worker", WORKERS)
 def test_the_step_is_played_through_the_launcher(proj, worker, step):  # noqa: F811
     state, note = S.play(proj, worker, step)
-    assert state != P.FAILED, note
-    assert state in (P.FAKE_RUN, P.NOT_RUN), state
-    if state == P.NOT_RUN:
-        assert note, "a not-run step names why"
     out = os.environ.get(OUT)
-    if out:
+    if out:  # written before the assertions: a failed cell is reported, not dropped
         with open(out, "a") as f:
             f.write(
                 json.dumps({"agent": worker, "step": step, "state": state, "note": note}) + "\n"
             )
+    assert state != P.FAILED, note
+    assert state in (P.FAKE_RUN, P.NOT_RUN), state
+    if state == P.NOT_RUN:
+        assert note, "a not-run step names why"
 
 
 def test_a_failed_assertion_is_a_failed_cell_not_a_pass(proj):  # noqa: F811

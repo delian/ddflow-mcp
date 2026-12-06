@@ -88,3 +88,30 @@ def test_the_script_renders_runs_and_refuses_an_unreadable_file(tmp_path):
         text=True,
     )
     assert bad.returncode == 2
+
+
+def test_runs_naming_no_agent_or_step_are_refused():
+    with pytest.raises(ValueError, match="no shipped agent"):
+        P.matrix(runs={"nosuch": {"claim": "fake-run"}})
+    with pytest.raises(ValueError, match="no scenario step"):
+        P.matrix(runs={"claude": {"claime": "fake-run"}})
+
+
+def test_the_script_reads_the_json_lines_the_scenario_writes(tmp_path):
+    import subprocess
+    import sys
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "agent-parity"
+    lines = [
+        {"agent": "claude", "step": "claim", "state": "fake-run"},
+        {"agent": "kilo", "step": "stop", "state": "fake-run"},
+        {"agent": "kilo", "step": "stop", "state": "failed"},
+    ]
+    runs = tmp_path / "runs.jsonl"
+    runs.write_text("\n".join(json.dumps(r) for r in lines) + "\n")
+    ok = subprocess.run(
+        [sys.executable, str(script), "--runs", str(runs)], capture_output=True, text=True
+    )
+    assert ok.returncode == 0, ok.stderr
+    kilo = next(ln for ln in ok.stdout.splitlines() if ln.startswith("| kilo "))
+    assert "/ failed" in kilo and "/ fake-run" not in kilo  # the worst state wins

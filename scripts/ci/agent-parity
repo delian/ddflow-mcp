@@ -18,6 +18,25 @@ from ddflow.views import parity as P  # noqa: E402
 BASELINE = ROOT / "tests" / "agent_parity" / "baseline.json"
 
 
+def load_runs(text: str) -> dict:
+    """The runs: one JSON object ``{agent: {step: state}}``, or the JSON lines the scenario test
+    appends (``{"agent", "step", "state"}`` each); a step run twice keeps its worst state."""
+    text = text.strip()
+    if text.startswith("{") and "\n" not in text:
+        first = json.loads(text)
+        if "agent" not in first:
+            return first
+    runs: dict = {}
+    weight = {P.FAKE_RUN: 1, P.NOT_RUN: 0, P.FAILED: 2}
+    for line in filter(None, (ln.strip() for ln in text.splitlines())):
+        r = json.loads(line)
+        cur = runs.setdefault(r["agent"], {})
+        old = cur.get(r["step"])
+        if old is None or weight.get(r["state"], 3) >= weight.get(old, 3):
+            cur[r["step"]] = r["state"]
+    return runs
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(prog="agent-parity")
     ap.add_argument("--runs")
@@ -25,7 +44,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--write-baseline", action="store_true")
     a = ap.parse_args(argv)
     try:
-        runs = json.loads(Path(a.runs).read_text()) if a.runs else {}
+        runs = load_runs(Path(a.runs).read_text()) if a.runs else {}
         rows = P.matrix(runs=runs)
     except (OSError, ValueError) as e:
         print(f"agent-parity: {e}", file=sys.stderr)
