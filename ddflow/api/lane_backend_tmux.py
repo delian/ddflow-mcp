@@ -153,9 +153,10 @@ class TmuxBackend(B.BackendBase):
 
     def _maybe_left(self, ctx: _Ctx, session: str) -> str:
         """What to say when new-session timed out: a session may exist, and only a person may kill it."""
+        base = f"{ctx.cfg.spawn.tmux_binary} -L {ctx.socket}"
         return (
             f"; a session may have been created (the engine releases the lane's item): check with "
-            f"{ctx.cfg.spawn.tmux_binary} -L {ctx.socket} has-session -t ={session}, remove with kill-session"
+            f"`{base} has-session -t ={session}`, remove with `{base} kill-session -t ={session}`"
         )
 
     def _cleanup(self, ctx: _Ctx, session: str) -> str:

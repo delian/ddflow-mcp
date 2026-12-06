@@ -424,6 +424,7 @@ def test_a_timeout_of_new_session_kills_nothing_and_names_the_check(world, monke
     got = be.start(repo, template="t", item="X")
     assert got.exit == O.FAIL and "may have been created" in got.reason
     assert f"-L {sock} has-session -t =lane-new" in got.reason
+    assert f"tmux -L {sock} kill-session -t =lane-new`" in got.reason  # the private socket, whole
     assert not [c for c in fake.calls if c[1][0] == "kill-session"]
     assert fake.session(sock, "lane-new") is not None
 
