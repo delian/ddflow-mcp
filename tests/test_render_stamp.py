@@ -19,6 +19,7 @@ from ddflow.views.markdown import (
 )
 from ddflow.views.markdown import stale as SF
 from ddflow.views.markdown.head import GENERATED
+from ddflow.views.markdown.stale import stale_views
 
 
 @dataclass
@@ -147,3 +148,15 @@ def test_a_timestamp_with_a_space_still_round_trips() -> None:
     log = LogStamp("2026-12-06 12:00:00", "abc123", 5)
     head, _ = split_view(stamp_view(GENERATED + "\n# b\n", log=log))
     assert head is not None and head.log == LogStamp("2026-12-06_12:00:00", "abc123", 5)
+
+
+def test_an_unreadable_stamp_is_noted_not_skipped(tmp_path: Path) -> None:
+    cfg, want = _stale_setup(tmp_path, LogStamp("not-a-time", "abc", 1))
+    notes = stale_views(tmp_path, cfg, want, now=1e12)
+    assert len(notes) == 1 and "cannot be read" in notes[0]
+
+
+def test_a_non_ascii_digit_event_count_is_not_a_stamp() -> None:
+    line = GENERATED.replace(" -->", " as-of=2026-12-06T00:00:00Z log-head=abc events=\u00b2 -->")
+    head, _ = split_view(line + "\n# b\n")
+    assert head is not None and head.log is None

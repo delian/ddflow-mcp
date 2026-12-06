@@ -43,13 +43,16 @@ def stale_views(
             try:
                 secs = when - clock.parse_ts(head.log.as_of).timestamp()
             except ValueError:
-                secs = -1.0
-            if secs <= limit:
+                secs = None
+            if secs is None:
+                age = f"carries a render stamp that cannot be read (as-of={head.log.as_of!r})"
+            elif secs <= limit:
                 continue
-            age = (
-                f"was rendered as of {head.log.as_of} (log head {head.log.head}, "
-                f"{head.log.events} events), {clock.fmt_age(secs, 'days')} ago"
-            )
+            else:
+                age = (
+                    f"was rendered as of {head.log.as_of} (log head {head.log.head}, "
+                    f"{head.log.events} events), {clock.fmt_age(secs, 'days')} ago"
+                )
         out.append(
             f"{_VIEW_DIR}/{name} is stale: it {age} and the event log has moved on. "
             f"Regenerate it: `ddflow render` (then commit it)."

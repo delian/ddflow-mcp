@@ -134,13 +134,17 @@ def render(
     # or the pre-commit check (B18) refuses a correct render made under one environment
     # and committed under another -- blaming a hand edit that never happened.
     committed_cfg = Config.load(repo, env={})
+    # The stamp is read BEFORE the state: an event appended in between is then in the body but
+    # not the stamp (the stamp errs old), never the reverse.
+    stamp = render_md.log_stamp(log.read_all())
+    state = Store(repo, cfg).ensure(log)
     try:
         files = render_md.write_views(
             repo,
-            Store(repo, cfg).ensure(log),
+            state,
             committed_cfg,
             subdir=out_dir,
-            log=render_md.log_stamp(log.read_all()),
+            log=stamp,
         )
     except render_md.NewerView as exc:
         return O.refused("render", str(exc))

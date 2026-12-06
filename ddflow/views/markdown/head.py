@@ -92,7 +92,11 @@ def split_view(text: str) -> tuple[ViewHead | None, str]:
         if level is not None:
             fmt = level
     log = None
-    if {"as-of", "log-head", "events"} <= extra.keys() and extra["events"].isdigit():
+    if (
+        {"as-of", "log-head", "events"} <= extra.keys()
+        and extra["events"].isascii()
+        and extra["events"].isdigit()
+    ):
         log = LogStamp(extra["as-of"], extra["log-head"], int(extra["events"]))
     return ViewHead(m.group("sha"), fmt, log), rest
 
