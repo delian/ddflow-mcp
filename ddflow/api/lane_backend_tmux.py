@@ -132,9 +132,9 @@ class TmuxBackend(B.BackendBase):
         if not made.available:
             return _no("start", f"tmux is not available: {made.err}")
         if not made.ok:
-            # only a timeout can have created the session: any other refusal (a taken name
-            # included) made none, and a session that exists is not this launch's to kill
-            left = self._cleanup(ctx, session) if made.timed_out else ""
+            # a refusal made no session; a timeout leaves ownership unknown, so nothing is killed:
+            # the exact command is named instead (a session that exists is not provably ours)
+            left = self._maybe_left(ctx, session) if made.timed_out else ""
             return O.failed(
                 "spawn", f"tmux new-session failed: {made.err.strip() or made.code}{left}"
             )
@@ -150,6 +150,13 @@ class TmuxBackend(B.BackendBase):
                     "spawn", f"tmux {step[0]} failed: {done.err.strip() or done.code}{left}"
                 )
         return O.ok("spawn", pid=_digits(made.out), id="", session=session)
+
+    def _maybe_left(self, ctx: _Ctx, session: str) -> str:
+        """What to say when new-session timed out: a session may exist, and only a person may kill it."""
+        return (
+            f"; a session may have been created (the engine releases the lane's item): check with "
+            f"{ctx.cfg.spawn.tmux_binary} -L {ctx.socket} has-session -t ={session}, remove with kill-session"
+        )
 
     def _cleanup(self, ctx: _Ctx, session: str) -> str:
         """Kill a half-started session and say honestly what is known: " (the session was killed)",

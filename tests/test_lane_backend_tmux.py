@@ -416,12 +416,16 @@ def test_a_taken_session_name_is_never_killed_by_a_failed_launch(world, monkeypa
     assert not [c for c in fake.calls if c[1][0] == "kill-session"]
 
 
-def test_a_timeout_of_new_session_is_cleaned_up_because_it_may_have_created_one(world, monkeypatch):
-    repo, fake, be, _sock, _ = world
+def test_a_timeout_of_new_session_kills_nothing_and_names_the_check(world, monkeypatch):
+    repo, fake, be, sock, _ = world
     _engine(monkeypatch, repo, [])
+    _open(fake, sock, "lane-new")  # ownership of a timed-out launch is unknown
     _failing(fake, "new-session", LBT.TmuxResult(124, err="tmux timed out"))
     got = be.start(repo, template="t", item="X")
-    assert got.exit == O.FAIL and [c for c in fake.calls if c[1][0] == "kill-session"]
+    assert got.exit == O.FAIL and "may have been created" in got.reason
+    assert f"-L {sock} has-session -t =lane-new" in got.reason
+    assert not [c for c in fake.calls if c[1][0] == "kill-session"]
+    assert fake.session(sock, "lane-new") is not None
 
 
 def test_a_steer_waits_for_the_lanes_other_steer_and_fails_honestly_when_it_cannot(
@@ -453,3 +457,40 @@ def test_a_non_finite_timeout_is_refused_by_its_knob_check():
     for bad in (float("inf"), float("nan"), True, "10"):
         assert check(bad)
     assert not check(5) and not check(0.5)
+
+
+def test_zero_capture_lines_refuse_the_report_and_zero_log_lines_read_none(world, monkeypatch):
+    repo, _fake, be, _sock, log = world
+    log.write_text("a\nb\n")
+    assert LBT._log_tail(str(log), 0, 100) == ""
+    cfg = Config()
+    cfg.spawn.tmux_capture_lines = 0
+    monkeypatch.setattr(LBT, "_load", lambda r, a: (None, cfg, None))
+    assert be.report(repo, LANE).exit == O.REFUSED
+
+
+def test_a_successful_steer_runs_both_sends_while_it_holds_the_lane_lock(world, monkeypatch):
+    from ddflow.infra import fsio
+
+    repo, fake, be, sock, _ = world
+    _open(fake, sock)
+    held = []
+    real_lock = fsio.file_lock
+
+    def lock(path, timeout_s=None, **kw):
+        held.append(("enter", Path(path).name))
+        cm = real_lock(path, timeout_s, **kw)
+
+        class Ctx:
+            def __enter__(self_):
+                return cm.__enter__()
+
+            def __exit__(self_, *a):
+                held.append(("exit", len([c for c in fake.calls if c[1][0] == "send-keys"])))
+                return cm.__exit__(*a)
+
+        return Ctx()
+
+    monkeypatch.setattr(fsio, "file_lock", lock)
+    assert be.steer(repo, LANE, "go").exit == O.OK
+    assert held == [("enter", f"{LANE}.steer.lock"), ("exit", 2)]  # both sends happened inside
