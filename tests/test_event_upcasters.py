@@ -595,6 +595,7 @@ VERSION_CONSTANTS = (
     ("ddflow.services.auth", "STORE_VERSION"),
     ("ddflow.services.meters_vendor", "SNAPSHOT_VERSION"),
     ("ddflow.services.swarm.lanehooks_plugin", "VERSION"),
+    ("ddflow.services.swarm.projectplugin", "VERSION"),
 )
 
 
