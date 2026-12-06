@@ -50,8 +50,7 @@ def freshen(shim: Shim) -> dict[str, Any] | None:
         return None
     now = time.monotonic()
     if now - shim.src_checked < shim.lim["stale_check_every_s"]:
-        shim.stale_refusal = refusal if done.is_set() else None
-    return refusal
+        return shim.stale_refusal
     shim.src_checked, shim.stale_refusal = now, None
     old = shim.worker
     if old is None or old.dead or not (files := ST.changed(old.src, ST.scan(shim.src_root))):
