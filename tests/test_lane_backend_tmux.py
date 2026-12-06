@@ -543,3 +543,24 @@ def test_a_steer_with_tmux_vanishing_mid_way_is_unavailable_and_names_the_partia
     )
     first = be.steer(repo, LANE, "go")
     assert first.exit == O.NOTHING and "may already be typed" not in first.reason
+
+
+def test_a_tail_cut_mid_line_never_shows_the_masker_half_a_secret(world):
+    _repo, _fake, _be, _sock, log = world
+    secret = "ghp_" + "a1B2c3D4e5" * 4
+    log.write_text("x" * 7 + secret + "\nlast line\n")
+    cut = (
+        len("last line\n") + len(secret) - 1 + 1
+    )  # the byte budget cuts after the secret's first char
+    text = LBT._log_tail(str(log), 50, cut)
+    assert secret[1:] not in text and "hp_" not in text and text.endswith("last line")
+    whole = LBT._log_tail(str(log), 50, 10_000)
+    assert secret in whole  # an uncut log is read whole (the masker runs on it afterwards)
+
+
+def test_a_timeout_on_the_text_call_says_the_delivery_is_unknown(world):
+    repo, fake, be, sock, _ = world
+    _open(fake, sock)
+    _failing(fake, "send-keys", LBT.TmuxResult(124, err="tmux timed out"))
+    got = be.steer(repo, LANE, "go")
+    assert got.exit == O.FAIL and "may already be typed" in got.reason

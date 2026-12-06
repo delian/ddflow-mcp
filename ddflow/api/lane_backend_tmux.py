@@ -79,11 +79,14 @@ def _log_tail(path: str, lines: int, limit: int) -> str | None:
     if limit <= 0:
         return ""
     try:
-        raw, _size = fsio.read_tail_nofollow(path, limit)
+        raw, size = fsio.read_tail_nofollow(path, limit)
     except FileNotFoundError:
         return ""
     except OSError:
         return None
+    if size > len(raw):  # cut mid-line: a fragment could hide the start of a secret from the masker
+        _head, nl, rest = raw.partition(b"\n")
+        raw = rest if nl else b""
     return "\n".join(_last(raw.decode("utf-8", "replace").splitlines(), lines))
 
 
@@ -203,7 +206,11 @@ class TmuxBackend(B.BackendBase):
                     done = ctx.run(step)
                     if not done.ok:
                         why = done.err.strip() or done.code
-                        partial = "; the text may already be typed, without its Enter" if n else ""
+                        partial = (
+                            "; the text may already be typed, without its Enter"
+                            if n or done.timed_out
+                            else ""
+                        )
                         if not done.available:
                             return _no("steer", f"tmux is not available: {why}{partial}")
                         return O.failed("lane.steer", f"tmux send-keys failed: {why}{partial}")
