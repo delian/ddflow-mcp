@@ -7407,6 +7407,11 @@
           an item finished a moment ago may be the directory an agent is still
           standing in, so only trees finished longer ago than this are swept at
           session start.
+      worktree.removal_wait_s = 600.0   [default]
+          How long a claim waits for the removal of the very worktree it would bind
+          (`dispose_tree` removes a tree without holding the event log's append lock,
+          under a per-tree reservation) before it stops with a message to retry.
+          Bounded on purpose; a removal of a large tree can take minutes.
       worktree.sweep_interval_s = 900   [default]
           The most often the `brief` sweeps finished items' leftover worktrees
           (`dispose_finished`): the sweep drops a git branch per tree and took 17 s on
