@@ -16,12 +16,9 @@ Reads only. Never raises: a courtesy.
 
 from __future__ import annotations
 
-import os
-import sys
 from pathlib import Path
 from typing import Any
 
-from ..adapters import fs as _fs
 from ..infra.fsio import Unreadable, read_json
 from ..mcpshim import stale as ST
 from .adopt import AGENT_TARGETS, get_server
@@ -55,11 +52,6 @@ def legacy_entries(repo: Path) -> list[str]:
     return out
 
 
-def script_installed() -> bool:
-    beside = Path(sys.executable).parent / SCRIPT
-    return os.access(beside, os.X_OK) or _fs.which(SCRIPT) is not None
-
-
 def stale_servers(repo: Path) -> list[dict[str, Any]]:
     """The records of the running shims whose worker's source has changed since it started."""
     return [r for r in ST.records(repo) if ST.stamp(ST.scan(r["src_root"])) != r["stamp"]]
@@ -84,9 +76,9 @@ def doctor_notes(repo: Path) -> list[str]:
                 f"running the code it imported and never notices a change: start `{SCRIPT}` "
                 f"(`python -m ddflow.mcpshim.shim --repo <path>`) instead and reconnect"
             )
-        if not script_installed():
+        if not ST.script_installed(SCRIPT):
             notes.append(
-                f"`{SCRIPT}` is not installed in this Python environment ({sys.executable}): "
+                f"`{SCRIPT}` is not installed in this Python environment: "
                 "`uv sync` (or reinstall ddflow) adds the entry point from pyproject"
             )
     except (OSError, ValueError, KeyError, TypeError):

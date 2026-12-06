@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import zlib
 from pathlib import Path
 
@@ -125,3 +126,10 @@ def records(repo: Path | str) -> list[dict]:
             if _alive(data["pid"]):
                 out.append(data)
     return out
+
+
+def script_installed(name: str = "ddflow-mcp") -> bool:
+    """Is the entry script beside this interpreter or on PATH (an install older than the
+    entry point has neither)?"""
+    dirs = [str(Path(sys.executable).parent), *os.environ.get("PATH", "").split(os.pathsep)]
+    return any(d and os.access(os.path.join(d, name), os.X_OK) for d in dirs)
