@@ -92,14 +92,21 @@ def _rebind(repo: Path, log, cfg, st, item: str, want, recorded: Path) -> _Bound
     return _Bound(wt, ours=not it.adopted, rebound=True, was_adopted=bool(it.adopted))
 
 
+def _state_now(log):
+    """The log folded NOW, as `claim` folds it (same clock localisation).
+
+    `_adopt` runs under the tree's reservation and judges conflicts on this, never on the
+    snapshot the claim folded before its lease: that one is older than a peer's adoption of
+    the same tree (B1eb29ea912).
+    """
+    return localize(fold(log.read_all(), strict=False), log, time.time())
+
+
 def _adopt(
     repo: Path, log, cfg, st, item: str, want, held_before: bool, adopted
 ) -> _Bound | O.Outcome:
     stored = W.store_path(repo, adopted.path)
-    # Judged against the log as it is NOW, under the tree's reservation: the snapshot the claim
-    # folded before its lease is older than a peer's adoption of this same tree (B1eb29ea912).
-    fresh = localize(fold(log.read_all(), strict=False), log, time.time())
-    held = _worktree_held_by(fresh, stored, item, repo, cfg)
+    held = _worktree_held_by(_state_now(log), stored, item, repo, cfg)
     if held:
         # RELEASE before refusing -- see the module docstring.
         _undo_claim(log, item, held_before, "claim refused: worktree conflict")
