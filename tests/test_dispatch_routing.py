@@ -204,7 +204,8 @@ def test_fresh_launch_initializes_checkpoint_and_starts(repo, monkeypatch):
     from ddflow.api import dispatch_launch
     from ddflow.core import outcome as O
 
-    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    run_cli(repo, "phase", "add", "PRESH", "--title", "phase")
+    run_cli(repo, "task", "add", "READY", "--phase", "PRESH", "--title", "ready")
     code, out, error = run_cli(
         repo, "config", "--local", "--set", "dispatch.mode", "launch"
     )
@@ -225,7 +226,7 @@ def test_fresh_launch_initializes_checkpoint_and_starts(repo, monkeypatch):
 
     assert started.exit == 0
     assert len(started.data["started"]) == 1, started.data
-    assert started.data["started"][0]["item"] == "READY"
+    assert started.data["started"][0]["lane"] == {"name": "fresh-lane"}
     proof = repo / ".ddflow/local/dispatch-state-v1/paused.json"
     assert proof.exists()
     assert '"paused": false' in proof.read_text()
