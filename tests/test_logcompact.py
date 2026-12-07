@@ -95,6 +95,7 @@ def test_cli_refuses_without_yes(tmp_path):
     _log(tmp_path, 500, 1)
     assert C.main(["--root", str(tmp_path), "apply"]) == 3
     assert C.main(["--root", str(tmp_path), "plan", "--no-verify"]) == 0
+    assert C.main(["--root", str(tmp_path), "apply", "--yes", "--older-than-s", "99999999999"]) == 2
 
 
 def test_a_second_restore_is_refused_and_inserts_nothing(tmp_path):

@@ -357,7 +357,9 @@ def main(argv: list[str] | None = None) -> int:
     if a.verb == "restore" and not a.archive:
         ap.error("restore needs the archive file")
     if a.verb == "apply":
-        _say(json.dumps(apply(log, older_than_s=a.older_than_s), indent=2))
+        done = apply(log, older_than_s=a.older_than_s)
+        _say(json.dumps(done, indent=2))
+        return 0 if done["dropped"] else 2  # 2: nothing to do, never collapsed into 0
     else:
         _say(json.dumps(restore(log, Path(a.archive)), indent=2))
     return 0
