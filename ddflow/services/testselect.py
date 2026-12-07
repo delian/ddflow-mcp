@@ -519,8 +519,6 @@ def run_command(configured: str, tests: list[str], root: Path, cfg=None) -> str:
     if configured.strip() and single_invocation(configured) is None:
         return ""
     runner = TRN.resolve(configured, cfg, root)
-    if runner is not None and not runner.appendable(configured):
-        return ""
     if any(is_test_file(t) and not t.endswith(".py") for t in tests):
         return ""
     return (runner or TRN.PYTEST).narrow(configured, tests, root)

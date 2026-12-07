@@ -399,3 +399,15 @@ def test_ci_scope_explains_a_mixed_suite_cannot_be_narrowed(monkeypatch, tmp_pat
     got = CS.plan(Config(), tmp_path, "main", requested="selected")
     assert got.scope == "full", got
     assert "cannot narrow its tests safely" in got.why, got.why
+
+
+def test_an_env_wrapped_python_suite_keeps_its_narrowing(monkeypatch, tmp_path):
+    """B6b447407d5: append-only flag detection must not disable the env/uv adapter."""
+    scope = _reader_scope(
+        "env DDFLOW_DEMO_NO_REVIEWER=1 uv run pytest tests/ -q",
+        ["tests/test_docs.py"],
+        monkeypatch,
+        tmp_path,
+    )
+    assert scope.scope == "selected", (scope.scope, scope.command)
+    assert scope.command == "pytest -q tests/test_docs.py", scope.command
