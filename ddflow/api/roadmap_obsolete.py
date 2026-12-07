@@ -375,9 +375,9 @@ def runner(
                 why = f"the base {base or '(none)'} does not resolve"
             elif (where := checkout(sha)) is None:
                 why = f"no scratch checkout of {base} could be made"
-            elif not _runs_pytest(gdef.command) or not (
-                cmd := TS.run_command(gdef.command, ids, where)
-            ):
+            elif not _runs_pytest(gdef.command):
+                why = "the unit_tests command does not run pytest"
+            elif not (cmd := TS.run_command(gdef.command, ids, where)):
                 why = "the unit_tests command cannot narrow its tests safely"
             if why:
                 return {i: _unavailable(why) for i in ids}

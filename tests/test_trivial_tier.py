@@ -474,8 +474,8 @@ def test_mixed_suite_refusals_name_the_actual_problem(monkeypatch, tmp_path):
     restored, fixed = tmp_path / "restored", tmp_path / "fixed"
     restored.mkdir()
     fixed.mkdir()
-    (fixed / "a.py").write_text("new\n", encoding="utf-8")
-    (restored / "a.py").write_text("old\n", encoding="utf-8")
+    (fixed / "a.py").write_text("guarded\n", encoding="utf-8")
+    (restored / "a.py").write_text("unguarded\n", encoding="utf-8")
     tools = RTF.Tools(
         merge_tree=lambda *_: contextlib.nullcontext((restored, None)),
         command_for=run_command,
@@ -489,7 +489,7 @@ def test_mixed_suite_refusals_name_the_actual_problem(monkeypatch, tmp_path):
         ["tests/test_docs.py"],
         NS(command=command),
         ["a.py"],
-        {"file": "a.py", "old": "old", "new": "new"},
+        {"file": "a.py", "old": "guarded", "new": "unguarded"},
         {},
         tools,
     )
