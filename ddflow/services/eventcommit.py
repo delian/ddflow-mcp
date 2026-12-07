@@ -398,17 +398,11 @@ def _commit_neutral(repo: Path, taken: dict[str, bytes], index: Path, message: s
     tree = W.git(repo, "write-tree", env=env)
     if not tree.ok:
         return f"event log not committed: git could not write the shared-evidence tree: {tree.err[-200:]}"
-    made = W.git(
-        repo,
-        "commit-tree",
-        tree.out.strip(),
-        *(["-p", base] if base else []),
-        "-m",
-        message,
-    )
-    if not made.ok:
-        return f"event log not committed: git could not commit shared evidence: {made.err[-200:]}"
-    moved = W.git(repo, "update-ref", "HEAD", made.out.strip(), base)
+    try:
+        made = G.commit_tree(repo, tree.out.strip(), message, parent=base)
+    except G.GitError as exc:
+        return f"event log not committed: git could not commit shared evidence: {str(exc)[-200:]}"
+    moved = W.git(repo, "update-ref", "HEAD", made, base)
     if not moved.ok:
         return (
             "event log not committed: HEAD moved before shared evidence landed; "
