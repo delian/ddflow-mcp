@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+from types import SimpleNamespace
 import sys
 from pathlib import Path
 
@@ -20,9 +21,12 @@ import pytest
 from conftest import run_cli
 from helpers import git as _git
 
+from ddflow.api import gates as AG
 from ddflow.config import Config
 from ddflow.core.model import fold
+from ddflow.infra.log import _eventlog as EL
 from ddflow.infra.log import EventLog
+from ddflow.services import roborev as RR
 from ddflow.services import gates as G
 
 
@@ -299,3 +303,73 @@ def test_a_job_that_is_not_a_review_is_not_taken_for_one(repo, fake_roborev, job
     code, out, err = _record(repo, head)
     assert code == 0, out + err
     assert _gate(repo).evidence["roborev"]["verified"] is False
+
+
+def _independent_receipt(by: str, evidence: dict, cfg: Config) -> tuple[bool, str]:
+    """Judge the receipt representation the record reader actually receives."""
+    state = SimpleNamespace(
+        reviewer_writes={},
+        reviewer_approvals=set(),
+        items={
+            "receipt": SimpleNamespace(
+                gates={
+                    "standards": SimpleNamespace(
+                        outcome="passed", by=by, evidence=evidence
+                    )
+                }
+            )
+        },
+    )
+    return G.reviewer_independence(state, cfg, "receipt", "claude-author")
+
+
+def test_B_standards_qualified_model_receipt_survives_redaction(tmp_path, monkeypatch):
+    """B-standards-qualified-model-receipt: masking a local model name must retain the
+    normalized family of the SAME verified receipt, not the unverifiable unknown agent."""
+    model = "public-provider.invalid/private-model"
+    rv = RR.Review(job=47, agent="unknown-agent", model=model)
+    monkeypatch.setattr(RR, "review_of", lambda where, sha: (rv, ""))
+    evidence = {"reviewed_sha": "f" * 40}
+    by, _ = AG._roborev_reviewer(tmp_path, None, "standards", evidence, "kilo", skip=False)
+
+    cfg = Config()
+    cfg.agent.families = {
+        "private-model": "independent-family",
+        "claude-author": "writing-family",
+    }
+    assert _independent_receipt(by, evidence, cfg)[0]
+
+    def local_model_name(_root, models=None):
+        if models is not None:
+            models.add("private-model")
+        return ["private-model"]
+
+    monkeypatch.setattr(EL, "_reviewer_redact_names", local_model_name)
+    masked = EventLog(tmp_path, "receipt-regression").redact_data(
+        "gate.recorded",
+        {
+            "item": "receipt",
+            "gate": "standards",
+            "outcome": "passed",
+            "by": by,
+            "evidence": evidence,
+        },
+    )
+    assert "[REDACTED:name]" in masked["by"]
+    assert "[REDACTED:name]" in masked["evidence"]["model"]
+    ok, why = _independent_receipt(masked["by"], masked["evidence"], cfg)
+    assert ok, why
+
+
+def test_qualified_receipt_fallback_needs_verified_provenance():
+    """The same masked display cannot turn an unidentified agent into proof."""
+    cfg = Config()
+    cfg.agent.families = {
+        "private-model": "independent-family",
+        "claude-author": "writing-family",
+    }
+    evidence = {
+        "model": "public-provider.invalid/[REDACTED:name]",
+        "roborev": {"verified": True, "agent": "unknown-agent"},
+    }
+    assert not _independent_receipt(evidence["model"], evidence, cfg)[0]
