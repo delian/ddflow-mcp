@@ -694,10 +694,11 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
     # Reject malformed durable pause evidence before any existing-done fast path replaces
     # authoritative state. Only the exact boolean forms are permitted.
     events = getattr(read, "events", None)
-    if not events:
-        # An empty caller-provided projection may be stale; direct/recovered ticks still
-        # consult the authoritative log before any reserve/complete branch or audit append.
+    if events is not None and not events:
+        # An explicitly supplied empty projection may be stale. Legacy direct callers
+        # without that field still go through bounded preparation and reconciliation.
         events = read.log.read_all()
+    events = [] if events is None else events
     if not ACT.valid_pause_evidence(events):
         return None
     if stream["fingerprint"] in ACT.acted_fingerprints(events):
@@ -796,6 +797,12 @@ def _recover_acted_tick(read: _Read, stream: dict[str, Any]) -> bool:
     fingerprint = stream["fingerprint"]
     if fingerprint not in ACT.acted_fingerprints(read.events):
         return False
+    checkpoint = _verified_pause_checkpoint(
+        read.log, lambda: _rebuild_index(read.log, fingerprint=fingerprint)
+    )
+    if checkpoint is None:
+        return False
+    stream["_pause_checkpoint"] = checkpoint
     _pending, done = _tick_paths(read.repo, fingerprint)
     if _done_tick(read.log, done, fingerprint, _audit_is_proven):
         return True

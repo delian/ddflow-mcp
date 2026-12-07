@@ -393,7 +393,7 @@ def _newer_pause_flag(
             return None
         # A first oversized shard has no bounded, previously ordered read to
         # advance safely. Its cold reconstruction is not performed in this lock.
-        if _oversized_unknown_shard(name, previous, offset, dimensions[name], limit=_audit_limit(log)):
+        if _oversized_unknown_shard(name, previous, offset, dimensions[name]):
             return None
         events = _appended_events(path, offset, dimensions[name], limit=_audit_limit(log))
         if events is None:
@@ -504,13 +504,9 @@ def _verified_pause_checkpoint(log, rebuild) -> dict | None:
         if not marks:
             if rebuild() is None:
                 return None
-            return {
-                "paused": False,
-                "mark": [],
-                "current_mark": [],
-                "proof": _make_pause_proof(log, []),
-                "transition": None,
-            }
+            # Reread the checkpoint constructed from authoritative history. In particular,
+            # an empty verified prefix has a winning "absent" transition, not a None one.
+            continue
         if rebuild() is None:
             return None
     return None
@@ -592,7 +588,7 @@ def _pause_state(log, checkpoint: dict | None = None) -> bool | None:
     before = marker.get("mark")
     if not _pause_prefix_matches(log, before, marker.get("proof")):
         return None
-    if not _append_only_forward(before, log):
+    if not _prefix_is_forward(log, before):
         return None
     current_marks = _read_shard_mark(log)
     if current_marks is None:
@@ -741,6 +737,7 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
 
 def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -> bool | None:
     """Compute cold markers outside the lock; None means revalidation was unavailable."""
+    published = False
     for _ in range(2):
         before = _shard_mark(log)
         events, marks, digests = log.read_verified(snapshot=False)
@@ -769,7 +766,7 @@ def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -
                 _publish_rebuild(
                     log, events, marks, proof, selected, tools, expected_fingerprint
                 )
-    return ACT.is_paused(events)
-    # Continued concurrent movement is an explicit recoverable gap, not permission to
-    # hold every writer behind another full-history checkpoint construction.
-    return None
+                published = True
+    # A completed publication is valid at its captured prefix even if a later append
+    # prevents another marker's publication. No verified publication means unavailable.
+    return ACT.is_paused(events) if published else None
