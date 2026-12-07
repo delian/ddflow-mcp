@@ -55,3 +55,4 @@
 {"agent":"kilo","data":{"at":1796637191.9265769,"holder":"kilo"},"id":"e3cd91df571fc93b15a9949a5","kind":"lease.renewed","lamport":300614,"schema":1,"subject":"fix-B-events-commit-sweeps-other-lanes-shards","ts":"2026-12-07T09:53:12.287383Z"}
 {"agent":"kilo","data":{"at":1796638124.997833,"holder":"kilo"},"id":"e23146172e5f097deeb54c1c4","kind":"lease.renewed","lamport":300777,"schema":1,"subject":"fix-B-events-commit-sweeps-other-lanes-shards","ts":"2026-12-07T10:08:45.467848Z"}
 {"agent":"kilo","data":{"at":1796638513.980819,"holder":"kilo"},"id":"e897903083fe6256840fb4702","kind":"lease.renewed","lamport":300855,"schema":1,"subject":"fix-B-events-commit-sweeps-other-lanes-shards","ts":"2026-12-07T10:15:14.798583Z"}
+{"agent":"kilo","data":{"at":1796639036.9691732,"holder":"kilo"},"id":"e6cdeea152f16db18884879e4","kind":"lease.renewed","lamport":300978,"schema":1,"subject":"fix-B-events-commit-sweeps-other-lanes-shards","ts":"2026-12-07T10:23:57.405192Z"}
