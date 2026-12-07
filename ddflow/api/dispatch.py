@@ -763,11 +763,9 @@ def _pending_wait_action(read: _Read, stream: dict[str, Any]) -> dict[str, Any] 
 def _legacy_mode_projection(read: _Read, stream: dict[str, Any]) -> None:
     """Use configured off modes while retaining existing two-argument helper seams."""
     modes = getattr(read.cfg.dispatch, "act", {}) or {}
-    if (
-        getattr(_allowed_resume_moves, "__code__", None)
-        and getattr(_allowed_resume_moves.__code__, "co_argcount", 0)
-        >= len(("move_rows", "actions", "action_modes"))
-    ):
+    if getattr(_allowed_resume_moves, "__code__", None) and getattr(
+        _allowed_resume_moves.__code__, "co_argcount", 0
+    ) >= len(("move_rows", "actions", "action_modes")):
         read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"], modes)
     else:
         read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"])
