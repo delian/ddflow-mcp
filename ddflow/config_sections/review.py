@@ -26,6 +26,19 @@ class ReviewConfig:
         2,
         doc='How many cross-family review rounds one gate (rubber_duck, critic) may have on one item, full and delta alike (default 2; 0 = unlimited; decision D-gate-economy 2 -- a delta after the cap was the way around it). The cap counts the gate\'s recorded rounds from the one fold every view uses (`gate status`, `review show` and `review triage` all report it) -- always the full and delta rounds that reached a reviewer. Later rounds each find fewer defects than the one before, so after the cap the way forward is `ddflow review triage` (refute each remaining finding with the run that shows it false, or confirm it with the test that now passes; always allowed), then recording the gate on that triage or asking the operator. A re-review of named chunks (--chunk) repeats part of a recorded round and is not counted. `--force --reason "..."` runs one more round and records why. Change it for the project (`ddflow config --set review.max_rounds 3`), for this machine (add --local), per run (DDFLOW_REVIEW_MAX_ROUNDS), or over MCP with `ddflow_configure` (the operator is told when an agent does).',
     )
+    partial_min_share: float = knob(
+        0.5,
+        doc="The share of a round's chunks a PARTIAL review must have reviewed to charge a round of [review].max_rounds (default 0.5; 0 = every partial round is charged, as before). A round whose reviewers spent their tokens reasoning (TRUNCATED), ran out of quota or were killed reviewed little or nothing yet used a round of the budget (bug B-review-rounds-wasted-on-truncated-output); below this share the round is recorded as partial with `round_uncharged` and each lost chunk's reason, and charges nothing. A round that reviewed no chunk is unavailable and never charged. The gate stays partial, never passed. Change it for the project (`ddflow config --set review.partial_min_share 0.75`), for this machine (add --local), per run (DDFLOW_REVIEW_PARTIAL_MIN_SHARE), or over MCP with `ddflow_configure`.",
+        check=lambda v: (
+            ""
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1
+            else "must be a number from 0 to 1"
+        ),
+    )
+    retry_unreviewed: bool = knob(
+        True,
+        doc="Whether the chunks one reviewer could not review (truncated, off contract, quota, timeout) are retried ONCE on another reviewer of the gate's chain before the round ends (default true). Only the files of the lost chunks are sent; the retry's findings join the round in the first reviewer's chunk numbering, and the record's `chunk_retry` names the reviewer, why each chunk was lost the first time and which it recovered. false = the round ends partial as soon as the first reviewer answers. Change it for the project (`ddflow config --set review.retry_unreviewed false`), for this machine (add --local), per run (DDFLOW_REVIEW_RETRY_UNREVIEWED), or over MCP with `ddflow_configure`.",
+    )
     settle_all_refuted: bool = knob(
         True,
         doc="Whether the `ddflow review triage` that gives the LAST open finding of a failed review round its verdict, when every finding of the round was refuted, records the gate passed on refutation (flagged, with each refutation's probe as evidence) at once, instead of leaving it failed until the round budget is spent -- which sent agents to re-record the gate passed by hand. A round with a confirmed finding is never settled by triage alone. false = the gate stays failed until the budget settles it.",

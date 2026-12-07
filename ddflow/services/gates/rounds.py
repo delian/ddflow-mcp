@@ -84,6 +84,7 @@ def full_rounds(it, gate: str) -> int:
         and not settled_pass(r)
         and not r.evidence.get("fix_round")
         and not r.evidence.get("retry_of_partial")
+        and not r.evidence.get("round_uncharged")
     )
 
 
@@ -100,6 +101,7 @@ def delta_rounds(it, gate: str) -> int:
         and not settled_pass(r)
         and not r.evidence.get("fix_round")
         and not r.evidence.get("retry_of_partial")
+        and not r.evidence.get("round_uncharged")
     )
 
 

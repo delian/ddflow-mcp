@@ -21,6 +21,7 @@ from ...services.gates import measured as GR
 from ...services.gates import running as RUN
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.gates.rounds import rounds_used as _rounds_used
+from ...services.review import retry as RT
 from ...services.review_retriage import settled_by_retriage
 from .._base import _load, _load_fresh
 from ..gate_guard import closed_item_refusal, wrong_tree_refusal
@@ -262,6 +263,8 @@ def _terminated_gate(
     for key in ("reviewer", "diff_sha", "chunks_total", "max_chunk_chars", "wanted"):
         if key in plan:
             evidence[key] = plan[key]
+    if free := RT.uncharged({**evidence, "status": "PARTIAL"}, cfg.review.partial_min_share):
+        evidence["round_uncharged"] = free
     evidence.setdefault(
         "coverage", f"{len(reviewed)}/{evidence.get('chunks_total') or '?'} chunk(s) reviewed"
     )
@@ -356,7 +359,12 @@ def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
     evidence["chunk_findings"] = reviewed
     evidence["findings"] = len(reviewed)
     evidence["titles"] = [f["title"] for f in reviewed[:10]]
-    if evidence.get("retry_of_partial"):
+    if not evidence.get("retry_of_partial") and (
+        free := RT.uncharged(evidence, cfg.review.partial_min_share)
+    ):
+        evidence["round_uncharged"] = free
+        say(f"→ {free['why']}")
+    if evidence.get("retry_of_partial") or evidence.get("round_uncharged"):
         evidence["rounds"] = done  # the retry of a partial round is no round of its own
         evidence.pop("round", None)
     if kind == "chunk" and it is not None:
