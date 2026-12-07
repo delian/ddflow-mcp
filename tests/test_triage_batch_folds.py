@@ -122,3 +122,24 @@ def test_a_foreign_append_after_our_append_is_seen_by_the_next_load(repo):
         EventLog(repo, "someone-else").append("lesson.recorded", "Ly", {"title": "t", "rule": "r"})
         _, _, st = _load(repo)
         assert "Ly" in st.lessons
+
+
+def test_an_append_from_another_thread_drops_the_held_load_instead_of_mutating_it(repo):
+    import threading
+
+    from ddflow.api._base import _load
+
+    _setup_two_gates(repo)
+    with load_scope(follow=True):
+        _, _, st = _load(repo)
+        before = st.event_count
+        t = threading.Thread(
+            target=lambda: EventLog(repo, "other").append(
+                "lesson.recorded", "Lz", {"title": "t", "rule": "r"}
+            )
+        )
+        t.start()
+        t.join()
+        assert st.event_count == before  # not extended from a context that does not own it
+        _, _, fresh = _load(repo)
+        assert "Lz" in fresh.lessons

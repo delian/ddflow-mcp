@@ -82,6 +82,10 @@ def _following(scope: dict):
                 continue
             _FOLDED_FROM.pop(id(st), None)  # the events it was folded from are now stale
             try:
+                if _SCOPE.get() is not scope:
+                    # appended from another thread or context: that is a foreign writer, and a
+                    # State must not be mutated from a context that does not own it
+                    raise ValueError("an append from outside the scope")
                 if ev.lamport != st.last_lamport + 1:
                     raise ValueError("an event this State did not see came first")
                 extend(st, [ev])
