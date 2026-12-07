@@ -158,3 +158,11 @@ def test_the_detail_tests_cap_applies_to_sections_read_from_the_output(tmp_path)
     out = _many(3, lines=2).replace("AssertionError: boom", "assert not ['a', 'b...")
     assert len(F.failure_evidence(out, _cfg(tmp_path))["failed_details"]) == 3
     assert len(F.failure_evidence(out, _cfg(tmp_path, detail_tests=1))["failed_details"]) == 1
+
+
+def test_the_detail_tests_cap_holds_over_both_sources_together(tmp_path):
+    """Roborev 7096: sections read from the output and a printed marker of other ids."""
+    out = _many(3, lines=2).replace("AssertionError: boom", "assert not ['a', 'b...")
+    printed = CM.details_line({"t.py::test_n2": ["head", "x", "y"]})
+    got = F.failure_evidence(out + printed + "\n", _cfg(tmp_path, detail_tests=1))
+    assert len(got["failed_details"]) == 1

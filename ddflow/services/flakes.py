@@ -154,7 +154,8 @@ def failure_evidence(text: str, cfg: Config | None = None) -> dict[str, Any]:
     # tails (B3747ef9738).
     dc = _detail_caps(cfg)
     printed = {i: v for i, v in parse_details(text).items() if i in reasons}
-    if details := {**failure_details(text, reasons, **dc), **_within(printed, **dc)}:
+    combined = {**failure_details(text, reasons, **dc), **_within(printed, **dc)}
+    if details := dict(list(combined.items())[: max(0, dc.get("tests", PD.DETAIL_TESTS))]):
         ev["failed_details"] = details
     return {**ev, **errors}
 

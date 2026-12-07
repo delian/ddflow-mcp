@@ -112,7 +112,7 @@ class CiConfig:
     )
     line_chars: int = knob(
         240,
-        doc="How many characters of each failure-tail line, and of an ERROR's own reason, are kept (default 240, from 1 to 100000). A FAILED reason is kept whole.",
+        doc="How many characters of each failure-tail line are kept (default 240, from 1 to 100000), and so of an ERROR reason recovered from a tail's last line. A reason the summary line gives (FAILED or ERROR) is kept whole.",
         check=int_between(*CI_LINE_CHARS_RANGE),
     )
     workers: str = knob(
