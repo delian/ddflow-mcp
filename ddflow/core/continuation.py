@@ -43,7 +43,7 @@ class Inputs:
     #: The one item a ddflow-launched (managed) lane is scoped to ("" = not a managed lane: a
     #: user-run session keeps the plain behaviour). Such a lane is never offered other items.
     scope: str = ""
-    blocked: str = ""  #: a managed lane's recorded blocker (paused, blocked, parked, done), or ""
+    blocked: str = ""  #: a managed lane's recorded blocker (paused, blocked, parked) or ITS END (completed, abandoned), or ""
     final_sent: bool = False  #: the one final stop-and-report message was already sent
 
 
