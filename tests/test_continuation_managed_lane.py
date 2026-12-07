@@ -156,20 +156,20 @@ def test_a_blocker_of_another_item_does_not_block_this_lane():
 
 
 def test_lane_scope_maps_each_record_to_its_word_and_the_decision_acts_on_it():
+    #: record kind -> (word, action, final message?): stated here, not read from production
     want = {
-        "item.paused": "paused",
-        "item.blocked": "blocked",
-        "lane.parked": "parked",
-        "item.completed": "completed",
-        "item.abandoned": "abandoned",
+        "item.paused": ("paused", C.CONTINUE, True),
+        "item.blocked": ("blocked", C.CONTINUE, True),
+        "lane.parked": ("parked", C.CONTINUE, True),
+        "item.completed": ("completed", C.STOP, False),
+        "item.abandoned": ("abandoned", C.STOP, False),
     }
     launch = Event(
         "session.note", "X-1", {"text": 'lane.launched {"agent": "a"}', "source": "lane-launch"}
     )
-    for kind, word in want.items():
+    for kind, (word, action, final) in want.items():
         scope, blocked = CS.lane_scope([launch, Event(kind, "X-1", {}, agent="a")], "a")
         assert (scope, blocked) == ("X-1", word)
         d = C.decide(C.Inputs(mode="auto", scope=scope, blocked=blocked, ready=("Y-1",)))
         assert d.item == "" and "Y-1" not in d.prompt
-        ended = word in C.ENDED
-        assert (d.action, d.final) == ((C.STOP, False) if ended else (C.CONTINUE, True)), (kind, d)
+        assert (d.action, d.final) == (action, final), (kind, d)
