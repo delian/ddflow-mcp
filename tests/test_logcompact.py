@@ -462,3 +462,30 @@ def test_an_unreadable_archive_is_a_clean_refusal(tmp_path):
         raise AssertionError(
             "a missing archive must be a clean refusal, not a raw filesystem error"
         )
+
+
+def test_restore_can_resume_after_a_partial_shard_write(tmp_path, monkeypatch):
+    log = _log(tmp_path, 1200, 2)
+    before = _shards(tmp_path)
+    out = C.apply(log, older_than_s=-1e12, now=NOW)
+    archive = tmp_path / out["archive"]
+    real_write = C.fsio.atomic_write
+    calls = {"n": 0}
+
+    def fail_on_second_shard(path, data):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError("one injected second-shard failure")
+        real_write(path, data)
+
+    monkeypatch.setattr(C.fsio, "atomic_write", fail_on_second_shard)
+    try:
+        C.restore(log, archive)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("the injected second-shard write did not fail")
+    monkeypatch.undo()
+
+    C.restore(log, archive)
+    assert _shards(tmp_path) == before
