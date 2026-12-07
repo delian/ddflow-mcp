@@ -238,6 +238,7 @@ def test_no_parsed_cache_pauses_resumes_and_audits_once(repo):
 def test_absent_launch_history_still_routes_zero_allowance(repo, cfg):
     from ddflow.services.dispatch.actions import Rest, contract, mechanical_action
 
+    cfg.dispatch.actions_max = 1
     cfg.dispatch.launches_per_h = 0
     cfg.dispatch.act = {**cfg.dispatch.act, "refill": "auto"}
     refill = mechanical_action(cfg, "refill", item="READY", repo=repo)
