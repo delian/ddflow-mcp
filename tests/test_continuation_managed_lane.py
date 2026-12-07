@@ -225,7 +225,7 @@ def test_a_second_blocker_gets_its_own_final_message_after_the_lane_resumes(tmp_
     scope, blocked = CS.lane_scope(evs, "a")
     assert (scope, blocked) == ("X-1", "paused")
     assert C.decide(C.Inputs(mode="auto", scope=scope, blocked=blocked)).final
-    st = CS.SessionState(final=True)
+    st = CS.SessionState(final=True, final_gen=1)  # one launch, no unblock yet
     CS.save_state(tmp_path, "s", st)
     # still the same blocker: the latch holds, no second message
     assert CS._unlatch(tmp_path, "s", st, evs, "a").final is True
@@ -334,3 +334,14 @@ def test_a_latch_saved_before_the_generation_existed_errs_toward_one_more_report
     st = CS._unlatch(tmp_path, "s", CS.load_state(tmp_path, "s"), evs, me)
     # the second blocker is never swallowed: the lane is told once more rather than never
     assert st.final is False
+
+
+def test_a_relaunch_re_arms_the_final_latch(tmp_path):
+    """A resumed/relaunched lane (a second launch note) that blocks again before any stop hook
+    ran is told once more: the latch generation counts launches as well as unblocks."""
+    evs = [_note("a", "a"), _paused_by("a")]
+    st = CS.SessionState(final=True, final_gen=1)  # one launch, no unblock yet
+    CS.save_state(tmp_path, "s", st)
+    assert CS._unlatch(tmp_path, "s", st, evs, "a").final is True
+    evs += [_note("a", "a"), _paused_by("a")]
+    assert CS._unlatch(tmp_path, "s", st, evs, "a").final is False

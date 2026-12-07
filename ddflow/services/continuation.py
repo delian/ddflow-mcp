@@ -179,9 +179,10 @@ def _named(who: object, agent: str, event_agent: str) -> bool:
     return event_agent in ("", agent) or fits.fullmatch(event_agent) is None
 
 
-def _launch_of(events: Sequence[Event], agent: str) -> tuple[str, int]:
-    """(the item, the index) of ``agent``'s newest `lane.launched` note, ("", -1) when none."""
-    scope, at = "", -1
+def _launch_of(events: Sequence[Event], agent: str) -> tuple[str, int, int]:
+    """(the item, the index, how many) of ``agent``'s newest `lane.launched` note and the number
+    of its launch notes, ("", -1, 0) when none."""
+    scope, at, n = "", -1, 0
     for i, ev in enumerate(events):
         if ev.kind != "session.note" or ev.data.get("source") != "lane-launch":
             continue
@@ -193,8 +194,15 @@ def _launch_of(events: Sequence[Event], agent: str) -> tuple[str, int]:
         except (ValueError, AttributeError):
             who = None  # an unreadable body: the event's own agent may still name the lane
         if _named(who, agent, ev.agent):
-            scope, at = str(ev.data.get("item") or ev.subject or ""), i
-    return scope, at
+            scope, at, n = str(ev.data.get("item") or ev.subject or ""), i, n + 1
+    return scope, at, n
+
+
+def _unblocks(ev: Event, agent: str) -> bool:
+    """Whether ``ev`` lifts a blocker of the lane: an unblock, a resume or the lane's own re-claim."""
+    return ev.kind in ("item.unblocked", "lane.resumed") or (
+        ev.kind == "lease.acquired" and ev.agent == agent
+    )
 
 
 def _scan(events: Sequence[Event], agent: str) -> tuple[str, str, int]:
@@ -204,24 +212,24 @@ def _scan(events: Sequence[Event], agent: str) -> tuple[str, str, int]:
     after the launch, or "completed" once the item has ended. A pause/block/park that names no
     holder counts as the lane's own, by whoever recorded it: a controller parking the lane's item
     latches the lane on purpose (the item is stopped, so the lane reports rather than moves on);
-    one naming another holder is ignored. The third value counts the unblocks since the launch."""
-    scope, at = _launch_of(events, agent)
+    one naming another holder is ignored. The third is the latch generation: launches plus unblocks of the item, only ever growing."""
+    scope, at, launches = _launch_of(events, agent)
     if not scope:
         return "", "", 0
-    blocked, unblocks = "", 0
+    blocked = ""
+    # the generation only ever grows: every launch note and every unblock of the item adds one
+    gen = launches + sum(1 for ev in events if ev.subject == scope and _unblocks(ev, agent))
     for ev in events[at + 1 :]:
         if ev.subject != scope:
             continue
         if ev.kind in _ENDED:
-            return scope, _ENDED[ev.kind], unblocks
+            return scope, _ENDED[ev.kind], gen
         mine = ev.data.get("holder") in ("", None, agent) or ev.agent == agent
         if ev.kind in _BLOCKERS and mine:
             blocked = _BLOCKERS[ev.kind]
-        elif ev.kind in ("item.unblocked", "lane.resumed") or (
-            ev.kind == "lease.acquired" and ev.agent == agent
-        ):
-            blocked, unblocks = "", unblocks + 1
-    return scope, blocked, unblocks
+        elif _unblocks(ev, agent):
+            blocked = ""
+    return scope, blocked, gen
 
 
 def lane_scope(events: Sequence[Event], agent: str) -> tuple[str, str]:
