@@ -378,3 +378,24 @@ def test_an_empty_command_keeps_the_default_runner_narrowing(monkeypatch, tmp_pa
     scope = _reader_scope("", ["tests/test_docs.py"], monkeypatch, tmp_path)
     assert scope.scope == "selected", (scope.scope, scope.command)
     assert scope.command == "pytest -q tests/test_docs.py", scope.command
+
+
+def test_ci_scope_explains_a_mixed_suite_cannot_be_narrowed(monkeypatch, tmp_path):
+    """B6b447407d5/standards: refusing a mixed command does not mean pytest is absent."""
+    from ddflow.services import ci_scope as CS
+
+    monkeypatch.setattr(CS, "tests_entry", lambda *_: "pytest -q && go test ./...")
+    monkeypatch.setattr(CS, "changed_files", lambda *_: ["docs/guide.md"])
+    monkeypatch.setattr(
+        CS,
+        "select",
+        lambda *_a, **_k: Selection(
+            base="main",
+            changed=["docs/guide.md"],
+            tests=[Selected("tests/test_docs.py", "reads docs")],
+        ),
+    )
+    monkeypatch.setattr(CS, "always_tests", lambda *_: [])
+    got = CS.plan(Config(), tmp_path, "main", requested="selected")
+    assert got.scope == "full", got
+    assert "cannot narrow its tests safely" in got.why, got.why
