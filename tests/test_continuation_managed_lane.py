@@ -155,15 +155,21 @@ def test_a_blocker_of_another_item_does_not_block_this_lane():
     assert CS.lane_scope(evs, "a") == ("X-1", "")
 
 
-def test_lane_scope_only_yields_the_vocabulary_the_decision_knows():
-    names = {"paused", "blocked", "parked", "completed", "abandoned"}
-    for kind in ("item.paused", "item.blocked", "lane.parked", "item.completed", "item.abandoned"):
-        evs = [
-            Event(
-                "session.note",
-                "X-1",
-                {"text": 'lane.launched {"agent": "a"}', "source": "lane-launch"},
-            ),
-            Event(kind, "X-1", {}, agent="a"),
-        ]
-        assert CS.lane_scope(evs, "a")[1] in names
+def test_lane_scope_maps_each_record_to_its_word_and_the_decision_acts_on_it():
+    want = {
+        "item.paused": "paused",
+        "item.blocked": "blocked",
+        "lane.parked": "parked",
+        "item.completed": "completed",
+        "item.abandoned": "abandoned",
+    }
+    launch = Event(
+        "session.note", "X-1", {"text": 'lane.launched {"agent": "a"}', "source": "lane-launch"}
+    )
+    for kind, word in want.items():
+        scope, blocked = CS.lane_scope([launch, Event(kind, "X-1", {}, agent="a")], "a")
+        assert (scope, blocked) == ("X-1", word)
+        d = C.decide(C.Inputs(mode="auto", scope=scope, blocked=blocked, ready=("Y-1",)))
+        assert d.item == "" and "Y-1" not in d.prompt
+        ended = word in C.ENDED
+        assert (d.action, d.final) == ((C.STOP, False) if ended else (C.CONTINUE, True)), (kind, d)
