@@ -60,6 +60,7 @@ def test_apply_shrinks_the_log_and_restore_is_byte_identical(tmp_path):
     log = _log(tmp_path, 2500, 2)
     before = _shards(tmp_path)
     state = C.lease_state(log.read_all())
+    items = repr(fold(log.read_all(), strict=False).items)
     out = C.apply(log, older_than_s=-1e12, now=NOW)
     assert out["dropped"] > 0
     after = _shards(tmp_path)
@@ -67,10 +68,11 @@ def test_apply_shrinks_the_log_and_restore_is_byte_identical(tmp_path):
     log2 = EventLog(tmp_path)
     events = log2.read_all()
     assert len(events) == len(log.read_all()) and C.lease_state(events) == state
+    assert repr(fold(events, strict=False).items) == items  # the whole state, from the real output
     assert any("compacted" in e.data for e in events)
     assert all(e.id == e.compute_id() for e in events)  # verify still holds
     assert C.apply(log2, older_than_s=-1e12, now=NOW)["dropped"] == 0  # idempotent
-    C.restore(log2, tmp_path / out["archive"])
+    assert C.restore(log2, tmp_path / out["archive"])["restored"] == out["dropped"]
     assert _shards(tmp_path) == before
 
 
@@ -290,3 +292,46 @@ def test_an_entry_with_a_malformed_shard_or_line_is_refused(tmp_path):
         arch.write_text("\n".join([rows[0], _json.dumps(e), *rows[2:]]) + "\n")
         with pytest.raises(RuntimeError):
             C.restore(EventLog(tmp_path), arch)
+
+
+def test_restore_refuses_while_a_newer_compaction_is_unrestored(tmp_path):
+    log = _log(tmp_path, 2500, 2)
+    first = C.apply(log, older_than_s=-1e12, now=NOW)
+    elog = EventLog(tmp_path, "late")
+    elog.append("task.added", "T9", {"title": "t", "globs": ["z.py"]})
+    from ddflow.config import Config
+    from ddflow.services import leases as L
+
+    L.acquire(elog, Config.load(tmp_path), "T9", holder="late")
+    for at in (1.0, 2.0, 3.0, 4.0):
+        elog.append("lease.renewed", "T9", {"at": at, "holder": "late"})
+    second = C.apply(EventLog(tmp_path), older_than_s=-1e12, now=NOW)  # same second: "-2"
+    assert second["dropped"] > 0 and second["archive"] != first["archive"]
+    mid = _shards(tmp_path)
+    with pytest.raises(RuntimeError, match="newest archive first"):
+        C.restore(EventLog(tmp_path), tmp_path / first["archive"])
+    assert _shards(tmp_path) == mid
+    C.restore(EventLog(tmp_path), tmp_path / second["archive"])
+    C.restore(EventLog(tmp_path), tmp_path / first["archive"])
+
+
+def test_a_torn_utf8_tail_and_a_misplaced_entry_are_clean_refusals(tmp_path):
+    import json as _json
+
+    log = _log(tmp_path, 800, 1)
+    shard = next((tmp_path / ".ddflow" / "events").glob("*.jsonl"))
+    with shard.open("ab") as fh:
+        fh.write(b'{"kind":"x","note":"caf\xc3')
+    with pytest.raises(RuntimeError):
+        C.apply(EventLog(tmp_path), older_than_s=-1e12, now=NOW)
+    shard.write_bytes(shard.read_bytes()[: -len(b'{"kind":"x","note":"caf\xc3')])
+    out = C.apply(EventLog(tmp_path), older_than_s=-1e12, now=NOW)
+    arch = tmp_path / out["archive"]
+    rows = arch.read_text().splitlines()
+    for bad in ({"line": -1}, {"line": 10**9}, {"shard": "nope.jsonl"}):
+        e = _json.loads(rows[1])
+        e.update(bad)
+        arch.write_text("\n".join([rows[0], _json.dumps(e), *rows[2:]]) + "\n")
+        with pytest.raises(RuntimeError):
+            C.restore(EventLog(tmp_path), arch)
+    assert log

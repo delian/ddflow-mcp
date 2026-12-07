@@ -136,7 +136,10 @@ def _encode(lines: list[str]) -> str:
 def _shard_lines(log: EventLog) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for shard in log.shards():
-        text = shard.read_text(encoding="utf-8")
+        try:
+            text = shard.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as exc:  # a write torn inside a multi-byte character
+            raise RuntimeError(f"{shard.name} is not valid UTF-8 ({exc}); repair it first") from exc
         if text and not text.endswith("\n"):
             raise RuntimeError(f"{shard.name} ends in a torn line; repair it before compacting")
         out[shard.name] = text.split("\n")[:-1] if text else []  # not splitlines(): U+2028 is data
@@ -316,6 +319,12 @@ def _load_archive(archive: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         before = header["lines_before"]
         if not isinstance(before, dict) or not all(isinstance(v, int) for v in before.values()):
             raise RuntimeError("the archive header's lines_before is not a shard -> count map")
+        seen: set[tuple[str, int]] = set()
+        for e in entries:  # every entry sits at its own place inside a shard the header names
+            at = (e["shard"], e["line"])
+            if e["shard"] not in before or not 0 <= e["line"] < before[e["shard"]] or at in seen:
+                raise RuntimeError(f"archive entry {e['id']} has no place in its shard; refusing")
+            seen.add(at)
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise RuntimeError(f"{archive} is not a well-formed compaction archive: {exc!r}") from exc
     return header, entries
@@ -347,6 +356,17 @@ def _rebuild(
     return out, done
 
 
+def _unrestored_after(archive: Path) -> list[Path]:
+    """The archives beside ``archive`` that are newer and not yet restored, newest first."""
+
+    def order(p: Path) -> str:
+        return p.name.removesuffix(".jsonl")
+
+    mine = order(archive)
+    later = [p for p in archive.parent.glob(f"{ARCHIVE_PREFIX}*.jsonl") if order(p) > mine]
+    return sorted(later, key=order, reverse=True)
+
+
 def restore(log: EventLog, archive: Path) -> dict[str, Any]:
     """Put every shard back as it was before the compaction that wrote ``archive``.
 
@@ -354,6 +374,9 @@ def restore(log: EventLog, archive: Path) -> dict[str, Any]:
     refusal changes nothing; the archive is renamed `*.restored` afterwards, so a second run
     cannot insert the same lines again."""
     header, entries = _load_archive(archive)
+    newer = _unrestored_after(archive)
+    if newer:  # a later compaction was made on top of this one: it comes back first
+        raise RuntimeError(f"restore {newer[0].name} first (newest archive first); refusing")
     with log.transaction():
         lines = _shard_lines(log)
         rebuilt: dict[str, list[str]] = {}

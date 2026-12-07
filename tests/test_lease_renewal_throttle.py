@@ -157,3 +157,17 @@ def test_the_overlay_follows_a_state_kept_across_reads(repo, monkeypatch):
     assert L.renew(log, "T1", "holder")
     again = localize(st, log, clock["t"]).items["T1"].lease.renewed_at
     assert again == clock["t"] > first
+
+
+def test_the_written_renewal_stays_pinned_across_kept_heartbeats(repo, monkeypatch):
+    """`_written_at` is the record's renewal: later kept beats must not move the window start."""
+    log, clock = _beat(repo, monkeypatch, every_s=100, n=1)
+    st = fold(log.read_all(), strict=False)
+    lease = localize(st, log, clock["t"]).items["T1"].lease
+    written = getattr(lease, "_written_at", lease.renewed_at)
+    for _ in range(4):
+        clock["t"] += 100
+        assert L.renew(log, "T1", "holder")
+        lease = localize(st, log, clock["t"]).items["T1"].lease
+    assert lease.renewed_at == clock["t"]
+    assert getattr(lease, "_written_at", lease.renewed_at) == written
