@@ -286,6 +286,48 @@ def test_monitor_resume_auto_off_stays_operator_visible(repo):
     }
 
 
+def test_non_object_markers_and_empty_pause_defaults_are_safe(repo):
+    from ddflow.api import dispatch as api
+    from ddflow.api.dispatch_reservation import _pending_document, _pending_process
+    from ddflow.infra import fsio
+    from ddflow.infra.log import EventLog
+    from ddflow.services.dispatch.actions import is_paused
+
+    path = repo / "marker.json"
+    log = EventLog(repo, "controller")
+    for value in ("[]", "42", '"foreign"'):
+        fsio.atomic_write(path, value)
+        assert _pending_document(path)[0] is None
+        assert _pending_process(log, path, api._resident(log))[0] == "unknown"
+    assert is_paused([]) is False
+
+
+def test_proof_wait_fingerprint_and_resume_budget_are_bounded(repo, cfg):
+    from ddflow.api.dispatch_reservation import _proof_wait_stream
+    from ddflow.services.dispatch.actions import Rest, fingerprint, mechanical_action
+    from ddflow.services.dispatch.actions_common import _resume_policy
+
+    cfg.dispatch.resume_per_lane_h = 0
+    result = _proof_wait_stream(cfg, "controller", repo, reason="checkpoint unavailable")
+    assert result["state"] == "blocked"
+    assert result["fingerprint"] == fingerprint(result["actions"], result["peers"], "blocked", result["caps"])
+    assert result["tick_id"] == f"tick:{result['fingerprint']}"
+    cursor = _proof_wait_stream(
+        cfg, "controller", repo, reason="checkpoint unavailable", since=result["fingerprint"]
+    )
+    assert cursor["unchanged"] is True
+    assert cursor["actions"] == []
+
+    action = mechanical_action(cfg, "resume", item="WORK", why="paused work")
+    rest = Rest(resumes_remaining={"WORK": 0}, next_in_s=60)
+    resumed = _resume_policy(cfg, rest, action)
+    assert isinstance(resumed, dict)
+    assert resumed["mode"] == "ask"
+    assert resumed["owner"] == "operator"
+    assert resumed["blocker"]["kind"] == "resume_budget"
+    assert resumed["next_call"] == action["next_call"]
+
+
 def test_operator_routes_are_unique_shell_quoted_and_admission_safe(cfg):
     import shlex
 

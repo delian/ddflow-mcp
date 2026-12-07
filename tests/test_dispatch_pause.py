@@ -455,6 +455,12 @@ def test_growing_derived_markers_keep_valid_pause_and_done_evidence(repo):
         if event.kind == "dispatch.acted" and event.data.get("fingerprint") == fingerprint
     ]
     assert len(audits) == 1 and done.exists()
+    marker = api.FS.read_json(paused_path)
+    marker["proof"]["digests"] = {
+        name: "0" * len(value) for name, value in marker["proof"]["digests"].items()
+    }
+    api.FS.atomic_write(paused_path, json.dumps(marker))
+    assert api._pause_state(log) is None
 
 
 def test_large_stale_done_is_quarantined_then_audited_once(repo):
