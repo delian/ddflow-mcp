@@ -331,3 +331,9 @@ def test_fake_master_drains_twelve_proposed_items_and_integrates_their_pins(proj
             master.prepare(start["item"])
             master.enqueue(start["item"])
     _assert_completed(master, expected, holder, waiter)
+    settled = master.plan()
+    next_tick = master.plan(since=settled["fingerprint"])
+    assert settled["fingerprint"] == next_tick["fingerprint"]
+    assert settled["tick_id"] == next_tick["tick_id"]
+    assert next_tick["unchanged"] is True
+    assert next_tick["actions"] == []
