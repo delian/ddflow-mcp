@@ -122,6 +122,8 @@ def _contended(monkeypatch, lock, notice_s):
     real_sleep = time.sleep
 
     def sleeping(secs):
+        if threading.current_thread() is t:  # `time.sleep` is process-wide: only the waiter counts
+            return real_sleep(secs)
         sleeps.append(secs)
         release.set()
         t.join(10)
