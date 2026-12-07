@@ -366,53 +366,7 @@ def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch, tm
     locator = api._audit_locations(log)[fingerprint]
     assert locator["bytes"] > api._PENDING_MAX_BYTES
     assert api._audit_is_proven(log, fingerprint, locator) is True
-    checkpoints = []
-    import inspect
-
-    original_complete = api._complete_marker_locked
-    checkpoints.append((original_complete.__code__.co_filename, inspect.getsource(original_complete)))
-
-    def observed_complete(event_log, result_stream, done_path, pending_path, checkpoint):
-        result = original_complete(event_log, result_stream, done_path, pending_path, checkpoint)
-        checkpoints.append((checkpoint, result, result_stream.get("_audit_locator")))
-        return result
-
-    monkeypatch.setattr(api, "_complete_marker_locked", observed_complete)
-    bindings = []
-    original_binding = api._reservation_for_completion
-
-    def observed_binding(*args):
-        result = original_binding(*args)
-        bindings.append((args[1].get("_reservation_digest"), result))
-        return result
-
-    monkeypatch.setattr(api, "_reservation_for_completion", observed_binding)
-    proven = []
-    original_proven = api._audit_is_proven
-
-    def observed_proven(event_log, event_fingerprint, event_locator):
-        result = original_proven(event_log, event_fingerprint, event_locator)
-        proven.append((event_locator, result))
-        return result
-
-    monkeypatch.setattr(api, "_audit_is_proven", observed_proven)
-
-    import sys
-
-    calls = []
-
-    def trace_return(frame, event, value):
-        if frame.f_code.co_name == "_complete_marker_locked" and event == "return":
-            calls.append((frame.f_lineno, value, frame.f_locals.get("matches"), frame.f_locals.get("paused")))
-        return trace_return
-
-    previous_trace = sys.gettrace()
-    sys.settrace(trace_return)
-    try:
-        result = api._begin_tick(log, stream)
-    finally:
-        sys.settrace(previous_trace)
-    assert result == "done", (checkpoints, bindings, proven, calls)
+    assert api._begin_tick(log, stream) == "done"
     assert api._begin_tick(log, stream) == "done"
     audits = [
         event
