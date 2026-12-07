@@ -178,6 +178,45 @@ def _compacted_state(events: list[Event], p: Plan) -> dict[str, str]:
     return lease_state(kept)
 
 
+def _rewrites(
+    lines: dict[str, list[str]], events: list[Event], p: Plan, rel: str
+) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
+    """The archive entries and, per changed shard, its new lines: dropped lines leave, each run's
+    last renewal becomes its summary."""
+    by_id = {e.id or e.compute_id(): e for e in events}
+    entries: list[dict[str, Any]] = []
+    rewritten: dict[str, list[str]] = {}
+    raws_of_summary: dict[str, list[str]] = defaultdict(list)
+    runs = _runs_of(events, p)  # each dropped id -> the summary of its run
+    for name, shard_lines in lines.items():
+        for i, raw in enumerate(shard_lines):
+            rid = _id_of(raw)
+            if rid in p.drop:
+                entries.append({"shard": name, "line": i, "raw": raw, "id": rid})
+                raws_of_summary[runs[rid]].append(raw)
+    for name, shard_lines in lines.items():
+        keep: list[str] = []
+        changed = False
+        for i, raw in enumerate(shard_lines):
+            rid = _id_of(raw)
+            if rid in p.drop:
+                changed = True
+                continue
+            if rid in p.summarize:
+                changed = True
+                sha = _digest(raws_of_summary[rid])
+                new = summary_of(by_id[rid], p.summarize[rid], p.first_at[rid], rel, sha)
+                entries.append(
+                    {"shard": name, "line": i, "raw": raw, "id": rid, "summary_id": new.id}
+                )
+                keep.append(new.to_json())
+            else:
+                keep.append(raw)
+        if changed:
+            rewritten[name] = keep
+    return entries, rewritten
+
+
 def apply(
     log: EventLog, *, older_than_s: float = DEFAULT_OLDER_THAN_S, now: float | None = None
 ) -> dict[str, Any]:
@@ -202,38 +241,7 @@ def apply(
         while (log.root / rel).exists():  # never replace an earlier compaction's only copy
             n += 1
             rel = f"{ARCHIVE_DIR}/{ARCHIVE_PREFIX}{stamp}-{n}.jsonl"
-        by_id = {e.id or e.compute_id(): e for e in events}
-        entries: list[dict[str, Any]] = []
-        rewritten: dict[str, list[str]] = {}
-        raws_of_summary: dict[str, list[str]] = defaultdict(list)
-        # pass 1: dropped lines, per shard, in order; remember which summary each belongs to
-        runs = _runs_of(events, p)
-        for name, shard_lines in lines.items():
-            for i, raw in enumerate(shard_lines):
-                rid = _id_of(raw)
-                if rid in p.drop:
-                    entries.append({"shard": name, "line": i, "raw": raw, "id": rid})
-                    raws_of_summary[runs[rid]].append(raw)
-        for name, shard_lines in lines.items():
-            keep: list[str] = []
-            changed = False
-            for i, raw in enumerate(shard_lines):
-                rid = _id_of(raw)
-                if rid in p.drop:
-                    changed = True
-                    continue
-                if rid in p.summarize:
-                    changed = True
-                    sha = _digest(raws_of_summary[rid])
-                    new = summary_of(by_id[rid], p.summarize[rid], p.first_at[rid], rel, sha)
-                    entries.append(
-                        {"shard": name, "line": i, "raw": raw, "id": rid, "summary_id": new.id}
-                    )
-                    keep.append(new.to_json())
-                else:
-                    keep.append(raw)
-            if changed:
-                rewritten[name] = keep
+        entries, rewritten = _rewrites(lines, events, p, rel)
         header = {
             "kind": "compaction.archive",
             "version": 1,
