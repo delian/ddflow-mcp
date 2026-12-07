@@ -392,6 +392,14 @@ refused (exit 1) naming the gates that have findings when several do, and resolv
 gate that has a round (a gate whose findings blob is gone is named, not hidden). Over MCP,
 `ddflow_review_triage` without `finding`, `verdict` and `probe` lists them.
 
+**A running review says what it is doing** (B-review-gate-output-buffered). Each line is flushed as it
+happens and names the reviewer: `  [kimi] chunk 2/5 (a.py): reviewed, 3 finding(s), 412s`, the lost states
+`truncated` (the reviewer spent its tokens reasoning), `quota` (its account wall) and `timeout`, or plain
+`NOT reviewed`, and every minute `  [kimi] ... waiting on 2 of 5 chunk(s) (3, 4), ...`. The same lines
+land in the detached job log (`.ddflow/local/jobs/<item>-<stamp>.log`), so a stalled reviewer can be
+shed early; `ddflow.api.review_status.status(repo, item)` reads them back (each reviewer's last chunk
+states, the run state, the log tail; exit 2 when no detached log exists). No new knob.
+
 **The review-round budget (`[review]`).** A shipped default in every project, with no
 configuration: a gate (`rubber_duck`, `critic`) gets **2 review rounds** per item, full and
 delta alike (decision D-gate-economy 2: a delta after the cap was the way around it), then a
