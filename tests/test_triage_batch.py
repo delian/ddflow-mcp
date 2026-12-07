@@ -97,3 +97,23 @@ def test_cli_batch_refuses_the_single_verdict_replace_flag(repo, tmp_path):
     assert code != 0
     assert "replace" in out + err
     assert _triaged(repo) == []
+
+
+def test_batch_refuses_wrong_typed_entries_before_recording_anything(repo):
+    _setup_two_gates(repo)
+    for bad in (
+        {"finding": [], "verdict": "confirmed", "probe": "abc1234"},
+        {**_entries()[1], "replace": "false"},
+    ):
+        out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[_entries()[0], bad])
+        assert out.exit != OK
+        assert _triaged(repo) == []
+
+
+def test_batch_over_the_cap_is_refused(repo):
+    _setup_two_gates(repo)
+    many = [_entries()[0]] * (api.triaging_batch.MAX_BATCH + 1)
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=many)
+    assert out.exit != OK
+    assert "cap" in out.reason + out.data.get("text", "")
+    assert _triaged(repo) == []

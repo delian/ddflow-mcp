@@ -10,17 +10,23 @@ from typing import Any
 from ...core import outcome as O
 from .triaging import triage
 
+#: One call does one serial `triage` per entry; a cap keeps the cost bounded (r-feature-universal-design).
+MAX_BATCH = 100
+
 
 def _batch_entry_problem(n: int, e: Any) -> str:
     """Why batch entry ``n`` is not {finding, verdict, probe[, replace]}, or ""."""
     if not isinstance(e, dict):
         return f"entry {n} is not an object with finding, verdict and probe"
-    if e.get("finding") in (None, "", 0):
+    finding = e.get("finding")
+    if isinstance(finding, bool) or not isinstance(finding, (int, str)) or finding in ("", 0):
         return f"entry {n} names no finding (a number or a digest prefix)"
     if e.get("verdict") not in ("refuted", "confirmed"):
         return f"entry {n} ({e['finding']}) has no verdict: refuted or confirmed"
     if not isinstance(e.get("probe"), str) or not e["probe"].strip():
         return f"entry {n} ({e['finding']}) has no probe"
+    if not isinstance(e.get("replace", False), bool):
+        return f"entry {n} ({e['finding']}) has a replace that is not true or false"
     return ""
 
 
@@ -38,8 +44,17 @@ def triage_batch(
     process makes N verdicts, each through `triage` (so every refusal, settlement and mirror
     rule is the single-verdict one). A malformed batch is refused before anything is recorded;
     a verdict `triage` refuses is named on its own line, the others stay recorded, and the call
-    fails when any was refused -- never a silent drop."""
+    fails when any was refused -- never a silent drop.
+
+    Ports and adapters: no new port. This service-layer function reuses `triage` (the api
+    service over the event-log store port, `_load`/`EventLog`); the surface command
+    `review triage --batch` is the only adapter and does the file read, JSON decode and printing.
+    It shares only the process: each entry still folds the log once (measured about 3x cheaper
+    than a process per verdict); a log fold that is incremental across entries is a separate fix."""
     rows = list(entries or [])
+    if len(rows) > MAX_BATCH:
+        why = f"{len(rows)} entries is over the batch cap of {MAX_BATCH}: split the file"
+        return O.failed("review.triage", why, id=item, gate=gate, text=why)
     if not rows:
         return O.failed("review.triage", "the batch holds no entries", id=item, text="empty batch")
     for n, e in enumerate(rows, 1):
@@ -55,7 +70,7 @@ def triage_batch(
             finding=e["finding"],
             verdict=e["verdict"],
             probe=e["probe"],
-            replace=bool(e.get("replace", False)),
+            replace=e.get("replace", False),
             agent=agent,
         )
         said = out.data.get("text") or out.reason
