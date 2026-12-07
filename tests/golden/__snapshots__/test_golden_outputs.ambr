@@ -1106,6 +1106,39 @@
           How many characters of the END of a ci run's output are printed after a
           failure and recorded as its `output_tail` (default 4000, from 100 to
           200000). The whole output is in the `keep_log` file.
+      ci.detail_lines = 100   [default]
+          The most message lines of one failing test's failure section a gate keeps as
+          `failed_details` (default 100, from 0 to 10000; 0 keeps none). A longer
+          section is not kept at all, since a partial offender list would read as
+          fewer offenders. They stand in for a failure reason pytest CUT, so the
+          baseline-red comparison can still tell an improvement from a new offender
+          (B17ded97c5f).
+      ci.detail_chars = 300   [default]
+          The longest single line of a failure section a gate keeps as
+          `failed_details` (default 300, from 0 to 100000): a section holding a longer
+          line is not kept. See `detail_lines`.
+      ci.detail_tests = 10   [default]
+          How many failing tests of one run keep `failed_details` (default 10, from 0
+          to 1000; 0 keeps none). See `detail_lines`.
+      ci.details_max_chars = 200000   [default]
+          The most characters of the `ddflow-ci-details` line a `ddflow ci run` prints
+          for the gate that records its output (default 200000, from 0 to 50000000; 0
+          prints none). Past it the gate keeps the cut reasons, which compare
+          conservatively (B3747ef9738).
+      ci.max_failed_tests = 50   [default]
+          How many failing test ids (FAILED and ERROR each) a gate lists in its
+          evidence (default 50, from 1 to 100000); the rest are counted as
+          `failed_tests_more`. The whole list of a run is in the gate's blob.
+      ci.max_tails = 10   [default]
+          How many failure sections' tails a gate keeps as `failure_tails` (default
+          10, from 0 to 10000).
+      ci.tail_lines = 12   [default]
+          How many of the last lines of each failure section are kept in its
+          `failure_tails` entry (default 12, from 1 to 10000).
+      ci.line_chars = 240   [default]
+          How many characters of each failure-tail line are kept (default 240, from 1
+          to 100000), and so of an ERROR reason recovered from a tail's last line. A
+          reason the summary line gives (FAILED or ERROR) is kept whole.
       ci.workers = 'auto'   [default]
           The pytest-xdist worker count that replaces `{workers}` in the gate commands
           and in `ddflow tests` output: `auto` (default) computes it when the tests
@@ -1634,6 +1667,13 @@
           project's own scripts: `[project.scripts]` in pyproject.toml and `bin` in
           package.json. A command that cannot run (missing, timing out) is a note,
           never a pass.
+      docs.view_stale_s = 604800   [default]
+          `ddflow doctor` notes a generated view (`docs/ddflow/QUEUE.md`, LESSONS.md,
+          LESSONS-SUMMARY.md, RESEARCH.md) that no longer matches what the event log
+          renders AND was rendered more than this many seconds before now (default
+          604800, seven days), judged by the `as-of` time in the view's first line. A
+          view with no such stamp (written before stamps) that differs is noted at
+          once. Run `ddflow render` to regenerate it. 0 turns the note off.
       docs.command_timeout_s = 20   [default]
           Seconds one `--help` walk step, one count command or the `lint_command` may
           run before the check records it as not run (a note) instead of waiting.

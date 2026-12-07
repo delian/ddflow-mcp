@@ -24,6 +24,7 @@ import json
 import os
 import re
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from ..core import clock
 from ..infra import fsio
 from .ci_marker import parse_details
 from .redact_report import redact_secrets
+from .testrunner import pytest_details as PD
 from .testrunner.pytest_details import failure_details
 from .testrunner.pytest_failures import pytest_failures
 from .testrunner.readers import other_failures
@@ -75,15 +77,35 @@ def failed_tests(text: str) -> list[dict[str, str]]:
     return rows
 
 
-def failure_tails(text: str) -> list[dict[str, str]]:
+@dataclass(frozen=True)
+class Caps:
+    """How much failure evidence is kept: the `[ci]` `max_failed_tests`, `max_tails`, `tail_lines`
+    and `line_chars` knobs, defaulting to the constants above."""
+
+    failed_tests: int = MAX_FAILED_TESTS
+    tails: int = MAX_TAILS
+    tail_lines: int = TAIL_LINES
+    line_chars: int = LINE_CHARS
+
+
+def caps_of(cfg: Config | None) -> Caps:
+    """`Caps` from ``cfg``'s `[ci]` knobs (the defaults without one)."""
+    if cfg is None:
+        return Caps()
+    ci = cfg.ci
+    return Caps(ci.max_failed_tests, ci.max_tails, ci.tail_lines, ci.line_chars)
+
+
+def failure_tails(text: str, caps: Caps = Caps()) -> list[dict[str, str]]:
     """``[{"test", "tail"}]``: the last lines of each failure section, capped."""
     tails: list[dict[str, str]] = []
     name: str | None = None
     body: list[str] = []
 
     def close() -> None:
-        if name is not None and len(tails) < MAX_TAILS:
-            lines = [ln[:LINE_CHARS] for ln in body if ln.strip()][-TAIL_LINES:]
+        if name is not None and len(tails) < caps.tails:
+            lines = [ln[: caps.line_chars] for ln in body if ln.strip()]
+            lines = lines[max(0, len(lines) - caps.tail_lines) :]
             tails.append({"test": name, "tail": "\n".join(lines)[-TAIL_CHARS:]})
 
     in_block = False
@@ -105,23 +127,25 @@ def failure_tails(text: str) -> list[dict[str, str]]:
     return tails
 
 
-def failure_evidence(text: str) -> dict[str, Any]:
-    """The evidence a gate keeps about the tests that failed in ``text`` ({} when none)."""
+def failure_evidence(text: str, cfg: Config | None = None) -> dict[str, Any]:
+    """The evidence a gate keeps about the tests that failed in ``text`` ({} when none).
+    ``cfg`` sets the caps on the whole failure lines (`[ci].detail_*`); without it the defaults."""
     found = failed_tests(text)
     if not found:
         return {}
-    tails = failure_tails(text)
+    caps = caps_of(cfg)
+    tails = failure_tails(text, caps)
     everyone = list(dict.fromkeys(f["id"] for f in found))
     failing = list(dict.fromkeys(f["id"] for f in found if f["kind"] == "FAILED"))
     erring = list(dict.fromkeys(f["id"] for f in found if f["kind"] == "ERROR"))
     # Errors keep a budget of their own: a run with many failures must not lose its error.
-    ids = list(dict.fromkeys(failing[:MAX_FAILED_TESTS] + erring[:MAX_FAILED_TESTS]))
+    ids = list(dict.fromkeys(failing[: caps.failed_tests] + erring[: caps.failed_tests]))
     kept = [f for f in found if f["id"] in set(ids)]
     ev: dict[str, Any] = {"failed_tests": ids}
     if len(everyone) > len(ids):
         ev["failed_tests_more"] = len(everyone) - len(ids)
     reasons: dict[str, str] = {}
-    errors = _error_fields(kept, tails, reasons)
+    errors = _error_fields(kept, tails, reasons, caps.line_chars)
     if reasons:
         ev["failed_reasons"] = reasons
     if tails:
@@ -129,14 +153,45 @@ def failure_evidence(text: str) -> dict[str, Any]:
     # The whole lines of a reason pytest cut (B17ded97c5f): read from the sections of ``text``,
     # and the details line a `ddflow ci run` printed wins, since its own output keeps only capped
     # tails (B3747ef9738).
+    dc = _detail_caps(cfg)
     printed = {i: v for i, v in parse_details(text).items() if i in reasons}
-    if details := {**failure_details(text, reasons), **printed}:
+    kept = _within(
+        printed, **dc
+    )  # a printed line wins (and is cut last): its run kept only capped tails
+    combined = {
+        **kept,
+        **{k: v for k, v in failure_details(text, reasons, **dc).items() if k not in kept},
+    }
+    if details := dict(list(combined.items())[: max(0, dc.get("tests", PD.DETAIL_TESTS))]):
         ev["failed_details"] = details
     return {**ev, **errors}
 
 
+def _within(
+    printed: dict[str, list[str]],
+    lines: int = PD.DETAIL_LINES,
+    chars: int = PD.DETAIL_CHARS,
+    tests: int = PD.DETAIL_TESTS,
+) -> dict[str, list[str]]:
+    """The details a `ci run` printed that fit the same caps as those read from the output: at most
+    ``tests`` ids, each within ``lines`` lines of ``chars`` characters (never a part of one)."""
+    fit = {i: v for i, v in printed.items() if len(v) <= lines and all(len(x) <= chars for x in v)}
+    return dict(list(fit.items())[: max(0, tests)])
+
+
+def _detail_caps(cfg: Config | None) -> dict[str, int]:
+    """`failure_details`'s caps from ``cfg``'s `[ci]` knobs ({} for the defaults)."""
+    if cfg is None:
+        return {}
+    ci = cfg.ci
+    return {"lines": ci.detail_lines, "chars": ci.detail_chars, "tests": ci.detail_tests}
+
+
 def _error_fields(
-    kept: list[dict[str, str]], tails: list[dict[str, str]], reasons: dict[str, str]
+    kept: list[dict[str, str]],
+    tails: list[dict[str, str]],
+    reasons: dict[str, str],
+    line_chars: int = LINE_CHARS,
 ) -> dict[str, Any]:
     """The `errored_*` evidence for the ERROR rows of ``kept``; fills ``reasons`` (failed_reasons)
     for every row: a FAILED row's own reason, else the section's last `E` line. A test that
@@ -146,7 +201,7 @@ def _error_fields(
     for f in kept:
         is_error = f["kind"] == "ERROR"
         section = _section_of(f["id"], tails, error=is_error)
-        why = f["why"] or (_last_error_line(section[1]) if section else "")
+        why = f["why"] or (_last_error_line(section[1], line_chars) if section else "")
         if is_error:
             # Kept WHOLE, as a FAILED reason is: the baseline signature stored beside it is marked
             # WHOLE on that premise, so a capped ERROR reason (an errored cause past LINE_CHARS)
@@ -195,10 +250,10 @@ def _section_of(
     return None
 
 
-def _last_error_line(tail: str) -> str:
+def _last_error_line(tail: str, line_chars: int = LINE_CHARS) -> str:
     """The last `E   message` line of a failure section, without its marker."""
     lines = [ln[1:].strip() for ln in tail.splitlines() if ln.startswith("E ")]
-    return lines[-1][:LINE_CHARS] if lines else ""
+    return lines[-1][:line_chars] if lines else ""
 
 
 def _fixture_of(tail: str) -> str:
