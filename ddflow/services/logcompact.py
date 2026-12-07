@@ -374,10 +374,10 @@ def restore(log: EventLog, archive: Path) -> dict[str, Any]:
     refusal changes nothing; the archive is renamed `*.restored` afterwards, so a second run
     cannot insert the same lines again."""
     header, entries = _load_archive(archive)
-    newer = _unrestored_after(archive)
-    if newer:  # a later compaction was made on top of this one: it comes back first
-        raise RuntimeError(f"restore {newer[0].name} first (newest archive first); refusing")
     with log.transaction():
+        newer = _unrestored_after(archive)
+        if newer:  # a later compaction was made on top of this one: it comes back first
+            raise RuntimeError(f"restore {newer[0].name} first (newest archive first); refusing")
         lines = _shard_lines(log)
         rebuilt: dict[str, list[str]] = {}
         done = 0

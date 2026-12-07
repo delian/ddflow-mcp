@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import threading
 from pathlib import Path
 
 import pytest
@@ -335,3 +337,63 @@ def test_a_torn_utf8_tail_and_a_misplaced_entry_are_clean_refusals(tmp_path):
         with pytest.raises(RuntimeError):
             C.restore(EventLog(tmp_path), arch)
     assert log
+
+
+def test_restore_checks_for_a_newer_compaction_inside_the_log_transaction(tmp_path, monkeypatch):
+    """A compaction that lands while restore waits for the log lock must win the ordering."""
+    log = _log(tmp_path, 2500, 2)
+    before = _shards(tmp_path)
+    cut = {"ts": sorted(e.ts for e in log.read_all() if e.kind == "lease.renewed")[750]}
+    monkeypatch.setattr(C, "_iso_cutoff", lambda *_a: cut["ts"])
+    first = C.apply(log, now=NOW)
+    assert first["dropped"] > 0
+    cut["ts"] = "9999"
+    real_transaction = log.transaction
+    entered_transaction = threading.Event()
+    observed_lock_state = []
+    original_guard = C._unrestored_after
+
+    def observe_guard(archive):
+        observed_lock_state.append(entered_transaction.is_set())
+        return original_guard(archive)
+
+    monkeypatch.setattr(C, "_unrestored_after", observe_guard)
+    waiting = threading.Event()
+    acquire = threading.Event()
+
+    @contextlib.contextmanager
+    def deferred_transaction():
+        waiting.set()  # the newer compaction can legally land before the log lock is ours
+        assert acquire.wait(timeout=5), "timed out before test releases restore"
+        with real_transaction():
+            entered_transaction.set()
+            yield
+
+    result = []
+
+    def older_restore():
+        monkeypatch.setattr(log, "transaction", deferred_transaction)
+        try:
+            result.append(C.restore(log, tmp_path / first["archive"]))
+        except RuntimeError as exc:
+            result.append(exc)
+
+    worker = threading.Thread(target=older_restore)
+    worker.start()
+    try:
+        assert waiting.wait(timeout=5), "restore never reached the transaction boundary"
+        second = C.apply(EventLog(tmp_path), now=NOW + 1)
+        assert second["dropped"] > 0
+        mid = _shards(tmp_path)
+    finally:
+        acquire.set()
+        worker.join(timeout=5)
+    assert not worker.is_alive(), "restore did not finish after releasing the transaction"
+    assert observed_lock_state[0] is True, "the newer-archive check ran before locking the log"
+    assert isinstance(result[0], RuntimeError), result
+    assert "newest archive first" in str(result[0])
+    assert _shards(tmp_path) == mid
+
+    C.restore(EventLog(tmp_path), tmp_path / second["archive"])
+    C.restore(EventLog(tmp_path), tmp_path / first["archive"])
+    assert _shards(tmp_path) == before
