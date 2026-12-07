@@ -86,3 +86,14 @@ def test_the_local_window_never_exceeds_a_third_of_the_ttl():
     assert local_window(c) == 40  # falls back to the pre-throttle window
     c.lease.renew_log_min_s = 0
     assert local_window(c) == 0  # every heartbeat is written
+
+
+def test_the_local_window_keeps_the_write_hook_snapshot_fresh():
+    from ddflow.services.logcoalesce import local_window
+
+    c = Config()
+    c.lease.ttl_s, c.lease.renew_log_local_s = 1800, 600
+    c.locks.snapshot_max_age_s = 300
+    assert local_window(c) == 150
+    c.locks.snapshot = False
+    assert local_window(c) == 600

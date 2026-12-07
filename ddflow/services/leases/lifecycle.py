@@ -17,10 +17,10 @@ from ...core.globs import inside as _inside
 from ...core.model import Item, Lease, State
 from ...core.schedule import capacities, resource_shortfall
 from ...infra.log import EventLog
+from .. import leaseclock as _clock
 from .. import leases as _leases
 from .. import parking as PK
 from .. import waiting as WG
-from .. import leaseclock as _clock
 from ..leaseclock import foreign
 from ..logcoalesce import local_window, quiet_renewal, renew_window  # noqa: F401  (re-exported)
 from .common import _assert_scope, _clash_text, _clone_field, _fold, glob_clash

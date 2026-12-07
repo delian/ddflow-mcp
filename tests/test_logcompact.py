@@ -157,3 +157,16 @@ def test_two_compactions_in_one_second_keep_both_archives(tmp_path):
     second = C.apply(EventLog(tmp_path), older_than_s=-1e12, now=NOW)
     assert second["dropped"] > 0 and second["archive"] != first["archive"]
     assert (tmp_path / first["archive"]).exists() and (tmp_path / second["archive"]).exists()
+
+
+def test_restore_after_an_apply_that_died_between_shards(tmp_path):
+    log = _log(tmp_path, 2500, 2)
+    before = _shards(tmp_path)
+    out = C.apply(log, older_than_s=-1e12, now=NOW)
+    after = _shards(tmp_path)
+    changed = [n for n in after if after[n] != before[n]]
+    assert len(changed) >= 2
+    # one shard is back to its original bytes, as if the process died before rewriting it
+    (tmp_path / ".ddflow" / "events" / changed[0]).write_bytes(before[changed[0]])
+    C.restore(EventLog(tmp_path), tmp_path / out["archive"])
+    assert _shards(tmp_path) == before

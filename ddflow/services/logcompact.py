@@ -300,6 +300,9 @@ def restore(log: EventLog, archive: Path) -> dict[str, Any]:
             if name not in lines:  # a shard this log has; never a path the archive names
                 raise RuntimeError(f"{name} is not a shard of this log; refusing")
             mine = {e["line"]: e for e in entries if e["shard"] == name}
+            present = {_id_of(x) for x in lines[name]}
+            if any(e["id"] in present for e in mine.values()):
+                continue  # an interrupted `apply` never rewrote this shard: it is original
             cur = iter(lines.get(name, []))
             out: list[str] = []
             for i in range(before):

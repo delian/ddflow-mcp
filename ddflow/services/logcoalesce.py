@@ -31,12 +31,19 @@ def renew_window(cfg: Any) -> int:
 def local_window(cfg: Any) -> int:
     """The window when the heartbeat is ALSO kept in the local liveness file
     (`leaseclock.note_live`): `renew_log_local_s`, never wider than a third of `ttl_s` (a reader
-    without the file times the lease from the last written renewal and keeps >= 2/3 of the TTL).
+    without the file times the lease from the last written renewal and keeps >= 2/3 of the TTL;
+    and half of `[locks].snapshot_max_age_s`, so the write hook's lease snapshot, which only lease
+    events refresh, stays fresh).
     0 falls back to `renew_window`."""
     lease = cfg.lease
     if int(lease.renew_log_min_s) <= 0:
         return 0  # `renew_log_min_s = 0` writes every heartbeat, whatever the local window
     wide = min(int(lease.renew_log_local_s), int(lease.ttl_s) // 3)
+    locks = getattr(cfg, "locks", None)
+    if locks is not None and locks.snapshot and int(locks.snapshot_max_age_s) > 0:
+        # The write hook's lease snapshot is rewritten only by lease EVENTS: it must not go
+        # stale (`[locks].snapshot_max_age_s`) between two written renewals.
+        wide = min(wide, int(locks.snapshot_max_age_s) // 2)
     return wide if wide > 0 else renew_window(cfg)
 
 
