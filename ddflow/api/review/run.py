@@ -15,9 +15,9 @@ from ...services import prompts as P
 from ...services import review as RV
 from ...services import review_exclude as REX
 from ...services import review_manifest as RM
-from ...services.review import retry as RT
 from ...services.gates import running as RUN
 from ...services.gates.rounds import delta_rounds as _delta_rounds
+from ...services.review import retry as RT
 from ...services.review.snapshot import _capture_review_edits, _reviewer_snapshot
 from .._base import _load
 from ..lifecycle.author import _author_model
@@ -282,6 +282,26 @@ def _ready_reviewers(selected, st, gate: str, cfg, say) -> tuple[list[RV.Reviewe
     return revs, ""
 
 
+def _keep_for(keeps: dict, files, repo: Path, item: str, gate: str, name: str):
+    """The reply file a whole-diff run of reviewer `name` keeps (None for a retry of
+    chosen files), registered in `keeps`."""
+    if files:
+        return None
+    keeps[name] = _ReplyFile(repo, item, gate, name)
+    return keeps[name]
+
+
+def _teller(transcript: list[str], on_progress: Callable[[str], None] | None):
+    """A `say` that records each line in `transcript` and forwards it to `on_progress`."""
+
+    def say(line: str) -> None:
+        transcript.append(line)
+        if on_progress:
+            on_progress(line)
+
+    return say
+
+
 def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | the item's tree, and called_from says where the caller stands
     repo: Path,
     *,
@@ -336,10 +356,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     # deliveries, rather than a second rendering of the same run.
     transcript: list[str] = []
 
-    def say(line: str) -> None:
-        transcript.append(line)
-        if on_progress:
-            on_progress(line)
+    say = _teller(transcript, on_progress)
 
     log, cfg, st = _load(repo, agent)
     gates = GD.load_gates(repo, cfg)
@@ -461,9 +478,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
 
     def one(r, files=None):
         sent = RT.files_diff(diff, files) if files else diff
-        keep = None if files else _ReplyFile(repo, item, gate, r.name)
-        if keep is not None:
-            keeps[r.name] = keep
+        keep = _keep_for(keeps, files, repo, item, gate, r.name)
         say(f"→ {r.name} ({r.resolved_family()}) reviewing {len(sent)} chars from {how}")
         return _run_in_review_tree(
             r,
