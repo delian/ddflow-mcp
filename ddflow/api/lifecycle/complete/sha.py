@@ -4,8 +4,35 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ....core import outcome as O
 from ....infra import worktree as W
 from ....services import verify_shas as VS
+
+
+def _invalid_sha_outcome(item: str, error: str, check: bool) -> O.Outcome:
+    """Return the preview or refusal for an invalid explicit completion SHA (B6a15a8dd00)."""
+    if check:
+        return O.failed(
+            "item.checked",
+            error,
+            id=item,
+            check_only=True,
+            may_complete=False,
+            blockers=[error],
+            hard=[],
+            unmet_gates=[],
+            coverage_gaps=[],
+            coverage_note="",
+            warnings=[],
+            independence="",
+        )
+    return O.refused(
+        "item.completed",
+        f"{error}; no completion was recorded. A wrong completion SHA already on "
+        f"record can be corrected with `ddflow correct {item} --field sha --text SHA "
+        "--reason WHY`.",
+        id=item,
+    )
 
 
 def _same_recorded_landing(repo: Path, it, candidate: str, resolved: str) -> bool:

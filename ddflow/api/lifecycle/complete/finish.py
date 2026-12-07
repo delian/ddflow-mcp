@@ -45,7 +45,7 @@ from .approval import (
 from .checks import _failed_review, _na_map, _phase_suite, _refuted_extra, _umbrella_children
 from .closing import _close_arg_refusal, _close_bugs, _phase_end_self_assessment
 from .dispose import _dispose
-from .sha import _validated_completion_sha
+from .sha import _invalid_sha_outcome, _validated_completion_sha
 
 
 def _closing_tail(hard: bool, agent: str, it, gates: list[str], cfg=None) -> str:
@@ -181,28 +181,7 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
         return bad
     validated_sha, sha_error, sha_warning = _validated_completion_sha(repo, it, sha)
     if sha_error:
-        if check:
-            return O.failed(
-                "item.checked",
-                sha_error,
-                id=item,
-                check_only=True,
-                may_complete=False,
-                blockers=[sha_error],
-                hard=[],
-                unmet_gates=[],
-                coverage_gaps=[],
-                coverage_note="",
-                warnings=[],
-                independence="",
-            )
-        return O.refused(
-            "item.completed",
-            f"{sha_error}; no completion was recorded. A wrong completion SHA already on "
-            f"record can be corrected with `ddflow correct {item} --field sha --text SHA "
-            "--reason WHY`.",
-            id=item,
-        )
+        return _invalid_sha_outcome(item, sha_error, check)
     if validated_sha:
         sha = validated_sha
 

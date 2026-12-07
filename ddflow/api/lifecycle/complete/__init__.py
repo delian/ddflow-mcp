@@ -50,6 +50,7 @@ _SUBMODULE_OF = {
     "_closing_tail": "finish",
     "_check_report": "finish",
     "_final_report_note": "finish",
+    "_invalid_sha_outcome": "sha",
     "_same_recorded_landing": "sha",
     "_validated_completion_sha": "sha",
     "block": "queue_ops",
