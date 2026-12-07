@@ -274,7 +274,8 @@ def test_claim_marker_reads_and_stats_are_driven_by_fsio_fakes(tmp_path, monkeyp
     assert removed == [repo / ".ddflow" / "local" / DR.RUN_MARKER]
 
 
-def test_alive_detects_disappearance_between_stat_and_pid_probe(monkeypatch):
+@pytest.mark.parametrize("stat_result", [None, ("", [])])
+def test_alive_detects_disappearance_between_stat_and_pid_probe(monkeypatch, stat_result):
     """R6bd8dc9e7b: a process that vanishes before its /proc read is not alive."""
     from ddflow.adapters import proc
 
@@ -283,6 +284,7 @@ def test_alive_detects_disappearance_between_stat_and_pid_probe(monkeypatch):
     def disappeared(pid):
         nonlocal running
         running = False  # the process vanished before its /proc record could be read
+        return stat_result
 
     monkeypatch.setattr(proc, "_process_stat_parts", disappeared)
     monkeypatch.setattr(proc, "pid_exists", lambda pid: running)

@@ -132,7 +132,7 @@ def alive(pid: int) -> bool:
     """Whether pid names a live process rather than a zombie or an absent process."""
     # Read first: kill(0) first leaves a window where an exited process reads as alive (R6bd8dc9e7b).
     parts = _process_stat_parts(pid)
-    if parts is None:
+    if parts is None or not parts[1]:
         return pid_exists(pid)  # no readable /proc: preserve the non-/proc liveness fallback
     return parts[1][0] != "Z"
 
