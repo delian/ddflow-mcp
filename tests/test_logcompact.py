@@ -269,6 +269,7 @@ def test_a_line_holding_a_unicode_line_separator_survives_apply_and_restore(tmp_
     shard.write_text("\n".join(lines) + "\n", encoding="utf-8")
     before = _shards(tmp_path)
     out = C.apply(EventLog(tmp_path), older_than_s=-1e12, now=NOW)
+    assert out["dropped"] > 0 and _shards(tmp_path) != before  # the shard really was rewritten
     C.restore(EventLog(tmp_path), tmp_path / out["archive"])
     assert _shards(tmp_path) == before
     assert "\u2028" in next((tmp_path / ".ddflow" / "events").glob("*.jsonl")).read_text(
