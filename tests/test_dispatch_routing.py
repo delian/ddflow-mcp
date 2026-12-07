@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from test_dispatch_launch import fake  # noqa: F401,F811 - fixture registration
+from test_dispatch_launch import fake  # noqa: F401 - fixture registration
 
 
 def test_unchanged_cursor_accounts_for_all_omitted_actions(repo, cfg, monkeypatch):
@@ -278,10 +278,10 @@ def test_monitor_resume_auto_off_stays_operator_visible(repo):
     assert action["state"] == "waiting_operator"
     assert action["blocker"]["kind"] == "auto_resume_off"
     assert action["next_call"] == {
-        "cli": f"ddflow resume WORK --agent controller --repo {repo}",
+        "cli": f"ddflow dispatch --item WORK --agent controller --repo {repo}",
         "mcp": {
-            "tool": "ddflow_resume",
-            "arguments": {"id": "WORK", "as_agent": "controller"},
+            "tool": "ddflow_dispatch",
+            "arguments": {"item": "WORK", "as_agent": "controller"},
         },
     }
 

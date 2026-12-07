@@ -761,6 +761,16 @@ def _result(
     rest: Rest,
     state: str = "",
 ) -> dict[str, Any]:
+    # Monitor/compositor layers may re-evaluate an action verb after ownership is
+    # decided. Never let that relabel a person-owned question as automatic work.
+    actions = [
+        {**action, "mode": "ask"}
+        if action.get("mode") == "auto"
+        and action.get("state") == "waiting_operator"
+        and action.get("owner") == "operator"
+        else action
+        for action in actions
+    ]
     if not state:
         actionable = any(
             a.get("state") in {"actionable", "waiting_operator"} and a["verb"] != "wait"
@@ -816,7 +826,9 @@ def contract(
         return _result(cfg, [stop], [], 0, rest=rest, state="killed")
     actions, omitted = _monitored(cfg, rows, rest, controller, repo)
     actions, peers, skipped = _steered(cfg, rest, controller, repo, actions)
-    actions, capped = _bounded(cfg, actions, controller, repo, _caps(cfg, rest)["launches_remaining"])
+    actions, capped = _bounded(
+        cfg, actions, controller, repo, _caps(cfg, rest)["launches_remaining"]
+    )
     return _result(cfg, actions, peers, omitted + skipped + capped, rest=rest)
 
 
