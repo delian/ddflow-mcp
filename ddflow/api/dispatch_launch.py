@@ -289,6 +289,9 @@ def route(
     if state:
         return switch(repo, state, agent=agent)
     if launch_it:
+        if pause:
+            reason = "ddflow dispatch --launch cannot be combined with --pause; resume and launch separately."
+            return O.refused("dispatch", reason, text=reason)
         return launch(repo, backend=backend, phase=phase, item=item, agent=agent)
     return _dispatch.dispatch(
         repo,

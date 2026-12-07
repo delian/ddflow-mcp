@@ -159,7 +159,7 @@ class _ReadMixin:
             # 3.1: not HELD does not mean not PERSISTED; the (consumed, digest, skipped)
             # is exactly what the held branch stores. Persisting and holding are
             # different decisions, and `_maybe_write_snapshot` streams an unheld shard.
-            stamp = (start + cut, digest, skipped) if self.log_cfg.reuse_parsed else None
+            stamp = (start + cut, digest, skipped)
         torn, torn_skipped = _parse_lines(fragment)
         return _Delta(parsed, events, torn, skipped + torn_skipped, stamp)
 

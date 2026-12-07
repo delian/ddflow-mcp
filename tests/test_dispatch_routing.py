@@ -5,6 +5,40 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 
+def test_mixed_launch_and_pause_never_calls_backend(repo, monkeypatch):
+    from ddflow.api import dispatch_launch
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("mixed drain and launch reached the lane backend")
+
+    monkeypatch.setattr(dispatch_launch, "launch", unexpected)
+    outcome = dispatch_launch.route(repo, launch_it=True, pause=True)
+
+    assert outcome.exit == 3
+    assert outcome["operation"] == "dispatch"
+    assert "cannot be combined" in outcome["text"]
+    assert not (repo / ".ddflow" / "events" / "controller.jsonl").exists()
+
+
+def test_no_parsed_cache_pauses_resumes_and_audits_once(repo):
+    from conftest import run_cli
+    from ddflow.api.dispatch import dispatch
+    from ddflow.infra.log import EventLog
+
+    code, out, error = run_cli(repo, "config", "log.reuse_parsed", "false")
+    assert code == 0, out + error
+    assert dispatch(repo, pause=True, agent="controller", briefs=False).exit == 0
+    assert dispatch(repo, pause=False, agent="controller", briefs=False).exit == 0
+    result = dispatch(repo, mode="tick", agent="controller", briefs=False)
+    assert result.exit == 0
+    events = EventLog(repo).read_all()
+    pauses = [event.data["paused"] for event in events if event.kind == "dispatch.paused"]
+    audits = [event for event in events if event.kind == "dispatch.acted"]
+    assert pauses == [True, False]
+    assert len(audits) == 1
+    assert audits[0].data["fingerprint"] == result.data["fingerprint"]
+
+
 def test_operator_routes_are_unique_shell_quoted_and_admission_safe(cfg):
     import shlex
 
