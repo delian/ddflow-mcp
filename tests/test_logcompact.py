@@ -141,3 +141,19 @@ def test_restore_refuses_a_shard_name_the_log_does_not_have(tmp_path):
     with pytest.raises(RuntimeError):
         C.restore(EventLog(tmp_path), arch)
     assert not (tmp_path / ".ddflow" / "evil.jsonl").exists()
+
+
+def test_two_compactions_in_one_second_keep_both_archives(tmp_path):
+    log = _log(tmp_path, 2500, 2)
+    first = C.apply(log, older_than_s=-1e12, now=NOW)
+    elog = EventLog(tmp_path, "late")
+    elog.append("task.added", "T9", {"title": "t", "globs": ["z.py"]})
+    from ddflow.config import Config
+    from ddflow.services import leases as L
+
+    L.acquire(elog, Config.load(tmp_path), "T9", holder="late")
+    for at in (1.0, 2.0, 3.0):
+        elog.append("lease.renewed", "T9", {"at": at, "holder": "late"})
+    second = C.apply(EventLog(tmp_path), older_than_s=-1e12, now=NOW)
+    assert second["dropped"] > 0 and second["archive"] != first["archive"]
+    assert (tmp_path / first["archive"]).exists() and (tmp_path / second["archive"]).exists()

@@ -181,18 +181,27 @@ def _compacted_state(events: list[Event], p: Plan) -> dict[str, str]:
 def apply(
     log: EventLog, *, older_than_s: float = DEFAULT_OLDER_THAN_S, now: float | None = None
 ) -> dict[str, Any]:
-    """Compact the log under the append lock. Refuses unless the lease state is proven equal."""
+    """Compact the log. The planning and the lease-state proof read the log OUTSIDE the append
+    lock (they fold every event); the lock is taken only to check that nothing was appended
+    meanwhile and to rewrite. Refuses unless the lease state is proven equal."""
     now = CLOCK.wall() if now is None else now
+    mark = log.mark(clock=False)
+    events = log.read_all()
+    p = plan(events, _iso_cutoff(now, older_than_s))
+    if not p.drop:
+        return {"dropped": 0, "archive": ""}
+    if _compacted_state(events, p) != lease_state(events):
+        raise RuntimeError("compaction would change a lease's state; nothing was written")
     with log.transaction():
-        events = log.read_all()
-        p = plan(events, _iso_cutoff(now, older_than_s))
-        if not p.drop:
-            return {"dropped": 0, "archive": ""}
-        if _compacted_state(events, p) != lease_state(events):
-            raise RuntimeError("compaction would change a lease's state; nothing was written")
+        if log.mark(clock=False) != mark:
+            raise RuntimeError("the log changed while the compaction was planned; run it again")
         lines = _shard_lines(log)
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
         rel = f"{ARCHIVE_DIR}/{ARCHIVE_PREFIX}{stamp}.jsonl"
+        n = 1
+        while (log.root / rel).exists():  # never replace an earlier compaction's only copy
+            n += 1
+            rel = f"{ARCHIVE_DIR}/{ARCHIVE_PREFIX}{stamp}-{n}.jsonl"
         by_id = {e.id or e.compute_id(): e for e in events}
         entries: list[dict[str, Any]] = []
         rewritten: dict[str, list[str]] = {}
