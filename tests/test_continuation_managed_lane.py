@@ -225,7 +225,7 @@ def test_a_second_blocker_gets_its_own_final_message_after_the_lane_resumes(tmp_
     scope, blocked = CS.lane_scope(evs, "a")
     assert (scope, blocked) == ("X-1", "paused")
     assert C.decide(C.Inputs(mode="auto", scope=scope, blocked=blocked)).final
-    st = CS.SessionState(final=True, final_gen=1)  # one launch, no unblock yet
+    st = CS.SessionState(final=True, final_gen="X-1:1:0")  # one launch, no unblock yet
     CS.save_state(tmp_path, "s", st)
     # still the same blocker: the latch holds, no second message
     assert CS._unlatch(tmp_path, "s", st, evs, "a").final is True
@@ -298,10 +298,10 @@ def test_resume_then_a_second_blocker_before_any_stop_is_reported_again(proj):  
 
 
 def test_an_operator_prompt_keeps_the_final_latch_generation(tmp_path):
-    CS.save_state(tmp_path, "s", CS.SessionState(count=2, final=True, final_gen=1))
+    CS.save_state(tmp_path, "s", CS.SessionState(count=2, final=True, final_gen="X-1:1:0"))
     CS.on_prompt(tmp_path, Config(), "s", "please carry on")
     got = CS.load_state(tmp_path, "s")
-    assert got.final is True and got.final_gen == 1 and got.count == 0
+    assert got.final is True and got.final_gen == "X-1:1:0" and got.count == 0
 
 
 def test_a_redacted_note_whose_literal_parts_contradict_the_agent_never_scopes_it():
@@ -340,8 +340,24 @@ def test_a_relaunch_re_arms_the_final_latch(tmp_path):
     """A resumed/relaunched lane (a second launch note) that blocks again before any stop hook
     ran is told once more: the latch generation counts launches as well as unblocks."""
     evs = [_note("a", "a"), _paused_by("a")]
-    st = CS.SessionState(final=True, final_gen=1)  # one launch, no unblock yet
+    st = CS.SessionState(final=True, final_gen="X-1:1:0")  # one launch, no unblock yet
     CS.save_state(tmp_path, "s", st)
     assert CS._unlatch(tmp_path, "s", st, evs, "a").final is True
     evs += [_note("a", "a"), _paused_by("a")]
+    assert CS._unlatch(tmp_path, "s", st, evs, "a").final is False
+
+
+def test_a_relaunch_onto_another_item_re_arms_the_latch(tmp_path):
+    def note(item):
+        n = _note("a", "a")
+        return Event(n.kind, item, {**n.data, "item": item}, agent="a")
+
+    def pause(item):
+        return Event("item.paused", item, {"holder": "a"}, agent="a")
+
+    evs = [note("X-1"), pause("X-1"), Event("lane.resumed", "X-1", {"by": "a"}, agent="a")]
+    evs += [pause("X-1")]
+    st = CS.SessionState(final=True, final_gen=CS._scan(evs, "a")[2])
+    assert CS._unlatch(tmp_path, "s", st, evs, "a").final is True
+    evs += [note("Y-1"), pause("Y-1")]  # a different item whose counts could collide
     assert CS._unlatch(tmp_path, "s", st, evs, "a").final is False

@@ -45,9 +45,10 @@ class SessionState:
     #: the operator's prompts (they reset `count`), dropped when the item leaves the ready set.
     offers: dict[str, int] = field(default_factory=dict)
     final: bool = False  #: the managed lane's one final stop-and-report message was sent
-    #: how many unblocks (resume, unblock, re-claim) the lane had seen when `final` was set: a later
-    #: one re-arms the latch even when no stop hook ran between the resume and the next blocker
-    final_gen: int = 0
+    #: which blocker generation `final` was sent for (the item, its launches and its unblocks, as
+    #: `_scan` keys them): any change, a resume, a relaunch or another item, re-arms the latch even
+    #: when no stop hook ran between that and the next blocker
+    final_gen: str = ""
 
 
 def _path(repo: Path, sid: str) -> Path:
@@ -77,7 +78,7 @@ def load_state(repo: Path, sid: str) -> SessionState:
         final=got.get("final") is True,
         # a latch saved before the generation existed reads 0: at worst one extra final message for
         # a lane that had resumed once (a swallowed second blocker would be the worse error)
-        final_gen=got["final_gen"] if isinstance(got.get("final_gen"), int) else 0,
+        final_gen=got["final_gen"] if isinstance(got.get("final_gen"), str) else "",
     )
 
 
@@ -205,20 +206,21 @@ def _unblocks(ev: Event, agent: str) -> bool:
     )
 
 
-def _scan(events: Sequence[Event], agent: str) -> tuple[str, str, int]:
+def _scan(events: Sequence[Event], agent: str) -> tuple[str, str, str]:
     """(the item a ddflow-launched lane ``agent`` is scoped to, its recorded blocker), both "" for
     an agent ddflow did not launch (a user-run session). The launch record is the `lane.launched`
     audit note the launcher writes; the blocker is the newest pause/block/park record of that item
     after the launch, or "completed" once the item has ended. A pause/block/park that names no
     holder counts as the lane's own, by whoever recorded it: a controller parking the lane's item
     latches the lane on purpose (the item is stopped, so the lane reports rather than moves on);
-    one naming another holder is ignored. The third is the latch generation: launches plus unblocks of the item, only ever growing."""
+    one naming another holder is ignored. The third is the latch generation key: the item, its launches and its unblocks."""
     scope, at, launches = _launch_of(events, agent)
     if not scope:
-        return "", "", 0
+        return "", "", ""
     blocked = ""
-    # the generation only ever grows: every launch note and every unblock of the item adds one
-    gen = launches + sum(1 for ev in events if ev.subject == scope and _unblocks(ev, agent))
+    # the generation key changes with the item, every launch note and every unblock of the item
+    unblocks = sum(1 for ev in events if ev.subject == scope and _unblocks(ev, agent))
+    gen = f"{scope}:{launches}:{unblocks}"
     for ev in events[at + 1 :]:
         if ev.subject != scope:
             continue
@@ -372,21 +374,21 @@ def gather(
     return inp, session
 
 
-def relatch(session: SessionState, blocked: str, unblocks: int) -> SessionState:
+def relatch(session: SessionState, blocked: str, gen: str) -> SessionState:
     """The final-message latch only holds for the blocker it was sent for: a lane unblocked since
     (a resume, a re-claim; seen now, or only as a count that moved while no stop hook ran) is told
     afresh when it meets a second blocker. While no latch is set it just tracks the count."""
-    if session.final and (not blocked or unblocks != session.final_gen):
-        return replace(session, final=False, final_gen=unblocks)
-    return session if session.final else replace(session, final_gen=unblocks)
+    if session.final and (not blocked or gen != session.final_gen):
+        return replace(session, final=False, final_gen=gen)
+    return session if session.final else replace(session, final_gen=gen)
 
 
 def _unlatch(
     repo: Path, sid: str, session: SessionState, events: Sequence[Event], agent: str
 ) -> SessionState:
     """``session`` re-armed (and saved) per `relatch` when ``agent`` is a scoped managed lane."""
-    scope, blocked, unblocks = _scan(events, agent)
-    fresh = relatch(session, blocked, unblocks) if scope else session
+    scope, blocked, gen = _scan(events, agent)
+    fresh = relatch(session, blocked, gen) if scope else session
     if fresh != session and sid:
         save_state(repo, sid, fresh)
     return fresh
