@@ -16,6 +16,10 @@ Writers and readers: `apply` and `restore` hold the append lock, and rewrite eac
 atomically. A clone that had seen a shard before reports it under "Lost events" until
 `ddflow doctor --accept-lost-events`; this is the cost of any rewrite of a committed log.
 
+Ports and adapters: no new port. It reuses `adapters.clock` (the clock), `adapters.digest`, the
+`infra.fsio` atomic write and `infra.log.EventLog` (its shards and append lock); the planner
+(`plan`, `lease_state`) is pure, the IO is `apply` and `restore` only.
+
 Run: `python -m ddflow.services.logcompact [--root DIR] plan|apply --yes|restore ARCHIVE`.
 """
 

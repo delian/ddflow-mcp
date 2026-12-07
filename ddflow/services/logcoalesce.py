@@ -31,13 +31,13 @@ def renew_window(cfg: Any) -> int:
 def local_window(cfg: Any) -> int:
     """The window when the heartbeat is ALSO kept in the local liveness file
     (`leaseclock.note_live`): `renew_log_local_s`, never wider than a third of `ttl_s` (a reader
-    without the file times the lease from the last written renewal and keeps >= 2/3 of the TTL),
-    never narrower than `renew_window`. 0 turns it off."""
+    without the file times the lease from the last written renewal and keeps >= 2/3 of the TTL).
+    0 falls back to `renew_window`."""
     lease = cfg.lease
     if int(lease.renew_log_min_s) <= 0:
         return 0  # `renew_log_min_s = 0` writes every heartbeat, whatever the local window
     wide = min(int(lease.renew_log_local_s), int(lease.ttl_s) // 3)
-    return max(wide, renew_window(cfg)) if wide > 0 else renew_window(cfg)
+    return wide if wide > 0 else renew_window(cfg)
 
 
 def quiet_renewal(lease: Any, now: float, min_s: int, mine: str = "") -> bool:

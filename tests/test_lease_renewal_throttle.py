@@ -73,3 +73,16 @@ def test_a_liveness_file_that_cannot_be_written_falls_back_to_an_event(repo, mon
     clock["t"] += 20
     assert L.renew(log, "T1", "holder")
     assert _renewals(log) == before + 1
+
+
+def test_the_local_window_never_exceeds_a_third_of_the_ttl():
+    from ddflow.services.logcoalesce import local_window
+
+    c = Config()
+    c.lease.ttl_s, c.lease.renew_log_local_s = 60, 600
+    c.lease.heartbeat_s, c.lease.grace_s, c.lease.renew_log_min_s = 40, 120, 120
+    assert local_window(c) == 20
+    c.lease.renew_log_local_s = 0
+    assert local_window(c) == 40  # falls back to the pre-throttle window
+    c.lease.renew_log_min_s = 0
+    assert local_window(c) == 0  # every heartbeat is written
