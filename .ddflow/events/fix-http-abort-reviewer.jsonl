@@ -1,0 +1,2 @@
+{"agent":"fix-http-abort-reviewer","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"e948beefb8967d5edd4f74193","kind":"ddflow.seen","lamport":299662,"schema":1,"subject":"ddflow","ts":"2026-12-07T08:35:39.669391Z"}
+{"agent":"fix-http-abort-reviewer","data":{"cwd":"$HOME/src/ddflow/.ddflow/worktrees/fix-B-events-commit-sweeps-other-lanes-shards","implicit":true,"model":"","tool":"kilo"},"id":"edf4792de00f029342d6c6abc","kind":"session.started","lamport":299663,"schema":1,"subject":"s20261207T083538-503834","ts":"2026-12-07T08:35:41.679178Z"}
