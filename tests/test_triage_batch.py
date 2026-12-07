@@ -1,0 +1,169 @@
+"""One `review triage --batch` call records many verdicts (bug B-review-triage-slow-per-finding).
+
+Every CLI call loads and folds the whole event log, so triaging N findings one call at a time pays
+that N times. A batch file names many findings in one process and reports each entry on its own
+line; an entry that is refused is named loudly and fails the call, the others stay recorded.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conftest import run_cli
+from test_review_triage_combined_numbers import _setup_two_gates, _triaged
+
+import ddflow.api.review as api
+
+OK = 0
+
+
+def _entries():
+    return [
+        {
+            "finding": "dddd4444dddd4444",
+            "verdict": "confirmed",
+            "probe": "fixed d1.py:5 in abc1234",
+        },
+        {
+            "finding": "eeee5555eeee5555",
+            "verdict": "confirmed",
+            "probe": "fixed pkg/d2.py:12 in abc1234",
+        },
+    ]
+
+
+def test_batch_records_every_entry(repo):
+    _setup_two_gates(repo)
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=_entries())
+    assert out.exit == OK, out
+    assert len(_triaged(repo)) == 2
+    assert out.data["recorded"] == 2
+
+
+def test_batch_names_a_refused_entry_and_keeps_the_rest(repo):
+    _setup_two_gates(repo)
+    entries = _entries()
+    entries.insert(1, {"finding": "nosuchdigest0000", "verdict": "confirmed", "probe": "abc1234"})
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=entries)
+    assert out.exit != OK
+    assert "nosuchdigest0000" in out.reason + out.data.get("text", "")
+    assert len(_triaged(repo)) == 2
+
+
+def test_batch_refuses_a_malformed_entry_before_recording_anything(repo):
+    _setup_two_gates(repo)
+    out = api.triage_batch(
+        repo, "T1", gate="rubber_duck", entries=[_entries()[0], {"finding": "x"}]
+    )
+    assert out.exit != OK
+    assert _triaged(repo) == []
+
+
+def test_cli_batch_file(repo, tmp_path):
+    _setup_two_gates(repo)
+    f = tmp_path / "batch.json"
+    f.write_text(json.dumps(_entries()))
+    code, out, err = run_cli(
+        repo, "review", "triage", "T1", "--gate", "rubber_duck", "--batch", str(f)
+    )
+    assert code == 0, out + err
+    assert len(_triaged(repo)) == 2
+    assert "finding #1" in out and "finding #2" in out
+
+
+def test_cli_batch_refused_entry_exits_nonzero(repo, tmp_path):
+    _setup_two_gates(repo)
+    bad = [*_entries(), {"finding": "nosuchdigest0000", "verdict": "refuted", "probe": "abc1234"}]
+    f = tmp_path / "batch.json"
+    f.write_text(json.dumps(bad))
+    code, out, err = run_cli(
+        repo, "review", "triage", "T1", "--gate", "rubber_duck", "--batch", str(f)
+    )
+    assert code != 0
+    assert "nosuchdigest0000" in out + err
+    assert len(_triaged(repo)) == 2
+
+
+def test_cli_batch_refuses_the_single_verdict_replace_flag(repo, tmp_path):
+    _setup_two_gates(repo)
+    f = tmp_path / "batch.json"
+    f.write_text(json.dumps(_entries()))
+    code, out, err = run_cli(
+        repo, "review", "triage", "T1", "--gate", "rubber_duck", "--batch", str(f), "--replace"
+    )
+    assert code != 0
+    assert "replace" in out + err
+    assert _triaged(repo) == []
+
+
+def test_batch_refuses_wrong_typed_entries_before_recording_anything(repo):
+    _setup_two_gates(repo)
+    for bad in (
+        {"finding": [], "verdict": "confirmed", "probe": "abc1234"},
+        {**_entries()[1], "replace": "false"},
+    ):
+        out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[_entries()[0], bad])
+        assert out.exit != OK
+        assert _triaged(repo) == []
+
+
+def test_batch_over_the_cap_is_refused(repo):
+    _setup_two_gates(repo)
+    many = [_entries()[0]] * (api.triaging_batch.MAX_BATCH + 1)
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=many)
+    assert out.exit != OK
+    assert "cap" in out.reason + out.data.get("text", "")
+    assert _triaged(repo) == []
+
+
+def test_batch_limit_is_raisable_and_whitespace_finding_is_refused(repo):
+    _setup_two_gates(repo)
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=_entries(), limit=1)
+    assert out.exit != OK and "--batch-limit" in out.reason + out.data.get("text", "")
+    blank = {"finding": " ", "verdict": "confirmed", "probe": "abc1234"}
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[_entries()[0], blank])
+    assert out.exit != OK
+    assert _triaged(repo) == []
+    assert api.triage_batch(repo, "T1", gate="rubber_duck", entries=_entries(), limit=2).exit == OK
+
+
+def test_cli_batch_limit_flag(repo, tmp_path):
+    _setup_two_gates(repo)
+    f = tmp_path / "batch.json"
+    f.write_text(json.dumps(_entries()))
+    base = ("review", "triage", "T1", "--gate", "rubber_duck", "--batch", str(f))
+    code, out, err = run_cli(repo, *base, "--batch-limit", "1")
+    assert code != 0 and "--batch-limit" in out + err
+    assert _triaged(repo) == []
+    code, out, err = run_cli(repo, *base, "--batch-limit", "2")
+    assert code == 0, out + err
+
+
+def test_batch_limit_below_one_is_refused_not_defaulted(repo):
+    _setup_two_gates(repo)
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=_entries(), limit=0)
+    assert out.exit != OK and "at least 1" in out.reason + out.data.get("text", "")
+    assert _triaged(repo) == []
+
+
+def test_cli_batch_limit_zero_is_refused(repo, tmp_path):
+    _setup_two_gates(repo)
+    f = tmp_path / "batch.json"
+    f.write_text(json.dumps(_entries()))
+    code, out, err = run_cli(
+        repo,
+        "review",
+        "triage",
+        "T1",
+        "--gate",
+        "rubber_duck",
+        "--batch",
+        str(f),
+        "--batch-limit",
+        "0",
+    )
+    assert code != 0 and "at least 1" in out + err
+    assert _triaged(repo) == []

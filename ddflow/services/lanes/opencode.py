@@ -34,6 +34,7 @@ from ...infra import proc as P
 from .. import harnessreg, mcpconfig, modelreg
 from .. import lane_iolog_view as IV
 from .. import tmproot as TR
+from .. import tmpspill as TS
 from ..engines import stream_map
 from ..lane_driver import (
     LaunchSpec,
@@ -79,11 +80,11 @@ FACTS = {
     ),
     "acp subcommand": ("opencode 1.19.0 acp --help", "exists; not used (later transport)"),
     "json stream shape (step_start, tool_use, step_finish, error)": (
-        "kilo 7.8.18 run --format json, read live (SW-live-smoke)",
+        "kilo 7.8.18 (SW-live-smoke) and 7.8.40 run --format json, read live; tests/test_kilo_run_stream.py",
         "verified",
     ),
     "usage tokens in stream": (
-        "kilo 7.8.18 step_finish part.tokens.total and part.cost (SW-live-smoke)",
+        "kilo 7.8.18 (SW-live-smoke) and 7.8.40 step_finish part.tokens.total (per step) and part.cost (0 on a local model)",
         "verified",
     ),
 }
@@ -272,6 +273,19 @@ def lane_argv(b: Binary, *, descriptor: Any = None) -> tuple[str, ...] | Result:
         )
 
 
+def _with_session(
+    b: Binary, argv: tuple[str, ...], *, descriptor: Any = None
+) -> tuple[str, ...] | Result:
+    """``argv`` with ``[headless].resume_flag {session}`` before the message (the file flag takes
+    a list, so it stays last); unavailable when the descriptor names no resume flag."""
+    h = descriptor if descriptor is not None else harnessreg.get(b.name)
+    flag = h.headless.resume_flag if h is not None and h.headless is not None else ""
+    if not flag:
+        return unavailable(f"{b.name}: the descriptor gives no [headless].resume_flag: no resume")
+    at = argv.index(MESSAGE) if MESSAGE in argv else len(argv)
+    return (*argv[:at], flag, "{session}", *argv[at:])
+
+
 @dataclass(frozen=True)
 class LanePrep:
     binary: Binary
@@ -279,6 +293,7 @@ class LanePrep:
     hooks: LH.Prepared
     endpoint: E.Prepared
     home: Path
+    notes: tuple[str, ...] = ()  #: what the launch reports (an unrelocatable tool-output spill)
 
     @property
     def level(self) -> str:
@@ -303,6 +318,8 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     allow_unverified: bool = False,
     cfg: Config | None = None,
     mcp_command: list[str] | None = None,
+    session: str = "",
+    descriptor: Any = None,
 ) -> LanePrep | LH.Consent | Result:
     """Write the lane's private config and return the launch. ``Consent`` (the plugin needs the
     operator's approval) or an ``unavailable`` Result means no model was reached and the lane
@@ -310,9 +327,13 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     b = binary or select()
     if isinstance(b, Result):
         return b
-    argv = lane_argv(b)
+    argv = lane_argv(b, descriptor=descriptor)
     if isinstance(argv, Result):
         return argv
+    if session:  # resume: the descriptor's resume flag with the session, before the message
+        argv = _with_session(b, argv, descriptor=descriptor)
+        if isinstance(argv, Result):
+            return argv
     home = Path(home)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     hooks = LH.prepare(repo, worktree, home, b.name, agent, state=state,
@@ -334,7 +355,11 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     spec = LaunchSpec(
         name=agent,
         argv=argv,
-        values={"model": ep.model, "dir": str(worktree)},
+        values={
+            "model": ep.model,
+            "dir": str(worktree),
+            **({"session": session} if session else {}),
+        },
         prompt=prompt,
         cwd=str(worktree),
         env=dict(ep.env),
@@ -346,7 +371,16 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
         io_log=IV.for_launch(repo, cfg or Config(), agent),
         **opts,
     )
-    return LanePrep(b, spec, hooks, ep, home)
+    return LanePrep(
+        b,
+        spec,
+        hooks,
+        ep,
+        home,
+        tuple(
+            n for n in (TS.gap(cfg or Config(), b.name, TR.is_system(repo, cfg or Config())),) if n
+        ),
+    )
 
 
 def cleanup(home: Path) -> str:

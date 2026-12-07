@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "hooks.shell_tools"
+new = "[]"
+why = "Extra tool names whose `command` the lane guard judges against forbidden_commands, beside the built-in shell tools and each harness descriptor's own; [] (default) adds none (B-lane-guard-shell-tools-no-knob)."
+impact = "additive"

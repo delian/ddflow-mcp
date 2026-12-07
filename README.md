@@ -27,8 +27,8 @@ shorthand. Everything below it is detail.*
 **What ddflow is.** A work queue with rules the tools enforce, for projects that agents
 build. Work is phases and tasks with dependencies and declared file globs. Each task gets
 a lease and its own git worktree, then passes a gate pipeline: a check that could not run
-is `unavailable`, never `passed`; one reviewer must be from another model family; a bug
-closes only with a regression test that failed first. Everything is recorded in an
+is `unavailable`, never `passed`; a reviewer from a different model family is preferred and a different model is accepted, recorded as tier `model`; a bug
+closes with a regression test that failed first, and the record says how it was proven. The exact guarantees and the recorded exception paths are [defined once](docs/ddflow/drivers/implement-phase.md#the-four-enforced-rules). Everything is recorded in an
 append-only log in `.ddflow/events/`, committed with the code. ddflow writes none of your
 project's code — you do; it adds only its own config, a rules block and git hooks.
 Every operation is both a shell command (`ddflow …`) and an MCP tool (`ddflow_…`).
@@ -70,8 +70,8 @@ follow, every prompt an agent is handed (including the instructions it receives 
 moment it connects), the slash-command workflows, your own `[[macro]]` modes, the export
 document templates, the branching and release model, parallelism and lease limits,
 cadences, enforcement strictness, and the per-agent driver docs. Nothing is hard-wired
-except the four enforced rules at the top of this page, and even those are tuned through
-documented knobs, never silently bypassed.
+except the [four enforced rules](docs/ddflow/drivers/implement-phase.md#the-four-enforced-rules), and even those are tuned through
+documented knobs; every way past one is recorded, never silent.
 
 Three ways to change anything, all validated before anything is written:
 
@@ -118,7 +118,7 @@ It is a queue, a set of rules the tools enforce, and a log of everything that ha
 |---|---|
 | You decide what each agent does next, and keep the plan in your head or a chat. | The plan is a queue of phases and tasks with dependencies. `ddflow next` says what can start now and **why everything else is blocked**. |
 | Parallel agents step on each other. | `ddflow claim` gives each task a lease and its own git worktree; tasks that declare overlapping files are refused, not merged over. |
-| "Done" means the agent said so. | Every task passes a gate pipeline you configure. A gate that could not run is recorded **unavailable, never passed**; at least one reviewer must come from a **different model family** than the author; a bug cannot be closed without a regression test that failed first. |
+| "Done" means the agent said so. | Every task passes a gate pipeline you configure. A gate that could not run is recorded **unavailable, never passed**; a reviewer from a **different model family** than the author is preferred, and a different model is accepted and recorded as tier `model`; a bug closes with a regression test that failed first (the record says how it was proven). A gate is never *recorded* passed when it was not; the [exception paths](docs/ddflow/drivers/implement-phase.md#the-four-enforced-rules) (forced completion, accepted partials, could-not-run bug closes, passed on refutation) are all logged. |
 | A crash loses work. | `ddflow recover` finds orphaned worktrees and reports what each holds. It never deletes work. |
 | Every session starts from zero. | Lessons, decisions, research verdicts, bugs and your own prompts are recorded as you go. `ddflow brief` hands the agent the ones relevant to *this* task in a bounded amount of context, and `ddflow recall` searches all of it. The same brief also names the project's own skills, commands and rules files (`.claude/skills`, `.claude/commands`, `.cursor/rules`, `.clinerules`, AGENTS.md/CLAUDE.md) that bear on the task, by name and path only. |
 | History is a transcript. | An append-only event log, committed in git. The board, the index and the reports are rebuilt from it; `ddflow replay` reconstructs the project's decisions from the log alone. |
@@ -247,7 +247,7 @@ every tool's declared result schema; `tests/golden/json/result_schemas.json` pin
 
 ## Table of contents
 
-<!-- ddflow:begin README/toc sha=1392ab1ee7aa -->
+<!-- ddflow:begin README/toc sha=67e6a1304248 -->
 - [Instruction for an agent reader](#instruction-for-an-agent-reader)
 - [Everything is yours to change, per project](#everything-is-yours-to-change-per-project)
 - [Introduction](#introduction)
@@ -261,6 +261,7 @@ every tool's declared result schema; `tests/golden/json/result_schemas.json` pin
 - [The default workflow at a glance](#the-default-workflow-at-a-glance)
 - [Why it is built this way](#why-it-is-built-this-way)
 - [Where the rest lives](#where-the-rest-lives)
+  - [Bounded recovery controls](#bounded-recovery-controls)
 - [Generated reference tables](#generated-reference-tables)
   - [Every command](#every-command)
   - [Agent portability](#agent-portability)
@@ -321,7 +322,7 @@ flowchart TD
     C -- "exit 3: refused<br/>(lease or file-glob conflict)" --> N
     C --> P["Task pipeline<br/>satisfy every gate in order"]
     P --> M["ddflow merge<br/>lands the branch from the primary checkout"]
-    M --> D["ddflow complete<br/>checks every gate has an outcome<br/>+ a different-family review"]
+    M --> D["ddflow complete<br/>checks every gate has an outcome<br/>+ an independent-reviewer tier"]
     D -- "exit 3: refused" --> P
     D -- done --> N
 ```
@@ -490,6 +491,12 @@ The README is the front door. The reference lives in `docs/guide/`, one file per
 - [Crash recovery](docs/guide/upgrading.md#crash-recovery)
 - [Reconstruction from logs alone](docs/guide/upgrading.md#reconstruction-from-logs-alone)
 - [Reading the log, and why it is never compacted](docs/guide/upgrading.md#reading-the-log-and-why-it-is-never-compacted)
+
+### Bounded recovery controls
+
+`recover` also accepts an optional protocol clock for Python integrations, with the default unchanged; triage, operator decisions and resume timestamps use that one selected clock. `ddflow recover --all --plan` shows every proposal and command; `ddflow recover --all --apply` acts only on fenced SAFE_AUTO actions. PROPOSE and OPERATOR remain proposals. Adopted, live, foreign, or unmeasurable trees never authorize automatic abandonment. A qualifying dirty stale backlog may be abandoned only after the exact claim/tree match is revalidated and the dirty diff is exported; new post-scan content or HEAD changes stop the action. `[recover]` can be changed through file, CLI, MCP and prompt: `enabled`, `auto` (`safe` or `propose`), `max_attempts`, `abandon_stale_behind`, `grace_s`, `breaker_failures`, and `breaker_window_s`.
+
+An actual expiry/resume is counted once per exact lease-event identity via `recovery.resumed`; existing legacy `lease.expired` history already represents that attempt, so backfill does not move its deadline. An unrelated job or repeated apply is not another attempt. Each item's cap is independent. After that attempt's `grace_s`, missing a real gate/merge/branch-sync verdict is a failure, not a healthy or passing state; `gate.unavailable` is not a verdict and never counts as progress. The breaker window is anchored to each attempt's `at + grace_s` deadline, with one shared evidence fold per evaluation. Sufficient failures within `breaker_window_s` open the circuit and stop new safe effects. Undated evidence yields an immediate, item-scoped operator review with a resumer, inspection command and zero automatic retries. It does not stop unrelated dated recovery or infer health or a permanent failure. A known cap's deadline is derived from the latest observed attempt plus `grace_s`, not reset by rereading the plan. An exhausted cap returns a structured `operator_actions` entry with a resumer, the next claim-approval call, a review deadline and zero automatic retries. Plan and apply surfaces carry the same per-item decisions, and plain apply returns a failure when a safe recovery step fails rather than reporting success. Flock contention or a stop detected after the pre-check is a refusal with `paused` and an exact `stop_reason`; contention also returns `coordination="flock_busy"` in the row. Whole-pass status keeps that cause visible when no safe-action rows exist. Gone-orphan cleanup is the final guarded effect and is skipped on contention or a mid-pass stop, so it cannot append `worktree.removed` while reporting a refusal. `cleanup_error` records a later cleanup failure without marking expired work unapplied: it is exit 1, distinct from paused coordination. When expiry commits but resume bookkeeping or cleanup then fails, `applied` remains true and the command reports the follow-up failure rather than describing expiry as unapplied. Intentional stale/fenced no-ops stay distinct from failures. `.ddflow/local/recovery.stop` or `enabled = false` is the global stop; `auto = "propose"` keeps observation and the exact next action visible without applying effects. A deliberate non-auto mode also reports its reason in `stop_reason` while `paused` stays false. `applied` is the apply-request flag, not a completion certificate; inspect `applied_rows` for recorded, skipped, and failed effects. These controls do not start agents or a background monitor, and are separate from `[recovery] session_start` used when a control session resumes lanes.
 
 **[Parallelism and coordination](docs/guide/parallelism.md)**: Many agents, lanes, adaptive parallelism and one shared server.
 
@@ -751,6 +758,15 @@ See [the spawn plan guide](docs/ddflow/spawn-plan.md).
 
 CI, Make or a human need no row: the CLI is complete on its own.
 
+To triage several recorded findings in one CLI process, pass a JSON list to
+`ddflow review triage <item> --gate <gate> --batch findings.json` (use `--batch -` for
+stdin). Each entry carries `finding` (its number or digest prefix), `verdict`
+(`refuted` or `confirmed`) and `probe`, plus optional `replace: true`. The default cap
+is 100 entries; adjust it with `--batch-limit N`. A malformed entry or an over-cap
+batch records nothing. Otherwise each valid entry runs through the ordinary triage
+path; per-entry refusals are named and make the call fail without discarding accepted
+verdicts.
+
 ---
 
 ### All MCP tools
@@ -760,7 +776,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=c63c4c79f4d8 -->
+<!-- ddflow:begin README/tools sha=e676f38386fb -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families, plus `ddflow_companions`
@@ -781,7 +797,7 @@ drift. The groups are the ones `ddflow help` prints.
 - `ddflow_doctor` (11 actions): `recover` (was `ddflow_recover`), `cleanup` (was `ddflow_cleanup`), `replay` (was `ddflow_replay`), `rebuild` (was `ddflow_rebuild`), `verify` (was `ddflow_verify`), `verify_filed` (was `ddflow_verify_filed`), `bisect` (was `ddflow_bisect`), `hooks` (was `ddflow_hooks`), `check`, `precommit` (was `ddflow_precommit`), `record` (was `ddflow_record`)
 - `ddflow_admin` (15 actions): `onboard` (was `ddflow_onboard`), `import` (was `ddflow_import`), `import_verify` (was `ddflow_import_verify`), `prompts` (was `ddflow_prompts`), `upgrade` (was `ddflow_upgrade`), `export` (was `ddflow_export`), `setup` (was `ddflow_setup`), `configure` (was `ddflow_configure`), `external_sync` (was `ddflow_external_sync`), `checkpoint` (was `ddflow_checkpoint`), `constellation` (was `ddflow_constellation`), `restart` (was `ddflow_restart`), `kill` (was `ddflow_kill`), `spawn` (was `ddflow_spawn`), `sync` (was `ddflow_sync`)
 - `ddflow_decision` (5 actions): `add` (was `ddflow_decision_add`), `list` (was `ddflow_decision_list`), `applicable` (was `ddflow_decision_applicable`), `supersede` (was `ddflow_decision_supersede`), `show` (was `ddflow_decision_show`)
-- `ddflow_session` (10 actions): `note` (was `ddflow_session_note`), `end` (was `ddflow_session_end`), `prompt` (was `ddflow_session_prompt`), `start` (was `ddflow_session_start`), `ask` (was `ddflow_session_ask`), `asks` (was `ddflow_session_asks`), `withdraw` (was `ddflow_session_withdraw`), `message` (was `ddflow_session_message`), `inbox` (was `ddflow_session_inbox`), `work` (was `ddflow_work_path`)
+- `ddflow_session` (11 actions): `note` (was `ddflow_session_note`), `end` (was `ddflow_session_end`), `prompt` (was `ddflow_session_prompt`), `start` (was `ddflow_session_start`), `ask` (was `ddflow_session_ask`), `asks` (was `ddflow_session_asks`), `withdraw` (was `ddflow_session_withdraw`), `message` (was `ddflow_session_message`), `inbox` (was `ddflow_session_inbox`), `work` (was `ddflow_work_path`), `assign`
 - `ddflow_lease` (10 actions): `abandon` (was `ddflow_abandon`), `release` (was `ddflow_release`), `wait` (was `ddflow_wait`), `block` (was `ddflow_block`), `unblock` (was `ddflow_unblock`), `suggest` (was `ddflow_suggest`), `pause` (was `ddflow_pause`), `stop` (was `ddflow_stop`), `probe` (was `ddflow_probe`), `watch` (was `ddflow_watch`)
 - `ddflow_job` (4 actions): `run` (was `ddflow_job_run`), `add` (was `ddflow_job_add`), `list` (was `ddflow_job_list`), `end` (was `ddflow_job_end`)
 - `ddflow_rule` (7 actions): `add` (was `ddflow_rule_add`), `list` (was `ddflow_rule_list`), `search` (was `ddflow_rule_search`), `edit` (was `ddflow_rule_edit`), `remove` (was `ddflow_rule_remove`), `sync` (was `ddflow_rule_sync`), `show` (was `ddflow_rule_show`)
@@ -852,7 +868,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Doing the work | `ddflow_dispatch` | all | Compute which queue items to start right now from the free slots, the ready set, conflicts and pin waits… |
 | Doing the work | `ddflow_perf` | all | Perf data about where ddflow runs. |
 | Doing the work | `ddflow_probe` | standard | Conflict probe: runs `git merge-tree --write-tree` between an item's branch and main (default) or another… |
-| Doing the work | `ddflow_spawn` | all | Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status\|wait\|stop with lane reads… |
+| Doing the work | `ddflow_spawn` | all | Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status\|wait\|stop\|resume with lane… |
 | Doing the work | `ddflow_suggest` | standard | Suggest a change to the agent that holds the item's lease: cut your patch onto their tip (commit-tree… |
 | Doing the work | `ddflow_sync` | standard | Merge the item's recorded base branch into its worktree branch (never rebase) when safe: refuses with… |
 | Doing the work | `ddflow_watch` | all | Wait for ONE thing and return what happened, renewing your leases meanwhile: a job (job: exit status), a… |
@@ -869,7 +885,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Gates and review | `ddflow_reviewers_detect` | all | Probe well-known local ports for an OpenAI-compatible model server (ollama, vLLM, LM Studio, llama.cpp… |
 | Gates and review | `ddflow_reviewers_list` | standard | Show the configured reviewers, their families and which gates they serve. |
 | Gates and review | `ddflow_tests` | standard | AFTER EACH CHANGE: the tests your change reaches (changed tests, tests importing a changed module directly… |
-| Landing it | `ddflow_cleanup` | standard | Classify every ddflow worktree and branch: merged (safe to remove), unmerged (carries commits nobody… |
+| Landing it | `ddflow_cleanup` | standard | Report worktrees and branches. |
 | Landing it | `ddflow_merge` | core | Land an item's branch without ever switching a checkout's branch. |
 | Landing it | `ddflow_pr_status` | standard | Every item's pull request as last recorded — review, checks, target, rounds of changes and when it was last… |
 | Landing it | `ddflow_pr_sync` | core | Ask the forge (GitHub/GitLab) what reviewers did with every request in REVIEW and record it: a merged… |
@@ -910,7 +926,7 @@ drift. The groups are the ones `ddflow help` prints.
 | What the project remembers | `ddflow_session_end` | core | Close a session with a summary another reader can use to understand its outcome. |
 | What the project remembers | `ddflow_session_inbox` | all | Pick up a local inbox notice, inspect a receipt, or acknowledge pickup. |
 | What the project remembers | `ddflow_session_message` | all | Queue a fenced notice for a verified session, lane, or legacy agent. |
-| What the project remembers | `ddflow_session_note` | core | Record a session note, such as a surprise, dead end, or change of approach. |
+| What the project remembers | `ddflow_session_note` | core | Record a session note. |
 | What the project remembers | `ddflow_session_prompt` | core | Record the operator's prompt once per turn, with secrets redacted before writing. |
 | What the project remembers | `ddflow_session_start` | core | Open a provenance session and optionally register a local inbox. |
 | What the project remembers | `ddflow_session_withdraw` | all | Take back your own approval request while it waits (the asker only). |
@@ -922,7 +938,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Looking at it | `ddflow_export` | all | Documents from the log (roadmap, bugs, status, worklog, sessions, decisions, rules, changelog). |
 | Looking at it | `ddflow_health` | all | Watchdog: idle, stalled, unresponsive, locked, crashed, runaway lanes and their fixes; run=true corrects per… |
 | Looking at it | `ddflow_history` | standard | ONE timeline of everything that happened: claims, releases, gates, bugs, decisions, lessons, completions. |
-| Looking at it | `ddflow_lanes` | all | Agent lanes from the log, read-only: harness, model, item, heartbeat and state (working, stale… |
+| Looking at it | `ddflow_lanes` | all | Show each lane's harness, item, heartbeat and state. |
 | Looking at it | `ddflow_list` | standard | Read-only lists, newest first, 25 rows unless `limit` (0 = the most: 1000, search 200); a cut says so. |
 | Looking at it | `ddflow_metrics` | all | Metrics derived from the event log, read-only. |
 | Looking at it | `ddflow_progress` | standard | What work has ACTUALLY been done, aggregated from the event log: attempts per item, wall-clock held, gate… |
@@ -944,7 +960,7 @@ drift. The groups are the ones `ddflow help` prints.
 | When something is wrong | `ddflow_restart` | all | Reload this ddflow MCP server's code and re-bind its tools WITHOUT an agent restart: over MCP the server… |
 | Reading the queue | `ddflow_digest` | all | The operator queue in one fold: every thing waiting on a person to act — pending approval requests… |
 | Reading the queue | `ddflow_waves` | all | Dependency waves of the open queue: wave 0 = no open prerequisite (task-level or inherited from a phase)… |
-| Reading the queue | `ddflow_changes` | all | Records changed since you last looked. |
+| Reading the queue | `ddflow_changes` | all | Records changed since you last looked, including milestones and exits for lanes you started. |
 | Reading the queue | `ddflow_handoff` | all | One screen a fresh lead session restarts the fleet from, derived from the log when asked (nothing is… |
 | Reading the queue | `ddflow_roadmap_review` | all | Roadmap review: run it, or see the op argument for the verbs. |
 | Reading the queue | `ddflow_stacks` | all | Resolve this repository against the stack table (shipped ddflow/templates/stacks/*.toml plus the project's… |

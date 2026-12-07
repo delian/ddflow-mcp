@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/ci_marker.py:DETAILS_MAX_CHARS" = 'the default of [ci].details_max_chars (B8d0932160e): details_line takes the configured cap as a parameter'
