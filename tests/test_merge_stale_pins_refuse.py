@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,8 +17,10 @@ from conftest import run_cli
 from helpers import git as _git
 
 from ddflow import api
+from ddflow.api.lifecycle import merge_landing as ML
 from ddflow.config import Config
 from ddflow.config_sections.merge import MergeConfig
+from ddflow.services import pins_refresh_main as PRM
 
 
 @pytest.fixture(autouse=True)
@@ -100,6 +103,7 @@ def _fresh_base_then_branch(repo: Path, branch_text: str) -> None:
     (tree / "table.txt").write_text(branch_text)
     _git(tree, "add", "table.txt")
     _git(tree, "commit", "-qm", "edit")
+    return tree
 
 
 def test_refuse_names_a_pin_only_the_branch_made_stale(repo):
@@ -123,3 +127,50 @@ def test_refuse_holds_with_merge_check_off(repo):
     _git(repo, "commit", "-qm", "cfg2")
     out = api.merge_item(repo, "T1", agent="bot")
     assert out.exit == 3 and "fast-table" in out.reason, (out.exit, out.reason)
+
+
+def test_refuse_reads_the_recipes_file_from_the_merged_branch(repo):
+    tree = _fresh_base_then_branch(repo, "drifted\n")
+    _git(tree, "mv", ".ddflow/pins.toml", ".ddflow/branch_pins.toml")
+    run_cli(tree, "config", "pins.recipes_file", ".ddflow/branch_pins.toml")
+    _git(tree, "add", "-A")
+    _git(tree, "commit", "-qm", "move the recipes")
+    out = api.merge_item(repo, "T1", agent="bot")
+    assert out.exit == 3 and "fast-table" in out.reason, (out.exit, out.reason)
+
+
+def test_refuse_does_not_exempt_an_owner_of_another_target_commit(repo, monkeypatch):
+    _claimed(repo, "refuse")
+    monkeypatch.setattr(
+        PRM,
+        "read",
+        lambda *_a, **_k: PRM.Owner(
+            owner="refresh-owner",
+            base="main",
+            sha="an-older-target",
+            started=1.0,
+            ttl_s=3600,
+            stale=["fast-table"],
+        ),
+    )
+    out = api.merge_item(repo, "T1", agent="bot")
+    assert out.exit == 3 and "fast-table" in out.reason, (out.exit, out.reason)
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        SimpleNamespace(stale=[], problem="the recipe reader failed", unavailable=[]),
+        SimpleNamespace(
+            stale=[],
+            problem="",
+            unavailable=[SimpleNamespace(name="fast-table", unavailable="timed out")],
+        ),
+    ],
+)
+def test_refuse_does_not_land_when_a_pin_cannot_be_checked(repo, monkeypatch, report):
+    _claimed(repo, "refuse")
+    monkeypatch.setattr(ML, "regenerate_pins", lambda *_a, **_k: report)
+    out = api.merge_item(repo, "T1", agent="bot")
+    assert out.exit == 3, (out.exit, out.reason)
+    assert "could not verify" in out.reason, out.reason
