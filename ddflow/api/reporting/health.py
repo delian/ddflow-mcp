@@ -64,7 +64,7 @@ from ...services.lanes import auth as LAUTH
 from ...services.lanes import owner as LOWNER
 from ...services.review import degraded_notes, load_reviewers
 from ...views import human
-from ...views.markdown import render_views
+from ...views.markdown import render_views, stale_views
 from .. import items as _items
 from .._base import _load
 from ..lifecycle.planning import plan_for
@@ -492,9 +492,12 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     # Shared files (D-shared-globs): an append-only glob git does not union-merge, and a
     # shared generated file with no merge strategy at all.
     # the rendered views tell a quoted conflict block from a conflict (B-viewmarkers)
-    shared_problems, shared_notes = SF.findings(repo, cfg, render_views(st, cfg))
+    fresh_views = render_views(st, cfg)
+    shared_problems, shared_notes = SF.findings(repo, cfg, fresh_views)
     problems += shared_problems
     notes += shared_notes
+    # A generated view that fell behind the log (DOC-queue-render-stamp): a note with its stamp.
+    notes += stale_views(repo, cfg, fresh_views)
     # The workflow's own coherence. A pipeline naming a gate that has no definition is the
     # one config error that is both silent and permanent -- every item entering the
     # pipeline blocks on an outcome that can never be recorded -- so it belongs in the

@@ -24,7 +24,6 @@ from .head import (
     stamp_view,
     view_difference,
 )
-from .stale import stale_views
 
 # Marks come from model.OUTCOME_MARK -- the board and the gate-status view must agree,
 # and two copies of a lookup table are two copies that drift.
@@ -370,24 +369,13 @@ VIEWS: tuple[tuple[str, Callable[[State, Config | None], str]], ...] = (
 )
 
 
-class RenderedViews(dict[str, str]):
-    """`render_views`' answer: filename -> text, as before, plus `stale_notes`, the doctor
-    notes for views on disk that fell behind these. Lower layers (`services.shared_files`,
-    which doctor already hands this dict) call it without importing the views layer."""
-
-    def stale_notes(self, repo: Path, cfg: Config, now: float | None = None) -> list[str]:
-        return stale_views(repo, cfg, self, now)
-
-
 def render_views(
     state: State, cfg: Config | None = None, log: LogStamp | None = None
-) -> RenderedViews:
+) -> dict[str, str]:
     """filename -> the exact text a view file must hold for this state. ``log`` is where in
     the event log it is rendered (`log_stamp`); it only changes the first line, which no
     comparison reads (`view_difference`)."""
-    return RenderedViews(
-        {name: stamp_view(fn(state, cfg).rstrip() + "\n", log=log) for name, fn in VIEWS}
-    )
+    return {name: stamp_view(fn(state, cfg).rstrip() + "\n", log=log) for name, fn in VIEWS}
 
 
 def write_views(

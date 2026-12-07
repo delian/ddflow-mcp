@@ -49,7 +49,6 @@ _SUBMODULE_OF = {
     "decisions_md": "views",
     "lessons_md": "views",
     "lessons_summary_md": "views",
-    "RenderedViews": "views",
     "render_views": "views",
     "research_md": "views",
     "sessions_md": "views",

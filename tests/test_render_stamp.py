@@ -109,17 +109,6 @@ def test_a_current_view_is_never_stale_and_zero_turns_the_note_off(tmp_path: Pat
     assert SF.stale_views(tmp_path / "x", cfg2, want) == []
 
 
-def test_doctor_findings_carry_the_stale_note(tmp_path: Path) -> None:
-    """`doctor` hands `findings` the rendered views; the note comes out of them."""
-    from ddflow.services import shared_files as SH
-
-    cfg, want = _stale_setup(tmp_path, None)
-    _problems, notes = SH.findings(tmp_path, cfg, want)
-    assert any("docs/ddflow/QUEUE.md is stale" in n and "ddflow render" in n for n in notes)
-    _p, plain = SH.findings(tmp_path, cfg, dict(want))
-    assert not any("is stale" in n for n in plain)
-
-
 def test_doctor_reports_a_stale_view(tmp_path: Path) -> None:
     """End to end: `ddflow doctor` names a view the log has moved past and the fix."""
     import subprocess
