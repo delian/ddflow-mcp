@@ -170,9 +170,9 @@ def _aliased(root: Path | str, cfg: Config | None, who: AgentId) -> AgentId:
     if who.source != "derived" or cfg is None:
         return who
     repo = cfg.root or Path(root)
-    events = EventLog(repo, "tree-identity", log_cfg=cfg.log).read_all()
+    events = EventLog(repo, "tree-identity", log_cfg=getattr(cfg, "log", None)).read_all()
     st = fold(events, strict=False)
-    live = st.active_leases(CLOCK.wall(), cfg.lease.grace_s)
+    live = st.active_leases(CLOCK.wall(), grace)
     holders = {
         lease.holder
         for item, lease in live.items()

@@ -47,3 +47,13 @@ def test_each_tree_derives_its_claim_holder_even_when_two_lanes_share_a_name(rep
 
     assert first_id.id == second_id.id == "implementer"
     assert first_id.source == second_id.source == "tree"
+
+
+def test_tree_resolution_keeps_the_optional_config_fallback(repo):
+    """B1d0b9c62f6 review: a missing lease/log section must not crash resolution."""
+    cfg = Config.load(repo)
+    first, _second = _collision(repo, cfg)
+    cfg.lease = None
+    cfg.log = None
+
+    assert ID.resolve(first, cfg).id == "implementer"
