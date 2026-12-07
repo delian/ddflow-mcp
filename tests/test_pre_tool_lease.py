@@ -10,8 +10,16 @@ all. The project door now reuses the lane's lease check (`lanehooks_check.verdic
 from __future__ import annotations
 
 import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_hook_lapsed_lease import _setup
 
 from ddflow.api import setup as AS
+from ddflow.infra.log import default_agent_id
 from ddflow.services import hookio
 from ddflow.services.swarm import lanehooks_check as CK
 
@@ -100,3 +108,73 @@ def test_pre_tool_refuses_a_write_when_the_agent_holds_no_lease(repo, monkeypatc
     )
     assert out.data["result"] == "denied"
     assert "no live lease" in out.data["stdout"]
+
+
+def _project_write(repo: Path, tree: Path, agent: str = "", cwd: Path | None = None) -> dict:
+    return AS.hooks(
+        repo,
+        action="run",
+        event="pre_tool",
+        harness="kilo",
+        agent=agent,
+        stdin=json.dumps(
+            {
+                "session_id": "claimed-session",
+                "tool_name": "edit",
+                "tool_input": {"filePath": str(tree / "src" / "a.py")},
+                "cwd": str(cwd or tree),
+            }
+        ),
+    ).data
+
+
+@pytest.mark.parametrize("ambient", ["claimed-lane", ""])
+def test_project_hook_recovers_the_claimed_lane_without_an_agent_argument(
+    repo, cfg, monkeypatch, ambient
+):
+    """Bc6cdcb037e: the plugin host need not inherit a shell's DDFLOW_AGENT export."""
+    tree = _setup(repo, cfg, holder="claimed-lane")
+    monkeypatch.chdir(tree)
+    if ambient:
+        monkeypatch.setenv("DDFLOW_AGENT", ambient)
+    else:
+        monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+
+    out = _project_write(repo, tree)
+
+    assert out["result"] == "allowed", out["note"]
+
+
+def test_project_hook_accepts_the_resolved_worktree_identity(repo, cfg, monkeypatch):
+    """The environment resolver in B2c2d789546 supplies this derived id when env is absent."""
+    tree = _setup(repo, cfg, holder="claimed-lane")
+    monkeypatch.chdir(tree)
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+
+    out = _project_write(repo, tree, default_agent_id(repo))
+
+    assert out["result"] == "allowed", out["note"]
+
+
+def test_project_hook_keeps_a_wrong_ambient_lane_refused(repo, cfg, monkeypatch):
+    tree = _setup(repo, cfg, holder="claimed-lane")
+    monkeypatch.chdir(tree)
+    monkeypatch.setenv("DDFLOW_AGENT", "wrong-lane")
+
+    out = _project_write(repo, tree)
+
+    assert out["result"] == "denied"
+    assert "lane wrong-lane holds no live lease" in out["note"]
+
+
+def test_project_hook_keeps_an_unclaimed_tree_refused(repo, cfg, monkeypatch):
+    claimed = _setup(repo, cfg, holder="claimed-lane")
+    unclaimed = claimed.parent / "unclaimed"
+    unclaimed.mkdir()
+    monkeypatch.chdir(unclaimed)
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+
+    out = _project_write(repo, claimed, cwd=unclaimed)
+
+    assert out["result"] == "denied"
+    assert "holds no live lease: stop; do not write any file" in out["note"]

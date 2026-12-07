@@ -32,7 +32,8 @@ from ...config import Config
 from ...core import leasesnap as hooksnap
 from ...core.bookkeeping import SELF_MANAGED
 from ...core.globs import inside
-from ...infra.log import EventLog
+from ...infra import worktree as W
+from ...infra.log import EventLog, default_agent_id
 from ...services import forbidden as FB
 from ...services import harnessreg
 from ...services.leases.lifecycle import acquire_files
@@ -306,6 +307,31 @@ def _lazy_verdict(
     return _acquire(repo, agent, item_id, held, take)
 
 
+def _identity_for_tree(repo: Path, agent: str, cwd: Path) -> str:
+    """Resolve a plugin's missing/derived identity from its exact live-leased worktree.
+
+    A non-empty explicit or ambient name remains authoritative. An unset name, or the default
+    name derived by ``identity.resolve``, may use only one unambiguous live lease whose recorded
+    tree is the tool call's cwd; an unrelated or multiply claimed tree gains no identity.
+    """
+    named = agent or os.environ.get("DDFLOW_AGENT", "")
+    if named and named != default_agent_id(repo):
+        return named
+    snap = hooksnap.read(repo)
+    if snap.status != hooksnap.OK:
+        return named
+    now = CLOCK.wall()
+    here = cwd.resolve()
+    holders = {
+        lz["holder"]
+        for lz in snap.leases.values()
+        if lz.get("worktree")
+        and now - float(lz.get("renewed_at", 0)) <= int(lz.get("ttl_s", 0)) + snap.grace_s
+        and W.load_path(repo, lz["worktree"]).resolve() == here
+    }
+    return holders.pop() if len(holders) == 1 else named
+
+
 def verdict(
     repo: Path, agent: str, paths: list[str], cwd: Path, root: Path | None = None
 ) -> tuple[int, str]:
@@ -316,6 +342,7 @@ def verdict(
             return REFUSE, f"ddflow lane hook probe: {raw} is refused on purpose (the hook fired)"
     if not rels:
         return 0, ""
+    agent = _identity_for_tree(repo, agent, cwd)
     try:
         lazy = _lazy(repo, agent)
         mine, shared = _mine(repo, agent) if lazy is None else (lazy[1], lazy[2])
