@@ -90,10 +90,32 @@ def test_completion_failure_never_appends_a_second_audit(repo, monkeypatch):
         return result
 
     monkeypatch.setattr(api.ACT, "acted_fingerprints", observed_fingerprints)
-    assert api._audit_tick_inner(read, stream) is False
-    assert api._audit_tick_inner(read, stream) is False
+    actual_read_all = log.read_all
+
+    def observed_read_all(*args, **kwargs):
+        events = actual_read_all(*args, **kwargs)
+        print('stream', stream["fingerprint"], [(event.kind, event.data.get("fingerprint")) for event in events])
+        return events
+
+    monkeypatch.setattr(log, "read_all", observed_read_all)
+    import sys
+
+    frames = []
+
+    def trace(frame, event, arg):
+        if frame.f_code.co_name in {"_audit_tick_inner", "_recover_acted_tick", "acted_fingerprints"} and event == "line":
+            frames.append((frame.f_code.co_name, frame.f_lineno, frame.f_locals.get("stream", {}).get("fingerprint")))
+        return trace
+
+    previous = sys.gettrace()
+    sys.settrace(trace)
+    try:
+        assert api._audit_tick_inner(read, stream) is False
+        assert api._audit_tick_inner(read, stream) is False
+    finally:
+        sys.settrace(previous)
     events = log.read_all()
-    assert len([event for event in events if event.kind == "dispatch.acted"]) == 1
+    assert len([event for event in events if event.kind == "dispatch.acted"]) == 1, frames
 
 
 def test_stale_completed_candidate_does_not_starve_verification(repo, cfg, monkeypatch):
