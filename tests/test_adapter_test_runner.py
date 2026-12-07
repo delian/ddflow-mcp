@@ -503,6 +503,15 @@ def test_a_quoted_separator_is_not_the_option_terminator():
     )
 
 
+def test_a_tab_before_the_separator_keeps_the_lifted_option_with_cargo():
+    """B-test-runner-edge-tab-and-trailing: whitespace before `--` need not be a space."""
+    from ddflow.services.testrunner.declared import _with_option
+
+    assert _with_option("cargo test\t-- --nocapture", "--no-fail-fast") == (
+        "cargo test --no-fail-fast\t-- --nocapture"
+    )
+
+
 def test_a_jest_test_named_console_is_a_failure_but_the_console_header_is_not():
     from ddflow.services.testrunner.formats import jest
 
@@ -516,6 +525,7 @@ def test_pytest_reads_a_run_that_collected_nothing_as_ran_nothing():
     assert PYTEST.ran_nothing("============ no tests ran in 0.01s ============\n")
     assert PYTEST.ran_nothing("0 passed in 0.01s\n")
     assert PYTEST.ran_nothing("=== no tests ran, 1 warning in 0.02s ===\n")
+    assert PYTEST.ran_nothing("=== no tests ran in 1.02s (0:00:01) ===\n")
     assert PYTEST.ran_nothing("\x1b[33m=== no tests ran in 0.01s ===\x1b[0m\n")
     assert PYTEST.ran_nothing("\x1b[33m0 passed\x1b[0m in 0.01s\n")
     assert not PYTEST.ran_nothing("2 passed in 0.01s\n")
@@ -536,6 +546,10 @@ def test_no_tests_ran_in_a_tests_own_output_is_not_a_summary():
     # nor a trailing line of a test's output, once the summary is past
     assert not PYTEST.ran_nothing("1 passed in 0.01s\nno tests ran printed by a test\n")
     assert not PYTEST.ran_nothing("1 passed in 0.01s\nno tests ran printed by a test in 0.02s\n")
+    # B-test-runner-edge-tab-and-trailing: a prefix with trailing text is not a summary either.
+    assert not PYTEST.ran_nothing(
+        "1 passed in 0.01s\nno tests ran in 0.02s plus more text\n"
+    )
     assert not PYTEST.ran_nothing(
         "1 passed in 0.01s\nno tests ran, output filtering complete in 0.02s\n"
     )

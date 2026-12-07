@@ -370,8 +370,10 @@ class PytestRunner:
         text = re.sub(r"\x1b\[[\d;]*m", "", text)  # colour markup of a --color=yes run
         last = next((ln for ln in reversed(text.splitlines()) if ln.strip()), "")
         if re.match(
-            r"^\W*no tests ran(?:, \d+ [A-Za-z]+)* in [\d.]+s\b", last
-        ):  # the summary line, not a test's own output
+            r"^\W*no tests ran(?:, \d+ [A-Za-z]+)* in [\d.]+s"
+            r"(?:\s+\(\d+:\d{2}:\d{2}\))?\W*$",
+            last,
+        ):  # the whole summary line, not a test's own output
             return True
         found = counts_of(last_count_line(text))
         # deselected and skipped tests did not run: only an executed verdict means pytest ran one
