@@ -155,21 +155,21 @@ def _audit_locations(log) -> dict[str, dict[str, Any]]:
         if raw and not raw.endswith(b"\n"):
             return {}  # complete JSON without its JSONL terminator is unequally in progress.
         offset = 0
-        for line in raw.split(b"\n"):
-            line += b"\n"  # Preserve old line lengths/digests while supporting only JSONL LF.
-            record = line[:-1] if line.endswith(b"\n") else line
+        for chunk in raw.split(b"\n"):
+            terminated = chunk + b"\n"  # Preserve old LF line lengths/digest offsets.
+            record = terminated[:-1] if terminated.endswith(b"\n") else terminated
             if not record.strip():
-                offset += len(line)
+                offset += len(terminated)
                 continue
             try:
                 event = Event.from_json(record.decode("utf-8"))
             except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError) as error:
-                offset += len(line)
+                offset += len(terminated)
                 raise ValueError("authoritative shard contains an unparseable record") from error
             fingerprint = event.data.get("fingerprint")
             if isinstance(fingerprint, str) and fingerprint in ACT.acted_fingerprints([event]):
                 locations.setdefault(fingerprint, _audit_locator(path, event, offset, record))
-            offset += len(line)
+            offset += len(terminated)
     return locations
 
 
