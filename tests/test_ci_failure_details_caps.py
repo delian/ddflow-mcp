@@ -83,3 +83,15 @@ def test_the_gate_output_evidence_reads_the_caps(tmp_path):
 def test_a_cap_is_bounded(tmp_path, knob, bad):
     with pytest.raises(Exception):  # noqa: B017 - the config layer's own error type
         _cfg(tmp_path, **{knob: bad})
+
+
+def test_ci_run_prints_the_details_line_only_within_the_configured_cap(tmp_path):
+    from types import SimpleNamespace
+
+    from ddflow.api import cirun
+
+    res = SimpleNamespace(scope=None, run=None, failures={"failed_details": {TID: ["a" * 50] * 4}})
+    for cap, printed in ((100, False), (10_000, True)):
+        data: dict = {}
+        cirun._marker_lines(data, res, _cfg(tmp_path, details_max_chars=cap))
+        assert ("details_line" in data) is printed
