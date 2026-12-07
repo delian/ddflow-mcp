@@ -389,8 +389,8 @@ def test_unterminated_audit_history_blocks_until_newline_restored(repo):
     assert original.endswith(b"\n")
     assert api._rebuild_index(log) is True
     log.shard.write_bytes(original[:-1])
-    with pytest.raises(ValueError):
-        api._rebuild_index(log)
+    assert api._rebuild_index(log) is None
+    assert log.skipped_lines == 1
 
     log.shard.write_bytes(original)
     assert api._rebuild_index(log) is True

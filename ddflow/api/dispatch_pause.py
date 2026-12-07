@@ -156,6 +156,7 @@ def _audit_locations(log) -> dict[str, dict[str, Any]]:
             return {}  # complete JSON without its JSONL terminator is unequally in progress.
         offset = 0
         for line in raw.split(b"\n"):
+            line += b"\n"  # Preserve old line lengths/digests while supporting only JSONL LF.
             record = line[:-1] if line.endswith(b"\n") else line
             if not record.strip():
                 offset += len(line)
