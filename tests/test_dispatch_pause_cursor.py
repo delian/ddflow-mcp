@@ -519,6 +519,11 @@ def test_disabled_dispatch_keeps_permitted_completion_actions(repo, cfg):
     assert complete["verb"] == "complete" and complete["mode"] == "ask"
     cfg.dispatch.act["complete"] = "off"
     assert [row["verb"] for row in contract(disabled=True, paused=False)["actions"]] == ["wait"]
+    cfg.dispatch.act["resume"] = "off"
+    (resume,) = admission._admit_rows(
+        cfg, [ORCH.Act("resume", "PAUSED")], "controller", 0, repo=repo
+    )
+    assert resume["mode"] == "off"
 
 
 @pytest.mark.parametrize("cold", [False, True])
