@@ -239,6 +239,7 @@ def test_absent_launch_history_still_routes_zero_allowance(repo, cfg):
     from ddflow.services.dispatch.actions import Rest, contract, mechanical_action
 
     cfg.dispatch.launches_per_h = 0
+    cfg.dispatch.act = {**cfg.dispatch.act, "refill": "auto"}
     refill = mechanical_action(cfg, "refill", item="READY", repo=repo)
     refill["next_call"] = {
         "cli": "ddflow claim READY --agent worker",
