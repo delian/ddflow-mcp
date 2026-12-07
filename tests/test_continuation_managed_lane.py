@@ -127,3 +127,9 @@ def test_the_on_phrase_clears_the_final_message_latch(tmp_path):
     CS.save_state(tmp_path, "s", CS.SessionState(final=True))
     CS.on_prompt(tmp_path, Config(), "s", "continue on")
     assert CS.load_state(tmp_path, "s").final is False
+
+
+@pytest.mark.parametrize("blocked", ["", "paused"])
+def test_the_off_switch_stops_a_scoped_lane_too(blocked):
+    d = C.decide(C.Inputs(mode="off", scope="X-1", held=("X-1",), blocked=blocked))
+    assert d.action == C.STOP and "off" in d.reason
