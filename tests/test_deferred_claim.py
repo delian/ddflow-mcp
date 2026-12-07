@@ -238,3 +238,18 @@ def test_start_if_due_records_the_runs_start_identity(tmp_path):
     DR.start_if_due(repo, _cfg(), now=1e6, idle=True, spawn=lambda c, cwd, log: current_pid())
     claim = json.loads((repo / ".ddflow" / "local" / DR.RUN_MARKER).read_text("utf-8"))
     assert claim["start"] == jobs.proc_start(current_pid())
+
+
+def test_claim_marker_reads_and_stats_are_driven_by_fsio_fakes(tmp_path, monkeypatch):
+    """B-deferred-run-ports: the claim decision uses the Fsio port, not ambient Path reads."""
+    assert hasattr(DR, "fsio"), "claim marker reads and stats bypass the Fsio port"
+    marker = tmp_path / "absent-marker"
+    monkeypatch.setattr(
+        DR.fsio,
+        "read_text",
+        lambda path, encoding="utf-8": '{"pid": 41, "host": "fake", "at": 1.0}',
+    )
+    monkeypatch.setattr(DR.fsio, "stat_mtime", lambda path: 100.0)
+
+    assert DR.read_claim(marker) == {"pid": 41, "host": "fake", "at": 1.0}
+    assert DR._stale_marker(marker, now=101.0, deadline_s=1.0) is True
