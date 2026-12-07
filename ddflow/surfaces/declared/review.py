@@ -126,7 +126,7 @@ COMMANDS: tuple[Command, ...] = (
             "--probe": "belongs to `review triage`, which is ddflow_review_triage (plain `review` refuses them)",
             "--replace": "belongs to `review triage`, which is ddflow_review_triage (plain `review` refuses them)",
             "--batch-limit": "bounds the CLI-only --batch file; the MCP tool takes one verdict per call",
-            "--batch": "a CLI file of verdicts for `review triage`, which pays its log load once; the long-lived MCP server already holds the project and takes one verdict per ddflow_review_triage call",
+            "--batch": "a CLI file of verdicts for `review triage`, which saves the process start per verdict; the long-lived MCP server takes one verdict per ddflow_review_triage call",
             "--force": "lifting the review-round budget belongs to the operator",
             "--reason": "lifting the review-round budget belongs to the operator",
             "--detach": "relaunching the review into a detached session is a CLI concern of surviving the harness time limit; the MCP caller's connection is already the session to stream to",
@@ -281,7 +281,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "batch",
-                help="triage: a JSON file ('-' for stdin) of [{finding, verdict, probe}, ...]: many verdicts in one call",
+                help="triage: a JSON file ('-' for stdin) of [{finding, verdict, probe}, ...]: many verdicts in one process (each still folds the log once)",
                 cli_only=True,
             ),
             Param(

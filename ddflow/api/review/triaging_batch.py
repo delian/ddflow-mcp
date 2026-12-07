@@ -55,6 +55,9 @@ def triage_batch(
     It shares only the process: each entry still folds the log once (measured about 3x cheaper
     than a process per verdict); a log fold that is incremental across entries is a separate fix."""
     rows = list(entries or [])
+    if limit < 1:
+        why = f"--batch-limit must be at least 1, not {limit}"
+        return O.failed("review.triage", why, id=item, gate=gate, text=why)
     if len(rows) > limit:
         why = (
             f"{len(rows)} entries is over the batch cap of {limit}: split the file "

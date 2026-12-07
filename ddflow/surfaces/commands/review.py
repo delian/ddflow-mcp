@@ -55,7 +55,7 @@ def _triage(a, c: Ctx, item: str) -> int:
 
 
 def _triage_batch(a, c: Ctx, item: str) -> int:
-    """`review triage <id> --gate G --batch FILE`: many verdicts, one load of the log."""
+    """`review triage <id> --gate G --batch FILE`: many verdicts, one process."""
     if (
         a.finding is not None
         or a.refuted
@@ -82,7 +82,7 @@ def _triage_batch(a, c: Ctx, item: str) -> int:
         item,
         gate=a.gate or "",
         entries=entries,
-        limit=a.batch_limit or MAX_BATCH,
+        limit=MAX_BATCH if a.batch_limit is None else a.batch_limit,
         agent=c.requested_agent,
     )
     print(out.data.get("text") or out.reason, file=sys.stdout if out.exit == OK else sys.stderr)

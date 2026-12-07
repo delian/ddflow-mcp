@@ -140,3 +140,30 @@ def test_cli_batch_limit_flag(repo, tmp_path):
     assert _triaged(repo) == []
     code, out, err = run_cli(repo, *base, "--batch-limit", "2")
     assert code == 0, out + err
+
+
+def test_batch_limit_below_one_is_refused_not_defaulted(repo):
+    _setup_two_gates(repo)
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=_entries(), limit=0)
+    assert out.exit != OK and "at least 1" in out.reason + out.data.get("text", "")
+    assert _triaged(repo) == []
+
+
+def test_cli_batch_limit_zero_is_refused(repo, tmp_path):
+    _setup_two_gates(repo)
+    f = tmp_path / "batch.json"
+    f.write_text(json.dumps(_entries()))
+    code, out, err = run_cli(
+        repo,
+        "review",
+        "triage",
+        "T1",
+        "--gate",
+        "rubber_duck",
+        "--batch",
+        str(f),
+        "--batch-limit",
+        "0",
+    )
+    assert code != 0 and "at least 1" in out + err
+    assert _triaged(repo) == []
