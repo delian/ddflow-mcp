@@ -207,3 +207,12 @@ def test_cli_batch_from_stdin_reads_utf8(repo):
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert len(_triaged(repo)) == 2
+
+
+def test_batch_handles_a_non_ascii_digit_without_raising(repo):
+    """isdigit accepts characters int does not: the validator must still return an Outcome."""
+    _setup_two_gates(repo)
+    entry = {"finding": "²", "verdict": "confirmed", "probe": "abc1234"}
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[entry])
+    assert out.exit != OK
+    assert "²" in out.reason + out.data.get("text", "")

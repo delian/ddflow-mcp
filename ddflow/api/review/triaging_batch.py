@@ -25,7 +25,12 @@ def _batch_entry_problem(n: int, e: Any) -> str:
         isinstance(finding, bool)
         or not isinstance(finding, (int, str))
         or finding in ("", 0)
-        or (isinstance(finding, str) and finding.isdigit() and int(finding) == 0)
+        or (
+            isinstance(finding, str)
+            and finding.isascii()
+            and finding.isdigit()
+            and int(finding) == 0
+        )
     ):
         return f"entry {n} names no finding (a number or a digest prefix)"
     if e.get("verdict") not in ("refuted", "confirmed"):
