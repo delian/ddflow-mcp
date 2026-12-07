@@ -210,7 +210,7 @@ def test_any_redaction_kind_in_the_note_still_matches():
     assert CS.lane_scope(evs, me) == ("X-1", "paused")
     # a different lane that the pattern does not fit is not scoped by it
     assert CS.lane_scope(evs, "other-agent") == ("", "")
-    assert CS.lane_scope(evs, "lane-x-j6v8") == ("", "")
+    assert CS.lane_scope(evs, "lane-x-j6v8") == ("", "")  # the literal tail differs
 
 
 def test_a_note_for_another_agent_is_not_taken_for_this_one():
@@ -219,12 +219,33 @@ def test_a_note_for_another_agent_is_not_taken_for_this_one():
     assert CS.lane_scope([_note("", "control")], "") == ("", "")
 
 
-def test_a_second_blocker_gets_its_own_final_message_after_the_lane_resumes():
+def test_a_second_blocker_gets_its_own_final_message_after_the_lane_resumes(tmp_path):
     """Weak point (a): the final latch is cleared once the lane is unblocked again."""
-    from ddflow.services import continuation as S
-
     evs = [_note("a", "a"), _paused_by("a")]
-    assert CS.lane_scope(evs, "a") == ("X-1", "paused")
+    scope, blocked = CS.lane_scope(evs, "a")
+    assert (scope, blocked) == ("X-1", "paused")
+    first = C.decide(C.Inputs(mode="auto", scope=scope, blocked=blocked))
+    assert first.final
+    st = CS.SessionState(final=True)
+    CS.save_state(tmp_path, "s", st)
+    # still blocked: the latch holds, no second message
+    assert CS._unlatch(tmp_path, "s", st, scope, blocked).final is True
     evs.append(Event("lane.resumed", "X-1", {"by": "a"}, agent="a"))
-    assert S.relatch(CS.SessionState(final=True), "") == CS.SessionState(final=False)
-    assert S.relatch(CS.SessionState(final=True), "paused").final is True
+    scope, blocked = CS.lane_scope(evs, "a")
+    assert blocked == ""
+    st = CS._unlatch(tmp_path, "s", st, scope, blocked)
+    assert st.final is False and CS.load_state(tmp_path, "s").final is False
+    evs.append(_paused_by("a"))
+    scope, blocked = CS.lane_scope(evs, "a")
+    again = C.decide(C.Inputs(mode="auto", scope=scope, blocked=blocked, final_sent=st.final))
+    assert again.action == C.CONTINUE and again.final  # told again for the second blocker
+    # a user-run session (no scope) is never touched
+    assert CS._unlatch(tmp_path, "s", CS.SessionState(final=True), "", "").final is True
+
+
+def test_a_redacted_name_that_differs_inside_the_marker_still_matches():
+    """The marker stands for any text, so a sibling lane with the same literal ends is the
+    pattern's own agent (the id cannot be told apart once redacted)."""
+    evs = [_note("lane-[REDACTED:secret]-j6v9", "control")]
+    assert CS.lane_scope(evs, "lane-whatever-j6v9")[0] == "X-1"
+    assert CS.lane_scope(evs, "lane-whatever-j6v8") == ("", "")
