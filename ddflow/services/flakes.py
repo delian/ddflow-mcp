@@ -104,7 +104,8 @@ def failure_tails(text: str, caps: Caps = Caps()) -> list[dict[str, str]]:
 
     def close() -> None:
         if name is not None and len(tails) < caps.tails:
-            lines = [ln[: caps.line_chars] for ln in body if ln.strip()][-caps.tail_lines :]
+            lines = [ln[: caps.line_chars] for ln in body if ln.strip()]
+            lines = lines[max(0, len(lines) - caps.tail_lines) :]
             tails.append({"test": name, "tail": "\n".join(lines)[-TAIL_CHARS:]})
 
     in_block = False
@@ -154,7 +155,13 @@ def failure_evidence(text: str, cfg: Config | None = None) -> dict[str, Any]:
     # tails (B3747ef9738).
     dc = _detail_caps(cfg)
     printed = {i: v for i, v in parse_details(text).items() if i in reasons}
-    combined = {**failure_details(text, reasons, **dc), **_within(printed, **dc)}
+    kept = _within(
+        printed, **dc
+    )  # a printed line wins (and is cut last): its run kept only capped tails
+    combined = {
+        **kept,
+        **{k: v for k, v in failure_details(text, reasons, **dc).items() if k not in kept},
+    }
     if details := dict(list(combined.items())[: max(0, dc.get("tests", PD.DETAIL_TESTS))]):
         ev["failed_details"] = details
     return {**ev, **errors}

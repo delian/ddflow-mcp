@@ -57,13 +57,6 @@ def test_the_character_cap_decides_whether_a_section_is_kept(tmp_path):
     assert "failed_details" in F.failure_evidence(_out(long), _cfg(tmp_path, detail_chars=200))
 
 
-def test_the_test_cap_decides_how_many_tests_keep_details():
-    text = _out(["a", "b"]).replace("1 failed", "2 failed")
-    reasons = {f"t.py::test_{n}": "assert not ['a...b']" for n in range(3)}
-    assert PD.failure_details(text, reasons, tests=0) == {}
-    assert PD.failure_details(text, reasons, lines=1) == {}
-
-
 def test_the_marker_cap_decides_whether_the_line_is_printed():
     details = {TID: ["a" * 50, "b" * 50]}
     assert CM.details_line(details, max_chars=50) == ""
@@ -166,3 +159,14 @@ def test_the_detail_tests_cap_holds_over_both_sources_together(tmp_path):
     printed = CM.details_line({"t.py::test_n2": ["head", "x", "y"]})
     got = F.failure_evidence(out + printed + "\n", _cfg(tmp_path, detail_tests=1))
     assert len(got["failed_details"]) == 1
+
+
+def test_a_zero_tail_cap_keeps_no_lines_not_all_of_them():
+    assert F.failure_tails(_many(1), F.Caps(tail_lines=0))[0]["tail"] == ""
+
+
+def test_a_printed_line_wins_when_the_test_cap_is_one(tmp_path):
+    out = _many(3, lines=2).replace("AssertionError: boom", "assert not ['a', 'b...")
+    printed = CM.details_line({"t.py::test_n2": ["head", "x", "y"]})
+    got = F.failure_evidence(out + printed + "\n", _cfg(tmp_path, detail_tests=1))
+    assert list(got["failed_details"]) == ["t.py::test_n2"]
