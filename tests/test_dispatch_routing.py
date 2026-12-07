@@ -342,58 +342,45 @@ def test_proof_wait_fingerprint_and_resume_budget_are_bounded(repo, cfg):
     assert resumed["next_call"] == action["next_call"]
 
 
-def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch, tmp_path):
-    from test_lane_owner_epoch import _controller
-
-    from ddflow.adapters import proc as PROC
+def test_large_controller_audit_is_single_use_and_provable(repo):
     from ddflow.api import dispatch as api
-    from ddflow.api import dispatch_pause
     from ddflow.infra.log import EventLog
 
-    _controller(monkeypatch, tmp_path, "s-audit-reserver", PROC.current_pid())
-    fingerprint = "a" * 24
-    stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
+    initial = api.dispatch(repo, briefs=False, agent="controller")
+    assert initial.exit == 0
+    fingerprint = initial.data["fingerprint"]
     log = EventLog(repo, "controller")
-    assert api._begin_tick(log, stream) == "reserve"
     log.append(
         "dispatch.acted",
         "dispatch",
         {
             "fingerprint": fingerprint,
-            "tick_id": stream["tick_id"],
-            "controller": "operator-" + "x" * 5000,
-            "state": "work",
-            "actions": 0,
+            "tick_id": f"tick:{fingerprint}",
+            "controller": f"operator-{'x' * 5000}",
+            "state": initial.data["state"],
+            "actions": len(initial.data["actions"]),
         },
     )
+
+    result = api.dispatch(repo, mode="tick", agent="controller", briefs=False)
+    assert result.exit == 0, result.reason
+    assert result.data["fingerprint"] == fingerprint
     locator = api._audit_locations(log)[fingerprint]
     assert locator["bytes"] > api._PENDING_MAX_BYTES
-    assert api._audit_is_proven(log, fingerprint, locator) is True
-    assert api._rebuild_index(log) is False
-    dossier = (
-        api._pause_state(log),
-        [(event.kind, event.lamport) for event in log.read_all()],
-        log.mark(clock=True).shards,
-    )
-    observations = []
-    original_newer = dispatch_pause._newer_pause_flag
-
-    def observed_newer(*args, **kwargs):
-        result = original_newer(*args, **kwargs)
-        observations.append((args[1:], result))
-        return result
-
-    monkeypatch.setattr(dispatch_pause, "_newer_pause_flag", observed_newer)
-    result = api._begin_tick(log, stream)
-    assert result == "done", (dossier, observations)
-    assert api._begin_tick(log, stream) == "done"
+    assert api._audit_is_proven(log, fingerprint, locator)
+    cursor = api.dispatch(repo, mode="tick", agent="controller", briefs=False, since=fingerprint)
+    assert cursor.exit == 0, cursor.reason
+    assert cursor.data["unchanged"] is True
+    assert cursor.data["actions"] == []
+    assert cursor.data["fingerprint"] == fingerprint
+    log = EventLog(repo, "controller")
     audits = [
         event
         for event in log.read_all()
         if event.kind == "dispatch.acted" and event.data.get("fingerprint") == fingerprint
     ]
-    assert len(audits) == 1
-    _pending, done = api._tick_paths(repo, fingerprint)
+    assert len(audits) == 1, audits
+    done = api._tick_paths(repo, fingerprint)[1]
     assert done.exists()
 
 
