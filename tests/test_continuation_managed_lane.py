@@ -255,3 +255,29 @@ def test_a_redacted_note_attributed_to_another_agent_never_matches_by_pattern():
     evs = [_note("kilo-[REDACTED:hostname]", "kilo-host")]
     assert CS.lane_scope(evs, "kilo-host-bug-lanes") == ("", "")
     assert CS.lane_scope(evs, "kilo-host")[0] == "X-1"
+
+
+def test_a_note_naming_another_lane_in_the_clear_is_not_taken_from_the_event_agent():
+    evs = [_note("bob", "alice")]  # a controller (alice) recorded bob's launch
+    assert CS.lane_scope(evs, "alice") == ("", "")
+    assert CS.lane_scope(evs, "bob")[0] == "X-1"
+    # an unreadable body still falls back to the event's own agent
+    bad = Event(
+        "session.note", "X-1", {"text": "lane.launched {oops", "source": "lane-launch"}, agent="a"
+    )
+    assert CS.lane_scope([bad], "a")[0] == "X-1"
+
+
+def test_a_second_blocker_is_reported_again_end_to_end(proj):  # noqa: F811
+    from ddflow.infra.log import EventLog
+
+    _launch(proj, "X-1")
+    _pause(proj, "X-1")
+    first = _stop(proj)
+    assert first.get("decision") == "block" and "recorded blocker" in first["reason"]
+    assert _stop(proj).get("decision") != "block"  # the one final message only
+    EventLog(proj, AGENT).append("lane.resumed", "X-1", {"by": AGENT})
+    _stop(proj)  # unblocked: the latch is lifted
+    _pause(proj, "X-1")
+    again = _stop(proj)
+    assert again.get("decision") == "block" and "recorded blocker" in again["reason"], again

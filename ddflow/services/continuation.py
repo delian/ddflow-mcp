@@ -144,11 +144,16 @@ def _named(who: object, agent: str, event_agent: str) -> bool:
     anyone. A note attributed to another agent never matches through its pattern."""
     if not agent:
         return False
-    if agent in (event_agent, who):
+    if who == agent:
         return True
-    if event_agent or not isinstance(who, str) or not _REDACTED.search(who):
+    redacted = isinstance(who, str) and _REDACTED.search(who) is not None
+    if isinstance(who, str) and who and not redacted:
+        return False  # the body names another lane in the clear: the event's agent is not it
+    if event_agent == agent:
+        return True
+    if event_agent or not redacted:
         return False
-    parts = _REDACTED.split(who)
+    parts = _REDACTED.split(str(who))
     if sum(len(p) for p in parts) < _MIN_LITERAL:
         return False
     return re.fullmatch(".+".join(re.escape(p) for p in parts), agent) is not None
