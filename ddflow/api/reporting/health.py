@@ -71,7 +71,7 @@ from ..lifecycle.planning import plan_for
 from ..refs import stale_references
 from .foldnotes import FOLD_PROBLEMS_SHOWN, fold_problem_notes  # noqa: F401  (re-exported)
 from .health_notes import _dupe_note, _export_target_notes, _rules_findings, _untitled
-from .mcpfresh import doctor_notes as _mcp_server_notes
+from .mcpfresh import _doctor_notes as _mcp_server_notes
 from .records import _contest_problems
 from .recovery_notes import _recovery_findings
 from .waitcycles import wait_findings, wait_order, wait_report, wait_rows

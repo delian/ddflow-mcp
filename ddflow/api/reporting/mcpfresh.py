@@ -36,26 +36,26 @@ def _args(entry: Any) -> list[str]:
     return out + ([str(a) for a in args] if isinstance(args, list) else [])
 
 
-def legacy_entries(repo: Path) -> list[str]:
+def _legacy_entries(repo: Path) -> list[str]:
     """Agent configs whose `ddflow` server runs `python -m ddflow.surfaces.mcp`."""
     return [rel for rel, entry in LA.mcp_entries(repo) if LEGACY_MODULE in _args(entry)]
 
 
-def script_installed() -> bool:
+def _script_installed() -> bool:
     """Is the entry script beside this interpreter or on PATH (an install older than the
     entry point has neither)?"""
     return (Path(sys.executable).parent / SCRIPT).is_file() or _fs.which(SCRIPT) is not None
 
 
-def stale_servers(repo: Path) -> list[dict[str, Any]]:
+def _stale_servers(repo: Path) -> list[dict[str, Any]]:
     """The records of the running shims whose worker's source has changed since it started."""
     return [r for r in ST.records(repo) if ST.stamp(ST.scan(r["src_root"])) != r["stamp"]]
 
 
-def doctor_notes(repo: Path) -> list[str]:
+def _doctor_notes(repo: Path) -> list[str]:
     notes: list[str] = []
     try:
-        for rec in stale_servers(repo):
+        for rec in _stale_servers(repo):
             how = (
                 "it swaps its worker to the new code on the next request"
                 if rec.get("swap")
@@ -65,13 +65,13 @@ def doctor_notes(repo: Path) -> list[str]:
                 f"MCP server (pid {rec['pid']}) runs a worker started on ddflow source that has "
                 f"changed since: {how}"
             )
-        for rel in legacy_entries(repo):
+        for rel in _legacy_entries(repo):
             notes.append(
                 f"the ddflow MCP entry in {rel} starts `python -m {LEGACY_MODULE}`, which keeps "
                 f"running the code it imported and never notices a change: start `{SCRIPT}` "
                 f"(`python -m ddflow.mcpshim.shim --repo <path>`) instead and reconnect"
             )
-        if not script_installed():
+        if not _script_installed():
             notes.append(
                 f"`{SCRIPT}` is not installed in this Python environment: "
                 "`uv sync` (or reinstall ddflow) adds the entry point from pyproject"
