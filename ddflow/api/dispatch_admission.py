@@ -94,6 +94,16 @@ def _consume_capacity(capacity, row: dict, item, reserved: frozenset[str]):
     )
 
 
+def _admission_enabled(cfg: Config, verb: str) -> bool:
+    """Apply the global switch to new work, keeping completion's own configured mode."""
+    new_work = verb in {"recover", "resume", "fill"}
+    return (
+        (not new_work or bool(getattr(cfg.dispatch, "enabled", True)))
+        and not ACT._disabled(cfg, verb)
+        and not (verb == "resume" and cfg.lanes.auto_resume == "off")
+    )
+
+
 def _admit_rows(
     cfg: Config,
     monitored: list[ORCH.Act],
@@ -110,14 +120,7 @@ def _admit_rows(
     offered = []
     rows = []
     for a in monitored:
-        enabled = (
-            (
-                a.verb not in {"recover", "resume", "fill"}
-                or bool(getattr(cfg.dispatch, "enabled", True))
-            )
-            and not ACT._disabled(cfg, a.verb)
-            and not (a.verb == "resume" and cfg.lanes.auto_resume == "off")
-        )
+        enabled = _admission_enabled(cfg, a.verb)
         item = state.items.get(a.item) if state is not None else None
         row = ORCH.action_row(
             cfg,

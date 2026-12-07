@@ -461,6 +461,67 @@ def test_malformed_pause_after_cursor_is_not_unchanged(repo):
     assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
 
 
+def test_disabled_dispatch_keeps_permitted_completion_actions(repo, cfg):
+    from ddflow.api import dispatch_admission as admission
+    from ddflow.services import orchestrator as ORCH
+    from ddflow.services.dispatch import actions as ACT
+
+    cfg.dispatch.act["complete"] = "ask"
+
+    def contract(disabled, paused):
+        cfg.dispatch.enabled = not disabled
+        rows = admission._admit_rows(
+            cfg,
+            [ORCH.Act("complete", "MERGED", why="merged but not completed")],
+            "controller",
+            0,
+            repo=repo,
+        )
+        return ACT.contract(
+            cfg,
+            rows,
+            rest=ACT.Rest(paused=paused or disabled),
+            controller="controller",
+            repo=repo,
+        )
+
+    disabled = contract(disabled=True, paused=False)
+    paused = contract(disabled=False, paused=True)
+    assert disabled["actions"] == paused["actions"]
+    (complete,) = disabled["actions"]
+    assert complete["verb"] == "complete" and complete["mode"] == "ask"
+    cfg.dispatch.act["complete"] = "off"
+    assert [row["verb"] for row in contract(disabled=True, paused=False)["actions"]] == ["wait"]
+
+
+@pytest.mark.parametrize("cold", [False, True])
+def test_stale_audit_id_cannot_dedupe_or_recover_tick(repo, cold):
+    from ddflow.services.dispatch import actions as ACT
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    first = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert first.exit == 0
+    fingerprint = first.data["fingerprint"]
+    log = EventLog(repo, "controller")
+    original = log.shard.read_bytes()
+    tampered = original.replace(b'"actions":1', b'"actions":2', 1)
+    assert tampered != original and len(tampered) == len(original)
+    log.shard.write_bytes(tampered)
+    if cold:
+        _pending, done = api._tick_paths(repo, fingerprint)
+        done.unlink(missing_ok=True)
+        for name in ("ready.json", "paused.json"):
+            (api._index_dir(repo) / name).unlink(missing_ok=True)
+
+    recovered = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert fingerprint not in ACT.acted_fingerprints(log.read_all())
+    assert recovered.exit == 2 and recovered.data["state"] == "blocked"
+    events = [event for event in log.read_all() if event.kind == "dispatch.acted"]
+    assert len(events) == 1 and events[0].data["fingerprint"] == fingerprint
+
+
 def test_pause_between_projection_and_audit_never_emits_stale_refill(repo, monkeypatch):
     from ddflow.api import dispatch as api
 
