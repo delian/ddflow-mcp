@@ -249,7 +249,7 @@ def test_absent_launch_history_still_routes_zero_allowance(repo, cfg):
     result = contract(cfg, [refill], rest=Rest(), controller="controller", repo=repo)
 
     routed = [action for action in result["actions"] if action["verb"] == "refill"]
-    assert len(routed) == 1
+    assert len(routed) == 1, result
     assert routed[0]["state"] == "waiting_operator"
     assert routed[0]["next_call"] == refill["next_call"]
     assert "ddflow claim READY --agent worker" in routed[0]["question"]
