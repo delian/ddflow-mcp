@@ -46,7 +46,7 @@ class LogConfig:
     )
     commit_events_scope: str = knob(
         "own",
-        doc="Whose shards an event-log commit at a door takes: `own` (the committing lane's own shard and the blobs it names, so a lane's commit holds only its events and a revert drops no other lane's) or `all` (every dirty shard, the older behaviour). A shard `own` leaves is not lost: it stays on disk, listed by `doctor`, and its lane's next door commits it.",
+        doc="Whose shards an event-log commit at a door takes: `own` (the committing lane's own shard and the blobs only it names, so a lane's commit holds only its events and a revert drops no other lane's) or `all` (every dirty shard, the older behaviour). A shard `own` leaves is not lost: it stays on disk, listed by `doctor`, and its lane's next door commits it. A blob another lane also names stays on disk and is named in events_note rather than assigned to one lane.",
         check=lambda v: "" if v in ("own", "all") else f"{v!r} is not a scope (own, all)",
     )
     checkpoint_push: bool = knob(
