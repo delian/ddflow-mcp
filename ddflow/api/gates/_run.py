@@ -159,6 +159,28 @@ def _resolve_tree(repo, it, item, gate, held, cwd, made, force):
     return None, _no_tree_reason(repo, it, item, gate, held, force)
 
 
+def _refuse_foreign_tree(repo, it, gate, cwd) -> O.Outcome | None:
+    """Refuse a gate that would run in a tree other than the item's own worktree (B1adf7e7178).
+
+    A gate measures the item's branch whatever the caller's cwd: `item_tree` already names the
+    item's worktree, so a tree that is not it (a caller's own checkout) would test another
+    commit and make the item look baseline-red. Names the worktree to run from."""
+    if cwd is None or it.kind == "phase" or it.merged_sha or not it.worktree:
+        return None
+    own = W.load_path(repo, it.worktree)
+    if own is None or not own.exists() or own.resolve() == Path(cwd).resolve():
+        return None
+    return O.refused(
+        "gate.run",
+        f"{gate} for {it.id} would run in {cwd}, which is not its worktree: it would test "
+        f"another tree's commit, not the item's branch. Run it from {own} "
+        f"(or pass nothing: `gate run` finds that tree itself).",
+        id=it.id,
+        gate=gate,
+        outcome="",
+    )
+
+
 def _refuse_live_twin(repo, item, gate, cwd):
     """The refusal for a run of ``gate`` already live on the tree as the caller left it, else None.
 
@@ -332,7 +354,7 @@ def run(
                 evidence={"reason": reason},
                 id=item,
             )
-        refused = _refuse_before_start(
+        refused = _refuse_foreign_tree(repo, it, gate, cwd) or _refuse_before_start(
             log, cfg, repo, st, it, gate, agent, cwd, synced=made is None
         )
         if refused is not None:  # an Outcome is falsy when it is not ok
