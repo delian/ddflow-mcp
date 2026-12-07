@@ -79,10 +79,12 @@ def fold(first: ReviewResult, second: ReviewResult) -> None:
     if not recovered:
         first.unreviewed = kept
         return
-    owner = {f: u["chunk"] for u in original if u["chunk"] in recovered for f in u["files"]}
+    # A finding is numbered in the chunk of the first cut that holds its file, recovered or not
+    # (a later `--chunk N` re-run replaces chunk N's findings); an unplaceable one in the first.
+    owner = {f: u["chunk"] for u in reversed(original) for f in u["files"]}
     for f in second.findings:
         path = f.location.split(":")[0].strip()
-        f.chunk = owner.get(path, recovered[0])
+        f.chunk = owner.get(path, original[0]["chunk"])
     first.findings.extend(second.findings)
     first.reviewed = sorted({*first.reviewed, *recovered})
     first.chunks_reviewed = len(first.reviewed)

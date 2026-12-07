@@ -88,11 +88,15 @@ def test_a_round_that_reviewed_a_quarter_of_its_chunks_charges_no_round(repo, tm
     assert ev["round_uncharged"]["share"] < 0.9, ev
     reasons = [u["reason"] for u in ev["unreviewed"]]
     assert len(reasons) == 3 and all(reasons), ev  # WHY each chunk was not reviewed
-    # the budget is untouched: later rounds are not refused at max_rounds = 1
-    for name in ("d.py", "e.py", "f.py"):
-        _commit(repo, {name: "w = 4"})
-        again = _review(repo)
-        assert again.data["outcome"] == "partial" and "review rounds" not in again.reason
+    # the budget is untouched: the next round is not refused at max_rounds = 1 ...
+    _commit(repo, {"d.py": "w = 4"})
+    again = _review(repo)
+    assert again.data["outcome"] == "partial" and "review rounds" not in again.reason
+    assert "round_uncharged" not in _gate(repo).evidence  # ... but only max_rounds thin rounds are free
+    _commit(repo, {"e.py": "w = 5"})
+    assert _review(repo).data["outcome"] == "partial"  # the one free retry of that charged round
+    _commit(repo, {"f.py": "w = 6"})
+    assert "review rounds" in _review(repo).reason
 
 
 def test_a_zero_share_charges_every_partial_round_as_before(repo, tmp_path):
@@ -184,3 +188,20 @@ def test_files_diff_keeps_only_the_named_files():
     diff = "diff --git a/a.py b/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+a\ndiff --git a/b.py b/b.py\n+++ b/b.py\n@@ -0,0 +1 @@\n+b\n"
     kept = RT.files_diff(diff, ["b.py"])
     assert "b.py" in kept and "a.py" not in kept
+
+
+def test_fold_numbers_a_finding_in_the_chunk_of_its_file_even_if_that_chunk_stayed_lost():
+    from ddflow.services.review.model import Finding, ReviewResult
+
+    first = ReviewResult(reviewer="a", model="m", family="f", chunks_total=3, chunks_reviewed=1)
+    first.reviewed = [1]
+    first.unreviewed = [
+        {"chunk": 2, "files": ["a.py"], "reason": "TRUNCATED"},
+        {"chunk": 3, "files": ["b.py"], "reason": "TRUNCATED"},
+    ]
+    second = ReviewResult(reviewer="b", model="m", family="g", chunks_total=2, chunks_reviewed=1)
+    second.unreviewed = [{"chunk": 2, "files": ["b.py"], "reason": "TRUNCATED"}]
+    second.findings = [Finding(severity="HIGH", title="t", location="b.py:5")]
+    RT.fold(first, second)
+    assert first.reviewed == [1, 2] and [u["chunk"] for u in first.unreviewed] == [3]
+    assert first.findings[0].chunk == 3

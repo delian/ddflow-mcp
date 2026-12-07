@@ -21,6 +21,7 @@ from ...services.gates import measured as GR
 from ...services.gates import running as RUN
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.gates.rounds import rounds_used as _rounds_used
+from ...services.gates.rounds import uncharged_rounds as _uncharged_rounds
 from ...services.review import retry as RT
 from ...services.review_retriage import settled_by_retriage
 from .._base import _load, _load_fresh
@@ -359,8 +360,13 @@ def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
     evidence["chunk_findings"] = reviewed
     evidence["findings"] = len(reviewed)
     evidence["titles"] = [f["title"] for f in reviewed[:10]]
-    if not evidence.get("retry_of_partial") and (
-        free := RT.uncharged(evidence, cfg.review.partial_min_share)
+    # At most `max_rounds` thin rounds stay free, so a reviewer that is always cut short
+    # cannot loop forever without the budget moving (r-bounded-everything).
+    cap = cfg.review.max_rounds
+    if (
+        not evidence.get("retry_of_partial")
+        and not (0 < cap <= _uncharged_rounds(it, gate))
+        and (free := RT.uncharged(evidence, cfg.review.partial_min_share))
     ):
         evidence["round_uncharged"] = free
         say(f"→ {free['why']}")
