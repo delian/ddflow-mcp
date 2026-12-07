@@ -317,6 +317,10 @@ def _saved_transition(value: Any) -> tuple[int | str, ...] | None:
         return None
     if not isinstance(value, dict):
         return ()
+    if value.get("absent") is True and value.get("paused") is False:
+        # A verified snapshot of no pause event predates every real pause event.
+        # Do not confuse omitted legacy proof with this explicit closing checkpoint.
+        return -1, "", "no-pause-event"
     known = (value.get("lamport"), value.get("agent"), value.get("id"))
     if (
         type(known[0]) is not int
