@@ -490,15 +490,16 @@ def test_an_unknown_scope_is_rejected_before_any_door(repo):
     assert other in EC.uncommitted_shards(repo)
 
 
-def _lane_shard_with_blob(repo, name, hexdigest, value):
+def _lane_shard_with_blob(repo, name, value):
     import json
 
     from ddflow.core import blobref as B
     from ddflow.infra.blobstore import BlobStore
 
-    ref = f"sha256:{hexdigest}"
+    raw = B.body(value)
+    ref = B.address(raw)
     store = BlobStore(repo)
-    store.put(ref, B.body(value))
+    store.put(ref, raw)
     rel = _other_lane_shard(repo, name)
     (repo / rel).write_text(
         json.dumps({"kind": "x", "evidence": {"tail": {B.KEY: ref}}}) + "\n", encoding="utf-8"
@@ -509,12 +510,8 @@ def _lane_shard_with_blob(repo, name, hexdigest, value):
 def test_own_scope_keeps_each_blob_with_its_naming_shard(repo):
     """B-events-commit-sweeps-other-lanes-shards: blobs follow their own lane's shard too."""
     _project(repo)
-    mine, mine_blob = _lane_shard_with_blob(
-        repo, "lane-mine-def456.jsonl", "1" * 64, "mine"
-    )
-    other, other_blob = _lane_shard_with_blob(
-        repo, "lane-other-abc123.jsonl", "2" * 64, "other"
-    )
+    mine, mine_blob = _lane_shard_with_blob(repo, "lane-mine-def456.jsonl", "mine")
+    other, other_blob = _lane_shard_with_blob(repo, "lane-other-abc123.jsonl", "other")
     sha, note = EC.commit_shards(repo, "mine", only=frozenset({Path(mine).name}))
     assert sha, note
     files = set(_git(repo, "show", "--name-only", "--format=", "HEAD").splitlines())
@@ -522,3 +519,46 @@ def test_own_scope_keeps_each_blob_with_its_naming_shard(repo):
     assert other not in files
     assert other_blob not in files
     assert EC.uncommitted_blobs(repo) == [other_blob]
+
+
+def test_reverting_one_lane_does_not_remove_a_shared_blob(repo):
+    """B-events-commit-sweeps-other-lanes-shards: jointly named evidence has no single owner."""
+    _project(repo)
+    mine, shared_blob = _lane_shard_with_blob(repo, "lane-mine-def456.jsonl", "shared")
+    other, other_blob = _lane_shard_with_blob(repo, "lane-other-abc123.jsonl", "shared")
+    assert shared_blob == other_blob
+
+    first, note = EC.commit_shards(repo, "mine", only=frozenset({Path(mine).name}))
+    assert first, note
+    assert "another lane" in note and shared_blob in note
+    second, second_note = EC.commit_shards(repo, "other", only=frozenset({Path(other).name}))
+    assert second, second_note
+    assert "another lane" in second_note and shared_blob in second_note
+
+    _git(repo, "revert", "--no-edit", first)
+    assert (repo / shared_blob).is_file()
+    assert shared_blob in EC.uncommitted_blobs(repo)
+
+
+def test_a_blob_two_lanes_name_is_committed_once_and_nothing_is_lost(repo):
+    """Blobs are content-addressed: lane A's door takes the shared blob with A's shard, lane B's
+    door then commits B's shard; no line or blob is lost, and a foreign-only blob waits."""
+    _project(repo)
+    digest = "a" * 64
+    blob = repo / ".ddflow" / "blobs" / "aa" / f"{digest}.json"
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    blob.write_text("{}")
+    ev = repo / ".ddflow" / "events"
+    line = f'{{"ref": "sha256:{digest}"}}\n'
+    (ev / "lane-a-1.jsonl").write_text(line)
+    (ev / "lane-b-1.jsonl").write_text(line)
+    sha, _ = EC.commit_shards(repo, "a", only=frozenset({"lane-a-1.jsonl"}))
+    assert sha
+    tracked = _git(repo, "ls-files", ".ddflow/blobs", ".ddflow/events").splitlines()
+    assert (
+        f".ddflow/blobs/aa/{digest}.json" in tracked
+        and ".ddflow/events/lane-b-1.jsonl" not in tracked
+    )
+    sha, _ = EC.commit_shards(repo, "b", only=frozenset({"lane-b-1.jsonl"}))
+    assert sha
+    assert ".ddflow/events/lane-b-1.jsonl" not in EC.uncommitted_shards(repo) and (ev / "lane-b-1.jsonl").read_text() == line

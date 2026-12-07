@@ -117,7 +117,9 @@ def dirty_files_note(repo: Path) -> str:
     )
 
 
-def split_loose_blobs(repo: Path) -> tuple[list[str], list[str]] | None:
+def split_loose_blobs(
+    repo: Path, *, owners: dict[str, set[str]] | None = None
+) -> tuple[list[str], list[str]] | None:
     """None when git could not list the blobs or a shard could not be read (not "none loose");
     else (named, orphans): the blob files git has not committed (they are only ever created,
     never changed), split by whether an event shard names them. One no shard names is nobody's
