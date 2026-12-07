@@ -7,3 +7,4 @@
 {"agent":"fix-b1adf","data":{},"id":"ecb6f0d6651b727e6e1d958b9","kind":"item.started","lamport":302487,"schema":1,"subject":"fix-B1adf7e7178","ts":"2026-12-07T12:50:02.730758Z"}
 {"agent":"fix-b1adf","data":{"globs":["ddflow/api/cirun.py","ddflow/api/gates/_run.py","ddflow/api/gates/_execute.py","tests/test_ci_ref*.py"]},"id":"eaafc2f865f26a50b6e8854ce","kind":"task.updated","lamport":302528,"schema":1,"subject":"fix-B1adf7e7178","ts":"2026-12-07T12:53:54.529550Z"}
 {"agent":"fix-b1adf","data":{"globs":["ddflow/api/cirun.py","ddflow/api/gates/_run.py","ddflow/api/gates/_execute.py","tests/test_ci_ref*.py"],"holder":"fix-b1adf"},"id":"ed4a4beddf7c998d280f86d58","kind":"lease.renewed","lamport":302529,"schema":1,"subject":"fix-B1adf7e7178","ts":"2026-12-07T12:53:54.720613Z"}
+{"agent":"fix-b1adf","data":{"gate":"ci"},"id":"eba78bb69c48c7d4c111c1598","kind":"gate.started","lamport":302619,"schema":1,"subject":"fix-B1adf7e7178","ts":"2026-12-07T13:03:02.639246Z"}
