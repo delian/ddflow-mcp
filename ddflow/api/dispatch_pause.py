@@ -152,11 +152,12 @@ def _audit_locations(log) -> dict[str, dict[str, Any]]:
         raw = FS.read_regular_file_nofollow(path)
         if raw is None:
             raise OSError("authoritative audit shard could not be read")
-        if raw and not raw.endswith(b"\n"):
-            # Keep completed audit rows, but do not ingest an unterminated tail.
-            break
         offset = 0
-        for chunk in raw.split(b"\n"):
+        chunks = raw.split(b"\n")
+        for index, chunk in enumerate(chunks):
+            if index == len(chunks) - 1 and not raw.endswith(b"\n"):
+                # Keep earlier completed records; an unterminated tail is not authoritative.
+                break
             terminated = chunk + b"\n"  # Preserve old LF line lengths/digest offsets.
             record = terminated[:-1] if terminated.endswith(b"\n") else terminated
             if not record.strip():

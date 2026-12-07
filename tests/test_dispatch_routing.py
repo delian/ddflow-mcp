@@ -643,6 +643,7 @@ def test_tail_read_failure_does_not_hide_later_shards(repo, monkeypatch):
     def flaky_tail(path, limit):
         calls.append(path.name)
         if len(calls) == 1:
+            one.shard.unlink()
             raise FileNotFoundError(str(path))
         return original(path, limit)
 
