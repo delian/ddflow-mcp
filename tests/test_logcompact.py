@@ -238,7 +238,16 @@ def test_restoring_an_older_archive_before_a_newer_one_is_refused(tmp_path, monk
 def test_a_malformed_or_empty_archive_is_refused_cleanly(tmp_path):
     log = _log(tmp_path, 300, 1)
     before = _shards(tmp_path)
-    for text in ("", "\n\n", "{not json\n", "[]\n"):
+    head = '{"kind": "compaction.archive", "lines_before": {}}\n'
+    for text in (
+        "",
+        "\n\n",
+        "{not json\n",
+        "[]\n",
+        head + '{"id": "abc"}\n',
+        head + "5\n",
+        head + "{}\n",
+    ):
         bad = tmp_path / "bad.jsonl"
         bad.write_text(text)
         with pytest.raises(RuntimeError):
