@@ -64,13 +64,13 @@ def log_stamp(events) -> LogStamp | None:
 
 
 def _escape(text: str) -> str:
-    """``text`` as one header token: whitespace and ``%`` become ``%XX``, so `_unescape` gives
+    """``text`` as one header token: whitespace and ``%`` become ``%XXXX`` (four hex digits, so any BMP character round-trips), so `_unescape` gives
     back exactly what was written (the reader splits the header on whitespace)."""
-    return re.sub(r"[%\s]", lambda m: f"%{ord(m.group()):02X}", text)
+    return re.sub(r"[%\s]", lambda m: f"%{ord(m.group()):04X}", text)
 
 
 def _unescape(token: str) -> str:
-    return re.sub(r"%([0-9A-F]{2})", lambda m: chr(int(m.group(1), 16)), token)
+    return re.sub(r"%([0-9A-F]{4})", lambda m: chr(int(m.group(1), 16)), token)
 
 
 def readable_stamp(log: LogStamp) -> bool:

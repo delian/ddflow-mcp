@@ -145,7 +145,13 @@ def test_a_render_without_a_log_position_keeps_the_stamp(tmp_path: Path) -> None
 
 
 def test_a_timestamp_with_a_space_still_round_trips() -> None:
-    for ts in ("2026-12-06 12:00:00", "2026-12-06_12:00:00Z", "a%20b c"):
+    for ts in (
+        "2026-12-06 12:00:00",
+        "2026-12-06_12:00:00Z",
+        "a%20b c",
+        "2026-12-06\u200310:00:00Z",
+        "\u3000",
+    ):
         log = LogStamp(ts, "abc123", 5)
         head, _ = split_view(stamp_view(GENERATED + "\n# b\n", log=log))
         assert head is not None and head.log == log, ts
