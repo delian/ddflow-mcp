@@ -50,13 +50,17 @@ def test_missing_pause_proof_cannot_publish_done(repo, monkeypatch):
     assert not done.exists()
 
 
-def test_completion_failure_never_appends_a_second_audit(repo, monkeypatch):
+def test_completion_failure_never_appends_a_second_audit(repo, monkeypatch, tmp_path):
     from contextlib import contextmanager
 
+    from test_lane_owner_epoch import _controller
+
+    from ddflow.adapters import proc as PROC
     from ddflow.api import dispatch as api
     from ddflow.config import Config
     from ddflow.infra.log import EventLog
 
+    _controller(monkeypatch, tmp_path, "audit-retryer", PROC.current_pid())
     log = EventLog(repo, "controller")
     stream = {
         "fingerprint": "0123456789abcdef01234567",
