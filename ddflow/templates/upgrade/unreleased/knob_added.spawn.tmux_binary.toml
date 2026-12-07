@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "spawn.tmux_binary"
+new = '"tmux"'
+why = "CP-backend-tmux: the program the tmux lane backend runs."
+impact = "additive"

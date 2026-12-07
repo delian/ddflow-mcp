@@ -21,6 +21,7 @@ claude_md = "yes"
 [hooks]
 # Shared with vscode.toml: hookwriters refuses installing both into the same file (B2e332f8357).
 style = "copilot"
+read_tools = ["view", "grep", "glob"]
 file = ".github/hooks/ddflow.json"
 emitter = "additional_context"
 block = "json"

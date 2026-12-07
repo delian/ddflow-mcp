@@ -139,6 +139,8 @@ def _line(kind: str, r: dict[str, Any], *, priority: bool = False) -> str:
     if priority:
         parts.append(f" {r['priority']:>8}")
     parts.append(f" {_CONTROL.sub('', r['title'])}")
+    if plan := r.get("complexity_estimate"):
+        parts.append(f"  [{plan['size']}, ~{plan['lines']} lines]")
     tail = [x for x in (r["owner"] and f"@{r['owner']}", r["updated"][:10]) if x]
     if tail:
         parts.append("  [" + " ".join(tail) + "]")

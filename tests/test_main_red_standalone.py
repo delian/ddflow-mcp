@@ -65,14 +65,28 @@ def _record(repo: Path, sha: str, failing: dict[str, str]) -> None:
     BS.baseline_for(repo, sha, command, lambda: BS.Measured(dict(failing)), keep_days=14)
 
 
+def _red_text(repo: Path, command: str) -> str:
+    """The failure text of the red id as a real run gives it ("" when it passes), which is what
+    the target's suite record is made from."""
+    from ddflow.services.gates import runner as G
+    from ddflow.services.gates.defs import GateDef
+
+    ran = G.run_command_gate(
+        GateDef(id="measure", command=f"{command} tests/test_red.py"), repo, cfg=Config.load(repo)
+    )
+    return str((ran[1].get("failed_reasons") or {}).get(RED_ID, ""))
+
+
 def _project(repo: Path, files: dict[str, str] | None = None, command: str = PYTEST) -> None:
     """A project whose working branch is RED (one new failing id at its head)."""
     run_cli(repo, "init")
     run_cli(repo, "config", "gate.unit_tests.command", command)
+    # these cases are about the synchronous whole suite; the deferred one is its own test below
+    run_cli(repo, "config", "ci.full_suite_interval_s", "0")
     first = _commit_files(repo, {**FILES, **(files or {})}, "sources")
     _record(repo, first, {})
     second = _commit_files(repo, {"base.md": "base\n"}, "base")
-    _record(repo, second, {RED_ID: "bang"})
+    _record(repo, second, {RED_ID: _red_text(repo, command)})
     assert MW.current(repo, Config.load(repo), _state(repo)).red
 
 
@@ -279,7 +293,7 @@ def test_the_whole_suite_queues_for_the_suite_slot_like_unit_tests() -> None:
 
 @pytest.mark.parametrize(
     ("command", "needle"),
-    [("no-such-test-runner-xyz run pytest -q", "not on path"), ("", "not set")],
+    [("no-such-test-runner-xyz run pytest -q", "unavailable"), ("", "not set")],
     ids=["missing-runner", "unset"],
 )
 def test_a_run_that_cannot_happen_is_unavailable(repo: Path, command: str, needle: str) -> None:
@@ -327,7 +341,7 @@ def test_the_tests_run_on_the_source_merged_with_the_target(repo: Path) -> None:
         },
         "the target moves on",
     )
-    _record(repo, head, {RED_ID: "bang", "tests/test_other.py::test_o": "new"})
+    _record(repo, head, {RED_ID: "", "tests/test_other.py::test_o": "new"})
     code, out, err = run_cli(repo, "merge", "T1")
     _held(repo, code, out + err, "tests/test_calc.py::test_double")
 
@@ -466,7 +480,7 @@ def pr_red(repo: Path, tmp_path: Path, monkeypatch):
         fh.write('\n[flow]\nintegration = "pr"\nforge = "github"\n')
     _git(repo, "add", ".ddflow")
     _git(repo, "commit", "-qm", "chore: adopt ddflow")
-    _record(repo, _git(repo, "rev-parse", "HEAD"), {RED_ID: "bang", "tests/x.py::t": "new"})
+    _record(repo, _git(repo, "rev-parse", "HEAD"), {RED_ID: "", "tests/x.py::t": "new"})
     _git(repo, "push", "-q", "origin", "main")
     bindir, state = install(tmp_path, remote)
     monkeypatch.setenv("PATH", f"{bindir}:{Path('/usr/bin')}:{Path('/bin')}")
@@ -612,7 +626,7 @@ def test_a_known_red_of_a_named_test_file_is_never_tolerated(repo: Path) -> None
     )
     run_cli(repo, "config", "gates.unit_tests_hub_importers", "1")
     head = _commit_files(repo, {"base2.md": "more\n"}, "the red moves")
-    _record(repo, head, {RED_ID: "bang", "tests/test_calc.py::test_order": "order"})
+    _record(repo, head, {RED_ID: "", "tests/test_calc.py::test_order": "order"})
     code, said = _merge(repo, "T1", CALC_OK)
     _held(repo, code, said, "already red", "tests/test_calc.py::test_order", "cannot be told")
 
@@ -626,13 +640,15 @@ def test_a_suite_command_that_is_not_pytest_is_unavailable(repo: Path) -> None:
     gates["unit_tests"] = replace(gates["unit_tests"], command="echo '1 passed'")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(RP, "load_gates", lambda *a, **k: gates)
-        patch.setattr(RP.TS.G, "uses_pytest", lambda *a, **k: False)
+
         proof = RP.prove(repo, cfg, source_sha=source, target_sha=target)
     assert not proof.ok and proof.result == "unavailable", proof.text()
-    assert "pytest" in proof.why
+    assert "test runner" in proof.why
 
 
-def test_only_reds_of_the_remote_tip_are_tolerated_for_a_forge_merge(monkeypatch) -> None:
+def test_only_reds_of_the_remote_tip_are_tolerated_for_a_forge_merge(
+    monkeypatch, tmp_path: Path
+) -> None:
     """A stale red local base decides that a run is needed, not what may fail in it."""
     tip = "c" * 40
     states = {
@@ -650,7 +666,7 @@ def test_only_reds_of_the_remote_tip_are_tolerated_for_a_forge_merge(monkeypatch
 
     monkeypatch.setattr(RP, "prove", prove)
     held, _ = RP.forge_merge_hold(
-        Path(), Config(), object(), "T1", base="main", head_sha="d" * 40, tip=lambda: tip, queued=lambda: False,
+        tmp_path, Config(), object(), "T1", base="main", head_sha="d" * 40, tip=lambda: tip, queued=lambda: False,
     )  # fmt: skip
     assert held and asked == [()]
 
@@ -815,7 +831,7 @@ def test_a_command_without_pytest_is_never_replaced_by_a_guess(repo: Path) -> No
             patch.setattr(RP, "load_gates", lambda *a, **k: gates)
             proof = RP.prove(repo, cfg, source_sha=source, target_sha=target)
         assert not proof.ok and proof.result == "unavailable", (command, proof.text())
-        assert "pytest" in proof.why
+        assert "test runner" in proof.why
 
 
 def test_a_skipped_test_of_the_change_is_not_verified(repo: Path) -> None:
@@ -863,12 +879,13 @@ def test_a_suite_that_never_started_is_not_said_to_have_run(repo: Path) -> None:
 
 
 def test_a_masked_exit_status_cannot_hide_failures(repo: Path) -> None:
-    """`|| true` makes pytest's failures exit 0: the summary still says failed."""
+    """`|| true` makes pytest's failures exit 0 and makes the command two commands: it holds
+    (no run of it can be shown complete), whatever the summary says."""
     _project(
         repo, {"tests/test_far.py": "def test_far():\n    assert 0\n"}, command=f"{PYTEST} || true"
     )
     code, said = _merge(repo, "T1", {"pyproject.toml": "[project]\nname = 'x'\n"})
-    _held(repo, code, said, "unavailable", "exit status")
+    _held(repo, code, said, "unavailable", "several commands")
 
 
 def test_a_command_that_ignores_paths_is_not_a_whole_suite(repo: Path) -> None:
@@ -944,7 +961,7 @@ def test_hold_stops_pr_sync_after_base_turns_red(repo: Path, tmp_path: Path, mon
 
     # Now main turns red and is pushed to origin.
     second = _commit_files(repo, {"base.md": "red\n"}, "base turns red")
-    _record(repo, second, {RED_ID: "bang"})
+    _record(repo, second, {RED_ID: ""})
     _git(repo, "push", "-q", "origin", "main")
 
     # Approve the PR and run pr sync: hold must stop the forge merge.
@@ -1043,3 +1060,75 @@ def test_hold_gates_forge_merge_hold_unless_green_or_fix(repo: Path, monkeypatch
         queued=lambda: False,
     )
     assert not held and proof is None
+
+
+# ---- the whole suite left to the scheduled run (D-deferred-full-suite-2026-12-01, item 3) -----
+
+
+def test_an_unnarrowable_change_lands_awaiting_the_scheduled_run_not_a_suite_run(
+    repo: Path,
+) -> None:
+    from ddflow.services import deferred as D
+
+    _hub_project(repo, {"tests/test_far.py": "def test_far():\n    assert 0\n"})
+    run_cli(repo, "config", "ci.full_suite_interval_s", "14400")
+    _change(repo, "T1", CALC_OK)
+    holder = _state(repo).items["T1"].lease.holder
+    from ddflow.api.gates import Evidence, record
+    from ddflow.services.gates.handrecord import CI_RUN
+
+    record(  # a ci that ran: the deferral the proof adds is then made durable on it
+        repo,
+        "T1",
+        "ci",
+        outcome="passed",
+        evidence=Evidence(note="n", ran_by=CI_RUN, ci_scope={"scope": "selected"}),
+        agent=holder,
+    )
+    result = api.merge_item(repo, "T1", agent=holder)
+    assert result.exit == 0, getattr(result, "reason", "")
+    proof = result.data["red_proof"]
+    # the named tests passed; test_far (a new failure the suite would hold on) never ran
+    assert proof["result"] == "deferred" and proof["tests"] == ["tests/test_calc.py"]
+    assert "whole_suite" not in proof or not proof["whole_suite"]
+    assert "scheduled run" in proof["why"]
+    assert [r.item for r in D.Store(repo / ".ddflow" / "local" / "deferred.json").requests()] == [
+        "T1"
+    ]  # and the merge left the request the scheduled run settles
+    # durable: the item's ci gate is a deferred partial, so a lost store is rebuilt from it
+    from ddflow.services.gates import deferred_outcome as DO
+
+    assert DO.awaits_deferred_run(_state(repo).items["T1"])
+    (repo / ".ddflow" / "local" / "deferred.json").unlink()
+    from ddflow.services.ci import deferred_run as DR
+
+    store = DR.store_for(repo)
+    assert DR.rebuild_from_gates(store, _state(repo).items, now=1.0) == 1
+    assert [r.item for r in store.requests()] == ["T1"]
+
+
+def test_a_command_narrowed_to_files_never_defers_the_whole_suite(repo: Path) -> None:
+    narrowed = f"{PYTEST} tests/test_calc.py"
+    _hub_project(repo, {"tests/test_far.py": "def test_far():\n    assert 0\n"}, command=narrowed)
+    run_cli(repo, "config", "ci.full_suite_interval_s", "14400")
+    code, said = _merge(repo, "T1", CALC_OK)
+    _held(repo, code, said, "narrowed")  # unavailable, never a deferral that nothing could settle
+
+
+def test_a_forge_merge_is_held_when_the_proof_defers_the_whole_suite(repo: Path) -> None:
+    _hub_project(repo)
+    run_cli(repo, "config", "ci.full_suite_interval_s", "14400")
+    cfg = Config.load(repo)
+    base = _git(repo, "rev-parse", "main")
+    head = _branch(repo, "hubby", CALC_OK)
+    held, proof = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(repo),
+        "T1",
+        base="main",
+        head_sha=head,
+        tip=lambda: base,
+        queued=lambda: False,
+    )
+    assert proof.result == "deferred" and "scheduled run" in held  # no bookkeeping on the forge

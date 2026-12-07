@@ -97,13 +97,21 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
         return "", ""
     cfg = Config.load(repo)
     log, who = ID.open_log(repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0))
-    st = fold(log.read_all(), strict=False)
+    events = log.read_all()
+    st = fold(events, strict=False)
     sid = S.harness_sid(p.session_id)
     if not sid:  # no session to count against: a continuation could not be bounded, so none
         return "", ""
     guard = bool(p.raw.get(mech.loop_guard)) if mech.loop_guard else False
     inp, session = CS.gather(
-        repo, cfg, st, agent=who.id, sid=sid, harness=plan.harness, loop_guard_active=guard
+        repo,
+        cfg,
+        st,
+        agent=who.id,
+        sid=sid,
+        harness=plan.harness,
+        loop_guard_active=guard,
+        events=events,
     )
     d = CC.decide(inp)
     CS.record(repo, sid, session, d)
@@ -116,6 +124,8 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
         return d.prompt, ""
     if d.action == CC.NOTE:
         return "", f"ddflow: next step ({d.reason}): {d.prompt}"
-    if inp.quota_pause:  # a stop the operator may not expect: say why, never silently
+    if inp.quota_pause or (
+        inp.parked and not inp.ready
+    ):  # unexpected stop: say why, never silently
         return "", f"ddflow: not continued: {d.reason}"
     return "", ""

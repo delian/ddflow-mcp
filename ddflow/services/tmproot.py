@@ -10,12 +10,10 @@ system temp directory is used only when the operator opts in (``[tmp].allow_syst
 * `active` is the scope a command runs in: `tempfile`, `fsio` and the environment every child
   inherits (``TMPDIR``, pytest's ``PYTEST_DEBUG_TEMPROOT``) point at the lane folder, which is
   private and present from the moment it is exported.
-* `env_for` is the environment of a child started for ANOTHER lane (a lane launch): that lane's own
-  private folder, never the launcher's.
+* `env_for` is the environment of a child started for ANOTHER lane: its own folder, not the launcher's.
 * `socket_dir` is a short per-lane folder for Unix sockets (a path is at most 107 bytes); it fails
-  closed, naming the length, rather than hand back a path `bind` would refuse. (The pty adapter,
-  `adapters.pty`, can also reach a longer path through a directory descriptor on Linux; a socket user
-  without that, and a portable one, takes this folder.)
+  closed, naming the length, rather than hand back a path `bind` would refuse.
+* `tmpspill` holds the harness tool-output spill contract (extra variables, report, bounded trim).
 * `ensure_room` / `report` bound a lane's folder by ``[tmp].max_bytes``.
 """
 
@@ -36,6 +34,7 @@ from ..adapters.digest import content_digest
 from ..config import Config
 from ..infra import fsio as IFS
 from ..infra import worktree as _W
+from . import tmpspill as TS
 
 #: The AF_UNIX `sun_path` limit on Linux, bytes (108 with the NUL).
 SOCKET_PATH_MAX = 107
@@ -120,9 +119,8 @@ def make_private(d: Path) -> None:
 def env_for(repo: Path, cfg: Config, lane: str, *, create: bool = True) -> dict[str, str]:
     """The environment a child started for ``lane`` gets: its OWN lane folder as ``TMPDIR``,
     ``TMP``, ``TEMP`` and ``PYTEST_DEBUG_TEMPROOT`` (not the launcher's), plus package caches
-    inside the project. These variables route harness/runtime/tool-output temp spills to the
-    lane root. The folder is made private before export; ``create=False`` is for a caller that
-    already made it. Empty for the system opt-in."""
+    inside the project, so harness and tool-output spill lands in the lane root. The folder is made
+    private before export; ``create=False`` is for a caller that made it. Empty for the system opt-in."""
     if is_system(repo, cfg):
         return {}
     lane_path = lane_dir(repo, cfg, lane, create=create)
@@ -132,6 +130,7 @@ def env_for(repo: Path, cfg: Config, lane: str, *, create: bool = True) -> dict[
         "TEMP": str(lane_path),
         "PYTEST_DEBUG_TEMPROOT": str(lane_path),
     }
+    env.update(TS.env_names(cfg, str(lane_path)))
     if cfg.tmp.cache_in_project:
         cache = shared_root(repo, cfg) / "cache"
         env["UV_CACHE_DIR"] = str(cache / "uv")
@@ -143,6 +142,7 @@ def lane_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
     """`env_for` for a lane about to LAUNCH: refused (`TmpError`) when its folder is over the cap,
     otherwise made, so the child finds it."""
     trim_cache(repo, cfg)
+    is_system(repo, cfg) or TS.trim(lane_dir(repo, cfg, lane), cfg)
     ensure_room(repo, cfg, lane)
     return env_for(repo, cfg, lane, create=True)
 

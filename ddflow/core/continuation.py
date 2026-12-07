@@ -33,9 +33,11 @@ class Inputs:
     waiting: tuple[str, ...] = ()  #: ids of this agent's asks still waiting for the operator
     consecutive: int = 0  #: continuations already forced since the operator last spoke
     max_consecutive: int = 10
+    parked: tuple[str, ...] = ()  #: ready items left out: offered `max_reoffers` times, not taken
     loop_guard_active: bool = False  #: the harness says this stop follows a forced continuation
     loop_guard: str = "honor"
     off_phrase: str = "continue off"  #: what the operator says to turn it off for the session
+    on_phrase: str = "continue on"  #: ... and back on (it also unparks)
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,7 @@ class Decision:
     action: str  #: continue | note | stop
     reason: str
     prompt: str = ""
+    item: str = ""  #: the READY item this offers (empty: held work, or no offer)
 
     @property
     def forced(self) -> bool:
@@ -102,6 +105,13 @@ def decide(inp: Inputs) -> Decision:
         return Decision(STOP, why)
     reason, prompt = _prompt(inp)
     if not prompt:
+        if inp.parked:
+            return Decision(
+                STOP,
+                f"the queue's ready work was offered and not taken, so it is parked "
+                f"({', '.join(inp.parked)}); the operator says `{inp.on_phrase}` to offer it again",
+            )
         return Decision(STOP, "the queue has nothing ready for this agent")
     text = f"{prompt} {off_hint(inp)}"
-    return Decision(NOTE if inp.mode == "ask" else CONTINUE, reason, text)
+    offered = "" if inp.held else inp.ready[0]
+    return Decision(NOTE if inp.mode == "ask" else CONTINUE, reason, text, offered)

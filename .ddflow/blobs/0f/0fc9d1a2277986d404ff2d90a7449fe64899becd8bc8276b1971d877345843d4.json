@@ -1,0 +1,1 @@
+{"ids":["tests/test_ask_engine.py::test_no_mcp_or_api_module_can_record_an_answer","tests/test_no_agent_literals.py::test_no_new_agent_literal","tests/test_approvals_sites.py::test_the_marker_call_sites_are_exactly_the_ones_the_table_declares"],"sha":"2b91ceb19507a7468e0eff4dde7939ba3f07abb0"}

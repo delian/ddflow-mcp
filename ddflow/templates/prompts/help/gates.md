@@ -64,9 +64,11 @@ every mutation would read as "detected" and prove nothing at all.
 
 ## Reviewers
 
-The `critic` gate wants a reviewer from a different model family than the author's,
+The `critic` gate prefers a reviewer from a different model family than the author's,
 because a same-family reviewer shares the author's blind spots and its agreement is not
-independent evidence. `ddflow reviewers detect` finds one; `ddflow review <id> --gate
+independent evidence. A different model of the author's family is accepted and recorded as
+tier `model` (`[agent].reviewer_independence`: `family` demands a different family, `model`
+is the default, `off` demands none). The author's own model never counts. `ddflow reviewers detect` finds one; `ddflow review <id> --gate
 critic` runs it and records the result. An unavailable reviewer is recorded as
 unavailable — never as a pass.
 

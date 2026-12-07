@@ -11,12 +11,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
+from ..core.model import fold
+from ..core.schedule import plan as schedule_plan
 from ..infra import worktree as W
 from ..services import lanerelease as LR
 from ..services import leases as L
 from ..services import mergequeue as MQ
 from ..services import mergequeue_events as QE
+from ..services.lanes import reuse
+from ..services.leaseclock import localize
 from ._base import _load
 from .lifecycle.author import _author_model, _recorded_identity
 from .mergequeue_start import start_integrator
@@ -145,9 +150,10 @@ def queue_add(
     if added:  # an item already in line entered nothing: no second event (CL-run-events)
         QE.emit(log, "queue.enqueued", entry, released=entry.released)
     freed = {}
+    release_text = LR.ready_text(item)
     if plan and entry.released:
         try:
-            freed = _hand_over(repo, cfg, log, it, entry, plan)
+            freed, release_text = _hand_over(repo, cfg, log, it, entry, plan)
         except Exception as exc:  # the entry holds custody already: say so, never fail the add
             freed = {
                 "released": True,
@@ -168,7 +174,7 @@ def queue_add(
         text=(
             f"{item} {'queued' if added else 'was already queued'} ({where}); "
             f"`ddflow queue run` integrates it, `ddflow queue status` shows the line."
-            + (f" {LR.ready_text(item)}" if freed.get("released") else "")
+            + (f" {release_text}" if freed.get("released") else "")
             + (f" {run['text']}" if run.get("text") else "")
         ),
         **freed,
@@ -193,7 +199,7 @@ def _kick(repo: Path, freed: dict, agent: str) -> dict:
     return got
 
 
-def _hand_over(repo: Path, cfg, log, it, entry: MQ.Entry, plan: dict) -> dict:
+def _hand_over(repo: Path, cfg, log, it, entry: MQ.Entry, plan: dict) -> tuple[dict, str]:
     """The agent's side of a release, after the entry exists: the event, the lease ended, the
     lane told. The entry already holds custody, so a failure here loses nothing."""
     item = it.id
@@ -201,9 +207,22 @@ def _hand_over(repo: Path, cfg, log, it, entry: MQ.Entry, plan: dict) -> dict:
     log.append(LR.EVENT, item, LR.event_data(plan["author"], plan["lane"], plan["tree"], pipe,
                                              list(LR.machine_gates(cfg))))  # fmt: skip
     gone = L.release(log, item, note="released for gate (merge queue)")
-    told = LR.notify(repo, cfg, plan["lane"], LR.ready_text(item), item=item,
+    lane = plan["lane"]
+    text = _release_text(cfg, log, item, lane, released=bool(gone))
+    told = LR.notify(repo, cfg, lane, text, item=item,
                      reason="ready", sender="merge-queue")  # fmt: skip
-    return {"released": True, "lease_released": bool(gone), "inbox_note": told}
+    return {"released": True, "lease_released": bool(gone), "inbox_note": told}, text
+
+
+def _release_text(cfg, log, item: str, lane: str, *, released: bool) -> str:
+    if not (released and cfg.lanes.chain_ledger and cfg.lanes.chain_sticky):
+        return LR.ready_text(item)
+    now = CLOCK.wall()
+    events = log.read_all()
+    current = localize(fold(events, strict=False), log, now)
+    ready = [it.id for it in schedule_plan(current, cfg, now=now, agent=lane).ready]
+    step = reuse.next_for(log.root, cfg, events, lane, ready, releasing=item)
+    return LR.ready_text(item, lane=lane, step=step)
 
 
 def queue_remove(repo: Path, item: str, *, agent: str = "") -> O.Outcome:

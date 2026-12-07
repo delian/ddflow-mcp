@@ -17,18 +17,22 @@ unknown path or node id makes pytest abort every id beside it.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ...adapters import env as ENV
+from ...config import Config
+from ...config_sections.baseline import DEFAULT_COUNT_PATTERNS
 from ...core import digest as D
 from ...infra import worktree as W
 from .. import testselect as TS
 from ..ci.failure_text import normalise as normalise_paths
 from ..flakes import LINE_CHARS
-from .baseline import cache_snapshot, cache_store
+from .baseline import SIG_DETAILED, cache_snapshot, cache_store
+from .baseline_sig import echo_within, failure_sig, is_container_repr, uncompared_why
 from .testcmd import counts_of
 
 GATES = ("ci", "unit_tests")
@@ -129,7 +133,8 @@ def on_base(
     import is a leak (DX-baseline-red-env-isolation) and declines the measurement."""
     if not ids:  # all() of nothing is True: no named test is no attribution
         return {"red": False, "why": "no failing test id to run on the base"}
-    if leak := leaked_by_env(tree or repo, env):
+    candidate = tree or repo
+    if leak := leaked_by_env(candidate, env):
         return {
             "red": False,
             "why": (
@@ -152,6 +157,7 @@ def on_base(
     # ``base`` broke since the fork reads as a new failure there: B-ci-baseline-older-than-
     # candidate; B48c70b6773's earlier merge-base pin had this wrong).
     known, cached_sigs, whole = cache_snapshot(repo, sha, ttl_s, None, gdef.command)
+    count_patterns = Config.load(candidate).baseline.count_patterns
     where = {"base": base, "base_sha": sha}
     # A cache entry measured before failure text was kept (old format, no text) has nothing to
     # compare against: re-run it so a later new offender is spotted, its id-only verdict stands
@@ -167,19 +173,39 @@ def on_base(
         if i not in known
         or (
             known.get(i)
-            and (i not in cached_sigs or (len(cached_sigs[i]) == LINE_CHARS and i not in whole))
+            and (
+                i not in cached_sigs
+                or (len(cached_sigs[i]) == LINE_CHARS and i not in whole)
+                or _stale_cut((before or {}).get(i), cached_sigs[i], whole.get(i))
+            )
         )
     ]
     if not todo:
-        return {**_tally(ids, known, before, cached_sigs), **where, "cached": True, "ids": ids}
-    ran = _run_chunks(repo, sha, gdef, todo, run, ttl_s, tree or repo)
+        found = _tally(ids, known, before, cached_sigs, count_patterns)
+        return {**found, **where, "cached": True, "ids": ids}
+    ran = _run_chunks(repo, sha, gdef, todo, run, ttl_s, candidate)
     if isinstance(ran, str):  # why nothing could be measured
-        return _not_run(ran, _tally(ids, known, before, cached_sigs), where)
+        return _not_run(ran, _tally(ids, known, before, cached_sigs, count_patterns), where)
     outcomes, cmds, seen, base_sigs = ran
-    found = _tally(ids, {**known, **seen}, before, {**cached_sigs, **base_sigs})
+    found = _tally(ids, {**known, **seen}, before, {**cached_sigs, **base_sigs}, count_patterns)
     last = outcomes[-1] if outcomes else ""
     return {**found, **where, "isolation": ISOLATION, "command": "; ".join(cmds), "ids": ids,
             "outcome": "failed" if found["red"] or "failed" in outcomes else last}  # fmt: skip
+
+
+def _stale_cut(branch: str | None, cached: str, marker: str | None = None) -> bool:
+    """Is ``cached`` a one-line cut text (measured before the whole lines were kept) while the
+    branch's text is built from those lines? The two cannot be compared; measure the base again
+    (B17ded97c5f). Not when the entry's ``marker`` says the base was already measured with details
+    and gave none (`SIG_DETAILED`): measuring it again would give the same cut text (B199ddfcd37)."""
+    return (
+        marker != SIG_DETAILED
+        and bool(branch)
+        and "\n" in branch
+        and "\n" not in cached
+        and "..." in cached
+        and is_container_repr(cached)
+    )
 
 
 def _tally(
@@ -187,6 +213,7 @@ def _tally(
     known: dict[str, bool],
     before: dict[str, str] | None = None,
     onbase: dict[str, str] | None = None,
+    count_patterns: Sequence[str] = DEFAULT_COUNT_PATTERNS,
 ) -> dict[str, Any]:
     """What ``known`` says of ``ids``: red only when every one of them failed on the base with
     no id shown to differ (an id whose failure text is absent on either side is counted in
@@ -194,7 +221,7 @@ def _tally(
     not a match). A test the base also fails, but DIFFERENTLY, is a new offender, not baseline
     (B-baseline-red-hides-new-offender-in-red-ratchet): it goes to ``different``, so ``still``
     no longer covers it and ``red`` misses it."""
-    different = [i for i in ids if known.get(i) and _differs(i, before, onbase)]
+    different = [i for i in ids if known.get(i) and _differs(i, before, onbase, count_patterns)]
     still = [i for i in ids if known.get(i) and i not in different]
     #: Ids whose failure text is missing on EITHER side: `_differs` returns "not different"
     #: then (it never claims a new offender when the branch or the base text is unknown), so
@@ -203,10 +230,16 @@ def _tally(
     #: full selection whose reach cannot be told) must treat them as not compared (B0f41a2f1d6).
     uncompared = [i for i in ids if not (before or {}).get(i) or not (onbase or {}).get(i)]
     return {"red": len(still) == len(ids), "still_failing": still, "different": different,
-            "unmeasured": [i for i in ids if i not in known], "uncompared": uncompared}  # fmt: skip
+            "unmeasured": [i for i in ids if i not in known], "uncompared": uncompared,
+            **({"uncompared_why": why} if (why := uncompared_why(uncompared, known, before, onbase)) else {})}  # fmt: skip
 
 
-def _differs(test_id: str, before: dict[str, str] | None, onbase: dict[str, str] | None) -> bool:
+def _differs(
+    test_id: str,
+    before: dict[str, str] | None,
+    onbase: dict[str, str] | None,
+    count_patterns: Sequence[str] = DEFAULT_COUNT_PATTERNS,
+) -> bool:
     """Does the failure text the BRANCH showed for ``test_id`` differ from what the base showed?
     A test the base also fails, but with a DIFFERENT full reason text, is a new offender, not
     baseline-red. ``failed_reasons`` now keeps each FAILED reason WHOLE (its summary line is not
@@ -220,7 +253,149 @@ def _differs(test_id: str, before: dict[str, str] | None, onbase: dict[str, str]
     branch = (before or {}).get(test_id)
     if not branch:
         return False
-    return not _same_failure(branch, base)
+    return not (
+        _same_failure(branch, base)
+        or _subset_lines(branch, base, count_patterns)
+        or echo_within(_norm(branch), _norm(base))
+    )
+
+
+def _count_matcher(pattern: str) -> re.Pattern[str]:
+    """Compile the literal pattern with only its decimal placeholders interpreted."""
+    decimal = r"[0-9]{1,18}"
+    body = re.escape(pattern).replace(r"\{count\}", rf"(?P<count>{decimal})")
+    body = body.replace(r"\{total\}", rf"(?P<total>{decimal})")
+    return re.compile(rf"{body}(?!\w|\.[0-9])")
+
+
+def _count_parts(
+    head: str, matcher: re.Pattern[str]
+) -> tuple[tuple[str | int | None, ...], int] | None:
+    """Keep surrounding text exact and compare only the captured numbers numerically."""
+    match = matcher.match(head)
+    if match is None:
+        return None
+    parts: list[str | int | None] = []
+    previous_end = 0
+    for group in range(1, matcher.groups + 1):
+        start, end = match.span(group)
+        value = None if group == matcher.groupindex["count"] else int(match[group])
+        parts.extend((head[previous_end:start], value))
+        previous_end = end
+    parts.append(head[previous_end:])
+    return tuple(parts), int(match["count"])
+
+
+def _head_shrinks(branch: str, base: str, removed: int, count_patterns: Sequence[str]) -> bool:
+    """Recognize an exact headline or a count that stayed the same or dropped with its details."""
+    if branch == base:
+        return True
+    for pattern in count_patterns:
+        matcher = _count_matcher(pattern)
+        mine, theirs = _count_parts(branch, matcher), _count_parts(base, matcher)
+        if mine and theirs and mine[0] == theirs[0]:
+            drop = theirs[1] - mine[1]
+            if drop == 0 or drop == removed > 0:
+                return True
+    return False
+
+
+def _subset_lines(branch: str, base: str, count_patterns: Sequence[str]) -> bool:
+    """Is every detail line of the branch's failure text (as a multiset) a line of the base's (paths and
+    addresses blanked)? A test that lists offenders one per line and now lists FEWER of the
+    base's is improving, so it still reads as failing as on the base (B49da193978). Runner
+    agnostic: it only compares sets of lines, so a format it cannot split changes nothing. The
+    first line is read as a headline: a text cut down to it alone is an aborted run, not fewer
+    offenders, and a bare offender list with no headline stays conservative (different)."""
+    mine = [x.strip() for x in _norm(branch).splitlines() if x.strip()]
+    theirs = [x.strip() for x in _norm(base).splitlines() if x.strip()]
+    if not mine or not theirs:
+        return False
+    removed = len(theirs) - len(mine)
+    if len(mine) == 1 and len(theirs) == 1:
+        # One repr line, ``assert not ['a', 'b']`` (B139a31c008); a bare list has no headline.
+        return not mine[0].startswith("[") and _list_subset(mine[0], theirs[0], count_patterns)
+    # The headline must match (a count may only shrink with the list) and a detail line must remain.
+    # Detail lines compare as MULTISETS: each branch line consumes one base line, so a repeated
+    # offender needs as many base lines. A list-repr line among them is NOT read as a subset (a
+    # retained list also justifying a shrunk one hides a repeated offender): such a text stays
+    # conservative (different).
+    details = Counter(mine[1:])
+    details.pop(mine[0], None)
+    return (
+        bool(details)
+        and not details - Counter(theirs[1:])
+        and _head_shrinks(mine[0], theirs[0], removed, count_patterns)
+    )
+
+
+_ITEM = re.compile(r"'((?:[^'\\]|\\.)*)'|\"((?:[^\"\\]|\\.)*)\"")
+
+
+def _list_parts(line: str) -> tuple[str, str, str] | None:
+    """``(before, body, after)`` of a line that is a repr of a list (``assert not ['a', 'b']``):
+    the text before the first ``[``, what the brackets hold and what follows the last ``]``."""
+    open_, close = line.find("["), line.rfind("]")
+    if open_ < 0 or close < open_:
+        return None
+    return line[:open_], line[open_ + 1 : close].strip(), line[close + 1 :]
+
+
+def _tokens(body: str) -> list[str] | None:
+    """The quoted items of a list body, each as written, or None unless the body is WHOLE: only
+    quoted items and separators, none holding an ellipsis (a repr cut by pytest or reprlib)."""
+    found = list(_ITEM.finditer(body))
+    if not found or any(_ELLIPSIS in m.group(0) for m in found):
+        return None
+    ends = [0, *(x for m in found for x in m.span())]
+    gaps = [body[ends[i] : ends[i + 1]] for i in range(0, len(ends) - 1, 2)] + [body[ends[-1] :]]
+    if gaps[0] or gaps[-1] or any(g != ", " for g in gaps[1:-1]):  # one comma between elements
+        return None
+    return [m.group(0) for m in found]
+
+
+def _list_removed(branch: str, base: str, count_patterns: Sequence[str]) -> int | None:
+    """How many items the branch's repr-of-list line lost against the base's (0 for a cut base),
+    or None unless the two read alike apart from the list and the branch's items are a
+    non-empty sub-multiset of the base's (an improvement, B139a31c008). Same text around the
+    list. A whole base list also needs a number in that text to shrink only by the items
+    removed (`_head_shrinks`). A base list that pytest or reprlib CUT (it holds an ellipsis,
+    anywhere) cannot be counted, but a branch item among its leading whole elements (`_shown`) is proven; the text before the list must then be equal. A branch list
+    that is itself cut proves nothing."""
+    a, b = _list_parts(branch), _list_parts(base)
+    mine = _tokens(a[1]) if a else None
+    if not a or not b or not mine or a[2] != b[2]:
+        return None
+    theirs = _tokens(b[1])
+    if theirs is not None:
+        lost = len(theirs) - len(mine)
+        ok = not Counter(mine) - Counter(theirs) and _head_shrinks(a[0], b[0], lost, count_patterns)
+        return lost if ok else None
+    if _ELLIPSIS not in b[1] or a[0] != b[0]:
+        return None
+    return 0 if not Counter(mine) - Counter(_shown(b[1])) else None
+
+
+def _shown(body: str) -> list[str]:
+    """The quoted items at the start of a CUT list body that are surely whole elements: read
+    left to right, each after a ``, `` separator, up to the first item that holds the cut (an
+    ellipsis) or the first text that is not a separator. Past the cut pytest's repr has lost
+    quotes, so nothing there pairs reliably and none of it is read."""
+    out: list[str] = []
+    pos = 0
+    for m in _ITEM.finditer(body):
+        if body[pos : m.start()] != (", " if pos else ""):
+            break
+        if _ELLIPSIS in m.group(0) or body[m.end() : m.end() + 2] not in (", ", ""):
+            break  # the cut, or a literal not followed by a separator (``'a' 'b'`` is one 'ab')
+        out.append(m.group(0))
+        pos = m.end()
+    return out
+
+
+def _list_subset(branch: str, base: str, count_patterns: Sequence[str]) -> bool:
+    """Is the branch's repr-of-list line an improvement on the base's (`_list_removed`)?"""
+    return _list_removed(branch, base, count_patterns) is not None
 
 
 #: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).
@@ -268,7 +443,7 @@ def _failure_sigs(ev: dict[str, Any]) -> dict[str, str]:
     compares against the base's text to spot a new offender in an already-red test. Each FAILED
     reason is kept WHOLE so a new cause past the old display cap is told apart
     (B-baseline-red-hides-new-cause)."""
-    return dict(ev.get("failed_reasons") or {})
+    return {i: sig for i in ev.get("failed_reasons") or {} if (sig := failure_sig(ev, i))}
 
 
 def _not_run(why: str, found: dict[str, Any], where: dict[str, str]) -> dict[str, Any]:
@@ -354,8 +529,7 @@ def _probe(gdef, root: Path, part: list[str], run):
 
 def _base_signatures(ev: dict[str, Any], part: list[str]) -> dict[str, str]:
     """The base run's own failure text per id ({} for ids whose text it kept none of)."""
-    reasons = ev.get("failed_reasons") or {}
-    return {i: reasons[i] for i in part if reasons.get(i)}
+    return {i: sig for i in part if (sig := failure_sig(ev, i))}
 
 
 def _no_verdict(outcome: str, ev: dict[str, Any], asked: int) -> bool:
