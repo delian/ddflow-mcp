@@ -23,7 +23,6 @@ from test_review_partial_delta_chunk import _commit, _gate, _review, _setup
 
 from ddflow.core.records import GateRun, Item
 from ddflow.services.gates.rounds import rounds_used
-from ddflow.services.review import retry as RT
 
 #: One chunk of four reviews; three come back off contract while `flaky` exists.
 THIN = {
@@ -67,6 +66,8 @@ def test_a_charged_partial_round_still_counts():
 
 
 def test_the_share_below_which_a_partial_round_is_uncharged():
+    from ddflow.services.review import retry as RT
+
     low = {"status": "PARTIAL", "chunks_total": 4, "reviewed": [1]}
     assert RT.uncharged(low, 0.5)["share"] == 0.25
     assert RT.uncharged({**low, "reviewed": [1, 2]}, 0.5) is None  # exactly the share: charged
@@ -185,6 +186,8 @@ def test_the_retry_is_off_when_the_knob_is_off(repo, tmp_path):
 
 
 def test_files_diff_keeps_only_the_named_files():
+    from ddflow.services.review import retry as RT
+
     diff = "diff --git a/a.py b/a.py\n+++ b/a.py\n@@ -0,0 +1 @@\n+a\ndiff --git a/b.py b/b.py\n+++ b/b.py\n@@ -0,0 +1 @@\n+b\n"
     kept = RT.files_diff(diff, ["b.py"])
     assert "b.py" in kept and "a.py" not in kept
@@ -192,6 +195,7 @@ def test_files_diff_keeps_only_the_named_files():
 
 def test_fold_numbers_a_finding_in_the_chunk_of_its_file_even_if_that_chunk_stayed_lost():
     from ddflow.services.review.model import Finding, ReviewResult
+    from ddflow.services.review import retry as RT
 
     first = ReviewResult(reviewer="a", model="m", family="f", chunks_total=3, chunks_reviewed=1)
     first.reviewed = [1]
@@ -209,6 +213,7 @@ def test_fold_numbers_a_finding_in_the_chunk_of_its_file_even_if_that_chunk_stay
 
 def test_fold_keeps_the_findings_of_a_retry_that_recovered_no_whole_chunk():
     from ddflow.services.review.model import Finding, ReviewResult
+    from ddflow.services.review import retry as RT
 
     first = ReviewResult(reviewer="a", model="m", family="f", chunks_total=2, chunks_reviewed=1)
     first.reviewed = [1]
@@ -222,6 +227,7 @@ def test_fold_keeps_the_findings_of_a_retry_that_recovered_no_whole_chunk():
 
 def test_fold_names_each_chunks_own_retry_reason():
     from ddflow.services.review.model import ReviewResult
+    from ddflow.services.review import retry as RT
 
     first = ReviewResult(reviewer="a", model="m", family="f", chunks_total=3, chunks_reviewed=1)
     first.reviewed = [1]
