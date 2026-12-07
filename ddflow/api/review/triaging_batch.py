@@ -4,10 +4,12 @@ Split from `triaging.py`, which sits at the 30k file-size ratchet."""
 
 from __future__ import annotations
 
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 from ...core import outcome as O
+from ..review_finding_ref import MIN_PREFIX, normalize
 from .triaging import triage
 
 #: The default bound on one call (one serial `triage` per entry); `limit=` / `--batch-limit` changes it.
@@ -20,8 +22,19 @@ def _batch_entry_problem(n: int, e: Any) -> str:
         return f"entry {n} is not an object with finding, verdict and probe"
     finding = e.get("finding")
     if isinstance(finding, str):
-        finding = finding.strip()
-    if isinstance(finding, bool) or not isinstance(finding, (int, str)) or finding in ("", 0):
+        finding = normalize(finding)
+    if (
+        isinstance(finding, bool)
+        or not isinstance(finding, (int, str))
+        or finding in ("", 0)
+        or (
+            isinstance(finding, str)
+            and finding.isdecimal()
+            and finding.isdigit()
+            and (len(finding) < MIN_PREFIX or not finding.isascii())
+            and all(unicodedata.decimal(char) == 0 for char in finding)
+        )
+    ):
         return f"entry {n} names no finding (a number or a digest prefix)"
     if e.get("verdict") not in ("refuted", "confirmed"):
         return f"entry {n} ({e['finding']}) has no verdict: refuted or confirmed"
