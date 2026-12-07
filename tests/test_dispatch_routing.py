@@ -322,7 +322,9 @@ def test_proof_wait_fingerprint_and_resume_budget_are_bounded(repo, cfg):
     cfg.dispatch.resume_per_lane_h = 0
     result = _proof_wait_stream(cfg, "controller", repo, reason="checkpoint unavailable")
     assert result["state"] == "blocked"
-    assert result["fingerprint"] == fingerprint(result["actions"], result["peers"], "blocked", result["caps"])
+    assert result["fingerprint"] == fingerprint(
+        result["actions"], result["peers"], "blocked", result["caps"]
+    )
     assert result["tick_id"] == f"tick:{result['fingerprint']}"
     cursor = _proof_wait_stream(
         cfg, "controller", repo, reason="checkpoint unavailable", since=result["fingerprint"]
