@@ -55,18 +55,26 @@ def load_scope(*, follow: bool = False) -> Iterator[None]:
 
 
 def _following(scope: dict):
-    """An append hook that applies each event to the States ``scope`` holds for its project."""
+    """An append hook that applies each event to the States ``scope`` holds for its project.
+
+    Only when the event is the very next one the held State could see: a fresh append takes the
+    lamport after the highest in the whole log, so ``ev.lamport == st.last_lamport + 1`` means no
+    other writer's event landed between the fold and this append. Anything else (another agent
+    wrote in between, an event `extend` refuses, an error) DROPS the held load, and the next
+    `_load` folds the log afresh: the State is never one that the log did not have."""
 
     def hook(log, ev, _start, _end) -> None:
         root = str(Path(log.root).resolve())
         for key, (_log, _cfg, st) in list(scope.items()):
             if key[0] != root:
                 continue
+            _FOLDED_FROM.pop(id(st), None)  # the events it was folded from are now stale
             try:
+                if ev.lamport != st.last_lamport + 1:
+                    raise ValueError("an event this State did not see came first")
                 extend(st, [ev])
-                _FOLDED_FROM.pop(id(st), None)  # the events it was folded from are now stale
             except Exception:
-                scope.pop(key, None)  # cannot follow: the next load folds afresh, never stale
+                scope.pop(key, None)
 
     return hook
 

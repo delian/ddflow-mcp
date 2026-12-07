@@ -370,12 +370,14 @@ def extend(st: State, events: list[Event], *, strict: bool = False) -> State:
     The result is what `fold` of the old events plus these would give (`fold` is this applied
     to an empty state). A caller that holds a State and appends its own events uses it instead
     of folding the whole log again (bug B2cd3eb0396); the log stays the only record, the State
-    a derived value that a fresh `fold` rebuilds."""
-    adopted = {
-        ev.data["adopted_from"]
-        for ev in events
-        if ev.kind in _SESSION_TEXT and isinstance(ev.data, dict) and ev.data.get("adopted_from")
-    }
+    a derived value that a fresh `fold` rebuilds.
+
+    Refuses (ValueError, nothing applied) an event that adopts an orphan: `fold` skips the
+    adopted original wherever it sits in the log, which a State that already holds it cannot
+    undo, so such a log is folded whole instead."""
     for ev in events:
-        _apply(st, ev, adopted, strict)
+        if ev.kind in _SESSION_TEXT and isinstance(ev.data, dict) and ev.data.get("adopted_from"):
+            raise ValueError(f"event {ev.id} adopts an earlier one: fold the log instead")
+    for ev in events:
+        _apply(st, ev, set(), strict)
     return st

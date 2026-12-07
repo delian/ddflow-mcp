@@ -18,7 +18,7 @@ from test_review_triage_combined_numbers import _setup_two_gates, _triaged
 
 import ddflow.api.review as api
 from ddflow.api._base import load_scope
-from ddflow.core.model import extend, fold
+from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 
 FOLDS_PER_BATCH = 1
@@ -80,6 +80,8 @@ def test_the_followed_state_equals_a_fresh_fold(repo):
 
 
 def test_extend_equals_fold_of_the_whole(repo):
+    from ddflow.core.model import extend
+
     _setup_two_gates(repo)
     events = EventLog(repo).read_all()
     head = fold(events[:-2], strict=False)
@@ -88,3 +90,18 @@ def test_extend_equals_fold_of_the_whole(repo):
     assert head.event_count == whole.event_count
     assert head.last_lamport == whole.last_lamport
     assert head.items.keys() == whole.items.keys()
+
+
+def test_a_foreign_append_between_the_load_and_ours_is_not_missed(repo):
+    """Another agent's event lands after the batch's fold: the held State must not skip it."""
+    from ddflow.api._base import _load
+
+    _setup_two_gates(repo)
+    with load_scope(follow=True):
+        _load(repo)
+        EventLog(repo, "someone-else").append("lesson.recorded", "Lx", {"title": "t", "rule": "r"})
+        api.triage(repo, "T1", gate="rubber_duck", **_entries()[0])
+        _, _, st = _load(repo)
+        fresh = fold(EventLog(repo).read_all(), strict=False)
+        assert st.event_count == fresh.event_count
+        assert "Lx" in st.lessons
