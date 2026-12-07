@@ -1,0 +1,2 @@
+{"agent":"Monster3-fix-B-project-plugin-claim-read-error-as-foreign-7267fe","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"e0b9cb1302d51bebd0ab81ae2","kind":"ddflow.seen","lamport":301525,"schema":1,"subject":"ddflow","ts":"2026-12-07T11:18:18.240947Z"}
+{"agent":"Monster3-fix-B-project-plugin-claim-read-error-as-foreign-7267fe","data":{"gate":"ci"},"id":"ecac5f7abf3949c5b408add1b","kind":"gate.started","lamport":301526,"schema":1,"subject":"fix-B-project-plugin-claim-read-error-as-foreign","ts":"2026-12-07T11:18:19.506819Z"}
