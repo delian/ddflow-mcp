@@ -853,5 +853,7 @@ def acted_fingerprints(events: Any) -> set[str]:
     return {
         str(event.data.get("fingerprint") or "")
         for event in events
-        if event.kind == "dispatch.acted" and event.data.get("fingerprint")
+        if event.kind == "dispatch.acted"
+        and event.data.get("fingerprint")
+        and (not event.id or event.id == event.compute_id())
     }

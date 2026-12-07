@@ -446,6 +446,7 @@ def _audit_is_proven(log, fingerprint: str, locator: Any) -> bool:
         return False
     return (
         event.kind == "dispatch.acted"
+        and (not event.id or event.id == event.compute_id())
         and event.data.get("fingerprint") == fingerprint
         and isinstance(locator.get("id"), str)
         and (event.id or event.compute_id()) == locator["id"]

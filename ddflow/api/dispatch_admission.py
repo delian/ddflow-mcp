@@ -111,7 +111,10 @@ def _admit_rows(
     rows = []
     for a in monitored:
         enabled = (
-            bool(getattr(cfg.dispatch, "enabled", True))
+            (
+                a.verb not in {"recover", "resume", "fill"}
+                or bool(getattr(cfg.dispatch, "enabled", True))
+            )
             and not ACT._disabled(cfg, a.verb)
             and not (a.verb == "resume" and cfg.lanes.auto_resume == "off")
         )
