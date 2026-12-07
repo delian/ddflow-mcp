@@ -288,9 +288,9 @@ def _allowed_resume_moves(move_rows, actions, action_modes=None):
                 wait_rows = [row for row in actions if row.get("verb") == "wait"]
                 if any(row.get("mode") == "auto" for row in wait_rows):
                     return True
-                # Explicit person questions may suppress passive waits without removing
-                # the legacy stall hint. A remaining non-automatic wait must suppress it.
-                return not wait_rows
+                # An explicit ask-mode person route may suppress passive waits without
+                # removing the stall hint. Autonomous work filling the cap cannot reuse it.
+                return any(row.get("mode") == "ask" for row in actions if row.get("verb") != "wait")
             return True
         required = verbs.get(str(move.get("verb") or "").upper(), {"wait"})
         return any(
