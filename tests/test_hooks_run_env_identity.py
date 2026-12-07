@@ -86,6 +86,8 @@ try {
 def test_the_rendered_lane_plugin_judges_an_edit_by_the_lanes_lease(
     repo, cfg, tmp_path, monkeypatch, harness
 ):
+    """Coverage of the lane-private plugin (its baked `--agent=` was never the faulty path, so
+    this stays green on the unfixed code; the regression guards are the `hooks run` tests)."""
     tree = _setup(repo, cfg, holder=LANE)
     home = tmp_path / "lane-home"
     home.mkdir()
@@ -110,3 +112,4 @@ def test_the_rendered_lane_plugin_judges_an_edit_by_the_lanes_lease(
     refused = fire("docs/x.md")
     assert refused.returncode == 2
     assert f"lane {LANE}" in refused.stderr and "docs/x.md" in refused.stderr, refused.stderr
+    assert "outside the item's lease globs" in refused.stderr, refused.stderr  # a lease verdict, not a crash
