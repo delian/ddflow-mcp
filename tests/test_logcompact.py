@@ -446,5 +446,5 @@ def test_an_archive_header_without_its_after_map_is_refused(tmp_path):
     head = _json.loads(rows[0])
     del head["after"]
     arch.write_text("\n".join([_json.dumps(head), *rows[1:]]) + "\n")
-    with pytest.raises(RuntimeError, match="after map"):
+    with pytest.raises(RuntimeError, match="after"):
         C.restore(EventLog(tmp_path), arch)

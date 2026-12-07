@@ -299,6 +299,35 @@ def _runs_of(events: list[Event], p: Plan) -> dict[str, str]:
     return out
 
 
+def _check_header(header: dict[str, Any]) -> dict[str, Any]:
+    """Refuse a header whose shard maps are not shard -> count and shard -> {lines, sha}; returns
+    its `lines_before`. Raises RuntimeError (or KeyError/TypeError, which the caller converts)."""
+    before = header["lines_before"]
+    if not isinstance(before, dict) or not all(isinstance(v, int) for v in before.values()):
+        raise RuntimeError("the archive header's lines_before is not a shard -> count map")
+    after = header["after"]
+    if not isinstance(after, dict) or set(after) != set(before):
+        raise RuntimeError("the archive header's after map does not match lines_before")
+    if not all(isinstance(v["lines"], int) and isinstance(v["sha"], str) for v in after.values()):
+        raise RuntimeError("the archive header's after map is malformed")
+    return before
+
+
+def _check_entries(entries: list[dict[str, Any]], before: dict[str, Any]) -> None:
+    """Refuse an entry that does not hash to its id or has no place of its own in a shard the
+    header names."""
+    seen: set[tuple[str, int]] = set()
+    for e in entries:
+        if Event.from_json(e["raw"]).compute_id() != e["id"]:
+            raise RuntimeError(f"archive line for {e['id']} does not hash to its id; refusing")
+        if not isinstance(e["shard"], str) or not isinstance(e["line"], int):
+            raise RuntimeError(f"archive entry {e['id']} has a malformed shard or line; refusing")
+        at = (e["shard"], e["line"])
+        if e["shard"] not in before or not 0 <= e["line"] < before[e["shard"]] or at in seen:
+            raise RuntimeError(f"archive entry {e['id']} has no place in its shard; refusing")
+        seen.add(at)
+
+
 def _load_archive(archive: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The header and entries of ``archive``, every entry proven to hash to its id; a refusal
     (RuntimeError) for anything that is not a well-formed compaction archive."""
@@ -313,29 +342,7 @@ def _load_archive(archive: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if not valid:
         raise RuntimeError(f"{archive} is not a compaction archive")
     try:
-        for e in entries:
-            if Event.from_json(e["raw"]).compute_id() != e["id"]:
-                raise RuntimeError(f"archive line for {e['id']} does not hash to its id; refusing")
-            if not isinstance(e["shard"], str) or not isinstance(e["line"], int):
-                raise RuntimeError(
-                    f"archive entry {e['id']} has a malformed shard or line; refusing"
-                )
-        before = header["lines_before"]
-        if not isinstance(before, dict) or not all(isinstance(v, int) for v in before.values()):
-            raise RuntimeError("the archive header's lines_before is not a shard -> count map")
-        after = header["after"]
-        if not isinstance(after, dict) or set(after) != set(before):
-            raise RuntimeError("the archive header's after map does not match lines_before")
-        if not all(
-            isinstance(v["lines"], int) and isinstance(v["sha"], str) for v in after.values()
-        ):
-            raise RuntimeError("the archive header's after map is malformed")
-        seen: set[tuple[str, int]] = set()
-        for e in entries:  # every entry sits at its own place inside a shard the header names
-            at = (e["shard"], e["line"])
-            if e["shard"] not in before or not 0 <= e["line"] < before[e["shard"]] or at in seen:
-                raise RuntimeError(f"archive entry {e['id']} has no place in its shard; refusing")
-            seen.add(at)
+        _check_entries(entries, _check_header(header))
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise RuntimeError(f"{archive} is not a well-formed compaction archive: {exc!r}") from exc
     return header, entries
