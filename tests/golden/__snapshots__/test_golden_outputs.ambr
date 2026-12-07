@@ -5535,10 +5535,12 @@
           (TRUNCATED), ran out of quota or were killed reviewed little or nothing yet
           used a round of the budget (bug B-review-rounds-wasted-on-truncated-output);
           below this share the round is recorded as partial with `round_uncharged` and
-          each lost chunk's reason, and charges nothing. A round that reviewed no
-          chunk is unavailable and never charged. The gate stays partial, never
-          passed. Change it for the project (`ddflow config --set
-          review.partial_min_share 0.75`), for this machine (add --local), per run
+          each lost chunk's reason, and charges nothing, for at most
+          [review].max_rounds such rounds per gate (so a reviewer that is always cut
+          short cannot loop without the budget moving). A round that reviewed no chunk
+          is unavailable and never charged. The gate stays partial, never passed.
+          Change it for the project (`ddflow config --set review.partial_min_share
+          0.75`), for this machine (add --local), per run
           (DDFLOW_REVIEW_PARTIAL_MIN_SHARE), or over MCP with `ddflow_configure`.
       review.retry_unreviewed = True   [default]
           Whether the chunks one reviewer could not review (truncated, off contract,
