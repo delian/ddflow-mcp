@@ -302,3 +302,34 @@ def test_an_operator_prompt_keeps_the_final_latch_generation(tmp_path):
     CS.on_prompt(tmp_path, Config(), "s", "please carry on")
     got = CS.load_state(tmp_path, "s")
     assert got.final is True and got.final_gen == 1 and got.count == 0
+
+
+def test_a_redacted_note_whose_literal_parts_contradict_the_agent_never_scopes_it():
+    evs = [_note("bob-[REDACTED:hostname]", "alice")]
+    assert CS.lane_scope(evs, "alice") == ("", "")  # alice only recorded it
+    assert CS.lane_scope(evs, "bob-host")[0] == "X-1"
+    evs = [_note("kilo-[REDACTED:hostname]-j6v9", "control")]
+    assert CS.lane_scope(evs, "control") == ("", "")
+
+
+def test_a_fully_redacted_note_is_read_from_the_event_agent_alone():
+    evs = [_note("[REDACTED:hostname]", "lane-1")]
+    assert CS.lane_scope(evs, "lane-1")[0] == "X-1"
+    assert CS.lane_scope(evs, "lane-2") == ("", "")
+
+
+def test_a_latch_saved_before_the_generation_existed_adopts_the_count_once(tmp_path):
+    import json as _json
+
+    path = CS._path(tmp_path, "s")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_json.dumps({"count": 1, "mode": "", "offers": {}, "final": True}))
+    me = "a"
+    evs = [
+        _note(me, me),
+        _paused_by(me),
+        Event("lane.resumed", "X-1", {"by": me}, agent=me),
+        _paused_by(me),
+    ]
+    st = CS._unlatch(tmp_path, "s", CS.load_state(tmp_path, "s"), evs, me)
+    assert st.final is True and st.final_gen == 1  # no extra final message after the upgrade

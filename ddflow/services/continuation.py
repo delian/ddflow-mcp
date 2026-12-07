@@ -75,7 +75,8 @@ def load_state(repo: Path, sid: str) -> SessionState:
             if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0
         },
         final=got.get("final") is True,
-        final_gen=got["final_gen"] if isinstance(got.get("final_gen"), int) else 0,
+        # a latch saved before the generation existed has none: -1 adopts the lane's count once
+        final_gen=got["final_gen"] if isinstance(got.get("final_gen"), int) else -1,
     )
 
 
@@ -153,10 +154,12 @@ def _named(who: object, agent: str, event_agent: str) -> bool:
     """Whether a launch note is ``agent``'s. The note's text is committed redacted (a hostname in
     the agent id becomes `[REDACTED:hostname]`, Bd3bce6e4e2), so the event's own `agent` field
     (never redacted) counts too: it is the lane's own when the lane wrote the note, the
-    controller's when the scheduler did. A redacted name is then read as a pattern, each marker
-    standing for any text, provided enough literal characters remain that it cannot name just
-    anyone, and unless the note's own agent already fits that pattern (it is then that lane's, not
-    ``agent``'s). A name left in the clear in the body always wins over the event's agent."""
+    controller's when the scheduler did. A redacted name is read as a pattern, each marker standing
+    for any text; the agent must fit it (the literal parts contradict anyone else, whoever recorded
+    the note) and, when the note is attributed to another agent that fits it too, it is that
+    lane's, not ``agent``'s. A name too redacted to be a pattern (under `_MIN_LITERAL` literal
+    characters) is read from the event's agent alone. A name left in the clear in the body always
+    wins over the event's agent."""
     if not agent:
         return False
     if who == agent:
@@ -164,17 +167,15 @@ def _named(who: object, agent: str, event_agent: str) -> bool:
     redacted = isinstance(who, str) and _REDACTED.search(who) is not None
     if isinstance(who, str) and who and not redacted:
         return False  # the body names another lane in the clear: the event's agent is not it
-    if event_agent == agent:
-        return True
     if not redacted:
-        return False
+        return event_agent == agent
     parts = _REDACTED.split(str(who))
     if sum(len(p) for p in parts) < _MIN_LITERAL:
-        return False
+        return event_agent == agent  # too little left to read as a pattern: only the event says
     fits = re.compile(".+".join(re.escape(p) for p in parts))
-    if event_agent and fits.fullmatch(event_agent):
-        return False  # the note is attributed to a lane of that same name: not to ``agent``
-    return fits.fullmatch(agent) is not None
+    if fits.fullmatch(agent) is None:
+        return False  # the literal parts of the body contradict this agent, whoever recorded it
+    return event_agent in ("", agent) or fits.fullmatch(event_agent) is None
 
 
 def _launch_of(events: Sequence[Event], agent: str) -> tuple[str, int]:
@@ -366,6 +367,8 @@ def relatch(session: SessionState, blocked: str, unblocks: int) -> SessionState:
     """The final-message latch only holds for the blocker it was sent for: a lane unblocked since
     (a resume, a re-claim; seen now, or only as a count that moved while no stop hook ran) is told
     afresh when it meets a second blocker. While no latch is set it just tracks the count."""
+    if session.final and session.final_gen < 0 and blocked:  # an older latch: adopt the count
+        return replace(session, final_gen=unblocks)
     if session.final and (not blocked or unblocks != session.final_gen):
         return replace(session, final=False, final_gen=unblocks)
     return session if session.final else replace(session, final_gen=unblocks)
