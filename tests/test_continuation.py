@@ -132,7 +132,7 @@ def proj(repo, monkeypatch, tmp_path):
 def test_a_stop_with_ready_work_blocks_with_the_next_step_and_the_off_switch(proj):
     got = _stop(proj)
     assert got.get("decision") == "block", got
-    assert "ddflow claim X-1" in got["reason"] and "continue off" in got["reason"]
+    assert "ddflow --agent lane-c claim X-1" in got["reason"] and "continue off" in got["reason"]
 
 
 def test_a_held_item_is_named_first(proj):
@@ -421,3 +421,8 @@ def test_a_follow_up_of_an_unmerged_item_is_not_offered(proj):
     )
     assert code == 0, out + err
     assert _stop(proj) == {}
+
+
+def test_a_ready_offer_keeps_the_calling_lanes_identity(proj):
+    """B-subagent-lane-uses-control-identity: a resumed lane is not renamed to the control tree."""
+    assert "ddflow --agent lane-c claim X-1" in _stop(proj)["reason"]

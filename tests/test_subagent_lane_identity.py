@@ -1,0 +1,115 @@
+"""B-subagent-lane-uses-control-identity: a lane standing in its own worktree acts as itself.
+
+A subagent lane that claims under its own name and then runs ddflow from its worktree without
+naming itself again must not fall to the tree-derived default (`host-<item>-<hash>`): that name
+holds claims nobody made, collides with the control session's, and leaves `ddflow lanes` with
+rows no lane owns. The caller's directory inside a live lease's worktree names the holder.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from _cli_helpers import run_cli
+
+from ddflow.config import Config
+from ddflow.core import continuation as C
+from ddflow.infra import log as L
+from ddflow.services import identity as ID
+
+
+def _claim(repo: Path, item: str, lane: str) -> Path:
+    code, out, err = run_cli(repo, "claim", item, agent=lane)
+    assert code == 0, out + err
+    return repo / ".ddflow" / "worktrees" / item
+
+
+def _unnamed(repo: Path, cwd: Path, *argv: str) -> tuple[int, str, str]:
+    """ddflow as a harness shell runs it: standing in ``cwd``, no --agent, no DDFLOW_AGENT."""
+    env = {k: v for k, v in os.environ.items() if k != "DDFLOW_AGENT"}
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    p = subprocess.run(
+        [sys.executable, "-m", "ddflow", "--repo", str(repo), *argv],
+        capture_output=True, text=True, cwd=cwd, env=env, timeout=300,
+    )  # fmt: skip
+    return p.returncode, p.stdout, p.stderr
+
+
+@pytest.fixture
+def proj(repo, monkeypatch):
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    L._AGENT_ID_CACHE.clear()
+    assert run_cli(repo, "init")[0] == 0
+    for item in ("L-1", "L-2", "L-3"):
+        code, out, err = run_cli(repo, "task", "add", item, "--title", item, "--globs", f"{item}/*")
+        assert code == 0, out + err
+    return repo
+
+
+def test_an_unnamed_caller_in_a_lane_worktree_resolves_to_the_lease_holder(proj, monkeypatch):
+    tree = _claim(proj, "L-1", "lane-a")
+    monkeypatch.chdir(tree)
+    who = ID.resolve(proj, Config.load(proj))
+    assert who.id == "lane-a" and who.source == "tree", who
+
+
+def test_the_control_checkout_still_derives_its_own_name(proj, monkeypatch):
+    _claim(proj, "L-1", "lane-a")
+    monkeypatch.chdir(proj)
+    who = ID.resolve(proj, Config.load(proj))
+    assert who.source == "derived", who
+
+
+def test_a_subdirectory_of_the_lane_worktree_counts_as_the_worktree(proj, monkeypatch):
+    tree = _claim(proj, "L-1", "lane-a")
+    (tree / "sub").mkdir()
+    monkeypatch.chdir(tree / "sub")
+    assert ID.resolve(proj, Config.load(proj)).id == "lane-a"
+
+
+def test_a_named_caller_in_a_lane_worktree_keeps_its_own_name(proj, monkeypatch):
+    tree = _claim(proj, "L-1", "lane-a")
+    monkeypatch.chdir(tree)
+    assert ID.resolve(proj, Config.load(proj), "lane-z") == ("lane-z", "explicit")
+
+
+def test_two_lanes_sharing_a_session_claim_under_their_own_names(proj):
+    tree_a = _claim(proj, "L-1", "lane-a")
+    tree_b = _claim(proj, "L-2", "lane-b")
+    for tree, item in ((tree_a, "L-3"),):
+        code, out, err = _unnamed(proj, tree, "claim", item, "--no-worktree")
+        assert code == 0, out + err
+    code, out, err = _unnamed(proj, tree_b, "heartbeat", "L-2")
+    assert code == 0, out + err
+    code, out, err = run_cli(proj, "lanes")
+    assert code == 0, out + err
+    holders = {ln.split()[0] for ln in out.splitlines()[1:] if ln.strip()}
+    assert holders == {"lane-a", "lane-b"}, out
+
+
+def test_a_lease_less_tree_keeps_the_derived_name(proj, monkeypatch):
+    tree = _claim(proj, "L-1", "lane-a")
+    code, out, err = run_cli(proj, "release", "L-1", "--note", "t", agent="lane-a")
+    assert code == 0, out + err
+    monkeypatch.chdir(tree)
+    assert ID.resolve(proj, Config.load(proj)).source == "derived"
+
+
+# -- the Stop-hook offer names the lane ------------------------------------------------------
+
+
+def test_the_offer_to_a_named_lane_carries_its_name():
+    d = C.decide(C.Inputs(mode="auto", ready=("X-1",), lane="lane-c"))
+    assert "ddflow --agent lane-c claim X-1" in d.prompt, d.prompt
+    held = C.decide(C.Inputs(mode="auto", held=("H-1",), lane="lane-c"))
+    assert "ddflow --agent lane-c gate status H-1" in held.prompt, held.prompt
+
+
+def test_the_offer_to_an_unnamed_caller_is_unchanged():
+    d = C.decide(C.Inputs(mode="auto", ready=("X-1",)))
+    assert "`ddflow claim X-1`" in d.prompt and "--agent" not in d.prompt

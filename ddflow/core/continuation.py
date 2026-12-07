@@ -45,6 +45,10 @@ class Inputs:
     scope: str = ""
     blocked: str = ""  #: a managed lane's recorded blocker (paused, blocked, parked) or ITS END (completed, abandoned), or ""
     final_sent: bool = False  #: the one final stop-and-report message was already sent
+    #: The name a lane was called under when it is not the tree-derived default ("" = derived):
+    #: every command the offer tells it to run carries it, or the lane would act, and claim, as
+    #: the control session (B-subagent-lane-uses-control-identity).
+    lane: str = ""
 
 
 @dataclass(frozen=True)
@@ -86,20 +90,25 @@ def _limit(inp: Inputs) -> str:
     return ""
 
 
+def _ddflow(inp: Inputs) -> str:
+    """`ddflow`, or `ddflow --agent <lane>` for a lane that has a name of its own."""
+    return f"ddflow --agent {inp.lane}" if inp.lane else "ddflow"
+
+
 def _prompt(inp: Inputs) -> tuple[str, str]:
     """(reason, prompt) for the work there is, or ("", "") when the queue has none."""
     if inp.held:
         item = inp.held[0]
         return (
             f"{item} is still yours",
-            f"Continue {item}: `ddflow gate status {item}` names the next gate; finish it "
+            f"Continue {item}: `{_ddflow(inp)} gate status {item}` names the next gate; finish it "
             f"through merge and complete, or pause it with a note if you cannot.",
         )
     if inp.ready:
         item = inp.ready[0]
         return (
             f"{item} is ready",
-            f"The queue has ready work: claim {item} (`ddflow claim {item}`) and drive it "
+            f"The queue has ready work: claim {item} (`{_ddflow(inp)} claim {item}`) and drive it "
             f"through its gates, as `ddflow next` offers it.",
         )
     return "", ""

@@ -112,6 +112,7 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
         harness=plan.harness,
         loop_guard_active=guard,
         events=events,
+        lane="" if who.source == "derived" else who.id,
     )
     d = CC.decide(inp)
     CS.record(repo, sid, session, d)
