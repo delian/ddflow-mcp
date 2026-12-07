@@ -143,3 +143,45 @@ def test_an_append_from_another_thread_drops_the_held_load_instead_of_mutating_i
         assert st.event_count == before  # not extended from a context that does not own it
         _, _, fresh = _load(repo)
         assert "Lz" in fresh.lessons
+
+
+def test_a_foreign_event_between_two_own_appends_is_not_lost(repo):
+    """Own E1, foreign E2, own E3: E3 is not the next lamport the held State could take, so the
+    hook drops the held load and the next `_load` folds E2 in (it never reports a State with E3
+    and without E2)."""
+    from ddflow.api._base import _load
+
+    _setup_two_gates(repo)
+    with load_scope(follow=True):
+        _load(repo)
+        mine = EventLog(repo, "me")
+        mine.append("lesson.recorded", "L1", {"title": "t", "rule": "r"})
+        EventLog(repo, "other").append("lesson.recorded", "L2", {"title": "t", "rule": "r"})
+        mine.append("lesson.recorded", "L3", {"title": "t", "rule": "r"})
+        _, _, st = _load(repo)
+        assert {"L1", "L2", "L3"} <= set(st.lessons)
+
+
+def test_a_followed_state_no_longer_claims_the_events_it_was_folded_from(repo):
+    """The held State moves past the list it was folded from, so `events_of` must say None and
+    a reader (`status`, `brief`) reads the log again instead of pairing them."""
+    from ddflow.api._base import _load, events_of
+
+    _setup_two_gates(repo)
+    with load_scope(follow=True):
+        _, _, st = _load(repo)
+        assert events_of(st) is not None
+        EventLog(repo, "me").append("lesson.recorded", "L1", {"title": "t", "rule": "r"})
+        assert events_of(st) is None
+
+
+def test_extend_refuses_an_event_that_adopts_an_earlier_one(repo):
+    from ddflow.core.model import extend
+
+    _setup_two_gates(repo)
+    log = EventLog(repo, "me")
+    log.append("session.note", "S1", {"text": "orphan"})
+    adopter = log.append("session.note", "S2", {"text": "orphan", "adopted_from": "S1"})
+    st = fold(EventLog(repo).read_all()[:-1], strict=False)
+    with pytest.raises(ValueError):
+        extend(st, [adopter])
