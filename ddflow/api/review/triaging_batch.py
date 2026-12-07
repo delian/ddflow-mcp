@@ -5,7 +5,6 @@ Split from `triaging.py`, which sits at the 30k file-size ratchet."""
 from __future__ import annotations
 
 import unicodedata
-
 from pathlib import Path
 from typing import Any
 
