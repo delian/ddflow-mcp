@@ -429,6 +429,10 @@ def _detach(a, c: Ctx) -> int:
     return OK
 
 
+#: `review show` / `review status`: the read-only verbs.
+_READ_VERBS = {"show": _show_verb, "status": _status_verb}
+
+
 def cmd_review(a, c: Ctx) -> int:
     ids = list(a.id or [])
     if ids[:1] == ["triage"]:
@@ -436,10 +440,8 @@ def cmd_review(a, c: Ctx) -> int:
     if message := _review_argument_hint(a, c, ids):
         print(message, file=sys.stderr)
         return FAIL
-    if ids[:1] == ["show"]:
-        return _show_verb(a, c, ids)
-    if ids[:1] == ["status"]:
-        return _status_verb(a, c, ids)
+    if ids[:1] and ids[0] in _READ_VERBS:
+        return _READ_VERBS[ids[0]](a, c, ids)
     resolved = _one_item_and_gate(a, ids)
     if resolved is None:
         return FAIL
