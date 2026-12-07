@@ -38,9 +38,7 @@ def _edit(harness: str, path: Path, cwd: Path) -> str:
 
 
 @pytest.mark.parametrize("harness", ["kilo", "opencode"])
-def test_hooks_run_pre_tool_resolves_the_lane_from_the_environment(
-    repo, cfg, monkeypatch, harness
-):
+def test_hooks_run_pre_tool_resolves_the_lane_from_the_environment(repo, cfg, monkeypatch, harness):
     monkeypatch.setenv("DDFLOW_AGENT", LANE)
     tree = _setup(repo, cfg, holder=LANE)  # the lane holds T1 (src/*) in its own tree
     monkeypatch.chdir(tree)
@@ -112,4 +110,6 @@ def test_the_rendered_lane_plugin_judges_an_edit_by_the_lanes_lease(
     refused = fire("docs/x.md")
     assert refused.returncode == 2
     assert f"lane {LANE}" in refused.stderr and "docs/x.md" in refused.stderr, refused.stderr
-    assert "outside the item's lease globs" in refused.stderr, refused.stderr  # a lease verdict, not a crash
+    assert "outside the item's lease globs" in refused.stderr, (
+        refused.stderr
+    )  # a lease verdict, not a crash
