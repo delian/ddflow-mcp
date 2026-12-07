@@ -408,7 +408,9 @@ def test_same_second_archive_suffixes_sort_numerically(tmp_path):
     archive.mkdir()
     for suffix in ("", "-2", "-3", "-4", "-5", "-6", "-7", "-8", "-9", "-10"):
         path = archive / f"{C.ARCHIVE_PREFIX}2030-01-01T00:00:00{suffix}.jsonl"
-        path.write_text("", encoding="utf-8")
+        path.write_text(
+            '{"kind":"compaction.archive","lines_before":{},"after":{}}', encoding="utf-8"
+        )  # valid legacy header without seq
 
     ninth = archive / f"{C.ARCHIVE_PREFIX}2030-01-01T00:00:00-9.jsonl"
     tenth = archive / f"{C.ARCHIVE_PREFIX}2030-01-01T00:00:00-10.jsonl"
@@ -489,3 +491,55 @@ def test_restore_can_resume_after_a_partial_shard_write(tmp_path, monkeypatch):
 
     C.restore(log, archive)
     assert _shards(tmp_path) == before
+
+
+def test_verify_folds_the_actual_rewritten_log(tmp_path, monkeypatch):
+    log = _log(tmp_path, 1200, 1)
+    before = _shards(tmp_path)
+    real_rewrites = C._rewrites
+
+    def omit_emitted_summaries(*args):
+        entries, rewritten = real_rewrites(*args)
+        for shard, lines in rewritten.items():
+            rewritten[shard] = [raw for raw in lines if "compacted" in raw]
+        return entries, rewritten
+
+    monkeypatch.setattr(C, "_rewrites", omit_emitted_summaries)
+    try:
+        assert not C.report(log, older_than_s=-1e12, now=NOW)["lease_state_equal"]
+        try:
+            C.apply(log, older_than_s=-1e12, now=NOW)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("apply accepted rewrites that omitted every emitted summary")
+    finally:
+        monkeypatch.undo()
+
+    out = C.apply(log, older_than_s=-1e12, now=NOW)
+    assert out["dropped"] > 0
+    C.restore(EventLog(tmp_path), tmp_path / out["archive"])
+    assert _shards(tmp_path) == before
+
+
+def test_an_unreadable_archive_header_is_not_an_absent_archive(tmp_path, monkeypatch):
+    log = _log(tmp_path, 2500, 2)
+    cut = {"ts": sorted(e.ts for e in log.read_all() if e.kind == "lease.renewed")[750]}
+    monkeypatch.setattr(C, "_iso_cutoff", lambda *_args: cut["ts"])
+    first = C.apply(log, now=NOW)
+    assert first["dropped"] > 0
+    cut["ts"] = "9999"
+    second = C.apply(log, now=NOW + 1.0)
+    assert second["dropped"] > 0
+    newer = tmp_path / second["archive"]
+    newer.write_bytes(b"{")
+    for operation in (
+        lambda: C._unrestored_after(tmp_path / first["archive"]),
+        lambda: C._next_seq(newer.parent),
+    ):
+        try:
+            operation()
+        except RuntimeError as exc:
+            assert "sequence" in str(exc)
+        else:
+            raise AssertionError("an unreadable archive header was treated as no later archive")

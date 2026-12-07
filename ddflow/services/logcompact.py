@@ -175,20 +175,25 @@ def report(
         "older_than_s": older_than_s,
     }
     if verify:
-        out["lease_state_equal"] = _compacted_state(events, p) == lease_state(events)
+        lines = _shard_lines(log)
+        _, rewritten = _rewrites(lines, events, p, "")
+        out["lease_state_equal"] = _compacted_state(lines, rewritten) == lease_state(events)
     return out
 
 
-def _compacted_state(events: list[Event], p: Plan) -> dict[str, str]:
-    kept = []
-    for e in events:
-        eid = e.id or e.compute_id()
-        if eid in p.drop:
-            continue
-        kept.append(
-            summary_of(e, p.summarize[eid], p.first_at[eid], "", "") if eid in p.summarize else e
-        )
-    return lease_state(kept)
+def _compacted_state(
+    before: dict[str, list[str]], rewritten: dict[str, list[str]]
+) -> dict[str, str]:
+    """The lease state of the exact rewritten text, including unchanged shards."""
+    events = []
+    for lines in {**before, **rewritten}.values():
+        for raw in lines:
+            try:
+                events.append(Event.from_json(raw))
+            except (ValueError, TypeError, AttributeError, KeyError):
+                continue  # opaque, non-event lines are retained as data, as the reader does
+    events.sort(key=lambda event: (event.lamport, event.agent, event.id or event.compute_id()))
+    return lease_state(events)
 
 
 def _rewrites(
@@ -233,21 +238,19 @@ def _rewrites(
 def apply(
     log: EventLog, *, older_than_s: float = DEFAULT_OLDER_THAN_S, now: float | None = None
 ) -> dict[str, Any]:
-    """Compact the log. The planning and the lease-state proof read the log OUTSIDE the append
-    lock (they fold every event); the lock is taken only to check that nothing was appended
-    meanwhile and to rewrite. Refuses unless the lease state is proven equal."""
+    """Plan and read shards outside the append lock. Inside it, check for concurrent changes,
+    build the replacement shard text, and fold it BEFORE any archive or shard write. Refuses
+    unless the emitted records preserve every lease, contest and displaced claim."""
     now = CLOCK.wall() if now is None else now
     mark = log.mark(clock=False)
     events = log.read_all()
     p = plan(events, _iso_cutoff(now, older_than_s))
     if not p.drop:
         return {"dropped": 0, "archive": ""}
-    if _compacted_state(events, p) != lease_state(events):
-        raise RuntimeError("compaction would change a lease's state; nothing was written")
+    lines = _shard_lines(log)
     with log.transaction():
         if log.mark(clock=False) != mark:
             raise RuntimeError("the log changed while the compaction was planned; run it again")
-        lines = _shard_lines(log)
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
         rel = f"{ARCHIVE_DIR}/{ARCHIVE_PREFIX}{stamp}.jsonl"
         n = 1
@@ -255,6 +258,8 @@ def apply(
             n += 1
             rel = f"{ARCHIVE_DIR}/{ARCHIVE_PREFIX}{stamp}-{n}.jsonl"
         entries, rewritten = _rewrites(lines, events, p, rel)
+        if _compacted_state(lines, rewritten) != lease_state(events):
+            raise RuntimeError("rewritten shards would change lease state; nothing was written")
         header = {
             "kind": "compaction.archive",
             "version": 1,
@@ -377,13 +382,22 @@ def _rebuild(
 
 
 def _header_seq(path: Path) -> int:
-    """The compaction sequence number a (possibly restored) archive's header records; -1 when it
-    has none or cannot be read."""
+    """The header's recorded sequence, or -1 for a valid legacy archive lacking the field.
+
+    An unreadable or malformed header is not an absent archive: guessing its position could
+    overwrite the state of the compaction that produced it. Refuse that uncertainty instead.
+    """
     try:
         with path.open(encoding="utf-8") as fh:
-            return int(json.loads(fh.readline()).get("seq", -1))
-    except (OSError, ValueError, AttributeError, TypeError):
-        return -1
+            header = json.loads(fh.readline())
+        if header.get("seq") is None:
+            if header.get("kind") != "compaction.archive":
+                raise ValueError("header is not a compaction archive")
+            _check_header(header)
+            return -1
+        return int(header["seq"])
+    except (RuntimeError, OSError, ValueError, AttributeError, TypeError, OverflowError) as exc:
+        raise RuntimeError(f"cannot determine archive sequence from {path.name}: {exc}") from exc
 
 
 def _next_seq(directory: Path) -> int:
@@ -395,7 +409,8 @@ def _next_seq(directory: Path) -> int:
 def _unrestored_after(archive: Path) -> list[Path]:
     """The archives beside ``archive`` that were made after it and are not restored yet, newest
     first. Order is the recorded sequence number, never the (clock-made) file name; an archive
-    with no readable number falls back to its name."""
+    valid archive lacking `seq` falls back to timestamp plus numeric suffix; an unreadable header
+    is refused rather than silently treated as the oldest archive."""
 
     def order(p: Path) -> tuple[int, str, int]:
         name = p.name.removesuffix(".jsonl")
