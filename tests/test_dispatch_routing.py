@@ -372,8 +372,17 @@ def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch, tm
         return result
 
     monkeypatch.setattr(api, "_reservation_for_completion", observed_binding)
+    proven = []
+    original_proven = api._audit_is_proven
+
+    def observed_proven(event_log, event_fingerprint, event_locator):
+        result = original_proven(event_log, event_fingerprint, event_locator)
+        proven.append((event_locator, result))
+        return result
+
+    monkeypatch.setattr(api, "_audit_is_proven", observed_proven)
     result = api._begin_tick(log, stream)
-    assert result == "done", (checkpoints, bindings)
+    assert result == "done", (checkpoints, bindings, proven)
     assert api._begin_tick(log, stream) == "done"
     audits = [
         event
