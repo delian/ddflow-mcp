@@ -430,10 +430,13 @@ def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:
     )
 
 
-def record_deferred_outcome(repo: Path, item: str, state: str, verdict, agent: str = "") -> None:
+def record_deferred_outcome(
+    repo: Path, item: str, state: str, verdict, agent: str = "", sha: str = ""
+) -> None:
     """Record what the scheduled run settled for ``item``: its `ci` gate becomes passed or failed
     (it was a deferred partial), on evidence only a ddflow run can write (`ran_by`). An item still
-    awaiting keeps its partial."""
+    awaiting keeps its partial. ``sha`` is the landing the run settled (its request's), stamped
+    into the scope so a re-landing is never read as settled by a run of the earlier one."""
     if state not in (D.PASSED, D.FAILED):
         return
     note = f"deferred whole-suite run: {verdict.why or state}"
@@ -456,7 +459,7 @@ def record_deferred_outcome(repo: Path, item: str, state: str, verdict, agent: s
                 ci_scope={
                     "scope": "deferred-run",
                     "covered": True,
-                    **({"sha": held.merged_sha} if held is not None and held.merged_sha else {}),
+                    **({"sha": sha} if sha else {}),
                 },
                 exit_code=0 if state == D.PASSED else 1,
             ),
@@ -529,8 +532,10 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             return MP.Culprit(MP.UNAVAILABLE, "no search (cap 0 or no base)", suspects=())
         return D.default_search(repo, base, oldest, cap, member)(failing)
 
+    landed = {r.item: r.sha for r in pending}  # each covered request's own landing
+
     def record_item(item: str, state: str, verdict) -> None:
-        record_deferred_outcome(repo, item, state, verdict, agent)
+        record_deferred_outcome(repo, item, state, verdict, agent, landed.get(item, ""))
 
     def file_bug(plan: D.BugPlan) -> None:
         bug_found(
