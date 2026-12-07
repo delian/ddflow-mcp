@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core import outcome as O
+from .._base import load_scope
 from ..review_finding_ref import MIN_PREFIX, normalize
 from .triaging import triage
 
@@ -65,8 +66,10 @@ def triage_batch(
     Ports and adapters: no new port. This service-layer function reuses `triage` (the api
     service over the event-log store port, `_load`/`EventLog`); the surface command
     `review triage --batch` is the only adapter and does the file read, JSON decode and printing.
-    It shares only the process: each entry still folds the log once (measured about 3x cheaper
-    than a process per verdict); a log fold that is incremental across entries is a separate fix."""
+    The batch runs in `load_scope(follow=True)`: the first `triage` folds the log and every event
+    appended after it is applied to that held State (`core.model.extend`), so the reload `triage`
+    does after its append is not another fold (bug B2cd3eb0396). The State is derived; the log
+    stays the only record, and a log that another writer moved is folded afresh."""
     rows = list(entries or [])
     if limit < 1:
         why = f"--batch-limit must be at least 1, not {limit}"
@@ -84,17 +87,9 @@ def triage_batch(
             return O.failed("review.triage", why, id=item, gate=gate, text=why)
     lines: list[str] = []
     refused = 0
-    for n, e in enumerate(rows, 1):
-        out = triage(
-            repo,
-            item,
-            gate=gate,
-            finding=e["finding"],
-            verdict=e["verdict"],
-            probe=e["probe"],
-            replace=e.get("replace", False),
-            agent=agent,
-        )
+    with load_scope(follow=True):  # one fold for the whole batch (bug B2cd3eb0396)
+        outs = [_one(repo, item, gate, e, agent) for e in rows]
+    for n, (e, out) in enumerate(zip(rows, outs, strict=True), 1):
         said = out.data.get("text") or out.reason
         if out.exit == 0:
             lines.append(f"[{n}] {said}")
@@ -107,3 +102,16 @@ def triage_batch(
             "review.triage", text, id=item, gate=gate, text=text, recorded=len(rows) - refused
         )
     return O.ok("review.triage", id=item, gate=gate, text=text, recorded=len(rows))
+
+
+def _one(repo: Path, item: str, gate: str, e: dict[str, Any], agent: str) -> O.Outcome:
+    return triage(
+        repo,
+        item,
+        gate=gate,
+        finding=e["finding"],
+        verdict=e["verdict"],
+        probe=e["probe"],
+        replace=e.get("replace", False),
+        agent=agent,
+    )
