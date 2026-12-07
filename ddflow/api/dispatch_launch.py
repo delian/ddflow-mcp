@@ -156,7 +156,7 @@ def _transition_refusal(repo: Path) -> str:
     """Refuse another start once the dispatch actor drains or hard-stops."""
     if (Path(repo) / ".ddflow/local/dispatch.stop").exists():
         return "the dispatch hard-stop file appeared during the tick"
-    paused = _dispatch._pause_state(EventLog(repo))
+    paused = _dispatch._pause_state(EventLog(repo, log_cfg=Config.load(repo).log))
     if paused is True:
         return "dispatch was paused during the tick"
     if paused is None:
@@ -251,6 +251,10 @@ def _tick(
     )
     if planned.exit != O.OK:
         return planned
+    pause_proof = _dispatch._verified_pause_checkpoint(log, _dispatch._rebuild_index(log))
+    if pause_proof is None:
+        reason = "could not prove dispatch pause state before launching"
+        return O.refused(KIND, reason, text=reason)
     templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
     usable: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []

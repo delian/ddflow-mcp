@@ -241,15 +241,15 @@ def _complete_marker_locked(
             "reservation_digest": reservation_fingerprint,
         }
     )
-    FS.atomic_write(done, _encode_marker(log, material))
-    FS.fsync_dir(done.parent)
-    # Reuse the decision's verified checkpoint. Only the bounded appended window
-    # may need revalidation while this transaction is held.
     if checkpoint is None:
         checkpoint = {}
     paused = checkpoint.get("paused")
     if type(paused) is not bool:
         return False
+    FS.atomic_write(done, _encode_marker(log, material))
+    FS.fsync_dir(done.parent)
+    # Reuse the decision's verified checkpoint. Only the bounded appended window
+    # may need revalidation while this transaction is held.
     if checkpoint.get("current_mark") != mark:
         paused = _pause_with_transition(log, checkpoint, _newer_pause_flag)
     if paused is None:
@@ -743,7 +743,9 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
                 "_audit_tick_prepared": True,
             }
             if not _complete_marker(read.log, call_stream, done, pending):
-                continue
+                # The durable audit is already committed. Never append a second one:
+                # the authoritative recovery route must repair this marker/reservation.
+                return False
             return True
     return False
 
@@ -813,6 +815,7 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
     if _valid_cursor(read, since, stream.get("fingerprint")):
         stream["unchanged"] = True
         stream["actions"] = []
+        stream["actions_omitted"] = stream["actions_total"]
         read.rows = []
         read.move_rows = []
     if (

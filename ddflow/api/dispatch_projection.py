@@ -106,25 +106,22 @@ def _verification_rows(read: Any) -> list[dict[str, Any]]:
     window = read.cfg.dispatch.verify_window_s
     if window <= 0 or read.cfg.dispatch.actions_max <= 0 or ACT._disabled(read.cfg, "verify"):
         return []
-    completed: list[str] = []
+    rows: list[dict[str, Any]] = []
+    checked: set[str] = set()
     for ev in reversed(read.events):
         if (
             ev.kind != "item.completed"
-            or ev.subject in completed
+            or ev.subject in checked
             or (read.scope_ids is not None and ev.subject not in read.scope_ids)
         ):
             continue
+        checked.add(ev.subject)
         item = read.st.items.get(ev.subject)
         if item is None or item.removed or item.state != "done" or not item.is_work:
             continue
         if not read.now - window <= KLOCK.epoch(ev.ts, default=read.now) <= read.now:
             continue
-        completed.append(item.id)
-        if len(completed) >= read.cfg.dispatch.actions_max:
-            break
-    rows: list[dict[str, Any]] = []
-    for item_id in completed:
-        report = VERIFY.check(read.repo, read.cfg, read.st, read.events, item_id)
+        report = VERIFY.check(read.repo, read.cfg, read.st, read.events, item.id)
         if not report.completed:
             continue
         row = ORCH.action_row(
@@ -136,6 +133,8 @@ def _verification_rows(read: Any) -> list[dict[str, Any]]:
         )
         row["verification"] = report.as_data()
         rows.append(row)
+        if len(rows) >= read.cfg.dispatch.actions_max:
+            break
     return rows
 
 

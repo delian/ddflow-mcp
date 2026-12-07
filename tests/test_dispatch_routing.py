@@ -7,6 +7,122 @@ from types import SimpleNamespace
 import pytest
 
 
+def test_unchanged_cursor_accounts_for_all_omitted_actions(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    stream = {
+        "fingerprint": "0123456789abcdef01234567",
+        "state": "working",
+        "actions": [{"verb": "resume", "id": "resume:lane:ITEM"}],
+        "actions_total": 1,
+        "actions_omitted": 0,
+        "peers": [],
+    }
+    monkeypatch.setattr(api, "_stream", lambda _read: stream)
+    monkeypatch.setattr(api, "_bounded_result_view", lambda _read, data: data)
+    monkeypatch.setattr(api, "_requires_audit", lambda *_: False)
+    read = SimpleNamespace(move_rows=[], monitor_dirty=False)
+
+    result = api._dispatch_result(read, stream["fingerprint"])
+
+    assert result.data["unchanged"] is True
+    assert result.data["actions"] == []
+    assert result.data["actions_omitted"] == result.data["actions_total"] == 1
+
+
+def test_missing_pause_proof_cannot_publish_done(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+    from ddflow.infra.log import EventLog
+
+    log = EventLog(repo, "controller")
+    monkeypatch.setattr(api, "_audit_is_proven", lambda *_: True)
+    fingerprint = "0123456789abcdef01234567"
+    done = repo / ".ddflow/local/dispatch-state-v1" / "done.json"
+    outcome = api._complete_marker_locked(
+        log,
+        {"fingerprint": fingerprint, "tick_id": "tick-1"},
+        done,
+        checkpoint=None,
+    )
+
+    assert outcome is False
+    assert not done.exists()
+
+
+def test_completion_failure_never_appends_a_second_audit(repo, monkeypatch):
+    from contextlib import contextmanager
+
+    from ddflow.api import dispatch as api
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+
+    log = EventLog(repo, "controller")
+    stream = {
+        "fingerprint": "0123456789abcdef01234567",
+        "tick_id": "tick-1",
+        "state": "working",
+        "actions": [{"verb": "wait"}],
+    }
+    read = SimpleNamespace(repo=repo, me="controller", log=log, events=[], cfg=Config.load(repo))
+    monkeypatch.setattr(api, "_refresh_pause_projection", lambda *_: False)
+    monkeypatch.setattr(api, "_prepare_tick_state", lambda *_: {"_pause_checkpoint": {}})
+    monkeypatch.setattr(api, "_rebuild_index", lambda _log: True)
+    monkeypatch.setattr(api, "_begin_tick", lambda *_: "reserve")
+
+    @contextmanager
+    def decision_then_append(_decide=None):
+        yield {
+            "pending": repo / "pending.json",
+            "path": repo / "done.json",
+            "done": False,
+            "checkpoint": {"paused": False},
+        }
+
+    monkeypatch.setattr(log, "decide_then_append", decision_then_append)
+    monkeypatch.setattr(api, "_complete_marker", lambda *_: False)
+
+    assert api._audit_tick_inner(read, stream) is False
+    events = log.read_all()
+    assert len([event for event in events if event.kind == "dispatch.acted"]) == 1
+
+
+def test_stale_completed_candidate_does_not_starve_verification(repo, cfg, monkeypatch):
+    from datetime import UTC, datetime
+
+    from ddflow.api import dispatch_projection as projection
+    from ddflow.core.events import Event
+    from ddflow.core.model import Item, State
+
+    cfg.dispatch.actions_max = 1
+    cfg.dispatch.verify_window_s = 900
+    a, b = Item("A", "task", state="done"), Item("B", "task", state="done")
+    events = [
+        Event(kind="item.completed", subject="B", ts=datetime.fromtimestamp(98, UTC).isoformat()),
+        Event(kind="item.completed", subject="A", ts=datetime.fromtimestamp(101, UTC).isoformat()),
+    ]
+    read = SimpleNamespace(
+        repo=repo,
+        cfg=cfg,
+        events=events,
+        st=State(items={"A": a, "B": b}),
+        scope_ids=None,
+        now=102,
+    )
+    monkeypatch.setattr(
+        projection.VERIFY,
+        "check",
+        lambda *_args: SimpleNamespace(
+            completed=bool(_args[-1] == "B"),
+            verdict="verified",
+            as_data=lambda: {"verdict": "verified"},
+        ),
+    )
+
+    rows = projection._verification_rows(read)
+
+    assert [row["item"] for row in rows] == ["B"]
+
+
 def test_mixed_launch_and_pause_never_calls_backend(repo, monkeypatch):
     from ddflow.api import dispatch_launch
 
@@ -77,6 +193,34 @@ def test_late_pause_or_hard_stop_skips_remaining_backend_starts(repo, monkeypatc
     assert skipped[0]["item"] == "LATER"
     expected = "hard-stop" if kind == "hard_stop" else "paused"
     assert expected in skipped[0]["why"]
+
+
+def test_fresh_launch_initializes_checkpoint_and_starts(repo, monkeypatch):
+    from conftest import run_cli
+
+    from ddflow.api import dispatch_launch
+    from ddflow.core import outcome as O
+
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    run_cli(repo, "config", "dispatch.mode", "launch")
+    assert not (repo / ".ddflow/local/dispatch-state-v1/paused.json").exists()
+    monkeypatch.setattr(
+        dispatch_launch.BE, "backend_for", lambda *_: SimpleNamespace(verbs=("start",))
+    )
+    monkeypatch.setattr(dispatch_launch.T, "approved", lambda *_: SimpleNamespace(ok=True, reason=""))
+    monkeypatch.setattr(
+        dispatch_launch.BE,
+        "call",
+        lambda *_args, **_kwargs: O.ok("backend", lane={"name": "fresh-lane"}),
+    )
+    started = dispatch_launch.launch(repo, backend="local", agent="controller")
+
+    assert started.exit == 0
+    assert len(started.data["started"]) == 1
+    assert started.data["started"][0]["item"] == "READY"
+    proof = repo / ".ddflow/local/dispatch-state-v1/paused.json"
+    assert proof.exists()
+    assert '"paused": false' in proof.read_text()
 
 
 def test_no_parsed_cache_pauses_resumes_and_audits_once(repo):
