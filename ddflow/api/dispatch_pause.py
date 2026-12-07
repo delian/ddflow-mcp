@@ -252,7 +252,9 @@ def _appended_events(path: Path, offset: int, size: int) -> list[Event] | None:
     """Parse one bounded appended window, or None when its prefix must be rebuilt."""
     if type(offset) is not int or type(size) is not int or min(offset, size) < 0 or size <= offset:
         return None
-    if size - offset > _PENDING_MAX_BYTES:
+    # A legitimate audit can exceed the small reservation cap; appended scans
+    # use the separately configured derived-artifact budget, never an unbounded read.
+    if size - offset > _marker_limit(log.root):
         return None
     try:
         if offset:
