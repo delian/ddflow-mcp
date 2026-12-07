@@ -116,6 +116,12 @@ def _recent_audit_locator(log, fingerprint: str) -> dict[str, Any] | None:
     return _audit_locator(log.shard, event, size - len(line) - int(data.endswith(b"\n")), line)
 
 
+def _audit_limit(log) -> int:
+    """Keep rootless test doubles on the legacy bound; real logs use their configured budget."""
+    root = getattr(log, "root", None)
+    return _marker_limit(root) if root is not None else _PENDING_MAX_BYTES
+
+
 def _audit_window(log, locator: Any) -> tuple[Path, int, int, int] | None:
     """Validate the compact, bounded cursor without reading the shard body."""
     if not isinstance(locator, dict):
@@ -124,7 +130,7 @@ def _audit_window(log, locator: Any) -> tuple[Path, int, int, int] | None:
     if type(offset) is not int or type(size_bound) is not int:
         return None
     # Pending reservations are intentionally smaller than legitimate derived audit artifacts.
-    if offset < 0 or not 0 < size_bound <= _marker_limit(log.root):
+    if offset < 0 or not 0 < size_bound <= _audit_limit(log):
         return None
     shard = locator.get("shard")
     if not isinstance(shard, str) or Path(shard).name != shard:
@@ -146,8 +152,10 @@ def _audit_locations(log) -> dict[str, dict[str, Any]]:
         raw = FS.read_regular_file_nofollow(path)
         if raw is None:
             raise OSError("authoritative audit shard could not be read")
+        if raw and not raw.endswith(b"\n"):
+            return {}  # complete JSON without its JSONL terminator is unequally in progress.
         offset = 0
-        for line in raw.splitlines(keepends=True):
+        for line in raw.split(b"\n"):
             record = line[:-1] if line.endswith(b"\n") else line
             if not record.strip():
                 offset += len(line)
@@ -268,10 +276,10 @@ def _appended_events(
             appended, actual_size = TAIL.tail_bytes(path, size)
     except (OSError, TypeError, ValueError, IndexError, AttributeError):
         return None
-    if actual_size != size:
-        return None
+    if actual_size != size or not appended.endswith(b"\n"):
+        return None  # a valid JSON fragment is not yet an authoritative JSONL record.
     events = []
-    for line in appended.splitlines():
+    for line in appended.split(b"\n"):
         if not line.strip():
             continue
         try:
@@ -374,7 +382,11 @@ def _newer_pause_flag(
         offset, high = previous.get(name, (0, 0))
         if type(high) is not int or high < 0:
             return None
-        events = _appended_events(path, offset, dimensions[name], limit=_marker_limit(log.root))
+        # A first oversized shard has no bounded, previously ordered read to
+        # advance safely. Its cold reconstruction is not performed in this lock.
+        if name not in previous and dimensions[name] - offset > _PENDING_MAX_BYTES:
+            return None
+        events = _appended_events(path, offset, dimensions[name], limit=_audit_limit(log))
         if events is None:
             return None
         for ev in events:
@@ -634,7 +646,7 @@ def _quarantine_stale_done(log, tools, fingerprint: str) -> bool:
         return False
     if type(locator.get("offset")) is not int or locator["offset"] < 0:
         return False
-    if type(locator.get("bytes")) is not int or not 0 < locator["bytes"] <= _marker_limit(log.root):
+    if type(locator.get("bytes")) is not int or not 0 < locator["bytes"] <= _audit_limit(log):
         return False
     recorded = document.get("fingerprint")
     return (recorded is None or recorded == fingerprint) and tools.get(
@@ -663,14 +675,25 @@ def _read_audit_window(log, window: tuple[Path, int, int, int], reader=None) -> 
 
 
 def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerprint=None) -> bool:
-    """Publish one exactly revalidated snapshot while its append transaction is held."""
+    """Publish bounded pause/ready state and at most the selected tick's artifacts.
+
+    For a pause-only (no selected fingerprint) refresh, historical pending/done files
+    are left for their own ticks, not recursively rewritten under this append lock.
+    """
     if log.skipped_lines:
         raise ValueError("cold rebuild cannot publish an incomplete parsed log")
     if expected_fingerprint is not None and expected_fingerprint not in audits:
         if not _quarantine_stale_done(log, tools, expected_fingerprint):
             raise ValueError("stale done marker could not be quarantined")
     repo = log.root
-    for fingerprint, audit in audits.items():
+    selected = (
+        ()
+        if expected_fingerprint is None
+        else ((expected_fingerprint, audits.get(expected_fingerprint)),)
+    )
+    for fingerprint, audit in selected:
+        if audit is None:
+            continue
         _pending, done = tools["tick_paths"](repo, fingerprint)
         existing = _pending_document(done, limit=_marker_limit(repo))[0]
         stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
@@ -716,7 +739,7 @@ def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -
     for _ in range(2):
         before = _shard_mark(log)
         events, marks, digests = log.read_verified(snapshot=False)
-        audits = tools["audit_locations"](log)
+        audits = tools["audit_locations"](log) if expected_fingerprint is not None else {}
         tokens = _pause_file_tokens(log, marks)
         proof = tools["pause_proof"](log, marks)
         # Bind both observations to the exact bytes parsed above before taking the lock.

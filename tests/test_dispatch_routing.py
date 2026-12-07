@@ -342,14 +342,10 @@ def test_proof_wait_fingerprint_and_resume_budget_are_bounded(repo, cfg):
     assert resumed["next_call"] == action["next_call"]
 
 
-def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch, tmp_path):
-    from test_lane_owner_epoch import _controller
-
-    from ddflow.adapters import proc as PROC
+def test_large_controller_audit_is_single_use_and_provable(repo):
     from ddflow.api import dispatch as api
     from ddflow.infra.log import EventLog
 
-    _controller(monkeypatch, tmp_path, "s-audit-reserver", PROC.current_pid())
     fingerprint = "a" * 24
     stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
     log = EventLog(repo, "controller")
@@ -378,6 +374,85 @@ def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch, tm
     assert len(audits) == 1
     _pending, done = api._tick_paths(repo, fingerprint)
     assert done.exists()
+
+
+def test_unterminated_audit_history_blocks_until_newline_restored(repo):
+    from ddflow.api import dispatch as api
+    from ddflow.infra.log import EventLog
+
+    EventLog(repo, "controller").append(
+        "dispatch.paused", "dispatch", {"paused": True, "controller": "controller"}
+    )
+    log = EventLog(repo, "controller")
+    original = log.shard.read_bytes()
+    assert original.endswith(b"\n")
+    assert api._rebuild_index(log) is True
+    log.shard.write_bytes(original[:-1])
+    with pytest.raises(ValueError):
+        api._rebuild_index(log)
+
+    log.shard.write_bytes(original)
+    assert api._rebuild_index(log) is True
+
+
+def test_unicode_separator_bytes_stay_inside_audit_frames(repo):
+    from ddflow.api import dispatch as api
+    from ddflow.infra.log import EventLog
+
+    log = EventLog(repo, "controller")
+    states = ["prefix\u0085suffix", "prefix\u2028suffix", "prefix\u2029suffix"]
+    for index, state in enumerate(states):
+        fingerprint = chr(ord("a") + index) * 24
+        log.append(
+            "dispatch.acted",
+            "dispatch",
+            {
+                "fingerprint": fingerprint,
+                "tick_id": f"tick:{fingerprint}",
+                "controller": "controller",
+                "state": state,
+                "actions": 0,
+            },
+        )
+        assert api._audit_is_proven(log, fingerprint, api._audit_locations(log)[fingerprint])
+
+    events = api._appended_events(log.shard, 0, log.shard.stat().st_size)
+    assert events is not None
+    seen_states = [event.data["state"] for event in events if event.kind == "dispatch.acted"]
+    assert seen_states == states
+
+
+def test_pause_only_refresh_does_not_replay_history_files(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+    from ddflow.api import dispatch_pause as pause
+    from ddflow.infra.log import EventLog
+
+    log = EventLog(repo, "controller")
+    for index in range(3):
+        fingerprint = str(index) * 24
+        log.append(
+            "dispatch.acted",
+            "dispatch",
+            {
+                "fingerprint": fingerprint,
+                "tick_id": f"tick:{fingerprint}",
+                "controller": "controller",
+                "state": "work",
+                "actions": 0,
+            },
+        )
+
+    writes = []
+    original_write = pause.FS.atomic_write
+
+    def observed_write(path, content):
+        writes.append(path.name)
+        return original_write(path, content)
+
+    monkeypatch.setattr(pause.FS, "atomic_write", observed_write)
+    assert api._rebuild_index(log) is False
+    assert set(writes) <= {"paused.json", "ready.json"}
+    assert not [name for name in writes if name.endswith("pending.json")]
 
 
 def test_operator_routes_are_unique_shell_quoted_and_admission_safe(cfg):
