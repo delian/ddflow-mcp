@@ -811,3 +811,4 @@
 {"agent":"lane-tick","data":{"by":"lane-tick","digest":"ffe13d565262c6c65d87c2f82fa438525d381d9adab3d604ecc04e7f72ed3fbe","id":"Qa91bce9308","verb":"review.force"},"id":"ea213420f8a7042f0db662294","kind":"ask.consumed","lamport":298251,"schema":1,"subject":"Qa91bce9308","ts":"2026-12-07T06:23:58.017745Z"}
 {"agent":"lane-tick","data":{"gate":"critic"},"id":"ea3d76ef3cd9c2bfd2d5d3fa7","kind":"gate.started","lamport":298252,"schema":1,"subject":"AD-tick-contract","ts":"2026-12-07T06:23:59.604336Z"}
 {"agent":"lane-tick","data":{"at":1796624748.87256,"holder":"lane-tick"},"id":"e37512c9a123402f1835a6c40","kind":"lease.renewed","lamport":298269,"schema":1,"subject":"AD-tick-contract","ts":"2026-12-07T06:25:50.265205Z"}
+{"agent":"lane-tick","data":{"at":1796625602.5675228,"holder":"lane-tick"},"id":"e8bbe58ab5dc29f165b415e38","kind":"lease.renewed","lamport":298367,"schema":1,"subject":"AD-tick-contract","ts":"2026-12-07T06:40:03.294262Z"}
