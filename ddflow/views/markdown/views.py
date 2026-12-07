@@ -15,7 +15,15 @@ from ...core.model import ABANDONED, BLOCKED, DONE, OUTCOME_MARK, REVIEW, RUNNIN
 from ...infra.fsio import FORMAT_LEVEL, replace_text
 from ...services.gates import pipeline_for
 from ...services.redact_report import redactor
-from .head import GENERATED, LogStamp, NewerView, split_view, stamp_view, view_difference
+from .head import (
+    GENERATED,
+    LogStamp,
+    NewerView,
+    readable_stamp,
+    split_view,
+    stamp_view,
+    view_difference,
+)
 from .stale import stale_views
 
 # Marks come from model.OUTCOME_MARK -- the board and the gate-status view must agree,
@@ -411,7 +419,7 @@ def write_views(
         p = d / name
         have = p.read_text("utf-8") if p.exists() else None
         old = split_view(have)[0] if have is not None else None
-        stamped = old is not None and old.log is not None
+        stamped = old is not None and old.log is not None and readable_stamp(old.log)
         if have == new or ((stamped or log is None) and view_difference(have or "", new) == ""):
             pass  # right already; a current body keeps the stamp of the render that wrote it (a render
             # given no log position never strips it)

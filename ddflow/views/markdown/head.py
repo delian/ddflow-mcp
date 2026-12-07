@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from ...core import clock
 from ...core.digest import content_digest
 from ...infra.fsio import FORMAT_LEVEL, NewerContent, parse_level
 
@@ -62,6 +63,26 @@ def log_stamp(events) -> LogStamp | None:
     return LogStamp(as_of=top[0], head=top[1][:12], events=n)
 
 
+def _escape(text: str) -> str:
+    """``text`` as one header token: whitespace and ``%`` become ``%XX``, so `_unescape` gives
+    back exactly what was written (the reader splits the header on whitespace)."""
+    return re.sub(r"[%\s]", lambda m: f"%{ord(m.group()):02X}", text)
+
+
+def _unescape(token: str) -> str:
+    return re.sub(r"%([0-9A-F]{2})", lambda m: chr(int(m.group(1), 16)), token)
+
+
+def readable_stamp(log: LogStamp) -> bool:
+    """Is the stamp's `as_of` a time? One a render keeps is one `doctor` can judge: an
+    unreadable one is rewritten at the next render, never left to repeat its note."""
+    try:
+        clock.parse_ts(log.as_of)
+    except (ValueError, TypeError):
+        return False
+    return True
+
+
 @dataclass(frozen=True, slots=True)
 class ViewHead:
     """What a written view's first line says (D-compat-json-views): the digest of the body
@@ -97,7 +118,7 @@ def split_view(text: str) -> tuple[ViewHead | None, str]:
         and extra["events"].isascii()
         and extra["events"].isdigit()
     ):
-        log = LogStamp(extra["as-of"].replace("_", " "), extra["log-head"], int(extra["events"]))
+        log = LogStamp(_unescape(extra["as-of"]), extra["log-head"], int(extra["events"]))
     return ViewHead(m.group("sha"), fmt, log), rest
 
 
@@ -109,7 +130,7 @@ def stamp_view(text: str, fmt: int | None = None, log: LogStamp | None = None) -
     _first, _nl, body = text.partition("\n")
     tail = f" fmt={level}" if level != 1 else ""
     if log is not None:
-        as_of = "_".join(log.as_of.split())  # one header token: the reader splits on whitespace
+        as_of = _escape(log.as_of)  # one header token: the reader splits on whitespace
         tail += f" as-of={as_of} log-head={log.head} events={log.events}"
     digest = content_digest(body, length=12)
     return f"{GENERATED_PREFIX} body-sha256={digest}{tail} -->\n{body}"

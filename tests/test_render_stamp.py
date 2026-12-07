@@ -145,9 +145,10 @@ def test_a_render_without_a_log_position_keeps_the_stamp(tmp_path: Path) -> None
 
 
 def test_a_timestamp_with_a_space_still_round_trips() -> None:
-    log = LogStamp("2026-12-06 12:00:00", "abc123", 5)
-    head, _ = split_view(stamp_view(GENERATED + "\n# b\n", log=log))
-    assert head is not None and head.log == log
+    for ts in ("2026-12-06 12:00:00", "2026-12-06_12:00:00Z", "a%20b c"):
+        log = LogStamp(ts, "abc123", 5)
+        head, _ = split_view(stamp_view(GENERATED + "\n# b\n", log=log))
+        assert head is not None and head.log == log, ts
 
 
 def test_an_unreadable_stamp_is_noted_not_skipped(tmp_path: Path) -> None:
@@ -166,3 +167,17 @@ def test_a_space_separated_as_of_is_not_reported_unreadable(tmp_path: Path) -> N
     cfg, want = _stale_setup(tmp_path, LogStamp("2026-11-27 10:00:00+00:00", "abc", 1))
     notes = stale_views(tmp_path, cfg, want, now=1e12)
     assert len(notes) == 1 and "cannot be read" not in notes[0]
+
+
+def test_a_render_replaces_an_unreadable_stamp(tmp_path: Path) -> None:
+    cfg, st = Config(), State()
+    q = tmp_path / "docs/ddflow/QUEUE.md"
+    q.parent.mkdir(parents=True)
+    q.write_text(
+        stamp_view(
+            GENERATED + "\n" + render_views(st, cfg)["QUEUE.md"].split("\n", 1)[1],
+            log=LogStamp("not-a-time", "abc", 1),
+        )
+    )
+    write_views(tmp_path, st, cfg, log=STAMP)
+    assert split_view(q.read_text())[0].log == STAMP
