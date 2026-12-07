@@ -694,7 +694,9 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
     # Reject malformed durable pause evidence before any existing-done fast path replaces
     # authoritative state. Only the exact boolean forms are permitted.
     events = getattr(read, "events", None)
-    if events is None:
+    if not events:
+        # An empty caller-provided projection may be stale; direct/recovered ticks still
+        # consult the authoritative log before any reserve/complete branch or audit append.
         events = read.log.read_all()
     if not ACT.valid_pause_evidence(events):
         return None

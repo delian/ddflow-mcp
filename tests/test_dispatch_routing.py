@@ -373,8 +373,9 @@ def test_proof_wait_fingerprint_and_resume_budget_are_bounded(repo, cfg):
     assert resumed["next_call"] == action["next_call"]
 
 
-def test_large_controller_audit_is_single_use_and_provable(repo):
+def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch):
     from ddflow.api import dispatch as api
+    from ddflow.api import dispatch_pause
     from ddflow.infra.log import EventLog
 
     initial = api.dispatch(repo, briefs=False, agent="controller")
@@ -399,8 +400,17 @@ def test_large_controller_audit_is_single_use_and_provable(repo):
     locator = api._audit_locations(log)[fingerprint]
     assert locator["bytes"] > api._PENDING_MAX_BYTES
     assert api._audit_is_proven(log, fingerprint, locator)
+    token_pairs = []
+    original_tokens = dispatch_pause._pause_file_tokens
+
+    def observed_tokens(event_log, marks):
+        token = original_tokens(event_log, marks)
+        token_pairs.append(token)
+        return token
+
+    monkeypatch.setattr(dispatch_pause, "_pause_file_tokens", observed_tokens)
     cursor = api.dispatch(repo, mode="tick", agent="controller", briefs=False, since=fingerprint)
-    assert cursor.exit == 0, cursor.reason
+    assert cursor.exit == 0, (cursor.reason, token_pairs)
     assert cursor.data["unchanged"] is True
     assert cursor.data["actions"] == []
     assert cursor.data["fingerprint"] == fingerprint
