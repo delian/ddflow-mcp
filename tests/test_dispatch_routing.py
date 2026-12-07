@@ -370,8 +370,17 @@ def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch):
         return token
 
     monkeypatch.setattr(dispatch_pause, "_pause_file_tokens", observed_tokens)
+    rebuild_calls = []
+    original_rebuild = dispatch_pause._rebuild_marker_index
+
+    def observed_rebuild(log, tools, expected_fingerprint=None):
+        result = original_rebuild(log, tools, expected_fingerprint)
+        rebuild_calls.append((expected_fingerprint, tools, result))
+        return result
+
+    monkeypatch.setattr(dispatch_pause, "_rebuild_marker_index", observed_rebuild)
     result = api.dispatch(repo, mode="tick", agent="controller", briefs=False)
-    assert result.exit == 0, (result.reason, token_pairs)
+    assert result.exit == 0, (result.reason, rebuild_calls)
     assert result.data["fingerprint"] == fingerprint
     locator = api._audit_locations(log)[fingerprint]
     assert locator["bytes"] > api._PENDING_MAX_BYTES
