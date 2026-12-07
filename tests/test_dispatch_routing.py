@@ -51,8 +51,6 @@ def test_missing_pause_proof_cannot_publish_done(repo, monkeypatch):
 
 
 def test_completion_failure_never_appends_a_second_audit(repo, monkeypatch, tmp_path):
-    from contextlib import contextmanager
-
     from test_lane_owner_epoch import _controller
 
     from ddflow.adapters import proc as PROC
@@ -70,16 +68,10 @@ def test_completion_failure_never_appends_a_second_audit(repo, monkeypatch, tmp_
     }
     read = SimpleNamespace(repo=repo, me="controller", log=log, events=[], cfg=Config.load(repo))
     monkeypatch.setattr(api, "_refresh_pause_projection", lambda *_: False)
-    monkeypatch.setattr(api, "_prepare_tick_state", lambda *_: {"_pause_checkpoint": {"paused": False}})
     monkeypatch.setattr(api, "_begin_tick", lambda *_: "reserve")
-
-    @contextmanager
-    def decision_then_append(decision):
-        with log.transaction():
-            yield decision()
-
-    monkeypatch.setattr(log, "decide_then_append", decision_then_append)
     monkeypatch.setattr(api, "_complete_marker", lambda *_: False)
+    assert api._audit_tick_inner(read, stream) is False
+    api._audit_tick_inner(read, stream)
     events = log.read_all()
     assert len([event for event in events if event.kind == "dispatch.acted"]) == 1
 
