@@ -295,3 +295,10 @@ def test_resume_then_a_second_blocker_before_any_stop_is_reported_again(proj):  
     _pause(proj, "X-1")  # no stop hook ran between the resume and this blocker
     again = _stop(proj)
     assert again.get("decision") == "block" and "recorded blocker" in again["reason"], again
+
+
+def test_an_operator_prompt_keeps_the_final_latch_generation(tmp_path):
+    CS.save_state(tmp_path, "s", CS.SessionState(count=2, final=True, final_gen=1))
+    CS.on_prompt(tmp_path, Config(), "s", "please carry on")
+    got = CS.load_state(tmp_path, "s")
+    assert got.final is True and got.final_gen == 1 and got.count == 0

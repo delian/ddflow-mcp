@@ -128,7 +128,9 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
     offers = {} if said == on_p and said != off_p else st.offers  # the on phrase unparks too
     final = st.final and said != on_p  # the on phrase also lets a lane with a blocker be told again
     if st.count or mode != st.mode or st.broken or offers != st.offers or final != st.final:
-        save_state(repo, sid, SessionState(0, mode, offers=offers, final=final))
+        save_state(
+            repo, sid, replace(st, count=0, mode=mode, broken=False, offers=offers, final=final)
+        )
     return note
 
 
