@@ -29,7 +29,8 @@ for completion and merge while it awaits. An explicit `[ci].command`, `--full`, 
 "full"`, a change git cannot describe, and a project with no guard to run in its place keep the
 whole suite. Only such an item requests a run when it merges (requests are also rebuilt from the
 awaiting gates if the store is lost; a red-main proof that defers the suite of an item whose `ci`
-did not run leaves a `deferred_run` partial on the item for the same rebuild, `ci` untouched). The run records the real outcome of each covered item's `ci`
+did not run leaves a `deferred_run` partial on the item for the same rebuild, `ci` untouched; the record names the landed sha and only a run that settled that sha settles it, and
+a record that cannot be written is said at merge). The run records the real outcome of each covered item's `ci`
 gate: passed, or failed for the merge the member search blames; one it could not decide stays
 partial and awaiting.
 
