@@ -171,13 +171,33 @@ def _refuse_foreign_tree(repo, it, gdef, cwd) -> O.Outcome | None:
         return None
     gate = gdef.id
     own = W.load_path(repo, it.worktree)
-    if own is None or own.resolve() == Path(cwd).resolve():
-        return None
+    if own is not None and Path(cwd).resolve().is_relative_to(own.resolve()):
+        return _refuse_off_branch(repo, it, gate, cwd)
+    where = own if own is not None else it.worktree
     return O.refused(
         "gate.run",
         f"{gate} for {it.id} would run in {cwd}, which is not its worktree: it would test "
-        f"another tree's commit, not the item's branch. Run it from {own} "
+        f"another tree's commit, not the item's branch. Run it from {where} "
         f"(or pass nothing: `gate run` finds that tree itself).",
+        id=it.id,
+        gate=gate,
+        outcome="",
+    )
+
+
+def _refuse_off_branch(repo, it, gate, cwd) -> O.Outcome | None:
+    """The item's own tree, but checked out at another commit than its branch (a `checkout main`
+    there, a detached HEAD): the gate would test that commit, not the item's work. None when the
+    tree is on the branch, or the branch cannot be resolved (nothing to compare)."""
+    tip = W.rev(repo, it.branch) if it.branch else ""
+    head = W.rev(cwd, "HEAD") if tip else ""
+    if not tip or head == tip:
+        return None
+    return O.refused(
+        "gate.run",
+        f"{gate} for {it.id}: the worktree {cwd} is at {head[:12]}, not at the item's branch "
+        f"{it.branch} ({tip[:12]}): it would test another commit. Check the branch out there "
+        f"(or fix the worktree) and rerun.",
         id=it.id,
         gate=gate,
         outcome="",

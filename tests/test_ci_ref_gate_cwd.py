@@ -88,3 +88,25 @@ def test_gate_run_refuses_end_to_end_when_the_resolved_tree_is_foreign(repo, mon
     assert out.exit == 3 and "not its worktree" in out.reason, out
     gate = json.loads(run_cli(repo, "--json", "show", "T1")[1])["gates"].get("ci", {})
     assert not gate.get("outcome"), gate
+
+
+def test_a_subdirectory_of_the_items_worktree_is_its_tree_and_a_moved_head_is_refused(
+    repo, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from ddflow.api._base import _load
+    from ddflow.api.gates import _run as GR
+
+    _item_with_ci(repo, monkeypatch, agent="holder-w")
+    it = _load(repo, "x")[2].items["T1"]
+    own = Path(json.loads(run_cli(repo, "--json", "show", "T1")[1])["worktree"])
+    own = own if own.is_absolute() else repo / own
+    gdef = SimpleNamespace(id="ci", cwd="worktree")
+    sub = own / "sub"
+    sub.mkdir()
+    assert GR._refuse_foreign_tree(repo, it, gdef, sub) is None
+    _commit(own, {"w.txt": "w\n"}, "T1 work")
+    _git(own, "checkout", "-q", "--detach", "HEAD~1")  # the tree now sits off the item's branch
+    refused = GR._refuse_foreign_tree(repo, it, gdef, own)
+    assert refused is not None and "not at the item's branch" in refused.reason, refused

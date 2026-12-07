@@ -323,6 +323,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     """The started run: the command, its flake accounting and its recorded outcome.
     ``(outcome, evidence, reason)``, or the refusal when the run was superseded."""
     keeper = _lease_keeper(log, cfg, it)
+    ran_in = ran_in_evidence(repo, it, cwd)  # taken before the run: a branch moving meanwhile
     edited = _refresh_local_files(repo, cfg, cwd)
     caller = agent or (it.lease.holder if it.lease is not None else log.agent_id)
 
@@ -350,7 +351,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     if edited:  # the run read a tool config that no longer matches the primary's
         ev["local_files_differ"] = edited
     ev["started_tree_sha"] = started_on
-    ev["ran_in"] = ran_in_evidence(repo, it, cwd)
+    ev["ran_in"] = ran_in
     ev.update(KF.child_kill_evidence(cfg, ev))
     stale = _superseded_run(repo, agent, item, gate, started_on, started_at, cwd, result, ev)
     if stale:
