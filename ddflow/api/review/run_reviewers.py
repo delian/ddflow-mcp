@@ -7,6 +7,7 @@ from typing import Any
 from ...adapters.clock import DEFAULT as CLOCK
 from ...services import gates as GD
 from ...services import review as RV
+from ...services import review_priority as RP
 from .records import (
     _blocking_findings,
 )
@@ -73,7 +74,7 @@ def _note_degraded(res, r, gate: str, cooldown_s: float, extra_evidence: dict, s
 _TIER_RANK = {"family": 0, "model": 1, "none": 2}
 
 
-def _order_cross_family_first(revs, author_model: str, cfg, say) -> list:
+def _order_cross_family_first(revs, author_model: str, cfg, say, gate: str = "") -> list:
     """`revs` ordered by the gate's reviewers: the cross-family tier first, so a slow
     same-family reviewer is not paid for before an outside-family one can serve (bug
     B19066e802f), and a reviewer that establishes nothing runs last instead of first in
@@ -88,6 +89,13 @@ def _order_cross_family_first(revs, author_model: str, cfg, say) -> list:
     on a guess about independence, but a declared priority is a stated preference, not a
     guess.
 
+    When `gate` is given and `[review].gate_order` names an explicit chain for it, that
+    chain names and orders the gate's reviewers directly (other reviewers are dropped by
+    `failover.run_reviewers`), so this function must not reorder them or print an order
+    line for excluded reviewers (bug B-review-order-line-ignores-chain). Similarly, any
+    `[review].priority_default` chain keeps its declared failover order while only the
+    remaining un-chained reviewers are ranked here.
+
     Degraded/429 reviewers are shed BEFORE this runs (`_shed_degraded`), so the cascade
     B8efd3d1bc4 dropped decides the pool's members and this only orders what remains,
     and a shed higher-priority reviewer is re-probed after its mark expires (the
@@ -99,6 +107,22 @@ def _order_cross_family_first(revs, author_model: str, cfg, say) -> list:
             _TIER_RANK.get(GD.review_tier(cfg, author_model, r.model, r.family), 2),
             r.priority,
         )
+
+    if gate:
+        rc = getattr(cfg, "review", None)
+        gate_order = RP.parse_gate_order(getattr(rc, "gate_order", None))
+        if gate in gate_order:
+            return revs
+        priority_default = list(getattr(rc, "priority_default", ()) or ())
+        chain, rest = RP.order(revs, gate, default=priority_default, gate_order=gate_order)
+        if chain:
+            ordered = sorted(rest, key=rank) + chain
+            if [r.name for r in ordered] != [r.name for r in revs]:
+                say(
+                    "→ order (cross-family first, then priority): "
+                    + ", ".join(r.name for r in ordered)
+                )
+            return ordered
 
     ordered = sorted(revs, key=rank)
     if [r.name for r in ordered] != [r.name for r in revs]:

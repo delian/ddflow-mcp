@@ -61,5 +61,5 @@ def test_a_probe_naming_an_existing_test_or_plain_command_is_accepted(repo, tmp_
         "pytest -k test_other_module",
         "pytest tests/test_real.py ok: test_real",
     ):
-        assert _triage(repo, 1, "confirmed", probe).exit == OK, probe
+        assert _triage(repo, 1, "confirmed", probe, replace=True).exit == OK, probe
     assert _triage(repo, 2, "refuted", "`pytest -k two`: nothing there").exit == OK

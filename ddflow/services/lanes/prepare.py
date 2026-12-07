@@ -40,6 +40,7 @@ from .. import lane_iolog_view as IV
 from .. import mcpconfig, modelreg
 from .. import streams as ST
 from .. import tmproot as TR
+from .. import tmpspill as TS
 from ..engines import stream_map
 from ..engines.safety import EngineError
 from ..harnessv2 import DescriptorError
@@ -86,6 +87,7 @@ class PrepareRequest:
     cfg: Config = field(default_factory=Config)
     binary: OC.Binary | None = None
     template: Any = None  #: the approved ``launch_template.Template`` (autonomy/effort/max_turns)
+    session: str = ""  #: resume this agent session ([headless].resume_flag); "" = a fresh run
 
 
 @dataclass(frozen=True)
@@ -480,9 +482,15 @@ def _mcp_door(
 
 
 def lane_tmp_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
-    """The lane's OWN temp folder as ``TMPDIR`` (and pytest's temp root), made now: a lane never
-    inherits the launcher's, whatever ``[lanes].pass_env`` lets through (TMP-root)."""
+    """The lane's OWN temp folder as ``TMPDIR``, ``TMP``, ``TEMP`` (and pytest's temp root),
+    made now: a lane never inherits the launcher's spill env, whatever ``[lanes].pass_env``
+    lets through (TMP-root)."""
     return TR.lane_env(repo, cfg, lane)
+
+
+def spill_note(repo: Path, cfg: Config, harness: str) -> str:
+    """The honest note for a harness whose tool-output spill the lane temp root cannot hold."""
+    return TS.gap(cfg, harness, TR.is_system(repo, cfg))
 
 
 def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
@@ -541,6 +549,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         **_route_args(h, ep, t),
         **_route_values(ep, key, r),
         mcp_config=mcp_config,
+        session=r.session,
         cwd=str(r.worktree),
         prompt=f"{text}\n{r.prompt}",
         fixed_env={**_route_env(h, ep), **hooks.env, **tmp_env, **agent_home},
@@ -554,7 +563,15 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     spec = replace(spec, argv=(*spec.argv, *hooks.args))
     fact = h.facts.get("headless.argv", {}).get("s", "unrecorded")
     notes = tuple(
-        n for n in (f"headless.argv fact: {fact}", rules_note, hooks.note, login_note) if n
+        n
+        for n in (
+            f"headless.argv fact: {fact}",
+            rules_note,
+            hooks.note,
+            login_note,
+            spill_note(r.repo, r.cfg, r.harness),
+        )
+        if n
     )
     return Prep(b, spec, hooks, None, home, notes)
 
@@ -614,6 +631,8 @@ def _opencode_prepare(r: PrepareRequest) -> Any:
         binary=r.binary,
         require_tools=False,
         cfg=r.cfg,
+        session=r.session,
+        descriptor=descriptor(r.harness, r.repo),
     )
 
 

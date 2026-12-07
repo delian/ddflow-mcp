@@ -19,13 +19,14 @@ import sys
 # form reads `ddflow.api.review` out of sys.modules and cannot be shadowed.
 import ddflow.api.review as A
 import ddflow.api.review_findings as RS
-import ddflow.api.review_settle as ST
 
 from ...api import jobs as AJ
 from ...api import surf_setup as SS
 from ...api._base import _load
 from ...config import csv_list
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx
+
+ST = A
 
 
 def _triage(a, c: Ctx, item: str) -> int:
@@ -40,6 +41,7 @@ def _triage(a, c: Ctx, item: str) -> int:
         finding=a.finding or 0,
         verdict="refuted" if a.refuted else "confirmed" if a.confirmed else "",
         probe=a.probe or "",
+        replace=bool(getattr(a, "replace", False)),
         agent=c.requested_agent,
     )
     if out.exit != OK:
@@ -73,7 +75,13 @@ def _triage_verb(a, c: Ctx, ids: list[str]) -> int:
     if a.chunk:
         print("--chunk re-reviews; `review triage` only records a verdict", file=sys.stderr)
         return FAIL
-    if a.finding is None and not a.refuted and not a.confirmed and not (a.probe or ""):
+    if (
+        a.finding is None
+        and not a.refuted
+        and not a.confirmed
+        and not (a.probe or "")
+        and not getattr(a, "replace", False)
+    ):
         return _list_verb(a, c, ids[1])
     return _triage(a, c, ids[1])
 
@@ -129,13 +137,17 @@ def _show_verb(a, c: Ctx, ids: list[str]) -> int:
     return OK
 
 
-def _stray_triage_flags(a, ids: list[str]) -> str:
-    """The message for triage flags given without the verb, or "".
+def _review_argument_hint(a, c: Ctx, ids: list[str]) -> str:
+    """Help for a misplaced verb or for triage flags given without the verb.
 
     The triage flags are accepted by this parser (it is the verb's parser too) but mean
     nothing to a review. Ignoring them started a 25-minute reviewer run the caller never
     asked for (bug B3531d304ec), so refuse BEFORE any reviewer is contacted.
     """
+    if len(ids) == _ITEM_AND_GATE and ids[0] != "show" and ids[1] in ("triage", "show"):
+        item, verb = ids
+        if A.review_gate_refusal(c.repo, item, verb) is not None:
+            return f"did you mean `ddflow review {verb} {shlex.quote(item)}`?"
     stray = [
         flag
         for flag, given in (
@@ -143,6 +155,7 @@ def _stray_triage_flags(a, ids: list[str]) -> str:
             ("--refuted", a.refuted),
             ("--confirmed", a.confirmed),
             ("--probe", a.probe),
+            ("--replace", getattr(a, "replace", False)),
         )
         if given is not None and given is not False  # `--finding 0`, `--probe ""` still count
     ]
@@ -183,6 +196,30 @@ def _one_item_and_gate(a, ids: list[str]) -> tuple[list[str], str] | None:
     """One item and the gate, or None with the refusal printed. `review <id> <gate>` spells
     the gate positionally; giving it twice names it twice."""
     gate = a.gate or ""
+    raw = list(getattr(a, "_argv", []) or [])
+    after_dash = set(raw[raw.index("--") + 1 :]) if "--" in raw else set()
+    bad = next(
+        (
+            tok
+            for i, tok in enumerate(ids)
+            if tok.startswith("-") and (i > 0 or tok not in after_dash)
+        ),
+        None,
+    )
+    if bad is not None:
+        print(
+            f"{bad!r} looks like a flag, not an item or gate name; "
+            "pass options like `--agent NAME` before `review` (e.g. `ddflow --agent NAME review ...`)",
+            file=sys.stderr,
+        )
+        return None
+    if gate.startswith("-"):
+        print(
+            f"{gate!r} looks like a flag, not a gate name; "
+            "pass options like `--agent NAME` before `review` (e.g. `ddflow --agent NAME review ...`)",
+            file=sys.stderr,
+        )
+        return None
     if len(ids) == _ITEM_AND_GATE:
         if gate and gate != ids[1]:
             print(f"the gate is given twice: {ids[1]!r} and --gate {gate!r}", file=sys.stderr)
@@ -278,14 +315,19 @@ def _detach(a, c: Ctx) -> int:
     if not argv:
         print("--detach needs the review's own arguments to relaunch", file=sys.stderr)
         return FAIL
-    busy = A.review_in_flight(c.repo, a.id[0] if a.id else "")
+    item = a.id[0] if a.id else ""
+    refused = A.review_gate_refusal(c.repo, item, getattr(a, "gate", "") or "critic")
+    if refused is not None:
+        _report_refusal(a, c, refused)
+        return refused.exit
+    busy = A.review_in_flight(c.repo, item)
     if busy is not None:
         # A live review of the item refuses its twin: say so here, not in a job log (B6fc5db6a69).
         print(busy.reason, file=sys.stderr)
         return busy.exit
     out = AJ.job_detach(
         c.repo,
-        a.id[0] if a.id else "",
+        item,
         shlex.join([sys.executable, "-m", "ddflow", *argv]),
         cwd=str(c.called_from),
         agent=c.log.agent_id,
@@ -329,7 +371,7 @@ def cmd_review(a, c: Ctx) -> int:
     ids = list(a.id or [])
     if ids[:1] == ["triage"]:
         return _triage_verb(a, c, ids)
-    if message := _stray_triage_flags(a, ids):
+    if message := _review_argument_hint(a, c, ids):
         print(message, file=sys.stderr)
         return FAIL
     if ids[:1] == ["show"]:
@@ -338,7 +380,7 @@ def cmd_review(a, c: Ctx) -> int:
     if resolved is None:
         return FAIL
     ids, gate = resolved
-    a.gate = gate  # _report_refusal names it
+    a.gate = gate  # Use the resolved gate for detached preflight and refusal output.
     if getattr(a, "detach", False):
         return _detach(a, c)
     out = A.review(
@@ -449,6 +491,7 @@ def _reviewers_test(a, c: Ctx) -> int:
             "@@ -1,3 +1,3 @@\n def f(items):\n-    return sum(items) / len(items)\n"
             "+    return sum(items) / len(items) if items else 0\n",
             intent="guard the empty-list case in the mean helper",
+            repo=c.repo,
         )
         lines.append(
             f"  {r.name}: {res.label} ({res.coverage()}, {res.elapsed_s:.1f}s)"

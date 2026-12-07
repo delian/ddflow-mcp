@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from ...core import clock
 from ...core.digest import content_digest
 from ...infra.fsio import FORMAT_LEVEL, NewerContent, parse_level
 
@@ -36,6 +37,53 @@ class NewerView(NewerContent):
 
 
 @dataclass(frozen=True, slots=True)
+class LogStamp:
+    """Where in the event log a view's body was rendered: the newest event's time (``as_of``),
+    its id (``head``) and how many events the log held (``events``). All three are a pure
+    function of the log, never the wall clock or the host, so the same log gives the same
+    bytes on every machine (`render_views`' contract)."""
+
+    as_of: str
+    head: str
+    events: int
+
+
+def log_stamp(events) -> LogStamp | None:
+    """The `LogStamp` of ``events`` (anything with ``ts`` and ``id``), or None for an empty log.
+    The newest is the greatest ``(ts, id)``: shard order and read order do not change it."""
+    n = 0
+    top: tuple[str, str] | None = None
+    for e in events:
+        n += 1
+        key = (e.ts or "", e.id or "")
+        if top is None or key > top:
+            top = key
+    if top is None:
+        return None
+    return LogStamp(as_of=top[0], head=top[1][:12], events=n)
+
+
+def _escape(text: str) -> str:
+    """``text`` as one header token: whitespace and ``%`` become ``%XXXX`` (four hex digits, so any BMP character round-trips), so `_unescape` gives
+    back exactly what was written (the reader splits the header on whitespace)."""
+    return re.sub(r"[%\s]", lambda m: f"%{ord(m.group()):04X}", text)
+
+
+def _unescape(token: str) -> str:
+    return re.sub(r"%([0-9A-F]{4})", lambda m: chr(int(m.group(1), 16)), token)
+
+
+def readable_stamp(log: LogStamp) -> bool:
+    """Is the stamp's `as_of` a time? One a render keeps is one `doctor` can judge: an
+    unreadable one is rewritten at the next render, never left to repeat its note."""
+    try:
+        clock.parse_ts(log.as_of)
+    except (ValueError, TypeError):
+        return False
+    return True
+
+
+@dataclass(frozen=True, slots=True)
 class ViewHead:
     """What a written view's first line says (D-compat-json-views): the digest of the body
     that followed it and the FORMAT LEVEL. No ddflow version: a version stamp would rewrite
@@ -44,6 +92,9 @@ class ViewHead:
 
     sha: str | None
     fmt: int = 1
+    #: the log position the body was rendered at (None: an unstamped view, written before
+    #: `LogStamp` existed)
+    log: LogStamp | None = None
 
 
 def split_view(text: str) -> tuple[ViewHead | None, str]:
@@ -54,20 +105,33 @@ def split_view(text: str) -> tuple[ViewHead | None, str]:
     if m is None:
         return None, text
     fmt = 1
+    extra: dict[str, str] = {}
     for pair in m.group("extra").split():
         k, _, v = pair.partition("=")
+        extra[k] = v
         level = parse_level(v) if k == "fmt" else None
         if level is not None:
             fmt = level
-    return ViewHead(m.group("sha"), fmt), rest
+    log = None
+    if (
+        {"as-of", "log-head", "events"} <= extra.keys()
+        and extra["events"].isascii()
+        and extra["events"].isdigit()
+    ):
+        log = LogStamp(_unescape(extra["as-of"]), extra["log-head"], int(extra["events"]))
+    return ViewHead(m.group("sha"), fmt, log), rest
 
 
-def stamp_view(text: str, fmt: int | None = None) -> str:
+def stamp_view(text: str, fmt: int | None = None, log: LogStamp | None = None) -> str:
     """``text`` (a view starting with ``GENERATED``) with its first line carrying the body's
-    digest, and the format level when above 1 (as exports do: level 1 adds nothing)."""
+    digest, the format level when above 1 (as exports do: level 1 adds nothing) and, given
+    ``log``, the log position it was rendered at (`as-of`, `log-head`, `events`)."""
     level = FORMAT_LEVEL if fmt is None else fmt
     _first, _nl, body = text.partition("\n")
     tail = f" fmt={level}" if level != 1 else ""
+    if log is not None:
+        as_of = _escape(log.as_of)  # one header token: the reader splits on whitespace
+        tail += f" as-of={as_of} log-head={log.head} events={log.events}"
     digest = content_digest(body, length=12)
     return f"{GENERATED_PREFIX} body-sha256={digest}{tail} -->\n{body}"
 

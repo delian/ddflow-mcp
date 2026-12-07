@@ -69,11 +69,12 @@ WRITERS_EXEMPT: dict[str, str] = {
     "api/rename.py:rename": "re-files an existing item under a new id: its text is the "
     "original's, which the duplicate hunt would match against itself",
     "api/items/_add.py:_add_ports": "the ports of a fix just checked by task_add: one per release line",
-    "api/knowledge/bugs.py:_bugs_parent": "the standing bugs phase of a fix task: made on first use, a follow-up once it is done",
-    "api/knowledge/bugs.py:_file_fix_task": "the fix task of a bug that was itself just checked",
+    "api/knowledge/bug_tasks.py:_bugs_parent": "the standing bugs phase of a fix task: made on first use, a follow-up once it is done",
+    "api/knowledge/bug_tasks.py:_file_fix_task": "the fix task of a bug that was itself just checked",
+    "api/knowledge/bug_tasks.py:_bind_existing_fix_task": "binds an existing bug to a named existing task; no new record definition",
     "api/knowledge/pairs.py:link_record": "merges a lesson INTO the one it duplicates: the answer "
     "to a duplicate, not a new record",
-    "api/knowledge/bugs.py:bug_file_tasks": "attaches a fix task to an existing bug (same id)",
+    "api/knowledge/bug_tasks.py:_file_missing_tasks": "attaches fix tasks to existing bugs (same ids)",
     "api/bug_reopen.py:refile_reported": "attaches a fix task to an existing bug (same id)",
     "services/watches/__init__.py:_observe": "an upstream-change proposal built from a watch's evidence "
     "(old and new value, source, time): its id carries the new value's digest, so the same value is "

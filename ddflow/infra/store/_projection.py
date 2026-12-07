@@ -27,6 +27,7 @@ from ._fingerprint import (
     _environmental,
     collect_over_cap,
 )
+from ._foldseed import seeded_fold
 from ._tables import (
     _fill_trigram,
     _insert_similar,
@@ -98,10 +99,15 @@ class _ProjectionMixin:
         """The folded state of the log as it is NOW: ``folded`` when the caller already folded
         exactly these events, else a fold. A fold is the one expensive step of a read command
         on a big log, and `brief` folds it for its own load first."""
-        events = log.read_all()
+        return cls._fold_of(log.read_all(), folded, folded_from)
+
+    @classmethod
+    def _fold_of(cls, events: list, folded: State | None, folded_from: list | None) -> State:
+        """The State of ``events``: the caller's, else the loader's own fold of these very
+        events (`_foldseed`), and only then a fold."""
         if cls._folded_these(folded, folded_from, events):
             return folded
-        return fold(events, strict=False)
+        return seeded_fold(events) or fold(events, strict=False)
 
     def _rebuild_locked(
         self, log: EventLog, folded: State | None = None, folded_from: list | None = None
@@ -178,10 +184,7 @@ class _ProjectionMixin:
             # full rebuild, exactly as `stale()` already decides for the trigram flip.
             reconciling = False
         events = log.read_all()
-        if self._folded_these(folded, folded_from, events):
-            state = folded
-        else:
-            state = fold(events, strict=False)
+        state = self._fold_of(events, folded, folded_from)
         # Temp files left by a rebuild that died -- ours, `index.db-rebuilding.*`, and the
         # fixed `index.rebuilding*` an older, lock-less ddflow used -- go only once they
         # are older than any rebuild should take. Age, not the lock, decides: the lock is

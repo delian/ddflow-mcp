@@ -15,7 +15,8 @@ A message has a REASON -- why the receiver is being woken -- from `REASONS`:
 Messages are UNTRUSTED data (the sender may be any agent, and its text may be anything).
 They are size-capped on the way in and FENCED on the way out (`fenced`), so an agent that
 reads one is told it is data, never an instruction, and cannot be made to see the end of the
-fence early. Delivery is `take`: read, then delete; a message is delivered once.
+fence early. Delivery is `take`: read, retain, then remove the pending copy; wait, watch,
+heartbeat and brief all use this one delivery path.
 """
 
 from __future__ import annotations
@@ -24,12 +25,14 @@ import contextlib
 import json
 import math
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..config_sections.lease import REASONS
 from ..core import clock
+from ..core.budget import Budget
 from ..core.slug import safe_filename
 from ..infra import fsio
 from ..infra.tomlcfg import atomic_write
@@ -37,7 +40,6 @@ from ..infra.tomlcfg import atomic_write
 INBOX_DIR = Path(".ddflow") / "local" / "inbox"
 _CUT = " [cut]"
 READ_CAP = 1 << 16  #: the most a reader keeps of one message, whatever a sender asked
-REASONS = ("ready", "merge_offer", "yield", "message")
 
 #: Control characters other than tab and newline: stripped, so a message cannot move a
 #: cursor, clear a screen or hide text from a person who reads the transcript.
@@ -80,6 +82,14 @@ def clean(text: str, max_chars: int) -> tuple[str, bool]:
     return text[: max(0, max_chars)], len(text) > max_chars
 
 
+def message_body(text: str, max_chars: int) -> str:
+    max_chars = min(max_chars, READ_CAP)  # what a reader keeps whole
+    body, cut = clean(text, max_chars)
+    if cut and max_chars >= len(_CUT):  # the marker is inside the cap, never past it
+        body = body[: max_chars - len(_CUT)] + _CUT
+    return body
+
+
 def send(
     repo: Path,
     to: str,
@@ -101,10 +111,7 @@ def send(
     d = _dir(repo, to)
     if len(pending(repo, to, ttl_s=ttl_s)) >= max_pending:
         return None, f"{to}'s inbox holds {max_pending} messages already: it is not reading them"
-    max_chars = min(max_chars, READ_CAP)  # what a reader keeps whole
-    body, cut = clean(text, max_chars)
-    if cut and max_chars >= len(_CUT):  # the marker is inside the cap, never past it
-        body = body[: max_chars - len(_CUT)] + _CUT
+    body = message_body(text, max_chars)
     now = CLOCK.wall()
     msg = Message(
         to=to,
@@ -175,26 +182,50 @@ def pending(repo: Path, agent: str, *, ttl_s: float = 0.0) -> list[Message]:
     return [m for _p, m in sorted(out, key=lambda pm: (pm[1].sent_at, pm[0].name))]
 
 
-def take(repo: Path, agent: str, *, ttl_s: float = 0.0, retain_s: float = 0.0) -> list[Message]:
-    """Deliver: the pending messages, each RETAINED rather than deleted, so an agent can
-    read it again after a piped heartbeat lost it (bug B-inbox-message-gone-after-heartbeat).
-    ``delivered`` shows them until ``[lease].inbox_retain_s`` is past. Retention is best
-    effort: if the retained copy cannot be written the message is still delivered once
-    (the pending file is removed here), never re-delivered."""
+def _take(
+    repo: Path, agent: str, *, ttl_s: float, retain_s: float, require_retain: bool
+) -> tuple[list[Message], list[Message]]:
+    """(delivered, retention-deferred) from ONE pending snapshot.
+
+    Default retention remains best effort for legacy callers: their return carries every
+    WHOLE message, so a failed retained write may still deliver. ``require_retain`` is for
+    brief, which may cut text: a failed retained copy leaves that exact snapshot pending
+    and reports it separately instead of pretending it was delivered.
+    """
     got = pending(repo, agent, ttl_s=ttl_s)
     if retain_s > 0:
         delivered(repo, agent, retain_s=retain_s)  # prune stale retained copies here too
     dst_dir = _delivered_dir(repo, agent)
+    delivered_msgs: list[Message] = []
+    deferred: list[Message] = []
     for m in got:
         m.delivered_at = CLOCK.wall()
         try:
             dst_dir.mkdir(parents=True, exist_ok=True)
             atomic_write(dst_dir / m.file, json.dumps(asdict(m)))
         except OSError:
-            pass  # cannot retain: still deliver below rather than leave it pending twice
+            if require_retain:
+                m.delivered_at = 0.0
+                deferred.append(m)
+                continue  # a cut display cannot point at a full copy that does not exist
+            # Legacy wake/heartbeat path: the return carries the WHOLE message, so it may
+            # deliver without retention rather than leaving it pending forever.
         with contextlib.suppress(OSError):
             (_dir(repo, agent) / m.file).unlink()
-    return got
+        delivered_msgs.append(m)
+    return delivered_msgs, deferred
+
+
+def take(
+    repo: Path,
+    agent: str,
+    *,
+    ttl_s: float = 0.0,
+    retain_s: float = 0.0,
+    require_retain: bool = False,
+) -> list[Message]:
+    """The delivered messages from `_take`, with legacy best-effort retention by default."""
+    return _take(repo, agent, ttl_s=ttl_s, retain_s=retain_s, require_retain=require_retain)[0]
 
 
 def delivered(repo: Path, agent: str, *, retain_s: float = 0.0) -> list[Message]:
@@ -264,6 +295,73 @@ def wake(
     if not msgs:
         return None
     return {"reason": wake_reason(msgs), "messages": view(msgs)}
+
+
+def _brief_block(messages: list[Message], cfg, *, delivered: bool, deferred: int = 0) -> str:
+    """A bounded, fenced brief prefix; the newest report survives an accumulated backlog."""
+    head = "## Inbox messages\n\n"
+    tail = (
+        "Full delivered texts: `ddflow session inbox` (fenced, untrusted data).\n\n"
+        if delivered
+        else "Pending messages stay pending for a dry run. Run a normal `ddflow brief` "
+        "to deliver them; then `ddflow session inbox` shows every full text.\n\n"
+    )
+    if deferred:
+        tail = (
+            f"{deferred} message(s) left pending: a retained copy could not be written. "
+            "Free storage or repair its permissions, then run `ddflow brief` again.\n\n" + tail
+        )
+    whole = head + "\n\n".join(fenced(m) for m in messages) + "\n\n" + tail
+    cap = Budget(cfg.session.brief_max_tokens, "tokens").chars // 2
+    if len(whole) <= cap:
+        return whole
+
+    newest = messages[-1] if messages else None
+    if newest is not None:
+        omitted = len(messages) - 1
+        tail = (f"{omitted} further message(s) not shown. " if omitted else "") + tail
+        empty = fenced(replace(newest, text=""))
+        room = max(0, cap - len(head) - len(empty) - len(tail) - 4)
+        cut = " [cut]"
+        text = (
+            newest.text
+            if len(newest.text) <= room
+            else newest.text[: max(0, room - len(cut))] + cut
+        )
+        shown = head + fenced(replace(newest, text=text)) + "\n\n" + tail
+        if len(shown) <= cap:
+            return shown
+
+    # Degenerate budgets get counts and a route, never a fragment of a message fence.
+    parts = [f"{deferred} pending: retained write failed"] if deferred else []
+    parts.append(f"{len(messages)} " + ("delivered" if delivered else "pending (dry run)"))
+    parts.append("read retained via ddflow session inbox")
+    if not delivered or deferred:
+        parts.append("deliver via ddflow brief")
+    return "; ".join(parts)[:cap]
+
+
+def brief_block(repo: Path, cfg, agent: str, *, dry_run: bool = False) -> str:
+    """The receiver's brief-time inbox delivery, or a non-consuming dry-run view.
+
+    A normal brief moves pending messages to the same retained delivery storage as
+    wait/watch/heartbeat. Too much text is cut by half the ordinary brief budget and a
+    pointer to `session inbox`; messages are never dropped to fit the display.
+    """
+    msgs, deferred = (
+        (pending(repo, agent, ttl_s=cfg.lease.inbox_ttl_s), [])
+        if dry_run
+        else _take(
+            repo,
+            agent,
+            ttl_s=cfg.lease.inbox_ttl_s,
+            retain_s=cfg.lease.inbox_retain_s,
+            require_retain=True,
+        )
+    )
+    if not msgs and not deferred:
+        return ""
+    return _brief_block(msgs, cfg, delivered=not dry_run, deferred=len(deferred))
 
 
 def has_pending(repo: Path, agent: str, *, ttl_s: float = 0.0) -> bool:

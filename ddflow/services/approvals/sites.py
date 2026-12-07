@@ -93,6 +93,7 @@ MARKER_CALLS: dict[str, int] = {
     "ddflow/services/approvals/relayed.py:gate": 1,  # upgrade.self and plan.confirm
     "ddflow/surfaces/commands/review.py:_reviewers_add": 1,
     "ddflow/api/setup/config.py:configure": 1,
+    "ddflow/services/configwrite/_write.py:apply_edit": 1,  # the guard under configure
     "ddflow/api/roadmap_apply.py:_consent": 1,
     "ddflow/api/pin_files.py:_regenerate_approval": 1,
     "ddflow/api/pin_files.py:_regenerate_tail": 1,  # routes an agent's regenerate to the approval
@@ -222,6 +223,24 @@ SITES: tuple[Site, ...] = (
         "ddflow lanes approve revoke-plugin:<harness> --approval request|ID",
     ),
     Site(
+        "lanes.project_plugin_consent",
+        "A",
+        T2,
+        L1,
+        "the harness, project plugin file/version/diff and current template digest",
+        ("ddflow/api/lane_views.py:_stamp", "ddflow/services/approval.py:grant"),
+        "ddflow lanes approve project-plugin:<harness> --approval request|ID",
+    ),
+    Site(
+        "lanes.project_plugin_revoke",
+        "A",
+        T2,
+        L1,
+        "the harness and current template digest whose consent is withdrawn",
+        ("ddflow/api/lane_views.py:_stamp", "ddflow/services/approval.py:grant"),
+        "ddflow lanes approve revoke-project-plugin:<harness> --approval request|ID",
+    ),
+    Site(
         "reviewers.approve",
         "A",
         T2,
@@ -312,7 +331,10 @@ SITES: tuple[Site, ...] = (
         T2,
         L1,
         "the key, the value and the layer this edit writes",
-        ("ddflow/api/setup/config.py:configure",),
+        (
+            "ddflow/api/setup/config.py:configure",
+            "ddflow/services/configwrite/_write.py:apply_edit",
+        ),
         "ddflow config <key> <value> [--local] --approval request|ID",
     ),
     Site(

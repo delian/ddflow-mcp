@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/infra/store/_foldseed.py:SEED_MAX" = 'a structural bound of a per-process identity cache of weakly held States (r-bounded-everything): a command folds the log once and a second fold is only avoided for the one State it just loaded, so the number held is a memory guard, not a workload setting'

@@ -222,7 +222,11 @@ class _Handlers:
         # made the string path non-reentrant. `api` is where a protocol adapter
         # belongs: above the domain, beside the other surface, not THROUGH it.
         if task_mode == "worker":
-            return _TASKS.create_worker(self, msg, agent)
+            worker = _TASKS.create_worker(self, msg, agent)
+            if not worker.get(_TASKS.FALLBACK):
+                return worker
+            # Capacity is a scheduling limit, not an operation failure. Fall back to the
+            # normal typed call instead of dropping or falsely failing the caller's request.
         if spec.get("identify") and modern:
             return _ok(mid, _text(_modern_identify_note(agent)))
         if spec.get("identify"):
@@ -359,7 +363,8 @@ class _Handlers:
                 return _ok(mid, stale)
             return _ok(mid, _text(str(exc), meta={"exit": REFUSED}))
         if declared_exit(exc) is None and isinstance(exc, (KeyError, TypeError, ValueError)):
-            return _ok(mid, _codeskew.append_note(_text(f"bad arguments: {exc}", error=True)))
+            bad = _text(f"bad arguments: {exc}", error=True)
+            return _ok(mid, _codeskew.append_note(bad, name, args))
         if code is None:
             if (stale := _codeskew.refusal(name, args, exc)) is not None:
                 return _ok(mid, stale)  # a stale server's mixed modules, not an internal error
@@ -368,10 +373,21 @@ class _Handlers:
         body = f"{type(exc).__name__}: {exc}"  # as the CLI prints it
         return _ok(mid, _text(body, error=failed, meta={"exit": code}))
 
+    def _fresh(self, call: _Call) -> dict[str, Any] | None:
+        """A write a stale server hands to a fresh process (`mcp_codeskew.fresh_write`), as
+        the identity and from the tree this server would have used; None to run it here."""
+        where = self.repo
+        if call.name == "ddflow_claim" and not self._someone_else(call.per_call):
+            where = self.called_from or self.repo
+        who = call.agent or _default_agent(self.repo)[0]
+        return _codeskew.fresh_write(
+            self, call.name, call.args, who, where=where, allow_older=call.allow_older
+        )
+
     def _call_api(self, mid: Any, call: _Call) -> dict[str, Any]:
         """Run a tool's typed `api` and shape its reply, footers last."""
         name, spec, args, agent = call.name, call.spec, call.args, call.agent
-        if fresh := _codeskew.fresh_gate_decision(self, name, args, agent):
+        if name in _codeskew.FRESH_WRITES and (fresh := self._fresh(call)):
             return _ok(mid, fresh)
         try:
             if call.allow_older is not None:

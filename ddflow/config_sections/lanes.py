@@ -23,6 +23,11 @@ def _exit_code(v: object) -> str:
     return "" if ok else "must be a whole number from 0 to 255"
 
 
+def _positive(v: object) -> str:
+    ok = isinstance(v, int) and not isinstance(v, bool) and v >= 1
+    return "" if ok else "a whole number of one or more"
+
+
 @declare("lanes")
 @dataclass
 class LanesConfig:
@@ -163,6 +168,45 @@ class LanesConfig:
         factory=lambda: ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"],
         doc="Environment variable NAMES a launched lane inherits from the launching process, besides its own private home and the key names its launch spec lists. Everything else is dropped, so the operator's credentials and settings do not reach the lane.",
     )
+    http_url: str = knob(
+        "",
+        doc="Address of the agent server the `http-session` lane backend steers (a `serve` command that exposes sessions over HTTP), e.g. `http://127.0.0.1:<port>`. Empty (the default): the backend answers unavailable, never a guessed address. A non-loopback address is refused unless `http_allow_remote` is true. Not verified against a running server on this host.",
+        operator_only=True,
+    )
+    http_user: str = knob(
+        "",
+        doc="User name of the server's basic authentication. Used only when the variable named by `http_password_env` holds a password.",
+    )
+    http_password_env: str = knob(
+        "DDFLOW_LANE_HTTP_PASSWORD",
+        doc="NAME of the environment variable holding the server's basic-auth password (never the password itself). Empty or unset: no Authorization header is sent. The password is never written to an outcome or the log. Operator-only: an agent cannot point it at another secret.",
+        operator_only=True,
+    )
+    http_allow_remote: bool = knob(
+        False,
+        doc="Whether the `http-session` backend may talk to a server at a non-loopback address (localhost, 127.0.0.0/8, ::1), a private LAN address included. Off: such an address is refused (nothing leaves the machine without consent).",
+        operator_only=True,
+        check=lambda v: "" if isinstance(v, bool) else "must be true or false",
+    )
+    http_timeout_s: int = knob(
+        10,
+        doc="Seconds one request to the agent server may take, and how long the event stream is read for `logs` before it ends with no events.",
+        check=_positive,
+    )
+    http_events_max_bytes: int = knob(
+        65536,
+        doc="Most bytes of the server's event stream `logs` reads in one call.",
+        check=_positive,
+    )
+    http_max_children: int = knob(
+        32,
+        doc="Most child sessions of a lane's session `stop` and `unblock` will walk and abort (breadth first); the result says when the list was cut.",
+        check=_positive,
+    )
+    http_routes: list[str] = knob(
+        factory=list,
+        doc="Overrides of the session routes the `http-session` backend calls, each `name=METHOD /path` with `{id}` for the session (names: prompt, abort, status, children, messages, events). Empty: the defaults.",
+    )
     stream_rules_dir: str = knob(
         ".ddflow/streams.d",
         doc="Project directory (relative to the repository root) holding one `<harness>.toml` of `[[rule]]` stream rules per harness that a descriptor-driven lane launch starts (E5 rules: a `when` test, an `emit` event and `fields`). A harness with no file there launches with no stream events (no usage, no tool events, conformance level 1 cannot see `started`) and the launch says so; a harness that registers its own prepare carries its own rules and ignores it.",
@@ -212,6 +256,14 @@ class LanesConfig:
         factory=lambda: ["standards"],
         doc="Gates, besides ci and (by `[merge_queue].run_unit_tests`) unit_tests, that the integrator runs itself for a released item when they carry no passed outcome. Every other gate must carry an outcome before release.",
     )
+    chain_ledger: bool = knob(
+        True,
+        doc="Record ordered lane assignments and their cursor as work completes; show them in `ddflow lanes --json`.",
+    )
+    chain_sticky: bool = knob(
+        True,
+        doc="Prefer a lane's recorded chain successor when it is ready. False uses the normal queue order.",
+    )
     chain_max_items: int = knob(
         6,
         doc="Most items one lane chain holds (`ddflow next` / `ddflow dispatch` `chains`). Items that depend on each other, or write the same files, are placed one after another in the same lane; a longer run is cut here into consecutive chains, the later one carrying an `after` edge to the earlier. The operator's answer is 6 (D-autodrive-answers).",
@@ -229,6 +281,11 @@ class LanesConfig:
     chain_exclude_globs: list[str] = knob(
         factory=list,
         doc="Globs that never join two items into one lane chain, besides `[lease] shared_globs`: files nearly every item touches (a changelog, a hub module) that would otherwise chain the whole queue into one lane. Empty by default.",
+    )
+    foreign_ids_max: int = knob(
+        16,
+        doc="Most foreign ids (a control plane's agent id, a harness session id, a terminal handle, a tmux target) kept and shown per lane, the newest; a later record of the same backend and kind replaces the earlier. 0 keeps every one.",
+        check=_whole,
     )
     chain_max_rows: int = knob(
         20,
