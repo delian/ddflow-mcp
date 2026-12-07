@@ -4,6 +4,8 @@ Split from `triaging.py`, which sits at the 30k file-size ratchet."""
 
 from __future__ import annotations
 
+import unicodedata
+
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +31,7 @@ def _batch_entry_problem(n: int, e: Any) -> str:
             isinstance(finding, str)
             and finding.isdecimal()
             and finding.isdigit()
-            and int(finding) == 0
+            and all(unicodedata.decimal(char) == 0 for char in finding)
         )
     ):
         return f"entry {n} names no finding (a number or a digest prefix)"

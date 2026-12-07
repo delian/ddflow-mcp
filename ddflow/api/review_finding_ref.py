@@ -30,8 +30,13 @@ def resolve(ref, found: list[dict], where: str) -> tuple[int, str]:
         "a number (#N) or a unique digest prefix of at least "
         f"{MIN_PREFIX} hex characters; the findings of {where}:\n{listing}"
     )
-    if text.isascii() and text.isdigit() and 1 <= int(text) <= len(found):
-        return int(text), ""
+    if text.isascii() and text.isdigit():
+        try:
+            ordinal = int(text)
+        except ValueError:
+            ordinal = 0
+        if 1 <= ordinal <= len(found):
+            return ordinal, ""
     if len(text) >= MIN_PREFIX and _HEX.fullmatch(text):
         hits = [n for n, f in enumerate(found, 1) if str(f.get("digest", "")).startswith(text)]
         digests = {str(found[n - 1].get("digest", "")) for n in hits}

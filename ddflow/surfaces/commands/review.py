@@ -69,11 +69,12 @@ def _triage_batch(a, c: Ctx, item: str) -> int:
         )
         return FAIL
     try:
-        raw = (
-            sys.stdin.buffer.read().decode("utf-8")
-            if a.batch == "-"
-            else Path(a.batch).read_text(encoding="utf-8")
-        )
+        if a.batch == "-":
+            raw = getattr(sys.stdin, "buffer", sys.stdin).read()
+            if isinstance(raw, bytes):
+                raw = raw.decode("utf-8")
+        else:
+            raw = Path(a.batch).read_text(encoding="utf-8")
         entries = json.loads(raw)
     except (OSError, ValueError) as exc:
         print(f"--batch {a.batch}: cannot read a JSON list of entries ({exc})", file=sys.stderr)

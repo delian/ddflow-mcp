@@ -225,3 +225,37 @@ def test_batch_refuses_unicode_decimal_zero_before_recording(repo):
     out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[_entries()[0], zero])
     assert out.exit != OK
     assert _triaged(repo) == []
+
+
+def test_batch_handles_a_decimal_string_above_the_int_limit(repo):
+    """The numeric zero test must not int-convert an attacker-sized identifier."""
+    _setup_two_gates(repo)
+    entry = {"finding": "1" * 5000, "verdict": "confirmed", "probe": "abc1234"}
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[entry])
+    assert out.exit != OK
+
+
+def test_cli_batch_accepts_a_text_stream_without_a_buffer(repo, monkeypatch):
+    """A real in-process command keeps io.StringIO stdin support while bytes stay UTF-8."""
+    import io
+    from types import SimpleNamespace
+
+    from ddflow.surfaces.commands.review import _triage_batch
+
+    _setup_two_gates(repo)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(_entries())))
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    args = SimpleNamespace(
+        finding=None,
+        refuted=False,
+        confirmed=False,
+        probe="",
+        replace=False,
+        batch="-",
+        batch_limit=None,
+        gate="rubber_duck",
+    )
+    context = SimpleNamespace(repo=repo, requested_agent="batch-test")
+    assert _triage_batch(args, context, "T1") == OK
+    assert len(_triaged(repo)) == 2
