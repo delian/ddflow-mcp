@@ -511,8 +511,15 @@ def run_command(configured: str, tests: list[str], root: Path, cfg=None) -> str:
     configured command read and narrowed by the test runner that recognises it
     (`ddflow.services.testrunner`; ``cfg`` or the ``root``'s `[test_runner]` may declare one).
     A command no runner recognises is narrowed as pytest's when the project is one, else "":
-    the files are the answer then."""
-    return TRN.reader_for(configured, cfg, root).narrow(configured, tests, root)
+    the files are the answer then. A compound command, and a non-Python test FILE whose runner
+    narrows by test id, return "" too: the caller runs the configured whole suite rather than
+    dropping one runner or matching no test (B6b447407d5)."""
+    runner = TRN.resolve(configured, cfg, root)
+    if runner is not None and not runner.appendable(configured):
+        return ""
+    if any(is_test_file(t) and not t.endswith(".py") for t in tests):
+        return ""
+    return (runner or TRN.PYTEST).narrow(configured, tests, root)
 
 
 def fail_fast(command: str, cfg=None, root: Path | None = None) -> bool:

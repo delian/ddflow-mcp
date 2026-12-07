@@ -18,8 +18,10 @@ from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
 from ddflow.services import completion as CO
 from ddflow.services import gates as G
+from ddflow.services import testscope as TSC
 from ddflow.services.docsonly import TRIVIAL_EXCUSED_GATES, diff_is_docs_only, diff_is_trivial
 from ddflow.services.testscope import unit_tests_scope
+from ddflow.services.testselect import Selected, Selection
 
 
 def _state(repo):
@@ -302,3 +304,43 @@ def test_a_staged_logic_edit_on_a_committed_path_is_not_trivial(repo):
         check=True,
     )
     assert not diff_is_trivial(it, cfg, repo, CO.changed_paths(repo, it))
+
+
+def _reader_scope(command, readers, monkeypatch, tmp_path):
+    """The unit_tests scope for a trivial change with the given selected reader tests."""
+    monkeypatch.setattr(
+        TSC,
+        "select",
+        lambda *args, **kwargs: Selection(
+            base="main", tests=[Selected(path, "reads docs/guide.md") for path in readers]
+        ),
+    )
+    return TSC._selected(
+        Config(),
+        None,
+        Item(id="X", kind="task", title="t", globs=["docs/**"]),
+        command,
+        tmp_path,
+        "main",
+        "a trivial change",
+        1,
+    )
+
+
+def test_a_mixed_runner_command_runs_every_configured_suite(monkeypatch, tmp_path):
+    """B6b447407d5: dropping the Go half of a compound command skips its reader test."""
+    scope = _reader_scope(
+        "pytest -q && go test ./...",
+        ["tests/test_reader.py", "reader/docs_test.go"],
+        monkeypatch,
+        tmp_path,
+    )
+    assert scope.scope == "full", (scope.scope, scope.command)
+    assert scope.command == "", "the gate must run the configured command with every runner"
+
+
+def test_a_go_reader_file_runs_the_go_suite_not_a_file_named_test(monkeypatch, tmp_path):
+    """B6b447407d5: a Go file path is not a TestX id that `go test -run` can select."""
+    scope = _reader_scope("go test ./...", ["reader/docs_test.go"], monkeypatch, tmp_path)
+    assert scope.scope == "full", (scope.scope, scope.command)
+    assert scope.command == "", "the gate must run its configured Go suite"
