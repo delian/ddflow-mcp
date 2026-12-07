@@ -131,6 +131,27 @@ _BLOCKERS = {"item.paused": "paused", "item.blocked": "blocked", "lane.parked": 
 _ENDED = {"item.completed": "completed", "item.abandoned": "abandoned"}
 
 
+_REDACTED = re.compile(r"\[REDACTED(?::[^\]]*)?\]")
+_MIN_LITERAL = 3  #: literal characters a redacted name must keep to stand for an agent
+
+
+def _named(who: object, agent: str, event_agent: str) -> bool:
+    """Whether a launch note is ``agent``'s. The note's text is committed redacted (a hostname in
+    the agent id becomes `[REDACTED:hostname]`, Bd3bce6e4e2), so the event's own `agent` field
+    (never redacted) counts too, and a redacted name matches as a pattern: each marker stands for
+    any text, provided enough literal characters remain that it cannot name just anyone."""
+    if not agent:
+        return False
+    if event_agent == agent or who == agent:
+        return True
+    if not isinstance(who, str) or not _REDACTED.search(who):
+        return False
+    parts = _REDACTED.split(who)
+    if sum(len(p) for p in parts) < _MIN_LITERAL:
+        return False
+    return re.fullmatch(".+".join(re.escape(p) for p in parts), agent) is not None
+
+
 def _launch_of(events: Sequence[Event], agent: str) -> tuple[str, int]:
     """(the item, the index) of ``agent``'s newest `lane.launched` note, ("", -1) when none."""
     scope, at = "", -1
@@ -143,8 +164,8 @@ def _launch_of(events: Sequence[Event], agent: str) -> tuple[str, int]:
         try:
             who = json.loads(text[len("lane.launched ") :]).get("agent")
         except (ValueError, AttributeError):
-            continue
-        if who == agent:
+            who = None  # an unreadable body: the event's own agent may still name the lane
+        if _named(who, agent, ev.agent):
             scope, at = str(ev.data.get("item") or ev.subject or ""), i
     return scope, at
 
@@ -153,7 +174,10 @@ def lane_scope(events: Sequence[Event], agent: str) -> tuple[str, str]:
     """(the item a ddflow-launched lane ``agent`` is scoped to, its recorded blocker), both "" for
     an agent ddflow did not launch (a user-run session). The launch record is the `lane.launched`
     audit note the launcher writes; the blocker is the newest pause/block/park record of that item
-    after the launch, or "completed" once the item has ended."""
+    after the launch, or "completed" once the item has ended. A pause/block/park that names no
+    holder counts as the lane's own, by whoever recorded it: a controller parking the lane's item
+    latches the lane on purpose (the item is stopped, so the lane reports rather than moves on);
+    one naming another holder is ignored."""
     scope, at = _launch_of(events, agent)
     if not scope:
         return "", ""
@@ -278,6 +302,9 @@ def gather(
         },
     )
     scope, blocked, held, ready = _narrow(events, agent, held, ready)
+    if scope and (relatched := relatch(session, blocked)) != session:
+        session = relatched
+        save_state(repo, sid, session)
     parked: tuple[str, ...] = ()
     if cap > 0:
         parked = tuple(i for i in ready if session.offers.get(i, 0) >= cap)
@@ -304,6 +331,12 @@ def gather(
         final_sent=session.final,
     )
     return inp, session
+
+
+def relatch(session: SessionState, blocked: str) -> SessionState:
+    """The final-message latch only holds while the blocker stands: a lane unblocked again (a
+    re-claim, a resume) is told afresh when it meets a second blocker."""
+    return replace(session, final=False) if session.final and not blocked else session
 
 
 def record(repo: Path, sid: str, session: SessionState, decision: C.Decision) -> None:

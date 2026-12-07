@@ -173,3 +173,58 @@ def test_lane_scope_maps_each_record_to_its_word_and_the_decision_acts_on_it():
         d = C.decide(C.Inputs(mode="auto", scope=scope, blocked=blocked, ready=("Y-1",)))
         assert d.item == "" and "Y-1" not in d.prompt
         assert (d.action, d.final) == (action, final), (kind, d)
+
+
+# --- Bd3bce6e4e2: a redacted launch note still scopes the lane ------------------------------------
+
+
+def _note(agent_in_text: str, ev_agent: str = "", extra: dict | None = None) -> Event:
+    body = {"agent": agent_in_text, **(extra or {})}
+    return Event(
+        "session.note",
+        "X-1",
+        {"text": "lane.launched " + json.dumps(body), "source": "lane-launch"},
+        agent=ev_agent,
+    )
+
+
+def _paused_by(agent: str) -> Event:
+    return Event("item.paused", "X-1", {"holder": agent}, agent=agent)
+
+
+def test_a_redacted_launch_note_is_matched_by_the_events_own_agent():
+    me = "kilo-monster3-j6v9"
+    evs = [_note("kilo-[REDACTED:hostname]-j6v9", me), _paused_by(me)]
+    assert CS.lane_scope(evs, me) == ("X-1", "paused")
+
+
+def test_a_redacted_launch_note_is_matched_without_the_events_agent():
+    me = "kilo-monster3-j6v9"
+    evs = [_note("kilo-[REDACTED:hostname]-j6v9", "control"), _paused_by(me)]
+    assert CS.lane_scope(evs, me) == ("X-1", "paused")
+
+
+def test_any_redaction_kind_in_the_note_still_matches():
+    me = "lane-secret-host-j6v9"
+    evs = [_note("lane-[REDACTED:secret]-[REDACTED:hostname]-j6v9", "control"), _paused_by(me)]
+    assert CS.lane_scope(evs, me) == ("X-1", "paused")
+    # a different lane that the pattern does not fit is not scoped by it
+    assert CS.lane_scope(evs, "other-agent") == ("", "")
+    assert CS.lane_scope(evs, "lane-x-j6v8") == ("", "")
+
+
+def test_a_note_for_another_agent_is_not_taken_for_this_one():
+    evs = [_note("a", "a")]
+    assert CS.lane_scope(evs, "b") == ("", "")
+    assert CS.lane_scope([_note("", "control")], "") == ("", "")
+
+
+def test_a_second_blocker_gets_its_own_final_message_after_the_lane_resumes():
+    """Weak point (a): the final latch is cleared once the lane is unblocked again."""
+    from ddflow.services import continuation as S
+
+    evs = [_note("a", "a"), _paused_by("a")]
+    assert CS.lane_scope(evs, "a") == ("X-1", "paused")
+    evs.append(Event("lane.resumed", "X-1", {"by": "a"}, agent="a"))
+    assert S.relatch(CS.SessionState(final=True), "") == CS.SessionState(final=False)
+    assert S.relatch(CS.SessionState(final=True), "paused").final is True
