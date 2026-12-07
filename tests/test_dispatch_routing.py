@@ -75,13 +75,9 @@ def test_completion_failure_never_appends_a_second_audit(repo, monkeypatch, tmp_
     monkeypatch.setattr(api, "_begin_tick", lambda *_: "reserve")
 
     @contextmanager
-    def decision_then_append(_decide=None):
-        yield {
-            "pending": repo / "pending.json",
-            "path": repo / "done.json",
-            "done": False,
-            "checkpoint": {"paused": False},
-        }
+    def decision_then_append(decision):
+        with log.transaction():
+            yield decision()
 
     monkeypatch.setattr(log, "decide_then_append", decision_then_append)
     monkeypatch.setattr(api, "_complete_marker", lambda *_: False)
