@@ -25,6 +25,7 @@ from ddflow.infra.log import EventLog
 from ddflow.services import baseline_store as BS
 from ddflow.services import ci as CI
 from ddflow.services import mainwatch as MW
+from ddflow.services import red_proof as RP
 
 CMD = "pytest -q"
 LM = importlib.import_module("ddflow.api.lifecycle.merge_mainred")
@@ -833,3 +834,45 @@ def test_b38f45faabc_a_github_red_is_not_cleared_by_an_older_fixed_bug(repo: Pat
     st.bugs[old] = Bug(id=old, fixed_at="2026-11-22T11:00:00+00:00")
     got = MW.current(repo, cfg, st)
     assert got.state == MW.RED and got.head == head and not got.fix_tasks
+
+
+def test_b38f45faabc_a_github_only_red_files_its_fix_on_the_merge_target(repo: Path, monkeypatch):
+    """B38f45faabc: a release target must not get a main-scoped, unusable repair task."""
+    _init(repo)
+    _git(repo, "branch", "release/2.x")
+    run_cli(repo, "task", "add", "T5", "--title", "t")
+    _github_red(monkeypatch, repo)
+    cfg = Config.load(repo)
+
+    held = LM._main_red_gate(repo, cfg, _state(repo), "T5", "release/2.x", None)
+    (bug,) = _state(repo).bugs.values()
+    assert held is not None and bug.open and bug.fix_task
+    assert LM._main_red_gate(repo, cfg, _state(repo), bug.fix_task, "release/2.x", None) is None
+
+
+def test_b38f45faabc_a_forge_tip_reads_workflows_by_branch_not_sha(repo: Path, monkeypatch):
+    """B38f45faabc: the evaluated tip is a SHA, but gh's branch filter needs its name."""
+    _init(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+    cfg = Config.load(repo)
+    cfg.merge.when_main_red = "hold"
+    seen = {}
+
+    def remote(_repo, _cfg, *, head, branch):
+        seen.update(head=head, branch=branch)
+        return CI.Result("failed", checks=[CI.Check("github ci", False)], sha=head)
+
+    monkeypatch.setattr(MW.CI, "remote_result", remote)
+    held, _proof = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(repo),
+        "T5",
+        base="main",
+        head_sha=head,
+        tip=lambda: head,
+        queued=lambda: False,
+    )
+
+    assert "cannot merge T5" in held
+    assert seen == {"head": head, "branch": "main"}
