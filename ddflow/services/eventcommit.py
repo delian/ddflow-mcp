@@ -255,7 +255,8 @@ def commit_shards(
     Two doors would still move HEAD together, so the commit and the resetting of the shared
     index sit under a lock of their own (in the git directory) that only event-log commits
     wait for, ``wait_s`` seconds at most (20: under the 30 an append waits): a door that cannot get it leaves its lines, committed
-    by whichever door comes next.
+    by the next door of the same lane (every door of a lane commits that lane's shard; under
+    ``[log].commit_events_scope = all`` by whichever door comes next).
 
     ``only`` (shard file names) limits the commit to those shards and the blobs they name
     (B-events-commit-sweeps-other-lanes-shards): another lane's dirty shard stays on disk,
