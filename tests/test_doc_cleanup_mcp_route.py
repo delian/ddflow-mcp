@@ -27,12 +27,25 @@ def test_cleanup_is_served_by_a_family_the_lean_profile_lists():
     assert family in PR.advertised_names(PR.DEFAULT_PROFILE), family
 
 
-def test_the_family_call_on_the_lean_profile_reports_cleanup(repo):
+def test_item_scoped_apply_through_the_listed_family_disposes_the_finished_item(repo):
+    from conftest import run_cli
+    from test_tree_dispose import _released_tree
+
+    from ddflow.infra.worktree import branch_exists
     from ddflow.surfaces.mcp import Server
 
+    tree = _released_tree(repo)
+    assert run_cli(repo, "claim", "T1", agent="worker")[0] == 0
+    code, out, err = run_cli(tree, "abandon", "T1", "--reason", "fixture", agent="worker")
+    assert code == 0, out + err
     family, action = F.placement("ddflow_cleanup")
-    body = tool_json(rpc_call(Server(repo, "sweeper"), family, action=action))
-    assert body.get("schema") == "cleanup@1" or "trees" in body or "Nothing to clean" in str(body)
+    assert family in PR.advertised_names(PR.DEFAULT_PROFILE)
+    body = tool_json(
+        rpc_call(Server(repo, "sweeper"), family, action=action, item="T1", apply=True)
+    )
+    assert body["schema"] == "cleanup@1" and body["item"] == "T1"
+    assert body["performed"], body  # applied, not a dry-run classification
+    assert not tree.exists() and not branch_exists(repo, "ddflow/T1")
 
 
 def test_guide_names_the_listed_route_and_not_the_unlisted_one():
