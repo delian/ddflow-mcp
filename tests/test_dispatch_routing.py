@@ -342,11 +342,15 @@ def test_proof_wait_fingerprint_and_resume_budget_are_bounded(repo, cfg):
     assert resumed["next_call"] == action["next_call"]
 
 
-def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch):
+def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch, tmp_path):
+    from test_lane_owner_epoch import _controller
+
+    from ddflow.adapters import proc as PROC
     from ddflow.api import dispatch as api
     from ddflow.api import dispatch_pause
     from ddflow.infra.log import EventLog
 
+    _controller(monkeypatch, tmp_path, "s-audit-reserver", PROC.current_pid())
     fingerprint = "a" * 24
     stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
     log = EventLog(repo, "controller")
