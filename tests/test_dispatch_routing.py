@@ -169,7 +169,7 @@ def test_late_pause_or_hard_stop_skips_remaining_backend_starts(repo, monkeypatc
     monkeypatch.setattr(dispatch_launch, "_config_refusal", lambda _repo: "")
     monkeypatch.setattr(dispatch_launch, "_fresh_template_refusal", lambda *_: "")
     paused = {"value": False}
-    monkeypatch.setattr(dispatch_launch._dispatch, "_pause_state", lambda _log: paused["value"])
+    monkeypatch.setattr(dispatch_launch, "_verified_pause_state", lambda _log: paused["value"])
     calls = []
 
     def backend(_name, _verb, _repo, **kwargs):
