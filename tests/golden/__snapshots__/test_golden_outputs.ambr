@@ -1125,6 +1125,19 @@
           for the gate that records its output (default 200000, from 0 to 50000000; 0
           prints none). Past it the gate keeps the cut reasons, which compare
           conservatively (B3747ef9738).
+      ci.max_failed_tests = 50   [default]
+          How many failing test ids (FAILED and ERROR each) a gate lists in its
+          evidence (default 50, from 1 to 100000); the rest are counted as
+          `failed_tests_more`. The whole list of a run is in the gate's blob.
+      ci.max_tails = 10   [default]
+          How many failure sections' tails a gate keeps as `failure_tails` (default
+          10, from 0 to 10000).
+      ci.tail_lines = 12   [default]
+          How many of the last lines of each failure section are kept in its
+          `failure_tails` entry (default 12, from 1 to 10000).
+      ci.line_chars = 240   [default]
+          How many characters of each failure-tail line, and of an ERROR's own reason,
+          are kept (default 240, from 1 to 100000). A FAILED reason is kept whole.
       ci.workers = 'auto'   [default]
           The pytest-xdist worker count that replaces `{workers}` in the gate commands
           and in `ddflow tests` output: `auto` (default) computes it when the tests
