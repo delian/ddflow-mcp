@@ -558,10 +558,16 @@ def bug_scope(repo: Path, branch: str, default: str = "") -> BugScope:
 
 
 def current(
-    repo: Path, cfg: Any, st: Any, branch: str = "", *, live_remote: bool = True
+    repo: Path,
+    cfg: Any,
+    st: Any,
+    branch: str = "",
+    *,
+    live_remote: bool = True,
+    remote_branch: str = "",
 ) -> MainState:
-    """The state of the working branch of ``repo``. Never raises for a missing git ref/store.
-    Bounded read-only views may disable the optional live remote lookup."""
+    """The state of ``branch`` (occasionally a tip SHA), with remote runs for ``remote_branch``.
+    Never raises for a missing git ref/store. Bounded read-only views may disable live lookup."""
     default = ""
     if not (branch or cfg.worktree.base_ref):
         default = branch = _default_branch(repo)  # resolved once: it is also the bug scope's
@@ -599,7 +605,7 @@ def current(
     local = evaluate_branch()
     if local.red or not live_remote:
         return _awaiting_run(repo, cfg, local)
-    remote = CI.remote_result(repo, cfg, head=head, branch=branch)
+    remote = CI.remote_result(repo, cfg, head=head, branch=remote_branch or branch)
     if remote is None:
         return _awaiting_run(repo, cfg, local)
     return _awaiting_run(repo, cfg, evaluate_branch(remote=remote))

@@ -661,7 +661,9 @@ def forge_merge_hold(
         return "", None
     before = tip()
     mode = f"([merge].when_main_red = {cfg.merge.when_main_red})"
-    remote = MW.current(repo, cfg, st, branch=before) if before else None
+    remote = (
+        MW.current(repo, cfg, st, branch=before, remote_branch=base) if before else None
+    )
     if remote is None or not remote.head:  # the local base never stands in for it
         return (
             f"the tip of {base} on the remote cannot be read, so whether it is red and what "

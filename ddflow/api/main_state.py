@@ -26,7 +26,7 @@ def _file_remote(repo: Path, state: MW.MainState, agent: str) -> dict[str, Any]:
     A failed local check was filed by the post-merge watch and is left to it."""
     remote = [c for c in state.checks if c.startswith(CI.REMOTE_CHECK)]
     red = CI.Result("failed", checks=[CI.Check(c, False) for c in remote], sha=state.head)
-    bugs, fixes = file_failures(repo, red, stage="github", agent=agent)
+    bugs, fixes = file_failures(repo, red, stage="github", agent=agent, branch=state.branch)
     return {"bugs": bugs, "fix_tasks": fixes}
 
 
