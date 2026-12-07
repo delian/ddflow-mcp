@@ -1,0 +1,1 @@
+{"ids":["tests/test_triage_batch.py::test_batch_refuses_a_zero_finding_string_before_recording","tests/test_triage_batch.py::test_cli_batch_from_stdin_reads_utf8"],"sha":"60c21a50305481b683db457181a13a6f547987a1"}
