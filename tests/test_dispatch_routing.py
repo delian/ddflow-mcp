@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 
 def test_mixed_launch_and_pause_never_calls_backend(repo, monkeypatch):
     from ddflow.api import dispatch_launch
@@ -41,41 +43,40 @@ def test_mixed_launch_and_pause_never_calls_backend(repo, monkeypatch):
     assert "cannot also set --pause or --resume" in response["result"]["content"][0]["text"]
 
 
-def test_late_pause_or_hard_stop_skips_remaining_backend_starts(repo, monkeypatch):
+@pytest.mark.parametrize("kind", ["paused", "hard_stop"])
+def test_late_pause_or_hard_stop_skips_remaining_backend_starts(repo, monkeypatch, kind):
     from ddflow.api import dispatch_launch
     from ddflow.core import outcome as O
 
-    for kind in ("paused", "hard_stop"):
-        monkeypatch.setattr(dispatch_launch, "_config_refusal", lambda _repo: "")
-        monkeypatch.setattr(dispatch_launch, "_fresh_template_refusal", lambda *_: "")
-        paused = {"value": False}
-        monkeypatch.setattr(dispatch_launch._dispatch, "_pause_state", lambda _log: paused["value"])
-        calls = []
+    monkeypatch.setattr(dispatch_launch, "_config_refusal", lambda _repo: "")
+    monkeypatch.setattr(dispatch_launch, "_fresh_template_refusal", lambda *_: "")
+    paused = {"value": False}
+    monkeypatch.setattr(dispatch_launch._dispatch, "_pause_state", lambda _log: paused["value"])
+    calls = []
 
-        def backend(_name, _verb, _repo, **kwargs):
-            calls.append(kwargs["item"])
-            if kind == "paused":
-                paused["value"] = True
-            else:
-                stop = repo / ".ddflow/local/dispatch.stop"
-                stop.parent.mkdir(parents=True, exist_ok=True)
-                stop.write_text("operator stopped\n")
-            return O.ok("backend", lane="lane-one")
+    def backend(_name, _verb, _repo, **kwargs):
+        calls.append(kwargs["item"])
+        if kind == "paused":
+            paused["value"] = True
+        else:
+            stop = repo / ".ddflow/local/dispatch.stop"
+            stop.parent.mkdir(parents=True, exist_ok=True)
+            stop.write_text("operator stopped\n")
+        return O.ok("backend", lane="lane-one")
 
-        monkeypatch.setattr(dispatch_launch.BE, "call", backend)
-        rows = [{"item": "FIRST", "agent": "worker"}, {"item": "LATER", "agent": "worker"}]
-        started, skipped = dispatch_launch._run_rows(
-            repo, "local", rows, "controller", repo / ".ddflow/local/dispatch.kill"
-        )
+    monkeypatch.setattr(dispatch_launch.BE, "call", backend)
+    rows = [{"item": "FIRST", "agent": "worker"}, {"item": "LATER", "agent": "worker"}]
+    started, skipped = dispatch_launch._run_rows(
+        repo, "local", rows, "controller", repo / ".ddflow/local/dispatch.kill"
+    )
 
-        assert calls == ["FIRST"]
-        assert started == [
-            {"item": "FIRST", "template": "worker", "backend": "local", "lane": "lane-one"}
-        ]
-        assert skipped[0]["item"] == "LATER"
-        expected = "hard-stop" if kind == "hard_stop" else "paused"
-        assert expected in skipped[0]["why"]
-        monkeypatch.undo()
+    assert calls == ["FIRST"]
+    assert started == [
+        {"item": "FIRST", "template": "worker", "backend": "local", "lane": "lane-one"}
+    ]
+    assert skipped[0]["item"] == "LATER"
+    expected = "hard-stop" if kind == "hard_stop" else "paused"
+    assert expected in skipped[0]["why"]
 
 
 def test_no_parsed_cache_pauses_resumes_and_audits_once(repo):
