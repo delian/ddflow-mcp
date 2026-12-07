@@ -507,17 +507,19 @@ def _lane_shard_with_blob(repo, name, value):
     return rel, str(store.path(ref).relative_to(repo))
 
 
-def test_own_scope_keeps_each_blob_with_its_naming_shard(repo):
-    """B-events-commit-sweeps-other-lanes-shards: blobs follow their own lane's shard too."""
+def test_own_scope_commits_blobs_separately_from_the_naming_shard(repo):
+    """B-events-commit-sweeps-other-lanes-shards: reverting a shard cannot remove its evidence."""
     _project(repo)
     mine, mine_blob = _lane_shard_with_blob(repo, "lane-mine-def456.jsonl", "mine")
     other, other_blob = _lane_shard_with_blob(repo, "lane-other-abc123.jsonl", "other")
     sha, note = EC.commit_shards(repo, "mine", only=frozenset({Path(mine).name}))
     assert sha, note
-    files = set(_git(repo, "show", "--name-only", "--format=", "HEAD").splitlines())
-    assert {mine, mine_blob} <= files
-    assert other not in files
-    assert other_blob not in files
+    files = _git(repo, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert files == [mine]
+    neutral = _git(repo, "show", "--name-only", "--format=", "HEAD^").splitlines()
+    assert neutral == [mine_blob]
+    assert other not in files and other not in neutral
+    assert other_blob not in files and other_blob not in neutral
     assert EC.uncommitted_blobs(repo) == [other_blob]
 
 
@@ -530,11 +532,11 @@ def test_reverting_one_lane_does_not_remove_a_shared_blob(repo):
 
     first, note = EC.commit_shards(repo, "mine", only=frozenset({Path(mine).name}))
     assert first, note
-    assert "another lane" in note and shared_blob in note
     second, second_note = EC.commit_shards(repo, "other", only=frozenset({Path(other).name}))
     assert second, second_note
-    assert "another lane" in second_note and shared_blob in second_note
+    assert _git(repo, "ls-files", "--", shared_blob) == shared_blob
 
     _git(repo, "revert", "--no-edit", first)
     assert (repo / shared_blob).is_file()
-    assert shared_blob in EC.uncommitted_blobs(repo)
+    assert _git(repo, "ls-files", "--", shared_blob) == shared_blob
+    assert shared_blob not in EC.uncommitted_blobs(repo)

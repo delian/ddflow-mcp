@@ -117,26 +117,23 @@ def dirty_files_note(repo: Path) -> str:
     )
 
 
-def split_loose_blobs(
-    repo: Path, *, owners: dict[str, set[str]] | None = None
-) -> tuple[list[str], list[str]] | None:
+def split_loose_blobs(repo: Path) -> tuple[list[str], list[str]] | None:
     """None when git could not list the blobs or a shard could not be read (not "none loose");
     else (named, orphans): the blob files git has not committed (they are only ever created,
     never changed), split by whether an event shard names them. One no shard names is nobody's
     and no door commits it. The shards are read only when there is a loose blob to place.
 
-    The owner of a blob is whoever's shard NAMES it, wherever that shard is. An unscoped door
-    commits every whole shard and every named blob; a door scoped with ``commit_shards(only=...)``
-    takes only blobs named exclusively by the shards it takes, leaving another lane's shard and
-    its blobs together for that lane's own door. A blob shared with another lane stays on disk
-    rather than becoming one lane's to remove on revert. A blob no shard names has no owner."""
+    An unscoped door commits every whole shard and every named blob together. A door scoped with
+    ``commit_shards(only=...)`` takes only blobs named by the shards it takes and commits them
+    separately, before the shard commit, so reverting one lane's shard removes no evidence. A
+    later shard may name the same content-addressed blob without taking ownership of it."""
     entries = G.status(repo, BLOBS, untracked="all")
     if entries is None:
         return None
     loose = sorted(e.path for e in entries if e.path.endswith(".json"))
     if not loose:
         return [], []
-    named = named_blobs(repo, owners=owners)
+    named = named_blobs(repo)
     if named is None:
         return None
     return (
@@ -158,24 +155,15 @@ _NAMED = re.compile(rb"sha256:([0-9a-f]{64})")
 _NAMED_ORPHANS = 3
 
 
-def named_blobs(repo: Path, *, owners: dict[str, set[str]] | None = None) -> set[str] | None:
+def named_blobs(repo: Path) -> set[str] | None:
     """The hex digests that any event shard in ``repo`` names: the blobs that belong to a log.
-    None when a shard could not be read: then what is named is not known, which is not "nothing".
-
-    ``owners``, when given, is filled with {digest: shard paths} so a scoped caller can identify
-    jointly named blobs without reading every shard a second time."""
-    root = Path(repo)
+    None when a shard could not be read: then what is named is not known, which is not "nothing"."""
     found: set[str] = set()
-    for shard in sorted((root / EVENTS).glob("*.jsonl")):
+    for shard in sorted((Path(repo) / EVENTS).glob("*.jsonl")):
         try:
-            names = {m.decode() for m in _NAMED.findall(shard.read_bytes())}
+            found.update(m.decode() for m in _NAMED.findall(shard.read_bytes()))
         except OSError:
             return None
-        found.update(names)
-        if owners is not None:
-            rel = str(shard.relative_to(root))
-            for name in names:
-                owners.setdefault(name, set()).add(rel)
     return found
 
 
@@ -269,11 +257,11 @@ def commit_shards(
     by the next door of the same lane (every door of a lane commits that lane's shard; under
     ``[log].commit_events_scope = all`` by whichever door comes next).
 
-    ``only`` (shard file names) limits the commit to those shards and the blobs they alone name
-    (B-events-commit-sweeps-other-lanes-shards): another lane's dirty shard stays on disk,
-    uncommitted, for that lane's own door. A blob another lane also names stays on disk too,
-    reported in the note rather than made one lane's to remove on revert. None commits every
-    dirty shard."""
+    ``only`` (shard file names) limits the shard commit to those shards. Blobs they name land
+    first in a separate, lane-neutral commit, so the shard commit is self-contained in history
+    but reverting it removes no blob another shard may also name
+    (B-events-commit-sweeps-other-lanes-shards). Another lane's dirty shard stays on disk for
+    its own door. None commits every dirty shard and its named blobs together as before."""
     repo = Path(repo)
     hold = hold or contextlib.nullcontext
     git_dir = W.git(repo, "rev-parse", "--absolute-git-dir")
@@ -298,6 +286,9 @@ def commit_shards(
                 early, message, taken, skipped = _read_plan(repo, reason, template, only)
             if early is not None:
                 return early
+            taken, why = _commit_scoped_blobs(repo, taken, only, private, message)
+            if why:
+                return "", why
             # The index is built on HEAD as it is NOW, just before the commit, so the commit
             # rewrites nothing a commit made since the shards were read had changed.
             base, built = _private_index(repo, taken, private)
@@ -376,6 +367,59 @@ def _rebuild_on(repo: Path, taken: dict[str, bytes], index: Path, head: str) -> 
     )
 
 
+def _commit_scoped_blobs(
+    repo: Path,
+    taken: dict[str, bytes],
+    only: frozenset[str] | None,
+    index: Path,
+    message: str,
+) -> tuple[dict[str, bytes], str]:
+    """(shards left to commit, why not): scoped blobs first land without a lane's shard."""
+    if only is None:
+        return taken, ""
+    neutral = {p: d for p, d in taken.items() if p.startswith(BLOBS + "/")}
+    if not neutral:
+        return taken, ""
+    shards = {p: d for p, d in taken.items() if p not in neutral}
+    why = _commit_neutral(repo, neutral, index, message + " (shared evidence)")
+    return shards, why
+
+
+def _commit_neutral(repo: Path, taken: dict[str, bytes], index: Path, message: str) -> str:
+    """Commit out-of-line evidence without a lane's shard, or return why it was not committed.
+
+    This uses the same private index and event-commit lock as the following shard commit. A
+    compare-and-swap ref update makes a foreign HEAD change a refusal rather than a lost update;
+    the next door can retry both commits with every source file still on disk."""
+    base, built = _private_index(repo, taken, index)
+    if built:
+        return f"event log not committed: {built}"
+    env = {"GIT_INDEX_FILE": str(index)}
+    tree = W.git(repo, "write-tree", env=env)
+    if not tree.ok:
+        return f"event log not committed: git could not write the shared-evidence tree: {tree.err[-200:]}"
+    made = W.git(
+        repo,
+        "commit-tree",
+        tree.out.strip(),
+        *(["-p", base] if base else []),
+        "-m",
+        message,
+    )
+    if not made.ok:
+        return f"event log not committed: git could not commit shared evidence: {made.err[-200:]}"
+    moved = W.git(repo, "update-ref", "HEAD", made.out.strip(), base)
+    if not moved.ok:
+        return (
+            "event log not committed: HEAD moved before shared evidence landed; "
+            f"the shard and blob remain uncommitted: {moved.err[-200:]}"
+        )
+    # The shared index predates this HEAD too. Reset these paths now, including when the
+    # following shard commit fails, so no later door misclassifies the committed blobs as loose.
+    W.git(repo, "reset", "-q", "--", *taken)
+    return ""
+
+
 def _uncommitted_blob_note(paths: list[str], why: str) -> str:
     """Why these blobs remain on disk, naming the first few without an unbounded note."""
     if not paths:
@@ -405,34 +449,29 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
             left.append(rel)
         else:
             taken[rel] = data
-    owners: dict[str, set[str]] = {}
-    split = split_loose_blobs(repo, owners=owners if only is not None else None)
+    split = split_loose_blobs(repo)
     if split is None:
         return stop(
             "event log not committed: git could not list .ddflow/blobs, or a shard was unreadable"
         )
     named_loose, orphans = split  # only the NAMED half is ever taken
-    shared: list[str] = []
     if only is not None:
-        named_loose, shared = _of_taken(named_loose, taken, owners)
+        named_loose = _of_taken(named_loose, taken)
     for rel in named_loose:
         try:
             taken[rel] = (repo / rel).read_bytes()
         except OSError:
             left.append(rel)
     skipped = f"left out, being written or unreadable: {', '.join(left)}" if left else ""
-    shared_note = _uncommitted_blob_note(shared, "also named by another lane")
     orphan_note = _uncommitted_blob_note(orphans, "no event names")
     if not taken:
-        # Nothing selected: those blobs are still on disk, not "not committed" event lines.
+        # Only orphans left: the log itself is committed, so it is not "not committed".
         if skipped:
             return stop(
-                "; ".join(
-                    filter(None, [f"event log not committed: {skipped}", shared_note, orphan_note])
-                )
+                "; ".join(filter(None, [f"event log not committed: {skipped}", orphan_note]))
             )
-        return stop("; ".join(filter(None, [shared_note, orphan_note])))
-    skipped = "; ".join(filter(None, [skipped, shared_note, orphan_note]))
+        return stop(orphan_note)
+    skipped = "; ".join(filter(None, [skipped, orphan_note]))
     busy = _busy(repo)
     if busy:
         return stop(f"event log not committed: {busy}")
@@ -446,22 +485,14 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
     return None, message, taken, skipped
 
 
-def _of_taken(
-    loose: list[str], taken: dict[str, bytes], owners: dict[str, set[str]]
-) -> tuple[list[str], list[str]]:
-    """(blobs to take, jointly named blobs to leave): a blob goes with a taken shard that names
-    it, unless another shard does too. No one lane may own such a blob: taking it would make
-    reverting this lane's commit later delete evidence another lane still references."""
+def _of_taken(loose: list[str], taken: dict[str, bytes]) -> list[str]:
+    """The loose blobs a TAKEN shard names: scoped evidence stays with this door, but lands in
+    the neutral commit rather than becoming part of the lane's independently revertable shard."""
     theirs: set[str] = set()
     for rel, data in taken.items():
         if rel.endswith(".jsonl"):
             theirs.update(m.decode() for m in _NAMED.findall(data))
-    taken_shards = set(taken)
-    shared = {name for name in theirs if owners.get(name, set()) - taken_shards}
-    return (
-        [rel for rel in loose if Path(rel).stem in theirs - shared],
-        [rel for rel in loose if Path(rel).stem in shared],
-    )
+    return [rel for rel in loose if Path(rel).stem in theirs]
 
 
 def _private_index(
