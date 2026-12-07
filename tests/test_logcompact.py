@@ -109,7 +109,7 @@ def test_a_second_restore_is_refused_and_inserts_nothing(tmp_path):
     out = C.apply(log, older_than_s=-1e12, now=NOW)
     arch = tmp_path / out["archive"]
     C.restore(EventLog(tmp_path), arch)
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(RuntimeError, match="cannot read compaction archive"):
         C.restore(EventLog(tmp_path), arch)
     assert _shards(tmp_path) == before
 
