@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1124 knobs across 104 sections, every one documented in place and listed, with its default
+1125 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -158,8 +158,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=b3347259efd0 -->
-<details><summary>All 1124 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=cee9f4acfae6 -->
+<details><summary>All 1125 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -720,6 +720,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `memory.max_chars` | `280` |  |
 | `memory.brief_items` | `12` |  |
 | `merge.require_gates` | `"warn"` | `warn` \| `refuse` |
+| `merge.stale_pins` | `"warn"` | `warn` \| `refuse` |
 | `merge.when_main_red` | `"promiscuous"` | `hold` \| `warn` \| `allow` \| `promiscuous` |
 | `merge_queue.max_batch` | `5` |  |
 | `merge_queue.run_unit_tests` | `false` |  |
