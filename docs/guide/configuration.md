@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1137 knobs across 104 sections, every one documented in place and listed, with its default
+1139 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -159,8 +159,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=7bba1b861ed0 -->
-<details><summary>All 1137 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=ea207a9f0f7d -->
+<details><summary>All 1139 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -948,6 +948,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `resultcache.probe_commands` | `["pytest --version", "uv --version"]` |  |
 | `resultcache.env_vars` | `[]` |  |
 | `review.max_rounds` | `2` |  |
+| `review.partial_min_share` | `0.5` |  |
+| `review.retry_unreviewed` | `true` |  |
 | `review.settle_all_refuted` | `true` |  |
 | `review.on_exceed` | `"refuse"` | `refuse` \| `warn` |
 | `review.converge_floor` | `"HIGH"` | `HIGH` \| `MEDIUM` \| `LOW` |
