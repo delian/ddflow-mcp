@@ -138,13 +138,15 @@ _MIN_LITERAL = 3  #: literal characters a redacted name must keep to stand for a
 def _named(who: object, agent: str, event_agent: str) -> bool:
     """Whether a launch note is ``agent``'s. The note's text is committed redacted (a hostname in
     the agent id becomes `[REDACTED:hostname]`, Bd3bce6e4e2), so the event's own `agent` field
-    (never redacted) counts too, and a redacted name matches as a pattern: each marker stands for
-    any text, provided enough literal characters remain that it cannot name just anyone."""
+    (never redacted, and the lane's own for every launch note ddflow writes) counts too. Only a
+    note that carries no agent of its own falls back to the redacted name as a pattern: each marker
+    stands for any text, provided enough literal characters remain that it cannot name just
+    anyone. A note attributed to another agent never matches through its pattern."""
     if not agent:
         return False
     if agent in (event_agent, who):
         return True
-    if not isinstance(who, str) or not _REDACTED.search(who):
+    if event_agent or not isinstance(who, str) or not _REDACTED.search(who):
         return False
     parts = _REDACTED.split(who)
     if sum(len(p) for p in parts) < _MIN_LITERAL:

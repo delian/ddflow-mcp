@@ -200,13 +200,13 @@ def test_a_redacted_launch_note_is_matched_by_the_events_own_agent():
 
 def test_a_redacted_launch_note_is_matched_without_the_events_agent():
     me = "kilo-monster3-j6v9"
-    evs = [_note("kilo-[REDACTED:hostname]-j6v9", "control"), _paused_by(me)]
+    evs = [_note("kilo-[REDACTED:hostname]-j6v9", ""), _paused_by(me)]
     assert CS.lane_scope(evs, me) == ("X-1", "paused")
 
 
 def test_any_redaction_kind_in_the_note_still_matches():
     me = "lane-secret-host-j6v9"
-    evs = [_note("lane-[REDACTED:secret]-[REDACTED:hostname]-j6v9", "control"), _paused_by(me)]
+    evs = [_note("lane-[REDACTED:secret]-[REDACTED:hostname]-j6v9", ""), _paused_by(me)]
     assert CS.lane_scope(evs, me) == ("X-1", "paused")
     # a different lane that the pattern does not fit is not scoped by it
     assert CS.lane_scope(evs, "other-agent") == ("", "")
@@ -246,6 +246,12 @@ def test_a_second_blocker_gets_its_own_final_message_after_the_lane_resumes(tmp_
 def test_a_redacted_name_that_differs_inside_the_marker_still_matches():
     """The marker stands for any text, so a sibling lane with the same literal ends is the
     pattern's own agent (the id cannot be told apart once redacted)."""
-    evs = [_note("lane-[REDACTED:secret]-j6v9", "control")]
+    evs = [_note("lane-[REDACTED:secret]-j6v9", "")]
     assert CS.lane_scope(evs, "lane-whatever-j6v9")[0] == "X-1"
     assert CS.lane_scope(evs, "lane-whatever-j6v8") == ("", "")
+
+
+def test_a_redacted_note_attributed_to_another_agent_never_matches_by_pattern():
+    evs = [_note("kilo-[REDACTED:hostname]", "kilo-host")]
+    assert CS.lane_scope(evs, "kilo-host-bug-lanes") == ("", "")
+    assert CS.lane_scope(evs, "kilo-host")[0] == "X-1"
