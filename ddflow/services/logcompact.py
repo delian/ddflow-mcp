@@ -128,6 +128,11 @@ def _id_of(raw: str) -> str:
         return ""
 
 
+def _encode(lines: list[str]) -> str:
+    """A shard's text: one line each, newline-terminated; no lines is an empty file."""
+    return "\n".join(lines) + "\n" if lines else ""
+
+
 def _shard_lines(log: EventLog) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
     for shard in log.shards():
@@ -256,7 +261,7 @@ def apply(
         body = "\n".join(json.dumps(x, sort_keys=True) for x in [header, *entries]) + "\n"
         fsio.atomic_write(archive, body)  # the archive is durable before any shard changes
         for name, keep in rewritten.items():
-            fsio.atomic_write(log.dir / name, "\n".join(keep) + "\n")
+            fsio.atomic_write(log.dir / name, _encode(keep))
         return {"dropped": p.dropped, "summaries": len(p.summarize), "archive": rel}
 
 
@@ -324,7 +329,7 @@ def restore(log: EventLog, archive: Path) -> dict[str, Any]:
             out.extend(cur)  # appended since the compaction
             rebuilt[name] = out
         for name, out in rebuilt.items():
-            fsio.atomic_write(log.dir / name, "\n".join(out) + "\n")
+            fsio.atomic_write(log.dir / name, _encode(out))
         archive.rename(archive.with_name(archive.name + ".restored"))
     return {"restored": done}
 

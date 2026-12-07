@@ -191,3 +191,23 @@ def test_lines_written_without_an_id_compact_and_restore_byte_for_byte(tmp_path)
     assert done["dropped"] > 0 and _shards(tmp_path) != before
     C.restore(EventLog(tmp_path), tmp_path / done["archive"])
     assert _shards(tmp_path) == before
+
+
+def test_a_shard_made_only_of_dropped_lines_restores_byte_for_byte(tmp_path):
+    log = EventLog(tmp_path, "a")
+    log.append("task.added", "T1", {"title": "t", "globs": ["a.py"]})
+    from ddflow.config import Config
+    from ddflow.services import leases as L
+
+    L.acquire(log, Config.load(tmp_path), "T1", holder="a")
+    for at in (1.0, 2.0, 3.0):
+        log.append("lease.renewed", "T1", {"at": at, "holder": "a"})
+    events = tmp_path / ".ddflow" / "events"
+    lines = log.shard.read_text().splitlines()
+    (events / "b.jsonl").write_text("\n".join(lines[-3:-1]) + "\n")  # two renewals: all dropped
+    log.shard.write_text("\n".join([*lines[:-3], lines[-1]]) + "\n")  # the last one: the summary
+    before = _shards(tmp_path)
+    out = C.apply(EventLog(tmp_path), older_than_s=-1e12, now=NOW)
+    assert out["dropped"] == 2 and (events / "b.jsonl").read_bytes() == b""
+    C.restore(EventLog(tmp_path), tmp_path / out["archive"])
+    assert _shards(tmp_path) == before

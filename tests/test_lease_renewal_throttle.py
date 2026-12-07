@@ -124,3 +124,21 @@ def test_the_cap_follows_the_ttl_the_lease_was_granted_with(repo, monkeypatch):
         assert L.renew(log, "T1", "holder")
     last = max(e.data["at"] for e in log.read_all() if e.kind == "lease.renewed")
     assert clock["t"] - last < 60 // 3 + 5 + 1
+
+
+def test_a_kept_heartbeat_after_a_lane_end_is_a_newer_epoch():
+    """last written beat < lane.ended < kept (local) beat: the lane is not proven ended."""
+    from types import SimpleNamespace
+
+    from ddflow.core.clock import epoch
+    from ddflow.services.lanes import ledger as LG
+
+    f = LG._Facts(beat_ts="2026-12-07T00:00:00.000000Z", claims={"T1": 1})
+    end_ts = "2026-12-07T00:10:00.000000Z"
+    end = (end_ts, {"item": "T1", "class": "ended"})
+    assert LG._proven_run_end(f, end, "T1")  # only the written beat: the end stands
+    lease = SimpleNamespace(renewed_at=epoch(end_ts) + 60, _written_at=epoch(f.beat_ts))
+    kept = LG._kept_beat(SimpleNamespace(lease=lease))
+    assert kept > epoch(end_ts)
+    assert not LG._proven_run_end(f, end, "T1", kept_beat=kept)
+    assert LG._kept_beat(SimpleNamespace(lease=SimpleNamespace(renewed_at=5.0))) == 0.0
