@@ -1,0 +1,49 @@
+"""Regression for B1d0b9c62f6: a lane tree must not introduce a third agent identity."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ddflow.config import Config
+from ddflow.infra.log import EventLog
+from ddflow.services import identity as ID
+from ddflow.services import leases as L
+
+
+def _collision(repo: Path, cfg: Config) -> tuple[Path, Path]:
+    log = EventLog(repo, "fixture")
+    log.append("phase.added", "P", {"title": "Identity fixtures"})
+    trees: list[Path] = []
+    for index, name in enumerate(("first-tree", "second-tree"), start=1):
+        item = f"T{index}"
+        tree = repo.parent / name
+        tree.mkdir()
+        trees.append(tree)
+        log.append("task.added", item, {"parent": "P", "title": item})
+        L.acquire(
+            log,
+            cfg,
+            item,
+            holder="implementer",
+            worktree=str(tree),
+            branch=f"ddflow/{item}",
+            globs=[f"src/{name}.py"],
+        )
+    return trees[0], trees[1]
+
+
+def test_each_tree_derives_its_claim_holder_even_when_two_lanes_share_a_name(repo):
+    """Two explicit `implementer` claims share one name; their trees must not derive two more.
+
+    Before B1d0b9c62f6 was fixed, resolving inside either tree ignored its live lease and
+    produced a host/tree/clone id instead. Hook tools then looked outside `implementer`'s
+    leases and refused the caller with "no live lease".
+    """
+    cfg = Config.load(repo)
+    first, second = _collision(repo, cfg)
+
+    first_id = ID.resolve(first, cfg)
+    second_id = ID.resolve(second, cfg)
+
+    assert first_id.id == second_id.id == "implementer"
+    assert first_id.source == second_id.source == "tree"
