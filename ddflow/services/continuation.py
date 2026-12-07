@@ -132,11 +132,8 @@ _BLOCKERS = {"item.paused": "paused", "item.blocked": "blocked", "lane.parked": 
 _ENDED = {"item.completed": "completed", "item.abandoned": "abandoned"}
 
 
-def lane_scope(events: Sequence[Event], agent: str) -> tuple[str, str]:
-    """(the item a ddflow-launched lane ``agent`` is scoped to, its recorded blocker), both "" for
-    an agent ddflow did not launch (a user-run session). The launch record is the `lane.launched`
-    audit note the launcher writes; the blocker is the newest pause/block/park record of that item
-    after the launch, or "completed" once the item has ended."""
+def _launch_of(events: Sequence[Event], agent: str) -> tuple[str, int]:
+    """(the item, the index) of ``agent``'s newest `lane.launched` note, ("", -1) when none."""
     scope, at = "", -1
     for i, ev in enumerate(events):
         if ev.kind != "session.note" or ev.data.get("source") != "lane-launch":
@@ -150,6 +147,15 @@ def lane_scope(events: Sequence[Event], agent: str) -> tuple[str, str]:
             continue
         if who == agent:
             scope, at = str(ev.data.get("item") or ev.subject or ""), i
+    return scope, at
+
+
+def lane_scope(events: Sequence[Event], agent: str) -> tuple[str, str]:
+    """(the item a ddflow-launched lane ``agent`` is scoped to, its recorded blocker), both "" for
+    an agent ddflow did not launch (a user-run session). The launch record is the `lane.launched`
+    audit note the launcher writes; the blocker is the newest pause/block/park record of that item
+    after the launch, or "completed" once the item has ended."""
+    scope, at = _launch_of(events, agent)
     if not scope:
         return "", ""
     blocked = ""
@@ -166,6 +172,17 @@ def lane_scope(events: Sequence[Event], agent: str) -> tuple[str, str]:
         ):
             blocked = ""
     return scope, blocked
+
+
+def _narrow(
+    events: Sequence[Event], agent: str, held: tuple[str, ...], ready: tuple[str, ...]
+) -> tuple[str, str, tuple[str, ...], tuple[str, ...]]:
+    """(scope, blocker, held, ready): a managed lane is scoped to its one item (B15de17e5f4), so
+    nothing else is held for it or offered; any other agent passes through unchanged."""
+    scope, blocked = lane_scope(events, agent)
+    if not scope:
+        return "", "", held, ready
+    return scope, blocked, tuple(i for i in held if i == scope), ()
 
 
 def _held(st: Any, cfg: Config, agent: str) -> tuple[str, ...]:
@@ -261,10 +278,7 @@ def gather(
             and not st.items[k].terminal
         },
     )
-    scope, blocked = lane_scope(events, agent)
-    if scope:  # a managed lane is scoped to its one item (B15de17e5f4): nothing else is offered
-        ready = ()
-        held = tuple(i for i in held if i == scope)
+    scope, blocked, held, ready = _narrow(events, agent, held, ready)
     parked: tuple[str, ...] = ()
     if cap > 0:
         parked = tuple(i for i in ready if session.offers.get(i, 0) >= cap)
