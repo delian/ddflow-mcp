@@ -89,3 +89,4 @@
 {"agent":"impl-update-globs","data":{"gate":"unit_tests"},"id":"e5f85b52063249d538b9f5ce6","kind":"gate.started","lamport":306219,"schema":1,"subject":"fix-B-update-add-globs-slow","ts":"2026-12-07T23:02:21.274735Z"}
 {"agent":"impl-update-globs","data":{"at":1796685456.8178365,"holder":"impl-update-globs"},"id":"e8d95ae1df9dd9ae744d36333","kind":"lease.renewed","lamport":306256,"schema":1,"subject":"fix-B-update-add-globs-slow","ts":"2026-12-07T23:17:37.344414Z"}
 {"agent":"impl-update-globs","data":{"at":1796686364.998561,"holder":"impl-update-globs"},"id":"eb22f84024451bdbb238548e6","kind":"lease.renewed","lamport":306330,"schema":1,"subject":"fix-B-update-add-globs-slow","ts":"2026-12-07T23:32:45.262598Z"}
+{"agent":"impl-update-globs","data":{"at":1796687303.4463108,"holder":"impl-update-globs"},"id":"ecd47299725f19168a1f04fd2","kind":"lease.renewed","lamport":306385,"schema":1,"subject":"fix-B-update-add-globs-slow","ts":"2026-12-07T23:48:23.823251Z"}
