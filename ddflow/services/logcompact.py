@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.digest import content_digest
 from ..core.events import Event
 from ..core.model import fold
@@ -150,7 +151,7 @@ def report(
     """The dry run: what `apply` would do, and (with ``verify``) proof that the lease state of
     the compacted log equals the original's. Writes nothing."""
     events = log.read_all()
-    p = plan(events, _iso_cutoff(time.time() if now is None else now, older_than_s))
+    p = plan(events, _iso_cutoff(CLOCK.wall() if now is None else now, older_than_s))
     out: dict[str, Any] = {
         "events": p.events,
         "renewals": p.renewals,
@@ -177,7 +178,7 @@ def apply(
     log: EventLog, *, older_than_s: float = DEFAULT_OLDER_THAN_S, now: float | None = None
 ) -> dict[str, Any]:
     """Compact the log under the append lock. Refuses unless the lease state is proven equal."""
-    now = time.time() if now is None else now
+    now = CLOCK.wall() if now is None else now
     with log.transaction():
         events = log.read_all()
         p = plan(events, _iso_cutoff(now, older_than_s))
