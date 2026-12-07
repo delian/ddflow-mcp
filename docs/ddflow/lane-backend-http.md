@@ -34,6 +34,9 @@ never leaves the address the operator configured.
 
 A children reply is read strictly: every row must be an object with a plain non-empty id, else the verb
 fails (`stop`, `unblock` and `status` never report "Aborted 0" for a list they could not read).
+An abort is confirmed only by a JSON `true` response body: `false`, non-boolean JSON and malformed replies
+are failures for that session, while successful aborts of the remaining ids continue. A `stop` or `unblock`
+with no confirmed aborts, failures or child-list truncation has nothing to do (exit 2).
 
 ## Ports and adapters
 
