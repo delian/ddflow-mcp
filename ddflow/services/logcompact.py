@@ -184,16 +184,17 @@ def report(
 def _compacted_state(
     before: dict[str, list[str]], rewritten: dict[str, list[str]]
 ) -> dict[str, str]:
-    """The lease state of the exact rewritten text, including unchanged shards."""
-    events = []
+    """The exact rewritten text, with reader-compatible event-id de-duplication."""
+    events: dict[str, Event] = {}
     for lines in {**before, **rewritten}.values():
         for raw in lines:
             try:
-                events.append(Event.from_json(raw))
+                event = Event.from_json(raw)
+                events[event.id or event.compute_id()] = event
             except (ValueError, TypeError, AttributeError, KeyError):
                 continue  # opaque, non-event lines are retained as data, as the reader does
-    events.sort(key=lambda event: (event.lamport, event.agent, event.id or event.compute_id()))
-    return lease_state(events)
+    unique = sorted(events.values(), key=lambda e: (e.lamport, e.agent, e.id or e.compute_id()))
+    return lease_state(unique)
 
 
 def _rewrites(
@@ -238,19 +239,18 @@ def _rewrites(
 def apply(
     log: EventLog, *, older_than_s: float = DEFAULT_OLDER_THAN_S, now: float | None = None
 ) -> dict[str, Any]:
-    """Plan and read shards outside the append lock. Inside it, check for concurrent changes,
-    build the replacement shard text, and fold it BEFORE any archive or shard write. Refuses
-    unless the emitted records preserve every lease, contest and displaced claim."""
+    """Plan outside the append lock. Inside it check for concurrent changes, read current
+    shards, and fold the exact replacement text BEFORE any archive or shard write."""
     now = CLOCK.wall() if now is None else now
     mark = log.mark(clock=False)
     events = log.read_all()
     p = plan(events, _iso_cutoff(now, older_than_s))
     if not p.drop:
         return {"dropped": 0, "archive": ""}
-    lines = _shard_lines(log)
     with log.transaction():
         if log.mark(clock=False) != mark:
             raise RuntimeError("the log changed while the compaction was planned; run it again")
+        lines = _shard_lines(log)
         stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
         rel = f"{ARCHIVE_DIR}/{ARCHIVE_PREFIX}{stamp}.jsonl"
         n = 1

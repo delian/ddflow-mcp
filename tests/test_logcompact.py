@@ -34,7 +34,9 @@ def test_compacted_log_folds_to_the_same_lease_state(tmp_path, seed):
     p = C.plan(events, "9999")  # everything counts as old
     assert p.dropped > 100
     before = C.lease_state(events)
-    assert C._compacted_state(events, p) == before
+    lines = C._shard_lines(log)
+    _, rewritten = C._rewrites(lines, events, p, "")
+    assert C._compacted_state(lines, rewritten) == before
     # and the whole item state, not only the lease fields
     kept = [
         C.summary_of(e, 1, 0.0, "", "") if (e.id or e.compute_id()) in p.summarize else e
@@ -543,3 +545,94 @@ def test_an_unreadable_archive_header_is_not_an_absent_archive(tmp_path, monkeyp
             assert "sequence" in str(exc)
         else:
             raise AssertionError("an unreadable archive header was treated as no later archive")
+
+
+def test_compacted_log_reader_deduplicates_shard_copies(tmp_path):
+    log = _log(tmp_path, 20, 1)
+    acquisition = next(event for event in log.read_all() if event.kind == "lease.acquired")
+    shard = log.shards()[0]
+    (shard.parent / "late-copy.jsonl").write_text(acquisition.to_json() + "\n")
+    before = _shards(tmp_path)
+
+    assert C.report(log, older_than_s=-1e12, now=NOW)["lease_state_equal"] is True
+    out = C.apply(log, older_than_s=-1e12, now=NOW)
+    assert out["dropped"] > 0
+    C.restore(EventLog(tmp_path), tmp_path / out["archive"])
+    assert _shards(tmp_path) == before
+
+
+def test_apply_reads_current_shards_inside_the_log_transaction(tmp_path, monkeypatch):
+    log = _log(tmp_path, 20, 1)
+    shards = list(log.shards())
+    assert len(shards) == 1
+    shard = shards[0]
+    original_bytes = shard.read_bytes()
+    real_transaction = log.transaction
+    real_reader = C._shard_lines
+    waiting = threading.Event()
+    proceed = threading.Event()
+    locked = threading.Event()
+    seen_during_lock = []
+
+    def reader(current_log):
+        if current_log is log:
+            seen_during_lock.append(locked.is_set())
+        return real_reader(current_log)
+
+    monkeypatch.setattr(C, "_shard_lines", reader)
+
+    result = []
+
+    def compact_waiting_caller():
+        try:
+            result.append(C.apply(log, older_than_s=-1e12, now=NOW))
+        except Exception as exc:  # preserve the thread's failure rather than hiding it
+            result.append(exc)
+
+    @contextlib.contextmanager
+    def before_lock():
+        waiting.set()
+        assert proceed.wait(timeout=5), "the test never released apply"
+        with real_transaction():
+            locked.set()
+            yield
+
+    monkeypatch.setattr(log, "transaction", before_lock)
+    worker = threading.Thread(target=compact_waiting_caller)
+    worker.start()
+    try:
+        assert waiting.wait(timeout=5), "apply never approached its transaction"
+        C.apply(EventLog(tmp_path), older_than_s=-1e12, now=NOW)
+        remainder = len(original_bytes) - len(shard.read_bytes())
+        assert remainder > 0, "the interleaved compaction did not shrink the shard"
+        recent = list(log.read_all())[-1]
+
+        def padding_event(text):
+            return C.Event(
+                "opaque",
+                "interleaved-pad-7db9",
+                {"note": text},
+                recent.agent,
+                recent.lamport + 1,
+                recent.ts,
+                "",
+                recent.schema,
+            )
+
+        padding = remainder - len(C._encode([padding_event("").to_json()]).encode("utf-8"))
+        assert padding >= 0, "the balancing append needs a smaller event representation"
+        event = padding_event("x" * padding)
+        with EventLog(tmp_path).transaction():
+            lines = real_reader(EventLog(tmp_path))
+            C.fsio.atomic_write(shard, C._encode([*lines[shard.name], event.to_json()]))
+        assert len(shard.read_bytes()) == len(original_bytes), (
+            "the append did not restore the original size"
+        )
+    finally:
+        proceed.set()
+        worker.join(timeout=5)
+    assert not worker.is_alive(), "apply stayed blocked after the test released it"
+    if isinstance(result[0], Exception):
+        raise result[0]
+    assert seen_during_lock == [True], seen_during_lock
+    assert "interleaved-pad-7db9" in shard.read_text()
