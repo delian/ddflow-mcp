@@ -389,12 +389,8 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
             "event log not committed: git could not list .ddflow/blobs, or a shard was unreadable"
         )
     named_loose, orphans = split  # only the NAMED half is ever taken
-    if only is not None:  # a blob goes with the shard that names it, and only if that is taken
-        theirs = set()
-        for rel, data in taken.items():
-            if rel.endswith(".jsonl"):
-                theirs.update(m.decode() for m in _NAMED.findall(data))
-        named_loose = [rel for rel in named_loose if Path(rel).stem in theirs]
+    if only is not None:
+        named_loose = _of_taken(named_loose, taken)
     for rel in named_loose:
         try:
             taken[rel] = (repo / rel).read_bytes()
@@ -427,6 +423,16 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
     except (KeyError, IndexError, ValueError):
         message = f"events: {reason}"
     return None, message, taken, skipped
+
+
+def _of_taken(loose: list[str], taken: dict[str, bytes]) -> list[str]:
+    """The loose blobs a TAKEN shard names: a blob goes with the shard that names it, so one
+    only another lane's (left) shard names waits for that lane's door."""
+    theirs: set[str] = set()
+    for rel, data in taken.items():
+        if rel.endswith(".jsonl"):
+            theirs.update(m.decode() for m in _NAMED.findall(data))
+    return [rel for rel in loose if Path(rel).stem in theirs]
 
 
 def _private_index(
