@@ -54,3 +54,37 @@ def test_the_fallback_reports_a_missing_parent_as_it_is_not_as_an_existing_path(
     with pytest.raises(OSError) as caught:
         FS.new_private_dir(tmp_path / "FileExistsError" / "capture", 0o700)
     assert not isinstance(caught.value, FileExistsError)
+
+
+def test_the_fallback_accepts_an_inherited_setgid_bit(tmp_path, monkeypatch):
+    """B32afc98ea2: an inherited group bit must not hide owner-readable mode 0700."""
+    for option in ("O_PATH", "O_EXEC", "O_SEARCH"):
+        monkeypatch.delattr(os, option, raising=False)
+    parent = tmp_path / "group-shared"
+    parent.mkdir()
+    parent.chmod(0o2700)
+    target = parent / "capture"
+    FS.new_private_dir(target, 0o700)
+    assert target.stat().st_mode & 0o2000, "the fixture did not inherit setgid"
+    assert target.stat().st_mode & 0o777 == 0o700
+
+
+def test_the_fallback_ignores_startup_noise_and_reads_the_identity_line(tmp_path, monkeypatch):
+    """B32afc98ea2: startup output is isolated and only the final stdout line is identity data."""
+    for option in ("O_PATH", "O_EXEC", "O_SEARCH"):
+        monkeypatch.delattr(os, option, raising=False)
+    startup = tmp_path / "startup"
+    startup.mkdir()
+    (startup / "sitecustomize.py").write_text("print('STARTUP BANNER')\n")
+    monkeypatch.setenv("PYTHONPATH", str(startup))
+    real_run = P.run
+
+    def add_output(*args, **kwargs):
+        made = real_run(*args, **kwargs)
+        made.stdout = "EXTRA STDOUT\n" + made.stdout
+        return made
+
+    monkeypatch.setattr(P, "run", add_output)
+    target = tmp_path / "capture"
+    FS.new_private_dir(target, 0o700)
+    assert target.stat().st_mode & 0o777 == 0o700
