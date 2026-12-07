@@ -504,6 +504,37 @@ def test_conflicting_pause_flags_are_rejected_without_mcp_pause(repo):
     assert not [event for event in EventLog(repo).read_all() if event.kind == "dispatch.paused"]
 
 
+def test_valid_large_shard_bootstrap_never_hashes_under_lock(repo, monkeypatch):
+    from ddflow.adapters import fs_structures
+    from ddflow.api import dispatch as api
+    from ddflow.infra.log import EventLog
+
+    log = EventLog(repo, "controller")
+    log.append("session.note", "worker", {"note": "x" * ((1 << 20) + 4096)})
+    log.append("dispatch.paused", "dispatch", {"paused": True, "controller": "controller"})
+
+    def unexpected_hash(*args, **kwargs):
+        raise AssertionError("large shard must not be hashed under the append lock")
+
+    monkeypatch.setattr(fs_structures, "digest_regular_file_nofollow", unexpected_hash)
+    assert api._rebuild_index(log) is True
+    resumed = api.dispatch(repo, pause=False, agent="controller", briefs=False)
+    assert resumed.exit == 0, resumed.reason
+    assert resumed.data["state"] != "paused"
+    tick = api.dispatch(repo, mode="tick", agent="controller", briefs=False)
+    assert tick.exit == 0, tick.reason
+    cursor = api.dispatch(
+        repo,
+        mode="tick",
+        agent="controller",
+        briefs=False,
+        since=tick.data["fingerprint"],
+    )
+    assert cursor.exit == 0
+    assert cursor.data["unchanged"] is True
+    assert cursor.data["actions"] == []
+
+
 def test_operator_routes_are_unique_shell_quoted_and_admission_safe(cfg):
     import shlex
 

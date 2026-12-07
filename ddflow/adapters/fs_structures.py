@@ -130,14 +130,16 @@ def digest_regular_file_nofollow(path: Path | str, *, upto: int) -> str | None:
 def regular_file_token_nofollow(
     path: Path | str, *, upto: int | None = None
 ) -> tuple[int | str, ...] | None:
-    """Return regular-file identity, digesting complete files only within ``upto``.
+    """Return regular-file identity, with bounded exact hashing when requested.
 
-    Metadata is cheap; mtime/ctime granularity alone cannot distinguish same-size
-    rewrites. Callers enforcing proof revalidation can pass their configured artifact
-    budget to bind the exact complete content instead of relying on timestamps.
+    Small complete files include a digest. Larger valid shards never force an
+    unbounded hash/read under the append lock: proof preparation and cold rebuild
+    use metadata and validate their bounded hash-chains outside that lock instead.
     """
     from .fs import _safe_parent, _verify_parent
 
+    if upto is not None and (type(upto) is not int or upto < 0):
+        return None
     try:
         dfd, name, identity = _safe_parent(path, make=False)
         try:
@@ -149,9 +151,7 @@ def regular_file_token_nofollow(
             _verify_parent(path, identity)
             if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
                 return None
-            if upto is not None:
-                if opened.st_size > upto:
-                    return None
+            if upto is not None and opened.st_size <= upto:
                 digest = digest_regular_file_nofollow(path, upto=opened.st_size)
                 if digest is None:
                     return None
