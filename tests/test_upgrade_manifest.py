@@ -65,9 +65,7 @@ def test_the_failure_hint_never_recommends_the_destructive_backfill(monkeypatch)
         assert "knob_added" in msg and "fragment" in msg, msg  # the safe remedy itself
         # every mention of `backfill` must be the prohibition itself, never advice to run it
         assert "do not run" in msg.lower(), msg
-        stripped = re.sub(
-            r"do not run `[^`]*backfill`", "", msg, flags=re.IGNORECASE
-        )
+        stripped = re.sub(r"do not run `[^`]*backfill`", "", msg, flags=re.IGNORECASE)
         assert not re.search("backfill", stripped, flags=re.IGNORECASE), stripped
 
 
