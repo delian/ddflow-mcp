@@ -38,9 +38,9 @@ def test_verified_checkpoint_rebases_proof_before_bounded_finalization(repo, mon
     windows = []
     real_read = pause._appended_events
 
-    def observe(path, offset, size):
+    def observe(path, offset, size, *, limit=pause._PENDING_MAX_BYTES):
         windows.append((path, offset, size))
-        return real_read(path, offset, size)
+        return real_read(path, offset, size, limit=limit)
 
     monkeypatch.setattr(pause, "_appended_events", observe)
     with log.transaction() as value:
