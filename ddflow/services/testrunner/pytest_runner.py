@@ -371,7 +371,7 @@ class PytestRunner:
         last = next((ln for ln in reversed(text.splitlines()) if ln.strip()), "")
         if re.match(
             r"^\W*no tests ran(?:, \d+ [A-Za-z]+)* in [\d.]+s"
-            r"(?:\s+\(\d+:\d{2}:\d{2}\))?\W*$",
+            r"(?:\s+\(\d+:\d{2}:\d{2}\))?\s*=*\s*$",
             last,
         ):  # the whole summary line, not a test's own output
             return True
