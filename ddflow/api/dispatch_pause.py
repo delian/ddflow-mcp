@@ -688,7 +688,12 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
         if not _quarantine_stale_done(log, tools, expected_fingerprint):
             raise ValueError("stale done marker could not be quarantined")
     repo = log.root
-    for fingerprint, audit in audits.items():
+    selected = (
+        audits.items()
+        if expected_fingerprint is None
+        else ((expected_fingerprint, audits.get(expected_fingerprint)),)
+    )
+    for fingerprint, audit in selected:
         if audit is None:
             continue
         _pending, done = tools["tick_paths"](repo, fingerprint)
@@ -742,12 +747,26 @@ def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -
         # Bind both observations to the exact bytes parsed above before taking the lock.
         if tokens is None or not isinstance(proof, dict) or proof.get("digests") != digests:
             continue
-        with log.transaction():
-            if tokens != _pause_file_tokens(log, marks):
-                continue
-            if before != _shard_mark(log):
-                continue
-            return _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerprint)
+        if not audits or expected_fingerprint is not None:
+            with log.transaction():
+                if tokens != _pause_file_tokens(log, marks):
+                    continue
+                if before != _shard_mark(log):
+                    continue
+                return _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerprint)
+        # Historical artifacts retain their own reservations and audits, but append
+        # lock tenure is bounded per fingerprint rather than the entire history.
+        for fingerprint, audit in audits.items():
+            with log.transaction():
+                if tokens != _pause_file_tokens(log, marks):
+                    break
+                if before != _shard_mark(log):
+                    break
+                selected = {fingerprint: audit}
+                _publish_rebuild(
+                    log, events, marks, proof, selected, tools, expected_fingerprint
+                )
+    return ACT.is_paused(events)
     # Continued concurrent movement is an explicit recoverable gap, not permission to
     # hold every writer behind another full-history checkpoint construction.
     return None

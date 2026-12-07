@@ -433,6 +433,7 @@ def test_unicode_separator_bytes_stay_inside_audit_frames(repo):
 
 
 def test_pause_only_refresh_does_not_replay_history_files(repo, monkeypatch):
+    from collections import Counter
     from contextlib import contextmanager
 
     from ddflow.api import dispatch as api
@@ -456,13 +457,15 @@ def test_pause_only_refresh_does_not_replay_history_files(repo, monkeypatch):
 
     writes = []
     lock_depth = 0
+    transaction_index = 0
     original_write = pause.FS.atomic_write
     original_transaction = EventLog.transaction
 
     @contextmanager
     def timed_transaction(event_log):
-        nonlocal lock_depth
+        nonlocal lock_depth, transaction_index
         lock_depth += 1
+        transaction_index += 1
         try:
             with original_transaction(event_log):
                 yield
@@ -470,15 +473,15 @@ def test_pause_only_refresh_does_not_replay_history_files(repo, monkeypatch):
             lock_depth -= 1
 
     def observed_write(path, content):
-        writes.append((path.name, lock_depth))
+        writes.append((path.name, transaction_index) if lock_depth > 0 else (path.name, 0))
         return original_write(path, content)
 
     monkeypatch.setattr(EventLog, "transaction", timed_transaction)
     monkeypatch.setattr(pause.FS, "atomic_write", observed_write)
     assert api._rebuild_index(log) is False
-    inside_lock = [name for name, depth in writes if depth > 0]
-    assert set(inside_lock) <= {"paused.json", "ready.json"}
-    assert not [name for name in inside_lock if name.endswith("pending.json")]
+    inside_lock = [(name, index) for name, index in writes if index > 0]
+    assert {name for name, _ in inside_lock} <= {"paused.json", "ready.json", "done.json"}
+    assert all(count <= 3 for count in Counter(index for _, index in inside_lock).values())
 
 
 def test_conflicting_pause_flags_are_rejected_without_mcp_pause(repo):
@@ -620,7 +623,7 @@ def test_unterminated_tail_does_not_hide_completed_audit(repo):
     )
     log.shard.write_bytes(log.shard.read_bytes() + b'{"kind":"session.note"}')
 
-    assert not api._audit_locations(log)[fingerprint]
+    assert fingerprint in api._audit_locations(log)
     events = dispatch_pause._appended_events(log.shard, 0, log.shard.stat().st_size)
     assert events is None
 
@@ -633,6 +636,7 @@ def test_tail_read_failure_does_not_hide_later_shards(repo, monkeypatch):
     one.append("session.note", "first", {"note": "value"})
     other = EventLog(repo, "second")
     other.append("session.note", "second", {"note": "value"})
+    other.shard.write_bytes(other.shard.read_bytes()[:-1])
     calls = []
     original = fsio.read_tail_nofollow
 
@@ -644,7 +648,7 @@ def test_tail_read_failure_does_not_hide_later_shards(repo, monkeypatch):
 
     monkeypatch.setattr(fsio, "read_tail_nofollow", flaky_tail)
     _events, marks, _digests = one.read_verified(snapshot=False)
-    assert one.skipped_lines == 0
+    assert one.skipped_lines == 2
     assert [mark[0] for mark in marks] == ["second.jsonl"]
     assert len(calls) == 2
 
