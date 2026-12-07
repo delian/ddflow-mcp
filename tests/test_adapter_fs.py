@@ -156,12 +156,12 @@ def test_prefix_digest_is_bounded_nofollow_and_rejects_short_reads(tmp_path):
 def test_regular_file_token_rejects_special_files_and_observes_rewrites(tmp_path):
     target = tmp_path / 'quote "-\N{ROCKET}.jsonl'
     target.write_bytes(b"false")
-    before = F.regular_file_token_nofollow(target)
+    before = F.regular_file_token_nofollow(target, upto=64)
     assert before is not None
-    assert F.regular_file_token_nofollow(target) == before
-    assert fsio.regular_file_token_nofollow(target) == before
+    assert F.regular_file_token_nofollow(target, upto=64) == before
+    assert fsio.regular_file_token_nofollow(target, upto=64) == before
     target.write_bytes(b"true ")
-    assert F.regular_file_token_nofollow(target) != before
+    assert F.regular_file_token_nofollow(target, upto=64) != before
     assert F.regular_file_token_nofollow(tmp_path / "missing") is None
     assert F.regular_file_token_nofollow(tmp_path) is None
 

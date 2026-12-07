@@ -225,7 +225,7 @@ def _pause_file_tokens(log, mark: Any) -> dict[str, tuple[int, ...]] | None:
     tokens = {}
     try:
         for name, _size, _high in mark:
-            token = FS.regular_file_token_nofollow(_shard_file(log, name))
+            token = FS.regular_file_token_nofollow(_shard_file(log, name), upto=_audit_limit(log))
             if token is None:
                 return None
             tokens[name] = token
@@ -679,23 +679,21 @@ def _read_audit_window(log, window: tuple[Path, int, int, int], reader=None) -> 
     return data[:size]
 
 
-def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerprint=None) -> bool:
-    """Publish bounded pause/ready state and at most the selected tick's artifacts.
+def _publish_rebuild(
+    log, events, marks, proof, audits, tools, expected_fingerprint=None, *, publish_index=True
+) -> bool:
+    """Rebuild exact derived artifacts, keeping append-lock publication minimal.
 
-    For a pause-only (no selected fingerprint) refresh, historical pending/done files
-    are left for their own ticks, not recursively rewritten under this append lock.
+    Historical pending/done reconstruction happens before this snapshot's append lock.
+    Only the final pause/ready index may be published while ``publish_index`` is true.
     """
     if log.skipped_lines:
         raise ValueError("cold rebuild cannot publish an incomplete parsed log")
-    if expected_fingerprint is not None and expected_fingerprint not in audits:
+    if not publish_index and expected_fingerprint is not None and expected_fingerprint not in audits:
         if not _quarantine_stale_done(log, tools, expected_fingerprint):
             raise ValueError("stale done marker could not be quarantined")
     repo = log.root
-    selected = (
-        ()
-        if expected_fingerprint is None
-        else ((expected_fingerprint, audits.get(expected_fingerprint)),)
-    )
+    selected = audits.items() if not publish_index else ()
     for fingerprint, audit in selected:
         if audit is None:
             continue
@@ -723,19 +721,20 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
         if _pending.exists():
             tools["delete_if_same"](_pending, reservation_digest)
     paused = ACT.is_paused(events)
-    tools["write_pause"](
-        repo,
-        log,
-        paused,
-        "migrated",
-        mark=marks,
-        checkpoint={"mark": marks, "proof": proof},
-        transition=_pause_transition(events),
-    )
-    FS.atomic_write(
-        _index_dir(repo) / "ready.json",
-        _encode_marker(log, {"schema": "dispatch-index@1", "covered": len(events)}),
-    )
+    if publish_index:
+        tools["write_pause"](
+            repo,
+            log,
+            paused,
+            "migrated",
+            mark=marks,
+            checkpoint={"mark": marks, "proof": proof},
+            transition=_pause_transition(events),
+        )
+        FS.atomic_write(
+            _index_dir(repo) / "ready.json",
+            _encode_marker(log, {"schema": "dispatch-index@1", "covered": len(events)}),
+        )
     return paused
 
 
@@ -744,12 +743,15 @@ def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -
     for _ in range(2):
         before = _shard_mark(log)
         events, marks, digests = log.read_verified(snapshot=False)
-        audits = tools["audit_locations"](log) if expected_fingerprint is not None else {}
+        audits = tools["audit_locations"](log)
         tokens = _pause_file_tokens(log, marks)
         proof = tools["pause_proof"](log, marks)
         # Bind both observations to the exact bytes parsed above before taking the lock.
         if tokens is None or not isinstance(proof, dict) or proof.get("digests") != digests:
             continue
+        _publish_rebuild(
+            log, events, marks, proof, audits, tools, expected_fingerprint, publish_index=False
+        )
         with log.transaction():
             if tokens != _pause_file_tokens(log, marks):
                 continue

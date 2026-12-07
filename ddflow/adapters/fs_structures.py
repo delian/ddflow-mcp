@@ -127,11 +127,14 @@ def digest_regular_file_nofollow(path: Path | str, *, upto: int) -> str | None:
         return None
 
 
-def regular_file_token_nofollow(path: Path | str) -> tuple[int, ...] | None:
-    """Return a cheap regular-file identity token, never following a substituted link.
+def regular_file_token_nofollow(
+    path: Path | str, *, upto: int | None = None
+) -> tuple[int | str, ...] | None:
+    """Return regular-file identity, digesting complete files only within ``upto``.
 
-    ``dev/inode/mode/size/mtime_ns/ctime_ns`` detects replacement and in-place rewrites
-    during optimistic publication. Content binding still belongs to the prefix digest.
+    Metadata is cheap; mtime/ctime granularity alone cannot distinguish same-size
+    rewrites. Callers enforcing proof revalidation can pass their configured artifact
+    budget to bind the exact complete content instead of relying on timestamps.
     """
     from .fs import _safe_parent, _verify_parent
 
@@ -146,6 +149,13 @@ def regular_file_token_nofollow(path: Path | str) -> tuple[int, ...] | None:
             _verify_parent(path, identity)
             if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
                 return None
+            if upto is not None:
+                if opened.st_size > upto:
+                    return None
+                digest = digest_regular_file_nofollow(path, upto=opened.st_size)
+                if digest is None:
+                    return None
+                return (opened.st_dev, opened.st_ino, opened.st_mode, opened.st_size, digest)
             return (
                 opened.st_dev,
                 opened.st_ino,

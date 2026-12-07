@@ -464,6 +464,30 @@ def test_pause_only_refresh_does_not_replay_history_files(repo, monkeypatch):
     assert not [name for name in writes if name.endswith("pending.json")]
 
 
+def test_conflicting_pause_flags_are_rejected_without_mcp_pause(repo):
+    import json
+
+    from conftest import run_cli
+
+    from ddflow.infra.log import EventLog
+    from ddflow.surfaces.mcp import Server
+
+    assert run_cli(repo, "init")[0] == 0
+    code, out, err = run_cli(repo, "dispatch", "--pause", "--resume", agent="controller")
+    assert code == 3
+    assert "Choose either pause or resume" in out + err
+    response = Server(repo, agent="controller").handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "ddflow_view", "arguments": {"action": "dispatch"}},
+        }
+    )
+    assert json.loads(response["result"]["content"][0]["text"])["state"] != "paused"
+    assert not [event for event in EventLog(repo).read_all() if event.kind == "dispatch.paused"]
+
+
 def test_operator_routes_are_unique_shell_quoted_and_admission_safe(cfg):
     import shlex
 

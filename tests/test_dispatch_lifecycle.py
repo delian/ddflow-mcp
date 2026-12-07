@@ -200,18 +200,6 @@ def test_conflicting_pause_flags_do_not_record_a_transition(repo):
     assert plain_code == 0, plain_out + plain_err
     assert json.loads(plain_out)["state"] != "paused"
 
-    from ddflow.surfaces.mcp import Server
-
-    response = Server(repo, agent="controller").handle(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "tools/call",
-            "params": {"name": "ddflow_view", "arguments": {"action": "dispatch"}},
-        }
-    )
-    assert json.loads(response["result"]["content"][0]["text"])["state"] != "paused"
-
 
 def test_descriptor_capabilities_drive_generic_send_fallback(cfg):
     from ddflow.services.dispatch.actions import harness_capabilities
