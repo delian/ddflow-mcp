@@ -30,6 +30,8 @@ def _progress(reviewer: str = "fake") -> tuple[_Progress, list[str]]:
         (("", f"{TRUNCATED} spent 4096 reasoning tokens"), "truncated"),
         (("", "HTTP 429 rate limit exceeded"), "quota"),
         (("", f"{DID_NOT_CONVERGE} command timed out after 60s"), "timeout"),
+        (("", f"{DID_NOT_CONVERGE} HTTP 429 rate limit exceeded"), "quota"),
+        (("", None), "NOT reviewed"),
         ((GOOD, ""), "reviewed"),
         (("", "connection refused"), "NOT reviewed"),
     ],

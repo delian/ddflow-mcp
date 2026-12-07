@@ -288,10 +288,10 @@ class _Progress:
         plain "NOT reviewed"."""
         if err.startswith(TRUNCATED):
             return "truncated"
+        if classify_exhaustion(err):  # the account wall is the cause even behind a prefix
+            return "quota"
         if err.startswith(DID_NOT_CONVERGE) or "timed out" in err:
             return "timeout"
-        if classify_exhaustion(err):
-            return "quota"
         return "NOT reviewed"
 
     def settled(self, i: int, got: tuple[str, str], how: str = "") -> None:
