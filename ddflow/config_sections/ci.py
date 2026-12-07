@@ -24,6 +24,12 @@ CI_DETAIL_LINES_RANGE = (0, 10_000)
 CI_DETAIL_CHARS_RANGE = (0, 100_000)
 CI_DETAIL_TESTS_RANGE = (0, 1_000)
 CI_DETAILS_MARKER_RANGE = (0, 50_000_000)
+#: The bounds of the caps on the failure tails and failed ids a gate keeps (`max_failed_tests`,
+#: `max_tails`, `tail_lines`, `line_chars`).
+CI_MAX_FAILED_RANGE = (1, 100_000)
+CI_MAX_TAILS_RANGE = (0, 10_000)
+CI_TAIL_LINES_RANGE = (1, 10_000)
+CI_LINE_CHARS_RANGE = (1, 100_000)
 #: `[ci].keep_log`'s values.
 CI_KEEP_LOG_MODES = ("off", "failed", "always")
 
@@ -88,6 +94,26 @@ class CiConfig:
         200_000,
         doc="The most characters of the `ddflow-ci-details` line a `ddflow ci run` prints for the gate that records its output (default 200000, from 0 to 50000000; 0 prints none). Past it the gate keeps the cut reasons, which compare conservatively (B3747ef9738).",
         check=int_between(*CI_DETAILS_MARKER_RANGE),
+    )
+    max_failed_tests: int = knob(
+        50,
+        doc="How many failing test ids (FAILED and ERROR each) a gate lists in its evidence (default 50, from 1 to 100000); the rest are counted as `failed_tests_more`. The whole list of a run is in the gate's blob.",
+        check=int_between(*CI_MAX_FAILED_RANGE),
+    )
+    max_tails: int = knob(
+        10,
+        doc="How many failure sections' tails a gate keeps as `failure_tails` (default 10, from 0 to 10000).",
+        check=int_between(*CI_MAX_TAILS_RANGE),
+    )
+    tail_lines: int = knob(
+        12,
+        doc="How many of the last lines of each failure section are kept in its `failure_tails` entry (default 12, from 1 to 10000).",
+        check=int_between(*CI_TAIL_LINES_RANGE),
+    )
+    line_chars: int = knob(
+        240,
+        doc="How many characters of each failure-tail line, and of an ERROR's own reason, are kept (default 240, from 1 to 100000). A FAILED reason is kept whole.",
+        check=int_between(*CI_LINE_CHARS_RANGE),
     )
     workers: str = knob(
         "auto",

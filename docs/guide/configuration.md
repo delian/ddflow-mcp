@@ -107,7 +107,8 @@ queue's line; `ddflow ci log [item]` lists the newest. The merge queue keeps its
 `failed_details`, so the baseline-red check can tell an improvement from a new offender. Their caps are
 `[ci]` knobs: `detail_lines` (lines per test, default 100), `detail_chars` (the longest line, 300),
 `detail_tests` (tests per run, 10) and `details_max_chars` (the `ddflow-ci-details` line a `ddflow ci run`
-prints, 200000); 0 keeps none. A section past a cap is not kept at all, never half of it. Set them in
+prints, 200000); 0 keeps none. The failed ids and tails a gate lists have their own: `max_failed_tests`
+(50), `max_tails` (10), `tail_lines` (12) and `line_chars` (240). A section past a detail cap is not kept at all, never half of it. Set them in
 `.ddflow/config.toml` (or `.ddflow/local/config.toml` for this machine), with `ddflow config --set
 ci.detail_lines 200`, or over MCP with `ddflow_configure`.
 

@@ -95,3 +95,66 @@ def test_ci_run_prints_the_details_line_only_within_the_configured_cap(tmp_path)
         data: dict = {}
         cirun._marker_lines(data, res, _cfg(tmp_path, details_max_chars=cap))
         assert ("details_line" in data) is printed
+
+
+def _many(n: int, lines: int = 6, width: int = 5) -> str:
+    """`n` failing tests, each with a failure section of `lines` E lines of `width` chars."""
+    sections, summary = [], []
+    for i in range(n):
+        body = "\n".join(f"E       {chr(97 + j) * width}" for j in range(lines))
+        sections.append(f"___ test_n{i} ___\n\n{body}\n\nt.py:1: AssertionError\n")
+        summary.append(f"FAILED t.py::test_n{i} - AssertionError: boom {i}")
+    return (
+        "=== FAILURES ===\n"
+        + "".join(sections)
+        + "=== short test summary info ===\n"
+        + "\n".join(summary)
+        + f"\n{n} failed in 1s\n"
+    )
+
+
+def test_the_failed_test_cap_is_configurable(tmp_path):
+    out = _many(5)
+    assert len(F.failure_evidence(out)["failed_tests"]) == 5
+    ev = F.failure_evidence(out, _cfg(tmp_path, max_failed_tests=2))
+    assert ev["failed_tests"] == ["t.py::test_n0", "t.py::test_n1"]
+    assert ev["failed_tests_more"] == 3
+
+
+def test_the_tail_caps_are_configurable(tmp_path):
+    out = _many(4)
+    assert len(F.failure_evidence(out)["failure_tails"]) == 4
+    assert len(F.failure_evidence(out, _cfg(tmp_path, max_tails=1))["failure_tails"]) == 1
+    tail = F.failure_evidence(out, _cfg(tmp_path, tail_lines=2))["failure_tails"][0]["tail"]
+    assert len(tail.splitlines()) == 2
+    tail = F.failure_evidence(out, _cfg(tmp_path, line_chars=3))["failure_tails"][0]["tail"]
+    assert {len(x) for x in tail.splitlines()} == {3}
+
+
+def test_the_error_reason_is_cut_at_the_configured_line_width(tmp_path):
+    out = (
+        "=== ERRORS ===\n___ ERROR at setup of test_e ___\n\nE       " + "z" * 60 + "\n\n"
+        "=== short test summary info ===\nERROR t.py::test_e\n1 error in 1s\n"
+    )
+    assert len(F.failure_evidence(out)["errored_reasons"]["t.py::test_e"]) == 60
+    ev = F.failure_evidence(out, _cfg(tmp_path, line_chars=20))
+    assert 0 < len(ev["errored_reasons"]["t.py::test_e"]) <= 20  # the tail line, marker included
+
+
+def test_printed_details_obey_the_caps_too(tmp_path):
+    """Roborev: a marker printed by `ci run` must not bypass detail_tests / detail_lines."""
+    out = _many(3).replace("AssertionError: boom", "assert not ['a', 'b...")
+    printed = CM.details_line({f"t.py::test_n{i}": ["head", "x", "y"] for i in range(3)})
+    text = out + printed + "\n"
+    assert len(F.failure_evidence(text, _cfg(tmp_path))["failed_details"]) == 3
+    kept = F.failure_evidence(text, _cfg(tmp_path, detail_tests=1))["failed_details"]
+    assert len(kept) == 1
+    assert "failed_details" not in F.failure_evidence(text, _cfg(tmp_path, detail_tests=0))
+    kept = F.failure_evidence(text, _cfg(tmp_path, detail_lines=2))
+    assert all(len(v) <= 2 for v in kept.get("failed_details", {}).values())
+
+
+def test_the_detail_tests_cap_applies_to_sections_read_from_the_output(tmp_path):
+    out = _many(3, lines=2).replace("AssertionError: boom", "assert not ['a', 'b...")
+    assert len(F.failure_evidence(out, _cfg(tmp_path))["failed_details"]) == 3
+    assert len(F.failure_evidence(out, _cfg(tmp_path, detail_tests=1))["failed_details"]) == 1
