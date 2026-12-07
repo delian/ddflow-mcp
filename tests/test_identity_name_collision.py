@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ddflow.config import Config
-from ddflow.infra.log import EventLog
+from ddflow.infra.log import EventLog, default_agent_id
 from ddflow.services import identity as ID
 from ddflow.services import leases as L
 
@@ -57,3 +57,27 @@ def test_tree_resolution_keeps_the_optional_config_fallback(repo):
     cfg.log = None
 
     assert ID.resolve(first, cfg).id == "implementer"
+
+
+def test_tree_resolution_does_not_leak_another_holder_or_rename_an_unrelated_tree(repo):
+    """The match is the exact tree, never the project's first live holder."""
+    cfg = Config.load(repo)
+    _collision(repo, cfg)
+    other = repo.parent / "other-holder-tree"
+    other.mkdir()
+    log = EventLog(repo, "fixture")
+    log.append("task.added", "T3", {"parent": "P", "title": "Another holder"})
+    L.acquire(
+        log,
+        cfg,
+        "T3",
+        holder="other-implementer",
+        worktree=str(other),
+        branch="ddflow/T3",
+        globs=["src/other.py"],
+    )
+    unrelated = repo.parent / "unrelated-tree"
+    unrelated.mkdir()
+
+    assert ID.resolve(other, cfg) == ID.AgentId("other-implementer", "tree")
+    assert ID.resolve(unrelated, cfg) == ID.AgentId(default_agent_id(unrelated), "derived")
