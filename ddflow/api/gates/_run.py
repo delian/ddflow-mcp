@@ -159,14 +159,17 @@ def _resolve_tree(repo, it, item, gate, held, cwd, made, force):
     return None, _no_tree_reason(repo, it, item, gate, held, force)
 
 
-def _refuse_foreign_tree(repo, it, gate, cwd) -> O.Outcome | None:
+def _refuse_foreign_tree(repo, it, gdef, cwd) -> O.Outcome | None:
     """Refuse a gate that would run in a tree other than the item's own worktree (B1adf7e7178).
 
     A gate measures the item's branch whatever the caller's cwd: `item_tree` already names the
     item's worktree, so a tree that is not it (a caller's own checkout) would test another
     commit and make the item look baseline-red. Names the worktree to run from."""
-    if cwd is None or it.kind == "phase" or it.merged_sha or not it.worktree:
+    if cwd is None or gdef.cwd != "worktree" or it.kind == "phase" or not it.worktree:
+        return None  # a gate that runs in the primary on purpose is not judged here
+    if it.merged_sha:
         return None
+    gate = gdef.id
     own = W.load_path(repo, it.worktree)
     if own is None or not own.exists() or own.resolve() == Path(cwd).resolve():
         return None
@@ -195,9 +198,12 @@ def _refuse_live_twin(repo, item, gate, cwd):
     return None if twin is None else _twin_refusal(item, gate, here, twin)
 
 
-def _refuse_before_start(log, cfg, repo, st, it, gate, agent, cwd, *, synced: bool):
+def _refuse_before_start(log, cfg, repo, st, it, gate, agent, cwd, *, synced: bool, gdef):
     """What stops a gate before it starts: a live twin of the run, a sync conflict (`synced`: the
     tree is the item's own live one) or a repeated failure of the same tree; None to go on."""
+    foreign = _refuse_foreign_tree(repo, it, gdef, cwd)
+    if foreign is not None:  # (an Outcome is falsy when refused: test it against None)
+        return foreign
     twin = _refuse_live_twin(repo, it.id, gate, cwd)
     if twin is not None:
         return twin
@@ -354,8 +360,8 @@ def run(
                 evidence={"reason": reason},
                 id=item,
             )
-        refused = _refuse_foreign_tree(repo, it, gate, cwd) or _refuse_before_start(
-            log, cfg, repo, st, it, gate, agent, cwd, synced=made is None
+        refused = _refuse_before_start(
+            log, cfg, repo, st, it, gate, agent, cwd, synced=made is None, gdef=gdef
         )
         if refused is not None:  # an Outcome is falsy when it is not ok
             return refused
