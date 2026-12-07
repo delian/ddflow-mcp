@@ -461,6 +461,33 @@ def test_malformed_pause_after_cursor_is_not_unchanged(repo):
     assert not [a for a in result.data["actions"] if a["verb"] in {"recover", "resume", "refill"}]
 
 
+@pytest.mark.parametrize("matching_cursor", [False, True])
+def test_torn_pause_evidence_blocks_plan_and_matching_cursor(repo, matching_cursor):
+    from conftest import run_cli
+
+    from ddflow.api import dispatch as api
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    before = api.dispatch(repo, agent="controller", briefs=False)
+    assert before.exit == 0
+    assert any(row["verb"] == "refill" for row in before.data["actions"])
+
+    log = EventLog(repo, "controller")
+    with log.shard.open("ab") as shard:
+        shard.write(b'{"kind": "dispatch.paused", "data": {"paused": true}\n')
+    since = before.data["fingerprint"] if matching_cursor else ""
+    result = api.dispatch(repo, agent="controller", briefs=False, since=since)
+
+    assert result.exit == 2
+    assert result.data["state"] == "blocked"
+    assert result.data["unchanged"] is not True
+    assert not result.data["starts"]
+    (wait,) = result.data["actions"]
+    assert wait["verb"] == "wait" and wait["blocker"]["kind"] == "cold_dispatch_proof"
+
+
 def test_disabled_dispatch_keeps_permitted_completion_actions(repo, cfg):
     from ddflow.api import dispatch_admission as admission
     from ddflow.services import orchestrator as ORCH
