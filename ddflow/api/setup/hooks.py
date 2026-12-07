@@ -423,6 +423,10 @@ def _run_hook(
                 dry_run=dry_run,
             )
         payload = HI.normalize(plan.normalizer, event, harness, stdin)
+        # A plugin harness (kilo, opencode) launches this with no `--agent`: the lane's identity
+        # is `DDFLOW_AGENT`. Resolve it once here, as every other surface does, so a handler never
+        # judges a live lease for an anonymous "" (B2c2d789546: "lane  holds no live lease").
+        agent = agent or ID.resolve(repo, Config.load(repo)).id
         res = handler(repo, agent, payload, plan, dry_run=dry_run)
         if event in _PUSH_EVENTS:
             res = _with_changes(repo, agent, event, payload, plan, res, dry_run=dry_run)
