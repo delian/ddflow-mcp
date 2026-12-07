@@ -339,6 +339,8 @@ def _load_archive(archive: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         valid = header.get("kind") == "compaction.archive"
     except (ValueError, IndexError, AttributeError):
         valid = False
+    except OSError as exc:
+        raise RuntimeError(f"cannot read compaction archive {archive}: {exc}") from exc
     if not valid:
         raise RuntimeError(f"{archive} is not a compaction archive")
     try:

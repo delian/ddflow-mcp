@@ -130,11 +130,13 @@ def test_a_summary_in_a_shard_with_no_dropped_line_is_still_written(tmp_path):
     lines = shard.read_text().splitlines()
     other = shard.with_name("b.jsonl")
     other.write_text(lines[-1] + "\n")
+    before_count = len(other.read_text().splitlines())
     shard.write_text("\n".join(lines[:-1]) + "\n")
     log2 = EventLog(tmp_path)
     out = C.apply(log2, older_than_s=-1e12, now=NOW)
     assert out["summaries"] == 1
     assert "compacted" in other.read_text()
+    assert len(other.read_text().splitlines()) == before_count
 
 
 def test_restore_refuses_a_shard_name_the_log_does_not_have(tmp_path):
@@ -448,3 +450,15 @@ def test_an_archive_header_without_its_after_map_is_refused(tmp_path):
     arch.write_text("\n".join([_json.dumps(head), *rows[1:]]) + "\n")
     with pytest.raises(RuntimeError, match="after"):
         C.restore(EventLog(tmp_path), arch)
+
+
+def test_an_unreadable_archive_is_a_clean_refusal(tmp_path):
+    missing = tmp_path / "missing-archive.jsonl"
+    try:
+        C.restore(EventLog(tmp_path), missing)
+    except RuntimeError as exc:
+        assert "cannot read compaction archive" in str(exc)
+    else:
+        raise AssertionError(
+            "a missing archive must be a clean refusal, not a raw filesystem error"
+        )

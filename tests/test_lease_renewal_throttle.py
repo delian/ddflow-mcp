@@ -171,3 +171,20 @@ def test_the_written_renewal_stays_pinned_across_kept_heartbeats(repo, monkeypat
         lease = localize(st, log, clock["t"]).items["T1"].lease
     assert lease.renewed_at == clock["t"]
     assert getattr(lease, "_written_at", lease.renewed_at) == written
+
+
+def test_a_new_written_renewal_replaces_the_previous_overlay_clock(repo, monkeypatch):
+    log, clock = _beat(repo, monkeypatch, every_s=100, n=3)
+    st = fold(log.read_all(), strict=False)
+    localize(st, log, clock["t"])
+    before = _renewals(log)
+
+    clock["t"] += 700  # a later written renewal lands beyond the local window
+    assert L.renew(log, "T1", "holder")
+    assert _renewals(log) == before + 1
+    st = fold(log.read_all(), strict=False)
+    lease = localize(st, log, clock["t"]).items["T1"].lease
+    latest_written = max(
+        e.data["at"] for e in log.read_all() if e.kind == "lease.renewed" and "at" in e.data
+    )
+    assert getattr(lease, "_written_at", lease.renewed_at) == latest_written
