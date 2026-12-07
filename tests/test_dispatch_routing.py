@@ -197,7 +197,7 @@ def test_late_pause_or_hard_stop_skips_remaining_backend_starts(repo, monkeypatc
     assert expected in skipped[0]["why"]
 
 
-def test_fresh_launch_initializes_checkpoint_and_starts(repo, fake):
+def test_fresh_launch_initializes_checkpoint_and_starts(repo, fake):  # noqa: F811 - pytest fixture reuse
     from conftest import run_cli
     from test_dispatch_launch import _arm
 
