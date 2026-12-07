@@ -59,6 +59,7 @@ from .dispatch_pause import (
     _bounded_tick_attempt,
     _cold_error,
     _ColdProofUnavailable,
+    _complete_pause_evidence,
     _encode_marker,
     _index_dir,
     _make_pause_proof,
@@ -699,7 +700,7 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
         # without that field still go through bounded preparation and reconciliation.
         events = read.log.read_all()
     events = [] if events is None else events
-    if not ACT.valid_pause_evidence(events):
+    if not _complete_pause_evidence(read.log, events):
         return None
     if stream["fingerprint"] in ACT.acted_fingerprints(events):
         # A proved tick is recovered, never re-emitted, even if its derived marker failed.

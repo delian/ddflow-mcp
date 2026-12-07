@@ -14,6 +14,7 @@ from ..services.dispatch import actions as ACT
 from ..services.lanes import owner as OW
 from .briefing import agent_brief as _agent_brief
 from .dispatch_admission import _admitted_start_items
+from .dispatch_pause import _complete_pause_evidence
 
 
 def _fact_harness(facts: Any) -> Any:
@@ -170,7 +171,9 @@ def _valid_cursor(read: Any, since: str, fingerprint: str) -> bool:
     if events is None:
         events = read.log.read_all()
     return bool(
-        not read.monitor_dirty and since == fingerprint and ACT.valid_pause_evidence(events)
+        not read.monitor_dirty
+        and since == fingerprint
+        and _complete_pause_evidence(read.log, events)
     )
 
 
@@ -180,7 +183,7 @@ def _requires_audit(read: Any, stream: dict[str, Any]) -> bool:
     if events is None:
         events = read.log.read_all()
     return (
-        (read.mode == "tick" or not ACT.valid_pause_evidence(events))
+        (read.mode == "tick" or not _complete_pause_evidence(read.log, events))
         and not stream["unchanged"]
         and not read.monitor_dirty
     )

@@ -175,6 +175,11 @@ def _audit_locations(log) -> dict[str, dict[str, Any]]:
     return locations
 
 
+def _complete_pause_evidence(log, events: Any) -> bool:
+    """Incomplete parsing and malformed pause flags are unknown, not permission to act."""
+    return not getattr(log, "skipped_lines", 0) and ACT.valid_pause_evidence(events)
+
+
 def _append_only_forward(before: Any, log) -> bool:
     """Whether known shards only gained data, in an append-only writer model.
 
