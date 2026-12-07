@@ -8,6 +8,10 @@ delta = "opencode.md"
 path = "opencode.json"
 shape = "opencode"
 note = "`command` is ONE array including the arguments, and `enabled` is explicit."
+tool_timeout_key = "timeout"
+tool_timeout_unit = "ms"
+tool_timeout_s = 900
+tool_timeout_note = "mcp.<name>.timeout (ms) per the opencode config docs and Kilo source (default 30 s, docs/ddflow/research/mcp-client-matrix.md); whether it bounds a tool CALL or only tool LISTING is UNVERIFIED (mcp-long-ops.md says listing): written as the closest documented key, not probed."
 
 [instructions]
 reads = ["AGENTS.md", "CLAUDE.md"]

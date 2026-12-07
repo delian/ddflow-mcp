@@ -151,6 +151,18 @@ class Mcp:
     #: ``[headless].key_env`` variable, never a key value). codex: model_providers.<id>.base_url
     #: and env_key. Same allowlist rule as config_settings.
     config_route: dict[str, str] = field(default_factory=dict)
+    #: The agent's MCP tool/request timeout, so a ddflow call that takes tens of seconds under load
+    #: is not cut off (B-lane-mcp-timeout-under-load). ``tool_timeout_key`` is the key INSIDE the
+    #: ddflow server entry (codex ``tool_timeout_sec``, opencode/kilo ``timeout``);
+    #: ``tool_timeout_env`` is a variable the AGENT process reads instead (claude
+    #: ``MCP_TOOL_TIMEOUT``). ``tool_timeout_unit`` is ``ms`` or ``s``; ``tool_timeout_s`` is the
+    #: value a lane gets, in seconds (0 = leave the agent's own default). All empty = NOT VERIFIED:
+    #: nothing is written, never a guessed key. ``tool_timeout_note`` says what was verified.
+    tool_timeout_key: str = ""
+    tool_timeout_env: str = ""
+    tool_timeout_unit: str = ""
+    tool_timeout_s: int = 0
+    tool_timeout_note: str = ""
 
 
 @dataclass(frozen=True)
@@ -430,6 +442,27 @@ _HOME_ENV = re.compile(r"[A-Z][A-Z0-9_]*")
 _NOT_A_HOME_ENV = frozenset({"HOME", "PATH", "PWD", "TMPDIR", "USER", "SHELL", "LD_PRELOAD"})
 
 
+TIMEOUT_UNITS = ("ms", "s")
+
+
+def _validate_tool_timeout(m: Mcp, where: str) -> None:
+    named = bool(m.tool_timeout_key or m.tool_timeout_env)
+    if m.tool_timeout_key and m.tool_timeout_env:
+        raise DescriptorError(
+            f"{where}: mcp.tool_timeout_key and tool_timeout_env are alternatives"
+        )
+    if named and m.tool_timeout_unit not in TIMEOUT_UNITS:
+        raise DescriptorError(
+            f"{where}: mcp.tool_timeout_unit must be one of {list(TIMEOUT_UNITS)}"
+        )
+    if m.tool_timeout_s < 0 or (m.tool_timeout_s and not named):
+        raise DescriptorError(
+            f"{where}: mcp.tool_timeout_s needs tool_timeout_key or tool_timeout_env, and >= 0"
+        )
+    if m.tool_timeout_env and not _HOME_ENV.fullmatch(m.tool_timeout_env):
+        raise DescriptorError(f"{where}: mcp.tool_timeout_env must be an upper-case variable name")
+
+
 def _validate_home_config(m: Mcp, where: str) -> None:
     group = (m.config_file, m.config_format, m.config_key, m.home_env)
     if any(group) != all(group):
@@ -493,6 +526,7 @@ def _validate_route_names(h: Harness, where: str) -> None:
 
 def _validate(h: Harness, where: str) -> None:
     _validate_home_config(h.mcp, where)
+    _validate_tool_timeout(h.mcp, where)
     _validate_route_names(h, where)
     if h.mcp.shape not in SHAPES:
         raise DescriptorError(f"{where}: mcp.shape {h.mcp.shape!r} is not one of {sorted(SHAPES)}")

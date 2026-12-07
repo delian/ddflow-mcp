@@ -221,3 +221,25 @@ its fix task:
 * Bbc4f952ca9: roborev kilo agent ProviderModelNotFoundError (standards gate unavailable).
 Missing features (no run poller, implicit handle, unprobed clients) are the tasks RM-runs-core,
 RM-run-tool-mcp and RM-client-probes.
+
+## 7. Lane MCP timeout (B-lane-mcp-timeout-under-load)
+
+A supervised lane saw `-32001 Request timed out` on `ddflow_brief` and `ddflow_heartbeat` because ddflow
+calls take tens of seconds on a loaded host. Progress does not extend a wall-clock limit (section 3, probe C),
+so a lane needs a generous limit plus a CLI fallback.
+
+* Descriptor keys, `[mcp]`: `tool_timeout_key` (a key inside the ddflow server entry) or `tool_timeout_env`
+  (a variable the agent process reads), `tool_timeout_unit` (`ms` | `s`), `tool_timeout_s` (the value a lane
+  gets, 900; 0 leaves the agent's default) and `tool_timeout_note` (what was verified). Override per
+  project in `.ddflow/harnesses.d/<id>.toml`. All empty = unverified: nothing is written, never a guessed key.
+* Set today: claude `MCP_TOOL_TIMEOUT` (ms, VERIFIED by probe C), codex `tool_timeout_sec` (SOURCE, not
+  probed), kilo and opencode `timeout` (ms; whether it bounds a call or only tool listing is UNVERIFIED).
+  Every other harness is unverified here and writes nothing.
+* The one writer is `services/lanes/mcp_timeout.py`, used by the opencode-family lane, the generic
+  prepare's MCP file and home-config door, and the lane's launch environment.
+* The lane instructions tell the agent to run the same verb through the ddflow CLI
+  (`ddflow <verb> ... --agent <lane>`) when MCP times out or answers busy, and never to retry a mutating
+  call blindly (read the state first).
+* Not done here: the server-side bounded-latency `busy: retry in S s, lock held by <pid/command>` reply
+  (it needs `infra/log/_lock.py`, `_eventlog.py`, `services/identity.py`, held by other leases): child task
+  fix-B-lane-mcp-busy-bound.

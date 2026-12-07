@@ -52,6 +52,7 @@ from ..swarm import lanehooks as LH
 from . import auth as AU
 from . import endpoint as E
 from . import home_config as HC
+from . import mcp_timeout as MT
 from . import opencode as OC
 from .auth import AuthError
 
@@ -307,17 +308,15 @@ def stream_rules(
     return rules, f"stream rules: {len(rules)} from {'packaged ' if packaged else ''}{file.name}"
 
 
-def _mcp_file(r: PrepareRequest, shape: str, home: Path) -> Path:
+def _mcp_file(r: PrepareRequest, shape: str, home: Path, mcp: HR.Mcp | None = None) -> Path:
     """The private JSON file the descriptor's ``mcp_flag`` is given: the ddflow MCP server in
     the descriptor's own shape, with the lane's identity, spawned in the lane's WORKTREE (the
     shared event log resolves from it; B7d091d0f35)."""
     # the command every lane runs for its ddflow server, from its one definition
     argv = OC.mcp_entry(r.repo, r.agent, worktree=r.worktree)["command"]
     data: dict[str, Any] = {}
-    mcpconfig.place_server(
-        data, shape, "ddflow",
-        {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}},
-    )  # fmt: skip
+    entry = {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}}
+    mcpconfig.place_server(data, shape, "ddflow", MT.with_timeout(mcp, entry) if mcp else entry)
     target = home / PRIVATE_DIR / MCP_FILE
     target.parent.mkdir(parents=True, exist_ok=True)
     fsio.atomic_write(target, json.dumps(data, indent=2) + "\n", mode=0o600)
@@ -333,7 +332,9 @@ def _home_config(
     if not mcp.config_file:
         return {}
     argv = OC.mcp_entry(r.repo, r.agent, worktree=r.worktree)["command"]
-    entry = {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}}
+    entry = MT.with_timeout(
+        mcp, {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}}
+    )
     return {mcp.home_env: str(HC.write(mcp, home / PRIVATE_DIR, entry, route=route))}
 
 
@@ -473,7 +474,7 @@ def _mcp_door(
     """How the lane reaches the ddflow MCP server: ``(the file an mcp flag is given, the variable
     that points the agent at its private home)``. An agent given its MCP config at launch gets the
     file and no variable; one with a home config door gets the variable and no file."""
-    mcp_file = _mcp_file(r, h.mcp.shape, home) if has_mcp_flag(h.headless) else None
+    mcp_file = _mcp_file(r, h.mcp.shape, home, h.mcp) if has_mcp_flag(h.headless) else None
     try:
         agent_home = _home_config(r, h.mcp, home, route)
     except HC.HomeConfigError as e:
@@ -552,7 +553,13 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         session=r.session,
         cwd=str(r.worktree),
         prompt=f"{text}\n{r.prompt}",
-        fixed_env={**_route_env(h, ep), **hooks.env, **tmp_env, **agent_home},
+        fixed_env={
+            **_route_env(h, ep),
+            **hooks.env,
+            **tmp_env,
+            **agent_home,
+            **MT.launch_env(h.mcp),
+        },
         home=home,
         pass_env=pass_env,
         io_log=IV.for_launch(r.repo, r.cfg, r.agent),

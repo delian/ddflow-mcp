@@ -47,6 +47,7 @@ from ..lane_headless import ProcessHeadless
 from ..swarm import conformance as cf
 from ..swarm import lanehooks as LH
 from . import endpoint as E
+from . import mcp_timeout
 
 TRANSPORT = "opencode-process"
 #: The only argv text: the task itself travels as an attached private file.
@@ -182,6 +183,7 @@ def mcp_entry(
     command: list[str] | None = None,
     *,
     worktree: Path | None = None,
+    harness: str = "opencode",
 ) -> dict[str, Any]:
     """The lane's ddflow MCP server in the opencode shape, with the lane's own identity.
 
@@ -202,10 +204,13 @@ def mcp_entry(
         f"--agent={agent}",
         "mcp",
     ]
-    return mcpconfig.server_entry_for(
+    entry = mcpconfig.server_entry_for(
         mcpconfig.SHAPE_OPENCODE,
         {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": agent}},
     )
+    desc = harnessreg.get(harness)
+    # the descriptor's generous MCP tool timeout (B-lane-mcp-timeout-under-load); none if unverified
+    return mcp_timeout.with_timeout(desc.mcp, entry) if desc is not None else entry
 
 
 def _merge_config(path: Path, mcp: dict[str, Any], instr: Path) -> None:
