@@ -441,6 +441,7 @@ class _ReadMixin:
         """
         self.skipped_lines = 0
         self._discard_disabled_snapshots()
+        live = self.shards()
         self._verified_stamps: dict[str, tuple[int, str, int]] = {}
         memo = _READ_MEMO.get()
         if memo is not None:
