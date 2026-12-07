@@ -110,9 +110,11 @@ def _admit_rows(
     offered = []
     rows = []
     for a in monitored:
-        enabled = bool(getattr(cfg.dispatch, "enabled", True)) and not ACT._disabled(
-            cfg, a.verb
-        ) and not (a.verb == "resume" and cfg.lanes.auto_resume == "off")
+        enabled = (
+            bool(getattr(cfg.dispatch, "enabled", True))
+            and not ACT._disabled(cfg, a.verb)
+            and not (a.verb == "resume" and cfg.lanes.auto_resume == "off")
+        )
         item = state.items.get(a.item) if state is not None else None
         row = ORCH.action_row(
             cfg,

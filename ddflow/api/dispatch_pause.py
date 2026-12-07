@@ -753,7 +753,9 @@ def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -
                     continue
                 if before != _shard_mark(log):
                     continue
-                return _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerprint)
+                return _publish_rebuild(
+                    log, events, marks, proof, audits, tools, expected_fingerprint
+                )
         # Historical artifacts retain their own reservations and audits, but append
         # lock tenure is bounded per fingerprint rather than the entire history.
         for fingerprint, audit in audits.items():
@@ -763,9 +765,7 @@ def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -
                 if before != _shard_mark(log):
                     break
                 selected = {fingerprint: audit}
-                _publish_rebuild(
-                    log, events, marks, proof, selected, tools, expected_fingerprint
-                )
+                _publish_rebuild(log, events, marks, proof, selected, tools, expected_fingerprint)
                 published = True
     # A completed publication is valid at its captured prefix even if a later append
     # prevents another marker's publication. No verified publication means unavailable.

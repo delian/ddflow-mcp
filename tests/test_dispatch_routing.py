@@ -499,8 +499,7 @@ def test_pause_only_refresh_does_not_replay_history_files(repo, monkeypatch):
         groups.setdefault(index, []).append(name)
     assert all(len(items) <= 3 for items in groups.values()), groups
     assert all(
-        name in {"paused.json", "ready.json"} or name.endswith(".json")
-        for name, _ in inside_lock
+        name in {"paused.json", "ready.json"} or name.endswith(".json") for name, _ in inside_lock
     )
 
 
@@ -606,8 +605,20 @@ def test_verify_dedupe_applies_after_window(repo, cfg, monkeypatch):
         repo=repo,
         cfg=cfg,
         events=[
-            Event(kind="item.completed", subject="X", agent="worker", ts=datetime.fromtimestamp(95, UTC).isoformat(), data={}),
-            Event(kind="item.completed", subject="X", agent="worker", ts=datetime.fromtimestamp(1, UTC).isoformat(), data={}),
+            Event(
+                kind="item.completed",
+                subject="X",
+                agent="worker",
+                ts=datetime.fromtimestamp(95, UTC).isoformat(),
+                data={},
+            ),
+            Event(
+                kind="item.completed",
+                subject="X",
+                agent="worker",
+                ts=datetime.fromtimestamp(1, UTC).isoformat(),
+                data={},
+            ),
         ],
         st=State(items={"X": item}),
         scope_ids=None,
@@ -617,7 +628,9 @@ def test_verify_dedupe_applies_after_window(repo, cfg, monkeypatch):
     monkeypatch.setattr(
         projection.VERIFY,
         "check",
-        lambda *_: SimpleNamespace(completed=True, verdict="verified", as_data=lambda: {"ok": True}),
+        lambda *_: SimpleNamespace(
+            completed=True, verdict="verified", as_data=lambda: {"ok": True}
+        ),
     )
     rows = projection._verification_rows(read)
     assert [row["item"] for row in rows] == ["X"]
