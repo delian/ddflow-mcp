@@ -292,12 +292,9 @@ def _runs_of(events: list[Event], p: Plan) -> dict[str, str]:
     return out
 
 
-def restore(log: EventLog, archive: Path) -> dict[str, Any]:
-    """Put every shard back as it was before the compaction that wrote ``archive``.
-
-    Everything is checked and rebuilt in memory first and the shards are written only then, so a
-    refusal changes nothing; the archive is renamed `*.restored` afterwards, so a second run
-    cannot insert the same lines again."""
+def _load_archive(archive: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The header and entries of ``archive``, every entry proven to hash to its id; a refusal
+    (RuntimeError) for anything that is not a well-formed compaction archive."""
     try:
         rows = [
             json.loads(x) for x in archive.read_text(encoding="utf-8").splitlines() if x.strip()
@@ -311,6 +308,42 @@ def restore(log: EventLog, archive: Path) -> dict[str, Any]:
     for e in entries:
         if Event.from_json(e["raw"]).compute_id() != e["id"]:
             raise RuntimeError(f"archive line for {e['id']} does not hash to its id; refusing")
+    return header, entries
+
+
+def _rebuild(
+    name: str, before: int, mine: dict[int, dict[str, Any]], current: list[str]
+) -> tuple[list[str], int]:
+    """One shard as it was before the compaction, from its ``current`` lines and the archive's
+    entries for it (by original line number); also how many dropped lines came back."""
+    cur = iter(current)
+    out: list[str] = []
+    done = 0
+    for i in range(before):
+        e = mine.get(i)
+        if e is not None and "summary_id" not in e:
+            out.append(e["raw"])
+            done += 1
+            continue
+        got = next(cur, None)
+        if got is None:
+            raise RuntimeError(f"{name} is shorter than the archive expects; refusing")
+        if e is not None:  # the summary line goes back to the original event
+            if _id_of(got) != e["summary_id"]:
+                raise RuntimeError(f"{name} line {i} is not the summary; refusing")
+            got = e["raw"]
+        out.append(got)
+    out.extend(cur)  # appended since the compaction
+    return out, done
+
+
+def restore(log: EventLog, archive: Path) -> dict[str, Any]:
+    """Put every shard back as it was before the compaction that wrote ``archive``.
+
+    Everything is checked and rebuilt in memory first and the shards are written only then, so a
+    refusal changes nothing; the archive is renamed `*.restored` afterwards, so a second run
+    cannot insert the same lines again."""
+    header, entries = _load_archive(archive)
     with log.transaction():
         lines = _shard_lines(log)
         rebuilt: dict[str, list[str]] = {}
@@ -328,24 +361,8 @@ def restore(log: EventLog, archive: Path) -> dict[str, Any]:
                     f"{name} no longer starts as this compaction left it; restore the later "
                     "compactions first (newest archive first); refusing"
                 )
-            cur = iter(lines.get(name, []))
-            out: list[str] = []
-            for i in range(before):
-                e = mine.get(i)
-                if e is not None and "summary_id" not in e:
-                    out.append(e["raw"])
-                    done += 1
-                    continue
-                got = next(cur, None)
-                if got is None:
-                    raise RuntimeError(f"{name} is shorter than the archive expects; refusing")
-                if e is not None:  # the summary line goes back to the original event
-                    if _id_of(got) != e["summary_id"]:
-                        raise RuntimeError(f"{name} line {i} is not the summary; refusing")
-                    got = e["raw"]
-                out.append(got)
-            out.extend(cur)  # appended since the compaction
-            rebuilt[name] = out
+            rebuilt[name], n = _rebuild(name, before, mine, lines[name])
+            done += n
         for name, out in rebuilt.items():
             fsio.atomic_write(log.dir / name, _encode(out))
         archive.rename(archive.with_name(archive.name + ".restored"))
