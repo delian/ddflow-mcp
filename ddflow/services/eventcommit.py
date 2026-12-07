@@ -233,6 +233,7 @@ def commit_shards(
     *,
     hold=None,
     wait_s: float = 20.0,
+    only: frozenset[str] | None = None,
 ) -> tuple[str, str]:
     """(commit sha, note): the sha when shards were committed; the note says why not, or which
     shards were left out as half-written, or that HEAD moved ("" when there was nothing to say).
@@ -254,7 +255,11 @@ def commit_shards(
     Two doors would still move HEAD together, so the commit and the resetting of the shared
     index sit under a lock of their own (in the git directory) that only event-log commits
     wait for, ``wait_s`` seconds at most (20: under the 30 an append waits): a door that cannot get it leaves its lines, committed
-    by whichever door comes next."""
+    by whichever door comes next.
+
+    ``only`` (shard file names) limits the commit to those shards and the blobs they name
+    (B-events-commit-sweeps-other-lanes-shards): another lane's dirty shard stays on disk,
+    uncommitted, for that lane's own door. None commits every dirty shard."""
     repo = Path(repo)
     hold = hold or contextlib.nullcontext
     git_dir = W.git(repo, "rev-parse", "--absolute-git-dir")
@@ -276,7 +281,7 @@ def commit_shards(
             return "", "event log not committed: not a git repository"
         try:
             with hold():
-                early, message, taken, skipped = _read_plan(repo, reason, template)
+                early, message, taken, skipped = _read_plan(repo, reason, template, only)
             if early is not None:
                 return early
             # The index is built on HEAD as it is NOW, just before the commit, so the commit
@@ -357,7 +362,7 @@ def _rebuild_on(repo: Path, taken: dict[str, bytes], index: Path, head: str) -> 
     )
 
 
-def _read_plan(repo: Path, reason: str, template: str):
+def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | None = None):
     """(early answer, message, {path: bytes}, the note): the shards and blobs read once, each
     shard checked to hold whole lines. The early answer is the finished ``("", why)`` when
     there is nothing to commit or it must not be, else None."""
@@ -368,6 +373,8 @@ def _read_plan(repo: Path, reason: str, template: str):
     listed = uncommitted_shards(repo)
     if listed is None:
         return stop("event log not committed: git could not list .ddflow/events")
+    if only is not None:
+        listed = [rel for rel in listed if Path(rel).name in only]
     taken: dict[str, bytes] = {}
     left: list[str] = []
     for rel in listed:
@@ -382,6 +389,12 @@ def _read_plan(repo: Path, reason: str, template: str):
             "event log not committed: git could not list .ddflow/blobs, or a shard was unreadable"
         )
     named_loose, orphans = split  # only the NAMED half is ever taken
+    if only is not None:  # a blob goes with the shard that names it, and only if that is taken
+        theirs = set()
+        for rel, data in taken.items():
+            if rel.endswith(".jsonl"):
+                theirs.update(m.decode() for m in _NAMED.findall(data))
+        named_loose = [rel for rel in named_loose if Path(rel).stem in theirs]
     for rel in named_loose:
         try:
             taken[rel] = (repo / rel).read_bytes()
@@ -462,8 +475,9 @@ def commit_at(log, cfg, door: str, reason: str) -> dict[str, str]:
     try:
         # The append lock is held for the "whole" check and the staging only; the commit's
         # hooks run outside it (see `commit_shards`).
+        own = frozenset({log.shard.name}) if cfg.log.commit_events_scope == "own" else None
         sha, note = commit_shards(
-            log.root, reason, cfg.log.commit_events_message, hold=log.transaction
+            log.root, reason, cfg.log.commit_events_message, hold=log.transaction, only=own
         )
     except Exception as e:
         return {"events_note": f"event log not committed: {e}"}

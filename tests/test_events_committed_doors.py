@@ -433,3 +433,36 @@ def test_a_post_commit_hook_that_stages_does_not_hide_our_commit(repo, monkeypat
     monkeypatch.setattr(eventcommit.W, "git", foreign_commit_first)
     sha, note = eventcommit.commit_shards(repo, "mine")
     assert sha and "made again" in note, (sha, note)
+
+
+def _other_lane_shard(repo, name="lane-other-abc123.jsonl"):
+    p = repo / ".ddflow" / "events" / name
+    p.write_text('{"a": 1}\n')
+    return f".ddflow/events/{name}"
+
+
+def test_a_door_commits_only_its_own_lanes_shard(repo):
+    """B-events-commit-sweeps-other-lanes-shards: another lane's dirty shard is left to its
+    own commit (not lost: still on disk, still listed uncommitted)."""
+    from ddflow.api import knowledge as K
+
+    _project(repo)
+    other = _other_lane_shard(repo)
+    out = K.session_end(repo, "s1")
+    assert "events_committed" in out.data
+    files = _git(repo, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert files and other not in files
+    assert EC.uncommitted_shards(repo) == [other]
+    assert (repo / other).read_text() == '{"a": 1}\n'
+
+
+def test_scope_all_still_commits_every_shard(repo):
+    from ddflow.api import knowledge as K
+
+    _project(repo)
+    assert run_cli(repo, "config", "log.commit_events_scope", "all")[0] == 0
+    _git(repo, "commit", "-qam", "config")
+    other = _other_lane_shard(repo)
+    K.session_end(repo, "s1")
+    files = _git(repo, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert other in files

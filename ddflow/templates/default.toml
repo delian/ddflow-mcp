@@ -599,6 +599,7 @@ redact_builtin_shapes = true
 commit_events = true
 commit_events_at = ["merge", "complete", "release", "stop"]
 commit_events_message = "events: {reason}"
+commit_events_scope = "own"
 checkpoint_push = false
 checkpoint_push_main = false
 checkpoint_remote = "origin"
