@@ -142,7 +142,7 @@ def _named(who: object, agent: str, event_agent: str) -> bool:
     any text, provided enough literal characters remain that it cannot name just anyone."""
     if not agent:
         return False
-    if event_agent == agent or who == agent:
+    if agent in (event_agent, who):
         return True
     if not isinstance(who, str) or not _REDACTED.search(who):
         return False
