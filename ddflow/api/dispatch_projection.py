@@ -285,7 +285,12 @@ def _allowed_resume_moves(move_rows, actions, action_modes=None):
             ):
                 return False
             if move_kind == "NUDGE":
-                return any(row.get("verb") == "wait" and row.get("mode") == "auto" for row in actions)
+                wait_rows = [row for row in actions if row.get("verb") == "wait"]
+                if any(row.get("mode") == "auto" for row in wait_rows):
+                    return True
+                # Explicit person questions may suppress passive waits without removing
+                # the legacy stall hint. A remaining non-automatic wait must suppress it.
+                return not wait_rows
             return True
         required = verbs.get(str(move.get("verb") or "").upper(), {"wait"})
         return any(

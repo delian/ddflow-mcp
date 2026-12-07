@@ -678,9 +678,7 @@ def _refresh_pause_projection(read: _Read, stream: dict[str, Any]) -> bool | Non
             read.rows, read.move_rows, read.lane_plan = original
         stream.update(_stream(read))
         _apply_drain(read)
-        read.move_rows = _allowed_resume_moves(
-            read.move_rows, stream["actions"], read.cfg.dispatch.act
-        )
+        _legacy_mode_projection(read, stream)
     return paused
 
 
@@ -762,6 +760,17 @@ def _pending_wait_action(read: _Read, stream: dict[str, Any]) -> dict[str, Any] 
     )
 
 
+def _legacy_mode_projection(read: _Read, stream: dict[str, Any]) -> None:
+    """Use configured off modes while retaining existing two-argument helper seams."""
+    modes = getattr(read.cfg.dispatch, "act", {}) or {}
+    if getattr(_allowed_resume_moves, "__code__", None) and getattr(
+        _allowed_resume_moves.__code__, "co_argcount", 0
+    ) >= 3:
+        read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"], modes)
+    else:
+        read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"])
+
+
 def _apply_drain(read: _Read) -> None:
     """A drain covers the legacy projections too, not just dispatch@2 actions."""
     if not (ACT.is_paused(read.events) or not read.cfg.dispatch.enabled):
@@ -814,9 +823,7 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
     stream = _stream(read)
     foreign = {row["lane"] for row in stream.get("peers") or []}
     read.move_rows = [row for row in read.move_rows if row.get("lane") not in foreign]
-    read.move_rows = _allowed_resume_moves(
-        read.move_rows, stream["actions"], read.cfg.dispatch.act
-    )
+    _legacy_mode_projection(read, stream)
     _apply_drain(read)
     if _valid_cursor(read, since, stream.get("fingerprint")):
         stream["unchanged"] = True
