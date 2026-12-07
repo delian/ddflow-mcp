@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from ddflow.core import outcome as O
 from test_lane_backend_http import URL, _be, _children, _lane
+
+from ddflow.core import outcome as O
 
 
 def test_only_a_json_true_abort_reply_counts_as_aborted(repo):
