@@ -63,7 +63,8 @@ def fold(first: ReviewResult, second: ReviewResult) -> None:
         if still_lost is not None and files and not (set(files) & still_lost):
             recovered.append(u["chunk"])
         else:
-            why = next((x["reason"] for x in second.unreviewed), second.reason) or "no review"
+            mine = next((x for x in second.unreviewed if set(x.get("files") or ()) & set(files)), None)
+            why = (mine or {}).get("reason") or second.reason or "no review"
             kept.append({**u, "reason": f"{u['reason']} | retried on {second.reviewer}: {why}"})
     first.retried.append(
         {

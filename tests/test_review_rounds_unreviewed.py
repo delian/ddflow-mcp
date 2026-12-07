@@ -218,3 +218,21 @@ def test_fold_keeps_the_findings_of_a_retry_that_recovered_no_whole_chunk():
     second.findings = [Finding(severity="HIGH", title="t", location="a.py:1")]
     RT.fold(first, second)
     assert [f.chunk for f in first.findings] == [2] and first.reviewed == [1]
+
+
+def test_fold_names_each_chunks_own_retry_reason():
+    from ddflow.services.review.model import ReviewResult
+
+    first = ReviewResult(reviewer="a", model="m", family="f", chunks_total=3, chunks_reviewed=1)
+    first.reviewed = [1]
+    first.unreviewed = [
+        {"chunk": 2, "files": ["a.py"], "reason": "TRUNCATED"},
+        {"chunk": 3, "files": ["b.py"], "reason": "TRUNCATED"},
+    ]
+    second = ReviewResult(reviewer="b", model="m", family="g", chunks_total=2, chunks_reviewed=0)
+    second.unreviewed = [
+        {"chunk": 1, "files": ["a.py"], "reason": "QUOTA"},
+        {"chunk": 2, "files": ["b.py"], "reason": "TIMEOUT"},
+    ]
+    RT.fold(first, second)
+    assert [u["reason"].rsplit(": ", 1)[1] for u in first.unreviewed] == ["QUOTA", "TIMEOUT"]
