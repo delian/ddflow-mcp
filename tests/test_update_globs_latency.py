@@ -83,7 +83,9 @@ def test_a_glob_only_update_folds_at_most_once_and_restamps_nothing(claimed, cou
     folds, stamps = counts
     out = _update(claimed, add_globs=["b.py"])
     assert out.ok, out
-    assert len(folds) <= FOLDS_PER_GLOB_UPDATE, f"folded {len(folds)} times: {folds}"
+    # == not <=: a patch the production path never reaches would leave `folds` empty and
+    # pass on the unfixed tree too.
+    assert len(folds) == FOLDS_PER_GLOB_UPDATE, f"folded {len(folds)} times: {folds}"
     assert not stamps, "a glob change restamped the waves"
 
 
@@ -96,40 +98,55 @@ def test_a_needs_change_still_restamps(claimed, counts):
     assert stamps, "a needs change must restamp"
 
 
-def test_a_wait_for_the_events_lock_says_who_holds_it(tmp_path, capsys):
-    """Silence is the defect: a writer queued behind another prints one line naming the
-    holder once the wait outlasts `[log].lock_wait_notice_s`, and still gets the lock."""
+def _contended(monkeypatch, lock, notice_s):
+    """Take ``lock`` on another thread, then wait for it with ``notice_s``. The holder lets go
+    at the waiter's FIRST poll sleep, so the wait is real and no clock decides the outcome.
+    Returns how many times the waiter slept."""
     import threading
     import time
 
+    from ddflow.adapters import fsio as fsio_mod
     from ddflow.infra.log import _flock
 
-    lock = tmp_path / "events.lock"
-    release = threading.Event()
-    held = threading.Event()
+    release, held, sleeps = threading.Event(), threading.Event(), []
 
     def holder():
         with _flock(lock, 5.0, 0):
             held.set()
-            release.wait(5)
+            release.wait(10)
 
     t = threading.Thread(target=holder)
     t.start()
-    assert held.wait(5)
-    threading.Timer(0.4, release.set).start()
-    started = time.monotonic()
-    with _flock(lock, 5.0, 0.1):
+    assert held.wait(10)
+    real_sleep = time.sleep
+
+    def sleeping(secs):
+        sleeps.append(secs)
+        release.set()
+        t.join(10)
+        real_sleep(0)
+
+    monkeypatch.setattr(fsio_mod.time, "sleep", sleeping)
+    with _flock(lock, 5.0, notice_s):
         pass
-    t.join()
+    return sleeps
+
+
+def test_a_wait_for_the_events_lock_says_who_holds_it(tmp_path, monkeypatch, capsys):
+    """Silence is the defect: a writer queued behind another prints a line naming the holder
+    once the wait outlasts `[log].lock_wait_notice_s`, and still gets the lock."""
+    from ddflow.infra.log import _lock
+
+    asked = []
+    monkeypatch.setattr(_lock, "_holder_note", lambda path: asked.append(path) or " Held by test.")
+    sleeps = _contended(monkeypatch, tmp_path / "events.lock", 1e-9)
     err = capsys.readouterr().err
-    assert "waiting for the events lock" in err, err
-    assert err.count("waiting for the events lock") == 1
-    assert time.monotonic() - started < 5
+    assert sleeps, "the lock was never contended: the test proves nothing"
+    assert "waiting for the events lock" in err and "Held by test." in err, err
+    assert len(asked) == 1  # said once, not on every poll
 
 
-def test_a_zero_notice_stays_silent(tmp_path, capsys):
-    from ddflow.infra.log import _flock
-
-    with _flock(tmp_path / "events.lock", 1.0, 0):
-        pass
+def test_a_zero_notice_stays_silent_even_when_the_wait_is_real(tmp_path, monkeypatch, capsys):
+    sleeps = _contended(monkeypatch, tmp_path / "events.lock", 0)
+    assert sleeps, "the lock was never contended: the test proves nothing"
     assert capsys.readouterr().err == ""
