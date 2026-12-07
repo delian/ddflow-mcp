@@ -75,8 +75,9 @@ def load_state(repo: Path, sid: str) -> SessionState:
             if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0
         },
         final=got.get("final") is True,
-        # a latch saved before the generation existed has none: -1 adopts the lane's count once
-        final_gen=got["final_gen"] if isinstance(got.get("final_gen"), int) else -1,
+        # a latch saved before the generation existed reads 0: at worst one extra final message for
+        # a lane that had resumed once (a swallowed second blocker would be the worse error)
+        final_gen=got["final_gen"] if isinstance(got.get("final_gen"), int) else 0,
     )
 
 
@@ -367,8 +368,6 @@ def relatch(session: SessionState, blocked: str, unblocks: int) -> SessionState:
     """The final-message latch only holds for the blocker it was sent for: a lane unblocked since
     (a resume, a re-claim; seen now, or only as a count that moved while no stop hook ran) is told
     afresh when it meets a second blocker. While no latch is set it just tracks the count."""
-    if session.final and session.final_gen < 0 and blocked:  # an older latch: adopt the count
-        return replace(session, final_gen=unblocks)
     if session.final and (not blocked or unblocks != session.final_gen):
         return replace(session, final=False, final_gen=unblocks)
     return session if session.final else replace(session, final_gen=unblocks)

@@ -318,7 +318,7 @@ def test_a_fully_redacted_note_is_read_from_the_event_agent_alone():
     assert CS.lane_scope(evs, "lane-2") == ("", "")
 
 
-def test_a_latch_saved_before_the_generation_existed_adopts_the_count_once(tmp_path):
+def test_a_latch_saved_before_the_generation_existed_errs_toward_one_more_report(tmp_path):
     import json as _json
 
     path = CS._path(tmp_path, "s")
@@ -332,4 +332,5 @@ def test_a_latch_saved_before_the_generation_existed_adopts_the_count_once(tmp_p
         _paused_by(me),
     ]
     st = CS._unlatch(tmp_path, "s", CS.load_state(tmp_path, "s"), evs, me)
-    assert st.final is True and st.final_gen == 1  # no extra final message after the upgrade
+    # the second blocker is never swallowed: the lane is told once more rather than never
+    assert st.final is False
