@@ -139,8 +139,13 @@ def alive(pid: int) -> bool:
 
 def proc_start(pid: int) -> str:
     """The kernel's start identity for pid, or "" when it is unavailable."""
-    stat = process_stat(pid)
-    return stat[2] if stat is not None else ""
+    parts = _process_stat_parts(pid)
+    if parts is None:
+        return ""
+    try:
+        return parts[1][19]
+    except IndexError:
+        return ""
 
 
 def signal_pid(pid: int, sig: int, *, group: bool = False) -> bool:

@@ -290,3 +290,16 @@ def test_alive_detects_disappearance_between_stat_and_pid_probe(monkeypatch, sta
     monkeypatch.setattr(proc, "pid_exists", lambda pid: running)
 
     assert proc.alive(42) is False
+
+
+def test_damaged_parent_pid_does_not_erase_process_start_identity(monkeypatch):
+    """B-deferred-run-ports: a valid start field survives damage elsewhere in the stat record."""
+    from ddflow.adapters import proc
+
+    fields = ["S", "not-a-pid"] + ["0"] * 18
+    fields[19] = "start-ticks"
+    monkeypatch.setattr(proc, "_process_stat_parts", lambda pid: ("runner", fields))
+    claim = {"pid": 42, "host": jobs.host(), "at": 1000.0, "start": "start-ticks"}
+
+    assert proc.proc_start(42) == "start-ticks"
+    assert DR.claim_live(claim, now=1001.0, deadline_s=10.0) is True
