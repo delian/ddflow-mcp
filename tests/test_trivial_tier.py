@@ -370,3 +370,11 @@ def test_a_go_reader_file_runs_the_go_suite_not_a_file_named_test(monkeypatch, t
     scope = _reader_scope("go test ./...", ["reader/docs_test.go"], monkeypatch, tmp_path)
     assert scope.scope == "full", (scope.scope, scope.command)
     assert scope.command == "", "the gate must run its configured Go suite"
+
+
+def test_an_empty_command_keeps_the_default_runner_narrowing(monkeypatch, tmp_path):
+    """B6b447407d5/standards: a compound guard is not an empty default command."""
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    scope = _reader_scope("", ["tests/test_docs.py"], monkeypatch, tmp_path)
+    assert scope.scope == "selected", (scope.scope, scope.command)
+    assert scope.command == "pytest -q tests/test_docs.py", scope.command
