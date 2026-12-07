@@ -44,20 +44,27 @@ def _sections(text: str) -> dict[str, list[list[str]]]:
     return found
 
 
-def failure_details(text: str, reasons: dict[str, str]) -> dict[str, list[str]]:
+def failure_details(
+    text: str,
+    reasons: dict[str, str],
+    lines: int = DETAIL_LINES,
+    chars: int = DETAIL_CHARS,
+    tests: int = DETAIL_TESTS,
+) -> dict[str, list[str]]:
     """``{test id: whole message lines}`` for each id whose reason in ``reasons`` holds an
     ellipsis, when ``text`` has exactly one failure section of that name, holding message lines
-    within the caps."""
-    cut = [i for i, why in reasons.items() if _ELLIPSIS in why][:DETAIL_TESTS]
+    within the caps (``lines`` per section, ``chars`` per line, ``tests`` ids: the `[ci]`
+    `detail_*` knobs, defaulting to the constants above)."""
+    cut = [i for i, why in reasons.items() if _ELLIPSIS in why][: max(0, tests)]
     if not cut:
         return {}
     sections = _sections(text)
     out: dict[str, list[str]] = {}
     for test_id in cut:
         found = sections.get(_section_name(test_id)) or []
-        if len(found) != 1 or not found[0] or len(found[0]) > DETAIL_LINES:
+        if len(found) != 1 or not found[0] or len(found[0]) > lines:
             continue
-        if any(len(line) > DETAIL_CHARS for line in found[0]):
+        if any(len(line) > chars for line in found[0]):
             continue
         out[test_id] = found[0]
     return out

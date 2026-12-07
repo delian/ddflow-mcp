@@ -473,6 +473,7 @@ def test_build_records_the_client_and_the_shim_limits_from_the_knobs(tmp_path):
         "hello_timeout_s",
         "drain_timeout_s",
         "max_line_bytes",
+        "stale_swap",
         "init_max_age_s",
         "announce",
         "observe_timeout_s",

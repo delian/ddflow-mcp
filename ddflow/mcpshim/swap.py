@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import announce as AN
 from . import proto as WP
+from . import stale as ST
 from .child import Worker
 from .wire import log
 
@@ -87,6 +88,7 @@ def _swap(shim: Shim, argv: list[str], env: Mapping[str, str] | None) -> dict[st
             old = shim.worker
             shim.worker = new  # from here every new request goes to the new worker
             shim.argv, shim.env, shim.fatal = argv, env, None
+    ST.record_worker(shim, new)
     log("swap: new worker is current")
     result: dict[str, Any] = {
         "ok": True,

@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "ci.max_tails"
+new = "10"
+why = "How many failure sections' tails a gate keeps. It was a fixed constant (B8d0932160e)."
+impact = "additive"

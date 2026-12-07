@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "ci.detail_chars"
+new = "300"
+why = "The longest line of a failure section kept as failed_details. It was a fixed constant (B8d0932160e)."
+impact = "additive"

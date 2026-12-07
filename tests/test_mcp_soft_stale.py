@@ -1,0 +1,217 @@
+"""B183a60f80a: a worker whose source changed after it started must not keep serving old code.
+
+Fixture worker (tests/fixtures/mcp_shim/fake_worker.py), a temp package standing in for the
+ddflow source and a temp project; no model, never the operator's server. The shim compares the
+source it started the worker on with the source now (at most every `stale_check_every_s`),
+swaps the worker before forwarding a call, and when it cannot swaps nothing and answers a
+structured `worker_stale` error instead of running the call on old code.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import queue
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+from ddflow.mcpshim import shim as SH
+
+ROOT = Path(__file__).resolve().parents[1]
+FAKE = str(ROOT / "tests" / "fixtures" / "mcp_shim" / "fake_worker.py")
+FAST = {"hello_timeout_s": 1.5, "drain_timeout_s": 3.0, "stale_check_every_s": 0}
+
+
+class Conn:
+    def __init__(self, tmp_path, limits=None, mode=""):
+        repo, self.src = tmp_path / "proj", tmp_path / "pkg"
+        repo.mkdir(exist_ok=True)
+        (self.src / "sub").mkdir(parents=True, exist_ok=True)
+        self.mod = self.src / "sub" / "mod.py"
+        self.mod.write_text("X = 1\n")
+        self.wenv = {**os.environ, "FAKE_MODE": mode}
+        self.shim = SH.Shim(
+            repo,
+            [sys.executable, FAKE],
+            limits={**FAST, **(limits or {})},
+            env=self.wenv,
+            src_root=self.src,
+        )
+        in_r, in_w = os.pipe()
+        out_r, out_w = os.pipe()
+        self.stdin = os.fdopen(in_w, "w", encoding="utf-8")
+        self.stdout = os.fdopen(out_r, "r", encoding="utf-8")
+        self.replies: queue.Queue = queue.Queue()
+
+        def serve():
+            reader = os.fdopen(in_r, "r", encoding="utf-8")
+            writer = os.fdopen(out_w, "w", encoding="utf-8")
+            try:
+                self.shim.run(reader, writer)
+            finally:
+                writer.close()
+
+        self.t = threading.Thread(target=serve, daemon=True)
+        self.t.start()
+        threading.Thread(target=self._pump, daemon=True).start()
+
+    def _pump(self):
+        for line in self.stdout:
+            self.replies.put(json.loads(line))
+        self.replies.put(None)
+
+    def call(self, method="tools/call", id=1):
+        self.stdin.write(json.dumps({"jsonrpc": "2.0", "id": id, "method": method}) + "\n")
+        self.stdin.flush()
+        item = self.replies.get(timeout=20)
+        assert item is not None
+        return item
+
+    def pid(self, id=1):
+        r = self.call("tools/call", id)
+        assert "result" in r, r
+        return r["result"]["pid"]
+
+    def edit(self, text="X = 2\n"):
+        self.mod.write_text(text)
+        st = self.mod.stat()
+        os.utime(self.mod, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+
+    def close(self):
+        try:
+            self.stdin.close()
+        except OSError:
+            pass
+        self.t.join(15)
+
+
+@pytest.fixture
+def conn(tmp_path):
+    made = []
+
+    def make(**kw):
+        c = Conn(tmp_path, **kw)
+        made.append(c)
+        return c
+
+    yield make
+    for c in made:
+        c.close()
+
+
+def test_a_worker_whose_source_changed_after_start_is_replaced_before_the_call_runs(conn):
+    c = conn()
+    first = c.pid(1)
+    assert c.pid(2) == first, "an unchanged source keeps the worker"
+    c.edit()
+    second = c.pid(3)
+    assert second != first, "the call ran on the old worker: stale code was served"
+    assert c.pid(4) == second, "the new worker started on the new source: no swap again"
+
+
+def test_a_new_file_or_a_removed_file_is_a_change_too(conn):
+    c = conn()
+    first = c.pid(1)
+    (c.src / "new.py").write_text("Y = 1\n")
+    second = c.pid(2)
+    assert second != first
+    c.mod.unlink()
+    assert c.pid(3) != second
+
+
+def test_a_failed_swap_answers_worker_stale_and_does_not_run_the_call(conn):
+    c = conn()
+    first = c.pid(1)
+    c.edit()
+    c.shim.env = {**c.wenv, "FAKE_MODE": "silent"}  # the new worker cannot come up
+    reply = c.call("tools/call", 2)
+    err = reply["error"]["data"]["ddflow"]
+    assert err["code"] == "worker_stale" and err["retry"] is True
+    assert "result" not in reply
+    c.shim.env = c.wenv  # the code is fixed: the next look swaps
+    assert c.pid(3) != first
+
+
+def test_any_forwarded_request_gets_the_fresh_worker_not_just_tool_calls(conn):
+    c = conn()
+    first = c.pid(1)
+    c.edit()
+    assert c.call("resources/list", 2)["result"]["pid"] != first
+
+
+def test_the_switch_is_off_with_stale_swap_zero(conn):
+    c = conn(limits={"stale_swap": 0})
+    first = c.pid(1)
+    c.edit()
+    assert c.pid(2) == first
+
+
+def test_the_look_is_throttled(conn):
+    c = conn(limits={"stale_check_every_s": 3600})
+    first = c.pid(1)
+    c.edit()
+    assert c.pid(2) == first, "inside the interval the source is not scanned again"
+
+
+def test_scan_is_bounded_and_skips_pycache(tmp_path):
+    from ddflow.mcpshim import stale as ST
+
+    (tmp_path / "__pycache__").mkdir()
+    (tmp_path / "__pycache__" / "a.py").write_text("")
+    for i in range(10):
+        (tmp_path / f"m{i}.py").write_text("")
+    assert "__pycache__/a.py" not in ST.scan(tmp_path)
+    assert len(ST.scan(tmp_path, limit=3)) == 3
+    assert ST.scan(tmp_path / "missing") == {}
+
+
+def test_the_stamp_names_the_source_and_changes_with_it(tmp_path):
+    from ddflow.mcpshim import stale as ST
+
+    (tmp_path / "a.py").write_text("1")
+    a = ST.stamp(ST.scan(tmp_path))
+    (tmp_path / "a.py").write_text("22")
+    assert ST.stamp(ST.scan(tmp_path)) != a and len(a) == 12
+
+
+def _registered_stamp(c):
+    return json.loads(
+        (c.shim.repo / ".ddflow/local/mcp-servers" / f"{os.getpid()}.json").read_text()
+    )
+
+
+def test_the_registry_names_the_source_of_the_current_worker_only(conn):
+    from ddflow.mcpshim import stale as ST
+
+    c = conn(limits={"stale_swap": 0})
+    c.pid(1)
+    assert _registered_stamp(c)["stamp"] == ST.stamp(ST.scan(c.src)), "recorded even with swap off"
+    c2 = conn()
+    c2.pid(1)
+    before = _registered_stamp(c2)["stamp"]
+    c2.edit()
+    c2.shim.env = {**c2.wenv, "FAKE_MODE": "silent"}
+    assert c2.call("tools/call", 2)["error"]["data"]["ddflow"]["code"] == "worker_stale"
+    assert _registered_stamp(c2)["stamp"] == before
+    assert _registered_stamp(c2)["stamp"] == before, "a worker that never became current is not it"
+
+
+def test_a_notification_is_not_swallowed_by_a_stale_refusal(conn, tmp_path, monkeypatch):
+    import time
+
+    log = tmp_path / "fake.log"
+    monkeypatch.setenv("FAKE_LOG", str(log))
+    c = conn()
+    c.pid(1)
+    c.edit()
+    c.shim.env = {**c.wenv, "FAKE_MODE": "silent"}  # a swap would fail: requests are refused
+    c.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/progress"}) + "\n")
+    c.stdin.flush()
+    end = time.monotonic() + 15
+    while "req notifications/progress" not in log.read_text() and time.monotonic() < end:
+        time.sleep(0.05)
+    assert "req notifications/progress" in log.read_text(), "the old worker never got it"
+    assert log.read_text().count("start") == 1, "no new worker was started for a notification"

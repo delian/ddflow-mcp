@@ -1,7 +1,8 @@
+[exempt]
+"ddflow/services/flakes.py:LINE_CHARS" = 'the default of [ci].line_chars (B8d0932160e): failure_evidence takes the configured caps (flakes.Caps)'
+"ddflow/services/flakes.py:MAX_FAILED_TESTS" = 'the default of [ci].max_failed_tests (B8d0932160e): failure_evidence takes the configured caps (flakes.Caps)'
+"ddflow/services/flakes.py:MAX_TAILS" = 'the default of [ci].max_tails (B8d0932160e): failure_evidence takes the configured caps (flakes.Caps)'
+"ddflow/services/flakes.py:TAIL_LINES" = 'the default of [ci].tail_lines (B8d0932160e): failure_evidence takes the configured caps (flakes.Caps)'
 [knob]
-"ddflow/services/flakes.py:LINE_CHARS" = 'flakes.line_chars'
-"ddflow/services/flakes.py:MAX_FAILED_TESTS" = 'flakes.max_failed_tests'
 "ddflow/services/flakes.py:MAX_ROWS" = 'flakes.max_rows'
-"ddflow/services/flakes.py:MAX_TAILS" = 'flakes.max_tails'
 "ddflow/services/flakes.py:TAIL_CHARS" = 'flakes.tail_chars'
-"ddflow/services/flakes.py:TAIL_LINES" = 'flakes.tail_lines'

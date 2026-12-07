@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "ci.detail_lines"
+new = "100"
+why = "The most message lines of one failing test's failure section a gate keeps as failed_details. It was a fixed constant (B8d0932160e)."
+impact = "additive"

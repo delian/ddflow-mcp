@@ -34,8 +34,10 @@ from typing import Any
 
 from .. import __version__
 from . import announce as A
+from . import fresh as F
 from . import proto as WP
 from . import snapshot as S
+from . import stale as ST
 from . import swap as SW
 from .child import Worker
 from .limits import CEILINGS, DEFAULTS, clamp, limits_for  # noqa: F401
@@ -69,6 +71,7 @@ class Shim:
         limits: Mapping[str, Any] | None = None,
         env: Mapping[str, str] | None = None,
         called_from: Path | None = None,
+        src_root: Path | None = None,
     ):
         self.repo, self.argv, self.env = Path(repo), worker_argv, env
         self.lim = {**DEFAULTS, **clamp(dict(limits or {}))}
@@ -87,6 +90,10 @@ class Shim:
         self.protocol = ""
         self.client_info: dict[str, str] = {}
         self.snapshot: dict[str, Any] | None = None
+        self.version = __version__  # what a snapshot must have been written by (fresh.servable)
+        self.src_root = Path(src_root) if src_root else ST.package_root()
+        self.src_checked = float("-inf")  # monotonic time of the last source look
+        self.stale_refusal: tuple[dict[str, Any], Any] | None = None
 
     # -- the client side ---------------------------------------------------------------------------
 
@@ -124,6 +131,7 @@ class Shim:
                         log(f"internal error ({type(exc).__name__})")
         finally:
             self.shutdown()
+            ST.forget(self.repo)
         return 0
 
     def decode(self, line: str) -> dict[str, Any] | None:
@@ -197,25 +205,7 @@ class Shim:
         self.write({"jsonrpc": "2.0", "id": msg["id"], "result": reply})
 
     def servable(self, want: Any) -> dict[str, Any] | None:
-        """The snapshot this connection may be answered from, or None (ask a worker)."""
-        data = S.read(self.repo)
-        if data is None or not S.fresh(data, __version__):
-            return None
-        name = self.client_info.get("name", "")
-        if not name or data.get("client") != name:
-            return None  # the tier (and so the tool list) was chosen for another client
-        age_cap = {**self.lim, **clamp(data.get("limits"))}["init_max_age_s"]
-        written = data.get("written_at")
-        if isinstance(written, bool) or not isinstance(written, (int, float)):
-            return None
-        if age_cap <= 0 or not 0 <= time.time() - written <= age_cap:
-            return None
-        # `tools` were built for the newest protocol: a connection on an older one asks a worker.
-        return (
-            data
-            if S.initialize_result(data, want)["protocolVersion"] == data["protocols"][0]
-            else None
-        )
+        return F.servable(self, want)
 
     # -- the worker side ----------------------------------------------------------------------------
 
@@ -275,6 +265,7 @@ class Shim:
                     restart_agent=True,
                 )
                 return None, self.fatal
+            ST.record_worker(self, w)
             return w, None
 
     def conn(self) -> dict[str, Any]:
@@ -286,6 +277,9 @@ class Shim:
         }
 
     def forward(self, msg: dict[str, Any], cid: Any, has_id: bool, method: str) -> None:
+        # (a notification just follows the current worker)
+        if has_id and (bad := F.freshen(self)) is not None:
+            return self.write({**bad, "id": cid})
         w, bad = self.ensure_worker()
         if bad is not None:
             if has_id:

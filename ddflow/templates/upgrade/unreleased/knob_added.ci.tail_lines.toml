@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "ci.tail_lines"
+new = "12"
+why = "How many last lines of a failure section its tail keeps. It was a fixed constant (B8d0932160e)."
+impact = "additive"

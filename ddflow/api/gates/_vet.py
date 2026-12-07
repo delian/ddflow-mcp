@@ -349,7 +349,11 @@ def _docs_gate_export(
 
 
 def _evidence_fields(
-    evidence: Evidence, item: str, gate: str, approval: dict[str, Any] | None = None
+    evidence: Evidence,
+    item: str,
+    gate: str,
+    approval: dict[str, Any] | None = None,
+    cfg: Any = None,
 ) -> tuple[dict[str, Any], O.Outcome | None]:
     """The event's evidence from what the caller supplied, or the failure (an unreadable
     ``--output-file``). ``approval`` is the stamp of an operator approval spent on this
@@ -382,7 +386,7 @@ def _evidence_fields(
             return ev, O.failed(
                 "gate.record", f"--output-file unreadable: {exc}", id=item, gate=gate
             )
-        ev.update(G.output_evidence(txt))
+        ev.update(G.output_evidence(txt, cfg))
         # WHERE the digested output is, so the digest can be checked against it.
         ev["output_file"] = evidence.output_file
     return ev, None

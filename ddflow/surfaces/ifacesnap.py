@@ -37,6 +37,7 @@ def limits(server: Any) -> dict[str, Any]:
             "max_line_bytes": mcp.shim_max_line_bytes,
             "init_max_age_s": mcp.init_snapshot_max_age_s,
             "announce": int(mcp.announce_list_changed),
+            "stale_swap": int(mcp.on_upgrade != "off"),  # B183a60f80a: swap a stale worker
             "observe_timeout_s": mcp.observe_timeout_s,
             "observe_silent_sessions": mcp.observe_silent_sessions,
             "observe_cache_rows": mcp.observe_cache_rows,

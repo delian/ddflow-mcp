@@ -74,7 +74,9 @@ def run_log_writer(repo: Path, item_id: str, gate: str) -> Callable[[str], str]:
     return keep
 
 
-def _unavailable_evidence(gdef: GateDef, p: cmdrunner.CommandRun) -> dict[str, Any]:
+def _unavailable_evidence(
+    gdef: GateDef, p: cmdrunner.CommandRun, cfg: Any = None
+) -> dict[str, Any]:
     """The evidence of a command gate whose command did not run: why, and never a failure."""
     if p.kind == cmdrunner.MISSING:
         return {
@@ -90,7 +92,7 @@ def _unavailable_evidence(gdef: GateDef, p: cmdrunner.CommandRun) -> dict[str, A
             "timed_out": True,
             "elapsed_s": round(p.elapsed_s, 1),
             **_cost_evidence(p),
-            **output_evidence(p.output),
+            **output_evidence(p.output, cfg),
         }
     if p.kind == cmdrunner.NOT_FOUND:
         return {"reason": p.reason, "command": gdef.command, "exit": p.code}
@@ -127,7 +129,7 @@ def _wait_evidence(
 OUTPUT_TAIL_CHARS = 2000
 
 
-def output_evidence(text: str) -> dict[str, Any]:
+def output_evidence(text: str, cfg: Any = None) -> dict[str, Any]:
     """What a gate keeps about the OUTPUT of its command: a digest of all of it (so the
     output can be checked against a kept copy), its size, the tail, and the suite's own
     verdict lines from ALL of it -- a gate that reruns its failures ends on the rerun's
@@ -141,7 +143,7 @@ def output_evidence(text: str) -> dict[str, Any]:
         "summary": summary_lines(text),
         # WHICH tests failed and the end of each failure -- the summary line alone says
         # "3 failed" and nobody can tell which three (B-uc-gate-failure-evidence).
-        **failure_evidence(text),
+        **failure_evidence(text, cfg),
     }
 
 
@@ -216,7 +218,14 @@ def _run_holding_the_suite_lock(
 
 
 def _run_evidence(
-    gdef: GateDef, cwd: Path, p: Any, out: str, command: str, auto: Any, lock_wait: Any
+    gdef: GateDef,
+    cwd: Path,
+    p: Any,
+    out: str,
+    command: str,
+    auto: Any,
+    lock_wait: Any,
+    cfg: Any = None,
 ) -> dict[str, Any]:
     """The evidence of a command that RAN: what it was, how long it took, which tree it looked at."""
     ev = {
@@ -226,7 +235,7 @@ def _run_evidence(
         "exit": p.code,
         "elapsed_s": round(p.elapsed_s, 1),
         **_cost_evidence(p),
-        **output_evidence(out),
+        **output_evidence(out, cfg),
         # Which tests a `ddflow ci run` took (its last marker line): D-test-economy-r2.
         **({"ci_scope": sc} if gdef.id == "ci" and (sc := parse_marker(out)) else {}),
         # What that run tested and where it started (CL-run-events): its last run line.
@@ -428,12 +437,12 @@ def _run_command_gate_uncached(
                 "waited_s": round(busy.waited_s, 6),
             }
     if not p.ran:
-        ev = _unavailable_evidence(gdef, p)
+        ev = _unavailable_evidence(gdef, p, conf)
         if p.kind == cmdrunner.TIMEOUT:
             _keep_output_log(ev, p.output, keep_output, log_host)
         return "unavailable", ev
     out = p.output
-    ev = _run_evidence(gdef, cwd, p, out, command, auto, lock_wait)
+    ev = _run_evidence(gdef, cwd, p, out, command, auto, lock_wait, conf)
     # The secret-shaped variable NAMES the command saw or lost (never values), and the mode.
     ev.update(env_evidence(conf))
     _keep_output_log(ev, out, keep_output, log_host)

@@ -169,6 +169,11 @@ class DocsConfig:
         factory=list,
         doc="The commands whose `<command> <verb> --help` is walked to check that `<command> <verb> --flag` in a document names a flag that verb has (a flag the project spells somewhere else does not pass). Empty (default) uses the project's own scripts: `[project.scripts]` in pyproject.toml and `bin` in package.json. A command that cannot run (missing, timing out) is a note, never a pass.",
     )
+    view_stale_s: int = knob(
+        604800,
+        doc="`ddflow doctor` notes a generated view (`docs/ddflow/QUEUE.md`, LESSONS.md, LESSONS-SUMMARY.md, RESEARCH.md) that no longer matches what the event log renders AND was rendered more than this many seconds before now (default 604800, seven days), judged by the `as-of` time in the view's first line. A view with no such stamp (written before stamps) that differs is noted at once. Run `ddflow render` to regenerate it. 0 turns the note off.",
+        check=int_at_least(0),
+    )
     command_timeout_s: int = knob(
         20,
         doc="Seconds one `--help` walk step, one count command or the `lint_command` may run before the check records it as not run (a note) instead of waiting.",

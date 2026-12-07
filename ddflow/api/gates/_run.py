@@ -725,7 +725,7 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
 
     result = "skipped" if skip else outcome
     result, reason = _deferred_ci(gate, result, reason, evidence, skip)
-    ev, bad = _evidence_fields(evidence, item, gate, approval_stamp)
+    ev, bad = _evidence_fields(evidence, item, gate, approval_stamp, cfg)
     if bad is not None:
         return bad
 
