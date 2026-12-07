@@ -333,7 +333,11 @@ def test_a_latch_saved_before_the_generation_existed_errs_toward_one_more_report
     ]
     st = CS._unlatch(tmp_path, "s", CS.load_state(tmp_path, "s"), evs, me)
     # the second blocker is never swallowed: the lane is told once more rather than never
-    assert st.final is False
+    assert st.final is False and st.final_gen == CS._scan(evs, me)[2]
+    # and the re-armed state holds for that blocker afterwards (one report, not one per stop)
+    assert CS.relatch(
+        st.__class__(final=True, final_gen=st.final_gen), "paused", st.final_gen
+    ).final
 
 
 def test_a_relaunch_re_arms_the_final_latch(tmp_path):
@@ -344,7 +348,8 @@ def test_a_relaunch_re_arms_the_final_latch(tmp_path):
     CS.save_state(tmp_path, "s", st)
     assert CS._unlatch(tmp_path, "s", st, evs, "a").final is True
     evs += [_note("a", "a"), _paused_by("a")]
-    assert CS._unlatch(tmp_path, "s", st, evs, "a").final is False
+    got = CS._unlatch(tmp_path, "s", st, evs, "a")
+    assert got.final is False and got.final_gen == CS._scan(evs, "a")[2]
 
 
 def test_a_relaunch_onto_another_item_re_arms_the_latch(tmp_path):
@@ -360,4 +365,5 @@ def test_a_relaunch_onto_another_item_re_arms_the_latch(tmp_path):
     st = CS.SessionState(final=True, final_gen=CS._scan(evs, "a")[2])
     assert CS._unlatch(tmp_path, "s", st, evs, "a").final is True
     evs += [note("Y-1"), pause("Y-1")]  # a different item whose counts could collide
-    assert CS._unlatch(tmp_path, "s", st, evs, "a").final is False
+    got = CS._unlatch(tmp_path, "s", st, evs, "a")
+    assert got.final is False and got.final_gen == CS._scan(evs, "a")[2]
