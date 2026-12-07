@@ -242,3 +242,25 @@ def test_fold_names_each_chunks_own_retry_reason():
     ]
     RT.fold(first, second)
     assert [u["reason"].rsplit(": ", 1)[1] for u in first.unreviewed] == ["QUOTA", "TIMEOUT"]
+
+
+def test_a_killed_round_that_reviewed_under_the_share_charges_no_round(repo, tmp_path):
+    import os
+
+    import pytest
+
+    if os.name != "posix":
+        pytest.skip("signals are POSIX")
+    from test_review_checkpoint_kill import _gate as _gate_json
+    from test_review_checkpoint_kill import _kill_when_slow_chunk_starts
+    from test_review_checkpoint_kill import _setup as _setup_kill
+
+    began, pidfile = _setup_kill(repo, tmp_path)
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.write_text(cfg.read_text().replace("max_rounds = 0", "max_rounds = 4\npartial_min_share = 0.9"))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "cfg")
+    _kill_when_slow_chunk_starts(repo, began, pidfile, tmp_path)
+    ev = _gate_json(repo)["evidence"]
+    assert ev["status"] == "PARTIAL" and ev["terminated_by"] == "SIGTERM", ev
+    assert ev["round_uncharged"]["share"] < 0.9, ev

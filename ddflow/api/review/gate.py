@@ -266,7 +266,7 @@ def _terminated_gate(
             evidence[key] = plan[key]
     cap = cfg.review.max_rounds
     if not (0 < cap <= _uncharged_rounds(st.items.get(item), gate)) and (
-        free := RT.uncharged({**evidence, "status": "PARTIAL"}, cfg.review.partial_min_share)
+        free := RT.uncharged(evidence, cfg.review.partial_min_share)
     ):
         evidence["round_uncharged"] = free
     evidence.setdefault(
