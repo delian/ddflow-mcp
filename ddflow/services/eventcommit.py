@@ -376,6 +376,14 @@ def _rebuild_on(repo: Path, taken: dict[str, bytes], index: Path, head: str) -> 
     )
 
 
+def _uncommitted_blob_note(paths: list[str], why: str) -> str:
+    """Why these blobs remain on disk, naming the first few without an unbounded note."""
+    if not paths:
+        return ""
+    named = ", ".join(paths[:_NAMED_ORPHANS]) + (", ..." if len(paths) > _NAMED_ORPHANS else "")
+    return f"{len(paths)} blob(s) {why} left uncommitted: {named}"
+
+
 def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | None = None):
     """(early answer, message, {path: bytes}, the note): the shards and blobs read once, each
     shard checked to hold whole lines. The early answer is the finished ``("", why)`` when
@@ -413,20 +421,8 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
         except OSError:
             left.append(rel)
     skipped = f"left out, being written or unreadable: {', '.join(left)}" if left else ""
-    shared_note = (
-        f"{len(shared)} blob(s) also named by another lane left uncommitted: "
-        + ", ".join(shared[:_NAMED_ORPHANS])
-        + (", ..." if len(shared) > _NAMED_ORPHANS else "")
-        if shared
-        else ""
-    )
-    orphan_note = (
-        f"{len(orphans)} blob(s) no event names left uncommitted: "
-        + ", ".join(orphans[:_NAMED_ORPHANS])
-        + (", ..." if len(orphans) > _NAMED_ORPHANS else "")
-        if orphans
-        else ""
-    )
+    shared_note = _uncommitted_blob_note(shared, "also named by another lane")
+    orphan_note = _uncommitted_blob_note(orphans, "no event names")
     if not taken:
         # Nothing selected: those blobs are still on disk, not "not committed" event lines.
         if skipped:
