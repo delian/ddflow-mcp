@@ -106,3 +106,38 @@ def test_a_second_restore_is_refused_and_inserts_nothing(tmp_path):
     with pytest.raises(FileNotFoundError):
         C.restore(EventLog(tmp_path), arch)
     assert _shards(tmp_path) == before
+
+
+def test_a_summary_in_a_shard_with_no_dropped_line_is_still_written(tmp_path):
+    """A run's last renewal lives in another shard than the lines dropped before it: the shard
+    that only gains the summary has the same line count and must still be rewritten."""
+    log = EventLog(tmp_path, "a")
+    log.append("task.added", "T1", {"title": "t", "globs": ["a.py"]})
+    from ddflow.config import Config
+    from ddflow.services import leases as L
+
+    L.acquire(log, Config.load(tmp_path), "T1", holder="a")
+    log.append("lease.renewed", "T1", {"at": 1.0, "holder": "a"})
+    log.append("lease.renewed", "T1", {"at": 2.0, "holder": "a"})
+    # the second renewal is the run's summary; move it to a shard of its own
+    shard = log.shard
+    lines = shard.read_text().splitlines()
+    other = shard.with_name("b.jsonl")
+    other.write_text(lines[-1] + "\n")
+    shard.write_text("\n".join(lines[:-1]) + "\n")
+    log2 = EventLog(tmp_path)
+    out = C.apply(log2, older_than_s=-1e12, now=NOW)
+    assert out["summaries"] == 1
+    assert "compacted" in other.read_text()
+
+
+def test_restore_refuses_a_shard_name_the_log_does_not_have(tmp_path):
+    log = _log(tmp_path, 1500, 3)
+    out = C.apply(log, older_than_s=-1e12, now=NOW)
+    arch = tmp_path / out["archive"]
+    arch.write_text(
+        arch.read_text().replace('"lines_before": {', '"lines_before": {"../evil.jsonl": 0, ', 1)
+    )
+    with pytest.raises(RuntimeError):
+        C.restore(EventLog(tmp_path), arch)
+    assert not (tmp_path / ".ddflow" / "evil.jsonl").exists()

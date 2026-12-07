@@ -202,11 +202,14 @@ def apply(
                     raws_of_summary[runs[rid]].append(raw)
         for name, shard_lines in lines.items():
             keep: list[str] = []
+            changed = False
             for i, raw in enumerate(shard_lines):
                 rid = _id_of(raw)
                 if rid in p.drop:
+                    changed = True
                     continue
                 if rid in p.summarize:
+                    changed = True
                     sha = _digest(raws_of_summary[rid])
                     new = summary_of(by_id[rid], p.summarize[rid], p.first_at[rid], rel, sha)
                     entries.append(
@@ -215,7 +218,7 @@ def apply(
                     keep.append(new.to_json())
                 else:
                     keep.append(raw)
-            if len(keep) != len(shard_lines):
+            if changed:
                 rewritten[name] = keep
         header = {
             "kind": "compaction.archive",
@@ -272,6 +275,8 @@ def restore(log: EventLog, archive: Path) -> dict[str, Any]:
         rebuilt: dict[str, list[str]] = {}
         done = 0
         for name, before in header["lines_before"].items():
+            if name not in lines:  # a shard this log has; never a path the archive names
+                raise RuntimeError(f"{name} is not a shard of this log; refusing")
             mine = {e["line"]: e for e in entries if e["shard"] == name}
             cur = iter(lines.get(name, []))
             out: list[str] = []
