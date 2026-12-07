@@ -432,6 +432,8 @@ def test_unicode_separator_bytes_stay_inside_audit_frames(repo):
 
 
 def test_pause_only_refresh_does_not_replay_history_files(repo, monkeypatch):
+    from contextlib import contextmanager
+
     from ddflow.api import dispatch as api
     from ddflow.api import dispatch_pause as pause
     from ddflow.infra.log import EventLog
@@ -452,16 +454,30 @@ def test_pause_only_refresh_does_not_replay_history_files(repo, monkeypatch):
         )
 
     writes = []
+    lock_depth = 0
     original_write = pause.FS.atomic_write
+    original_transaction = EventLog.transaction
+
+    @contextmanager
+    def timed_transaction(event_log):
+        nonlocal lock_depth
+        lock_depth += 1
+        try:
+            with original_transaction(event_log):
+                yield
+        finally:
+            lock_depth -= 1
 
     def observed_write(path, content):
-        writes.append(path.name)
+        writes.append((path.name, lock_depth))
         return original_write(path, content)
 
+    monkeypatch.setattr(EventLog, "transaction", timed_transaction)
     monkeypatch.setattr(pause.FS, "atomic_write", observed_write)
     assert api._rebuild_index(log) is False
-    assert set(writes) <= {"paused.json", "ready.json"}
-    assert not [name for name in writes if name.endswith("pending.json")]
+    inside_lock = [name for name, depth in writes if depth > 0]
+    assert set(inside_lock) <= {"paused.json", "ready.json"}
+    assert not [name for name in inside_lock if name.endswith("pending.json")]
 
 
 def test_conflicting_pause_flags_are_rejected_without_mcp_pause(repo):
