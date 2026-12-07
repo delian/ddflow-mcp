@@ -147,10 +147,12 @@ def consent_subject(harness: str) -> str:
     return f"project-plugin:{harness}"
 
 
-def consent_diff() -> str:
-    """The plugin template as an added file: what the operator reads before approving."""
+def consent_diff(data: str = "") -> str:
+    """The plugin template as an added file: what the operator reads before approving, then the
+    ``data_preview`` of what will be written into its placeholders (not part of the digest)."""
     lines = TEMPLATE.splitlines(keepends=True)
-    return "".join(difflib.unified_diff([], lines, "/dev/null", f"project/{FILE_NAME}"))
+    diff = "".join(difflib.unified_diff([], lines, "/dev/null", f"project/{FILE_NAME}"))
+    return f"{diff}\n{data}" if data else diff
 
 
 def _esc(value: Any) -> str:
@@ -181,6 +183,27 @@ def _check_inputs(launch: Any, harness: Any, events: Any, timeout_s: Any) -> Non
         raise ValueError(
             f"the plugin's hook timeout must be a whole number of seconds >= 1, not {timeout_s!r}"
         )
+
+
+def data_preview(
+    launch: list[dict[str, Any]],
+    harness: str,
+    events: dict[str, str],
+    timeout_s: int | None = None,
+) -> str:
+    """The values `render` writes into the placeholders, for the person to read before consenting.
+
+    The consent digest covers the template only (a changed launcher path needs no new approval);
+    this is what shows the data that goes with it. The same checks as `render` apply."""
+    if timeout_s is None:
+        timeout_s = HooksConfig().plugin_timeout_s
+    _check_inputs(launch, harness, events, timeout_s)
+    routed = {k: v for k, v in events.items() if k in ROUTED and isinstance(v, str) and v}
+    return (
+        "Data written into the plugin (not part of the approved digest):\n"
+        f"  harness:  {harness}\n  launch:   {json.dumps(launch)}\n"
+        f"  events:   {json.dumps(routed)}\n  timeout:  {timeout_s} s\n"
+    )
 
 
 def render(
@@ -227,13 +250,13 @@ def _plugin_harness(harness: str) -> None:
         )
 
 
-def canon(agent: str, harness: str, *, revoking: bool = False) -> Canon:
+def canon(agent: str, harness: str, *, revoking: bool = False, data: str = "") -> Canon:
     """The exact person decision an agent may relay, bound to this harness and template digest."""
     _plugin_harness(harness)
     dig = digest()  # read once: the digest shown and the digest bound are the same value
     args: dict[str, Any] = {"harness": harness, "plugin_digest": dig}
     if not revoking:
-        args.update(plugin_file=FILE_NAME, version=str(VERSION), preview=consent_diff())
+        args.update(plugin_file=FILE_NAME, version=str(VERSION), preview=consent_diff(data))
     return Canon(
         verb=VERB_REVOKE if revoking else VERB_CONSENT,
         agent=agent,
@@ -277,7 +300,7 @@ def revoke(
     return _record(log, harness, REVOKED, "revoke", requested_agent, proxy, note)
 
 
-def missing_consent(harness: str, state: Any) -> str:
+def missing_consent(harness: str, state: Any, data: str = "") -> str:
     """Why these plugin bytes are not approved, or "" when a PERSON approved this digest.
 
     ``approval.check`` owns digest matching (an earlier digest, an agent's row or none all
@@ -298,7 +321,7 @@ def missing_consent(harness: str, state: Any) -> str:
         f"this plugin template at digest {dig} with `ddflow lanes approve {GRANT_NAME}{harness}` "
         f"(an agent: add `--approval request`, the operator answers in chat), then re-run; an "
         f"agent never approves it. Consent may be withdrawn with "
-        f"`ddflow lanes approve {REVOKE_NAME}{harness}`.\n" + consent_diff()
+        f"`ddflow lanes approve {REVOKE_NAME}{harness}`.\n" + consent_diff(data)
     )
 
 
