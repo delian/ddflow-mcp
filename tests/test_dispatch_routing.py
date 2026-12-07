@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from test_dispatch_launch import fake
 
 
 def test_unchanged_cursor_accounts_for_all_omitted_actions(repo, cfg, monkeypatch):
@@ -196,37 +197,19 @@ def test_late_pause_or_hard_stop_skips_remaining_backend_starts(repo, monkeypatc
     assert expected in skipped[0]["why"]
 
 
-def test_fresh_launch_initializes_checkpoint_and_starts(repo, monkeypatch):
+def test_fresh_launch_initializes_checkpoint_and_starts(repo, fake):
     from conftest import run_cli
-
-    from collections import defaultdict
+    from test_dispatch_launch import _arm
 
     from ddflow.api import dispatch_launch
-    from ddflow.core import outcome as O
 
-    run_cli(repo, "phase", "add", "PRESH", "--title", "phase")
-    run_cli(repo, "task", "add", "READY", "--phase", "PRESH", "--title", "ready")
-    code, out, error = run_cli(
-        repo, "config", "--local", "--set", "dispatch.mode", "launch"
-    )
-    assert code == 0, out + error
-    assert dispatch_launch.Config.load(repo).dispatch.mode == "launch"
+    run_cli(repo, "init")
+    _arm(repo)
     assert not (repo / ".ddflow/local/dispatch-state-v1/paused.json").exists()
-    monkeypatch.setattr(
-        dispatch_launch.BE, "backend_for", lambda *_: SimpleNamespace(verbs=("start",))
-    )
-    monkeypatch.setattr(dispatch_launch.T, "load", lambda *_: (defaultdict(object), []))
-    monkeypatch.setattr(dispatch_launch.T, "approved", lambda *_: SimpleNamespace(ok=True, reason=""))
-    monkeypatch.setattr(
-        dispatch_launch.BE,
-        "call",
-        lambda *_args, **_kwargs: O.ok("backend", lane={"name": "fresh-lane"}),
-    )
-    started = dispatch_launch.launch(repo, backend="local", agent="controller")
+    outcome = dispatch_launch.launch(repo, backend="fakeback")
 
-    assert started.exit == 0
-    assert len(started.data["started"]) == 1, started.data
-    assert started.data["started"][0]["lane"] == {"name": "fresh-lane"}
+    assert outcome.exit == 0, outcome.reason
+    assert fake.started == [("tpl", "T0"), ("tpl", "T1"), ("tpl", "T2")]
     proof = repo / ".ddflow/local/dispatch-state-v1/paused.json"
     assert proof.exists()
     assert '"paused": false' in proof.read_text()
