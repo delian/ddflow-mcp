@@ -13,6 +13,7 @@ from ..core.schedule import needs_tree
 from ..services import leases as L
 from ..services import orchestrator as ORCH
 from ..services.dispatch import actions as ACT
+from ..services.dispatch.actions_common import _resume_ask
 from .lifecycle.reservations import _resource_blocker
 
 
@@ -132,7 +133,7 @@ def _admit_rows(
                     offered.append(item)
         else:
             row = (
-                ACT._resume_ask(row, cfg.dispatch.next_check_s)
+                _resume_ask(row, cfg.dispatch.next_check_s)
                 if a.verb == "resume"
                 else {**row, "mode": "off"}
             )
