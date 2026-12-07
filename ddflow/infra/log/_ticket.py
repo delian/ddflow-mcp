@@ -1,0 +1,286 @@
+"""A first-in, first-out line in front of the append lock (CM-append-lock-fairness).
+
+The events flock alone is a race: every waiter polls it and whoever polls right after a
+release wins, so under load one writer can starve while later arrivals pass it, until its
+bounded wait ends in `AppendLockTimeout`. This module orders the waiters and says who holds
+the lock; it never replaces the lock and changes nothing in the log.
+
+* A waiter that finds the flock busy (or a line already formed) takes a TICKET: a file
+  ``<lock dir>/local/events.lock.q/<arrival ns>-<pid>.ticket`` that it holds an flock on.
+  Only the oldest live ticket may try the events flock, so writers are served in arrival
+  order. A ticket is created under a hidden name, locked, then renamed into place, so it is
+  never visible unlocked while its owner lives.
+* A DEAD waiter's ticket frees itself: its flock goes with the process, and the next scan
+  finds the file unlocked and unlinks it. That is the liveness test (stronger than a pid
+  check, which a recycled pid fools); the pid and start time written into a holder note are
+  for NAMING the holder and for telling a stale note from a live one.
+* The holder writes ``events.lock.holder`` (pid, start time, command, agent, when) while it
+  holds the lock and removes it before releasing, so a timeout names the holder even where
+  /proc/locks cannot. A note whose pid is dead, or was reused (start time differs), is
+  ignored.
+* With no line and a free lock the fast path takes the flock directly, with no file made.
+
+The files live under ``.ddflow/local`` (git-ignored, machine-local), never in the lock file
+(which stays empty so an un-adopted project that commits it cannot get merge conflicts).
+Everything here is best effort: when the queue directory cannot be used (read-only, a
+filesystem without flock on it) the wait degrades to the bare polled flock, never fails.
+No dependency beyond the standard library and `fsio`.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import secrets
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+from ...adapters.clock import DEFAULT as CLOCK
+from .. import fsio
+
+#: A hidden `.new` file left by a creator killed before the rename is removed after this.
+_ORPHAN_S = 60.0
+#: How much of the holder's command line goes in its note.
+_CMD_MAX = 200
+
+
+def queue_dir(lock: Path) -> Path:
+    """Where the waiters' tickets for `lock` live."""
+    return lock.parent / "local" / f"{lock.name}.q"
+
+
+def note_path(lock: Path) -> Path:
+    """Where the current holder of `lock` writes who it is."""
+    return lock.parent / "local" / f"{lock.name}.holder"
+
+
+def proc_start(pid: int) -> str:
+    """The start time (clock ticks since boot) of `pid` from /proc, '' when unknown.
+
+    With the pid it identifies one process for good: a recycled pid has another start."""
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text()
+        return raw[raw.rindex(")") + 2 :].split()[19]
+    except (OSError, ValueError, IndexError):
+        return ""
+
+
+def _alive(pid: int, start: str) -> bool:
+    if pid <= 0:
+        return False
+    now = proc_start(pid)
+    if now or start:
+        return now == start  # /proc is there: the same process, or not
+    try:  # no /proc (not Linux): the weaker, pid-only test
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def _cmdline(pid: int) -> str:
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return ""
+    argv = [a.decode("utf-8", "replace") for a in raw.split(b"\0") if a]
+    if argv:
+        argv[0] = os.path.basename(argv[0]) or argv[0]
+    return " ".join(argv)[:_CMD_MAX]
+
+
+# -- tickets ---------------------------------------------------------------------------
+
+
+def _tickets(queue: Path) -> list[Path]:
+    try:
+        return sorted(p for p in queue.iterdir() if p.suffix == ".ticket")
+    except OSError:
+        return []
+
+
+def _owned(path: Path) -> bool:
+    """Does a live process hold the flock on this ticket? Unlinks it when none does."""
+    try:
+        with fsio.file_lock(path, 0, create=False):
+            with contextlib.suppress(OSError):
+                path.unlink()  # we got the lock: no owner is left
+            return False
+    except fsio.LockTimeout:
+        return True  # held by its owner
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True  # cannot tell: keep it in line rather than let someone jump it
+
+
+def live_tickets(queue: Path) -> list[Path]:
+    """The tickets with a live owner, oldest first; the dead ones and orphans are removed."""
+    with contextlib.suppress(OSError):
+        now = CLOCK.wall()
+        for p in queue.iterdir():
+            if p.suffix == ".new" and now - p.stat().st_mtime > _ORPHAN_S and not _owned(p):
+                continue  # `_owned` unlinked it
+    return [p for p in _tickets(queue) if _owned(p)]
+
+
+class Ticket:
+    """One waiter's place in the line; hold it as a context manager."""
+
+    def __init__(self, queue: Path) -> None:
+        self.queue = queue
+        self.path: Path | None = None
+        self._stack = contextlib.ExitStack()
+
+    def __enter__(self) -> Ticket:
+        self.queue.mkdir(parents=True, exist_ok=True)
+        last = _tickets(self.queue)
+        floor = int(last[-1].name.split("-", 1)[0]) + 1 if last else 0
+        # never older than a ticket already in line, even if the wall clock stepped back
+        name = f"{max(CLOCK.wall_ns(), floor):020d}-{os.getpid()}-{secrets.token_hex(2)}.ticket"
+        pending = self.queue / f".{name}.new"
+        try:
+            self._stack.enter_context(fsio.file_lock(pending, 1.0))
+            pending.write_text(json.dumps({"pid": os.getpid(), "start": proc_start(os.getpid())}))
+            pending.rename(self.queue / name)  # the flock follows the inode
+            self.path = self.queue / name
+        except BaseException:
+            with contextlib.suppress(OSError):
+                pending.unlink()
+            self._stack.close()
+            raise
+        return self
+
+    def ahead(self) -> int:
+        """How many live tickets are older than this one."""
+        mine = self.path.name if self.path else ""
+        return sum(1 for p in live_tickets(self.queue) if p.name < mine)
+
+    def __exit__(self, *exc: object) -> None:
+        if self.path is not None:
+            with contextlib.suppress(OSError):
+                self.path.unlink()
+        self._stack.close()
+
+
+def queue_length(lock: Path) -> int:
+    """How many waiters are in line for `lock` right now."""
+    return len(live_tickets(queue_dir(lock)))
+
+
+# -- the holder ------------------------------------------------------------------------
+
+
+def _write_note(lock: Path) -> None:
+    pid = os.getpid()
+    note = {
+        "pid": pid,
+        "start": proc_start(pid),
+        "agent": os.environ.get("DDFLOW_AGENT", ""),
+        "cmd": _cmdline(pid),
+        "at": CLOCK.wall(),
+    }
+    with contextlib.suppress(OSError):
+        path = note_path(lock)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fsio.write_in_place(path, json.dumps(note))
+
+
+def holder(lock: Path) -> dict[str, Any] | None:
+    """The live holder's note, or None (no note, a dead holder's, or a reused pid's)."""
+    try:
+        note = json.loads(note_path(lock).read_text())
+        pid = int(note["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(note, dict) or not _alive(pid, str(note.get("start", ""))):
+        return None
+    return note
+
+
+def holder_text(lock: Path) -> str:
+    """`agent A, held 12s` for the timeout message, '' when no live note exists."""
+    note = holder(lock)
+    if note is None:
+        return ""
+    parts = []
+    if note.get("agent"):
+        parts.append(f"agent {note['agent']}")
+    with contextlib.suppress(TypeError, ValueError):
+        parts.append(f"held {max(0.0, CLOCK.wall() - float(note['at'])):.0f}s")
+    return ", ".join(parts)
+
+
+def queue_text(lock: Path) -> str:
+    """` N waiting in line.` (or '') for the timeout message."""
+    n = queue_length(lock)
+    return f" {n} waiting in line." if n else ""
+
+
+# -- the lock --------------------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def fair_lock(lock: Path, timeout_s: float, *, poll_s: float = 0.02, clock: Any = None) -> Iterator[None]:
+    """Hold the flock on `lock`, waiters served in arrival order; `fsio.LockTimeout` past
+    `timeout_s` (the whole wait, from arrival, as the bare lock counted it)."""
+    clock = clock or CLOCK
+    queue = queue_dir(lock)
+    deadline = clock.monotonic() + max(0.0, timeout_s)
+    with contextlib.ExitStack() as stack:
+        _acquire(stack, lock, queue, deadline, timeout_s, poll_s, clock)
+        _write_note(lock)
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):  # before the release, or we delete the next holder's
+                note_path(lock).unlink()
+
+
+def _acquire(
+    stack: contextlib.ExitStack,
+    lock: Path,
+    queue: Path,
+    deadline: float,
+    timeout_s: float,
+    poll_s: float,
+    clock: Any,
+) -> None:
+    ticket: Ticket | None = None
+    usable = True  # the queue directory works; else this is the bare polled flock
+    try:
+        while True:
+            if usable and ticket is None:
+                try:
+                    in_line = bool(live_tickets(queue))
+                except OSError:
+                    in_line = False
+                if not in_line:
+                    try:  # nobody ahead: the fast path, no ticket made
+                        stack.enter_context(fsio.file_lock(lock, 0, poll_s=poll_s))
+                        return
+                    except fsio.LockTimeout:
+                        pass
+                try:
+                    ticket = Ticket(queue).__enter__()
+                except OSError:
+                    usable = False
+            if ticket is None or ticket.ahead() == 0:
+                try:
+                    stack.enter_context(fsio.file_lock(lock, 0, poll_s=poll_s))
+                    return
+                except fsio.LockTimeout:
+                    pass
+            if clock.monotonic() >= deadline:
+                raise fsio.LockTimeout(lock, timeout_s)
+            clock.sleep(max(0.0, min(poll_s, deadline - clock.monotonic())))
+    finally:
+        if ticket is not None:
+            ticket.__exit__(None, None, None)
+
+
+__all__ = ["Ticket", "fair_lock", "holder", "holder_text", "queue_dir", "queue_length", "queue_text"]
