@@ -1,0 +1,45 @@
+# Coresident agents: a user-run session and ddflow lanes on one host
+
+A person may run an agent session of a harness (kilo, opencode, codex, claude, gemini,
+hermes, ...) by hand while ddflow starts lanes of the same harness on the same host. The
+envelope below is generic: it names no harness. Parent task: `HYB-coresident-user-agent`;
+each point is a child task.
+
+| # | Point | Child | State |
+|---|-------|-------|-------|
+| 1 | Capacity: slots count every consumer | `HYB-co-capacity` | this page, below |
+| 2 | Plugin and hook scope: a user-run session is a user | `HYB-co-hook-scope` | open |
+| 3 | Visibility: user-run sessions as read-only external rows | `HYB-co-visibility` | open |
+| 4 | Isolation: lane HOME vs the user's HOME | `HYB-co-isolation` | open |
+| 5, 6 | Lease arbitration, the user's own approvals | `HYB-co-ownership-approvals` | needs `CM-controller-registry` |
+
+## 1. Capacity
+
+An endpoint (route) has slots: the route's `concurrency` fact, else `[schedule] resources`,
+else `[lanes] endpoint_slots`. A ddflow lane holds one flock slot for its lifetime
+(`services/lanes/capacity.py`). A session ddflow did not start holds no flock, so it was
+invisible: a user-run Kilo agent on the same endpoint made ddflow launch a lane that
+overran it, or the other way round refused with a bare `pool ep-lan-kimi full`.
+
+Declare such consumers per route:
+
+```toml
+[lanes.external_consumers]
+lan-kimi = 1     # my own kilo agent uses one slot of lan-kimi
+```
+
+They count against the pool like a lane: the scheduler sees less headroom, and a launch only
+flocks `limit - declared` slots, so ddflow never plans or takes the slot the user's agent
+uses. When no slot is left the refusal names the holders and the way out:
+
+```
+pool ep-lan-kimi full: 1 of 1 slots busy, 1 needed; 0 held by ddflow lanes on this host,
+1 by consumers ddflow did not start ([lanes.external_consumers] declares them); wait for one
+to end, or raise [lanes] endpoint_slots (or the route's concurrency) if the endpoint serves more
+```
+
+Slot files are host-wide (`$XDG_STATE_HOME/ddflow/lane-slots`), so lanes of other projects
+on the host are counted under "ddflow lanes on this host".
+
+Not done here: observing undeclared consumers by process or connection scan. The count is
+declared by the user; an undeclared session is still unseen by the slot probe.

@@ -179,7 +179,7 @@ def _route(inp: Inputs) -> list[Refusal]:
             )
         )
     out += [
-        Refusal("endpoint_slots", f"endpoint slot: {why}", "wait for a lane on it to end")
+        Refusal("endpoint_slots", f"endpoint slot: {why}", "wait for the holder named above to end, or raise [lanes] endpoint_slots")
         for why in inp.endpoint_refusals
     ]
     return out
