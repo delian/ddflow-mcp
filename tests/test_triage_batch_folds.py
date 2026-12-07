@@ -40,9 +40,8 @@ def _entries():
 
 
 def _batch(repo):
-    """What `review triage --batch` does: one `triage` per entry inside one following scope."""
-    with load_scope(follow=True):
-        return [api.triage(repo, "T1", gate="rubber_duck", **e) for e in _entries()]
+    """`review triage --batch` itself (the product path, not a scope the test supplies)."""
+    return api.triage_batch(repo, "T1", gate="rubber_duck", entries=_entries())
 
 
 @pytest.fixture
@@ -58,10 +57,11 @@ def folds(monkeypatch):
     return calls
 
 
-def test_a_run_of_triages_in_a_following_scope_folds_the_log_once(repo, folds):
+def test_a_triage_batch_folds_the_log_once(repo, folds):
     _setup_two_gates(repo)
     folds.clear()
-    assert all(o.exit == 0 for o in _batch(repo))
+    out = _batch(repo)
+    assert out.exit == 0, out
     assert len(_triaged(repo)) == 2
     assert len(folds) <= FOLDS_PER_BATCH, f"folded {len(folds)} times: {folds}"
 
