@@ -131,7 +131,11 @@ def _admit_rows(
                 if item is not None:
                     offered.append(item)
         else:
-            row["mode"] = "off"
+            row = (
+                ACT._resume_ask(row, cfg.dispatch.next_check_s)
+                if a.verb == "resume"
+                else {**row, "mode": "off"}
+            )
         rows.append(row)
     return rows
 

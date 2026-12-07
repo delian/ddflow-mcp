@@ -258,6 +258,34 @@ def test_absent_launch_history_still_routes_zero_allowance(repo, cfg):
     assert expected_cli in routed[0]["question"]
 
 
+def test_monitor_resume_auto_off_stays_operator_visible(repo):
+    from conftest import run_cli, write_config
+
+    from ddflow.api.dispatch import dispatch
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "task", "add", "WORK", "--title", "paused work")
+    EventLog(repo, "controller").append("item.paused", "WORK", {"holder": "controller"})
+    error, _ = write_config(repo, [("lanes.auto_resume", "off")], local=True)
+    assert not error
+
+    result = dispatch(repo, agent="controller", briefs=False)
+    assert result.exit == 0
+    resumes = [action for action in result.data["actions"] if action["verb"] == "resume"]
+    assert len(resumes) == 1, result.data
+    action = resumes[0]
+    assert action["mode"] == "ask"
+    assert action["state"] == "waiting_operator"
+    assert action["blocker"]["kind"] == "auto_resume_off"
+    assert action["next_call"] == {
+        "cli": f"ddflow resume WORK --agent controller --repo {repo}",
+        "mcp": {
+            "tool": "ddflow_resume",
+            "arguments": {"id": "WORK", "as_agent": "controller"},
+        },
+    }
+
+
 def test_operator_routes_are_unique_shell_quoted_and_admission_safe(cfg):
     import shlex
 
