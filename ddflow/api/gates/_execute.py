@@ -289,8 +289,8 @@ def _record_interrupted_ci(log, cfg, repo, it, ev, reason, *, gates, forced):
 def ran_in_evidence(repo, it, cwd) -> dict[str, Any]:
     """Which tree a gate command ran in, against the item's own branch (B1adf7e7178): the
     tree (as the store names it), its HEAD, the item's branch head, and `matches_item`
-    (whether the two agree: False when the command ran on some other tree's commit or the
-    branch does not resolve; absent only for an item with no branch to compare). A mismatch is visible on the record, not silent."""
+    (whether the two agree: False when the command ran on some other tree's commit, the
+    branch does not resolve or the tree's HEAD cannot be read ("not shown to match"); absent only for an item with no branch to compare). A mismatch is visible on the record, not silent."""
     head = W.rev(cwd, "HEAD") or ""
     out: dict[str, Any] = {"tree": W.store_path(repo, cwd), "head": head}
     branch = getattr(it, "branch", "") or ""
