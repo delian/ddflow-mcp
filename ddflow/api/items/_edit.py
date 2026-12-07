@@ -574,6 +574,17 @@ def _overtaken_waiters(
     new_globs = [g for g in accepted if g not in old_globs]
     if not new_globs:
         return []
+    # Whether a waiter is blocked depends on the lease globs THIS update just wrote, so the
+    # judgement needs the log as it is now: fold it again -- but only when some standing wait
+    # asks for a file the widening took. Waits are recorded facts (the pre-update state holds
+    # every one), so none overlapping the new globs means nobody can be overtaken and the
+    # whole-log fold is skipped (B-update-add-globs-slow).
+    standing = view.get().waiting.values()
+    if not any(
+        globs_overlap(g, x) for w in standing for x in (w.get("globs") or []) for g in new_globs
+    ):
+        return []
+    view.drop()
     waiters = WG.waiters(view.get(), cfg, time.time())
     blocked_before = {
         w.item for w in waiters if any(globs_overlap(g, x) for g in old_globs for x in w.globs)
