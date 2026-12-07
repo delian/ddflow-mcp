@@ -328,6 +328,33 @@ def test_proof_wait_fingerprint_and_resume_budget_are_bounded(repo, cfg):
     assert resumed["next_call"] == action["next_call"]
 
 
+def test_large_controller_audit_is_single_use_and_provable(repo):
+    from ddflow.api import dispatch as api
+    from ddflow.infra.log import EventLog
+
+    long_controller = "operator-" + "x" * 5000
+    first = api.dispatch(repo, mode="tick", agent=long_controller, briefs=False)
+    assert first.exit == 0, first.reason
+    fingerprint = first.data["fingerprint"]
+    assert type(fingerprint) is str and fingerprint
+    second = api.dispatch(repo, mode="tick", agent=long_controller, briefs=False)
+
+    assert second.exit == 0, second.reason
+    assert second.data["fingerprint"] == fingerprint
+    assert second.data["unchanged"] is True
+    assert second.data["actions"] == []
+    log = EventLog(repo, long_controller)
+    audits = [
+        event
+        for event in log.read_all()
+        if event.kind == "dispatch.acted" and event.data.get("fingerprint") == fingerprint
+    ]
+    assert len(audits) == 1
+    assert len(audits[0].to_json().encode("utf-8")) > api._PENDING_MAX_BYTES
+    _pending, done = api._tick_paths(repo, fingerprint)
+    assert done.exists()
+
+
 def test_operator_routes_are_unique_shell_quoted_and_admission_safe(cfg):
     import shlex
 
