@@ -22,11 +22,15 @@ from ...services import leases as LS
 from ...services import merge_force as MF
 from ...services import pins_dirt as PD
 from ...services import pins_merge as PM
+from ...services import pins_refresh_main as PRM
+from ...services.ci.scratch import merge_tree
 from ...services.cleanup import dispose_tree, stands_in
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
 from ...services.gates.evidence import _is_ancestor, head_of, normal_fingerprint
+from ...services.pins import pin_files
+from ...services.pins import regenerate as regenerate_pins
 from .merge_refresh import _refresh_documents
 
 
@@ -226,7 +230,48 @@ def _landing_refusal(
     empty = None if allow_empty else _lands_nothing(repo, it, wt)
     if empty is not None:
         return empty
-    return _wrong_base(st, it, wt, f"{cfg.flow.remote}/{wt.base}", item)
+    wrong = _wrong_base(st, it, wt, f"{cfg.flow.remote}/{wt.base}", item)
+    return wrong or _stale_pin_refusal(repo, cfg, wt, item)
+
+
+def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome | None:
+    """`[merge].stale_pins = refuse` (Bb24dd5d331): the tree this landing makes carries a stale pin.
+
+    A read-only, bounded `pins regenerate --check` in a scratch tree of the committed branch head
+    with the base merged in (what ci checks), so a drift the target made counts too. A pin stale
+    on main with a live refresh owner is main's, not this item's; a merge that cannot be made or
+    a check that cannot finish is unknown, never a refusal."""
+    if cfg.merge.stale_pins != "refuse" or not wt.path.is_dir():
+        return None
+    try:
+        with merge_tree(
+            repo,
+            W.rev(repo, wt.branch) or W.head_sha(wt.path),
+            wt.base,
+            lambda: pin_files(repo, cfg),
+        ) as (
+            tree,
+            _why,
+        ):
+            rep = None if tree is None else regenerate_pins(tree, cfg, check=True, bounded=True)
+        names = [p.name for p in rep.stale] if rep is not None and not rep.problem else []
+        held = PRM.read(repo, cfg) if names else None
+    except (OSError, ValueError, RuntimeError):  # a guard that cannot run never stops a merge
+        return None
+    # the target's own live refresh owner: its list is not the item's, whichever commit it saw
+    if held is not None and held.base == wt.base:
+        names = [n for n in names if n not in held.stale]
+    if not names:
+        return None
+    return O.refused(
+        "worktree.merged",
+        f"pins STALE in {wt.branch} merged with {wt.base}: {', '.join(names)}. Re-record them "
+        "with `ddflow pins regenerate` (an agent: `--approval request`; merge the base into the "
+        "branch first when the drift is the base's), commit, and merge again; nothing was "
+        "merged. ([merge].stale_pins = warn lands it and only says so.)",
+        id=item,
+        stale_pins=names,
+    )
 
 
 def _record_landing(

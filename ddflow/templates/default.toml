@@ -655,6 +655,7 @@ brief_items = 12
 
 [merge]
 require_gates = "warn"
+stale_pins = "warn"
 when_main_red = "promiscuous"
 
 [merge_queue]

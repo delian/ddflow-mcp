@@ -16,7 +16,14 @@ import pytest
 from ddflow.core.events import version_key
 from ddflow.services import upgrade_manifest as UM
 
-FIX = "uv run python scripts/upgrade_manifest.py backfill"
+# The remedy named in a failure. `scripts/upgrade_manifest.py backfill` is NOT it: it
+# rewrites the whole manifest and deletes tracked unreleased fragments on a branch behind main.
+FIX = (
+    "first sync main into this branch (git merge main), then write one fragment file "
+    "ddflow/templates/upgrade/unreleased/<kind>.<key>.toml per change (kind knob_added, "
+    "knob_changed, knob_removed or event_added; see docs/guide/upgrading.md); do not run "
+    "`scripts/upgrade_manifest.py backfill` on a branch behind main"
+)
 
 
 def test_replaying_the_manifest_gives_this_releases_knobs_and_event_kinds():
@@ -27,15 +34,41 @@ def test_replaying_the_manifest_gives_this_releases_knobs_and_event_kinds():
     gone = sorted(k for k in knobs if k not in here)
     assert not (missing or changed or gone), (
         f"config knobs the upgrade manifest does not announce -- added: {missing}, "
-        f"default changed: {changed}, removed: {gone}. Run `{FIX}` and commit "
+        f"default changed: {changed}, removed: {gone}. Fix: {FIX}. Commit "
         f"ddflow/templates/upgrade/ (one fragment per change under unreleased/); add a "
         f"`why` and, for a changed default, the `effect` a project will see."
     )
     new_kinds, lost = sorted(UM.event_kinds() - kinds), sorted(kinds - UM.event_kinds())
     assert not (new_kinds or lost), (
         f"event kinds the upgrade manifest does not announce -- added: {new_kinds}, "
-        f"removed: {lost}. Run `{FIX}` and commit ddflow/templates/upgrade/."
+        f"removed: {lost}. Fix: {FIX}. Commit ddflow/templates/upgrade/."
     )
+
+
+def test_the_failure_hint_never_recommends_the_destructive_backfill(monkeypatch):
+    """A stale branch must not be told to run `backfill`: it deletes tracked fragments.
+
+    Drive the real failure paths (an unannounced knob, an unannounced event kind) and read
+    the messages an operator would see.
+    """
+    here, kinds = UM.knob_defaults(), UM.event_kinds()
+    with monkeypatch.context() as m:  # an unannounced knob: the first failure message
+        m.setattr(UM, "knob_defaults", lambda: {**here, "zz.fake_knob": 1})
+        with pytest.raises(AssertionError) as knob:
+            test_replaying_the_manifest_gives_this_releases_knobs_and_event_kinds()
+    with monkeypatch.context() as m:  # an unannounced event kind: the second
+        m.setattr(UM, "event_kinds", lambda: kinds | {"zz.fake"})
+        with pytest.raises(AssertionError) as kind:
+            test_replaying_the_manifest_gives_this_releases_knobs_and_event_kinds()
+    for msg in (str(knob.value), str(kind.value)):
+        assert "git merge main" in msg and "unreleased/" in msg, msg
+        assert "knob_added" in msg and "fragment" in msg, msg  # the safe remedy itself
+        # every mention of `backfill` must be the prohibition itself, never advice to run it
+        assert "do not run" in msg.lower(), msg
+        stripped = re.sub(
+            r"do not run `[^`]*backfill`", "", msg, flags=re.IGNORECASE
+        )
+        assert not re.search("backfill", stripped, flags=re.IGNORECASE), stripped
 
 
 def test_unreleased_fragments_store_defaults_json_encoded():

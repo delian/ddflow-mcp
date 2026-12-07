@@ -4363,6 +4363,25 @@
           unsettled required gates needs --force and an approval); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      merge.stale_pins = 'warn'   [default]
+          What `ddflow merge` does when the tree it lands carries a stale pin file
+          (golden snapshot, transcript, generated knob table; `ddflow pins regenerate
+          --check`; Bb24dd5d331: the merge driver fires only on a textual conflict, so
+          a merge that adds a knob without re-recording a pin leaves it red on main).
+          'warn' (default): the branch lands and the post-merge progress line names
+          the stale pins (`[pins].merge_check`). 'refuse' (independent of
+          merge_check): the merge is refused before any git action, names the pins and
+          the command (`ddflow pins regenerate`, which an agent files for approval),
+          unless the pin is already stale on main and listed by the live `pins
+          refresh-main` owner (not this item's). The check is read-only, each recipe
+          bounded by `[pins].after_merge_timeout_s`; one that cannot finish is unknown
+          and never refuses. Strictest first: refuse, warn. An agent's edit of this
+          knob is a `config.set`, which needs a person's approval. An unrecognised
+          value in a config file is warned about, reported by `doctor` and falls back
+          to 'refuse', the strictest (a merge whose tree carries a stale pin is
+          refused naming it); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
       merge.when_main_red = 'promiscuous'   [default]
           What `ddflow merge` does while its target branch is RED (DX-main-red-state;
           `ddflow main` says why): a NEW failing test in the newest whole-suite record
