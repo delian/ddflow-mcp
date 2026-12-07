@@ -123,11 +123,10 @@ def split_loose_blobs(repo: Path) -> tuple[list[str], list[str]] | None:
     never changed), split by whether an event shard names them. One no shard names is nobody's
     and no door commits it. The shards are read only when there is a loose blob to place.
 
-    The owner of a blob is whoever's shard NAMES it, wherever that shard is: a door commits every
-    whole shard (a crashed agent's too), so a blob goes in the same commit as the line that
-    points at it. Limiting a door to the blobs its caller's own shard names would commit another
-    agent's shard with its blob left untracked, a dangling reference until that agent's next
-    door; and a blob no shard names has no owner to wait for."""
+    The owner of a blob is whoever's shard NAMES it, wherever that shard is. An unscoped door
+    commits every whole shard and every named blob; a door scoped with ``commit_shards(only=...)``
+    takes only blobs named by the shards it takes, leaving another lane's shard and its blobs
+    together for that lane's own door. A blob no shard names has no owner to wait for."""
     entries = G.status(repo, BLOBS, untracked="all")
     if entries is None:
         return None

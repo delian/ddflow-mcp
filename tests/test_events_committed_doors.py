@@ -466,3 +466,59 @@ def test_scope_all_still_commits_every_shard(repo):
     K.session_end(repo, "s1")
     files = _git(repo, "show", "--name-only", "--format=", "HEAD").splitlines()
     assert other in files
+
+
+def test_an_unknown_scope_is_rejected_before_any_door(repo):
+    """An invalid scope cannot silently widen an own-lane commit into an all-lane one.
+
+    B-events-commit-sweeps-other-lanes-shards: the config boundary refuses the bad value,
+    so no door runs and no shard can be swept into a commit by that fallback.
+    """
+    import pytest
+
+    from ddflow.config import Config
+
+    _project(repo)
+    other = _other_lane_shard(repo)
+    (repo / ".ddflow" / "config.toml").write_text(
+        '[log]\ncommit_events_scope = "own "\n', encoding="utf-8"
+    )
+    before = _git(repo, "rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="log.commit_events_scope.*not a scope"):
+        Config.load(repo)
+    assert _git(repo, "rev-parse", "HEAD") == before
+    assert other in EC.uncommitted_shards(repo)
+
+
+def _lane_shard_with_blob(repo, name, hexdigest, value):
+    import json
+
+    from ddflow.core import blobref as B
+    from ddflow.infra.blobstore import BlobStore
+
+    ref = f"sha256:{hexdigest}"
+    store = BlobStore(repo)
+    store.put(ref, B.body(value))
+    rel = _other_lane_shard(repo, name)
+    (repo / rel).write_text(
+        json.dumps({"kind": "x", "evidence": {"tail": {B.KEY: ref}}}) + "\n", encoding="utf-8"
+    )
+    return rel, str(store.path(ref).relative_to(repo))
+
+
+def test_own_scope_keeps_each_blob_with_its_naming_shard(repo):
+    """B-events-commit-sweeps-other-lanes-shards: blobs follow their own lane's shard too."""
+    _project(repo)
+    mine, mine_blob = _lane_shard_with_blob(
+        repo, "lane-mine-def456.jsonl", "1" * 64, "mine"
+    )
+    other, other_blob = _lane_shard_with_blob(
+        repo, "lane-other-abc123.jsonl", "2" * 64, "other"
+    )
+    sha, note = EC.commit_shards(repo, "mine", only=frozenset({Path(mine).name}))
+    assert sha, note
+    files = set(_git(repo, "show", "--name-only", "--format=", "HEAD").splitlines())
+    assert {mine, mine_blob} <= files
+    assert other not in files
+    assert other_blob not in files
+    assert EC.uncommitted_blobs(repo) == [other_blob]
