@@ -457,7 +457,6 @@ def test_unicode_separator_bytes_stay_inside_audit_frames(repo):
 
 
 def test_pause_only_refresh_does_not_replay_history_files(repo, monkeypatch):
-    from collections import Counter
     from contextlib import contextmanager
 
     from ddflow.api import dispatch as api
@@ -505,7 +504,10 @@ def test_pause_only_refresh_does_not_replay_history_files(repo, monkeypatch):
     assert api._rebuild_index(log) is False
     inside_lock = [(name, index) for name, index in writes if index > 0]
     assert {name for name, _ in inside_lock} <= {"paused.json", "ready.json", "done.json"}
-    assert all(count <= 3 for count in Counter(index for _, index in inside_lock).values())
+    groups = {}
+    for name, index in inside_lock:
+        groups.setdefault(index, []).append(name)
+    assert all(len(items) <= 3 for items in groups.values()), groups
 
 
 def test_conflicting_pause_flags_are_rejected_without_mcp_pause(repo):
