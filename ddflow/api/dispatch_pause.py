@@ -310,7 +310,8 @@ def _pause_transition(events: Any) -> dict[str, Any] | None:
                 "id": identifier,
                 "paused": event.data["paused"],
             }
-    return None
+    # Fully parsed history with no flags is a proven absence, not unreadable evidence.
+    return {"absent": True, "paused": False}
 
 
 def _saved_transition(value: Any) -> tuple[int | str, ...] | None:

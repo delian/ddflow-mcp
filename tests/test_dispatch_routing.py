@@ -289,6 +289,7 @@ def test_monitor_resume_auto_off_stays_operator_visible(repo):
 def test_non_object_markers_and_empty_pause_defaults_are_safe(repo):
     from ddflow.api import dispatch as api
     from ddflow.api.dispatch_reservation import _pending_document, _pending_process
+    from ddflow.core.events import Event
     from ddflow.infra import fsio
     from ddflow.infra.log import EventLog
     from ddflow.services.dispatch.actions import is_paused
@@ -300,6 +301,17 @@ def test_non_object_markers_and_empty_pause_defaults_are_safe(repo):
         assert _pending_document(path)[0] is None
         assert _pending_process(log, path, api._resident(log))[0] == "unknown"
     assert is_paused([]) is False
+    assert api._pause_transition(
+        [
+            Event(
+                kind="dispatch.acted",
+                subject="dispatch",
+                agent="controller",
+                ts="2026-12-07T00:00:00+00:00",
+                data={},
+            )
+        ]
+    ) == {"absent": True, "paused": False}
 
 
 def test_proof_wait_fingerprint_and_resume_budget_are_bounded(repo, cfg):
