@@ -106,3 +106,18 @@ def test_review_status_without_a_log_says_so(repo):
     out = RSt.status(repo, "T1")
     assert out.exit == 2, out.reason  # nothing to read: never read as 0
     assert "no review log" in out.reason
+
+
+def test_the_review_status_verb_prints_the_log_and_exits_2_without_one(repo):
+    from _cli_helpers import run_cli
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "*.py")
+    assert run_cli(repo, "review", "status", "T1")[0] == 2
+    jobs = repo / ".ddflow" / "local" / "jobs"
+    jobs.mkdir(parents=True)
+    (jobs / "T1-20260102T000000Z-aa.log").write_text(
+        "  [fake] chunk 1/1 (a.py): truncated, 3s -- TRUNCATED: x\n", encoding="utf-8"
+    )
+    code, out, _err = run_cli(repo, "review", "status", "T1")
+    assert code == 0 and "truncated" in out, out

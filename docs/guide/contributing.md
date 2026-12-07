@@ -397,7 +397,7 @@ happens and names the reviewer: `  [kimi] chunk 2/5 (a.py): reviewed, 3 finding(
 `truncated` (the reviewer spent its tokens reasoning), `quota` (its account wall) and `timeout`, or plain
 `NOT reviewed`, and every minute `  [kimi] ... waiting on 2 of 5 chunk(s) (3, 4), ...`. The same lines
 land in the detached job log (`.ddflow/local/jobs/<item>-<stamp>.log`), so a stalled reviewer can be
-shed early; `ddflow.api.review_status.status(repo, item)` reads them back (each reviewer's last chunk
+shed early; `ddflow review status <item>` (api `review_status.status`) reads them back (each reviewer's last chunk
 states, the run state, the log tail; exit 2 when no detached log exists; `tail=` sets how many log lines it carries). No new knob: the cadence is the existing `[review]` tick, which follows `[lease].heartbeat_s`.
 Ports and adapters: the lines are the runner's existing `on_progress` callback (services layer, no IO); the log is the existing job-log file of `api/jobs.py`, read by `api/review_status.py` with the review lock of `api/review/gate.py`; no new port.
 
