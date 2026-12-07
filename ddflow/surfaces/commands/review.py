@@ -55,9 +55,15 @@ def _triage(a, c: Ctx, item: str) -> int:
 
 def _triage_batch(a, c: Ctx, item: str) -> int:
     """`review triage <id> --gate G --batch FILE`: many verdicts, one load of the log."""
-    if a.finding is not None or a.refuted or a.confirmed or (a.probe or ""):
+    if (
+        a.finding is not None
+        or a.refuted
+        or a.confirmed
+        or (a.probe or "")
+        or getattr(a, "replace", False)
+    ):
         print(
-            "--batch carries its own finding/verdict/probe: drop the single-verdict flags",
+            '--batch carries its own finding/verdict/probe: drop the single-verdict flags (an entry may carry "replace": true)',
             file=sys.stderr,
         )
         return FAIL

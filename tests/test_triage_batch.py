@@ -85,3 +85,15 @@ def test_cli_batch_refused_entry_exits_nonzero(repo, tmp_path):
     assert code != 0
     assert "nosuchdigest0000" in out + err
     assert len(_triaged(repo)) == 2
+
+
+def test_cli_batch_refuses_the_single_verdict_replace_flag(repo, tmp_path):
+    _setup_two_gates(repo)
+    f = tmp_path / "batch.json"
+    f.write_text(json.dumps(_entries()))
+    code, out, err = run_cli(
+        repo, "review", "triage", "T1", "--gate", "rubber_duck", "--batch", str(f), "--replace"
+    )
+    assert code != 0
+    assert "replace" in out + err
+    assert _triaged(repo) == []
