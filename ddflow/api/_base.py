@@ -40,7 +40,12 @@ def load_scope(*, follow: bool = False) -> Iterator[None]:
     project while the scope lasts (`core.model.extend`), so the load after an append is the held
     State plus that event, not another fold of the whole log (seconds each at 300k events). The
     State stays a derived value: the log is still the only record, and a new scope or process
-    folds it afresh."""
+    folds it afresh. It follows this process's appends only: an event another writer lands after
+    the last one is seen at the next append (the lamport gap drops the held load), not before.
+
+    Ports and adapters: no port, no adapter. The api layer (this module) holds the scope; it
+    reads the event-log store port (`EventLog`) through the existing `APPEND_HOOKS` observer and
+    applies events with the pure `core.model.extend`; there is no I/O of its own."""
     token = _SCOPE.set({})
     scope = _SCOPE.get()
     hook = _following(scope) if follow else None
