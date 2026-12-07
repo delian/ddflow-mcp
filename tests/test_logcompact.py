@@ -237,11 +237,13 @@ def test_restoring_an_older_archive_before_a_newer_one_is_refused(tmp_path, monk
 
 def test_a_malformed_or_empty_archive_is_refused_cleanly(tmp_path):
     log = _log(tmp_path, 300, 1)
+    before = _shards(tmp_path)
     for text in ("", "\n\n", "{not json\n", "[]\n"):
         bad = tmp_path / "bad.jsonl"
         bad.write_text(text)
         with pytest.raises(RuntimeError):
             C.restore(log, bad)
+        assert _shards(tmp_path) == before
 
 
 def test_a_line_holding_a_unicode_line_separator_survives_apply_and_restore(tmp_path):
