@@ -487,6 +487,21 @@ def unused_dir(prefix: str, under: Path | None = None) -> Path:
 # -- paths ------------------------------------------------------------------------------
 
 
+def read_text(path: Path | str, encoding: str = "utf-8") -> str:
+    """Read a whole text file through the filesystem port."""
+    return Path(path).read_text(encoding=encoding)
+
+
+def stat_mtime(path: Path | str) -> float:
+    """The path's modification time; an unreadable or absent path raises OSError."""
+    return Path(path).stat().st_mtime
+
+
+def unlink(path: Path | str, *, missing_ok: bool = False) -> None:
+    """Remove one file, optionally accepting that it is already absent."""
+    Path(path).unlink(missing_ok=missing_ok)
+
+
 def ensure_ignored_dir(d: Path | str, *, comment: str = "", mode: int | None = None) -> Path:
     """Create the directory `d` (and its parents) with its own `.gitignore` of `*`, and
     return it.
