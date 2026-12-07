@@ -337,6 +337,8 @@ def _mkdir_isolated(path: Path, mode: int) -> tuple[int, int]:
         made = P.run(
             [
                 sys.executable,
+                "-I",
+                "-S",
                 "-c",
                 "import os,sys; os.umask(0)\n"
                 "try: os.mkdir(sys.argv[1], int(sys.argv[2], 8))\n"
@@ -358,9 +360,9 @@ def _mkdir_isolated(path: Path, mode: int) -> tuple[int, int]:
             raise FileExistsError(errno.EEXIST, "File exists", str(path))
         raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
     try:
-        fields = tuple(int(field) for field in made.stdout.split())
+        fields = tuple(int(field) for field in made.stdout.strip().splitlines()[-1].split())
         reported_dev, reported_ino = fields
-    except ValueError as exc:
+    except (ValueError, IndexError) as exc:
         raise OSError("isolated capture directory creation reported invalid identity") from exc
     return reported_dev, reported_ino
 
@@ -392,7 +394,8 @@ def new_private_dir(path: Path | str, mode: int) -> None:
     if execute_only is None:
         if (created.st_dev, created.st_ino) != created_identity:
             raise OSError(f"new capture directory was replaced during permission setup: {path}")
-        if stat.S_IMODE(created.st_mode) != mode:
+        # mkdir can inherit a parent's set-group-ID bit; it does not change owner access.
+        if (stat.S_IMODE(created.st_mode) & 0o777) != (mode & 0o777):
             raise OSError(f"could not make new capture directory owner-readable: {path}")
         return
     flags = execute_only | os.O_DIRECTORY | os.O_NOFOLLOW
