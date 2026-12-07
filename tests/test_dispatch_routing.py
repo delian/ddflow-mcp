@@ -71,7 +71,6 @@ def test_completion_failure_never_appends_a_second_audit(repo, monkeypatch, tmp_
     read = SimpleNamespace(repo=repo, me="controller", log=log, events=[], cfg=Config.load(repo))
     monkeypatch.setattr(api, "_refresh_pause_projection", lambda *_: False)
     monkeypatch.setattr(api, "_prepare_tick_state", lambda *_: {"_pause_checkpoint": {"paused": False}})
-    monkeypatch.setattr(api, "_rebuild_index", lambda _log: True)
     monkeypatch.setattr(api, "_begin_tick", lambda *_: "reserve")
 
     @contextmanager
