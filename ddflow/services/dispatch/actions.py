@@ -804,7 +804,7 @@ def contract(
         return _result(cfg, [stop], [], 0, rest=rest, state="killed")
     actions, omitted = _monitored(cfg, rows, rest, controller, repo)
     actions, peers, skipped = _steered(cfg, rest, controller, repo, actions)
-    actions, capped = _bounded(cfg, actions, controller, repo, rest.launches_remaining)
+    actions, capped = _bounded(cfg, actions, controller, repo, _caps(cfg, rest)["launches_remaining"])
     return _result(cfg, actions, peers, omitted + skipped + capped, rest=rest)
 
 

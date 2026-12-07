@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from test_dispatch_launch import fake
+from test_dispatch_launch import fake  # noqa: F401,F811 - fixture registration
 
 
 def test_unchanged_cursor_accounts_for_all_omitted_actions(repo, cfg, monkeypatch):
@@ -233,6 +233,24 @@ def test_no_parsed_cache_pauses_resumes_and_audits_once(repo):
     assert pauses == [True, False]
     assert len(audits) == 1
     assert audits[0].data["fingerprint"] == result.data["fingerprint"]
+
+
+def test_absent_launch_history_still_routes_zero_allowance(repo, cfg):
+    from ddflow.services.dispatch.actions import Rest, contract, mechanical_action
+
+    cfg.dispatch.launches_per_h = 0
+    refill = mechanical_action(cfg, "refill", item="READY", repo=repo)
+    refill["next_call"] = {
+        "cli": "ddflow claim READY --agent worker",
+        "mcp": {"tool": "ddflow_claim", "arguments": {"id": "READY", "as_agent": "worker"}},
+    }
+    result = contract(cfg, [refill], rest=Rest(), controller="controller", repo=repo)
+
+    routed = [action for action in result["actions"] if action["verb"] == "refill"]
+    assert len(routed) == 1
+    assert routed[0]["state"] == "waiting_operator"
+    assert routed[0]["next_call"] == refill["next_call"]
+    assert "ddflow claim READY --agent worker" in routed[0]["question"]
 
 
 def test_operator_routes_are_unique_shell_quoted_and_admission_safe(cfg):
