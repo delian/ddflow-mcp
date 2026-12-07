@@ -489,3 +489,20 @@ def test_the_settled_ci_scope_names_the_requests_sha_not_the_items_current_one(r
     _item(repo)  # T1 is not merged: no merged_sha of its own to stamp
     cirun.record_deferred_outcome(repo, "T1", D.PASSED, NS(why="ok", failing=[]), sha="d" * 40)
     assert _ci(repo).evidence["ci_scope"]["sha"] == "d" * 40
+
+
+def test_the_requests_sha_wins_over_a_later_landing_of_the_item(repo, monkeypatch):
+    from ddflow.api import cirun
+
+    _item(repo)
+    real = cirun._load
+
+    def relanded(*a, **k):
+        out = real(*a, **k)
+        out[2].items["T1"].merged_sha = "e" * 40  # the item re-landed while the run was going
+        return out
+
+    monkeypatch.setattr(cirun, "_load", relanded)
+    cirun.record_deferred_outcome(repo, "T1", D.PASSED, NS(why="ok", failing=[]), sha="d" * 40)
+    monkeypatch.undo()
+    assert _ci(repo).evidence["ci_scope"]["sha"] == "d" * 40
