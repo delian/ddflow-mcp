@@ -358,8 +358,9 @@ def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch, tm
     original_complete = api._complete_marker_locked
 
     def observed_complete(event_log, result_stream, done_path, pending_path, checkpoint):
-        checkpoints.append(checkpoint)
-        return original_complete(event_log, result_stream, done_path, pending_path, checkpoint)
+        result = original_complete(event_log, result_stream, done_path, pending_path, checkpoint)
+        checkpoints.append((checkpoint, result, result_stream.get("_audit_locator")))
+        return result
 
     monkeypatch.setattr(api, "_complete_marker_locked", observed_complete)
     bindings = []
