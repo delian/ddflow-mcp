@@ -505,6 +505,8 @@ def test_conflicting_pause_flags_are_rejected_without_mcp_pause(repo):
 
 
 def test_valid_large_shard_bootstrap_never_hashes_under_lock(repo, monkeypatch):
+    from contextlib import contextmanager
+
     from ddflow.adapters import fs_structures
     from ddflow.api import dispatch as api
     from ddflow.infra.log import EventLog
@@ -512,10 +514,26 @@ def test_valid_large_shard_bootstrap_never_hashes_under_lock(repo, monkeypatch):
     log = EventLog(repo, "controller")
     log.append("session.note", "worker", {"note": "x" * ((1 << 20) + 4096)})
     log.append("dispatch.paused", "dispatch", {"paused": True, "controller": "controller"})
+    original_transaction = EventLog.transaction
+    original_hash = fs_structures.digest_regular_file_nofollow
+    lock_depth = 0
+
+    @contextmanager
+    def timed_transaction(event_log):
+        nonlocal lock_depth
+        lock_depth += 1
+        try:
+            with original_transaction(event_log):
+                yield
+        finally:
+            lock_depth -= 1
 
     def unexpected_hash(*args, **kwargs):
-        raise AssertionError("large shard must not be hashed under the append lock")
+        if lock_depth:
+            raise AssertionError("large shard must not be hashed under the append lock")
+        return original_hash(*args, **kwargs)
 
+    monkeypatch.setattr(EventLog, "transaction", timed_transaction)
     monkeypatch.setattr(fs_structures, "digest_regular_file_nofollow", unexpected_hash)
     assert api._rebuild_index(log) is True
     resumed = api.dispatch(repo, pause=False, agent="controller", briefs=False)
