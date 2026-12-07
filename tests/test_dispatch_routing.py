@@ -242,17 +242,20 @@ def test_absent_launch_history_still_routes_zero_allowance(repo, cfg):
     cfg.dispatch.launches_per_h = 0
     cfg.dispatch.act = {**cfg.dispatch.act, "refill": "auto"}
     refill = mechanical_action(cfg, "refill", item="READY", repo=repo)
-    refill["next_call"] = {
-        "cli": "ddflow claim READY --agent worker",
-        "mcp": {"tool": "ddflow_claim", "arguments": {"id": "READY", "as_agent": "worker"}},
-    }
     result = contract(cfg, [refill], rest=Rest(), controller="controller", repo=repo)
 
     routed = [action for action in result["actions"] if action["verb"] == "refill"]
     assert len(routed) == 1, result
     assert routed[0]["state"] == "waiting_operator"
-    assert routed[0]["next_call"] == refill["next_call"]
-    assert "ddflow claim READY --agent worker" in routed[0]["question"]
+    expected_cli = f"ddflow claim READY --agent controller --repo {repo}"
+    assert routed[0]["next_call"] == {
+        "cli": expected_cli,
+        "mcp": {
+            "tool": "ddflow_claim",
+            "arguments": {"id": "READY", "as_agent": "controller"},
+        },
+    }
+    assert expected_cli in routed[0]["question"]
 
 
 def test_operator_routes_are_unique_shell_quoted_and_admission_safe(cfg):
