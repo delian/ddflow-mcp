@@ -68,7 +68,6 @@ def _iso_cutoff(now: float, older_than_s: float) -> str:
 def _eligible(ev: Event, cutoff: str) -> bool:
     return (
         ev.kind == "lease.renewed"
-        and bool(ev.id)  # a line without an id is left as it is
         and "at" in ev.data
         and "holder" in ev.data
         and set(ev.data) <= _PLAIN_KEYS
@@ -120,11 +119,13 @@ def _digest(raws: list[str]) -> str:
 
 
 def _id_of(raw: str) -> str:
+    """The event id of a shard line: its `id`, or the computed one for a line written without it
+    (the reader treats both as one identity); "" for a line that is not an event."""
     try:
         got = json.loads(raw).get("id")
-    except (ValueError, TypeError, AttributeError):
+        return got if isinstance(got, str) and got else Event.from_json(raw).compute_id()
+    except (ValueError, TypeError, AttributeError, KeyError):
         return ""
-    return got if isinstance(got, str) else ""
 
 
 def _shard_lines(log: EventLog) -> dict[str, list[str]]:

@@ -172,17 +172,22 @@ def test_restore_after_an_apply_that_died_between_shards(tmp_path):
     assert _shards(tmp_path) == before
 
 
-def test_a_line_without_an_id_is_never_compacted(tmp_path):
-    _log(tmp_path, 1200, 1)
-    shard = next((tmp_path / ".ddflow" / "events").glob("*.jsonl"))
+def test_lines_written_without_an_id_compact_and_restore_byte_for_byte(tmp_path):
     import json as _json
 
-    stripped = []
-    for line in shard.read_text().splitlines():
-        d = _json.loads(line)
-        if d["kind"] == "lease.renewed":
-            d.pop("id")
-        stripped.append(_json.dumps(d, sort_keys=True))
-    shard.write_text("\n".join(stripped) + "\n")
-    out = C.report(EventLog(tmp_path), older_than_s=-1e12)
-    assert out["lease_state_equal"] is True
+    _log(tmp_path, 1200, 1)
+    for shard in (tmp_path / ".ddflow" / "events").glob("*.jsonl"):
+        out = []
+        for line in shard.read_text().splitlines():
+            d = _json.loads(line)
+            if d["kind"] == "lease.renewed":
+                d.pop("id")
+            out.append(_json.dumps(d, sort_keys=True))
+        shard.write_text("\n".join(out) + "\n")
+    before = _shards(tmp_path)
+    log = EventLog(tmp_path)
+    assert C.report(log, older_than_s=-1e12)["lease_state_equal"] is True
+    done = C.apply(log, older_than_s=-1e12, now=NOW)
+    assert done["dropped"] > 0 and _shards(tmp_path) != before
+    C.restore(EventLog(tmp_path), tmp_path / done["archive"])
+    assert _shards(tmp_path) == before
