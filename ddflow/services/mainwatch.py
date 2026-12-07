@@ -565,8 +565,9 @@ def current(
     *,
     live_remote: bool = True,
     remote_branch: str = "",
+    scope_branch: str = "",
 ) -> MainState:
-    """The state of ``branch`` (occasionally a tip SHA), with remote runs for ``remote_branch``.
+    """Evaluate ``branch`` (occasionally a tip SHA); remote queries and bugs have their own names.
     Never raises for a missing git ref/store. Bounded read-only views may disable live lookup."""
     default = ""
     if not (branch or cfg.worktree.base_ref):
@@ -598,7 +599,7 @@ def current(
             load=load,
             branch=branch,
             check_scope=check_scope,
-            bug_scope=bug_scope(repo, branch, default),
+            bug_scope=bug_scope(repo, scope_branch or branch, default),
             remote=remote,
         )
 
