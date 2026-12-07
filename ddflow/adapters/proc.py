@@ -105,19 +105,42 @@ def current_pid() -> int:
     return os.getpid()
 
 
-def process_stat(pid: int) -> tuple[str, int, str] | None:
-    """Linux process name, parent PID and start clock ticks, or None if unavailable."""
+def _process_stat_parts(pid: int) -> tuple[str, list[str]] | None:
+    """A process name and the fields after it, or None when `/proc` cannot supply them."""
     try:
         raw = Path(f"/proc/{pid}/stat").read_bytes().decode("utf-8", "replace")
     except OSError:
         return None
     # The name may itself contain spaces or closing parentheses.
     comm, _, rest = raw[raw.find("(") + 1 :].rpartition(")")
-    fields = rest.split()
+    return comm, rest.split()
+
+
+def process_stat(pid: int) -> tuple[str, int, str] | None:
+    """Linux process name, parent PID and start clock ticks, or None if unavailable."""
+    parts = _process_stat_parts(pid)
+    if parts is None:
+        return None
+    comm, fields = parts
     try:
         return comm, int(fields[1]), fields[19]
     except (IndexError, ValueError):
         return None
+
+
+def alive(pid: int) -> bool:
+    """Whether pid names a live process rather than a zombie or an absent process."""
+    # Read first: kill(0) first leaves a window where an exited process reads as alive (R6bd8dc9e7b).
+    parts = _process_stat_parts(pid)
+    if parts is None:
+        return pid_exists(pid)  # no readable /proc: preserve the non-/proc liveness fallback
+    return parts[1][0] != "Z"
+
+
+def proc_start(pid: int) -> str:
+    """The kernel's start identity for pid, or "" when it is unavailable."""
+    stat = process_stat(pid)
+    return stat[2] if stat is not None else ""
 
 
 def signal_pid(pid: int, sig: int, *, group: bool = False) -> bool:
