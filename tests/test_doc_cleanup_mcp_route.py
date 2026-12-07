@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import git, rpc_call, tool_json
+from helpers import rpc_call, tool_json
 
 from ddflow.surfaces.tools import families as F
 from ddflow.surfaces.tools import profiles as PR
