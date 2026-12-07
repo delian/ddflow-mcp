@@ -223,6 +223,7 @@ def _is_partial_retry(it, a: dict[str, Any], kind: str) -> bool:
         and ev.get("status") == "PARTIAL"
         and bool(ev.get("unreviewed"))
         and not ev.get("retry_of_partial")
+        and not ev.get("round_uncharged")  # an uncharged round has no charge to retry free
         and not _kept_copy(last)
     )
 
