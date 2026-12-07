@@ -221,7 +221,7 @@ def test_batch_handles_a_non_ascii_digit_without_raising(repo):
 def test_batch_refuses_unicode_decimal_zero_before_recording(repo):
     """int accepts Unicode decimal zero: no ASCII-only escape from the missing-id refusal."""
     _setup_two_gates(repo)
-    for identifier in ("٠", "٠" * 6):
+    for identifier in ("\u0660", "\u0660" * 6):
         zero = {"finding": identifier, "verdict": "confirmed", "probe": "abc1234"}
         out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[_entries()[0], zero])
         assert out.exit != OK
@@ -276,7 +276,9 @@ def test_batch_keeps_an_all_zero_digest_prefix(repo):
         "rubber_duck",
         "failed",
         reason="prefix fixture",
-        evidence={"chunk_findings": [{"digest": "000000abcdef", "severity": "LOW", "title": "prefix"}]},
+        evidence={
+            "chunk_findings": [{"digest": "000000abcdef", "severity": "LOW", "title": "prefix"}]
+        },
     )
     entry = {"finding": "000000", "verdict": "confirmed", "probe": "abc1234"}
     out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[entry])
