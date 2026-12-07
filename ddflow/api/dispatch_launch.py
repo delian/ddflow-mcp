@@ -152,11 +152,17 @@ def _fresh_template_refusal(repo: Path, row: dict[str, Any], agent: str) -> str:
     return _template_refusal(templates, st, row["agent"])
 
 
+def _verified_pause_state(log: Any) -> bool | None:
+    proof = _dispatch._verified_pause_checkpoint(log, lambda: _dispatch._rebuild_index(log))
+    paused = None if proof is None else proof.get("paused")
+    return paused if type(paused) is bool else None
+
+
 def _transition_refusal(repo: Path) -> str:
     """Refuse another start once the dispatch actor drains or hard-stops."""
     if (Path(repo) / ".ddflow/local/dispatch.stop").exists():
         return "the dispatch hard-stop file appeared during the tick"
-    paused = _dispatch._pause_state(EventLog(repo, log_cfg=Config.load(repo).log))
+    paused = _verified_pause_state(EventLog(repo, log_cfg=Config.load(repo).log))
     if paused is True:
         return "dispatch was paused during the tick"
     if paused is None:
@@ -251,7 +257,7 @@ def _tick(
     )
     if planned.exit != O.OK:
         return planned
-    pause_proof = _dispatch._verified_pause_checkpoint(log, lambda: _dispatch._rebuild_index(log))
+    pause_proof = _verified_pause_state(log)
     if pause_proof is None:
         reason = "could not prove dispatch pause state before launching"
         return O.refused(KIND, reason, text=reason)
