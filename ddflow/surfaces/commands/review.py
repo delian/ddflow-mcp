@@ -11,9 +11,11 @@ rather than the project's.
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import sys
+from pathlib import Path
 
 # The SUBMODULE. `from ...api import review` would bind the re-exported function; this
 # form reads `ddflow.api.review` out of sys.modules and cannot be shadowed.
@@ -51,6 +53,28 @@ def _triage(a, c: Ctx, item: str) -> int:
     return OK
 
 
+def _triage_batch(a, c: Ctx, item: str) -> int:
+    """`review triage <id> --gate G --batch FILE`: many verdicts, one load of the log."""
+    if a.finding is not None or a.refuted or a.confirmed or (a.probe or ""):
+        print(
+            "--batch carries its own finding/verdict/probe: drop the single-verdict flags",
+            file=sys.stderr,
+        )
+        return FAIL
+    try:
+        raw = sys.stdin.read() if a.batch == "-" else Path(a.batch).read_text()
+        entries = json.loads(raw)
+    except (OSError, ValueError) as exc:
+        print(f"--batch {a.batch}: cannot read a JSON list of entries ({exc})", file=sys.stderr)
+        return FAIL
+    if not isinstance(entries, list):
+        print(f"--batch {a.batch}: expected a JSON list of entries", file=sys.stderr)
+        return FAIL
+    out = ST.triage_batch(c.repo, item, gate=a.gate or "", entries=entries, agent=c.requested_agent)
+    print(out.data.get("text") or out.reason, file=sys.stdout if out.exit == OK else sys.stderr)
+    return out.exit
+
+
 def _detach_refused(a) -> str:
     """The refusal for `--detach` on a verb that runs no review, or "" when it is not set.
 
@@ -75,6 +99,8 @@ def _triage_verb(a, c: Ctx, ids: list[str]) -> int:
     if a.chunk:
         print("--chunk re-reviews; `review triage` only records a verdict", file=sys.stderr)
         return FAIL
+    if getattr(a, "batch", None):
+        return _triage_batch(a, c, ids[1])
     if (
         a.finding is None
         and not a.refuted
