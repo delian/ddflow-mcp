@@ -171,7 +171,7 @@ def _refuse_foreign_tree(repo, it, gdef, cwd) -> O.Outcome | None:
         return None
     gate = gdef.id
     own = W.load_path(repo, it.worktree)
-    if own is None or not own.exists() or own.resolve() == Path(cwd).resolve():
+    if own is None or own.resolve() == Path(cwd).resolve():
         return None
     return O.refused(
         "gate.run",

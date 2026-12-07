@@ -46,15 +46,8 @@ def test_gate_run_ci_from_another_tree_tests_the_items_sha(repo, monkeypatch, wh
         cwd.mkdir()
     proc = _gate_run_in(cwd, repo, "T1", "holder-w")
     body = json.loads(proc.stdout or "{}")
-    text = json.dumps(body)
-    # Either it refused (naming the item's worktree) or it tested the item's sha.
-    if proc.returncode == 3:
-        assert str(tree) in text or "worktree" in text, text
-        return
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
     ev = body.get("evidence", {})
-    tested = (ev.get("ci_run") or {}).get("tested_sha") or ev.get("tested_sha") or ""
-    assert item_sha[:12] in text, (proc.returncode, text, proc.stderr)
-    assert main_sha[:12] not in tested, text
     ran = ev.get("ran_in") or {}
     assert ran.get("head") == item_sha and ran.get("matches_item") is True, ran
     assert ran.get("tree"), ran  # which tree was tested is on the evidence
