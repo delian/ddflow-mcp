@@ -1,0 +1,2 @@
+{"agent":"lintfix","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"e50a281dabcf8aa80eabc5a1e","kind":"ddflow.seen","lamport":304384,"schema":1,"subject":"ddflow","ts":"2026-12-07T15:33:51.246333Z"}
+{"agent":"lintfix","data":{"cwd":"$HOME/src/ddflow","implicit":true,"model":"","tool":"claude"},"id":"ea735204e71259df569f688ed","kind":"session.started","lamport":304385,"schema":1,"subject":"s20261207T153347-2749828","ts":"2026-12-07T15:33:51.410324Z"}
