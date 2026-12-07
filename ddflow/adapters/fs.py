@@ -431,11 +431,13 @@ def digest_regular_file_nofollow(path: Path | str, *, upto: int) -> str | None:
     return digest_bounded(path, upto=upto)
 
 
-def regular_file_token_nofollow(path: Path | str) -> tuple[int, ...] | None:
+def regular_file_token_nofollow(
+    path: Path | str, *, upto: int | None = None
+) -> tuple[int | str, ...] | None:
     """Return a regular-file revalidation token without eagerly importing its adapter."""
     from .fs_structures import regular_file_token_nofollow as regular_token
 
-    return regular_token(path)
+    return regular_token(path, upto=upto)
 
 
 def encode_json_bounded(value: Any, *, limit: int, sort_keys: bool = False) -> str | None:
