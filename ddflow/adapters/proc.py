@@ -130,6 +130,8 @@ def process_stat(pid: int) -> tuple[str, int, str] | None:
 
 def alive(pid: int) -> bool:
     """Whether pid names a live process rather than a zombie or an absent process."""
+    if pid <= 0:
+        return False
     # Read first: kill(0) first leaves a window where an exited process reads as alive (R6bd8dc9e7b).
     parts = _process_stat_parts(pid)
     if parts is None or not parts[1]:

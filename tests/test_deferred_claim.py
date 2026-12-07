@@ -303,3 +303,12 @@ def test_damaged_parent_pid_does_not_erase_process_start_identity(monkeypatch):
 
     assert proc.proc_start(42) == "start-ticks"
     assert DR.claim_live(claim, now=1001.0, deadline_s=10.0) is True
+
+
+def test_zero_pid_does_not_keep_a_local_claim_live(monkeypatch):
+    """B-deferred-run-ports: pid zero names a process group, never a live deferred runner."""
+    monkeypatch.setattr(DR.proc, "_process_stat_parts", lambda pid: None)
+    monkeypatch.setattr(DR.proc, "pid_exists", lambda pid: True)
+    claim = {"pid": 0, "host": jobs.host(), "at": 1000.0}
+
+    assert DR.claim_live(claim, now=1001.0, deadline_s=10.0) is False
