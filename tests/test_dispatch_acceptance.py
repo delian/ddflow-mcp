@@ -120,7 +120,7 @@ class FakeMaster:
         self.trees: dict[str, tuple[str, Path]] = {}
         self.started: list[str] = []
 
-    def plan(self):
+    def plan(self, *, since=""):
         before = tuple(self.log.read_all())
         plan = _ok(
             dispatch_api.dispatch(
@@ -130,6 +130,7 @@ class FakeMaster:
                 agent=MASTER,
                 now=self.clock.wall(),
                 briefs=False,
+                since=since,
             )
         )
         assert tuple(self.log.read_all()) == before
