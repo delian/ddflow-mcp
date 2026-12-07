@@ -876,3 +876,39 @@ def test_b38f45faabc_a_forge_tip_reads_workflows_by_branch_not_sha(repo: Path, m
 
     assert "cannot merge T5" in held
     assert seen == {"head": head, "branch": "main"}
+
+
+def test_b38f45faabc_a_forge_tip_keeps_bug_ownership_on_the_base(repo: Path, monkeypatch):
+    """B38f45faabc: a tip SHA must not hide the base branch's filed repair task."""
+    _init(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+    run_cli(repo, "task", "add", "T5", "--title", "t")
+    _github_red(monkeypatch, repo)
+    cfg = Config.load(repo)
+    cfg.merge.when_main_red = "hold"
+    assert LM._main_red_gate(repo, cfg, _state(repo), "T5", None) is not None
+    (bug,) = _state(repo).bugs.values()
+
+    held_fix, _ = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(repo),
+        bug.fix_task,
+        base="main",
+        head_sha=head,
+        tip=lambda: head,
+        queued=lambda: False,
+    )
+    held_other, _ = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(repo),
+        "T5",
+        base="main",
+        head_sha=head,
+        tip=lambda: head,
+        queued=lambda: False,
+    )
+
+    assert held_fix == ""
+    assert "cannot merge T5" in held_other
