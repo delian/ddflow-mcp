@@ -12,9 +12,9 @@ from __future__ import annotations
 import json
 import os
 import stat
-from types import SimpleNamespace
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pytest
@@ -24,10 +24,10 @@ from helpers import git as _git
 from ddflow.api import gates as AG
 from ddflow.config import Config
 from ddflow.core.model import fold
-from ddflow.infra.log import _eventlog as EL
 from ddflow.infra.log import EventLog
-from ddflow.services import roborev as RR
+from ddflow.infra.log import _eventlog as EL
 from ddflow.services import gates as G
+from ddflow.services import roborev as RR
 
 
 def _item(repo: Path) -> str:
@@ -312,11 +312,7 @@ def _independent_receipt(by: str, evidence: dict, cfg: Config) -> tuple[bool, st
         reviewer_approvals=set(),
         items={
             "receipt": SimpleNamespace(
-                gates={
-                    "standards": SimpleNamespace(
-                        outcome="passed", by=by, evidence=evidence
-                    )
-                }
+                gates={"standards": SimpleNamespace(outcome="passed", by=by, evidence=evidence)}
             )
         },
     )
