@@ -139,7 +139,7 @@ def _shard_lines(log: EventLog) -> dict[str, list[str]]:
         text = shard.read_text(encoding="utf-8")
         if text and not text.endswith("\n"):
             raise RuntimeError(f"{shard.name} ends in a torn line; repair it before compacting")
-        out[shard.name] = text.splitlines()
+        out[shard.name] = text.split("\n")[:-1] if text else []  # not splitlines(): U+2028 is data
     return out
 
 

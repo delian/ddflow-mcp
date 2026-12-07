@@ -242,3 +242,22 @@ def test_a_malformed_or_empty_archive_is_refused_cleanly(tmp_path):
         bad.write_text(text)
         with pytest.raises(RuntimeError):
             C.restore(log, bad)
+
+
+def test_a_line_holding_a_unicode_line_separator_survives_apply_and_restore(tmp_path):
+    _log(tmp_path, 1500, 3)
+    shard = next((tmp_path / ".ddflow" / "events").glob("*.jsonl"))
+    lines = shard.read_text().split("\n")[:-1]
+    import json as _json
+
+    d = _json.loads(lines[0])
+    d["data"]["note"] = "a\u2028b"
+    lines[0] = _json.dumps(d, sort_keys=True, ensure_ascii=False)
+    shard.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    before = _shards(tmp_path)
+    out = C.apply(EventLog(tmp_path), older_than_s=-1e12, now=NOW)
+    C.restore(EventLog(tmp_path), tmp_path / out["archive"])
+    assert _shards(tmp_path) == before
+    assert "\u2028" in next((tmp_path / ".ddflow" / "events").glob("*.jsonl")).read_text(
+        encoding="utf-8"
+    )
