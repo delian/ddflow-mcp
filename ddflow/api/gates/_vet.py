@@ -292,6 +292,7 @@ def _roborev_reviewer(
     *,
     skip: bool,
     gdef=None,
+    cfg=None,
 ) -> tuple[str, str]:
     """(the reviewer to record, a note) for a reviewer gate recorded with --reviewed-sha.
 
@@ -318,7 +319,11 @@ def _roborev_reviewer(
         )
         ev["roborev"] = {"verified": False, "why": why}
         return typed, f"NOTE: {why}."
-    ev["roborev"] = {"verified": True, "job": rv.job, "agent": rv.agent, "model": rv.model}
+    verified = {"verified": True, "job": rv.job, "agent": rv.agent, "model": rv.model}
+    family = _family_of_name_or_value(rv.reviewer, cfg) if cfg is not None else ""
+    if family and family != "unknown":
+        verified["family"] = family
+    ev["roborev"] = verified
     ev["model"] = rv.reviewer
     if not typed or typed in (rv.agent, rv.model):
         return rv.reviewer, ""

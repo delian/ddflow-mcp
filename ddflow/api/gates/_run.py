@@ -784,7 +784,7 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
         return O.refused("gate.record", why, id=item, gate=gate, outcome=result)
     ev.update(vetted.evidence)
     warning = " ".join(filter(None, [warning, vetted.note]))
-    by, note = _roborev_reviewer(repo, wt, gate, ev, evidence.model, skip=skip, gdef=gdef)
+    by, note = _roborev_reviewer(repo, wt, gate, ev, evidence.model, skip=skip, gdef=gdef, cfg=cfg)
     warning = " ".join(filter(None, [warning, note]))
 
     warning = " ".join(filter(None, [warning, G.untriaged_note(it, gate)]))
