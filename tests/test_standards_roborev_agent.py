@@ -331,9 +331,7 @@ def test_B_standards_qualified_model_receipt_survives_redaction(tmp_path, monkey
     rv = RR.Review(job=47, agent="unknown-agent", model=model)
     monkeypatch.setattr(RR, "review_of", lambda where, sha: (rv, ""))
     evidence = {"reviewed_sha": "f" * 40}
-    by, _ = AG._roborev_reviewer(
-        tmp_path, None, "standards", evidence, "kilo", skip=False, cfg=cfg
-    )
+    by, _ = AG._roborev_reviewer(tmp_path, None, "standards", evidence, "kilo", skip=False, cfg=cfg)
     assert _independent_receipt(by, evidence, cfg)[0]
 
     def local_model_name(_root, models=None):
