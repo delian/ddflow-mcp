@@ -5528,6 +5528,29 @@
           the project (`ddflow config --set review.max_rounds 3`), for this machine
           (add --local), per run (DDFLOW_REVIEW_MAX_ROUNDS), or over MCP with
           `ddflow_configure` (the operator is told when an agent does).
+      review.partial_min_share = 0.5   [default]
+          The share of a round's chunks a PARTIAL review must have reviewed to charge
+          a round of [review].max_rounds (default 0.5; 0 = every partial round is
+          charged, as before). A round whose reviewers spent their tokens reasoning
+          (TRUNCATED), ran out of quota or were killed reviewed little or nothing yet
+          used a round of the budget (bug B-review-rounds-wasted-on-truncated-output);
+          below this share the round is recorded as partial with `round_uncharged` and
+          each lost chunk's reason, and charges nothing. A round that reviewed no
+          chunk is unavailable and never charged. The gate stays partial, never
+          passed. Change it for the project (`ddflow config --set
+          review.partial_min_share 0.75`), for this machine (add --local), per run
+          (DDFLOW_REVIEW_PARTIAL_MIN_SHARE), or over MCP with `ddflow_configure`.
+      review.retry_unreviewed = True   [default]
+          Whether the chunks one reviewer could not review (truncated, off contract,
+          quota, timeout) are retried ONCE on another reviewer of the gate's chain
+          before the round ends (default true). Only the files of the lost chunks are
+          sent; the retry's findings join the round in the first reviewer's chunk
+          numbering, and the record's `chunk_retry` names the reviewer, why each chunk
+          was lost the first time and which it recovered. false = the round ends
+          partial as soon as the first reviewer answers. Change it for the project
+          (`ddflow config --set review.retry_unreviewed false`), for this machine (add
+          --local), per run (DDFLOW_REVIEW_RETRY_UNREVIEWED), or over MCP with
+          `ddflow_configure`.
       review.settle_all_refuted = True   [default]
           Whether the `ddflow review triage` that gives the LAST open finding of a
           failed review round its verdict, when every finding of the round was
