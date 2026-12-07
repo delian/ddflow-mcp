@@ -180,11 +180,14 @@ def report(
 
 
 def _compacted_state(events: list[Event], p: Plan) -> dict[str, str]:
-    kept = [
-        summary_of(e, p.summarize[e.id], p.first_at[e.id], "", "") if e.id in p.summarize else e
-        for e in events
-        if (e.id or e.compute_id()) not in p.drop
-    ]
+    kept = []
+    for e in events:
+        eid = e.id or e.compute_id()
+        if eid in p.drop:
+            continue
+        kept.append(
+            summary_of(e, p.summarize[eid], p.first_at[eid], "", "") if eid in p.summarize else e
+        )
     return lease_state(kept)
 
 
@@ -256,6 +259,7 @@ def apply(
             "kind": "compaction.archive",
             "version": 1,
             "created": stamp,
+            "seq": _next_seq(log.root / ARCHIVE_DIR),
             "older_than_s": older_than_s,
             "lines_before": {n: len(v) for n, v in lines.items() if n in rewritten},
             # what each rewritten shard holds afterwards: `restore` refuses a shard that no
@@ -319,6 +323,13 @@ def _load_archive(archive: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         before = header["lines_before"]
         if not isinstance(before, dict) or not all(isinstance(v, int) for v in before.values()):
             raise RuntimeError("the archive header's lines_before is not a shard -> count map")
+        after = header["after"]
+        if not isinstance(after, dict) or set(after) != set(before):
+            raise RuntimeError("the archive header's after map does not match lines_before")
+        if not all(
+            isinstance(v["lines"], int) and isinstance(v["sha"], str) for v in after.values()
+        ):
+            raise RuntimeError("the archive header's after map is malformed")
         seen: set[tuple[str, int]] = set()
         for e in entries:  # every entry sits at its own place inside a shard the header names
             at = (e["shard"], e["line"])
@@ -356,13 +367,32 @@ def _rebuild(
     return out, done
 
 
-def _unrestored_after(archive: Path) -> list[Path]:
-    """The archives beside ``archive`` that are newer and not yet restored, newest first."""
+def _header_seq(path: Path) -> int:
+    """The compaction sequence number a (possibly restored) archive's header records; -1 when it
+    has none or cannot be read."""
+    try:
+        with path.open(encoding="utf-8") as fh:
+            return int(json.loads(fh.readline()).get("seq", -1))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return -1
 
-    def order(p: Path) -> tuple[str, int]:
+
+def _next_seq(directory: Path) -> int:
+    """One past the highest sequence number any archive here (restored or not) records."""
+    seqs = [_header_seq(p) for p in directory.glob(f"{ARCHIVE_PREFIX}*") if p.is_file()]
+    return max(seqs, default=0) + 1
+
+
+def _unrestored_after(archive: Path) -> list[Path]:
+    """The archives beside ``archive`` that were made after it and are not restored yet, newest
+    first. Order is the recorded sequence number, never the (clock-made) file name; an archive
+    with no readable number falls back to its name."""
+
+    def order(p: Path) -> tuple[int, str, int]:
         name = p.name.removesuffix(".jsonl")
         stem, separator, suffix = name.rpartition("-")
-        return (stem, int(suffix)) if separator and suffix.isdecimal() else (name, 0)
+        by_name = (stem, int(suffix)) if separator and suffix.isdecimal() else (name, 0)
+        return (_header_seq(p), *by_name)
 
     mine = order(archive)
     later = [p for p in archive.parent.glob(f"{ARCHIVE_PREFIX}*.jsonl") if order(p) > mine]

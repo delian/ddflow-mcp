@@ -63,13 +63,14 @@ def test_apply_shrinks_the_log_and_restore_is_byte_identical(tmp_path):
     before = _shards(tmp_path)
     state = C.lease_state(log.read_all())
     items = repr(fold(log.read_all(), strict=False).items)
+    n_before = len(log.read_all())
     out = C.apply(log, older_than_s=-1e12, now=NOW)
     assert out["dropped"] > 0
     after = _shards(tmp_path)
     assert sum(map(len, after.values())) < sum(map(len, before.values()))
     log2 = EventLog(tmp_path)
     events = log2.read_all()
-    assert len(events) == len(log.read_all()) and C.lease_state(events) == state
+    assert len(events) == n_before - out["dropped"] and C.lease_state(events) == state
     assert repr(fold(events, strict=False).items) == items  # the whole state, from the real output
     assert any("compacted" in e.data for e in events)
     assert all(e.id == e.compute_id() for e in events)  # verify still holds
@@ -411,3 +412,39 @@ def test_same_second_archive_suffixes_sort_numerically(tmp_path):
     tenth = archive / f"{C.ARCHIVE_PREFIX}2030-01-01T00:00:00-10.jsonl"
     assert C._unrestored_after(ninth) == [tenth]
     assert C._unrestored_after(tenth) == []
+
+
+def test_restore_order_follows_the_recorded_sequence_not_the_file_name(tmp_path):
+    """A clock that stepped backwards names the later compaction earlier: the sequence rules."""
+    log = _log(tmp_path, 2500, 2)
+    first = C.apply(log, older_than_s=-1e12, now=NOW + 86400)  # named later ...
+    elog = EventLog(tmp_path, "late")
+    elog.append("task.added", "T9", {"title": "t", "globs": ["z.py"]})
+    from ddflow.config import Config
+    from ddflow.services import leases as L
+
+    L.acquire(elog, Config.load(tmp_path), "T9", holder="late")
+    for at in (1.0, 2.0, 3.0, 4.0):
+        elog.append("lease.renewed", "T9", {"at": at, "holder": "late"})
+    second = C.apply(
+        EventLog(tmp_path), older_than_s=-1e12, now=NOW
+    )  # ... made second, named first
+    assert second["archive"] < first["archive"]
+    with pytest.raises(RuntimeError, match="newest archive first"):
+        C.restore(EventLog(tmp_path), tmp_path / first["archive"])
+    C.restore(EventLog(tmp_path), tmp_path / second["archive"])
+    C.restore(EventLog(tmp_path), tmp_path / first["archive"])
+
+
+def test_an_archive_header_without_its_after_map_is_refused(tmp_path):
+    import json as _json
+
+    log = _log(tmp_path, 1500, 3)
+    out = C.apply(log, older_than_s=-1e12, now=NOW)
+    arch = tmp_path / out["archive"]
+    rows = arch.read_text().splitlines()
+    head = _json.loads(rows[0])
+    del head["after"]
+    arch.write_text("\n".join([_json.dumps(head), *rows[1:]]) + "\n")
+    with pytest.raises(RuntimeError, match="after map"):
+        C.restore(EventLog(tmp_path), arch)
