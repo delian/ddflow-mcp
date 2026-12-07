@@ -133,3 +133,23 @@ def test_the_on_phrase_clears_the_final_message_latch(tmp_path):
 def test_the_off_switch_stops_a_scoped_lane_too(blocked):
     d = C.decide(C.Inputs(mode="off", scope="X-1", held=("X-1",), blocked=blocked))
     assert d.action == C.STOP and "off" in d.reason
+
+
+def test_a_scoped_lane_whose_item_ended_stops_without_a_final_message():
+    d = C.decide(C.Inputs(mode="auto", scope="X-1", blocked="completed", ready=("Y-1",)))
+    assert d.action == C.STOP and not d.final
+
+
+def test_ask_mode_only_suggests_the_final_message():
+    d = C.decide(C.Inputs(mode="ask", scope="X-1", blocked="paused"))
+    assert d.action == C.NOTE and not d.forced and not d.final
+
+
+def test_a_blocker_of_another_item_does_not_block_this_lane():
+    evs = [
+        Event(
+            "session.note", "X-1", {"text": 'lane.launched {"agent": "a"}', "source": "lane-launch"}
+        ),
+        Event("item.blocked", "Y-9", {"reason": "r"}, agent="a"),
+    ]
+    assert CS.lane_scope(evs, "a") == ("X-1", "")

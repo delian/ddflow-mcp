@@ -22,6 +22,8 @@ MODES = ("auto", "ask", "off")
 #: it (at most one forced continuation per operator turn), ``count`` counts it against the cap.
 LOOP_GUARDS = ("honor", "count")
 CONTINUE, NOTE, STOP = "continue", "note", "stop"
+#: `Inputs.blocked` values that mean the lane's item ended (not a blocker to report).
+ENDED = ("completed", "abandoned")
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,8 @@ def _scoped(inp: Inputs) -> Decision:
     """A managed lane: only its own item, never the queue's other ready work (B15de17e5f4). A
     recorded blocker (or a finished item) ends the offers after ONE final message that tells the
     lane to stop and report, so the blocker stays visible to the controller, no silent limbo."""
+    if inp.blocked in ENDED:  # nothing left to report: no model call
+        return Decision(STOP, f"{inp.scope} has {inp.blocked}; the lane is done")
     if inp.blocked:
         if inp.final_sent:
             return Decision(
@@ -117,6 +121,8 @@ def _scoped(inp: Inputs) -> Decision:
             f"{inp.scope} has a recorded blocker ({inp.blocked}). Stop now: report the blocker "
             f"in your final answer and do not claim or start any other item."
         )
+        if inp.mode == "ask":  # ask only suggests: no forced call, no latch
+            return Decision(NOTE, f"{inp.scope} is {inp.blocked}", text)
         return Decision(CONTINUE, f"{inp.scope} is {inp.blocked}", text, final=True)
     if inp.held:
         reason, prompt = _prompt(replace(inp, ready=()))
