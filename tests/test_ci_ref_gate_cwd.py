@@ -66,9 +66,25 @@ def test_a_gate_in_a_tree_that_is_not_the_items_is_refused_naming_its_worktree(r
     other.mkdir()
     refused = GR._refuse_foreign_tree(repo, it, gdef, other)
     assert refused is not None and not refused.ok
-    assert "not its worktree" in refused.reason and "T1" in refused.reason, refused
     own = Path(json.loads(run_cli(repo, "--json", "show", "T1")[1])["worktree"])
     own = own if own.is_absolute() else repo / own
+    assert "not its worktree" in refused.reason and "T1" in refused.reason, refused
+    assert str(own) in refused.reason, refused  # it names the worktree to run from
     assert GR._refuse_foreign_tree(repo, it, gdef, own) is None
     # a gate that runs in the primary on purpose is not judged
     assert GR._refuse_foreign_tree(repo, it, SimpleNamespace(id="x", cwd="repo"), repo) is None
+
+
+def test_gate_run_refuses_end_to_end_when_the_resolved_tree_is_foreign(repo, monkeypatch):
+    """The refusal is wired into `run`: were the tree resolution ever to hand a gate another
+    tree, `gate run` refuses before starting (and records nothing) instead of testing it."""
+    from ddflow.api.gates import _run as GR
+
+    _item_with_ci(repo, monkeypatch, agent="holder-w")
+    other = repo.parent / "foreign-tree"
+    other.mkdir()
+    monkeypatch.setattr(GR, "_where_to_run", lambda *a, **k: (other, ""))
+    out = GR.run(repo, "T1", "ci", agent="holder-w")
+    assert out.exit == 3 and "not its worktree" in out.reason, out
+    gate = json.loads(run_cli(repo, "--json", "show", "T1")[1])["gates"].get("ci", {})
+    assert not gate.get("outcome"), gate
