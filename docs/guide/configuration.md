@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1120 knobs across 104 sections, every one documented in place and listed, with its default
+1130 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -102,6 +102,16 @@ queue's line; `ddflow ci log [item]` lists the newest. The merge queue keeps its
 `ddflow ci run` as its command keeps, in its own run log, only what that command printed: read the
 `ci: full output:` line in it.
 
+**The whole failure lines a gate keeps (B8d0932160e).** When pytest cuts a failing test's one-line reason
+(an ellipsis inside a list repr), the gate keeps the whole message lines of its failure section as
+`failed_details`, so the baseline-red check can tell an improvement from a new offender. Their caps are
+`[ci]` knobs: `detail_lines` (lines per test, default 100), `detail_chars` (the longest line, 300),
+`detail_tests` (tests per run, 10) and `details_max_chars` (the `ddflow-ci-details` line a `ddflow ci run`
+prints, 200000); 0 keeps none. The failed ids and tails a gate lists have their own: `max_failed_tests`
+(50), `max_tails` (10), `tail_lines` (12) and `line_chars` (240). A section past a detail cap is not kept at all, never half of it. Set them in
+`.ddflow/config.toml` (or `.ddflow/local/config.toml` for this machine), with `ddflow config --set
+ci.detail_lines 200`, or over MCP with `ddflow_configure`.
+
 - the file: `[ci]` `keep_log = "always"`, `log_max_bytes = 2000000`, `tail_chars = 8000` in `.ddflow/config.toml` (or `.ddflow/local/config.toml` for this machine);
 - the CLI: `ddflow config --set ci.keep_log always`; per run, `DDFLOW_CI_KEEP_LOG=always`; read it back with `ddflow ci log <item>`;
 - MCP: `ddflow_configure` with `toml: '[ci]\nkeep_log = "always"'` and `ddflow_ci` with `action: "log"` (existing tools, no new one);
@@ -149,8 +159,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=b870e6aeae32 -->
-<details><summary>All 1120 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=c7a7ed90017d -->
+<details><summary>All 1130 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -243,6 +253,14 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.keep_log` | `"failed"` | `off` \| `failed` \| `always` |
 | `ci.log_max_bytes` | `5000000` |  |
 | `ci.tail_chars` | `4000` |  |
+| `ci.detail_lines` | `100` |  |
+| `ci.detail_chars` | `300` |  |
+| `ci.detail_tests` | `10` |  |
+| `ci.details_max_chars` | `200000` |  |
+| `ci.max_failed_tests` | `50` |  |
+| `ci.max_tails` | `10` |  |
+| `ci.tail_lines` | `12` |  |
+| `ci.line_chars` | `240` |  |
 | `ci.workers` | `"auto"` |  |
 | `ci.min_workers` | `1` |  |
 | `ci.suite_min_workers` | `8` |  |
@@ -320,6 +338,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `docs.extract` | `[]` |  |
 | `docs.count` | `[]` |  |
 | `docs.cli_command` | `[]` |  |
+| `docs.view_stale_s` | `604800` |  |
 | `docs.command_timeout_s` | `20` |  |
 | `enforce.commit_without_lease` | `"warn"` | `block` \| `warn` \| `off` |
 | `enforce.install_hooks_on_setup` | `true` |  |
@@ -707,6 +726,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `memory.max_chars` | `280` |  |
 | `memory.brief_items` | `12` |  |
 | `merge.require_gates` | `"warn"` | `warn` \| `refuse` |
+| `merge.stale_pins` | `"warn"` | `warn` \| `refuse` |
 | `merge.when_main_red` | `"promiscuous"` | `hold` \| `warn` \| `allow` \| `promiscuous` |
 | `merge_queue.max_batch` | `5` |  |
 | `merge_queue.run_unit_tests` | `false` |  |

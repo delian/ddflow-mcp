@@ -260,7 +260,9 @@ def _merged_once(repo, cfg, sha, base, cmd, decide):
         return _busy_result(cmd, sha, busy)
 
 
-def _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used) -> Result:
+def _settled_result(
+    p, elapsed, out_prefix, waited, cmd, scope, sha, base, used, cfg=None
+) -> Result:
     """The settled `Result` of a run past its verdict: a timeout or a run that never started is its
     own Result, anything else is the command's Result, in both cases with the seconds it queued and
     the seconds the command itself ran."""
@@ -270,7 +272,7 @@ def _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used)
         # cost; only a TIMEOUT ran (for this many seconds). None means "no run" (B28537b615d).
         unfinished.elapsed_s = round(elapsed, 1) if p.kind == TIMEOUT else None
         return unfinished
-    res = _result(p, out_prefix, cmd, sha, base, scope)
+    res = _result(p, out_prefix, cmd, sha, base, scope, cfg)
     res.waited_s = waited
     res.elapsed_s = round(elapsed, 1)
     if scope is None and used:
@@ -344,7 +346,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             env_extra,
             klass=klass,
         )
-        return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used)
+        return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used, cfg)
 
     def scoped_run(tree):
         # A selected run plans the scope now: run without the slot if it fits, else return None so
@@ -395,7 +397,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     if p is None:  # the fresh merge refused the run: a conflict, or stale pins
         out_prefix.waited_s = waited
         return out_prefix
-    return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used)
+    return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used, cfg)
 
 
 def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter per facet
@@ -606,7 +608,7 @@ def _scope_evidence(scope, sha: str) -> dict:
     return ev
 
 
-def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
+def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) -> Result:
     out = out_prefix + p.output  # a shell "not found" exit is the command's verdict: it ran
     # A negative exit is a signal: the process was killed from outside before it could report
     # a verdict, so it is unavailable, never a failed check (B512a5d7f35). `p.code` is None only
@@ -648,7 +650,7 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
         else (f"{cmd} killed by signal {-p.code}" if killed else f"{cmd} exited {p.code}"),
         output_tail=out[-TAIL_CHARS:],
         output=out,
-        failures=failure_evidence(out) if p.code != 0 and not killed else {},
+        failures=failure_evidence(out, cfg) if p.code != 0 and not killed else {},
         scope=_scope_evidence(scope, sha),
     )
 

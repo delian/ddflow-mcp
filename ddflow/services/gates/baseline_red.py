@@ -31,8 +31,8 @@ from ...infra import worktree as W
 from .. import testselect as TS
 from ..ci.failure_text import normalise as normalise_paths
 from ..flakes import LINE_CHARS
-from .baseline import cache_snapshot, cache_store
-from .baseline_sig import failure_sig, is_container_repr, uncompared_why
+from .baseline import SIG_DETAILED, cache_snapshot, cache_store
+from .baseline_sig import echo_within, failure_sig, is_container_repr, uncompared_why
 from .testcmd import counts_of
 
 GATES = ("ci", "unit_tests")
@@ -176,7 +176,7 @@ def on_base(
             and (
                 i not in cached_sigs
                 or (len(cached_sigs[i]) == LINE_CHARS and i not in whole)
-                or _stale_cut((before or {}).get(i), cached_sigs[i])
+                or _stale_cut((before or {}).get(i), cached_sigs[i], whole.get(i))
             )
         )
     ]
@@ -193,12 +193,14 @@ def on_base(
             "outcome": "failed" if found["red"] or "failed" in outcomes else last}  # fmt: skip
 
 
-def _stale_cut(branch: str | None, cached: str) -> bool:
+def _stale_cut(branch: str | None, cached: str, marker: str | None = None) -> bool:
     """Is ``cached`` a one-line cut text (measured before the whole lines were kept) while the
     branch's text is built from those lines? The two cannot be compared; measure the base again
-    (B17ded97c5f)."""
+    (B17ded97c5f). Not when the entry's ``marker`` says the base was already measured with details
+    and gave none (`SIG_DETAILED`): measuring it again would give the same cut text (B199ddfcd37)."""
     return (
-        bool(branch)
+        marker != SIG_DETAILED
+        and bool(branch)
         and "\n" in branch
         and "\n" not in cached
         and "..." in cached
@@ -251,7 +253,11 @@ def _differs(
     branch = (before or {}).get(test_id)
     if not branch:
         return False
-    return not (_same_failure(branch, base) or _subset_lines(branch, base, count_patterns))
+    return not (
+        _same_failure(branch, base)
+        or _subset_lines(branch, base, count_patterns)
+        or echo_within(_norm(branch), _norm(base))
+    )
 
 
 def _count_matcher(pattern: str) -> re.Pattern[str]:
