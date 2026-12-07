@@ -481,3 +481,11 @@ def test_a_sink_that_cannot_be_written_to_does_not_break_the_merge(repo, monkeyp
     MN._record_red_proof_deferral(
         log, cfg, repo, st.items["T1"], NS(result="deferred", why="w"), sha="c" * 40, say=broken
     )
+
+
+def test_the_settled_ci_scope_names_the_requests_sha_not_the_items_current_one(repo):
+    from ddflow.api import cirun
+
+    _item(repo)  # T1 is not merged: no merged_sha of its own to stamp
+    cirun.record_deferred_outcome(repo, "T1", D.PASSED, NS(why="ok", failing=[]), sha="d" * 40)
+    assert _ci(repo).evidence["ci_scope"]["sha"] == "d" * 40
