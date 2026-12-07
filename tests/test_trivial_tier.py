@@ -339,6 +339,32 @@ def test_a_mixed_runner_command_runs_every_configured_suite(monkeypatch, tmp_pat
     assert scope.command == "", "the gate must run the configured command with every runner"
 
 
+def test_an_unrecognised_compound_command_runs_every_configured_suite(monkeypatch, tmp_path):
+    """B6b447407d5: an unknown runner may still hide a second configured suite."""
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    scope = _reader_scope(
+        "make python-tests && make go-reader-tests",
+        ["tests/test_docs.py"],
+        monkeypatch,
+        tmp_path,
+    )
+    assert scope.scope == "full", (scope.scope, scope.command)
+    assert scope.command == "", "the gate must not discard the unrecognised second suite"
+
+
+def test_an_unrecognised_mixed_runner_command_runs_the_configured_suite(monkeypatch, tmp_path):
+    """B6b447407d5/critic e633b6a8287879e1: opaque make targets still form one suite."""
+    (tmp_path / "pyproject.toml").write_text('[dependency-groups]\ndev = ["pytest"]\n')
+    scope = _reader_scope(
+        "make python-tests && make go-reader-tests",
+        ["tests/test_reader.py"],
+        monkeypatch,
+        tmp_path,
+    )
+    assert scope.scope == "full", (scope.scope, scope.command)
+    assert scope.command == "", "the gate must not replace opaque compound commands"
+
+
 def test_a_go_reader_file_runs_the_go_suite_not_a_file_named_test(monkeypatch, tmp_path):
     """B6b447407d5: a Go file path is not a TestX id that `go test -run` can select."""
     scope = _reader_scope("go test ./...", ["reader/docs_test.go"], monkeypatch, tmp_path)

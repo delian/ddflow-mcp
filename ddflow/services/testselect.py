@@ -81,6 +81,7 @@ from . import testreach as TR
 from . import testrunner as TRN
 from .ci import testscope_reads as READS
 from .testrunner import pytest_runner as PT
+from .testrunner.shell import single_invocation
 from .testrunner.testfiles import is_test_file
 
 #: The reads index's cache, in the checkout's git-ignored local layer.
@@ -514,6 +515,8 @@ def run_command(configured: str, tests: list[str], root: Path, cfg=None) -> str:
     the files are the answer then. A compound command, and a non-Python test FILE whose runner
     narrows by test id, return "" too: the caller runs the configured whole suite rather than
     dropping one runner or matching no test (B6b447407d5)."""
+    if single_invocation(configured) is None:
+        return ""
     runner = TRN.resolve(configured, cfg, root)
     if runner is not None and not runner.appendable(configured):
         return ""
