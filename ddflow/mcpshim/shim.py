@@ -34,9 +34,9 @@ from typing import Any
 
 from .. import __version__
 from . import announce as A
+from . import fresh as F
 from . import proto as WP
 from . import snapshot as S
-from . import fresh as F
 from . import stale as ST
 from . import swap as SW
 from .child import Worker
@@ -276,7 +276,8 @@ class Shim:
         }
 
     def forward(self, msg: dict[str, Any], cid: Any, has_id: bool, method: str) -> None:
-        if has_id and (bad := F.freshen(self)) is not None:  # a notification just follows the worker
+        # (a notification just follows the current worker)
+        if has_id and (bad := F.freshen(self)) is not None:
             return self.write({**bad, "id": cid})
         w, bad = self.ensure_worker()
         if bad is not None:

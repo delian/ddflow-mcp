@@ -178,7 +178,9 @@ def test_the_stamp_names_the_source_and_changes_with_it(tmp_path):
 
 
 def _registered_stamp(c):
-    return json.loads((c.shim.repo / ".ddflow/local/mcp-servers" / f"{os.getpid()}.json").read_text())
+    return json.loads(
+        (c.shim.repo / ".ddflow/local/mcp-servers" / f"{os.getpid()}.json").read_text()
+    )
 
 
 def test_the_registry_names_the_source_of_the_current_worker_only(conn):
