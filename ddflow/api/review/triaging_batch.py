@@ -32,7 +32,7 @@ def _batch_entry_problem(n: int, e: Any) -> str:
             isinstance(finding, str)
             and finding.isdecimal()
             and finding.isdigit()
-            and len(finding) < MIN_PREFIX
+            and (len(finding) < MIN_PREFIX or not finding.isascii())
             and all(unicodedata.decimal(char) == 0 for char in finding)
         )
     ):
