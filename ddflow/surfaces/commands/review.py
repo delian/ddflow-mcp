@@ -21,6 +21,7 @@ from pathlib import Path
 # form reads `ddflow.api.review` out of sys.modules and cannot be shadowed.
 import ddflow.api.review as A
 import ddflow.api.review_findings as RS
+import ddflow.api.review_status as RSt
 
 from ...api import jobs as AJ
 from ...api import surf_setup as SS
@@ -179,6 +180,22 @@ def _show_verb(a, c: Ctx, ids: list[str]) -> int:
         out.data["text"],
         {k: out.data[k] for k in ("id", "gate", "findings", "unreadable")},
     )
+    return OK
+
+
+def _status_verb(a, c: Ctx, ids: list[str]) -> int:
+    """`review status <id>`: the chunk lines the item's latest detached review has printed."""
+    if message := _detach_refused(a):
+        print(message, file=sys.stderr)
+        return FAIL
+    if len(ids) != 2:  # noqa: PLR2004 -- the verb and the item
+        print("usage: ddflow review status <id>", file=sys.stderr)
+        return FAIL
+    out = RSt.status(c.repo, ids[1])
+    if out.exit != OK:
+        print(out.reason, file=sys.stderr)
+        return out.exit
+    c.out(out.data["text"], {k: out.data[k] for k in ("id", "log", "state", "chunks")})
     return OK
 
 
@@ -412,6 +429,10 @@ def _detach(a, c: Ctx) -> int:
     return OK
 
 
+#: `review show` / `review status`: the read-only verbs.
+_READ_VERBS = {"show": _show_verb, "status": _status_verb}
+
+
 def cmd_review(a, c: Ctx) -> int:
     ids = list(a.id or [])
     if ids[:1] == ["triage"]:
@@ -419,8 +440,8 @@ def cmd_review(a, c: Ctx) -> int:
     if message := _review_argument_hint(a, c, ids):
         print(message, file=sys.stderr)
         return FAIL
-    if ids[:1] == ["show"]:
-        return _show_verb(a, c, ids)
+    if ids[:1] and ids[0] in _READ_VERBS:
+        return _READ_VERBS[ids[0]](a, c, ids)
     resolved = _one_item_and_gate(a, ids)
     if resolved is None:
         return FAIL
