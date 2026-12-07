@@ -100,7 +100,9 @@ def _cfg(window: int) -> Config:
     c = Config()
     c.lease.renew_log_min_s = window
     c.lease.grace_s = max(window, 1)  # the window in force is also capped by grace_s
-    c.lease.renew_log_local_s = 0  # the pre-throttle window: the local liveness file is its own test
+    c.lease.renew_log_local_s = (
+        0  # the pre-throttle window: the local liveness file is its own test
+    )
     return c
 
 

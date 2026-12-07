@@ -70,7 +70,6 @@ def _overlay_live(st: State, log: Any, mine: str, now: float) -> None:
         and it.lease.event
         and not foreign(it.lease, mine)
         and not getattr(it.lease, "expired_at", "")
-        and not getattr(it.lease, "_localized", False)
     ]
     if not own:
         return
@@ -83,9 +82,11 @@ def _overlay_live(st: State, log: Any, mine: str, now: float) -> None:
     for lz in own:
         at = live.get(lz.event)
         if isinstance(at, (int, float)) and lz.renewed_at < at <= now:
-            lz._written_at = lz.renewed_at  # type: ignore[attr-defined]
+            # Re-applied on every read, never latched: a State kept across reads gets each newer
+            # beat. `_written_at` keeps the last WRITTEN renewal, the one the window counts from.
+            if not hasattr(lz, "_written_at"):
+                lz._written_at = lz.renewed_at  # type: ignore[attr-defined]
             lz.renewed_at = float(at)
-        lz._localized = True  # type: ignore[attr-defined]
 
 
 def foreign(lease: Any, mine: str) -> bool:

@@ -255,6 +255,12 @@ def apply(
             "created": stamp,
             "older_than_s": older_than_s,
             "lines_before": {n: len(v) for n, v in lines.items() if n in rewritten},
+            # what each rewritten shard holds afterwards: `restore` refuses a shard that no
+            # longer starts with it (a later compaction must be restored first)
+            "after": {
+                n: {"lines": len(v), "sha": content_digest(_encode(v))}
+                for n, v in rewritten.items()
+            },
         }
         archive = log.root / rel
         archive.parent.mkdir(parents=True, exist_ok=True)
@@ -292,9 +298,15 @@ def restore(log: EventLog, archive: Path) -> dict[str, Any]:
     Everything is checked and rebuilt in memory first and the shards are written only then, so a
     refusal changes nothing; the archive is renamed `*.restored` afterwards, so a second run
     cannot insert the same lines again."""
-    rows = [json.loads(x) for x in archive.read_text(encoding="utf-8").splitlines() if x.strip()]
-    header, entries = rows[0], rows[1:]
-    if header.get("kind") != "compaction.archive":
+    try:
+        rows = [
+            json.loads(x) for x in archive.read_text(encoding="utf-8").splitlines() if x.strip()
+        ]
+        header, entries = rows[0], rows[1:]
+        valid = header.get("kind") == "compaction.archive"
+    except (ValueError, IndexError, AttributeError):
+        valid = False
+    if not valid:
         raise RuntimeError(f"{archive} is not a compaction archive")
     for e in entries:
         if Event.from_json(e["raw"]).compute_id() != e["id"]:
@@ -310,6 +322,12 @@ def restore(log: EventLog, archive: Path) -> dict[str, Any]:
             present = {_id_of(x) for x in lines[name]}
             if any(e["id"] in present for e in mine.values()):
                 continue  # an interrupted `apply` never rewrote this shard: it is original
+            want = header.get("after", {}).get(name)
+            if want and content_digest(_encode(lines[name][: want["lines"]])) != want["sha"]:
+                raise RuntimeError(
+                    f"{name} no longer starts as this compaction left it; restore the later "
+                    "compactions first (newest archive first); refusing"
+                )
             cur = iter(lines.get(name, []))
             out: list[str] = []
             for i in range(before):

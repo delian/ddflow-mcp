@@ -212,3 +212,33 @@ def test_a_shard_made_only_of_dropped_lines_restores_byte_for_byte(tmp_path):
     assert out["dropped"] == 2 and (events / "b.jsonl").read_bytes() == b""
     C.restore(EventLog(tmp_path), tmp_path / out["archive"])
     assert _shards(tmp_path) == before
+
+
+def test_restoring_an_older_archive_before_a_newer_one_is_refused(tmp_path, monkeypatch):
+    log = _log(tmp_path, 2500, 2)
+    before = _shards(tmp_path)
+    stamps = sorted(e.ts for e in log.read_all() if e.kind == "lease.renewed")
+    cut = {"ts": stamps[len(stamps) // 2]}
+    monkeypatch.setattr(C, "_iso_cutoff", lambda *_a: cut["ts"])
+    first = C.apply(log, now=NOW)  # only the older half of the renewals
+    after = _shards(tmp_path)
+    assert first["dropped"] > 0
+    cut["ts"] = "9999"
+    second = C.apply(EventLog(tmp_path), now=NOW + 1)  # then the rest
+    mid_state = _shards(tmp_path)
+    assert second["dropped"] > 0 and mid_state != after
+    with pytest.raises(RuntimeError):
+        C.restore(EventLog(tmp_path), tmp_path / first["archive"])
+    assert _shards(tmp_path) == mid_state
+    C.restore(EventLog(tmp_path), tmp_path / second["archive"])
+    C.restore(EventLog(tmp_path), tmp_path / first["archive"])
+    assert _shards(tmp_path) == before
+
+
+def test_a_malformed_or_empty_archive_is_refused_cleanly(tmp_path):
+    log = _log(tmp_path, 300, 1)
+    for text in ("", "\n\n", "{not json\n", "[]\n"):
+        bad = tmp_path / "bad.jsonl"
+        bad.write_text(text)
+        with pytest.raises(RuntimeError):
+            C.restore(log, bad)

@@ -122,8 +122,12 @@ def test_the_cap_follows_the_ttl_the_lease_was_granted_with(repo, monkeypatch):
     for _ in range(40):
         clock["t"] += 5
         assert L.renew(log, "T1", "holder")
-    last = max(e.data["at"] for e in log.read_all() if e.kind == "lease.renewed")
-    assert clock["t"] - last < 60 // 3 + 5 + 1
+    events = log.read_all()
+    assert (
+        len([e for e in events if e.kind == "lease.renewed"]) <= 40 * 5 // 20 + 2
+    )  # ~one per 20 s
+    bare = fold(events, strict=False).items["T1"].lease  # an observer without the liveness file
+    assert bare.live(clock["t"])  # at the 600 s window it would read expired on its 60 s TTL
 
 
 def test_a_kept_heartbeat_after_a_lane_end_is_a_newer_epoch():
@@ -142,3 +146,14 @@ def test_a_kept_heartbeat_after_a_lane_end_is_a_newer_epoch():
     assert kept > epoch(end_ts)
     assert not LG._proven_run_end(f, end, "T1", kept_beat=kept)
     assert LG._kept_beat(SimpleNamespace(lease=SimpleNamespace(renewed_at=5.0))) == 0.0
+
+
+def test_the_overlay_follows_a_state_kept_across_reads(repo, monkeypatch):
+    """A State retained between reads gets each newer kept heartbeat, never a latched first one."""
+    log, clock = _beat(repo, monkeypatch, every_s=20, n=3)
+    st = fold(log.read_all(), strict=False)
+    first = localize(st, log, clock["t"]).items["T1"].lease.renewed_at
+    clock["t"] += 20
+    assert L.renew(log, "T1", "holder")
+    again = localize(st, log, clock["t"]).items["T1"].lease.renewed_at
+    assert again == clock["t"] > first
