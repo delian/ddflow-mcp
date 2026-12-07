@@ -1,0 +1,2 @@
+{"agent":"impl-subagent-identity","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"e1810793390a428ee8ff8104a","kind":"ddflow.seen","lamport":306225,"schema":1,"subject":"ddflow","ts":"2026-12-07T23:08:39.459622Z"}
+{"agent":"impl-subagent-identity","data":{"path":".ddflow/worktrees/fix-Bci-ruff-format-check-ci-lint-71de8acaec-1625e89"},"id":"e1ff3ee0f2268bb16d9a11b93","kind":"worktree.removed","lamport":306226,"schema":1,"subject":"fix-Bci-ruff-format-check-ci-lint-71de8acaec-1625e89","ts":"2026-12-07T23:08:39.683145Z"}

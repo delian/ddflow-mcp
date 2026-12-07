@@ -197,7 +197,7 @@ def test_a_retry_names_the_chunks_it_retries_not_its_part_numbers(monkeypatch):
     waiting = [line for line in lines if "waiting" in line]
     assert waiting and "on retry (3)" in waiting[0], lines
     retried = [line for line in lines if "on retry," in line]
-    assert len(retried) == 1 and retried[0].startswith("  chunk 3/3"), lines
+    assert len(retried) == 1 and retried[0].startswith("  [r] chunk 3/3"), lines
 
 
 # -- Bbf41d8f07f ----------------------------------------------------------------------
