@@ -207,3 +207,15 @@ def test_extend_refuses_an_event_that_is_not_after_the_state(repo):
     st = fold(events, strict=False)
     with pytest.raises(ValueError):
         extend(st, [events[0]])
+
+
+def test_two_writers_of_one_clone_never_share_a_lamport(repo):
+    """The next lamport is taken under the append lock, so the log's highest value moves on every
+    append of this clone: the `highest_lamport` freshness check cannot miss a same-clone writer."""
+    a, b = EventLog(repo, "writer-a"), EventLog(repo, "writer-b")
+    seen = []
+    for i in range(4):
+        seen.append(a.append("lesson.recorded", f"A{i}", {"title": "t", "rule": "r"}).lamport)
+        seen.append(b.append("lesson.recorded", f"B{i}", {"title": "t", "rule": "r"}).lamport)
+        assert b.highest_lamport() == seen[-1]
+    assert len(set(seen)) == len(seen)
