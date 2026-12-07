@@ -1136,8 +1136,9 @@
           How many of the last lines of each failure section are kept in its
           `failure_tails` entry (default 12, from 1 to 10000).
       ci.line_chars = 240   [default]
-          How many characters of each failure-tail line, and of an ERROR's own reason,
-          are kept (default 240, from 1 to 100000). A FAILED reason is kept whole.
+          How many characters of each failure-tail line are kept (default 240, from 1
+          to 100000), and so of an ERROR reason recovered from a tail's last line. A
+          reason the summary line gives (FAILED or ERROR) is kept whole.
       ci.workers = 'auto'   [default]
           The pytest-xdist worker count that replaces `{workers}` in the gate commands
           and in `ddflow tests` output: `auto` (default) computes it when the tests
