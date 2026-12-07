@@ -137,7 +137,10 @@ def _resume_ask(action: dict[str, Any], next_check_s: int) -> dict[str, Any]:
     return _wait_ask(
         action,
         kind="auto_resume_off",
-        why=f"{action['why']}; lanes.auto_resume=off prevents automatic resume",
+        why=(
+            f"{action.get('why') or 'resume pending work'}; "
+            "lanes.auto_resume=off prevents automatic resume"
+        ),
         next_check_s=next_check_s,
         instruction="Resume explicitly",
     )
