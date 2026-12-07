@@ -12,6 +12,7 @@ from types import SimpleNamespace as NS
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+from conftest import run_cli
 from test_deferred_remaining import _ci, _item
 
 from ddflow.services import deferred as D
@@ -47,6 +48,7 @@ def test_the_tick_passes_its_requests_landing_to_the_recorded_ci_scope(repo, mon
     from ddflow.services.ci import deferred_run as DR
 
     _item(repo)
+    run_cli(repo, "config", "gate.unit_tests.command", "make check")
     sha = "d" * 40
     D.Store(repo / ".ddflow" / "local" / "deferred.json").add(D.Request("T1", sha, 1.0))
 
