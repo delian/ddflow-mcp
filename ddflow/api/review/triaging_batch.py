@@ -27,7 +27,7 @@ def _batch_entry_problem(n: int, e: Any) -> str:
         or finding in ("", 0)
         or (
             isinstance(finding, str)
-            and finding.isascii()
+            and finding.isdecimal()
             and finding.isdigit()
             and int(finding) == 0
         )

@@ -216,3 +216,12 @@ def test_batch_handles_a_non_ascii_digit_without_raising(repo):
     out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[entry])
     assert out.exit != OK
     assert "²" in out.reason + out.data.get("text", "")
+
+
+def test_batch_refuses_unicode_decimal_zero_before_recording(repo):
+    """int accepts Unicode decimal zero: no ASCII-only escape from the missing-id refusal."""
+    _setup_two_gates(repo)
+    zero = {"finding": "٠", "verdict": "confirmed", "probe": "abc1234"}
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[_entries()[0], zero])
+    assert out.exit != OK
+    assert _triaged(repo) == []
