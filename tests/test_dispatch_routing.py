@@ -354,7 +354,16 @@ def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch, tm
     locator = api._audit_locations(log)[fingerprint]
     assert locator["bytes"] > api._PENDING_MAX_BYTES
     assert api._audit_is_proven(log, fingerprint, locator) is True
-    assert api._begin_tick(log, stream) == "done"
+    checkpoints = []
+    original_complete = api._complete_marker_locked
+
+    def observed_complete(event_log, result_stream, done_path, pending_path, checkpoint):
+        checkpoints.append(checkpoint)
+        return original_complete(event_log, result_stream, done_path, pending_path, checkpoint)
+
+    monkeypatch.setattr(api, "_complete_marker_locked", observed_complete)
+    result = api._begin_tick(log, stream)
+    assert result == "done", checkpoints
     assert api._begin_tick(log, stream) == "done"
     audits = [
         event
