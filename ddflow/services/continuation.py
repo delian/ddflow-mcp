@@ -114,10 +114,9 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
         now = mode_for(cfg, harness, SessionState())
         note = f"continuation for this session follows the configuration again (mode {now})"
     offers = {} if said == on_p and said != off_p else st.offers  # the on phrase unparks too
-    if st.count or mode != st.mode or st.broken or offers != st.offers:
-        save_state(
-            repo, sid, SessionState(0, mode, offers=offers, final=st.final and not said == on_p)
-        )
+    final = st.final and said != on_p  # the on phrase also lets a lane with a blocker be told again
+    if st.count or mode != st.mode or st.broken or offers != st.offers or final != st.final:
+        save_state(repo, sid, SessionState(0, mode, offers=offers, final=final))
     return note
 
 

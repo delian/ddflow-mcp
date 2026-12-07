@@ -22,6 +22,7 @@ from test_continuation import (  # noqa: F401
     proj,
 )
 
+from ddflow.config import Config
 from ddflow.core import continuation as C
 from ddflow.core.events import Event
 from ddflow.services import continuation as CS
@@ -120,3 +121,9 @@ def test_event_helper_ignores_other_agents_blockers():
 
 
 pytestmark = pytest.mark.filterwarnings("ignore")
+
+
+def test_the_on_phrase_clears_the_final_message_latch(tmp_path):
+    CS.save_state(tmp_path, "s", CS.SessionState(final=True))
+    CS.on_prompt(tmp_path, Config(), "s", "continue on")
+    assert CS.load_state(tmp_path, "s").final is False
