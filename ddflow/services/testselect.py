@@ -512,14 +512,18 @@ def run_command(configured: str, tests: list[str], root: Path, cfg=None) -> str:
     configured command read and narrowed by the test runner that recognises it
     (`ddflow.services.testrunner`; ``cfg`` or the ``root``'s `[test_runner]` may declare one).
     A command no runner recognises is narrowed as pytest's when the project is one, else "":
-    the files are the answer then. A non-empty compound command, and a non-Python test FILE whose
-    runner narrows by test id, return "" too: test-scope callers fall back to the configured whole
-    suite; other callers report that a narrow run is unavailable, rather than dropping one runner
-    or matching no test (B6b447407d5)."""
+    the files are the answer then. A non-empty compound command, a non-Python test FILE, and any
+    test FILE given to a non-Python runner return "" too: test-scope callers fall back to the
+    configured whole suite; other callers report that a narrow run is unavailable, rather than
+    dropping one runner or matching no test (B6b447407d5)."""
     if configured.strip() and single_invocation(configured) is None:
         return ""
     runner = TRN.resolve(configured, cfg, root)
-    if any(is_test_file(t) and not t.endswith(".py") for t in tests):
+    if any(
+        is_test_file(t)
+        and (not t.endswith(".py") or (runner is not None and runner is not TRN.PYTEST))
+        for t in tests
+    ):
         return ""
     return (runner or TRN.PYTEST).narrow(configured, tests, root)
 

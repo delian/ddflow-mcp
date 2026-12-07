@@ -414,3 +414,84 @@ def test_an_env_wrapped_python_suite_keeps_its_narrowing(monkeypatch, tmp_path):
     assert scope.command == "env DDFLOW_DEMO_NO_REVIEWER=1 uv run pytest -q tests/test_docs.py", (
         scope.command
     )
+
+
+def test_a_python_file_is_not_a_go_test_id(monkeypatch, tmp_path):
+    """B6b447407d5/standards: every file path is unsafe for Go's test-name filter."""
+    scope = _reader_scope("go test ./...", ["tests/test_docs.py"], monkeypatch, tmp_path)
+    assert scope.scope == "full", (scope.scope, scope.command)
+    assert scope.command == "", "the gate must run its configured Go suite"
+
+
+def test_mixed_suite_refusals_name_the_actual_problem(monkeypatch, tmp_path):
+    """B6b447407d5/standards: every caller explains unnarrowable tests without runner guesses."""
+    import contextlib
+    from types import SimpleNamespace as NS
+
+    from ddflow.api import gate_passed_failures as GPF
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.services.gates import baseline_red as BR
+    from ddflow.services.gates import regression_testfix as RTF
+    from ddflow.services.testselect import run_command
+
+    command = "pytest -q && go test ./..."
+    tree = NS(path=tmp_path, error="")
+    monkeypatch.setattr(BR.W, "scratch_tree", lambda *_a, **_k: contextlib.nullcontext(tree))
+    why = BR._run_chunks(
+        tmp_path,
+        "1" * 40,
+        NS(command=command),
+        ["tests/test_docs.py"],
+        lambda *_: ("", {}),
+        0,
+        tmp_path,
+    )
+    assert "cannot narrow" in why, why
+
+    _, why = GPF.apply(
+        tmp_path,
+        None,
+        NS(worktree=""),
+        "unit_tests",
+        NS(cwd="", command=command),
+        "passed",
+        {"failed_tests": ["tests/test_docs.py"]},
+        None,
+    )
+    assert "cannot narrow" in why, why
+
+    monkeypatch.setattr(RO.W, "default_branch", lambda *_: "main")
+    monkeypatch.setattr(RO.W, "rev", lambda *_: "1" * 40)
+    monkeypatch.setattr(RO.W, "scratch_tree", lambda *_a, **_k: contextlib.nullcontext(tree))
+    gate = NS(is_command_gate=True, command=command)
+    with RO.runner(
+        tmp_path, Config(), {"B1": ["tests/test_docs.py"]}, gates={"unit_tests": gate}
+    ) as recheck:
+        got = recheck("B1", "tests/test_docs.py")
+    assert got.status == "unavailable"
+    assert "cannot narrow" in got.detail, got.detail
+
+    restored, fixed = tmp_path / "restored", tmp_path / "fixed"
+    restored.mkdir()
+    fixed.mkdir()
+    (fixed / "a.py").write_text("new\n", encoding="utf-8")
+    (restored / "a.py").write_text("old\n", encoding="utf-8")
+    tools = RTF.Tools(
+        merge_tree=lambda *_: contextlib.nullcontext((restored, None)),
+        command_for=run_command,
+        code_root=tmp_path,
+    )
+    outcome, ev = RTF._by_mutation(
+        tmp_path,
+        Config(),
+        fixed,
+        "1" * 40,
+        ["tests/test_docs.py"],
+        NS(command=command),
+        ["a.py"],
+        {"file": "a.py", "old": "old", "new": "new"},
+        {},
+        tools,
+    )
+    assert outcome == RTF.REGRESSION_COULD_NOT_RUN
+    assert "cannot narrow" in ev["reason"], ev["reason"]
