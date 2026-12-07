@@ -302,9 +302,7 @@ def gather(
         },
     )
     scope, blocked, held, ready = _narrow(events, agent, held, ready)
-    if scope and (relatched := relatch(session, blocked)) != session:
-        session = relatched
-        save_state(repo, sid, session)
+    session = _unlatch(repo, sid, session, scope, blocked)
     parked: tuple[str, ...] = ()
     if cap > 0:
         parked = tuple(i for i in ready if session.offers.get(i, 0) >= cap)
@@ -337,6 +335,14 @@ def relatch(session: SessionState, blocked: str) -> SessionState:
     """The final-message latch only holds while the blocker stands: a lane unblocked again (a
     re-claim, a resume) is told afresh when it meets a second blocker."""
     return replace(session, final=False) if session.final and not blocked else session
+
+
+def _unlatch(repo: Path, sid: str, session: SessionState, scope: str, blocked: str) -> SessionState:
+    """``session`` with the final latch lifted (and saved) when a scoped lane has no blocker now."""
+    fresh = relatch(session, blocked) if scope else session
+    if fresh != session and sid:
+        save_state(repo, sid, fresh)
+    return fresh
 
 
 def record(repo: Path, sid: str, session: SessionState, decision: C.Decision) -> None:
