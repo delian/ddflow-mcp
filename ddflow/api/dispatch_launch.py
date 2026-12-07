@@ -251,7 +251,7 @@ def _tick(
     )
     if planned.exit != O.OK:
         return planned
-    pause_proof = _dispatch._verified_pause_checkpoint(log, _dispatch._rebuild_index(log))
+    pause_proof = _dispatch._verified_pause_checkpoint(log, lambda: _dispatch._rebuild_index(log))
     if pause_proof is None:
         reason = "could not prove dispatch pause state before launching"
         return O.refused(KIND, reason, text=reason)
