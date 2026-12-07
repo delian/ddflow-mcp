@@ -373,12 +373,14 @@ def extend(st: State, events: list[Event], *, strict: bool = False) -> State:
     a derived value that a fresh `fold` rebuilds.
 
     Refuses (ValueError, nothing applied) an event whose lamport is not after the state's own, and
-    an event that adopts an orphan: `fold` skips the
-    adopted original wherever it sits in the log, which a State that already holds it cannot
-    undo, so such a log is folded whole instead."""
+    any session-text event: `fold` skips an adopted original wherever it sits in the log, which a
+    State that already holds events cannot know, so such a log is folded whole instead.
+    """
     for ev in events:
-        if ev.kind in _SESSION_TEXT and isinstance(ev.data, dict) and ev.data.get("adopted_from"):
-            raise ValueError(f"event {ev.id} adopts an earlier one: fold the log instead")
+        if ev.kind in _SESSION_TEXT:
+            raise ValueError(
+                f"event {ev.id} is session text, whose adoption `fold` decides: fold the log"
+            )
     floor = st.last_lamport
     for ev in events:
         if ev.lamport <= floor:

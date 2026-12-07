@@ -187,7 +187,7 @@ def test_a_followed_state_no_longer_claims_the_events_it_was_folded_from(repo):
         assert events_of(st) is None
 
 
-def test_extend_refuses_an_event_that_adopts_an_earlier_one(repo):
+def test_extend_refuses_session_text_whose_adoption_fold_decides(repo):
     from ddflow.core.model import extend
 
     _setup_two_gates(repo)
@@ -219,3 +219,15 @@ def test_two_writers_of_one_clone_never_share_a_lamport(repo):
         seen.append(b.append("lesson.recorded", f"B{i}", {"title": "t", "rule": "r"}).lamport)
         assert b.highest_lamport() == seen[-1]
     assert len(set(seen)) == len(seen)
+
+
+def test_extend_refuses_an_adopted_original_arriving_after_the_adoption(repo):
+    from ddflow.core.model import extend
+
+    _setup_two_gates(repo)
+    log = EventLog(repo, "me")
+    log.append("session.note", "S2", {"text": "orphan", "adopted_from": "S1"})
+    original = log.append("session.note", "S1", {"text": "orphan"})
+    st = fold(EventLog(repo).read_all()[:-1], strict=False)
+    with pytest.raises(ValueError):
+        extend(st, [original])
