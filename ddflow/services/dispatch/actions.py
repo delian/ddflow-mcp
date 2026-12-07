@@ -220,7 +220,13 @@ def _monitor_evidence(row: dict[str, Any], why: str) -> list[dict[str, Any]]:
 
 
 def _launch_budget_row(action: dict[str, Any], remaining: int | None) -> dict[str, Any]:
-    if action["verb"] != "refill" or action.get("state") != "actionable" or remaining != 0:
+    blocked = (action.get("blocker") or {}).get("kind") == "launch_budget"
+    if (
+        action["verb"] != "refill"
+        or remaining != 0
+        or (action.get("state") != "actionable" and not blocked)
+        or (action.get("state") == "actionable" and action.get("mode") == "off")
+    ):
         return action
     detail = "dispatch.launches_per_h allowance is exhausted; no automatic refill may launch"
     bounded = {
@@ -697,7 +703,13 @@ def _bounded(
     # with none left one visible wait replaces an empty/silent result.
     relays = [a for a in actions if a["verb"] == "approve-relay"]
     waits = [a for a in actions if a["verb"] == "wait"]
-    work = [a for a in actions if a["verb"] not in {"approve-relay", "wait"}]
+    # An exhausted launch allowance may already be operator-unavailable. Give that
+    # exact work its person route before automatic selection, not a generic wait.
+    work = [
+        _launch_budget_row(a, launches_remaining)
+        for a in actions
+        if a["verb"] not in {"approve-relay", "wait"}
+    ]
     available = [a for a in work if a.get("state") == "actionable" and a.get("mode") == "auto"]
     cap = max(0, int(cfg.dispatch.actions_max))
     selected = _auto_select(cfg, available, cap, launches_remaining)
