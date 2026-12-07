@@ -342,8 +342,9 @@ def test_proof_wait_fingerprint_and_resume_budget_are_bounded(repo, cfg):
     assert resumed["next_call"] == action["next_call"]
 
 
-def test_large_controller_audit_is_single_use_and_provable(repo):
+def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch):
     from ddflow.api import dispatch as api
+    from ddflow.api import dispatch_pause
     from ddflow.infra.log import EventLog
 
     fingerprint = "a" * 24
@@ -370,7 +371,17 @@ def test_large_controller_audit_is_single_use_and_provable(repo):
         [(event.kind, event.lamport) for event in log.read_all()],
         log.mark(clock=True).shards,
     )
-    assert api._begin_tick(log, stream) == "done", dossier
+    observations = []
+    original_newer = dispatch_pause._newer_pause_flag
+
+    def observed_newer(*args, **kwargs):
+        result = original_newer(*args, **kwargs)
+        observations.append((args[1:], result))
+        return result
+
+    monkeypatch.setattr(dispatch_pause, "_newer_pause_flag", observed_newer)
+    result = api._begin_tick(log, stream)
+    assert result == "done", (dossier, observations)
     assert api._begin_tick(log, stream) == "done"
     audits = [
         event
