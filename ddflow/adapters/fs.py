@@ -368,10 +368,12 @@ def _mkdir_isolated(path: Path, mode: int) -> tuple[int, int]:
 
 
 def new_private_dir(path: Path | str, mode: int) -> None:
-    """Create one fresh directory of mode without reusing a peer's path.
+    """Create one fresh directory with mode's access bits, never reusing a peer's path.
 
-    Capture metadata is private implementation state, not a restored worktree file: an umask
-    that removes owner read must not make crash recovery or temp-tree measurement impossible.
+    The no-descriptor fallback validates ordinary access bits while tolerating special bits
+    inherited from the parent. Capture metadata is private implementation state, not a restored
+    worktree file: an umask that removes owner read must not make crash recovery or temp-tree
+    measurement impossible.
     ``mkdir`` without ``exist_ok`` is the ownership boundary. Permissioning uses a no-follow
     descriptor and verifies its identity, never a pathname chmod through a replacement link.
     Failed setup stays in place: a later pathname removal could delete a peer's replacement.

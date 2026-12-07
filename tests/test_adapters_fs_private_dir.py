@@ -1,4 +1,4 @@
-"""`adapters.fs.new_private_dir`: a fresh directory of an exact mode, never a reused one."""
+"""`adapters.fs.new_private_dir`: requested access bits, never a reused directory."""
 
 from __future__ import annotations
 
@@ -75,7 +75,10 @@ def test_the_fallback_ignores_startup_noise_and_reads_the_identity_line(tmp_path
         monkeypatch.delattr(os, option, raising=False)
     startup = tmp_path / "startup"
     startup.mkdir()
-    (startup / "sitecustomize.py").write_text("print('STARTUP BANNER')\n")
+    startup_ran = tmp_path / "startup-ran"
+    (startup / "sitecustomize.py").write_text(
+        f"from pathlib import Path\nPath({str(startup_ran)!r}).touch()\nprint('STARTUP BANNER')\n"
+    )
     monkeypatch.setenv("PYTHONPATH", str(startup))
     real_run = P.run
 
@@ -87,4 +90,5 @@ def test_the_fallback_ignores_startup_noise_and_reads_the_identity_line(tmp_path
     monkeypatch.setattr(P, "run", add_output)
     target = tmp_path / "capture"
     FS.new_private_dir(target, 0o700)
+    assert not startup_ran.exists(), "the isolated child executed PYTHONPATH startup code"
     assert target.stat().st_mode & 0o777 == 0o700
