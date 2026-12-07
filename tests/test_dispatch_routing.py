@@ -362,8 +362,17 @@ def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch, tm
         return original_complete(event_log, result_stream, done_path, pending_path, checkpoint)
 
     monkeypatch.setattr(api, "_complete_marker_locked", observed_complete)
+    bindings = []
+    original_binding = api._reservation_for_completion
+
+    def observed_binding(*args):
+        result = original_binding(*args)
+        bindings.append((args[1].get("_reservation_digest"), result))
+        return result
+
+    monkeypatch.setattr(api, "_reservation_for_completion", observed_binding)
     result = api._begin_tick(log, stream)
-    assert result == "done", checkpoints
+    assert result == "done", (checkpoints, bindings)
     assert api._begin_tick(log, stream) == "done"
     audits = [
         event
