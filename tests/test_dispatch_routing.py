@@ -503,11 +503,11 @@ def test_pause_only_refresh_does_not_replay_history_files(repo, monkeypatch):
     monkeypatch.setattr(pause.FS, "atomic_write", observed_write)
     assert api._rebuild_index(log) is False
     inside_lock = [(name, index) for name, index in writes if index > 0]
-    assert {name for name, _ in inside_lock} <= {"paused.json", "ready.json", "done.json"}
     groups = {}
     for name, index in inside_lock:
         groups.setdefault(index, []).append(name)
     assert all(len(items) <= 3 for items in groups.values()), groups
+    assert {name for name, _ in inside_lock} <= {"paused.json", "ready.json", "done.json"}
 
 
 def test_conflicting_pause_flags_are_rejected_without_mcp_pause(repo):
