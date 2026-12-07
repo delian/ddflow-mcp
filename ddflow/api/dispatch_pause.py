@@ -362,8 +362,10 @@ def _pause_event_candidate(event, name, previous, known):
     return (event,)
 
 
-def _oversized_unknown_shard(name: str, previous: dict, offset: int, size: int) -> bool:
-    return name not in previous and size - offset > _PENDING_MAX_BYTES
+def _oversized_unknown_shard(
+    name: str, previous: dict, offset: int, size: int, *, limit: int = _PENDING_MAX_BYTES
+) -> bool:
+    return name not in previous and size - offset > limit
 
 
 def _newer_pause_flag(
@@ -391,7 +393,7 @@ def _newer_pause_flag(
             return None
         # A first oversized shard has no bounded, previously ordered read to
         # advance safely. Its cold reconstruction is not performed in this lock.
-        if _oversized_unknown_shard(name, previous, offset, dimensions[name]):
+        if _oversized_unknown_shard(name, previous, offset, dimensions[name], limit=_audit_limit(log)):
             return None
         events = _appended_events(path, offset, dimensions[name], limit=_audit_limit(log))
         if events is None:
