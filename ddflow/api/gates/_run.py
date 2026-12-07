@@ -188,11 +188,24 @@ def _refuse_foreign_tree(repo, it, gdef, cwd) -> O.Outcome | None:
 def _refuse_off_branch(repo, it, gate, cwd) -> O.Outcome | None:
     """The item's own tree, but checked out at another commit than its branch (a `checkout main`
     there, a detached HEAD): the gate would test that commit, not the item's work. None when the
-    tree is on the branch, or the branch cannot be resolved (nothing to compare)."""
-    tip = W.rev(repo, it.branch) if it.branch else ""
-    head = W.rev(cwd, "HEAD") if tip else ""
-    if not tip or head == tip:
+    tree is on the branch. A branch that no longer resolves is refused too: it is the state in
+    which the tree cannot be on it (fail closed, not "nothing to compare")."""
+    if not it.branch:
+        return None  # a claim with no branch has nothing to compare
+    tip = W.rev(repo, it.branch) or ""
+    head = W.rev(cwd, "HEAD") or ""
+    if tip and head == tip:
         return None
+    if not tip:
+        return O.refused(
+            "gate.run",
+            f"{gate} for {it.id}: its branch {it.branch} does not resolve, so the tree {cwd} "
+            f"(at {head[:12]}) cannot be shown to hold the item's work. Restore the branch "
+            f"(or rebind the item with `ddflow update --worktree`) and rerun.",
+            id=it.id,
+            gate=gate,
+            outcome="",
+        )
     return O.refused(
         "gate.run",
         f"{gate} for {it.id}: the worktree {cwd} is at {head[:12]}, not at the item's branch "

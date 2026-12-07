@@ -110,3 +110,19 @@ def test_a_subdirectory_of_the_items_worktree_is_its_tree_and_a_moved_head_is_re
     _git(own, "checkout", "-q", "--detach", "HEAD~1")  # the tree now sits off the item's branch
     refused = GR._refuse_foreign_tree(repo, it, gdef, own)
     assert refused is not None and "not at the item's branch" in refused.reason, refused
+
+
+def test_an_item_branch_that_no_longer_resolves_is_refused_not_skipped(repo, monkeypatch):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from ddflow.api._base import _load
+    from ddflow.api.gates import _run as GR
+
+    _item_with_ci(repo, monkeypatch, agent="holder-w")
+    it = _load(repo, "x")[2].items["T1"]
+    own = Path(json.loads(run_cli(repo, "--json", "show", "T1")[1])["worktree"])
+    own = own if own.is_absolute() else repo / own
+    gone = replace(it, branch="ddflow/no-such-branch")
+    refused = GR._refuse_foreign_tree(repo, gone, SimpleNamespace(id="ci", cwd="worktree"), own)
+    assert refused is not None and "does not resolve" in refused.reason, refused
