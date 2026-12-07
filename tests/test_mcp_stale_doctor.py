@@ -8,8 +8,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+from ddflow.api.reporting import mcpfresh as MF
 from ddflow.mcpshim import stale as ST
-from ddflow.services import mcpfresh as MF
 
 ROOT = Path(__file__).resolve().parents[1]
 

@@ -40,7 +40,6 @@ from ...services import launchers as LA
 from ...services import leasebreak as LBR
 from ...services import leases as L
 from ...services import logblobs as LB
-from ...services import mcpfresh as MCPF
 from ...services import mergedrivers as MD
 from ...services import pins_merge as PM
 from ...services import rates as RT
@@ -70,6 +69,7 @@ from .. import items as _items
 from .._base import _load
 from ..lifecycle.planning import plan_for
 from ..refs import stale_references
+from .mcpfresh import doctor_notes as _mcp_server_notes
 from .foldnotes import FOLD_PROBLEMS_SHOWN, fold_problem_notes  # noqa: F401  (re-exported)
 from .health_notes import _dupe_note, _export_target_notes, _rules_findings, _untitled
 from .records import _contest_problems
@@ -522,7 +522,7 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     _rules_findings(repo, st.highest_version, problems, notes)
 
     _launcher_findings(repo, problems, notes, cfg.enforce.commit_without_lease)
-    notes.extend(MCPF.doctor_notes(repo))  # a stale or legacy MCP server (B183a60f80a)
+    notes.extend(_mcp_server_notes(repo))  # a stale or legacy MCP server (B183a60f80a)
     found, extra = stale_references(repo, parser, tools)
     problems += found
     notes += extra

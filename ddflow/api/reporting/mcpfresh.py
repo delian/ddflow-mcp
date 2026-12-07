@@ -16,12 +16,13 @@ Reads only. Never raises: a courtesy.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
-from ..infra.fsio import Unreadable, read_json
-from ..mcpshim import stale as ST
-from .adopt import AGENT_TARGETS, get_server
+from ...adapters import fs as _fs
+from ...mcpshim import stale as ST
+from ...services import launchers as LA
 
 SCRIPT = "ddflow-mcp"
 LEGACY_MODULE = "ddflow.surfaces.mcp"
@@ -37,19 +38,13 @@ def _args(entry: Any) -> list[str]:
 
 def legacy_entries(repo: Path) -> list[str]:
     """Agent configs whose `ddflow` server runs `python -m ddflow.surfaces.mcp`."""
-    out: list[str] = []
-    for rel in dict.fromkeys(t.config for t in AGENT_TARGETS.values() if t.config):
-        target = next(t for t in AGENT_TARGETS.values() if t.config == rel)
-        data = read_json(Path(repo) / rel)
-        if isinstance(data, Unreadable):
-            continue
-        try:
-            entry = get_server(data, target.shape, "ddflow")
-        except (ValueError, AttributeError):
-            continue
-        if LEGACY_MODULE in _args(entry):
-            out.append(rel)
-    return out
+    return [rel for rel, entry in LA.mcp_entries(repo) if LEGACY_MODULE in _args(entry)]
+
+
+def script_installed() -> bool:
+    """Is the entry script beside this interpreter or on PATH (an install older than the
+    entry point has neither)?"""
+    return (Path(sys.executable).parent / SCRIPT).is_file() or _fs.which(SCRIPT) is not None
 
 
 def stale_servers(repo: Path) -> list[dict[str, Any]]:
@@ -76,7 +71,7 @@ def doctor_notes(repo: Path) -> list[str]:
                 f"running the code it imported and never notices a change: start `{SCRIPT}` "
                 f"(`python -m ddflow.mcpshim.shim --repo <path>`) instead and reconnect"
             )
-        if not ST.script_installed(SCRIPT):
+        if not script_installed():
             notes.append(
                 f"`{SCRIPT}` is not installed in this Python environment: "
                 "`uv sync` (or reinstall ddflow) adds the entry point from pyproject"

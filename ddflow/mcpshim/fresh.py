@@ -11,7 +11,6 @@ import threading
 import time
 from typing import TYPE_CHECKING, Any
 
-from .. import __version__
 from . import snapshot as S
 from . import stale as ST
 from . import swap as SW
@@ -25,7 +24,7 @@ if TYPE_CHECKING:
 def servable(shim: Shim, want: Any) -> dict[str, Any] | None:
     """The snapshot this connection may be answered from, or None (ask a worker)."""
     data = S.read(shim.repo)
-    if data is None or not S.fresh(data, __version__):
+    if data is None or not S.fresh(data, shim.version):
         return None
     name = shim.client_info.get("name", "")
     if not name or data.get("client") != name:
