@@ -361,12 +361,6 @@ def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch):
         },
     )
 
-    result = api.dispatch(repo, mode="tick", agent="controller", briefs=False)
-    assert result.exit == 0, (result.reason, token_pairs)
-    assert result.data["fingerprint"] == fingerprint
-    locator = api._audit_locations(log)[fingerprint]
-    assert locator["bytes"] > api._PENDING_MAX_BYTES
-    assert api._audit_is_proven(log, fingerprint, locator)
     token_pairs = []
     original_tokens = dispatch_pause._pause_file_tokens
 
@@ -374,6 +368,14 @@ def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch):
         token = original_tokens(event_log, marks)
         token_pairs.append(token)
         return token
+
+    monkeypatch.setattr(dispatch_pause, "_pause_file_tokens", observed_tokens)
+    result = api.dispatch(repo, mode="tick", agent="controller", briefs=False)
+    assert result.exit == 0, (result.reason, token_pairs)
+    assert result.data["fingerprint"] == fingerprint
+    locator = api._audit_locations(log)[fingerprint]
+    assert locator["bytes"] > api._PENDING_MAX_BYTES
+    assert api._audit_is_proven(log, fingerprint, locator)
 
     monkeypatch.setattr(dispatch_pause, "_pause_file_tokens", observed_tokens)
     cursor = api.dispatch(repo, mode="tick", agent="controller", briefs=False, since=fingerprint)
