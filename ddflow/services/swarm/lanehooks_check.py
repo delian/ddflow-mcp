@@ -28,10 +28,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.env import DEFAULT as ENV
 from ...config import Config
 from ...core import leasesnap as hooksnap
 from ...core.bookkeeping import SELF_MANAGED
 from ...core.globs import inside
+from ...infra import worktree as W
 from ...infra.log import EventLog
 from ...services import forbidden as FB
 from ...services import harnessreg
@@ -306,16 +308,72 @@ def _lazy_verdict(
     return _acquire(repo, agent, item_id, held, take)
 
 
+def _identity_for_tree(
+    repo: Path, agent: str, cwd: Path, *, derived_identity: bool = False
+) -> tuple[str, Path | None, str]:
+    """Return (identity, live lease root, cross-tree refusal) for one tool call.
+
+    Explicit and ambient names stay authoritative, but a live worktree-bound lease may not write
+    from another tree. Missing/default identities recover only one unambiguous live holder whose
+    recorded tree contains the payload cwd. No-tree leases and unusable snapshots keep their old
+    path through ``verdict``. It reuses the environment (ENV), clock (CLOCK) and worktree layout
+    (W) ports with the validated lease snapshot; no new external dependency is introduced.
+    """
+    ambient = ENV.get("DDFLOW_AGENT", "")
+    named = agent or ambient
+    snap = hooksnap.read(repo)
+    if snap.status != hooksnap.OK:
+        return named, None, ""
+    now, here = CLOCK.wall(), cwd.resolve()
+    live = [
+        lz
+        for lz in snap.leases.values()
+        if lz.get("worktree")
+        and now - float(lz.get("renewed_at", 0)) <= int(lz.get("ttl_s", 0)) + snap.grace_s
+    ]
+
+    def contained(lz: dict) -> bool:
+        root = W.load_path(repo, lz["worktree"]).resolve()
+        return root == here or root in here.parents
+
+    matches = [lz for lz in live if contained(lz)]
+    if named and not derived_identity:
+        own = [lz for lz in live if lz.get("holder") == named]
+        own_matches = [lz for lz in matches if lz.get("holder") == named]
+        if own and not own_matches:
+            bound = W.load_path(repo, own[0]["worktree"]).resolve()
+            return named, None, f"lane {named}: {here} is outside the lane worktree ({bound})"
+        if own_matches:
+            return named, W.load_path(repo, own_matches[0]["worktree"]).resolve(), ""
+        return named, None, ""
+    holders = {lz["holder"] for lz in matches}
+    if len(holders) == 1:
+        return holders.pop(), W.load_path(repo, matches[0]["worktree"]).resolve(), ""
+    return named, None, ""
+
+
 def verdict(
-    repo: Path, agent: str, paths: list[str], cwd: Path, root: Path | None = None
+    repo: Path,
+    agent: str,
+    paths: list[str],
+    cwd: Path,
+    root: Path | None = None,
+    *,
+    derived_identity: bool = False,
 ) -> tuple[int, str]:
     """(0, "") to allow; (REFUSE, reason) to refuse. Raises only on what fail-open covers."""
+    if not paths:
+        return 0, ""
+    agent, leased_root, outside = _identity_for_tree(
+        repo, agent, cwd, derived_identity=derived_identity
+    )
+    if outside:
+        return REFUSE, outside
+    root = leased_root or root
     rels = [(p, _relative(p, cwd, root)) for p in paths]
     for raw, rel in rels:
         if rel is not None and (rel == PROBE_DIR or rel.startswith(PROBE_DIR + "/")):
             return REFUSE, f"ddflow lane hook probe: {raw} is refused on purpose (the hook fired)"
-    if not rels:
-        return 0, ""
     try:
         lazy = _lazy(repo, agent)
         mine, shared = _mine(repo, agent) if lazy is None else (lazy[1], lazy[2])
