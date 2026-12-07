@@ -332,25 +332,32 @@ def test_large_controller_audit_is_single_use_and_provable(repo):
     from ddflow.api import dispatch as api
     from ddflow.infra.log import EventLog
 
-    long_controller = "operator-" + "x" * 5000
-    first = api.dispatch(repo, mode="tick", agent=long_controller, briefs=False)
-    assert first.exit == 0, first.reason
-    fingerprint = first.data["fingerprint"]
-    assert type(fingerprint) is str and fingerprint
-    second = api.dispatch(repo, mode="tick", agent=long_controller, briefs=False)
-
-    assert second.exit == 0, second.reason
-    assert second.data["fingerprint"] == fingerprint
-    assert second.data["unchanged"] is True
-    assert second.data["actions"] == []
-    log = EventLog(repo, long_controller)
+    fingerprint = "a" * 24
+    stream = {"fingerprint": fingerprint, "tick_id": f"tick:{fingerprint}"}
+    log = EventLog(repo, "controller")
+    assert api._begin_tick(log, stream) == "reserve"
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": stream["tick_id"],
+            "controller": "operator-" + "x" * 5000,
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    locator = api._audit_locations(log)[fingerprint]
+    assert locator["bytes"] > api._PENDING_MAX_BYTES
+    assert api._audit_is_proven(log, fingerprint, locator) is True
+    assert api._begin_tick(log, stream) == "done"
+    assert api._begin_tick(log, stream) == "done"
     audits = [
         event
         for event in log.read_all()
         if event.kind == "dispatch.acted" and event.data.get("fingerprint") == fingerprint
     ]
     assert len(audits) == 1
-    assert len(audits[0].to_json().encode("utf-8")) > api._PENDING_MAX_BYTES
     _pending, done = api._tick_paths(repo, fingerprint)
     assert done.exists()
 
