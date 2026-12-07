@@ -170,3 +170,17 @@ def test_a_pinned_fold_answers_only_for_its_own_log(repo, tmp_path):
         assert common._fold(mine) is sentinel
         assert common._fold(theirs) is not sentinel
     assert common._fold(mine) is not sentinel  # the pin ends with the block
+
+
+def test_update_still_rehomes_pre_upgrade_leases(claimed, monkeypatch):
+    """`_load` re-homed a clone's pre-B190 leases before any command planned from the log;
+    `update` no longer calls `_load`, so it must do it itself (roborev, B205)."""
+    seen = []
+
+    def rehome(log, cfg, st, layer):
+        seen.append(layer)
+        return []
+
+    monkeypatch.setattr(ID, "rehome_pre_upgrade_leases", rehome)
+    assert update(claimed, "T1", ItemEdit(add_globs=["b.py"]), agent=AGENT).ok
+    assert len(seen) == 1

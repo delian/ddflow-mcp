@@ -23,6 +23,7 @@ from ...core import schedule as SCH
 from ...core.flow import line_order
 from ...core.globs import overlap as globs_overlap
 from ...infra import worktree as W
+from ...services import identity as ID
 from ...services import items as IT
 from ...services import landed as LD
 from ...services import leases as L
@@ -102,7 +103,9 @@ def update(repo: Path, item: str, edit: ItemEdit, *, agent: str = "") -> O.Outco
     into one empty string, and the surface had to carry a `clearable` flag to tell them
      apart — a distinction the type system expresses for free.
     """
-    log, cfg = _items._open(repo, agent)  # no fold: the one below, under the lock, is the plan's
+    log, cfg, who = _items._open(
+        repo, agent
+    )  # no fold: the one below, under the lock, is the plan's
     # Planned from a fold taken INSIDE the lock (B518cb79124): `plan_edit`'s coordination
     # checks -- a line move for claimed or forked work, a parent move under a claimed
     # item, a dependency cycle -- must judge the log as it is when the edit appends. A
@@ -110,6 +113,8 @@ def update(repo: Path, item: str, edit: ItemEdit, *, agent: str = "") -> O.Outco
     # here instead of recorded against a state that no longer is.
     with log.transaction():
         st = L._fold(log)
+        if ID.rehome_pre_upgrade_leases(log, cfg, st, who.source):  # B205, as `_load` did
+            st = L._fold(log)
         overlay(cfg, st)  # recorded flow choices fill in where no config layer set the knob
         it = st.items.get(item)
         if it is None:
