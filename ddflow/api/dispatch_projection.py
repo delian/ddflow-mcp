@@ -126,7 +126,7 @@ def _verification_rows(read: Any) -> list[dict[str, Any]]:
             continue
         row = ORCH.action_row(
             read.cfg,
-            ORCH.Act("verify", item_id, f"completed in verify window: {report.verdict}"),
+            ORCH.Act("verify", item.id, f"completed in verify window: {report.verdict}"),
             owner=read.me,
             now=read.now,
             repo=str(read.repo),

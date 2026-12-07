@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 
-def test_unchanged_cursor_accounts_for_all_omitted_actions(repo, monkeypatch):
+def test_unchanged_cursor_accounts_for_all_omitted_actions(repo, cfg, monkeypatch):
     from ddflow.api import dispatch as api
 
     stream = {
@@ -21,7 +21,7 @@ def test_unchanged_cursor_accounts_for_all_omitted_actions(repo, monkeypatch):
     monkeypatch.setattr(api, "_stream", lambda _read: stream)
     monkeypatch.setattr(api, "_bounded_result_view", lambda _read, data: data)
     monkeypatch.setattr(api, "_requires_audit", lambda *_: False)
-    read = SimpleNamespace(move_rows=[], monitor_dirty=False)
+    read = SimpleNamespace(move_rows=[], monitor_dirty=False, events=[], cfg=cfg)
 
     result = api._dispatch_result(read, stream["fingerprint"])
 
@@ -202,7 +202,11 @@ def test_fresh_launch_initializes_checkpoint_and_starts(repo, monkeypatch):
     from ddflow.core import outcome as O
 
     run_cli(repo, "task", "add", "READY", "--title", "ready")
-    run_cli(repo, "config", "dispatch.mode", "launch")
+    code, out, error = run_cli(
+        repo, "config", "--local", "--set", "dispatch.mode", "launch"
+    )
+    assert code == 0, out + error
+    assert dispatch_launch.Config.load(repo).dispatch.mode == "launch"
     assert not (repo / ".ddflow/local/dispatch-state-v1/paused.json").exists()
     monkeypatch.setattr(
         dispatch_launch.BE, "backend_for", lambda *_: SimpleNamespace(verbs=("start",))
