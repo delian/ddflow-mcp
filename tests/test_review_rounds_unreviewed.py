@@ -205,3 +205,16 @@ def test_fold_numbers_a_finding_in_the_chunk_of_its_file_even_if_that_chunk_stay
     RT.fold(first, second)
     assert first.reviewed == [1, 2] and [u["chunk"] for u in first.unreviewed] == [3]
     assert first.findings[0].chunk == 3
+
+
+def test_fold_keeps_the_findings_of_a_retry_that_recovered_no_whole_chunk():
+    from ddflow.services.review.model import Finding, ReviewResult
+
+    first = ReviewResult(reviewer="a", model="m", family="f", chunks_total=2, chunks_reviewed=1)
+    first.reviewed = [1]
+    first.unreviewed = [{"chunk": 2, "files": ["a.py", "b.py"], "reason": "TRUNCATED"}]
+    second = ReviewResult(reviewer="b", model="m", family="g", chunks_total=1, chunks_reviewed=1)
+    second.unreviewed = [{"chunk": 1, "files": ["b.py"], "reason": "TRUNCATED"}]
+    second.findings = [Finding(severity="HIGH", title="t", location="a.py:1")]
+    RT.fold(first, second)
+    assert [f.chunk for f in first.findings] == [2] and first.reviewed == [1]
