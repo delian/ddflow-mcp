@@ -25,6 +25,7 @@ import ddflow.api.review_findings as RS
 from ...api import jobs as AJ
 from ...api import surf_setup as SS
 from ...api._base import _load
+from ...api.review.triaging_batch import MAX_BATCH
 from ...config import csv_list
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx
 
@@ -76,7 +77,14 @@ def _triage_batch(a, c: Ctx, item: str) -> int:
     if not isinstance(entries, list):
         print(f"--batch {a.batch}: expected a JSON list of entries", file=sys.stderr)
         return FAIL
-    out = ST.triage_batch(c.repo, item, gate=a.gate or "", entries=entries, agent=c.requested_agent)
+    out = ST.triage_batch(
+        c.repo,
+        item,
+        gate=a.gate or "",
+        entries=entries,
+        limit=a.batch_limit or MAX_BATCH,
+        agent=c.requested_agent,
+    )
     print(out.data.get("text") or out.reason, file=sys.stdout if out.exit == OK else sys.stderr)
     return out.exit
 

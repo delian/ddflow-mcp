@@ -10,7 +10,7 @@ from typing import Any
 from ...core import outcome as O
 from .triaging import triage
 
-#: One call does one serial `triage` per entry; a cap keeps the cost bounded (r-feature-universal-design).
+#: The default bound on one call (one serial `triage` per entry); `limit=` / `--batch-limit` changes it.
 MAX_BATCH = 100
 
 
@@ -19,6 +19,8 @@ def _batch_entry_problem(n: int, e: Any) -> str:
     if not isinstance(e, dict):
         return f"entry {n} is not an object with finding, verdict and probe"
     finding = e.get("finding")
+    if isinstance(finding, str):
+        finding = finding.strip()
     if isinstance(finding, bool) or not isinstance(finding, (int, str)) or finding in ("", 0):
         return f"entry {n} names no finding (a number or a digest prefix)"
     if e.get("verdict") not in ("refuted", "confirmed"):
@@ -36,6 +38,7 @@ def triage_batch(
     *,
     gate: str = "",
     entries: list[dict[str, Any]] | None = None,
+    limit: int = MAX_BATCH,
     agent: str = "",
 ) -> O.Outcome:
     """Record many triage verdicts in ONE call (bug B-review-triage-slow-per-finding).
@@ -52,8 +55,11 @@ def triage_batch(
     It shares only the process: each entry still folds the log once (measured about 3x cheaper
     than a process per verdict); a log fold that is incremental across entries is a separate fix."""
     rows = list(entries or [])
-    if len(rows) > MAX_BATCH:
-        why = f"{len(rows)} entries is over the batch cap of {MAX_BATCH}: split the file"
+    if len(rows) > limit:
+        why = (
+            f"{len(rows)} entries is over the batch cap of {limit}: split the file "
+            f"or raise it with --batch-limit"
+        )
         return O.failed("review.triage", why, id=item, gate=gate, text=why)
     if not rows:
         return O.failed("review.triage", "the batch holds no entries", id=item, text="empty batch")

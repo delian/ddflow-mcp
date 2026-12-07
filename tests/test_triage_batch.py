@@ -117,3 +117,26 @@ def test_batch_over_the_cap_is_refused(repo):
     assert out.exit != OK
     assert "cap" in out.reason + out.data.get("text", "")
     assert _triaged(repo) == []
+
+
+def test_batch_limit_is_raisable_and_whitespace_finding_is_refused(repo):
+    _setup_two_gates(repo)
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=_entries(), limit=1)
+    assert out.exit != OK and "--batch-limit" in out.reason + out.data.get("text", "")
+    blank = {"finding": " ", "verdict": "confirmed", "probe": "abc1234"}
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[_entries()[0], blank])
+    assert out.exit != OK
+    assert _triaged(repo) == []
+    assert api.triage_batch(repo, "T1", gate="rubber_duck", entries=_entries(), limit=2).exit == OK
+
+
+def test_cli_batch_limit_flag(repo, tmp_path):
+    _setup_two_gates(repo)
+    f = tmp_path / "batch.json"
+    f.write_text(json.dumps(_entries()))
+    base = ("review", "triage", "T1", "--gate", "rubber_duck", "--batch", str(f))
+    code, out, err = run_cli(repo, *base, "--batch-limit", "1")
+    assert code != 0 and "--batch-limit" in out + err
+    assert _triaged(repo) == []
+    code, out, err = run_cli(repo, *base, "--batch-limit", "2")
+    assert code == 0, out + err
