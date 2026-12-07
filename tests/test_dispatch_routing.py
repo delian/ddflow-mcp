@@ -81,7 +81,15 @@ def test_completion_failure_never_appends_a_second_audit(repo, monkeypatch):
 
     monkeypatch.setattr(log, "decide_then_append", decision_then_append)
     monkeypatch.setattr(api, "_complete_marker", lambda *_: False)
+    original_fingerprints = api.ACT.acted_fingerprints
+    calls = []
 
+    def observed_fingerprints(events):
+        result = original_fingerprints(events)
+        calls.append(([(event.kind, event.data.get("fingerprint")) for event in events], result))
+        return result
+
+    monkeypatch.setattr(api.ACT, "acted_fingerprints", observed_fingerprints)
     assert api._audit_tick_inner(read, stream) is False
     assert api._audit_tick_inner(read, stream) is False
     events = log.read_all()
