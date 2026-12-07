@@ -1,0 +1,90 @@
+"""A triage batch folds the log once (bug B2cd3eb0396).
+
+`triage` loads the project, appends, then loads it AGAIN to read the settled counts, so each
+entry folded the whole log (seconds apiece at 300k events) and a batch could not share one fold.
+The batch now runs in a following `load_scope`: each appended event is applied to the held State
+(`core.model.extend`). The budget is counted in whole-log folds, as tests/test_cli_latency.py does.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from test_review_triage_combined_numbers import _setup_two_gates, _triaged
+
+import ddflow.api.review as api
+from ddflow.api._base import load_scope
+from ddflow.core.model import extend, fold
+from ddflow.infra.log import EventLog
+
+FOLDS_PER_BATCH = 1
+
+
+def _entries():
+    return [
+        {
+            "finding": "dddd4444dddd4444",
+            "verdict": "confirmed",
+            "probe": "fixed d1.py:5 in abc1234",
+        },
+        {
+            "finding": "eeee5555eeee5555",
+            "verdict": "confirmed",
+            "probe": "fixed pkg/d2.py:12 in abc1234",
+        },
+    ]
+
+
+def _batch(repo):
+    """What `review triage --batch` does: one `triage` per entry inside one following scope."""
+    with load_scope(follow=True):
+        return [api.triage(repo, "T1", gate="rubber_duck", **e) for e in _entries()]
+
+
+@pytest.fixture
+def folds(monkeypatch):
+    calls: list[int] = []
+    real = fold
+
+    def counting(events, **kw):
+        calls.append(len(events))
+        return real(events, **kw)
+
+    monkeypatch.setattr("ddflow.api._base.fold", counting)
+    return calls
+
+
+def test_a_run_of_triages_in_a_following_scope_folds_the_log_once(repo, folds):
+    _setup_two_gates(repo)
+    folds.clear()
+    assert all(o.exit == 0 for o in _batch(repo))
+    assert len(_triaged(repo)) == 2
+    assert len(folds) <= FOLDS_PER_BATCH, f"folded {len(folds)} times: {folds}"
+
+
+def test_the_followed_state_equals_a_fresh_fold(repo):
+    _setup_two_gates(repo)
+    from ddflow.api._base import _load
+
+    with load_scope(follow=True):
+        _, _, st = _load(repo)
+        for e in _entries():
+            api.triage(repo, "T1", gate="rubber_duck", **e)
+        fresh = fold(EventLog(repo).read_all(), strict=False)
+        assert st.event_count == fresh.event_count
+        assert st.items["T1"].triage == fresh.items["T1"].triage
+
+
+def test_extend_equals_fold_of_the_whole(repo):
+    _setup_two_gates(repo)
+    events = EventLog(repo).read_all()
+    head = fold(events[:-2], strict=False)
+    extend(head, events[-2:], strict=False)
+    whole = fold(events, strict=False)
+    assert head.event_count == whole.event_count
+    assert head.last_lamport == whole.last_lamport
+    assert head.items.keys() == whole.items.keys()

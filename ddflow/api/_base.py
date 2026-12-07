@@ -14,8 +14,8 @@ from contextvars import ContextVar
 from pathlib import Path
 
 from ..config import Config
-from ..core.model import State, fold
-from ..infra.log import EventLog, read_memo  # noqa: F401  (read_memo: the CLI executor's scope)
+from ..core.model import State, extend, fold
+from ..infra.log import APPEND_HOOKS, EventLog, read_memo  # noqa: F401  (read_memo: the CLI executor's scope)
 from ..infra.store import seed_fold
 from ..services import identity as ID
 from ..services import shardmarks as SM
@@ -29,16 +29,46 @@ _SCOPE: ContextVar[dict[tuple[str, str], tuple[EventLog, Config, State]] | None]
 
 
 @contextmanager
-def load_scope() -> Iterator[None]:
+def load_scope(*, follow: bool = False) -> Iterator[None]:
     """Within it, `_load` of one project and agent folds the log ONCE and hands every later
     caller the same (log, config, state). For a READ-ONLY burst such as the MCP handshake,
     which asks several readers about the same moment (B-mcp-initialize-folds-log): each
-    loading on its own folded the whole log again, ~0.5 s apiece on a real corpus."""
+    loading on its own folded the whole log again, ~0.5 s apiece on a real corpus.
+
+    ``follow=True`` is for a WRITER that appends many events in one scope (`review triage --batch`,
+    bug B2cd3eb0396): the scope's State is then brought forward by every event appended to its
+    project while the scope lasts (`core.model.extend`), so the load after an append is the held
+    State plus that event, not another fold of the whole log (seconds each at 300k events). The
+    State stays a derived value: the log is still the only record, and a new scope or process
+    folds it afresh."""
     token = _SCOPE.set({})
+    scope = _SCOPE.get()
+    hook = _following(scope) if follow else None
+    if hook is not None:
+        APPEND_HOOKS.append(hook)
     try:
         yield
     finally:
+        if hook is not None and hook in APPEND_HOOKS:
+            APPEND_HOOKS.remove(hook)
         _SCOPE.reset(token)
+
+
+def _following(scope: dict):
+    """An append hook that applies each event to the States ``scope`` holds for its project."""
+
+    def hook(log, ev, _start, _end) -> None:
+        root = str(Path(log.root).resolve())
+        for key, (_log, _cfg, st) in list(scope.items()):
+            if key[0] != root:
+                continue
+            try:
+                extend(st, [ev])
+                _FOLDED_FROM.pop(id(st), None)  # the events it was folded from are now stale
+            except Exception:
+                scope.pop(key, None)  # cannot follow: the next load folds afresh, never stale
+
+    return hook
 
 
 #: id(State) -> (weak reference to it, the events it was folded from). A command that needs the
