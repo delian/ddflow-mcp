@@ -107,6 +107,7 @@ def test_stale_completed_candidate_does_not_starve_verification(repo, cfg, monke
         st=State(items={"A": a, "B": b}),
         scope_ids=None,
         now=102,
+        me="controller",
     )
     monkeypatch.setattr(
         projection.VERIFY,
@@ -198,6 +199,8 @@ def test_late_pause_or_hard_stop_skips_remaining_backend_starts(repo, monkeypatc
 def test_fresh_launch_initializes_checkpoint_and_starts(repo, monkeypatch):
     from conftest import run_cli
 
+    from collections import defaultdict
+
     from ddflow.api import dispatch_launch
     from ddflow.core import outcome as O
 
@@ -211,6 +214,7 @@ def test_fresh_launch_initializes_checkpoint_and_starts(repo, monkeypatch):
     monkeypatch.setattr(
         dispatch_launch.BE, "backend_for", lambda *_: SimpleNamespace(verbs=("start",))
     )
+    monkeypatch.setattr(dispatch_launch.T, "load", lambda *_: (defaultdict(object), []))
     monkeypatch.setattr(dispatch_launch.T, "approved", lambda *_: SimpleNamespace(ok=True, reason=""))
     monkeypatch.setattr(
         dispatch_launch.BE,
@@ -220,7 +224,7 @@ def test_fresh_launch_initializes_checkpoint_and_starts(repo, monkeypatch):
     started = dispatch_launch.launch(repo, backend="local", agent="controller")
 
     assert started.exit == 0
-    assert len(started.data["started"]) == 1
+    assert len(started.data["started"]) == 1, started.data
     assert started.data["started"][0]["item"] == "READY"
     proof = repo / ".ddflow/local/dispatch-state-v1/paused.json"
     assert proof.exists()
