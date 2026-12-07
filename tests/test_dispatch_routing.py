@@ -16,7 +16,7 @@ def test_mixed_launch_and_pause_never_calls_backend(repo, monkeypatch):
 
     assert outcome.exit == 3
     assert outcome.kind == "dispatch"
-    assert "cannot be combined" in outcome.reason
+    assert "cannot also set --pause or --resume" in outcome.reason
     assert not (repo / ".ddflow" / "events" / "controller.jsonl").exists()
 
     from conftest import run_cli
@@ -42,6 +42,7 @@ def test_mixed_launch_and_pause_never_calls_backend(repo, monkeypatch):
 
 
 def test_late_pause_or_hard_stop_skips_remaining_backend_starts(repo, monkeypatch):
+    from ddflow.api import dispatch_launch
     from ddflow.core import outcome as O
 
     for kind in ("paused", "hard_stop"):
