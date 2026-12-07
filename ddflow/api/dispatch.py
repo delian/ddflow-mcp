@@ -392,6 +392,8 @@ def _write_pause(
         proof = _make_pause_proof(log, shards)
     if transition is None and checkpoint is not None:
         transition = checkpoint.get("transition")
+    elif transition is None:
+        transition = _pause_transition(log.read_all(snapshot=False))
     if transition is None and paused is False:
         # Explicitly distinguish an authoritative absence from a legacy missing pointer.
         transition = {"absent": True, "paused": False}
@@ -676,7 +678,9 @@ def _refresh_pause_projection(read: _Read, stream: dict[str, Any]) -> bool | Non
             read.rows, read.move_rows, read.lane_plan = original
         stream.update(_stream(read))
         _apply_drain(read)
-        read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"])
+        read.move_rows = _allowed_resume_moves(
+            read.move_rows, stream["actions"], read.cfg.dispatch.act
+        )
     return paused
 
 
@@ -810,7 +814,9 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
     stream = _stream(read)
     foreign = {row["lane"] for row in stream.get("peers") or []}
     read.move_rows = [row for row in read.move_rows if row.get("lane") not in foreign]
-    read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"])
+    read.move_rows = _allowed_resume_moves(
+        read.move_rows, stream["actions"], read.cfg.dispatch.act
+    )
     _apply_drain(read)
     if _valid_cursor(read, since, stream.get("fingerprint")):
         stream["unchanged"] = True

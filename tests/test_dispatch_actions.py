@@ -365,9 +365,17 @@ def test_auto_resume_off_preserves_smaller_independent_refill_slot(cfg):
     assert [row["item"] for row in rows if row["verb"] != "resume"] == ["READY"]
     assert next(row for row in rows if row["item"] == "READY")["state"] == "actionable"
     assert _admitted_start_items(rows) == {"READY"}
-    kept = contract(cfg, rows, controller="controller")["actions"]
-    assert [(row["verb"], row["item"]) for row in kept] == [("refill", "READY")]
-    assert contract(cfg, rows, controller="controller")["actions_omitted"] == 1
+    result = contract(cfg, rows, controller="controller")
+    kept = result["actions"]
+    assert [(row["verb"], row["item"]) for row in kept] == [
+        ("refill", "READY"),
+        ("resume", "PAUSED"),
+    ]
+    manual_resume = next(row for row in kept if row["verb"] == "resume")
+    assert manual_resume["mode"] == "ask"
+    assert manual_resume["owner"] == "operator"
+    assert manual_resume["blocker"]["kind"] == "auto_resume_off"
+    assert result["actions_omitted"] == 0
 
 
 def test_starts_follow_final_refill_cap_and_off_mode(repo, monkeypatch):
