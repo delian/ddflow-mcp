@@ -928,6 +928,8 @@ env_vars = []
 
 [review]
 max_rounds = 2
+partial_min_share = 0.5
+retry_unreviewed = true
 settle_all_refuted = true
 on_exceed = "refuse"
 converge_floor = "HIGH"
