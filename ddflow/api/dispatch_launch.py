@@ -21,6 +21,7 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..core import outcome as O
 from ..infra import fsio
+from ..infra.log import EventLog
 from ..services.dispatch import launch as DL
 from ..services.lanes import backend as BE
 from ..services.lanes import launch_template as T
@@ -151,6 +152,18 @@ def _fresh_template_refusal(repo: Path, row: dict[str, Any], agent: str) -> str:
     return _template_refusal(templates, st, row["agent"])
 
 
+def _transition_refusal(repo: Path) -> str:
+    """Refuse another start once the dispatch actor drains or hard-stops."""
+    if (Path(repo) / ".ddflow/local/dispatch.stop").exists():
+        return "the dispatch hard-stop file appeared during the tick"
+    paused = _dispatch._pause_state(EventLog(repo))
+    if paused is True:
+        return "dispatch was paused during the tick"
+    if paused is None:
+        return "dispatch pause state became unreadable during the tick"
+    return ""
+
+
 def _run_rows(
     repo: Path, name: str, rows: Any, agent: str, kill: Path
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -165,7 +178,9 @@ def _run_rows(
         why = (
             "the dispatch kill file appeared during the tick"
             if kill.exists()
-            else _config_refusal(repo) or _fresh_template_refusal(repo, row, agent)
+            else _transition_refusal(repo)
+            or _config_refusal(repo)
+            or _fresh_template_refusal(repo, row, agent)
         )
         if why:
             skipped.append({**entry, "why": why})
@@ -289,8 +304,11 @@ def route(
     if state:
         return switch(repo, state, agent=agent)
     if launch_it:
-        if pause:
-            reason = "ddflow dispatch --launch cannot be combined with --pause; resume and launch separately."
+        if pause is not None:
+            reason = (
+                "ddflow dispatch --launch cannot also set --pause or --resume; "
+                "pause/resume first, then choose launch separately."
+            )
             return O.refused("dispatch", reason, text=reason)
         return launch(repo, backend=backend, phase=phase, item=item, agent=agent)
     return _dispatch.dispatch(

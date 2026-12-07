@@ -19,9 +19,67 @@ def test_mixed_launch_and_pause_never_calls_backend(repo, monkeypatch):
     assert "cannot be combined" in outcome.reason
     assert not (repo / ".ddflow" / "events" / "controller.jsonl").exists()
 
+    from conftest import run_cli
+
+    code, out, error = run_cli(repo, "dispatch", "--launch", "--resume")
+    assert (code, out) == (3, "")
+    assert "cannot also set --pause or --resume" in error
+
+    from ddflow.surfaces.mcp import Server
+
+    response = Server(repo, agent="controller").handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_view",
+                "arguments": {"action": "dispatch", "launch": True, "resume": True},
+            },
+        }
+    )
+    assert "cannot also set --pause or --resume" in response["result"]["content"][0]["text"]
+
+
+def test_late_pause_or_hard_stop_skips_remaining_backend_starts(repo, monkeypatch):
+    from ddflow.core import outcome as O
+
+    for kind in ("paused", "hard_stop"):
+        monkeypatch.setattr(dispatch_launch, "_config_refusal", lambda _repo: "")
+        monkeypatch.setattr(dispatch_launch, "_fresh_template_refusal", lambda *_: "")
+        paused = {"value": False}
+        monkeypatch.setattr(dispatch_launch._dispatch, "_pause_state", lambda _log: paused["value"])
+        calls = []
+
+        def backend(_name, _verb, _repo, **kwargs):
+            calls.append(kwargs["item"])
+            if kind == "paused":
+                paused["value"] = True
+            else:
+                stop = repo / ".ddflow/local/dispatch.stop"
+                stop.parent.mkdir(parents=True, exist_ok=True)
+                stop.write_text("operator stopped\n")
+            return O.ok("backend", lane="lane-one")
+
+        monkeypatch.setattr(dispatch_launch.BE, "call", backend)
+        rows = [{"item": "FIRST", "agent": "worker"}, {"item": "LATER", "agent": "worker"}]
+        started, skipped = dispatch_launch._run_rows(
+            repo, "local", rows, "controller", repo / ".ddflow/local/dispatch.kill"
+        )
+
+        assert calls == ["FIRST"]
+        assert started == [
+            {"item": "FIRST", "template": "worker", "backend": "local", "lane": "lane-one"}
+        ]
+        assert skipped[0]["item"] == "LATER"
+        expected = "hard-stop" if kind == "hard_stop" else "paused"
+        assert expected in skipped[0]["why"]
+        monkeypatch.undo()
+
 
 def test_no_parsed_cache_pauses_resumes_and_audits_once(repo):
     from conftest import run_cli
+
     from ddflow.api.dispatch import dispatch
     from ddflow.infra.log import EventLog
 
