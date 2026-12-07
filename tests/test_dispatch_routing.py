@@ -367,7 +367,10 @@ def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch, tm
     assert locator["bytes"] > api._PENDING_MAX_BYTES
     assert api._audit_is_proven(log, fingerprint, locator) is True
     checkpoints = []
+    import inspect
+
     original_complete = api._complete_marker_locked
+    checkpoints.append((original_complete.__code__.co_filename, inspect.getsource(original_complete)))
 
     def observed_complete(event_log, result_stream, done_path, pending_path, checkpoint):
         result = original_complete(event_log, result_stream, done_path, pending_path, checkpoint)
