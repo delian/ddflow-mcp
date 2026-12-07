@@ -259,3 +259,24 @@ def test_cli_batch_accepts_a_text_stream_without_a_buffer(repo, monkeypatch):
     context = SimpleNamespace(repo=repo, requested_agent="batch-test")
     assert _triage_batch(args, context, "T1") == OK
     assert len(_triaged(repo)) == 2
+
+
+def test_batch_keeps_an_all_zero_digest_prefix(repo):
+    """Six zeroes can name a hexadecimal digest; the missing-id guard is for short zeroes."""
+    _setup_two_gates(repo)
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+    from ddflow.services import gates as GD
+
+    GD.record(
+        EventLog(repo),
+        Config.load(repo),
+        "T1",
+        "rubber_duck",
+        "failed",
+        reason="prefix fixture",
+        evidence={"chunk_findings": [{"digest": "000000abcdef", "severity": "LOW", "title": "prefix"}]},
+    )
+    entry = {"finding": "000000", "verdict": "confirmed", "probe": "abc1234"}
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[entry])
+    assert out.exit == OK, out

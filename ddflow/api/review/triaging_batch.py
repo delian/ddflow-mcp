@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core import outcome as O
+from ..review_finding_ref import MIN_PREFIX
 from .triaging import triage
 
 #: The default bound on one call (one serial `triage` per entry); `limit=` / `--batch-limit` changes it.
@@ -31,6 +32,7 @@ def _batch_entry_problem(n: int, e: Any) -> str:
             isinstance(finding, str)
             and finding.isdecimal()
             and finding.isdigit()
+            and len(finding) < MIN_PREFIX
             and all(unicodedata.decimal(char) == 0 for char in finding)
         )
     ):
