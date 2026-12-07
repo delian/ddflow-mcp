@@ -31,7 +31,7 @@ def _args(entry: Any) -> list[str]:
     if not isinstance(entry, dict):
         return []
     cmd, args = entry.get("command"), entry.get("args")
-    out = [str(a) for a in cmd] if isinstance(cmd, list) else []
+    out = [str(a) for a in cmd] if isinstance(cmd, list) else (str(cmd).split() if cmd else [])
     return out + ([str(a) for a in args] if isinstance(args, list) else [])
 
 

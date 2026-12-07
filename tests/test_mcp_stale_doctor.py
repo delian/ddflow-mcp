@@ -53,7 +53,10 @@ def test_the_legacy_in_process_entry_is_flagged(tmp_path):
     cfg = {"mcpServers": {"ddflow": {"command": "python", "args": ["-m", "ddflow.surfaces.mcp"]}}}
     (tmp_path / ".mcp.json").write_text(json.dumps(cfg))
     assert MF.legacy_entries(tmp_path) == [".mcp.json"]
-    cfg["mcpServers"]["ddflow"]["args"] = ["-m", "ddflow.mcpshim.shim", "--repo", "."]
+    cfg["mcpServers"]["ddflow"] = {"command": "python -m ddflow.surfaces.mcp"}  # whole launch string
+    (tmp_path / ".mcp.json").write_text(json.dumps(cfg))
+    assert MF.legacy_entries(tmp_path) == [".mcp.json"]
+    cfg["mcpServers"]["ddflow"] = {"command": "python", "args": ["-m", "ddflow.mcpshim.shim"]}
     (tmp_path / ".mcp.json").write_text(json.dumps(cfg))
     assert MF.legacy_entries(tmp_path) == []
 
