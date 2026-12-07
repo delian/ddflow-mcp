@@ -397,3 +397,17 @@ def test_restore_checks_for_a_newer_compaction_inside_the_log_transaction(tmp_pa
     C.restore(EventLog(tmp_path), tmp_path / second["archive"])
     C.restore(EventLog(tmp_path), tmp_path / first["archive"])
     assert _shards(tmp_path) == before
+
+
+def test_same_second_archive_suffixes_sort_numerically(tmp_path):
+    """`-10` is newer than `-9`: out-of-order protection must not use plain text order."""
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    for suffix in ("", "-2", "-3", "-4", "-5", "-6", "-7", "-8", "-9", "-10"):
+        path = archive / f"{C.ARCHIVE_PREFIX}2030-01-01T00:00:00{suffix}.jsonl"
+        path.write_text("", encoding="utf-8")
+
+    ninth = archive / f"{C.ARCHIVE_PREFIX}2030-01-01T00:00:00-9.jsonl"
+    tenth = archive / f"{C.ARCHIVE_PREFIX}2030-01-01T00:00:00-10.jsonl"
+    assert C._unrestored_after(ninth) == [tenth]
+    assert C._unrestored_after(tenth) == []

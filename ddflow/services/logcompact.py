@@ -359,8 +359,10 @@ def _rebuild(
 def _unrestored_after(archive: Path) -> list[Path]:
     """The archives beside ``archive`` that are newer and not yet restored, newest first."""
 
-    def order(p: Path) -> str:
-        return p.name.removesuffix(".jsonl")
+    def order(p: Path) -> tuple[str, int]:
+        name = p.name.removesuffix(".jsonl")
+        stem, separator, suffix = name.rpartition("-")
+        return (stem, int(suffix)) if separator and suffix.isdecimal() else (name, 0)
 
     mine = order(archive)
     later = [p for p in archive.parent.glob(f"{ARCHIVE_PREFIX}*.jsonl") if order(p) > mine]
