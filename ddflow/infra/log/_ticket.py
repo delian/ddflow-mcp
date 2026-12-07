@@ -44,6 +44,8 @@ from .. import fsio
 _ORPHAN_S = 60.0
 #: How much of the holder's command line goes in its note.
 _CMD_MAX = 200
+#: The waiter at the head of the line polls the lock this many times faster than the others.
+_HEAD_DIVISOR = 4
 
 
 def queue_dir(lock: Path) -> Path:
@@ -156,9 +158,15 @@ class Ticket:
         return self
 
     def ahead(self) -> int:
-        """How many live tickets are older than this one."""
+        """How many live tickets are older than this one (stops counting at 1: all that
+        matters is whether anyone is ahead, and a probe costs a syscall pair per ticket)."""
         mine = self.path.name if self.path else ""
-        return sum(1 for p in live_tickets(self.queue) if p.name < mine)
+        for p in _tickets(self.queue):
+            if p.name >= mine:
+                break
+            if _owned(p):
+                return 1
+        return 0
 
     def __exit__(self, *exc: object) -> None:
         if self.path is not None:
@@ -269,7 +277,8 @@ def _acquire(
                     ticket = Ticket(queue).__enter__()
                 except OSError:
                     usable = False
-            if ticket is None or ticket.ahead() == 0:
+            head = ticket is None or ticket.ahead() == 0
+            if head:
                 try:
                     stack.enter_context(fsio.file_lock(lock, 0, poll_s=poll_s))
                     return
@@ -277,7 +286,10 @@ def _acquire(
                     pass
             if clock.monotonic() >= deadline:
                 raise fsio.LockTimeout(lock, timeout_s)
-            clock.sleep(max(0.0, min(poll_s, deadline - clock.monotonic())))
+            # the head alone races for the lock, so it polls fast (a quicker hand-off than the
+            # free-for-all had); the rest cannot take it yet and poll at the normal pace
+            step = poll_s / _HEAD_DIVISOR if head else poll_s
+            clock.sleep(max(0.0, min(step, deadline - clock.monotonic())))
     finally:
         if ticket is not None:
             ticket.__exit__(None, None, None)
