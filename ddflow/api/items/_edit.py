@@ -475,7 +475,7 @@ def _record_update(
     with log.transaction():
         # Judged on the fold the caller took under this same lock: nothing is appended before
         # the decision, so a second fold of the whole log would only repeat it.
-        with pinned_fold(state):
+        with pinned_fold(log, state):
             lease, refusal, accepted = (
                 L.plan_retarget(log, cfg, it.id, globs, resources, keep_partial=True)
                 if globs is not None or resources is not None

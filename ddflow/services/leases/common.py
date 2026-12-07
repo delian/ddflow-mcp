@@ -26,7 +26,6 @@ from ...core.model import HANDLERS, Item, Lease, State, fold, upcast
 from ...infra import worktree as W
 from ...infra.log import EventLog, bare_agent_id
 from ...infra.log._lock import _HELD, _held_key
-from ...infra.store import seed_fold, seeded_fold
 from .. import changes as CH
 from .. import leases as _leases
 from .. import probe as PR
@@ -50,18 +49,20 @@ def _wall_now(clock: Clock | None = None) -> float:
 
 #: A fold the caller made UNDER the append lock and has appended nothing since: `_fold` hands
 #: it back instead of reading and folding the log again (`pinned_fold`).
-_PINNED: contextvars.ContextVar[State | None] = contextvars.ContextVar(
+_PINNED: contextvars.ContextVar[tuple[Path, State] | None] = contextvars.ContextVar(
     "ddflow_leases_pinned_fold", default=None
 )
 
 
 @contextlib.contextmanager
-def pinned_fold(state: State | None) -> Iterator[None]:
-    """Inside the block ``_fold`` answers ``state``: the caller folded the log under the append
-    lock and appends nothing until the block ends, so no other writer can have moved it. An
-    `update` decided from one fold and then folded four times more (B-update-add-globs-slow);
-    ``None`` pins nothing. Never keep a pin across an append: the next fold must see it."""
-    token = _PINNED.set(state)
+def pinned_fold(log: EventLog, state: State | None) -> Iterator[None]:
+    """Inside the block ``_fold(log)`` answers ``state``: the caller folded ``log`` under the
+    append lock and appends nothing until the block ends, so no other writer can have moved it.
+    An `update` decided from one fold and then folded four times more
+    (B-update-add-globs-slow). The pin names the log's root: a fold of any other project inside
+    the block reads its own log. ``None`` pins nothing. Never keep a pin across an append: the
+    next fold must see it."""
+    token = _PINNED.set(None if state is None else (Path(log.root), state))
     try:
         yield
     finally:
@@ -71,20 +72,11 @@ def pinned_fold(state: State | None) -> Iterator[None]:
 def _fold(log: EventLog, *, clock: Clock | None = None) -> State:
     """The state of the log as read now: the `decide` that `EventLog.decide_then_append`
     runs outside the append lock, and again under it if the log changed in between."""
-    pinned = _PINNED.get()
-    if pinned is not None:
-        return pinned
     now = _wall_now() if clock is None else _wall_now(clock)
-    events = log.read_all()
-    # One fold per distinct log per process (B-update-add-globs-slow): a command that decides
-    # several times over the same events (an `update` reaches this five times) asks the fold
-    # seed first. The seed is keyed on the identity of the events, so any append hands this a
-    # different list and it folds again; it is derived, in-process and dies with its State.
-    st = seeded_fold(events)
-    if st is None:
-        st = fold(events, strict=False)
-        seed_fold(st, events)
-    return localize(st, log, now)
+    pinned = _PINNED.get()
+    if pinned is not None and pinned[0] == Path(log.root):
+        return localize(pinned[1], log, now)  # the pinned fold, timed as of now
+    return localize(fold(log.read_all(), strict=False), log, now)
 
 
 def record_resume(

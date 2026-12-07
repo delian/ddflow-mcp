@@ -19,6 +19,7 @@ from ddflow.api import waves as waves_mod
 from ddflow.api import waves_auto
 from ddflow.api.items import ItemEdit, update
 from ddflow.config import Config
+from ddflow.infra.log import EventLog
 from ddflow.services import identity as ID
 
 AGENT = "agent-holder"
@@ -150,3 +151,20 @@ def test_a_zero_notice_stays_silent_even_when_the_wait_is_real(tmp_path, monkeyp
     sleeps = _contended(monkeypatch, tmp_path / "events.lock", 0)
     assert sleeps, "the lock was never contended: the test proves nothing"
     assert capsys.readouterr().err == ""
+
+
+def test_a_pinned_fold_answers_only_for_its_own_log(repo, tmp_path):
+    """`pinned_fold` hands back the caller's fold inside the block, for the log it was taken
+    from; a fold of another project's log inside the block reads that log."""
+    from ddflow.services.leases import common
+
+    run_cli(repo, "init")
+    other = tmp_path / "other"
+    other.mkdir()
+    run_cli(other, "init")
+    mine, theirs = EventLog(repo, AGENT), EventLog(other, AGENT)
+    sentinel = common._fold(mine)
+    with common.pinned_fold(mine, sentinel):
+        assert common._fold(mine) is sentinel
+        assert common._fold(theirs) is not sentinel
+    assert common._fold(mine) is not sentinel  # the pin ends with the block
