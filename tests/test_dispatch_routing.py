@@ -15,8 +15,8 @@ def test_mixed_launch_and_pause_never_calls_backend(repo, monkeypatch):
     outcome = dispatch_launch.route(repo, launch_it=True, pause=True)
 
     assert outcome.exit == 3
-    assert outcome["operation"] == "dispatch"
-    assert "cannot be combined" in outcome["text"]
+    assert outcome.kind == "dispatch"
+    assert "cannot be combined" in outcome.reason
     assert not (repo / ".ddflow" / "events" / "controller.jsonl").exists()
 
 
