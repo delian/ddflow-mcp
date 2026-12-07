@@ -115,7 +115,7 @@ def test_completion_failure_never_appends_a_second_audit(repo, monkeypatch):
     finally:
         sys.settrace(previous)
     events = log.read_all()
-    assert len([event for event in events if event.kind == "dispatch.acted"]) == 1, frames
+    assert len([event for event in events if event.kind == "dispatch.acted"]) == 1, calls
 
 
 def test_stale_completed_candidate_does_not_starve_verification(repo, cfg, monkeypatch):
