@@ -48,6 +48,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core.model import Lease, State, fold
@@ -171,7 +172,7 @@ def _aliased(root: Path | str, cfg: Config | None, who: AgentId) -> AgentId:
     repo = cfg.root or Path(root)
     events = EventLog(repo, "tree-identity", log_cfg=cfg.log).read_all()
     st = fold(events, strict=False)
-    live = st.active_leases(time.time(), cfg.lease.grace_s)
+    live = st.active_leases(CLOCK.wall(), cfg.lease.grace_s)
     holders = {
         lease.holder
         for item, lease in live.items()
