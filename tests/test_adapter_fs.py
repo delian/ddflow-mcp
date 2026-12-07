@@ -175,7 +175,13 @@ def test_regular_file_token_rejects_special_files_and_observes_rewrites(tmp_path
     try:
         PROC.run(["mkfifo", str(fifo)], check=True)
     except OSError:
-        pytest.skip("unless the host supports FIFO creation, the port has no fixture")
+        pytest.skip("FIFO creation is not supported by this process port")
+    except Exception as error:
+        if type(error).__name__ != "CalledProcessError":
+            raise
+        pytest.skip("FIFO creation exited unsuccessfully on this platform")
+    if not fifo.exists():
+        pytest.skip("FIFO is unsupported on this process port")
     assert F.regular_file_token_nofollow(fifo) is None
 
 

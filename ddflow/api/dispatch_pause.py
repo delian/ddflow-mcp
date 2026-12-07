@@ -153,7 +153,8 @@ def _audit_locations(log) -> dict[str, dict[str, Any]]:
         if raw is None:
             raise OSError("authoritative audit shard could not be read")
         if raw and not raw.endswith(b"\n"):
-            return {}  # complete JSON without its JSONL terminator is unequally in progress.
+            # Keep completed audit rows, but do not ingest an unterminated tail.
+            break
         offset = 0
         for chunk in raw.split(b"\n"):
             terminated = chunk + b"\n"  # Preserve old LF line lengths/digest offsets.
@@ -679,26 +680,15 @@ def _read_audit_window(log, window: tuple[Path, int, int, int], reader=None) -> 
     return data[:size]
 
 
-def _publish_rebuild(
-    log, events, marks, proof, audits, tools, expected_fingerprint=None, *, publish_index=True
-) -> bool:
-    """Rebuild exact derived artifacts, keeping append-lock publication minimal.
-
-    Historical pending/done reconstruction happens before this snapshot's append lock.
-    Only the final pause/ready index may be published while ``publish_index`` is true.
-    """
+def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerprint=None) -> bool:
+    """Reconcile exact derived artifacts only after locked proof revalidation."""
     if log.skipped_lines:
         raise ValueError("cold rebuild cannot publish an incomplete parsed log")
-    if (
-        not publish_index
-        and expected_fingerprint is not None
-        and expected_fingerprint not in audits
-    ):
+    if expected_fingerprint is not None and expected_fingerprint not in audits:
         if not _quarantine_stale_done(log, tools, expected_fingerprint):
             raise ValueError("stale done marker could not be quarantined")
     repo = log.root
-    selected = audits.items() if not publish_index else ()
-    for fingerprint, audit in selected:
+    for fingerprint, audit in audits.items():
         if audit is None:
             continue
         _pending, done = tools["tick_paths"](repo, fingerprint)
@@ -725,20 +715,19 @@ def _publish_rebuild(
         if _pending.exists():
             tools["delete_if_same"](_pending, reservation_digest)
     paused = ACT.is_paused(events)
-    if publish_index:
-        tools["write_pause"](
-            repo,
-            log,
-            paused,
-            "migrated",
-            mark=marks,
-            checkpoint={"mark": marks, "proof": proof},
-            transition=_pause_transition(events),
-        )
-        FS.atomic_write(
-            _index_dir(repo) / "ready.json",
-            _encode_marker(log, {"schema": "dispatch-index@1", "covered": len(events)}),
-        )
+    tools["write_pause"](
+        repo,
+        log,
+        paused,
+        "migrated",
+        mark=marks,
+        checkpoint={"mark": marks, "proof": proof},
+        transition=_pause_transition(events),
+    )
+    FS.atomic_write(
+        _index_dir(repo) / "ready.json",
+        _encode_marker(log, {"schema": "dispatch-index@1", "covered": len(events)}),
+    )
     return paused
 
 
@@ -753,9 +742,6 @@ def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -
         # Bind both observations to the exact bytes parsed above before taking the lock.
         if tokens is None or not isinstance(proof, dict) or proof.get("digests") != digests:
             continue
-        _publish_rebuild(
-            log, events, marks, proof, audits, tools, expected_fingerprint, publish_index=False
-        )
         with log.transaction():
             if tokens != _pause_file_tokens(log, marks):
                 continue

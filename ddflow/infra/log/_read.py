@@ -450,13 +450,14 @@ class _ReadMixin:
             events = self.read_all(snapshot=snapshot)
         # Proof consumers must not mistake a complete JSON fragment for a committed
         # JSONL record. Only the final byte is read for every live shard, outside locks.
-        try:
-            for path in live:
+        for path in live:
+            try:
                 tail, size = fsio.read_tail_nofollow(path, 1)
                 if size and tail != b"\n":
                     self.skipped_lines += 1
-        except (OSError, ValueError, TypeError, AttributeError):
-            self.skipped_lines += 1
+            except (OSError, ValueError):
+                # An unread shard must not hide a later shard's missing terminator.
+                self.skipped_lines += 1
         stamps = self._verified_stamps
         marks: list[list] = [[name, size, high] for name, (size, _digest, high) in stamps.items()]
         return events, marks, {name: value[1] for name, value in stamps.items()}

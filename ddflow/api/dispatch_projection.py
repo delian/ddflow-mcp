@@ -115,12 +115,12 @@ def _verification_rows(read: Any) -> list[dict[str, Any]]:
             or (read.scope_ids is not None and ev.subject not in read.scope_ids)
         ):
             continue
-        checked.add(ev.subject)
         item = read.st.items.get(ev.subject)
         if item is None or item.removed or item.state != "done" or not item.is_work:
             continue
         if not read.now - window <= KLOCK.epoch(ev.ts, default=read.now) <= read.now:
             continue
+        checked.add(ev.subject)
         report = VERIFY.check(read.repo, read.cfg, read.st, read.events, item.id)
         if not report.completed:
             continue

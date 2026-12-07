@@ -83,6 +83,7 @@ def test_completion_failure_never_appends_a_second_audit(repo, monkeypatch):
     monkeypatch.setattr(api, "_complete_marker", lambda *_: False)
 
     assert api._audit_tick_inner(read, stream) is False
+    assert api._audit_tick_inner(read, stream) is False
     events = log.read_all()
     assert len([event for event in events if event.kind == "dispatch.acted"]) == 1
 
@@ -551,6 +552,101 @@ def test_valid_large_shard_bootstrap_never_hashes_under_lock(repo, monkeypatch):
     assert cursor.exit == 0
     assert cursor.data["unchanged"] is True
     assert cursor.data["actions"] == []
+
+
+def test_missing_legacy_transition_cannot_authorize_pause(repo):
+    from ddflow.api import dispatch as api
+    from ddflow.infra.log import EventLog
+
+    log = EventLog(repo, "controller")
+    with pytest.raises(ValueError, match="winning pause transition"):
+        api._write_pause(
+            repo,
+            log,
+            False,
+            "controller",
+            checkpoint={"paused": False, "current_mark": []},
+        )
+
+
+def test_verify_dedupe_applies_after_window(repo, cfg, monkeypatch):
+    from datetime import UTC, datetime
+
+    from ddflow.api import dispatch_projection as projection
+    from ddflow.core.events import Event
+    from ddflow.core.model import Item, State
+
+    cfg.dispatch.actions_max = 1
+    cfg.dispatch.verify_window_s = 10
+    item = Item("X", "task", state="done")
+    read = SimpleNamespace(
+        repo=repo,
+        cfg=cfg,
+        events=[
+            Event(kind="item.completed", subject="X", agent="worker", ts=datetime.fromtimestamp(95, UTC).isoformat(), data={}),
+            Event(kind="item.completed", subject="X", agent="worker", ts=datetime.fromtimestamp(1, UTC).isoformat(), data={}),
+        ],
+        st=State(items={"X": item}),
+        scope_ids=None,
+        now=100,
+        me="controller",
+    )
+    monkeypatch.setattr(
+        projection.VERIFY,
+        "check",
+        lambda *_: SimpleNamespace(completed=True, verdict="verified", as_data=lambda: {"ok": True}),
+    )
+    rows = projection._verification_rows(read)
+    assert [row["item"] for row in rows] == ["X"]
+
+
+def test_unterminated_tail_does_not_hide_completed_audit(repo):
+    from ddflow.api import dispatch as api
+    from ddflow.api import dispatch_pause
+    from ddflow.infra.log import EventLog
+
+    fingerprint = "a" * 24
+    log = EventLog(repo, "controller")
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": f"tick:{fingerprint}",
+            "controller": "controller",
+            "state": "work",
+            "actions": 0,
+        },
+    )
+    log.shard.write_bytes(log.shard.read_bytes() + b'{"kind":"session.note"}')
+
+    assert not api._audit_locations(log)[fingerprint]
+    events = dispatch_pause._appended_events(log.shard, 0, log.shard.stat().st_size)
+    assert events is None
+
+
+def test_tail_read_failure_does_not_hide_later_shards(repo, monkeypatch):
+    from ddflow.infra import fsio
+    from ddflow.infra.log import EventLog
+
+    one = EventLog(repo, "first")
+    one.append("session.note", "first", {"note": "value"})
+    other = EventLog(repo, "second")
+    other.append("session.note", "second", {"note": "value"})
+    calls = []
+    original = fsio.read_tail_nofollow
+
+    def flaky_tail(path, limit):
+        calls.append(path.name)
+        if len(calls) == 1:
+            raise FileNotFoundError(str(path))
+        return original(path, limit)
+
+    monkeypatch.setattr(fsio, "read_tail_nofollow", flaky_tail)
+    _events, marks, _digests = one.read_verified(snapshot=False)
+    assert one.skipped_lines == 0
+    assert [mark[0] for mark in marks] == ["second.jsonl"]
+    assert len(calls) == 2
 
 
 def test_operator_routes_are_unique_shell_quoted_and_admission_safe(cfg):

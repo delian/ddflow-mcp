@@ -85,6 +85,19 @@ def read_regular_file_nofollow(path: Path | str, *, limit: int | None = None) ->
         return None
 
 
+def _digest_open_fd(fd: int, upto: int) -> str | None:
+    """Hash exactly ``upto`` bytes from the already verified regular-file descriptor."""
+    digest = hasher()
+    remaining = upto
+    while remaining:
+        chunk = os.read(fd, min(1 << 20, remaining))
+        if not chunk:
+            return None
+        digest.update(chunk)
+        remaining -= len(chunk)
+    return digest.hexdigest()
+
+
 def digest_regular_file_nofollow(path: Path | str, *, upto: int) -> str | None:
     """SHA-256 of the first ``upto`` bytes of one regular file, streamed and nofollow.
 
@@ -106,19 +119,12 @@ def digest_regular_file_nofollow(path: Path | str, *, upto: int) -> str | None:
                 opened = os.fstat(fd)
                 if not stat.S_ISREG(opened.st_mode):
                     return None
-                digest = hasher()
-                remaining = upto
-                while remaining:
-                    chunk = os.read(fd, min(1 << 20, remaining))
-                    if not chunk:
-                        return None
-                    digest.update(chunk)
-                    remaining -= len(chunk)
+                digest_value = _digest_open_fd(fd, upto)
                 current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
                 if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
                     return None
                 _verify_parent(path, identity)
-                return digest.hexdigest()
+                return digest_value
             finally:
                 os.close(fd)
         finally:
@@ -144,26 +150,34 @@ def regular_file_token_nofollow(
         dfd, name, identity = _safe_parent(path, make=False)
         try:
             _verify_parent(path, identity)
-            opened = os.stat(name, dir_fd=dfd, follow_symlinks=False)
-            if not stat.S_ISREG(opened.st_mode):
-                return None
-            current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
-            _verify_parent(path, identity)
-            if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
-                return None
-            if upto is not None and opened.st_size <= upto:
-                digest = digest_regular_file_nofollow(path, upto=opened.st_size)
-                if digest is None:
-                    return None
-                return (opened.st_dev, opened.st_ino, opened.st_mode, opened.st_size, digest)
-            return (
-                opened.st_dev,
-                opened.st_ino,
-                opened.st_mode,
-                opened.st_size,
-                opened.st_mtime_ns,
-                opened.st_ctime_ns,
+            fd = os.open(
+                name,
+                os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+                dir_fd=dfd,
             )
+            try:
+                opened = os.fstat(fd)
+                if not stat.S_ISREG(opened.st_mode):
+                    return None
+                current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                _verify_parent(path, identity)
+                if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+                    return None
+                if upto is not None and opened.st_size <= upto:
+                    digest = _digest_open_fd(fd, opened.st_size)
+                    if digest is None:
+                        return None
+                    return (opened.st_dev, opened.st_ino, opened.st_mode, opened.st_size, digest)
+                return (
+                    opened.st_dev,
+                    opened.st_ino,
+                    opened.st_mode,
+                    opened.st_size,
+                    opened.st_mtime_ns,
+                    opened.st_ctime_ns,
+                )
+            finally:
+                os.close(fd)
         finally:
             os.close(dfd)
     except OSError:

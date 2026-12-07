@@ -391,11 +391,14 @@ def _write_pause(
         shards = _shard_mark(log) if mark is None else mark
         proof = _make_pause_proof(log, shards)
     if transition is None and checkpoint is not None:
-        transition = checkpoint.get("transition")
+        if type(checkpoint.get("transition")) is not dict:
+            raise ValueError("checkpoint lacks a validated winning pause transition")
+        transition = checkpoint["transition"]
     elif transition is None:
         transition = _pause_transition(log.read_all(snapshot=False))
     if transition is None and paused is False:
-        # Explicitly distinguish an authoritative absence from a legacy missing pointer.
+        # Only an explicit reader-provided absence/flaged snapshot can authorize this
+        # purpose; a supplied legacy pointer must never be upgraded into that proof.
         transition = {"absent": True, "paused": False}
     record = {"paused": paused, "controller": controller, "mark": shards, "proof": proof}
     if transition is not None:
