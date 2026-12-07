@@ -123,7 +123,8 @@ def _audit_window(log, locator: Any) -> tuple[Path, int, int, int] | None:
     offset, size_bound = locator.get("offset"), locator.get("bytes")
     if type(offset) is not int or type(size_bound) is not int:
         return None
-    if offset < 0 or not 0 < size_bound <= _PENDING_MAX_BYTES:
+    # Pending reservations are intentionally smaller than legitimate derived audit artifacts.
+    if offset < 0 or not 0 < size_bound <= _marker_limit(log.root):
         return None
     shard = locator.get("shard")
     if not isinstance(shard, str) or Path(shard).name != shard:
@@ -628,7 +629,7 @@ def _quarantine_stale_done(log, tools, fingerprint: str) -> bool:
         return False
     if type(locator.get("offset")) is not int or locator["offset"] < 0:
         return False
-    if type(locator.get("bytes")) is not int or not 0 < locator["bytes"] <= _PENDING_MAX_BYTES:
+    if type(locator.get("bytes")) is not int or not 0 < locator["bytes"] <= _marker_limit(log.root):
         return False
     recorded = document.get("fingerprint")
     return (recorded is None or recorded == fingerprint) and tools.get(
