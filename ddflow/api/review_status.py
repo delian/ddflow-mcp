@@ -15,11 +15,16 @@ from ..core import outcome as O
 from ..services import jobs as J
 from ..services.gates import running as RUN
 from .jobs import JOB_LOG_DIR
+from .review.gate import _REVIEW_LOCK_GATE
 
 #: A chunk line `_Progress` prints: `  [reviewer] chunk n/m (files): STATE ...`.
-_CHUNK = re.compile(r"^\s*\[(?P<who>[^\]]*)\] chunk (?P<n>\d+)/(?P<m>\d+) \([^)]*\): (?P<state>[^,:]+)")
-#: The gate name a review locks an item under (`api/review/gate.py`).
-_LOCK_GATE = "review"
+_CHUNK = re.compile(
+    r"^\s*\[(?P<who>[^\]]*)\] chunk (?P<n>\d+)/(?P<m>\d+) \([^)]*\): (?P<state>[^,:]+)"
+)
+#: A tick line: `  [reviewer] ... waiting on k of m chunk(s)[ on retry] (1, 3), ...`.
+_WAIT = re.compile(
+    r"^\s*\[(?P<who>[^\]]*)\] \.\.\. waiting on \d+ of (?P<m>\d+) chunk\(s\)[^(]*\((?P<ns>[\d, ]+)\)"
+)
 #: How many trailing lines of the log `text` carries.
 TAIL_LINES = 12
 
@@ -34,14 +39,29 @@ def _chunks(lines: list[str]) -> list[dict[str, Any]]:
     """The last state each (reviewer, chunk) reached, in the order first reported."""
     seen: dict[tuple[str, int], dict[str, Any]] = {}
     for ln in lines:
+        w = _WAIT.match(ln)
+        if w:  # the tick names what is awaited NOW: those chunks are waiting again
+            for n in (int(x) for x in w["ns"].split(",")):
+                seen[(w["who"], n)] = {
+                    "reviewer": w["who"],
+                    "chunk": n,
+                    "of": int(w["m"]),
+                    "state": "waiting",
+                }
+            continue
         m = _CHUNK.match(ln)
         if m:
-            row = {"reviewer": m["who"], "chunk": int(m["n"]), "of": int(m["m"]), "state": m["state"].strip()}
+            row = {
+                "reviewer": m["who"],
+                "chunk": int(m["n"]),
+                "of": int(m["m"]),
+                "state": m["state"].strip(),
+            }
             seen[(m["who"], int(m["n"]))] = row
     return list(seen.values())
 
 
-def status(repo: Path, item: str) -> O.Outcome:
+def status(repo: Path, item: str, *, tail: int = TAIL_LINES) -> O.Outcome:
     """The progress of ``item``'s latest detached review; exit 2 when no log exists."""
     log = _latest_log(repo, item)
     if log is None:
@@ -54,9 +74,9 @@ def status(repo: Path, item: str) -> O.Outcome:
     text = log.read_text(encoding="utf-8", errors="replace")
     lines = [ln for ln in text.splitlines() if ln.strip() and not ln.startswith(J.EXIT_MARK)]
     done = J._EXIT_RE.search(text)
-    live = RUN.live_run_any(repo, item, _LOCK_GATE) is not None
+    live = RUN.live_run_any(repo, item, _REVIEW_LOCK_GATE) is not None
     state = f"exited {done.group(1)}" if done else ("running" if live else "unknown (no exit mark)")
-    tail = "\n".join(lines[-TAIL_LINES:])
+    tail = "\n".join(lines[-max(1, tail) :])
     return O.ok(
         "review.status",
         id=item,

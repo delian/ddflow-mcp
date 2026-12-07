@@ -39,7 +39,8 @@ def test_a_settled_chunk_names_its_reviewer_and_state(got, state):
     p.settled(0, got)
     assert len(lines) == 1
     assert lines[0].startswith("  [fake] chunk 1/2 (a.py): "), lines
-    assert state in lines[0], lines
+    got_state = lines[0].split("): ", 1)[1].split(",")[0].split(" --")[0]
+    assert got_state == state, lines
 
 
 def test_the_waiting_line_names_the_reviewer():
@@ -51,8 +52,9 @@ def test_the_waiting_line_names_the_reviewer():
 def test_chunk_lines_reach_the_caller_before_the_round_ends(repo, tmp_path):
     """The reviewer's answer to chunk b waits for a file the test writes once chunk a's
     line has been reported: a review that held its lines to the end would never release it."""
-    import ddflow.api.review as api
     from test_review_chunk_progress import _gated_second
+
+    import ddflow.api.review as api
 
     gate = tmp_path / "release"
     _api_repo(repo, tmp_path, _gated_second(gate))
@@ -79,11 +81,20 @@ def test_review_status_reads_the_detached_job_log(repo):
     jobs.mkdir(parents=True)
     (jobs / "T1-20260101T000000.log").write_text("old\n")
     new = jobs / "T1-20260102T000000.log"
-    new.write_text("→ fake (x) reviewing 9 chars from y\n  [fake] chunk 1/2 (a.py): reviewed, 0 finding(s), 3s\n")
+    new.write_text(
+        "-> fake (x) reviewing 9 chars from y\n  [fake] chunk 1/2 (a.py): reviewed, 0 finding(s), 3s\n"
+        "  [fake] ... waiting on 1 of 2 chunk(s) (2), 60s elapsed, 60s in this round; each request is cut at 900s\n",
+        encoding="utf-8",
+    )
     out = RSt.status(repo, "T1")
     assert out.exit == 0, out.reason
     assert out.data["log"] == str(new)
-    assert out.data["chunks"] == [{"reviewer": "fake", "chunk": 1, "of": 2, "state": "reviewed"}]
+    assert out.data["chunks"] == [
+        {"reviewer": "fake", "chunk": 1, "of": 2, "state": "reviewed"},
+        {"reviewer": "fake", "chunk": 2, "of": 2, "state": "waiting"},
+    ]
+    assert out.data["text"].count("\n") == 3  # head + the log's 3 lines are all within the tail
+    assert RSt.status(repo, "T1", tail=1).data["text"].count("\n") == 1
     assert "chunk 1/2" in out.data["text"]
 
 
