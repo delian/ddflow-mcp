@@ -90,6 +90,10 @@ def test_extend_equals_fold_of_the_whole(repo):
     assert head.event_count == whole.event_count
     assert head.last_lamport == whole.last_lamport
     assert head.items.keys() == whole.items.keys()
+    assert head.items["T1"].triage == whole.items["T1"].triage
+    assert {k: v.outcome for k, v in head.items["T1"].gates.items()} == {
+        k: v.outcome for k, v in whole.items["T1"].gates.items()
+    }
 
 
 def test_a_foreign_append_between_the_load_and_ours_is_not_missed(repo):
@@ -105,3 +109,16 @@ def test_a_foreign_append_between_the_load_and_ours_is_not_missed(repo):
         fresh = fold(EventLog(repo).read_all(), strict=False)
         assert st.event_count == fresh.event_count
         assert "Lx" in st.lessons
+
+
+def test_a_foreign_append_after_our_append_is_seen_by_the_next_load(repo):
+    """Another writer lands an event after the batch's last append: the next load must not be
+    the held State, which has not seen it (the decision would rest on a stale view)."""
+    from ddflow.api._base import _load
+
+    _setup_two_gates(repo)
+    with load_scope(follow=True):
+        api.triage(repo, "T1", gate="rubber_duck", **_entries()[0])
+        EventLog(repo, "someone-else").append("lesson.recorded", "Ly", {"title": "t", "rule": "r"})
+        _, _, st = _load(repo)
+        assert "Ly" in st.lessons

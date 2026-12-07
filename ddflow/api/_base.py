@@ -28,6 +28,10 @@ _SCOPE: ContextVar[dict[tuple[str, str], tuple[EventLog, Config, State]] | None]
 )
 
 
+#: Whether the current `load_scope` follows appends; its held loads are then checked for freshness.
+_FOLLOW: ContextVar[bool] = ContextVar("ddflow_load_scope_follow", default=False)
+
+
 @contextmanager
 def load_scope(*, follow: bool = False) -> Iterator[None]:
     """Within it, `_load` of one project and agent folds the log ONCE and hands every later
@@ -41,12 +45,14 @@ def load_scope(*, follow: bool = False) -> Iterator[None]:
     State plus that event, not another fold of the whole log (seconds each at 300k events). The
     State stays a derived value: the log is still the only record, and a new scope or process
     folds it afresh. It follows this process's appends only: an event another writer lands after
-    the last one is seen at the next append (the lamport gap drops the held load), not before.
+    the last one is caught by the freshness check of the next `_load` (a log whose highest lamport
+    is not the State's drops the held load and folds afresh).
 
     Ports and adapters: no port, no adapter. The api layer (this module) holds the scope; it
     reads the event-log store port (`EventLog`) through the existing `APPEND_HOOKS` observer and
     applies events with the pure `core.model.extend`; there is no I/O of its own."""
     token = _SCOPE.set({})
+    follow_token = _FOLLOW.set(follow)
     scope = _SCOPE.get()
     hook = _following(scope) if follow else None
     if hook is not None:
@@ -57,6 +63,7 @@ def load_scope(*, follow: bool = False) -> Iterator[None]:
         if hook is not None and hook in APPEND_HOOKS:
             APPEND_HOOKS.remove(hook)
         _SCOPE.reset(token)
+        _FOLLOW.reset(follow_token)
 
 
 def _following(scope: dict):
@@ -134,9 +141,22 @@ def _load(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     if scope is None:
         return _load_fresh(repo, agent)
     key = (str(Path(repo).resolve()), agent)
+    if key in scope and _FOLLOW.get() and _log_moved(scope[key]):
+        del scope[
+            key
+        ]  # another writer appended since: decide on the log as it is, not a stale State
     if key not in scope:
         scope[key] = _load_fresh(repo, agent)
     return scope[key]
+
+
+def _log_moved(held: tuple[EventLog, Config, State]) -> bool:
+    """True when the log holds an event the held State has not seen (any writer, any process)."""
+    log, _cfg, st = held
+    try:
+        return log.highest_lamport() != st.last_lamport
+    except Exception:
+        return True
 
 
 def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
