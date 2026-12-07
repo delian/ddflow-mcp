@@ -213,3 +213,107 @@ def test_a_repeated_item_needs_a_printed_line_per_repeat():
 
 def test_the_first_message_line_is_proven_past_the_exception_name():
     assert _sig(["AssertionError: a", "b", "assert not ['a', 'b']"]) == ["AssertionError: a", "b"]
+
+
+def _whole_branch(offenders: list[str]) -> dict:
+    """What a branch whose container repr pytest did NOT cut keeps: one whole reason line, no details."""
+    return {TID: "assert not [" + ", ".join(repr(o) for o in offenders) + "]"}
+
+
+def test_a_whole_one_line_repr_that_is_a_subset_of_a_detail_backed_base_is_not_new():
+    """Bf0de4d1bd9 (and its duplicate Bb9478b6878): the improved branch is short enough for pytest
+    to print the list whole, the base was cut and is read from its detail lines."""
+    base = BR._base_signatures(F.failure_evidence(_out(MAIN)), [TID])
+    assert not BR._differs(TID, _whole_branch(MAIN[:3]), base)
+    assert not BR._differs(TID, _whole_branch(MAIN), base)
+
+
+def test_a_whole_one_line_repr_with_a_new_or_repeated_offender_is_new():
+    base = BR._base_signatures(F.failure_evidence(_out(MAIN)), [TID])
+    assert BR._differs(TID, _whole_branch([*MAIN[:2], "pkg/new.cpp is 999 bytes"]), base)
+    assert BR._differs(TID, _whole_branch([MAIN[0], MAIN[0]]), base)
+    assert BR._differs(TID, {TID: "assert not ['" + MAIN[0] + "', 3]"}, base)
+    assert BR._differs(TID, {TID: "assert not []"}, base)
+
+
+def test_a_whole_repr_compares_with_tree_paths_and_addresses_blanked():
+    """Roborev job 7038: the branch and the base scratch tree print different roots."""
+    here, there = "/home/u/.ddflow/worktrees/item", "/tmp/ddflow-base.abcd1234"
+    base = {TID: f"AssertionError: r:\n{there}/pkg/a.cpp is 9 bytes\n{there}/pkg/b.cpp is 8 bytes"}
+    mine = {TID: f"assert not ['{here}/pkg/a.cpp is 9 bytes']"}
+    assert not BR._differs(TID, mine, base)
+    assert BR._differs(TID, {TID: f"assert not ['{here}/pkg/c.cpp is 9 bytes']"}, base)
+
+
+def test_a_changed_offender_line_is_new_on_the_whole_repr_path_as_on_the_multiline_one():
+    """Count tolerance applies to a headline only; a shrunk offender line is a different one."""
+    base = {TID: "AssertionError: r:\npkg/a.cpp is 1000 bytes\npkg/b.cpp is 2000 bytes"}
+    shrunk = {TID: "AssertionError: r:\npkg/a.cpp is 900 bytes\npkg/b.cpp is 2000 bytes"}
+    assert BR._differs(TID, shrunk, base)
+    assert BR._differs(
+        TID, {TID: "assert not ['pkg/a.cpp is 900 bytes', 'pkg/b.cpp is 2000 bytes']"}, base
+    )
+
+
+def test_a_whole_repr_holding_an_ellipsis_is_never_read_as_whole():
+    """pytest's own cut sits inside an item and looks the same, so it proves nothing."""
+    base = {TID: "AssertionError: r:\npkg/a...b.cpp is 9 bytes\npkg/c.cpp is 9 bytes"}
+    assert BR._differs(TID, {TID: "assert not ['pkg/a...b.cpp is 9 bytes']"}, base)
+
+
+# B199ddfcd37: a cached one-line cut text the base could not detail is measured once, not on every run.
+import json  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from ddflow.services.gates import baseline as BL  # noqa: E402
+
+_CUT = "assert not ['pkg/a.cpp is 9 bytes', 'pkg/b.c..."
+_BRANCH = {TID: "AssertionError: r:\npkg/a.cpp is 9 bytes"}
+
+
+def _remeasures(tmp_path, monkeypatch, stamped: bool) -> bool:
+    monkeypatch.setattr(BR.W, "rev", lambda *_: "base")
+    gate = SimpleNamespace(command="pytest")
+    if stamped:  # what the current code writes after it measured the base
+        BL.cache_store(tmp_path, "base", {TID: True}, 3600, gate.command, {TID: _CUT})
+    else:  # an entry the older code wrote: whole marker, no generation
+        path = BL._path(tmp_path, "base", gate.command)
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            json.dumps({"sha": "base", "ids": {TID: [True, BL.CLOCK.wall(), _CUT, "whole"]}})
+        )
+    ran: list[int] = []
+    monkeypatch.setattr(BR, "_run_chunks", lambda *_a, **_k: ran.append(1) or "not run")
+    BR.on_base(tmp_path, "main", gate, [TID], None, ttl_s=3600, before=_BRANCH)
+    return bool(ran)
+
+
+def test_an_entry_measured_by_the_current_code_is_not_measured_again_for_a_stale_cut(
+    tmp_path, monkeypatch
+):
+    assert not _remeasures(tmp_path, monkeypatch, stamped=True)
+
+
+def test_an_entry_from_before_detail_extraction_is_still_measured_again(tmp_path, monkeypatch):
+    assert _remeasures(tmp_path, monkeypatch, stamped=False)
+
+
+def test_a_legacy_entry_is_measured_once_then_stamped_and_left_alone(tmp_path, monkeypatch):
+    """Roborev 7065/review: the write side too: the measurement stores the marker, the next run skips."""
+    monkeypatch.setattr(BR.W, "rev", lambda *_: "base")
+    gate = SimpleNamespace(command="pytest")
+    path = BL._path(tmp_path, "base", gate.command)
+    path.parent.mkdir(parents=True)
+    legacy = {TID: [True, BL.CLOCK.wall(), _CUT, "whole"]}
+    path.write_text(json.dumps({"sha": "base", "ids": legacy}))
+    ran: list[int] = []
+
+    def measure(*_a, **_k):  # what the real `_run_chunks` does: measure, then `cache_store`
+        ran.append(1)
+        BL.cache_store(tmp_path, "base", {TID: True}, 3600, gate.command, {TID: _CUT})
+        return "not run"
+
+    monkeypatch.setattr(BR, "_run_chunks", measure)
+    for _ in range(3):
+        BR.on_base(tmp_path, "main", gate, [TID], None, ttl_s=3600, before=_BRANCH)
+    assert len(ran) == 1

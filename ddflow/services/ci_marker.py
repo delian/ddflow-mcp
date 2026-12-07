@@ -55,12 +55,13 @@ _DETAILS_LINE = re.compile(rf"^{DETAILS_MARKER}(\{{.*\}})\s*$", re.M)
 DETAILS_MAX_CHARS = 200_000
 
 
-def details_line(details: dict | None) -> str:
-    """The marker line for ``details`` ("" when there are none or they are too long to print)."""
+def details_line(details: dict | None, max_chars: int = DETAILS_MAX_CHARS) -> str:
+    """The marker line for ``details`` ("" when there are none or they are too long to print:
+    past ``max_chars``, `[ci].details_max_chars`)."""
     if not details:
         return ""
     line = DETAILS_MARKER + json.dumps(details, separators=(",", ":"))
-    return line if len(line) <= DETAILS_MAX_CHARS else ""
+    return line if len(line) <= max_chars else ""
 
 
 def parse_details(output: str) -> dict[str, list[str]]:

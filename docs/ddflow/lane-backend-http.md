@@ -26,6 +26,15 @@ password is sent as a basic-auth header and never put in an outcome), `http_allo
 non-loopback address is refused), `http_timeout_s`, `http_events_max_bytes`, `http_max_children`,
 `http_routes`.
 
+`http_url` must not carry `user:password@` (such an address is refused: use `http_user` and
+`http_password_env`), and an outcome names the server by `host:port` only, never by the configured URL.
+Requests are made with `redirects="same-origin"`: a redirect within the server's own origin is
+followed for GET, any other (another origin, a non-GET method) is refused as a failure, so the credential
+never leaves the address the operator configured.
+
+A children reply is read strictly: every row must be an object with a plain non-empty id, else the verb
+fails (`stop`, `unblock` and `status` never report "Aborted 0" for a list they could not read).
+
 ## Ports and adapters
 
 No new port. All HTTP goes through the existing `HttpClient` port (`adapters/http.py`, fake `FakeHttpClient`)

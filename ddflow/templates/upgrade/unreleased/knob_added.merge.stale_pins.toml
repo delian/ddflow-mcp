@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "merge.stale_pins"
+new = '"warn"'
+why = "A merge that left a pin file stale on main was only a progress line, and the pin stayed red for days (Bb24dd5d331)."
+effect = "warn (default): unchanged, the post-merge line names the stale pins. refuse: a merge whose tree carries a stale pin is refused before any git action, naming the pin and `ddflow pins regenerate`; a pin stale on main under a live refresh owner never refuses."
+impact = "additive"

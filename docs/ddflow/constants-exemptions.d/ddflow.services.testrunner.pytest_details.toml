@@ -1,3 +1,3 @@
-[knob]
-"ddflow/services/testrunner/pytest_details.py:DETAIL_CHARS" = 'flakes.detail_chars'
-"ddflow/services/testrunner/pytest_details.py:DETAIL_LINES" = 'flakes.detail_lines'
+[exempt]
+"ddflow/services/testrunner/pytest_details.py:DETAIL_CHARS" = 'the default of [ci].detail_chars (B8d0932160e): failure_details takes the configured cap as a parameter'
+"ddflow/services/testrunner/pytest_details.py:DETAIL_LINES" = 'the default of [ci].detail_lines (B8d0932160e): failure_details takes the configured cap as a parameter'
