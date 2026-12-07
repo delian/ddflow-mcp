@@ -396,8 +396,23 @@ def test_large_controller_audit_is_single_use_and_provable(repo, monkeypatch, tm
         return result
 
     monkeypatch.setattr(api, "_audit_is_proven", observed_proven)
-    result = api._begin_tick(log, stream)
-    assert result == "done", (checkpoints, bindings, proven)
+
+    import sys
+
+    calls = []
+
+    def trace_return(frame, event, value):
+        if frame.f_code.co_name == "_complete_marker_locked" and event == "return":
+            calls.append((frame.f_lineno, value, frame.f_locals.get("matches"), frame.f_locals.get("paused")))
+        return trace_return
+
+    previous_trace = sys.gettrace()
+    sys.settrace(trace_return)
+    try:
+        result = api._begin_tick(log, stream)
+    finally:
+        sys.settrace(previous_trace)
+    assert result == "done", (checkpoints, bindings, proven, calls)
     assert api._begin_tick(log, stream) == "done"
     audits = [
         event
