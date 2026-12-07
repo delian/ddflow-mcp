@@ -365,7 +365,12 @@ def test_large_controller_audit_is_single_use_and_provable(repo):
     assert locator["bytes"] > api._PENDING_MAX_BYTES
     assert api._audit_is_proven(log, fingerprint, locator) is True
     assert api._rebuild_index(log) is False
-    assert api._begin_tick(log, stream) == "done"
+    dossier = (
+        api._pause_state(log),
+        [(event.kind, event.lamport) for event in log.read_all()],
+        log.mark(clock=True).shards,
+    )
+    assert api._begin_tick(log, stream) == "done", dossier
     assert api._begin_tick(log, stream) == "done"
     audits = [
         event
@@ -398,6 +403,7 @@ def test_unterminated_audit_history_blocks_until_newline_restored(repo):
 
 def test_unicode_separator_bytes_stay_inside_audit_frames(repo):
     from ddflow.api import dispatch as api
+    from ddflow.api import dispatch_pause
     from ddflow.infra.log import EventLog
 
     log = EventLog(repo, "controller")
@@ -417,7 +423,7 @@ def test_unicode_separator_bytes_stay_inside_audit_frames(repo):
         )
         assert api._audit_is_proven(log, fingerprint, api._audit_locations(log)[fingerprint])
 
-    events = api._appended_events(log.shard, 0, log.shard.stat().st_size)
+    events = dispatch_pause._appended_events(log.shard, 0, log.shard.stat().st_size)
     assert events is not None
     seen_states = [event.data["state"] for event in events if event.kind == "dispatch.acted"]
     assert seen_states == states
