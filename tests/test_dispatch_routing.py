@@ -364,6 +364,7 @@ def test_large_controller_audit_is_single_use_and_provable(repo):
     locator = api._audit_locations(log)[fingerprint]
     assert locator["bytes"] > api._PENDING_MAX_BYTES
     assert api._audit_is_proven(log, fingerprint, locator) is True
+    assert api._rebuild_index(log) is False
     assert api._begin_tick(log, stream) == "done"
     assert api._begin_tick(log, stream) == "done"
     audits = [
