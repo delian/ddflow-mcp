@@ -183,21 +183,26 @@ def write_private(ep: Endpoint, harness: str, home: Path) -> Path | Result:
     return target
 
 
-def launch_env(ep: Endpoint, got: review_keys.KeyResult | None = None) -> dict[str, str]:
+def launch_env(
+    ep: Endpoint, got: review_keys.KeyResult | None = None, names: tuple[str, ...] = ()
+) -> dict[str, str]:
     """`LaunchSpec.env` for the key: child variable -> SOURCE NAME (the value is read live
     at launch, so a revoked variable refuses the launch instead of running stale). A key held
     in a FILE has no source env name: its value travels only in `secret_env`, and `env` asks
     for nothing live (the launcher refuses a missing source name, which would wrongly refuse
-    a file key whose variable is unset)."""
+    a file key whose variable is unset). ``names`` are the agent's own key variables
+    (``[headless].key_env``): the key goes under them ONLY; empty = the route's own name."""
     if not ep.api_key_env:
         return {}
     got = got if got is not None else resolve_key(ep)
     if got.source == "file":
         return {}
-    return {ep.api_key_env: ep.api_key_env}
+    return dict.fromkeys(names or (ep.api_key_env,), ep.api_key_env)
 
 
-def secret_env(ep: Endpoint, got: review_keys.KeyResult | None = None) -> dict[str, str]:
+def secret_env(
+    ep: Endpoint, got: review_keys.KeyResult | None = None, names: tuple[str, ...] = ()
+) -> dict[str, str]:
     """`LaunchSpec.secret_env` for the key: child variable -> the FILE-resolved VALUE. Only a
     key read from its key file is snapshotted here, because it has no live source name to
     read at launch; an env-sourced key is read live by `launch_env`, never snapshotted stale
@@ -206,7 +211,7 @@ def secret_env(ep: Endpoint, got: review_keys.KeyResult | None = None) -> dict[s
         return {}
     got = got if got is not None else resolve_key(ep)
     if got.source == "file":
-        return {ep.api_key_env: got.value}
+        return dict.fromkeys(names or (ep.api_key_env,), got.value)
     return {}
 
 

@@ -148,6 +148,168 @@ def test_tiny_brief_budget_keeps_the_count_line(repo, clock):
     assert "more: `ddflow changes`" in text
 
 
+@pytest.mark.parametrize("door", ["push", "brief"])
+def test_a_truncated_door_replays_omitted_entries_without_touching_other_readers(
+    repo, clock, monkeypatch, door
+):
+    """B8d6e2961e0: entries behind `+N more` stay pending for this reader only."""
+    from ddflow.api import changes as API
+
+    a, b = _two(repo)
+    other = EventLog(repo, "other")
+    cfg = Config.load(repo)
+    monkeypatch.setattr(cfg.changes, "brief_max_lines", 1)
+    if door == "push":
+        HD.push(repo, b, cfg, "agent-b")
+    else:
+        HD.brief_section(repo, b, cfg, fold(b.read_all(), strict=False), "agent-b")
+    HD.push(repo, other, cfg, "other")
+    for rid in ("r-one", "r-two"):
+        _rule(a, rid, enforcement="block")
+
+    if door == "push":
+        first = HD.push(repo, b, cfg, "agent-b")
+    else:
+        first = HD.brief_section(repo, b, cfg, fold(b.read_all(), strict=False), "agent-b")
+    assert "r-two" in first and "r-one" not in first and "+1 more" in first
+
+    drained = API.report(repo, {}, "agent-b")
+    assert drained.data["total"] == 1
+    assert [e["id"] for e in drained.data["entries"]] == ["r-one"]
+    assert "shown_after" not in SN.read(repo, "agent-b").extra
+    assert API.report(repo, {}, "agent-b").data["total"] == 0
+    other_changes = API.report(repo, {}, "other")
+    assert other_changes.data["total"] == 2
+    assert {e["id"] for e in other_changes.data["entries"]} == {"r-one", "r-two"}
+
+
+def test_truncated_pushes_drain_the_backlog_exactly_once(repo, clock, monkeypatch):
+    """B8d6e2961e0: replay ids disappear when the last bounded page is delivered."""
+    a, b = _two(repo)
+    cfg = Config.load(repo)
+    monkeypatch.setattr(cfg.changes, "brief_max_lines", 1)
+    HD.push(repo, b, cfg, "agent-b")
+    for rid in ("r-one", "r-two", "r-three"):
+        _rule(a, rid, enforcement="block")
+
+    pages = []
+    for _ in range(3):
+        clock.t += cfg.changes.min_interval_s + 1
+        pages.append(HD.push(repo, b, cfg, "agent-b"))
+
+    joined = "\n".join(pages)
+    for rid in ("r-one", "r-two", "r-three"):
+        assert joined.count(f'id="{rid}"') == 1
+    cur = SN.read(repo, "agent-b")
+    assert "shown_after" not in cur.extra
+    assert cur.mark == max(e.lamport for e in b.read_all())
+    clock.t += cfg.changes.min_interval_s + 1
+    assert HD.push(repo, b, cfg, "agent-b") == ""
+
+
+def test_identical_fences_still_leave_the_older_change_pending(repo, clock, monkeypatch):
+    """B8d6e2961e0: equal display text must not acknowledge two event occurrences."""
+    from ddflow.api import changes as API
+
+    a, b = _two(repo)
+    cfg = Config.load(repo)
+    monkeypatch.setattr(cfg.changes, "brief_max_lines", 1)
+    HD.push(repo, b, cfg, "agent-b")
+    first = _rule(a, "r-same", "def.updated", enforcement="block")
+    second = _rule(a, "r-same", "def.updated", enforcement="block")
+    assert first.lamport < second.lamport
+    shown = HD.push(repo, b, cfg, "agent-b")
+    assert shown.count("<ddflow-record kind=") == 1 and "+1 more" in shown
+
+    drained = API.report(repo, {}, "agent-b")
+    assert drained.data["total"] == 1
+    assert [e["lamport"] for e in drained.data["entries"]] == [first.lamport]
+    assert API.report(repo, {}, "agent-b").data["total"] == 0
+
+
+def test_replay_keeps_multiplicity_for_matching_event_identities(repo):
+    """B8d6e2961e0: two equal-key occurrences require two independent deliveries."""
+
+    def entry():
+        return CF.Entry(
+            kind="rule",
+            id="r-same",
+            verb="edited",
+            by="agent-a",
+            at="",
+            lamport=20,
+            binding=True,
+            summary="same text",
+        )
+
+    found = [entry(), entry()]
+    text = "\n".join(HD._lines(found, 1))
+    HD._ack(repo, "agent-b", SN.Seen(mark=0), found, text, 20, ())
+
+    cur = SN.read(repo, "agent-b")
+    assert cur.mark == 19
+    assert len(HD._unshown(found, cur)) == 1
+
+    remaining = HD._unshown(found, cur)
+    HD._ack(repo, "agent-b", cur, remaining, "\n".join(HD._lines(remaining, 1)), 20, ())
+    assert "shown_after" not in SN.read(repo, "agent-b").extra
+
+
+def test_replay_uses_event_identity_not_display_order(repo):
+    """B8d6e2961e0: equal record keys with different payloads stay distinct."""
+
+    def entry(event_id, summary, binding):
+        return CF.Entry(
+            kind="rule",
+            id="r-same",
+            verb="edited",
+            by="agent-a",
+            at="",
+            lamport=20,
+            binding=binding,
+            summary=summary,
+            event_id=event_id,
+        )
+
+    omitted = entry("ev-omitted", "omitted payload", False)
+    shown = entry("ev-shown", "shown payload", True)
+    found = [omitted, shown]
+    text = "\n".join(HD._lines(found, 1))
+    assert "shown payload" in text and "omitted payload" not in text
+    HD._ack(repo, "agent-b", SN.Seen(mark=0), found, text, 20, ())
+
+    remaining = HD._unshown(found, SN.read(repo, "agent-b"))
+    assert [e.event_id for e in remaining] == ["ev-omitted"]
+
+
+def test_same_lamport_replay_keys_stay_above_the_pending_mark(repo):
+    """B8d6e2961e0: ``min_cut - 1`` keeps same-Lamport delivered IDs available."""
+
+    def entry(rid):
+        return CF.Entry(
+            kind="rule",
+            id=rid,
+            verb="added",
+            by="agent-a",
+            at="",
+            lamport=20,
+            binding=True,
+            summary=rid,
+        )
+
+    shown, omitted = entry("r-shown"), entry("r-omitted")
+    found = [shown, omitted]
+    text = "\n".join(HD._lines(found, 1))
+    assert "r-shown" in text and "r-omitted" not in text
+
+    HD._ack(repo, "agent-b", SN.Seen(mark=0), found, text, 20, ())
+
+    cur = SN.read(repo, "agent-b")
+    assert cur.mark == 19
+    assert cur.extra["shown_after"] == [[20, "rule", "r-shown", "added", "agent-a", ""]]
+    assert HD._unshown(found, cur) == [omitted]
+
+
 def test_a_secret_in_a_reason_is_redacted_and_a_title_is_fenced(repo):
     a, _b = _two(repo)
     key = "AKIA" + "ABCDEFGHIJKLMNOP"  # assembled: a literal one trips the secret scan

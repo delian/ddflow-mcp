@@ -8,22 +8,22 @@ system temp directory is used only when the operator opts in (``[tmp].allow_syst
 
 * `shared_root` / `lane_dir` resolve the folders (pure; ``create=True`` makes them).
 * `active` is the scope a command runs in: `tempfile`, `fsio` and the environment every child
-  inherits (``TMPDIR``, pytest's ``PYTEST_DEBUG_TEMPROOT``) point at the lane folder. It makes
-  nothing until something asks for a temporary path.
-* `env_for` is the environment of a child started for ANOTHER lane (a lane launch): that lane's own
-  folder, never the launcher's.
+  inherits (``TMPDIR``, pytest's ``PYTEST_DEBUG_TEMPROOT``) point at the lane folder, which is
+  private and present from the moment it is exported.
+* `env_for` is the environment of a child started for ANOTHER lane: its own folder, not the launcher's.
 * `socket_dir` is a short per-lane folder for Unix sockets (a path is at most 107 bytes); it fails
-  closed, naming the length, rather than hand back a path `bind` would refuse. (The pty adapter,
-  `adapters.pty`, can also reach a longer path through a directory descriptor on Linux; a socket user
-  without that, and a portable one, takes this folder.)
+  closed, naming the length, rather than hand back a path `bind` would refuse.
+* `tmpspill` holds the harness tool-output spill contract (extra variables, report, bounded trim).
 * `ensure_room` / `report` bound a lane's folder by ``[tmp].max_bytes``.
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import re
 import stat
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +34,7 @@ from ..adapters.digest import content_digest
 from ..config import Config
 from ..infra import fsio as IFS
 from ..infra import worktree as _W
+from . import tmpspill as TS
 
 #: The AF_UNIX `sun_path` limit on Linux, bytes (108 with the NUL).
 SOCKET_PATH_MAX = 107
@@ -115,14 +116,21 @@ def make_private(d: Path) -> None:
         d.chmod(0o700)
 
 
-def env_for(repo: Path, cfg: Config, lane: str, *, create: bool = False) -> dict[str, str]:
-    """The environment a child started for ``lane`` gets: its OWN lane folder as ``TMPDIR`` and
-    ``PYTEST_DEBUG_TEMPROOT`` (not the launcher's), and with ``[tmp].cache_in_project`` the package
-    caches inside the project. Empty for the system opt-in."""
+def env_for(repo: Path, cfg: Config, lane: str, *, create: bool = True) -> dict[str, str]:
+    """The environment a child started for ``lane`` gets: its OWN lane folder as ``TMPDIR``,
+    ``TMP``, ``TEMP`` and ``PYTEST_DEBUG_TEMPROOT`` (not the launcher's), plus package caches
+    inside the project, so harness and tool-output spill lands in the lane root. The folder is made
+    private before export; ``create=False`` is for a caller that made it. Empty for the system opt-in."""
     if is_system(repo, cfg):
         return {}
     lane_path = lane_dir(repo, cfg, lane, create=create)
-    env = {"TMPDIR": str(lane_path), "PYTEST_DEBUG_TEMPROOT": str(lane_path)}
+    env = {
+        "TMPDIR": str(lane_path),
+        "TMP": str(lane_path),
+        "TEMP": str(lane_path),
+        "PYTEST_DEBUG_TEMPROOT": str(lane_path),
+    }
+    env.update(TS.env_names(cfg, str(lane_path)))
     if cfg.tmp.cache_in_project:
         cache = shared_root(repo, cfg) / "cache"
         env["UV_CACHE_DIR"] = str(cache / "uv")
@@ -134,6 +142,7 @@ def lane_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
     """`env_for` for a lane about to LAUNCH: refused (`TmpError`) when its folder is over the cap,
     otherwise made, so the child finds it."""
     trim_cache(repo, cfg)
+    is_system(repo, cfg) or TS.trim(lane_dir(repo, cfg, lane), cfg)
     ensure_room(repo, cfg, lane)
     return env_for(repo, cfg, lane, create=True)
 
@@ -141,8 +150,8 @@ def lane_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
 @contextlib.contextmanager
 def active(repo: Path, cfg: Config, lane: str) -> Iterator[Path]:
     """Run a block with the lane's temp folder as the process's temp directory (``tempfile``,
-    `fsio`, and the environment of every child). Nothing is created until a temporary path is
-    asked for. The system opt-in changes nothing."""
+    `fsio`, and the environment of every child). The folder is made before it is exported.
+    The system opt-in changes nothing."""
     path = lane_dir(repo, cfg, lane)
     if is_system(repo, cfg):
         yield path
@@ -158,7 +167,7 @@ def active(repo: Path, cfg: Config, lane: str) -> Iterator[Path]:
     _OPEN.append((path, int(cfg.tmp.max_bytes), Path(repo), cfg))
     try:
         with fsio.temp_scope(
-            shared, path, env_for(repo, cfg, lane), make=lambda: make_private(path)
+            shared, path, env_for(repo, cfg, lane, create=False), make=lambda: make_private(path)
         ):
             yield path
     finally:
@@ -193,6 +202,8 @@ class Usage:
     truncated: bool = False
     top: tuple[tuple[str, int], ...] = ()  #: (subfolder, bytes), largest first
     error: str = ""  #: why this is not a trustworthy measurement (bounded, local metadata)
+    #: Entries a tolerant measurement skipped because they vanished or a listing changed under it.
+    skipped: int = 0
 
 
 def _pytest_invocation(path: Path) -> bool:
@@ -223,7 +234,8 @@ def _pytest_current_alias(path: Path) -> bool:
     The link may be absolute (pytest's normal form) or relative, but its target must be a direct
     sibling numbered test directory with the same (possibly length-truncated) basename prefix.
     The target is inspected without following the link, and its real contents are still measured
-    under that numbered path. Any escape, non-directory, dangling or additional alias is invalid.
+    under that numbered path. Any escape, non-directory or additional alias is invalid; a dangling
+    direct sibling is stale cleanup state after its numbered target has been removed.
     """
     if not path.name.endswith("current") or not _pytest_invocation(path):
         return False
@@ -241,6 +253,8 @@ def _pytest_current_alias(path: Path) -> bool:
         return False
     try:
         info = (path.parent / target.name).stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return True
     except OSError:
         return False
     return stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode)
@@ -275,13 +289,21 @@ def _read_error(exc: OSError) -> str:
     return f"could not read a stable temp tree ({type(exc).__name__}{detail})"
 
 
-def _directory_entries(path: Path) -> Iterator[Path]:
+def _directory_entries(path: Path, race: _Race) -> Iterator[Path]:
     """Stream one directory without materialising its contents or following links.
 
     ``max_files`` can therefore stop even a huge single directory without first allocating a
     list of every entry. A completed listing verifies that the directory did not change while
     it was read; an early file-cap stop is already unavailable and needs no further validation.
+    A tolerant ``race`` (a regenerable cache other writers share) counts a directory that
+    vanishes or changes under the listing as a skip instead of an error.
     """
+    if race.tolerant:
+        try:
+            yield from _tolerant_entries(path, race)
+        except FileNotFoundError:
+            race.vanished += 1
+        return
     before = path.stat(follow_symlinks=False)
     if stat.S_ISLNK(before.st_mode) or not stat.S_ISDIR(before.st_mode):
         raise NotADirectoryError(20, "not a real directory")
@@ -291,6 +313,39 @@ def _directory_entries(path: Path) -> Iterator[Path]:
         raise OSError(116, "directory changed while it was listed")
 
 
+def _tolerant_entries(path: Path, race: _Race) -> Iterator[Path]:
+    before = path.stat(follow_symlinks=False)
+    if stat.S_ISLNK(before.st_mode) or not stat.S_ISDIR(before.st_mode):
+        raise NotADirectoryError(20, "not a real directory")
+    yield from path.iterdir()
+    if _directory_version(before) != _directory_version(path.stat(follow_symlinks=False)):
+        race.changed += 1
+
+
+@dataclass
+class _Race:
+    """What a tolerant measurement skipped: entries that vanished, listings that changed."""
+
+    tolerant: bool = False
+    vanished: int = 0
+    changed: int = 0
+
+    @property
+    def skipped(self) -> int:
+        return self.vanished + self.changed
+
+
+def _entry_stat(entry: Path, race: _Race) -> Any | None:
+    """``entry``'s lstat; None for one that vanished under a tolerant measurement (counted)."""
+    try:
+        return entry.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        if not race.tolerant:
+            raise
+        race.vanished += 1
+        return None
+
+
 @dataclass
 class _Budget:
     """File count shared only by the active traversal slices of one invocation."""
@@ -298,7 +353,15 @@ class _Budget:
     files: int = 0
 
 
-def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
+def _require_same_root(original: Any, base: Path, race: _Race, truncated: bool) -> None:
+    """A strict, finished measurement fails when its root changed while it ran."""
+    if race.tolerant or truncated:
+        return
+    if _directory_version(original) != _directory_version(base.stat(follow_symlinks=False)):
+        raise OSError(116, "temp root changed during measurement")
+
+
+def usage(path: Path, *, max_files: int = SCAN_MAX_FILES, tolerant: bool = False) -> Usage:
     """Measure every regular-file byte below ``path`` and its largest immediate children.
 
     ``max_files`` bounds each unscoped tree and each TempPathFactory invocation root separately,
@@ -309,15 +372,21 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
     empty or passing measurements; this is not an atomic snapshot of an actively changing tree.
     Once any invocation exceeds the file guard the lane is already unavailable: scanning stops,
     and its partial counters describe the refusal rather than fabricating a complete measurement.
+
+    ``tolerant`` is for a regenerable tree other processes write at the same time (the shared
+    package cache): an entry that vanishes, or a listing that changes while it is read, is skipped
+    and counted in ``Usage.skipped`` (one pass, so the work stays bounded), never an error. A tree
+    that cannot be read at all (permission, not a directory, the file cap) is still an error.
     """
     base = Path(path)
+    race = _Race(tolerant)
     total = files = 0
     per: dict[str, int] = {}
     unscoped = _Budget()
 
     def result(*, truncated: bool = False, error: str = "") -> Usage:
         top = tuple(sorted(per.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_NAMED])
-        return Usage(total, files, truncated, top, error)
+        return Usage(total, files, truncated, top, error, race.skipped)
 
     try:
         original = _real_root_stat(base)
@@ -329,7 +398,7 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
     truncated = False
     # Active-depth iterators only: no list of a wide directory's entries or sibling trees.
     frames: list[tuple[Iterator[Path], str, _Budget | None]] = [
-        (_directory_entries(base), "", None)
+        (_directory_entries(base, race), "", None)
     ]
     try:
         while frames:
@@ -341,17 +410,23 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
                 continue
             child = entry
             child_group = entry.name if not group else group
-            info = entry.stat(follow_symlinks=False)
+            info = _entry_stat(entry, race)
+            if info is None:
+                continue
             mode = info.st_mode
             if stat.S_ISLNK(mode):
-                if _pytest_invocation(child) and not _pytest_current_alias(child):
+                if (
+                    invocation is None
+                    and _pytest_invocation(child)
+                    and not _pytest_current_alias(child)
+                ):
                     raise _AliasedInvocation("aliased pytest invocation root")
                 continue
             if stat.S_ISDIR(mode):
                 child_invocation = invocation
                 if invocation is None and _pytest_invocation(child):
                     child_invocation = _Budget()
-                frames.append((_directory_entries(child), child_group, child_invocation))
+                frames.append((_directory_entries(child, race), child_group, child_invocation))
                 continue
             if not stat.S_ISREG(mode):
                 continue
@@ -364,10 +439,7 @@ def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
             files += 1
             total += size
             per[child_group] = per.get(child_group, 0) + size
-        if not truncated and _directory_version(original) != _directory_version(
-            base.stat(follow_symlinks=False)
-        ):
-            raise OSError(116, "temp root changed during measurement")
+        _require_same_root(original, base, race, truncated)
     except OSError as exc:
         return result(error=_read_error(exc))
     return result(truncated=truncated)
@@ -378,11 +450,20 @@ def ensure_room(repo: Path, cfg: Config, lane: str) -> None:
     the largest subfolders. The system opt-in is not ours to measure."""
     if is_system(repo, cfg):
         return
-    _check(lane_dir(repo, cfg, lane), lane, int(cfg.tmp.max_bytes))
+    warnings: list[str] = []
+    try:
+        _check(lane_dir(repo, cfg, lane), lane, int(cfg.tmp.max_bytes), warnings)
+    finally:
+        _say(warnings)
 
 
-def _check(path: Path, lane: str, cap: int) -> None:
-    got = usage(path)
+def _check(path: Path, lane: str, cap: int, warnings: list[str] | None = None) -> None:
+    """Refuse a lane folder past ``cap`` or one whose size cannot be read at all. A folder that
+    other writers (a baseline suite) change while it is measured is a best-effort figure: the
+    race is said in ``warnings`` and is no refusal; an unreadable folder still is."""
+    got = usage(path, tolerant=True)
+    if got.skipped and not got.error and warnings is not None:
+        warnings.append(_race_warning(got, f"the temp folder of lane {lane}"))
     if got.error or got.truncated or got.bytes > cap:
         named = ", ".join(f"{n} ({b} bytes)" for n, b in got.top)
         if got.error:
@@ -404,13 +485,24 @@ def _check(path: Path, lane: str, cap: int) -> None:
         )
 
 
+def _say(warnings: list[str]) -> None:
+    """Best-effort measurement warnings, on stderr (a gate's captured output)."""
+    for warning in warnings:
+        sys.stderr.write(f"ddflow: warning: {warning}\n")
+
+
 def ensure_room_active() -> None:
     """`ensure_room` for the lane of the open `active` scope (no scope: nothing to bound). What a
-    ci scratch tree asks before it makes one, with no config of its own at hand."""
+    ci scratch tree asks before it makes one, with no config of its own at hand. A best-effort
+    cache measurement is said on stderr (the gate's captured output), never an error."""
     if _OPEN:
         path, cap, repo, cfg = _OPEN[-1]
-        trim_cache(repo, cfg)
-        _check(path, path.name, cap)
+        warnings: list[str] = []
+        trim_cache(repo, cfg, warnings)
+        try:
+            _check(path, path.name, cap, warnings)
+        finally:
+            _say(warnings)
 
 
 def report(repo: Path, cfg: Config, lane: str) -> dict[str, Any]:
@@ -630,20 +722,54 @@ def finish_pytest_run(repo: Path, cfg: Config, current: Path, *, green: bool, no
     return RunEnd(current.name, got.bytes, got.files, green, tuple(kept), tuple(removed))
 
 
-def trim_cache(repo: Path, cfg: Config) -> int:
+#: errno of a directory another writer refilled (or replaced) while it was being removed.
+_REFILLED = (errno.ENOTEMPTY, errno.EEXIST, errno.EISDIR, errno.ENOTDIR, errno.EBUSY)
+
+
+def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
+    return (
+        f"{what} changed while it was measured ({got.skipped} entries vanished or "
+        f"changed; the {got.files} files counted, {got.bytes} bytes, are a best-effort figure)"
+    )
+
+
+def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> int:
     """Empty ``<root>/cache`` (the package caches that moved into the project) when it holds more
     than ``[tmp].cache_max_bytes``; the bytes freed. A cache is regenerable, so past its cap it is
-    emptied, never a reason to refuse work. Nothing with the caches off or on the system temp."""
+    emptied, never a reason to refuse work. Nothing with the caches off or on the system temp.
+
+    Other lanes write the cache while it is measured, so the measurement is best effort: entries
+    that vanish or listings that change are skipped and said in ``warnings`` (when given), never an
+    error. A cache that cannot be read at all still raises `TmpError`: its bound is then unknown."""
     if not cfg.tmp.cache_in_project or is_system(repo, cfg):
         return 0
     cache = shared_root(repo, cfg) / "cache"
-    got = usage(cache)
+    got = usage(cache, tolerant=True)
     if got.error:
         raise TmpError(f"the temporary cache could not be measured: {got.error}")
+    if got.skipped and warnings is not None:
+        warnings.append(_race_warning(got))
     if not got.truncated and got.bytes <= int(cfg.tmp.cache_max_bytes):
         return 0
-    for child in sorted(cache.iterdir()):
-        IFS.rmtree_owned(child) if child.is_dir() and not child.is_symlink() else child.unlink(
-            missing_ok=True
-        )
+    try:
+        children = sorted(cache.iterdir())
+    except FileNotFoundError:
+        return got.bytes
+    hard: OSError | None = None
+    for child in children:
+        try:
+            IFS.rmtree_owned(child) if child.is_dir() and not child.is_symlink() else child.unlink(
+                missing_ok=True
+            )
+        except FileNotFoundError:
+            continue  # another lane removed it first: the aim is reached
+        except OSError as exc:
+            if exc.errno not in _REFILLED:  # not a race (permissions, read-only): visible, below
+                hard = hard or exc
+            elif (
+                warnings is not None
+            ):  # a writer refilled it while it was emptied: trimmed next run
+                warnings.append(f"the temporary cache could not be fully emptied ({exc.strerror})")
+    if hard is not None:  # after every child was tried, so one bad child never spares the rest
+        raise TmpError(f"the temporary cache could not be emptied: {hard.strerror}") from hard
     return got.bytes

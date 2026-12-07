@@ -139,6 +139,22 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   `[lanes] run_wall_s` (default 0, off) and records class `idle_timeout` (the end record's detail says
   which bound): an agent can hide a rate-limit retry inside itself for minutes, so its own stream cannot
   be trusted to end (`services/lanes/watchdog.py`, a pure verdict and one timer loop).
+- **the route reaches the agent under the agent's own names** (fix-B7921b946e6): a route lane hands
+  its key, by variable NAME only (read live at launch, never written into a file), under the
+  descriptor's `[headless] key_env` (codex `CODEX_API_KEY`, gemini `GEMINI_API_KEY`, qwen
+  `OPENAI_API_KEY`, copilot `COPILOT_PROVIDER_API_KEY`), and under the route's own variable only when
+  the agent names none. The endpoint goes through `base_url_flag`, a whole `{base_url}` word in
+  `[headless] argv` (filled with the route's endpoint), `[headless] base_url_env`
+  (gemini `GOOGLE_GEMINI_BASE_URL`, copilot `COPILOT_PROVIDER_BASE_URL`, qwen `OPENAI_BASE_URL`) or
+  a `{base_url}` setting in `[mcp].config_route`, written into the lane's home config with
+  `{key_env}` (the key variable's NAME): codex gets a custom provider there, since it ignores
+  `OPENAI_BASE_URL`. A keyless route (`api_key_env = ""`) hands no key over, so the settings naming
+  `{key_env}` are left out (not run against a real codex without a key). `[headless] lane_env` sets fixed non-secret values (copilot
+  `COPILOT_PROVIDER_TYPE = openai`). A route endpoint none of these can carry REFUSES the lane,
+  naming the route (never its address) and the key to add; it is never dropped.
+  NOT checked yet (bug Bfin1-route-wire-protocol): that the endpoint speaks the agent's protocol (a
+  ddflow route is OpenAI-compatible; claude and gemini need an Anthropic or Gemini endpoint, such as
+  a gateway) and that gemini gets https or a loopback host. Such a lane starts and fails in the agent.
 - **worktree and task file as flags** (XA-headless-dir-file-fields): `[headless] dir_flag` (kilo and
   opencode: `--dir`) carries the lane worktree `{dir}`, added only when the descriptor names it (the
   process cwd is the worktree anyway); `[headless] file_flag` (`--file`) hands over the private task

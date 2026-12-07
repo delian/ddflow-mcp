@@ -33,7 +33,7 @@ def _reuse_note(
     reason), narrowed to the overlapping files (a delta), or the note as it was when git cannot
     tell (fail closed). Extracted so `refine_stale_notes` stays under the complexity ratchet."""
     decision = classify(recorded, changed, entries, own_id, ignore, docs)
-    if decision.verdict == DELTA:
+    if decision.verdict in (DELTA, "stale"):
         return replace(note, why=decision.why)
     if decision.verdict != "keep":
         return note
@@ -72,6 +72,28 @@ def _refine_disjoint(
     return out
 
 
+def _review_candidates(it: Item, covered: set[str], changed: list[str] | None) -> list[StaleNote]:
+    """Passed review gates with a usable input snapshot and changed set to compare."""
+    if changed is None:
+        return []
+    return [
+        StaleNote(gate, "")
+        for gate, rec in it.gates.items()
+        if gate not in covered
+        and rec
+        and rec.outcome == "passed"
+        and LB.full(rec.evidence or {}).get("review_kind")
+        and isinstance(LB.full(rec.evidence or {}).get("reviewed_paths"), dict)
+        and LB.full(rec.evidence or {}).get("reviewed_paths")
+    ]
+
+
+def _drop_unchanged_candidates(notes: list, candidates: list[StaleNote]) -> list[StaleNote]:
+    """Drop synthetic candidates disjoint classified as unchanged, never as reuse evidence."""
+    synthetic = {note.gate for note in candidates}
+    return [note for note in notes if note.gate not in synthetic or note.why or note.unverified]
+
+
 def refine_stale_notes(
     notes: list,
     it: Item,
@@ -97,8 +119,15 @@ def refine_stale_notes(
     files main changed are disjoint from the reviewed files, so the review is KEPT and returned
     as a note with ``reused`` set (record why); an overlap returns the note narrowed to the
     overlapping files (a delta); anything git cannot tell keeps the note whole (fail closed)."""
+    # A matching whole-tree digest produces no generic note even when a commit landed
+    # mid-review. Seed usable passed review candidates before either refinement policy;
+    # legacy records without reviewed_paths and unknown changed sets stay as they were.
+    covered = {note.gate for note in notes}
+    candidates = _review_candidates(it, covered, changed)
+    notes = [*notes, *candidates]
     if reuse == "disjoint":
-        return _refine_disjoint(notes, it, cwd, landed, changed, ignore, docs)
+        refined = _refine_disjoint(notes, it, cwd, landed, changed, ignore, docs)
+        return _drop_unchanged_candidates(refined, candidates)
     entries = None
     out = []
     for note in notes:

@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "docs.view_stale_s"
+new = "604800"
+why = "DOC-queue-render-stamp: seconds after which `ddflow doctor` notes a generated view (QUEUE.md and the others) that no longer matches the event log; 0 turns the note off."
+impact = "additive"

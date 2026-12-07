@@ -18,6 +18,7 @@ claude_md = "yes"
 
 [hooks]
 style = "claude"
+read_tools = ["read", "grep", "glob", "ls"]
 file = ".claude/settings.json"
 emitter = "plain"
 block = "exit2"
@@ -82,6 +83,8 @@ output_flag = "--output-format"
 output_format = "stream-json"
 resume_flag = "--resume"
 max_turns_flag = "--max-turns"
+key_env = ["ANTHROPIC_API_KEY"]
+base_url_env = "ANTHROPIC_BASE_URL"
 exit_codes = { "0" = "the turn completed", "1" = "the turn failed or stopped at the turn cap (result subtype error_max_turns), or -p stream-json ran without --verbose" }
 autonomy = "scoped"
 
@@ -115,6 +118,20 @@ src = "docs/ddflow/research/mcp-client-matrix.md (R-soft-claude-listchanged)"
 d = "2026-11-14"
 ver = "2.1.296"
 note = "clientInfo.name claude-code, title Claude Code, read at an initialize handshake by an earlier probe; not re-read on 2.1.323"
+
+[facts."headless.key_env"]
+s = "documented"
+src = "https://docs.claude.com/en/docs/claude-code/settings (environment variables: ANTHROPIC_API_KEY)"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "a route lane hands the route key under this name only, by name (fix-B7921b946e6); a harness-login lane (AA-lane-native-auth) uses its copied login instead and gets no route key. Not run against the real service"
+
+[facts."headless.base_url_env"]
+s = "documented"
+src = "https://docs.claude.com/en/docs/claude-code/settings (environment variables: ANTHROPIC_BASE_URL)"
+d = "2026-11-27"
+by = "docs read, aa-B"
+note = "the route endpoint reaches claude through this variable (fix-B7921b946e6); an OpenAI-compatible route is not an Anthropic API, so a working claude route must speak the Anthropic API (or a gateway). Not run"
 
 [facts."headless.argv"]
 s = "verified"
@@ -238,6 +255,7 @@ note = "the Stop hook input carries stop_hook_active = true when Claude is alrea
 "native.tool" = "Agent"
 "native.blocking" = "no"
 "native.background" = "yes"
+"native.background_arg" = "run_in_background"
 "native.steer" = "yes"
 "native.resume" = "yes"
 "native.abort" = "yes"
@@ -267,6 +285,13 @@ src = "https://code.claude.com/docs/en/sub-agents"
 d = "2026-11-16"
 by = "docs read, lane-spawn-facts"
 note = "frontmatter background: true keeps it in the background; Ctrl+B moves a waiting one"
+
+[facts."spawn.native.background_arg"]
+s = "documented"
+src = "https://code.claude.com/docs/en/sub-agents"
+d = "2026-11-29"
+by = "docs read, fix-B-control-session-foreground"
+note = "the call-level run_in_background=true argument named by the sub-agents documentation; kept as descriptor data so another harness can name its verified background argument instead of matching a provider-specific list in code"
 
 [facts."spawn.native.steer"]
 s = "documented"

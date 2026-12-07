@@ -19,6 +19,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from readme_corpus import readme_corpus
@@ -186,14 +188,19 @@ def test_the_mcp_tools_advertise_the_local_and_shared_switches(repo):
 def _human_repo(repo: Path) -> None:
     run_cli(repo, "init")
     (repo / ".ddflow" / "gates.toml").write_text(HUMAN_GATE)
-    code, _o, err = run_cli(repo, "workflow", "pipeline", "task", "plan_approved,implement,merge")
+    code, _o, err = run_cli(
+        repo, "workflow", "pipeline", "task", "plan_approved,implement,unit_tests,merge"
+    )
     assert code == OK, err
 
 
 def test_a_local_pipeline_that_drops_a_human_gate_is_refused(repo):
     _human_repo(repo)
     out = AS.configure(
-        repo, AS.ConfigEdit(set="gates.task_pipeline", value='["implement", "merge"]', local=True)
+        repo,
+        AS.ConfigEdit(
+            set="gates.task_pipeline", value='["implement", "unit_tests", "merge"]', local=True
+        ),
     )
     assert out.exit != OK, "a local pipeline deleted the operator's checkpoint"
     assert "human-approval gate" in out.reason
@@ -205,7 +212,10 @@ def test_a_local_append_that_drops_a_human_gate_is_refused(repo):
     _human_repo(repo)
     out = AS.configure(
         repo,
-        AS.ConfigEdit(append_toml='[gates]\ntask_pipeline = ["implement", "merge"]\n', local=True),
+        AS.ConfigEdit(
+            append_toml='[gates]\ntask_pipeline = ["implement", "unit_tests", "merge"]\n',
+            local=True,
+        ),
     )
     assert out.exit != OK
     assert "human-approval gate" in out.reason
@@ -259,7 +269,9 @@ def test_a_local_edit_that_keeps_the_human_gate_is_allowed(repo):
     out = AS.configure(
         repo,
         AS.ConfigEdit(
-            set="gates.task_pipeline", value='["plan_approved", "implement", "merge"]', local=True
+            set="gates.task_pipeline",
+            value='["plan_approved", "implement", "unit_tests", "merge"]',
+            local=True,
         ),
     )
     assert out.exit == OK, out.reason
@@ -316,6 +328,51 @@ def test_repo_linked_worktree_config_local_refuses_the_shared_primary_layer(repo
     )
 
 
+@pytest.mark.parametrize("surface", ["cli", "mcp"])
+def test_detached_linked_worktree_refuses_a_local_write(repo, surface):
+    from helpers import git_quiet as _git
+
+    from ddflow.surfaces.tools import _common as TC
+
+    tree = repo.parent / "lane-detached"
+    _git(repo, "worktree", "add", "-q", "--detach", str(tree))
+    if surface == "cli":
+        code, out, err = _worktree_cli(tree, "config", "--set", "ci.timeout_s", "120", "--local")
+        text = out + err
+    else:
+        outcome = TC._configure_reported(
+            repo, {"set": "ci.timeout_s", "value": "120", "local": True}, "", called_from=tree
+        )
+        assert outcome is not None
+        code, text = outcome.exit, outcome.reason
+
+    assert code == 3, text
+    assert ".ddflow/local/config.toml" in text
+    assert not (repo / ".ddflow" / "local" / "config.toml").exists()
+    assert not (tree / ".ddflow" / "local" / "config.toml").exists()
+
+
+def test_repo_linked_worktree_empty_local_set_is_still_a_write(repo):
+    from helpers import git_quiet as _git
+
+    tree = repo.parent / "lane-empty"
+    _git(repo, "worktree", "add", "-q", "-b", "lane-empty", str(tree))
+    code, out, err = _worktree_cli(tree, "config", "--set", "mcp.lane_tools", "", "--local")
+    assert code == 3, out + err
+    assert ".ddflow/local/config.toml" in out + err
+    assert not (repo / ".ddflow" / "local" / "config.toml").exists()
+
+
+def test_repo_linked_worktree_lone_key_is_a_read_not_a_write(repo):
+    from helpers import git_quiet as _git
+
+    tree = repo.parent / "lane-read"
+    _git(repo, "worktree", "add", "-q", "-b", "lane-read", str(tree))
+    code, out, err = _worktree_cli(tree, "config", "review.priority_default", "--local")
+    assert code == 0, out + err
+    assert "priority_default" in out
+
+
 def test_mcp_configure_route_refuses_the_same_worktree_local_write(repo):
     """The MCP `ddflow_configure` route (`_configure_reported`) forwards the caller's
     `called_from` into `refuse_local_from_worktree`, so a linked-worktree `local=true` write
@@ -334,6 +391,9 @@ def test_mcp_configure_route_refuses_the_same_worktree_local_write(repo):
     # a lone key (read/explain) has ``set`` but no ``value`` and writes nothing: not refused.
     read = AS.ConfigEdit(set="review.priority_default", local=True)
     assert AS.refuse_local_from_worktree(repo, read, tree) is None
+    empty = AS.ConfigEdit(set="mcp.lane_tools", value="", value_set=True, local=True)
+    refused_empty = AS.refuse_local_from_worktree(repo, empty, tree)
+    assert refused_empty is not None and refused_empty.exit == 3
     refused = TC._configure_reported(
         repo,
         {"set": "review.priority_default", "value": '["kimi-k3.1-pro"]', "local": True},

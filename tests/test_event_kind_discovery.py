@@ -40,6 +40,23 @@ def test_the_fixture_regenerates_byte_identically() -> None:
     assert FIXTURE.read_text(encoding="utf-8") == dump(EK.field_schema(declared))
 
 
+@pytest.mark.parametrize(
+    ("kind", "name", "types"),
+    (
+        ("lease.acquired", "clone", ["str"]),
+        ("lease.acquired", "mode", ["str"]),
+        ("lease.acquired", "optimistic", ["list"]),
+        ("worktree.created", "base_sha", ["str"]),
+    ),
+)
+def test_emitted_lookup_fields_are_declared(kind: str, name: str, types: list[str]) -> None:
+    """B698f7af2b0: discovery covers fields the claim/worktree producers emit."""
+    declared = EK.load_dir()
+    schema = EK.field_schema(declared)
+    assert schema["kinds"][kind]["fields"].get(name) == types
+    assert (kind, name) in EK.verbatim_fields(declared)
+
+
 def test_the_redaction_tables_are_the_declarations_rows() -> None:
     declared = EK.load_dir()
     assert dict(R.LOG_TEXT_FIELDS) == dict(EK.text_fields(declared))

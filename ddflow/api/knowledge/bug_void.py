@@ -8,7 +8,7 @@ from ...core import outcome as O
 from ...core.model import fold
 from .._base import _load
 from .bugs import _unknown_bug
-from .fix_task_drop import _drop_fix_task, _ended_by_abandon
+from .fix_task_drop import _drop_fix_task, _ended_by_abandon, _fix_task_snapshot
 from .regression import _unresolved_tests
 
 
@@ -28,7 +28,7 @@ def bug_invalid(
     test node id, which is resolved statically as `--regression-test` is (exit 1 when it
     names nothing).
     """
-    log, _cfg, st = _load(repo, agent)
+    log, cfg, st = _load(repo, agent)
     if not reason.strip():
         return O.refused(
             "bug.invalid",
@@ -62,13 +62,13 @@ def bug_invalid(
             id=bug,
         )
     reason = reason.strip()
-    with log.transaction():
+    # Check the snapshot under the same lock before removing a potentially newly claimed task.
+    with log.decide_then_append(
+        lambda: _fix_task_snapshot(log, chain_ledger=cfg.lanes.chain_ledger)
+    ) as (fresh, ledger):
         log.append("bug.invalid", bug, {"reason": reason, "evidence": evidence})
-        # Decided from the log as it is NOW, under the lock: a claim on the fix task made
-        # since `_load` must be seen, or the task is removed under its holder.
-        fresh = fold(log.read_all(), strict=False)
         rec = fresh.bugs.get(bug, rec)  # the record the removal is decided from, and reported
-        removed, kept = _drop_fix_task(log, fresh, rec, reason=reason)
+        removed, kept = _drop_fix_task(log, fresh, rec, ledger=ledger, reason=reason)
         task = fresh.items.get(rec.fix_task) if rec.fix_task else None
         holder = task.lease.holder if kept == "held" and task and task.lease else ""
     # A task ended from the caller's own lease was ABANDONED, not removed (B8f9668d27d). Its

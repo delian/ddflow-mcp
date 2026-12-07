@@ -22,7 +22,17 @@ def test_task_add_refuses_an_unknown_need_and_writes_nothing(repo):
     code, out, err = run_cli(repo, "task", "add", "T", "--title", "t", "--needs", "NO-SUCH-ID")
     assert code != 0
     assert "NO-SUCH-ID" in out + err
+    assert "--allow-unknown-needs" in out + err
     assert "T" not in _items(repo)  # nothing filed: the refusal leaves the queue unchanged
+
+
+def test_cross_repo_unknown_need_names_the_allow_unknown_needs_flag(repo):
+    _two(repo)
+    code, out, err = run_cli(repo, "task", "add", "T", "--title", "t", "--needs", "other:repo/T7")
+    assert code != 0
+    assert "other:repo/T7" in out + err
+    assert "--allow-unknown-needs" in out + err
+    assert "T" not in _items(repo)
 
 
 def test_task_add_names_the_nearest_real_id(repo):
@@ -31,6 +41,38 @@ def test_task_add_names_the_nearest_real_id(repo):
     assert code != 0
     assert "Did you mean 'A'" in out + err  # the nearest real id, not just any hint
     assert "T2" not in _items(repo)  # the near-match path also files nothing
+
+
+def test_task_add_refuses_a_removed_need(repo):
+    _two(repo)
+    assert run_cli(repo, "remove", "A", "--reason", "obsolete")[0] == 0
+    code, out, err = run_cli(repo, "task", "add", "T", "--title", "t", "--needs", "A")
+    assert code != 0
+    assert "A" in out + err
+    assert "removed" in out + err
+    assert "T" not in _items(repo)
+
+
+def test_update_needs_refuses_a_removed_need(repo):
+    _two(repo)
+    assert run_cli(repo, "task", "add", "T", "--title", "t", "--needs", "A")[0] == 0
+    assert run_cli(repo, "remove", "B", "--reason", "obsolete")[0] == 0
+    code, out, err = run_cli(repo, "update", "T", "--needs", "B")
+    assert code != 0
+    assert "B" in out + err
+    assert "removed" in out + err
+    assert _items(repo)["T"].needs == ["A"]
+
+
+def test_update_add_needs_refuses_a_removed_need(repo):
+    _two(repo)
+    assert run_cli(repo, "task", "add", "T", "--title", "t", "--needs", "A")[0] == 0
+    assert run_cli(repo, "remove", "B", "--reason", "obsolete")[0] == 0
+    code, out, err = run_cli(repo, "update", "T", "--add-needs", "B")
+    assert code != 0
+    assert "B" in out + err
+    assert "removed" in out + err
+    assert _items(repo)["T"].needs == ["A"]
 
 
 # -- update refusal (no close match) ----------------------------------------

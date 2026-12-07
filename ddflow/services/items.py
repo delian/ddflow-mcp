@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..core import globspec as GS
 from ..core import schedule as SCH
+from ..core.complexity import valid_lines
 from ..core.defaults import DEFAULT_PRIORITY
 from ..core.model import DONE, WORK_KINDS, Item
 from . import leases as L
@@ -39,6 +40,7 @@ _FIELDS = (
     "globs",
     "resources",
     "body",
+    "estimate_lines",
     "tags",
     "priority",
     "line",
@@ -133,6 +135,7 @@ class TaskDraft:
     globs: list[str] | None = None
     resources: list[str] | None = None
     body: str | None = None
+    estimate_lines: int | None = None
     tags: list[str] | None = None
     priority: int | None = None
     line: str | None = None
@@ -171,6 +174,8 @@ class Added:
 
 def problem_of(draft: TaskDraft) -> str:
     """Why the draft's id, globs or kind cannot be recorded, or "" (needs no state)."""
+    if draft.estimate_lines is not None and not valid_lines(draft.estimate_lines):
+        return "estimate-lines must be a positive integer"
     return (
         bad_id(draft.id)
         or GS.problem(draft.globs or [])
@@ -245,10 +250,22 @@ def unknown_needs(st: State, needs: list[str] | None) -> str:
     `update --needs`/`--add-needs`, where an unknown id was accepted silently and the
     dependent then waited forever (B4d23497469)."""
     for need in needs or []:
-        if need not in st.items:
-            near = difflib.get_close_matches(need, sorted(st.items), n=1, cutoff=0.6)
+        it = st.items.get(need)
+        if it is None or it.removed:
+            candidates = sorted(i for i, item in st.items.items() if not item.removed)
+            near = difflib.get_close_matches(need, candidates, n=1, cutoff=0.6)
             hint = f" Did you mean '{near[0]}'?" if near else ""
-            return f"no such id {need!r}. Add it first, or fix the typo.{hint}"
+            if it is not None and it.removed:
+                return (
+                    f"id {need!r} was removed from the queue. Re-add it first,"
+                    f" or use --allow-unknown-needs for an id that will exist later"
+                    f" or a repo:ID dependency.{hint}"
+                )
+            return (
+                f"no such id {need!r}. Add it first, fix the typo, or use "
+                f"--allow-unknown-needs for an id that will exist later or a repo:ID dependency."
+                f"{hint}"
+            )
     return ""
 
 
@@ -337,6 +354,7 @@ def add_task(
         globs=list(draft.globs or []),
         resources=list(draft.resources or []),
         body=draft.body or "",
+        estimate_lines=draft.estimate_lines,
         tags=list(draft.tags or []),
         priority=DEFAULT_PRIORITY if draft.priority is None else draft.priority,
         line=draft.line or "",

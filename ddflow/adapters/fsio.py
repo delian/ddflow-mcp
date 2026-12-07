@@ -401,20 +401,20 @@ def file_lock(
     *,
     poll_s: float = LOCK_POLL_S,
     create: bool = True,
+    read_only: bool = False,
 ) -> Iterator[None]:
-    """Hold an exclusive `flock` on the file `lock` (created if missing) for the block.
-    ``create=False`` locks only a file that is there (`FileNotFoundError` otherwise, nothing
-    made): a probe of someone else's lock file must not bring a removed one back.
+    """Hold an exclusive `flock` until the block ends.
 
-    `timeout_s=None` waits as long as it takes; a number gives up with `LockTimeout` when
-    someone else still holds it after that many seconds (0: one try), retrying every
-    `poll_s` until then. The lock is released
-    when the block ends, by an exception too, and with the process if it dies.
+    `create=False` requires an existing file, as does `read_only=True`, which opens
+    the lock without write access. A timeout raises `LockTimeout` (0 tries once).
+    `timeout_s=None` waits indefinitely.
     """
+    create = create and not read_only
     lock = Path(lock)
     if create:
         lock.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(lock, (os.O_CREAT if create else 0) | os.O_RDWR, 0o600)
+    access = os.O_RDONLY if read_only else os.O_RDWR
+    fd = os.open(lock, (os.O_CREAT if create else 0) | access, 0o600)
     try:
         if timeout_s is None:
             fcntl.flock(fd, fcntl.LOCK_EX)

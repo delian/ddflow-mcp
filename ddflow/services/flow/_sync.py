@@ -20,10 +20,13 @@ from ...infra import worktree as W
 from ...infra.log import EventLog
 from .. import completion as CM
 from .. import gates as G
+from .. import red_proof as RP
 from ..cleanup import dispose_tree
 from ..gates import failed_review as GO
 from ..gates import measured as GR
-from ._core import _state, target
+from ..gates import runner as GL
+from ..lanes.chain_writes import record_terminal
+from ._core import _state, back_merge_targets, target
 from ._cut import _sync_releases
 from ._report import Change, SyncReport
 
@@ -192,8 +195,7 @@ def _settle_merged(
         },
     )
     rep.changes.append(Change(it.id, "merged", f"into {info.base}", info.url))
-    line = F.effective_line(_state(log), it)
-    for extra in F.back_merge_targets(it, cfg, W.default_branch(repo), line):
+    for extra in back_merge_targets(repo, cfg, it, _state(log), base=info.base):
         _back_merge(repo, cfg, log, forge, it, extra, rep)
     st = _state(log)
     model = it.pr.author_model if it.pr else ""
@@ -201,10 +203,12 @@ def _settle_merged(
     # D-failed-review-gate: the same refusal `complete` applies; a merge is a fact, this is not.
     v.blockers += GO.failed_review_blockers(st, cfg, it.id, G.load_gates(repo, cfg))
     if v.may_complete:
-        log.append(
+        record_terminal(
+            log,
             "item.completed",
             it.id,
             {"sha": sha, "kind": it.kind, "forced": False, "overridden": [], "pr": info.url},
+            chain_ledger=cfg.lanes.chain_ledger,
         )
         rep.changes.append(Change(it.id, "completed", sha[:12], info.url))
     else:
@@ -493,11 +497,11 @@ def _apply(
     if not ready:
         rep.waiting.append(_waiting(it.id, info))
         return
-    if _held_for_a_person(cfg, it, info, rep):
+    proved: dict[str, str] = {}
+    if _held_back(repo, cfg, log, forge, it, info, rep, proved):
         return
     try:
-        # The target's tip BEFORE the forge merges: where a rebase's commits will start.
-        base_before = _remote_tip(repo, cfg, info.base)
+        base_before = proved["base_before"]
         forge.merge(
             info.number, strategy=cfg.worktree.merge_strategy, head_sha=info.head_sha, auto=False
         )
@@ -511,6 +515,7 @@ def _apply(
         return
     if after.state == "merged":
         rep.changes.append(Change(it.id, "merged_by_ddflow", "approved and green", after.url))
+        _report_unproved_base(repo, cfg, after, proved, rep, it.id)
         _settle_merged(repo, cfg, log, forge, _state(log).items[it.id], after, rep, base_before)
         return
     if after.queue:
@@ -521,6 +526,47 @@ def _apply(
         log.append("pr.synced", it.id, qdata)
         rep.changes.append(Change(it.id, "queued", _queue_detail(after), after.url))
     rep.waiting.append({**_waiting(it.id, after), "queued": True})
+
+
+def _base_off_proof(
+    it: Item, info: FG.PRInfo, proved: dict[str, str], base_before: str, rep: SyncReport
+) -> bool:
+    """True (the request reported waiting) when the base tip read right before the forge call
+    is not the tip the standalone proof ran on (moved, or unreadable)."""
+    tip = proved.get("tip", "")
+    if not tip or base_before == tip:
+        return False
+    row = _waiting(it.id, info)
+    why = (
+        f"{info.base} is not at {tip[:12]}, where {info.head_sha[:12]} passed standalone "
+        "(moved, or unreadable); it is run again at the next sync"
+    )
+    row["note"] = "; ".join(x for x in (row.get("note", ""), why) if x)
+    rep.waiting.append(row)
+    return True
+
+
+def _report_unproved_base(
+    repo: Path, cfg: Config, info: FG.PRInfo, proved: dict[str, str], rep: SyncReport, item: str
+) -> None:
+    """Say so when the forge landed the head on a base other than the one it was proved on.
+
+    The forge binds the head, not the base, so a commit can still reach the base between the
+    last tip read and its merge; that cannot be refused beforehand, only seen afterwards."""
+    if not proved.get("tip"):
+        return
+    W.fetch(repo, cfg.flow.remote, info.base)
+    before = _landing(repo, cfg, info, proved["tip"]).get("landed_before", "")
+    if before and before != proved["tip"]:
+        rep.changes.append(
+            Change(
+                item,
+                "red_proof_base_moved",
+                f"{info.base} moved from {proved['tip'][:12]} to {before[:12]} before the forge "
+                "merged: the head landed on a base its standalone run did not see",
+                info.url,
+            )
+        )
 
 
 def _merge_ready(cfg: Config, info: FG.PRInfo, final: str) -> bool:
@@ -562,6 +608,77 @@ def _held_for_a_person(cfg: Config, it: Item, info: FG.PRInfo, rep: SyncReport) 
     row["note"] = "; ".join(x for x in (row.get("note", ""), person.reason) if x)
     if cfg.flow.pr_bot_approvals == "signal" and person.bots:
         row["bot_approvals"] = list(person.bots)
+    rep.waiting.append(row)
+    return True
+
+
+def _held_back(
+    repo: Path,
+    cfg: Config,
+    log: EventLog,
+    forge: FG.Forge,
+    it: Item,
+    info: FG.PRInfo,
+    rep: SyncReport,
+    proved: dict[str, str],
+) -> bool:
+    """May ddflow not ask the forge to merge now: no person approved, or the base is red."""
+    if _held_for_a_person(cfg, it, info, rep) or _held_for_red(
+        repo, cfg, log, forge, it, info, rep, proved
+    ):
+        return True
+    # The last read before the forge call is also the last chance to refuse (and where a
+    # rebase's commits will start).
+    proved["base_before"] = _remote_tip(repo, cfg, info.base)
+    return _base_off_proof(it, info, proved, proved["base_before"], rep)
+
+
+def _held_for_red(
+    repo: Path,
+    cfg: Config,
+    log: EventLog,
+    forge: FG.Forge,
+    it: Item,
+    info: FG.PRInfo,
+    rep: SyncReport,
+    proved: dict[str, str] | None = None,
+) -> bool:
+    """True (and the request reported waiting, saying why) while the base is red under ``hold``
+    or the head the forge would merge has not passed standalone (``promiscuous``).
+    Asked right before ddflow's own `forge.merge`, so a newer head or newly-red base is caught."""
+    if cfg.merge.when_main_red not in ("hold", "promiscuous"):
+        return False
+    if cfg.merge.when_main_red == "promiscuous":
+        W.fetch(repo, cfg.flow.remote, it.branch)
+    reason, proof = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(log),
+        it.id,
+        base=info.base,
+        head_sha=info.head_sha,
+        tip=lambda: _remote_tip(repo, cfg, info.base),
+        keep_output=GL.run_log_writer(repo, it.id, RP.GATE_ID),
+        queued=lambda: forge.base_queued(info.base),
+    )
+    if proof is not None:
+        rep.changes.append(Change(it.id, "red_proof", proof.text(), info.url))
+    if not reason and proof is not None and proof.ok:
+        # The forge binds the head, not the base: the proof stands for the tip it ran on.
+        # Read once more right before the forge merges, so only the forge's own latency is
+        # left of the window; a base that moved is proved again at the next sync.
+        now = _remote_tip(repo, cfg, info.base)
+        if now != proof.target_sha:
+            reason = (
+                f"{info.base} moved from {proof.target_sha[:12]} (where {info.head_sha[:12]} "
+                "passed standalone) before the forge merge; it is run again at the next sync"
+            )
+    if not reason:
+        if proof is not None and proved is not None:
+            proved["tip"] = proof.target_sha
+        return False
+    row = _waiting(it.id, info)
+    row["note"] = "; ".join(x for x in (row.get("note", ""), reason) if x)
     rep.waiting.append(row)
     return True
 

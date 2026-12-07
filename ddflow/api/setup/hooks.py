@@ -237,8 +237,15 @@ def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _
     # SW-lane-hooks): a write outside the globs is refused before it happens, and an agent
     # holding no live lease is stopped. Paths are judged against the repo root, where `_mine`
     # roots the lease globs.
-    paths = CK.paths_of(p.raw)
     cfg = Config.load(repo)
+    paths = CK.paths_of(
+        p.raw,
+        cfg.locks.write_tools,
+        args=p.args,
+        tool=p.tool,
+        write_paths=plan.write_paths,
+        read_tools=plan.read_tools,
+    )
     logged = ""  # a `log`-mode refusal: noted and allowed, never a blocker
     if paths and cfg.locks.mode != "off":
         code, denial = CK.verdict(repo, agent, paths, Path(p.cwd or Path.cwd()), root=repo)
@@ -247,9 +254,9 @@ def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _
                 logged = denial
             else:
                 return _HookResult(result="denied", deny=denial, note=denial)
-    tool_input = p.raw.get("tool_input")
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if p.tool.lower() not in ("bash", "run_shell_command", "shell") or not isinstance(command, str):
+    command = p.command or CK.tool_args(p.raw).get("command")
+    shells = CK.shell_tools((*cfg.hooks.shell_tools, *plan.shell_tools))
+    if p.tool.lower() not in shells or not isinstance(command, str):
         return (
             _HookResult(result="logged", note=logged) if logged else _HookResult(result="allowed")
         )
@@ -259,13 +266,10 @@ def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _
             _HookResult(result="logged", note=logged) if logged else _HookResult(result="allowed")
         )
     if not dry_run:
-        try:
-            holds = (
-                HI.emit_deny(plan, "pre_tool", "") is not None
-            )  # only a refusal that holds is recorded
-        except Exception:
-            holds = True
-        if holds:
+        # Only a refusal that holds is recorded: a reply merely documented, or marked
+        # unverified by its descriptor, was never shown to block.
+        h = HR.get(p.harness)
+        if h is not None and HI.native_door(plan.deny_dialect, h.facts):
             try:
                 log, _who = ID.open_log(
                     repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0)
@@ -356,7 +360,7 @@ def _with_changes(
         log, who = ID.open_log(
             repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0)
         )
-        paths = CK.paths_of(p.raw)
+        paths = CK.paths_of(p.raw, cfg.locks.write_tools)
         text = HD.push(repo, log, cfg, who.id, path=str(paths[0]) if paths else "")
     except (OSError, ValueError, LookupError, TypeError, AttributeError):
         return res  # the dispatcher still answers any other failure with a skipped hook
@@ -375,6 +379,15 @@ _HOOK_HANDLERS = {
     "stop": _on_stop,
     "session_end": _on_session_end,
 }
+
+
+def refusal_exit(harness: str, data: dict[str, Any]) -> int:
+    """The process exit of one `hooks run` reply: 2 for a refusal under a dialect that refuses by
+    exit code (`[hooks] deny = "exit2"`); 0 for every other run, and for a dry run."""
+    if data.get("dry_run") or data.get("result") != "denied":
+        return 0
+    plan = HI.plan_for(harness)
+    return HI.deny_exit_code(plan) if plan is not None else 0
 
 
 def _run_hook(
@@ -410,6 +423,10 @@ def _run_hook(
                 dry_run=dry_run,
             )
         payload = HI.normalize(plan.normalizer, event, harness, stdin)
+        # A plugin harness (kilo, opencode) launches this with no `--agent`: the lane's identity
+        # is `DDFLOW_AGENT`. Resolve it once here, as every other surface does, so a handler never
+        # judges a live lease for an anonymous "" (B2c2d789546: "lane  holds no live lease").
+        agent = agent or ID.resolve(repo, Config.load(repo)).id
         res = handler(repo, agent, payload, plan, dry_run=dry_run)
         if event in _PUSH_EVENTS:
             res = _with_changes(repo, agent, event, payload, plan, res, dry_run=dry_run)

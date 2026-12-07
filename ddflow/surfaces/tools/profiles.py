@@ -1,9 +1,9 @@
 """MCP tool profiles: which tools `tools/list` advertises (MTD-profiles, Ddcde0f5b95).
 
-The default is the ``lean`` core: the 9 hot single tools plus the seven families a daily loop
-needs, the rules family included (16 tools). ``families`` (all 15 families, 24 tools) and ``hot+families`` (the 21 most
-called direct tools plus the families, 36) are opt-in, chosen by `[mcp].tools` or by the client
-table. A profile hides schemas and never tools: every tool, every family action and every old
+The default is the ``lean`` core: the 9 hot single tools, the seven families a daily loop needs
+(rules among them) and the companion check as a direct tool (17 tools). ``families`` (all 15
+families, 24 tools) and ``hot+families`` (the 21 most called direct tools plus the families, 36)
+are opt-in, chosen by `[mcp].tools` or by the client table. A profile hides schemas and never tools: every tool, every family action and every old
 name stays callable, and `listChanged` stays false. The flat tiers (`core`, `standard`, `all`)
 are `tiers.py`, unchanged.
 """
@@ -24,6 +24,11 @@ DEFAULT_PROFILE = "lean"
 
 #: `rule` is here because the charter tells every agent to read any rule in full through it (D-rules-charter).
 _LEAN_FAMILIES = ("gate", "bug", "session", "task", "view", "memory", "rule")
+
+#: Family members `lean` also lists under their own names. The charter tells every agent to check the
+#: companions at its first connection and `lean` leaves their family (reviewers) out for the byte
+#: budget. NOT a hot single: the hot singles are the 9 of D-mcp-tool-families, in every profile.
+_LEAN_DIRECT = ("ddflow_companions",)
 
 #: The most-called direct tools `hot+families` adds beside the 9 hot singles (research section 2).
 _HOT_EXTRA = (
@@ -48,7 +53,7 @@ def direct_tools(profile: str) -> tuple[str, ...]:
     """The tools of `TOOLS` this profile lists under their own names."""
     if profile == "hot+families":
         return (*HOT_SINGLES, *("ddflow_" + n for n in _HOT_EXTRA))
-    return HOT_SINGLES
+    return (*HOT_SINGLES, *_LEAN_DIRECT) if profile == "lean" else HOT_SINGLES
 
 
 def family_tools(profile: str) -> tuple[str, ...]:

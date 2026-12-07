@@ -1,4 +1,4 @@
-"""MTD-profiles: the lean core (16 tools) is the default `tools/list`; the wide families (24),
+"""MTD-profiles: the lean core (17 tools) is the default `tools/list`; the wide families (24),
 hot+families (36) and the flat tiers are opt-in by `[mcp].tools` or the client table. Routing is
 unchanged: whatever is advertised, every family and every old name stays callable
 (Ddcde0f5b95, D-mcp-tool-families)."""
@@ -44,9 +44,18 @@ def _bytes(tools):
 
 def test_the_profiles_and_their_counts():
     assert P.PROFILES == ("lean", "families", "hot+families")
-    assert len(P.advertised_names("lean")) == 16
+    assert len(P.advertised_names("lean")) == 17
     assert len(P.advertised_names("families")) == 24
     assert len(P.advertised_names("hot+families")) == 36
+
+
+def test_companions_is_listed_by_lean_without_being_a_tenth_hot_single():
+    """D-mcp-tool-families: 9 hot singles, 24 tools on `families`. The startup companion check is
+    still listed to a default client."""
+    assert len(F.HOT_SINGLES) == 9 and "ddflow_companions" not in F.HOT_SINGLES
+    assert "ddflow_companions" in P.advertised_names("lean")
+    assert "ddflow_companions" not in P.advertised_names("families")
+    assert F.placement("ddflow_companions") == ("ddflow_reviewers", "companions")
 
 
 def test_the_default_is_the_lean_core(repo, monkeypatch):
@@ -54,18 +63,18 @@ def test_the_default_is_the_lean_core(repo, monkeypatch):
     srv, tools = _listed(repo)
     assert srv.tier == "lean"
     names = _names(tools)
-    assert len(names) == 16
+    assert len(names) == 17
     assert HOT <= set(names)
     assert {"ddflow_gate", "ddflow_bug", "ddflow_session", "ddflow_task", "ddflow_view"} <= set(
         names
     )
     assert "ddflow_memory" in names
-    # 36_000 (raised, B92ab2d8f54): the lean core (16 tools) now serializes to 34,935 bytes.
+    # The lean core includes companion verification and stays below the 36 KB budget.
     assert _bytes(tools) < 36_000
 
 
 @pytest.mark.parametrize(
-    ("profile", "count"), [("lean", 16), ("families", 24), ("hot+families", 36)]
+    ("profile", "count"), [("lean", 17), ("families", 24), ("hot+families", 36)]
 )
 def test_each_profile_lists_its_tools_by_env(repo, monkeypatch, profile, count):
     monkeypatch.setenv("DDFLOW_MCP_TOOLS", profile)
@@ -106,10 +115,10 @@ def test_a_client_table_entry_picks_the_profile_for_auto_but_an_explicit_knob_wi
     _srv, tools = _listed(repo, clientInfo={"name": "Hosty", "version": "1"})
     assert len(tools) == 24
     _srv, tools = _listed(repo, clientInfo={"name": "other", "version": "1"})
-    assert len(tools) == 16
+    assert len(tools) == 17
     monkeypatch.setenv("DDFLOW_MCP_TOOLS", "lean")
     _srv, tools = _listed(repo, clientInfo={"name": "hosty", "version": "1"})
-    assert len(tools) == 16
+    assert len(tools) == 17
 
 
 def test_the_shipped_client_table_names_only_known_profiles():
@@ -160,7 +169,7 @@ def test_a_directly_listed_tool_on_hot_plus_families_is_not_noted(repo, monkeypa
 
 def test_the_tier_note_names_the_profile_and_how_to_widen_it():
     note = P.profile_note("lean")
-    assert "`lean`" in note and "16" in note and "families" in note and "callable" in note
+    assert "`lean`" in note and "17" in note and "families" in note and "callable" in note
     assert "`families`" in P.profile_note("families") and "24" in P.profile_note("families")
 
 
@@ -174,7 +183,7 @@ def test_listchanged_stays_false(repo):
 def test_a_profile_is_read_whatever_its_case_or_padding(spelled, repo, monkeypatch):
     monkeypatch.setenv("DDFLOW_MCP_TOOLS", spelled)
     srv, tools = _listed(repo)
-    assert srv.tier == "lean" and len(tools) == 16
+    assert srv.tier == "lean" and len(tools) == 17
     assert "`lean`" in P.profile_note(P.settle(spelled))
 
 

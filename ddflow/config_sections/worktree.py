@@ -17,6 +17,10 @@ def _behind_ignore_globs_problem(v: object) -> str:
     return "" if ok else "a list of non-empty path/glob strings"
 
 
+#: The longest a bounded wait may be configured (a day): never inf, never unbounded.
+MAX_WAIT_S = 86400
+
+
 @declare("worktree")
 @dataclass
 class WorktreeConfig:
@@ -64,6 +68,15 @@ class WorktreeConfig:
             ""
             if isinstance(v, int) and not isinstance(v, bool) and v >= 0
             else "must be an integer >= 0"
+        ),
+    )
+    removal_wait_s: float = knob(
+        600.0,
+        doc="How long a claim waits for the removal of the very worktree it would bind (`dispose_tree` removes a tree without holding the event log's append lock, under a per-tree reservation) before it stops with a message to retry. Bounded on purpose; a removal of a large tree can take minutes.",
+        check=lambda v: (
+            ""
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= MAX_WAIT_S
+            else "must be a number from 0 to 86400 (a bounded wait: never inf or nan)"
         ),
     )
     sweep_interval_s: int = knob(
@@ -132,7 +145,7 @@ class WorktreeConfig:
     )
     local_files: list[str] = knob(
         factory=list,
-        doc="Git-IGNORED, machine-local files (repo-relative paths) copied from the primary checkout into every worktree a claim binds -- one it creates, the harness tree it adopts, or the item's own tree on a re-claim -- a tool config that must not be committed but is read from each checkout, like .roborev.toml. Never overwrites a file already in the worktree, and never copies a path git tracks (that one arrives with the checkout). A copy that fails is skipped, not raised.",
+        doc="Git-IGNORED, machine-local files (repo-relative paths) copied from the primary checkout into every worktree a claim binds -- one it creates, the harness tree it adopts, or the item's own tree on a re-claim -- a tool config that must not be committed but is read from each checkout, like .roborev.toml. A copy ddflow made and nobody edited follows a later change to the primary's file (at every claim and before every gate run), so fixing a tool config reaches every live worktree; a file edited in the worktree, or not copied by ddflow, is never overwritten (a kept copy that differs from the primary's is named in the gate's evidence, `local_files_differ`). Never copies a path git tracks (that one arrives with the checkout). A copy that fails is skipped, not raised.",
     )
     behind_ignore_globs: list[str] = knob(
         factory=lambda: [".ddflow/"],

@@ -9,6 +9,8 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from ...adapters.clock import DEFAULT as CLOCK
+from ...core.redact import mask_secrets
+from ...core.redact_errors import PatternError
 from .engine import (
     DID_NOT_CONVERGE,
     TRUNCATED,
@@ -70,6 +72,7 @@ def _race(
     on_tick: Callable[[list[int]], None] | None = None,
     tick_s: float = 0,
     tree: Path | None = None,
+    secret_patterns: tuple[str, ...] = (),
 ) -> list[tuple[str, str]]:
     """(content, error) for every chunk: chunks in parallel, ``rev.hedge`` copies each.
 
@@ -104,7 +107,16 @@ def _race(
         remaining = rev.total_budget_s - (CLOCK.wall() - started)
         if remaining <= 0:
             return "", f"total budget {rev.total_budget_s}s exhausted before it started"
-        return _bounded(rev, system, users[i], min(rev.timeout_s, remaining), tokens[(i, c)], tree)
+        content, error = _bounded(
+            rev, system, users[i], min(rev.timeout_s, remaining), tokens[(i, c)], tree
+        )
+        if error and secret_patterns:
+            # HTTP providers and command wrappers can both echo credentials in errors.
+            try:
+                error, _count = mask_secrets(error, secret_patterns)
+            except PatternError:
+                error = "Reviewer error hidden because a session redaction pattern is invalid"
+        return content, error
 
     order = [(i, c) for c in range(hedge) for i in range(n)]
     with ThreadPoolExecutor(max_workers=min(cap, len(order))) as pool, _cancel_on_error(tokens):

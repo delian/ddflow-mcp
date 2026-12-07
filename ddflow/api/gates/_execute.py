@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shlex
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -10,6 +9,7 @@ from typing import Any
 
 from ...core import clock
 from ...core import outcome as O
+from ...core.model import fold
 from ...infra import worktree as W
 from ...services import flakes as FK
 from ...services import gates as G
@@ -18,6 +18,8 @@ from ...services import testselect as TS
 from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
 from ...services.gates.reviewers import run_watching_git
+from ...services.gates.suite_shape import _runs_nested_ci
+from .. import tmp_scope
 from .._base import _load
 from ..gate_baseline import apply as baseline_apply
 from ..gate_baseline_notice import notify as notify_auto
@@ -35,13 +37,8 @@ def _lease_keeper(log, cfg, it) -> Callable[[], None] | None:
     return LK.keeper(log, cfg, it)
 
 
-def _fail_fast(command: str) -> bool:
-    """Whether a test command stops at its first failure (`-x`, `--exitfirst`, `--maxfail`)."""
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        return True  # cannot tell: do not read a missing failure line as a pass
-    return any(t in ("-x", "--exitfirst") or t.startswith("--maxfail") for t in tokens)
+#: One reading of "stops at its first failure" for every gate path (`-x`, clusters, `--maxfail`).
+_fail_fast = TS.fail_fast
 
 
 def _note_logged(ev: dict[str, Any], n: int | None) -> None:
@@ -81,7 +78,7 @@ def _rerun_failed_tests(repo, cfg, it, gate, gdef, cwd, ev, rerun) -> None:
         ev["rerun"] = {
             "outcome": "not run",
             "note": "no failing test id was read from the output" if not ids
-            else "the gate's command does not run pytest, so the failed tests cannot be run alone",
+            else "the gate's command is not read by a test runner ([test_runner]), so the failed tests cannot be run alone",
         }  # fmt: skip
         return
     outcome, rev = rerun(replace(gdef, command=cmd))
@@ -211,6 +208,84 @@ def _superseded_run(
     return ""
 
 
+def _refresh_local_files(repo, cfg, cwd) -> list[str]:
+    """Bring the tree's `[worktree].local_files` up to the primary's before a gate reads them
+    (Bd0832afb04: a fixed .roborev.toml never reached live trees, so the standards gate kept
+    running the dead route). Only an unedited copy ddflow made is refreshed; the names of
+    copies that differ and were kept (edited, or with no copy record) are returned, for the
+    evidence."""
+    names = list(cfg.worktree.local_files or [])
+    if not names or Path(cwd).resolve() == Path(repo).resolve():
+        return []
+    report = W.copy_local_files_report(Path(repo), Path(cwd), names)
+    kept = (W.SKIP_EDITED, W.SKIP_DIFFERS, W.SKIP_FAILED)  # a failed refresh left the old copy
+    return sorted(n for n, why in report.items() if why in kept and (Path(cwd) / n).exists())
+
+
+def _nested_ci_caller_env(gdef, agent: str, caller: str) -> dict[str, str] | None:
+    """The resolved no-flag caller for a nested CLI, unless its gate pins an identity."""
+    if agent or "DDFLOW_AGENT" in gdef.env or not _runs_nested_ci(gdef.command):
+        return None
+    return {"DDFLOW_AGENT": caller}
+
+
+def _record_interrupted_ci(log, cfg, repo, it, ev, reason, *, gates, forced):
+    """Record a queued cancellation or keep the latest same-tree CI verdict."""
+    started = ev.get("started_tree_sha")
+    lines = [line for line in str(ev.get("tail", "")).splitlines() if line.strip()]
+    if not started or ev.get("ci_run") or not lines:
+        return None
+    if lines[-1].strip() != "CI was interrupted before a verdict":
+        return None
+
+    def choose():
+        current = fold(log.read_all(), strict=False).items.get(it.id)
+        prior = current.gates.get("ci") if current is not None else None
+        if prior is None or prior.outcome not in ("passed", "failed", "partial"):
+            return None
+        evidence = dict(prior.evidence or {})
+        if evidence.get("tree_sha") != started:
+            return None
+        note = {"at": clock.now_iso(), "reason": "CI refresh was interrupted before a verdict"}
+        evidence["interrupted_refreshes"] = [*(evidence.get("interrupted_refreshes") or []), note]
+        return current, prior.outcome, prior.reason, evidence
+
+    try:
+        # Choose and record against the same event snapshot. A newer verdict on
+        # this tree may have been recorded while the refresh was queued.
+        with log.decide_then_append(choose) as kept:
+            current, outcome, saved_reason, evidence = kept or (it, "unavailable", reason, ev)
+            R.record_measured(
+                log, cfg, repo, current, "ci", outcome, reason=saved_reason,
+                evidence=evidence, gates=gates, forced=forced,
+            )  # fmt: skip
+    except TimeoutError:
+        # When there is no verdict worth keeping, let the normal lock-timeout
+        # path retry recording unavailable. Otherwise that retry would replace
+        # the same-tree verdict we meant to preserve.
+        kept = choose()
+        if kept is None:
+            raise
+        return O.nothing(
+            "gate.run",
+            "CI refresh cancelled before a verdict; the interruption note could not be confirmed",
+            gate="ci",
+            outcome=kept[1],
+            evidence=ev,
+            id=it.id,
+        )
+    if kept is None:
+        return "unavailable", ev, reason
+    return O.nothing(
+        "gate.run",
+        "CI refresh cancelled before a verdict; the earlier verdict stands",
+        gate="ci",
+        outcome=outcome,
+        evidence=ev,
+        id=it.id,
+    )
+
+
 def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     log,
     cfg,
@@ -232,41 +307,49 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     """The started run: the command, its flake accounting and its recorded outcome.
     ``(outcome, evidence, reason)``, or the refusal when the run was superseded."""
     keeper = _lease_keeper(log, cfg, it)
-    result, ev = run_watching_git(
-        gdef,
-        cwd,
-        lambda: G.run_command_gate(
-            gdef,
-            cwd,
+    edited = _refresh_local_files(repo, cfg, cwd)
+    caller = agent or (it.lease.holder if it.lease is not None else log.agent_id)
+
+    def run_resolved(g, where=None, keep_output=None):
+        return G.run_command_gate(
+            g,
+            where or cwd,
             on_tick=keeper,
             tick_s=max(1, cfg.lease.heartbeat_s) if keeper else 0,
-            keep_output=G.run_log_writer(repo, item, gate),
+            keep_output=keep_output,
             log_host=log.agent_id,
+            nested_caller=caller,
             cfg=cfg,
-        ),
-    )
+            env=_nested_ci_caller_env(g, agent, caller),
+        )
+
+    with tmp_scope.scope_for(repo, caller):
+        result, ev = run_watching_git(
+            gdef,
+            cwd,
+            lambda: run_resolved(gdef, keep_output=G.run_log_writer(repo, item, gate)),
+        )
     if scope is not None:
         ev.update(scope.evidence())
+    if edited:  # the run read a tool config that no longer matches the primary's
+        ev["local_files_differ"] = edited
     ev["started_tree_sha"] = started_on
     ev.update(KF.child_kill_evidence(cfg, ev))
     stale = _superseded_run(repo, agent, item, gate, started_on, started_at, cwd, result, ev)
     if stale:
         return O.refused("gate.run", stale, id=item, gate=gate, outcome="", evidence=ev)
 
-    def rerun(g, where=None):
-        return G.run_command_gate(
-            g,
-            where or cwd,
-            on_tick=keeper,
-            tick_s=max(1, cfg.lease.heartbeat_s) if keeper else 0,
-            cfg=cfg,
-        )
-
-    _account_flakes(repo, cfg, it, gate, gdef, cwd, result, ev, rerun, rerun_failed)
+    _account_flakes(repo, cfg, it, gate, gdef, cwd, result, ev, run_resolved, rerun_failed)
     result, red = baseline_apply(
-        repo, cfg, agent, it, gate, gdef, result, ev, rerun, _fail_fast(gdef.command), cwd
+        repo, cfg, agent, it, gate, gdef, result, ev, run_resolved, _fail_fast(gdef.command), cwd
     )
     reason = red or _failure_reason(gdef, result, ev)
+    if gate == "ci" and result == "unavailable":
+        cancelled = _record_interrupted_ci(
+            log, cfg, repo, it, ev, reason, gates=gates, forced=forced
+        )
+        if cancelled is not None:
+            return cancelled
     # Unmeasured here: `run_command_gate` measured the tree the command ran on.
     measured = (log, cfg, repo, it, gate, result)  # what `record_measured` is told first
     R.record_measured(*measured, evidence=ev, reason=reason, gates=gates, forced=forced)

@@ -27,7 +27,7 @@ from ._decls import (
 from ._errors import InvalidValue
 from ._packaged import apply_packaged
 from ._tree import _is_code_tree
-from ._warn import _warn_dropped, _warn_unknown
+from ._warn import _dropped_list_entries, _warn_dropped, _warn_unknown
 
 
 # Judged across sections, so it lives with `Config` rather than in `[schedule]`'s module.
@@ -98,23 +98,6 @@ def _merge_layer(key: str, below: Any, value: Any) -> Any:
     elif key == ORDER_PIN and isinstance(value, list):
         value = merge_pin(list(below), value)
     return _merge_budget_table(key, below, value)
-
-
-def _dropped_list_entries(below: Any, value: Any) -> list[Any] | None:
-    """Entries ``value`` (a later layer's list) dropped that ``below`` (the accumulated,
-    higher layer's list) held: the entries whose set the lower layer replaced out of
-    existence (D-config-layer-order: lists replace). ``None`` when there is no list
-    replacement or nothing was dropped. Duplicates are dropped (``==``-based, so the
-    elements need not be hashable, and they are not always strings: `docs.extract` is
-    `list[dict]`)."""
-    if not isinstance(below, list) or not isinstance(value, list) or not below:
-        return None
-    dropped: list[Any] = []
-    for entry in below:
-        if entry in dropped or entry in value:
-            continue
-        dropped.append(entry)
-    return dropped or None
 
 
 def _operator_only_refusal(sec: str, knob: str, key: str) -> str:
@@ -274,7 +257,13 @@ class Config(_SectionFields):
             self.origins[sec] = f"{path}:{line}"
 
     @classmethod
-    def check(cls, data: dict[str, Any], *, written: Iterable[str] | None = None) -> None:
+    def check(
+        cls,
+        data: dict[str, Any],
+        *,
+        written: Iterable[str] | None = None,
+        layer: str = "check",
+    ) -> None:
         """Would this TOML load? Raises `ValueError` naming the first thing wrong.
 
         The semantic half of validation, which the write paths did not have. They
@@ -289,7 +278,9 @@ class Config(_SectionFields):
         and is judged as `load` judges a file that may be newer than this code: a section,
         knob or enum value this version does not know passes through (the writer leaves it
         byte-identical), and a checked list's unknown member is ignored (D-compat 2). Without
-        ``written`` every key counts as written.
+        ``written`` every key counts as written. ``layer`` (``"file"`` or ``"local"``, or
+        ``"check"`` when layer-agnostic) lets writes to the committed ``file`` layer refuse
+        ``operator_only`` knobs just as `load` does (Bd20ccd8a08).
 
         Applied to a throwaway instance so a rejected fragment cannot leave a
         half-updated Config behind.
@@ -297,7 +288,7 @@ class Config(_SectionFields):
         if isinstance(written, str):  # one key, not its characters
             written = (written,)
         wrote = None if written is None else frozenset(written)
-        cls()._apply(data, "check", written=wrote)
+        cls()._apply(data, "check", written=wrote, layer=layer)
 
     def _sections(self) -> list[str]:
         return [f.name for f in fields(self) if f.name not in _NOT_SECTIONS]
@@ -323,6 +314,7 @@ class Config(_SectionFields):
         *,
         lenient: bool | None = None,
         written: frozenset[str] | None = None,
+        layer: str = "",
     ) -> None:
         # A key a config FILE carries that this code does not know is recorded and
         # skipped, never fatal. Several checkouts of one repository run different
@@ -385,7 +377,7 @@ class Config(_SectionFields):
                     continue
                 if knob not in known:
                     raise ValueError(f"unknown knob '{sec}.{knob}'. Known: {sorted(known)}")
-                self._apply_knob(sec, knob, raw, source, soft(key))
+                self._apply_knob(sec, knob, raw, source, soft(key), layer=layer)
 
     def _take_format(self, data: dict[str, Any], source: str, lenient: bool) -> dict[str, Any]:
         """``data`` without its top-level `format = N`, which is not a section. A file layer
@@ -405,14 +397,16 @@ class Config(_SectionFields):
             self.file_format = max(self.file_format, raw)
         return {k: v for k, v in data.items() if k != "format"}
 
-    def _apply_knob(self, sec: str, knob: str, raw: Any, source: str, lenient: bool) -> None:
+    def _apply_knob(
+        self, sec: str, knob: str, raw: Any, source: str, lenient: bool, *, layer: str = ""
+    ) -> None:
         """Coerce, check and set one KNOWN knob from ``source``; ``lenient`` says a value
         this code does not know is tolerated (a file layer, or a key being kept as found)."""
         target = getattr(self, sec)
         key = f"{sec}.{knob}"
         typ = next(f.type for f in fields(target) if f.name == knob)
         value = _coerce_layer_knob(sec, knob, raw, typ, lenient, source)
-        if key in _OPERATOR_ONLY and source == "file":
+        if key in _OPERATOR_ONLY and (source == "file" or layer == "file"):
             if why := _operator_only_refusal(sec, knob, key):
                 raise InvalidValue(why)
         written = value  # what THIS layer says, before any merge: what a note names

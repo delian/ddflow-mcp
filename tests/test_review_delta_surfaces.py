@@ -174,11 +174,22 @@ def test_a_clean_delta_does_not_clear_findings_nobody_triaged(repo, tmp_path):
     assert held.data["outcome"] == "failed", held.data
     assert "no triage verdict" in held.data["text"]
     assert (
-        api.triage(repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="p").exit == OK
+        api.triage(
+            repo, "T1", gate="critic", finding=1, verdict="confirmed", probe="`pytest -k probe`: p"
+        ).exit
+        == OK
     )
     _fix(repo, "h.py")
     out = _review(repo)
     assert out.data["outcome"] == "passed", out.data
+
+
+def test_delta_settlement_engine_has_one_implementation_behind_the_legacy_api():
+    """B14ffa0c34a compatibility: old imports share the engine, without reintroducing its cycle."""
+    from ddflow.api.review import triaging, triaging_settle
+
+    assert triaging._unchanged_delta is triaging_settle._unchanged_delta
+    assert triaging._unchanged_delta.__module__ == "ddflow.api.review.triaging_settle"
 
 
 def test_an_unchanged_delta_after_settled_triage_passes_the_gate_and_counts_no_round(
@@ -195,7 +206,17 @@ def test_an_unchanged_delta_after_settled_triage_passes_the_gate_and_counts_no_r
     held = _review(repo)
     assert held.data["outcome"] == "failed" and _ev(repo)["delta_rounds"] == 1, held.data
     calls = _calls(seen)
-    assert api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="p").exit == OK
+    assert (
+        api.triage(
+            repo,
+            "T1",
+            gate="critic",
+            finding=1,
+            verdict="refuted",
+            probe="`pytest -k probe` ran it: p",
+        ).exit
+        == OK
+    )
     out = _review(repo)  # unchanged since the reviewed head, every finding settled
     assert _calls(seen) == calls, "no reviewer ran for an unchanged tree"
     assert out.exit == OK, out.reason
@@ -241,8 +262,28 @@ def test_a_failed_delta_that_is_not_the_hold_is_never_released(repo, tmp_path):
     )  # finding #2 (HIGH), the delta's own: failed, NOT held
     held = _review(repo)
     assert held.data["outcome"] == "failed" and "held_pass" not in _ev(repo), held.data
-    assert api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="p").exit == OK
-    assert api.triage(repo, "T1", gate="critic", finding=2, verdict="refuted", probe="p").exit == OK
+    assert (
+        api.triage(
+            repo,
+            "T1",
+            gate="critic",
+            finding=1,
+            verdict="refuted",
+            probe="`pytest -k probe` ran it: p",
+        ).exit
+        == OK
+    )
+    assert (
+        api.triage(
+            repo,
+            "T1",
+            gate="critic",
+            finding=2,
+            verdict="refuted",
+            probe="`pytest -k probe` ran it: p",
+        ).exit
+        == OK
+    )
     out = _review(repo)  # unchanged since the reviewed head; nothing held a clean pass
     assert out.exit == REFUSED and "stays failed" in out.reason, out.reason
     assert _ev(repo)["delta_rounds"] == 1
@@ -274,7 +315,17 @@ def test_a_held_record_from_before_the_marker_releases_by_shape(repo, tmp_path):
             "evidence": {k: v for k, v in ev.items() if k != "held_pass"},
         },
     )
-    assert api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="p").exit == OK
+    assert (
+        api.triage(
+            repo,
+            "T1",
+            gate="critic",
+            finding=1,
+            verdict="refuted",
+            probe="`pytest -k probe` ran it: p",
+        ).exit
+        == OK
+    )
     out = _review(repo)  # unchanged: the shape releases without the marker
     assert out.exit == OK, out.reason
     assert "passed ON REFUTATION" in out.data["text"], out.data["text"]
