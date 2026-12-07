@@ -15,7 +15,7 @@ session and the project.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 MODES = ("auto", "ask", "off")
 #: How a harness's own loop flag (Claude Code's `stop_hook_active`) is read: ``honor`` stops at
@@ -38,6 +38,11 @@ class Inputs:
     loop_guard: str = "honor"
     off_phrase: str = "continue off"  #: what the operator says to turn it off for the session
     on_phrase: str = "continue on"  #: ... and back on (it also unparks)
+    #: The one item a ddflow-launched (managed) lane is scoped to ("" = not a managed lane: a
+    #: user-run session keeps the plain behaviour). Such a lane is never offered other items.
+    scope: str = ""
+    blocked: str = ""  #: a managed lane's recorded blocker (paused, blocked, parked, done), or ""
+    final_sent: bool = False  #: the one final stop-and-report message was already sent
 
 
 @dataclass(frozen=True)
@@ -46,6 +51,7 @@ class Decision:
     reason: str
     prompt: str = ""
     item: str = ""  #: the READY item this offers (empty: held work, or no offer)
+    final: bool = False  #: the one last stop-and-report message to a lane with a recorded blocker
 
     @property
     def forced(self) -> bool:
@@ -97,12 +103,39 @@ def _prompt(inp: Inputs) -> tuple[str, str]:
     return "", ""
 
 
+def _scoped(inp: Inputs) -> Decision:
+    """A managed lane: only its own item, never the queue's other ready work (B15de17e5f4). A
+    recorded blocker (or a finished item) ends the offers after ONE final message that tells the
+    lane to stop and report, so the blocker stays visible to the controller, no silent limbo."""
+    if inp.blocked:
+        if inp.final_sent:
+            return Decision(
+                STOP,
+                f"{inp.scope} has a recorded blocker ({inp.blocked}); the lane was told to stop",
+            )
+        text = (
+            f"{inp.scope} has a recorded blocker ({inp.blocked}). Stop now: report the blocker "
+            f"in your final answer and do not claim or start any other item."
+        )
+        return Decision(CONTINUE, f"{inp.scope} is {inp.blocked}", text, final=True)
+    if inp.held:
+        reason, prompt = _prompt(replace(inp, ready=()))
+        return Decision(
+            NOTE if inp.mode == "ask" else CONTINUE, reason, f"{prompt} {off_hint(inp)}"
+        )
+    return Decision(
+        STOP, f"{inp.scope} is not held by this lane and a lane is never offered other items"
+    )
+
+
 def decide(inp: Inputs) -> Decision:
     """Stop, continue or note. Pure: the same inputs always give the same answer."""
     if inp.mode not in MODES:
         return Decision(STOP, f"unknown continuation mode {inp.mode!r}")
     if why := _limit(inp):
         return Decision(STOP, why)
+    if inp.scope:
+        return _scoped(inp)
     reason, prompt = _prompt(inp)
     if not prompt:
         if inp.parked:

@@ -1,0 +1,122 @@
+"""B15de17e5f4: a managed lane is scoped to its one item; a recorded blocker ends the offers.
+
+A lane ddflow launched (its `lane.launched` audit note names the agent and item) is never offered
+other ready items by the continuation; once its item has a recorded blocker (a pause, a block, a
+park) or is finished it gets ONE final "stop and report" message and then nothing. A session with
+no launch record (a user-run agent, HYB-coresident-user-agent) keeps the plain behaviour.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_continuation import (  # noqa: F401
+    AGENT,
+    _hook,
+    _stop,
+    proj,
+)
+
+from ddflow.core import continuation as C
+from ddflow.core.events import Event
+from ddflow.services import continuation as CS
+
+
+def _launch(repo: Path, item: str, agent: str = AGENT) -> None:
+    from ddflow.infra.log import EventLog
+
+    EventLog(repo, "control").append(
+        "session.note",
+        item,
+        {
+            "text": "lane.launched " + json.dumps({"agent": agent, "template": "t"}),
+            "item": item,
+            "source": "lane-launch",
+        },
+    )
+
+
+def _pause(repo: Path, item: str, agent: str = AGENT) -> None:
+    from ddflow.infra.log import EventLog
+
+    EventLog(repo, agent).append(
+        "item.paused", item, {"holder": agent, "note": "blocked: cannot reach the worktree"}
+    )
+
+
+# --- the pure decision ---------------------------------------------------------------------------
+
+
+def test_a_scoped_lane_is_never_offered_ready_work():
+    d = C.decide(C.Inputs(mode="auto", scope="X-1", ready=("Y-1",)))
+    assert d.action == C.STOP and "Y-1" not in d.prompt
+
+
+def test_a_scoped_lane_with_a_blocker_gets_one_final_message_then_none():
+    first = C.decide(C.Inputs(mode="auto", scope="X-1", blocked="paused", ready=("Y-1",)))
+    assert first.action == C.CONTINUE and first.final and "Y-1" not in first.prompt
+    assert "stop" in first.prompt.lower() and "X-1" in first.prompt
+    again = C.decide(
+        C.Inputs(mode="auto", scope="X-1", blocked="paused", final_sent=True, ready=("Y-1",))
+    )
+    assert again.action == C.STOP and "blocker" in again.reason
+
+
+def test_a_scoped_lane_still_continues_its_own_held_item():
+    d = C.decide(C.Inputs(mode="auto", scope="X-1", held=("X-1",), ready=("Y-1",)))
+    assert d.action == C.CONTINUE and "Continue X-1" in d.prompt
+
+
+# --- through the hook --------------------------------------------------------------------------
+
+
+def test_the_lane_is_found_from_its_launch_record(proj):  # noqa: F811
+    _launch(proj, "X-1")
+    from ddflow.core.model import fold
+    from ddflow.infra.log import EventLog
+
+    events = EventLog(proj, "r").read_all()
+    assert CS.lane_scope(events, AGENT) == ("X-1", "")
+    assert CS.lane_scope(events, "someone-else") == ("", "")
+    _pause(proj, "X-1")
+    assert CS.lane_scope(EventLog(proj, "r").read_all(), AGENT) == ("X-1", "paused")
+    assert fold(events, strict=False) is not None
+
+
+def test_a_lane_with_a_recorded_blocker_is_not_reprompted_with_other_items(proj):  # noqa: F811
+    from _cli_helpers import run_cli
+
+    run_cli(proj, "task", "add", "Y-1", "--title", "more", "--globs", "src/y/*.py")
+    run_cli(proj, "task", "add", "Z-1", "--title", "more", "--globs", "src/z/*.py")
+    _launch(proj, "X-1")
+    _pause(proj, "X-1")
+    seen = []
+    for _ in range(6):
+        seen.append(_stop(proj))
+    blob = json.dumps(seen)
+    assert "Y-1" not in blob and "Z-1" not in blob and "claim X-1" not in blob, seen
+    finals = [s for s in seen if s.get("decision") == "block"]
+    assert len(finals) == 1, seen  # exactly one final stop-and-report message
+
+
+def test_a_user_run_session_without_a_launch_record_keeps_offering(proj):  # noqa: F811
+    first = _stop(proj)
+    assert first.get("decision") == "block" and "claim X-1" in first["reason"]
+
+
+def test_event_helper_ignores_other_agents_blockers():
+    evs = [
+        Event(
+            "session.note", "X-1", {"text": 'lane.launched {"agent": "a"}', "source": "lane-launch"}
+        ),
+        Event("item.paused", "X-1", {"holder": "b"}, agent="b"),
+    ]
+    assert CS.lane_scope(evs, "a") == ("X-1", "")
+
+
+pytestmark = pytest.mark.filterwarnings("ignore")

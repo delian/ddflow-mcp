@@ -44,6 +44,7 @@ class SessionState:
     #: ready item -> times offered to this session; at `max_reoffers` it is parked. Kept across
     #: the operator's prompts (they reset `count`), dropped when the item leaves the ready set.
     offers: dict[str, int] = field(default_factory=dict)
+    final: bool = False  #: the managed lane's one final stop-and-report message was sent
 
 
 def _path(repo: Path, sid: str) -> Path:
@@ -70,13 +71,18 @@ def load_state(repo: Path, sid: str) -> SessionState:
             for k, v in (offers if isinstance(offers, dict) else {}).items()
             if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0
         },
+        final=got.get("final") is True,
     )
 
 
 def save_state(repo: Path, sid: str, st: SessionState) -> None:
     path = _path(repo, sid)
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(path, json.dumps({"count": st.count, "mode": st.mode, "offers": st.offers}) + "\n")
+    atomic_write(
+        path,
+        json.dumps({"count": st.count, "mode": st.mode, "offers": st.offers, "final": st.final})
+        + "\n",
+    )
 
 
 def _norm(text: str) -> str:
@@ -109,13 +115,57 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
         note = f"continuation for this session follows the configuration again (mode {now})"
     offers = {} if said == on_p and said != off_p else st.offers  # the on phrase unparks too
     if st.count or mode != st.mode or st.broken or offers != st.offers:
-        save_state(repo, sid, SessionState(0, mode, offers=offers))
+        save_state(
+            repo, sid, SessionState(0, mode, offers=offers, final=st.final and not said == on_p)
+        )
     return note
 
 
 def mode_for(cfg: Config, harness: str, session: SessionState) -> str:
     """Session over harness over project."""
     return session.mode or cfg.continuation.harness_modes.get(harness) or cfg.continuation.mode
+
+
+#: The recorded states that end a managed lane's work on its item: a pause, a block, a park (the
+#: lane's own blocker records) or the item's end.
+_BLOCKERS = {"item.paused": "paused", "item.blocked": "blocked", "lane.parked": "parked"}
+_ENDED = {"item.completed": "completed", "item.abandoned": "abandoned"}
+
+
+def lane_scope(events: Sequence[Event], agent: str) -> tuple[str, str]:
+    """(the item a ddflow-launched lane ``agent`` is scoped to, its recorded blocker), both "" for
+    an agent ddflow did not launch (a user-run session). The launch record is the `lane.launched`
+    audit note the launcher writes; the blocker is the newest pause/block/park record of that item
+    after the launch, or "completed" once the item has ended."""
+    scope, at = "", -1
+    for i, ev in enumerate(events):
+        if ev.kind != "session.note" or ev.data.get("source") != "lane-launch":
+            continue
+        text = str(ev.data.get("text") or "")
+        if not text.startswith("lane.launched "):
+            continue
+        try:
+            who = json.loads(text[len("lane.launched ") :]).get("agent")
+        except (ValueError, AttributeError):
+            continue
+        if who == agent:
+            scope, at = str(ev.data.get("item") or ev.subject or ""), i
+    if not scope:
+        return "", ""
+    blocked = ""
+    for ev in events[at + 1 :]:
+        if ev.subject != scope:
+            continue
+        if ev.kind in _ENDED:
+            return scope, _ENDED[ev.kind]
+        mine = ev.data.get("holder") in ("", None, agent) or ev.agent == agent
+        if ev.kind in _BLOCKERS and mine:
+            blocked = _BLOCKERS[ev.kind]
+        elif ev.kind in ("item.unblocked", "lane.resumed") or (
+            ev.kind == "lease.acquired" and ev.agent == agent
+        ):
+            blocked = ""
+    return scope, blocked
 
 
 def _held(st: Any, cfg: Config, agent: str) -> tuple[str, ...]:
@@ -211,11 +261,15 @@ def gather(
             and not st.items[k].terminal
         },
     )
+    scope, blocked = lane_scope(events, agent)
+    if scope:  # a managed lane is scoped to its one item (B15de17e5f4): nothing else is offered
+        ready = ()
+        held = tuple(i for i in held if i == scope)
     parked: tuple[str, ...] = ()
     if cap > 0:
         parked = tuple(i for i in ready if session.offers.get(i, 0) >= cap)
         ready = tuple(i for i in ready if i not in parked)
-    if not held:
+    if not held and not scope:
         step = reuse.next_for(repo, cfg, events, agent, ready)
         if step and step.item:
             ready = (step.item, *(item for item in ready if item != step.item))
@@ -232,6 +286,9 @@ def gather(
         off_phrase=cfg.continuation.session_off_phrase,
         on_phrase=cfg.continuation.session_on_phrase,
         parked=parked,
+        scope=scope,
+        blocked=blocked,
+        final_sent=session.final,
     )
     return inp, session
 
@@ -245,8 +302,9 @@ def record(repo: Path, sid: str, session: SessionState, decision: C.Decision) ->
     if decision.forced and decision.item:
         offers[decision.item] = offers.get(decision.item, 0) + 1
     count = session.count + 1 if decision.forced else session.count
-    if decision.forced or offers != load_state(repo, sid).offers:
-        save_state(repo, sid, SessionState(count, session.mode, offers=offers))
+    final = session.final or decision.final
+    if decision.forced or final != session.final or offers != load_state(repo, sid).offers:
+        save_state(repo, sid, SessionState(count, session.mode, offers=offers, final=final))
 
 
 #: The stdout each `[continuation].mechanism` takes to keep the agent going (None: ddflow has no
