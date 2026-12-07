@@ -84,6 +84,7 @@ def full_rounds(it, gate: str) -> int:
         and not settled_pass(r)
         and not r.evidence.get("fix_round")
         and not r.evidence.get("retry_of_partial")
+        and not r.evidence.get("round_uncharged")
     )
 
 
@@ -100,9 +101,16 @@ def delta_rounds(it, gate: str) -> int:
         and not settled_pass(r)
         and not r.evidence.get("fix_round")
         and not r.evidence.get("retry_of_partial")
+        and not r.evidence.get("round_uncharged")
     )
 
 
 def rounds_used(it, gate: str) -> int:
     """Every review round of ``gate`` the budget counts: full and delta alike."""
     return full_rounds(it, gate) + delta_rounds(it, gate)
+
+
+def uncharged_rounds(it, gate: str) -> int:
+    """Rounds of ``gate`` already recorded free because they reviewed too little
+    (`round_uncharged`): the budget's bound on how many such rounds may stay free."""
+    return sum(1 for r in _runs(it, gate) if r.evidence.get("round_uncharged"))

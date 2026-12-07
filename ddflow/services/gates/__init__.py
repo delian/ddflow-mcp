@@ -50,7 +50,13 @@ from .baseline import (  # noqa: F401
 )
 from .baseline_red import bug_id, candidate_ids, leaked_by_env, on_base, reason_text  # noqa: F401
 from .baseline_sig import echo_within, failure_sig, is_container_repr, uncompared_why  # noqa: F401
-from .deferred_outcome import awaits_deferred_run, is_deferred, settle_deferred  # noqa: F401
+from .deferred_outcome import (  # noqa: F401
+    RED_PROOF_GATE,
+    awaits_deferred_run,
+    awaits_red_proof_run,
+    is_deferred,
+    settle_deferred,
+)
 from .defs import (  # noqa: F401
     DEFAULT_GATES,
     GateDef,

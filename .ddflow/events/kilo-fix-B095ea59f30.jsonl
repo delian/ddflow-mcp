@@ -1,0 +1,2 @@
+{"agent":"kilo-fix-B095ea59f30","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"e4c22a6b690953a10c19945a8","kind":"ddflow.seen","lamport":304625,"schema":1,"subject":"ddflow","ts":"2026-12-07T15:51:48.343876Z"}
+{"agent":"kilo-fix-B095ea59f30","data":{"cwd":"$HOME/src/ddflow","implicit":true,"model":"","tool":""},"id":"ebe2230c77a6e58a15c697b97","kind":"session.started","lamport":304626,"schema":1,"subject":"s20261207T155142-32609","ts":"2026-12-07T15:51:48.502371Z"}

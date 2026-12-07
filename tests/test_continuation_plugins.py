@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -99,7 +100,9 @@ def _idle_calls(tmp_path: Path, reply: str) -> list:
     fake = tmp_path / "fake-ddflow"
     asked = tmp_path / "asked"
     fake.write_text(
-        f"#!/bin/sh\necho \"$*\" >> {asked}\ncat >/dev/null\ncat <<'EOF'\n" + reply + "\nEOF\n"
+        f"#!/bin/sh\necho \"$*\" >> {shlex.quote(str(asked))}\ncat >/dev/null\ncat <<'EOF'\n"
+        + reply
+        + "\nEOF\n"
     )
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
     plugin = tmp_path / "plugin.mjs"
@@ -117,7 +120,12 @@ def _idle_calls(tmp_path: Path, reply: str) -> list:
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is needed to run the plugin")
 def test_the_reply_the_emitter_writes_is_the_one_the_plugin_re_prompts_with(tmp_path):
-    """Behaviour, not template text: the REAL emitter reply reaches session.promptAsync."""
+    """The REAL emitter reply reaches promptAsync, also below a spaced base directory.
+
+    Regression for B-test-fake-script-unquoted-path.
+    """
+    tmp_path = tmp_path / "base temp dir with spaces"
+    tmp_path.mkdir()
     calls = _idle_calls(tmp_path, CS.emit("plugin-idle-prompt", "go on"))
     assert calls == [{"path": {"id": "s1"}, "body": {"parts": [{"type": "text", "text": "go on"}]}}]
     for silent in ("", "{}", '{"continue": 5}', '{"reinvoke": "go on"}', "not json"):

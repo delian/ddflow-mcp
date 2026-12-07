@@ -10,6 +10,7 @@ descriptors keep `[facts."hooks.emitter"] s = "unverified"`.
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import stat
 import subprocess
@@ -100,8 +101,12 @@ def test_an_exit_two_throws_with_the_reason(tmp_path):
 
 @needs_node
 def test_the_payload_is_the_canonical_pre_tool_stdin(tmp_path):
+    """B-test-fake-script-unquoted-path: canonical stdin works below a spaced base directory."""
+    tmp_path = tmp_path / "base temp dir with spaces"
+    tmp_path.mkdir()
     log = tmp_path / "in.json"
-    body = f'echo "$*" > {log}.args; cat > {log}; exit 0\n'
+    args_log = shlex.quote(str(log) + ".args")
+    body = f'echo "$*" > {args_log}; cat > {shlex.quote(str(log))}; exit 0\n'
     assert _drive(tmp_path, body) is None
     sent = json.loads(log.read_text())
     assert sent == {"session_id": "s1", "tool_name": "bash",

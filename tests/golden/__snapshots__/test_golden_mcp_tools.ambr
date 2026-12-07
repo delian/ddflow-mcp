@@ -1076,7 +1076,7 @@
     'ddflow_task': '''
       {
        "name": "ddflow_task",
-       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(field,text,reason), schedule.",
+       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), cleanup, update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(field,text,reason), schedule.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1206,7 +1206,11 @@
          },
          "item": {
           "type": "string",
-          "description": "The task this research is for."
+          "description": "With apply, dispose only this finished item's worktree and branch."
+         },
+         "apply": {
+          "type": "boolean",
+          "description": "Perform the safe actions."
          },
          "append_body": {
           "type": "string",
@@ -1309,6 +1313,7 @@
            "split",
            "add",
            "research_add",
+           "cleanup",
            "update",
            "remove",
            "resolve",

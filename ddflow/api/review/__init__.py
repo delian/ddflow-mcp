@@ -170,6 +170,7 @@ from .triaging import (
     reviewed_other_tree,
     triage,
 )
+from .triaging_batch import triage_batch
 
 __all__ = [
     "PROGRESS_EVERY_S",
@@ -305,4 +306,5 @@ __all__ = [
     "reviewers_detect",
     "reviewers_list",
     "triage",
+    "triage_batch",
 ]

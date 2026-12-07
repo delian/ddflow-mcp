@@ -59,8 +59,13 @@ def awaits_red_proof_run(item: Any) -> bool:
     ci = item.gates.get("ci")
     scope = ((ci.evidence or {}).get("ci_scope") or {}) if ci is not None else {}
     covered = isinstance(scope, Mapping) and scope.get("scope") == "deferred-run"
-    # a settlement older than this record belongs to an earlier landing of the item
-    return not (covered and ci is not None and _not_before(ci.at, rec.at))
+    if not covered or ci is None:
+        return True
+    landed = (rec.evidence or {}).get("sha")
+    if landed:  # the record names its landing: only a run that settled that landing settles it
+        return landed != scope.get("sha")
+    # an older record names no landing: a settlement older than the record is an earlier one
+    return not _not_before(ci.at, rec.at)
 
 
 def _when(text: str) -> datetime | None:

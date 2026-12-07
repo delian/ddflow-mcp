@@ -135,6 +135,10 @@ def _lease(v: Any) -> dict[str, Any]:
         raise ValueError(v)
     out["mode"] = mode
     out["held"] = _files(v.get("held", []))
+    worktree = v.get("worktree", "")
+    if not isinstance(worktree, str):
+        raise ValueError(v)
+    out["worktree"] = worktree
     if out["renewed_at"] < 0 or out["ttl_s"] < 0:
         raise ValueError(v)
     return out

@@ -197,7 +197,12 @@ class HttpSessionBackend(B.BackendBase):
         failed: dict[str, str] = {}
         for sid in ids:
             try:
-                self._send(lc, routes, headers, "abort", sid, verb)
+                resp = self._send(lc, routes, headers, "abort", sid, verb)
+                confirmed = self._expect(resp, bool, "abort", verb)
+                if not confirmed:
+                    raise _Stop(
+                        O.failed(f"lane.{verb}", f"the server's abort reply for {sid} is false")
+                    )
                 done.append(sid)
             except _Stop as stop:
                 failed[sid] = stop.out.reason
@@ -216,6 +221,8 @@ class HttpSessionBackend(B.BackendBase):
             if cut:
                 why = f"child list cut at lanes.http_max_children ({lc.http_max_children}); more remain"
                 return O.failed(f"lane.{verb}", why, **data)
+            if not done:
+                return O.nothing(f"lane.{verb}", f"nothing to abort for {lane}.", **data)
             return O.ok(f"lane.{verb}", text=f"Aborted {len(done)} session(s) of {lane}.", **data)
 
         return self._run(repo, lane, verb, agent, go)

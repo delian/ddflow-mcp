@@ -502,7 +502,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         reason=landed_note,
         evidence={"sha": sha, "branch_head": branch_head, "branch": wt.branch},
     )
-    _record_red_proof_deferral(log, cfg, repo, it, proof)
+    _record_red_proof_deferral(log, cfg, repo, it, proof, sha=sha, say=say)
     removed_tree, kept_reason = _dispose_tree(
         repo, cfg, log, it, wt, borrowed=borrowed, keep=keep, callers=callers
     )

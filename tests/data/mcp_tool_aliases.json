@@ -90,7 +90,7 @@
   "1.0"
  ],
  "ddflow_cleanup": [
-  "ddflow_doctor action=cleanup",
+  "ddflow_task action=cleanup",
   "0.2.8",
   "1.0"
  ],
