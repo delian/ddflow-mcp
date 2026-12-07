@@ -220,27 +220,22 @@ def test_a_note_for_another_agent_is_not_taken_for_this_one():
 
 
 def test_a_second_blocker_gets_its_own_final_message_after_the_lane_resumes(tmp_path):
-    """Weak point (a): the final latch is cleared once the lane is unblocked again."""
+    """Weak point (a): the final latch holds for one blocker only."""
     evs = [_note("a", "a"), _paused_by("a")]
     scope, blocked = CS.lane_scope(evs, "a")
     assert (scope, blocked) == ("X-1", "paused")
-    first = C.decide(C.Inputs(mode="auto", scope=scope, blocked=blocked))
-    assert first.final
+    assert C.decide(C.Inputs(mode="auto", scope=scope, blocked=blocked)).final
     st = CS.SessionState(final=True)
     CS.save_state(tmp_path, "s", st)
-    # still blocked: the latch holds, no second message
-    assert CS._unlatch(tmp_path, "s", st, scope, blocked).final is True
-    evs.append(Event("lane.resumed", "X-1", {"by": "a"}, agent="a"))
-    scope, blocked = CS.lane_scope(evs, "a")
-    assert blocked == ""
-    st = CS._unlatch(tmp_path, "s", st, scope, blocked)
+    # still the same blocker: the latch holds, no second message
+    assert CS._unlatch(tmp_path, "s", st, evs, "a").final is True
+    # resumed AND blocked again with no stop between: the count moved, so the latch is re-armed
+    evs += [Event("lane.resumed", "X-1", {"by": "a"}, agent="a"), _paused_by("a")]
+    st = CS._unlatch(tmp_path, "s", st, evs, "a")
     assert st.final is False and CS.load_state(tmp_path, "s").final is False
-    evs.append(_paused_by("a"))
-    scope, blocked = CS.lane_scope(evs, "a")
-    again = C.decide(C.Inputs(mode="auto", scope=scope, blocked=blocked, final_sent=st.final))
-    assert again.action == C.CONTINUE and again.final  # told again for the second blocker
-    # a user-run session (no scope) is never touched
-    assert CS._unlatch(tmp_path, "s", CS.SessionState(final=True), "", "").final is True
+    # a user-run session (no launch note) is never touched
+    keep = CS.SessionState(final=True)
+    assert CS._unlatch(tmp_path, "s", keep, [], "nobody").final is True
 
 
 def test_a_redacted_name_that_differs_inside_the_marker_still_matches():
@@ -279,5 +274,24 @@ def test_a_second_blocker_is_reported_again_end_to_end(proj):  # noqa: F811
     EventLog(proj, AGENT).append("lane.resumed", "X-1", {"by": AGENT})
     _stop(proj)  # unblocked: the latch is lifted
     _pause(proj, "X-1")
+    again = _stop(proj)
+    assert again.get("decision") == "block" and "recorded blocker" in again["reason"], again
+
+
+def test_a_controller_attributed_redacted_note_scopes_the_matching_lane():
+    me = "kilo-monster3-j6v9"
+    evs = [_note("kilo-[REDACTED:hostname]-j6v9", "control"), _paused_by(me)]
+    assert CS.lane_scope(evs, me) == ("X-1", "paused")
+    assert CS.lane_scope(evs, "someone-else") == ("", "")
+
+
+def test_resume_then_a_second_blocker_before_any_stop_is_reported_again(proj):  # noqa: F811
+    from ddflow.infra.log import EventLog
+
+    _launch(proj, "X-1")
+    _pause(proj, "X-1")
+    assert _stop(proj).get("decision") == "block"
+    EventLog(proj, AGENT).append("lane.resumed", "X-1", {"by": AGENT})
+    _pause(proj, "X-1")  # no stop hook ran between the resume and this blocker
     again = _stop(proj)
     assert again.get("decision") == "block" and "recorded blocker" in again["reason"], again

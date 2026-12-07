@@ -45,6 +45,9 @@ class SessionState:
     #: the operator's prompts (they reset `count`), dropped when the item leaves the ready set.
     offers: dict[str, int] = field(default_factory=dict)
     final: bool = False  #: the managed lane's one final stop-and-report message was sent
+    #: how many unblocks (resume, unblock, re-claim) the lane had seen when `final` was set: a later
+    #: one re-arms the latch even when no stop hook ran between the resume and the next blocker
+    final_gen: int = 0
 
 
 def _path(repo: Path, sid: str) -> Path:
@@ -72,6 +75,7 @@ def load_state(repo: Path, sid: str) -> SessionState:
             if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0
         },
         final=got.get("final") is True,
+        final_gen=got["final_gen"] if isinstance(got.get("final_gen"), int) else 0,
     )
 
 
@@ -80,7 +84,15 @@ def save_state(repo: Path, sid: str, st: SessionState) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(
         path,
-        json.dumps({"count": st.count, "mode": st.mode, "offers": st.offers, "final": st.final})
+        json.dumps(
+            {
+                "count": st.count,
+                "mode": st.mode,
+                "offers": st.offers,
+                "final": st.final,
+                "final_gen": st.final_gen,
+            }
+        )
         + "\n",
     )
 
@@ -138,10 +150,11 @@ _MIN_LITERAL = 3  #: literal characters a redacted name must keep to stand for a
 def _named(who: object, agent: str, event_agent: str) -> bool:
     """Whether a launch note is ``agent``'s. The note's text is committed redacted (a hostname in
     the agent id becomes `[REDACTED:hostname]`, Bd3bce6e4e2), so the event's own `agent` field
-    (never redacted, and the lane's own for every launch note ddflow writes) counts too. Only a
-    note that carries no agent of its own falls back to the redacted name as a pattern: each marker
-    stands for any text, provided enough literal characters remain that it cannot name just
-    anyone. A note attributed to another agent never matches through its pattern."""
+    (never redacted) counts too: it is the lane's own when the lane wrote the note, the
+    controller's when the scheduler did. A redacted name is then read as a pattern, each marker
+    standing for any text, provided enough literal characters remain that it cannot name just
+    anyone, and unless the note's own agent already fits that pattern (it is then that lane's, not
+    ``agent``'s). A name left in the clear in the body always wins over the event's agent."""
     if not agent:
         return False
     if who == agent:
@@ -151,12 +164,15 @@ def _named(who: object, agent: str, event_agent: str) -> bool:
         return False  # the body names another lane in the clear: the event's agent is not it
     if event_agent == agent:
         return True
-    if event_agent or not redacted:
+    if not redacted:
         return False
     parts = _REDACTED.split(str(who))
     if sum(len(p) for p in parts) < _MIN_LITERAL:
         return False
-    return re.fullmatch(".+".join(re.escape(p) for p in parts), agent) is not None
+    fits = re.compile(".+".join(re.escape(p) for p in parts))
+    if event_agent and fits.fullmatch(event_agent):
+        return False  # the note is attributed to a lane of that same name: not to ``agent``
+    return fits.fullmatch(agent) is not None
 
 
 def _launch_of(events: Sequence[Event], agent: str) -> tuple[str, int]:
@@ -177,30 +193,36 @@ def _launch_of(events: Sequence[Event], agent: str) -> tuple[str, int]:
     return scope, at
 
 
-def lane_scope(events: Sequence[Event], agent: str) -> tuple[str, str]:
+def _scan(events: Sequence[Event], agent: str) -> tuple[str, str, int]:
     """(the item a ddflow-launched lane ``agent`` is scoped to, its recorded blocker), both "" for
     an agent ddflow did not launch (a user-run session). The launch record is the `lane.launched`
     audit note the launcher writes; the blocker is the newest pause/block/park record of that item
     after the launch, or "completed" once the item has ended. A pause/block/park that names no
     holder counts as the lane's own, by whoever recorded it: a controller parking the lane's item
     latches the lane on purpose (the item is stopped, so the lane reports rather than moves on);
-    one naming another holder is ignored."""
+    one naming another holder is ignored. The third value counts the unblocks since the launch."""
     scope, at = _launch_of(events, agent)
     if not scope:
-        return "", ""
-    blocked = ""
+        return "", "", 0
+    blocked, unblocks = "", 0
     for ev in events[at + 1 :]:
         if ev.subject != scope:
             continue
         if ev.kind in _ENDED:
-            return scope, _ENDED[ev.kind]
+            return scope, _ENDED[ev.kind], unblocks
         mine = ev.data.get("holder") in ("", None, agent) or ev.agent == agent
         if ev.kind in _BLOCKERS and mine:
             blocked = _BLOCKERS[ev.kind]
         elif ev.kind in ("item.unblocked", "lane.resumed") or (
             ev.kind == "lease.acquired" and ev.agent == agent
         ):
-            blocked = ""
+            blocked, unblocks = "", unblocks + 1
+    return scope, blocked, unblocks
+
+
+def lane_scope(events: Sequence[Event], agent: str) -> tuple[str, str]:
+    """(the item a ddflow-launched lane ``agent`` is scoped to, its recorded blocker); see `_scan`."""
+    scope, blocked, _ = _scan(events, agent)
     return scope, blocked
 
 
@@ -309,7 +331,7 @@ def gather(
         },
     )
     scope, blocked, held, ready = _narrow(events, agent, held, ready)
-    session = _unlatch(repo, sid, session, scope, blocked)
+    session = _unlatch(repo, sid, session, events, agent)
     parked: tuple[str, ...] = ()
     if cap > 0:
         parked = tuple(i for i in ready if session.offers.get(i, 0) >= cap)
@@ -338,15 +360,21 @@ def gather(
     return inp, session
 
 
-def relatch(session: SessionState, blocked: str) -> SessionState:
-    """The final-message latch only holds while the blocker stands: a lane unblocked again (a
-    re-claim, a resume) is told afresh when it meets a second blocker."""
-    return replace(session, final=False) if session.final and not blocked else session
+def relatch(session: SessionState, blocked: str, unblocks: int) -> SessionState:
+    """The final-message latch only holds for the blocker it was sent for: a lane unblocked since
+    (a resume, a re-claim; seen now, or only as a count that moved while no stop hook ran) is told
+    afresh when it meets a second blocker. While no latch is set it just tracks the count."""
+    if session.final and (not blocked or unblocks != session.final_gen):
+        return replace(session, final=False, final_gen=unblocks)
+    return session if session.final else replace(session, final_gen=unblocks)
 
 
-def _unlatch(repo: Path, sid: str, session: SessionState, scope: str, blocked: str) -> SessionState:
-    """``session`` with the final latch lifted (and saved) when a scoped lane has no blocker now."""
-    fresh = relatch(session, blocked) if scope else session
+def _unlatch(
+    repo: Path, sid: str, session: SessionState, events: Sequence[Event], agent: str
+) -> SessionState:
+    """``session`` re-armed (and saved) per `relatch` when ``agent`` is a scoped managed lane."""
+    scope, blocked, unblocks = _scan(events, agent)
+    fresh = relatch(session, blocked, unblocks) if scope else session
     if fresh != session and sid:
         save_state(repo, sid, fresh)
     return fresh
@@ -363,7 +391,7 @@ def record(repo: Path, sid: str, session: SessionState, decision: C.Decision) ->
     count = session.count + 1 if decision.forced else session.count
     final = session.final or decision.final
     if decision.forced or final != session.final or offers != load_state(repo, sid).offers:
-        save_state(repo, sid, SessionState(count, session.mode, offers=offers, final=final))
+        save_state(repo, sid, replace(session, count=count, offers=offers, final=final))
 
 
 #: The stdout each `[continuation].mechanism` takes to keep the agent going (None: ddflow has no
