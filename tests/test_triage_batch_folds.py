@@ -19,9 +19,21 @@ from test_review_triage_combined_numbers import _setup_two_gates, _triaged
 import ddflow.api.review as api
 from ddflow.api._base import load_scope
 from ddflow.core.model import fold
-from ddflow.infra.log import EventLog
+from ddflow.infra.log import APPEND_HOOKS, EventLog
 
 FOLDS_PER_BATCH = 1
+
+
+def _foreign(repo, subject):
+    """An event another PROCESS writes: it reaches the log but runs none of this process's hooks."""
+    held = list(APPEND_HOOKS)
+    APPEND_HOOKS.clear()
+    try:
+        EventLog(repo, "someone-else").append(
+            "lesson.recorded", subject, {"title": "t", "rule": "r"}
+        )
+    finally:
+        APPEND_HOOKS.extend(held)
 
 
 def _entries():
@@ -103,7 +115,7 @@ def test_a_foreign_append_between_the_load_and_ours_is_not_missed(repo):
     _setup_two_gates(repo)
     with load_scope(follow=True):
         _load(repo)
-        EventLog(repo, "someone-else").append("lesson.recorded", "Lx", {"title": "t", "rule": "r"})
+        _foreign(repo, "Lx")
         api.triage(repo, "T1", gate="rubber_duck", **_entries()[0])
         _, _, st = _load(repo)
         fresh = fold(EventLog(repo).read_all(), strict=False)
@@ -119,7 +131,7 @@ def test_a_foreign_append_after_our_append_is_seen_by_the_next_load(repo):
     _setup_two_gates(repo)
     with load_scope(follow=True):
         api.triage(repo, "T1", gate="rubber_duck", **_entries()[0])
-        EventLog(repo, "someone-else").append("lesson.recorded", "Ly", {"title": "t", "rule": "r"})
+        _foreign(repo, "Ly")
         _, _, st = _load(repo)
         assert "Ly" in st.lessons
 
@@ -156,7 +168,7 @@ def test_a_foreign_event_between_two_own_appends_is_not_lost(repo):
         _load(repo)
         mine = EventLog(repo, "me")
         mine.append("lesson.recorded", "L1", {"title": "t", "rule": "r"})
-        EventLog(repo, "other").append("lesson.recorded", "L2", {"title": "t", "rule": "r"})
+        _foreign(repo, "L2")
         mine.append("lesson.recorded", "L3", {"title": "t", "rule": "r"})
         _, _, st = _load(repo)
         assert {"L1", "L2", "L3"} <= set(st.lessons)
@@ -185,3 +197,13 @@ def test_extend_refuses_an_event_that_adopts_an_earlier_one(repo):
     st = fold(EventLog(repo).read_all()[:-1], strict=False)
     with pytest.raises(ValueError):
         extend(st, [adopter])
+
+
+def test_extend_refuses_an_event_that_is_not_after_the_state(repo):
+    from ddflow.core.model import extend
+
+    _setup_two_gates(repo)
+    events = EventLog(repo).read_all()
+    st = fold(events, strict=False)
+    with pytest.raises(ValueError):
+        extend(st, [events[0]])

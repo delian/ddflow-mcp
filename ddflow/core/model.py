@@ -372,12 +372,20 @@ def extend(st: State, events: list[Event], *, strict: bool = False) -> State:
     of folding the whole log again (bug B2cd3eb0396); the log stays the only record, the State
     a derived value that a fresh `fold` rebuilds.
 
-    Refuses (ValueError, nothing applied) an event that adopts an orphan: `fold` skips the
+    Refuses (ValueError, nothing applied) an event whose lamport is not after the state's own, and
+    an event that adopts an orphan: `fold` skips the
     adopted original wherever it sits in the log, which a State that already holds it cannot
     undo, so such a log is folded whole instead."""
     for ev in events:
         if ev.kind in _SESSION_TEXT and isinstance(ev.data, dict) and ev.data.get("adopted_from"):
             raise ValueError(f"event {ev.id} adopts an earlier one: fold the log instead")
+    floor = st.last_lamport
+    for ev in events:
+        if ev.lamport <= floor:
+            # older than what ``st`` holds: a fold would have placed it earlier (or skipped it as
+            # an adopted original); a State cannot reorder, so the caller folds the log instead
+            raise ValueError(f"event {ev.id} is not after the state's last event: fold the log")
+        floor = ev.lamport
     for ev in events:
         _apply(st, ev, set(), strict)
     return st
