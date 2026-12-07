@@ -689,7 +689,11 @@ def _publish_rebuild(
     """
     if log.skipped_lines:
         raise ValueError("cold rebuild cannot publish an incomplete parsed log")
-    if not publish_index and expected_fingerprint is not None and expected_fingerprint not in audits:
+    if (
+        not publish_index
+        and expected_fingerprint is not None
+        and expected_fingerprint not in audits
+    ):
         if not _quarantine_stale_done(log, tools, expected_fingerprint):
             raise ValueError("stale done marker could not be quarantined")
     repo = log.root
