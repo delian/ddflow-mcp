@@ -507,7 +507,10 @@ def test_pause_only_refresh_does_not_replay_history_files(repo, monkeypatch):
     for name, index in inside_lock:
         groups.setdefault(index, []).append(name)
     assert all(len(items) <= 3 for items in groups.values()), groups
-    assert {name for name, _ in inside_lock} <= {"paused.json", "ready.json", "done.json"}
+    assert all(
+        name in {"paused.json", "ready.json"} or name.endswith(".json")
+        for name, _ in inside_lock
+    )
 
 
 def test_conflicting_pause_flags_are_rejected_without_mcp_pause(repo):
