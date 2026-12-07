@@ -8,6 +8,7 @@ from typing import Any
 
 from ...services import review as RV
 from ...services import review_priority as RP
+from ...services.review import retry as RT
 
 COOLDOWN_FILE = ("local", "reviewer-cooldown.json")
 
@@ -34,6 +35,7 @@ def run_reviewers(
     evidence: dict[str, Any],
     *,
     rerun: bool = False,
+    retry: Callable[[Any, list[str]], RV.ReviewResult] | None = None,
 ) -> Iterator[tuple[Any, RV.ReviewResult]]:
     """Yield (reviewer, result), one at a time, so a caller that refuses on one result stops
     the later reviewers from being run. A `gate_order` entry for the gate names its reviewers
@@ -71,4 +73,13 @@ def run_reviewers(
     )
     evidence["failover"] = {**out.evidence, "chain": [r.name for r in chain]}
     by_name = {r.name: r for r in chain}
-    yield by_name.get(out.answer.reviewer, chain[0]), out.answer
+    answer = out.answer
+    if retry is not None and rc.retry_unreviewed and answer.status == RV.PARTIAL:
+        tried = {a.get("reviewer") for a in out.evidence.get("attempts", ())}
+        tried.add(answer.reviewer)
+        files = RT.lost_files(answer)
+        nxt = next((r for r in chain if r.name not in tried), None)
+        if nxt is not None and files:
+            say(f"→ retrying {len(answer.unreviewed)} unreviewed chunk(s) on {nxt.name}")
+            RT.fold(answer, retry(nxt, files))
+    yield by_name.get(answer.reviewer, chain[0]), answer

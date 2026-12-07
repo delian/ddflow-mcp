@@ -15,6 +15,7 @@ from ...services import prompts as P
 from ...services import review as RV
 from ...services import review_exclude as REX
 from ...services import review_manifest as RM
+from ...services.review import retry as RT
 from ...services.gates import running as RUN
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.review.snapshot import _capture_review_edits, _reviewer_snapshot
@@ -458,9 +459,12 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     results = []
     say(_BACKGROUND_HINT)
 
-    def one(r):
-        keep = keeps[r.name] = _ReplyFile(repo, item, gate, r.name)
-        say(f"→ {r.name} ({r.resolved_family()}) reviewing {len(diff)} chars from {how}")
+    def one(r, files=None):
+        sent = RT.files_diff(diff, files) if files else diff
+        keep = None if files else _ReplyFile(repo, item, gate, r.name)
+        if keep is not None:
+            keeps[r.name] = keep
+        say(f"→ {r.name} ({r.resolved_family()}) reviewing {len(sent)} chars from {how}")
         return _run_in_review_tree(
             r,
             tree,
@@ -468,7 +472,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
             capture,
             lambda review_tree: RV.review(
                 r,
-                diff,
+                sent,
                 intent,
                 context=context,
                 repo=repo,
@@ -478,9 +482,9 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
                 on_progress=say,
                 on_tick=keep_lease,
                 tick_s=tick_s,
-                only=only,
-                on_chunk=keep.add if item else None,
-                on_plan=keep.plan if item else None,
+                only=None if files else only,
+                on_chunk=keep.add if item and keep else None,
+                on_plan=keep.plan if item and keep else None,
                 manifest=RM.for_review(diff, skipped, cfg),
                 chunk_max_tokens=cfg.review.chunk_max_tokens,
                 split_rounds=cfg.review.split_rounds,
@@ -488,8 +492,14 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         )
 
     extra_evidence = extra_evidence if extra_evidence is not None else {}
+
+    def retry_lost(r, files):
+        second = one(r, files)
+        _note_degraded(second, r, gate, cfg.review.degraded_cooldown_s, extra_evidence, say)
+        return second
+
     for r, res in _run_reviewers(
-        revs, gate, cfg, repo, one, say, extra_evidence, rerun=bool(prior)
+        revs, gate, cfg, repo, one, say, extra_evidence, rerun=bool(prior), retry=retry_lost
     ):
         refused = _rerun_refusal(prior, res, item, gate)
         if refused is not None:
