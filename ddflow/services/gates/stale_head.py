@@ -1,0 +1,85 @@
+"""A recorded gate outcome must describe the branch head being merged (Bd6e420f545).
+
+`merge` used to accept a ci gate recorded `partial` (baseline-red) at an old head while later
+commits changed the code, so lint-failing code reached main. The head a gate ran at is on its
+evidence: ``ran_in.head`` (command gates), ``ci_run.tested_sha`` (ci), else the head of the
+recorded ``tree_sha``. The evidence is stale when that commit's tree differs from the branch
+head's in a file the item itself changed; a difference only in files the item never touched
+(the base moved) leaves it standing, as `stale_evidence_detail`'s ``own`` does. Evidence that
+names no commit, or a commit git cannot read, is unknown, never a refusal."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from ...adapters import git as G
+from ...config import Config
+from ...core.model import State
+from .. import logblobs as LB
+from .evidence import head_of, normal_fingerprint
+
+#: Outcomes that claim something about a tree; skipped / unavailable / not run claim none.
+_CLAIMING = ("passed", "partial")
+
+
+def tested_head(evidence: object) -> str:
+    """The commit a gate's evidence says it ran at, "" when it names none."""
+    ran = LB.value(evidence, "ran_in")
+    if isinstance(ran, dict) and ran.get("head"):
+        return str(ran["head"])
+    run = LB.value(evidence, "ci_run")
+    if isinstance(run, dict) and run.get("tested_sha"):
+        return str(run["tested_sha"])
+    tree_sha = LB.value(evidence, "tree_sha")
+    return head_of(normal_fingerprint(tree_sha)) if isinstance(tree_sha, str) else ""
+
+
+def _names(repo: Path, *args: str) -> set[str] | None:
+    r = G.run(repo, "diff", "--name-only", *args)
+    return set(r.out.splitlines()) if r.ok else None
+
+
+def _rev(repo: Path, ref: str) -> str:
+    r = G.run(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    return r.out.strip() if r.ok else ""
+
+
+def moved_since(repo: Path, tested: str, head: str, base: str) -> bool:
+    """Did the item's own files change between ``tested`` and ``head``? False when they are
+    the same commit or when git cannot tell."""
+    if not tested or not head or tested == head or not _rev(repo, tested):
+        return False
+    changed = _names(repo, tested, head)
+    if changed is None:
+        return False
+    if not changed:
+        return False
+    fork = G.run(repo, "merge-base", base, head)
+    own = _names(repo, f"{fork.out.strip()}..{head}") if fork.ok else None
+    return bool(changed) if own is None else bool(changed & own)
+
+
+def stale_gate_blockers(
+    repo: Path, cfg: Config, state: State, item_id: str, branch: str, base: str
+) -> list[str]:
+    """One blocker per `[merge].fresh_gates` gate whose passed or partial outcome describes a
+    commit other than ``branch``'s head (with the item's own files changed since)."""
+    it = state.items.get(item_id)
+    if it is None or not branch or cfg.merge.stale_gate_evidence != "refuse":
+        return []
+    head = _rev(repo, branch)
+    out = []
+    for gate in cfg.merge.fresh_gates:
+        rec = it.gates.get(gate)
+        if rec is None or rec.outcome not in _CLAIMING:
+            continue
+        tested = tested_head(rec.evidence or {})
+        if moved_since(repo, tested, head, base):
+            out.append(
+                f"{gate} evidence is stale: it was recorded {rec.outcome} at {tested[:12]} but "
+                f"{branch} is at {head[:12]} and the item's files changed since. Re-run "
+                f"`ddflow gate run {item_id} {gate}` on the current head, then merge "
+                f"([merge].fresh_gates names the gates checked, [merge].stale_gate_evidence = "
+                f"off turns the check off)."
+            )
+    return out

@@ -28,6 +28,7 @@ from ...services.cleanup import dispose_tree, stands_in
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
+from ...services.gates import stale_head as SH
 from ...services.gates.evidence import _is_ancestor, head_of, normal_fingerprint
 from ...services.pins import pin_files
 from ...services.pins import regenerate as regenerate_pins
@@ -182,10 +183,15 @@ def _commit_shards_before_merge(log, cfg, item: str) -> None:
         EC.commit_at(log, cfg, "merge", f"merge {item}")
 
 
-def _gate_blockers(repo: Path, cfg, st, item: str) -> str:
-    """The first failed-gate blocker that stops ``item`` landing, or ""."""
+def _gate_blockers(repo: Path, cfg, st, item: str, branch: str = "") -> str:
+    """The first blocker that stops ``item`` landing, or "": a failed review or ci gate, or
+    a gate outcome recorded at an older head than ``branch``'s (Bd6e420f545)."""
     found = GO.failed_review_blockers(st, cfg, item, G.load_gates(repo, cfg))
-    return (found or OC.failed_ci_blockers(st, cfg, item) or [""])[0]
+    it = st.items.get(item)
+    stale = SH.stale_gate_blockers(
+        repo, cfg, st, item, branch or (it.branch if it else ""), cfg.worktree.base_ref
+    )
+    return (found or OC.failed_ci_blockers(st, cfg, item) or stale or [""])[0]
 
 
 def _landing_refusal(

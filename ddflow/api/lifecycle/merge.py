@@ -232,7 +232,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
                 sha="",
                 dirty=[],
             )
-    if blocked := _gate_blockers(repo, cfg, st, item):
+    if blocked := _gate_blockers(repo, cfg, st, item, branch):
         # D-failed-review-gate (B85841c0846): landing work whose review failed and was
         # never re-reviewed ships it unreviewed; DX-skip-failed-gate: nor a failed ci.
         # Before any git action.

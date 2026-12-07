@@ -660,6 +660,8 @@ brief_items = 12
 
 [merge]
 require_gates = "warn"
+stale_gate_evidence = "refuse"
+fresh_gates = ["ci", "unit_tests"]
 stale_pins = "warn"
 when_main_red = "promiscuous"
 
