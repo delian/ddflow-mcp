@@ -1,12 +1,14 @@
-"""The guide's MCP route for `cleanup` names a family the default profile lists, or says it is not
-listed and how to get it (B2db56099c4)."""
+"""A delegated caller on the default (lean) MCP profile can reach `cleanup` through an
+already-listed family, and the guide names that route (B2db56099c4)."""
 
 from __future__ import annotations
 
-import re
+import sys
 from pathlib import Path
 
-from ddflow.config import Config
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import git, rpc_call, tool_json
+
 from ddflow.surfaces.tools import families as F
 from ddflow.surfaces.tools import profiles as PR
 
@@ -19,23 +21,22 @@ def _cleanup_section() -> str:
     return text[start : text.index("| class |", start)]
 
 
-def test_cleanup_is_served_by_the_family_the_guide_names():
-    assert F.placement("ddflow_cleanup") == ("ddflow_doctor", "cleanup")
+def test_cleanup_is_served_by_a_family_the_lean_profile_lists():
+    family, action = F.placement("ddflow_cleanup")
+    assert action == "cleanup"
+    assert family in PR.advertised_names(PR.DEFAULT_PROFILE), family
 
 
-def test_guide_says_the_default_profile_does_not_list_the_cleanup_family():
+def test_the_family_call_on_the_lean_profile_reports_cleanup(repo):
+    from ddflow.surfaces.mcp import Server
+
+    family, action = F.placement("ddflow_cleanup")
+    body = tool_json(rpc_call(Server(repo, "sweeper"), family, action=action))
+    assert body.get("schema") == "cleanup@1" or "trees" in body or "Nothing to clean" in str(body)
+
+
+def test_guide_names_the_listed_route_and_not_the_unlisted_one():
     family, _ = F.placement("ddflow_cleanup")
     section = _cleanup_section()
-    assert f"`{family}`" in section
-    # Unconditional: a profile change must force the guide and this test to be updated.
-    assert family not in PR.advertised_names(PR.DEFAULT_PROFILE)
-    assert re.search(r"lean`? MCP profile[^.]*not list", section), section
-    assert PR.DEFAULT_PROFILE == "lean"  # the name the guide documents
-    # The remedy is valid TOML naming profiles that really list the family.
-    for profile in ("families", "hot+families"):
-        assert profile in PR.PROFILES and family in PR.advertised_names(profile)
-        assert f'"{profile}"' in section
-    assert hasattr(Config().mcp, "tools")  # the key the guide tells a user to set
-    assert "`action=cleanup`" in section and "`apply=true`" in section
-    assert 'tools = "families"' in section and "under `[mcp]`" in section
-    assert "--item <id> --apply" in section
+    assert f"`{family}` action `cleanup`" in section
+    assert "ddflow_doctor" not in section

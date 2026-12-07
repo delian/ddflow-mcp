@@ -243,18 +243,16 @@ merged B-fix (1c2d3e4f) into main
 ```
 
 **What `ddflow cleanup` reports and does.** `ddflow cleanup` classifies every ddflow worktree,
-branch and ci scratch tree and changes nothing; `--apply` (MCP: `ddflow_doctor` action `cleanup`,
+branch and ci scratch tree and changes nothing; `--apply` (MCP: `ddflow_task` action `cleanup`,
 `apply=true`) carries out only the safe rows.
 
 After the worker exits, its coordinator can run `ddflow cleanup --item <id> --apply`
 from outside the worker's checkout. It disposes only the finished, released item using
 the same retention settings and safety checks as completion.
 
-The default `lean` MCP profile does not list `ddflow_doctor`, so a delegated caller limited to
-listed tools gets `Unknown tool` for it, although the route exists. Set `tools = "families"`
-(or `"hot+families"`) under `[mcp]` in `.ddflow/config.toml` and restart the server to list it, then call
-`ddflow_doctor` with `action=cleanup`, `item=<id>`, `apply=true`; or have the coordinator run
-`ddflow cleanup --item <id> --apply` in a shell.
+The `ddflow_task` family is listed by the default `lean` MCP profile, so a delegated caller reaches
+item-scoped cleanup with `action=cleanup`, `item=<id>`, `apply=true`, with no config change; the
+coordinator may equally run `ddflow cleanup --item <id> --apply` in a shell.
 
 | class | meaning | `--apply` |
 |---|---|---|
