@@ -167,3 +167,43 @@ def test_cli_batch_limit_zero_is_refused(repo, tmp_path):
     )
     assert code != 0 and "at least 1" in out + err
     assert _triaged(repo) == []
+
+
+def test_batch_refuses_a_zero_finding_string_before_recording(repo):
+    _setup_two_gates(repo)
+    zero = {"finding": "0", "verdict": "confirmed", "probe": "abc1234"}
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[_entries()[0], zero])
+    assert out.exit != OK
+    assert _triaged(repo) == []
+
+
+def test_cli_batch_from_stdin_reads_utf8(repo):
+    import os
+    import subprocess
+
+    _setup_two_gates(repo)
+    entries = _entries()
+    entries[0]["probe"] = "fixed d1.py:5 na\u00efve in abc1234"
+    env = {**os.environ, "PYTHONIOENCODING": "ascii", "LC_ALL": "C"}
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ddflow",
+            "--repo",
+            str(repo),
+            "review",
+            "triage",
+            "T1",
+            "--gate",
+            "rubber_duck",
+            "--batch",
+            "-",
+        ],
+        input=json.dumps(entries, ensure_ascii=False).encode("utf-8"),
+        capture_output=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(_triaged(repo)) == 2
