@@ -169,6 +169,9 @@ class Instructions:
 #: A ``[hooks.fields]`` table maps each of these fact names to a list of dotted stdin paths.
 HOOK_FIELDS = frozenset({"session", "prompt", "source", "model", "cwd", "tool", "args", "command"})
 
+#: Units a harness accepts for a hook timeout, and the conversion from seconds.
+TIMEOUT_UNITS = {"s": 1, "ms": 1000}
+
 
 @dataclass(frozen=True)
 class Hooks:
@@ -192,6 +195,8 @@ class Hooks:
     read_tools: tuple[str, ...] = ()
     session_id: str = ""  #: stdin field that carries the session id
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> native name
+    #: Harness unit for a hook timeout (rows' values stay in seconds until emission).
+    timeout_unit: str = "s"
 
 
 @dataclass(frozen=True)
@@ -375,6 +380,8 @@ def _validate_instructions(i: Instructions, where: str) -> None:
 def _validate_hooks(hk: Hooks, where: str) -> None:
     if hk.style not in HOOK_STYLES:
         raise DescriptorError(f"{where}: hooks.style must be one of {sorted(HOOK_STYLES)}")
+    if hk.timeout_unit not in TIMEOUT_UNITS:
+        raise DescriptorError(f"{where}: hooks.timeout_unit must be one of {sorted(TIMEOUT_UNITS)}")
     if hk.block not in BLOCK_MODES:
         raise DescriptorError(f"{where}: hooks.block must be one of {sorted(BLOCK_MODES)}")
     if hk.deny and hk.deny not in DENY_DIALECTS:

@@ -80,8 +80,9 @@ class HookSpec:
     #: D-compat): the hook's IDENTITY stays `name`, so a hook installed under the old
     #: command is refreshed in place, never orphaned beside a second one.
     run: str = ""
-    #: Seconds the harness lets the hook run (0 = its default). SessionEnd has 1.5 s by
-    #: default, which a log fold cannot fit.
+    #: Seconds the harness lets the hook run (0 = its default). Table rows stay in seconds;
+    #: hookwriters converts them to the descriptor's timeout_unit when emitting settings.
+    #: SessionEnd has 1.5 s by default, which a log fold cannot fit.
     timeout: int = 0
     #: Run it in the background (`async: true`), so a fold does not delay each turn.
     background: bool = False
