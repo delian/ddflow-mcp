@@ -280,3 +280,12 @@ def test_batch_keeps_an_all_zero_digest_prefix(repo):
     entry = {"finding": "000000", "verdict": "confirmed", "probe": "abc1234"}
     out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[entry])
     assert out.exit == OK, out
+
+
+def test_batch_refuses_a_hash_zero_before_recording(repo):
+    """The resolver's optional # marker must not bypass the missing-id prevalidation."""
+    _setup_two_gates(repo)
+    zero = {"finding": "#0", "verdict": "confirmed", "probe": "abc1234"}
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[_entries()[0], zero])
+    assert out.exit != OK
+    assert _triaged(repo) == []

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core import outcome as O
-from ..review_finding_ref import MIN_PREFIX
+from ..review_finding_ref import MIN_PREFIX, normalize
 from .triaging import triage
 
 #: The default bound on one call (one serial `triage` per entry); `limit=` / `--batch-limit` changes it.
@@ -23,7 +23,7 @@ def _batch_entry_problem(n: int, e: Any) -> str:
         return f"entry {n} is not an object with finding, verdict and probe"
     finding = e.get("finding")
     if isinstance(finding, str):
-        finding = finding.strip()
+        finding = normalize(finding)
     if (
         isinstance(finding, bool)
         or not isinstance(finding, (int, str))

@@ -14,6 +14,11 @@ MIN_PREFIX = 6
 _HEX = re.compile(r"[0-9a-f]+")
 
 
+def normalize(ref) -> str:
+    """The one selector normalization shared by prevalidation and digest lookup."""
+    return str(ref if ref is not None else "").strip().lstrip("#").lower()
+
+
 def resolve(ref, found: list[dict], where: str) -> tuple[int, str]:
     """The 1-based number of the finding ``ref`` names, or ``(0, why)``.
 
@@ -21,7 +26,7 @@ def resolve(ref, found: list[dict], where: str) -> tuple[int, str]:
     characters, of a digest. Rows with the same digest share one triage identity.
     ``found`` is the gate's recorded findings.
     """
-    text = str(ref if ref is not None else "").strip().lstrip("#").lower()
+    text = normalize(ref)
     listing = "\n".join(
         f"  #{n} digest {f.get('digest', '')} [{f.get('severity', '')}] {f.get('title', '')}"
         for n, f in enumerate(found, 1)
