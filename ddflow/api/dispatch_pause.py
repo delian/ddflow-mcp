@@ -248,13 +248,15 @@ def _pause_prefix_matches(log, before: Any, proof: Any) -> bool:
         return False
 
 
-def _appended_events(path: Path, offset: int, size: int) -> list[Event] | None:
+def _appended_events(
+    path: Path, offset: int, size: int, *, limit: int = _PENDING_MAX_BYTES
+) -> list[Event] | None:
     """Parse one bounded appended window, or None when its prefix must be rebuilt."""
     if type(offset) is not int or type(size) is not int or min(offset, size) < 0 or size <= offset:
         return None
     # A legitimate audit can exceed the small reservation cap; appended scans
     # use the separately configured derived-artifact budget, never an unbounded read.
-    if size - offset > _marker_limit(log.root):
+    if size - offset > limit:
         return None
     try:
         if offset:
@@ -372,7 +374,7 @@ def _newer_pause_flag(
         offset, high = previous.get(name, (0, 0))
         if type(high) is not int or high < 0:
             return None
-        events = _appended_events(path, offset, dimensions[name])
+        events = _appended_events(path, offset, dimensions[name], limit=_marker_limit(log.root))
         if events is None:
             return None
         for ev in events:
