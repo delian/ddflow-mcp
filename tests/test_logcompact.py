@@ -170,3 +170,19 @@ def test_restore_after_an_apply_that_died_between_shards(tmp_path):
     (tmp_path / ".ddflow" / "events" / changed[0]).write_bytes(before[changed[0]])
     C.restore(EventLog(tmp_path), tmp_path / out["archive"])
     assert _shards(tmp_path) == before
+
+
+def test_a_line_without_an_id_is_never_compacted(tmp_path):
+    _log(tmp_path, 1200, 1)
+    shard = next((tmp_path / ".ddflow" / "events").glob("*.jsonl"))
+    import json as _json
+
+    stripped = []
+    for line in shard.read_text().splitlines():
+        d = _json.loads(line)
+        if d["kind"] == "lease.renewed":
+            d.pop("id")
+        stripped.append(_json.dumps(d, sort_keys=True))
+    shard.write_text("\n".join(stripped) + "\n")
+    out = C.report(EventLog(tmp_path), older_than_s=-1e12)
+    assert out["lease_state_equal"] is True

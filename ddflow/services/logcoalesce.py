@@ -38,13 +38,15 @@ def local_window(cfg: Any) -> int:
     lease = cfg.lease
     if int(lease.renew_log_min_s) <= 0:
         return 0  # `renew_log_min_s = 0` writes every heartbeat, whatever the local window
+    if int(lease.renew_log_local_s) <= 0:
+        return renew_window(cfg)  # explicitly off: the pre-throttle window
     wide = min(int(lease.renew_log_local_s), int(lease.ttl_s) // 3)
     locks = getattr(cfg, "locks", None)
     if locks is not None and locks.snapshot and int(locks.snapshot_max_age_s) > 0:
         # The write hook's lease snapshot is rewritten only by lease EVENTS: it must not go
         # stale (`[locks].snapshot_max_age_s`) between two written renewals.
         wide = min(wide, int(locks.snapshot_max_age_s) // 2)
-    return wide if wide > 0 else renew_window(cfg)
+    return wide  # a cap that rounds to 0 writes every heartbeat
 
 
 def quiet_renewal(lease: Any, now: float, min_s: int, mine: str = "") -> bool:

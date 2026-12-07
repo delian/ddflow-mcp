@@ -68,6 +68,7 @@ def _iso_cutoff(now: float, older_than_s: float) -> str:
 def _eligible(ev: Event, cutoff: str) -> bool:
     return (
         ev.kind == "lease.renewed"
+        and bool(ev.id)  # a line without an id is left as it is
         and "at" in ev.data
         and "holder" in ev.data
         and set(ev.data) <= _PLAIN_KEYS

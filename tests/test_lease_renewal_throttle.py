@@ -97,3 +97,30 @@ def test_the_local_window_keeps_the_write_hook_snapshot_fresh():
     assert local_window(c) == 150
     c.locks.snapshot = False
     assert local_window(c) == 600
+
+
+def test_a_zero_cap_writes_every_heartbeat_and_off_falls_back():
+    from ddflow.services.logcoalesce import local_window
+
+    c = Config()
+    c.locks.snapshot_max_age_s = 1  # half of it rounds to 0: every heartbeat is written
+    assert local_window(c) == 0
+    c.lease.renew_log_local_s = 0  # explicitly off: the pre-throttle window
+    assert local_window(c) == 120
+
+
+def test_the_cap_follows_the_ttl_the_lease_was_granted_with(repo, monkeypatch):
+    """Granted at a 60 s TTL, then the config TTL is raised: the window stays a third of 60."""
+    cfg = Config.load(repo)
+    log = EventLog(repo, "holder")
+    clock = {"t": T0}
+    monkeypatch.setattr(_time, "time", lambda: clock["t"])
+    cfg.lease.ttl_s = 60
+    log.append("task.added", "T1", {"title": "t", "globs": ["a.py"]})
+    L.acquire(log, cfg, "T1", holder="holder")
+    monkeypatch.setattr(Config, "load", classmethod(lambda cls, *_a, **_k: Config()))  # ttl 1800
+    for _ in range(40):
+        clock["t"] += 5
+        assert L.renew(log, "T1", "holder")
+    last = max(e.data["at"] for e in log.read_all() if e.kind == "lease.renewed")
+    assert clock["t"] - last < 60 // 3 + 5 + 1
