@@ -247,6 +247,8 @@ def test_a_malformed_or_empty_archive_is_refused_cleanly(tmp_path):
         head + '{"id": "abc"}\n',
         head + "5\n",
         head + "{}\n",
+        '{"kind": "compaction.archive", "lines_before": []}\n',
+        '{"kind": "compaction.archive", "lines_before": {"a.jsonl": "x"}}\n',
     ):
         bad = tmp_path / "bad.jsonl"
         bad.write_text(text)
@@ -272,3 +274,18 @@ def test_a_line_holding_a_unicode_line_separator_survives_apply_and_restore(tmp_
     assert "\u2028" in next((tmp_path / ".ddflow" / "events").glob("*.jsonl")).read_text(
         encoding="utf-8"
     )
+
+
+def test_an_entry_with_a_malformed_shard_or_line_is_refused(tmp_path):
+    import json as _json
+
+    log = _log(tmp_path, 1500, 3)
+    out = C.apply(log, older_than_s=-1e12, now=NOW)
+    arch = tmp_path / out["archive"]
+    rows = arch.read_text().splitlines()
+    for field, bad in (("shard", None), ("line", "3")):
+        e = _json.loads(rows[1])
+        e[field] = bad
+        arch.write_text("\n".join([rows[0], _json.dumps(e), *rows[2:]]) + "\n")
+        with pytest.raises(RuntimeError):
+            C.restore(EventLog(tmp_path), arch)

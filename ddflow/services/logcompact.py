@@ -307,10 +307,15 @@ def _load_archive(archive: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         raise RuntimeError(f"{archive} is not a compaction archive")
     try:
         for e in entries:
-            hashes = Event.from_json(e["raw"]).compute_id() == e["id"]
-            if not hashes or not isinstance(e["shard"], str) or not isinstance(e["line"], int):
+            if Event.from_json(e["raw"]).compute_id() != e["id"]:
                 raise RuntimeError(f"archive line for {e['id']} does not hash to its id; refusing")
-        dict(header["lines_before"])
+            if not isinstance(e["shard"], str) or not isinstance(e["line"], int):
+                raise RuntimeError(
+                    f"archive entry {e['id']} has a malformed shard or line; refusing"
+                )
+        before = header["lines_before"]
+        if not isinstance(before, dict) or not all(isinstance(v, int) for v in before.values()):
+            raise RuntimeError("the archive header's lines_before is not a shard -> count map")
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise RuntimeError(f"{archive} is not a well-formed compaction archive: {exc!r}") from exc
     return header, entries
