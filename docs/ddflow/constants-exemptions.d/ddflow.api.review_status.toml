@@ -1,2 +1,2 @@
-[exempt]
-"ddflow/api/review_status.py:TAIL_LINES" = 'default of the tail= parameter of `ddflow review status`: a display length the caller overrides per call, not a policy'
+[knob]
+"ddflow/api/review_status.py:TAIL_LINES" = 'review.status_tail_lines'
