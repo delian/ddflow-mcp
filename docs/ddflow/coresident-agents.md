@@ -30,12 +30,22 @@ lan-kimi = 1     # my own kilo agent uses one slot of lan-kimi
 
 They count against the pool like a lane: the scheduler sees less headroom, and a launch only
 flocks `limit - declared` slots, so ddflow never plans or takes the slot the user's agent
-uses. When no slot is left the refusal names the holders and the way out:
+uses. When a ddflow lane holds a slot too (2 slots, 1 declared), the refusal names both holders
+and the way out:
 
 ```
-pool ep-lan-kimi full: 1 of 1 slots busy, 1 needed; 0 held by ddflow lanes on this host,
+pool ep-lan-kimi full: 2 of 2 slots busy, 1 needed; 1 held by ddflow lanes on this host,
 1 by consumers ddflow did not start ([lanes.external_consumers] declares them); wait for one
 to end, or raise [lanes] endpoint_slots (or the route's concurrency) if the endpoint serves more
+```
+
+When the declaration alone fills the pool (1 slot, 1 declared) waiting cannot help, and the
+refusal says to lower the declaration or raise the limit instead:
+
+```
+pool ep-lan-kimi: 1 of 1 slots are declared as consumers ddflow did not start
+([lanes.external_consumers], keyed by route name), leaving 0 for ddflow but 1 needed; lower
+that declaration or raise [lanes] endpoint_slots (or the route's concurrency)
 ```
 
 Slot files are host-wide (`$XDG_STATE_HOME/ddflow/lane-slots`), so lanes of other projects
