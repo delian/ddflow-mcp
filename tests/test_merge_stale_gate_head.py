@@ -149,10 +149,18 @@ def test_a_file_added_only_in_a_merge_commit_counts_as_the_items(repo):
     assert moved_since(repo, tested, _head(repo), "main")
 
 
-def test_a_stale_gate_is_refused_when_the_branch_is_inferred_not_named(repo, monkeypatch):
+def test_the_refusal_reads_the_branch_that_will_land_not_the_one_named(repo):
+    """A tree-less item has no `it.branch`: the check must use the resolved landing branch."""
+    from ddflow.api._base import _load
+    from ddflow.api.lifecycle.merge_landing import _stale_gate_refusal
+    from ddflow.infra import worktree as W
+
     _setup(repo)
     run_cli(repo, "claim", "T1", "--no-worktree")
     _record(repo, "ci", _head(repo))
     _commit(repo, "x.py", "x = 2\n")
-    code, out, err = run_cli(repo, "merge", "T1", "--branch", "feat", "--allow-dirty")
-    assert code == 3 and "evidence is stale" in (out + err).lower(), out + err
+    _log, cfg, st = _load(repo, "")
+    assert st.items["T1"].branch == ""
+    wt = W.Worktree(item="T1", path=repo, branch="feat", base="main")
+    refusal = _stale_gate_refusal(repo, cfg, st, "T1", wt)
+    assert refusal is not None and "ddflow gate run T1 ci" in refusal.reason, refusal
