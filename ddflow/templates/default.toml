@@ -510,6 +510,7 @@ http_routes = []
 stream_rules_dir = ".ddflow/streams.d"
 auth = {}
 endpoint_slots = 1
+external_consumers = {}
 slot_wait_s = 600
 release_mode = "flag"
 release_max = 4

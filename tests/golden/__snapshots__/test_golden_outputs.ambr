@@ -3423,6 +3423,14 @@
           `concurrency` fact and `[schedule] resources` names no capacity for it (pool
           `ep-<route>`). The scheduler never plans more lanes than this on one
           endpoint, and a launched lane takes one flock slot of it.
+      lanes.external_consumers = {}   [default]
+          Consumers of an endpoint that ddflow did not start, per route: a table
+          `[lanes.external_consumers]` of `<route> = <count>` (a person's own agent
+          session on the same endpoint, key or quota). They count against the route's
+          slots like a lane, so a launch waits or is refused naming them instead of
+          overrunning the endpoint. Empty: none declared (a user-run session is
+          invisible to the slot files unless declared here). `docs/ddflow/coresident-
+          agents.md` has the envelope.
       lanes.slot_wait_s = 600   [default]
           Seconds a launched lane waits for a free endpoint or GPU slot before giving
           up with a report (it holds no lease while it waits and starts no daemon). 0
