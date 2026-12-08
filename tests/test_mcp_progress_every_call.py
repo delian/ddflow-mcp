@@ -434,7 +434,10 @@ def test_a_cancel_of_a_call_still_queued_behind_a_slow_one_is_kept(repo):
 def test_a_line_json_cannot_parse_is_still_delivered_to_the_handler(repo, monkeypatch, exc):
     from ddflow.surfaces.mcp import _serve
 
+    attempts = []
+
     def boom(raw):
+        attempts.append(raw)
         if exc is UnicodeDecodeError:
             raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
         raise RecursionError("too deep")
@@ -442,6 +445,7 @@ def test_a_line_json_cannot_parse_is_still_delivered_to_the_handler(repo, monkey
     monkeypatch.setattr(_serve.json, "loads", boom)
     lines = _serve._ObservedLines(["{}\n", "{}\n"], lambda msg: None, 4)
     assert list(lines) == ["{}\n", "{}\n"], "the reader never stops on a line it cannot observe"
+    assert len(attempts) == 2, "the failing parse really was attempted for both lines"
 
 
 def test_a_reader_blocked_on_a_full_queue_ends_when_the_consumer_closes(repo):
@@ -502,6 +506,9 @@ def test_a_relayed_worker_frame_loses_its_total_because_the_counter_is_shared(re
     sender("queued")
     sender.relay({"params": {"progressToken": "w", "progress": 1, "total": 10, "message": "step"}})
     assert [f["params"]["progress"] for f in sent] == [1, 2]
+    assert [f["params"]["progressToken"] for f in sent] == ["t", "t"], (
+        "the call's token, not the worker's"
+    )
     assert "total" not in sent[1]["params"], "worker units cannot describe the shared counter"
     assert sent[1]["params"]["message"] == "step"
 
@@ -639,6 +646,7 @@ def test_a_refused_offload_keeps_the_parent_heartbeat(repo, monkeypatch):
     )
 
     def busy(srv, msg, send, n):
+        time.sleep(0.4)  # long enough for the parent's own heartbeat to fire
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"content": [], "isError": True}})
         return None  # no worker was started
 
@@ -647,6 +655,7 @@ def test_a_refused_offload_keeps_the_parent_heartbeat(repo, monkeypatch):
     out = _Output()
     mcp.serve(repo, stdin=io.StringIO(json.dumps(ci) + "\n"), stdout=out, offload=True)
     assert handed_over == [], "the parent keeps the beats when no worker took the call"
+    assert _beats(out.frames(), "off"), "and the client does not go quiet while it waits"
 
 
 def test_two_active_calls_sharing_a_token_keep_one_monotonic_counter(repo):

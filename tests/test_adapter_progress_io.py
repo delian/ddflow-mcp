@@ -64,9 +64,19 @@ def test_blocking_put_and_get_really_wait_for_their_timeout(make):
 @pytest.mark.parametrize("make", MAKERS)
 def test_a_blocked_get_wakes_when_a_frame_arrives(make):
     q = make(1)
-    timer = threading.Timer(0.05, q.put_nowait, args=("late",))
-    start = time.monotonic()
-    timer.start()
-    assert q.get(timeout=2) == "late"
-    assert time.monotonic() - start >= 0.04, "get waited for the frame"
-    timer.join()
+    waiting, result = threading.Event(), {}
+
+    def consumer():
+        waiting.set()
+        start = time.monotonic()
+        result["frame"] = q.get(timeout=2)
+        result["waited"] = time.monotonic() - start
+
+    thread = threading.Thread(target=consumer)
+    thread.start()
+    assert waiting.wait(2)
+    time.sleep(0.1)  # the consumer is inside get() by now and nothing has been put
+    q.put_nowait("late")
+    thread.join(3)
+    assert result["frame"] == "late"
+    assert result["waited"] >= 0.09, "get blocked until the frame arrived"
