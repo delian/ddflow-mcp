@@ -14,6 +14,7 @@ from typing import Any
 from ...config import Config
 from ...core import continuation as CC
 from ...core.model import fold
+from ...infra.log import bare_agent_id, default_agent_id
 from ...services import continuation as CS
 from ...services import harnessreg as HR
 from ...services import identity as ID
@@ -88,6 +89,15 @@ def _stop_at_end(
     return f"ddflow hooks: stop --auto at the session end: {text}" if text else ""
 
 
+def _lane_name(repo: Path, who: ID.AgentId) -> str:
+    """The name a lane was called under, "" for the tree-derived default. The hook is handed the
+    CLI's already resolved identity as its ``agent``, so the layer alone reads `explicit` for the
+    default too: the derived names themselves are no lane's own (B-subagent-lane-uses-control-identity)."""
+    if who.source == "derived" or who.id in (default_agent_id(repo), bare_agent_id(repo)):
+        return ""
+    return who.id
+
+
 def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
     """(the prompt that keeps the agent going or "", a stderr note). Only a harness whose descriptor
     names a `[continuation]` mechanism ddflow can answer here is ever kept going."""
@@ -112,6 +122,7 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
         harness=plan.harness,
         loop_guard_active=guard,
         events=events,
+        lane=_lane_name(repo, who),
     )
     d = CC.decide(inp)
     CS.record(repo, sid, session, d)
