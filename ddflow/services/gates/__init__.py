@@ -226,6 +226,7 @@ from .running import (  # noqa: F401
     clear_started,
     dead_runs,
     gate_run_for_pid,
+    in_flight,
     live_run,
     live_run_any,
     live_runs,
