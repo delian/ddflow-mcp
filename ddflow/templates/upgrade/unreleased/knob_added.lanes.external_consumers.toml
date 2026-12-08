@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.external_consumers"
+new = "{}"
+why = "Endpoint slots count consumers ddflow did not start (a user-run agent session on the same endpoint), HYB-co-capacity."
+impact = "additive"
