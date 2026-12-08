@@ -176,12 +176,11 @@ def _flock(path: Path, timeout_s: float, notice_s: float = 5.0) -> Iterator[None
     started = time.monotonic()
 
     def say(waited: float) -> None:
-        print(
+        sys.stderr.write(
             f"ddflow: waiting for the events lock ({waited:.0f}s so far, gives up after "
-            f"{timeout_s:.0f}s).{_holder_note(path)}",
-            file=sys.stderr,
-            flush=True,
+            f"{timeout_s:.0f}s).{_holder_note(path)}\n"
         )
+        sys.stderr.flush()
 
     with contextlib.ExitStack() as held:
         try:  # only the acquisition: a timeout raised inside the block is not ours
