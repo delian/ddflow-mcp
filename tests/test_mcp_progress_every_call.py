@@ -460,3 +460,15 @@ def test_an_offloaded_call_cancelled_while_queued_never_starts_a_worker(repo, mo
     assert not server.is_alive()
     assert spawned == [], "a cancelled queued call must not spend a worker"
     assert [f["id"] for f in out.frames() if "id" in f] == [1, 3]
+
+
+def test_a_relayed_worker_frame_loses_its_total_because_the_counter_is_shared(repo):
+    from ddflow.surfaces.mcp_heartbeat import ProgressSender
+
+    sent: list[dict] = []
+    sender = ProgressSender("t", sent.append)
+    sender("queued")
+    sender.relay({"params": {"progressToken": "w", "progress": 1, "total": 10, "message": "step"}})
+    assert [f["params"]["progress"] for f in sent] == [1, 2]
+    assert "total" not in sent[1]["params"], "worker units cannot describe the shared counter"
+    assert sent[1]["params"]["message"] == "step"

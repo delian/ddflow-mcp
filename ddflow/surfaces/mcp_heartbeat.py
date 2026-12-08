@@ -45,7 +45,9 @@ class ProgressSender:
     def relay(self, frame: dict[str, Any]) -> None:
         """Forward a worker's progress through THIS counter, not the worker's fresh one."""
         params = frame.get("params")
-        self._emit(dict(params) if isinstance(params, dict) else {})
+        # `total` is in the worker's units; `progress` here is the shared counter, so it goes.
+        kept = {k: v for k, v in params.items() if k != "total"} if isinstance(params, dict) else {}
+        self._emit(kept)
 
     def _emit(self, params: dict[str, Any]) -> None:
         with self._lock:  # number and write together: a later value cannot overtake an earlier
