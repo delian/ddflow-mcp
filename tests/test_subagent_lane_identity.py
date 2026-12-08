@@ -218,12 +218,20 @@ def test_a_verb_that_ends_a_hold_never_acts_as_the_lane_from_its_tree(proj, verb
 
 
 def test_the_tree_rule_setting_does_not_leak_to_the_next_in_process_command(proj, monkeypatch):
-    """`Ctx` sets the rule for every command, so a `stop` that turned it off cannot leave the next
-    command in the same process without the lane-tree rule."""
+    """Two real `Ctx` objects in one process, the way an in-process runner builds them: a `stop`
+    turns the lane-tree rule off for itself, and the next command still gets it."""
+    from ddflow.surfaces.cli import build_parser
+    from ddflow.surfaces.context import Ctx
+
     tree = _claim(proj, "L-1", "lane-a")
     monkeypatch.chdir(tree)
-    cfg = Config.load(proj)
-    ID.allow_tree_identity(False)  # what Ctx does for stop/pause/release
-    assert ID.resolve(proj, cfg).source == "derived"
-    ID.allow_tree_identity(True)  # what Ctx does for the next command
-    assert ID.resolve(proj, cfg).id == "lane-a"
+
+    def ctx_for(*words: str) -> Ctx:
+        return Ctx(build_parser().parse_args(["--repo", str(proj), *words]))
+
+    ending = ctx_for("stop")
+    assert ending.identity.source == "derived", ending.identity
+    nxt = ctx_for("status")
+    assert (nxt.identity.id, nxt.identity.source) == ("lane-a", "tree"), nxt.identity
+    again = ctx_for("pause", "L-1", "--note", "t")
+    assert again.identity.source == "derived", again.identity
