@@ -53,13 +53,17 @@ def test_a_lock_timeout_inside_the_block_is_not_reported_as_the_logs(tmp_path):
     assert err.value is other
 
 
-def test_the_log_lock_retries_every_20ms(tmp_path, monkeypatch):
-    waits: list[float] = []
-    monkeypatch.setattr(fsio.time, "sleep", waits.append)
+def test_the_log_lock_retries_at_most_every_20ms(tmp_path, monkeypatch):
+    from ddflow.adapters.fakes.clock import FakeClock
+    from ddflow.infra.log import _ticket
+
+    clock = FakeClock()
+    monkeypatch.setattr(_ticket, "CLOCK", clock)  # the wait is on the clock port: no real sleep
     lock = tmp_path / ".lock"
     with fsio.file_lock(lock), pytest.raises(TimeoutError), L._flock(lock, 0.05):
         pass
-    assert waits and set(waits) == {0.02}
+    # the head of the line polls faster than the 20 ms the others keep (CM-append-lock-fairness)
+    assert clock.slept and max(clock.slept) <= 0.02
 
 
 def test_the_lock_is_free_again_after_the_block(tmp_path):

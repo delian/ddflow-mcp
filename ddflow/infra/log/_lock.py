@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .. import fsio
+from . import _ticket
 
 #: Transaction depth per (pid, thread, lock path), NOT per EventLog instance.
 #: `fcntl.flock` is per-open-file-description, so a second `os.open` of the same file
@@ -78,6 +79,12 @@ def _holder_note(path: Path) -> str:
         if scans >= _HOLDER_SCANS_MAX or time.monotonic() >= deadline:
             return f" Holder unknown (not in /proc/locks after {scans} scans in {time.monotonic() - t0:.1f}s)."
         time.sleep(0.01)
+
+
+def _ticket_note(path: Path) -> str:
+    """ ` Holder: agent X, held 12s. N waiting in line.` from the holder's note and the queue."""
+    who = _ticket.holder_text(path)
+    return (f" Holder: {who}." if who else "") + _ticket.queue_text(path)
 
 
 def _still_locked(path: Path) -> bool:
@@ -173,12 +180,12 @@ def _flock(path: Path, timeout_s: float) -> Iterator[None]:
     started = time.monotonic()
     with contextlib.ExitStack() as held:
         try:  # only the acquisition: a timeout raised inside the block is not ours
-            held.enter_context(fsio.file_lock(path, timeout_s, poll_s=0.02))
+            held.enter_context(_ticket.fair_lock(path, timeout_s, poll_s=0.02))
         except fsio.LockTimeout:
             raise AppendLockTimeout(
                 f"could not acquire {path} within {timeout_s}s "
                 f"(waited {time.monotonic() - started:.1f}s, this is pid {os.getpid()})."
-                f"{_holder_note(path)} Another agent may be wedged, or the machine is "
+                f"{_holder_note(path)}{_ticket_note(path)} Another agent may be wedged, or the machine is "
                 f"overloaded -- check `ddflow doctor`"
             ) from None
         yield
