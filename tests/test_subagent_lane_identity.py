@@ -18,7 +18,9 @@ from _cli_helpers import run_cli
 
 from ddflow.config import Config
 from ddflow.core import continuation as C
+from ddflow.core.model import fold
 from ddflow.infra import log as L
+from ddflow.infra.log import EventLog
 from ddflow.services import identity as ID
 
 
@@ -195,3 +197,15 @@ def test_checkout_root_reads_the_dot_git_entries_without_running_git(tmp_path, m
     assert PATHS.checkout_root(lane) == lane
     assert PATHS.checkout_root(primary / "src") == primary
     assert PATHS.checkout_root(Path("/")) is None  # (tmp_path may itself sit inside a checkout)
+
+
+@pytest.mark.parametrize("verb", ["stop", "pause", "release"])
+def test_a_verb_that_ends_a_hold_never_acts_as_the_lane_from_its_tree(proj, verb):
+    """B900f0b671b: a reviewer or hook standing in the lane's tree under no name is not the lane
+    when it ends something; it holds nothing and the live claim is left alone."""
+    tree = _claim(proj, "L-1", "lane-a")
+    code, out, err = _unnamed(proj, tree, verb, *(["L-1"] if verb != "stop" else []))
+    assert code != 0 or "holds nothing" in out + err or verb == "release", (verb, out + err)
+    it = fold(EventLog(proj).read_all(), strict=False).items["L-1"]
+    assert it.lease is not None and it.lease.holder == "lane-a", it.lease
+    assert not it.paused

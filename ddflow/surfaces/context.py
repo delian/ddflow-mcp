@@ -52,6 +52,11 @@ UNAVAILABLE_EXIT = NOTHING
 GIT_REFUSED = W.GIT_REFUSED
 
 
+#: The commands that end a hold. Standing in a lane's tree names the holder for every other
+#: command; for these the caller keeps the tree-derived identity, which holds nothing.
+_ENDS_A_HOLD = frozenset({("stop",), ("pause",), ("release",), ("abandon",)})
+
+
 class Ctx:
     """Everything a command needs, resolved once."""
 
@@ -106,16 +111,20 @@ class Ctx:
                 self.repo, self.cfg, parsed_path(args)
             )
         who = ID.resolve(self.repo, self.cfg, self.requested_agent)
-        # The layer that actually won, not a guess from comparing values. With nothing set
-        # anywhere the derived name differs from `cfg.agent.id` ("") so the old code fired
-        # and recorded `env` -- and `config --explain` then blamed the environment for a
-        # variable nobody had exported.
+        ends_a_hold = who.source == "tree" and parsed_path(args)[:1] in _ENDS_A_HOLD
+        if ends_a_hold:
+            # An unnamed process in a lane's tree acts as the lane for most commands
+            # (B-subagent-lane-uses-control-identity) but never ENDS its hold: a reviewer or a
+            # hook obeying "before ending: ddflow stop" must leave a live claim alone (B900f0b671b).
+            who = ID.AgentId(EventLog(self.repo, "").agent_id, "derived")
         #: Kept for `ddflow identify`: `bind` below rewrites `cfg.agent.id`, so resolving again
         #: afterwards would report the config layer for every identity.
         self.identity = ID.AgentId(who.id, "ddflow_identify" if harness else who.source)
         # `cli_asked`: what the caller asked for, so `agent_marker` does not read an id nobody
         # asked for as a typed `--agent` (B317f564e82) and names a harness's declaration as one.
         ID.bind(self.cfg, self.identity, cli_asked=self.requested_agent)
+        if ends_a_hold:  # the api calls re-resolve from this: pin them to the derived default
+            self.requested_agent = who.id
         self.log = EventLog(
             self.repo,
             self.cfg.agent.id,
