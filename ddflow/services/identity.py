@@ -167,6 +167,17 @@ def _named(root: Path | str, cfg: Config | None, declared: str) -> AgentId:
     return AgentId(default_agent_id(root), "derived")
 
 
+#: Set for one CLI invocation of a command that ENDS the caller's own hold (`stop`, `pause`,
+#: `release`): standing in a lane's tree must not turn the caller into that lane, whoever it is
+#: (B900f0b671b). The layer stays `derived`, so the derived-name guard (`not_the_claimer`) applies.
+_NO_TREE: ContextVar[bool] = ContextVar("ddflow_no_tree_identity", default=False)
+
+
+def without_tree_identity() -> None:
+    """Resolve the rest of this CLI invocation without the lane-tree rule."""
+    _NO_TREE.set(True)
+
+
 def _aliased(
     root: Path | str, cfg: Config | None, who: AgentId, state: State | None = None
 ) -> AgentId:
@@ -178,7 +189,7 @@ def _aliased(
     holder = alias_of(root, who.id, grace_s=grace, log_cfg=getattr(cfg, "log", None))
     if holder:
         return AgentId(holder, "alias")
-    if who.source != "derived" or cfg is None:
+    if who.source != "derived" or cfg is None or _NO_TREE.get():
         return who
     repo = cfg.root or Path(root)
     if state is None:
