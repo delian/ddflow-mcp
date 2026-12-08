@@ -215,3 +215,26 @@ def test_a_verb_that_ends_a_hold_never_acts_as_the_lane_from_its_tree(proj, verb
     it = fold(EventLog(proj).read_all(), strict=False).items["L-1"]
     assert it.lease is not None and it.lease.holder == "lane-a", it.lease
     assert not it.paused
+
+
+def test_the_tree_rule_setting_does_not_leak_to_the_next_in_process_command(
+    proj, monkeypatch, request
+):
+    """Two real `Ctx` objects in one process, the way an in-process runner builds them: a `stop`
+    turns the lane-tree rule off for itself, and the next command still gets it."""
+    from ddflow.surfaces.cli import build_parser
+    from ddflow.surfaces.context import Ctx
+
+    request.addfinalizer(lambda: ID.allow_tree_identity(True))  # the flag is process-wide state
+    tree = _claim(proj, "L-1", "lane-a")
+    monkeypatch.chdir(tree)
+
+    def ctx_for(*words: str) -> Ctx:
+        return Ctx(build_parser().parse_args(["--repo", str(proj), *words]))
+
+    ending = ctx_for("stop")
+    assert ending.identity.source == "derived", ending.identity
+    nxt = ctx_for("status")
+    assert (nxt.identity.id, nxt.identity.source) == ("lane-a", "tree"), nxt.identity
+    again = ctx_for("pause", "L-1", "--note", "t")
+    assert again.identity.source == "derived", again.identity
