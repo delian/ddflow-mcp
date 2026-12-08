@@ -45,7 +45,7 @@ def proj(repo, monkeypatch):
     monkeypatch.setenv("CLAUDECODE", "1")
     L._AGENT_ID_CACHE.clear()
     assert run_cli(repo, "init")[0] == 0
-    for item in ("L-1", "L-2", "L-3"):
+    for item in ("L-1", "L-2", "L-3", "L-4"):
         code, out, err = run_cli(repo, "task", "add", item, "--title", item, "--globs", f"{item}/*")
         assert code == 0, out + err
     return repo
@@ -81,11 +81,9 @@ def test_a_named_caller_in_a_lane_worktree_keeps_its_own_name(proj, monkeypatch)
 def test_two_lanes_sharing_a_session_claim_under_their_own_names(proj):
     tree_a = _claim(proj, "L-1", "lane-a")
     tree_b = _claim(proj, "L-2", "lane-b")
-    for tree, item in ((tree_a, "L-3"),):
+    for tree, item in ((tree_a, "L-3"), (tree_b, "L-4")):
         code, out, err = _unnamed(proj, tree, "claim", item, "--no-worktree")
         assert code == 0, out + err
-    code, out, err = _unnamed(proj, tree_b, "heartbeat", "L-2")
-    assert code == 0, out + err
     code, out, err = run_cli(proj, "lanes")
     assert code == 0, out + err
     holders = {ln.split()[0] for ln in out.splitlines()[1:] if ln.strip()}
@@ -106,6 +104,7 @@ def test_a_lease_less_tree_keeps_the_derived_name(proj, monkeypatch):
 def test_the_offer_to_a_named_lane_carries_its_name():
     d = C.decide(C.Inputs(mode="auto", ready=("X-1",), lane="lane-c"))
     assert "ddflow --agent lane-c claim X-1" in d.prompt, d.prompt
+    assert "`ddflow --agent lane-c next`" in d.prompt, d.prompt
     held = C.decide(C.Inputs(mode="auto", held=("H-1",), lane="lane-c"))
     assert "ddflow --agent lane-c gate status H-1" in held.prompt, held.prompt
 

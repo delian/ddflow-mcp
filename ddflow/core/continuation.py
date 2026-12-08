@@ -110,7 +110,7 @@ def _prompt(inp: Inputs) -> tuple[str, str]:
         return (
             f"{item} is ready",
             f"The queue has ready work: claim {item} (`{_ddflow(inp)} claim {item}`) and drive it "
-            f"through its gates, as `ddflow next` offers it.",
+            f"through its gates, as `{_ddflow(inp)} next` offers it.",
         )
     return "", ""
 
