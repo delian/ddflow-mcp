@@ -6,6 +6,9 @@ decide which overlapping globs another lease really covers.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
+from collections.abc import Iterator
 from pathlib import Path
 
 from ...adapters.clock import DEFAULT as CLOCK
@@ -44,10 +47,35 @@ def _wall_now(clock: Clock | None = None) -> float:
     return (CLOCK if clock is None else clock).wall()
 
 
+#: A fold the caller made UNDER the append lock and has appended nothing since: `_fold` hands
+#: it back instead of reading and folding the log again (`pinned_fold`).
+_PINNED: contextvars.ContextVar[tuple[Path, State] | None] = contextvars.ContextVar(
+    "ddflow_leases_pinned_fold", default=None
+)
+
+
+@contextlib.contextmanager
+def pinned_fold(log: EventLog, state: State | None) -> Iterator[None]:
+    """Inside the block ``_fold(log)`` answers ``state``: the caller folded ``log`` under the
+    append lock and appends nothing until the block ends, so no other writer can have moved it.
+    An `update` decided from one fold and then folded four times more
+    (B-update-add-globs-slow). The pin names the log's root: a fold of any other project inside
+    the block reads its own log. ``None`` pins nothing. Never keep a pin across an append: the
+    next fold must see it."""
+    token = _PINNED.set(None if state is None else (Path(log.root), state))
+    try:
+        yield
+    finally:
+        _PINNED.reset(token)
+
+
 def _fold(log: EventLog, *, clock: Clock | None = None) -> State:
     """The state of the log as read now: the `decide` that `EventLog.decide_then_append`
     runs outside the append lock, and again under it if the log changed in between."""
     now = _wall_now() if clock is None else _wall_now(clock)
+    pinned = _PINNED.get()
+    if pinned is not None and pinned[0] == Path(log.root):
+        return localize(pinned[1], log, now)  # the pinned fold, timed as of now
     return localize(fold(log.read_all(), strict=False), log, now)
 
 
