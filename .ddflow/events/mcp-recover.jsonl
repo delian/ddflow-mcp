@@ -121,3 +121,4 @@
 {"agent":"mcp-recover","data":{"tags":["bugfix","no-deps","wave:0"]},"id":"e0105663d1afae34869c2e8f2","kind":"task.updated","lamport":307063,"schema":1,"subject":"fix-B1c3df6ced6","ts":"2026-12-08T02:25:43.285138Z"}
 {"agent":"mcp-recover","data":{"globs":["ddflow/services/review*.py","ddflow/services/review/**","ddflow/config_sections/review.py"]},"id":"ef4e7930214695c51467e4d5b","kind":"task.updated","lamport":307065,"schema":1,"subject":"fix-B1c3df6ced6","ts":"2026-12-08T02:26:22.888111Z"}
 {"agent":"mcp-recover","data":{"gate":"ci"},"id":"e6a5f747d4fda6996a17d816c","kind":"gate.started","lamport":307067,"schema":1,"subject":"MCP-progress-core","ts":"2026-12-08T02:28:48.196864Z"}
+{"agent":"mcp-recover","data":{"at":1796697572.9426196,"holder":"mcp-recover"},"id":"e553153ebf586da2dc3316e78","kind":"lease.renewed","lamport":307089,"schema":1,"subject":"MCP-progress-core","ts":"2026-12-08T02:39:33.164105Z"}
