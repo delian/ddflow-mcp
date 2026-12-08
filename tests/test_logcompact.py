@@ -549,15 +549,27 @@ def test_an_unreadable_archive_header_is_not_an_absent_archive(tmp_path, monkeyp
 
 
 def test_a_present_but_invalid_header_seq_is_refused(tmp_path):
-    for bad in (-1, 1.5, True, "x", None.__class__.__name__):
-        path = tmp_path / "a.jsonl"
-        path.write_text(json.dumps({"kind": "compaction.archive", "seq": bad}) + "\n")
+    log = _log(tmp_path, 2500, 2)
+    out = C.apply(log, older_than_s=-1e12, now=NOW)
+    archive = tmp_path / out["archive"]
+    lines = archive.read_text(encoding="utf-8").splitlines(keepends=True)
+    good = json.loads(lines[0])
+    assert C._header_seq(archive) == good["seq"]
+    for header in (
+        {**good, "seq": -1},
+        {**good, "seq": 1.5},
+        {**good, "seq": True},
+        {**good, "seq": "x"},
+        {**good, "kind": "other"},
+        {k: v for k, v in good.items() if k != "after"},
+    ):
+        archive.write_text(json.dumps(header) + "\n" + "".join(lines[1:]), encoding="utf-8")
         try:
-            C._header_seq(path)
+            C._header_seq(archive)
         except RuntimeError as exc:
             assert "sequence" in str(exc)
         else:
-            raise AssertionError(f"header seq {bad!r} was accepted")
+            raise AssertionError(f"header {header!r} was accepted")
 
 
 def test_compacted_log_reader_deduplicates_shard_copies(tmp_path):

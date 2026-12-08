@@ -390,16 +390,24 @@ def _header_seq(path: Path) -> int:
     try:
         with path.open(encoding="utf-8") as fh:
             header = json.loads(fh.readline())
-        if header.get("seq") is None:
-            if header.get("kind") != "compaction.archive":
-                raise ValueError("header is not a compaction archive")
-            _check_header(header)
+        if header.get("kind") != "compaction.archive":
+            raise ValueError("header is not a compaction archive")
+        _check_header(header)
+        seq = header.get("seq")
+        if seq is None:
             return -1
-        seq = header["seq"]
         if type(seq) is not int or seq < 0:
             raise ValueError(f"seq {seq!r} is not a non-negative integer")
         return seq
-    except (RuntimeError, OSError, ValueError, AttributeError, TypeError, OverflowError) as exc:
+    except (
+        RuntimeError,
+        OSError,
+        ValueError,
+        AttributeError,
+        TypeError,
+        KeyError,
+        OverflowError,
+    ) as exc:
         raise RuntimeError(f"cannot determine archive sequence from {path.name}: {exc}") from exc
 
 
