@@ -303,6 +303,34 @@ def start_if_due(
     return f"started (pid {pid}): {why}"
 
 
+def retry_overdue(
+    repo: Path,
+    cfg: Any,
+    *,
+    now: float,
+    spawn: Callable[..., int] | None = None,
+) -> str:
+    """Start the retry of a deferred run that ended unavailable, once its backoff is over, when a
+    request has waited past ``[ci].full_suite_max_wait_s``; "" when nothing is overdue. It rides
+    the lazy tick outside the tick's own stage budget (an earlier stage that spends the budget
+    must not starve the one run everything waits for). Bounded: the claim marker (one run per
+    checkout), the unavailable backoff and the claim's own time (a run that died before it could
+    note anything is not restarted inside the backoff either) all stand in front of a start. The
+    run itself still takes the suite lock and the host-load admission like any other."""
+    wait = float(cfg.ci.full_suite_max_wait_s)
+    interval = float(cfg.ci.full_suite_interval_s)
+    if wait <= 0 or interval <= 0:
+        return ""
+    reqs = store_for(repo).requests()
+    if not reqs or now - min(r.at for r in reqs) < wait:
+        return ""
+    claim = read_claim(Path(repo) / ".ddflow" / "local" / RUN_MARKER) or {}
+    at = claim.get("at")
+    if isinstance(at, int | float) and 0 <= now - at < interval * D.RETRY_SHARE:
+        return ""  # the last start is inside the backoff: it ended (or is running) there
+    return start_if_due(repo, cfg, now=now, idle=suite_idle(cfg), spawn=spawn)
+
+
 def tick_after_merge(
     repo: Path,
     cfg: Any,
