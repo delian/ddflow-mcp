@@ -323,6 +323,7 @@ def gather(
     harness: str,
     loop_guard_active: bool,
     events: Sequence[Event] = (),
+    lane: str = "",
 ) -> tuple[C.Inputs, SessionState]:
     session = load_state(repo, sid)
     held = () if _shared_identity(st, agent, sid) else _held(st, cfg, agent)
@@ -370,6 +371,7 @@ def gather(
         scope=scope,
         blocked=blocked,
         final_sent=session.final,
+        lane=lane,
     )
     return inp, session
 
