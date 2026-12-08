@@ -225,6 +225,19 @@ class LanesConfig:
             else "a whole number of one or more"
         ),
     )
+    external_consumers: dict[str, int] = knob(
+        factory=dict,
+        doc="Consumers of an endpoint that ddflow did not start, per route: a table `[lanes.external_consumers]` of `<route> = <count>` (a person's own agent session on the same endpoint, key or quota). They count against the route's slots like a lane, so a launch waits or is refused naming them instead of overrunning the endpoint. Empty: none declared (a user-run session is invisible to the slot files unless declared here). `docs/ddflow/coresident-agents.md` has the envelope.",
+        check=lambda v: (
+            ""
+            if isinstance(v, dict)
+            and all(
+                isinstance(k, str) and isinstance(n, int) and not isinstance(n, bool) and n >= 0
+                for k, n in v.items()
+            )
+            else "a table of route = whole number (0 or more)"
+        ),
+    )
     slot_wait_s: int = knob(
         600,
         doc="Seconds a launched lane waits for a free endpoint or GPU slot before giving up with a report (it holds no lease while it waits and starts no daemon). 0 tries each slot once.",

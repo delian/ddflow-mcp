@@ -92,6 +92,15 @@ A dead owner's name is still taken over, the same session never conflicts, an ow
 be checked from here is left to `adopt`'s rules, and `[lane_owner] fence = off` checks nothing.
 No new key: the same `fence` knob.
 
+## Lane identity inside a lane worktree
+
+A lane that runs ddflow from its own worktree (or a subdirectory) without naming itself acts as the
+holder of the one live lease whose worktree contains the directory it stands in
+(`services.identity`, source `tree`), never as the tree-derived `host-<item>-<hash>` name that no
+lane made; the control checkout is no lane's tree and keeps its derived name. An explicit name
+(`--agent`, `DDFLOW_AGENT`, `as_agent`) always wins. The Stop-hook continuation offer to a lane
+with a name of its own repeats it in the commands it suggests (`ddflow --agent <lane> claim <item>`).
+
 ## Configure it
 
 Four ways, one declaration: the `[lane_owner]` keys in a config file (`record_on_claim`, `ttl_s`,
