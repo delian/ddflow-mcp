@@ -11,6 +11,7 @@ constants. Nothing here imports a sibling submodule; that would be a cycle.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -229,10 +230,12 @@ OFFLOADED = frozenset(
 )
 
 
-def _progress_token(params: dict[str, Any]) -> str | int | None:
-    """The request's MCP ``_meta.progressToken``: a string or integer, nothing else."""
+def _progress_token(params: dict[str, Any]) -> str | int | float | None:
+    """The request's MCP ``_meta.progressToken``: a string or a finite number, nothing else."""
     meta = params.get("_meta")
     token = meta.get("progressToken") if isinstance(meta, dict) else None
-    if isinstance(token, bool) or not isinstance(token, (str, int)):
+    if isinstance(token, bool) or not isinstance(token, (str, int, float)):
+        return None
+    if isinstance(token, float) and not math.isfinite(token):
         return None
     return token

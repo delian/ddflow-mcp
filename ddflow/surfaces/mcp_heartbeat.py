@@ -135,7 +135,8 @@ class ProgressCalls:
         self.notify = notify  # a callable: Server.notify is installed after construction
         self.says: dict[str | int, ProgressSender] = {}
         self.calls: dict[str, tuple[ProgressSender, CallHeartbeat]] = {}
-        self.cancelled: set[str] = set()
+        self.cancelled: set[Any] = set()
+        self.inflight: set[Any] = set()  # tools/call ids begun and not yet ended
         self.lock = threading.RLock()
 
     @staticmethod
@@ -165,6 +166,7 @@ class ProgressCalls:
             return True
         key = self.key(msg.get("id"))
         with self.lock:
+            self.inflight.add(key)
             if key in self.cancelled:
                 return False
             params = msg.get("params")
@@ -195,7 +197,8 @@ class ProgressCalls:
     def cancel(self, mid: Any) -> None:
         key = self.key(mid)
         with self.lock:
-            self.cancelled.add(key)
+            if key in self.inflight:  # a cancel of an unknown or finished id is never kept
+                self.cancelled.add(key)
             known = self.calls.get(key)
         if known is not None:
             known[1].cancel()
@@ -231,6 +234,7 @@ class ProgressCalls:
             known = self.calls.pop(key, None)
             cancelled = key in self.cancelled
             self.cancelled.discard(key)
+            self.inflight.discard(key)
             if known is not None and self.says.get(known[0].token) is known[0]:
                 self.says.pop(known[0].token, None)
         if known is not None:
@@ -243,6 +247,7 @@ class ProgressCalls:
             self.calls.clear()
             self.says.clear()
             self.cancelled.clear()
+            self.inflight.clear()
         for _say, call in calls:
             call.stop()
 

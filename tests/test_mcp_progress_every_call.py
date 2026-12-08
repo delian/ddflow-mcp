@@ -331,9 +331,54 @@ def test_no_token_or_no_transport_means_no_background_progress(repo, monkeypatch
     assert bare._says == {}
 
 
-@pytest.mark.parametrize("token", [1.5, True, ["token"], {"token": 1}])
+@pytest.mark.parametrize("token", [True, ["token"], {"token": 1}, float("inf"), float("nan")])
 def test_nonconforming_progress_tokens_do_not_start_an_emitter(repo, token):
-    # The 2026-07-28 ProgressToken is a string or integer; floats apply to progress values.
+    # MCP ProgressToken is `string | number`: booleans, containers and non-finite numbers are not.
     srv = mcp.Server(repo, called_from=repo)
     srv.notify = lambda frame: None
     assert srv._progress({"_meta": {"progressToken": token}}) is None
+
+
+@pytest.mark.parametrize("token", [1.5, 2.0, 7, "t"])
+def test_any_string_or_finite_number_is_a_progress_token(repo, token):
+    srv = mcp.Server(repo, called_from=repo)
+    srv.notify = lambda frame: None
+    assert srv._progress({"_meta": {"progressToken": token}}) is not None
+
+
+def test_a_cancel_of_an_unknown_or_finished_id_is_not_kept_and_the_id_can_be_reused(repo):
+    srv = mcp.Server(repo, called_from=repo)
+    srv.notify = lambda frame: None
+    calls = srv._progress_calls
+    calls.cancel(99)  # never seen
+    assert not calls.cancelled
+    request = _call(5, "a")
+    assert calls.begin(request, running=True)
+    assert calls.end(request) is False
+    calls.cancel(5)  # late cancel of a finished call
+    assert not calls.cancelled
+    assert calls.begin(_call(5, "b"), running=True), "a reused id is a new request"
+    calls.close()
+
+
+def test_idle_is_false_while_the_reader_carries_a_line(repo):
+    from ddflow.surfaces.mcp import _serve
+
+    gate, seen = threading.Event(), threading.Event()
+
+    class Source:
+        def __iter__(self):
+            yield '{"jsonrpc":"2.0","id":1,"method":"ping"}\n'
+
+        def idle(self):
+            return True
+
+    def slow_observe(msg):
+        seen.set()
+        gate.wait(5)
+
+    lines = _serve._ObservedLines(Source(), slow_observe, 4)
+    assert seen.wait(5)
+    assert lines.idle() is False, "a pulled but unqueued request is not drained input"
+    gate.set()
+    assert next(iter(lines)).startswith("{")

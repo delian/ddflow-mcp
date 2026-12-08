@@ -52,6 +52,7 @@ class _ObservedLines(Iterable[str]):
         def read() -> None:
             try:
                 for raw in lines:
+                    self.carrying = True
                     try:
                         msg = json.loads(raw)
                     except (json.JSONDecodeError, TypeError, AttributeError):
@@ -62,11 +63,13 @@ class _ObservedLines(Iterable[str]):
                         except Exception:  # optional progress never changes wire error handling
                             pass
                     self.queue.put(raw)
+                    self.carrying = False
             except BaseException as exc:
                 self.queue.put(exc)
             finally:
                 self.queue.put(_END)
 
+        self.carrying = False  # the reader holds a pulled line that is not queued yet
         self.thread = threading.Thread(target=read, name="ddflow-mcp-progress-reader", daemon=True)
         self.thread.start()
 
@@ -79,7 +82,13 @@ class _ObservedLines(Iterable[str]):
     def idle(self) -> bool:
         """True only when read-ahead and the real descriptor are both drained."""
         upstream = getattr(self.source, "idle", None)
-        return self.queue.empty() and upstream is not None and upstream()
+        return (
+            not self.carrying
+            and self.queue.empty()
+            and upstream is not None
+            and upstream()
+            and not self.carrying  # a line pulled while the descriptor was probed
+        )
 
 
 def serve(
