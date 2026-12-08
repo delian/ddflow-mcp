@@ -595,6 +595,7 @@ review_reuse = "off"
 [log]
 reuse_parsed = true
 max_cached_events = 200000
+lock_wait_notice_s = 5
 redact_builtin_shapes = true
 commit_events = true
 commit_events_at = ["merge", "complete", "release", "stop"]
