@@ -3939,6 +3939,12 @@
           Above the ceiling the cache is not used and reads cost what they always did
           — graceful, not a failure. A project big enough to hit this wants an on-disk
           state snapshot rather than a bigger process.
+      log.lock_wait_notice_s = 5   [default]
+          A command that has waited this many seconds for the events append lock says
+          so once on stderr, naming the holder (pid and command) and how long it will
+          keep waiting, instead of pausing silently: on a loaded host a write can
+          queue behind other lanes for minutes. 0 stays silent. The wait itself is
+          bounded by `[lease] acquire_timeout_s`.
       log.redact_builtin_shapes = True   [default]
           Also apply ddflow's built-in credential shapes (`core/secret_shapes.py`:
           Google/Gemini, Anthropic, OpenAI, xAI, Groq, GitHub, AWS, Slack, Stripe,
