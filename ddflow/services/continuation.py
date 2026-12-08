@@ -49,6 +49,10 @@ class SessionState:
     #: `_scan` keys them): any change, a resume, a relaunch or another item, re-arms the latch even
     #: when no stop hook ran between that and the next blocker
     final_gen: str = ""
+    #: the operator said the on phrase while `[continuation] user_mode` is set: a user-run session
+    #: is then released from it (HYB-co-hook-scope); a lane never reads it, and the mode itself
+    #: stays unpinned so a later project change still reaches the session
+    pinned: bool = False
 
 
 def _path(repo: Path, sid: str) -> Path:
@@ -79,6 +83,7 @@ def load_state(repo: Path, sid: str) -> SessionState:
         # a latch saved before the generation existed reads 0: at worst one extra final message for
         # a lane that had resumed once (a swallowed second blocker would be the worse error)
         final_gen=got["final_gen"] if isinstance(got.get("final_gen"), str) else "",
+        pinned=got.get("pinned") is True,
     )
 
 
@@ -94,6 +99,7 @@ def save_state(repo: Path, sid: str, st: SessionState) -> None:
                 "offers": st.offers,
                 "final": st.final,
                 "final_gen": st.final_gen,
+                "pinned": st.pinned,
             }
         )
         + "\n",
@@ -125,21 +131,38 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
     if said == off_p:  # the off switch always works, even when the two phrases collide
         mode, note = "off", "continuation off for this session" + clash
     elif said == on_p:
+        mode = ""
         now = mode_for(cfg, harness, SessionState())
-        # with a user_mode set, "follow the configuration" would hand the session straight back
-        # to it: the on phrase pins the project/harness mode for this session instead
-        pinned = cfg.continuation.user_mode != "inherit"
-        mode = now if pinned else ""
-        note = (
-            f"continuation for this session is on (mode {now})"
-            if pinned
-            else f"continuation for this session follows the configuration again (mode {now})"
-        )
+        note = f"continuation for this session follows the configuration again (mode {now})"
+        if cfg.continuation.user_mode != "inherit":  # the on phrase also releases a user session
+            note = (
+                f"continuation for this session is on (mode {now}, `user_mode` no longer applies)"
+            )
     offers = {} if said == on_p and said != off_p else st.offers  # the on phrase unparks too
     final = st.final and said != on_p  # the on phrase also lets a lane with a blocker be told again
-    if st.count or mode != st.mode or st.broken or offers != st.offers or final != st.final:
+    pinned = st.pinned and said != off_p  # the off phrase ends it: off always works
+    if said == on_p and cfg.continuation.user_mode != "inherit":
+        pinned = True
+    if (
+        st.count
+        or mode != st.mode
+        or st.broken
+        or offers != st.offers
+        or final != st.final
+        or pinned != st.pinned
+    ):
         save_state(
-            repo, sid, replace(st, count=0, mode=mode, broken=False, offers=offers, final=final)
+            repo,
+            sid,
+            replace(
+                st,
+                count=0,
+                mode=mode,
+                broken=False,
+                offers=offers,
+                final=final,
+                pinned=pinned,
+            ),
         )
     return note
 

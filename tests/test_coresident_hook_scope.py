@@ -51,24 +51,40 @@ def test_the_knob_default_keeps_todays_behaviour_and_validates() -> None:
         Config.check({"continuation": {"user_mode": "sometimes"}}, layer="local")
 
 
-def test_the_on_phrase_enables_a_user_session_even_with_user_mode_off(tmp_path) -> None:
+def test_the_on_phrase_releases_a_user_session_from_user_mode_off(tmp_path) -> None:
     from dataclasses import replace
 
-    from ddflow.api.setup.hooks_continuation import user_scoped
     from ddflow.services import continuation as CS
 
     cfg = Config()
     cfg.continuation.user_mode = "off"
     sid = "h-ses_x"
-    CS.on_prompt(tmp_path, cfg, sid, "continue on")
+    assert "on" in CS.on_prompt(tmp_path, cfg, sid, "continue on")
     session = CS.load_state(tmp_path, sid)
-    assert session.mode == "auto"  # pinned to the project mode, not left to user_mode
+    assert session.pinned and session.mode == ""  # released, the mode itself still follows config
     inp = user_scoped(
-        replace(user(), mode=CS.mode_for(cfg, "", session)), "off", bool(session.mode)
+        replace(user(), mode=CS.mode_for(cfg, "", session)),
+        "off",
+        bool(session.mode) or session.pinned,
     )
     assert CC.decide(inp).action == CC.CONTINUE
     CS.on_prompt(tmp_path, cfg, sid, "continue off")
-    assert CS.load_state(tmp_path, sid).mode == "off"
+    after = CS.load_state(tmp_path, sid)
+    assert after.mode == "off" and not after.pinned
+
+
+def test_a_lane_that_heard_the_on_phrase_still_follows_a_later_project_off(tmp_path) -> None:
+    from ddflow.services import continuation as CS
+
+    cfg = Config()
+    cfg.continuation.user_mode = "off"
+    CS.on_prompt(tmp_path, cfg, "h-ses_lane", "continue on")
+    cfg.continuation.mode = "off"  # the project is turned off afterwards
+    session = CS.load_state(tmp_path, "h-ses_lane")
+    assert session.mode == ""  # nothing pinned in the mode: the lane follows the project
+    scoped = lane()
+    scoped = type(scoped)(**{**scoped.__dict__, "mode": CS.mode_for(cfg, "", session)})
+    assert CC.decide(user_scoped(scoped, "off", session.pinned)).action == CC.STOP
 
 
 def test_the_on_phrase_with_inherit_follows_the_configuration_as_before(tmp_path) -> None:

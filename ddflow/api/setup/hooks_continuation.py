@@ -135,7 +135,7 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
         events=events,
         lane=_lane_name(repo, who),
     )
-    inp = user_scoped(inp, cfg.continuation.user_mode, bool(session.mode))
+    inp = user_scoped(inp, cfg.continuation.user_mode, bool(session.mode) or session.pinned)
     d = CC.decide(inp)
     CS.record(repo, sid, session, d)
     if session.broken:
