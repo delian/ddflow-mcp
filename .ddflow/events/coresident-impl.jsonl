@@ -38,3 +38,4 @@
 {"agent":"coresident-impl","data":{"gate":"rubber_duck"},"id":"e17e7e5f82885c116cd7011b3","kind":"gate.started","lamport":306620,"schema":1,"subject":"HYB-co-capacity","ts":"2026-12-08T00:47:47.999231Z"}
 {"agent":"coresident-impl","data":{"at":1796691603.396141,"holder":"coresident-impl"},"id":"ef1872f1388291f7092f07a81","kind":"lease.renewed","lamport":306673,"schema":1,"subject":"HYB-co-capacity","ts":"2026-12-08T01:00:03.567271Z"}
 {"agent":"coresident-impl","data":{"at":1796692476.6908643,"holder":"coresident-impl"},"id":"ecc3d4330eedc3bbddba4b7a4","kind":"lease.renewed","lamport":306729,"schema":1,"subject":"HYB-co-capacity","ts":"2026-12-08T01:14:36.882279Z"}
+{"agent":"coresident-impl","data":{"gate":"critic"},"id":"e3d6541c6ae9ecdfacc577477","kind":"gate.started","lamport":306744,"schema":1,"subject":"HYB-co-capacity","ts":"2026-12-08T01:20:02.956807Z"}
