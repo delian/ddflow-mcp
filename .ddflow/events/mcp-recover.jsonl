@@ -57,3 +57,4 @@
 {"agent":"mcp-recover","data":{"by":"mcp-recover","digest":"48643ef49347b8c3f8fc0af5f2cbae0e728497c79f061440fec17c1846c04c90","id":"Q46180b1430","verb":"review.force"},"id":"ecea37de47874f4a4b1ed0646","kind":"ask.consumed","lamport":306532,"schema":1,"subject":"Q46180b1430","ts":"2026-12-08T00:26:59.976687Z"}
 {"agent":"mcp-recover","data":{"gate":"critic"},"id":"e69558b7075c35310e879d525","kind":"gate.started","lamport":306533,"schema":1,"subject":"MCP-progress-all-calls","ts":"2026-12-08T00:27:13.591813Z"}
 {"agent":"mcp-recover","data":{"gate":"ci"},"id":"e10e141a9a513963683efb1ec","kind":"gate.started","lamport":306541,"schema":1,"subject":"MCP-progress-all-calls","ts":"2026-12-08T00:28:25.260655Z"}
+{"agent":"mcp-recover","data":{"at":1796689805.5615902,"holder":"mcp-recover"},"id":"e66412d6acdbcf3f074725f65","kind":"lease.renewed","lamport":306546,"schema":1,"subject":"MCP-progress-all-calls","ts":"2026-12-08T00:30:05.769722Z"}
