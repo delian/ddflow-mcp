@@ -113,6 +113,10 @@ def test_read_ahead_backpressure_is_a_bounded_configurable_queue(repo, monkeypat
     assert seen == {"limit": 1}
     assert _KNOB_CHECKS["mcp.read_ahead_max"](0)
     assert not _KNOB_CHECKS["mcp.read_ahead_max"](1)
+    # The bound is real, not just passed along: one slot, so the second line waits.
+    lines = real(["a\n", "b\n", "c\n"], lambda msg: None, 1)
+    assert lines.queue.maxsize == 1
+    lines.close()
 
 
 def test_a_slow_non_offloaded_call_sends_progress(repo, monkeypatch):

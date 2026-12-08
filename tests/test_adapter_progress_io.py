@@ -22,7 +22,8 @@ def test_fifo_identity_and_bounded_errors(make, size):
         q.put_nowait(frame)
     with pytest.raises(queue.Full):
         q.put_nowait({"extra": True})
-    assert [q.get_nowait() for _ in frames] == frames
+    got = [q.get_nowait() for _ in frames]
+    assert all(a is b for a, b in zip(got, frames, strict=True)), "frames keep their identity"
     assert q.empty()
     with pytest.raises(queue.Empty):
         q.get_nowait()
@@ -41,3 +42,14 @@ def test_the_fake_records_only_successful_operations():
         q.put_nowait("b")
     assert q.get_nowait() == "a"
     assert q.put_records == ["a"] and q.get_records == ["a"]
+
+
+@pytest.mark.parametrize("make", MAKERS)
+def test_blocking_put_times_out_at_capacity_and_get_waits(make):
+    q = make(1)
+    q.put("a", timeout=0.01)
+    with pytest.raises(queue.Full):
+        q.put("b", timeout=0.01)
+    assert q.get(timeout=0.01) == "a"
+    with pytest.raises(queue.Empty):
+        q.get(timeout=0.01)
