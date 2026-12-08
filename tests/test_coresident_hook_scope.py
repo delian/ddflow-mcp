@@ -1,0 +1,46 @@
+"""HYB-co-hook-scope: a user-run session is a user for continuation; a lane keeps its own latch.
+
+Two fake sessions of one harness: one user-run (no `lane.launched` note, empty scope), one ddflow
+lane (scoped to its item)."""
+
+from __future__ import annotations
+
+from ddflow.api.setup.hooks_continuation import user_scoped
+from ddflow.config import Config
+from ddflow.core import continuation as CC
+
+
+def user() -> CC.Inputs:
+    return CC.Inputs(mode="auto", held=("T1",), ready=("T2",))
+
+
+def lane() -> CC.Inputs:
+    return CC.Inputs(mode="auto", held=("T1",), ready=("T2",), scope="T1")
+
+
+def test_user_run_session_follows_user_mode_lane_does_not() -> None:
+    u = user_scoped(user(), "off", False)
+    assert u.mode == "off" and CC.decide(u).action == CC.STOP  # no re-prompt for the user
+    ln = user_scoped(lane(), "off", False)
+    assert ln.mode == "auto" and CC.decide(ln).action == CC.CONTINUE  # the lane keeps its latch
+
+
+def test_inherit_changes_nothing_and_the_sessions_own_mode_wins() -> None:
+    assert user_scoped(user(), "inherit", False) == user()
+    assert user_scoped(user(), "off", True) == user()  # the operator set this session's mode
+
+
+def test_user_can_enable_ask_or_auto_per_the_knob() -> None:
+    assert CC.decide(user_scoped(user(), "ask", False)).action == CC.NOTE
+    assert CC.decide(user_scoped(user(), "auto", False)).action == CC.CONTINUE
+
+
+def test_the_knob_default_keeps_todays_behaviour_and_validates() -> None:
+    assert Config().continuation.user_mode == "inherit"
+    Config.check({"continuation": {"user_mode": "off"}}, layer="local")
+    import pytest
+
+    from ddflow.config import InvalidValue
+
+    with pytest.raises(InvalidValue):
+        Config.check({"continuation": {"user_mode": "sometimes"}}, layer="local")

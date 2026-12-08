@@ -159,6 +159,7 @@ max_members = 100
 [continuation]
 mode = "auto"
 harness_modes = {}
+user_mode = "inherit"
 max_consecutive = 10
 max_reoffers = 2
 loop_guard = "honor"
