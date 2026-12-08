@@ -16,7 +16,13 @@ from ...adapters import git as G
 from ...config import Config
 from ...core.model import State
 from .. import logblobs as LB
-from .evidence import head_of, normal_fingerprint
+from .evidence import (
+    commit_tree_entries,
+    content_id,
+    head_of,
+    normal_fingerprint,
+    recorded_content,
+)
 
 #: Outcomes that claim something about a tree; skipped / unavailable / not run claim none.
 _CLAIMING = ("passed", "partial")
@@ -67,6 +73,17 @@ def moved_since(repo: Path, tested: str, head: str, base: str) -> bool:
     return own is not None and bool(changed & own)  # unknown ownership is never a refusal
 
 
+def _same_content(repo: Path, evidence: object, head: str) -> bool:
+    """Does the content the gate ran on (``source_tree``, or the ``st:`` of its tree identity) equal
+    what ``head`` holds? A gate run on uncommitted edits and committed afterwards is that case."""
+    tree_sha, source = LB.value(evidence, "tree_sha"), LB.value(evidence, "source_tree")
+    recorded = recorded_content(
+        normal_fingerprint(tree_sha) if isinstance(tree_sha, str) else "",
+        source if isinstance(source, str) else "",
+    )
+    return bool(recorded) and recorded == content_id(commit_tree_entries(repo, head))
+
+
 def stale_gate_blockers(
     repo: Path, cfg: Config, state: State, item_id: str, branch: str, base: str
 ) -> list[str]:
@@ -82,7 +99,7 @@ def stale_gate_blockers(
         if rec is None or rec.outcome not in _CLAIMING:
             continue
         tested = tested_head(rec.evidence or {})
-        if moved_since(repo, tested, head, base):
+        if moved_since(repo, tested, head, base) and not _same_content(repo, rec.evidence, head):
             out.append(
                 f"{gate} evidence is stale: it was recorded {rec.outcome} at {tested[:12]} but "
                 f"{branch} is at {head[:12]} and the item's files changed since. Re-run "
