@@ -104,3 +104,11 @@ def test_the_on_phrase_note_does_not_claim_on_when_the_project_is_off(tmp_path) 
     cfg.continuation.mode = "off"
     note = CS.on_prompt(tmp_path, cfg, "h-ses_z", "continue on")
     assert "stays off" in note and "is on" not in note
+
+
+def test_the_off_hint_names_the_knob_that_decides_the_session() -> None:
+    project_off = CC.Inputs(mode="off", held=("T1",))
+    inp = user_scoped(CC.Inputs(mode="off", held=("T1",)), "auto", False)
+    assert "continuation.user_mode off" in CC.decide(inp).prompt
+    assert "continuation.mode off" in CC.decide(CC.Inputs(mode="auto", held=("T1",))).prompt
+    assert project_off.off_knob == "continuation.mode"

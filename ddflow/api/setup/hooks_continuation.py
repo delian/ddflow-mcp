@@ -106,7 +106,7 @@ def user_scoped(inp: CC.Inputs, user_mode: str, session_set: bool) -> CC.Inputs:
     never reads it: its latch is lane-private (B15de17e5f4). HYB-co-hook-scope."""
     if inp.scope or session_set or user_mode == "inherit":
         return inp
-    return replace(inp, mode=user_mode)
+    return replace(inp, mode=user_mode, off_knob="continuation.user_mode")
 
 
 def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:

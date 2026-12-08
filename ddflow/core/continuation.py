@@ -46,6 +46,9 @@ class Inputs:
     scope: str = ""
     blocked: str = ""  #: a managed lane's recorded blocker (paused, blocked, parked) or ITS END (completed, abandoned), or ""
     final_sent: bool = False  #: the one final stop-and-report message was already sent
+    #: the knob that decides this session's mode, named in the off hint (a user-run session under
+    #: `[continuation] user_mode` is stopped by that knob, not by `mode`)
+    off_knob: str = "continuation.mode"
     #: The name a lane was called under when it is not the tree-derived default ("" = derived):
     #: every command the offer tells it to run carries it, or the lane would act, and claim, as
     #: the control session (B-subagent-lane-uses-control-identity).
@@ -70,7 +73,7 @@ def off_hint(inp: Inputs) -> str:
     return (
         f"(ddflow continues the session while the queue has work. The operator can say "
         f"`{inp.off_phrase}` as a whole prompt to stop this for the session, or run `ddflow "
-        f"config continuation.mode off --local` for the project. If you must not continue, "
+        f"config {inp.off_knob} off --local` for the project. If you must not continue, "
         f"answer with the reason and stop.)"
     )
 
