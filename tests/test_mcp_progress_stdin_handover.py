@@ -23,6 +23,9 @@ def test_a_line_is_counted_while_it_is_still_in_the_buffer():
         wrapped = StdinLines(r2)
         lines = _serve._ObservedLines(wrapped, lambda m: None, 1)
         assert wrapped._handover == lines._count, "the consumer counts through the handover"
+        os.write(w2, REQUEST)
+        assert next(iter(lines)) == REQUEST.decode()
+        assert lines.pulled == 1, "the wrapper counted the line through the source's handover"
         lines.close()
         os.write(w, REQUEST)
         assert next(iter(src)) == REQUEST.decode()
@@ -98,7 +101,11 @@ def test_a_descriptor_select_cannot_handle_is_still_waited_on_outside_the_lock(m
         time.sleep(0.1)
         with _serve._quiesced(lines) as quiet:
             assert quiet, "the reader waits outside the lock, so the exec decision can take it"
-        os.write(w, REQUEST)
+            os.write(w, REQUEST)  # arrives after the decision, before the exec
+            time.sleep(0.3)
+            assert lines.pulled == 0, (
+                "the reader could not take it while the decision held the lock"
+            )
         assert next(iter(lines)) == REQUEST.decode(), "not selectable is not end of input"
         lines.close()
     finally:
