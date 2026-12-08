@@ -125,9 +125,16 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
     if said == off_p:  # the off switch always works, even when the two phrases collide
         mode, note = "off", "continuation off for this session" + clash
     elif said == on_p:
-        mode = ""
         now = mode_for(cfg, harness, SessionState())
-        note = f"continuation for this session follows the configuration again (mode {now})"
+        # with a user_mode set, "follow the configuration" would hand the session straight back
+        # to it: the on phrase pins the project/harness mode for this session instead
+        pinned = cfg.continuation.user_mode != "inherit"
+        mode = now if pinned else ""
+        note = (
+            f"continuation for this session is on (mode {now})"
+            if pinned
+            else f"continuation for this session follows the configuration again (mode {now})"
+        )
     offers = {} if said == on_p and said != off_p else st.offers  # the on phrase unparks too
     final = st.final and said != on_p  # the on phrase also lets a lane with a blocker be told again
     if st.count or mode != st.mode or st.broken or offers != st.offers or final != st.final:

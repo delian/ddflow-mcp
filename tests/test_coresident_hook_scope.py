@@ -44,3 +44,32 @@ def test_the_knob_default_keeps_todays_behaviour_and_validates() -> None:
 
     with pytest.raises(InvalidValue):
         Config.check({"continuation": {"user_mode": "sometimes"}}, layer="local")
+
+
+def test_the_on_phrase_enables_a_user_session_even_with_user_mode_off(tmp_path) -> None:
+    from dataclasses import replace
+
+    from ddflow.api.setup.hooks_continuation import user_scoped
+    from ddflow.services import continuation as CS
+
+    cfg = Config()
+    cfg.continuation.user_mode = "off"
+    sid = "h-ses_x"
+    CS.on_prompt(tmp_path, cfg, sid, "continue on")
+    session = CS.load_state(tmp_path, sid)
+    assert session.mode == "auto"  # pinned to the project mode, not left to user_mode
+    inp = user_scoped(
+        replace(user(), mode=CS.mode_for(cfg, "", session)), "off", bool(session.mode)
+    )
+    assert CC.decide(inp).action == CC.CONTINUE
+    CS.on_prompt(tmp_path, cfg, sid, "continue off")
+    assert CS.load_state(tmp_path, sid).mode == "off"
+
+
+def test_the_on_phrase_with_inherit_follows_the_configuration_as_before(tmp_path) -> None:
+    from ddflow.services import continuation as CS
+
+    cfg = Config()
+    CS.on_prompt(tmp_path, cfg, "h-ses_y", "continue off")
+    CS.on_prompt(tmp_path, cfg, "h-ses_y", "continue on")
+    assert CS.load_state(tmp_path, "h-ses_y").mode == ""
