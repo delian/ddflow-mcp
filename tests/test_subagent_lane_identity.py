@@ -174,3 +174,26 @@ def test_a_deeper_root_that_does_not_hold_the_caller_does_not_outrank_its_own_tr
 def test_the_offer_quotes_a_lane_name_for_the_shell():
     d = C.decide(C.Inputs(mode="auto", ready=("X-1",), lane="lane one"))
     assert "ddflow --agent 'lane one' claim X-1" in d.prompt, d.prompt
+
+
+def test_checkout_root_reads_the_dot_git_entries_without_running_git(tmp_path, monkeypatch):
+    """The nearest directory at or above the path with a `.git` entry: the primary's directory,
+    or a linked worktree's pointer file. Git itself is never asked."""
+    from ddflow.infra import git as G
+    from ddflow.infra import paths as PATHS
+
+    def no_git(*a, **kw):
+        raise AssertionError("checkout_root must not run git")
+
+    monkeypatch.setattr(G, "run", no_git)
+    primary = tmp_path / "primary"
+    (primary / ".git").mkdir(parents=True)
+    lane = primary / ".ddflow" / "worktrees" / "L-1"
+    (lane / "sub").mkdir(parents=True)
+    (lane / ".git").write_text("gitdir: ../../../.git/worktrees/L-1\n")
+    assert PATHS.checkout_root(lane / "sub") == lane
+    assert PATHS.checkout_root(lane) == lane
+    assert PATHS.checkout_root(primary / "src") == primary
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    assert PATHS.checkout_root(outside) is None
