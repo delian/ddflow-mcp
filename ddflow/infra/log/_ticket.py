@@ -53,6 +53,8 @@ from .. import fsio
 _ORPHAN_S = 60.0
 #: How much of the holder's command line goes in its note.
 _CMD_MAX = 200
+#: A hidden ticket file this young counts as a waiter even before its creator has locked it.
+_PENDING_S = 1.0
 #: The waiter at the head of the line polls the lock this many times faster than the others.
 _HEAD_DIVISOR = 4
 
@@ -82,8 +84,9 @@ def _alive(pid: int, start: str) -> bool:
     if pid <= 0:
         return False
     now = proc_start(pid)
-    if now or start:
-        return now == start  # /proc is there: the same process, or not
+    if now and start:
+        return now == start  # /proc is there: the same process, or a reused pid
+    # no /proc, or /proc/<pid> unreadable (hidepid): the weaker, pid-only test
     return proc.pid_exists(pid)  # no /proc (not Linux): the weaker, pid-only test
 
 
@@ -155,7 +158,17 @@ def _locked_by_other(path: Path) -> bool:
 def _pending_before(queue: Path, mine: str = "\uffff") -> bool:
     """Is a ticket older than `mine` still being made (its hidden `.new` file locked by its
     live creator)? It already has its place in line, so nobody may pass it."""
-    return any(p.name[1:-4] < mine and _locked_by_other(p) for p in _entries(queue, ".new"))
+    now = CLOCK.wall()
+
+    def making(p: Path) -> bool:
+        if p.name[1:-4] >= mine:
+            return False
+        with contextlib.suppress(OSError):  # just created: its creator may not have locked it yet
+            if now - p.stat().st_mtime <= _PENDING_S:
+                return True
+        return _locked_by_other(p)
+
+    return any(making(p) for p in _entries(queue, ".new"))
 
 
 def in_line(queue: Path) -> bool:
@@ -261,7 +274,7 @@ def holder_text(lock: Path, *, full: bool = False) -> str:
         parts.append(f"pid {note['pid']}" + (f" ({note['cmd']})" if note.get("cmd") else ""))
     if note.get("agent"):
         parts.append(f"agent {note['agent']}")
-    with contextlib.suppress(TypeError, ValueError):
+    with contextlib.suppress(TypeError, ValueError, KeyError):
         parts.append(f"held {max(0.0, CLOCK.wall() - float(note['at'])):.0f}s")
     return ", ".join(parts)
 

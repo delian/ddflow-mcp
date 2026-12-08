@@ -1,3 +1,4 @@
 [exempt]
 "ddflow/infra/log/_ticket.py:_ORPHAN_S" = 'age after which an unowned hidden ticket-in-creation file is swept; housekeeping of a crashed creator, never behaviour an operator tunes'
 "ddflow/infra/log/_ticket.py:_CMD_MAX" = 'how much of the holder command line goes in its diagnostic note; shapes an error message only'
+"ddflow/infra/log/_ticket.py:_PENDING_S" = 'the instant between creating a ticket file and locking it, in which it already holds its place; a crash there delays the line by at most this long'

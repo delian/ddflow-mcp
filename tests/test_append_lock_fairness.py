@@ -267,7 +267,24 @@ def test_a_ticket_being_made_holds_the_line(tmp_path: Path):
         with pytest.raises(fsio.LockTimeout):
             with T.fair_lock(lock, 0.1, clock=FakeClock()):
                 raise AssertionError("passed a waiter that was making its ticket")
-    # its creator died without finishing: the file is unlocked and no longer holds the line
+    assert T.in_line(q)  # just created, even unlocked: its creator may be about to lock it
+    os.utime(pending, (1.0, 1.0))  # its creator died without finishing, long ago
     assert not T.in_line(q)
     with T.fair_lock(lock, 1, clock=FakeClock()):
         pass
+
+
+def test_a_note_without_a_timestamp_does_not_break_the_message(tmp_path: Path):
+    lock = tmp_path / "events.lock"
+    note = T.note_path(lock)
+    note.parent.mkdir(parents=True)
+    note.write_text(
+        json.dumps({"pid": os.getpid(), "start": T.proc_start(os.getpid()), "agent": "a"})
+    )
+    assert T.holder_text(lock) == "agent a"
+
+
+def test_an_unreadable_proc_entry_falls_back_to_the_pid_test(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(T, "proc_start", lambda pid: "")  # hidepid: alive but unreadable
+    assert T._alive(os.getpid(), "12345")
+    assert not T._alive(2**22 + 999, "12345")
