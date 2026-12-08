@@ -147,10 +147,16 @@ def refusals(heads: Sequence[Headroom]) -> list[str]:
         elif not h.fits:
             out.append(
                 f"pool {h.pool} full: {h.busy} of {h.limit} slots busy, {h.need} needed; "
-                f"{_holders(h)}; wait for one to end, or raise [lanes] endpoint_slots"
-                " (or the route's concurrency) if the endpoint serves more"
+                f"{_holders(h)}; wait for one to end{_raise_hint(h)}"
             )
     return out
+
+
+def _raise_hint(h: Headroom) -> str:
+    """The way to more room: endpoint pools only (a resource pool's capacity is `[schedule] resources`)."""
+    if h.pool.startswith("ep-"):
+        return ", or raise [lanes] endpoint_slots (or the route's concurrency) if the endpoint serves more"
+    return f", or raise its capacity in [schedule] resources ({h.pool})"
 
 
 def _holders(h: Headroom) -> str:
