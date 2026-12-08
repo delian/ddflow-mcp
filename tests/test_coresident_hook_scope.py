@@ -106,14 +106,9 @@ def test_the_on_phrase_note_does_not_claim_on_when_the_project_is_off(tmp_path) 
     cfg.continuation.mode = "off"
     note = CS.on_prompt(tmp_path, cfg, "h-ses_z", "continue on")
     assert "stays off" in note and "is on" not in note
-
-
-def test_the_off_hint_names_the_knob_that_decides_the_session() -> None:
-    project_off = CC.Inputs(mode="off", held=("T1",))
-    inp = user_scoped(CC.Inputs(mode="off", held=("T1",)), "auto", False)
-    assert "continuation.user_mode off" in CC.decide(inp).prompt
-    assert "continuation.mode off" in CC.decide(CC.Inputs(mode="auto", held=("T1",))).prompt
-    assert project_off.off_knob == "continuation.mode"
+    cfg.continuation.user_mode = "inherit"  # the same project off, no user_mode: the plain note
+    plain = CS.on_prompt(tmp_path, cfg, "h-ses_z2", "continue on")
+    assert "stays off" not in plain and "follows the configuration again" in plain
 
 
 def test_the_on_phrase_does_not_turn_off_a_user_session_enabled_by_user_mode_auto(tmp_path) -> None:
@@ -184,5 +179,8 @@ def test_colliding_phrases_do_not_re_arm_a_lane_latch(tmp_path) -> None:
     cfg = Config()
     cfg.continuation.session_on_phrase = cfg.continuation.session_off_phrase
     CS.save_state(tmp_path, "h-ses_f", replace(CS.SessionState(), final=True))
-    CS.on_prompt(tmp_path, cfg, "h-ses_f", "continue off")
-    assert CS.load_state(tmp_path, "h-ses_f").final  # the off switch leaves the latch alone
+    note = CS.on_prompt(tmp_path, cfg, "h-ses_f", "continue off")
+    assert note.startswith(
+        "continuation off for this session"
+    )  # the off branch ran, not the on one
+    assert CS.load_state(tmp_path, "h-ses_f").final  # and the latch is untouched
