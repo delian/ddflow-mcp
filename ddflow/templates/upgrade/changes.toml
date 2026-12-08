@@ -1018,6 +1018,13 @@ impact = "additive"
 
 [[release.change]]
 kind = "knob_added"
+key = "log.commit_events_scope"
+new = "\"own\""
+why = "An event-log commit at a door takes only the committing lane's own shard (own) instead of every dirty shard (all)."
+impact = "additive"
+
+[[release.change]]
+kind = "knob_added"
 key = "log.pre_push_events"
 new = "\"warn\""
 why = "What the pre-push hook does when event shards are not committed: warn, block or off."
