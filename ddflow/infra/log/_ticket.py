@@ -186,7 +186,8 @@ class Ticket:
 
     def __enter__(self) -> Ticket:
         self.queue.mkdir(parents=True, exist_ok=True)
-        # never older than a ticket already in line OR still being made (its hidden name)
+        # never older than a ticket already in line OR still being made (its hidden name); hidden
+        # first: a ticket moves hidden -> visible, so scanning in that order cannot miss one
         seen = [
             p.name.lstrip(".").split("-", 1)[0]
             for p in _tickets(self.queue) + _entries(self.queue, ".new")
