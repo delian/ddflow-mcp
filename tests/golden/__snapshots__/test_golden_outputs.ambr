@@ -4403,6 +4403,26 @@
           unsettled required gates needs --force and an approval); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      merge.stale_gate_evidence = 'refuse'   [default]
+          What `ddflow merge` does when a gate in `fresh_gates` holds a passed or
+          partial outcome recorded at a commit other than the branch head being
+          merged, with files the item itself changed since (Bd6e420f545: a baseline-
+          red partial ci from before later commits let lint-failing code reach main).
+          'refuse' (default): the merge is refused before any git action, naming the
+          gates and the exact `gate run` to repeat; a difference only in files the
+          item never touched (the base moved) does not count, and evidence naming no
+          readable commit is unknown, never a refusal. 'off': not checked. Strictest
+          first: refuse, off. An agent's edit of this knob is a `config.set`, which
+          needs a person's approval. An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to 'refuse', the strictest (a
+          merge over a gate outcome recorded at an older head is refused); `config
+          --set`, `ddflow_configure` and the environment refuse it, and so does
+          loading ddflow's own source tree, where the file and the code are one
+          commit.
+      merge.fresh_gates = ['ci', 'unit_tests']   [default]
+          Gate ids whose passed or partial outcome must describe the branch head
+          `ddflow merge` lands (see `stale_gate_evidence`). Review gates are left out:
+          they carry their own staleness and reuse rules; add one here to bind it too.
       merge.stale_pins = 'warn'   [default]
           What `ddflow merge` does when the tree it lands carries a stale pin file
           (golden snapshot, transcript, generated knob table; `ddflow pins regenerate
