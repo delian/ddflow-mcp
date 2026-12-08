@@ -14,6 +14,7 @@ REQUEST = b'{"jsonrpc":"2.0","id":2,"method":"ping"}\n'
 
 def test_a_line_is_counted_while_it_is_still_in_the_buffer():
     r, w = os.pipe()
+    r2 = w2 = None
     try:
         src = StdinLines(r)
         seen = []
@@ -23,14 +24,13 @@ def test_a_line_is_counted_while_it_is_still_in_the_buffer():
         lines = _serve._ObservedLines(wrapped, lambda m: None, 1)
         assert wrapped._handover == lines._count, "the consumer counts through the handover"
         lines.close()
-        os.close(r2)
-        os.close(w2)
         os.write(w, REQUEST)
         assert next(iter(src)) == REQUEST.decode()
         assert seen == [REQUEST], "the consumer is told before the line leaves the buffer"
     finally:
-        os.close(r)
-        os.close(w)
+        for fd in (r, w, r2, w2):
+            if fd is not None:
+                os.close(fd)
 
 
 def test_a_request_arriving_after_the_readiness_check_stays_in_the_pipe_for_the_exec():
@@ -80,6 +80,22 @@ def test_idle_is_false_when_a_complete_request_is_buffered_unserved():
         assert next(iterator) == REQUEST.decode()
         assert lines.idle() is True
         lines.close()
+    finally:
+        os.close(r)
+        os.close(w)
+
+
+def test_an_unselectable_descriptor_still_delivers_its_request(monkeypatch):
+    from ddflow.surfaces import mcp_upgrade
+
+    def refuse(*args, **kwargs):
+        raise ValueError("file descriptor cannot be a negative integer or too large")
+
+    monkeypatch.setattr(mcp_upgrade.select, "select", refuse)
+    r, w = os.pipe()
+    try:
+        os.write(w, REQUEST)
+        assert next(iter(StdinLines(r))) == REQUEST.decode(), "not selectable is not end of input"
     finally:
         os.close(r)
         os.close(w)
