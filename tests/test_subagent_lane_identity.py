@@ -132,6 +132,28 @@ def test_a_lease_on_an_enclosing_tree_does_not_hide_the_lane_inside_it(proj, mon
     assert ID.resolve(proj, Config.load(proj)).id == "ctl"
 
 
+def test_a_deeper_root_that_does_not_hold_the_caller_does_not_outrank_its_own_tree(
+    proj, monkeypatch
+):
+    """ "Most specific" is among the trees the caller stands IN, never absolute path depth: the
+    tree the root names is only the fallback when the directory is in none of them."""
+    _claim(proj, "L-1", "lane-a")
+    _claim(proj, "L-3", "ctl")
+    lane_dir = proj.parent / "l"
+    lane_dir.mkdir()
+    deep_root = proj / "a" / "b" / "c" / "d"
+    real = ID.W.load_path
+
+    def load_path(repo, stored):
+        if stored.rstrip("/").endswith("L-1"):
+            return lane_dir
+        return deep_root if stored.rstrip("/").endswith("L-3") else real(repo, stored)
+
+    monkeypatch.setattr(ID.W, "load_path", load_path)
+    monkeypatch.chdir(lane_dir)
+    assert ID.resolve(deep_root, Config.load(proj)).id == "lane-a"
+
+
 def test_the_offer_quotes_a_lane_name_for_the_shell():
     d = C.decide(C.Inputs(mode="auto", ready=("X-1",), lane="lane one"))
     assert "ddflow --agent 'lane one' claim X-1" in d.prompt, d.prompt

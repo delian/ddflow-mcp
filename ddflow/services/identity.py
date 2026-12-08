@@ -176,19 +176,24 @@ def _aliased(root: Path | str, cfg: Config | None, who: AgentId) -> AgentId:
     live = st.active_leases(CLOCK.wall(), grace)
     here = PATHS.calling_dir()
     mine = Path(root).resolve()
-    trees: dict[Path, set[str]] = {}
+    inside: dict[Path, set[str]] = {}  # trees the caller's directory is in
+    rooted: dict[Path, set[str]] = {}  # the tree the root it was pointed at IS
     for item, lease in live.items():
         if not lease.worktree or st.items[item].removed or st.items[item].lease_contest:
             continue
         tree = W.load_path(repo, lease.worktree).resolve()
-        if _in_tree(tree, mine, here):
-            trees.setdefault(tree, set()).add(lease.holder)
-    if not trees:
-        return who
-    # The MOST SPECIFIC tree wins: a lease on the primary checkout contains every lane worktree
-    # that lives under it, and must not make a lane's own tree ambiguous.
+        if _contains(tree, here):
+            inside.setdefault(tree, set()).add(lease.holder)
+        elif tree == mine:
+            rooted.setdefault(tree, set()).add(lease.holder)
+    # The MOST SPECIFIC tree the caller stands in wins: a lease on the primary checkout contains
+    # every lane worktree under it and must not make a lane's own tree ambiguous. Only when the
+    # directory is in none of them does the root it was pointed at decide (as before).
     # B1d0b9c62f6: a tree-derived name introduced a third "agent" beside the claim holder.
     # Derive only from ONE unambiguous live tree lease; never award an ambiguous one.
+    trees = inside or rooted
+    if not trees:
+        return who
     holders = trees[max(trees, key=lambda t: len(t.parts))]
     if len(holders) != 1:
         return who
@@ -198,12 +203,11 @@ def _aliased(root: Path | str, cfg: Config | None, who: AgentId) -> AgentId:
     return who if holder == who.id else AgentId(holder, "tree")
 
 
-def _in_tree(tree: Path, root: Path, here: Path | None) -> bool:
-    """Whether the caller is standing in the lease's worktree ``tree``: the root it was pointed
-    at is that tree, or its working directory is inside it (a lane runs ddflow from its
-    worktree, or a subdirectory, with `--repo` or discovery naming the PRIMARY checkout, so
-    ``root`` alone would never match: B-subagent-lane-uses-control-identity)."""
-    return tree == root or (here is not None and (tree == here or tree in here.parents))
+def _contains(tree: Path, here: Path | None) -> bool:
+    """Whether the caller's working directory is the lease's worktree ``tree`` or inside it (a lane
+    runs ddflow from its worktree, or a subdirectory, with `--repo` or discovery naming the
+    PRIMARY checkout, so the root alone would never match: B-subagent-lane-uses-control-identity)."""
+    return here is not None and (tree == here or tree in here.parents)
 
 
 #: Environment variables an agent harness sets in the shells it runs, so a command it
