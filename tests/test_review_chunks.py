@@ -416,9 +416,11 @@ def test_review_renews_the_callers_lease_while_it_waits(repo, tmp_path, monkeypa
     (repo / "a.py").write_text("x = 1  # SLOWCHUNK\n")
     threads = []
     holders = []
+    stamps = []
     real = L.renew
 
     def spy(*a, **k):
+        stamps.append(time.monotonic())
         threads.append(threading.current_thread())
         holders.append(a[2] if len(a) > 2 else k.get("holder"))
         return real(*a, **k)
@@ -431,6 +433,7 @@ def test_review_renews_the_callers_lease_while_it_waits(repo, tmp_path, monkeypa
     assert len(holders) >= 2, "nothing renewed the lease while the review ran"
     assert set(holders) == {"worker"}
     assert set(threads) == {threading.main_thread()}, "renewed from another thread"
+    assert stamps[-1] - stamps[0] >= 1.0, "the renewals did not span the slow chunk"
 
 
 def test_renewals_are_never_further_apart_than_the_heartbeat(monkeypatch):
