@@ -117,7 +117,7 @@ class Ctx:
             # An unnamed process in a lane's tree acts as the lane for most commands
             # (B-subagent-lane-uses-control-identity) but never ENDS its hold: a reviewer or a
             # hook obeying "before ending: ddflow stop" must leave a live claim alone (B900f0b671b).
-            who = ID.AgentId(EventLog(self.repo, "").agent_id, "derived")
+            who = ID.AgentId(EventLog(self.repo, "", log_cfg=self.cfg.log).agent_id, "derived")
         #: Kept for `ddflow identify`: `bind` below rewrites `cfg.agent.id`, so resolving again
         #: afterwards would report the config layer for every identity.
         self.identity = ID.AgentId(who.id, "ddflow_identify" if harness else who.source)
