@@ -52,17 +52,44 @@ class External:
         return asdict(self)
 
 
-def _names(p: ProcInfo, runners: Sequence[str]) -> set[str]:
-    out = {p.comm.lower()}
+def _names(p: ProcInfo, runners: Sequence[str]) -> list[str]:
+    """The names a process answers to, most specific first: its command name, its program, then
+    (for an interpreter) the first few words that are not options, in order. An option's separate
+    value cannot be told from the script, so such a word may name the process by mistake: the
+    row is informational and read-only, and the earlier word wins."""
+    out = [p.comm.lower()]
     if p.argv:
         first = Path(p.argv[0]).name.lower()
-        out.add(first)
+        out.append(first)
         if any(fnmatch.fnmatchcase(first, r.lower()) for r in runners):
-            # the script is among the first few words that are not options (`node -r x script`,
-            # `deno run script`): an option's separate value cannot be told from it
             words = [a for a in p.argv[1:] if not a.startswith("-")]
-            out.update(Path(w).name.lower() for w in words[:_SCRIPT_WORDS])
+            out += [Path(w).name.lower() for w in words[:_SCRIPT_WORDS]]
     return out
+
+
+def _is_ddflow(p: ProcInfo, runners: Sequence[str]) -> bool:
+    """ddflow's own process: the program is `ddflow`, or an interpreter runs it (`python -m ddflow`,
+    `python /path/ddflow`). A session that merely has `ddflow` as an argument is not."""
+    if not p.argv:
+        return False
+    first = Path(p.argv[0]).name.lower()
+    if first == "ddflow":
+        return True
+    if not any(fnmatch.fnmatchcase(first, r.lower()) for r in runners):
+        return False
+    rest = list(p.argv[1:])
+    if rest[:1] == ["-m"]:
+        return Path(rest[1]).name.lower() == "ddflow" if len(rest) > 1 else False
+    words = [a for a in rest if not a.startswith("-")]
+    return bool(words) and Path(words[0]).name.lower() == "ddflow"
+
+
+def _harness_of(p: ProcInfo, wanted: Mapping[str, str], runners: Sequence[str]) -> str:
+    """The harness a process is a session of ("" = none): the first of its names a descriptor
+    declares; ddflow itself is never one."""
+    if _is_ddflow(p, runners):
+        return ""
+    return next((wanted[n] for n in _names(p, runners) if n in wanted), "")
 
 
 def _below(by_pid: Mapping[int, ProcInfo], pid: int, roots: set[int]) -> bool:
@@ -107,10 +134,7 @@ def scan(
     for pid, p in by_pid.items():
         if p.uid != own_uid or _below(by_pid, pid, roots):
             continue
-        got = _names(p, runners)
-        if "ddflow" in got:  # ddflow itself (`python -m ddflow ... kilo`) is no agent session
-            continue
-        hit = next((wanted[n] for n in sorted(got) if n in wanted), "")
+        hit = _harness_of(p, wanted, runners)
         if hit:
             found[pid] = hit
     # this session is the agent among our ancestors: it and its helpers are not external, but an

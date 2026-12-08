@@ -224,3 +224,30 @@ def test_interpreter_options_with_a_separate_value_and_deno_run(tmp_path: Path) 
     fake(proc, 10, 1, "node", ["node", "-r", "dotenv/config", "/opt/kilo"], "/a")
     fake(proc, 11, 1, "deno", ["deno", "run", "/opt/kilo"], "/b")
     assert [r.pid for r in scan(proc)] == [10, 11]
+
+
+def test_ddflow_itself_is_not_a_session_but_a_session_naming_ddflow_is(tmp_path: Path) -> None:
+    proc = tmp_path / "p"
+    fake(proc, 10, 1, "python", ["python", "-m", "ddflow", "kilo"], "/a")  # ddflow itself
+    fake(proc, 11, 1, "python", ["python", "/x/ddflow", "kilo"], "/a")  # ddflow by path
+    fake(proc, 12, 1, "kilo", ["kilo", "ddflow"], "/proj")  # an agent opened on ddflow
+    fake(proc, 13, 1, "node", ["node", "/opt/kilo", "--prompt", "ddflow"], "/proj2")
+    assert [r.pid for r in scan(proc)] == [12, 13]
+
+
+def test_the_earliest_name_wins_not_the_alphabetical_one(tmp_path: Path) -> None:
+    proc = tmp_path / "p"
+    fake(proc, 10, 1, "node", ["node", "-r", "claude", "/opt/kilo"], "/a")
+    # `claude` (an option's value) comes first and wins: documented, informational row
+    assert [(r.harness, r.pid) for r in scan(proc)] == [("claude", 10)]
+    fake(proc, 11, 1, "node", ["node", "/opt/kilo", "--session", "claude"], "/b")
+    assert ("kilo", 11) in [(r.harness, r.pid) for r in scan(proc)]  # the script word is first
+
+
+def test_a_table_missing_snapshot_is_not_a_proc_table() -> None:
+    class Partial:
+        def available(self) -> bool:
+            return True
+
+    assert not isinstance(Partial(), PS.ProcTable)
+    assert isinstance(FakeProcTable(), PS.ProcTable)
