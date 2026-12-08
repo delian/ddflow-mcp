@@ -483,3 +483,44 @@ def test_a_relayed_worker_frame_loses_its_total_because_the_counter_is_shared(re
     assert [f["params"]["progress"] for f in sent] == [1, 2]
     assert "total" not in sent[1]["params"], "worker units cannot describe the shared counter"
     assert sent[1]["params"]["message"] == "step"
+
+
+def test_a_cancelled_sender_stays_silent_for_a_tool_still_calling_it():
+    from ddflow.surfaces.mcp_heartbeat import ProgressSender
+
+    sent: list[dict] = []
+    sender = ProgressSender("t", sent.append)
+    sender("before")
+    sender.cancel()
+    sender("after cancel")
+    assert [f["params"]["message"] for f in sent] == ["before"]
+
+
+def test_a_running_call_cancelled_and_then_failing_gets_no_error_answer(repo, monkeypatch):
+    srv = mcp.Server(repo, called_from=repo)
+    srv.notify = lambda frame: None
+    request = _call(4, "boom")
+
+    def boom(msg):
+        srv._progress_calls.cancel(4)  # the client cancels while it runs
+        raise RuntimeError("tool failed after the cancel")
+
+    monkeypatch.setattr(srv, "_handle", boom)
+    assert srv.handle(request) is None
+    other = _call(5, "boom2")
+    monkeypatch.setattr(srv, "_handle", lambda msg: (_ for _ in ()).throw(RuntimeError("x")))
+    with pytest.raises(RuntimeError):
+        srv.handle(other)  # an uncancelled failure still surfaces
+
+
+def test_offloading_a_queued_call_beats_once_so_the_client_does_not_go_quiet(repo):
+    srv = mcp.Server(repo, called_from=repo)
+    sent: list[dict] = []
+    srv.notify = sent.append
+    request = _call(6, "q")
+    assert srv._progress_calls.begin(request, running=False)
+    before = len(_beats(sent, "q"))
+    srv._progress_calls.offloaded(request)
+    after = _beats(sent, "q")
+    assert len(after) == before + 1 and after[-1]["params"]["message"] == "worker started"
+    srv._progress_calls.close()

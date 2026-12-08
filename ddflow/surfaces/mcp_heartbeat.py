@@ -37,6 +37,7 @@ class ProgressSender:
         self.token = token
         self._send = send
         self._count = 0
+        self._cancelled = False
         self._lock = threading.Lock()
 
     def __call__(self, line: str) -> None:
@@ -49,8 +50,15 @@ class ProgressSender:
         kept = {k: v for k, v in params.items() if k != "total"} if isinstance(params, dict) else {}
         self._emit(kept)
 
+    def cancel(self) -> None:
+        """No further frame, from a heartbeat or from a tool still calling this sender."""
+        with self._lock:
+            self._cancelled = True
+
     def _emit(self, params: dict[str, Any]) -> None:
         with self._lock:  # number and write together: a later value cannot overtake an earlier
+            if self._cancelled:
+                return
             self._count += 1
             try:
                 self._send(
@@ -203,12 +211,14 @@ class ProgressCalls:
                 self.cancelled.add(key)
             known = self.calls.get(key)
         if known is not None:
+            known[0].cancel()
             known[1].cancel()
 
     def offloaded(self, msg: dict[str, Any]) -> None:
         """The worker owns periodic beats now; the parent retains only its relay counter."""
         known = self.calls.get(self.key(msg.get("id")))
         if known is not None:
+            known[0]("worker started")  # the worker's first interval starts now: no silent gap
             known[1].stop()
 
     def relay(self, msg: dict[str, Any], frame: dict[str, Any]) -> dict[str, Any] | None:

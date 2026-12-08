@@ -284,6 +284,10 @@ class Server(_Handlers):
             return None
         try:
             reply = self._handle(msg)
+        except Exception:
+            if self._progress_calls.end(msg):  # cancelled: no late answer, not even an error
+                return None
+            raise
         except BaseException:
             self._progress_calls.end(msg)
             raise
