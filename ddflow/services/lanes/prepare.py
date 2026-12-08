@@ -308,7 +308,7 @@ def stream_rules(
     return rules, f"stream rules: {len(rules)} from {'packaged ' if packaged else ''}{file.name}"
 
 
-def _mcp_file(r: PrepareRequest, shape: str, home: Path, mcp: HR.Mcp | None = None) -> Path:
+def _mcp_file(r: PrepareRequest, shape: str, home: Path, mcp: HR.Mcp) -> Path:
     """The private JSON file the descriptor's ``mcp_flag`` is given: the ddflow MCP server in
     the descriptor's own shape, with the lane's identity, spawned in the lane's WORKTREE (the
     shared event log resolves from it; B7d091d0f35)."""
@@ -316,7 +316,7 @@ def _mcp_file(r: PrepareRequest, shape: str, home: Path, mcp: HR.Mcp | None = No
     argv = OC.mcp_entry(r.repo, r.agent, worktree=r.worktree)["command"]
     data: dict[str, Any] = {}
     entry = {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}}
-    mcpconfig.place_server(data, shape, "ddflow", MT.with_timeout(mcp, entry) if mcp else entry)
+    mcpconfig.place_server(data, shape, "ddflow", MT.with_timeout(mcp, entry))
     target = home / PRIVATE_DIR / MCP_FILE
     target.parent.mkdir(parents=True, exist_ok=True)
     fsio.atomic_write(target, json.dumps(data, indent=2) + "\n", mode=0o600)
