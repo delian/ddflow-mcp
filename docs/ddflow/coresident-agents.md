@@ -75,7 +75,8 @@ For continuation (the stop-time re-prompt of the project plugin and the Stop hoo
 session reads `[continuation] user_mode` over `harness_modes` and `mode`: `inherit` (default,
 keeps decision D-continue-default-plain-auto-2026-11-27, so a person's session is continued as
 before), `off` (never re-prompted), `ask` (a note only), `auto`. The session's own off/on phrase
-still wins and a lane never reads the knob. Set `user_mode = "off"` in the user layer to stop
+still wins (the on phrase releases a session from `user_mode` `off` or `ask`, back to the project's
+own mode; under `auto` there is nothing to release) and a lane never reads the knob. Set `user_mode = "off"` in the user layer to stop
 ddflow re-prompting a person's own agent beside managed lanes.
 
 Not changed: the pre-tool lease check applies to every session that holds a lease (the lease is the

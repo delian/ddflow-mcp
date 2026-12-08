@@ -36,6 +36,11 @@ STATE_DIR = Path(".ddflow") / "local" / "continuation"
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
+#: `user_mode` values the on phrase releases a user session from (`auto` already enables it, so a
+#: release would hand it back to a project `off`; `inherit` has nothing to release from).
+_RELEASABLE = ("off", "ask")
+
+
 @dataclass(frozen=True)
 class SessionState:
     count: int = 0
@@ -134,7 +139,7 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
         mode = ""
         now = mode_for(cfg, harness, SessionState())
         note = f"continuation for this session follows the configuration again (mode {now})"
-        if cfg.continuation.user_mode != "inherit":  # the on phrase also releases a user session
+        if cfg.continuation.user_mode in _RELEASABLE:  # the on phrase also releases a user session
             note = (
                 f"continuation for this session is on (mode {now}, `user_mode` no longer applies)"
                 if now != "off"
@@ -144,7 +149,7 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
     offers = {} if said == on_p and said != off_p else st.offers  # the on phrase unparks too
     final = st.final and said != on_p  # the on phrase also lets a lane with a blocker be told again
     pinned = st.pinned and said != off_p  # the off phrase ends it: off always works
-    if said == on_p and cfg.continuation.user_mode != "inherit":
+    if said == on_p and said != off_p and cfg.continuation.user_mode in _RELEASABLE:
         pinned = True
     if (
         st.count

@@ -59,7 +59,7 @@ def test_the_on_phrase_releases_a_user_session_from_user_mode_off(tmp_path) -> N
     cfg = Config()
     cfg.continuation.user_mode = "off"
     sid = "h-ses_x"
-    assert "on" in CS.on_prompt(tmp_path, cfg, sid, "continue on")
+    assert "is on (mode auto" in CS.on_prompt(tmp_path, cfg, sid, "continue on")
     session = CS.load_state(tmp_path, sid)
     assert session.pinned and session.mode == ""  # released, the mode itself still follows config
     inp = user_scoped(
@@ -100,7 +100,7 @@ def test_the_on_phrase_note_does_not_claim_on_when_the_project_is_off(tmp_path) 
     from ddflow.services import continuation as CS
 
     cfg = Config()
-    cfg.continuation.user_mode = "auto"
+    cfg.continuation.user_mode = "off"
     cfg.continuation.mode = "off"
     note = CS.on_prompt(tmp_path, cfg, "h-ses_z", "continue on")
     assert "stays off" in note and "is on" not in note
@@ -112,3 +112,33 @@ def test_the_off_hint_names_the_knob_that_decides_the_session() -> None:
     assert "continuation.user_mode off" in CC.decide(inp).prompt
     assert "continuation.mode off" in CC.decide(CC.Inputs(mode="auto", held=("T1",))).prompt
     assert project_off.off_knob == "continuation.mode"
+
+
+def test_the_on_phrase_does_not_turn_off_a_user_session_enabled_by_user_mode_auto(tmp_path) -> None:
+    from dataclasses import replace
+
+    from ddflow.services import continuation as CS
+
+    cfg = Config()
+    cfg.continuation.user_mode = "auto"
+    cfg.continuation.mode = "off"
+    CS.on_prompt(tmp_path, cfg, "h-ses_a", "continue on")
+    session = CS.load_state(tmp_path, "h-ses_a")
+    assert not session.pinned  # auto already enabled it: a release would hand it back to off
+    inp = user_scoped(
+        replace(user(), mode=CS.mode_for(cfg, "", session)),
+        "auto",
+        bool(session.mode) or session.pinned,
+    )
+    assert CC.decide(inp).action == CC.CONTINUE
+
+
+def test_colliding_phrases_leave_the_off_switch_in_charge(tmp_path) -> None:
+    from ddflow.services import continuation as CS
+
+    cfg = Config()
+    cfg.continuation.user_mode = "off"
+    cfg.continuation.session_on_phrase = cfg.continuation.session_off_phrase
+    CS.on_prompt(tmp_path, cfg, "h-ses_c", "continue off")
+    session = CS.load_state(tmp_path, "h-ses_c")
+    assert session.mode == "off" and not session.pinned
