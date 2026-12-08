@@ -49,6 +49,17 @@ class _ObservedLines(Iterable[str]):
         self.source = lines
         self.queue: queue.Queue = PROGRESS_IO.bounded_progress_queue(maxsize=limit)  # type: ignore[assignment]
 
+        self.closed = threading.Event()
+
+        def put(item: Any) -> None:
+            # A bounded queue whose consumer is gone would block this thread for good.
+            while not self.closed.is_set():
+                try:
+                    self.queue.put(item, timeout=0.5)
+                    return
+                except queue.Full:
+                    continue
+
         def read() -> None:
             try:
                 for raw in lines:
@@ -62,11 +73,11 @@ class _ObservedLines(Iterable[str]):
                             observe(msg)
                         except Exception:  # optional progress never changes wire error handling
                             pass
-                    self.queue.put(raw)
+                    put(raw)
             except BaseException as exc:
-                self.queue.put(exc)
+                put(exc)
             finally:
-                self.queue.put(_END)
+                put(_END)
 
         self.pulled = 0  # lines the reader took from the source
         self.yielded = 0  # lines the consumer received
@@ -79,6 +90,10 @@ class _ObservedLines(Iterable[str]):
                 raise raw
             self.yielded += 1
             yield raw
+
+    def close(self) -> None:
+        """The consumer is gone: let a reader blocked on a full queue end instead of hanging."""
+        self.closed.set()
 
     def idle(self) -> bool:
         """True only when every line the reader took was delivered and the descriptor is drained.
@@ -178,6 +193,7 @@ def serve(
         for relay in relays:
             relay.join()
     finally:
+        lines.close()
         srv._progress_close()
 
 

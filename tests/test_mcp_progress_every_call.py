@@ -413,3 +413,13 @@ def test_a_line_json_cannot_parse_is_still_delivered_to_the_handler(repo, monkey
     monkeypatch.setattr(_serve.json, "loads", boom)
     lines = _serve._ObservedLines(["{}\n"], lambda msg: None, 4)
     assert list(lines) == ["{}\n"], "the reader never stops on a line it cannot observe"
+
+
+def test_a_reader_blocked_on_a_full_queue_ends_when_the_consumer_closes(repo):
+    from ddflow.surfaces.mcp import _serve
+
+    lines = _serve._ObservedLines(["a\n", "b\n", "c\n"], lambda msg: None, 1)
+    assert next(iter(lines)) == "a\n"  # then the consumer stops draining
+    lines.close()
+    lines.thread.join(5)
+    assert not lines.thread.is_alive(), "the reader must not hang on a queue nobody drains"
