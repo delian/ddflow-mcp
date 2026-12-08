@@ -38,7 +38,7 @@ _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 #: `user_mode` values the on phrase releases a user session from (`auto` already enables it, so a
 #: release would hand it back to a project `off`; `inherit` has nothing to release from).
-_RELEASABLE = ("off", "ask")
+RELEASABLE = ("off", "ask")
 
 
 @dataclass(frozen=True)
@@ -144,7 +144,7 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
             note += (
                 f"; a user-run session follows `user_mode` ({cfg.continuation.user_mode}) instead"
             )
-        if cfg.continuation.user_mode in _RELEASABLE:  # the on phrase also releases a user session
+        if cfg.continuation.user_mode in RELEASABLE:  # the on phrase also releases a user session
             note = (
                 f"continuation for this session is on (mode {now}, `user_mode` no longer applies)"
                 if now != "off"
@@ -152,9 +152,11 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
                 "only releases this session from `user_mode`"
             )
     offers = {} if said == on_p and said != off_p else st.offers  # the on phrase unparks too
-    final = st.final and said != on_p  # the on phrase also lets a lane with a blocker be told again
+    # the on phrase also lets a lane with a blocker be told again (a colliding phrase is the off
+    # switch: it leaves the latch alone)
+    final = st.final and not (said == on_p and said != off_p)
     pinned = st.pinned and said != off_p  # the off phrase ends it: off always works
-    if said == on_p and said != off_p and cfg.continuation.user_mode in _RELEASABLE:
+    if said == on_p and said != off_p and cfg.continuation.user_mode in RELEASABLE:
         pinned = True
     if (
         st.count

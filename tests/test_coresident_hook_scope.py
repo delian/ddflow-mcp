@@ -152,3 +152,34 @@ def test_the_on_phrase_note_names_user_mode_when_it_still_decides(tmp_path) -> N
     cfg.continuation.mode = "off"
     note = CS.on_prompt(tmp_path, cfg, "h-ses_n", "continue on")
     assert "`user_mode` (auto)" in note
+
+
+def test_a_pin_from_user_mode_off_does_not_outlive_a_move_to_auto(tmp_path) -> None:
+    from dataclasses import replace
+
+    from ddflow.services import continuation as CS
+
+    cfg = Config()
+    cfg.continuation.user_mode = "off"
+    cfg.continuation.mode = "off"
+    CS.on_prompt(tmp_path, cfg, "h-ses_p", "continue on")
+    session = CS.load_state(tmp_path, "h-ses_p")
+    assert session.pinned
+    cfg.continuation.user_mode = "auto"  # the person later enables user sessions outright
+    from ddflow.api.setup import hooks_continuation as HC
+
+    set_ = bool(session.mode) or (session.pinned and cfg.continuation.user_mode in HC.RELEASABLE)
+    inp = user_scoped(replace(user(), mode="off"), "auto", set_)
+    assert CC.decide(inp).action == CC.CONTINUE  # the stale pin is ignored under auto
+
+
+def test_colliding_phrases_do_not_re_arm_a_lane_latch(tmp_path) -> None:
+    from dataclasses import replace
+
+    from ddflow.services import continuation as CS
+
+    cfg = Config()
+    cfg.continuation.session_on_phrase = cfg.continuation.session_off_phrase
+    CS.save_state(tmp_path, "h-ses_f", replace(CS.SessionState(), final=True))
+    CS.on_prompt(tmp_path, cfg, "h-ses_f", "continue off")
+    assert CS.load_state(tmp_path, "h-ses_f").final  # the off switch leaves the latch alone

@@ -99,6 +99,10 @@ def _lane_name(repo: Path, who: ID.AgentId) -> str:
     return who.id
 
 
+#: `user_mode` values a session's `pinned` release applies to (see services/continuation).
+RELEASABLE = CS.RELEASABLE
+
+
 def user_scoped(inp: CC.Inputs, user_mode: str, session_set: bool) -> CC.Inputs:
     """A user-run session (no `lane.launched` note: ``inp.scope`` is empty) follows
     ``[continuation] user_mode`` over the project and harness modes, unless the operator set the
@@ -135,7 +139,11 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
         events=events,
         lane=_lane_name(repo, who),
     )
-    inp = user_scoped(inp, cfg.continuation.user_mode, bool(session.mode) or session.pinned)
+    inp = user_scoped(
+        inp,
+        cfg.continuation.user_mode,
+        bool(session.mode) or (session.pinned and cfg.continuation.user_mode in RELEASABLE),
+    )
     d = CC.decide(inp)
     CS.record(repo, sid, session, d)
     if session.broken:
