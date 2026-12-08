@@ -40,7 +40,7 @@ def tested_head(evidence: object) -> str:
     return head_of(normal_fingerprint(tree_sha)) if isinstance(tree_sha, str) else ""
 
 
-def _names(repo: Path, *args: str) -> set[str] | None:
+def _git_names(repo: Path, *args: str) -> set[str] | None:
     r = G.run(repo, "diff", "--name-only", *args)
     return set(r.out.splitlines()) if r.ok else None
 
@@ -63,12 +63,12 @@ def moved_since(repo: Path, tested: str, head: str, base: str) -> bool:
     the same commit or when git cannot tell."""
     if not tested or not head or tested == head or not _rev(repo, tested):
         return False
-    changed = _names(repo, tested, head)
+    changed = _git_names(repo, tested, head)
     if not changed:  # None (git could not tell) or no difference
         return False
     fork = G.run(repo, "merge-base", base, head)
     span = f"{fork.out.strip()}..{head}"
-    net, touched = (_names(repo, span), _touched(repo, span)) if fork.ok else (None, None)
+    net, touched = (_git_names(repo, span), _touched(repo, span)) if fork.ok else (None, None)
     own = None if net is None or touched is None else net | touched
     return own is not None and bool(changed & own)  # unknown ownership is never a refusal
 
