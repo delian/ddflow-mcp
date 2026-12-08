@@ -52,6 +52,7 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core.model import Lease, State, fold
+from ..infra import paths as PATHS
 from ..infra import worktree as W
 from ..infra.log import EventLog, bare_agent_id, clone_suffix_since, default_agent_id
 from . import leases as L
@@ -173,40 +174,35 @@ def _aliased(root: Path | str, cfg: Config | None, who: AgentId) -> AgentId:
     events = EventLog(repo, "tree-identity", log_cfg=getattr(cfg, "log", None)).read_all()
     st = fold(events, strict=False)
     live = st.active_leases(CLOCK.wall(), grace)
-    here = _standing_in()
+    here = PATHS.calling_dir()
     mine = Path(root).resolve()
-    holders = {
-        lease.holder
-        for item, lease in live.items()
-        if lease.worktree
-        and not st.items[item].removed
-        and not st.items[item].lease_contest
-        and _in_tree(W.load_path(repo, lease.worktree).resolve(), mine, here)
-    }
+    trees: dict[Path, set[str]] = {}
+    for item, lease in live.items():
+        if not lease.worktree or st.items[item].removed or st.items[item].lease_contest:
+            continue
+        tree = W.load_path(repo, lease.worktree).resolve()
+        if _in_tree(tree, mine, here):
+            trees.setdefault(tree, set()).add(lease.holder)
+    if not trees:
+        return who
+    # The MOST SPECIFIC tree wins: a lease on the primary checkout contains every lane worktree
+    # that lives under it, and must not make a lane's own tree ambiguous.
     # B1d0b9c62f6: a tree-derived name introduced a third "agent" beside the claim holder.
     # Derive only from ONE unambiguous live tree lease; never award an ambiguous one.
+    holders = trees[max(trees, key=lambda t: len(t.parts))]
     if len(holders) != 1:
         return who
-    holder = holders.pop()
+    holder = next(iter(holders))
     # the holder IS the derived name: nobody else's, so the caller stays the derived default
     # (the layer says so to every check that treats a derived name as a shared one)
     return who if holder == who.id else AgentId(holder, "tree")
 
 
-def _standing_in() -> Path | None:
-    """The caller's working directory, or None when it is gone."""
-    try:
-        return Path.cwd().resolve()
-    except OSError:
-        return None
-
-
 def _in_tree(tree: Path, root: Path, here: Path | None) -> bool:
     """Whether the caller is standing in the lease's worktree ``tree``: the root it was pointed
-    at is that tree, or its working directory is (a lane runs ddflow from its worktree, or a
-    subdirectory, with `--repo` or discovery naming the PRIMARY checkout, so ``root`` alone would
-    never match: B-subagent-lane-uses-control-identity). The primary checkout is no ancestor of
-    a lane's tree, so the control session never matches."""
+    at is that tree, or its working directory is inside it (a lane runs ddflow from its
+    worktree, or a subdirectory, with `--repo` or discovery naming the PRIMARY checkout, so
+    ``root`` alone would never match: B-subagent-lane-uses-control-identity)."""
     return tree == root or (here is not None and (tree == here or tree in here.parents))
 
 

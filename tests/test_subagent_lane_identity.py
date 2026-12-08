@@ -113,3 +113,25 @@ def test_the_offer_to_a_named_lane_carries_its_name():
 def test_the_offer_to_an_unnamed_caller_is_unchanged():
     d = C.decide(C.Inputs(mode="auto", ready=("X-1",)))
     assert "`ddflow claim X-1`" in d.prompt and "--agent" not in d.prompt
+
+
+def test_a_lease_on_an_enclosing_tree_does_not_hide_the_lane_inside_it(proj, monkeypatch):
+    """Worktrees live under the checkout, so a lease bound to the primary checkout contains
+    every lane's tree: the MOST SPECIFIC tree names the caller, not the enclosing one."""
+    lane_tree = _claim(proj, "L-1", "lane-a")
+    _claim(proj, "L-3", "ctl")
+    real = ID.W.load_path
+
+    def load_path(repo, stored):  # ctl's lease is bound to the primary checkout itself
+        return Path(repo) if stored.rstrip("/").endswith("L-3") else real(repo, stored)
+
+    monkeypatch.setattr(ID.W, "load_path", load_path)
+    monkeypatch.chdir(lane_tree)
+    assert ID.resolve(proj, Config.load(proj)).id == "lane-a"
+    monkeypatch.chdir(proj)
+    assert ID.resolve(proj, Config.load(proj)).id == "ctl"
+
+
+def test_the_offer_quotes_a_lane_name_for_the_shell():
+    d = C.decide(C.Inputs(mode="auto", ready=("X-1",), lane="lane one"))
+    assert "ddflow --agent 'lane one' claim X-1" in d.prompt, d.prompt

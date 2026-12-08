@@ -15,6 +15,7 @@ session and the project.
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass, replace
 
 MODES = ("auto", "ask", "off")
@@ -92,7 +93,7 @@ def _limit(inp: Inputs) -> str:
 
 def _ddflow(inp: Inputs) -> str:
     """`ddflow`, or `ddflow --agent <lane>` for a lane that has a name of its own."""
-    return f"ddflow --agent {inp.lane}" if inp.lane else "ddflow"
+    return f"ddflow --agent {shlex.quote(inp.lane)}" if inp.lane else "ddflow"
 
 
 def _prompt(inp: Inputs) -> tuple[str, str]:

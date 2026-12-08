@@ -34,6 +34,16 @@ from . import git as G
 from . import proc as P
 
 
+def calling_dir() -> Path | None:
+    """The directory the caller stands in (resolved), or None when it is gone. The one place a
+    service asks the process for its working directory: identity reads it to tell which lane
+    worktree a command runs from."""
+    try:
+        return Path.cwd().resolve()
+    except OSError:
+        return None
+
+
 @lru_cache(maxsize=1)
 def package_dir() -> Path:
     """The `ddflow/` package directory itself."""
