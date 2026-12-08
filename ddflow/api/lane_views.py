@@ -322,7 +322,11 @@ def external_rows(repo: Path, cfg, st, at: float) -> list[EXT.External]:
         if (d := HR.get(h)) is not None and getattr(d, "detect", None) is not None
     }
     lane_pids = [
-        pid for e in LREG.all_entries(repo) for pid in (e.lane_pid, e.supervisor_pid) if pid > 0
+        pid
+        for e in LREG.all_entries(repo)
+        if LREG.live(e, at)  # an ended entry's pid may belong to anyone now
+        for pid in (e.lane_pid, e.supervisor_pid)
+        if pid > 0
     ]
     rows = EXT.scan(names, skip_pids=lane_pids, limit=int(cfg.lanes.external_max_rows))
     leases = [

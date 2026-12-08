@@ -108,11 +108,18 @@ def _below(info: Mapping[int, tuple[int, str, list[str], int]], pid: int, skip: 
     return False
 
 
-def _matches(info: Mapping[int, tuple[int, str, list[str], int]], me: int, skip: set[int], wanted):
-    """pid -> harness for the processes of ``me`` named in ``wanted``, outside ``skip``."""
+def _matches(
+    info: Mapping[int, tuple[int, str, list[str], int]],
+    me: int,
+    wanted: Mapping[str, str],
+    lane_roots: set[int],
+    own: set[int],
+):
+    """pid -> harness for the processes of ``me`` named in ``wanted``, that are neither this
+    session itself or its ancestors (``own``) nor below a lane root (``lane_roots``)."""
     found: dict[int, str] = {}
     for pid, (_ppid, comm, argv, owner) in info.items():
-        if owner != me or _below(info, pid, skip) or "ddflow" in " ".join(argv[:3]).lower():
+        if owner != me or pid in own or _below(info, pid, lane_roots):
             continue
         hit = next((wanted[n] for n in sorted(_names(comm, argv)) if n in wanted), "")
         if hit:
@@ -136,14 +143,14 @@ def scan(
     limit: int = 50,
 ) -> list[External]:
     """Processes of the current user whose command name is one of ``names`` (harness id ->
-    declared process names), oldest pid first, at most ``limit``. ``skip_pids`` and everything
-    below them, and this process's ancestors, are left out."""
+    declared process names), oldest pid first, at most ``limit``. ``skip_pids`` (live lane roots)
+    and everything below them, and this process and its ancestors, are left out (only those
+    pids themselves: an unrelated session sharing an ancestor with this one is listed)."""
     root = Path(proc)
     me = _uid_of(_read(root / "self" / "status")) if uid is None else uid
     wanted = {n.lower(): h for h, ns in names.items() for n in ns if n}
     info = _table(root)
-    skip = set(skip_pids) | _ancestors(info, PROC.current_pid())
-    found = _matches(info, me, skip, wanted)
+    found = _matches(info, me, wanted, set(skip_pids), _ancestors(info, PROC.current_pid()))
     # a child of a process of the same harness is the same session
     tops = [p for p in sorted(found) if found.get(info[p][0]) != found[p]]
     return [External(found[p], p, _cwd(root, p)) for p in tops[: max(0, limit)]]

@@ -102,3 +102,38 @@ def test_lanes_cli_always_carries_the_external_field(repo) -> None:
     code, out, err = run_cli(repo, "lanes", "--json")
     assert code in (0, 2), err
     assert isinstance(json.loads(out)["external"], list)
+
+
+def test_session_sharing_an_ancestor_with_the_control_process_is_listed(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from ddflow.adapters import proc as PROC
+
+    proc = tmp_path / "p"
+    fake(proc, 1, 0, "init", ["init"], "/")
+    fake(proc, 50, 1, "claude", ["claude"], "/ctl")  # the control session (an ancestor of us)
+    fake(proc, 51, 50, "ddflowmcp", ["ddflowmcp"], "/ctl")  # this process
+    fake(proc, 60, 1, "kilo", ["/opt/ddflow-wrappers/kilo", "ddflow notes"], "/home/u/proj")
+    monkeypatch.setattr(PROC, "current_pid", lambda: 51)
+    rows = X.scan(NAMES, proc=proc, uid=ME)
+    # the control session (50) is not external; the independent agent is, though its path and
+    # arguments mention ddflow and it shares pid 1 with the control process
+    assert [(r.harness, r.pid) for r in rows] == [("kilo", 60)]
+
+
+def test_ended_lane_entries_do_not_hide_a_reused_pid(tmp_path: Path, repo, monkeypatch) -> None:
+    import time
+
+    from ddflow.api import lane_views as LV
+    from ddflow.api._base import _load
+    from ddflow.services.lanes import external as ext
+    from ddflow.services.lanes import registry as REG
+
+    REG.write(
+        REG.Entry(lane="old", repo=str(repo), state=REG.ENDED, lane_pid=7777, supervisor_pid=7777)
+    )
+    seen: dict = {}
+    monkeypatch.setattr(ext, "scan", lambda names, **k: seen.update(k) or [])
+    _log, cfg, st = _load(repo, "")
+    LV.external_rows(repo, cfg, st, time.time())
+    assert 7777 not in seen["skip_pids"]
