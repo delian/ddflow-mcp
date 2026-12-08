@@ -69,8 +69,9 @@ LOAD_CALLS = int(_knob("DDFLOW_LOAD_CALLS", 15))
 LOAD_TIMEOUT_S = _knob("DDFLOW_LOAD_TIMEOUT_S", 240.0)
 #: Ceiling on the mean write latency through the full MCP surface. Generous on purpose (B0597db14d3):
 #: the 12 spawned agents oversubscribe the cores, and on a host at load ~100 a 2 s ceiling failed a
-#: run that passed whole. A wedged lock is caught by LOAD_TIMEOUT_S; this only bounds slowness.
-WRITE_LATENCY_BUDGET_S = _knob("DDFLOW_WRITE_LATENCY_BUDGET_S", 20.0)
+#: run that passed whole. A wedged lock is caught by LOAD_TIMEOUT_S; this only bounds slowness, and stays below it
+#: (budget x calls < timeout) so a slow-but-live worker reaches the latency assertion first.
+WRITE_LATENCY_BUDGET_S = _knob("DDFLOW_WRITE_LATENCY_BUDGET_S", 10.0)
 #: Rounds of reads timed on each side of the growth test; the best one is compared (see `_best_of`).
 READ_ROUNDS = int(_knob("DDFLOW_READ_ROUNDS", 3))
 #: How much slower a read may get when the log grows by `GROWTH_FACTOR`. Folding is
@@ -429,6 +430,12 @@ def _time_read_once(repo: Path, n: int) -> float:
     for _ in range(n):
         srv.handle(dict(msg))
     return (time.monotonic() - t0) / n
+
+
+def test_the_write_budget_is_reachable_before_the_deadlock_timeout():
+    """B0597db14d3: a worker whose mean write sits within the budget must finish its calls inside
+    the whole-pool timeout, or the run is misreported as a deadlock before the budget is judged."""
+    assert WRITE_LATENCY_BUDGET_S * LOAD_CALLS < LOAD_TIMEOUT_S
 
 
 def test_the_read_timer_reports_the_best_round_not_one_noisy_one():
