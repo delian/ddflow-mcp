@@ -45,6 +45,9 @@ TRANSIENT = (
 )
 NO_RESULT = "no_result"  #: exit 0 but no settled event: not a success (Bda514554ae)
 UNCHECKED = "unchecked"  #: the end could not be read (still running, unknown state)
+#: exit 0 with the item still unfinished: the lane ended its turn (a headless run does not resume on
+#: a wakeup it scheduled, nor on a wait it handed to the harness). Not ok: the item is stranded.
+UNFINISHED = "unfinished"
 
 #: The closed vocabulary. ``no_result``, ``refused`` and ``unchecked`` extend the eleven of the
 #: task: an exit 0 with no result is not ``ok`` (Bda514554ae), an admission refusal started
@@ -65,14 +68,21 @@ CLASSES = (
     REFUSED,
     UNCHECKED,
     TRANSIENT,
+    UNFINISHED,
 )
 
 #: What each class means for the next move (``ddflow lanes advise``): the sentence and the call.
 #: ``{lane}`` and ``{reset}`` are filled in; nothing here runs.
 MOVES: dict[str, tuple[str, str]] = {
     OK: (
-        "its run ended ok but the item is unfinished: check its worktree and the item before resuming",
+        "its run ended ok and its item is done: nothing to resume",
         "ddflow lanes brief {lane}",
+    ),
+    UNFINISHED: (
+        "it ended its turn with the item unfinished (a headless run does not resume on a wakeup "
+        "it scheduled): resume it; its brief says never to end the turn before the item is done, "
+        "and to wait with `ddflow wait`",
+        "ddflow spawn resume {lane}",
     ),
     LAUNCH_FAILED: (
         "it never started (a binary or key is missing): fix that, then start it again",
@@ -147,7 +157,9 @@ SIGNAL_ORDER = (
 TRANSIENT_EXIT_CODE = 75
 #: What a descriptor's ``[headless].exit_codes`` calls such an exit.
 TRANSIENT_MEANING = "transient"
-SIGNALS = tuple(s for s, _ in SIGNAL_ORDER)
+#: Not in ``SIGNAL_ORDER``: it decides nothing by itself, it only turns an ``ok`` into ``unfinished``.
+UNFINISHED_SIGNAL = "unfinished"
+SIGNALS = (*(s for s, _ in SIGNAL_ORDER), UNFINISHED_SIGNAL)
 
 
 @dataclass(frozen=True)
@@ -233,8 +245,8 @@ def classify(
     status speaks: a limit or a ``limit`` exit meaning is ``quota_limit``; an ``auth`` meaning,
     ``auth``; an error event that reads like a missing model, ``model_unavailable``; an exit with
     the descriptor's ``transient`` meaning or the code ``transient_code`` (75, never 0),
-    ``transient``; exit 0 without a settled event, ``no_result``; exit 0, ``ok``; any other end,
-    ``crash``. A state that is not an end, or an own exit whose code was not read, is ``unchecked``."""
+    ``transient``; exit 0 without a settled event, ``no_result``; exit 0, ``ok``, or ``unfinished`` when
+    the supervisor saw the lane's item still open (the ``unfinished`` signal: it only ever replaces ``ok``); any other end, ``crash``. A state that is not an end, or an own exit whose code was not read, is ``unchecked``."""
     sig = set(signals)
     unknown = sig - set(SIGNALS)
     if unknown:
@@ -242,7 +254,8 @@ def classify(
     for name, klass in SIGNAL_ORDER:
         if name in sig:
             return klass
-    return _status_class(status, usage, transient_code)
+    klass = _status_class(status, usage, transient_code)
+    return UNFINISHED if klass == OK and UNFINISHED_SIGNAL in sig else klass
 
 
 def _status_class(status: Any, usage: Usage | None, transient_code: int) -> str:
