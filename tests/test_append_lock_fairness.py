@@ -202,3 +202,40 @@ def test_flock_timeout_names_holder_agent_and_queue(tmp_path: Path, monkeypatch)
     assert "agent lane-holder" in msg
     assert "held " in msg
     assert "waiting in line" in msg
+
+
+def test_one_notice_after_notice_s_names_holder_and_queue(tmp_path: Path, monkeypatch):
+    lock = tmp_path / "events.lock"
+    clock = FakeClock()
+    seen: list[float] = []
+    with fsio.file_lock(lock, 0):
+        with pytest.raises(fsio.LockTimeout):
+            with T.fair_lock(lock, 3.0, poll_s=0.5, clock=clock, on_wait=seen.append, notice_s=1.0):
+                pass
+    assert len(seen) == 1 and 1.0 <= seen[0] < 1.6
+
+
+def test_stderr_notice_has_holder_agent_and_queue(tmp_path: Path, monkeypatch, capsys):
+    lock = tmp_path / "events.lock"
+    monkeypatch.setenv("DDFLOW_AGENT", "lane-holder")
+    monkeypatch.setattr(T, "CLOCK", YieldClock())
+    ready, done = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with _flock(lock, 5):
+            ready.set()
+            done.wait(30)
+
+    h = threading.Thread(target=hold, daemon=True)
+    h.start()
+    assert ready.wait(10)
+    try:
+        with pytest.raises(AppendLockTimeout):
+            with _flock(lock, 20, notice_s=0.001):  # the fake clock runs 20 s of waiting at once
+                pass
+    finally:
+        done.set()
+        h.join(10)
+    err = capsys.readouterr().err
+    assert err.count("waiting for the events lock") == 1
+    assert "agent lane-holder" in err

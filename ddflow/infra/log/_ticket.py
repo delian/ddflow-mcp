@@ -33,7 +33,7 @@ import contextlib
 import json
 import os
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -233,14 +233,25 @@ def queue_text(lock: Path) -> str:
 
 
 @contextlib.contextmanager
-def fair_lock(lock: Path, timeout_s: float, *, poll_s: float = 0.02, clock: Any = None) -> Iterator[None]:
+def fair_lock(
+    lock: Path,
+    timeout_s: float,
+    *,
+    poll_s: float = 0.02,
+    clock: Any = None,
+    on_wait: Callable[[float], None] | None = None,
+    notice_s: float = 5.0,
+) -> Iterator[None]:
     """Hold the flock on `lock`, waiters served in arrival order; `fsio.LockTimeout` past
-    `timeout_s` (the whole wait, from arrival, as the bare lock counted it)."""
+    `timeout_s` (the whole wait, from arrival, as the bare lock counted it).
+
+    `on_wait(waited_s)` is called once when the wait has outlasted `notice_s` (as
+    `fsio.file_lock` does), so the caller can say it is waiting; it never raises into the wait."""
     clock = clock or CLOCK
     queue = queue_dir(lock)
     deadline = clock.monotonic() + max(0.0, timeout_s)
     with contextlib.ExitStack() as stack:
-        _acquire(stack, lock, queue, deadline, timeout_s, poll_s, clock)
+        _acquire(stack, lock, queue, deadline, timeout_s, poll_s, clock, on_wait, notice_s)
         _write_note(lock)
         try:
             yield
@@ -257,7 +268,11 @@ def _acquire(
     timeout_s: float,
     poll_s: float,
     clock: Any,
+    on_wait: Callable[[float], None] | None = None,
+    notice_s: float = 5.0,
 ) -> None:
+    started = clock.monotonic()
+    told = on_wait is None or notice_s <= 0
     ticket: Ticket | None = None
     usable = True  # the queue directory works; else this is the bare polled flock
     try:
@@ -284,8 +299,13 @@ def _acquire(
                     return
                 except fsio.LockTimeout:
                     pass
-            if clock.monotonic() >= deadline:
+            now = clock.monotonic()
+            if now >= deadline:
                 raise fsio.LockTimeout(lock, timeout_s)
+            if not told and now - started >= notice_s:
+                told = True
+                with contextlib.suppress(Exception):
+                    on_wait(now - started)  # type: ignore[misc]
             # the head alone races for the lock, so it polls fast (a quicker hand-off than the
             # free-for-all had); the rest cannot take it yet and poll at the normal pace
             step = poll_s / _HEAD_DIVISOR if head else poll_s
@@ -295,4 +315,12 @@ def _acquire(
             ticket.__exit__(None, None, None)
 
 
-__all__ = ["Ticket", "fair_lock", "holder", "holder_text", "queue_dir", "queue_length", "queue_text"]
+__all__ = [
+    "Ticket",
+    "fair_lock",
+    "holder",
+    "holder_text",
+    "queue_dir",
+    "queue_length",
+    "queue_text",
+]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -82,7 +83,7 @@ def _holder_note(path: Path) -> str:
 
 
 def _ticket_note(path: Path) -> str:
-    """ ` Holder: agent X, held 12s. N waiting in line.` from the holder's note and the queue."""
+    """` Holder: agent X, held 12s. N waiting in line.` from the holder's note and the queue."""
     who = _ticket.holder_text(path)
     return (f" Holder: {who}." if who else "") + _ticket.queue_text(path)
 
@@ -166,7 +167,7 @@ class AppendLockTimeout(TimeoutError):
 
 
 @contextlib.contextmanager
-def _flock(path: Path, timeout_s: float) -> Iterator[None]:
+def _flock(path: Path, timeout_s: float, notice_s: float = 5.0) -> Iterator[None]:
     """Exclusive advisory lock, with a bounded wait and a real error on timeout.
 
     The lock file is created once and NEVER atomically replaced: renaming over a lock
@@ -176,11 +177,23 @@ def _flock(path: Path, timeout_s: float) -> Iterator[None]:
 
     A timeout says how long this process waited and, on Linux, who holds the lock (B184:
     a timeout under machine load was suspected and could not be told from a wedged agent).
+    A wait that outlasts ``notice_s`` (``[log].lock_wait_notice_s``) says so on stderr, once,
+    naming the holder, instead of leaving a silent pause (B-update-add-globs-slow).
     """
     started = time.monotonic()
+
+    def say(waited: float) -> None:
+        sys.stderr.write(
+            f"ddflow: waiting for the events lock ({waited:.0f}s so far, gives up after "
+            f"{timeout_s:.0f}s).{_holder_note(path)}{_ticket_note(path)}\n"
+        )
+        sys.stderr.flush()
+
     with contextlib.ExitStack() as held:
         try:  # only the acquisition: a timeout raised inside the block is not ours
-            held.enter_context(_ticket.fair_lock(path, timeout_s, poll_s=0.02))
+            held.enter_context(
+                _ticket.fair_lock(path, timeout_s, poll_s=0.02, on_wait=say, notice_s=notice_s)
+            )
         except fsio.LockTimeout:
             raise AppendLockTimeout(
                 f"could not acquire {path} within {timeout_s}s "
