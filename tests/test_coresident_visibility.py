@@ -146,6 +146,7 @@ def test_external_rows_view_the_knob_and_ended_entries(repo, monkeypatch) -> Non
 
     monkeypatch.setattr(X, "scan", fake_scan)
     table = FakeProcTable()
+    monkeypatch.setenv("DDFLOW_LANES_SHOW_EXTERNAL", "true")
     _log, cfg, st = _load(repo, "")
     assert [r.pid for r in LV.external_rows(repo, cfg, st, time.time(), table)] == [4242]
     assert 7777 not in seen["skip_pids"]  # an ended entry's pid may belong to anyone now
@@ -205,10 +206,11 @@ def test_external_rows_never_turn_no_lanes_into_success(repo, monkeypatch) -> No
     assert out.exit == 2 and out.data["external"][0]["pid"] == 9
 
 
-def test_unavailable_host_gets_a_structured_note_with_the_next_step(repo) -> None:
+def test_unavailable_host_gets_a_structured_note_with_the_next_step(repo, monkeypatch) -> None:
     from ddflow.api import lane_views as LV
     from ddflow.api._base import _load
 
+    monkeypatch.setenv("DDFLOW_LANES_SHOW_EXTERNAL", "true")
     _log, cfg, st = _load(repo, "")
     data = {"text": ""}
     assert LV._add_external(data, repo, cfg, st, 0.0, FakeProcTable(available=False)) is False
