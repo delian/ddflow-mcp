@@ -173,14 +173,19 @@ def _ci_fields(ci_after: dict) -> dict:
     return {"ci": ci_after, "post_merge_check": ci_after} if ci_after else {}
 
 
-def _commit_shards_before_merge(log, cfg, item: str) -> None:
+def _commit_shards_before_merge(log, cfg, item: str, branch: str = "", base: str = "") -> None:
     """Commit the primary's uncommitted event shards before the git merge, unless the
     strategy is a fast-forward: landing them on the target drifts it past the branch's fork
     and makes ``git merge --ff-only`` report diverged branches instead of landing
     (B83b4102c08). For ff-only the shards are committed after the landing, on the
-    fast-forwarded target, by the post-merge `commit_at` in `merge`."""
+    fast-forwarded target, by the post-merge `commit_at` in `merge`.
+
+    Under `commit_events_scope = own` the commit takes the lane's own shard and every shard the
+    branch changes too: git refuses the merge over a changed shard the primary holds
+    uncommitted, whoever owns it."""
     if cfg.worktree.merge_strategy != "ff-only":
-        EC.commit_at(log, cfg, "merge", f"merge {item}")
+        shards = EC.branch_shards(log.root, base, branch) if branch and base else frozenset()
+        EC.commit_at(log, cfg, "merge", f"merge {item}", also=shards)
 
 
 def _gate_blockers(repo: Path, cfg, st, item: str) -> str:
