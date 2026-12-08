@@ -187,10 +187,10 @@ def serve(
             if (out := srv._progress_relay(msg, frame)) is not None:
                 reply(out)
 
-        srv._progress_offloaded(msg)
         relays = [r for r in relays if r.is_alive()]
         if (worker := _offload(srv, msg, relay, len(relays))) is not None:
             relays.append(worker)
+            srv._progress_offloaded(msg)  # only a worker that really started takes the beats
         return True
 
     def after() -> None:

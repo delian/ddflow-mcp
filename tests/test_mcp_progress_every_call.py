@@ -597,3 +597,21 @@ def test_a_worker_progress_frame_is_renumbered_into_the_offloaded_calls_stream(r
     assert [b["params"]["message"] for b in worker] == ["from worker 1", "from worker 2"]
     _assert_increasing(beats)
     assert worker[0]["params"]["progress"] > 1 or len(beats) > len(worker), beats
+
+
+def test_a_refused_offload_does_not_announce_a_worker(repo, monkeypatch):
+    from importlib import import_module
+
+    _fast_progress(repo)
+    serve_module = import_module("ddflow.surfaces.mcp._serve")
+
+    def busy(srv, msg, send, n):
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"content": [], "isError": True}})
+        return None  # no worker was started
+
+    monkeypatch.setattr(serve_module, "_offload", busy)
+    ci = _call(1, "off", name="ddflow_ci", arguments={"action": "run", "command": "true"})
+    out = _Output()
+    mcp.serve(repo, stdin=io.StringIO(json.dumps(ci) + "\n"), stdout=out, offload=True)
+    messages = [b["params"].get("message", "") for b in _beats(out.frames(), "off")]
+    assert "worker started" not in messages
