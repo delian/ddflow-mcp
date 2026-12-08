@@ -443,7 +443,10 @@ def test_a_reader_blocked_on_a_full_queue_ends_when_the_consumer_closes(repo):
     lines = _serve._ObservedLines(["a\n", "b\n", "c\n"], lambda msg: None, 1)
     assert next(iter(lines)) == "a\n"  # then the consumer stops draining
     assert _wait_for(lambda: lines.pulled == 3), "the reader is now blocked on the full queue"
+    assert lines.thread.is_alive(), "it is blocked on the bounded queue, not finished"
     lines.close()
+    lines.thread.join(5)
+    assert not lines.thread.is_alive()
     lines.thread.join(5)
     assert not lines.thread.is_alive(), "the reader must not hang on a queue nobody drains"
 

@@ -85,17 +85,22 @@ def test_idle_is_false_when_a_complete_request_is_buffered_unserved():
         os.close(w)
 
 
-def test_an_unselectable_descriptor_still_delivers_its_request(monkeypatch):
+def test_a_descriptor_select_cannot_handle_is_still_waited_on_outside_the_lock(monkeypatch):
     from ddflow.surfaces import mcp_upgrade
 
     def refuse(*args, **kwargs):
-        raise ValueError("file descriptor cannot be a negative integer or too large")
+        raise ValueError("filedescriptor out of range in select()")
 
-    monkeypatch.setattr(mcp_upgrade.select, "select", refuse)
+    monkeypatch.setattr(mcp_upgrade.select, "select", refuse)  # what a fd >= FD_SETSIZE does
     r, w = os.pipe()
     try:
+        lines = _serve._ObservedLines(StdinLines(r), lambda msg: None, 4)
+        time.sleep(0.1)
+        with _serve._quiesced(lines) as quiet:
+            assert quiet, "the reader waits outside the lock, so the exec decision can take it"
         os.write(w, REQUEST)
-        assert next(iter(StdinLines(r))) == REQUEST.decode(), "not selectable is not end of input"
+        assert next(iter(lines)) == REQUEST.decode(), "not selectable is not end of input"
+        lines.close()
     finally:
         os.close(r)
         os.close(w)

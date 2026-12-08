@@ -212,11 +212,20 @@ class StdinLines:
         """Call `mark` for each line while it is still in `buf`, i.e. before it is taken."""
         self._handover = mark
 
+    def _readable(self, timeout: float | None) -> bool:
+        """Wait up to `timeout` (None: forever) for input. `poll` has no FD_SETSIZE limit, so a
+        descriptor past 1023 is waited on outside the lock like any other."""
+        if hasattr(select, "poll"):
+            poller = select.poll()
+            poller.register(self.fd, select.POLLIN | select.POLLHUP)
+            return bool(poller.poll(None if timeout is None else int(timeout * 1000)))
+        return bool(select.select([self.fd], [], [], timeout)[0])
+
     def idle(self) -> bool:
         if self.buf:
             return False
         try:
-            return not select.select([self.fd], [], [], 0)[0]
+            return not self._readable(0)
         except (OSError, ValueError):
             return False
 
@@ -224,9 +233,9 @@ class StdinLines:
         while True:
             if b"\n" not in self.buf:
                 try:
-                    select.select([self.fd], [], [], None)  # blocks outside the lock
+                    self._readable(None)  # blocks outside the lock
                 except (OSError, ValueError):
-                    pass  # not selectable (e.g. a descriptor past FD_SETSIZE): read under the lock
+                    return  # the descriptor is closed or invalid: that is the end of the input
             with self.read_lock:
                 at = self.buf.find(b"\n")
                 last = False

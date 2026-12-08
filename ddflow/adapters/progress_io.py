@@ -17,7 +17,7 @@ class ProgressQueue(Protocol):
         """Whether no frame is currently queued; this is only an instantaneous observation."""
         ...
 
-    def put(self, frame: object, block: bool = True, timeout: float | None = None) -> None:
+    def put(self, item: object, block: bool = True, timeout: float | None = None) -> None:
         """Enqueue the frame, waiting up to `timeout` at capacity, then raise `queue.Full`."""
         ...
 
@@ -25,7 +25,7 @@ class ProgressQueue(Protocol):
         """Remove the oldest frame, waiting for one; `queue.Empty` after `timeout`."""
         ...
 
-    def put_nowait(self, frame: object) -> None:
+    def put_nowait(self, item: object) -> None:
         """Enqueue the identical frame, or raise `queue.Full` at the declared capacity."""
         ...
 
