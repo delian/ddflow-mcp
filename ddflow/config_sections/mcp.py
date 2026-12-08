@@ -208,6 +208,12 @@ class McpConfig:
         ),
     )
 
+    progress_max_message_chars: int = knob(
+        500,
+        doc="Most Unicode characters retained from a progress message after stripping whitespace. The default of 500 preserves existing progress text. Longer text is truncated, while the tool's result is not shortened by this progress setting. At least 1, never meaning unlimited. Read once when the call's sender is created.",
+        check=int_at_least(1),
+    )
+
     read_ahead_max: int = knob(
         64,
         doc="The most raw MCP requests the input reader may hold while a serial call runs. Reading ahead only marks tokened calls queued for progress; it never executes them concurrently. A full queue stops reads and leaves transport backpressure in place, bounding memory and heartbeat threads. Read once per connection.",

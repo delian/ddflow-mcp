@@ -195,3 +195,30 @@ def test_the_heartbeat_crosses_the_worker_process_to_the_client(repo):
     got = [f["params"]["progress"] for f in beats]
     assert got == sorted(set(got))
     assert frames[-1].get("id") == 7  # the answer follows the beats
+
+
+def test_progress_message_bound_is_configurable(repo):
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    (repo / ".ddflow" / "config.toml").write_text("[mcp]\nprogress_max_message_chars = 7\n")
+    srv = mcp.Server(repo, called_from=repo)
+    frames = []
+    srv.notify = frames.append
+
+    sender = srv._progress({"_meta": {"progressToken": "t"}})
+    assert sender is not None
+    sender("x" * 700)
+
+    assert len(frames) == 1
+    assert frames[0]["params"]["message"] == "xxxxxxx"
+    assert frames[0]["params"]["progressToken"] == "t"
+    from ddflow.config import _KNOB_CHECKS
+
+    assert _KNOB_CHECKS["mcp.progress_max_message_chars"](0)
+    assert not _KNOB_CHECKS["mcp.progress_max_message_chars"](500)
+
+
+def test_progress_sender_rejects_a_nonpositive_message_bound():
+    from ddflow.surfaces.mcp_heartbeat import ProgressSender
+
+    with pytest.raises(ValueError, match="message_chars"):
+        ProgressSender("t", lambda _frame: None, message_chars=0)

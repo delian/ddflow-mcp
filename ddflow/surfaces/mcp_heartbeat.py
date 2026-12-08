@@ -31,12 +31,32 @@ def _interval(repo, every: float | None) -> float | None:
     return every if math.isfinite(every) and every > 0 else None
 
 
+def _message_chars(repo) -> int:
+    """`mcp.progress_max_message_chars`, falling back to the default on a broken config."""
+    try:
+        value = Config.load(repo).mcp.progress_max_message_chars
+    except Exception:  # optional progress must not turn a broken config into a failed call
+        return 500
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else 500
+
+
 class ProgressSender:
     """One monotonically increasing counter shared by a call, its tools and its proxy."""
 
-    def __init__(self, token: str | int, send: Callable[[dict[str, Any]], None]) -> None:
+    def __init__(
+        self,
+        token: str | int,
+        send: Callable[[dict[str, Any]], None],
+        *,
+        message_chars: int = 500,
+    ) -> None:
+        if isinstance(message_chars, bool) or not isinstance(message_chars, int):
+            raise ValueError("message_chars must be a positive integer")
+        if message_chars < 1:
+            raise ValueError("message_chars must be a positive integer")
         self.token = token
         self._send = send
+        self._message_chars = message_chars
         self._count = 0
         self._cancelled = (
             threading.Event()
@@ -44,7 +64,7 @@ class ProgressSender:
         self._lock = threading.Lock()
 
     def __call__(self, line: str) -> None:
-        self._emit({"message": line.strip()[:500]})
+        self._emit({"message": line.strip()[: self._message_chars]})
 
     def relay(self, frame: dict[str, Any]) -> None:
         """Forward a worker's progress through THIS counter, not the worker's fresh one."""
@@ -170,7 +190,7 @@ class ProgressCalls:
         with self.lock:
             if (known := self.says.get(token)) is not None:
                 return known
-            say = ProgressSender(token, send)
+            say = ProgressSender(token, send, message_chars=_message_chars(self.repo))
             self.says[token] = say
             return say
 
