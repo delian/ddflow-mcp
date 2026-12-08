@@ -159,6 +159,64 @@ def _resolve_tree(repo, it, item, gate, held, cwd, made, force):
     return None, _no_tree_reason(repo, it, item, gate, held, force)
 
 
+def _refuse_foreign_tree(repo, it, gdef, cwd) -> O.Outcome | None:
+    """Refuse a gate that would run in a tree other than the item's own worktree (B1adf7e7178).
+
+    A gate measures the item's branch whatever the caller's cwd: `item_tree` already names the
+    item's worktree, so a tree that is not it (a caller's own checkout) would test another
+    commit and make the item look baseline-red. Names the worktree to run from."""
+    if cwd is None or gdef.cwd != "worktree" or it.kind == "phase" or not it.worktree:
+        return None  # a gate that runs in the primary on purpose is not judged here
+    if it.merged_sha:
+        return None
+    gate = gdef.id
+    own = W.load_path(repo, it.worktree)
+    if own is not None and Path(cwd).resolve().is_relative_to(own.resolve()):
+        return _refuse_off_branch(repo, it, gate, cwd)
+    where = own if own is not None else it.worktree
+    return O.refused(
+        "gate.run",
+        f"{gate} for {it.id} would run in {cwd}, which is not its worktree: it would test "
+        f"another tree's commit, not the item's branch. Run it from {where} "
+        f"(or pass nothing: `gate run` finds that tree itself).",
+        id=it.id,
+        gate=gate,
+        outcome="",
+    )
+
+
+def _refuse_off_branch(repo, it, gate, cwd) -> O.Outcome | None:
+    """The item's own tree, but checked out at another commit than its branch (a `checkout main`
+    there, a detached HEAD): the gate would test that commit, not the item's work. None when the
+    tree is on the branch. A branch that no longer resolves is refused too: it is the state in
+    which the tree cannot be on it (fail closed, not "nothing to compare")."""
+    if not it.branch:
+        return None  # a claim with no branch has nothing to compare
+    tip = W.rev(repo, it.branch) or ""
+    head = W.rev(cwd, "HEAD") or ""
+    if tip and head == tip:
+        return None
+    if not tip:
+        return O.refused(
+            "gate.run",
+            f"{gate} for {it.id}: its branch {it.branch} does not resolve, so the tree {cwd} "
+            f"(at {head[:12]}) cannot be shown to hold the item's work. Restore the branch "
+            f"(or rebind the item with `ddflow update --worktree`) and rerun.",
+            id=it.id,
+            gate=gate,
+            outcome="",
+        )
+    return O.refused(
+        "gate.run",
+        f"{gate} for {it.id}: the worktree {cwd} is at {head[:12]}, not at the item's branch "
+        f"{it.branch} ({tip[:12]}): it would test another commit. Check the branch out there "
+        f"(or fix the worktree) and rerun.",
+        id=it.id,
+        gate=gate,
+        outcome="",
+    )
+
+
 def _refuse_live_twin(repo, item, gate, cwd):
     """The refusal for a run of ``gate`` already live on the tree as the caller left it, else None.
 
@@ -173,9 +231,12 @@ def _refuse_live_twin(repo, item, gate, cwd):
     return None if twin is None else _twin_refusal(item, gate, here, twin)
 
 
-def _refuse_before_start(log, cfg, repo, st, it, gate, agent, cwd, *, synced: bool):
+def _refuse_before_start(log, cfg, repo, st, it, gate, agent, cwd, *, synced: bool, gdef):
     """What stops a gate before it starts: a live twin of the run, a sync conflict (`synced`: the
     tree is the item's own live one) or a repeated failure of the same tree; None to go on."""
+    foreign = _refuse_foreign_tree(repo, it, gdef, cwd)
+    if foreign is not None:  # (an Outcome is falsy when refused: test it against None)
+        return foreign
     twin = _refuse_live_twin(repo, it.id, gate, cwd)
     if twin is not None:
         return twin
@@ -333,7 +394,7 @@ def run(
                 id=item,
             )
         refused = _refuse_before_start(
-            log, cfg, repo, st, it, gate, agent, cwd, synced=made is None
+            log, cfg, repo, st, it, gate, agent, cwd, synced=made is None, gdef=gdef
         )
         if refused is not None:  # an Outcome is falsy when it is not ok
             return refused

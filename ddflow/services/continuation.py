@@ -44,6 +44,11 @@ class SessionState:
     #: ready item -> times offered to this session; at `max_reoffers` it is parked. Kept across
     #: the operator's prompts (they reset `count`), dropped when the item leaves the ready set.
     offers: dict[str, int] = field(default_factory=dict)
+    final: bool = False  #: the managed lane's one final stop-and-report message was sent
+    #: which blocker generation `final` was sent for (the item, its launches and its unblocks, as
+    #: `_scan` keys them): any change, a resume, a relaunch or another item, re-arms the latch even
+    #: when no stop hook ran between that and the next blocker
+    final_gen: str = ""
 
 
 def _path(repo: Path, sid: str) -> Path:
@@ -70,13 +75,29 @@ def load_state(repo: Path, sid: str) -> SessionState:
             for k, v in (offers if isinstance(offers, dict) else {}).items()
             if isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v > 0
         },
+        final=got.get("final") is True,
+        # a latch saved before the generation existed reads 0: at worst one extra final message for
+        # a lane that had resumed once (a swallowed second blocker would be the worse error)
+        final_gen=got["final_gen"] if isinstance(got.get("final_gen"), str) else "",
     )
 
 
 def save_state(repo: Path, sid: str, st: SessionState) -> None:
     path = _path(repo, sid)
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write(path, json.dumps({"count": st.count, "mode": st.mode, "offers": st.offers}) + "\n")
+    atomic_write(
+        path,
+        json.dumps(
+            {
+                "count": st.count,
+                "mode": st.mode,
+                "offers": st.offers,
+                "final": st.final,
+                "final_gen": st.final_gen,
+            }
+        )
+        + "\n",
+    )
 
 
 def _norm(text: str) -> str:
@@ -108,14 +129,126 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
         now = mode_for(cfg, harness, SessionState())
         note = f"continuation for this session follows the configuration again (mode {now})"
     offers = {} if said == on_p and said != off_p else st.offers  # the on phrase unparks too
-    if st.count or mode != st.mode or st.broken or offers != st.offers:
-        save_state(repo, sid, SessionState(0, mode, offers=offers))
+    final = st.final and said != on_p  # the on phrase also lets a lane with a blocker be told again
+    if st.count or mode != st.mode or st.broken or offers != st.offers or final != st.final:
+        save_state(
+            repo, sid, replace(st, count=0, mode=mode, broken=False, offers=offers, final=final)
+        )
     return note
 
 
 def mode_for(cfg: Config, harness: str, session: SessionState) -> str:
     """Session over harness over project."""
     return session.mode or cfg.continuation.harness_modes.get(harness) or cfg.continuation.mode
+
+
+#: The recorded states that end a managed lane's work on its item: a pause, a block, a park (the
+#: lane's own blocker records) or the item's end.
+_BLOCKERS = {"item.paused": "paused", "item.blocked": "blocked", "lane.parked": "parked"}
+_ENDED = {"item.completed": "completed", "item.abandoned": "abandoned"}
+
+
+_REDACTED = re.compile(r"\[REDACTED(?::[^\]]*)?\]")
+_MIN_LITERAL = 3  #: literal characters a redacted name must keep to stand for an agent
+
+
+def _named(who: object, agent: str, event_agent: str) -> bool:
+    """Whether a launch note is ``agent``'s. The note's text is committed redacted (a hostname in
+    the agent id becomes `[REDACTED:hostname]`, Bd3bce6e4e2), so the event's own `agent` field
+    (never redacted) counts too: it is the lane's own when the lane wrote the note, the
+    controller's when the scheduler did. A redacted name is read as a pattern, each marker standing
+    for any text; the agent must fit it (the literal parts contradict anyone else, whoever recorded
+    the note) and, when the note is attributed to another agent that fits it too, it is that
+    lane's, not ``agent``'s. A name too redacted to be a pattern (under `_MIN_LITERAL` literal
+    characters) is read from the event's agent alone. A name left in the clear in the body always
+    wins over the event's agent."""
+    if not agent:
+        return False
+    if who == agent:
+        return True
+    redacted = isinstance(who, str) and _REDACTED.search(who) is not None
+    if isinstance(who, str) and who and not redacted:
+        return False  # the body names another lane in the clear: the event's agent is not it
+    if not redacted:
+        return event_agent == agent
+    parts = _REDACTED.split(str(who))
+    if sum(len(p) for p in parts) < _MIN_LITERAL:
+        return event_agent == agent  # too little left to read as a pattern: only the event says
+    fits = re.compile(".+".join(re.escape(p) for p in parts))
+    if fits.fullmatch(agent) is None:
+        return False  # the literal parts of the body contradict this agent, whoever recorded it
+    return event_agent in ("", agent) or fits.fullmatch(event_agent) is None
+
+
+def _launch_of(events: Sequence[Event], agent: str) -> tuple[str, int, int]:
+    """(the item, the index, how many) of ``agent``'s newest `lane.launched` note and the number
+    of its launch notes, ("", -1, 0) when none."""
+    scope, at, n = "", -1, 0
+    for i, ev in enumerate(events):
+        if ev.kind != "session.note" or ev.data.get("source") != "lane-launch":
+            continue
+        text = str(ev.data.get("text") or "")
+        if not text.startswith("lane.launched "):
+            continue
+        try:
+            who = json.loads(text[len("lane.launched ") :]).get("agent")
+        except (ValueError, AttributeError):
+            who = None  # an unreadable body: the event's own agent may still name the lane
+        if _named(who, agent, ev.agent):
+            scope, at, n = str(ev.data.get("item") or ev.subject or ""), i, n + 1
+    return scope, at, n
+
+
+def _unblocks(ev: Event, agent: str) -> bool:
+    """Whether ``ev`` lifts a blocker of the lane: an unblock, a resume or the lane's own re-claim."""
+    return ev.kind in ("item.unblocked", "lane.resumed") or (
+        ev.kind == "lease.acquired" and ev.agent == agent
+    )
+
+
+def _scan(events: Sequence[Event], agent: str) -> tuple[str, str, str]:
+    """(the item a ddflow-launched lane ``agent`` is scoped to, its recorded blocker), both "" for
+    an agent ddflow did not launch (a user-run session). The launch record is the `lane.launched`
+    audit note the launcher writes; the blocker is the newest pause/block/park record of that item
+    after the launch, or "completed" once the item has ended. A pause/block/park that names no
+    holder counts as the lane's own, by whoever recorded it: a controller parking the lane's item
+    latches the lane on purpose (the item is stopped, so the lane reports rather than moves on);
+    one naming another holder is ignored. The third is the latch generation key: the item, its launches and its unblocks."""
+    scope, at, launches = _launch_of(events, agent)
+    if not scope:
+        return "", "", ""
+    blocked = ""
+    # the generation key changes with the item, every launch note and every unblock of the item
+    unblocks = sum(1 for ev in events if ev.subject == scope and _unblocks(ev, agent))
+    gen = f"{scope}:{launches}:{unblocks}"
+    for ev in events[at + 1 :]:
+        if ev.subject != scope:
+            continue
+        if ev.kind in _ENDED:
+            return scope, _ENDED[ev.kind], gen
+        mine = ev.data.get("holder") in ("", None, agent) or ev.agent == agent
+        if ev.kind in _BLOCKERS and mine:
+            blocked = _BLOCKERS[ev.kind]
+        elif _unblocks(ev, agent):
+            blocked = ""
+    return scope, blocked, gen
+
+
+def lane_scope(events: Sequence[Event], agent: str) -> tuple[str, str]:
+    """(the item a ddflow-launched lane ``agent`` is scoped to, its recorded blocker); see `_scan`."""
+    scope, blocked, _ = _scan(events, agent)
+    return scope, blocked
+
+
+def _narrow(
+    events: Sequence[Event], agent: str, held: tuple[str, ...], ready: tuple[str, ...]
+) -> tuple[str, str, tuple[str, ...], tuple[str, ...]]:
+    """(scope, blocker, held, ready): a managed lane is scoped to its one item (B15de17e5f4), so
+    nothing else is held for it or offered; any other agent passes through unchanged."""
+    scope, blocked = lane_scope(events, agent)
+    if not scope:
+        return "", "", held, ready
+    return scope, blocked, tuple(i for i in held if i == scope), ()
 
 
 def _held(st: Any, cfg: Config, agent: str) -> tuple[str, ...]:
@@ -211,11 +344,13 @@ def gather(
             and not st.items[k].terminal
         },
     )
+    scope, blocked, held, ready = _narrow(events, agent, held, ready)
+    session = _unlatch(repo, sid, session, events, agent)
     parked: tuple[str, ...] = ()
     if cap > 0:
         parked = tuple(i for i in ready if session.offers.get(i, 0) >= cap)
         ready = tuple(i for i in ready if i not in parked)
-    if not held:
+    if not held and not scope:
         step = reuse.next_for(repo, cfg, events, agent, ready)
         if step and step.item:
             ready = (step.item, *(item for item in ready if item != step.item))
@@ -232,8 +367,31 @@ def gather(
         off_phrase=cfg.continuation.session_off_phrase,
         on_phrase=cfg.continuation.session_on_phrase,
         parked=parked,
+        scope=scope,
+        blocked=blocked,
+        final_sent=session.final,
     )
     return inp, session
+
+
+def relatch(session: SessionState, blocked: str, gen: str) -> SessionState:
+    """The final-message latch only holds for the blocker it was sent for: a lane unblocked since
+    (a resume, a re-claim; seen now, or only as a count that moved while no stop hook ran) is told
+    afresh when it meets a second blocker. While no latch is set it just tracks the count."""
+    if session.final and (not blocked or gen != session.final_gen):
+        return replace(session, final=False, final_gen=gen)
+    return session if session.final else replace(session, final_gen=gen)
+
+
+def _unlatch(
+    repo: Path, sid: str, session: SessionState, events: Sequence[Event], agent: str
+) -> SessionState:
+    """``session`` re-armed (and saved) per `relatch` when ``agent`` is a scoped managed lane."""
+    scope, blocked, gen = _scan(events, agent)
+    fresh = relatch(session, blocked, gen) if scope else session
+    if fresh != session and sid:
+        save_state(repo, sid, fresh)
+    return fresh
 
 
 def record(repo: Path, sid: str, session: SessionState, decision: C.Decision) -> None:
@@ -245,8 +403,9 @@ def record(repo: Path, sid: str, session: SessionState, decision: C.Decision) ->
     if decision.forced and decision.item:
         offers[decision.item] = offers.get(decision.item, 0) + 1
     count = session.count + 1 if decision.forced else session.count
-    if decision.forced or offers != load_state(repo, sid).offers:
-        save_state(repo, sid, SessionState(count, session.mode, offers=offers))
+    final = session.final or decision.final
+    if decision.forced or final != session.final or offers != load_state(repo, sid).offers:
+        save_state(repo, sid, replace(session, count=count, offers=offers, final=final))
 
 
 #: The stdout each `[continuation].mechanism` takes to keep the agent going (None: ddflow has no
