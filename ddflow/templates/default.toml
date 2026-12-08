@@ -649,6 +649,7 @@ task_max = 4
 on_upgrade = "notify"
 stale_check_every_s = 60.0
 progress_s = 20.0
+progress_max_message_chars = 500
 read_ahead_max = 64
 init_snapshot_max_age_s = 300.0
 shim_restart_max = 3
