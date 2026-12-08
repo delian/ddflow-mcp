@@ -50,13 +50,11 @@ def moved_since(repo: Path, tested: str, head: str, base: str) -> bool:
     if not tested or not head or tested == head or not _rev(repo, tested):
         return False
     changed = _names(repo, tested, head)
-    if changed is None:
-        return False
-    if not changed:
+    if not changed:  # None (git could not tell) or no difference
         return False
     fork = G.run(repo, "merge-base", base, head)
     own = _names(repo, f"{fork.out.strip()}..{head}") if fork.ok else None
-    return bool(changed) if own is None else bool(changed & own)
+    return own is not None and bool(changed & own)  # unknown ownership is never a refusal
 
 
 def stale_gate_blockers(

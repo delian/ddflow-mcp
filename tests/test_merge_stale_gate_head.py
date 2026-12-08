@@ -88,8 +88,9 @@ def test_the_check_can_be_turned_off(repo):
     _git(repo, "commit", "-qm", "cfg")
     _record(repo, "ci", _head(repo))
     _commit(repo, "x.py", "x = 2\n")
-    _code, out, err = run_cli(repo, "merge", "T1", "--branch", "feat")
+    code, out, err = run_cli(repo, "merge", "T1", "--branch", "feat", "--allow-dirty")
     assert "evidence is stale" not in (out + err).lower(), out + err
+    assert code == 0 and "unknown" not in (out + err).lower(), out + err
 
 
 def test_a_head_that_only_gained_the_bases_files_leaves_the_evidence_standing(repo):
@@ -104,3 +105,19 @@ def test_a_head_that_only_gained_the_bases_files_leaves_the_evidence_standing(re
     assert not moved_since(repo, tested, _head(repo), "main")
     _commit(repo, "x.py", "x = 3\n")
     assert moved_since(repo, tested, _head(repo), "main")
+
+
+def test_fresh_gates_names_which_gates_are_checked(repo):
+    _setup(repo)
+    with (repo / ".ddflow" / "config.toml").open("a") as fh:
+        fh.write('[merge]\nfresh_gates = ["unit_tests"]\n')
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "cfg")
+    _record(repo, "ci", _head(repo))
+    _commit(repo, "x.py", "x = 2\n")
+    code, out, err = run_cli(repo, "merge", "T1", "--branch", "feat", "--allow-dirty")
+    assert code == 0 and "evidence is stale" not in (out + err).lower(), out + err
+    _record(repo, "unit_tests", _head(repo))
+    _commit(repo, "x.py", "x = 3\n")
+    code, out, err = run_cli(repo, "merge", "T1", "--branch", "feat", "--allow-dirty")
+    assert code == 3 and "ddflow gate run T1 unit_tests" in out + err, out + err

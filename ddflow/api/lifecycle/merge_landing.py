@@ -188,8 +188,12 @@ def _gate_blockers(repo: Path, cfg, st, item: str, branch: str = "") -> str:
     a gate outcome recorded at an older head than ``branch``'s (Bd6e420f545)."""
     found = GO.failed_review_blockers(st, cfg, item, G.load_gates(repo, cfg))
     it = st.items.get(item)
-    stale = SH.stale_gate_blockers(
-        repo, cfg, st, item, branch or (it.branch if it else ""), cfg.worktree.base_ref
+    stale = (
+        SH.stale_gate_blockers(
+            repo, cfg, st, item, branch or it.branch, FS.target(repo, cfg, it, st)
+        )
+        if it is not None
+        else []
     )
     return (found or OC.failed_ci_blockers(st, cfg, item) or stale or [""])[0]
 
