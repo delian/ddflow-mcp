@@ -9,7 +9,7 @@ each point is a child task.
 |---|-------|-------|-------|
 | 1 | Capacity: slots count every consumer | `HYB-co-capacity` | this page, below |
 | 2 | Plugin and hook scope: a user-run session is a user | `HYB-co-hook-scope` | open |
-| 3 | Visibility: user-run sessions as read-only external rows | `HYB-co-visibility` | open |
+| 3 | Visibility: user-run sessions as read-only external rows | `HYB-co-visibility` | section 3 below |
 | 4 | Isolation: lane HOME vs the user's HOME | `HYB-co-isolation` | open |
 | 5, 6 | Lease arbitration, the user's own approvals | `HYB-co-ownership-approvals` | needs `CM-controller-registry` |
 
@@ -63,3 +63,37 @@ read at the call sites (`api/` launch, pull and spawn run). No new port, no I/O 
 
 Not done here: observing undeclared consumers by process or connection scan. The count is
 declared by the user; an undeclared session is still unseen by the slot probe.
+
+## 3. Visibility
+
+`ddflow lanes` ends with an `EXTERNAL` section (and `"external": [...]` in `--json`/MCP): the
+user-run sessions of known harnesses on the host. They are found by a process scan (Linux
+`/proc`, same user): a process whose command name a harness descriptor declares in
+`[detect] process_names` (a Node agent is recognised by its script name). Each row is the harness,
+pid, working directory and, when a live lease's worktree contains that directory, the item and the
+lease holder, so the control session sees an item or file glob a user agent works on before it
+starts a duplicate. The lease stays the arbiter (`HYB-co-ownership-approvals`); this is the view.
+
+Read-only by construction: nothing is signalled, written, or read from the session's home, config,
+database or auth, and there is no control verb on a row. Not external: a registered ddflow lane
+(its lane and supervisor pid, and everything below them), this session's own ancestors, a child of
+a process of the same harness (one session), another user's processes. Elsewhere than Linux the
+scan finds nothing.
+
+Knobs: `[lanes] show_external` (default true), `[lanes] external_max_rows` (default 20) and
+`[lanes] external_runners` (interpreter patterns whose script argument names the agent; default
+`node`, `bun`, `deno`, `python*`).
+
+Where there is no readable process table (macOS, Windows, a container or remote MCP server with
+no host `/proc`) the rows are empty and the answer carries `external_note`: what is missing and
+the next step (list the processes on the host that runs the agents, `ps -u $USER -o pid,comm,args`,
+or run `ddflow lanes` there, and check `ddflow lanes owners` before claiming an item another
+session may hold). `ddflow lanes` prints the same as an `EXTERNAL:` line, never silence; the lease
+table still arbitrates. The scan sees the PID namespace ddflow runs in: in a container with a private PID namespace a session on the host outside it is invisible and no scan can tell (the rows are empty, the note is not shown), so run `ddflow lanes` on the host that runs the agents. Not done: a native probe for those hosts, and reading a harness's own
+session store (an idle session with no process); a user session with no lease whose directory is
+outside every leased worktree shows no item.
+
+Layers: `adapters/procscan.py` is the `ProcTable` port and its default adapter (the one place that
+reads the process table; page `docs/ddflow/adapters/procscan.md`, fake `FakeProcTable`, conformance
+`tests/test_adapter_procscan.py`); `services/lanes/external.py` is pure over its snapshot;
+`api/lane_views.py` composes it with the lane registry and the lease table.
