@@ -91,9 +91,11 @@ def test_the_on_phrase_with_inherit_follows_the_configuration_as_before(tmp_path
     from ddflow.services import continuation as CS
 
     cfg = Config()
+    cfg.continuation.user_mode = "inherit"
     CS.on_prompt(tmp_path, cfg, "h-ses_y", "continue off")
     CS.on_prompt(tmp_path, cfg, "h-ses_y", "continue on")
-    assert CS.load_state(tmp_path, "h-ses_y").mode == ""
+    session = CS.load_state(tmp_path, "h-ses_y")
+    assert session.mode == "" and not session.pinned
 
 
 def test_the_on_phrase_note_does_not_claim_on_when_the_project_is_off(tmp_path) -> None:
@@ -168,7 +170,8 @@ def test_a_pin_from_user_mode_off_does_not_outlive_a_move_to_auto(tmp_path) -> N
     cfg.continuation.user_mode = "auto"  # the person later enables user sessions outright
     from ddflow.api.setup import hooks_continuation as HC
 
-    set_ = bool(session.mode) or (session.pinned and cfg.continuation.user_mode in HC.RELEASABLE)
+    set_ = HC.released(session, cfg.continuation.user_mode)
+    assert session.pinned and set_ is False  # the stale pin reaches the gate and is ignored
     inp = user_scoped(replace(user(), mode="off"), "auto", set_)
     assert CC.decide(inp).action == CC.CONTINUE  # the stale pin is ignored under auto
 

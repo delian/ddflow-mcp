@@ -103,6 +103,12 @@ def _lane_name(repo: Path, who: ID.AgentId) -> str:
 RELEASABLE = CS.RELEASABLE
 
 
+def released(session, user_mode: str) -> bool:
+    """Whether the session's own choice beats ``user_mode``: a mode the operator set, or the on
+    phrase's release, which only counts while ``user_mode`` is one it releases (`off`/`ask`)."""
+    return bool(session.mode) or (session.pinned and user_mode in RELEASABLE)
+
+
 def user_scoped(inp: CC.Inputs, user_mode: str, session_set: bool) -> CC.Inputs:
     """A user-run session (no `lane.launched` note: ``inp.scope`` is empty) follows
     ``[continuation] user_mode`` over the project and harness modes, unless the operator set the
@@ -140,9 +146,7 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
         lane=_lane_name(repo, who),
     )
     inp = user_scoped(
-        inp,
-        cfg.continuation.user_mode,
-        bool(session.mode) or (session.pinned and cfg.continuation.user_mode in RELEASABLE),
+        inp, cfg.continuation.user_mode, released(session, cfg.continuation.user_mode)
     )
     d = CC.decide(inp)
     CS.record(repo, sid, session, d)

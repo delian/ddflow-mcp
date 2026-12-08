@@ -148,7 +148,7 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
             note = (
                 f"continuation for this session is on (mode {now}, `user_mode` no longer applies)"
                 if now != "off"
-                else "continuation stays off here: the project's own mode is off, so the on phrase "
+                else "continuation stays off here: the configured mode (project or harness) is off, so the on phrase "
                 "only releases this session from `user_mode`"
             )
     offers = {} if said == on_p and said != off_p else st.offers  # the on phrase unparks too
