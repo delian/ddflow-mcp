@@ -70,3 +70,75 @@ def test_a_silent_lane_is_stopped_and_recorded_idle_timeout(proj, tmp_path):
                 classes.append((e["data"]["class"], e["data"].get("detail", "")))
     assert [c for c, _ in classes] == ["idle_timeout"], classes
     assert "silent" in classes[0][1]
+
+
+# --- B-kilo-lane-idle-timeout-during-long-gates: a live gate run is activity, not silence ---
+
+
+def _run_watchdog(wd, clock_t, busy, ticks):
+    """Drive ``W.run`` on a fake clock: the fake ``done.wait`` advances time one tick per call."""
+    stops: list[str] = []
+
+    class Done:
+        n = 0
+
+        def wait(self, every_s):
+            self.n += 1
+            clock_t[0] += every_s
+            return self.n > ticks
+
+    W.run(wd, lambda: clock_t[0], stops.append, Done(), every_s=10.0, busy=busy)
+    return stops
+
+
+def test_a_busy_lane_is_not_idle_while_its_run_holds():
+    wd = W.Watchdog(idle_s=60, wall_s=0, start=0.0)
+    t = [0.0]
+    assert _run_watchdog(wd, t, lambda: True, ticks=100) == []  # 1000 s of silence, never stopped
+
+
+def test_silence_counts_again_once_the_run_ends():
+    wd = W.Watchdog(idle_s=60, wall_s=0, start=0.0)
+    t = [0.0]
+    state = {"busy": True}
+
+    def busy():
+        if t[0] >= 500:
+            state["busy"] = False
+        return state["busy"]
+
+    stops = _run_watchdog(wd, t, busy, ticks=100)
+    assert stops == ["idle"]
+    assert 560 <= t[0] <= 580  # the bound restarted from the run's end, not from the start
+
+
+def test_the_wall_bound_is_not_lifted_by_a_busy_lane():
+    wd = W.Watchdog(idle_s=60, wall_s=300, start=0.0)
+    t = [0.0]
+    assert _run_watchdog(wd, t, lambda: True, ticks=100) == ["wall"]
+
+
+def test_item_busy_follows_a_live_registered_run_within_its_expected_duration(tmp_path):
+    import os
+
+    from ddflow.services.gates import running as RUN
+
+    m = RUN.mark_started(tmp_path, "it", "ci", "sha", expected_s=3600)
+    assert m is not None and m.pid == os.getpid()
+    now = [__import__("time").time()]
+    probe = W.item_busy(tmp_path, "it", lambda: now[0])
+    assert probe() is True
+    now[0] += 7200  # past its expected duration: no longer work in flight
+    assert probe() is False
+    assert W.item_busy(tmp_path, "", lambda: now[0])() is False
+    RUN.clear_started(m)
+    now[0] -= 7200
+    assert probe() is False
+
+
+def test_a_run_with_no_expected_duration_is_not_busy(tmp_path):
+    from ddflow.services.gates import running as RUN
+
+    m = RUN.mark_started(tmp_path, "it", "ci", "sha")
+    assert W.item_busy(tmp_path, "it", __import__("time").time)() is False
+    RUN.clear_started(m)

@@ -93,6 +93,16 @@ def _log_started(log, it, item: str, gate: str) -> None:
 _REVIEW_LOCK_GATE = "review"
 
 
+def _review_expected_s(repo: Path) -> int:
+    """How long a review may take at most: the reviewers' total budgets, summed (a chain tries
+    them one after another). The registered run says it, so a lane waiting on it is in flight
+    (`running.in_flight`) for that long and no longer; 0 when no reviewer is configured."""
+    try:
+        return sum(max(0, int(r.total_budget_s)) for r in RV.load_reviewers(repo))
+    except (OSError, ValueError, TypeError):  # advisory: the run goes on unmarked-as-expected
+        return 0
+
+
 def _claim_or_refuse_twin(repo: Path, item: str, sha: str) -> tuple[Any, O.Outcome | None]:
     """(marker, refusal): claim the per-ITEM review lock, or refuse a second review of the
     same item while one is live (B8664a1e0c6). Its record is per item, not per gate or per
@@ -105,7 +115,9 @@ def _claim_or_refuse_twin(repo: Path, item: str, sha: str) -> tuple[Any, O.Outco
     is refused too, because without it a concurrent review could not be refused."""
     if not item:
         return None, None
-    marker, twin = RUN.claim_started(repo, item, _REVIEW_LOCK_GATE, sha, same_commit=False)
+    marker, twin = RUN.claim_started(
+        repo, item, _REVIEW_LOCK_GATE, sha, same_commit=False, expected_s=_review_expected_s(repo)
+    )
     if twin is not None:
         return None, O.nothing(
             "review",
