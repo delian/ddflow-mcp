@@ -16,3 +16,5 @@ Port: **ProgressQueue**, declared in `ddflow/adapters/progress_io.py`.
   stdlib queue and only records successful operations.
 - **Conformance:** `tests/test_adapter_progress_io.py` covers real/fake parity, capacities,
   identity/FIFO and errors.
+- **Message bound:** `mcp.progress_max_message_chars` (default `500`, at least 1, never unlimited)
+  caps the Unicode characters kept from a tool's progress line; the tool's result is not shortened.
