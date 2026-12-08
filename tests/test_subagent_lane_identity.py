@@ -18,7 +18,9 @@ from _cli_helpers import run_cli
 
 from ddflow.config import Config
 from ddflow.core import continuation as C
+from ddflow.core.model import fold
 from ddflow.infra import log as L
+from ddflow.infra.log import EventLog
 from ddflow.services import identity as ID
 
 
@@ -195,3 +197,21 @@ def test_checkout_root_reads_the_dot_git_entries_without_running_git(tmp_path, m
     assert PATHS.checkout_root(lane) == lane
     assert PATHS.checkout_root(primary / "src") == primary
     assert PATHS.checkout_root(Path("/")) is None  # (tmp_path may itself sit inside a checkout)
+
+
+@pytest.mark.parametrize("verb", ["stop", "pause", "release"])
+def test_a_verb_that_ends_a_hold_never_acts_as_the_lane_from_its_tree(proj, verb):
+    """B900f0b671b: a reviewer or hook standing in the lane's tree under no name is not the lane
+    when it ends something; it holds nothing and the live claim is left alone."""
+    tree = _claim(proj, "L-1", "lane-a")
+    words = {
+        "stop": ["stop"],
+        "pause": ["pause", "L-1", "--note", "t"],
+        "release": ["release", "L-1", "--note", "t"],
+    }[verb]
+    code, out, err = _unnamed(proj, tree, *words)
+    assert code != 0, (verb, code, out + err)  # it ran as nobody who holds L-1
+    assert "paused L-1" not in out + err and "released L-1" not in out + err, out + err
+    it = fold(EventLog(proj).read_all(), strict=False).items["L-1"]
+    assert it.lease is not None and it.lease.holder == "lane-a", it.lease
+    assert not it.paused
