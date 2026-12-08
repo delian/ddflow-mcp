@@ -142,3 +142,13 @@ def test_colliding_phrases_leave_the_off_switch_in_charge(tmp_path) -> None:
     CS.on_prompt(tmp_path, cfg, "h-ses_c", "continue off")
     session = CS.load_state(tmp_path, "h-ses_c")
     assert session.mode == "off" and not session.pinned
+
+
+def test_the_on_phrase_note_names_user_mode_when_it_still_decides(tmp_path) -> None:
+    from ddflow.services import continuation as CS
+
+    cfg = Config()
+    cfg.continuation.user_mode = "auto"
+    cfg.continuation.mode = "off"
+    note = CS.on_prompt(tmp_path, cfg, "h-ses_n", "continue on")
+    assert "`user_mode` (auto)" in note

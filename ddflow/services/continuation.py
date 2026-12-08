@@ -139,6 +139,11 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
         mode = ""
         now = mode_for(cfg, harness, SessionState())
         note = f"continuation for this session follows the configuration again (mode {now})"
+        if cfg.continuation.user_mode in ("auto", "ask"):
+            # `user_mode` still decides a user-run session's stops: say that, not the project mode
+            note += (
+                f"; a user-run session follows `user_mode` ({cfg.continuation.user_mode}) instead"
+            )
         if cfg.continuation.user_mode in _RELEASABLE:  # the on phrase also releases a user session
             note = (
                 f"continuation for this session is on (mode {now}, `user_mode` no longer applies)"
