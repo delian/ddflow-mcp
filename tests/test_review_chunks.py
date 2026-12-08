@@ -448,7 +448,10 @@ def test_review_renews_the_callers_lease_while_it_waits(repo, tmp_path, monkeypa
     assert len(holders) >= 2, "nothing renewed the lease while the review ran"
     assert set(holders) == {"worker"}
     assert set(threads) == {threading.main_thread()}, "renewed from another thread"
-    assert stamps[-1] - stamps[0] >= 1.0, "the renewals did not span the slow chunk"
+    # `[lease].heartbeat_s = 1` here: no silence longer than a few beats between renewals, so a
+    # renewal before and one after the 3.5 s chunk (nothing during it) fails
+    gaps = [b - a for a, b in itertools.pairwise(stamps)]
+    assert gaps and max(gaps) <= 2.5, f"the lease went unrenewed for {max(gaps, default=0):.1f}s"
     # and they took effect: the liveness moved on during the 3.5 s chunk, by renewals made
     # while it ran, not by two calls before it
     assert renewed_at() - claimed_at >= 2.0, "the renewals never extended the lease"
