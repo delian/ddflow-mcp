@@ -209,8 +209,8 @@ def holder_process(tmp_path: Path, monkeypatch):
         text=True,
         env=env,
     )
-    assert p.stdout.readline().strip() == "held"
     try:
+        assert p.stdout.readline().strip() == "held"
         yield lock, p
     finally:
         p.stdin.close()
@@ -253,6 +253,7 @@ def test_the_head_polls_fast_and_the_rest_at_the_normal_pace(tmp_path: Path):
         with pytest.raises(fsio.LockTimeout):
             with T.fair_lock(lock, 0.5, poll_s=0.02, clock=rest):
                 pass
+    assert len(head.slept) > 3 and len(rest.slept) > 3
     assert head.slept and all(abs(x - 0.005) < 1e-6 for x in head.slept[:-1])
     assert rest.slept and all(abs(x - 0.02) < 1e-6 for x in rest.slept[:-1])
 
@@ -288,3 +289,26 @@ def test_an_unreadable_proc_entry_falls_back_to_the_pid_test(tmp_path: Path, mon
     monkeypatch.setattr(T, "proc_start", lambda pid: "")  # hidepid: alive but unreadable
     assert T._alive(os.getpid(), "12345")
     assert not T._alive(2**22 + 999, "12345")
+
+
+def test_arrivals_are_stamped_in_order_even_when_the_clock_steps_back(tmp_path: Path, monkeypatch):
+    q = T.queue_dir(tmp_path / "events.lock")
+    clock = FakeClock()
+    monkeypatch.setattr(T, "CLOCK", clock)
+    first = T.Ticket(q).__enter__()
+    clock.jump_wall(-3600)  # the wall clock steps back an hour
+    second = T.Ticket(q).__enter__()
+    assert first.path.name < second.path.name
+    assert second.ahead() == 1 and first.ahead() == 0
+    second.__exit__(None, None, None)
+    first.__exit__(None, None, None)
+
+
+def test_a_future_dated_pending_file_does_not_hold_the_line(tmp_path: Path):
+    q = T.queue_dir(tmp_path / "events.lock")
+    q.mkdir(parents=True)
+    ghost = q / f".{1:020d}-1-aa.ticket.new"
+    ghost.write_text("{}")
+    future = T.CLOCK.wall() + 3600
+    os.utime(ghost, (future, future))
+    assert not T.in_line(q)

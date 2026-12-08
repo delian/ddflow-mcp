@@ -164,7 +164,7 @@ def _pending_before(queue: Path, mine: str = "\uffff") -> bool:
         if p.name[1:-4] >= mine:
             return False
         with contextlib.suppress(OSError):  # just created: its creator may not have locked it yet
-            if now - p.stat().st_mtime <= _PENDING_S:
+            if 0 <= now - p.stat().st_mtime <= _PENDING_S:  # a future mtime is no proof of youth
                 return True
         return _locked_by_other(p)
 
@@ -186,9 +186,12 @@ class Ticket:
 
     def __enter__(self) -> Ticket:
         self.queue.mkdir(parents=True, exist_ok=True)
-        last = _tickets(self.queue)
-        floor = int(last[-1].name.split("-", 1)[0]) + 1 if last else 0
-        # never older than a ticket already in line, even if the wall clock stepped back
+        # never older than a ticket already in line OR still being made (its hidden name)
+        seen = [
+            p.name.lstrip(".").split("-", 1)[0]
+            for p in _tickets(self.queue) + _entries(self.queue, ".new")
+        ]
+        floor = max((int(n) for n in seen if n.isdigit()), default=-1) + 1
         name = (
             f"{max(CLOCK.wall_ns(), floor):020d}-{proc.current_pid()}-{secrets.token_hex(4)}.ticket"
         )
