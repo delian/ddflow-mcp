@@ -159,6 +159,9 @@ def serve(
         nonlocal relays
         if not (offload and _offloaded(msg)) or _TASKS.wants_worker_task(srv, msg):
             return False
+        if not srv._progress_calls.begin(msg, running=True):
+            srv._progress_calls.end(msg)  # cancelled while queued: no worker, no answer
+            return True
         era = _modern_check(msg)
         if isinstance(era, dict):  # refused before a worker is spent on it
             if not srv._progress_calls.end(msg):

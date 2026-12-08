@@ -423,3 +423,36 @@ def test_a_reader_blocked_on_a_full_queue_ends_when_the_consumer_closes(repo):
     lines.close()
     lines.thread.join(5)
     assert not lines.thread.is_alive(), "the reader must not hang on a queue nobody drains"
+
+
+def test_an_offloaded_call_cancelled_while_queued_never_starts_a_worker(repo, monkeypatch):
+    from importlib import import_module
+
+    _fast_progress(repo)
+    offload_module = import_module("ddflow.surfaces.mcp._offload")
+    serve_module = import_module("ddflow.surfaces.mcp._serve")
+    spawned: list = []
+    monkeypatch.setattr(serve_module, "_offload", lambda *a, **k: spawned.append(a) or None)
+    assert offload_module is not None
+    started, release = threading.Event(), threading.Event()
+    calls: list = []
+    _slow_next(monkeypatch, started, release, calls)
+    ci = _call(2, "off", name="ddflow_ci", arguments={"action": "run", "command": "true"})
+    cancel = {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 2}}
+    ping = {"jsonrpc": "2.0", "id": 3, "method": "ping"}
+    messages = [_call(1, "running"), ci, cancel, ping]
+    inp = io.StringIO("\n".join(json.dumps(m) for m in messages) + "\n")
+    out = _Output()
+    server = threading.Thread(
+        target=mcp.serve, args=(repo,), kwargs={"stdin": inp, "stdout": out, "offload": True}
+    )
+    server.start()
+    try:
+        assert started.wait(2)
+        assert _wait_for(lambda: _beats(out.frames(), "running")), out.frames()
+    finally:
+        release.set()
+        server.join(6)
+    assert not server.is_alive()
+    assert spawned == [], "a cancelled queued call must not spend a worker"
+    assert [f["id"] for f in out.frames() if "id" in f] == [1, 3]
