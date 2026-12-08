@@ -211,8 +211,12 @@ class ProgressCalls:
             if key in self.inflight:  # a cancel of an unknown or finished id is never kept
                 self.cancelled.add(key)
             known = self.calls.get(key)
+            shared = known is not None and any(
+                other[0] is known[0] for k, other in self.calls.items() if k != key
+            )
         if known is not None:
-            known[0].cancel()
+            if not shared:  # a sender two active requests share must keep serving the other
+                known[0].cancel()
             known[1].cancel()
 
     def offloading(self, msg: dict[str, Any]) -> None:

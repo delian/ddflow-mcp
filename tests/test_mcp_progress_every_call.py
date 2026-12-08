@@ -653,3 +653,17 @@ def test_two_active_calls_sharing_a_token_keep_one_monotonic_counter(repo):
     values = [f["params"]["progress"] for f in _beats(sent, "t")]
     assert values == sorted(set(values)) and len(values) >= 2, values
     calls.close()
+
+
+def test_cancelling_one_of_two_calls_sharing_a_token_keeps_the_other_beating(repo):
+    srv = mcp.Server(repo, called_from=repo)
+    sent: list[dict] = []
+    srv.notify = sent.append
+    calls = srv._progress_calls
+    first, second = _call(1, "t"), _call(2, "t")
+    assert calls.begin(first, running=False) and calls.begin(second, running=False)
+    calls.cancel(1)
+    before = len(_beats(sent, "t"))
+    srv._progress(second["params"])("tool line for the second")
+    assert len(_beats(sent, "t")) == before + 1, "the other request still gets its progress"
+    calls.close()
