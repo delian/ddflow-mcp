@@ -246,7 +246,9 @@ def _landing_refusal(
     if empty is not None:
         return empty
     wrong = _wrong_base(st, it, wt, f"{cfg.flow.remote}/{wt.base}", item)
-    return wrong or _stale_pin_refusal(repo, cfg, wt, item)
+    # `is not None`, never truthiness: a refused Outcome is falsy (`Outcome.__bool__` is `ok`), so
+    # `wrong or ...` dropped the wrong-base refusal and the merge landed (Bae26845463, L7d2051a7f6)
+    return wrong if wrong is not None else _stale_pin_refusal(repo, cfg, wt, item)
 
 
 def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome | None:
