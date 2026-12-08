@@ -238,6 +238,24 @@ class LanesConfig:
             else "a table of route = whole number (0 or more)"
         ),
     )
+    show_external: bool = knob(
+        True,
+        doc="List user-run agent sessions of known harnesses (found by a process scan of the same user, `[detect] process_names` of the descriptors) as read-only EXTERNAL rows in `ddflow lanes`, with the item of the live lease whose worktree holds their directory, so a control session does not start a duplicate on it. ddflow never controls, signals or reads the session's files. `docs/ddflow/coresident-agents.md`.",
+    )
+    external_runners: list[str] = knob(
+        factory=lambda: ["node", "bun", "deno", "python*"],
+        doc="Interpreter names (glob patterns) whose first script argument names the program for the EXTERNAL scan: an agent started as `node /path/<agent>` is recognised by `<agent>`. Add the launcher of an agent installed some other way.",
+        check=lambda v: (
+            ""
+            if isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+            else "a list of names"
+        ),
+    )
+    external_max_rows: int = knob(
+        20,
+        doc="Most external sessions `ddflow lanes` lists (the scan stops there).",
+        check=_whole,
+    )
     slot_wait_s: int = knob(
         600,
         doc="Seconds a launched lane waits for a free endpoint or GPU slot before giving up with a report (it holds no lease while it waits and starts no daemon). 0 tries each slot once.",

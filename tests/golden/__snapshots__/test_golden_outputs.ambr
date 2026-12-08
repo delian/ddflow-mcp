@@ -3431,6 +3431,20 @@
           overrunning the endpoint. Empty: none declared (a user-run session is
           invisible to the slot files unless declared here). `docs/ddflow/coresident-
           agents.md` has the envelope.
+      lanes.show_external = True   [default]
+          List user-run agent sessions of known harnesses (found by a process scan of
+          the same user, `[detect] process_names` of the descriptors) as read-only
+          EXTERNAL rows in `ddflow lanes`, with the item of the live lease whose
+          worktree holds their directory, so a control session does not start a
+          duplicate on it. ddflow never controls, signals or reads the session's
+          files. `docs/ddflow/coresident-agents.md`.
+      lanes.external_runners = ['node', 'bun', 'deno', 'python*']   [default]
+          Interpreter names (glob patterns) whose first script argument names the
+          program for the EXTERNAL scan: an agent started as `node /path/<agent>` is
+          recognised by `<agent>`. Add the launcher of an agent installed some other
+          way.
+      lanes.external_max_rows = 20   [default]
+          Most external sessions `ddflow lanes` lists (the scan stops there).
       lanes.slot_wait_s = 600   [default]
           Seconds a launched lane waits for a free endpoint or GPU slot before giving
           up with a report (it holds no lease while it waits and starts no daemon). 0

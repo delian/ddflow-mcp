@@ -52,8 +52,9 @@ UNAVAILABLE_EXIT = NOTHING
 GIT_REFUSED = W.GIT_REFUSED
 
 
-#: The commands that end the CALLER'S hold (`abandon` ends the item, whoever asks). Standing in a lane's tree names the holder for every other
-#: command; for these the caller keeps the tree-derived identity, which holds nothing.
+#: The commands that end the CALLER'S hold (`abandon` ends the item, whoever asks). Standing in a
+#: lane's tree names the holder for every other command; for these the caller keeps the
+#: tree-derived identity, which holds nothing.
 _ENDS_A_HOLD = frozenset({("stop",), ("pause",), ("release",)})
 
 
@@ -110,22 +111,17 @@ class Ctx:
             importlib.import_module("ddflow.api.auth").bind_env(
                 self.repo, self.cfg, parsed_path(args)
             )
+        # An unnamed process in a lane's tree acts as the lane for most commands
+        # (B-subagent-lane-uses-control-identity) but never ENDS its hold: a reviewer or a hook
+        # obeying "before ending: ddflow stop" must leave a live claim alone (B900f0b671b).
+        ID.allow_tree_identity(parsed_path(args)[:1] not in _ENDS_A_HOLD)
         who = ID.resolve(self.repo, self.cfg, self.requested_agent)
-        # Also for a derived answer: a lane may claim its tree between this lookup and the api's.
-        ends_a_hold = who.source in ("tree", "derived") and parsed_path(args)[:1] in _ENDS_A_HOLD
-        if ends_a_hold:
-            # An unnamed process in a lane's tree acts as the lane for most commands
-            # (B-subagent-lane-uses-control-identity) but never ENDS its hold: a reviewer or a
-            # hook obeying "before ending: ddflow stop" must leave a live claim alone (B900f0b671b).
-            who = ID.AgentId(EventLog(self.repo, "", log_cfg=self.cfg.log).agent_id, "derived")
         #: Kept for `ddflow identify`: `bind` below rewrites `cfg.agent.id`, so resolving again
         #: afterwards would report the config layer for every identity.
         self.identity = ID.AgentId(who.id, "ddflow_identify" if harness else who.source)
         # `cli_asked`: what the caller asked for, so `agent_marker` does not read an id nobody
         # asked for as a typed `--agent` (B317f564e82) and names a harness's declaration as one.
         ID.bind(self.cfg, self.identity, cli_asked=self.requested_agent)
-        if ends_a_hold:  # the api calls re-resolve from this: pin them to the derived default
-            self.requested_agent = who.id
         self.log = EventLog(
             self.repo,
             self.cfg.agent.id,
