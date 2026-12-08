@@ -167,3 +167,27 @@ def test_the_audit_reuses_the_events_it_folded(repo, monkeypatch):
     out = API.approvals_log(repo, agent="auditor")
     assert out.exit == 0
     assert reads["count"] == 1
+
+
+def test_a_derived_identity_load_reads_and_folds_the_log_once(repo, monkeypatch):
+    """B392062475c / Be23b4ac523: a tree-derived name read the log a second time, and folded it,
+    to find the lease of the tree it stands in; it reads the State the load folded."""
+    from ddflow.core import model
+
+    _requests(repo, 3)
+    monkeypatch.setattr(_base, "_run_ticks", lambda *args: None)
+    reads = {"count": 0, "folds": 0}
+    real_read, real_fold = EventLog.read_all, model.fold
+
+    def counted(self, *args, **kwargs):
+        reads["count"] += 1
+        return real_read(self, *args, **kwargs)
+
+    def folded(*args, **kwargs):
+        reads["folds"] += 1
+        return real_fold(*args, **kwargs)
+
+    monkeypatch.setattr(EventLog, "read_all", counted)
+    monkeypatch.setattr(_base, "fold", folded)
+    assert API.approvals_log(repo).exit == 0  # no agent: the identity is derived from the tree
+    assert reads["count"] == 1 and reads["folds"] == 1, reads
