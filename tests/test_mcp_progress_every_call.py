@@ -587,6 +587,9 @@ def test_a_worker_progress_frame_is_renumbered_into_the_offloaded_calls_stream(r
                 }
             )
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"content": []}})
+        done = threading.Thread(target=lambda: None)
+        done.start()
+        return done  # a worker did start
 
     monkeypatch.setattr(serve_module, "_offload", fake_offload)
     ci = _call(1, "off", name="ddflow_ci", arguments={"action": "run", "command": "true"})
