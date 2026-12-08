@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core.globs import overlap as globs_overlap
 from ...services import leases as L
 from ...services import waiting as WG
@@ -66,7 +66,7 @@ def overtaken_waiters(
     ):
         return []
     view.drop()
-    waiters = WG.waiters(view.get(), cfg, time.time())
+    waiters = WG.waiters(view.get(), cfg, CLOCK.wall())
     blocked_before = {
         w.item for w in waiters if any(globs_overlap(g, x) for g in old_globs for x in w.globs)
     }
