@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 import weakref
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -81,7 +81,8 @@ def _following(scope: dict):
             if key[0] != root:
                 continue
             _FOLDED_FROM.pop(id(st), None)  # the events it was folded from are now stale
-            try:
+            applied = False
+            with suppress(Exception):  # as the append's own guard: an error drops the load
                 if _SCOPE.get() is not scope:
                     # appended from another thread or context: that is a foreign writer, and a
                     # State must not be mutated from a context that does not own it
@@ -89,7 +90,8 @@ def _following(scope: dict):
                 if ev.lamport != st.last_lamport + 1:
                     raise ValueError("an event this State did not see came first")
                 extend(st, [ev])
-            except Exception:
+                applied = True
+            if not applied:
                 scope.pop(key, None)
 
     return hook
@@ -157,10 +159,9 @@ def _load(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
 def _log_moved(held: tuple[EventLog, Config, State]) -> bool:
     """True when the log holds an event the held State has not seen (any writer, any process)."""
     log, _cfg, st = held
-    try:
+    with suppress(Exception):  # an unreadable log counts as moved: the caller refolds
         return log.highest_lamport() != st.last_lamport
-    except Exception:
-        return True
+    return True
 
 
 def _open(repo: Path, agent: str = "") -> tuple[EventLog, Config, ID.AgentId]:
