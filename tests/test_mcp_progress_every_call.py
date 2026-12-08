@@ -98,7 +98,7 @@ def test_read_ahead_backpressure_is_a_bounded_configurable_queue(repo, monkeypat
 
     (repo / ".ddflow").mkdir(exist_ok=True)
     (repo / ".ddflow" / "config.toml").write_text(
-        '[mcp]\nprogress_s = 0.05\nread_ahead_max = 1\n[ci]\ncommand = "true"\n'
+        '[mcp]\nprogress_s = 0.05\nread_ahead_max = 3\n[ci]\ncommand = "true"\n'
     )
     seen = {}
     real = _serve._ObservedLines
@@ -110,7 +110,7 @@ def test_read_ahead_backpressure_is_a_bounded_configurable_queue(repo, monkeypat
 
     monkeypatch.setattr(_serve, "_ObservedLines", Captured)
     _serve.serve(repo, stdin=io.StringIO(""), stdout=_Output(), offload=False)
-    assert seen == {"limit": 1}
+    assert seen == {"limit": 3}, "serve passes the configured read_ahead_max"
     assert _KNOB_CHECKS["mcp.read_ahead_max"](0)
     assert not _KNOB_CHECKS["mcp.read_ahead_max"](1)
     # The bound is real, not just passed along: one slot, so the second line waits.

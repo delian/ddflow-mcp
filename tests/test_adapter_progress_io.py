@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import queue
+import threading
+import time
 
 import pytest
 
@@ -45,11 +47,22 @@ def test_the_fake_records_only_successful_operations():
 
 
 @pytest.mark.parametrize("make", MAKERS)
-def test_blocking_put_times_out_at_capacity_and_get_waits(make):
+def test_blocking_put_and_get_really_wait_for_their_timeout(make):
     q = make(1)
     q.put("a", timeout=0.01)
+    start = time.monotonic()
     with pytest.raises(queue.Full):
-        q.put("b", timeout=0.01)
+        q.put("b", timeout=0.2)
+    assert time.monotonic() - start >= 0.15, "put waits for room, it does not fail at once"
     assert q.get(timeout=0.01) == "a"
+    start = time.monotonic()
     with pytest.raises(queue.Empty):
-        q.get(timeout=0.01)
+        q.get(timeout=0.2)
+    assert time.monotonic() - start >= 0.15, "get waits for a frame"
+
+
+@pytest.mark.parametrize("make", MAKERS)
+def test_a_blocked_get_wakes_when_a_frame_arrives(make):
+    q = make(1)
+    threading.Timer(0.05, q.put_nowait, args=("late",)).start()
+    assert q.get(timeout=2) == "late"

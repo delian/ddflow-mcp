@@ -63,10 +63,15 @@ def test_idle_is_false_when_a_complete_request_is_buffered_unserved():
         src = StdinLines(r)
         lines = _serve._ObservedLines(src, lambda msg: None, 1)
         os.write(w, REQUEST + REQUEST)
+        iterator = iter(lines)
+        assert next(iterator) == REQUEST.decode()  # the first is served
         deadline = time.time() + 5
-        while lines.pulled < 1 and time.time() < deadline:
+        while lines.pulled < 2 and time.time() < deadline:
             time.sleep(0.01)
-        assert lines.idle() is False
+        assert lines.pulled == 2 and lines.yielded == 1
+        assert lines.idle() is False, "the second request is read ahead and not yet served"
+        assert next(iterator) == REQUEST.decode()
+        assert lines.idle() is True
         lines.close()
     finally:
         os.close(r)
