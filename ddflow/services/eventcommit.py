@@ -527,15 +527,30 @@ def _read_whole(repo: Path, rel: str) -> bytes | None:
     return data if ok else None
 
 
-def commit_at(log, cfg, door: str, reason: str) -> dict[str, str]:
+def branch_shards(repo: Path, base: str, branch: str) -> frozenset[str]:
+    """File names of the event shards ``branch`` changes since it forked from ``base``; empty
+    when git cannot tell (the caller then commits only its own shard, as it always did)."""
+    r = W.git(repo, "diff", "--name-only", "-z", f"{base}...{branch}", "--", EVENTS)
+    if not r.ok:
+        return frozenset()
+    return frozenset(Path(n).name for n in r.out.split("\0") if n.endswith(".jsonl"))
+
+
+def commit_at(
+    log, cfg, door: str, reason: str, *, also: frozenset[str] = frozenset()
+) -> dict[str, str]:
     """`[log].commit_events` at one door (merge, complete, release, stop): the outcome
-    fields to report. Never raises and never fails the caller: a refusal is a note."""
+    fields to report. Never raises and never fails the caller: a refusal is a note.
+
+    ``also`` names shards to take besides the lane's own under ``commit_events_scope = own``:
+    the merge door passes the shards its branch changes, which git would otherwise refuse to
+    overwrite while the primary holds them uncommitted (B6b7e47955e)."""
     if not cfg.log.commit_events or door not in cfg.log.commit_events_at:
         return {}
     try:
         # The append lock is held for the "whole" check and the staging only; the commit's
         # hooks run outside it (see `commit_shards`).
-        own = frozenset({log.shard.name}) if cfg.log.commit_events_scope == "own" else None
+        own = frozenset({log.shard.name}) | also if cfg.log.commit_events_scope == "own" else None
         sha, note = commit_shards(
             log.root, reason, cfg.log.commit_events_message, hold=log.transaction, only=own
         )
