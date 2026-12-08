@@ -79,7 +79,8 @@ LOAD_TIMEOUT_S = _knob(
     "DDFLOW_LOAD_TIMEOUT_S", max(240.0, 1.5 * POOL_WAVES * LOAD_CALLS * WRITE_LATENCY_BUDGET_S + 60)
 )
 #: Rounds of reads timed on each side of the growth test; the best one is compared (see `_best_of`).
-READ_ROUNDS = int(_knob("DDFLOW_READ_ROUNDS", 3))
+_DEFAULT_READ_ROUNDS = 3
+READ_ROUNDS = int(_knob("DDFLOW_READ_ROUNDS", _DEFAULT_READ_ROUNDS))
 #: How much slower a read may get when the log grows by `GROWTH_FACTOR`. Folding is
 #: O(events), so some growth is EXPECTED and the test asserts it stays roughly linear
 #: rather than pretending it is flat. Superlinear here means an accidental O(n^2).
@@ -448,10 +449,16 @@ def test_the_write_budget_is_reachable_before_the_deadlock_timeout():
 def test_the_growth_test_times_reads_through_the_best_of_wiring(monkeypatch):
     """B0597db14d3: `_time_read` (what the growth test calls) must go through `_best_of` over
     READ_ROUNDS rounds, not take the single noisy mean it used to."""
-    rounds = iter([5.0, 1.0, 3.0])
+    rounds = iter([5.0, 4.0, 3.0, 1.0, 9.0])
     monkeypatch.setattr(sys.modules[__name__], "_time_read_once", lambda repo, n: next(rounds))
-    monkeypatch.setattr(sys.modules[__name__], "READ_ROUNDS", 3)
-    assert _time_read(None) == 1.0
+    monkeypatch.setattr(sys.modules[__name__], "READ_ROUNDS", 4)
+    assert _time_read(None) == 1.0, "the fourth (last asked) round is the best: READ_ROUNDS is read"
+    assert next(rounds) == 9.0, "and exactly READ_ROUNDS rounds were timed"
+
+
+def test_the_default_times_more_than_one_round_of_reads():
+    """B0597db14d3: one round is the single noisy mean that made the growth test flaky."""
+    assert _DEFAULT_READ_ROUNDS >= 2
 
 
 def test_the_read_timer_reports_the_best_round_not_one_noisy_one():
