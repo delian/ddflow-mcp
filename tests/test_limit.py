@@ -162,6 +162,8 @@ def test_the_audit_reuses_the_events_it_folded(repo, monkeypatch):
         return real(self, *args, **kwargs)
 
     monkeypatch.setattr(EventLog, "read_all", counted)
-    out = API.approvals_log(repo)
+    # An explicit agent: a derived one first reads the tree-identity log (Be23b4ac523), a read of the
+    # identity step, not of the audit this counts.
+    out = API.approvals_log(repo, agent="auditor")
     assert out.exit == 0
     assert reads["count"] == 1
