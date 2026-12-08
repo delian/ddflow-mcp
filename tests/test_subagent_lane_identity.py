@@ -217,12 +217,15 @@ def test_a_verb_that_ends_a_hold_never_acts_as_the_lane_from_its_tree(proj, verb
     assert not it.paused
 
 
-def test_the_tree_rule_setting_does_not_leak_to_the_next_in_process_command(proj, monkeypatch):
+def test_the_tree_rule_setting_does_not_leak_to_the_next_in_process_command(
+    proj, monkeypatch, request
+):
     """Two real `Ctx` objects in one process, the way an in-process runner builds them: a `stop`
     turns the lane-tree rule off for itself, and the next command still gets it."""
     from ddflow.surfaces.cli import build_parser
     from ddflow.surfaces.context import Ctx
 
+    request.addfinalizer(lambda: ID.allow_tree_identity(True))  # the flag is process-wide state
     tree = _claim(proj, "L-1", "lane-a")
     monkeypatch.chdir(tree)
 
