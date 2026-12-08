@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .. import fsio
-from . import _ticket
+from ._ticket import fair_lock, holder_text, queue_text
 
 #: Transaction depth per (pid, thread, lock path), NOT per EventLog instance.
 #: `fcntl.flock` is per-open-file-description, so a second `os.open` of the same file
@@ -84,8 +84,8 @@ def _holder_note(path: Path) -> str:
 
 def _ticket_note(path: Path) -> str:
     """` Holder: agent X, held 12s. N waiting in line.` from the holder's note and the queue."""
-    who = _ticket.holder_text(path)
-    return (f" Holder: {who}." if who else "") + _ticket.queue_text(path)
+    who = holder_text(path)
+    return (f" Holder: {who}." if who else "") + queue_text(path)
 
 
 def _still_locked(path: Path) -> bool:
@@ -192,7 +192,7 @@ def _flock(path: Path, timeout_s: float, notice_s: float = 5.0) -> Iterator[None
     with contextlib.ExitStack() as held:
         try:  # only the acquisition: a timeout raised inside the block is not ours
             held.enter_context(
-                _ticket.fair_lock(path, timeout_s, poll_s=0.02, on_wait=say, notice_s=notice_s)
+                fair_lock(path, timeout_s, poll_s=0.02, on_wait=say, notice_s=notice_s)
             )
         except fsio.LockTimeout:
             raise AppendLockTimeout(

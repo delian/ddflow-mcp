@@ -31,12 +31,12 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import secrets
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+from ...adapters import env, proc
 from ...adapters.clock import DEFAULT as CLOCK
 from .. import fsio
 
@@ -63,7 +63,7 @@ def proc_start(pid: int) -> str:
 
     With the pid it identifies one process for good: a recycled pid has another start."""
     try:
-        raw = Path(f"/proc/{pid}/stat").read_text()
+        raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
         return raw[raw.rindex(")") + 2 :].split()[19]
     except (OSError, ValueError, IndexError):
         return ""
@@ -75,13 +75,7 @@ def _alive(pid: int, start: str) -> bool:
     now = proc_start(pid)
     if now or start:
         return now == start  # /proc is there: the same process, or not
-    try:  # no /proc (not Linux): the weaker, pid-only test
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        pass
-    return True
+    return proc.pid_exists(pid)  # no /proc (not Linux): the weaker, pid-only test
 
 
 def _cmdline(pid: int) -> str:
@@ -91,7 +85,7 @@ def _cmdline(pid: int) -> str:
         return ""
     argv = [a.decode("utf-8", "replace") for a in raw.split(b"\0") if a]
     if argv:
-        argv[0] = os.path.basename(argv[0]) or argv[0]
+        argv[0] = Path(argv[0]).name or argv[0]
     return " ".join(argv)[:_CMD_MAX]
 
 
@@ -143,11 +137,16 @@ class Ticket:
         last = _tickets(self.queue)
         floor = int(last[-1].name.split("-", 1)[0]) + 1 if last else 0
         # never older than a ticket already in line, even if the wall clock stepped back
-        name = f"{max(CLOCK.wall_ns(), floor):020d}-{os.getpid()}-{secrets.token_hex(2)}.ticket"
+        name = (
+            f"{max(CLOCK.wall_ns(), floor):020d}-{proc.current_pid()}-{secrets.token_hex(2)}.ticket"
+        )
         pending = self.queue / f".{name}.new"
         try:
             self._stack.enter_context(fsio.file_lock(pending, 1.0))
-            pending.write_text(json.dumps({"pid": os.getpid(), "start": proc_start(os.getpid())}))
+            fsio.write_in_place(
+                pending,
+                json.dumps({"pid": proc.current_pid(), "start": proc_start(proc.current_pid())}),
+            )
             pending.rename(self.queue / name)  # the flock follows the inode
             self.path = self.queue / name
         except BaseException:
@@ -184,11 +183,11 @@ def queue_length(lock: Path) -> int:
 
 
 def _write_note(lock: Path) -> None:
-    pid = os.getpid()
+    pid = proc.current_pid()
     note = {
         "pid": pid,
         "start": proc_start(pid),
-        "agent": os.environ.get("DDFLOW_AGENT", ""),
+        "agent": (env.DEFAULT.get("DDFLOW_AGENT") or ""),
         "cmd": _cmdline(pid),
         "at": CLOCK.wall(),
     }
@@ -201,7 +200,7 @@ def _write_note(lock: Path) -> None:
 def holder(lock: Path) -> dict[str, Any] | None:
     """The live holder's note, or None (no note, a dead holder's, or a reused pid's)."""
     try:
-        note = json.loads(note_path(lock).read_text())
+        note = json.loads(note_path(lock).read_text(encoding="utf-8"))
         pid = int(note["pid"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
