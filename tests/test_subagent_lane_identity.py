@@ -204,9 +204,11 @@ def test_a_verb_that_ends_a_hold_never_acts_as_the_lane_from_its_tree(proj, verb
     """B900f0b671b: a reviewer or hook standing in the lane's tree under no name is not the lane
     when it ends something; it holds nothing and the live claim is left alone."""
     tree = _claim(proj, "L-1", "lane-a")
-    words = {"stop": ["stop"], "pause": ["pause", "L-1", "--note", "t"]}.get(
-        verb, ["release", "L-1", "--note", "t"]
-    )
+    words = {
+        "stop": ["stop"],
+        "pause": ["pause", "L-1", "--note", "t"],
+        "release": ["release", "L-1", "--note", "t"],
+    }[verb]
     code, out, err = _unnamed(proj, tree, *words)
     assert code != 0, (verb, code, out + err)  # it ran as nobody who holds L-1
     assert "paused L-1" not in out + err and "released L-1" not in out + err, out + err

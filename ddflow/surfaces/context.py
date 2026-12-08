@@ -52,9 +52,9 @@ UNAVAILABLE_EXIT = NOTHING
 GIT_REFUSED = W.GIT_REFUSED
 
 
-#: The commands that end a hold. Standing in a lane's tree names the holder for every other
+#: The commands that end the CALLER'S hold (`abandon` ends the item, whoever asks). Standing in a lane's tree names the holder for every other
 #: command; for these the caller keeps the tree-derived identity, which holds nothing.
-_ENDS_A_HOLD = frozenset({("stop",), ("pause",), ("release",), ("abandon",)})
+_ENDS_A_HOLD = frozenset({("stop",), ("pause",), ("release",)})
 
 
 class Ctx:
