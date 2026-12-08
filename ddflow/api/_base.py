@@ -190,9 +190,11 @@ def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     # writing back is a third copy of the same drift: `config --explain` reported
     # `agent.id = ""  [default]` from this path while the argv path reported the value the
     # env var actually set (`identity.bind`: the layer that actually WON).
-    log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
-    events = log.read_all()
+    # The log is read and folded ONCE, before the identity: a tree-derived name reads its leases
+    # from this State, not from a second fold of the whole log (Be23b4ac523, B392062475c).
+    events = EventLog(repo, "tree-identity", log_cfg=cfg.log).read_all()
     st = fold(events, strict=False)
+    log, who = ID.open_log(repo, cfg, agent, bind_cfg=True, state=st)
     # The high-water mark of every shard rises with what this clone sees (Ba24a8d32ee): a later
     # shard with FEWER events is a loss `doctor` and `brief` name. Cheap, never raises.
     SM.observe(repo, log)
