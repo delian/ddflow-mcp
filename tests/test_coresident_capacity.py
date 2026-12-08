@@ -88,3 +88,14 @@ def test_structural_refusal_still_names_a_running_lane() -> None:
     heads = C.view(C.pools_for(ep(), 1, {}, external={"lan-kimi": 1}), {"ep-lan-kimi": 1})
     msg = C.refusals(heads)[0]
     assert "lower that declaration" in msg and "held by ddflow lanes on this host: 1" in msg
+
+
+def test_spawn_remedy_follows_the_reason() -> None:
+    from ddflow.services.spawn import run as SR
+
+    for ext, busy, want_wait in ((1, 0, False), (0, 1, True)):
+        pools = C.pools_for(ep(), 1, {}, external={"lan-kimi": ext})
+        why = C.refusals(C.view(pools, {"ep-lan-kimi": busy}))
+        out = SR._route(SR.Inputs(endpoint_refusals=tuple(why)))
+        assert len(out) == 1
+        assert ("wait for the holder" in out[0].next) is want_wait, out[0]

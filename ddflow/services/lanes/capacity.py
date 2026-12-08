@@ -43,6 +43,10 @@ _STEM_MAX = 120
 _STEM = re.compile(r"[^A-Za-z0-9-]")
 
 
+#: Wording that marks a refusal caused by the static declaration alone (waiting cannot help).
+STRUCTURAL = "declared as consumers ddflow"
+
+
 @dataclass(frozen=True)
 class Pool:
     name: str
@@ -152,8 +156,8 @@ def refusals(heads: Sequence[Headroom]) -> list[str]:
             out.append(f"pool {h.pool} needs {h.need} slot(s) but has {h.limit}")
         elif h.external and h.limit - h.external < h.need:
             out.append(  # static declaration: waiting cannot free what the config reserves
-                f"pool {h.pool}: {h.external} of {h.limit} slots are declared as consumers ddflow "
-                f"did not start ([lanes.external_consumers], keyed by route name), leaving "
+                f"pool {h.pool}: {h.external} of {h.limit} slots are {STRUCTURAL}"
+                f" did not start ([lanes.external_consumers], keyed by route name), leaving "
                 f"{max(0, h.limit - h.external)} for ddflow but {h.need} needed; lower that "
                 "declaration or raise [lanes] endpoint_slots (or the route's concurrency)"
                 + (f"; also held by ddflow lanes on this host: {h.flocked}" if h.flocked else "")
