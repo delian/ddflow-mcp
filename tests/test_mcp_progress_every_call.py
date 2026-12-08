@@ -140,13 +140,19 @@ def test_a_separately_queued_call_beats_before_the_slow_call_finishes(repo, monk
     started, release = threading.Event(), threading.Event()
     calls: list = []
     _slow_next(monkeypatch, started, release, calls)
-    inp = io.StringIO("\n".join(json.dumps(_call(i, t)) for i, t in [(1, "slow"), (2, "queued")]) + "\n")
+    inp = io.StringIO(
+        "\n".join(json.dumps(_call(i, t)) for i, t in [(1, "slow"), (2, "queued")]) + "\n"
+    )
     out = _Output()
-    server = threading.Thread(target=mcp.serve, args=(repo,), kwargs={"stdin": inp, "stdout": out, "offload": False})
+    server = threading.Thread(
+        target=mcp.serve, args=(repo,), kwargs={"stdin": inp, "stdout": out, "offload": False}
+    )
     server.start()
     try:
         assert started.wait(2)
-        assert _wait_for(lambda: _beats(out.frames(), "slow") and _beats(out.frames(), "queued")), out.frames()
+        assert _wait_for(lambda: _beats(out.frames(), "slow") and _beats(out.frames(), "queued")), (
+            out.frames()
+        )
         assert calls == [{}], "the queued call must still be waiting, not running concurrently"
         assert any("queued" in b["params"]["message"] for b in _beats(out.frames(), "queued"))
     finally:
@@ -166,14 +172,22 @@ def test_offload_proxy_renumbers_queued_and_worker_progress_as_one_stream(repo, 
     started, release = threading.Event(), threading.Event()
     calls: list = []
     _slow_next(monkeypatch, started, release, calls)
-    ci = _call(2, "offloaded", name="ddflow_ci", arguments={"action": "run", "command": "sleep 0.2"})
+    ci = _call(
+        2, "offloaded", name="ddflow_ci", arguments={"action": "run", "command": "sleep 0.2"}
+    )
     inp = io.StringIO(json.dumps(_call(1, "slow")) + "\n" + json.dumps(ci) + "\n")
     out = _Output()
-    server = threading.Thread(target=mcp.serve, args=(repo,), kwargs={"stdin": inp, "stdout": out, "offload": True})
+    server = threading.Thread(
+        target=mcp.serve, args=(repo,), kwargs={"stdin": inp, "stdout": out, "offload": True}
+    )
     server.start()
     try:
         assert started.wait(2)
-        assert _wait_for(lambda: any("queued" in b["params"]["message"] for b in _beats(out.frames(), "offloaded"))), out.frames()
+        assert _wait_for(
+            lambda: any(
+                "queued" in b["params"]["message"] for b in _beats(out.frames(), "offloaded")
+            )
+        ), out.frames()
         assert len(calls) == 1
     finally:
         release.set()
@@ -186,7 +200,9 @@ def test_offload_proxy_renumbers_queued_and_worker_progress_as_one_stream(repo, 
     assert [frame["id"] for frame in out.frames() if "id" in frame] == [1, 2]
 
 
-def test_queued_cancellation_stops_progress_skips_work_and_suppresses_a_late_answer(repo, monkeypatch):
+def test_queued_cancellation_stops_progress_skips_work_and_suppresses_a_late_answer(
+    repo, monkeypatch
+):
     _fast_progress(repo)
     started, release = threading.Event(), threading.Event()
     calls: list = []
@@ -196,7 +212,9 @@ def test_queued_cancellation_stops_progress_skips_work_and_suppresses_a_late_ans
     messages = [_call(1, "running"), _call(2, "cancelled"), cancel, ping]
     inp = io.StringIO("\n".join(json.dumps(message) for message in messages) + "\n")
     out = _Output()
-    server = threading.Thread(target=mcp.serve, args=(repo,), kwargs={"stdin": inp, "stdout": out, "offload": False})
+    server = threading.Thread(
+        target=mcp.serve, args=(repo,), kwargs={"stdin": inp, "stdout": out, "offload": False}
+    )
     server.start()
     try:
         assert started.wait(2)
@@ -209,8 +227,11 @@ def test_queued_cancellation_stops_progress_skips_work_and_suppresses_a_late_ans
     assert not server.is_alive()
     assert len(calls) == 1, "a call cancelled while queued must never start"
     assert [frame["id"] for frame in out.frames() if "id" in frame] == [1, 3]
-    assert all(i < next(j for j, f in enumerate(out.frames()) if f.get("id") == 3)
-               for i, f in enumerate(out.frames()) if f.get("method") == "notifications/progress")
+    assert all(
+        i < next(j for j, f in enumerate(out.frames()) if f.get("id") == 3)
+        for i, f in enumerate(out.frames())
+        if f.get("method") == "notifications/progress"
+    )
 
 
 def test_an_internal_error_finishes_progress_and_does_not_break_the_next_request(repo, monkeypatch):
@@ -232,7 +253,11 @@ def test_an_internal_error_finishes_progress_and_does_not_break_the_next_request
     assert frames[-1] == {"jsonrpc": "2.0", "id": 2, "result": {}}
     beats = _beats(frames, "broken")
     assert beats
-    assert all(i < error for i, frame in enumerate(frames) if frame.get("method") == "notifications/progress")
+    assert all(
+        i < error
+        for i, frame in enumerate(frames)
+        if frame.get("method") == "notifications/progress"
+    )
     _assert_increasing(beats)
 
 
@@ -251,7 +276,11 @@ def test_a_finished_or_failed_direct_call_does_not_leak_its_sender(repo, monkeyp
         srv.handle(_call(1, "reused"))
     assert srv._says == {}
 
-    monkeypatch.setitem(TOOLS, "ddflow_next", {**TOOLS["ddflow_next"], "api": lambda *a: Outcome(kind="status", data={"text": "ok"})})
+    monkeypatch.setitem(
+        TOOLS,
+        "ddflow_next",
+        {**TOOLS["ddflow_next"], "api": lambda *a: Outcome(kind="status", data={"text": "ok"})},
+    )
     srv.handle(_call(2, "reused"))
     assert srv._says == {}
 
@@ -259,7 +288,14 @@ def test_a_finished_or_failed_direct_call_does_not_leak_its_sender(repo, monkeyp
 def test_unavailable_notification_delivery_does_not_change_the_tool_result(repo, monkeypatch):
     """Best effort only: this does not assert that a client deadline is extended."""
     _fast_progress(repo)
-    monkeypatch.setitem(TOOLS, "ddflow_next", {**TOOLS["ddflow_next"], "api": lambda *a: (time.sleep(0.12), Outcome(kind="status", data={"text": "ok"}))[1]})
+    monkeypatch.setitem(
+        TOOLS,
+        "ddflow_next",
+        {
+            **TOOLS["ddflow_next"],
+            "api": lambda *a: (time.sleep(0.12), Outcome(kind="status", data={"text": "ok"}))[1],
+        },
+    )
     srv = mcp.Server(repo, called_from=repo)
 
     def unavailable(frame):
@@ -274,7 +310,14 @@ def test_unavailable_notification_delivery_does_not_change_the_tool_result(repo,
 
 def test_no_token_or_no_transport_means_no_background_progress(repo, monkeypatch):
     _fast_progress(repo)
-    monkeypatch.setitem(TOOLS, "ddflow_next", {**TOOLS["ddflow_next"], "api": lambda *a: (time.sleep(0.12), Outcome(kind="status", data={"text": "ok"}))[1]})
+    monkeypatch.setitem(
+        TOOLS,
+        "ddflow_next",
+        {
+            **TOOLS["ddflow_next"],
+            "api": lambda *a: (time.sleep(0.12), Outcome(kind="status", data={"text": "ok"}))[1],
+        },
+    )
     srv = mcp.Server(repo, called_from=repo)
     sent: list[dict] = []
     srv.notify = sent.append

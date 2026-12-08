@@ -67,9 +67,7 @@ class _ObservedLines(Iterable[str]):
             finally:
                 self.queue.put(_END)
 
-        self.thread = threading.Thread(
-            target=read, name="ddflow-mcp-progress-reader", daemon=True
-        )
+        self.thread = threading.Thread(target=read, name="ddflow-mcp-progress-reader", daemon=True)
         self.thread.start()
 
     def __iter__(self) -> Iterator[str]:
