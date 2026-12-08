@@ -47,12 +47,12 @@ def _names(p: ProcInfo, runners: Sequence[str]) -> set[str]:
     if p.argv:
         first = Path(p.argv[0]).name.lower()
         out.add(first)
-        if (
-            len(p.argv) > 1
-            and not p.argv[1].startswith("-")
-            and any(fnmatch.fnmatchcase(first, r.lower()) for r in runners)
-        ):
-            out.add(Path(p.argv[1]).name.lower())
+        if any(fnmatch.fnmatchcase(first, r.lower()) for r in runners):
+            # the script is the first word that is not an option (`node --max-old-space-size=4096
+            # /opt/kilo`); an option that takes a separate value (`node -r x script`) hides it
+            script = next((a for a in p.argv[1:] if not a.startswith("-")), "")
+            if script:
+                out.add(Path(script).name.lower())
     return out
 
 
@@ -94,11 +94,15 @@ def scan(
     roots, own = set(skip_pids), _ancestors(by_pid, own_pid)
     found: dict[int, str] = {}
     for pid, p in by_pid.items():
-        if p.uid != own_uid or pid in own or _below(by_pid, pid, roots):
+        if p.uid != own_uid or _below(by_pid, pid, roots):
             continue
         hit = next((wanted[n] for n in sorted(_names(p, runners)) if n in wanted), "")
         if hit:
             found[pid] = hit
+    # this session is the agent among our ancestors: it and its helpers are not external, but an
+    # unrelated session that merely shares an ancestor (pid 1) with us is
+    control = {pid for pid in own if pid in found}
+    found = {pid: h for pid, h in found.items() if not _below(by_pid, pid, control)}
     # a child of a process of the same harness is the same session
     tops = [p for p in sorted(found) if found.get(by_pid[p].ppid) != found[p]]
     return [External(found[p], p, by_pid[p].cwd) for p in tops[: max(0, limit)]]

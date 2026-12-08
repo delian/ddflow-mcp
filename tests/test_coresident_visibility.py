@@ -150,3 +150,36 @@ def test_lanes_cli_always_carries_the_external_field(repo) -> None:
     code, out, err = run_cli(repo, "lanes", "--json")
     assert code in (0, 2), err
     assert isinstance(json.loads(out)["external"], list)
+
+
+def test_control_sessions_helpers_are_not_external(tmp_path: Path) -> None:
+    proc = tmp_path / "p"
+    fake(proc, 1, 0, "init", ["init"], "/")
+    fake(proc, 50, 1, "claude", ["claude"], "/ctl")
+    fake(proc, 51, 50, "ddflowmcp", ["ddflowmcp"], "/ctl")  # this process
+    fake(proc, 52, 50, "claude", ["claude", "--helper"], "/ctl")  # another child of the control
+    fake(proc, 60, 1, "claude", ["claude"], "/other")  # an unrelated session
+    assert [r.pid for r in scan(proc, own_pid=51)] == [60]
+
+
+def test_interpreter_options_before_the_script_are_skipped(tmp_path: Path) -> None:
+    proc = tmp_path / "p"
+    fake(proc, 10, 1, "node", ["node", "--max-old-space-size=4096", "/opt/kilo"], "/a")
+    assert [r.pid for r in scan(proc)] == [10]
+
+
+def test_text_of_lanes_view_carries_ledger_and_external_section(repo) -> None:
+    from ddflow.api import lane_views as LV
+
+    data = {"text": "LANE  ROW", "external": []}
+    row = X.External("kilo", 9, "/x")
+    import ddflow.api.lane_views as mod
+
+    orig = mod.external_rows
+    mod.external_rows = lambda *a, **k: [row]
+    try:
+        assert LV._add_external(data, repo, object(), object(), 0.0) is True
+    finally:
+        mod.external_rows = orig
+    assert data["text"].startswith("LANE  ROW\n") and "EXTERNAL" in data["text"]
+    assert data["external"][0]["pid"] == 9
