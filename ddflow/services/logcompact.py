@@ -258,8 +258,9 @@ def apply(
             n += 1
             rel = f"{ARCHIVE_DIR}/{ARCHIVE_PREFIX}{stamp}-{n}.jsonl"
         entries, rewritten = _rewrites(lines, events, p, rel)
-        if not rewritten:  # the planned lines are gone (an equal-sized interleaved change)
-            return {"dropped": 0, "summaries": 0, "archive": ""}
+        if {e["id"] for e in entries} != set(p.drop) | set(p.summarize):
+            # a planned line is gone: an interleaved change that kept the log's size
+            raise RuntimeError("the log changed while the compaction was planned; run it again")
         if _compacted_state(lines, rewritten) != lease_state(events):
             raise RuntimeError("rewritten shards would change lease state; nothing was written")
         header = {

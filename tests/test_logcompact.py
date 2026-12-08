@@ -673,9 +673,7 @@ def test_apply_reads_current_shards_inside_the_log_transaction(tmp_path, monkeyp
         proceed.set()
         worker.join(timeout=5)
     assert not worker.is_alive(), "apply stayed blocked after the test released it"
-    if isinstance(result[0], Exception):
-        raise result[0]
     assert seen_during_lock == [True], seen_during_lock
-    assert result[0] == {"dropped": 0, "summaries": 0, "archive": ""}, result
+    assert isinstance(result[0], RuntimeError) and "changed" in str(result[0]), result
     assert len(list((tmp_path / C.ARCHIVE_DIR).glob("*.jsonl"))) == 1
     assert "interleaved-pad-7db9" in shard.read_text()
