@@ -415,16 +415,21 @@ def test_review_renews_the_callers_lease_while_it_waits(repo, tmp_path, monkeypa
     run_cli(repo, "claim", "T1", agent="worker")
     (repo / "a.py").write_text("x = 1  # SLOWCHUNK\n")
     threads = []
+    holders = []
     real = L.renew
-    monkeypatch.setattr(
-        L, "renew", lambda *a, **k: (threads.append(threading.current_thread()), real(*a, **k))[1]
-    )
-    before = sum(1 for e in EventLog(repo).read_all() if e.kind == "lease.renewed")
+
+    def spy(*a, **k):
+        threads.append(threading.current_thread())
+        holders.append(a[2] if len(a) > 2 else k.get("holder"))
+        return real(*a, **k)
+
+    monkeypatch.setattr(L, "renew", spy)
     out = api.review(repo, gate="critic", item="T1", agent="worker")
     assert out.data["outcome"] == "passed", out.reason
-    renewed = [e for e in EventLog(repo).read_all() if e.kind == "lease.renewed"]
-    assert len(renewed) - before >= 2, "nothing renewed the lease while the review ran"
-    assert {e.data.get("holder") for e in renewed} == {"worker"}
+    # The renewals themselves are counted, not `lease.renewed` events: the log keeps one per
+    # `[lease]` window (dd73e3245f), the rest live in the liveness file.
+    assert len(holders) >= 2, "nothing renewed the lease while the review ran"
+    assert set(holders) == {"worker"}
     assert set(threads) == {threading.main_thread()}, "renewed from another thread"
 
 
