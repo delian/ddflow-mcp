@@ -297,6 +297,9 @@ def test_a_finished_or_failed_direct_call_does_not_leak_its_sender(repo, monkeyp
     )
     srv.handle(_call(2, "reused"))
     assert srv._says == {}
+    settled = len(sent)
+    time.sleep(0.2)
+    assert len(sent) == settled, "delivery stops after a successful call too"
 
 
 def test_unavailable_notification_delivery_does_not_change_the_tool_result(repo, monkeypatch):
@@ -412,7 +415,8 @@ def test_idle_is_false_while_the_reader_carries_a_line(repo):
 
 def test_a_cancel_of_a_call_still_queued_behind_a_slow_one_is_kept(repo):
     srv = mcp.Server(repo, called_from=repo)
-    srv.notify = lambda frame: None
+    sent: list[dict] = []
+    srv.notify = sent.append
     calls = srv._progress_calls
     queued = _call(7, "q")
     srv._progress_observe(queued)  # the reader sees it long before the handler does
@@ -420,6 +424,9 @@ def test_a_cancel_of_a_call_still_queued_behind_a_slow_one_is_kept(repo):
     assert calls.begin(queued, running=True) is False, "the abandoned call is not executed"
     assert srv.handle(queued) is None, "the handler answers nothing for a cancelled call"
     assert not calls.cancelled and not calls.inflight and not calls.calls, "nothing is left behind"
+    quiet = len(sent)
+    time.sleep(0.2)
+    assert len(sent) == quiet, "a cancelled queued call goes quiet"
     calls.close()
 
 
@@ -670,3 +677,24 @@ def test_cancelling_one_of_two_calls_sharing_a_token_keeps_the_other_beating(rep
     srv._progress(second["params"])("tool line for the second")
     assert len(_beats(sent, "t")) == before + 1, "the other request still gets its progress"
     calls.close()
+
+
+def test_cancel_returns_only_after_a_frame_already_in_flight_has_been_delivered():
+    from ddflow.surfaces.mcp_heartbeat import ProgressSender
+
+    entered, delivered = threading.Event(), []
+
+    def slow(frame):
+        entered.set()
+        time.sleep(0.1)
+        delivered.append(frame)
+
+    sender = ProgressSender("t", slow)
+    thread = threading.Thread(target=sender, args=("x",), daemon=True)
+    thread.start()
+    assert entered.wait(2)
+    sender.cancel()
+    assert len(delivered) == 1, "the in-flight frame finished before cancel returned"
+    sender("after")
+    thread.join(2)
+    assert len(delivered) == 1, "nothing is delivered after cancel returned"

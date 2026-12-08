@@ -64,5 +64,9 @@ def test_blocking_put_and_get_really_wait_for_their_timeout(make):
 @pytest.mark.parametrize("make", MAKERS)
 def test_a_blocked_get_wakes_when_a_frame_arrives(make):
     q = make(1)
-    threading.Timer(0.05, q.put_nowait, args=("late",)).start()
+    timer = threading.Timer(0.05, q.put_nowait, args=("late",))
+    start = time.monotonic()
+    timer.start()
     assert q.get(timeout=2) == "late"
+    assert time.monotonic() - start >= 0.04, "get waited for the frame"
+    timer.join()

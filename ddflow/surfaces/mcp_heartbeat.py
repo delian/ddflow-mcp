@@ -55,6 +55,10 @@ class ProgressSender:
     def cancel(self) -> None:
         """No further frame, from a heartbeat or from a tool still calling this sender."""
         self._cancelled.set()
+        # Let a frame that already passed the check finish before the caller goes on to answer,
+        # but never wait on a wedged sink: the wait is bounded.
+        if self._lock.acquire(timeout=0.25):
+            self._lock.release()
 
     def _emit(self, params: dict[str, Any]) -> None:
         with self._lock:  # number and write together: a later value cannot overtake an earlier
