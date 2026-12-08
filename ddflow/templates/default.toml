@@ -512,6 +512,7 @@ auth = {}
 endpoint_slots = 1
 external_consumers = {}
 show_external = true
+external_runners = ["node", "bun", "deno", "python*"]
 external_max_rows = 20
 slot_wait_s = 600
 release_mode = "flag"

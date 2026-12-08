@@ -12,6 +12,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
 
+from ..adapters import proc as PROC
+from ..adapters import procscan as PS
 from ..core import outcome as O
 from ..infra import worktree as W
 from ..services import approval as AP
@@ -307,6 +309,12 @@ def _add_external(data: dict, repo: Path, cfg, st, at: float) -> bool:
     data["external"] = [r.as_dict() for r in ext]
     if ext:
         data["text"] = "\n".join(x for x in (data["text"], EXT.render(ext)) if x)
+    elif cfg.lanes.show_external and not PS.available():
+        data["text"] = "\n".join(
+            x
+            for x in (data["text"], "EXTERNAL: not available here (no readable process table)")
+            if x
+        )
     return bool(ext)
 
 
@@ -328,7 +336,17 @@ def external_rows(repo: Path, cfg, st, at: float) -> list[EXT.External]:
         for pid in (e.lane_pid, e.supervisor_pid)
         if pid > 0
     ]
-    rows = EXT.scan(names, skip_pids=lane_pids, limit=int(cfg.lanes.external_max_rows))
+    if not PS.available():
+        return []
+    rows = EXT.scan(
+        names,
+        PS.snapshot(),
+        own_pid=PROC.current_pid(),
+        own_uid=PS.own_uid(),
+        skip_pids=lane_pids,
+        runners=tuple(cfg.lanes.external_runners),
+        limit=int(cfg.lanes.external_max_rows),
+    )
     leases = [
         (iid, str(W.load_path(repo, lz.worktree)), lz.holder)
         for iid, lz in st.active_leases(at, cfg.lease.grace_s).items()

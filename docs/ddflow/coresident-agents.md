@@ -80,9 +80,16 @@ database or auth, and there is no control verb on a row. Not external: a registe
 a process of the same harness (one session), another user's processes. Elsewhere than Linux the
 scan finds nothing.
 
-Knobs: `[lanes] show_external` (default true) and `[lanes] external_max_rows` (default 20).
-Not done: reading a harness's own session store (a session that is idle with no process); a
-user session with no lease and a directory outside every leased worktree shows no item.
+Knobs: `[lanes] show_external` (default true), `[lanes] external_max_rows` (default 20) and
+`[lanes] external_runners` (interpreter patterns whose script argument names the agent; default
+`node`, `bun`, `deno`, `python*`).
 
-Layers: `services/lanes/external.py` is a pure-ish service over `/proc` (pid via the existing
-`adapters/proc` port); `api/lane_views.py` composes it with the lease table.
+Where there is no readable process table (macOS, Windows, a container or remote MCP server with
+no host `/proc`) the rows are empty and `ddflow lanes` prints `EXTERNAL: not available here`
+instead of silence; the lease table still arbitrates. Not done: a probe for those hosts, and
+reading a harness's own session store (an idle session with no process); a user session with no
+lease whose directory is outside every leased worktree shows no item.
+
+Layers: `adapters/procscan.py` is the one place that reads the process table (a snapshot as data;
+a fake is a directory laid out the same way); `services/lanes/external.py` is pure over that
+snapshot; `api/lane_views.py` composes it with the lane registry and the lease table.
