@@ -148,9 +148,7 @@ def _release_if_transient(repo: Path, e: Any, lane: str, data: dict | None) -> N
     )
 
 
-def _start_watchdog(
-    wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any = None
-) -> None:
+def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any = None) -> None:
     """Start the silence and wall bounds' thread: when one fires the lane is stopped with the
     `idle_timeout` signal and the sentence goes to the end record (only if that stop WON)."""
 
@@ -160,7 +158,10 @@ def _start_watchdog(
 
     if wd.idle_s or wd.wall_s:
         threading.Thread(
-            target=WD.run, args=(wd, CLOCK.monotonic, fired, done), kwargs={"busy": busy}, daemon=True
+            target=WD.run,
+            args=(wd, CLOCK.monotonic, fired, done),
+            kwargs={"busy": busy},
+            daemon=True,
         ).start()
 
 

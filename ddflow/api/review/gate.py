@@ -96,11 +96,19 @@ _REVIEW_LOCK_GATE = "review"
 def _review_expected_s(repo: Path) -> int:
     """How long a review may take at most: the reviewers' total budgets, summed (a chain tries
     them one after another). The registered run says it, so a lane waiting on it is in flight
-    (`running.in_flight`) for that long and no longer; 0 when no reviewer is configured."""
+    (`running.in_flight`) for that long and no longer. A reviewer whose budget is unset or
+    malformed adds nothing (it never zeroes the others'); 0 when none has a usable budget."""
     try:
-        return sum(max(0, int(r.total_budget_s)) for r in RV.load_reviewers(repo))
-    except (OSError, ValueError, TypeError):  # advisory: the run goes on unmarked-as-expected
+        reviewers = RV.load_reviewers(repo)
+    except OSError:  # advisory: the run goes on, registered with no expected duration
         return 0
+    total = 0
+    for r in reviewers:
+        try:
+            total += max(0, int(r.total_budget_s))
+        except (TypeError, ValueError):
+            continue
+    return total
 
 
 def _claim_or_refuse_twin(repo: Path, item: str, sha: str) -> tuple[Any, O.Outcome | None]:

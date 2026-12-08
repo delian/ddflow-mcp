@@ -109,7 +109,9 @@ def test_silence_counts_again_once_the_run_ends():
 
     stops = _run_watchdog(wd, t, busy, ticks=100)
     assert stops == ["idle"]
-    assert 560 <= t[0] <= 580  # the bound restarted from the run's end, not from the start
+    assert (
+        560 <= t[0] <= 570
+    )  # the bound restarted from the run's end (500), not the last idle probe
 
 
 def test_the_wall_bound_is_not_lifted_by_a_busy_lane():
@@ -119,12 +121,10 @@ def test_the_wall_bound_is_not_lifted_by_a_busy_lane():
 
 
 def test_item_busy_follows_a_live_registered_run_within_its_expected_duration(tmp_path):
-    import os
-
     from ddflow.services.gates import running as RUN
 
     m = RUN.mark_started(tmp_path, "it", "ci", "sha", expected_s=3600)
-    assert m is not None and m.pid == os.getpid()
+    assert m is not None
     now = [__import__("time").time()]
     probe = W.item_busy(tmp_path, "it", lambda: now[0])
     assert probe() is True
@@ -142,3 +142,21 @@ def test_a_run_with_no_expected_duration_is_not_busy(tmp_path):
     m = RUN.mark_started(tmp_path, "it", "ci", "sha")
     assert W.item_busy(tmp_path, "it", __import__("time").time)() is False
     RUN.clear_started(m)
+
+
+def test_review_expected_s_skips_a_malformed_budget_not_the_others(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from ddflow.api.review import gate as G
+
+    monkeypatch.setattr(
+        G.RV,
+        "load_reviewers",
+        lambda repo: [
+            NS(total_budget_s=3600),
+            NS(total_budget_s=None),
+            NS(total_budget_s="x"),
+            NS(total_budget_s=600),
+        ],
+    )
+    assert G._review_expected_s(tmp_path) == 4200

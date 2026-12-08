@@ -69,11 +69,12 @@ def run(
     ``stop(kind)`` once and return.
 
     ``busy`` says the lane is blocked in a registered run of its own item (a gate, a review): that
-    is activity, not silence, so the silence clock restarts while it holds. It never lifts the
+    is activity, not silence, so the silence clock restarts at every tick while it holds (the bound
+    counts from the run's end, not from the last probe). It never lifts the
     wall bound, and the run itself is bounded by its expected duration (``running.in_flight``)."""
     while not done.wait(every_s):
         t = now()
-        if busy is not None and wd.idle_s and wd.verdict(t) == "idle" and busy():
+        if busy is not None and wd.idle_s and busy():
             wd.touch(t)
         kind = wd.verdict(t)
         if kind:
