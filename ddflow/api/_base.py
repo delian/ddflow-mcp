@@ -194,7 +194,9 @@ def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     # from this State, not from a second fold of the whole log (Be23b4ac523, B392062475c).
     events = EventLog(repo, "tree-identity", log_cfg=cfg.log).read_all()
     st = fold(events, strict=False)
-    log, who = ID.open_log(repo, cfg, agent, bind_cfg=True, state=st)
+    # Only when the identity would read the same project's log: `_aliased` reads `cfg.root`'s.
+    same = cfg.root is None or Path(cfg.root).resolve() == Path(repo).resolve()
+    log, who = ID.open_log(repo, cfg, agent, bind_cfg=True, state=st if same else None)
     # The high-water mark of every shard rises with what this clone sees (Ba24a8d32ee): a later
     # shard with FEWER events is a loss `doctor` and `brief` name. Cheap, never raises.
     SM.observe(repo, log)
