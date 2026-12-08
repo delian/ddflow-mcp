@@ -438,6 +438,15 @@ def test_the_write_budget_is_reachable_before_the_deadlock_timeout():
     assert WRITE_LATENCY_BUDGET_S * LOAD_CALLS < LOAD_TIMEOUT_S
 
 
+def test_the_growth_test_times_reads_through_the_best_of_wiring(monkeypatch):
+    """B0597db14d3: `_time_read` (what the growth test calls) must go through `_best_of` over
+    READ_ROUNDS rounds, not take the single noisy mean it used to."""
+    rounds = iter([5.0, 1.0, 3.0])
+    monkeypatch.setattr(sys.modules[__name__], "_time_read_once", lambda repo, n: next(rounds))
+    monkeypatch.setattr(sys.modules[__name__], "READ_ROUNDS", 3)
+    assert _time_read(None) == 1.0
+
+
 def test_the_read_timer_reports_the_best_round_not_one_noisy_one():
     """B0597db14d3: one stalled round must not fail the growth test."""
     rounds = iter([5.0, 1.0, 3.0])
