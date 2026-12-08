@@ -225,6 +225,18 @@ def _reclaim_optimistic(
     return optimistic
 
 
+def _problem(
+    globs: list[str] | None, resources: list[str] | None, admit: Callable[[], str] | None
+) -> str:
+    """Why the request cannot be granted whatever the queue says ("" when it can): a malformed
+    glob or resource, or the caller's own ``admit`` answer."""
+    return (
+        GS.problem(globs or [])
+        or (schedule.problem(resources) if resources else "")
+        or (admit() if admit is not None else "")
+    )
+
+
 def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller's offer
     log: EventLog,
     cfg: Config,
@@ -275,11 +287,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
             raise LeaseError(f"no such item {item_id!r}", item=item_id)
         if it.removed:
             raise LeaseError(f"{item_id} was removed", item=item_id)
-        bad = (
-            GS.problem(globs or [])
-            or (schedule.problem(resources) if resources else "")
-            or (admit() if admit is not None else "")
-        )
+        bad = _problem(globs, resources, admit)
         if bad:
             raise LeaseError(f"{item_id}: {bad}", item=item_id)
         if it.state == DONE and not force:
