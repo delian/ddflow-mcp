@@ -426,6 +426,21 @@ def test_review_renews_the_callers_lease_while_it_waits(repo, tmp_path, monkeypa
         return real(*a, **k)
 
     monkeypatch.setattr(L, "renew", spy)
+
+    def renewed_at() -> float:
+        """The lease's newest heartbeat as this clone reads it: the local liveness file, which
+        carries the renewals the log no longer records one by one (dd73e3245f)."""
+        from ddflow.core.model import fold
+        from ddflow.services.leaseclock import localize
+
+        log = EventLog(repo, "reader")
+        return (
+            localize(fold(log.read_all(), strict=False), log, time.time())
+            .items["T1"]
+            .lease.renewed_at
+        )
+
+    claimed_at = renewed_at()
     out = api.review(repo, gate="critic", item="T1", agent="worker")
     assert out.data["outcome"] == "passed", out.reason
     # The renewals themselves are counted, not `lease.renewed` events: the log keeps one per
@@ -434,6 +449,9 @@ def test_review_renews_the_callers_lease_while_it_waits(repo, tmp_path, monkeypa
     assert set(holders) == {"worker"}
     assert set(threads) == {threading.main_thread()}, "renewed from another thread"
     assert stamps[-1] - stamps[0] >= 1.0, "the renewals did not span the slow chunk"
+    # and they took effect: the liveness moved on during the 3.5 s chunk, by renewals made
+    # while it ran, not by two calls before it
+    assert renewed_at() - claimed_at >= 2.0, "the renewals never extended the lease"
 
 
 def test_renewals_are_never_further_apart_than_the_heartbeat(monkeypatch):
