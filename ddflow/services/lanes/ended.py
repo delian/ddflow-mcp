@@ -75,7 +75,9 @@ CLASSES = (
 #: ``{lane}`` and ``{reset}`` are filled in; nothing here runs.
 MOVES: dict[str, tuple[str, str]] = {
     OK: (
-        "its run ended ok and its item is done: nothing to resume",
+        "its run ended ok, with its item not open when it ended: confirm that with "
+        "`ddflow show` (a record from before class `unfinished` existed, or from a run no "
+        "supervisor judged, says ok too) before you resume or leave it",
         "ddflow lanes brief {lane}",
     ),
     UNFINISHED: (

@@ -149,14 +149,16 @@ def _release_if_transient(repo: Path, e: Any, lane: str, data: dict | None) -> N
 
 
 def _item_open(repo: Path, item: str, agent: str) -> bool:
-    """The lane's item is a unit of work that is not done or abandoned, read from the log as it is
-    NOW (the run changed it): an exit 0 over such an item is not a success."""
+    """The lane's item is a unit of work not done or abandoned, read from the log as it is NOW
+    (the run changed it): an exit 0 over such an item is not a success. A state that cannot be
+    read is unknown, not done, so it reads as open: the lane is then `unfinished` (check the
+    item), never `ok` on no evidence. An item the log does not hold, or a phase, is not open."""
     if not item:
         return False
     try:
         it = _load_fresh(repo, agent)[2].items.get(item)
     except (OSError, ValueError):
-        return False
+        return True
     return it is not None and it.is_work and not it.terminal
 
 
