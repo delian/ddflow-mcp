@@ -317,7 +317,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     # also moves the base by landing the event shards (B6b7e47955e); the range a caller saw
     # must not skip that commit and start from a base the caller never held (Be40e9c84d5).
     merge_since = W.rev(repo, wt.base)
-    _commit_shards_before_merge(log, cfg, item)
+    _commit_shards_before_merge(log, cfg, item, wt.branch, wt.base)
     # Capture the pre-merge base AFTER the shard commit above, when one was made: that
     # commit moves the base (it lands the event shards on the primary), so a landing check
     # against a rev read before it would misread a refused git merge the shard commit caused
