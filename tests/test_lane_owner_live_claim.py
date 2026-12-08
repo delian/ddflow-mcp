@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -89,9 +90,11 @@ def test_a_dead_owners_name_is_still_taken_over(proj, monkeypatch, sleeper):
     as_session(monkeypatch, gone)
     assert A.claim(proj, "T1", agent=LANE, no_worktree=True).exit == 0
     os.kill(gone.pid, 9)
-    for _ in range(100):
+    for _ in range(200):  # a bounded wait: SIGKILL is queued, not delivered, when it returns
         if PO.verdict(gone, _live("x"))[0] == "dead":
             break
+        time.sleep(0.05)
+    assert PO.verdict(gone, _live("x"))[0] == "dead"
     as_session(monkeypatch, _live("s-new"))
     out = A.claim(proj, "T2", agent=LANE, no_worktree=True)
     assert out.exit == 0, out.reason
