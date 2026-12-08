@@ -75,6 +75,8 @@ def server_entry_for(shape: str, entry: dict) -> dict:
         }
         if entry.get("env"):
             out["environment"] = entry["env"]
+        # any other key (a descriptor's tool timeout) is the agent's own setting: kept as given
+        out.update({k: v for k, v in entry.items() if k not in ("command", "args", "env")})
         return out
     if shape == SHAPE_CORDIS_PATCH:
         server = entry.get("serverName")
