@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from ...core.clock import parse_ts
+from .. import logblobs as LB
 
 REASON = (
     "the whole suite is deferred to the scheduled run ([ci].full_suite_interval_s): this run "
@@ -41,7 +42,7 @@ def awaits_deferred_run(item: Any, gate: str = "ci") -> bool:
         return False
     ev = rec.evidence or {}
     if gate == "ci":
-        return is_deferred(ev.get("ci_scope"))
+        return is_deferred(LB.value(ev, "ci_scope"))
     return ev.get("scope") == "deferred"
 
 
@@ -57,7 +58,7 @@ def awaits_red_proof_run(item: Any) -> bool:
     if rec is None or rec.outcome != "partial" or (rec.evidence or {}).get("red_proof") is not True:
         return False
     ci = item.gates.get("ci")
-    scope = ((ci.evidence or {}).get("ci_scope") or {}) if ci is not None else {}
+    scope = (LB.value(ci.evidence or {}, "ci_scope") or {}) if ci is not None else {}
     covered = isinstance(scope, Mapping) and scope.get("scope") == "deferred-run"
     if not covered or ci is None:
         return True
