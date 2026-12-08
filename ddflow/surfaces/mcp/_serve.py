@@ -63,7 +63,8 @@ class _ObservedLines(Iterable[str]):
         def read() -> None:
             try:
                 for raw in lines:
-                    self.pulled += 1
+                    if not self._counted_by_source:
+                        self.pulled += 1
                     try:
                         msg = json.loads(raw)
                     except (ValueError, RecursionError, TypeError, AttributeError):
@@ -79,7 +80,12 @@ class _ObservedLines(Iterable[str]):
             finally:
                 put(_END)
 
-        self.pulled = 0  # lines the reader took from the source
+        self.pulled = 0  # lines taken from the source (counted by it, when it can, before taking)
+        self.read_lock = getattr(lines, "read_lock", None)
+        hook = getattr(lines, "handover", None)
+        self._counted_by_source = hook is not None
+        if hook is not None:
+            hook(self._count)
         self.yielded = 0  # lines the consumer received
         self.thread = threading.Thread(target=read, name="ddflow-mcp-progress-reader", daemon=True)
         self.thread.start()
@@ -90,6 +96,9 @@ class _ObservedLines(Iterable[str]):
                 raise raw
             self.yielded += 1
             yield raw
+
+    def _count(self) -> None:
+        self.pulled += 1
 
     def close(self) -> None:
         """The consumer is gone: let a reader blocked on a full queue end instead of hanging."""
@@ -186,10 +195,13 @@ def serve(
         if srv.snapshot_due is not None:  # a live handshake was answered: cache it
             text, srv.snapshot_due = srv.snapshot_due, None
             _write_snapshot(srv, text)
-        if srv.kill_pending and _reexec_ready(lines, relays):
-            _lifecycle.exit_process()  # a kill (local) or a boot (remote): never returns
-        elif srv.reexec_pending and _reexec_ready(lines, relays):
-            _upgrade.execute(srv, PROC.replace_process)
+        if srv.kill_pending or srv.reexec_pending:
+            with _quiesced(lines) as quiet:  # the decision and the act under one exclusion
+                if quiet and _reexec_ready(lines, relays):
+                    if srv.kill_pending:
+                        _lifecycle.exit_process()  # a kill (local) or a boot (remote)
+                    else:
+                        _upgrade.execute(srv, PROC.replace_process)
 
     try:
         transport.serve(lines, srv.handle, intercept=intercept, after=after)
@@ -198,6 +210,25 @@ def serve(
     finally:
         lines.close()
         srv._progress_close()
+
+
+@contextlib.contextmanager
+def _quiesced(inp) -> Iterator[bool]:
+    """Hold the input source's read lock, so the reader cannot take a request between the
+    readiness check and the exec/exit. False when the reader is inside a read right now (the
+    bytes it takes become a frame, and `after()` runs again for it). A source with no lock
+    (a test stream) is always quiet: it never execs."""
+    lock = getattr(inp, "read_lock", None)
+    if lock is None:
+        yield True
+        return
+    if not lock.acquire(blocking=False):
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        lock.release()
 
 
 def _reexec_ready(inp, relays) -> bool:

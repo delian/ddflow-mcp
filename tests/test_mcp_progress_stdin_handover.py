@@ -1,0 +1,73 @@
+"""The read-ahead reader must never take a request between the exec decision and the exec."""
+
+from __future__ import annotations
+
+import os
+import select
+import time
+
+from ddflow.surfaces.mcp import _serve
+from ddflow.surfaces.mcp_upgrade import StdinLines
+
+REQUEST = b'{"jsonrpc":"2.0","id":2,"method":"ping"}\n'
+
+
+def test_a_line_is_counted_while_it_is_still_in_the_buffer():
+    r, w = os.pipe()
+    try:
+        src = StdinLines(r)
+        seen = []
+        src.handover(lambda: seen.append(bytes(src.buf)))
+        os.write(w, REQUEST)
+        assert next(iter(src)) == REQUEST.decode()
+        assert seen == [REQUEST], "the consumer is told before the line leaves the buffer"
+    finally:
+        os.close(r)
+        os.close(w)
+
+
+def test_a_request_arriving_after_the_readiness_check_stays_in_the_pipe_for_the_exec():
+    r, w = os.pipe()
+    try:
+        lines = _serve._ObservedLines(StdinLines(r), lambda msg: None, 4)
+        time.sleep(0.1)  # the reader is waiting for input, outside the lock
+        with _serve._quiesced(lines) as quiet:
+            assert quiet and lines.idle()  # the exec decision
+            os.write(w, REQUEST)  # the next request arrives before the exec
+            time.sleep(0.3)  # the reader wakes and wants to read
+            assert select.select([r], [], [], 0)[0], "it must still be in the pipe, not memory"
+            assert lines.pulled == 0
+        assert next(iter(lines)) == REQUEST.decode(), "released, the reader serves it normally"
+        lines.close()
+    finally:
+        os.close(r)
+        os.close(w)
+
+
+def test_a_reader_inside_a_read_defers_the_decision():
+    r, w = os.pipe()
+    try:
+        lines = _serve._ObservedLines(StdinLines(r), lambda msg: None, 4)
+        with lines.read_lock:  # the reader is mid-read
+            with _serve._quiesced(lines) as quiet:
+                assert quiet is False
+        lines.close()
+    finally:
+        os.close(r)
+        os.close(w)
+
+
+def test_idle_is_false_when_a_complete_request_is_buffered_unserved():
+    r, w = os.pipe()
+    try:
+        src = StdinLines(r)
+        lines = _serve._ObservedLines(src, lambda msg: None, 1)
+        os.write(w, REQUEST + REQUEST)
+        deadline = time.time() + 5
+        while lines.pulled < 1 and time.time() < deadline:
+            time.sleep(0.01)
+        assert lines.idle() is False
+        lines.close()
+    finally:
+        os.close(r)
+        os.close(w)
