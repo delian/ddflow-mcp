@@ -111,11 +111,10 @@ class Ctx:
             importlib.import_module("ddflow.api.auth").bind_env(
                 self.repo, self.cfg, parsed_path(args)
             )
-        if parsed_path(args)[:1] in _ENDS_A_HOLD:
-            # An unnamed process in a lane's tree acts as the lane for most commands
-            # (B-subagent-lane-uses-control-identity) but never ENDS its hold: a reviewer or a
-            # hook obeying "before ending: ddflow stop" must leave a live claim alone (B900f0b671b).
-            ID.without_tree_identity()
+        # An unnamed process in a lane's tree acts as the lane for most commands
+        # (B-subagent-lane-uses-control-identity) but never ENDS its hold: a reviewer or a hook
+        # obeying "before ending: ddflow stop" must leave a live claim alone (B900f0b671b).
+        ID.allow_tree_identity(parsed_path(args)[:1] not in _ENDS_A_HOLD)
         who = ID.resolve(self.repo, self.cfg, self.requested_agent)
         #: Kept for `ddflow identify`: `bind` below rewrites `cfg.agent.id`, so resolving again
         #: afterwards would report the config layer for every identity.

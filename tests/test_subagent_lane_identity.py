@@ -215,3 +215,15 @@ def test_a_verb_that_ends_a_hold_never_acts_as_the_lane_from_its_tree(proj, verb
     it = fold(EventLog(proj).read_all(), strict=False).items["L-1"]
     assert it.lease is not None and it.lease.holder == "lane-a", it.lease
     assert not it.paused
+
+
+def test_the_tree_rule_setting_does_not_leak_to_the_next_in_process_command(proj, monkeypatch):
+    """`Ctx` sets the rule for every command, so a `stop` that turned it off cannot leave the next
+    command in the same process without the lane-tree rule."""
+    tree = _claim(proj, "L-1", "lane-a")
+    monkeypatch.chdir(tree)
+    cfg = Config.load(proj)
+    ID.allow_tree_identity(False)  # what Ctx does for stop/pause/release
+    assert ID.resolve(proj, cfg).source == "derived"
+    ID.allow_tree_identity(True)  # what Ctx does for the next command
+    assert ID.resolve(proj, cfg).id == "lane-a"
