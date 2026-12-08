@@ -286,6 +286,9 @@ def test_a_finished_or_failed_direct_call_does_not_leak_its_sender(repo, monkeyp
         srv.handle(_call(1, "reused"))
     assert _beats(sent, "reused"), "a sender existed and beat while the failing call ran"
     assert srv._says == {}
+    settled = len(sent)
+    time.sleep(0.2)  # several intervals: a leaked beat loop would keep writing
+    assert len(sent) == settled, "delivery stops when the failing call ends"
 
     monkeypatch.setitem(
         TOOLS,
@@ -342,8 +345,15 @@ def test_no_token_or_no_transport_means_no_background_progress(repo, monkeypatch
     assert sent == []
 
     bare = mcp.Server(repo, called_from=repo)  # bare handle / in-process proxy has no notify
+    started = []
+    real_start = threading.Thread.start
+    monkeypatch.setattr(
+        threading.Thread, "start", lambda self: (started.append(self.name), real_start(self))
+    )
     bare.handle(_call(2, "not-deliverable"))
     assert bare._says == {}
+    assert not [n for n in started if "heartbeat" in n.lower()], "no emitter thread was started"
+    assert bare._progress({"_meta": {"progressToken": "x"}}) is None, "no transport, no sender"
 
 
 @pytest.mark.parametrize("token", [True, ["token"], {"token": 1}, float("inf"), float("nan")])
