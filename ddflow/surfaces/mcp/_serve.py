@@ -188,6 +188,7 @@ def serve(
                 reply(out)
 
         relays = [r for r in relays if r.is_alive()]
+        srv._progress_offloading(msg)  # a neutral beat first: it cannot trail the worker's output
         if (worker := _offload(srv, msg, relay, len(relays))) is not None:
             relays.append(worker)
             srv._progress_offloaded(msg)  # only a worker that really started takes the beats

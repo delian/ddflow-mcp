@@ -226,7 +226,7 @@ class StdinLines:
                 try:
                     select.select([self.fd], [], [], None)  # blocks outside the lock
                 except (OSError, ValueError):
-                    return
+                    pass  # not selectable (e.g. a descriptor past FD_SETSIZE): read under the lock
             with self.read_lock:
                 at = self.buf.find(b"\n")
                 last = False

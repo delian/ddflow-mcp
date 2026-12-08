@@ -521,9 +521,12 @@ def test_offloading_a_queued_call_beats_once_so_the_client_does_not_go_quiet(rep
     request = _call(6, "q")
     assert srv._progress_calls.begin(request, running=False)
     before = len(_beats(sent, "q"))
-    srv._progress_calls.offloaded(request)
+    srv._progress_calls.offloading(request)
     after = _beats(sent, "q")
-    assert len(after) == before + 1 and after[-1]["params"]["message"] == "worker started"
+    assert (
+        len(after) == before + 1
+        and after[-1]["params"]["message"] == "handing the call to a worker"
+    )
     srv._progress_calls.close()
 
 
@@ -599,14 +602,21 @@ def test_a_worker_progress_frame_is_renumbered_into_the_offloaded_calls_stream(r
     worker = [b for b in beats if b["params"].get("message", "").startswith("from worker")]
     assert [b["params"]["message"] for b in worker] == ["from worker 7", "from worker 9"]
     _assert_increasing(beats)
-    assert [b["params"]["progress"] for b in worker] == [1, 2], "renumbered by the call's counter"
+    assert [b["params"]["progress"] for b in worker] == [2, 3], "renumbered by the call's counter"
 
 
-def test_a_refused_offload_does_not_announce_a_worker(repo, monkeypatch):
+def test_a_refused_offload_keeps_the_parent_heartbeat(repo, monkeypatch):
     from importlib import import_module
 
     _fast_progress(repo)
     serve_module = import_module("ddflow.surfaces.mcp._serve")
+    handed_over = []
+    real = mcp.Server._progress_offloaded
+    monkeypatch.setattr(
+        mcp.Server,
+        "_progress_offloaded",
+        lambda self, msg: (handed_over.append(msg), real(self, msg)),
+    )
 
     def busy(srv, msg, send, n):
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"content": [], "isError": True}})
@@ -616,5 +626,4 @@ def test_a_refused_offload_does_not_announce_a_worker(repo, monkeypatch):
     ci = _call(1, "off", name="ddflow_ci", arguments={"action": "run", "command": "true"})
     out = _Output()
     mcp.serve(repo, stdin=io.StringIO(json.dumps(ci) + "\n"), stdout=out, offload=True)
-    messages = [b["params"].get("message", "") for b in _beats(out.frames(), "off")]
-    assert "worker started" not in messages
+    assert handed_over == [], "the parent keeps the beats when no worker took the call"

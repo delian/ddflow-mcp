@@ -156,6 +156,9 @@ class Server(_Handlers):
     def _progress_observe(self, msg: dict[str, Any]) -> None:
         self._progress_calls.observe(msg)
 
+    def _progress_offloading(self, msg: dict[str, Any]) -> None:
+        self._progress_calls.offloading(msg)
+
     def _progress_offloaded(self, msg: dict[str, Any]) -> None:
         self._progress_calls.offloaded(msg)
 

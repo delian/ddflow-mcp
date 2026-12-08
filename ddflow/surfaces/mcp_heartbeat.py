@@ -215,11 +215,16 @@ class ProgressCalls:
             known[0].cancel()
             known[1].cancel()
 
+    def offloading(self, msg: dict[str, Any]) -> None:
+        """One beat BEFORE the worker starts, so no gap and nothing out of order behind it."""
+        known = self.calls.get(self.key(msg.get("id")))
+        if known is not None:
+            known[0]("handing the call to a worker")
+
     def offloaded(self, msg: dict[str, Any]) -> None:
         """The worker owns periodic beats now; the parent retains only its relay counter."""
         known = self.calls.get(self.key(msg.get("id")))
         if known is not None:
-            known[0]("worker started")  # the worker's first interval starts now: no silent gap
             known[1].stop()
 
     def relay(self, msg: dict[str, Any], frame: dict[str, Any]) -> dict[str, Any] | None:
