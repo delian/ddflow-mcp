@@ -267,6 +267,21 @@ def test_a_malformed_or_empty_archive_is_refused_cleanly(tmp_path):
         assert _shards(tmp_path) == before
 
 
+def test_an_archive_cut_short_of_its_recorded_entries_is_refused(tmp_path):
+    log = _log(tmp_path, 2500, 2)
+    out = C.apply(log, older_than_s=-1e12, now=NOW)
+    archive = tmp_path / out["archive"]
+    lines = archive.read_text(encoding="utf-8").splitlines(keepends=True)
+    assert json.loads(lines[0])["entries"] == len(lines) - 1
+    assert out["dropped"] + out["summaries"] == len(lines) - 1
+    after = _shards(tmp_path)
+    for cut in (lines[:-1], [lines[0], *lines[2:]]):
+        archive.write_text("".join(cut), encoding="utf-8")
+        with pytest.raises(RuntimeError, match="entries"):
+            C.restore(log, archive)
+        assert _shards(tmp_path) == after
+
+
 def test_a_line_holding_a_unicode_line_separator_survives_apply_and_restore(tmp_path):
     _log(tmp_path, 1500, 3)
     shard = next((tmp_path / ".ddflow" / "events").glob("*.jsonl"))

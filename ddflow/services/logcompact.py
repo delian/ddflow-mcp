@@ -258,6 +258,8 @@ def apply(
             n += 1
             rel = f"{ARCHIVE_DIR}/{ARCHIVE_PREFIX}{stamp}-{n}.jsonl"
         entries, rewritten = _rewrites(lines, events, p, rel)
+        if not rewritten:  # the planned lines are gone (an equal-sized interleaved change)
+            return {"dropped": 0, "summaries": 0, "archive": ""}
         if _compacted_state(lines, rewritten) != lease_state(events):
             raise RuntimeError("rewritten shards would change lease state; nothing was written")
         header = {
@@ -266,6 +268,7 @@ def apply(
             "created": stamp,
             "seq": _next_seq(log.root / ARCHIVE_DIR),
             "older_than_s": older_than_s,
+            "entries": len(entries),  # `restore` refuses an archive cut short of these
             "lines_before": {n: len(v) for n, v in lines.items() if n in rewritten},
             # what each rewritten shard holds afterwards: `restore` refuses a shard that no
             # longer starts with it (a later compaction must be restored first)
@@ -280,7 +283,8 @@ def apply(
         fsio.atomic_write(archive, body)  # the archive is durable before any shard changes
         for name, keep in rewritten.items():
             fsio.atomic_write(log.dir / name, _encode(keep))
-        return {"dropped": p.dropped, "summaries": len(p.summarize), "archive": rel}
+        dropped = sum(1 for e in entries if "summary_id" not in e)
+        return {"dropped": dropped, "summaries": len(entries) - dropped, "archive": rel}
 
 
 def _runs_of(events: list[Event], p: Plan) -> dict[str, str]:
@@ -350,6 +354,8 @@ def _load_archive(archive: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         raise RuntimeError(f"{archive} is not a compaction archive")
     try:
         _check_entries(entries, _check_header(header))
+        if header.get("entries", len(entries)) != len(entries):
+            raise RuntimeError("the archive holds fewer or more entries than its header records")
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise RuntimeError(f"{archive} is not a well-formed compaction archive: {exc!r}") from exc
     return header, entries
