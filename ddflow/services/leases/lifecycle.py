@@ -113,7 +113,9 @@ def _quiet_and_kept(log: EventLog, lease: Lease) -> bool:
     cfg = Config.load(log.root)
     mine = log.clone_id(create=False)
     # The cap is judged on THIS lease's own TTL: the config's may have changed since it was granted.
-    window = min(local_window(cfg), int(lease.ttl_s) // 3) if lease.ttl_s else local_window(cfg)
+    window = local_window(cfg)
+    if lease.ttl_s and int(cfg.lease.renew_log_local_s) > 0:  # off: the pre-throttle window as is
+        window = min(window, int(lease.ttl_s) // 3)
     if not quiet_renewal(lease, now, window, mine):
         return False
     return _clock.note_live(log, lease.event, now)

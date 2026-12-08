@@ -130,6 +130,27 @@ def test_the_cap_follows_the_ttl_the_lease_was_granted_with(repo, monkeypatch):
     assert bare.live(clock["t"])  # at the 600 s window it would read expired on its 60 s TTL
 
 
+def test_turning_the_local_window_off_restores_the_pre_throttle_window_on_a_short_ttl(
+    repo, monkeypatch
+):
+    cfg = Config.load(repo)
+    cfg.lease.ttl_s = 60
+    cfg.lease.renew_log_local_s = 0
+    cfg.lease.heartbeat_s = 600
+    cfg.lease.grace_s = 600
+    cfg.lease.renew_log_min_s = 120
+    monkeypatch.setattr(Config, "load", classmethod(lambda cls, *_a, **_k: cfg))
+    log = EventLog(repo, "holder")
+    clock = {"t": T0}
+    monkeypatch.setattr(_time, "time", lambda: clock["t"])
+    log.append("task.added", "T1", {"title": "t", "globs": ["a.py"]})
+    L.acquire(log, cfg, "T1", holder="holder")
+    for _ in range(30):
+        clock["t"] += 5  # 150 s: a 60 s TTL's third would write ~7, the 120 s window 1
+        assert L.renew(log, "T1", "holder")
+    assert _renewals(log) <= 2
+
+
 def test_a_kept_heartbeat_after_a_lane_end_is_a_newer_epoch():
     """last written beat < lane.ended < kept (local) beat: the lane is not proven ended."""
     from types import SimpleNamespace
