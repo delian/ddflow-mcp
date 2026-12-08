@@ -144,6 +144,13 @@ def refusals(heads: Sequence[Headroom]) -> list[str]:
     for h in heads:
         if h.need > h.limit:
             out.append(f"pool {h.pool} needs {h.need} slot(s) but has {h.limit}")
+        elif h.external and h.limit - h.external < h.need:
+            out.append(  # static declaration: waiting cannot free what the config reserves
+                f"pool {h.pool}: {h.external} of {h.limit} slots are declared as consumers ddflow "
+                f"did not start ([lanes.external_consumers], keyed by route name), leaving "
+                f"{max(0, h.limit - h.external)} for ddflow but {h.need} needed; lower that "
+                "declaration or raise [lanes] endpoint_slots (or the route's concurrency)"
+            )
         elif not h.fits:
             out.append(
                 f"pool {h.pool} full: {h.busy} of {h.limit} slots busy, {h.need} needed; "

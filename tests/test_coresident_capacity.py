@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ddflow.config import Config
+from ddflow.config import Config, InvalidValue
 from ddflow.services import slots as S
 from ddflow.services.lanes import capacity as C
 from ddflow.services.lanes.endpoint import Endpoint
@@ -16,14 +16,22 @@ def ep() -> Endpoint:
     return Endpoint("lan-kimi", "http://HOST:8000/v1", "m", concurrency=None)
 
 
-def test_external_consumer_fills_the_only_slot_and_refusal_names_holder() -> None:
+def test_external_consumer_fills_the_only_slot_and_refusal_says_waiting_cannot_help() -> None:
     pools = C.pools_for(ep(), 1, {}, external={"lan-kimi": 1})
-    heads = C.view(pools, {})
-    msg = C.refusals(heads)[0]
-    assert "1 of 1 slots busy" in msg
-    assert "consumers ddflow did not start" in msg
-    assert "[lanes.external_consumers]" in msg
-    assert "wait" in msg and "endpoint_slots" in msg
+    msg = C.refusals(C.view(pools, {}))[0]
+    assert "1 of 1 slots are declared as consumers ddflow did not start" in msg
+    assert "[lanes.external_consumers]" in msg and "route name" in msg
+    assert "lower that declaration or raise [lanes] endpoint_slots" in msg
+    assert "wait" not in msg  # a static declaration does not end
+
+
+def test_external_plus_busy_lane_refusal_names_both_holders() -> None:
+    pools = C.pools_for(Endpoint("r", "http://H/v1", "m", concurrency=2), 1, {}, external={"r": 1})
+    msg = C.refusals(C.view(pools, {"ep-r": 1}))[0]
+    assert "2 of 2 slots busy" in msg
+    assert "1 held by ddflow lanes on this host" in msg
+    assert "1 by consumers ddflow did not start" in msg
+    assert "wait for one to end" in msg and "endpoint_slots" in msg
 
 
 def test_ddflow_lane_holder_is_named_too() -> None:
@@ -56,8 +64,11 @@ def test_no_declaration_is_unchanged(tmp_path: Path) -> None:
 
 
 def test_config_knob_validates() -> None:
-    cfg = Config()
-    assert cfg.lanes.external_consumers == {}
+    assert Config().lanes.external_consumers == {}
+    Config.check({"lanes": {"external_consumers": {"lan-kimi": 1}}}, layer="local")
+    for bad in ({"r": -1}, {"r": "1"}, {"r": True}, [1]):
+        with pytest.raises(InvalidValue):
+            Config.check({"lanes": {"external_consumers": bad}}, layer="local")
 
 
 def test_resource_pool_refusal_does_not_advise_endpoint_slots() -> None:

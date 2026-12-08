@@ -41,5 +41,15 @@ to end, or raise [lanes] endpoint_slots (or the route's concurrency) if the endp
 Slot files are host-wide (`$XDG_STATE_HOME/ddflow/lane-slots`), so lanes of other projects
 on the host are counted under "ddflow lanes on this host".
 
+Key it by the **route name** (`lan-kimi`), not the pool name shown in a refusal. The slot files
+are host-wide but a declaration is config: set it in the user (host) layer so every project
+on the host sees it; a project that does not see the declaration flocks the slot the user's
+agent uses. When the declaration alone leaves too few slots, the refusal says waiting cannot
+help and to lower the declaration or raise the limit.
+
+Layers: this is service-layer logic (`services/lanes/capacity.py`, pure view plus the existing
+`services/slots.py` flock port, no second slot implementation); the knob is a config section
+read at the call sites (`api/` launch, pull and spawn run). No new port, no I/O added.
+
 Not done here: observing undeclared consumers by process or connection scan. The count is
 declared by the user; an undeclared session is still unseen by the slot probe.
