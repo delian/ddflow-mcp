@@ -55,7 +55,7 @@ class _ObservedLines(Iterable[str]):
                     self.pulled += 1
                     try:
                         msg = json.loads(raw)
-                    except (json.JSONDecodeError, TypeError, AttributeError):
+                    except (ValueError, RecursionError, TypeError, AttributeError):
                         msg = None
                     if isinstance(msg, dict):
                         try:
@@ -88,7 +88,7 @@ class _ObservedLines(Iterable[str]):
         A source without an `idle` probe is never reported idle (only a real stdio session is)."""
         upstream = getattr(self.source, "idle", None)
         before = self.pulled
-        if upstream is None or before != self.yielded or not self.queue.empty():
+        if upstream is None or before != self.yielded:
             return False
         return bool(upstream()) and self.pulled == before == self.yielded
 

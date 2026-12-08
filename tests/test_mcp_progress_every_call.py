@@ -298,11 +298,15 @@ def test_unavailable_notification_delivery_does_not_change_the_tool_result(repo,
     )
     srv = mcp.Server(repo, called_from=repo)
 
+    attempts = []
+
     def unavailable(frame):
+        attempts.append(frame)
         raise OSError("client stream closed")
 
     srv.notify = unavailable
     reply = srv.handle(_call(1, "closed"))
+    assert attempts, "delivery was attempted and refused, which is what this test is about"
     assert reply["id"] == 1
     assert "error" not in reply
     assert not reply["result"].get("isError")
@@ -382,6 +386,7 @@ def test_idle_is_false_while_the_reader_carries_a_line(repo):
     assert lines.idle() is False, "a pulled but unqueued request is not drained input"
     gate.set()
     assert next(iter(lines)).startswith("{")
+    assert lines.idle() is True, "once delivered and the descriptor is drained it is idle"
 
 
 def test_a_cancel_of_a_call_still_queued_behind_a_slow_one_is_kept(repo):
@@ -392,4 +397,19 @@ def test_a_cancel_of_a_call_still_queued_behind_a_slow_one_is_kept(repo):
     srv._progress_observe(queued)  # the reader sees it long before the handler does
     srv._progress_observe({"method": "notifications/cancelled", "params": {"requestId": 7}})
     assert calls.begin(queued, running=True) is False, "the abandoned call is not executed"
+    assert srv.handle(queued) is None, "the handler answers nothing for a cancelled call"
     calls.close()
+
+
+@pytest.mark.parametrize("exc", [RecursionError, UnicodeDecodeError])
+def test_a_line_json_cannot_parse_is_still_delivered_to_the_handler(repo, monkeypatch, exc):
+    from ddflow.surfaces.mcp import _serve
+
+    def boom(raw):
+        if exc is UnicodeDecodeError:
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "bad")
+        raise RecursionError("too deep")
+
+    monkeypatch.setattr(_serve.json, "loads", boom)
+    lines = _serve._ObservedLines(["{}\n"], lambda msg: None, 4)
+    assert list(lines) == ["{}\n"], "the reader never stops on a line it cannot observe"
