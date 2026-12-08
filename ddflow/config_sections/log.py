@@ -22,6 +22,11 @@ class LogConfig:
         200_000,
         doc="Memory ceiling for reuse_parsed, in events, across every log the process has read. Measured over a full load: ~2.5 KB per parsed event on a real project log (339 MB traced, ~380 MB of RSS for 137,407 events) and ~1.5 KB on a synthetic one, so the 200,000 default holds about 300 to 500 MB in a long-lived MCP server, depending on how much gate evidence the events carry. Above the ceiling the cache is not used and reads cost what they always did — graceful, not a failure. A project big enough to hit this wants an on-disk state snapshot rather than a bigger process.",
     )
+    lock_wait_notice_s: int = knob(
+        5,
+        doc="A command that has waited this many seconds for the events append lock says so once on stderr, naming the holder (pid and command) and how long it will keep waiting, instead of pausing silently: on a loaded host a write can queue behind other lanes for minutes. 0 stays silent. The wait itself is bounded by `[lease] acquire_timeout_s`.",
+        check=int_at_least(0),
+    )
     redact_builtin_shapes: bool = knob(
         True,
         doc="Also apply ddflow's built-in credential shapes (`core/secret_shapes.py`: Google/Gemini, Anthropic, OpenAI, xAI, Groq, GitHub, AWS, Slack, Stripe, Hugging Face, npm keys and a `key = <long value>` assignment) to every text written to the committed log, whatever `[session] redact_patterns` says. Setting redact_patterns replaces its own defaults, so without this a project that tunes the list loses these; turn this off only if the shapes mask text you must keep byte for byte.",

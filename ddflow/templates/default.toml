@@ -510,6 +510,7 @@ http_routes = []
 stream_rules_dir = ".ddflow/streams.d"
 auth = {}
 endpoint_slots = 1
+external_consumers = {}
 slot_wait_s = 600
 release_mode = "flag"
 release_max = 4
@@ -595,6 +596,7 @@ review_reuse = "off"
 [log]
 reuse_parsed = true
 max_cached_events = 200000
+lock_wait_notice_s = 5
 redact_builtin_shapes = true
 commit_events = true
 commit_events_at = ["merge", "complete", "release", "stop"]
@@ -661,6 +663,8 @@ brief_items = 12
 
 [merge]
 require_gates = "warn"
+stale_gate_evidence = "refuse"
+fresh_gates = ["ci", "unit_tests"]
 stale_pins = "warn"
 when_main_red = "promiscuous"
 
@@ -928,6 +932,8 @@ env_vars = []
 
 [review]
 max_rounds = 2
+partial_min_share = 0.5
+retry_unreviewed = true
 settle_all_refuted = true
 on_exceed = "refuse"
 converge_floor = "HIGH"

@@ -1,0 +1,65 @@
+# Coresident agents: a user-run session and ddflow lanes on one host
+
+A person may run an agent session of a harness (kilo, opencode, codex, claude, gemini,
+hermes, ...) by hand while ddflow starts lanes of the same harness on the same host. The
+envelope below is generic: it names no harness. Parent task: `HYB-coresident-user-agent`;
+each point is a child task.
+
+| # | Point | Child | State |
+|---|-------|-------|-------|
+| 1 | Capacity: slots count every consumer | `HYB-co-capacity` | this page, below |
+| 2 | Plugin and hook scope: a user-run session is a user | `HYB-co-hook-scope` | open |
+| 3 | Visibility: user-run sessions as read-only external rows | `HYB-co-visibility` | open |
+| 4 | Isolation: lane HOME vs the user's HOME | `HYB-co-isolation` | open |
+| 5, 6 | Lease arbitration, the user's own approvals | `HYB-co-ownership-approvals` | needs `CM-controller-registry` |
+
+## 1. Capacity
+
+An endpoint (route) has slots: the route's `concurrency` fact, else `[schedule] resources`,
+else `[lanes] endpoint_slots`. A ddflow lane holds one flock slot for its lifetime
+(`services/lanes/capacity.py`). A session ddflow did not start holds no flock, so it was
+invisible: a user-run Kilo agent on the same endpoint made ddflow launch a lane that
+overran it, or the other way round refused with a bare `pool ep-lan-kimi full`.
+
+Declare such consumers per route:
+
+```toml
+[lanes.external_consumers]
+lan-kimi = 1     # my own kilo agent uses one slot of lan-kimi
+```
+
+They count against the pool like a lane: the scheduler sees less headroom, and a launch only
+flocks `limit - declared` slots, so ddflow never plans or takes the slot the user's agent
+uses. When a ddflow lane holds a slot too (2 slots, 1 declared), the refusal names both holders
+and the way out:
+
+```
+pool ep-lan-kimi full: 2 of 2 slots busy, 1 needed; 1 held by ddflow lanes on this host,
+1 by consumers ddflow did not start ([lanes.external_consumers] declares them); wait for one
+to end, or raise [lanes] endpoint_slots (or the route's concurrency) if the endpoint serves more
+```
+
+When the declaration alone fills the pool (1 slot, 1 declared) waiting cannot help, and the
+refusal says to lower the declaration or raise the limit instead:
+
+```
+pool ep-lan-kimi: 1 of 1 slots are declared as consumers ddflow did not start
+([lanes.external_consumers], keyed by route name), leaving 0 for ddflow but 1 needed; lower
+that declaration or raise [lanes] endpoint_slots (or the route's concurrency)
+```
+
+Slot files are host-wide (`$XDG_STATE_HOME/ddflow/lane-slots`), so lanes of other projects
+on the host are counted under "ddflow lanes on this host".
+
+Key it by the **route name** (`lan-kimi`), not the pool name shown in a refusal. The slot files
+are host-wide but a declaration is config: set it in the user (host) layer so every project
+on the host sees it; a project that does not see the declaration flocks the slot the user's
+agent uses. When the declaration alone leaves too few slots, the refusal says waiting cannot
+help and to lower the declaration or raise the limit.
+
+Layers: this is service-layer logic (`services/lanes/capacity.py`, pure view plus the existing
+`services/slots.py` flock port, no second slot implementation); the knob is a config section
+read at the call sites (`api/` launch, pull and spawn run). No new port, no I/O added.
+
+Not done here: observing undeclared consumers by process or connection scan. The count is
+declared by the user; an undeclared session is still unseen by the slot probe.
