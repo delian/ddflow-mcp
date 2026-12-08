@@ -28,6 +28,7 @@ from ...services.cleanup import dispose_tree, stands_in
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
+from ...services.gates import stale_head as SH
 from ...services.gates.evidence import _is_ancestor, head_of, normal_fingerprint
 from ...services.pins import pin_files
 from ...services.pins import regenerate as regenerate_pins
@@ -186,6 +187,20 @@ def _gate_blockers(repo: Path, cfg, st, item: str) -> str:
     """The first failed-gate blocker that stops ``item`` landing, or ""."""
     found = GO.failed_review_blockers(st, cfg, item, G.load_gates(repo, cfg))
     return (found or OC.failed_ci_blockers(st, cfg, item) or [""])[0]
+
+
+def _stale_gate_refusal(repo: Path, cfg, st, item: str, wt: W.Worktree) -> O.Outcome | None:
+    """`[merge].stale_gate_evidence = refuse` (Bd6e420f545): the refusal for a `fresh_gates`
+    outcome recorded at another head than the branch about to land (``wt.branch``, the one
+    `_what_to_land` resolved, so a branch inferred from the caller's tree counts too), or None."""
+    if cfg.merge.stale_gate_evidence != "refuse":
+        return None
+    found = SH.stale_gate_blockers(repo, cfg, st, item, wt.branch, wt.base)
+    if not found:
+        return None
+    return O.refused(
+        "worktree.merged", f"cannot merge {item}: {found[0]}", id=item, sha="", dirty=[]
+    )
 
 
 def _landing_refusal(
