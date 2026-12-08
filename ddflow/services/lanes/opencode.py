@@ -183,7 +183,7 @@ def mcp_entry(
     command: list[str] | None = None,
     *,
     worktree: Path | None = None,
-    harness: str = "opencode",
+    harness: str = BINARIES[0],  # the reference binary: the descriptor id is read, not retyped
     mcp: Any = None,
 ) -> dict[str, Any]:
     """The lane's ddflow MCP server in the opencode shape, with the lane's own identity.
