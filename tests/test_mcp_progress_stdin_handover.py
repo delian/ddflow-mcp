@@ -104,3 +104,12 @@ def test_a_descriptor_select_cannot_handle_is_still_waited_on_outside_the_lock(m
     finally:
         os.close(r)
         os.close(w)
+
+
+def test_a_negative_wait_returns_at_once_instead_of_blocking():
+    r, w = os.pipe()
+    try:
+        assert StdinLines(r)._readable(-0.5) is False, "nothing to read, and it did not block"
+    finally:
+        os.close(r)
+        os.close(w)

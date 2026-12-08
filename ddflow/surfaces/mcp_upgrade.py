@@ -215,6 +215,8 @@ class StdinLines:
     def _readable(self, timeout: float | None) -> bool:
         """Wait up to `timeout` (None: forever) for input. `poll` has no FD_SETSIZE limit, so a
         descriptor past 1023 is waited on outside the lock like any other."""
+        if timeout is not None:
+            timeout = max(timeout, 0.0)  # a negative value would mean "forever" to poll
         if hasattr(select, "poll"):
             poller = select.poll()
             poller.register(self.fd, select.POLLIN | select.POLLHUP)
