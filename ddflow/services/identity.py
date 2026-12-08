@@ -118,7 +118,13 @@ def with_credential(proof: Credential) -> Iterator[None]:
         _PROOF_REQUIRED.reset(demand)
 
 
-def resolve(root: Path | str, cfg: Config | None = None, declared: str = "") -> AgentId:
+def resolve(
+    root: Path | str,
+    cfg: Config | None = None,
+    declared: str = "",
+    *,
+    state: State | None = None,
+) -> AgentId:
     """The identity a write will carry, and WHICH LAYER produced it.
 
     A verified token comes first and answers its own name: it is proof, the rest are claims.
@@ -144,7 +150,7 @@ def resolve(root: Path | str, cfg: Config | None = None, declared: str = "") -> 
     """
     if (proof := _CREDENTIAL.get()) is not None:
         return AgentId(proof.name, "token")  # a proof outranks every declaration, `as_agent` too
-    return _aliased(root, cfg, _named(root, cfg, declared))
+    return _aliased(root, cfg, _named(root, cfg, declared), state)
 
 
 def _named(root: Path | str, cfg: Config | None, declared: str) -> AgentId:
@@ -161,18 +167,36 @@ def _named(root: Path | str, cfg: Config | None, declared: str) -> AgentId:
     return AgentId(default_agent_id(root), "derived")
 
 
-def _aliased(root: Path | str, cfg: Config | None, who: AgentId) -> AgentId:
+#: Whether this CLI invocation resolves the lane-tree rule. Every invocation sets it (`Ctx`), so
+#: nothing leaks from one in-process command to the next. A command that ENDS the caller's own
+#: hold (`stop`, `pause`, `release`) turns it off: standing in a lane's tree must not make the
+#: caller that lane (B900f0b671b). The layer stays `derived`, so `not_the_claimer` still applies.
+_TREE_RULE: ContextVar[bool] = ContextVar("ddflow_tree_identity_rule", default=True)
+
+
+def allow_tree_identity(allowed: bool) -> None:
+    """Decide, for the rest of this CLI invocation, whether the lane-tree rule applies."""
+    _TREE_RULE.set(allowed)
+
+
+def _aliased(
+    root: Path | str, cfg: Config | None, who: AgentId, state: State | None = None
+) -> AgentId:
     """A name the holder of a live lease declared as its alias acts as that holder
-    (`identity_alias`); the identity only, never `agent_marker`."""
+    (`identity_alias`); the identity only, never `agent_marker`. ``state`` is the State the
+    caller has folded already: the tree-derived name reads its leases instead of folding the log
+    a second time (Be23b4ac523, B392062475c)."""
     grace = getattr(getattr(cfg, "lease", None), "grace_s", 0) if cfg is not None else 0
     holder = alias_of(root, who.id, grace_s=grace, log_cfg=getattr(cfg, "log", None))
     if holder:
         return AgentId(holder, "alias")
-    if who.source != "derived" or cfg is None:
+    if who.source != "derived" or cfg is None or not _TREE_RULE.get():
         return who
     repo = cfg.root or Path(root)
-    events = EventLog(repo, "tree-identity", log_cfg=getattr(cfg, "log", None)).read_all()
-    st = fold(events, strict=False)
+    if state is None:
+        events = EventLog(repo, "tree-identity", log_cfg=getattr(cfg, "log", None)).read_all()
+        state = fold(events, strict=False)
+    st = state
     live = st.active_leases(CLOCK.wall(), grace)
     here = PATHS.calling_dir()
     mine = Path(root).resolve()
@@ -352,11 +376,13 @@ def open_log(
     *,
     lock_timeout_s: float | None = None,
     bind_cfg: bool = False,
+    state: State | None = None,
 ) -> tuple[EventLog, AgentId]:
     """Resolve the identity and open the log as that agent; also returns the answer. ``bind_cfg`` also writes the
     answer back into ``cfg`` (see :func:`bind`); ``lock_timeout_s`` defaults to
-    ``[lease].acquire_timeout_s`` (a hook passes a shorter wait)."""
-    who = resolve(root, cfg, declared)
+    ``[lease].acquire_timeout_s`` (a hook passes a shorter wait). ``state`` is a State the caller
+    folded already, which a tree-derived identity reads its leases from (see `_aliased`)."""
+    who = resolve(root, cfg, declared, state=state)
     if bind_cfg:
         bind(cfg, who)
     log = EventLog(

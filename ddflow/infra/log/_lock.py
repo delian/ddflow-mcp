@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .. import fsio
+from ._ticket import fair_lock, holder_text, queue_text
 
 #: Transaction depth per (pid, thread, lock path), NOT per EventLog instance.
 #: `fcntl.flock` is per-open-file-description, so a second `os.open` of the same file
@@ -79,6 +80,19 @@ def _holder_note(path: Path) -> str:
         if scans >= _HOLDER_SCANS_MAX or time.monotonic() >= deadline:
             return f" Holder unknown (not in /proc/locks after {scans} scans in {time.monotonic() - t0:.1f}s)."
         time.sleep(0.01)
+
+
+def _ticket_note(path: Path, held_by: str = "") -> str:
+    """` Holder: agent X, held 12s. N waiting in line.` from the holder's own note and the queue;
+    the note's pid and command are added when the kernel (`held_by`) did not name the holder."""
+    who = holder_text(path, full="Held by" not in held_by)
+    return (f" Holder: {who}." if who else "") + queue_text(path)
+
+
+def _who(path: Path) -> str:
+    """The holder sentence(s) for a wait notice or a timeout: the kernel's, then the holder's own."""
+    held_by = _holder_note(path)
+    return held_by + _ticket_note(path, held_by)
 
 
 def _still_locked(path: Path) -> bool:
@@ -178,20 +192,20 @@ def _flock(path: Path, timeout_s: float, notice_s: float = 5.0) -> Iterator[None
     def say(waited: float) -> None:
         sys.stderr.write(
             f"ddflow: waiting for the events lock ({waited:.0f}s so far, gives up after "
-            f"{timeout_s:.0f}s).{_holder_note(path)}\n"
+            f"{timeout_s:.0f}s).{_who(path)}\n"
         )
         sys.stderr.flush()
 
     with contextlib.ExitStack() as held:
         try:  # only the acquisition: a timeout raised inside the block is not ours
             held.enter_context(
-                fsio.file_lock(path, timeout_s, poll_s=0.02, on_wait=say, notice_s=notice_s)
+                fair_lock(path, timeout_s, poll_s=0.02, on_wait=say, notice_s=notice_s)
             )
         except fsio.LockTimeout:
             raise AppendLockTimeout(
                 f"could not acquire {path} within {timeout_s}s "
                 f"(waited {time.monotonic() - started:.1f}s, this is pid {os.getpid()})."
-                f"{_holder_note(path)} Another agent may be wedged, or the machine is "
+                f"{_who(path)} Another agent may be wedged, or the machine is "
                 f"overloaded -- check `ddflow doctor`"
             ) from None
         yield
