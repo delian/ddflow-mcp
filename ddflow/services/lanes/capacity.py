@@ -156,6 +156,7 @@ def refusals(heads: Sequence[Headroom]) -> list[str]:
                 f"did not start ([lanes.external_consumers], keyed by route name), leaving "
                 f"{max(0, h.limit - h.external)} for ddflow but {h.need} needed; lower that "
                 "declaration or raise [lanes] endpoint_slots (or the route's concurrency)"
+                + (f"; also held by ddflow lanes on this host: {h.flocked}" if h.flocked else "")
             )
         elif not h.fits:
             out.append(

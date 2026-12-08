@@ -82,3 +82,9 @@ def test_holders_keep_real_lanes_when_the_declaration_fills_the_pool() -> None:
     heads = C.view(C.pools_for(ep(), 1, {}, external={"lan-kimi": 1}), {"ep-lan-kimi": 1})
     assert heads[0].flocked == 1
     assert "1 held by ddflow lanes" in C._holders(heads[0])
+
+
+def test_structural_refusal_still_names_a_running_lane() -> None:
+    heads = C.view(C.pools_for(ep(), 1, {}, external={"lan-kimi": 1}), {"ep-lan-kimi": 1})
+    msg = C.refusals(heads)[0]
+    assert "lower that declaration" in msg and "held by ddflow lanes on this host: 1" in msg
