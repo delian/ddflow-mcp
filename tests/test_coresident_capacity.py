@@ -100,3 +100,14 @@ def test_spawn_remedy_follows_the_reason() -> None:
         out = SR._route(SimpleNamespace(key_missing="", endpoint_refusals=tuple(why)))  # type: ignore[arg-type]
         assert len(out) == 1
         assert ("wait for the holder" in out[0].next) is want_wait, out[0]
+
+
+def test_spawn_remedies_name_the_route_concurrency_too() -> None:
+    from ddflow.services.spawn import run as SR
+
+    for why in (
+        C.refusals(C.view(C.pools_for(ep(), 1, {}, external={"lan-kimi": 1}), {})),
+        C.refusals(C.view(C.pools_for(ep(), 1, {}), {"ep-lan-kimi": 1})),
+    ):
+        out = SR._route(SimpleNamespace(key_missing="", endpoint_refusals=tuple(why)))  # type: ignore[arg-type]
+        assert "concurrency" in out[0].next

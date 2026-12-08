@@ -184,9 +184,9 @@ def _route(inp: Inputs) -> list[Refusal]:
             "endpoint_slots",
             f"endpoint slot: {why}",
             # a static declaration never ends: waiting cannot help (capacity.STRUCTURAL)
-            "lower [lanes.external_consumers] or raise [lanes] endpoint_slots"
+            "lower [lanes.external_consumers], or raise [lanes] endpoint_slots (or the route's concurrency)"
             if STRUCTURAL in why
-            else "wait for the holder named above to end, or raise [lanes] endpoint_slots",
+            else "wait for the holder named above to end, or raise [lanes] endpoint_slots (or the route's concurrency)",
         )
         for why in inp.endpoint_refusals
     ]
