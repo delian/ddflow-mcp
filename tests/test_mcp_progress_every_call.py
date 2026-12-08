@@ -698,3 +698,31 @@ def test_cancel_returns_only_after_a_frame_already_in_flight_has_been_delivered(
     sender("after")
     thread.join(2)
     assert len(delivered) == 1, "nothing is delivered after cancel returned"
+
+
+def test_a_token_freed_by_a_cancel_is_usable_again_and_two_cancels_silence_both(repo):
+    srv = mcp.Server(repo, called_from=repo)
+    sent: list[dict] = []
+    srv.notify = sent.append
+    calls = srv._progress_calls
+    assert calls.begin(_call(1, "t"), running=False)
+    calls.cancel(1)
+    assert calls.begin(_call(2, "t"), running=False)
+    before = len(_beats(sent, "t"))
+    srv._progress(_call(2, "t")["params"])("fresh sender for the new call")
+    assert len(_beats(sent, "t")) == before + 1, "a cancelled call's dead sender is not reused"
+    calls.close()
+
+    both = mcp.Server(repo, called_from=repo)
+    seen: list[dict] = []
+    both.notify = seen.append
+    pc = both._progress_calls
+    first, second = _call(1, "u"), _call(2, "u")
+    assert pc.begin(first, running=False) and pc.begin(second, running=False)
+    sender = both._progress(first["params"])
+    pc.cancel(1)
+    pc.cancel(2)
+    mark = len(seen)
+    sender("after both cancels")
+    assert len(seen) == mark, "when every sharer is cancelled the sender is silent"
+    pc.close()

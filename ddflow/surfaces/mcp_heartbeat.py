@@ -216,10 +216,14 @@ class ProgressCalls:
                 self.cancelled.add(key)
             known = self.calls.get(key)
             shared = known is not None and any(
-                other[0] is known[0] for k, other in self.calls.items() if k != key
+                other[0] is known[0] and k not in self.cancelled
+                for k, other in self.calls.items()
+                if k != key
             )
+            if known is not None and not shared and self.says.get(known[0].token) is known[0]:
+                self.says.pop(known[0].token, None)  # a later call with this token starts fresh
         if known is not None:
-            if not shared:  # a sender two active requests share must keep serving the other
+            if not shared:  # a sender another ACTIVE request shares must keep serving it
                 known[0].cancel()
             known[1].cancel()
 
