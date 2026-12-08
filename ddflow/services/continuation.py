@@ -137,6 +137,9 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
         if cfg.continuation.user_mode != "inherit":  # the on phrase also releases a user session
             note = (
                 f"continuation for this session is on (mode {now}, `user_mode` no longer applies)"
+                if now != "off"
+                else "continuation stays off here: the project's own mode is off, so the on phrase "
+                "only releases this session from `user_mode`"
             )
     offers = {} if said == on_p and said != off_p else st.offers  # the on phrase unparks too
     final = st.final and said != on_p  # the on phrase also lets a lane with a blocker be told again

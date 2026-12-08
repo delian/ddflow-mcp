@@ -94,3 +94,13 @@ def test_the_on_phrase_with_inherit_follows_the_configuration_as_before(tmp_path
     CS.on_prompt(tmp_path, cfg, "h-ses_y", "continue off")
     CS.on_prompt(tmp_path, cfg, "h-ses_y", "continue on")
     assert CS.load_state(tmp_path, "h-ses_y").mode == ""
+
+
+def test_the_on_phrase_note_does_not_claim_on_when_the_project_is_off(tmp_path) -> None:
+    from ddflow.services import continuation as CS
+
+    cfg = Config()
+    cfg.continuation.user_mode = "auto"
+    cfg.continuation.mode = "off"
+    note = CS.on_prompt(tmp_path, cfg, "h-ses_z", "continue on")
+    assert "stays off" in note and "is on" not in note
