@@ -111,3 +111,17 @@ def test_spawn_remedies_name_the_route_concurrency_too() -> None:
     ):
         out = SR._route(SimpleNamespace(key_missing="", endpoint_refusals=tuple(why)))  # type: ignore[arg-type]
         assert "concurrency" in out[0].next
+
+
+def test_resource_pool_named_ep_still_gets_the_resource_hint() -> None:
+    pools = C.pools_for(ep(), 1, {"ep-gpu": 1}, ["ep-gpu:1"])
+    gpu = next(p for p in pools if p.name == "ep-gpu")
+    assert not gpu.endpoint
+    msg = C.refusals(C.view((gpu,), {"ep-gpu": 1}))[0]
+    assert "endpoint_slots" not in msg and "[schedule] resources" in msg
+
+
+def test_busy_figure_matches_the_holders_it_lists() -> None:
+    pools = C.pools_for(ep(), 1, {})
+    msg = C.refusals(C.view(pools, {"ep-lan-kimi": 3}))[0]
+    assert "3 of 1 slots busy" in msg and "3 held by ddflow lanes" in msg

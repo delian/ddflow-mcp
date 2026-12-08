@@ -53,6 +53,9 @@ class Pool:
     limit: int
     need: int = 1  #: slots one lane holds of this pool
     external: int = 0  #: slots held by consumers ddflow did not start (declared, never flocked)
+    endpoint: bool = (
+        False  #: an endpoint route's pool (its limit is route concurrency or endpoint_slots)
+    )
 
     @property
     def usable(self) -> int:
@@ -68,6 +71,7 @@ class Headroom:
     need: int = 1
     external: int = 0  #: of ``busy``, the share held by consumers ddflow did not start
     flocked: int = 0  #: flock slots held by ddflow lanes (before the clamp to ``limit``)
+    endpoint: bool = False
 
     @property
     def free(self) -> int:
@@ -117,7 +121,7 @@ def pools_for(
     # declared by route name or by pool name; never more than the limit
     declared = int(ext.get(ep.route, ext.get(own, 0)))
     cap = max(1, int(limit))
-    pools = {own: Pool(own, cap, 1, max(0, min(declared, cap)))}
+    pools = {own: Pool(own, cap, 1, max(0, min(declared, cap)), True)}
     for name, need in parse_resources(list(resources)).items():
         pools[name] = Pool(name, max(1, int(caps.get(name, 1))), need)
     return tuple(pools[k] for k in sorted(pools))
@@ -134,6 +138,7 @@ def view(pools: Sequence[Pool], busy: Mapping[str, int]) -> tuple[Headroom, ...]
             p.need,
             p.external,
             busy.get(p.name, 0),
+            p.endpoint,
         )
         for p in pools
     )
@@ -164,7 +169,7 @@ def refusals(heads: Sequence[Headroom]) -> list[str]:
             )
         elif not h.fits:
             out.append(
-                f"pool {h.pool} full: {h.busy} of {h.limit} slots busy, {h.need} needed; "
+                f"pool {h.pool} full: {h.flocked + h.external} of {h.limit} slots busy, {h.need} needed; "
                 f"{_holders(h)}; wait for one to end{_raise_hint(h)}"
             )
     return out
@@ -172,7 +177,7 @@ def refusals(heads: Sequence[Headroom]) -> list[str]:
 
 def _raise_hint(h: Headroom) -> str:
     """The way to more room: endpoint pools only (a resource pool's capacity is `[schedule] resources`)."""
-    if h.pool.startswith("ep-"):
+    if h.endpoint:
         return ", or raise [lanes] endpoint_slots (or the route's concurrency) if the endpoint serves more"
     return f", or raise its capacity in [schedule] resources ({h.pool})"
 
