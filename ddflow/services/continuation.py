@@ -116,6 +116,29 @@ def _norm(text: str) -> str:
     return (text or "").strip().lower().rstrip(".!").strip()
 
 
+def _on_note(user_mode: str, now: str) -> str:
+    """What the on phrase says it did. ``now`` is the project/harness mode a session returns to."""
+    note = f"continuation for this session follows the configuration again (mode {now})"
+    if user_mode in ("auto", "ask"):  # `user_mode` still decides a user-run session's stops
+        note += f"; a user-run session follows `user_mode` ({user_mode}) instead"
+    if user_mode in RELEASABLE:  # the on phrase also releases a user session
+        note = (
+            f"continuation for this session is on (mode {now}; a user-run session is released from "
+            "`user_mode`, a ddflow lane never read it)"
+            if now != "off"
+            else "continuation stays off here: the configured mode (project or harness) is off, "
+            "so the on phrase only releases this session from `user_mode`"
+        )
+    return note
+
+
+def _pinned_after(st: SessionState, *, off: bool, release: bool, user_mode: str) -> bool:
+    """The release flag after a prompt: the off phrase ends it, the on phrase sets it while
+    ``user_mode`` is one it releases a session from."""
+    pinned = st.pinned and not off
+    return True if release and user_mode in RELEASABLE else pinned
+
+
 def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "") -> str:
     """The operator spoke: the consecutive count starts again, and a prompt that IS the session
     off (or on) phrase sets the session's mode. Returns what changed ("" when nothing did)."""
@@ -137,35 +160,24 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
         mode, note = "off", "continuation off for this session" + clash
     elif said == on_p:
         mode = ""
-        now = mode_for(cfg, harness, SessionState())
-        note = f"continuation for this session follows the configuration again (mode {now})"
-        if cfg.continuation.user_mode in ("auto", "ask"):
-            # `user_mode` still decides a user-run session's stops: say that, not the project mode
-            note += (
-                f"; a user-run session follows `user_mode` ({cfg.continuation.user_mode}) instead"
-            )
-        if cfg.continuation.user_mode in RELEASABLE:  # the on phrase also releases a user session
-            note = (
-                f"continuation for this session is on (mode {now}, `user_mode` no longer applies)"
-                if now != "off"
-                else "continuation stays off here: the configured mode (project or harness) is off, so the on phrase "
-                "only releases this session from `user_mode`"
-            )
+        note = _on_note(cfg.continuation.user_mode, mode_for(cfg, harness, SessionState()))
     offers = {} if said == on_p and said != off_p else st.offers  # the on phrase unparks too
     # the on phrase also lets a lane with a blocker be told again (a colliding phrase is the off
     # switch: it leaves the latch alone)
     final = st.final and not (said == on_p and said != off_p)
-    pinned = st.pinned and said != off_p  # the off phrase ends it: off always works
-    if said == on_p and said != off_p and cfg.continuation.user_mode in RELEASABLE:
-        pinned = True
-    if (
-        st.count
-        or mode != st.mode
-        or st.broken
-        or offers != st.offers
-        or final != st.final
-        or pinned != st.pinned
-    ):
+    on_only = said == on_p and said != off_p  # a colliding phrase is the off switch
+    pinned = _pinned_after(
+        st, off=said == off_p, release=on_only, user_mode=cfg.continuation.user_mode
+    )
+    changed = (st.count, mode, st.broken, offers, final, pinned) != (
+        0,
+        st.mode,
+        False,
+        st.offers,
+        st.final,
+        st.pinned,
+    )
+    if changed:
         save_state(
             repo,
             sid,

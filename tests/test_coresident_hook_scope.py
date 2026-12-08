@@ -82,9 +82,12 @@ def test_a_lane_that_heard_the_on_phrase_still_follows_a_later_project_off(tmp_p
     cfg.continuation.mode = "off"  # the project is turned off afterwards
     session = CS.load_state(tmp_path, "h-ses_lane")
     assert session.mode == ""  # nothing pinned in the mode: the lane follows the project
+    cfg.continuation.user_mode = "auto"  # a user session would now continue; a lane must not
     scoped = lane()
     scoped = type(scoped)(**{**scoped.__dict__, "mode": CS.mode_for(cfg, "", session)})
-    assert CC.decide(user_scoped(scoped, "off", session.pinned)).action == CC.STOP
+    assert CC.decide(user_scoped(scoped, "auto", session.pinned)).action == CC.STOP
+    plain = type(scoped)(**{**scoped.__dict__, "scope": ""})
+    assert CC.decide(user_scoped(plain, "auto", False)).action == CC.CONTINUE  # the user does
 
 
 def test_the_on_phrase_with_inherit_follows_the_configuration_as_before(tmp_path) -> None:
