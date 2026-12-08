@@ -303,7 +303,7 @@ def fair_lock(
 
     `on_wait(waited_s)` is called once when the wait has outlasted `notice_s` (as
     `fsio.file_lock` does), so the caller can say it is waiting; it never raises into the wait."""
-    clock = clock or CLOCK
+    clock = CLOCK if clock is None else clock
     queue = queue_dir(lock)
     deadline = clock.monotonic() + max(0.0, timeout_s)
     with contextlib.ExitStack() as stack:
