@@ -105,6 +105,9 @@ def test_a_reserved_variable_cannot_be_the_timeout_env():
         HR._validate_tool_timeout(replace(HR.get("claude").mcp, tool_timeout_env="PATH"), "t")
 
 
-def test_a_named_destination_needs_a_positive_value():
+def test_a_value_without_a_destination_is_refused_and_zero_means_the_agents_default():
     with pytest.raises(HR.DescriptorError):
-        HR._validate_tool_timeout(replace(HR.get("codex").mcp, tool_timeout_s=0), "t")
+        HR._validate_tool_timeout(replace(HR.get("hermes").mcp, tool_timeout_s=5), "t")
+    with pytest.raises(HR.DescriptorError):
+        HR._validate_tool_timeout(replace(HR.get("codex").mcp, tool_timeout_s=-1), "t")
+    HR._validate_tool_timeout(replace(HR.get("codex").mcp, tool_timeout_s=0), "t")  # legal

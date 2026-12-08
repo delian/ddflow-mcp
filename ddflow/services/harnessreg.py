@@ -455,9 +455,10 @@ def _validate_tool_timeout(m: Mcp, where: str) -> None:
         raise DescriptorError(
             f"{where}: mcp.tool_timeout_unit must be one of {list(TIMEOUT_UNITS)}"
         )
-    if m.tool_timeout_s < 0 or (m.tool_timeout_s > 0) != named:
+    if m.tool_timeout_s < 0 or (m.tool_timeout_s > 0 and not named):
         raise DescriptorError(
-            f"{where}: mcp.tool_timeout_s (> 0) and tool_timeout_key or tool_timeout_env go together"
+            f"{where}: mcp.tool_timeout_s needs tool_timeout_key or tool_timeout_env, and >= 0 "
+            "(0 leaves the agent's own default)"
         )
     if m.tool_timeout_env and (
         not _HOME_ENV.fullmatch(m.tool_timeout_env) or m.tool_timeout_env in _NOT_A_HOME_ENV
