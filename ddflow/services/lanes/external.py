@@ -87,8 +87,10 @@ def scan(
 ) -> list[External]:
     """The processes of ``own_uid`` in ``procs`` whose command name is one of ``names`` (harness
     id -> declared process names), pid order, at most ``limit``. ``skip_pids`` (live lane roots)
-    and everything below them are left out, as are this process and its ancestors themselves
-    (only those pids: an unrelated session sharing an ancestor with this one is listed)."""
+    and everything below them are left out, as are the control session (the harness process among
+    this process's ancestors) and its helpers. An unrelated session that only shares a non-harness
+    ancestor (pid 1) with this process is listed.
+    """
     wanted = {n.lower(): h for h, ns in names.items() for n in ns if n}
     by_pid = {p.pid: p for p in procs}
     roots, own = set(skip_pids), _ancestors(by_pid, own_pid)
