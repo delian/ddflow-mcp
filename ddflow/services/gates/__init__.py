@@ -199,14 +199,14 @@ from .reviewers import (  # noqa: F401
     run_watching_git,
     tier_notes,
 )
-from .rounds import (
+from .rounds import (  # noqa: F401
     delta_rounds,
     full_rounds,
     kept_copy,
     rounds_used,
     settled_pass,
     uncharged_rounds,
-)  # noqa: F401
+)
 from .runner import (  # noqa: F401
     KEEP_RUN_LOGS,
     OUTPUT_TAIL_CHARS,
