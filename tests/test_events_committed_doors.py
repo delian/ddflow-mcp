@@ -540,3 +540,22 @@ def test_reverting_one_lane_does_not_remove_a_shared_blob(repo):
     assert (repo / shared_blob).is_file()
     assert _git(repo, "ls-files", "--", shared_blob) == shared_blob
     assert shared_blob not in EC.uncommitted_blobs(repo)
+
+
+def test_a_crashed_lanes_shard_is_listed_by_doctor_and_recoverable(repo):
+    """B-events-commit-sweeps-other-lanes-shards: a lane that died without a door leaves its
+    shard uncommitted under the own scope; `doctor` names its owner and the exact recovery
+    command, and that command commits it (nothing is lost)."""
+    from ddflow.api import knowledge as K
+    from ddflow.api.reporting import health
+
+    _project(repo)
+    other = _other_lane_shard(repo)
+    K.session_end(repo, "s1")
+    notes = health._loose_shards(repo)
+    assert len(notes) == 1 and "lane-other-abc123" in notes[0]
+    assert "git add .ddflow/events" in notes[0]
+    _git(repo, "add", ".ddflow/events")
+    _git(repo, "commit", "-qm", "events", "--", ".ddflow/events")
+    assert EC.uncommitted_shards(repo) == []
+    assert other in _git(repo, "show", "--name-only", "--format=", "HEAD").splitlines()

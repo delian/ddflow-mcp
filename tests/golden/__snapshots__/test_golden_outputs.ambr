@@ -3969,8 +3969,7 @@
           e.g. `complete T1`. Keep it short.
       log.commit_events_scope = 'own'   [default]
           Whose shards an event-log commit at a door takes: `own` (the committing
-          lane's own
-          ; blobs it names land first in a separate lane-neutral
+          lane's own shard; blobs it names land first in a separate lane-neutral
           commit, so reverting the shard commit drops no evidence) or `all` (every
           dirty shard and its blobs together, the older behaviour). A shard `own`
           leaves is not lost: it stays on disk, listed by `doctor`, and its lane's
