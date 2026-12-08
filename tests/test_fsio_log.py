@@ -63,7 +63,7 @@ def test_the_log_lock_retries_at_most_every_20ms(tmp_path, monkeypatch):
     with fsio.file_lock(lock), pytest.raises(TimeoutError), L._flock(lock, 0.05):
         pass
     # the head of the line polls faster than the 20 ms the others keep (CM-append-lock-fairness)
-    assert clock.slept and max(clock.slept) <= 0.02
+    assert clock.slept and all(0.004 <= x <= 0.02 for x in clock.slept[:-1])  # never a spin
 
 
 def test_the_lock_is_free_again_after_the_block(tmp_path):

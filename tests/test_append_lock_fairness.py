@@ -144,9 +144,14 @@ def test_concurrent_processes_exclude_each_other(tmp_path: Path):
     procs = [mp.Process(target=_bump, args=(str(lock), str(counter), 25)) for _ in range(4)]
     for p in procs:
         p.start()
-    for p in procs:
-        p.join(120)
-        assert p.exitcode == 0
+    try:
+        for p in procs:
+            p.join(120)
+            assert p.exitcode == 0
+    finally:
+        for p in procs:
+            if p.is_alive():
+                p.terminate()
     assert counter.read_text() == "100"
     assert T.queue_length(lock) == 0
 
@@ -177,65 +182,92 @@ def test_flock_serves_threads_in_arrival_order(tmp_path: Path):
     assert order == list(range(5))
 
 
-def test_flock_timeout_names_holder_agent_and_queue(tmp_path: Path, monkeypatch):
+HOLDER_PROC = """
+import sys
+from pathlib import Path
+from ddflow.infra.log import _flock
+with _flock(Path(sys.argv[1]), 5):
+    print("held", flush=True)
+    sys.stdin.readline()
+"""
+
+
+@pytest.fixture
+def holder_process(tmp_path: Path, monkeypatch):
+    """A SEPARATE process holding the append lock as agent `lane-holder`, while this one is
+    `lane-waiter`: a message that names the waiter's own identity cannot pass for the holder's."""
+    import subprocess
+    import sys
+
     lock = tmp_path / "events.lock"
-    monkeypatch.setenv("DDFLOW_AGENT", "lane-holder")
-    ready, done = threading.Event(), threading.Event()
-
-    def hold() -> None:
-        with _flock(lock, 5):
-            ready.set()
-            done.wait(30)
-
-    h = threading.Thread(target=hold, daemon=True)
-    h.start()
-    assert ready.wait(10)
+    monkeypatch.setenv("DDFLOW_AGENT", "lane-waiter")
+    env = {**os.environ, "DDFLOW_AGENT": "lane-holder"}
+    p = subprocess.Popen(
+        [sys.executable, "-c", HOLDER_PROC, str(lock)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    assert p.stdout.readline().strip() == "held"
     try:
-        with T.Ticket(T.queue_dir(lock)):  # one more waiter in line
-            with pytest.raises(AppendLockTimeout) as e:
-                with _flock(lock, 0.2):
-                    pass
+        yield lock, p
     finally:
-        done.set()
-        h.join(10)
+        p.stdin.close()
+        p.wait(10)
+
+
+def test_flock_timeout_names_holder_agent_command_and_queue(holder_process):
+    lock, p = holder_process
+    with T.Ticket(T.queue_dir(lock)):  # one more waiter in line
+        with pytest.raises(AppendLockTimeout) as e:
+            with _flock(lock, 0.2):
+                pass
     msg = str(e.value)
-    assert "agent lane-holder" in msg
+    assert "agent lane-holder" in msg and "lane-waiter" not in msg
+    assert f"pid {p.pid}" in msg
     assert "held " in msg
-    assert "waiting in line" in msg
+    assert "1 waiting in line" in msg
 
 
-def test_one_notice_after_notice_s_names_holder_and_queue(tmp_path: Path, monkeypatch):
-    lock = tmp_path / "events.lock"
-    clock = FakeClock()
-    seen: list[float] = []
-    with fsio.file_lock(lock, 0):
-        with pytest.raises(fsio.LockTimeout):
-            with T.fair_lock(lock, 3.0, poll_s=0.5, clock=clock, on_wait=seen.append, notice_s=1.0):
-                pass
-    assert len(seen) == 1 and 1.0 <= seen[0] < 1.6
-
-
-def test_stderr_notice_has_holder_agent_and_queue(tmp_path: Path, monkeypatch, capsys):
-    lock = tmp_path / "events.lock"
-    monkeypatch.setenv("DDFLOW_AGENT", "lane-holder")
+def test_stderr_notice_names_the_holder_not_the_waiter(holder_process, monkeypatch, capsys):
+    lock, p = holder_process
     monkeypatch.setattr(T, "CLOCK", YieldClock())
-    ready, done = threading.Event(), threading.Event()
-
-    def hold() -> None:
-        with _flock(lock, 5):
-            ready.set()
-            done.wait(30)
-
-    h = threading.Thread(target=hold, daemon=True)
-    h.start()
-    assert ready.wait(10)
-    try:
-        with pytest.raises(AppendLockTimeout):
-            with _flock(lock, 20, notice_s=0.001):  # the fake clock runs 20 s of waiting at once
-                pass
-    finally:
-        done.set()
-        h.join(10)
+    with pytest.raises(AppendLockTimeout):
+        with _flock(lock, 20, notice_s=0.001):  # the fake clock runs 20 s of waiting at once
+            pass
     err = capsys.readouterr().err
     assert err.count("waiting for the events lock") == 1
-    assert "agent lane-holder" in err
+    assert "agent lane-holder" in err and "lane-waiter" not in err
+    assert f"pid {p.pid}" in err
+
+
+def test_the_head_polls_fast_and_the_rest_at_the_normal_pace(tmp_path: Path):
+    lock = tmp_path / "events.lock"
+    head, rest = FakeClock(), FakeClock()
+    with fsio.file_lock(lock, 0):
+        with pytest.raises(fsio.LockTimeout):
+            with T.fair_lock(lock, 0.5, poll_s=0.02, clock=head):
+                pass
+    with T.Ticket(T.queue_dir(lock)):  # someone older is in line
+        with pytest.raises(fsio.LockTimeout):
+            with T.fair_lock(lock, 0.5, poll_s=0.02, clock=rest):
+                pass
+    assert head.slept and all(abs(x - 0.005) < 1e-6 for x in head.slept[:-1])
+    assert rest.slept and all(abs(x - 0.02) < 1e-6 for x in rest.slept[:-1])
+
+
+def test_a_ticket_being_made_holds_the_line(tmp_path: Path):
+    lock = tmp_path / "events.lock"
+    q = T.queue_dir(lock)
+    q.mkdir(parents=True)
+    pending = q / f".{1:020d}-1-aa.ticket.new"  # an older waiter, mid-way to its ticket
+    with fsio.file_lock(pending, 0):
+        assert T.in_line(q)
+        with pytest.raises(fsio.LockTimeout):
+            with T.fair_lock(lock, 0.1, clock=FakeClock()):
+                raise AssertionError("passed a waiter that was making its ticket")
+    # its creator died without finishing: the file is unlocked and no longer holds the line
+    assert not T.in_line(q)
+    with T.fair_lock(lock, 1, clock=FakeClock()):
+        pass

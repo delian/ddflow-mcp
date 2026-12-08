@@ -24,7 +24,16 @@ The files live under ``.ddflow/local`` (git-ignored, machine-local), never in th
 (which stays empty so an un-adopted project that commits it cannot get merge conflicts).
 Everything here is best effort: when the queue directory cannot be used (read-only, a
 filesystem without flock on it) the wait degrades to the bare polled flock, never fails.
-No dependency beyond the standard library and `fsio`.
+
+Ports and adapters (r-hexagonal-clean-architecture): layer `infra.log`. Time comes from the
+`Clock` port (`adapters.clock`, a fake in tests), locks from `fsio.file_lock`, the pid from
+`adapters.proc` and `DDFLOW_AGENT` from the `Env` port. The one non-port coupling is Linux
+`/proc/<pid>/stat` and `cmdline`, read only to name a holder and to tell a reused pid; with no
+/proc the note falls back to a pid-only liveness test. The queue layout is
+`<lock dir>/local/<lock name>.q` and `<lock name>.holder`. No dependency beyond these.
+Tunables: the wait is `[log].lock_timeout_s` and the single notice `[log].lock_wait_notice_s`
+(both passed in by the caller); the head poll divisor and the orphan age are internal
+constants (registered in docs/ddflow/constants-exemptions.d), not operator knobs.
 """
 
 from __future__ import annotations
@@ -116,12 +125,42 @@ def _owned(path: Path) -> bool:
 
 def live_tickets(queue: Path) -> list[Path]:
     """The tickets with a live owner, oldest first; the dead ones and orphans are removed."""
-    with contextlib.suppress(OSError):
-        now = CLOCK.wall()
-        for p in queue.iterdir():
-            if p.suffix == ".new" and now - p.stat().st_mtime > _ORPHAN_S and not _owned(p):
-                continue  # `_owned` unlinked it
+    now = CLOCK.wall()
+    for p in _entries(queue, ".new"):
+        with contextlib.suppress(OSError):  # one entry vanishing (renamed) must not end the sweep
+            if now - p.stat().st_mtime > _ORPHAN_S:
+                _owned(p)  # unlinks it when its creator is dead
     return [p for p in _tickets(queue) if _owned(p)]
+
+
+def _entries(queue: Path, suffix: str) -> list[Path]:
+    try:
+        return sorted(p for p in queue.iterdir() if p.suffix == suffix)
+    except OSError:
+        return []
+
+
+def _locked_by_other(path: Path) -> bool:
+    """Does a live process hold the flock on `path`? Never unlinks (a young file may be mid-way
+    to being locked by its creator)."""
+    try:
+        with fsio.file_lock(path, 0, create=False):
+            return False
+    except fsio.LockTimeout:
+        return True
+    except OSError:
+        return False
+
+
+def _pending_before(queue: Path, mine: str = "\uffff") -> bool:
+    """Is a ticket older than `mine` still being made (its hidden `.new` file locked by its
+    live creator)? It already has its place in line, so nobody may pass it."""
+    return any(p.name[1:-4] < mine and _locked_by_other(p) for p in _entries(queue, ".new"))
+
+
+def in_line(queue: Path) -> bool:
+    """Is anyone queueing, a ticket still being made included?"""
+    return bool(live_tickets(queue)) or _pending_before(queue)
 
 
 class Ticket:
@@ -138,7 +177,7 @@ class Ticket:
         floor = int(last[-1].name.split("-", 1)[0]) + 1 if last else 0
         # never older than a ticket already in line, even if the wall clock stepped back
         name = (
-            f"{max(CLOCK.wall_ns(), floor):020d}-{proc.current_pid()}-{secrets.token_hex(2)}.ticket"
+            f"{max(CLOCK.wall_ns(), floor):020d}-{proc.current_pid()}-{secrets.token_hex(4)}.ticket"
         )
         pending = self.queue / f".{name}.new"
         try:
@@ -160,6 +199,8 @@ class Ticket:
         """How many live tickets are older than this one (stops counting at 1: all that
         matters is whether anyone is ahead, and a probe costs a syscall pair per ticket)."""
         mine = self.path.name if self.path else ""
+        if _pending_before(self.queue, mine):
+            return 1
         for p in _tickets(self.queue):
             if p.name >= mine:
                 break
@@ -209,12 +250,15 @@ def holder(lock: Path) -> dict[str, Any] | None:
     return note
 
 
-def holder_text(lock: Path) -> str:
-    """`agent A, held 12s` for the timeout message, '' when no live note exists."""
+def holder_text(lock: Path, *, full: bool = False) -> str:
+    """`agent A, held 12s` for the timeout message, '' when no live note exists; `full` leads
+    with the holder's pid and command (for when the kernel could not name it)."""
     note = holder(lock)
     if note is None:
         return ""
     parts = []
+    if full:
+        parts.append(f"pid {note['pid']}" + (f" ({note['cmd']})" if note.get("cmd") else ""))
     if note.get("agent"):
         parts.append(f"agent {note['agent']}")
     with contextlib.suppress(TypeError, ValueError):
@@ -277,11 +321,7 @@ def _acquire(
     try:
         while True:
             if usable and ticket is None:
-                try:
-                    in_line = bool(live_tickets(queue))
-                except OSError:
-                    in_line = False
-                if not in_line:
+                if not in_line(queue):
                     try:  # nobody ahead: the fast path, no ticket made
                         stack.enter_context(fsio.file_lock(lock, 0, poll_s=poll_s))
                         return

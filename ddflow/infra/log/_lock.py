@@ -82,10 +82,17 @@ def _holder_note(path: Path) -> str:
         time.sleep(0.01)
 
 
-def _ticket_note(path: Path) -> str:
-    """` Holder: agent X, held 12s. N waiting in line.` from the holder's note and the queue."""
-    who = holder_text(path)
+def _ticket_note(path: Path, held_by: str = "") -> str:
+    """` Holder: agent X, held 12s. N waiting in line.` from the holder's own note and the queue;
+    the note's pid and command are added when the kernel (`held_by`) did not name the holder."""
+    who = holder_text(path, full="Held by" not in held_by)
     return (f" Holder: {who}." if who else "") + queue_text(path)
+
+
+def _who(path: Path) -> str:
+    """The holder sentence(s) for a wait notice or a timeout: the kernel's, then the holder's own."""
+    held_by = _holder_note(path)
+    return held_by + _ticket_note(path, held_by)
 
 
 def _still_locked(path: Path) -> bool:
@@ -185,7 +192,7 @@ def _flock(path: Path, timeout_s: float, notice_s: float = 5.0) -> Iterator[None
     def say(waited: float) -> None:
         sys.stderr.write(
             f"ddflow: waiting for the events lock ({waited:.0f}s so far, gives up after "
-            f"{timeout_s:.0f}s).{_holder_note(path)}{_ticket_note(path)}\n"
+            f"{timeout_s:.0f}s).{_who(path)}\n"
         )
         sys.stderr.flush()
 
@@ -198,7 +205,7 @@ def _flock(path: Path, timeout_s: float, notice_s: float = 5.0) -> Iterator[None
             raise AppendLockTimeout(
                 f"could not acquire {path} within {timeout_s}s "
                 f"(waited {time.monotonic() - started:.1f}s, this is pid {os.getpid()})."
-                f"{_holder_note(path)}{_ticket_note(path)} Another agent may be wedged, or the machine is "
+                f"{_who(path)} Another agent may be wedged, or the machine is "
                 f"overloaded -- check `ddflow doctor`"
             ) from None
         yield
