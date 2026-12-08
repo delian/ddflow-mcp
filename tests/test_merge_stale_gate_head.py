@@ -132,3 +132,18 @@ def test_a_file_the_item_added_then_removed_still_counts_as_its_own(repo):
     _git(repo, "rm", "-q", "helper.py")
     _git(repo, "commit", "-qm", "drop helper")
     assert moved_since(repo, tested, _head(repo), "main")
+
+
+def test_a_file_added_only_in_a_merge_commit_counts_as_the_items(repo):
+    from ddflow.services.gates.stale_head import moved_since
+
+    _setup(repo)
+    tested = _head(repo)
+    _git(repo, "checkout", "-q", "main")
+    _commit(repo, "y.py", "y = 1\n")
+    _git(repo, "checkout", "-q", "feat")
+    _git(repo, "merge", "-q", "--no-commit", "--no-ff", "main")
+    (repo / "evil.py").write_text("e = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "merge with an extra file")
+    assert moved_since(repo, tested, _head(repo), "main")

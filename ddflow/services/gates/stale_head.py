@@ -40,8 +40,9 @@ def _names(repo: Path, *args: str) -> set[str] | None:
 
 
 def _touched(repo: Path, span: str) -> set[str] | None:
-    """Every path a commit of ``span`` touched, a file the item added and later removed or
-    reverted included (a net diff of the span would leave it out)."""
+    """Every path a non-merge commit of ``span`` touched, a file the item added and later removed
+    or reverted included (a net diff of the span would leave it out); a merge commit's own
+    resolution shows in the net diff the caller adds."""
     r = G.run(repo, "log", "--name-only", "--pretty=format:", span)
     return {n for n in r.out.splitlines() if n} if r.ok else None
 
@@ -60,7 +61,9 @@ def moved_since(repo: Path, tested: str, head: str, base: str) -> bool:
     if not changed:  # None (git could not tell) or no difference
         return False
     fork = G.run(repo, "merge-base", base, head)
-    own = _touched(repo, f"{fork.out.strip()}..{head}") if fork.ok else None
+    span = f"{fork.out.strip()}..{head}"
+    net, touched = (_names(repo, span), _touched(repo, span)) if fork.ok else (None, None)
+    own = None if net is None or touched is None else net | touched
     return own is not None and bool(changed & own)  # unknown ownership is never a refusal
 
 
