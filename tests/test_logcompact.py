@@ -575,6 +575,7 @@ def test_a_present_but_invalid_header_seq_is_refused(tmp_path):
         {**good, "seq": 1.5},
         {**good, "seq": True},
         {**good, "seq": "x"},
+        {**good, "seq": None},
         {**good, "kind": "other"},
         {k: v for k, v in good.items() if k != "after"},
     ):

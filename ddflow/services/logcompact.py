@@ -399,9 +399,9 @@ def _header_seq(path: Path) -> int:
         if header.get("kind") != "compaction.archive":
             raise ValueError("header is not a compaction archive")
         _check_header(header)
-        seq = header.get("seq")
-        if seq is None:
-            return -1
+        if "seq" not in header:
+            return -1  # a legacy archive; a present null is malformed
+        seq = header["seq"]
         if type(seq) is not int or seq < 0:
             raise ValueError(f"seq {seq!r} is not a non-negative integer")
         return seq
