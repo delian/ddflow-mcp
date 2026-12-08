@@ -111,3 +111,16 @@ def test_a_value_without_a_destination_is_refused_and_zero_means_the_agents_defa
     with pytest.raises(HR.DescriptorError):
         HR._validate_tool_timeout(replace(HR.get("codex").mcp, tool_timeout_s=-1), "t")
     HR._validate_tool_timeout(replace(HR.get("codex").mcp, tool_timeout_s=0), "t")  # legal
+
+
+def test_a_project_override_reaches_the_opencode_family_entry():
+    """The entry honours the project-effective [mcp] (a `.ddflow/harnesses.d` override), not only the
+    shipped one: zero writes no key, a custom value is converted by the descriptor's unit."""
+    m = HR.get("kilo").mcp
+    off = OC.mcp_entry(Path("/r"), "lane-7", harness="kilo", mcp=replace(m, tool_timeout_s=0))
+    assert "timeout" not in off
+    custom = OC.mcp_entry(Path("/r"), "lane-7", harness="kilo", mcp=replace(m, tool_timeout_s=60))
+    assert custom["timeout"] == 60_000
+    assert OC._effective_mcp("kilo", SimpleNamespace(mcp=m)) is m
+    env_form = replace(m, tool_timeout_key="", tool_timeout_env="KILO_MCP_TIMEOUT")
+    assert MT.launch_env(env_form) == {"KILO_MCP_TIMEOUT": "900000"}
