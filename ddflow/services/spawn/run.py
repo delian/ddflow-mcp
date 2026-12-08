@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..lanes import registry as REG
+from ..lanes.capacity import STRUCTURAL
 
 
 @dataclass(frozen=True)
@@ -179,7 +180,14 @@ def _route(inp: Inputs) -> list[Refusal]:
             )
         )
     out += [
-        Refusal("endpoint_slots", f"endpoint slot: {why}", "wait for a lane on it to end")
+        Refusal(
+            "endpoint_slots",
+            f"endpoint slot: {why}",
+            # a static declaration never ends: waiting cannot help (capacity.STRUCTURAL)
+            "lower [lanes.external_consumers], or raise [lanes] endpoint_slots (or the route's concurrency)"
+            if STRUCTURAL in why
+            else "wait for the holder named above to end, or raise [lanes] endpoint_slots (or the route's concurrency)",
+        )
         for why in inp.endpoint_refusals
     ]
     return out
