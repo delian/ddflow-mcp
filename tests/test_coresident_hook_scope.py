@@ -31,8 +31,13 @@ def test_inherit_changes_nothing_and_the_sessions_own_mode_wins() -> None:
 
 
 def test_user_can_enable_ask_or_auto_per_the_knob() -> None:
+    from dataclasses import replace
+
+    project_off = replace(user(), mode="off")  # the project says off; the user enabled auto
+    assert CC.decide(project_off).action == CC.STOP
+    assert CC.decide(user_scoped(project_off, "auto", False)).action == CC.CONTINUE
+    assert CC.decide(user_scoped(project_off, "ask", False)).action == CC.NOTE
     assert CC.decide(user_scoped(user(), "ask", False)).action == CC.NOTE
-    assert CC.decide(user_scoped(user(), "auto", False)).action == CC.CONTINUE
 
 
 def test_the_knob_default_keeps_todays_behaviour_and_validates() -> None:
