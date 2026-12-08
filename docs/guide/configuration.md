@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1138 knobs across 104 sections, every one documented in place and listed, with its default
+1139 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -159,8 +159,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=bdd898af2717 -->
-<details><summary>All 1137 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=3b7879c32c25 -->
+<details><summary>All 1139 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -612,6 +612,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lease.heartbeat_s` | `300` |  |
 | `lease.renew_long_commands` | `true` |  |
 | `lease.renew_log_min_s` | `120` |  |
+| `lease.renew_log_local_s` | `600` |  |
 | `lease.grace_s` | `120` |  |
 | `lease.acquire_timeout_s` | `30` |  |
 | `lease.fold_retries` | `3` |  |
@@ -675,6 +676,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `log.commit_events` | `true` |  |
 | `log.commit_events_at` | `["merge", "complete", "release", "stop"]` |  |
 | `log.commit_events_message` | `"events: {reason}"` |  |
+| `log.commit_events_scope` | `"own"` |  |
 | `log.checkpoint_push` | `false` |  |
 | `log.checkpoint_push_main` | `false` |  |
 | `log.checkpoint_remote` | `"origin"` |  |
