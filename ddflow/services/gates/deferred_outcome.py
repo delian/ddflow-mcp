@@ -23,7 +23,7 @@ REASON = (
 
 def is_deferred(scope: Mapping[str, Any] | None) -> bool:
     """Whether a run's scope evidence says its whole suite was left to the scheduled run."""
-    return bool(scope) and scope.get("deferred") is True
+    return isinstance(scope, Mapping) and scope.get("deferred") is True
 
 
 def settle_deferred(outcome: str, scope: Mapping[str, Any] | None) -> tuple[str, str]:
