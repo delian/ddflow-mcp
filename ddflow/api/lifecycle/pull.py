@@ -85,7 +85,9 @@ def _source(repo: Path, cfg: Config, st: State, lane: str, now: float) -> D.Lane
         T.approved(st, t).ok,
         live=live,
         level=LN.conformance_level(repo, lane, max_age_s=cfg.swarm.conformance_max_age_s, now=now),
-        pools=LN.endpoint_pools(cat, t.route, t.model, cfg.lanes.endpoint_slots),
+        pools=LN.endpoint_pools(
+            cat, t.route, t.model, cfg.lanes.endpoint_slots, external=cfg.lanes.external_consumers
+        ),
     )
 
 

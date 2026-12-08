@@ -1,6 +1,7 @@
 """update's coordination checks are decided from a fold taken INSIDE the log lock (B518cb79124).
 
-`items.update` planned its edit from the state folded at `_load` time. A concurrent claim or
+`items.update` planned its edit from the state folded at `_load` time (now: it folds only
+under the lock, B-update-add-globs-slow, so the race is simulated after `_open`). A concurrent claim or
 move between that fold and the append was not caught: the plan's `--line` / `--parent` /
 `--needs` checks (line frozen, claimed parent, dependency cycle) judged the world as it
 WAS, and `_record_update` appended the stale decision under the lock.
@@ -32,14 +33,14 @@ def test_a_line_move_is_refused_when_another_agent_claims_between_the_fold_and_t
 
     _lined(repo)
     run_cli(repo, "task", "add", "T1", "--title", "T1 fixture")
-    real_load = I._load
+    real_open = I._open
 
-    def load_then_someone_claims(r, agent):
-        snap = real_load(r, agent)  # T1 unclaimed: moving its line is fine
+    def open_then_someone_claims(r, agent):
+        snap = real_open(r, agent)  # T1 unclaimed: moving its line is fine
         assert run_cli(repo, "claim", "T1", "--no-worktree", agent="intruder")[0] == OK
         return snap
 
-    monkeypatch.setattr(I, "_load", load_then_someone_claims)
+    monkeypatch.setattr(I, "_open", open_then_someone_claims)
     out = I.update(repo, "T1", I.ItemEdit(line="1"), agent="impl")
     assert out.exit == REFUSED, out
     assert _item(repo).line != "1", _item(repo)
@@ -51,15 +52,15 @@ def test_a_parent_move_under_a_task_claimed_since_the_fold_is_refused(repo, monk
     _lined(repo)
     run_cli(repo, "task", "add", "A", "--title", "A fixture")
     run_cli(repo, "task", "add", "T1", "--title", "T1 fixture")
-    real_load = I._load
+    real_open = I._open
 
-    def load_then_someone_claims(r, agent):
+    def open_then_someone_claims(r, agent):
         # A holds nothing: a task moved under it may turn it into an umbrella.
-        snap = real_load(r, agent)
+        snap = real_open(r, agent)
         assert run_cli(repo, "claim", "A", "--no-worktree", agent="intruder")[0] == OK
         return snap
 
-    monkeypatch.setattr(I, "_load", load_then_someone_claims)
+    monkeypatch.setattr(I, "_open", open_then_someone_claims)
     out = I.update(repo, "T1", I.ItemEdit(parent="A"), agent="impl")
     assert out.exit == REFUSED, out
     assert _item(repo).parent in ("", None), _item(repo)

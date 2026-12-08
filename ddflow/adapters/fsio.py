@@ -16,7 +16,7 @@ import secrets
 import stat
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -402,8 +402,14 @@ def file_lock(
     poll_s: float = LOCK_POLL_S,
     create: bool = True,
     read_only: bool = False,
+    on_wait: Callable[[float], None] | None = None,
+    notice_s: float = 5.0,
 ) -> Iterator[None]:
     """Hold an exclusive `flock` until the block ends.
+
+    `on_wait(waited_s)` is called ONCE, when the lock has stayed busy for `notice_s`
+    seconds (a bounded wait only): the caller says out loud that it is waiting instead of
+    leaving a silent pause. It never raises into the wait; `notice_s <= 0` never calls it.
 
     `create=False` requires an existing file, as does `read_only=True`, which opens
     the lock without write access. A timeout raises `LockTimeout` (0 tries once).
@@ -419,14 +425,21 @@ def file_lock(
         if timeout_s is None:
             fcntl.flock(fd, fcntl.LOCK_EX)
         else:
-            deadline = time.monotonic() + max(0.0, timeout_s)
+            started = time.monotonic()
+            deadline = started + max(0.0, timeout_s)
+            told = on_wait is None or notice_s <= 0
             while True:
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
-                    if time.monotonic() >= deadline:
+                    now = time.monotonic()
+                    if now >= deadline:
                         raise LockTimeout(lock, timeout_s) from None
+                    if not told and now - started >= notice_s:
+                        told = True
+                        with contextlib.suppress(Exception):
+                            on_wait(now - started)  # type: ignore[misc]
                     time.sleep(poll_s)
         try:
             yield
@@ -485,6 +498,21 @@ def unused_dir(prefix: str, under: Path | None = None) -> Path:
 
 
 # -- paths ------------------------------------------------------------------------------
+
+
+def read_text(path: Path | str, encoding: str = "utf-8") -> str:
+    """Read a whole text file through the filesystem port."""
+    return Path(path).read_text(encoding=encoding)
+
+
+def stat_mtime(path: Path | str) -> float:
+    """The path's modification time; an unreadable or absent path raises OSError."""
+    return Path(path).stat().st_mtime
+
+
+def unlink(path: Path | str, *, missing_ok: bool = False) -> None:
+    """Remove one file, optionally accepting that it is already absent."""
+    Path(path).unlink(missing_ok=missing_ok)
 
 
 def ensure_ignored_dir(d: Path | str, *, comment: str = "", mode: int | None = None) -> Path:

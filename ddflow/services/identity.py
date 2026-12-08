@@ -4,9 +4,11 @@ onboarding share, and the B190 lease re-homing.
 `resolve(root, cfg, declared)` answers `AgentId(id, source)` instead of each caller building
 the log's agent from its own copy of the precedence: an explicit declaration, then
 `DDFLOW_AGENT` (only while the config value is just its default), then `[agent].id`, then the
-tree-derived default. `open_log` is the shared "resolve, then open the log as that agent"
-step, and `bind` writes an identity that differs from the config's back into it, with the
-layer that won, so `config --explain` names it. The MCP surface asks it too, through `api.identity`.
+tree-derived default. One unambiguous live lease on the calling root turns that default into
+its holder's identity (B1d0b9c62f6); contested or ambiguous ownership keeps the derived name.
+`open_log` is the shared "resolve, then open the log as that agent" step, and `bind` writes an
+identity that differs from the config's back into it, with the layer that won, so
+`config --explain` names it. The MCP surface asks it too, through `api.identity`.
 
 Carrying this clone's leases across the B190 identity upgrade.
 
@@ -46,9 +48,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core.model import Lease, State, fold
+from ..infra import paths as PATHS
 from ..infra import worktree as W
 from ..infra.log import EventLog, bare_agent_id, clone_suffix_since, default_agent_id
 from . import leases as L
@@ -162,7 +166,66 @@ def _aliased(root: Path | str, cfg: Config | None, who: AgentId) -> AgentId:
     (`identity_alias`); the identity only, never `agent_marker`."""
     grace = getattr(getattr(cfg, "lease", None), "grace_s", 0) if cfg is not None else 0
     holder = alias_of(root, who.id, grace_s=grace, log_cfg=getattr(cfg, "log", None))
-    return AgentId(holder, "alias") if holder else who
+    if holder:
+        return AgentId(holder, "alias")
+    if who.source != "derived" or cfg is None:
+        return who
+    repo = cfg.root or Path(root)
+    events = EventLog(repo, "tree-identity", log_cfg=getattr(cfg, "log", None)).read_all()
+    st = fold(events, strict=False)
+    live = st.active_leases(CLOCK.wall(), grace)
+    here = PATHS.calling_dir()
+    mine = Path(root).resolve()
+    inside: dict[Path, set[str]] = {}  # trees the caller's directory is in
+    rooted: dict[Path, set[str]] = {}  # the tree the root it was pointed at IS
+    for item, lease in live.items():
+        if not lease.worktree or st.items[item].removed or st.items[item].lease_contest:
+            continue
+        tree = W.load_path(repo, lease.worktree).resolve()
+        if _contains(tree, here):
+            inside.setdefault(tree, set()).add(lease.holder)
+        elif tree == mine:
+            rooted.setdefault(tree, set()).add(lease.holder)
+    inside, rooted = _own_checkout(here, mine, inside, rooted)
+    # The MOST SPECIFIC tree the caller stands in wins; only when the directory is in none of
+    # them does the root it was pointed at decide (as before).
+    # B1d0b9c62f6: a tree-derived name introduced a third "agent" beside the claim holder.
+    # Derive only from ONE unambiguous live tree lease; never award an ambiguous one.
+    trees = inside or rooted
+    if not trees:
+        return who
+    holders = trees[max(trees, key=lambda t: len(t.parts))]
+    if len(holders) != 1:
+        return who
+    holder = next(iter(holders))
+    # the holder IS the derived name: nobody else's, so the caller stays the derived default
+    # (the layer says so to every check that treats a derived name as a shared one)
+    return who if holder == who.id else AgentId(holder, "tree")
+
+
+def _own_checkout(
+    here: Path | None, mine: Path, inside: dict[Path, set[str]], rooted: dict[Path, set[str]]
+) -> tuple[dict[Path, set[str]], dict[Path, set[str]]]:
+    """The candidates that are the checkout the caller stands in. A lease on a tree that merely
+    ENCLOSES it (the primary, around the lane worktrees under it) is not that checkout's: a lane
+    with no lease yet must not be taken for the control session that holds one. Candidates stay
+    untouched when the caller is outside the root, in no git checkout, or there are none."""
+    if here is None or not (inside or rooted) or not (here == mine or mine in here.parents):
+        return inside, rooted
+    top = PATHS.checkout_root(here)
+    if top is None:
+        return inside, rooted
+    return (
+        {t: h for t, h in inside.items() if t == top or top in t.parents},
+        {t: h for t, h in rooted.items() if t == top},
+    )
+
+
+def _contains(tree: Path, here: Path | None) -> bool:
+    """Whether the caller's working directory is the lease's worktree ``tree`` or inside it (a lane
+    runs ddflow from its worktree, or a subdirectory, with `--repo` or discovery naming the
+    PRIMARY checkout, so the root alone would never match: B-subagent-lane-uses-control-identity)."""
+    return here is not None and (tree == here or tree in here.parents)
 
 
 #: Environment variables an agent harness sets in the shells it runs, so a command it

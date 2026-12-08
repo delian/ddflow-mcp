@@ -84,6 +84,15 @@ session owns it (`[lane_owner] fence`: `refuse`, the default, or `off`): the lan
 a pause (the Kleppmann case) and must not keep acting as the lane. A stranger that never owned the
 lane is not fenced, and a session that owns it by id is not fenced by its own older record.
 
+## Lane identity inside a lane worktree
+
+A lane that runs ddflow from its own worktree (or a subdirectory) without naming itself acts as the
+holder of the one live lease whose worktree contains the directory it stands in
+(`services.identity`, source `tree`), never as the tree-derived `host-<item>-<hash>` name that no
+lane made; the control checkout is no lane's tree and keeps its derived name. An explicit name
+(`--agent`, `DDFLOW_AGENT`, `as_agent`) always wins. The Stop-hook continuation offer to a lane
+with a name of its own repeats it in the commands it suggests (`ddflow --agent <lane> claim <item>`).
+
 ## Configure it
 
 Four ways, one declaration: the `[lane_owner]` keys in a config file (`record_on_claim`, `ttl_s`,
