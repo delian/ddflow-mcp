@@ -121,3 +121,14 @@ def test_fresh_gates_names_which_gates_are_checked(repo):
     _commit(repo, "x.py", "x = 3\n")
     code, out, err = run_cli(repo, "merge", "T1", "--branch", "feat", "--allow-dirty")
     assert code == 3 and "ddflow gate run T1 unit_tests" in out + err, out + err
+
+
+def test_a_file_the_item_added_then_removed_still_counts_as_its_own(repo):
+    from ddflow.services.gates.stale_head import moved_since
+
+    _setup(repo)
+    _commit(repo, "helper.py", "h = 1\n")
+    tested = _head(repo)
+    _git(repo, "rm", "-q", "helper.py")
+    _git(repo, "commit", "-qm", "drop helper")
+    assert moved_since(repo, tested, _head(repo), "main")
