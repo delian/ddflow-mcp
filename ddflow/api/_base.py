@@ -96,6 +96,19 @@ def _load(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     return scope[key]
 
 
+def _open(repo: Path, agent: str = "") -> tuple[EventLog, Config, ID.AgentId]:
+    """The config and the log, WITHOUT reading or folding the log.
+
+    For a write that decides from a fold of its own, taken under the append lock (`update`):
+    `_load` folds the whole log, then reads the shard marks, then ticks, and the caller folded
+    again anyway (B-update-add-globs-slow). Same config-first identity resolution as
+    `_load_fresh`, and the identity it resolved (the caller re-homes pre-upgrade leases with it). The
+    recorded flow choices are NOT overlaid here: the caller applies `overlay` to the state it folds."""
+    cfg = Config.load(repo)
+    log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
+    return log, cfg, who
+
+
 def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     """Config FIRST, then the log — because the identity depends on the config.
 
