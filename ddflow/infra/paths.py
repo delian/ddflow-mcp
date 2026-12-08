@@ -45,11 +45,14 @@ def calling_dir() -> Path | None:
 
 
 def checkout_root(path: Path) -> Path | None:
-    """The git working tree ``path`` stands in (its top level, resolved), or None when it is in
-    none: which of a repository's checkouts a directory belongs to, the primary or a linked
-    worktree."""
-    r = G.run(str(path), "rev-parse", "--show-toplevel", timeout=G.PROBE_TIMEOUT)
-    return Path(r.out).resolve() if r.ok and r.out else None
+    """The git working tree ``path`` stands in (the nearest directory at or above it with a
+    `.git` entry: a directory in the primary checkout, a pointer file in a linked worktree),
+    or None when it is in none: which of a repository's checkouts a directory belongs to. Read
+    from the files git keeps, not by running git."""
+    for here in (path, *path.parents):
+        if (here / ".git").exists():
+            return here
+    return None
 
 
 @lru_cache(maxsize=1)
