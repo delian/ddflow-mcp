@@ -215,16 +215,18 @@ def test_rebind_is_decided_inside_the_lock_from_a_fresh_fold(repo, monkeypatch):
     from ddflow.api import items as I
 
     _bridge, real = _wrongly_bound(repo)
-    real_load = I._load
+    real_open = I._open
 
-    def load_then_someone_claims(r, agent):
-        snap = real_load(r, agent)  # the caller's snapshot: impl holds T1
+    def open_then_someone_claims(r, agent):
+        # `update` takes no snapshot of its own any more (it folds once, under the lock), so the
+        # window the race lives in is between opening the log and taking that lock.
+        opened = real_open(r, agent)  # the caller's log: impl holds T1
         log = EventLog(repo, "impl")
         log.append("lease.released", "T1", {"holder": "impl", "reason": "lapsed"})
         assert run_cli(repo, "claim", "T1", "--no-worktree", agent="intruder")[0] == OK
-        return snap
+        return opened
 
-    monkeypatch.setattr(I, "_load", load_then_someone_claims)
+    monkeypatch.setattr(I, "_open", open_then_someone_claims)
     out = I.update(repo, "T1", I.ItemEdit(worktree=str(real)), agent="impl")
     assert out.exit == REFUSED, out
     it = _item(repo)

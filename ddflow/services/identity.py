@@ -194,7 +194,13 @@ def _aliased(
         return who
     repo = cfg.root or Path(root)
     if state is None:
-        events = EventLog(repo, "tree-identity", log_cfg=getattr(cfg, "log", None)).read_all()
+        try:
+            events = EventLog(repo, "tree-identity", log_cfg=getattr(cfg, "log", None)).read_all()
+        except OSError:
+            # An unreadable shard is the command's own finding to report (a hook says "could
+            # not run", exit 2); naming the caller must not crash before it can. No lease is
+            # read, so the name stays the derived one.
+            return who
         state = fold(events, strict=False)
     st = state
     live = st.active_leases(CLOCK.wall(), grace)
