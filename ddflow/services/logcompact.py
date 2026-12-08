@@ -28,14 +28,15 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-import time
 from collections import defaultdict
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.digest import content_digest
+from ..config import Config
 from ..core.events import Event
 from ..core.model import fold
 from ..infra import fsio
@@ -61,8 +62,14 @@ class Plan:
         return len(self.drop)
 
 
+#: The first and last second `datetime` can name; a cutoff beyond them is clamped (the text
+#: compares as "every event" or "no event" all the same).
+_EPOCH_MIN, _EPOCH_MAX = -62135596800.0, 253402300799.0
+
+
 def _iso_cutoff(now: float, older_than_s: float) -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now - older_than_s))
+    at = min(max(now - older_than_s, _EPOCH_MIN), _EPOCH_MAX)
+    return datetime.fromtimestamp(at, UTC).strftime("%Y-%m-%dT%H:%M:%S")
 
 
 def _eligible(ev: Event, cutoff: str) -> bool:
@@ -251,7 +258,7 @@ def apply(
         if log.mark(clock=False) != mark:
             raise RuntimeError("the log changed while the compaction was planned; run it again")
         lines = _shard_lines(log)
-        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+        stamp = datetime.fromtimestamp(now, UTC).strftime("%Y%m%dT%H%M%SZ")
         rel = f"{ARCHIVE_DIR}/{ARCHIVE_PREFIX}{stamp}.jsonl"
         n = 1
         while (log.root / rel).exists():  # never replace an earlier compaction's only copy
@@ -489,7 +496,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-verify", action="store_true", help="plan: skip the lease-state check")
     ap.add_argument("--yes", action="store_true", help="apply/restore: really rewrite the log")
     a = ap.parse_args(argv)
-    log = EventLog(Path(a.root).resolve())
+    root = Path(a.root).resolve()
+    log = EventLog(root, log_cfg=Config.load(root).log)
     if a.verb == "plan":
         _say(json.dumps(report(log, older_than_s=a.older_than_s, verify=not a.no_verify), indent=2))
         return 0
