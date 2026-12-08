@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import threading
 from pathlib import Path
 
@@ -545,6 +546,18 @@ def test_an_unreadable_archive_header_is_not_an_absent_archive(tmp_path, monkeyp
             assert "sequence" in str(exc)
         else:
             raise AssertionError("an unreadable archive header was treated as no later archive")
+
+
+def test_a_present_but_invalid_header_seq_is_refused(tmp_path):
+    for bad in (-1, 1.5, True, "x", None.__class__.__name__):
+        path = tmp_path / "a.jsonl"
+        path.write_text(json.dumps({"kind": "compaction.archive", "seq": bad}) + "\n")
+        try:
+            C._header_seq(path)
+        except RuntimeError as exc:
+            assert "sequence" in str(exc)
+        else:
+            raise AssertionError(f"header seq {bad!r} was accepted")
 
 
 def test_compacted_log_reader_deduplicates_shard_copies(tmp_path):
