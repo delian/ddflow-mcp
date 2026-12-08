@@ -63,6 +63,8 @@ class _ObservedLines(Iterable[str]):
         def read() -> None:
             try:
                 for raw in lines:
+                    if self.closed.is_set():
+                        break  # the consumer is gone: observe and keep nothing more
                     if not self._counted_by_source:
                         self.pulled += 1
                     try:

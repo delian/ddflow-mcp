@@ -284,6 +284,7 @@ def test_a_finished_or_failed_direct_call_does_not_leak_its_sender(repo, monkeyp
     monkeypatch.setitem(TOOLS, "ddflow_next", {**TOOLS["ddflow_next"], "api": fail})
     with pytest.raises(RuntimeError, match="first call"):
         srv.handle(_call(1, "reused"))
+    assert _beats(sent, "reused"), "a sender existed and beat while the failing call ran"
     assert srv._says == {}
 
     monkeypatch.setitem(
@@ -544,3 +545,55 @@ def test_cancelling_a_sender_never_waits_for_a_wedged_notification_sink():
     assert done.wait(1), "cancel must not queue behind a blocked send"
     release.set()
     thread.join(2)
+
+
+def test_a_closed_reader_stops_observing_what_arrives_later(repo):
+    from ddflow.surfaces.mcp import _serve
+
+    gate, observed = threading.Event(), []
+
+    def source():
+        yield "a\n"
+        yield "b\n"
+        gate.wait(5)
+        yield '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{}}\n'
+
+    lines = _serve._ObservedLines(source(), observed.append, 1)
+    assert next(iter(lines)) == "a\n"
+    lines.close()  # the consumer is gone while the source is still blocked
+    gate.set()
+    lines.thread.join(5)
+    assert not lines.thread.is_alive()
+    assert observed == [], "nothing arriving after close() is observed or kept"
+
+
+def test_a_worker_progress_frame_is_renumbered_into_the_offloaded_calls_stream(repo, monkeypatch):
+    from importlib import import_module
+
+    _fast_progress(repo)
+    serve_module = import_module("ddflow.surfaces.mcp._serve")
+
+    def fake_offload(srv, msg, send, n):
+        for step in (1, 2):  # the worker restarts its own counter at 1
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notifications/progress",
+                    "params": {
+                        "progressToken": "w",
+                        "progress": step,
+                        "message": f"from worker {step}",
+                    },
+                }
+            )
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"content": []}})
+
+    monkeypatch.setattr(serve_module, "_offload", fake_offload)
+    ci = _call(1, "off", name="ddflow_ci", arguments={"action": "run", "command": "true"})
+    out = _Output()
+    mcp.serve(repo, stdin=io.StringIO(json.dumps(ci) + "\n"), stdout=out, offload=True)
+    beats = _beats(out.frames(), "off")
+    worker = [b for b in beats if b["params"].get("message", "").startswith("from worker")]
+    assert [b["params"]["message"] for b in worker] == ["from worker 1", "from worker 2"]
+    _assert_increasing(beats)
+    assert worker[0]["params"]["progress"] > 1 or len(beats) > len(worker), beats
