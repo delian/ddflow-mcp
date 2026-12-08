@@ -169,7 +169,8 @@ def _pending_before(queue: Path, mine: str = "\uffff") -> bool:
 
 def in_line(queue: Path) -> bool:
     """Is anyone queueing, a ticket still being made included?"""
-    return bool(live_tickets(queue)) or _pending_before(queue)
+    # hidden first, then visible: a ticket moves hidden -> visible, so this order cannot miss one
+    return _pending_before(queue) or bool(live_tickets(queue))
 
 
 class Ticket:
@@ -186,7 +187,7 @@ class Ticket:
         # first: a ticket moves hidden -> visible, so scanning in that order cannot miss one
         seen = [
             p.name.lstrip(".").split("-", 1)[0]
-            for p in _tickets(self.queue) + _entries(self.queue, ".new")
+            for p in _entries(self.queue, ".new") + _tickets(self.queue)
         ]
         floor = max((int(n) for n in seen if n.isdigit()), default=-1) + 1
         name = (

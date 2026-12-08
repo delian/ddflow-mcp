@@ -312,3 +312,25 @@ def test_a_future_dated_pending_file_does_not_hold_the_line(tmp_path: Path):
     future = T.CLOCK.wall() + 3600
     os.utime(ghost, (future, future))
     assert not T.in_line(q)
+
+
+def test_the_floor_and_the_line_check_scan_hidden_tickets_first(tmp_path: Path, monkeypatch):
+    """A ticket moves hidden -> visible between two directory reads; reading hidden first can
+    never miss it, reading visible first can."""
+    q = T.queue_dir(tmp_path / "events.lock")
+    calls: list[str] = []
+    real = T._entries
+
+    def spy(queue, suffix):
+        calls.append(suffix)
+        return real(queue, suffix)
+
+    monkeypatch.setattr(T, "_entries", spy)
+    real_tickets = T._tickets
+    monkeypatch.setattr(T, "_tickets", lambda queue: calls.append(".ticket") or real_tickets(queue))
+    with T.Ticket(q):
+        pass
+    assert calls.index(".new") < calls.index(".ticket")
+    calls.clear()
+    T.in_line(q)
+    assert calls.index(".new") < calls.index(".ticket")

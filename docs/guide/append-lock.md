@@ -21,3 +21,13 @@ writers are in line.
 
 The event log stays the only source of truth: the lock file stays empty, no event or its order
 changes, and the files under `.ddflow/local/` are git-ignored, machine-local and disposable.
+
+**Arrival.** A writer's place in line is fixed when its ticket is published (renamed into the
+queue). A writer that found the lock busy but has not yet published its ticket (microseconds)
+can be passed by one that finds the lock free; hidden tickets already being made are honoured.
+
+**Alternatives considered.** A blocking `flock` (no timeout, no notice, kernel-ordered but not
+guaranteed FIFO); a lock server or broker (a new always-on process and dependency); a lease
+file with a pid (races, and a recycled pid fools it); a sqlite queue (the log must stay the
+single source of truth). Ticket files held by flock need no new dependency, free themselves on
+a crash, and degrade to the old polled lock where the queue directory cannot be used.
