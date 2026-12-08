@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1136 knobs across 104 sections, every one documented in place and listed, with its default
+1137 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -159,8 +159,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=78d861d973ae -->
-<details><summary>All 1134 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=bdd898af2717 -->
+<details><summary>All 1137 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -592,6 +592,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.stream_rules_dir` | `".ddflow/streams.d"` |  |
 | `lanes.auth` | `{}` |  |
 | `lanes.endpoint_slots` | `1` |  |
+| `lanes.external_consumers` | `{}` |  |
 | `lanes.slot_wait_s` | `600` |  |
 | `lanes.release_mode` | `"flag"` | `off` \| `flag` \| `auto` |
 | `lanes.release_max` | `4` |  |
@@ -728,6 +729,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `memory.max_chars` | `280` |  |
 | `memory.brief_items` | `12` |  |
 | `merge.require_gates` | `"warn"` | `warn` \| `refuse` |
+| `merge.stale_gate_evidence` | `"refuse"` | `refuse` \| `off` |
+| `merge.fresh_gates` | `["ci", "unit_tests"]` |  |
 | `merge.stale_pins` | `"warn"` | `warn` \| `refuse` |
 | `merge.when_main_red` | `"promiscuous"` | `hold` \| `warn` \| `allow` \| `promiscuous` |
 | `merge_queue.max_batch` | `5` |  |
