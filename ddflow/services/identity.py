@@ -179,6 +179,17 @@ def allow_tree_identity(allowed: bool) -> None:
     _TREE_RULE.set(allowed)
 
 
+def _unfolded_tree_state(repo: Path, cfg: Config | None) -> State | None:
+    """The fold the lane-tree rule reads when the caller has none; None when a shard cannot be
+    read. That is the command's own finding to report (a hook says "could not run", exit 2):
+    naming the caller must not crash before it can."""
+    try:
+        events = EventLog(repo, "tree-identity", log_cfg=getattr(cfg, "log", None)).read_all()
+    except OSError:
+        return None
+    return fold(events, strict=False)
+
+
 def _aliased(
     root: Path | str, cfg: Config | None, who: AgentId, state: State | None = None
 ) -> AgentId:
@@ -194,14 +205,9 @@ def _aliased(
         return who
     repo = cfg.root or Path(root)
     if state is None:
-        try:
-            events = EventLog(repo, "tree-identity", log_cfg=getattr(cfg, "log", None)).read_all()
-        except OSError:
-            # An unreadable shard is the command's own finding to report (a hook says "could
-            # not run", exit 2); naming the caller must not crash before it can. No lease is
-            # read, so the name stays the derived one.
-            return who
-        state = fold(events, strict=False)
+        state = _unfolded_tree_state(repo, cfg)
+        if state is None:
+            return who  # no lease can be read, so the name stays the derived one
     st = state
     live = st.active_leases(CLOCK.wall(), grace)
     here = PATHS.calling_dir()
