@@ -161,7 +161,7 @@
          },
          "relation": {
           "type": "string",
-          "description": "Answer to a 'possible duplicate' refusal: new | extends:ID | duplicate_of:ID | related:ID | merge_into:ID. ..."
+          "description": "Duplicate-refusal answer: new|extends:ID|duplicate_of:ID|related:ID|merge_into:ID."
          },
          "check_only": {
           "type": "boolean",
@@ -209,7 +209,7 @@
            "reopen",
            "tag"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,
@@ -460,7 +460,7 @@
            "ci",
            "tests"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,
@@ -583,7 +583,7 @@
          },
          "relation": {
           "type": "string",
-          "description": "Answer to a 'possible duplicate' refusal: new | extends:ID | duplicate_of:ID | related:ID | merge_into:ID. ..."
+          "description": "Duplicate-refusal answer: new|extends:ID|duplicate_of:ID|related:ID|merge_into:ID."
          },
          "check_only": {
           "type": "boolean",
@@ -656,7 +656,7 @@
            "forget",
            "lesson_show"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,
@@ -906,7 +906,7 @@
            "sync",
            "show"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,
@@ -1032,7 +1032,7 @@
            "work",
            "assign"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,
@@ -1126,7 +1126,7 @@
          },
          "relation": {
           "type": "string",
-          "description": "Answer to a 'possible duplicate' refusal: new | extends:ID | duplicate_of:ID | related:ID | merge_into:ID. ..."
+          "description": "Duplicate-refusal answer: new|extends:ID|duplicate_of:ID|related:ID|merge_into:ID."
          },
          "check_only": {
           "type": "boolean",
@@ -1326,7 +1326,7 @@
            "correct",
            "schedule"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,
@@ -1626,7 +1626,7 @@
            "tree",
            "waves"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,
