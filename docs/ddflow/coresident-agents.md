@@ -89,7 +89,7 @@ no host `/proc`) the rows are empty and the answer carries `external_note`: what
 the next step (list the processes on the host that runs the agents, `ps -u $USER -o pid,comm,args`,
 or run `ddflow lanes` there, and check `ddflow lanes owners` before claiming an item another
 session may hold). `ddflow lanes` prints the same as an `EXTERNAL:` line, never silence; the lease
-table still arbitrates. Not done: a native probe for those hosts, and reading a harness's own
+table still arbitrates. The scan sees the PID namespace ddflow runs in: in a container with a private PID namespace a session on the host outside it is invisible and no scan can tell (the rows are empty, the note is not shown), so run `ddflow lanes` on the host that runs the agents. Not done: a native probe for those hosts, and reading a harness's own
 session store (an idle session with no process); a user session with no lease whose directory is
 outside every leased worktree shows no item.
 
