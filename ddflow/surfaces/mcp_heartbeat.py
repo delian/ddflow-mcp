@@ -253,7 +253,10 @@ class ProgressCalls:
             cancelled = key in self.cancelled
             self.cancelled.discard(key)
             self.inflight.discard(key)
-            if known is not None and self.says.get(known[0].token) is known[0]:
+            shared = known is not None and any(
+                other[0] is known[0] for other in self.calls.values()
+            )  # another active request carries the same token: keep its one counter
+            if known is not None and not shared and self.says.get(known[0].token) is known[0]:
                 self.says.pop(known[0].token, None)
         if known is not None:
             known[1].stop()

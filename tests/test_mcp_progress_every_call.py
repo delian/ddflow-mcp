@@ -637,3 +637,19 @@ def test_a_refused_offload_keeps_the_parent_heartbeat(repo, monkeypatch):
     out = _Output()
     mcp.serve(repo, stdin=io.StringIO(json.dumps(ci) + "\n"), stdout=out, offload=True)
     assert handed_over == [], "the parent keeps the beats when no worker took the call"
+
+
+def test_two_active_calls_sharing_a_token_keep_one_monotonic_counter(repo):
+    srv = mcp.Server(repo, called_from=repo)
+    sent: list[dict] = []
+    srv.notify = sent.append
+    calls = srv._progress_calls
+    first, second = _call(1, "t"), _call(2, "t")
+    assert calls.begin(first, running=False) and calls.begin(second, running=False)
+    calls.offloading(first)
+    calls.end(first)  # the first finishes while the second is still active
+    sender = srv._progress(second["params"])
+    sender("tool line")
+    values = [f["params"]["progress"] for f in _beats(sent, "t")]
+    assert values == sorted(set(values)) and len(values) >= 2, values
+    calls.close()
