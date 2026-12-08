@@ -334,11 +334,9 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     if early is not None:
         return _refused_early(log, cfg, item, want, queue, early, notes)
     broke: list = []
-    # The owner record, written under the grant's own lock hold (Bd7bb244b65); the control
-    # session is read here, before the lock: it walks the process tree.
+    # Owner record under the grant's lock hold (Bd7bb244b65); the session is read before it.
     here = OW.current_instance(cfg)
     own = partial(OW.record_claim, log, cfg, log.agent_id, here, dated=True)
-    # the lane name's live owner, asked again under the lock (CM-live-owner-claim-guard)
     admit = partial(OW.live_other_owner_now, log, cfg, log.agent_id, here)
     lz = _acquire(
         repo,
