@@ -519,8 +519,9 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     data.update(roster.counts())
     data["text"] = LN.render_ledger(roster.shown, at, roster.footer)
     has_external = _add_external(data, Path(repo), cfg, st, at)
-    if not roster.shown and not has_external:
-        return O.nothing("lanes", "no lanes active in the window", **data)
+    if not roster.shown:  # exit 2 is about lanes; the external sessions ride along in the data
+        more = f"; {len(data['external'])} user-run session(s) listed as external" * has_external
+        return O.nothing("lanes", f"no lanes active in the window{more}", **data)
     return O.ok("lanes", **data)
 
 

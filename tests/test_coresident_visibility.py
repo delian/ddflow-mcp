@@ -183,3 +183,12 @@ def test_text_of_lanes_view_carries_ledger_and_external_section(repo) -> None:
         mod.external_rows = orig
     assert data["text"].startswith("LANE  ROW\n") and "EXTERNAL" in data["text"]
     assert data["external"][0]["pid"] == 9
+
+
+def test_external_rows_never_turn_no_lanes_into_success(repo, monkeypatch) -> None:
+    """Exit 2 stays 'no lanes': sessions of the host do not make the answer depend on the host."""
+    from ddflow.api import lane_views as LV
+
+    monkeypatch.setattr(LV, "external_rows", lambda *a, **k: [X.External("kilo", 9, "/x")])
+    out = LV.lanes(repo)
+    assert out.exit == 2 and out.data["external"][0]["pid"] == 9
