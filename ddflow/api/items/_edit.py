@@ -21,15 +21,18 @@ from ...core import graph_needs as GN
 from ...core import outcome as O
 from ...core import schedule as SCH
 from ...core.flow import line_order
-from ...core.globs import overlap as globs_overlap
 from ...infra import worktree as W
+from ...services import identity as ID
 from ...services import items as IT
 from ...services import landed as LD
 from ...services import leases as L
 from ...services import waiting as WG
+from ...services.choices import overlay
 from ...services.leases import expired_overlap as EO
+from ...services.leases.common import pinned_fold
 from ..lifecycle.claim import _worktree_held_by
 from ..record_update import item_set, update_record
+from ._after import AfterState, overtaken_waiters
 
 
 @dataclass
@@ -99,7 +102,9 @@ def update(repo: Path, item: str, edit: ItemEdit, *, agent: str = "") -> O.Outco
     into one empty string, and the surface had to carry a `clearable` flag to tell them
      apart — a distinction the type system expresses for free.
     """
-    log, cfg, st = _items._load(repo, agent)
+    log, cfg, who = _items._open(
+        repo, agent
+    )  # no fold: the one below, under the lock, is the plan's
     # Planned from a fold taken INSIDE the lock (B518cb79124): `plan_edit`'s coordination
     # checks -- a line move for claimed or forked work, a parent move under a claimed
     # item, a dependency cycle -- must judge the log as it is when the edit appends. A
@@ -107,6 +112,9 @@ def update(repo: Path, item: str, edit: ItemEdit, *, agent: str = "") -> O.Outco
     # here instead of recorded against a state that no longer is.
     with log.transaction():
         st = L._fold(log)
+        if ID.rehome_pre_upgrade_leases(log, cfg, st, who.source):  # B205, as `_load` did
+            st = L._fold(log)
+        overlay(cfg, st)  # recorded flow choices fill in where no config layer set the knob
         it = st.items.get(item)
         if it is None:
             other = update_record(repo, item, edit, agent=agent)
@@ -138,7 +146,7 @@ def update(repo: Path, item: str, edit: ItemEdit, *, agent: str = "") -> O.Outco
             fields.update(restriction)
         if edit.worktree is not None:
             return _update_and_rebind(repo, log, cfg, item, fields, edit.worktree, edit.queue)
-        return _record_update(log, cfg, it, fields, queue=edit.queue)
+        return _record_update(log, cfg, it, fields, queue=edit.queue, state=st)
 
 
 def _landed_fields(repo: Path, cfg, it, spec: str) -> dict[str, Any] | O.Outcome:
@@ -453,7 +461,9 @@ def _edit_fields(edit: ItemEdit) -> dict[str, Any]:
     return fields
 
 
-def _record_update(log, cfg, it, fields: dict[str, Any], *, queue: bool = False) -> O.Outcome:
+def _record_update(
+    log, cfg, it, fields: dict[str, Any], *, queue: bool = False, state=None
+) -> O.Outcome:
     """Append the edit, and retarget the item's live lease when its globs or resources
     change.
 
@@ -465,12 +475,16 @@ def _record_update(log, cfg, it, fields: dict[str, Any], *, queue: bool = False)
     """
     globs = fields.get("globs")
     resources = fields.get("resources")
+    view = AfterState(log, state)
     with log.transaction():
-        lease, refusal, accepted = (
-            L.plan_retarget(log, cfg, it.id, globs, resources, keep_partial=True)
-            if globs is not None or resources is not None
-            else (None, "", None)
-        )
+        # Judged on the fold the caller took under this same lock: nothing is appended before
+        # the decision, so a second fold of the whole log would only repeat it.
+        with pinned_fold(log, state):
+            lease, refusal, accepted = (
+                L.plan_retarget(log, cfg, it.id, globs, resources, keep_partial=True)
+                if globs is not None or resources is not None
+                else (None, "", None)
+            )
         if refusal:
             return O.refused(
                 "item.updated", refusal + _waiting(log, cfg, it, lease, globs, queue), id=it.id
@@ -490,9 +504,9 @@ def _record_update(log, cfg, it, fields: dict[str, Any], *, queue: bool = False)
         log.append(f"{it.family}.updated", it.id, fields)
         if lease is not None:
             L.retarget(log, it.id, lease, accepted, resources)
-            _withdraw_stale_wait(log, it, lease, globs, withheld)
+            _withdraw_stale_wait(log, it, lease, globs, withheld, view)
     overtook = (
-        _overtaken_waiters(log, cfg, _held_globs(it), accepted)
+        overtaken_waiters(log, cfg, _held_globs(it), accepted, view)
         if globs is not None and lease is not None
         else []
     )
@@ -505,7 +519,7 @@ def _record_update(log, cfg, it, fields: dict[str, Any], *, queue: bool = False)
         globs_dropped=_dropped(it, accepted),
         globs_withheld=withheld,
         globs_overtook=overtook,
-        **_expired_fields(log, cfg, it, lease, accepted),
+        **_expired_fields(log, cfg, it, lease, accepted, view),
         needs_dropped=[n for n in it.needs if n not in fields["needs"]]
         if "needs" in fields
         else [],
@@ -513,18 +527,22 @@ def _record_update(log, cfg, it, fields: dict[str, Any], *, queue: bool = False)
     )
 
 
-def _expired_fields(log, cfg, it, lease, accepted: list[str] | None) -> dict[str, Any]:
+def _expired_fields(
+    log, cfg, it, lease, accepted: list[str] | None, view: AfterState
+) -> dict[str, Any]:
     """``globs_expired`` (and the sentence to print) for files an EXPIRED lease's branch still
     has unmerged commits to, which this update took (B-expired-lease-glob-handover); {} when
     there are none, so the answer keeps its old shape."""
     if lease is None or not accepted:
         return {}
     taken = [g for g in accepted if g not in _held_globs(it)]
-    rows = EO.expired_overlaps(log.root, cfg, L._fold(log), taken, me=lease.holder, now=time.time())
+    rows = EO.expired_overlaps(log.root, cfg, view.get(), taken, me=lease.holder, now=time.time())
     return {"globs_expired": rows, "globs_expired_note": EO.advice(rows)} if rows else {}
 
 
-def _withdraw_stale_wait(log, it, lease, globs: list[str] | None, withheld: list[str]) -> None:
+def _withdraw_stale_wait(
+    log, it, lease, globs: list[str] | None, withheld: list[str], view: AfterState
+) -> None:
     """Remove a stale prior wait after a successful glob retarget.
 
     A successful `--globs` retarget is the caller deciding the ask differently: a refused
@@ -534,36 +552,10 @@ def _withdraw_stale_wait(log, it, lease, globs: list[str] | None, withheld: list
     """
     if globs is None or withheld:
         return
-    waiting = L._fold(log).waiting.get(it.id)
+    waiting = view.get().waiting.get(it.id)
     if waiting and waiting.get("globs"):
         WG.withdraw(log, it.id, lease.holder, lease.event, time.time())
-
-
-def _overtaken_waiters(
-    log, cfg, old_globs: list[str], accepted: list[str] | None
-) -> list[dict[str, Any]]:
-    """The standing waiters a just-applied widening overtook (B-widen-over-standing-wait-silent).
-
-    Only a waiter is "overtaken" that a NEWLY-granted glob now blocks and that the item's
-    OLD globs did not already block for that same ask: a waiter already waiting on a held
-    glob, or one a wider glob would only re-state, is not. ``new_globs`` is ``accepted``
-    minus the exact held strings; the overlap test below then drops a "new" directory that
-    merely subsumes a held file the waiter had already asked for."""
-    if accepted is None:
-        return []
-    new_globs = [g for g in accepted if g not in old_globs]
-    if not new_globs:
-        return []
-    waiters = WG.waiters(L._fold(log), cfg, time.time())
-    blocked_before = {
-        w.item for w in waiters if any(globs_overlap(g, x) for g in old_globs for x in w.globs)
-    }
-    return [
-        {"item": w.item, "holder": w.holder, "globs": list(w.globs)}
-        for w in waiters
-        if w.item not in blocked_before
-        and any(globs_overlap(g, x) for g in new_globs for x in w.globs)
-    ]
+        view.drop()  # the log grew: the next reader folds the newer one
 
 
 def _waiting(log, cfg, it, lease, globs: list[str] | None, queue: bool) -> str:
