@@ -149,7 +149,10 @@ def test_a_separately_queued_call_beats_before_the_slow_call_finishes(repo, monk
     )
     out = _Output()
     server = threading.Thread(
-        target=mcp.serve, args=(repo,), kwargs={"stdin": inp, "stdout": out, "offload": False}
+        target=mcp.serve,
+        args=(repo,),
+        kwargs={"stdin": inp, "stdout": out, "offload": False},
+        daemon=True,
     )
     server.start()
     try:
@@ -182,7 +185,10 @@ def test_offload_proxy_renumbers_queued_and_worker_progress_as_one_stream(repo, 
     inp = io.StringIO(json.dumps(_call(1, "slow")) + "\n" + json.dumps(ci) + "\n")
     out = _Output()
     server = threading.Thread(
-        target=mcp.serve, args=(repo,), kwargs={"stdin": inp, "stdout": out, "offload": True}
+        target=mcp.serve,
+        args=(repo,),
+        kwargs={"stdin": inp, "stdout": out, "offload": True},
+        daemon=True,
     )
     server.start()
     try:
@@ -204,9 +210,7 @@ def test_offload_proxy_renumbers_queued_and_worker_progress_as_one_stream(repo, 
     assert [frame["id"] for frame in out.frames() if "id" in frame] == [1, 2]
 
 
-def test_queued_cancellation_stops_progress_skips_work_and_suppresses_a_late_answer(
-    repo, monkeypatch
-):
+def test_queued_cancellation_skips_work_and_suppresses_a_late_answer(repo, monkeypatch):
     _fast_progress(repo)
     started, release = threading.Event(), threading.Event()
     calls: list = []
@@ -217,7 +221,10 @@ def test_queued_cancellation_stops_progress_skips_work_and_suppresses_a_late_ans
     inp = io.StringIO("\n".join(json.dumps(message) for message in messages) + "\n")
     out = _Output()
     server = threading.Thread(
-        target=mcp.serve, args=(repo,), kwargs={"stdin": inp, "stdout": out, "offload": False}
+        target=mcp.serve,
+        args=(repo,),
+        kwargs={"stdin": inp, "stdout": out, "offload": False},
+        daemon=True,
     )
     server.start()
     try:
@@ -415,8 +422,8 @@ def test_a_line_json_cannot_parse_is_still_delivered_to_the_handler(repo, monkey
         raise RecursionError("too deep")
 
     monkeypatch.setattr(_serve.json, "loads", boom)
-    lines = _serve._ObservedLines(["{}\n"], lambda msg: None, 4)
-    assert list(lines) == ["{}\n"], "the reader never stops on a line it cannot observe"
+    lines = _serve._ObservedLines(["{}\n", "{}\n"], lambda msg: None, 4)
+    assert list(lines) == ["{}\n", "{}\n"], "the reader never stops on a line it cannot observe"
 
 
 def test_a_reader_blocked_on_a_full_queue_ends_when_the_consumer_closes(repo):
@@ -424,6 +431,7 @@ def test_a_reader_blocked_on_a_full_queue_ends_when_the_consumer_closes(repo):
 
     lines = _serve._ObservedLines(["a\n", "b\n", "c\n"], lambda msg: None, 1)
     assert next(iter(lines)) == "a\n"  # then the consumer stops draining
+    assert _wait_for(lambda: lines.pulled == 3), "the reader is now blocked on the full queue"
     lines.close()
     lines.thread.join(5)
     assert not lines.thread.is_alive(), "the reader must not hang on a queue nobody drains"
@@ -448,7 +456,10 @@ def test_an_offloaded_call_cancelled_while_queued_never_starts_a_worker(repo, mo
     inp = io.StringIO("\n".join(json.dumps(m) for m in messages) + "\n")
     out = _Output()
     server = threading.Thread(
-        target=mcp.serve, args=(repo,), kwargs={"stdin": inp, "stdout": out, "offload": True}
+        target=mcp.serve,
+        args=(repo,),
+        kwargs={"stdin": inp, "stdout": out, "offload": True},
+        daemon=True,
     )
     server.start()
     try:
