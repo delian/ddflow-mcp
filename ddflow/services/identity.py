@@ -186,9 +186,9 @@ def _aliased(root: Path | str, cfg: Config | None, who: AgentId) -> AgentId:
             inside.setdefault(tree, set()).add(lease.holder)
         elif tree == mine:
             rooted.setdefault(tree, set()).add(lease.holder)
-    # The MOST SPECIFIC tree the caller stands in wins: a lease on the primary checkout contains
-    # every lane worktree under it and must not make a lane's own tree ambiguous. Only when the
-    # directory is in none of them does the root it was pointed at decide (as before).
+    inside, rooted = _own_checkout(here, mine, inside, rooted)
+    # The MOST SPECIFIC tree the caller stands in wins; only when the directory is in none of
+    # them does the root it was pointed at decide (as before).
     # B1d0b9c62f6: a tree-derived name introduced a third "agent" beside the claim holder.
     # Derive only from ONE unambiguous live tree lease; never award an ambiguous one.
     trees = inside or rooted
@@ -201,6 +201,24 @@ def _aliased(root: Path | str, cfg: Config | None, who: AgentId) -> AgentId:
     # the holder IS the derived name: nobody else's, so the caller stays the derived default
     # (the layer says so to every check that treats a derived name as a shared one)
     return who if holder == who.id else AgentId(holder, "tree")
+
+
+def _own_checkout(
+    here: Path | None, mine: Path, inside: dict[Path, set[str]], rooted: dict[Path, set[str]]
+) -> tuple[dict[Path, set[str]], dict[Path, set[str]]]:
+    """The candidates that are the checkout the caller stands in. A lease on a tree that merely
+    ENCLOSES it (the primary, around the lane worktrees under it) is not that checkout's: a lane
+    with no lease yet must not be taken for the control session that holds one. Candidates stay
+    untouched when the caller is outside the root, in no git checkout, or there are none."""
+    if here is None or not (inside or rooted) or not (here == mine or mine in here.parents):
+        return inside, rooted
+    top = PATHS.checkout_root(here)
+    if top is None:
+        return inside, rooted
+    return (
+        {t: h for t, h in inside.items() if t == top or top in t.parents},
+        {t: h for t, h in rooted.items() if t == top},
+    )
 
 
 def _contains(tree: Path, here: Path | None) -> bool:

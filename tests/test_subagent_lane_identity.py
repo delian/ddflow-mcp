@@ -132,6 +132,24 @@ def test_a_lease_on_an_enclosing_tree_does_not_hide_the_lane_inside_it(proj, mon
     assert ID.resolve(proj, Config.load(proj)).id == "ctl"
 
 
+def test_a_lane_with_no_lease_is_not_taken_for_the_control_lease_around_it(proj, monkeypatch):
+    """The control session's lease on the primary checkout encloses every lane worktree under
+    it; a lane that has not claimed anything yet is still no control session."""
+    lane_tree = _claim(proj, "L-1", "lane-a")
+    assert run_cli(proj, "release", "L-1", "--note", "t", agent="lane-a")[0] == 0
+    _claim(proj, "L-3", "ctl")
+    real = ID.W.load_path
+
+    def load_path(repo, stored):  # ctl's lease is bound to the primary checkout itself
+        return Path(repo) if stored.rstrip("/").endswith("L-3") else real(repo, stored)
+
+    monkeypatch.setattr(ID.W, "load_path", load_path)
+    monkeypatch.chdir(lane_tree)
+    assert ID.resolve(proj, Config.load(proj)).source == "derived"
+    monkeypatch.chdir(proj)
+    assert ID.resolve(proj, Config.load(proj)).id == "ctl"
+
+
 def test_a_deeper_root_that_does_not_hold_the_caller_does_not_outrank_its_own_tree(
     proj, monkeypatch
 ):

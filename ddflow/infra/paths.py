@@ -44,6 +44,14 @@ def calling_dir() -> Path | None:
         return None
 
 
+def checkout_root(path: Path) -> Path | None:
+    """The git working tree ``path`` stands in (its top level, resolved), or None when it is in
+    none: which of a repository's checkouts a directory belongs to, the primary or a linked
+    worktree."""
+    r = G.run(str(path), "rev-parse", "--show-toplevel", timeout=G.PROBE_TIMEOUT)
+    return Path(r.out).resolve() if r.ok and r.out else None
+
+
 @lru_cache(maxsize=1)
 def package_dir() -> Path:
     """The `ddflow/` package directory itself."""
