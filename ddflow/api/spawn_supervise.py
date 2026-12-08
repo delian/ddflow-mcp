@@ -148,7 +148,7 @@ def _release_if_transient(repo: Path, e: Any, lane: str, data: dict | None) -> N
     )
 
 
-def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event) -> None:
+def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any = None) -> None:
     """Start the silence and wall bounds' thread: when one fires the lane is stopped with the
     `idle_timeout` signal and the sentence goes to the end record (only if that stop WON)."""
 
@@ -158,7 +158,10 @@ def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event) -> None:
 
     if wd.idle_s or wd.wall_s:
         threading.Thread(
-            target=WD.run, args=(wd, CLOCK.monotonic, fired, done), daemon=True
+            target=WD.run,
+            args=(wd, CLOCK.monotonic, fired, done),
+            kwargs={"busy": busy},
+            daemon=True,
         ).start()
 
 
@@ -272,7 +275,7 @@ def supervise(repo: Path, lane: str) -> int:
         lambda sid: record_session(repo, lane, t.harness, sid, agent=e.holder or lane),
     )
     done = threading.Event()
-    _start_watchdog(wd, stop, done)
+    _start_watchdog(wd, stop, done, WD.item_busy(repo, e.item, CLOCK.wall))
     escalate = _drain(tee, handle, driver, cfg, t, log, e, signals, done)
     if escalate is not None:
         escalate.cancel()

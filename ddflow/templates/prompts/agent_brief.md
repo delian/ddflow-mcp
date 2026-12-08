@@ -38,7 +38,7 @@ Note from the coordinator: {{ note }}
 <!-- section: gates -->
 ## Gates
 
-`ddflow gate status {{ item }}` names the next gate. A gate that failed or could not run is recorded `failed` or `unavailable`, never skipped or passed. `bug_hunt` and `dedupe` come from a tool run or a stated probe, never from reasoning alone. A bug fix needs a regression test that fails on the unfixed code.
+`ddflow gate status {{ item }}` names the next gate. A gate that failed or could not run is recorded `failed` or `unavailable`, never skipped or passed. A gate or review can run for hours on a loaded host and your own calls time out: start it detached (`ddflow job run {{ item }} '<command>'`), then poll with short calls (`ddflow job list`, `ddflow gate status`) or `ddflow wait`; never sit silent in one long call. `bug_hunt` and `dedupe` come from a tool run or a stated probe, never from reasoning alone. A bug fix needs a regression test that fails on the unfixed code.
 <!-- section: finish -->
 ## Finish
 
