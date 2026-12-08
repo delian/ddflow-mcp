@@ -183,17 +183,24 @@ def _commit_shards_before_merge(log, cfg, item: str) -> None:
         EC.commit_at(log, cfg, "merge", f"merge {item}")
 
 
-def _gate_blockers(repo: Path, cfg, st, item: str, branch: str = "") -> str:
-    """The first blocker that stops ``item`` landing, or "": a failed review or ci gate, or
-    a gate outcome recorded at an older head than ``branch``'s (Bd6e420f545)."""
+def _gate_blockers(repo: Path, cfg, st, item: str) -> str:
+    """The first failed-gate blocker that stops ``item`` landing, or ""."""
     found = GO.failed_review_blockers(st, cfg, item, G.load_gates(repo, cfg))
-    found = found or OC.failed_ci_blockers(st, cfg, item)
-    it = st.items.get(item)
-    if not found and it is not None and cfg.merge.stale_gate_evidence == "refuse":
-        found = SH.stale_gate_blockers(
-            repo, cfg, st, item, branch or it.branch, FS.target(repo, cfg, it, st)
-        )
-    return (found or [""])[0]
+    return (found or OC.failed_ci_blockers(st, cfg, item) or [""])[0]
+
+
+def _stale_gate_refusal(repo: Path, cfg, st, item: str, wt: W.Worktree) -> O.Outcome | None:
+    """`[merge].stale_gate_evidence = refuse` (Bd6e420f545): the refusal for a `fresh_gates`
+    outcome recorded at another head than the branch about to land (``wt.branch``, the one
+    `_what_to_land` resolved, so a branch inferred from the caller's tree counts too), or None."""
+    if cfg.merge.stale_gate_evidence != "refuse":
+        return None
+    found = SH.stale_gate_blockers(repo, cfg, st, item, wt.branch, wt.base)
+    if not found:
+        return None
+    return O.refused(
+        "worktree.merged", f"cannot merge {item}: {found[0]}", id=item, sha="", dirty=[]
+    )
 
 
 def _landing_refusal(

@@ -147,3 +147,12 @@ def test_a_file_added_only_in_a_merge_commit_counts_as_the_items(repo):
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "merge with an extra file")
     assert moved_since(repo, tested, _head(repo), "main")
+
+
+def test_a_stale_gate_is_refused_when_the_branch_is_inferred_not_named(repo, monkeypatch):
+    _setup(repo)
+    run_cli(repo, "claim", "T1", "--no-worktree")
+    _record(repo, "ci", _head(repo))
+    _commit(repo, "x.py", "x = 2\n")
+    code, out, err = run_cli(repo, "merge", "T1", "--branch", "feat", "--allow-dirty")
+    assert code == 3 and "evidence is stale" in (out + err).lower(), out + err

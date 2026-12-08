@@ -47,6 +47,7 @@ from .merge_landing import (
     _say_awaiting,
     _say_pins,
     _scope_fields,
+    _stale_gate_refusal,
     _stranded_or_refusal,
     _when,
 )
@@ -150,7 +151,12 @@ def _source(repo, cfg, st, it, target: str, branch: str, called_from, say):
     any git action (DX-main-red-state: `hold` and a target that does not resolve)."""
     if (held_back := _main_red_gate(repo, cfg, st, it.id, target, say)) is not None:
         return held_back
-    return _what_to_land(repo, cfg, st, it, target, branch, called_from)
+    found = _what_to_land(repo, cfg, st, it, target, branch, called_from)
+    if isinstance(found, O.Outcome):
+        return found
+    # Bd6e420f545: against the branch that WILL land, named or inferred
+    stale = _stale_gate_refusal(repo, cfg, st, it.id, found[0])
+    return found if stale is None else stale
 
 
 def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may override, plus where it stands
@@ -232,7 +238,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
                 sha="",
                 dirty=[],
             )
-    if blocked := _gate_blockers(repo, cfg, st, item, branch):
+    if blocked := _gate_blockers(repo, cfg, st, item):
         # D-failed-review-gate (B85841c0846): landing work whose review failed and was
         # never re-reviewed ships it unreviewed; DX-skip-failed-gate: nor a failed ci.
         # Before any git action.
