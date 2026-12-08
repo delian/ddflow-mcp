@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -96,6 +97,6 @@ def test_spawn_remedy_follows_the_reason() -> None:
     for ext, busy, want_wait in ((1, 0, False), (0, 1, True)):
         pools = C.pools_for(ep(), 1, {}, external={"lan-kimi": ext})
         why = C.refusals(C.view(pools, {"ep-lan-kimi": busy}))
-        out = SR._route(SR.Inputs(endpoint_refusals=tuple(why)))
+        out = SR._route(SimpleNamespace(key_missing="", endpoint_refusals=tuple(why)))  # type: ignore[arg-type]
         assert len(out) == 1
         assert ("wait for the holder" in out[0].next) is want_wait, out[0]
