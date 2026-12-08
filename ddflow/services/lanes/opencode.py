@@ -354,7 +354,9 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     if isinstance(ep, Result):
         return ep
     instr = write_instructions(home, instructions(agent, item, worktree))
-    _merge_config(ep.config, mcp_entry(repo, agent, mcp_command, worktree=worktree), instr)
+    _merge_config(
+        ep.config, mcp_entry(repo, agent, mcp_command, worktree=worktree, harness=b.name), instr
+    )
     opts = lane_options(cfg or Config())
     pass_env = tuple(dict.fromkeys((*opts.pop("pass_env"), "PATH")))  # the binary needs PATH
     spec = LaunchSpec(

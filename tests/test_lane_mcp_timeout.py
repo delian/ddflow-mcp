@@ -18,9 +18,21 @@ import pytest
 
 from ddflow.adapters import toml as TOML
 from ddflow.services import harnessreg as HR
-from ddflow.services.lanes import mcp_timeout as MT
 from ddflow.services.lanes import opencode as OC
 from ddflow.services.lanes import prepare as PR
+
+
+class _Lazy:
+    """`MT` resolved at first use, so on a tree without the module the tests FAIL (an assertion
+    error naming the missing module) instead of failing at collection."""
+
+    def __getattr__(self, name):
+        import importlib
+
+        return getattr(importlib.import_module("ddflow.services.lanes.mcp_timeout"), name)
+
+
+MT = _Lazy()
 
 # -- 1. the descriptor key and the lane config writers ---------------------------------------
 
@@ -85,3 +97,8 @@ def test_the_lane_instructions_name_the_cli_fallback_and_forbid_a_blind_retry():
     assert "ddflow <verb> ... --agent lane-7" in text
     assert "times out" in text and "busy" in text
     assert "never retry a mutating call blindly" in text.lower()
+
+
+def test_a_reserved_variable_cannot_be_the_timeout_env():
+    with pytest.raises(HR.DescriptorError):
+        HR._validate_tool_timeout(replace(HR.get("claude").mcp, tool_timeout_env="PATH"), "t")
