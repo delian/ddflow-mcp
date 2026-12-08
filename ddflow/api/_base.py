@@ -14,8 +14,8 @@ from contextvars import ContextVar
 from pathlib import Path
 
 from ..config import Config
-from ..core.model import State, fold
-from ..infra.log import EventLog, read_memo  # noqa: F401  (read_memo: the CLI executor's scope)
+from ..core.model import State, extend, fold
+from ..infra.log import APPEND_HOOKS, EventLog, read_memo  # noqa: F401  (read_memo: the CLI executor's scope)
 from ..infra.store import seed_fold
 from ..services import identity as ID
 from ..services import shardmarks as SM
@@ -28,17 +28,71 @@ _SCOPE: ContextVar[dict[tuple[str, str], tuple[EventLog, Config, State]] | None]
 )
 
 
+#: Whether the current `load_scope` follows appends; its held loads are then checked for freshness.
+_FOLLOW: ContextVar[bool] = ContextVar("ddflow_load_scope_follow", default=False)
+
+
 @contextmanager
-def load_scope() -> Iterator[None]:
+def load_scope(*, follow: bool = False) -> Iterator[None]:
     """Within it, `_load` of one project and agent folds the log ONCE and hands every later
     caller the same (log, config, state). For a READ-ONLY burst such as the MCP handshake,
     which asks several readers about the same moment (B-mcp-initialize-folds-log): each
-    loading on its own folded the whole log again, ~0.5 s apiece on a real corpus."""
+    loading on its own folded the whole log again, ~0.5 s apiece on a real corpus.
+
+    ``follow=True`` is for a WRITER that appends many events in one scope (`review triage --batch`,
+    bug B2cd3eb0396): the scope's State is then brought forward by every event appended to its
+    project while the scope lasts (`core.model.extend`), so the load after an append is the held
+    State plus that event, not another fold of the whole log (seconds each at 300k events). The
+    State stays a derived value: the log is still the only record, and a new scope or process
+    folds it afresh. It follows this process's appends only: an event another writer lands after
+    the last one is caught by the freshness check of the next `_load` (a log whose highest lamport
+    is not the State's drops the held load and folds afresh).
+
+    Ports and adapters: no port, no adapter. The api layer (this module) holds the scope; it
+    reads the event-log store port (`EventLog`) through the existing `APPEND_HOOKS` observer and
+    applies events with the pure `core.model.extend`; there is no I/O of its own."""
     token = _SCOPE.set({})
+    follow_token = _FOLLOW.set(follow)
+    scope = _SCOPE.get()
+    hook = _following(scope) if follow else None
+    if hook is not None:
+        APPEND_HOOKS.append(hook)
     try:
         yield
     finally:
+        if hook is not None and hook in APPEND_HOOKS:
+            APPEND_HOOKS.remove(hook)
         _SCOPE.reset(token)
+        _FOLLOW.reset(follow_token)
+
+
+def _following(scope: dict):
+    """An append hook that applies each event to the States ``scope`` holds for its project.
+
+    Only when the event is the very next one the held State could see: a fresh append takes the
+    lamport after the highest in the whole log, so ``ev.lamport == st.last_lamport + 1`` means no
+    other writer's event landed between the fold and this append. Anything else (another agent
+    wrote in between, an event `extend` refuses, an error) DROPS the held load, and the next
+    `_load` folds the log afresh: the State is never one that the log did not have."""
+
+    def hook(log, ev, _start, _end) -> None:
+        root = str(Path(log.root).resolve())
+        for key, (_log, _cfg, st) in list(scope.items()):
+            if key[0] != root:
+                continue
+            _FOLDED_FROM.pop(id(st), None)  # the events it was folded from are now stale
+            try:
+                if _SCOPE.get() is not scope:
+                    # appended from another thread or context: that is a foreign writer, and a
+                    # State must not be mutated from a context that does not own it
+                    raise ValueError("an append from outside the scope")
+                if ev.lamport != st.last_lamport + 1:
+                    raise ValueError("an event this State did not see came first")
+                extend(st, [ev])
+            except Exception:
+                scope.pop(key, None)
+
+    return hook
 
 
 #: id(State) -> (weak reference to it, the events it was folded from). A command that needs the
@@ -91,9 +145,22 @@ def _load(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     if scope is None:
         return _load_fresh(repo, agent)
     key = (str(Path(repo).resolve()), agent)
+    if key in scope and _FOLLOW.get() and _log_moved(scope[key]):
+        del scope[
+            key
+        ]  # another writer appended since: decide on the log as it is, not a stale State
     if key not in scope:
         scope[key] = _load_fresh(repo, agent)
     return scope[key]
+
+
+def _log_moved(held: tuple[EventLog, Config, State]) -> bool:
+    """True when the log holds an event the held State has not seen (any writer, any process)."""
+    log, _cfg, st = held
+    try:
+        return log.highest_lamport() != st.last_lamport
+    except Exception:
+        return True
 
 
 def _open(repo: Path, agent: str = "") -> tuple[EventLog, Config, ID.AgentId]:
