@@ -574,7 +574,7 @@ def test_a_worker_progress_frame_is_renumbered_into_the_offloaded_calls_stream(r
     serve_module = import_module("ddflow.surfaces.mcp._serve")
 
     def fake_offload(srv, msg, send, n):
-        for step in (1, 2):  # the worker restarts its own counter at 1
+        for step in (7, 9):  # the worker's own counter, not the call's
             send(
                 {
                     "jsonrpc": "2.0",
@@ -597,9 +597,9 @@ def test_a_worker_progress_frame_is_renumbered_into_the_offloaded_calls_stream(r
     mcp.serve(repo, stdin=io.StringIO(json.dumps(ci) + "\n"), stdout=out, offload=True)
     beats = _beats(out.frames(), "off")
     worker = [b for b in beats if b["params"].get("message", "").startswith("from worker")]
-    assert [b["params"]["message"] for b in worker] == ["from worker 1", "from worker 2"]
+    assert [b["params"]["message"] for b in worker] == ["from worker 7", "from worker 9"]
     _assert_increasing(beats)
-    assert worker[0]["params"]["progress"] > 1 or len(beats) > len(worker), beats
+    assert [b["params"]["progress"] for b in worker] == [1, 2], "renumbered by the call's counter"
 
 
 def test_a_refused_offload_does_not_announce_a_worker(repo, monkeypatch):
