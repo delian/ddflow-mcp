@@ -10,6 +10,7 @@ client stays alive. A closed notification channel is deliberately ignored.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import threading
 import time
@@ -65,7 +66,7 @@ class ProgressSender:
             if self._cancelled.is_set():
                 return
             self._count += 1
-            try:
+            with contextlib.suppress(Exception):  # best effort: a closed pipe cannot fail the call
                 self._send(
                     {
                         "jsonrpc": "2.0",
@@ -77,8 +78,6 @@ class ProgressSender:
                         },
                     }
                 )
-            except Exception:  # delivery is best effort: a closed pipe cannot fail the call
-                pass
 
 
 class CallHeartbeat:

@@ -72,12 +72,14 @@ class _ObservedLines(Iterable[str]):
                     except (ValueError, RecursionError, TypeError, AttributeError):
                         msg = None
                     if isinstance(msg, dict):
-                        try:
+                        with contextlib.suppress(Exception):  # progress never changes wire errors
                             observe(msg)
-                        except Exception:  # optional progress never changes wire error handling
-                            pass
                     put(raw)
-            except BaseException as exc:
+            except (
+                OSError,
+                ValueError,
+                RuntimeError,
+            ) as exc:  # the source failed: tell the consumer
                 put(exc)
             finally:
                 put(_END)
@@ -198,13 +200,7 @@ def serve(
         if srv.snapshot_due is not None:  # a live handshake was answered: cache it
             text, srv.snapshot_due = srv.snapshot_due, None
             _write_snapshot(srv, text)
-        if srv.kill_pending or srv.reexec_pending:
-            with _quiesced(lines) as quiet:  # the decision and the act under one exclusion
-                if quiet and _reexec_ready(lines, relays):
-                    if srv.kill_pending:
-                        _lifecycle.exit_process()  # a kill (local) or a boot (remote)
-                    else:
-                        _upgrade.execute(srv, PROC.replace_process)
+        _act_on_pending(srv, lines, relays)
 
     try:
         transport.serve(lines, srv.handle, intercept=intercept, after=after)
@@ -213,6 +209,18 @@ def serve(
     finally:
         lines.close()
         srv._progress_close()
+
+
+def _act_on_pending(srv, lines, relays) -> None:
+    """Exit or re-exec if one is pending and it is safe; decision and act share one exclusion."""
+    if not (srv.kill_pending or srv.reexec_pending):
+        return
+    with _quiesced(lines) as quiet:
+        if quiet and _reexec_ready(lines, relays):
+            if srv.kill_pending:
+                _lifecycle.exit_process()  # a kill (local) or a boot (remote)
+            else:
+                _upgrade.execute(srv, PROC.replace_process)
 
 
 @contextlib.contextmanager

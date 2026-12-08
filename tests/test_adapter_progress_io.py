@@ -14,6 +14,23 @@ from ddflow.adapters.progress_io import bounded_progress_queue
 MAKERS = [bounded_progress_queue, FakeProgressQueue]
 
 
+def _cases(progress) -> None:
+    """The factory-independent contract; tests/test_ports_contract.py runs it on both."""
+    frame = {"jsonrpc": "2.0", "id": None, "method": "notifications/progress"}
+    assert progress.empty()
+    progress.put_nowait(frame)
+    assert not progress.empty()
+    assert progress.get_nowait() is frame
+    assert progress.empty()
+    with pytest.raises(queue.Empty):
+        progress.get_nowait()
+
+
+CONFORMANCE = {
+    "ProgressQueue": {"real": lambda monkeypatch: bounded_progress_queue(1), "cases": _cases}
+}
+
+
 @pytest.mark.parametrize("make", MAKERS)
 @pytest.mark.parametrize("size", [1, 3])
 def test_fifo_identity_and_bounded_errors(make, size):
