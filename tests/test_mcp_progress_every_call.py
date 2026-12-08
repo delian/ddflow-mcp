@@ -648,7 +648,7 @@ def test_a_refused_offload_keeps_the_parent_heartbeat(repo, monkeypatch):
     def busy(srv, msg, send, n):
         time.sleep(0.4)  # long enough for the parent's own heartbeat to fire
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"content": [], "isError": True}})
-        return None  # no worker was started
+        # no worker was started
 
     monkeypatch.setattr(serve_module, "_offload", busy)
     ci = _call(1, "off", name="ddflow_ci", arguments={"action": "run", "command": "true"})
