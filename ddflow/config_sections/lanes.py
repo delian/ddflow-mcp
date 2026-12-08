@@ -244,7 +244,7 @@ class LanesConfig:
     )
     external_runners: list[str] = knob(
         factory=lambda: ["node", "bun", "deno", "python*"],
-        doc="Interpreter names (glob patterns) whose first script argument names the program for the EXTERNAL scan: an agent started as `node /path/kilo` is recognised by `kilo`. Add the launcher of an agent installed some other way.",
+        doc="Interpreter names (glob patterns) whose first script argument names the program for the EXTERNAL scan: an agent started as `node /path/<agent>` is recognised by `<agent>`. Add the launcher of an agent installed some other way.",
         check=lambda v: (
             ""
             if isinstance(v, list) and all(isinstance(x, str) and x for x in v)

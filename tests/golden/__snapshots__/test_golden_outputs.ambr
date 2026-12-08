@@ -3440,8 +3440,9 @@
           files. `docs/ddflow/coresident-agents.md`.
       lanes.external_runners = ['node', 'bun', 'deno', 'python*']   [default]
           Interpreter names (glob patterns) whose first script argument names the
-          program for the EXTERNAL scan: an agent started as `node /path/kilo` is
-          recognised by `kilo`. Add the launcher of an agent installed some other way.
+          program for the EXTERNAL scan: an agent started as `node /path/<agent>` is
+          recognised by `<agent>`. Add the launcher of an agent installed some other
+          way.
       lanes.external_max_rows = 20   [default]
           Most external sessions `ddflow lanes` lists (the scan stops there).
       lanes.slot_wait_s = 600   [default]
