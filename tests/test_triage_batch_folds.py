@@ -103,6 +103,7 @@ def test_extend_equals_fold_of_the_whole(repo):
     assert head.last_lamport == whole.last_lamport
     assert head.items.keys() == whole.items.keys()
     assert head.items["T1"].triage == whole.items["T1"].triage
+    assert vars(head.items["T1"]) == vars(whole.items["T1"])
     assert {k: v.outcome for k, v in head.items["T1"].gates.items()} == {
         k: v.outcome for k, v in whole.items["T1"].gates.items()
     }
