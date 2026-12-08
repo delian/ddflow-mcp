@@ -229,11 +229,10 @@ OFFLOADED = frozenset(
 )
 
 
-def _progress_token(params: dict[str, Any]) -> str | int | float | None:
-    """The `_meta.progressToken` of a call: MCP says a string or a number, and it is a dict
-    key here, so anything else (a list from a non-conformant client) is no token."""
+def _progress_token(params: dict[str, Any]) -> str | int | None:
+    """The request's MCP ``_meta.progressToken``: a string or integer, nothing else."""
     meta = params.get("_meta")
     token = meta.get("progressToken") if isinstance(meta, dict) else None
-    if isinstance(token, bool) or not isinstance(token, (str, int, float)):
+    if isinstance(token, bool) or not isinstance(token, (str, int)):
         return None
     return token

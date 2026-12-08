@@ -1,0 +1,43 @@
+"""Conformance of the ProgressQueue port: the real adapter and its fake behave alike."""
+
+from __future__ import annotations
+
+import queue
+
+import pytest
+
+from ddflow.adapters.fakes.progress_io import FakeProgressQueue
+from ddflow.adapters.progress_io import bounded_progress_queue
+
+MAKERS = [bounded_progress_queue, FakeProgressQueue]
+
+
+@pytest.mark.parametrize("make", MAKERS)
+@pytest.mark.parametrize("size", [1, 3])
+def test_fifo_identity_and_bounded_errors(make, size):
+    q = make(size)
+    frames = [{"n": n} for n in range(size)]
+    assert q.empty()
+    for frame in frames:
+        q.put_nowait(frame)
+    with pytest.raises(queue.Full):
+        q.put_nowait({"extra": True})
+    assert [q.get_nowait() for _ in frames] == frames
+    assert q.empty()
+    with pytest.raises(queue.Empty):
+        q.get_nowait()
+
+
+@pytest.mark.parametrize("make", MAKERS)
+def test_zero_is_never_an_unbounded_queue(make):
+    with pytest.raises(ValueError):
+        make(0)
+
+
+def test_the_fake_records_only_successful_operations():
+    q = FakeProgressQueue(1)
+    q.put_nowait("a")
+    with pytest.raises(queue.Full):
+        q.put_nowait("b")
+    assert q.get_nowait() == "a"
+    assert q.put_records == ["a"] and q.get_records == ["a"]
