@@ -111,7 +111,8 @@ class Ctx:
                 self.repo, self.cfg, parsed_path(args)
             )
         who = ID.resolve(self.repo, self.cfg, self.requested_agent)
-        ends_a_hold = who.source == "tree" and parsed_path(args)[:1] in _ENDS_A_HOLD
+        # Also for a derived answer: a lane may claim its tree between this lookup and the api's.
+        ends_a_hold = who.source in ("tree", "derived") and parsed_path(args)[:1] in _ENDS_A_HOLD
         if ends_a_hold:
             # An unnamed process in a lane's tree acts as the lane for most commands
             # (B-subagent-lane-uses-control-identity) but never ENDS its hold: a reviewer or a
