@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ddflow.adapters import procscan as PS
+from ddflow.adapters.fakes.procscan import FakeProcTable
 from ddflow.services.lanes import external as X
 
 NAMES = {"kilo": ("kilo",), "claude": ("claude",)}
@@ -85,17 +86,27 @@ def test_no_proc_is_an_empty_snapshot_and_unavailable(tmp_path: Path) -> None:
 def test_snapshot_reads_only_the_process_table(tmp_path: Path, monkeypatch) -> None:
     proc = world(tmp_path)
     opened: list[str] = []
-    real = Path.read_bytes
+    real_bytes, real_text, real_link = Path.read_bytes, Path.read_text, Path.readlink
 
-    def spy(self: Path) -> bytes:
+    def bytes_(self: Path) -> bytes:
         opened.append(str(self))
-        return real(self)
+        return real_bytes(self)
 
-    monkeypatch.setattr(Path, "read_bytes", spy)
-    monkeypatch.setattr(Path, "read_text", lambda self, *a, **k: opened.append(str(self)) or "")
-    PS.snapshot(proc, uid=ME)
-    assert opened and all(p.startswith(str(proc)) for p in opened)  # nothing outside the table
-    assert all(p.rsplit("/", 1)[-1] in ("stat", "cmdline", "status") for p in opened)
+    def text_(self: Path, *a, **k) -> str:
+        opened.append(str(self))
+        return real_text(self, *a, **k)
+
+    def link_(self: Path) -> Path:
+        opened.append(str(self))
+        return real_link(self)
+
+    monkeypatch.setattr(Path, "read_bytes", bytes_)
+    monkeypatch.setattr(Path, "read_text", text_)
+    monkeypatch.setattr(Path, "readlink", link_)
+    snap = PS.snapshot(proc, uid=ME)
+    assert [p.pid for p in snap][:2] == [100, 200]  # the reads really returned data
+    assert {p.rsplit("/", 1)[-1] for p in opened} == {"stat", "cmdline", "status", "cwd"}
+    assert all(p.startswith(str(proc)) for p in opened)  # nothing outside the table
 
 
 def test_limit_caps_the_rows(tmp_path: Path) -> None:
@@ -134,12 +145,12 @@ def test_external_rows_view_the_knob_and_ended_entries(repo, monkeypatch) -> Non
         return [X.External("kilo", 4242, str(repo))]
 
     monkeypatch.setattr(X, "scan", fake_scan)
-    monkeypatch.setattr(PS, "available", lambda *a, **k: True)
+    table = FakeProcTable()
     _log, cfg, st = _load(repo, "")
-    assert [r.pid for r in LV.external_rows(repo, cfg, st, time.time())] == [4242]
+    assert [r.pid for r in LV.external_rows(repo, cfg, st, time.time(), table)] == [4242]
     assert 7777 not in seen["skip_pids"]  # an ended entry's pid may belong to anyone now
     cfg.lanes.show_external = False
-    assert LV.external_rows(repo, cfg, st, time.time()) == []
+    assert LV.external_rows(repo, cfg, st, time.time(), table) == []
 
 
 def test_lanes_cli_always_carries_the_external_field(repo) -> None:
@@ -192,3 +203,24 @@ def test_external_rows_never_turn_no_lanes_into_success(repo, monkeypatch) -> No
     monkeypatch.setattr(LV, "external_rows", lambda *a, **k: [X.External("kilo", 9, "/x")])
     out = LV.lanes(repo)
     assert out.exit == 2 and out.data["external"][0]["pid"] == 9
+
+
+def test_unavailable_host_gets_a_structured_note_with_the_next_step(repo) -> None:
+    from ddflow.api import lane_views as LV
+    from ddflow.api._base import _load
+
+    _log, cfg, st = _load(repo, "")
+    data = {"text": ""}
+    assert LV._add_external(data, repo, cfg, st, 0.0, FakeProcTable(available=False)) is False
+    assert data["external"] == [] and "ps -u" in data["external_note"]
+    assert "EXTERNAL: not available" in data["text"]
+    quiet = {"text": ""}
+    LV._add_external(quiet, repo, cfg, st, 0.0, FakeProcTable())  # available, nothing running
+    assert quiet["external_note"] == "" and quiet["external"] == []
+
+
+def test_interpreter_options_with_a_separate_value_and_deno_run(tmp_path: Path) -> None:
+    proc = tmp_path / "p"
+    fake(proc, 10, 1, "node", ["node", "-r", "dotenv/config", "/opt/kilo"], "/a")
+    fake(proc, 11, 1, "deno", ["deno", "run", "/opt/kilo"], "/b")
+    assert [r.pid for r in scan(proc)] == [10, 11]

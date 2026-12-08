@@ -25,9 +25,19 @@ from ...adapters.procscan import ProcInfo
 
 #: Longest parent chain walked (a bound, never a loop on a corrupt table).
 _DEPTH = 64
+#: Non-option words after an interpreter that may name the script.
+_SCRIPT_WORDS = 3
 #: Default interpreter name patterns whose first script argument names the program (a Node agent
 #: shows as `node`); `[lanes] external_runners` changes them.
 RUNNERS = ("node", "bun", "deno", "python*")
+
+
+#: What `ddflow lanes` says, and does next, on a host that has no readable process table.
+UNAVAILABLE = (
+    "not available here (no readable process table); on the host that runs the agents list them "
+    "yourself (`ps -u $USER -o pid,comm,args`) or run `ddflow lanes` there, and check `ddflow "
+    "lanes owners` before claiming an item another session may hold"
+)
 
 
 @dataclass(frozen=True)
@@ -48,11 +58,10 @@ def _names(p: ProcInfo, runners: Sequence[str]) -> set[str]:
         first = Path(p.argv[0]).name.lower()
         out.add(first)
         if any(fnmatch.fnmatchcase(first, r.lower()) for r in runners):
-            # the script is the first word that is not an option (`node --max-old-space-size=4096
-            # /opt/kilo`); an option that takes a separate value (`node -r x script`) hides it
-            script = next((a for a in p.argv[1:] if not a.startswith("-")), "")
-            if script:
-                out.add(Path(script).name.lower())
+            # the script is among the first few words that are not options (`node -r x script`,
+            # `deno run script`): an option's separate value cannot be told from it
+            words = [a for a in p.argv[1:] if not a.startswith("-")]
+            out.update(Path(w).name.lower() for w in words[:_SCRIPT_WORDS])
     return out
 
 
@@ -98,7 +107,10 @@ def scan(
     for pid, p in by_pid.items():
         if p.uid != own_uid or _below(by_pid, pid, roots):
             continue
-        hit = next((wanted[n] for n in sorted(_names(p, runners)) if n in wanted), "")
+        got = _names(p, runners)
+        if "ddflow" in got:  # ddflow itself (`python -m ddflow ... kilo`) is no agent session
+            continue
+        hit = next((wanted[n] for n in sorted(got) if n in wanted), "")
         if hit:
             found[pid] = hit
     # this session is the agent among our ancestors: it and its helpers are not external, but an

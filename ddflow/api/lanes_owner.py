@@ -18,7 +18,7 @@ from ._base import _load
 def wire_shape(**fields):
     """Every field of the `lanes` wire shape, so these answers have the body the others do."""
     base = {
-        "now": 0.0, "lanes": [], "external": [], "gone": 0, "more": 0, "lane": "", "brief": "", "moves": [],
+        "now": 0.0, "lanes": [], "external": [], "external_note": "", "gone": 0, "more": 0, "lane": "", "brief": "", "moves": [],
         "limit": {}, "text": "", "fleet": [], "fleet_total": 0, "resume": {}, "coordinator": {},
         "ended": [], "owners": {}, "owner": {}, "log": {}, "parked": [],
     }  # fmt: skip

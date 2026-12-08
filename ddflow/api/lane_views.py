@@ -303,26 +303,29 @@ def _coordinator(data: dict, ledger, st, cfg, at: float, offer, item: str, view:
     return O.ok("lanes", **data)
 
 
-def _add_external(data: dict, repo: Path, cfg, st, at: float) -> bool:
-    """Put the external rows in the answer and their section in its text; whether there are any."""
-    ext = external_rows(repo, cfg, st, at)
+def _add_external(
+    data: dict, repo: Path, cfg, st, at: float, table: PS.ProcTable = PS.DEFAULT
+) -> bool:
+    """Put the external rows in the answer and their section in its text; whether there are any.
+    ``external_note`` says, with the next step, when the host cannot be scanned (a structured
+    answer for a remote or container server: the local agent runs the listing itself)."""
+    ext = external_rows(repo, cfg, st, at, table)
     data["external"] = [r.as_dict() for r in ext]
+    data["external_note"] = ""
     if ext:
         data["text"] = "\n".join(x for x in (data["text"], EXT.render(ext)) if x)
-    elif cfg.lanes.show_external and not PS.available():
-        data["text"] = "\n".join(
-            x
-            for x in (data["text"], "EXTERNAL: not available here (no readable process table)")
-            if x
-        )
+    elif cfg.lanes.show_external and not table.available():
+        data["external_note"] = EXT.UNAVAILABLE
+        data["text"] = "\n".join(x for x in (data["text"], "EXTERNAL: " + EXT.UNAVAILABLE) if x)
     return bool(ext)
 
 
-def external_rows(repo: Path, cfg, st, at: float) -> list[EXT.External]:
-    """User-run sessions of known harnesses (HYB-co-visibility): read-only, found by a process
-    scan, with the item of the live lease whose worktree holds their directory. Off with
-    ``[lanes] show_external = false``; ddflow lanes (registered pids) are never listed."""
-    if not cfg.lanes.show_external:
+def external_rows(repo: Path, cfg, st, at: float, table: PS.ProcTable = PS.DEFAULT) -> list:
+    """User-run sessions of known harnesses (HYB-co-visibility): read-only, found in the
+    ``table`` snapshot, with the item of the live lease whose worktree holds their directory.
+    Off with ``[lanes] show_external = false``; live ddflow lanes (registered pids) are never
+    listed."""
+    if not cfg.lanes.show_external or not table.available():
         return []
     names = {
         h: tuple(d.detect.process_names)
@@ -336,13 +339,11 @@ def external_rows(repo: Path, cfg, st, at: float) -> list[EXT.External]:
         for pid in (e.lane_pid, e.supervisor_pid)
         if pid > 0
     ]
-    if not PS.available():
-        return []
     rows = EXT.scan(
         names,
-        PS.snapshot(),
+        table.snapshot(),
         own_pid=PROC.current_pid(),
-        own_uid=PS.own_uid(),
+        own_uid=table.own_uid(),
         skip_pids=lane_pids,
         runners=tuple(cfg.lanes.external_runners),
         limit=int(cfg.lanes.external_max_rows),
@@ -469,6 +470,7 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
         "now": at,
         "lanes": [ln.as_dict(at) for ln in ledger],
         "external": [],
+        "external_note": "",
         "gone": 0,
         "more": 0,
         "lane": "",

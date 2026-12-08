@@ -16,6 +16,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol, runtime_checkable
+
+from .ports import port
 
 DEFAULT_ROOT = "/proc"
 _PPID_AT = 1  #: the parent pid's index among the stat fields after the command name
@@ -99,3 +102,38 @@ def snapshot(root: Path | str = DEFAULT_ROOT, *, uid: int | None = None) -> list
         if got is not None:
             out.append(ProcInfo(pid, *got, cwd=_cwd(base, pid) if got[3] == me else ""))
     return out
+
+
+@port
+@runtime_checkable
+class ProcTable(Protocol):
+    """The host's process table. Home: `ddflow.adapters.procscan` (`SystemProcTable`); fake
+    `FakeProcTable`."""
+
+    def available(self) -> bool:
+        """Whether a readable process table exists here."""
+
+    def own_uid(self) -> int:
+        """This process's user id (-1 when unknown)."""
+
+    def snapshot(self) -> list[ProcInfo]:
+        """Every readable process, pid order; working directories only for this user's."""
+
+
+class SystemProcTable:
+    """The default adapter: a procfs-shaped directory (``/proc``, or a fake tree in a test)."""
+
+    def __init__(self, root: Path | str = DEFAULT_ROOT) -> None:
+        self.root = Path(root)
+
+    def available(self) -> bool:
+        return available(self.root)
+
+    def own_uid(self) -> int:
+        return own_uid(self.root)
+
+    def snapshot(self) -> list[ProcInfo]:
+        return snapshot(self.root)
+
+
+DEFAULT = SystemProcTable()

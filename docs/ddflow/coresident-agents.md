@@ -85,11 +85,15 @@ Knobs: `[lanes] show_external` (default true), `[lanes] external_max_rows` (defa
 `node`, `bun`, `deno`, `python*`).
 
 Where there is no readable process table (macOS, Windows, a container or remote MCP server with
-no host `/proc`) the rows are empty and `ddflow lanes` prints `EXTERNAL: not available here`
-instead of silence; the lease table still arbitrates. Not done: a probe for those hosts, and
-reading a harness's own session store (an idle session with no process); a user session with no
-lease whose directory is outside every leased worktree shows no item.
+no host `/proc`) the rows are empty and the answer carries `external_note`: what is missing and
+the next step (list the processes on the host that runs the agents, `ps -u $USER -o pid,comm,args`,
+or run `ddflow lanes` there, and check `ddflow lanes owners` before claiming an item another
+session may hold). `ddflow lanes` prints the same as an `EXTERNAL:` line, never silence; the lease
+table still arbitrates. Not done: a native probe for those hosts, and reading a harness's own
+session store (an idle session with no process); a user session with no lease whose directory is
+outside every leased worktree shows no item.
 
-Layers: `adapters/procscan.py` is the one place that reads the process table (a snapshot as data;
-a fake is a directory laid out the same way); `services/lanes/external.py` is pure over that
-snapshot; `api/lane_views.py` composes it with the lane registry and the lease table.
+Layers: `adapters/procscan.py` is the `ProcTable` port and its default adapter (the one place that
+reads the process table; page `docs/ddflow/adapters/procscan.md`, fake `FakeProcTable`, conformance
+`tests/test_adapter_procscan.py`); `services/lanes/external.py` is pure over its snapshot;
+`api/lane_views.py` composes it with the lane registry and the lease table.
