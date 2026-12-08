@@ -4314,14 +4314,19 @@
           bounded, not per call. A skew refusal always looks at once. 0 looks on every
           call.
       mcp.progress_s = 20.0   [default]
-          Seconds between the `notifications/progress` an offloaded MCP tool
-          (`ddflow_gate_run`, `ddflow_gate_verify`, `ddflow_ci`, `ddflow_verify`,
-          `ddflow_bisect`, `ddflow_wait`, `ddflow_review`) sends while it runs,
-          whatever it prints, when the client asked for progress
-          (`_meta.progressToken`). Claude Code resets its idle timer on each one and
-          aborts a call that stays silent for its window (30 s in a probe), so a quiet
-          gate would be cut off even though its worker finishes. 0 sends none beyond a
-          tool's own per-line progress. Read per call.
+          Seconds between periodic `notifications/progress` for every `tools/call`
+          whose request carries `_meta.progressToken`, including time queued behind
+          another call. The notification echoes that token and increases `progress`; 0
+          sends no periodic frames beyond a tool's own per-line progress. Delivery is
+          best effort and never changes the call's result. Some clients reset an idle
+          timer on progress; independent wall-clock limits and clients that do not
+          reset are unaffected. Read per call.
+      mcp.read_ahead_max = 64   [default]
+          The most raw MCP requests the input reader may hold while a serial call
+          runs. Reading ahead only marks tokened calls queued for progress; it never
+          executes them concurrently. A full queue stops reads and leaves transport
+          backpressure in place, bounding memory and heartbeat threads. Read once per
+          connection.
       mcp.init_snapshot_max_age_s = 300.0   [default]
           `initialize` and `server/discover` answer from the cached interface snapshot
           (`.ddflow/local/mcp-interface.json`, written by a server after a handshake
