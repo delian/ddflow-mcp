@@ -96,9 +96,15 @@ def test_the_lane_instructions_name_the_cli_fallback_and_forbid_a_blind_retry():
     text = OC.instructions("lane-7", "X-1", Path("/w"))
     assert "ddflow <verb> ... --agent lane-7" in text
     assert "times out" in text and "busy" in text
+    assert "do not wait on it" in text and "first read the state" in text
     assert "never retry a mutating call blindly" in text.lower()
 
 
 def test_a_reserved_variable_cannot_be_the_timeout_env():
     with pytest.raises(HR.DescriptorError):
         HR._validate_tool_timeout(replace(HR.get("claude").mcp, tool_timeout_env="PATH"), "t")
+
+
+def test_a_named_destination_needs_a_positive_value():
+    with pytest.raises(HR.DescriptorError):
+        HR._validate_tool_timeout(replace(HR.get("codex").mcp, tool_timeout_s=0), "t")

@@ -231,9 +231,9 @@ so a lane needs a generous limit plus a CLI fallback.
 * Descriptor keys, `[mcp]`: `tool_timeout_key` (a key inside the ddflow server entry) or `tool_timeout_env`
   (a variable the agent process reads), `tool_timeout_unit` (`ms` | `s`), `tool_timeout_s` (the value a lane
   gets, 900; 0 leaves the agent's default) and `tool_timeout_note` (what was verified). Override per
-  project in `.ddflow/harnesses.d/<id>.toml`. All empty = unverified: nothing is written, never a guessed key.
+  project in `.ddflow/harnesses.d/<id>.toml`. All empty = unverified: nothing is written. A key whose call-bounding effect is not proven carries `UNVERIFIED` in its note.
 * Set today: claude `MCP_TOOL_TIMEOUT` (ms, VERIFIED by probe C), codex `tool_timeout_sec` (SOURCE, not
-  probed), kilo and opencode `timeout` (ms; whether it bounds a call or only tool listing is UNVERIFIED).
+  probed), kilo and opencode `timeout` (ms; SOURCE Kilo-Org/kilocode `mcp/index.ts`: default 30 s, used for connect and listing and attached to every tool as `McpTool.timeout`; that the call site consumes it is UNVERIFIED, so the lane may still need the CLI fallback).
   Every other harness is unverified here and writes nothing.
 * The one writer is `services/lanes/mcp_timeout.py`, used by the opencode-family lane, the generic
   prepare's MCP file and home-config door, and the lane's launch environment.

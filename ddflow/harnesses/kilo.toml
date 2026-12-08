@@ -11,7 +11,7 @@ note = "Kilo's CLI is an opencode fork and reads opencode's shape: `mcp`, NOT `m
 tool_timeout_key = "timeout"
 tool_timeout_unit = "ms"
 tool_timeout_s = 900
-tool_timeout_note = "mcp.<name>.timeout (ms) per the opencode config docs and Kilo source (default 30 s, docs/ddflow/research/mcp-client-matrix.md); whether it bounds a tool CALL or only tool LISTING is UNVERIFIED (mcp-long-ops.md says listing): written as the closest documented key, not probed."
+tool_timeout_note = "mcp.<name>.timeout (ms). SOURCE Kilo-Org/kilocode main packages/opencode/src/mcp/index.ts (read 2026-12-08): default 30000, used for connect and tool listing and attached to every tool as McpTool.timeout; the callTool site that consumes it was not read, so that it bounds a tool CALL is UNVERIFIED (not probed on a live lane)."
 
 [instructions]
 reads = ["AGENTS.md", "CLAUDE.md", "CONTEXT.md", ".kilo/", ".kilocode/rules/"]
