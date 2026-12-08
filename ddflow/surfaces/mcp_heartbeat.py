@@ -35,7 +35,7 @@ def _message_chars(repo) -> int:
     """`mcp.progress_max_message_chars`, falling back to the default on a broken config."""
     try:
         value = Config.load(repo).mcp.progress_max_message_chars
-    except Exception:  # optional progress must not turn a broken config into a failed call
+    except (OSError, ValueError, KeyError, TypeError):  # a broken config: keep the default
         return 500
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else 500
 
@@ -71,6 +71,8 @@ class ProgressSender:
         params = frame.get("params")
         # `total` is in the worker's units; `progress` here is the shared counter, so it goes.
         kept = {k: v for k, v in params.items() if k != "total"} if isinstance(params, dict) else {}
+        if isinstance(kept.get("message"), str):
+            kept["message"] = kept["message"].strip()[: self._message_chars]
         self._emit(kept)
 
     def cancel(self) -> None:

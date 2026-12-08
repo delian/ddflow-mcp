@@ -1,6 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
 kind = "knob_added"
-name = "mcp.progress_max_message_chars"
-features = ["bounded progress", "configuration"]
-summary = "Set the maximum Unicode characters retained from a progress message after stripping whitespace. The default of 500 preserves the previous progress text. Tool result bodies are not truncated by this setting. Values must be positive, never meaning unlimited. Read once when a call's sender is created."
-migration = "Leave the key unset to preserve the previous 500-character message limit. Override only when a different bounded amount is appropriate for your client. Zero is rejected, and this does not change or truncate the actual tool result."
-preserved = []
+key = "mcp.progress_max_message_chars"
+new = "500"
+why = "Most Unicode characters kept from a tool's progress line; longer text is cut, the tool result is not. At least 1, never unlimited."
+effect = "None at the default of 500, which is the previous fixed limit."
+impact = "additive"

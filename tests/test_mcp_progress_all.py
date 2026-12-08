@@ -222,3 +222,12 @@ def test_progress_sender_rejects_a_nonpositive_message_bound():
 
     with pytest.raises(ValueError, match="message_chars"):
         ProgressSender("t", lambda _frame: None, message_chars=0)
+
+
+def test_a_relayed_message_is_cut_to_the_senders_bound():
+    from ddflow.surfaces.mcp_heartbeat import ProgressSender
+
+    sent = []
+    sender = ProgressSender("t", sent.append, message_chars=7)
+    sender.relay({"params": {"progress": 1, "message": "  " + "y" * 700}})
+    assert sent[0]["params"]["message"] == "yyyyyyy"
