@@ -99,14 +99,14 @@ def _review_expected_s(repo: Path) -> int:
     (`running.in_flight`) for that long and no longer. A reviewer whose budget is unset or
     malformed adds nothing (it never zeroes the others'); 0 when none has a usable budget."""
     try:
-        reviewers = RV.load_reviewers(repo)
-    except OSError:  # advisory: the run goes on, registered with no expected duration
+        reviewers = list(RV.load_reviewers(repo) or [])
+    except (OSError, ValueError, TypeError):  # advisory: registered with no expected duration
         return 0
     total = 0
     for r in reviewers:
         try:
             total += max(0, int(r.total_budget_s))
-        except (TypeError, ValueError):
+        except (AttributeError, OverflowError, TypeError, ValueError):
             continue
     return total
 

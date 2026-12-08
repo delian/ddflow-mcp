@@ -160,3 +160,17 @@ def test_review_expected_s_skips_a_malformed_budget_not_the_others(tmp_path, mon
         ],
     )
     assert G._review_expected_s(tmp_path) == 4200
+    monkeypatch.setattr(
+        G.RV,
+        "load_reviewers",
+        lambda repo: [NS(total_budget_s=float("inf")), NS(total_budget_s=600), object()],
+    )
+    assert G._review_expected_s(tmp_path) == 600
+    monkeypatch.setattr(G.RV, "load_reviewers", lambda repo: None)
+    assert G._review_expected_s(tmp_path) == 0
+
+    def boom(repo):
+        raise ValueError("unparsable reviewer config")
+
+    monkeypatch.setattr(G.RV, "load_reviewers", boom)
+    assert G._review_expected_s(tmp_path) == 0
