@@ -146,7 +146,7 @@ def _land(repo, cfg, wt, item: str, proof, message: str):
     return W.merge(repo, cfg, landing, message=message, base_sha=target_sha), None
 
 
-def _source(repo, cfg, st, it, target: str, branch: str, called_from, say):
+def _source(repo, cfg, st, it, target: str, branch: str, called_from, say, rechecked: bool = False):
     """What to land (`_what_to_land`), or why not -- a red working branch first, before
     any git action (DX-main-red-state: `hold` and a target that does not resolve)."""
     if (held_back := _main_red_gate(repo, cfg, st, it.id, target, say)) is not None:
@@ -156,7 +156,7 @@ def _source(repo, cfg, st, it, target: str, branch: str, called_from, say):
         return found
     # Bd6e420f545: against the branch that WILL land, named or inferred
     stale = _stale_gate_refusal(repo, cfg, st, it.id, found[0])
-    return found if stale is None else stale
+    return found if stale is None or rechecked else stale
 
 
 def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may override, plus where it stands
@@ -175,6 +175,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     force: bool = False,
     approval: str = "",
     on_progress=None,
+    rechecked: bool = False,
 ) -> O.Outcome:
     """Land an item's branch. The most consequential action in the package.
 
@@ -189,6 +190,9 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     ``shell_cwd``, the CLI process's own directory): deleting a shell's working
     directory makes its next `pwd` fail, and a harness that runs one after every
     command reported the landed merge as a failure (B1172da8c35).
+
+    ``rechecked``: the caller (the merge queue's integrator) re-ran the checks on the final
+    head itself, so `[merge].stale_gate_evidence` is not applied (Bd6e420f545).
 
     With `[flow].integration = "pr"` landing is a person's decision, so this opens (or
     updates) the request instead and parks the item in REVIEW; `pr sync` finishes it.
@@ -247,7 +251,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         )
     target = FS.target(repo, cfg, it, st)
     borrowed = not it.worktree  # claimed --no-worktree: land the branch it was worked on
-    source = _source(repo, cfg, st, it, target, branch, called_from, on_progress)
+    source = _source(repo, cfg, st, it, target, branch, called_from, on_progress, rechecked)
     if isinstance(source, O.Outcome):
         return source
     wt, dirty, outside = source
