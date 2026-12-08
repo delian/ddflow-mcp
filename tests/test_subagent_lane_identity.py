@@ -194,6 +194,4 @@ def test_checkout_root_reads_the_dot_git_entries_without_running_git(tmp_path, m
     assert PATHS.checkout_root(lane / "sub") == lane
     assert PATHS.checkout_root(lane) == lane
     assert PATHS.checkout_root(primary / "src") == primary
-    outside = tmp_path / "elsewhere"
-    outside.mkdir()
-    assert PATHS.checkout_root(outside) is None
+    assert PATHS.checkout_root(Path("/")) is None  # (tmp_path may itself sit inside a checkout)
