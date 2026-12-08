@@ -49,6 +49,11 @@ class LogConfig:
         "events: {reason}",
         doc="The commit message of an event-log commit; `{reason}` is the door and item, e.g. `complete T1`. Keep it short.",
     )
+    commit_events_scope: str = knob(
+        "own",
+        doc="Whose shards an event-log commit at a door takes: `own` (the committing lane's own shard; blobs it names land first in a separate lane-neutral commit, so reverting the shard commit drops no evidence) or `all` (every dirty shard and its blobs together, the older behaviour). A shard `own` leaves is not lost: it stays on disk, listed by `doctor`, and its lane's next door commits it.",
+        check=lambda v: "" if v in ("own", "all") else f"{v!r} is not a scope (own, all)",
+    )
     checkpoint_push: bool = knob(
         False,
         doc="Let `ddflow checkpoint --push` push the checkpoint commit. Off by default: pushing is the operator's word, so with it off the verb only commits the event shards and says it did not push. On, the push goes to `checkpoint_remote` and never to the project's default branch unless `checkpoint_push_main` is on too. Never forced.",

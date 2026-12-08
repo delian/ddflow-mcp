@@ -17,11 +17,11 @@ from ...core.globs import inside as _inside
 from ...core.model import Item, Lease, State
 from ...core.schedule import capacities, resource_shortfall
 from ...infra.log import EventLog
-from .. import leases as _leases
+from .. import leaseclock as _clock
 from .. import parking as PK
 from .. import waiting as WG
 from ..leaseclock import foreign
-from ..logcoalesce import quiet_renewal, renew_window
+from ..logcoalesce import local_window, quiet_renewal, renew_window  # noqa: F401  (re-exported)
 from .common import _assert_scope, _clash_text, _clone_field, _fold, glob_clash
 from .model import LeaseError
 from .remote import _remote_drop, _remote_renew, _remote_take
@@ -106,6 +106,21 @@ def _park(
         )
 
 
+def _quiet_and_kept(log: EventLog, lease: Lease) -> bool:
+    """True when this heartbeat need not be an event AND is kept in the local liveness file; a
+    heartbeat the file cannot keep is written (B7db9dbf0f6)."""
+    now = CLOCK.wall()
+    cfg = Config.load(log.root)
+    mine = log.clone_id(create=False)
+    # The cap is judged on THIS lease's own TTL: the config's may have changed since it was granted.
+    window = local_window(cfg)
+    if lease.ttl_s and int(cfg.lease.renew_log_local_s) > 0:  # off: the pre-throttle window as is
+        window = min(window, int(lease.ttl_s) // 3)
+    if not quiet_renewal(lease, now, window, mine):
+        return False
+    return _clock.note_live(log, lease.event, now)
+
+
 def renew(log: EventLog, item_id: str, holder: str = "") -> bool:
     """Extend MY lease. Refuses on someone else's: a renewal is a claim of possession."""
     holder = holder or log.agent_id
@@ -116,7 +131,7 @@ def renew(log: EventLog, item_id: str, holder: str = "") -> bool:
         # on the globs the lease held: paths the item gained while it lapsed are the
         # heartbeat catch-up's, which keeps the lease on its held globs and says why
         # when any new one is taken (`globs_withheld`).
-        now = _leases.time.time()
+        now = CLOCK.wall()
         lease = it.lease
         if lease is None or lease.live(now):
             return False  # live even before any grace: no config to read
@@ -131,19 +146,14 @@ def renew(log: EventLog, item_id: str, holder: str = "") -> bool:
         "lease.renewed",
         mine=True,
         holder=holder,
-        payload=lambda _lease: {"at": _leases.time.time(), "holder": holder},
+        payload=lambda _lease: {"at": CLOCK.wall(), "holder": holder},
         refuse=lapsed_onto_a_live_claim,
-        quiet=lambda lease: quiet_renewal(
-            lease,
-            _leases.time.time(),
-            renew_window(Config.load(log.root)),
-            log.clone_id(create=False),
-        ),
+        quiet=lambda lease: _quiet_and_kept(log, lease),
     )
     if ok:
         # A claim someone else took over on the remote is not renewed: False, as for any
         # lease we no longer hold.
-        return not _remote_renew(log, Config.load(log.root), item_id, holder, _leases.time.time())
+        return not _remote_renew(log, Config.load(log.root), item_id, holder, CLOCK.wall())
     return ok
 
 
@@ -213,7 +223,7 @@ def plan_retarget(
     TTL and grace -- is left for recovery rather than touched, so no lease is brought
     back by an edit. An unclaimed item's globs are not checked, as before.
     """
-    now = _leases.time.time() if now is None else now
+    now = CLOCK.wall() if now is None else now
     state = _fold(log)
     it = state.items.get(item_id)
     lz = it.lease if it else None
@@ -349,7 +359,7 @@ def settle_remote(
         _remote_drop(log, item_id, holder)
     if kept:
         with contextlib.suppress(LeaseError):
-            _remote_take(log, cfg, item_id, kept, _leases.time.time())
+            _remote_take(log, cfg, item_id, kept, CLOCK.wall())
 
 
 def transfer(
@@ -621,7 +631,7 @@ def acquire_files(
     of ``files`` -- the files must be FREE at first write. Safe to call repeatedly:
     already-held files drop out. The declared mode never calls this (its ``globs`` are its
     exclusive lease)."""
-    now = _leases.time.time() if now is None else now
+    now = CLOCK.wall() if now is None else now
     holder = holder or log.agent_id
     with log.decide_then_append(lambda: _fold(log)) as state:
         it = state.items.get(item_id)
