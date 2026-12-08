@@ -63,6 +63,7 @@ class Headroom:
     busy: int  #: all consumers: ddflow-held flock slots plus ``external``
     need: int = 1
     external: int = 0  #: of ``busy``, the share held by consumers ddflow did not start
+    flocked: int = 0  #: flock slots held by ddflow lanes (before the clamp to ``limit``)
 
     @property
     def free(self) -> int:
@@ -123,7 +124,12 @@ def view(pools: Sequence[Pool], busy: Mapping[str, int]) -> tuple[Headroom, ...]
     flocked slots of ddflow lanes plus the declared external consumers."""
     return tuple(
         Headroom(
-            p.name, p.limit, min(p.limit, busy.get(p.name, 0) + p.external), p.need, p.external
+            p.name,
+            p.limit,
+            min(p.limit, busy.get(p.name, 0) + p.external),
+            p.need,
+            p.external,
+            busy.get(p.name, 0),
         )
         for p in pools
     )
@@ -168,7 +174,7 @@ def _raise_hint(h: Headroom) -> str:
 
 def _holders(h: Headroom) -> str:
     """Who holds the busy slots: ddflow lanes (any project on this host) and declared others."""
-    lanes = max(0, h.busy - h.external)
+    lanes = h.flocked
     parts = [f"{lanes} held by ddflow lanes on this host"]
     if h.external:
         parts.append(

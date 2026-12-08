@@ -75,3 +75,10 @@ def test_resource_pool_refusal_does_not_advise_endpoint_slots() -> None:
     heads = C.view((C.Pool("gpu", 1),), {"gpu": 1})
     msg = C.refusals(heads)[0]
     assert "endpoint_slots" not in msg and "[schedule] resources" in msg
+
+
+def test_holders_keep_real_lanes_when_the_declaration_fills_the_pool() -> None:
+    # a declaration enabled while a lane runs: busy clamps to the limit, the lane stays named
+    heads = C.view(C.pools_for(ep(), 1, {}, external={"lan-kimi": 1}), {"ep-lan-kimi": 1})
+    assert heads[0].flocked == 1
+    assert "1 held by ddflow lanes" in C._holders(heads[0])
