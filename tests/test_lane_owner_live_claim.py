@@ -20,6 +20,7 @@ from conftest import run_cli
 
 from ddflow.api import lifecycle as A
 from ddflow.config import Config
+from ddflow.core.model import fold
 from ddflow.infra import procowner as PO
 from ddflow.infra.log import EventLog
 from ddflow.services.lanes import owner as OW
@@ -124,3 +125,27 @@ def test_the_service_answer_is_empty_for_no_owner_and_no_session():
     cfg = Config()
     assert OW.live_other_owner([], cfg, LANE, _live("s")) == ""
     assert OW.live_other_owner([], cfg, LANE, None) == ""
+
+
+def test_a_claim_that_passed_an_earlier_snapshot_is_refused_under_the_lock(
+    proj, monkeypatch, sleeper
+):
+    """The race: the guard read the log before the first session claimed. The claim asks again
+    under the lock, so it is refused there and no lease or epoch+1 is written."""
+    first, second = _live("s-first"), sleeper("s-second")
+    as_session(monkeypatch, first)
+    assert A.claim(proj, "T1", agent=LANE, no_worktree=True).exit == 0
+    as_session(monkeypatch, second)
+    real, calls = OW.live_other_owner, []
+
+    def stale_first_look(events, cfg, lane, here):
+        calls.append(lane)
+        return "" if len(calls) == 1 else real(events, cfg, lane, here)
+
+    monkeypatch.setattr(OW, "live_other_owner", stale_first_look)
+    out = A.claim(proj, "T2", agent=LANE, no_worktree=True)
+    assert len(calls) >= 2, "the lock-time look never happened"
+    assert out.exit == 3, (out.exit, out.reason)
+    assert (_owner(proj).epoch, _owner(proj).session) == (1, "s-first")
+    held = fold(EventLog(proj).read_all(), strict=False).items["T2"].lease
+    assert held is None, held

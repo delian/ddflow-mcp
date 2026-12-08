@@ -243,6 +243,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
     activity: LB.Activity | None = None,
     broke: list[dict[str, Any]] | None = None,
     granted: Callable[[], None] | None = None,
+    admit: Callable[[], str] | None = None,
 ) -> Lease:
     """Claim an item. Raises ``LeaseError`` (never steals) if someone live holds it. A refusal
     names what the caller could take instead: ``offer`` says (the API hands in the offer
@@ -258,6 +259,11 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
     renewed), still under that hold of the lock: what must be recorded WITH the lease and
     never without it (the claiming control session, Bd7bb244b65) is appended there, so no
     writer and no decision made under the lock comes between the two. Not called on a refusal.
+
+    ``admit`` is asked under the same hold, BEFORE anything is written: a non-empty answer refuses
+    the claim with that text (a decision the caller took from an earlier snapshot, such as who
+    owns the lane's name, is made again against the log as it is now,
+    CM-live-owner-claim-guard).
     """
     session = _claiming_session(cfg)
     holder = holder or log.agent_id
@@ -269,7 +275,11 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
             raise LeaseError(f"no such item {item_id!r}", item=item_id)
         if it.removed:
             raise LeaseError(f"{item_id} was removed", item=item_id)
-        bad = GS.problem(globs or []) or (schedule.problem(resources) if resources else "")
+        bad = (
+            GS.problem(globs or [])
+            or (schedule.problem(resources) if resources else "")
+            or (admit() if admit is not None else "")
+        )
         if bad:
             raise LeaseError(f"{item_id}: {bad}", item=item_id)
         if it.state == DONE and not force:

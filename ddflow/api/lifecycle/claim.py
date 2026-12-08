@@ -336,7 +336,10 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     broke: list = []
     # The owner record, written under the grant's own lock hold (Bd7bb244b65); the control
     # session is read here, before the lock: it walks the process tree.
-    own = partial(OW.record_claim, log, cfg, log.agent_id, OW.current_instance(cfg), dated=True)
+    here = OW.current_instance(cfg)
+    own = partial(OW.record_claim, log, cfg, log.agent_id, here, dated=True)
+    # the lane name's live owner, asked again under the lock (CM-live-owner-claim-guard)
+    admit = partial(OW.live_other_owner_now, log, cfg, log.agent_id, here)
     lz = _acquire(
         repo,
         log,
@@ -350,7 +353,7 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         resources,
         agent,
         queue,
-        {"break_lease": break_lease, "broke": broke, "granted": own},
+        {"break_lease": break_lease, "broke": broke, "granted": own, "admit": admit},
     )
     if isinstance(lz, O.Outcome):
         return lz

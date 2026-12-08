@@ -605,6 +605,14 @@ def live_other_owner(
     )
 
 
+def live_other_owner_now(log: Any, cfg: Config, lane: str, here: PO.Instance | None) -> str:
+    """`live_other_owner` against the log as it is NOW: what a claim asks again under the lock,
+    so two sessions claiming one name at once cannot both pass an earlier snapshot."""
+    if here is None or cfg.lane_owner.fence == "off":
+        return ""
+    return live_other_owner(log.read_all(), cfg, lane, here)
+
+
 def not_the_claimer(
     events: Sequence[Event],
     cfg: Config,
