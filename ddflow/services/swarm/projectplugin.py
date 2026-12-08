@@ -431,7 +431,7 @@ def _put_back(side: Path, path: Path) -> None:
     """Give a claimed foreign file its name back, never replacing a newcomer: a hard link fails
     when the name is taken, and then the file is kept under its claim name and named."""
     try:
-        FS.link_file_exclusive(side, path)
+        FS.link_path(side, path)
     except FileExistsError:
         raise FileExistsError(
             f"{path} is taken again; the file that was there is kept at {side}"
