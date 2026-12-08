@@ -84,6 +84,14 @@ session owns it (`[lane_owner] fence`: `refuse`, the default, or `off`): the lan
 a pause (the Kleppmann case) and must not keep acting as the lane. A stranger that never owned the
 lane is not fenced, and a session that owns it by id is not fenced by its own older record.
 
+A claim under a lane name whose latest owner is ANOTHER control session that is decidably alive
+(same host and pid namespace, the process running) is refused (exit 3) instead of taking epoch+1:
+the refusal names the owner session and the next call (claim under a name of your own with
+`--agent`, or `as_agent` over MCP; or ask that session to release it; `ddflow lanes owners`).
+A dead owner's name is still taken over, the same session never conflicts, an owner that cannot
+be checked from here is left to `adopt`'s rules, and `[lane_owner] fence = off` checks nothing.
+No new key: the same `fence` knob.
+
 ## Configure it
 
 Four ways, one declaration: the `[lane_owner]` keys in a config file (`record_on_claim`, `ttl_s`,

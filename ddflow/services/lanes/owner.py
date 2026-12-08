@@ -576,6 +576,35 @@ def _stale(recs: list[Owned] | None, lane: str, here: PO.Instance) -> str:
     )
 
 
+def live_other_owner(
+    events: Sequence[Event], cfg: Config, lane: str, here: PO.Instance | None
+) -> str:
+    """Why ``here`` may not claim as ``lane``: its latest owner is ANOTHER control session whose
+    process is decidably alive on this host ('' when it may). Without it `record_claim` gave the
+    second session epoch+1 and the two displaced each other in silence (CM-live-owner-claim-guard).
+
+    Only a decided verdict refuses: a dead owner's name is taken over as before, an owner that
+    cannot be checked from here (another host or pid namespace, launch-parent evidence only) is
+    left to `adopt`'s own rules, the same session never conflicts, and ``[lane_owner] fence =
+    off`` checks nothing. Nothing is signalled and nothing is written."""
+    if here is None or cfg.lane_owner.fence == "off":
+        return ""
+    cur = latest(events).get(lane)
+    if cur is None or cur.launch_parent or _same(cur, here) or _same_process(cur, here):
+        return ""
+    state, why = PO.verdict(cur.instance, here)
+    if state != "alive":
+        return ""
+    name = PV.clean(lane)
+    return (
+        f"lane {name} is owned by control session {PV.clean(cur.session) or '?'} "
+        f"(epoch {cur.epoch}), which is alive ({why}); claiming it from session "
+        f"{PV.clean(here.session) or '?'} would displace it. Claim under a name of your own "
+        f"(`ddflow --agent <your-lane> claim <item>`, `as_agent` over MCP), or ask that session "
+        f"to release it; `ddflow lanes owners` shows who owns {name}"
+    )
+
+
 def not_the_claimer(
     events: Sequence[Event],
     cfg: Config,

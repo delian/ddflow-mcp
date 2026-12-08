@@ -78,9 +78,9 @@ def test_the_owner_record_is_appended_under_the_same_lock_hold_as_the_lease(
     real_flock = EL._flock
 
     @contextlib.contextmanager
-    def counting(path, timeout):
+    def counting(path, timeout, *more, **kw):
         holds[0] += 1  # one more outermost hold of the lock
-        with real_flock(path, timeout) as got:
+        with real_flock(path, timeout, *more, **kw) as got:
             yield got
 
     monkeypatch.setattr(EL, "_flock", counting)
