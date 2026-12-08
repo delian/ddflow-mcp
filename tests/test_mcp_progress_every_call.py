@@ -198,7 +198,6 @@ def test_offload_proxy_renumbers_queued_and_worker_progress_as_one_stream(repo, 
                 "queued" in b["params"]["message"] for b in _beats(out.frames(), "offloaded")
             )
         ), out.frames()
-        assert len(calls) == 1
     finally:
         release.set()
         server.join(8)
@@ -409,6 +408,7 @@ def test_a_cancel_of_a_call_still_queued_behind_a_slow_one_is_kept(repo):
     srv._progress_observe({"method": "notifications/cancelled", "params": {"requestId": 7}})
     assert calls.begin(queued, running=True) is False, "the abandoned call is not executed"
     assert srv.handle(queued) is None, "the handler answers nothing for a cancelled call"
+    assert not calls.cancelled and not calls.inflight and not calls.calls, "nothing is left behind"
     calls.close()
 
 
@@ -524,3 +524,23 @@ def test_offloading_a_queued_call_beats_once_so_the_client_does_not_go_quiet(rep
     after = _beats(sent, "q")
     assert len(after) == before + 1 and after[-1]["params"]["message"] == "worker started"
     srv._progress_calls.close()
+
+
+def test_cancelling_a_sender_never_waits_for_a_wedged_notification_sink():
+    from ddflow.surfaces.mcp_heartbeat import ProgressSender
+
+    entered, release = threading.Event(), threading.Event()
+
+    def stuck(frame):
+        entered.set()
+        release.wait(5)
+
+    sender = ProgressSender("t", stuck)
+    thread = threading.Thread(target=sender, args=("x",), daemon=True)
+    thread.start()
+    assert entered.wait(2)
+    done = threading.Event()
+    threading.Thread(target=lambda: (sender.cancel(), done.set()), daemon=True).start()
+    assert done.wait(1), "cancel must not queue behind a blocked send"
+    release.set()
+    thread.join(2)

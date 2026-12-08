@@ -18,12 +18,13 @@ class FakeProgressQueue(queue.Queue):
         self.put_records: list[object] = []
         self.get_records: list[object] = []
 
-    def put_nowait(self, item: object) -> None:
-        super().put_nowait(item)
+    def put(self, item: object, block: bool = True, timeout: float | None = None) -> None:
+        # stdlib put_nowait delegates here, so one override records every successful put
+        super().put(item, block, timeout)
         self.put_records.append(item)
 
-    def get_nowait(self) -> object:
-        item = super().get_nowait()
+    def get(self, block: bool = True, timeout: float | None = None) -> object:
+        item = super().get(block, timeout)
         self.get_records.append(item)
         return item
 

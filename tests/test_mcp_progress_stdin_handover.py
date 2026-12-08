@@ -18,6 +18,10 @@ def test_a_line_is_counted_while_it_is_still_in_the_buffer():
         src = StdinLines(r)
         seen = []
         src.handover(lambda: seen.append(bytes(src.buf)))
+        wrapped = StdinLines(r)
+        lines = _serve._ObservedLines(wrapped, lambda m: None, 1)
+        assert wrapped._handover == lines._count, "the consumer counts through the handover"
+        lines.close()
         os.write(w, REQUEST)
         assert next(iter(src)) == REQUEST.decode()
         assert seen == [REQUEST], "the consumer is told before the line leaves the buffer"

@@ -37,7 +37,9 @@ class ProgressSender:
         self.token = token
         self._send = send
         self._count = 0
-        self._cancelled = False
+        self._cancelled = (
+            threading.Event()
+        )  # set without the send lock: a wedged sink cannot block it
         self._lock = threading.Lock()
 
     def __call__(self, line: str) -> None:
@@ -52,12 +54,11 @@ class ProgressSender:
 
     def cancel(self) -> None:
         """No further frame, from a heartbeat or from a tool still calling this sender."""
-        with self._lock:
-            self._cancelled = True
+        self._cancelled.set()
 
     def _emit(self, params: dict[str, Any]) -> None:
         with self._lock:  # number and write together: a later value cannot overtake an earlier
-            if self._cancelled:
+            if self._cancelled.is_set():
                 return
             self._count += 1
             try:
