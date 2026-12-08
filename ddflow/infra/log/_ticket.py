@@ -28,7 +28,7 @@ filesystem without flock on it) the wait degrades to the bare polled flock, neve
 Ports and adapters (r-hexagonal-clean-architecture): layer `infra.log`. Time comes from the
 `Clock` port (`adapters.clock`, a fake in tests), locks from `fsio.file_lock`, the pid from
 `adapters.proc` and `DDFLOW_AGENT` from the `Env` port. The one non-port coupling is Linux
-`/proc/<pid>/stat` and `cmdline`, read only to name a holder and to tell a reused pid; with no
+`/proc/<pid>/cmdline` (the start time comes from `adapters.proc`), read only to name a holder and to tell a reused pid; with no
 /proc the note falls back to a pid-only liveness test. The queue layout is
 `<lock dir>/local/<lock name>.q` and `<lock name>.holder`. No dependency beyond these.
 Tunables: the wait is `[log].lock_timeout_s` and the single notice `[log].lock_wait_notice_s`
@@ -70,14 +70,10 @@ def note_path(lock: Path) -> Path:
 
 
 def proc_start(pid: int) -> str:
-    """The start time (clock ticks since boot) of `pid` from /proc, '' when unknown.
+    """The start time (clock ticks since boot) of `pid`, '' when unknown (`adapters.proc`).
 
     With the pid it identifies one process for good: a recycled pid has another start."""
-    try:
-        raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-        return raw[raw.rindex(")") + 2 :].split()[19]
-    except (OSError, ValueError, IndexError):
-        return ""
+    return proc.proc_start(pid)
 
 
 def _alive(pid: int, start: str) -> bool:
