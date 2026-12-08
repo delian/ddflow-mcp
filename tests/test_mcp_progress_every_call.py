@@ -382,3 +382,14 @@ def test_idle_is_false_while_the_reader_carries_a_line(repo):
     assert lines.idle() is False, "a pulled but unqueued request is not drained input"
     gate.set()
     assert next(iter(lines)).startswith("{")
+
+
+def test_a_cancel_of_a_call_still_queued_behind_a_slow_one_is_kept(repo):
+    srv = mcp.Server(repo, called_from=repo)
+    srv.notify = lambda frame: None
+    calls = srv._progress_calls
+    queued = _call(7, "q")
+    srv._progress_observe(queued)  # the reader sees it long before the handler does
+    srv._progress_observe({"method": "notifications/cancelled", "params": {"requestId": 7}})
+    assert calls.begin(queued, running=True) is False, "the abandoned call is not executed"
+    calls.close()

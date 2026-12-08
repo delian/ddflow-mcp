@@ -52,7 +52,7 @@ class _ObservedLines(Iterable[str]):
         def read() -> None:
             try:
                 for raw in lines:
-                    self.carrying = True
+                    self.pulled += 1
                     try:
                         msg = json.loads(raw)
                     except (json.JSONDecodeError, TypeError, AttributeError):
@@ -63,13 +63,13 @@ class _ObservedLines(Iterable[str]):
                         except Exception:  # optional progress never changes wire error handling
                             pass
                     self.queue.put(raw)
-                    self.carrying = False
             except BaseException as exc:
                 self.queue.put(exc)
             finally:
                 self.queue.put(_END)
 
-        self.carrying = False  # the reader holds a pulled line that is not queued yet
+        self.pulled = 0  # lines the reader took from the source
+        self.yielded = 0  # lines the consumer received
         self.thread = threading.Thread(target=read, name="ddflow-mcp-progress-reader", daemon=True)
         self.thread.start()
 
@@ -77,18 +77,20 @@ class _ObservedLines(Iterable[str]):
         while (raw := self.queue.get()) is not _END:
             if isinstance(raw, BaseException):
                 raise raw
+            self.yielded += 1
             yield raw
 
     def idle(self) -> bool:
-        """True only when read-ahead and the real descriptor are both drained."""
+        """True only when every line the reader took was delivered and the descriptor is drained.
+
+        Counters, not queue emptiness: a line pulled but not yet queued, or pulled and queued
+        while the descriptor is probed, makes `pulled` differ from `yielded` or from itself.
+        A source without an `idle` probe is never reported idle (only a real stdio session is)."""
         upstream = getattr(self.source, "idle", None)
-        return (
-            not self.carrying
-            and self.queue.empty()
-            and upstream is not None
-            and upstream()
-            and not self.carrying  # a line pulled while the descriptor was probed
-        )
+        before = self.pulled
+        if upstream is None or before != self.yielded or not self.queue.empty():
+            return False
+        return bool(upstream()) and self.pulled == before == self.yielded
 
 
 def serve(
