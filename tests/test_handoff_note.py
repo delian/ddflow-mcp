@@ -120,3 +120,20 @@ def test_line_is_pure_and_bounded():
     }
     text = HO.line(p, listed=3)
     assert "owed: a, b, c (+5 more)" in text and text.startswith("paused by a at 2026-12-09T10:00")
+
+
+def test_the_cap_never_cuts_a_pending_approval():
+    asks = [f"approval Q{i}" for i in range(1, 7)]
+    text = HO.line({"by": "a", "at": "t", "note": "n", "owed": [*asks, "g1", "g2"]}, listed=1)
+    assert (
+        all(a in text for a in asks) and "g1" in text and "g2" not in text and "(+1 more)" in text
+    )
+
+
+def test_the_listing_cap_is_the_configured_knob(repo):
+    _claimed(repo)
+    run_cli(repo, "config", "--set", "lease.pause_listed_files", "2")
+    run_cli(repo, "--agent", AGENT, "pause", "T1", "--note", NOTE)
+    _code, out, _e = _show(repo)
+    line = next(ln for ln in out.splitlines() if ln.lstrip().startswith("handoff"))
+    assert "owed: research, rules (+" in line

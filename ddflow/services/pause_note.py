@@ -61,7 +61,7 @@ def view(paused: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def carry(paused: Mapping[str, Any], *, listed: int = 5) -> str:
+def carry(paused: Mapping[str, Any], *, listed: int) -> str:
     """``; next: <step>; owed: <gates>`` (empty for a pause logged before those fields)."""
     return _tail(paused, listed)
 
@@ -69,14 +69,18 @@ def carry(paused: Mapping[str, Any], *, listed: int = 5) -> str:
 def _tail(paused: Mapping[str, Any], listed: int) -> str:
     h = view(paused)
     text = f"; next: {h['next']}" if h.get("next") else ""
-    if h.get("owed"):
+    owed = h.get("owed") or []
+    asks = [o for o in owed if o.startswith("approval ")]  # a person's: never cut by the cap
+    gates = [o for o in owed if not o.startswith("approval ")]
+    if owed:
         keep = max(listed, 0)
-        more = len(h["owed"]) - keep
-        text += f"; owed: {', '.join(h['owed'][:keep])}" + (f" (+{more} more)" if more > 0 else "")
+        more = len(gates) - keep
+        text += f"; owed: {', '.join([*asks, *gates[:keep]])}"
+        text += f" (+{more} more)" if more > 0 else ""
     return text
 
 
-def line(paused: Mapping[str, Any], *, listed: int = 5) -> str:
+def line(paused: Mapping[str, Any], *, listed: int) -> str:
     """``paused by <agent> at <time>: <reason>; next: <step>; owed: <gates> (+N more)``."""
     h = view(paused)
     if not h:

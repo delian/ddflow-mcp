@@ -191,7 +191,10 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
     blocker = plan_blocker(st, cfg, it, now=now, live=st.active_leases(now, cfg.lease.grace_s))
     shown["blocker"] = plain(blocker) if blocker else None
     if it.paused:
-        shown["handoff"] = {**HO.view(it.paused), "line": HO.line(it.paused)}
+        shown["handoff"] = {
+            **HO.view(it.paused),
+            "line": HO.line(it.paused, listed=cfg.lease.pause_listed_files),
+        }
     fixed = _corrected(st, "phase" if it.kind == "phase" else "task", item)
     return O.ok(
         "show",
