@@ -1493,6 +1493,11 @@
           duplicate-vs-own-task). Identical text still asks. Notes against notes,
           decisions against decisions, and tasks against tasks, always use
           ask_threshold.
+      dedupe.task_names_bug_related = True   [default]
+          Whether a task that names a bug record in its text is automatically related
+          to that bug rather than asked for a duplicate answer. Default true: a task
+          tracks a bug, so naming it is a citation and the add proceeds with a related
+          link. False restores strict score-based duplicate handling for that pair.
       dedupe.kinds = ['bug', 'task', 'phase', 'lesson', 'decision', 'research', 'memory', 'rule']   [default]
           Record kinds checked on add, and offered as candidates -- across kinds, so a
           new bug is shown the open task that fixes it. Default: bug, task, phase,
