@@ -14,7 +14,7 @@ from ...core import ids as IDS
 from ...core.digest import content_digest
 from ...core.slug import ascii_slug
 from .. import ci_scope as CS
-from .precommit import resolve_command
+from .precommit import resolve_command, with_slow_tier
 
 #: Hooks `[ci].on_merge = "fast"` leaves out of the default pre-commit command: the suites.
 FAST_SKIP = CS.TESTS_HOOKS
@@ -30,7 +30,11 @@ def main_command(repo: Path, cfg: Config) -> tuple[str, str]:
     if cfg.ci.on_merge == "off":
         return "", "[ci].on_merge is off"
     cmd, why = resolve_command(repo, cfg)
-    if not cmd or cfg.ci.on_merge != "fast" or cfg.ci.command.strip():
+    if not cmd or cfg.ci.command.strip():
+        return cmd, why
+    if cfg.ci.on_merge == "full":
+        return with_slow_tier(repo, cfg, cmd), ""
+    if cfg.ci.on_merge != "fast":
         return cmd, why
     return f"SKIP={FAST_SKIP} {cmd}", ""
 

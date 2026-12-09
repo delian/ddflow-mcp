@@ -13,6 +13,7 @@ from ...services import leasekeep as LK
 from ...services import mainwatch as MW
 from ...services import red_proof as RP
 from ...services.gates import runner as G
+from .._base import _load
 from ..main_state import file_red
 
 #: What may have moved on the target between the run and the landing: ddflow's own log.
@@ -24,12 +25,22 @@ def _refused(item: str, why: str, proof: RP.Proof | None = None) -> O.Outcome:
     return O.refused("worktree.merged", why, id=item, sha="", dirty=[], **extra)
 
 
-def _main_red_gate(repo: Path, cfg, st, item: str, target: str, say) -> O.Outcome | None:
+def _main_red_gate(
+    repo: Path, cfg, st, item: str, target: str, say, agent: str = ""
+) -> O.Outcome | None:
     """The refusal `hold` makes of a merge that does not fix a red working branch, else None
-    (a warning goes to ``say``). Asked before any git action. `promiscuous` needs the commit
-    that would land, so it decides later (`_proof_gate`). Nobody forces past a hold."""
+    (a warning goes to ``say``). Asked before any git action. A remote-only red has no fix
+    task until filed here, so it is filed before the verdict. Nobody forces past a hold.
+    """
     if cfg.merge.when_main_red == "promiscuous" or cfg.merge.when_main_red not in MW.WHEN_MAIN_RED:
         return None
+    state = MW.current(repo, cfg, st, branch=target)
+    if (
+        state.red
+        and state.evidence == "check"
+        and file_red(repo, agent=agent, branch=target)["bugs"]
+    ):
+        _log, cfg, st = _load(repo, agent)
     got = RP.judge(repo, cfg, st, item, branch=target)
     if got.evidence and say:
         say(got.evidence)
