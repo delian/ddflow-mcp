@@ -25,6 +25,7 @@ from .. import prompts as PR
 from ..redact_report import session_patterns
 from . import checklist as CK
 from .engine import (
+    DID_NOT_CONVERGE,
     TRUNCATED,
     _chunk_budget,
     chunk_files,
@@ -264,8 +265,11 @@ class _Progress:
     a review that said nothing for half an hour was killed as hung (bug B9d8bd466c3).
     """
 
-    def __init__(self, files, started, timeout_s, on_progress=None, on_tick=None) -> None:
+    def __init__(
+        self, files, started, timeout_s, on_progress=None, on_tick=None, *, reviewer: str = ""
+    ) -> None:
         self.files, self.started, self.timeout_s = files, started, timeout_s
+        self.who = f"[{reviewer}] " if reviewer else ""
         self.round_started = started
         self.on_progress, self.on_tick = on_progress, on_tick
 
@@ -275,7 +279,20 @@ class _Progress:
 
     def _where(self, i: int) -> str:
         names = ", ".join(self.files[i]) or "no file header"
-        return f"chunk {i + 1}/{len(self.files)} ({names})"
+        return f"{self.who}chunk {i + 1}/{len(self.files)} ({names})"
+
+    @staticmethod
+    def _lost_state(err: str) -> str:
+        """Why a chunk was not reviewed, in one word an agent can read at a glance: truncated
+        (the reviewer spent its tokens reasoning), quota (its account wall), timeout, or the
+        plain "NOT reviewed"."""
+        if err.startswith(TRUNCATED):
+            return "truncated"
+        if classify_exhaustion(err):  # the account wall is the cause even behind a prefix
+            return "quota"
+        if err.startswith(DID_NOT_CONVERGE) or "timed out" in err:
+            return "timeout"
+        return "NOT reviewed"
 
     def settled(self, i: int, got: tuple[str, str], how: str = "") -> None:
         content, err = got
@@ -285,13 +302,14 @@ class _Progress:
             self._say(f"  {self._where(i)}: reviewed{how}, {len(found)} finding(s), {elapsed}")
             return
         why = (err or ("off contract" if content else "empty completion")).splitlines()[0]
-        self._say(f"  {self._where(i)}: NOT reviewed{how}, {elapsed} -- {why[:200]}")
+        state = self._lost_state(err or "")
+        self._say(f"  {self._where(i)}: {state}{how}, {elapsed} -- {why[:200]}")
 
     def tick(self, waiting: list[int], how: str = "") -> None:
         if self.on_tick:
             self.on_tick()
         self._say(
-            f"  ... waiting on {len(waiting)} of {len(self.files)} chunk(s){how} "
+            f"  {self.who}... waiting on {len(waiting)} of {len(self.files)} chunk(s){how} "
             f"({', '.join(str(i + 1) for i in waiting)}), "
             f"{time.time() - self.started:.0f}s elapsed, {time.time() - self.round_started:.0f}s "
             f"in this round; each request is cut at {self.timeout_s}s"
@@ -442,7 +460,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             res.status, res.reason = ERROR, f"review_user template: {exc}"
             return res
 
-        progress = _Progress(files, started, rev.timeout_s, on_progress, on_tick)
+        progress = _Progress(files, started, rev.timeout_s, on_progress, on_tick, reviewer=rev.name)
 
         def _keep(n: int, got: tuple[str, str]) -> None:
             if on_chunk and got[0]:

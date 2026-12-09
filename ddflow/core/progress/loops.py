@@ -38,7 +38,7 @@ def detect(events: list[Event], state: State, cfg: Config) -> list[LoopFinding]:
     sev = "block" if lc.on_detect == "block" else "warn"
 
     found += _static_cycles(state, sev)
-    found += _repeat_claims(tracked, lc, sev)
+    found += _repeat_claims(tracked, lc, sev, state)
     found += _gate_flapping(tracked, lc, sev)
     found += _repeated_failures(tracked, lc, sev)
     found += _reopened(tracked, events, lc, sev)
@@ -68,7 +68,7 @@ def _static_cycles(state: State, sev: str) -> list[LoopFinding]:
     return out
 
 
-def _repeat_claims(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopFinding]:
+def _repeat_claims(tracked: dict[str, ItemWork], lc, sev: str, state: State) -> list[LoopFinding]:
     """The commonest runtime loop: claim, fail, release, claim again, forever."""
     out = []
     for r in tracked.values():
@@ -89,6 +89,23 @@ def _repeat_claims(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopFindi
         if len(deliberate) < lc.max_claims_per_item:
             continue
         holders = Counter(a.holder for a in deliberate)
+        it = state.items.get(r.item)
+        if it is not None and it.merged_sha:
+            detail = (
+                f"claimed and given up {len(deliberate)} times; it is already merged but never completed "
+                f"(holders: {', '.join(f'{h}x{n}' for h, n in holders.most_common())}; "
+                f"{r.gate_runs} gate runs, {len(r.commits)} commits). "
+                f"`ddflow complete {r.item} --model <model>` finishes the merged item, "
+                f"or run `ddflow gate run {r.item} unit_tests`."
+            )
+        else:
+            detail = (
+                f"claimed and given up {len(deliberate)} times without completing "
+                f"(holders: {', '.join(f'{h}x{n}' for h, n in holders.most_common())}; "
+                f"{r.gate_runs} gate runs, {len(r.commits)} commits). Either the "
+                f"task is underspecified, or a gate it cannot pass is blocking it. "
+                f"Split it, or `ddflow abandon {r.item} --reason ...`."
+            )
         out.append(
             LoopFinding(
                 kind="repeat_claims",
@@ -96,13 +113,7 @@ def _repeat_claims(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopFindi
                 count=len(deliberate),
                 threshold=lc.max_claims_per_item,
                 severity=sev,
-                detail=(
-                    f"claimed and given up {len(deliberate)} times without completing "
-                    f"(holders: {', '.join(f'{h}x{n}' for h, n in holders.most_common())}; "
-                    f"{r.gate_runs} gate runs, {len(r.commits)} commits). Either the "
-                    f"task is underspecified, or a gate it cannot pass is blocking it. "
-                    f"Split it, or `ddflow abandon {r.item} --reason ...`."
-                ),
+                detail=detail,
             )
         )
     return out

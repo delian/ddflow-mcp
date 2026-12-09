@@ -286,6 +286,21 @@ def _record_interrupted_ci(log, cfg, repo, it, ev, reason, *, gates, forced):
     )
 
 
+def ran_in_evidence(repo, it, cwd) -> dict[str, Any]:
+    """Which tree a gate command ran in, against the item's own branch (B1adf7e7178): the
+    tree (as the store names it), its HEAD, the item's branch head, and `matches_item`
+    (whether the two agree: False when the command ran on some other tree's commit, the
+    branch does not resolve or the tree's HEAD cannot be read ("not shown to match"); absent only for an item with no branch to compare). A mismatch is visible on the record, not silent."""
+    head = W.rev(cwd, "HEAD") or ""
+    out: dict[str, Any] = {"tree": W.store_path(repo, cwd), "head": head}
+    branch = getattr(it, "branch", "") or ""
+    if branch and not it.merged_sha and it.kind != "phase":
+        tip = W.rev(repo, branch) or ""
+        out["branch"], out["branch_head"] = branch, tip
+        out["matches_item"] = bool(tip) and tip == head  # an unresolved branch is no match
+    return out
+
+
 def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     log,
     cfg,
@@ -307,6 +322,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     """The started run: the command, its flake accounting and its recorded outcome.
     ``(outcome, evidence, reason)``, or the refusal when the run was superseded."""
     keeper = _lease_keeper(log, cfg, it)
+    ran_in = ran_in_evidence(repo, it, cwd)  # taken before the run: a branch moving meanwhile
     edited = _refresh_local_files(repo, cfg, cwd)
     caller = agent or (it.lease.holder if it.lease is not None else log.agent_id)
 
@@ -334,6 +350,7 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     if edited:  # the run read a tool config that no longer matches the primary's
         ev["local_files_differ"] = edited
     ev["started_tree_sha"] = started_on
+    ev["ran_in"] = ran_in
     ev.update(KF.child_kill_evidence(cfg, ev))
     stale = _superseded_run(repo, agent, item, gate, started_on, started_at, cwd, result, ev)
     if stale:

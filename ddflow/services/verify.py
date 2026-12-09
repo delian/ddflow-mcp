@@ -405,7 +405,8 @@ def _survives(led: dict[str, Any], tracked: set[str] | None) -> Claim:
 
 def _rebuilt_claim(rebuilt: dict[str, str], why: str) -> Claim:
     if rebuilt.get("kind") == "recorded":
-        what = f"the recorded landing {rebuilt['sha'][:10]} had no file facts; they were rebuilt from git"
+        how = rebuilt.get("how") or "the merge sha the log recorded"
+        what = f"the recorded landing {rebuilt['sha'][:10]} had no file facts; they were rebuilt from git ({how})"
     else:
         what = f"the landing {rebuilt['sha'][:10]} was found afterwards by {rebuilt['how']}"
     return Claim(
