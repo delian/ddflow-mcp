@@ -38,6 +38,7 @@ from ..services.lanes import registry as REG
 from ..services.lanes import reoffer as RO
 from ..services.lanes import watchdog as WD
 from ..services.swarm import score
+from . import spawn_run
 from ._base import _load, _load_fresh
 from .lane_backend import record_session
 from .lifecycle.heartbeat import release
@@ -173,8 +174,6 @@ def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) ->
     (the ``spawn resume`` route), at most ``cap`` times; any refusal leaves it `unfinished`."""
     if not RO.should_reoffer(data, events, resumes=e.resumes, cap=cap):
         return
-    from . import spawn_run  # lazy: spawn_run starts this module as the supervisor
-
     spawn_run.resume(repo, lane, task=RO.ANSWER, agent=e.holder or lane)
 
 
