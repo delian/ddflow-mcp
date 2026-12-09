@@ -497,7 +497,7 @@ def test_a_decline_ends_at_a_later_prompt_or_a_later_lease():
 
 def test_running_background_subagents_make_an_unscoped_idle_session_wait():
     d = C.decide(_inp(background=3))
-    assert d.action == C.STOP and "3 background" in d.reason
+    assert d.action == C.STOP and d.waiting and "3 background" in d.reason
     assert C.decide(_inp(background=3, held=("H-1",))).action == C.CONTINUE
     assert C.decide(_inp(background=0)).action == C.CONTINUE  # undeclared or none running
     lane = C.decide(_inp(background=3, scope="L-1", held=("L-1",)))
