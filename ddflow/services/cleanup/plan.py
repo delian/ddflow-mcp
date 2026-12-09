@@ -214,32 +214,7 @@ def _owner_alive(tree: Path) -> bool | None:
     None (unknown: no marker, so the tree predates owner recording, most likely a SIGKILLed
     run; or a pid THIS host cannot read)."""
     _Path = sys.modules[__package__].Path  # late-bound: honours monkeypatch of the package attr
-
-    try:
-        text = CI.owner_marker(tree).read_text().strip()
-        pid_s, _, start = text.partition(" ")
-    except OSError:
-        return None
-    if not pid_s.isdigit() or not start.isdigit():
-        return None
-    proc = _Path(f"/proc/{pid_s}")
-    try:
-        raw = _Path(f"{proc}/stat").read_text("utf-8", "replace").rsplit(")", 1)[1].split()
-        if not raw:
-            return None
-        if raw[0] == "Z":  # a zombie has exited: it was read but never reaped, not alive
-            return False
-        return raw[19] == start
-    except PermissionError:
-        # EACCES/EPERM: a /proc that hides this pid (hidepid=, another UID) serves NOTHING
-        # about whether it lives: unknown, never a prune.
-        return None
-    except FileNotFoundError:
-        # No /proc/<pid> while /proc itself serves: the pid is gone -- DEFINITELY exited.
-        # (The ci run and this sweep share a uid, so a live owner's pid is never ENOENT.)
-        return False if _Path("/proc").exists() else None
-    except (OSError, IndexError):
-        return None
+    return CI.owner_alive(tree, _Path)
 
 
 def _under_sys_tmp(path: Path) -> bool:

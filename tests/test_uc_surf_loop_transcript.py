@@ -16,6 +16,7 @@ from pathlib import Path
 
 from conftest import append_config, run_cli, write_config
 
+from ddflow.infra.log import EventLog
 from ddflow.surfaces import cli
 from ddflow.surfaces.registry import Notices
 from tests.pin_norm import rerecord, stable
@@ -119,7 +120,7 @@ SCRIPT: tuple[tuple[str, ...], ...] = (
     ("--json", "brief", "--item", "T2"),
     ("brief", "--phase", "nowhere"),
     ("--json", "brief", "--phase", "nowhere"),
-    ("complete", "T3", "--force", "--model", "claude-opus-5", "--sha", "abc1234"),
+    ("complete", "T3", "--force", "--model", "claude-opus-5", "--sha", "<recorded-landing>"),
     ("task", "add", "T9", "--title", "nine", "--globs", "h/*"),
     ("claim", "T9"),
     ("!commit", "T9", "h.txt"),
@@ -258,7 +259,16 @@ def transcript(repo: Path, run=run_inproc) -> list[tuple[tuple[str, ...], int, s
             (_worktree(repo, argv[1]) / argv[2]).write_text("wip\n")
             continue
         who, words = (argv[0][1:], argv[1:]) if argv[0].startswith("@") else (ME, argv)
-        code, so, se = run(repo, *words, agent=who)
+        run_words = words
+        if words[:2] == ("complete", "T3") and "<recorded-landing>" in words:
+            # The pin names the recorded landing abstractly; its concrete value varies by run.
+            landing = next(
+                e.data["sha"]
+                for e in EventLog(repo).read_all()
+                if e.kind == "worktree.merged" and e.subject == "T3"
+            )
+            run_words = tuple(landing if w == "<recorded-landing>" else w for w in words)
+        code, so, se = run(repo, *run_words, agent=who)
         out.append((words, code, normalise(so, repo), normalise(se, repo)))
     return out
 

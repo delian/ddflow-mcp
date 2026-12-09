@@ -208,6 +208,12 @@ class McpConfig:
         ),
     )
 
+    progress_queue_max: int = knob(
+        1,
+        doc="Most optional `notifications/progress` frames a call retains while its client is not accepting them. More frames may be coalesced or dropped under backpressure; cancellation may discard pending progress, but never changes the tool result. The default of 1 preserves one pending frame, chosen independently of `read_ahead_max`. At least 1: zero is never an unbounded queue. Read once when the call's sender is created.",
+        check=int_at_least(1),
+    )
+
     progress_max_message_chars: int = knob(
         500,
         doc="Most Unicode characters retained from a progress message after stripping whitespace. The default of 500 preserves existing progress text. Longer text is truncated, while the tool's result is not shortened by this progress setting. At least 1, never meaning unlimited. Read once when the call's sender is created.",

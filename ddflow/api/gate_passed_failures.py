@@ -97,7 +97,7 @@ def apply(
         return _refuse(
             ev, ids,
             f"{more} more failing tests were not named" if more
-            else "the gate's command does not run pytest, so they cannot be run alone",
+            else "the gate's command cannot narrow those failing tests to run alone",
         )  # fmt: skip
     outcome, rev = rerun(replace(gdef, command=cmd))
     ok = _note_rerun(ev, gdef, cmd, ids, outcome, rev)

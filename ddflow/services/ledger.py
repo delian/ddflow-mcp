@@ -122,6 +122,20 @@ def overrider(data: dict[str, Any]) -> str:
     return str(data.get("override_by") or override_by(data))
 
 
+def completion_sha(done: Event, now: Item | None, events: Sequence[Event], item_id: str) -> str:
+    """The completion's current SHA: corrections win, otherwise explicit sha or landing."""
+    corrected = any(
+        ev.kind == "record.corrected"
+        and ev.subject == item_id
+        and isinstance(ev.data.get("fields"), dict)
+        and "sha" in ev.data["fields"]
+        for ev in events
+    )
+    completed = str(done.data.get("sha") or "")
+    current = str(now.merged_sha if now is not None else "")
+    return current if corrected else (completed or current)
+
+
 def build(events: Sequence[Event], item_id: str) -> dict[str, Any] | None:
     """The ledger of one completed item, or None when it was never completed."""
     # Only this item's own events: its state at completion depends on nothing else, another
@@ -146,10 +160,13 @@ def build(events: Sequence[Event], item_id: str) -> dict[str, Any] | None:
     now = fold(events, strict=False).items.get(item_id)
     at_completion = stored.get("req") or item_digest(it)  # the folded item IS completion-time
     drifted = bool(now and item_digest(now) != at_completion)
+    sha = completion_sha(done, now, events[idx + 1 :], item_id)
     return {
         "completed_at": done.ts,
         "completed_by": done.agent,
-        "sha": done.data.get("sha", ""),
+        # Read the corrected item projection: the original completion event stays append-only,
+        # so ``correct --field sha`` must be visible here without rewriting that event.
+        "sha": sha,
         "forced": bool(done.data.get("forced")),
         # B650483d96e: who set the conditions aside; older events carry none (said "forced").
         "override_by": overrider(done.data),

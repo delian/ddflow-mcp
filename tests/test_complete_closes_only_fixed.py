@@ -114,6 +114,36 @@ def test_verify_does_not_hold_a_reported_bug_against_the_completed_task(repo):
     assert claim is not None and claim.status == SV.OK, claim
 
 
+def test_complete_sha_must_name_a_real_commit(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "w.py")
+    pass_pipeline(repo, "T1")
+    bad = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+    preview = LC.complete(
+        repo,
+        "T1",
+        sha=bad,
+        check=True,
+        model="claude-opus-5",
+        agent="a",
+    )
+    assert preview.exit == 1
+    assert not preview.data["may_complete"]
+    assert bad in preview.data["blockers"][0]
+
+    out = LC.complete(
+        repo,
+        "T1",
+        sha=bad,
+        force=True,
+        model="claude-opus-5",
+        agent="a",
+    )
+    assert out.exit == 3
+    assert "no commit" in out.reason
+    assert state(repo).items["T1"].state != "done"
+
+
 # -- reopen ----------------------------------------------------------------------------
 
 

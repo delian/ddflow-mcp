@@ -237,7 +237,7 @@ def plan(cfg: Config, tree: Path, base: str, *, requested: str, tier=None) -> Pl
     cmd = run_command(entry, paths, tree)
     always_cmd = run_command(entry, always, tree) if always else ""
     if not cmd:
-        return Plan("full", "the `tests` hook does not run pytest")
+        return Plan("full", "the `tests` hook cannot narrow its tests safely")
     cut = [t.path for t in sel.cut]
     why = f"{len(paths)} test file(s) its change reaches"
     if sel.neutral:

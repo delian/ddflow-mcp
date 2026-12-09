@@ -41,7 +41,12 @@ def owner_line() -> str:
     unknown (LEFT ALONE, never pruned), so the fallback trades liveness for never guessing."""
     pid = os.getpid()
     try:
-        fields = Path(f"/proc/{pid}/stat").read_text("utf-8", "replace").rsplit(")", 1)[1].split()
+        fields = (
+            Path(f"/proc/{pid}/stat")
+            .read_text(encoding="utf-8", errors="replace")
+            .rsplit(")", 1)[1]
+            .split()
+        )
         return f"{pid} {fields[19]}"
     except (OSError, IndexError):
         return str(pid)
@@ -161,8 +166,69 @@ def _regen_after_merge(tree: Path) -> None:
         )
 
 
+def owner_alive(tree: Path, path_cls: type[Path] = Path) -> bool | None:
+    """Whether the owner of ci scratch tree ``tree`` is what its marker says: True (a
+    process ``pid`` that started at the marker's start-ticks lives), False (it has
+    DEFINITELY exited: the pid is gone, or re-started -- a reused pid is not the owner),
+    None (unknown: no marker, so the tree predates owner recording, most likely a SIGKILLed
+    run; or a pid THIS host cannot read). ``path_cls`` lets a caller late-bind `Path`."""
+    try:
+        text = owner_marker(tree).read_text(encoding="utf-8", errors="replace").strip()
+        pid_s, _, start = text.partition(" ")
+    except OSError:
+        return None
+    if not pid_s.isdigit() or not start.isdigit():
+        return None
+    proc = path_cls(f"/proc/{pid_s}")
+    try:
+        raw = (
+            path_cls(f"{proc}/stat")
+            .read_text(encoding="utf-8", errors="replace")
+            .rsplit(")", 1)[1]
+            .split()
+        )
+        if not raw:
+            return None
+        if raw[0] == "Z":  # a zombie has exited: it was read but never reaped, not alive
+            return False
+        return raw[19] == start
+    except PermissionError:
+        # EACCES/EPERM: a /proc that hides this pid (hidepid=, another UID) serves NOTHING
+        # about whether it lives: unknown, never a prune.
+        return None
+    except FileNotFoundError:
+        # No /proc/<pid> while /proc itself serves: the pid is gone -- DEFINITELY exited.
+        # (The ci run and this sweep share a uid, so a live owner's pid is never ENOENT.)
+        return False if path_cls("/proc").exists() else None
+    except (OSError, IndexError):
+        return None
+
+
+def _scratch_rule() -> TR.ScratchRule:
+    """How the lane reaper recognises and judges a ci scratch tree."""
+    return TR.ScratchRule(SCRATCH_PREFIX, owner_marker, owner_alive)
+
+
 @contextmanager
 def merge_tree(
+    repo: Path,
+    ref: str,
+    base: str,
+    pins: Callable[[], Iterable[str]] | None = None,
+    deadline_s: float | None = None,
+) -> Iterator[tuple[Path | None, str]]:
+    """`_merge_tree`, and whatever way it ends (verdict, failure, timeout of the checks inside)
+    the lane's scratch no live process owns is reaped: a killed or timed-out test run leaves its
+    pytest directory behind (B-control-lane-tmp-regrows-over-cap)."""
+    try:
+        with _merge_tree(repo, ref, base, pins, deadline_s) as got:
+            yield got
+    finally:
+        TR.reap_dead_active(_scratch_rule())
+
+
+@contextmanager
+def _merge_tree(
     repo: Path,
     ref: str,
     base: str,
@@ -186,7 +252,9 @@ def merge_tree(
     # `left()` from this same cutoff, so the total is bounded by the caller's deadline.
     cutoff = CLOCK.monotonic() + deadline_s if deadline_s is not None else None
     try:
-        TR.ensure_room_active()  # the lane's temp folder is bounded ([tmp].max_bytes); its cost is
+        TR.ensure_room_active(
+            _scratch_rule()
+        )  # the lane's temp folder is bounded ([tmp].max_bytes); its cost is
     except TR.TmpError as e:  # inside the deadline above, which every git call below draws on
         yield None, Failure(str(e), CANNOT_MERGE)
         return

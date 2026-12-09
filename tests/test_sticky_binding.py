@@ -147,7 +147,7 @@ def test_complete_after_a_rebind_has_no_false_different_tree_note(repo):
     pass_pipeline(repo, "T1", omit=("merge",))
     code, out, err = run_cli(repo, "merge", "T1", "--keep", agent="impl")
     assert code == OK, out + err
-    sha = _git(repo, "rev-parse", "main")
+    sha = _item(repo).merged_sha
     code, out, err = run_cli(
         repo, "--json", "complete", "T1", "--sha", sha, "--model", "claude", agent="impl"
     )

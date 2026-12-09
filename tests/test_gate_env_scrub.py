@@ -487,3 +487,34 @@ def test_nested_caller_env_rejects_compound_shell_commands():
         )
         is None
     )
+
+
+def test_b_gate_scrub_author_family_default_child_scrubs_parent_family(tmp_path, monkeypatch):
+    """B-gate-scrub-author-family: an explicit caller DDFLOW_AGENT_FAMILY must not leak into
+    default gate or CI child environments, while gates.keep_env and ci.keep_env preserve it."""
+    show_family = 'printf "[%s]" "${DDFLOW_AGENT_FAMILY-unset}"'
+    monkeypatch.setenv("DDFLOW_AGENT_FAMILY", "anthropic")
+
+    assert child_env(Config(), {"DDFLOW_AGENT_FAMILY": "anthropic", "KEEP": "1"}) == {"KEEP": "1"}
+
+    outcome, ev = G.run_command_gate(G.GateDef(id="t", command=show_family), tmp_path)
+    assert outcome == "passed", ev
+    assert "[unset]" in ev["tail"], ev
+
+    cfg_gate = Config()
+    cfg_gate.gates.keep_env = ["DDFLOW_AGENT_FAMILY"]
+    outcome, ev = G.run_command_gate(G.GateDef(id="t", command=show_family), tmp_path, cfg=cfg_gate)
+    assert outcome == "passed", ev
+    assert "[anthropic]" in ev["tail"], ev
+
+
+def test_b_gate_scrub_author_family_ci_scrubs_and_honors_keep_env(repo, monkeypatch):
+    show_family = 'printf "[%s]" "${DDFLOW_AGENT_FAMILY-unset}"'
+    run_cli(repo, "init")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "adopt"], check=True)
+    monkeypatch.setenv("DDFLOW_AGENT_FAMILY", "anthropic")
+    cfg = Config.load(repo)
+    assert "[unset]" in CI.run(repo, cfg, base="HEAD", command=show_family).output_tail
+    cfg.ci.keep_env = ["DDFLOW_AGENT_FAMILY"]
+    assert "[anthropic]" in CI.run(repo, cfg, base="HEAD", command=show_family).output_tail

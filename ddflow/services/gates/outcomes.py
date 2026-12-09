@@ -165,7 +165,7 @@ def triage_counts(it, gate: str) -> dict[str, int] | None:
 
 def _passed_over_carried(rec) -> bool:
     """A recorded PASS whose findings were carried from an earlier round (hand record)."""
-    return rec.outcome == "passed" and bool((rec.evidence or {}).get("findings_carried"))
+    return bool(rec and rec.outcome == "passed" and (rec.evidence or {}).get("findings_carried"))
 
 
 def untriaged_note(it, gate: str) -> str:

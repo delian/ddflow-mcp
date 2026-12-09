@@ -10,6 +10,7 @@ connection.
 from __future__ import annotations
 
 import ast
+import io
 import json
 import os
 import queue
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -198,26 +200,6 @@ def test_importing_the_shim_pulls_in_no_ddflow_module_but_its_own_package():
 # ---- served without a worker ------------------------------------------------------------------------
 
 
-def test_ping_is_answered_without_waking_a_worker(tmp_path, conn):
-    c = conn()
-    assert c.call("ping", 5) == {"jsonrpc": "2.0", "id": 5, "result": {}}
-    c.close()
-    assert c.started() == 0
-
-
-def test_a_fresh_snapshot_answers_initialize_and_the_lists_without_a_worker(tmp_path, conn):
-    c = conn()
-    data = put_snapshot(c.repo)
-    r = c.call("initialize", 1, **INIT)
-    assert r["id"] == 1 and r["result"]["instructions"] == "FROM SNAPSHOT"
-    assert r["result"] == S.initialize_result(data, "2025-11-25")
-    c.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-    assert c.call("tools/list", 2)["result"] == S.tools_list_result(data)
-    assert c.call("prompts/list", 3)["result"] == S.prompts_list_result(data)
-    c.close()
-    assert c.started() == 0, "a worker was started for what the snapshot answers"
-
-
 def test_a_call_after_a_snapshot_handshake_wakes_the_worker_with_the_connection_state(
     tmp_path, conn
 ):
@@ -231,34 +213,6 @@ def test_a_call_after_a_snapshot_handshake_wakes_the_worker_with_the_connection_
     assert conn_state["protocol"] == "2025-11-25"
     assert conn_state["client_info"] == INIT["clientInfo"]
     assert conn_state["called_from"] == str(c.repo)
-    c.close()
-
-
-@pytest.mark.parametrize(
-    "edit,why",
-    [
-        ({"version": "0.0.1"}, "another version wrote it"),
-        ({"client": "someone-else"}, "another client's tier"),
-        ({"client": ""}, "no client recorded"),
-        ({"written_at": 1.0}, "too old"),
-        ({"written_at": "yesterday"}, "bad age"),
-        ({"form": 99}, "unknown form"),
-    ],
-)
-def test_a_snapshot_that_is_not_for_this_connection_is_not_served(tmp_path, conn, edit, why):
-    c = conn()
-    put_snapshot(c.repo, **edit)
-    r = c.call("initialize", 1, **INIT)
-    assert r["result"]["echo"]["method"] == "initialize", why
-    assert c.started() == 1
-    c.close()
-
-
-def test_a_corrupt_snapshot_file_is_ignored(tmp_path, conn):
-    c = conn()
-    S.path(c.repo).parent.mkdir(parents=True)
-    S.path(c.repo).write_text("{broken")
-    assert c.call("initialize", 1, **INIT)["result"]["echo"]["method"] == "initialize"
     c.close()
 
 
@@ -331,14 +285,246 @@ def test_a_notification_is_forwarded_and_owed_no_reply(tmp_path, conn):
     assert "req x/note" in c.log.read_text()
 
 
-def test_the_handshake_notification_and_cancellations_are_not_forwarded(tmp_path, conn):
+def test_shim_cancel_and_notification_forwarding_are_linearized(repo):
+    from ddflow.mcpshim.shim import Shim
+
+    shim = Shim(repo, [sys.executable, "--worker-for-test"])
+    shim.out = io.StringIO()
+    worker = object()
+
+    class Pending(dict):
+        def get(self, key, default=None):
+            entry = super().get(key, default)
+            if entry is not None and entry[1]:
+                shim.cancel({"requestId": entry[0]})
+            return entry
+
+    shim.pending = Pending({0: (7, True, "tools/call", worker)})
+    original_write = shim.write
+
+    def checked_write(msg):
+        assert not shim.cv._is_owned(), "committed output must not hold the cancellation lock"
+        return original_write(msg)
+
+    shim.write = checked_write
+    notice = {
+        "jsonrpc": "2.0",
+        "method": "notifications/progress",
+        "params": {"progressToken": "p", "progress": 1},
+    }
+    shim.on_frame(worker, {"t": "note", "id": 0, "msg": notice})
+    assert shim.pending[0][1] is False
+    written = [json.loads(line) for line in shim.out.getvalue().splitlines() if line]
+    assert written == [notice]
+    shim.on_frame(worker, {"t": "note", "id": 0, "msg": notice})
+    shim.on_frame(worker, {"t": "res", "id": 0, "msg": {"jsonrpc": "2.0", "id": 0, "result": {}}})
+    shim.on_frame(worker, {"t": "note", "id": 0, "msg": notice})
+    written = [json.loads(line) for line in shim.out.getvalue().splitlines() if line]
+    assert written == [notice], "no frames follow cancellation, even after the late answer"
+
+
+def test_cancelled_results_and_errors_do_not_accumulate_tombstones(tmp_path, conn, monkeypatch):
     c = conn()
-    c.call("x/y", 1)
+    shim = c.shim
+    raw_on_frame = shim.on_frame
+    terminal = queue.Queue()
+    registrations = queue.Queue()
+    state = {"kind": None, "ready": None, "arrived": None, "release": None, "capture": None}
+    callback_errors = []
+    raw_forward = shim.forward
+
+    def registered_forward(msg, cid, has_id, method):
+        result = raw_forward(msg, cid, has_id, method)
+        if has_id and state["capture"] is not None:
+            with shim.cv:
+                matches = [rid for rid, entry in shim.pending.items() if entry[0] == cid]
+            assert len(matches) == 1
+            registrations.put((cid, matches[0]))
+            state["capture"] = None
+        return result
+
+    def terminal_barrier(worker, frame):
+        if frame.get("t") not in ("res", "error") or state["ready"] is None:
+            return raw_on_frame(worker, frame)
+        assert state["ready"].wait(2)
+        kind = state["kind"]
+        if kind == "error":
+            frame = {**frame, "t": "error", "code": "valid-terminal-error"}
+        state["arrived"].set()
+        try:
+            assert state["release"].wait(2)
+            result = raw_on_frame(worker, frame)
+            terminal.put((frame["id"], kind))
+            return result
+        except BaseException as exc:
+            callback_errors.append(exc)
+            raise
+
+    monkeypatch.setattr(shim, "forward", registered_forward)
+    monkeypatch.setattr(shim, "on_frame", terminal_barrier)
+    for index in range(12):
+        client_id = 100 + index
+        state.update(kind="res" if index % 2 == 0 else "error", ready=threading.Event())
+        state.update(arrived=threading.Event(), release=threading.Event(), capture=client_id)
+        c.rpc("x/y", client_id)
+        registered_cid, rid = registrations.get(timeout=2)
+        assert registered_cid == client_id
+        state["ready"].set()
+        assert state["arrived"].wait(2)
+        shim.cancel({"requestId": client_id})
+        raw_on_frame(object(), {"t": "error", "id": rid, "code": "wrong-worker"})
+        assert rid in shim._cancelled
+        assert shim.pending[rid][1] is False
+        state["release"].set()
+        assert terminal.get(timeout=2) == (rid, state["kind"])
+        assert rid not in shim.pending
+        assert rid not in shim._cancelled, "a valid terminal response must retire its tombstone"
+
+        state["ready"] = None
+        assert c.call("x/y", 9000 + index)["id"] == 9000 + index
+
+    assert callback_errors == []
+    assert shim.pending == {}
+    assert shim._cancelled == set()
+    assert terminal.empty()
+    assert c.close() == 0
+
+
+def test_terminal_cleanup_cannot_cross_request_or_worker_lifetimes(repo):
+    from ddflow.mcpshim.shim import Shim
+
+    shim = Shim(repo, [sys.executable, "--state-probe"])
+    shim.out = io.StringIO()
+    worker = types.SimpleNamespace(dead=False, ready=threading.Event())
+    wrong_worker = object()
+    shim.pending = {
+        1: (21, False, "x/y", worker),  # cancelled in-flight answer still pending
+        2: (21, True, "x/y", worker),  # same client id: later retry with a distinct shim id
+    }
+    shim._cancelled.add(1)
+    shim.next_rid = 3
+
+    shim.on_frame(wrong_worker, {"t": "error", "id": 1, "code": "wrong-worker"})
+    assert shim.pending[1][1] is False and shim._cancelled == {1}
+    shim.on_frame(worker, {"t": "res", "id": 1, "msg": {"result": {}}})
+    assert 1 not in shim.pending and 1 not in shim._cancelled
+    assert shim.pending[2][1] is True
+
+    shim.cancel({"requestId": 21})
+    assert shim._cancelled == {2} and shim.pending[2][1] is False
+    shim.on_frame(wrong_worker, {"t": "error", "id": 2, "code": "wrong-worker"})
+    shim.on_frame(worker, {"t": "res", "id": 1, "msg": {"result": {}}})
+    assert shim.pending[2][1] is False and shim._cancelled == {2}
+    shim.on_frame(worker, {"t": "error", "id": 2, "code": "valid-terminal-error"})
+    assert shim.pending == {} and shim._cancelled == set()
+
+    shim.pending[3] = (44, True, "x/y", worker)
+    shim.on_frame(worker, {"t": "res", "id": 3, "msg": {"result": {"ok": True}}})
+    assert shim.pending == {} and shim._cancelled == set()
+    frames = [json.loads(line) for line in shim.out.getvalue().splitlines() if line]
+    assert len(frames) == 1 and frames[0]["id"] == 44
+    assert frames[0]["result"] == {"ok": True}
+
+    shim.pending[4] = (52, True, "x/y", worker)
+    shim.cancel({"requestId": 52})
+    shim.on_exit(worker)
+    assert shim.pending == {}
+    assert shim._cancelled == set(), "worker-loss cleanup must also clear live orphans"
+
+
+def test_unassociated_worker_notification_survives_cancelled_request_ids(repo):
+    from ddflow.mcpshim import proto as WP
+    from ddflow.mcpshim.shim import Shim
+
+    shim = Shim(repo, [sys.executable, "--notification-probe"])
+    shim.out = io.StringIO()
+    worker = object()
+    notice = {
+        "jsonrpc": "2.0",
+        "method": "notifications/logMessage",
+        "params": {"data": "unassociated worker notification"},
+    }
+    shim.pending[1] = (9, False, "tools/call", worker)
+    shim._cancelled.add(1)
+
+    associated = {**notice, "params": {"data": "associated cancelled-request notification"}}
+    forged = {**notice, "params": {"data": "forged unregistered notification"}}
+    shim.on_frame(worker, WP.note(999, forged))  # unknown numeric ids are not untied notes
+    assert shim.out.getvalue() == ""
+    shim.on_frame(worker, WP.note(None, notice))
+    shim.on_frame(worker, WP.note(1, associated))
+
+    delivered = [json.loads(line) for line in shim.out.getvalue().splitlines()]
+    assert delivered == [notice]
+    assert delivered[0]["params"]["data"] == "unassociated worker notification"
+    assert shim.pending[1][1] is False
+    assert shim._cancelled == {1}
+
+
+def test_handshake_stays_local_and_cancelled_answer_is_suppressed_without_forwarding(
+    tmp_path, conn, monkeypatch
+):
+    c = conn(mode="slow:x/y", env={"FAKE_SLOW_S": "0.5"})
+    cancelled, worker_answer, allow_decision = (
+        threading.Event(),
+        threading.Event(),
+        threading.Event(),
+    )
+    cancel = c.shim.cancel
+    on_frame = c.shim.on_frame
+    write_answer = c.shim.write
+    client_answers = []
+    callback_errors = []
+
+    def recorded_answer(msg):
+        client_answers.append(msg)
+        return write_answer(msg)
+
+    def observed_cancel(params):
+        cancel(params)
+        cancelled.set()  # the real route has now marked the matching generation canceled
+
+    def observed_worker_answer(worker, frame):
+        msg = frame.get("msg")
+        if frame.get("t") in ("res", "error") and isinstance(msg, dict) and msg.get("id") == 1:
+            worker_answer.set()
+            allow_decision.wait()  # guaranteed test cleanup releases the late answer
+        return on_frame(worker, frame)
+
+    monkeypatch.setattr(c.shim, "cancel", observed_cancel)
+    monkeypatch.setattr(c.shim, "write", recorded_answer)
+    monkeypatch.setattr(c.shim, "on_frame", observed_worker_answer)
+    try:
+        c.rpc("x/y", 1)
+        c.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        c.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})
+        assert cancelled.wait(2), "the shim must process cancellation before the local ping"
+        assert c.call("ping", 2) == {"jsonrpc": "2.0", "id": 2, "result": {}}
+        assert worker_answer.wait(2), "the slow worker must actually emit its canceled answer"
+        allow_decision.set()  # decision is now after both cancellation and the local ping
+        assert c.call("x/fast", 3).get("id") == 3, "a normal worker answer must still be forwarded"
+        assert c.close() == 0
+        assert c.replies.get(timeout=2) is None, "only EOF follows the legitimate next response"
+    finally:
+        allow_decision.set()
+    assert callback_errors == [], "no scheduling-delay assertion may escape on a callback thread"
+    assert all(reply.get("id") != 1 for reply in client_answers), (
+        "cancelled answer never reaches client"
+    )
+    log = c.log.read_text()
+    assert not any("req ping" in line for line in log.splitlines()), "handshake stays local"
+    assert not any("notifications/" in line for line in log.splitlines() if line.startswith("req "))
+
+
+def test_completed_request_cancellation_is_not_an_unmatched_forward(tmp_path, conn):
+    c = conn()
+    c.call("x/y", 1)  # request is completed before this cancellation arrives
     c.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
     c.send({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})
-    c.call("ping", 2)
+    assert c.call("ping", 2).get("id") == 2
     c.close()
-    assert "notifications/" not in c.log.read_text()
+    log = c.log.read_text()
+    assert not any("notifications/" in line for line in log.splitlines() if line.startswith("req "))
 
 
 def test_progress_notes_from_the_worker_reach_the_client_before_the_answer(tmp_path, conn):

@@ -62,8 +62,12 @@ def _handler(kind: str) -> Callable[[State, Event], None]:
 CORRECTABLE = (*RF.EVENT_KINDS, "task", "phase")
 KIND = "record.corrected"
 #: Fields a correction may replace beyond what `update` edits: what an event recorded that no
-#: update verb reaches (a completion's author identity), per kind.
-CORRECT_ONLY: dict[str, tuple[str, ...]] = {"task": ("author_model",), "phase": ("author_model",)}
+#: update verb reaches (a completion's author identity or SHA), per kind. ``sha`` is the public
+#: completion field; the item projection stores it as ``merged_sha``.
+CORRECT_ONLY: dict[str, tuple[str, ...]] = {
+    "task": ("author_model", "sha"),
+    "phase": ("author_model", "sha"),
+}
 
 
 def _int_at_least_one(data: dict[str, Any], name: str, top: int | None = None) -> int:

@@ -51,7 +51,7 @@ def test_a_command_that_does_not_run_pytest_keeps_its_own_command_for_the_rest(m
     monkeypatch.setattr(TSC, "limits", lambda cfg: {})
     monkeypatch.setattr(TSC, "run_command", lambda *a: "")  # the project does not run pytest
     sc = TSC._after_ci(NS(), NS(bugs={}), NS(fixes=[]), "make unit", Path("."), "main", 3, RAN)
-    assert sc.scope == "full" and "does not run pytest" in sc.why, sc
+    assert sc.scope == "full" and "cannot narrow its tests safely" in sc.why, sc
 
 
 def test_a_whole_suite_selector_still_runs_the_items_regression_test_ci_did_not_take(monkeypatch):

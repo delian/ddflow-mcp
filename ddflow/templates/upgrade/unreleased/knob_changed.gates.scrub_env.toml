@@ -1,0 +1,7 @@
+[[change]]
+kind = "knob_changed"
+key = "gates.scrub_env"
+old = '["DDFLOW_AGENT", "DDFLOW_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID"]'
+new = '["DDFLOW_AGENT", "DDFLOW_AGENT_FAMILY", "DDFLOW_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID"]'
+why = "B-gate-scrub-author-family: the caller's author family (DDFLOW_AGENT_FAMILY) leaked into gate and CI child environments, so fixtures that read the family failed in the gate and passed without it."
+effect = "a gate or CI command no longer sees DDFLOW_AGENT_FAMILY unless gates.keep_env (or ci.keep_env) lists it"

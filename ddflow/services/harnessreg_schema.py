@@ -170,6 +170,9 @@ class Hooks:
     write_paths: dict[str, tuple[str, ...]] = field(default_factory=dict)
     #: tool names that only read (the lane guard takes the union over every descriptor): never judged as writes
     read_tools: tuple[str, ...] = ()
+    #: tool names a managed lane may never call (the lane guard refuses them, over every descriptor):
+    #: a tool that ends the turn on a promise the headless run cannot keep, such as a scheduled wakeup
+    lane_denied_tools: tuple[str, ...] = ()
     session_id: str = ""  #: stdin field that carries the session id
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> native name
 

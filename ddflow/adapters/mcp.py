@@ -110,6 +110,14 @@ class McpServer(Protocol):
         table)."""
 
 
+def _or_error(work: Callable, fallback: Callable):
+    """Shared ordinary-error boundary for line handlers and input producers."""
+    try:
+        return work()
+    except Exception as exc:
+        return fallback(exc)
+
+
 class StdioServer:
     """The default `McpServer`: a declared tool table behind a line-framed transport.
 
@@ -132,7 +140,8 @@ class StdioServer:
         log: Callable[[str], None] | None = None,
     ) -> None:
         self._write = write or (lambda line: None)
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._write_lock = threading.RLock()
         self.tools = list(tools)
         self._call = call
         self.instructions = instructions
@@ -141,8 +150,31 @@ class StdioServer:
         self._log = log or (lambda text: None)
 
     def notify(self, frame: dict[str, Any]) -> None:
-        with self._lock:  # a heartbeat thread and the loop share the stream
+        with self._write_lock:  # serialized client writes, without owning cancellation state
             self._write(encode(frame))
+
+    def _permitted_notify(self, frame, original_message, permit, notify=None) -> None:
+        """Join permission and output, never holding cancellation state across client I/O."""
+        # First own the actual output. Do not block on it while holding permission state,
+        # which could let another writer starve cancellation observation.
+        with self._write_lock:
+            with self._lock:
+                if permit is not None and not permit(frame, original_message):
+                    return
+                # Acceptance under output ownership commits this emission. A late cancel
+                # need not wait for its I/O; no subsequent wait or write owns state.
+            if notify is None:
+                self.notify(frame)
+            else:
+                notify(frame)
+
+    def _observe_incoming(self, msg: Any, observer: Callable[[Any], None]) -> None:
+        """Update cancellation briefly; committed output does not retain this state lock."""
+        if isinstance(msg, dict) and msg.get("method") == "notifications/cancelled":
+            with self._lock:
+                observer(msg)
+        else:
+            observer(msg)
 
     def handle(self, msg: dict[str, Any]) -> dict[str, Any] | None:
         if "id" not in msg:
@@ -189,38 +221,45 @@ class StdioServer:
         *,
         intercept: Callable[..., bool] | None = None,
         after: Callable[[], None] | None = None,
+        respond: Callable[[dict[str, Any], dict[str, Any]], bool] | None = None,
     ) -> None:
         """Newline-delimited JSON-RPC until the input ends.
 
         A line that is not JSON is `-32700`; an exception out of `handle` is `-32603` with
         the traceback to `log` (never to the stream: a stray write corrupts it).
         `intercept(msg, notify)` may take a message over (an offloaded call): True means
-        it answered itself. `after()` runs after every parsed message, taken over or answered."""
+        it answered itself. `after()` runs after every consumed frame, even a blank or refusal.
+        Response permission is evaluated inside notify's lock, immediately before one write."""
         handler = handle or self.handle
+        done = after if after is not None else (lambda: None)
+        permit = respond if respond is not None else (lambda _reply, _msg: True)
         for raw in lines:
             line = raw.strip()
             if not line:
+                done()
                 continue
             try:
                 msg = json.loads(line)
             except json.JSONDecodeError as exc:
                 self.notify(err(None, PARSE_ERROR, f"parse error: {exc}"))
+                done()
                 continue
             if not isinstance(msg, dict):
                 self.notify(err(None, INVALID_REQUEST, "a frame is a JSON object"))
+                done()
                 continue
             if intercept is None or not intercept(msg, self.notify):
-                try:
-                    reply = handler(msg)
-                except Exception as exc:
+
+                def failed(exc, msg=msg):
                     self._log(traceback.format_exc())
-                    reply = err(msg.get("id"), INTERNAL_ERROR, f"internal error: {exc}")
                     if "id" not in msg:
-                        reply = None  # a notification is never answered, even when it fails
+                        return None
+                    return err(msg.get("id"), INTERNAL_ERROR, f"internal error: {exc}")
+
+                reply = _or_error(lambda msg=msg: handler(msg), failed)
                 if reply is not None:
-                    self.notify(reply)
-            if after is not None:
-                after()
+                    self._permitted_notify(reply, msg, permit)
+            done()
 
 
 # -- the client side ---------------------------------------------------------------------
