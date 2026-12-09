@@ -33,6 +33,7 @@ from ..infra import git as G
 from ..infra import paths as _paths
 from ..infra import proc as P
 from ..infra.container import in_container
+from ..infra.worktree import list_worktrees
 from . import tmproot
 
 #: The distribution name on the index, and what `uvx` resolves.
@@ -452,7 +453,7 @@ def named_launch_root(root: Path, env: Env = ENV) -> bool:
         return False
 
 
-def in_checkout_family(start: Path, primary: Path) -> bool:
+def in_checkout_family(start: Path, primary: Path, tmp_root: Path | None = None) -> bool:
     """Whether ``start`` lies in the ``primary`` checkout or one of its linked worktrees.
 
     EVERY enclosing directory is asked, not just the nearest git tree: a directory (even a
@@ -464,7 +465,29 @@ def in_checkout_family(start: Path, primary: Path) -> bool:
     try:
         want = primary.resolve()
         here = Path(start).resolve()
-        if here.is_relative_to(want / ".ddflow" / "local" / "tmp"):
+        roots = [want / ".ddflow" / "local" / "tmp"]
+        if tmp_root is not None:
+            root = tmp_root.resolve()
+            # A custom root is scratch only when it contains neither the primary nor
+            # any linked worktree of the checkout. Otherwise `/tmp`, the project root,
+            # or a directory containing `.ddflow/worktrees/*` could excuse a real lane.
+            try:
+                lanes = [
+                    Path(entry["worktree"]).resolve()
+                    for entry in list_worktrees(want)
+                    if entry.get("worktree")
+                ]
+            except (OSError, ValueError, RuntimeError):
+                lanes = None  # lanes cannot be listed: refuse on the doubt, no custom root excuse
+            if (
+                lanes is not None
+                and root not in roots
+                and root != want
+                and root.is_relative_to(want)
+                and not any(wt.is_relative_to(root) for wt in lanes)
+            ):
+                roots.append(root)
+        if any(here.is_relative_to(root) for root in roots):
             # ddflow's own scratch space (a test's fixture project, a sandbox): a place a launcher
             # makes for a run, no lane's tree. A pytest run's `tmp_path` is here now (TMP-root).
             return False
