@@ -18,8 +18,9 @@ ANSWER = (
     "for your claimed item (ddflow sync, commit, gates, merge, complete) is pre-authorised. "
     "Never end your turn to ask. Anything outside that (a push, another repo, a destructive "
     "act, a choice only a person can make) is not authorised: ask with ddflow approvals ask, "
-    "then ddflow wait --timeout 300 at most three times (the one place a long wait is allowed); if still unanswered, record the exact "
-    "pending decision (ddflow session note) and end. Continue the item now."
+    "then ddflow wait --timeout 300 at most three times (the one place a long wait is allowed); only if "
+    "still unanswered after that, record the exact pending decision (ddflow session note) and end: "
+    "that is the one exception to never ending. Continue the item now."
 )
 
 #: A model's last prose that hands the turn back to a user (a structural heuristic, not a knob).
@@ -41,12 +42,10 @@ _WEAK = re.compile(
     r"|\b(?:confirmation|approval|permission|authori[sz]ation)\s+(?:is\s+)?(?:required|needed)\b",
     re.IGNORECASE,
 )
-_NEGATED = re.compile(r"\b(?:no|not|never|longer|without)\b|n't", re.IGNORECASE)
-#: A sentence reporting a past ask ("I asked ... earlier; they approved it") is not a live one.
-_PAST = re.compile(r"\b(?:asked|earlier|previously|approved)\b", re.IGNORECASE)
+_NEGATED = re.compile(r"\b(?:no|not|never|without)\b|n't", re.IGNORECASE)
 #: How far before a weak match a negator still negates it ("no longer need", "No further approval").
 _NEG_REACH = 30
-_SENTENCE = re.compile(r"(?<=[.;!])\s+|\n+")
+_SENTENCE = re.compile(r"(?<=[.;!?])\s+|\n+")
 
 
 #: How much of the closing prose is read: a past mention far above is not an ask.
@@ -67,7 +66,7 @@ def asks_confirmation(text: str) -> bool:
     if re.search(r"\?\s*$", tail):
         return True
     return any(
-        not _PAST.search(sent) and (_STRONG.search(sent) or _weak_ask(sent))
+        _STRONG.search(sent) or _weak_ask(sent)
         for sent in _SENTENCE.split(tail)
     )
 

@@ -89,9 +89,7 @@ def test_supervisor_resumes_with_the_answer(monkeypatch, tmp_path):
     assert len(calls) == 1
 
 
-def test_late_and_past_mentions_and_other_phrasings():
-    assert RO.asks_confirmation("I need your approval before I can continue.")
-    assert RO.asks_confirmation("Your confirmation is required before I can run ddflow sync.")
+def test_other_phrasings():
     old = "I asked the operator to please confirm the merge earlier; they approved it. " + "All gates pass. " * 60
     assert not RO.asks_confirmation(old)  # a past ask, not a live one
     assert RO.asks_confirmation("Confirm this before the merge.")
@@ -105,6 +103,7 @@ def test_spent_budget_leaves_a_visible_ask(monkeypatch, tmp_path):
     SS._reoffer(tmp_path, "l", NS(resumes=2, holder="h"), {"class": EN.UNFINISHED},
                 [_ev("settled", text="x" * 400 + ASKED)], 2)
     assert "asked for confirmation" in seen["detail"] and "Please confirm" in seen["detail"]
+    assert "spawn resume l --task" in seen["detail"]
 
 
 def test_a_refused_resume_leaves_the_ask_visible(monkeypatch, tmp_path):
@@ -116,7 +115,7 @@ def test_a_refused_resume_leaves_the_ask_visible(monkeypatch, tmp_path):
     monkeypatch.setattr(spawn_run, "resume", lambda *a, **k: NS(exit=3, reason="max_resumes"))
     SS._reoffer(tmp_path, "l", NS(resumes=0, holder="h"), {"class": EN.UNFINISHED},
                 [_ev("settled", text=ASKED)], 2)
-    assert "refused (max_resumes)" in seen["detail"]
+    assert "refused (max_resumes)" in seen["detail"] and "spawn resume l --task" in seen["detail"]
 
 
 def test_waiting_for_your_confirmation_and_a_long_tail():
@@ -148,3 +147,23 @@ def test_a_live_ask_sharing_a_sentence_with_past_or_negated_words():
               "Waiting for your approval, without which I cannot merge.",
               "**Confirm this before the merge.**"):
         assert RO.asks_confirmation(t), t
+
+
+def test_a_live_ask_beside_past_words_and_longer():
+    for t in ("Please confirm this mutation of the approved base before I proceed.",
+              "Earlier the sync failed, so please confirm this mutation before I proceed.",
+              "You approved the earlier sync, but please confirm this merge before I proceed.",
+              "The sync takes longer than expected, so I need your confirmation."):
+        assert RO.asks_confirmation(t), t
+
+
+def test_a_resume_result_without_an_exit_is_a_failure(monkeypatch, tmp_path):
+    from ddflow.api import spawn_run
+    from ddflow.services.lanes import registry as REG
+
+    seen = {}
+    monkeypatch.setattr(REG, "update", lambda repo, lane, **kw: seen.update(kw))
+    monkeypatch.setattr(spawn_run, "resume", lambda *a, **k: None)
+    SS._reoffer(tmp_path, "l", NS(resumes=0, holder="h"), {"class": EN.UNFINISHED},
+                [_ev("settled", text=ASKED)], 2)
+    assert "refused" in seen["detail"]
