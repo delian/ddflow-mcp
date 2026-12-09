@@ -173,6 +173,11 @@ def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) ->
     """A lane that ended its turn asking the absent user to confirm is answered and resumed
     (the ``spawn resume`` route), at most ``cap`` times; any refusal leaves it `unfinished`."""
     if not RO.should_reoffer(data, events, resumes=e.resumes, cap=cap):
+        if (data or {}).get("class") == EN.UNFINISHED and RO.asks_confirmation(RO.last_text(events)):
+            REG.update(  # budget spent: the pending ask stays visible, never a silent limbo
+                repo, lane,
+                detail=f"unfinished: it asked for confirmation; {e.resumes} re-offer(s) did not settle it: answer it with spawn resume {lane} --task <answer>",
+            )  # fmt: skip
         return
     spawn_run.resume(repo, lane, task=RO.ANSWER, agent=e.holder or lane)
 

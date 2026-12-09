@@ -16,8 +16,10 @@ from . import ended as EN
 ANSWER = (
     "Proceed: this run is headless, nobody can answer, and every mutation in your own worktree "
     "for your claimed item (ddflow sync, commit, gates, merge, complete) is pre-authorised. "
-    "Never end your turn to ask. If you truly need the operator, use ddflow approvals ask or an "
-    "approval request, then ddflow wait and keep polling. Continue the item now."
+    "Never end your turn to ask. Anything outside that (a push, another repo, a destructive "
+    "act, a choice only a person can make) is not authorised: ask with ddflow approvals ask, "
+    "then ddflow wait --timeout 900 at most three times; if still unanswered, record the exact "
+    "pending decision (ddflow session note) and end. Continue the item now."
 )
 
 #: A model's last prose that hands the turn back to a user (a structural heuristic, not a knob).
@@ -27,13 +29,19 @@ _ASKS = re.compile(
     r"|\b(?:do you|would you)\s+(?:want|like|wish)\b"
     r"|\b(?:before i proceed|awaiting (?:your )?(?:confirmation|approval)|confirm (?:this|that|whether))\b"
     r"|let me know (?:if|whether|how)"
+    r"|\b(?:need|require)s?\s+(?:your\s+)?(?:confirmation|approval|permission|authori[sz]ation)\b"
+    r"|\b(?:confirmation|approval|permission|authori[sz]ation)\s+(?:is\s+)?(?:required|needed)\b"
     r"|\?\s*$",
     re.IGNORECASE,
 )
 
 
+#: How much of the closing prose is read: a past mention earlier in a report is not an ask.
+_TAIL = 300
+
+
 def asks_confirmation(text: str) -> bool:
-    return bool(text and _ASKS.search(text.strip()))
+    return bool(text and _ASKS.search(text.strip()[-_TAIL:]))  # the closing words, not an old mention
 
 
 def last_text(events: Iterable[Any]) -> str:

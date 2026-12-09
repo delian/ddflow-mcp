@@ -9,10 +9,21 @@ from types import SimpleNamespace as NS
 from ddflow.api import spawn_supervise as SS
 from ddflow.core import eventkinds  # noqa: F401
 from ddflow.services.lanes import ended as EN
-from ddflow.services.lanes import reoffer as RO
+import importlib
+
 from ddflow.services.engines import stream_map
 from ddflow.services.lanes import opencode as OC
 
+
+
+class _Lazy:
+    """The module under test, imported at first use: before the fix a test FAILS, not collects."""
+
+    def __getattr__(self, name):
+        return getattr(importlib.import_module("ddflow.services.lanes.reoffer"), name)
+
+
+RO = _Lazy()
 ASKED = (
     "Reconciling the item's stale base requires ddflow sync ... which performs a git merge. "
     "Please confirm this mutation before I proceed; I'll request separate confirmation before "
@@ -76,3 +87,20 @@ def test_supervisor_resumes_with_the_answer(monkeypatch, tmp_path):
     SS._reoffer(tmp_path, "lane1", NS(resumes=2, holder="h"), {"class": EN.UNFINISHED},
                 [_ev("settled", text=ASKED)], 2)
     assert len(calls) == 1
+
+
+def test_late_and_past_mentions_and_other_phrasings():
+    assert RO.asks_confirmation("I need your approval before I can continue.")
+    assert RO.asks_confirmation("Your confirmation is required before I can run ddflow sync.")
+    old = "I asked the operator to please confirm the merge earlier; they approved it. " + "All gates pass. " * 30
+    assert not RO.asks_confirmation(old)
+
+
+def test_spent_budget_leaves_a_visible_ask(monkeypatch, tmp_path):
+    from ddflow.services.lanes import registry as REG
+
+    seen = {}
+    monkeypatch.setattr(REG, "update", lambda repo, lane, **kw: seen.update(kw))
+    SS._reoffer(tmp_path, "l", NS(resumes=2, holder="h"), {"class": EN.UNFINISHED},
+                [_ev("settled", text=ASKED)], 2)
+    assert "asked for confirmation" in seen["detail"]
