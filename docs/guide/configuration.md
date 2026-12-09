@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1096 knobs across 104 sections, every one documented in place and listed, with its default
+1148 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -159,8 +159,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=c0dd060788d2 -->
-<details><summary>All 1096 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=cba6bb4afe93 -->
+<details><summary>All 1148 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -253,6 +253,14 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.keep_log` | `"failed"` | `off` \| `failed` \| `always` |
 | `ci.log_max_bytes` | `5000000` |  |
 | `ci.tail_chars` | `4000` |  |
+| `ci.detail_lines` | `100` |  |
+| `ci.detail_chars` | `300` |  |
+| `ci.detail_tests` | `10` |  |
+| `ci.details_max_chars` | `200000` |  |
+| `ci.max_failed_tests` | `50` |  |
+| `ci.max_tails` | `10` |  |
+| `ci.tail_lines` | `12` |  |
+| `ci.line_chars` | `240` |  |
 | `ci.workers` | `"auto"` |  |
 | `ci.min_workers` | `1` |  |
 | `ci.suite_min_workers` | `8` |  |
@@ -287,6 +295,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `constellation.max_members` | `100` |  |
 | `continuation.mode` | `"auto"` | `auto` \| `ask` \| `off` |
 | `continuation.harness_modes` | `{}` |  |
+| `continuation.user_mode` | `"inherit"` | `inherit` \| `auto` \| `ask` \| `off` |
 | `continuation.max_consecutive` | `10` |  |
 | `continuation.max_reoffers` | `2` |  |
 | `continuation.loop_guard` | `"honor"` | `honor` \| `count` |
@@ -314,6 +323,12 @@ README, so that a new knob never pushes the front door past its line limit.
 | `dispatch.nudge_max_items` | `5` |  |
 | `dispatch.actions_max` | `8` |  |
 | `dispatch.resume_per_lane_h` | `2` |  |
+| `dispatch.mode` | `"propose"` | `propose` \| `launch` |
+| `dispatch.enabled` | `true` |  |
+| `dispatch.kill_file` | `".ddflow/local/dispatch.off"` |  |
+| `dispatch.backend` | `"spawn"` |  |
+| `dispatch.launch_max` | `3` |  |
+| `dispatch.launch_lock_wait_s` | `30` |  |
 | `docs.severity` | `"warn"` | `block` \| `warn` \| `off` |
 | `docs.check_links` | `"local"` | `off` \| `local` \| `network` |
 | `docs.link_timeout_s` | `10` |  |
@@ -324,6 +339,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `docs.extract` | `[]` |  |
 | `docs.count` | `[]` |  |
 | `docs.cli_command` | `[]` |  |
+| `docs.view_stale_s` | `604800` |  |
 | `docs.command_timeout_s` | `20` |  |
 | `enforce.commit_without_lease` | `"warn"` | `block` \| `warn` \| `off` |
 | `enforce.install_hooks_on_setup` | `true` |  |
@@ -493,8 +509,10 @@ README, so that a new knob never pushes the front door past its line limit.
 | `health.host_units` | `["claude-rc@*.service"]` |  |
 | `hooks.forbidden_commands` | (long: see `ddflow config --explain`) |  |
 | `hooks.allowed_commands` | `["ddflow review --force --reason"]` |  |
+| `hooks.shell_tools` | `[]` |  |
 | `hooks.fixture_max_age_months` | `6` |  |
 | `hooks.fixture_max_reply_bytes` | `65536` |  |
+| `hooks.plugin_timeout_s` | `60` |  |
 | `hooks.refresh_on_upgrade` | `"propose"` | `off` \| `propose` \| `apply` |
 | `ids.bug` | `"{prefix}{hash}"` |  |
 | `ids.lesson` | `"{prefix}{hash}"` |  |
@@ -567,9 +585,21 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.job_unit` | `"auto"` | `auto` \| `off` \| `required` |
 | `lanes.job_park` | `true` |  |
 | `lanes.pass_env` | (long: see `ddflow config --explain`) |  |
+| `lanes.http_url` | `""` |  |
+| `lanes.http_user` | `""` |  |
+| `lanes.http_password_env` | `"DDFLOW_LANE_HTTP_PASSWORD"` |  |
+| `lanes.http_allow_remote` | `false` |  |
+| `lanes.http_timeout_s` | `10` |  |
+| `lanes.http_events_max_bytes` | `65536` |  |
+| `lanes.http_max_children` | `32` |  |
+| `lanes.http_routes` | `[]` |  |
 | `lanes.stream_rules_dir` | `".ddflow/streams.d"` |  |
 | `lanes.auth` | `{}` |  |
 | `lanes.endpoint_slots` | `1` |  |
+| `lanes.external_consumers` | `{}` |  |
+| `lanes.show_external` | `true` |  |
+| `lanes.external_runners` | `["node", "bun", "deno", "python*"]` |  |
+| `lanes.external_max_rows` | `20` |  |
 | `lanes.slot_wait_s` | `600` |  |
 | `lanes.release_mode` | `"flag"` | `off` \| `flag` \| `auto` |
 | `lanes.release_max` | `4` |  |
@@ -589,6 +619,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lease.heartbeat_s` | `300` |  |
 | `lease.renew_long_commands` | `true` |  |
 | `lease.renew_log_min_s` | `120` |  |
+| `lease.renew_log_local_s` | `600` |  |
 | `lease.grace_s` | `120` |  |
 | `lease.acquire_timeout_s` | `30` |  |
 | `lease.fold_retries` | `3` |  |
@@ -647,10 +678,12 @@ README, so that a new knob never pushes the front door past its line limit.
 | `locks.review_reuse` | `"off"` | `off` \| `disjoint` |
 | `log.reuse_parsed` | `true` |  |
 | `log.max_cached_events` | `200000` |  |
+| `log.lock_wait_notice_s` | `5` |  |
 | `log.redact_builtin_shapes` | `true` |  |
 | `log.commit_events` | `true` |  |
 | `log.commit_events_at` | `["merge", "complete", "release", "stop"]` |  |
 | `log.commit_events_message` | `"events: {reason}"` |  |
+| `log.commit_events_scope` | `"own"` |  |
 | `log.checkpoint_push` | `false` |  |
 | `log.checkpoint_push_main` | `false` |  |
 | `log.checkpoint_remote` | `"origin"` |  |
@@ -689,6 +722,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `mcp.on_upgrade` | `"notify"` | `notify` \| `reexec` \| `off` |
 | `mcp.stale_check_every_s` | `60.0` |  |
 | `mcp.progress_s` | `20.0` |  |
+| `mcp.progress_queue_max` | `1` |  |
+| `mcp.progress_max_message_chars` | `500` |  |
+| `mcp.read_ahead_max` | `64` |  |
 | `mcp.init_snapshot_max_age_s` | `300.0` |  |
 | `mcp.shim_restart_max` | `3` |  |
 | `mcp.shim_restart_window_s` | `60.0` |  |
@@ -704,6 +740,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `memory.max_chars` | `280` |  |
 | `memory.brief_items` | `12` |  |
 | `merge.require_gates` | `"warn"` | `warn` \| `refuse` |
+| `merge.stale_gate_evidence` | `"refuse"` | `refuse` \| `off` |
+| `merge.fresh_gates` | `["ci", "unit_tests"]` |  |
+| `merge.stale_pins` | `"warn"` | `warn` \| `refuse` |
 | `merge.when_main_red` | `"promiscuous"` | `hold` \| `warn` \| `allow` \| `promiscuous` |
 | `merge_queue.max_batch` | `5` |  |
 | `merge_queue.run_unit_tests` | `false` |  |
@@ -858,7 +897,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `pty_sup.call_timeout_s` | `5.0` |  |
 | `pty_sup.anchor_interval_s` | `900` |  |
 | `quality.max_file_bytes` | `30000` |  |
-| `quality.default_toml_max_bytes` | `41000` |  |
+| `quality.default_toml_max_bytes` | `42000` |  |
 | `quota.stale_after_s` | `900` |  |
 | `quota.claude_state` | `""` |  |
 | `quota.claude_projects` | `""` |  |
@@ -918,6 +957,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `resultcache.probe_commands` | `["pytest --version", "uv --version"]` |  |
 | `resultcache.env_vars` | `[]` |  |
 | `review.max_rounds` | `2` |  |
+| `review.partial_min_share` | `0.5` |  |
+| `review.retry_unreviewed` | `true` |  |
 | `review.settle_all_refuted` | `true` |  |
 | `review.on_exceed` | `"refuse"` | `refuse` \| `warn` |
 | `review.converge_floor` | `"HIGH"` | `HIGH` \| `MEDIUM` \| `LOW` |
@@ -1077,6 +1118,16 @@ README, so that a new knob never pushes the front door past its line limit.
 | `spawn.list_rows` | `20` |  |
 | `spawn.route_order` | `["native", "process", "manual"]` |  |
 | `spawn.max_children` | `3` |  |
+| `spawn.max_starts` | `0` |  |
+| `spawn.tmux_binary` | `"tmux"` |  |
+| `spawn.tmux_scope` | `[]` |  |
+| `spawn.tmux_socket_prefix` | `"ddflow"` |  |
+| `spawn.tmux_columns` | `200` |  |
+| `spawn.tmux_rows` | `50` |  |
+| `spawn.tmux_steer_max_bytes` | `4000` |  |
+| `spawn.tmux_capture_lines` | `200` |  |
+| `spawn.tmux_log_tail_bytes` | `65536` |  |
+| `spawn.tmux_timeout_s` | `10.0` |  |
 | `spawn.max_depth` | `1` |  |
 | `spawn.default_profile` | `""` |  |
 | `spawn.require_model` | `true` |  |
@@ -1248,6 +1299,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `worktree.remove_on_merge` | `true` |  |
 | `worktree.dispose_finished` | `true` |  |
 | `worktree.sweep_min_age_s` | `3600` |  |
+| `worktree.removal_wait_s` | `600.0` |  |
 | `worktree.sweep_interval_s` | `900` |  |
 | `worktree.stash_retries` | `4` |  |
 | `worktree.stash_retry_pause_s` | `0.25` |  |
