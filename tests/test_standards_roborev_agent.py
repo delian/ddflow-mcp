@@ -95,7 +95,7 @@ def test_the_agent_that_ran_is_recorded_not_the_one_typed(repo, fake_roborev):
     rec = _gate(repo)
     assert rec.evidence["model"] == "claude-code", rec.evidence
     assert rec.evidence["roborev"] == {
-        "verified": True, "job": 7, "agent": "claude-code", "model": ""
+        "verified": True, "job": 7, "agent": "claude-code", "model": "", "family": "anthropic"
     }  # fmt: skip
     assert "roborev job 7 was reviewed by claude-code" in out + err
     # ...so reviewer independence sees an anthropic reviewer, not an unknown 'kilo'.
