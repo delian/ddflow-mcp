@@ -105,9 +105,9 @@ What each section is for:
 | `[env]` | the environment variables that carry the agent's session id (`session_id = [...]`) and, when it has them, its process id (`pid = [...]`) and the directory of one file per live session (`sessions_dir`, files `<pid>.json` with `sessionId` and `procStart`) | session identity, attribution, lane owners |
 | `[verified]` | sources, date, probe, record | `harness show`, review |
 
-Continuation is scoped for a managed lane (B15de17e5f4): an agent ddflow launched (its `lane.launched` audit note) is never offered other queue items at a stop. Once its item has a recorded blocker (`item.paused`, `item.blocked`, `lane.parked`) or has ended it gets one final stop-and-report message and no more; an agent with no launch record (a user-run session) keeps the plain behaviour. This is one core decision (`core.continuation`), so every harness with a continuation mechanism (Claude Stop hook, the kilo/opencode project plugin) shares it.
+Managed-lane continuation is scoped (B15de17e5f4): a ddflow-launched agent (its `lane.launched` note) is never offered another item at a stop. A recorded blocker (`item.paused`, `item.blocked`, `lane.parked`) or ended item produces one final stop-and-report message, then nothing; user-run sessions without a launch record keep plain behaviour. All harness continuation mechanisms share `core.continuation`.
 
-Holder-less blockers are not wildcard authorization: only a lane's own blocker, or one whose `holder` names the lane, latches it. Unrelated workers cannot stop a lane this way; operators/controllers must name the lane as holder (CM-controller-stamp).
+Holder-less blockers intentionally latch regardless of writer (B-continuation-latch-authorship-unchecked): they report item queue state, not authorization, and hiding one would make the lane continue blocked work indefinitely. Events naming another holder are ignored unless the lane wrote them. No controller stamp is needed; the blocker already stops scheduling (CM-controller-stamp).
 
 A hook style with no writer yet (`plugin`, `cascade`, `cline`, `antigravity` today) is
 loaded and reported: `onboard harness` says `unknown` for its hooks step, never `n/a` and

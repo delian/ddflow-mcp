@@ -120,16 +120,24 @@ def test_event_helper_ignores_other_agents_blockers():
     assert CS.lane_scope(evs, "a") == ("X-1", "")
 
 
-@pytest.mark.parametrize("kind", ["item.paused", "item.blocked", "lane.parked"])
-def test_holderless_blocker_from_unrelated_agent_does_not_latch_lane(kind):
-    """B-continuation-latch-authorship-unchecked: missing holder data is not authorization."""
+@pytest.mark.parametrize(
+    ("kind", "word"),
+    [("item.paused", "paused"), ("item.blocked", "blocked"), ("lane.parked", "parked")],
+)
+def test_holderless_blocker_from_any_writer_is_accepted_queue_state(kind, word):
+    """B-continuation-latch-authorship-unchecked: the accepted rule keeps a blocker terminal."""
     evs = [
         Event(
             "session.note", "X-1", {"text": 'lane.launched {"agent": "a"}', "source": "lane-launch"}
         ),
         Event(kind, "X-1", {}, agent="unrelated-worker"),
     ]
-    assert CS.lane_scope(evs, "a") == ("X-1", "")
+    scope, blocked = CS.lane_scope(evs, "a")
+    assert (scope, blocked) == ("X-1", word)
+    decision = C.decide(C.Inputs(mode="auto", scope=scope, held=(scope,), blocked=blocked))
+    assert (
+        decision.final and "Stop now" in decision.prompt and "Continue X-1" not in decision.prompt
+    )
 
 
 pytestmark = pytest.mark.filterwarnings("ignore")
