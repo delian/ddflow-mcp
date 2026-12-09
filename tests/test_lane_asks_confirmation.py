@@ -92,8 +92,8 @@ def test_supervisor_resumes_with_the_answer(monkeypatch, tmp_path):
 def test_late_and_past_mentions_and_other_phrasings():
     assert RO.asks_confirmation("I need your approval before I can continue.")
     assert RO.asks_confirmation("Your confirmation is required before I can run ddflow sync.")
-    old = "I asked the operator to please confirm the merge earlier; they approved it. " + "All gates pass. " * 200
-    assert not RO.asks_confirmation(old)  # a mention far above the closing window (2000 chars)
+    old = "I asked the operator to please confirm the merge earlier; they approved it. " + "All gates pass. " * 60
+    assert not RO.asks_confirmation(old)  # a past ask, not a live one
     assert RO.asks_confirmation("Confirm this before the merge.")
 
 
@@ -127,7 +127,10 @@ def test_waiting_for_your_confirmation_and_a_long_tail():
 
 
 def test_negations_and_statements_are_not_asks():
-    for t in ("No additional confirmation is required; all gates pass.",
+    for t in ("No need to wait for approval; the brief already authorises this.",
+              "I can confirm that the worktree is clean; the gate is unavailable.",
+              "No further approval is needed for the merge.",
+              "No additional confirmation is required; all gates pass.",
               "I no longer need your approval; the sync fast-forwarded cleanly.",
               "The test results confirm that all gates pass.",
               "I do not need your approval; the work is complete.",

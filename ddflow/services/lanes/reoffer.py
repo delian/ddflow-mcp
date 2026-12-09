@@ -23,26 +23,27 @@ ANSWER = (
 )
 
 #: A model's last prose that hands the turn back to a user (a structural heuristic, not a knob).
-#: STRONG forms are requests whatever else the sentence says; WEAK forms state a need, so a
+#: STRONG forms are requests even when the sentence negates; WEAK forms state a need, so a
 #: sentence that negates ("no longer need", "No additional confirmation is required") or merely
 #: reports ("the tests confirm that") is not an ask.
 _STRONG = re.compile(
     r"please\s+(?:confirm|approve|let me know|advise|clarify)"
     r"|\b(?:shall|should|may|can|could)\s+(?:i|we)\b[^.?!]*\?"
     r"|\b(?:do you|would you)\s+(?:want|like|wish)\b"
-    r"|\b(?:before i proceed|wait(?:ing)? for (?:your )?(?:confirmation|approval|permission)"
-    r"|awaiting (?:your )?(?:confirmation|approval))\b"
-    r"|let me know (?:if|whether|how)"
-    r"|\?\s*$",
+    r"|\b(?:before i proceed|awaiting (?:your )?(?:confirmation|approval))\b"
+    r"|let me know (?:if|whether|how)",
     re.IGNORECASE,
 )
 _WEAK = re.compile(
-    r"(?:^|[.;!]\s+|\byou )confirm (?:this|that|whether)\b"
+    r"\bwait(?:ing)? for (?:your )?(?:confirmation|approval|permission)\b"
+    r"|(?:^|[.;!]\s+|\byou )confirm (?:this|that|whether)\b"
     r"|\b(?:need|require)s?\s+(?:your\s+)?(?:confirmation|approval|permission|authori[sz]ation)\b"
     r"|\b(?:confirmation|approval|permission|authori[sz]ation)\s+(?:is\s+)?(?:required|needed)\b",
     re.IGNORECASE,
 )
 _NEGATED = re.compile(r"\b(?:no|not|never|longer|without)\b|n't", re.IGNORECASE)
+#: A sentence reporting a past ask ("I asked ... earlier; they approved it") is not a live one.
+_PAST = re.compile(r"\b(?:asked|earlier|already|previously|approved|was|were)\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.;!])\s+|\n+")
 
 
@@ -52,11 +53,14 @@ _TAIL = 2000
 
 def asks_confirmation(text: str) -> bool:
     tail = (text or "").strip()[-_TAIL:]
-    if _STRONG.search(tail):
+    if re.search(r"\?\s*$", tail):
         return True
-    return any(
-        _WEAK.search(sent) and not _NEGATED.search(sent) for sent in _SENTENCE.split(tail)
-    )
+    for sent in _SENTENCE.split(tail):
+        if _PAST.search(sent):
+            continue
+        if _STRONG.search(sent) or (_WEAK.search(sent) and not _NEGATED.search(sent)):
+            return True
+    return False
 
 
 def last_text(events: Iterable[Any]) -> str:
