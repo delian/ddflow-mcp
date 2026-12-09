@@ -242,7 +242,8 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
         data["stranded"] = (
             stranded  # removed, lease still live: in every clone, not only the holder's
         )
-    main = MW.current(repo, cfg, st)  # DX-main-red-state: green | red | unknown, always said
+    # Status stays bounded and offline: only main/merge decisions ask for live remote evidence.
+    main = MW.current(repo, cfg, st, live_remote=False)  # green | red | unknown, always said
     data["main"] = main.compact(cfg)
     if st.skipped_kinds:
         data["skipped_kinds"] = dict(st.skipped_kinds)
