@@ -388,13 +388,22 @@ def test_late_cancel_after_end_drops_only_that_answer(repo):
     srv = mcp.Server(repo, called_from=repo)
     calls = srv._progress_calls
     request = _call(1, "completed")
+    other = _call(2, "other")
     reply = {"jsonrpc": "2.0", "id": 1, "result": {"isError": False}}
+    other_reply = {"jsonrpc": "2.0", "id": 2, "result": {"isError": False}}
     try:
+        # positive control: with no cancel, an ended call's answer is permitted
+        assert calls.begin(other, running=True)
+        assert not calls.end(other)
+        assert calls.response_permitted(other_reply, other)
+        assert calls.begin(other, running=True) and not calls.end(other)  # re-armed, pending
         assert calls.begin(request, running=True)
         assert not calls.end(request)
         calls.cancel(1)
         assert not calls.response_permitted(reply, request)
         assert calls.response_permitted(reply, request), "the decision is spent once"
+        # the other request, still awaiting its answer, is untouched by cancel(1)
+        assert calls.response_permitted(other_reply, other)
         calls.cancel(314159)  # unknown id: no tombstone
         assert calls.response_permitted({"jsonrpc": "2.0", "id": 314159, "result": {}}, request)
         assert not calls.late_cancelled and not calls.awaiting
