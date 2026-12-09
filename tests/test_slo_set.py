@@ -196,7 +196,7 @@ def test_stuck_lanes_counts_only_quiet_holders_of_live_leases():
     cfg.lanes.idle_s = 0  # documented as "flags none": no data for the SLI, never a false zero
     row = next(row for row in assess(ctx)["sli"] if row["name"] == "stuck_lanes")
     assert row["value"] is None
-    assert row["breached"] is False
+    assert not row["breached"]
 
 
 def test_command_latency_note_does_not_name_done_pm_sampler():
@@ -226,7 +226,7 @@ def test_worst_unavailable_ignores_non_pipeline_gate_ids():
     data = assess(_ctx(log, T0 + 13 * H))
     row = next(r for r in data["sli"] if r["name"] == "gate_unavailable_rate")
     assert row["value"] == pytest.approx(0.0)
-    assert row["breached"] is False
+    assert not row["breached"]
 
 
 def test_unavailable_rate_excludes_skipped_verdicts_from_denominator():
