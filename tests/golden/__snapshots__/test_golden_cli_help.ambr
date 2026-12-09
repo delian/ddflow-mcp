@@ -2463,7 +2463,7 @@
 # ---
 # name: test_help[ddflow pause]
   '''
-  usage: ddflow pause [-h] [--note NOTE] id
+  usage: ddflow pause [-h] [--note NOTE] [--next NEXT] id
   
   positional arguments:
     id
@@ -2471,6 +2471,7 @@
   options:
     -h, --help   show this help message and exit
     --note NOTE  where you stopped and the next step (required)
+    --next NEXT  the next step for whoever resumes (default: generated from the gates)
   
   '''
 # ---
