@@ -21,6 +21,7 @@ An entry that starts with `-` is a flag and matches in any command.
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from pathlib import Path
 from typing import Any
@@ -90,6 +91,8 @@ SOURCE = "forbidden-command"
 ENV_ALLOW = "DDFLOW_HOOKS_ALLOW"
 PRIMARY = "@primary"
 
+#: A `cd` line is the word and its target.
+_CD_WORDS = 2
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", ";;"})
 
@@ -495,9 +498,11 @@ def _data_refusal(
 def _effective_cd(words: list[str], cwd: str) -> str | None:
     """The directory a `cd` command changes to, or None when words are not a cd command."""
     head = _head(words)
-    if not head or head[0].rsplit("/", 1)[-1] != "cd" or len(head) < 2:
+    if not head or head[0].rsplit("/", 1)[-1] != "cd" or len(head) < _CD_WORDS:
         return None
     target = head[1]
+    if target == "-" or target.startswith(("~", "$")):
+        return None  # a directory this reading cannot resolve: the cwd stays as it was
     return posixpath.normpath(target if target.startswith("/") else posixpath.join(cwd, target))
 
 

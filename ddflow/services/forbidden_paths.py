@@ -10,12 +10,14 @@ Two readings added to the forbidden-command check (split out of `forbidden.py`):
   still removable with `rm`) (a data-aware guard, lifted with
   `DDFLOW_HOOKS_ALLOW=ddflow-dir` or the entry text `mv .ddflow`; `all` lifts it too).
 
-Not read: a `cd .ddflow` then `rm -rf .`, a path built at run time or hidden behind a glob (`.dd*`), a shell redirection
+Not read: a path built at run time or hidden behind a glob (`.dd*`), a shell redirection
 (`> .ddflow/events/x`), `cp /dev/null`, `rsync --delete`, a `find .` that sweeps the directory
 by position, and an interpreter's own file calls (`python -c`).
 """
 
 from __future__ import annotations
+
+import posixpath
 
 from .forbidden_compound import find_parts
 from .forbidden_discard import Refusal, _args, _head
@@ -169,11 +171,24 @@ def _entry(head: list[str]) -> str:
     return _clean_entry(head) if name == "git" else ""
 
 
-def refusal(words: list[str], lifted: set[str]) -> Refusal | None:
-    """The data-loss refusal for a command that destroys the event log by its path, or None."""
+def _anchored(head: list[str], cwd: str | None) -> list[str]:
+    """`head` with each relative path word joined to `cwd` when the shell stands inside `.ddflow`
+    (after a `cd .ddflow`), so `rm -rf .` there names the protected directory (B9eba9b5c33)."""
+    if not cwd or PROTECTED not in cwd.split("/"):
+        return head
+    return [
+        w if i == 0 or w.startswith(("-", "/", "~")) else posixpath.normpath(posixpath.join(cwd, w))
+        for i, w in enumerate(head)
+    ]
+
+
+def refusal(words: list[str], lifted: set[str], cwd: str | None = None) -> Refusal | None:
+    """The data-loss refusal for a command that destroys the event log by its path, or None.
+    `cwd` is the shell's directory, moved by an earlier `cd` of the same line."""
     head = _head(words)
     if not head or LIFT in lifted:
         return None
+    head = _anchored(head, cwd)
     entry = _entry(head)
     if not entry or entry in lifted:
         return None
