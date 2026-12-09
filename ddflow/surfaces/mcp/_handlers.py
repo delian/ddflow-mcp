@@ -26,7 +26,6 @@ from .. import mcp_protocol as protocol
 from .. import mcp_tasks as _TASKS
 from .. import mcp_upgrade as _upgrade
 from .. import registry as _REGISTRY
-from ..mcp_heartbeat import heartbeat
 from ..mcp_protocol import err as _err
 from ..mcp_protocol import ok as _ok
 from ..tools import TOOLS
@@ -39,12 +38,10 @@ from ._core import (
     _FIRST_CALL_TRIES,
     _STALE_CHECK_EVERY_S,
     ALLOW_OLDER,
-    OFFLOADED,
     RESOURCE_BY_URI,
     RESOURCES,
     _default_agent,
     _modern_identify_note,
-    _progress_token,
     _surf,
 )
 from ._instructions import _obligation_footer
@@ -392,18 +389,13 @@ class _Handlers:
         try:
             if call.allow_older is not None:
                 self._override_skew(call.allow_older, agent)
-            with heartbeat(
-                self.repo, name, self._progress(call.params) if name in OFFLOADED else None
-            ):
-                result = self._invoke(spec, args, agent, call.per_call, call.params)
-                if name == "ddflow_list":
-                    result = _finish_list_read(self.repo, result, args)
+            result = self._invoke(spec, args, agent, call.per_call, call.params)
+            if name == "ddflow_list":
+                result = _finish_list_read(self.repo, result, args)
         except Exception as exc:
             if (answer := self._failed(mid, call, exc)) is None:
                 raise  # a bug: the transport answers it as an internal error
             return answer
-        finally:
-            self._says.pop(_progress_token(call.params), None)
         # `text` may be a bool or a predicate on the arguments: `render`
         # returns a document with `--show` and a file list without it, and which
         # it is cannot be known until the call.

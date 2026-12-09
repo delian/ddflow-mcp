@@ -42,14 +42,14 @@ _LEGACY: dict[str, str] = {
     ),
     "task": (
         "task_add task_fold update phase_add phase_close research_add resolve split remove "
-        "rename batch"
+        "rename batch cleanup"
     ),
     "lease": "abandon block unblock release wait",
     "view": (
         "board cadence docs health history lanes list loops metrics pins progress queue "
         "render status"
     ),
-    "doctor": "doctor bisect cleanup hooks precommit rebuild record recover replay verify",
+    "doctor": "doctor bisect hooks precommit rebuild record recover replay verify",
     "admin": (
         "configure export external_sync import import_verify onboard prompts setup sync upgrade"
     ),

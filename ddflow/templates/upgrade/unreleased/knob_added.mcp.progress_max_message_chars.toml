@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.progress_max_message_chars"
+new = "500"
+why = "Most Unicode characters kept from a tool's progress line; longer text is cut, the tool result is not. At least 1, never unlimited."
+effect = "None at the default of 500, which is the previous fixed limit."
+impact = "additive"
