@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -158,10 +159,8 @@ def _entry_parts(entry: Any) -> tuple[str, dict[str, str]]:
     return (cmd if isinstance(cmd, str) else ""), (env if isinstance(env, dict) else {})
 
 
-def check_mcp(repo: Path) -> list[Dangling]:
-    """The `ddflow` server entry of every agent config the project has."""
-
-    out: list[Dangling] = []
+def mcp_entries(repo: Path) -> Iterator[tuple[str, Any]]:
+    """`(config path, ddflow server entry)` of every agent config the project has."""
     seen: set[str] = set()
     for target in AGENT_TARGETS.values():
         rel = target.config
@@ -172,9 +171,16 @@ def check_mcp(repo: Path) -> list[Dangling]:
         if isinstance(data, Unreadable):
             continue
         try:
-            entry = get_server(data, target.shape, "ddflow")
+            yield rel, get_server(data, target.shape, "ddflow")
         except (ValueError, AttributeError):
             continue
+
+
+def check_mcp(repo: Path) -> list[Dangling]:
+    """The `ddflow` server entry of every agent config the project has."""
+
+    out: list[Dangling] = []
+    for rel, entry in mcp_entries(repo):
         cmd, env = _entry_parts(entry)
         if not cmd:
             continue
@@ -276,19 +282,7 @@ def _abs_launch(entry: Any) -> bool:
 
 def _mcp_local(repo: Path) -> list[str]:
     """The agent configs whose `ddflow` MCP entry records a path that exists here."""
-    out: list[str] = []
-    for rel in dict.fromkeys(t.config for t in AGENT_TARGETS.values() if t.config):
-        target = next(t for t in AGENT_TARGETS.values() if t.config == rel)
-        data = read_json(Path(repo) / rel)
-        if isinstance(data, Unreadable):
-            continue
-        try:
-            entry = get_server(data, target.shape, "ddflow")
-        except (ValueError, AttributeError):
-            continue
-        if _abs_launch(entry):
-            out.append(rel)
-    return out
+    return [rel for rel, entry in mcp_entries(repo) if _abs_launch(entry)]
 
 
 def _hooks_local(repo: Path) -> list[str]:

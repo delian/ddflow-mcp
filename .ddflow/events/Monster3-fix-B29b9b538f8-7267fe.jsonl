@@ -1,0 +1,2 @@
+{"agent":"Monster3-fix-B29b9b538f8-7267fe","data":{"format_level":1,"install":"source-tree","version":"0.2.13"},"id":"ef512c60d1226a1057a6a0c64","kind":"ddflow.seen","lamport":250020,"schema":1,"subject":"ddflow","ts":"2026-11-28T14:46:31.603020Z"}
+{"agent":"Monster3-fix-B29b9b538f8-7267fe","data":{"cwd":"$HOME/src/ddflow/.ddflow/worktrees/fix-B29b9b538f8","implicit":true,"model":"","tool":""},"id":"ebd29114c03f29551342f8d9e","kind":"session.started","lamport":250021,"schema":1,"subject":"s20261128T144629-1768793","ts":"2026-11-28T14:46:31.855418Z"}

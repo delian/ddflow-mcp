@@ -1,0 +1,4 @@
+[exempt]
+"ddflow/core/pii_detect.py:MASK_MIN_LEN" = "privacy floor of the mask: a setting could only reveal more of a matched value"
+"ddflow/core/pii_detect.py:LUHN_DOUBLE_MAX" = "the Luhn algorithm's own fact (a doubled digit above 4 loses 9), not a preference"
+"ddflow/core/pii_detect.py:MAX_CANDIDATE_TOKENS" = "above the most tokens any format's value can span; it bounds the cost per match, and lowering it would hide values"

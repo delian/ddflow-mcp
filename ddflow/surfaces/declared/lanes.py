@@ -1,9 +1,8 @@
 """The `lanes` command, declared once: the lane ledger, a lane's brief and the advisor.
 
 `surfaces/parsers/lanes.py` registers the command-line half and `surfaces/tools/__init__.py`
-takes the MCP entry (D-unify 4). Read-only by construction except `view=approve`, a person's
-act that records a lane-template approval and spawns no process, kills nothing and starts no
-daemon (D-sched-no-daemon). Acting on a lane (starting, resuming) is a different command
+takes the MCP entry (D-unify 4). The assign view records an ordered assignment. The approve view records a person's lane-template
+or plugin consent. Assigning a chain starts no process (D-sched-no-daemon). Acting on a lane (starting, resuming) is a different command
 (P-agent-parity.launcher).
 """
 
@@ -54,21 +53,35 @@ COMMANDS: tuple[Command, ...] = (
         summary="the lane ledger: each agent's state; `lanes brief <lane>`, `lanes advise`, `lanes lead`",
         tool="ddflow_lanes",
         description=(
-            "Agent lanes from the log, read-only: harness, model, item, heartbeat and state "
-            "(working, stale, waiting-on-glob naming the holder, idle-with-ready-work, "
-            "stopped, gone). A free lane silent past [lanes].ghost_after_s is only "
-            "counted (all=true lists it). view=brief + lane: that lane's "
-            "first prompt. view=advise: moves. view=lead: each lane's ETA and your pending "
-            "asks. view=directive: record a lane's launch prompt for `ddflow handoff` RESUME. "
-            "view=log + lane: what a launched lane was told and said. "
-            "view=pty + lane: a pty lane's state; text sends to it, kind=stop|redraw. "
-            "view=owners: mine, peers, orphans by control session. view=adopt + lane + epoch: take an orphan (fenced). "
-            "view=parked: parked work; view=park|discard + lane=item (+ text: [restore=item:ID|glob:G|time:T|free] why). "
-            "Starts no agent. Exit 2: nothing to show."
+            "Show each lane's harness, item, heartbeat and state. all=true includes silent lanes. "
+            "Use brief (prompt), advise (moves), lead (ETA, asks), fleet, resume, coordinator, "
+            "ended, owners (mine, peers, orphans), or adopt (lane + epoch). "
+            "directive records a launch prompt. log reads lane I/O. view=pty shows, sends or stops. "
+            "parked lists work. park/discard use lane=item and optional restore conditions in text. "
+            "assign records the lane's ordered item IDs in text and optional handle in agent_id. "
+            "foreign records another system's handle for a lane: backend, kind and the value in text. "
+            "approve records template, login, or plugin consent. Starts no agent."
         ),
         call=lambda repo, a, agent: (
             _owner(repo, a, agent)
             if a.get("view") in ("owners", "adopt")
+            else _api().lane_assign(
+                repo,
+                a.get("lane") or "",
+                a.get("text") or "",
+                handle=a.get("agent_id") or "",
+                agent=agent,
+            )
+            if a.get("view") == "assign"
+            else _api().lane_foreign_id(
+                repo,
+                a.get("lane") or "",
+                a.get("backend") or "",
+                a.get("kind") or "",
+                a.get("text") or "",
+                agent=agent,
+            )
+            if a.get("view") == "foreign"
             else _api().lanes(
                 repo,
                 view="coordinator" if a.get("coordinator") else (a.get("view") or "state"),
@@ -113,6 +126,8 @@ COMMANDS: tuple[Command, ...] = (
             "view",
             "now",
             "lanes",
+            "external",
+            "external_note",
             "gone",
             "more",
             "lane",
@@ -129,13 +144,19 @@ COMMANDS: tuple[Command, ...] = (
             "owner",
             "log",
             "parked",
+            "controller",
+            "handle",
+            "chain",
+            "cursor",
+            "next_item",
+            "foreign_ids",
         ),
         render=_text,
         params=(
             Param(
                 "view",
                 help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log, pty or approve <template>.",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template> (auth:<harness> / revoke-auth:<harness>: a person consents to, or withdraws, a harness's read-only login pass-through)",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template> (auth:<harness> / revoke-auth:<harness>: login pass-through; plugin:<harness> / revoke-plugin:<harness>: current plugin bytes; project-plugin:<harness> / revoke-project-plugin:<harness>: the project hook plugin template)",
                 positional=True,
                 nargs="?",
                 choices=(
@@ -151,6 +172,8 @@ COMMANDS: tuple[Command, ...] = (
                     "directive",
                     "owners",
                     "adopt",
+                    "assign",
+                    "foreign",
                     "log",
                     "pty",
                     "parked",
@@ -161,7 +184,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "lane",
-                help="Lane name (or a unique part); with view=brief, resume or approve.",
+                help="Lane or template name.",
                 cli_help="with brief, resume or approve: the lane name (for approve, the template name), or a unique part of it",
                 positional=True,
                 nargs="?",
@@ -176,7 +199,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "coordinator",
                 type="boolean",
-                help="Coordinator screen: suites, lease holders, pending approvals, ready work; with item, its blocked-by chain.",
+                help="Show coordinator status.",
                 cli_help="the coordinator's screen: suites, lease holders, pending approvals, ready work per phase",
             ),
             Param(
@@ -188,14 +211,16 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "item",
-                help="With coordinator: an item whose blocked-by chain to show.",
+                help="Item for dependency trace.",
                 cli_help="with --coordinator: an item whose blocked-by chain to show; with directive: the lane's item",
                 default="",
             ),
             Param(
                 "text",
-                help="With directive: the prompt; log: filter.",
-                cli_help="with directive: the prompt the lane was given; with log: only frames holding this text",
+                help="Directive, log filter or ordered item IDs.",
+                cli_help="directive prompt, log filter, ordered item ids for assign, or the handle value for foreign",
+                additional_flags=("--items",),
+                metavar="TEXT_OR_ITEMS",
                 default="",
             ),
             Param(
@@ -207,20 +232,21 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "agent_id",
-                help="With directive: harness agent id.",
-                cli_help="with directive: the harness agent id of the launched lane",
+                help="Native harness handle.",
+                cli_help="harness handle for directive or assign",
+                additional_flags=("--handle",),
                 default="",
             ),
             Param(
                 "brief_path",
-                help="With directive: brief file path.",
+                help="Directive brief file.",
                 cli_help="with directive: where the lane's brief file is kept",
                 default="",
             ),
             Param(
                 "epoch",
                 type="integer",
-                help="With adopt: epoch seen in owners (fails if moved).",
+                help="Ownership epoch from lanes owners.",
                 cli_help="with adopt: the lane's epoch you saw in `lanes owners` (the swap fails if it moved; 0 = no owner yet)",
                 default=None,
             ),
@@ -240,9 +266,15 @@ COMMANDS: tuple[Command, ...] = (
                 default=None,
             ),
             Param(
+                "backend",
+                help="foreign: the lane backend that owns the handle.",
+                cli_help="with foreign: the lane backend that owns the handle (a plain token: paseo, tmux, orca, ...)",
+                default="",
+            ),
+            Param(
                 "kind",
-                help="log: in,out,meta,..; pty: stop,redraw",
-                cli_help="with log: only these directions or kinds (comma list: in, out, meta, stdout, stderr, prompt, start, exit, marker, truncated, pty); with pty: status, send, stop or redraw",
+                help="log: in,out,meta,..; pty: stop,redraw; foreign: what the handle names",
+                cli_help="with foreign: what the handle names (agent-id, session-id, terminal, target, ...); with log: only these directions or kinds (comma list: in, out, meta, stdout, stderr, prompt, start, exit, marker, truncated, pty); with pty: status, send, stop or redraw",
                 default="",
             ),
             Param(
@@ -298,6 +330,8 @@ COMMANDS: tuple[Command, ...] = (
             ),
         ),
         flag_exempt={
+            "--items": "the assign view accepts the ordered item IDs in MCP `text`",
+            "--handle": "the assign view accepts the native handle in MCP `agent_id`",
             "--watch": "a blocking redraw loop: an MCP call answers once",
             "--text-file": "an MCP caller passes the prompt itself as `text`",
             "--cmd": "starting a lane process is a person's act at a shell: an MCP caller only reads, sends and stops",

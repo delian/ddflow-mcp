@@ -65,7 +65,7 @@ def _check(
     """``spec`` without its unknown fields, or ValueError naming them (not ``lenient``).
 
     ``quiet`` drops unknown fields silently, for a reader whose dataclass is a
-    DELIBERATE narrowed view (``_eventlog._LocalReviewer``) rather than an older code
+    DELIBERATE narrowed view (``_eventlog_redact._LocalReviewer``) rather than an older code
     reading a newer config: those fields are known to the full class, so the "which this
     ddflow does not know / config is newer than this code" warning would be a false alarm
     (bug B506aa72f8e)."""

@@ -7,7 +7,7 @@ delta = "github-copilot.md"
 [mcp]
 path = ".github/mcp.json"
 shape = "copilot"
-note = "Copilot's own surface, separate from VS Code's. The CLI also reads .github/mcp.json, the one meant to be committed and shared; entries carry type local and a tools allowlist. Adopt `vscode` as well to cover VS Code. Lane door: a lane-private COPILOT_HOME whose mcp-config.json holds ddflow's one server (user source; workspace .mcp.json files load only in a trusted folder). Verified 2026-11-26 on @github/copilot 1.0.116 (probes/agents/copilot/out/p11; [mcp] takes no [facts] overlay, Bc41e66c025): the server connected (configSource user, 1 tool loaded, clientInfo copilot-cli) and the model was offered ddflow-ddflow_brief; an entry without type and tools is accepted. --additional-mcp-config takes a JSON string or @path (p12b exit 0) but a plain path is read as JSON and exits 1 (p12), and ddflow's argv placeholders are whole words, so it is not the door. A private home holds no GitHub login: a lane needs COPILOT_GITHUB_TOKEN/GH_TOKEN or a BYOK provider (COPILOT_PROVIDER_*); a route endpoint is not handed over yet (B7921b946e6)."
+note = "Copilot's own surface, separate from VS Code's. The CLI also reads .github/mcp.json, the one meant to be committed and shared; entries carry type local and a tools allowlist. Adopt `vscode` as well to cover VS Code. Lane door: a lane-private COPILOT_HOME whose mcp-config.json holds ddflow's one server (user source; workspace .mcp.json files load only in a trusted folder). Verified 2026-11-26 on @github/copilot 1.0.116 (probes/agents/copilot/out/p11; [mcp] takes no [facts] overlay, Bc41e66c025): the server connected (configSource user, 1 tool loaded, clientInfo copilot-cli) and the model was offered ddflow-ddflow_brief; an entry without type and tools is accepted. --additional-mcp-config takes a JSON string or @path (p12b exit 0) but a plain path is read as JSON and exits 1 (p12), and ddflow's argv placeholders are whole words, so it is not the door. A private home holds no GitHub login: a lane needs COPILOT_GITHUB_TOKEN/GH_TOKEN or a BYOK provider (COPILOT_PROVIDER_*); a route lane is a BYOK provider: its endpoint as COPILOT_PROVIDER_BASE_URL, COPILOT_PROVIDER_TYPE openai and its key as COPILOT_PROVIDER_API_KEY ([headless].base_url_env, lane_env, key_env; fix-B7921b946e6)."
 config_file = "mcp-config.json"
 config_format = "json"
 config_key = "mcpServers"
@@ -19,7 +19,9 @@ agents_md = "yes"
 claude_md = "yes"
 
 [hooks]
+# Shared with vscode.toml: hookwriters refuses installing both into the same file (B2e332f8357).
 style = "copilot"
+read_tools = ["view", "grep", "glob"]
 file = ".github/hooks/ddflow.json"
 emitter = "additional_context"
 block = "json"
@@ -67,6 +69,9 @@ model_flag = "--model"
 effort_flag = "--reasoning-effort"
 output_flag = "--output-format"
 output_format = "json"
+key_env = ["COPILOT_PROVIDER_API_KEY"]
+base_url_env = "COPILOT_PROVIDER_BASE_URL"
+lane_env = { COPILOT_PROVIDER_TYPE = "openai" }
 resume_flag = "--resume"
 prompt_flag = "-p"
 autonomy = "scoped"
@@ -167,12 +172,36 @@ d = "2026-11-26"
 ver = "1.0.116"
 by = "container probe, aa-B"
 
+[facts."headless.key_env"]
+s = "documented"
+src = "copilot help environment (1.0.116): COPILOT_PROVIDER_API_KEY is the API key for the custom provider (BYOK)"
+d = "2026-11-27"
+by = "aa-B"
+note = "the probe's canned stub needed no key, so the variable was not exercised"
+
+[facts."headless.base_url_env"]
+s = "verified"
+src = "probe: COPILOT_PROVIDER_BASE_URL=http://127.0.0.1:8097/v1 sent the chat completions to the stub (probes/agents/copilot/out/p11-home-stdin)"
+d = "2026-11-27"
+ver = "1.0.116"
+by = "container probe, aa-B"
+note = "a set provider URL replaces Copilot's own model routing; GitHub authentication is then not required (help environment)"
+
+[facts."headless.lane_env"]
+s = "verified"
+src = "probe: COPILOT_PROVIDER_TYPE=openai with the provider URL ran a turn against an OpenAI-compatible stub (p11)"
+d = "2026-11-27"
+ver = "1.0.116"
+by = "container probe, aa-B"
+note = "openai is the type for OpenAI-compatible endpoints incl. vLLM (help environment)"
+
 [verified]
 date = "2026-10-09"
 sources = ["https://docs.github.com/en/copilot/reference/hooks-reference"]
 record = "R-hx-copilot"
 unverified = [
   "session id env var",
+  "preToolUse payload: toolName/toolArgs are read from the hooks docs (toolArgs object or JSON string), file-tool argument keys and the apply_patch argument shape are undocumented, no payload recorded; probe: a stub model that calls tools",
   "MCP prompts as commands",
   "a failed turn's exit code and the stream of a real tool call; probe: one service call (ask first)",
   "--usage-output-file and --max-ai-credits (help only; credits, not USD)",
@@ -250,3 +279,9 @@ src = "https://docs.github.com/en/copilot/concepts/agents/coding-agent/about-cod
 d = "2026-11-16"
 by = "docs read, lane-spawn-facts"
 note = "Actions sessions are capped at 59 minutes"
+
+[facts."hooks.emitter"]
+s = "documented"
+src = "https://docs.github.com/en/copilot/reference/hooks-reference"
+d = "2026-12-01"
+note = "preToolUse deny reply: top-level permissionDecision and permissionDecisionReason; not observed to block a live client"

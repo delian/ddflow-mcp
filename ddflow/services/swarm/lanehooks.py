@@ -35,14 +35,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ...config import Config
 from ...infra import git as G
 from ...infra import proc as P
 from ...infra.fsio import replace_text, rmtree_owned, scratch_dir
 from .. import approval, harnessreg
+from ..approvals.canon import Canon
 from ..lane_driver import Result, unavailable
 from . import githook
 from . import lanehooks_plugin as PL
-from .lanehooks_check import PROBE_DIR
+from .lanehooks_check import PROBE_DIR, write_tool_matcher
 from .lanehooks_check import REFUSE as CK_REFUSE
 
 #: Subdirectory of the lane home that holds the manifest and any non-plugin hook file.
@@ -138,24 +140,128 @@ def consent_subject(harness: str) -> str:
     return f"lane-plugin:{harness}"
 
 
+#: CLI names, approval-catalog verbs and the same revocation marker used by lane auth.
+GRANT_NAME = "plugin:"
+REVOKE_NAME = "revoke-plugin:"
+VERB_CONSENT = "lanes.plugin_consent"
+VERB_REVOKE = "lanes.plugin_revoke"
+REVOKED = "revoked"
+
+
+def _plugin_strength(harness: str) -> Strength:
+    s = strength(harness)
+    if not s.consent:
+        raise approval.ApprovalRefused(
+            f"{harness} has no verified lane hook plugin whose code could be consented"
+        )
+    return s
+
+
+def canon(agent: str, harness: str, *, revoking: bool = False) -> Canon:
+    """The exact person decision an agent may relay, bound to this harness and plugin bytes."""
+    _plugin_strength(harness)
+    dig = REVOKED if revoking else PL.digest()
+    args: dict[str, Any] = {"harness": harness, "plugin_digest": PL.digest()}
+    if not revoking:
+        args.update(
+            plugin_file=PL.FILE_NAME,
+            version=str(PL.VERSION),
+            preview=consent_diff(),
+        )
+    return Canon(
+        verb=VERB_REVOKE if revoking else VERB_CONSENT,
+        agent=agent,
+        target=harness,
+        args=args,
+        state=dig,
+    )
+
+
+def _noted(harness: str, action: str, note: str) -> str:
+    what = f"{action} lane hook plugin {PL.FILE_NAME} for {harness} at plugin digest {PL.digest()}"
+    return f"{what} -- {note.strip()}" if note.strip() else what
+
+
+def grant(
+    log: Any,
+    harness: str,
+    *,
+    requested_agent: str = "",
+    proxy: dict[str, Any] | None = None,
+    note: str = "",
+) -> approval.Approval:
+    """A person consents to the current plugin bytes; the proxy stamp relays their decision."""
+    _plugin_strength(harness)
+    return approval.grant(
+        log,
+        consent_subject(harness),
+        PL.digest(),
+        note=_noted(harness, "consent to", note),
+        requested_agent=requested_agent,
+        proxy=proxy,
+    )
+
+
+def revoke(
+    log: Any,
+    harness: str,
+    *,
+    requested_agent: str = "",
+    proxy: dict[str, Any] | None = None,
+    note: str = "",
+) -> approval.Approval:
+    """A person withdraws plugin consent; the latest grant decides at the next launch."""
+    _plugin_strength(harness)
+    return approval.grant(
+        log,
+        consent_subject(harness),
+        REVOKED,
+        note=_noted(harness, "revoke", note),
+        requested_agent=requested_agent,
+        proxy=proxy,
+    )
+
+
 def consent_diff() -> str:
     """The plugin template as an added file: what the operator reads before approving."""
     lines = PL.TEMPLATE.splitlines(keepends=True)
     return "".join(difflib.unified_diff([], lines, "/dev/null", f"lane-home/{PL.FILE_NAME}"))
 
 
-def _need_consent(harness: str, state: Any) -> Consent | None:
+def missing_consent(harness: str, state: Any) -> Consent | None:
+    """The current missing/stale/revoked person consent, or None when these bytes are consented.
+
+    ``approval.check`` owns digest matching. A revocation is a later standing grant with the
+    ``REVOKED`` digest: only a person grant of the CURRENT digest after that withdrawal can pass.
+    Consenting to different bytes must never resurrect consent to revoked bytes on a rollback.
+    """
+    if not strength(harness).consent:
+        return None
     subject, dig = consent_subject(harness), PL.digest()
-    if state is not None and approval.check(state, subject, dig).ok:
+    rows = (
+        [r for r in getattr(state, "approvals", {}).get(subject, []) if r.get("human")]
+        if state is not None
+        else []
+    )
+    latest_at = dict.fromkeys((dig, REVOKED), -1)
+    for position, row in enumerate(rows):
+        if (digest := row.get("digest")) in latest_at:
+            latest_at[digest] = position
+    if latest_at[dig] > latest_at[REVOKED] and approval.check(state, subject, dig).ok:
         return None
     return Consent(
         subject,
         dig,
         consent_diff(),
-        f"{harness} runs this plugin code in the lane. A person approves it once per template: "
-        f"`ddflow approvals request` for {subject} at digest {dig}, then re-run; an agent never "
-        "approves it.",
+        f"{harness} runs this plugin code in the lane. A person approves this plugin template "
+        f"and harness with `ddflow lanes approve {GRANT_NAME}{harness}` at digest {dig}, then "
+        "re-run; an agent never approves it. Consent may be withdrawn with "
+        f"`ddflow lanes approve {REVOKE_NAME}{harness}`.",
     )
+
+
+def _need_consent(harness: str, state: Any) -> Consent | None:
+    return missing_consent(harness, state)
 
 
 def check_argv(repo: Path, agent: str, worktree: Path | None = None) -> list[str]:
@@ -173,7 +279,8 @@ def _plan(s: Strength, home: Path, repo: Path, agent: str, worktree: Path) -> _P
         return _Plan({target: PL.render(argv, agent)}, (), argv)
     settings = home / DIR_NAME / "claude-settings.json"
     hook = {"type": "command", "command": shlex.join(argv)}
-    doc = {"hooks": {"PreToolUse": [{"matcher": CLAUDE_WRITE_MATCHER, "hooks": [hook]}]}}
+    matcher = write_tool_matcher(CLAUDE_WRITE_MATCHER, Config.load(repo).locks.write_tools)
+    doc = {"hooks": {"PreToolUse": [{"matcher": matcher, "hooks": [hook]}]}}
     return _Plan({settings: json.dumps(doc, indent=2) + "\n"}, ("--settings", str(settings)), argv)
 
 

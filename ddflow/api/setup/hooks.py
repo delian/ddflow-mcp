@@ -22,14 +22,23 @@ from ...services import forbidden as FB
 from ...services import harnessreg as HR
 from ...services import hookdoors as HD
 from ...services import hookio as HI
-from ...services import hookwriters as HW
 from ...services import identity as ID
-from ...services import launchers as LA
 from ...services import sessions as S
 from ...services.dispatch import nudge as N
 from ...services.swarm import lanehooks_check as CK
 from .._base import _load
 from ..dispatch import dispatch as _dispatch
+from .hooks_agents import (  # noqa: F401 -- names re-exported by api.setup
+    _harness_hooks,
+    _hook_line,
+    _hook_remedy,
+    _hook_spec,
+    _hooks_status,
+    _precompact_line,
+    _pretool_line,
+    _prompt_hook_line,
+    _state_line,
+)
 from .hooks_continuation import _continuation as _decide_continuation
 from .hooks_continuation import _other_open_session as _sib
 from .hooks_continuation import _stop_at_end as _decide_stop_at_end
@@ -37,74 +46,6 @@ from .session import _check_msg, _record_compaction, _session_start
 
 #: The session-end sibling check, a name tests patch (Be404de308f).
 _other_open_session = _sib
-
-
-def _hook_line(name: str, armed) -> str:
-    """`<name> hook: installed|NOT installed`, and how -- or why not -- when it is not
-    ddflow's own hook file, where an operator would otherwise look for it."""
-    line = f"{name} hook: {'installed' if armed.via else 'NOT installed'}"
-    return f"{line} -- {armed.detail}" if armed.detail else line
-
-
-def _hook_remedy(armed, check: str) -> str:
-    """How to arm `ddflow hooks <check>`. Over a pre-commit-framework hook, `armed.remedy`
-    is about the config: `hooks install` refuses a foreign hook, and an edit to the
-    generated file is lost at the next `pre-commit install` (B259fd32dbd)."""
-    if armed.remedy:
-        return armed.remedy
-    if check == "check-msg":
-        return (
-            'Run `ddflow hooks install`, or add `ddflow hooks check-msg "$1"` to '
-            "your own commit-msg hook"
-        )
-    return "Run `ddflow hooks install`"
-
-
-def _state_line(known: tuple[bool | None, str], missing: str) -> str:
-    """One hook's status from its `claudehooks.state_spec` result: installed, UNKNOWN
-    (with why), or `missing`."""
-    on, why = known
-    if on is None:
-        return f"UNKNOWN -- {why}"
-    return "installed" if on else missing
-
-
-def _hook_spec(agent: str, name: str) -> CH.HookSpec | None:
-    """`CH.spec(agent, name)` without its KeyError: only claude carries the
-    session-start/pre-compact/pre-tool hooks, so a non-claude default harness has none."""
-
-    for h in CH.HOOKS:
-        if h.agent == agent and h.name == name:
-            return h
-    return None
-
-
-def _prompt_hook_line(repo: Path) -> str:
-
-    return "; ".join(
-        f"{HR.title_of(h.agent)}: {_state_line(CH.state_spec(repo, h), 'not installed')}"
-        for h in CH.HOOKS
-        if h.name == "prompt"
-    )
-
-
-def _precompact_line(repo: Path) -> str:
-    h = _hook_spec(HR.default_id(), "pre-compact")
-    if h is None:
-        return "not installed (ddflow has no PreCompact hook for this harness)"
-    return _state_line(CH.state_spec(repo, h), f"not installed (`ddflow hooks install {h.flag}`)")
-
-
-def _pretool_line(repo: Path) -> str:
-
-    h = _hook_spec(HR.default_id(), "pre-tool")
-    if h is None:
-        return "not installed (ddflow has no PreToolUse hook for this harness)"
-    return _state_line(
-        CH.state_spec(repo, h),
-        f"not installed (`ddflow hooks install {h.flag}` refuses pkill, git stash, git push and "
-        "force flags before they run)",
-    )
 
 
 def _agent_hooks(repo: Path, action: str, *, claude: bool, gemini: bool) -> list[str]:
@@ -150,24 +91,6 @@ def _agent_hooks_outcome(
         installed=E.installed(repo),
         **({"session_hook": CH.installed(repo)} if claude or gemini else {}),
     )
-
-
-def _harness_hooks(repo: Path, action: str, harness: str) -> O.Outcome:
-    """`hooks install|uninstall --harness <id>` for an agent the descriptor names: the writer
-    its hook style selects (`services.hookwriters`); a style with no writer is refused."""
-    h = HR.get(harness)
-    if h is None:
-        return O.failed("hooks", f"no harness {harness!r}; known: {', '.join(HR.ids())}")
-    try:
-        msgs = HW.apply(repo, h, action)
-    except HW.Unsupported as exc:
-        why = f"no hook writer for harness {harness!r} yet: {exc}"
-        return O.failed("hooks", why, message=why, installed=E.installed(repo))
-    except CH.NewerSettings as exc:
-        return O.refused("hooks", str(exc), message=str(exc), installed=E.installed(repo))
-    except CH.SettingsError as exc:
-        return O.failed("hooks", str(exc), message=str(exc), installed=E.installed(repo))
-    return O.ok("hooks", message="\n".join(msgs), installed=E.installed(repo))
 
 
 def _prompt_core(repo: Path, agent: str, session_id: str, text: str, model: str) -> O.Outcome:
@@ -305,28 +228,44 @@ def _on_pre_compact(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -
     return _HookResult(result=result, note=note and f"ddflow pre-compact: {note}")
 
 
-def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
+def _on_pre_tool(
+    repo: Path, agent: str, p, plan, *, dry_run: bool = False, derived_identity: bool = False
+) -> _HookResult:
     """Refuse a file write outside the agent's lease globs, or a Bash command that breaks
     `[hooks].forbidden_commands`, before it runs. Anything else (another tool, no path, no
     command, any problem) is allowed: a guard that fails closed on its own bug would stop
     every command the agent runs."""
     # The lease-glob check for a tool call that names a file path (reuses the lane check,
     # SW-lane-hooks): a write outside the globs is refused before it happens, and an agent
-    # holding no live lease is stopped. Paths are judged against the repo root, where `_mine`
-    # roots the lease globs.
-    paths = CK.paths_of(p.raw)
+    # holding no live lease is stopped. A matched worktree-bound lease roots paths at its tree;
+    # the repo root remains the fallback for no-tree leases and legacy hook callers.
     cfg = Config.load(repo)
+    paths = CK.paths_of(
+        p.raw,
+        cfg.locks.write_tools,
+        args=p.args,
+        tool=p.tool,
+        write_paths=plan.write_paths,
+        read_tools=plan.read_tools,
+    )
     logged = ""  # a `log`-mode refusal: noted and allowed, never a blocker
     if paths and cfg.locks.mode != "off":
-        code, denial = CK.verdict(repo, agent, paths, Path(p.cwd or Path.cwd()), root=repo)
+        code, denial = CK.verdict(
+            repo,
+            agent,
+            paths,
+            Path(p.cwd or Path.cwd()),
+            root=repo,
+            derived_identity=derived_identity,
+        )
         if code == CK.REFUSE:
             if cfg.locks.mode == "log":
                 logged = denial
             else:
                 return _HookResult(result="denied", deny=denial, note=denial)
-    tool_input = p.raw.get("tool_input")
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if p.tool.lower() not in ("bash", "run_shell_command", "shell") or not isinstance(command, str):
+    command = p.command or CK.tool_args(p.raw).get("command")
+    shells = CK.shell_tools((*cfg.hooks.shell_tools, *plan.shell_tools))
+    if p.tool.lower() not in shells or not isinstance(command, str):
         return (
             _HookResult(result="logged", note=logged) if logged else _HookResult(result="allowed")
         )
@@ -336,13 +275,10 @@ def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _
             _HookResult(result="logged", note=logged) if logged else _HookResult(result="allowed")
         )
     if not dry_run:
-        try:
-            holds = (
-                HI.emit_deny(plan, "pre_tool", "") is not None
-            )  # only a refusal that holds is recorded
-        except Exception:
-            holds = True
-        if holds:
+        # Only a refusal that holds is recorded: a reply merely documented, or marked
+        # unverified by its descriptor, was never shown to block.
+        h = HR.get(p.harness)
+        if h is not None and HI.native_door(plan.deny_dialect, h.facts):
             try:
                 log, _who = ID.open_log(
                     repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0)
@@ -433,7 +369,7 @@ def _with_changes(
         log, who = ID.open_log(
             repo, cfg, agent, lock_timeout_s=min(cfg.lease.acquire_timeout_s, 3.0)
         )
-        paths = CK.paths_of(p.raw)
+        paths = CK.paths_of(p.raw, cfg.locks.write_tools)
         text = HD.push(repo, log, cfg, who.id, path=str(paths[0]) if paths else "")
     except (OSError, ValueError, LookupError, TypeError, AttributeError):
         return res  # the dispatcher still answers any other failure with a skipped hook
@@ -452,6 +388,15 @@ _HOOK_HANDLERS = {
     "stop": _on_stop,
     "session_end": _on_session_end,
 }
+
+
+def refusal_exit(harness: str, data: dict[str, Any]) -> int:
+    """The process exit of one `hooks run` reply: 2 for a refusal under a dialect that refuses by
+    exit code (`[hooks] deny = "exit2"`); 0 for every other run, and for a dry run."""
+    if data.get("dry_run") or data.get("result") != "denied":
+        return 0
+    plan = HI.plan_for(harness)
+    return HI.deny_exit_code(plan) if plan is not None else 0
 
 
 def _run_hook(
@@ -487,7 +432,24 @@ def _run_hook(
                 dry_run=dry_run,
             )
         payload = HI.normalize(plan.normalizer, event, harness, stdin)
-        res = handler(repo, agent, payload, plan, dry_run=dry_run)
+        # A plugin harness (kilo, opencode) launches this with no `--agent`: the lane's identity
+        # is `DDFLOW_AGENT`. Resolve it once here, as every other surface does, so a handler never
+        # judges a live lease for an anonymous "" (B2c2d789546: "lane  holds no live lease").
+        resolved = ID.resolve(repo, Config.load(repo), agent)
+        agent = resolved.id
+        if event == "pre_tool":
+            # Provenance, not comparison with a name, distinguishes an actually derived
+            # identity from an explicit/ambient name that merely has the same string.
+            res = _on_pre_tool(
+                repo,
+                agent,
+                payload,
+                plan,
+                dry_run=dry_run,
+                derived_identity=resolved.source == "derived",
+            )
+        else:
+            res = handler(repo, agent, payload, plan, dry_run=dry_run)
         if event in _PUSH_EVENTS:
             res = _with_changes(repo, agent, event, payload, plan, res, dry_run=dry_run)
         out = HI.emit(plan, event, res.context)
@@ -514,88 +476,6 @@ def _run_hook(
             dry_run=dry_run,
         )
     return O.ok("hooks", message=out, stdout=out, result=res.result, note=res.note, dry_run=dry_run)
-
-
-def _hooks_status(repo: Path, cfg) -> O.Outcome:
-    """What is installed, and whether the installed hook and the policy agree."""
-
-    commit_hook = E.armed(repo, "pre-commit")
-    on = bool(commit_hook.via)
-    mode = cfg.enforce.commit_without_lease
-    # The two halves must AGREE or neither enforces anything, and each mismatch reads
-    # differently: a hook with a `warn` policy reports and allows, while a `block` policy
-    # with no hook is a rule nothing applies.
-    note = ""
-    if on and mode == "warn":
-        note = (
-            "\n\nNOTE: the hook is installed but the policy is 'warn', so it reports and "
-            "allows. Set it to 'block' to refuse."
-        )
-    elif not on and mode == "block":
-        # Over a pre-commit-framework hook a hook IS installed; what is missing is ddflow's
-        # check in it, and "no hook" would send the operator to reinstall the framework.
-        missing = (
-            "NO HOOK RUNS ddflow's check (the pre-commit framework's hook does not)"
-            if commit_hook.framework
-            else "NO HOOK IS INSTALLED"
-        )
-        note = (
-            f"\n\nNOTE: the policy is 'block' but {missing}, so nothing enforces "
-            f"it. {_hook_remedy(commit_hook, 'check-commit')}."
-        )
-    start = _hook_spec(HR.default_id(), "session-start")
-    if start is None:
-        known = (False, "")
-        session_line = "not installed (ddflow has no SessionStart hook for this harness)"
-    else:
-        known = CH.state_spec(repo, start)
-        session_line = _state_line(
-            known,
-            f"not installed (`ddflow hooks install {start.flag}` puts the brief in every session)",
-        )
-    session = known[0]
-    msg_armed = E.armed(repo, "commit-msg")
-    msg_hook = bool(msg_armed.via)
-    trailer_line = _hook_line("commit-msg", msg_armed)
-    if cfg.enforce.require_item_trailer and not msg_hook:
-        # The rule lives in the commit-msg hook now; a required trailer with no hook
-        # to check it is a rule nothing applies (roborev 827).
-        trailer_line += (
-            " -- but [enforce].require_item_trailer is ON, so NOTHING checks it. "
-            f"{_hook_remedy(msg_armed, 'check-msg')}."
-        )
-    # The SessionStart/PreCompact/PreToolUse hook specs come from the DEFAULT harness
-    # (`CH.spec(HR.default_id(), ...)`), so their label must follow the same source rather
-    # than hard-coding one harness (bug B-setup-hooks-status-claude-label).
-    hr_title = HR.title_of(HR.default_id())
-    message = (
-        f"{_hook_line('pre-commit', commit_hook)}\n"
-        f"policy [enforce].commit_without_lease = {mode!r}{note}\n"
-        f"{trailer_line}\n"
-        f"{hr_title} SessionStart hook: {session_line}\n"
-        f"{hr_title} PreCompact hook: {_precompact_line(repo)}\n"
-        f"{hr_title} PreToolUse hook: {_pretool_line(repo)}\n"
-        f"prompt capture hook: {_prompt_hook_line(repo)}"
-    )
-
-    dangling = LA.findings(repo)
-    if dangling:
-        message += "\nDANGLING LAUNCHER: " + "\nDANGLING LAUNCHER: ".join(
-            d.render() for d in dangling
-        )
-    data = {
-        "installed": on,
-        "policy": mode,
-        "session_hook": session,
-        "trailer_hook": msg_hook,
-        # How each is armed: "ddflow", "pre-commit", "pre-commit legacy", or "".
-        "armed_via": {"pre-commit": commit_hook.via, "commit-msg": msg_armed.via},
-        "dangling": [d.render() for d in dangling],
-        "message": message,
-    }
-    if on or mode == "off":
-        return O.ok("hooks", **data)
-    return O.nothing("hooks", message, **data)
 
 
 def _installed_hooks(E: Any, repo: Path, msg: str) -> O.Outcome:

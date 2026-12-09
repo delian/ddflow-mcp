@@ -14,9 +14,9 @@ managed_files_backup = true
 id = ""
 reviewer_family_must_differ = true
 reviewer_independence = "model"
-families = {qwen = "alibaba", claude = "anthropic", gpt = "openai", o1 = "openai", o3 = "openai", codex = "openai", gemini = "google", gemma = "google", llama = "meta", mistral = "mistral", mixtral = "mistral", deepseek = "deepseek", grok = "xai", phi = "microsoft", command = "cohere", yi- = "01ai", glm = "zhipu", nemotron = "nvidia", granite = "ibm", kimi = "moonshot", minimax = "minimax", ernie = "baidu"}
+families = {qwen = "alibaba", claude = "anthropic", gpt = "openai", o1 = "openai", o3 = "openai", codex = "openai", gemini = "google", gemma = "google", llama = "meta", mistral = "mistral", mixtral = "mistral", devstral = "mistral", magistral = "mistral", deepseek = "deepseek", grok = "xai", phi = "microsoft", command = "cohere", yi- = "01ai", glm = "zhipu", nemotron = "nvidia", granite = "ibm", kimi = "moonshot", minimax = "minimax", ernie = "baidu", smollm2 = "huggingface", gpt-j = "eleutherai", gpt-neo = "eleutherai", gpt-neox = "eleutherai", pythia = "eleutherai"}
 family = ""
-routers = {hydrafusion = []}
+routers = {fusion = [], hydrafusion = [], auto = []}
 roles = {operator = ["*"], bot = ["read", "claim", "note", "start_lane", "approve_marked"], agent = ["read", "claim", "note"], observer = ["read"]}
 actors = {}
 default_role = "agent"
@@ -61,6 +61,7 @@ source = "recorded"
 measure = "auto"
 single_flight = "on"
 max_behind = 150
+count_patterns = ["{count} offender", "{count} offenders", "{count} violation", "{count} violations", "{count} errors", "{count} of {total} failed"]
 
 [bugs]
 file_task = true
@@ -110,6 +111,14 @@ timeout_s = 3600
 keep_log = "failed"
 log_max_bytes = 5000000
 tail_chars = 4000
+detail_lines = 100
+detail_chars = 300
+detail_tests = 10
+details_max_chars = 200000
+max_failed_tests = 50
+max_tails = 10
+tail_lines = 12
+line_chars = 240
 workers = "auto"
 min_workers = 1
 suite_min_workers = 8
@@ -122,10 +131,15 @@ selected_lock_runs = 50
 suite_wait_s = 1800
 suite_queue_stale_s = 120
 suite_queue_grace_s = 120
+progress_s = 30.0
 keep_env = []
 on_merge = "fast"
 tests_scope = "selected"
 suite_scope = "auto"
+full_suite_interval_s = 14400
+full_suite_max_wait_s = 86400
+full_suite_probe_max = 40
+full_suite_bug_max = 5
 covering_run_max = 20
 guard_budget_s = 1200
 guard_test_max_s = 1.0
@@ -145,7 +159,9 @@ max_members = 100
 [continuation]
 mode = "auto"
 harness_modes = {}
+user_mode = "inherit"
 max_consecutive = 10
+max_reoffers = 2
 loop_guard = "honor"
 session_off_phrase = "continue off"
 session_on_phrase = "continue on"
@@ -179,6 +195,12 @@ nudge_max_chars = 400
 nudge_max_items = 5
 actions_max = 8
 resume_per_lane_h = 2
+mode = "propose"
+enabled = true
+kill_file = ".ddflow/local/dispatch.off"
+backend = "spawn"
+launch_max = 3
+launch_lock_wait_s = 30
 
 [docs]
 severity = "warn"
@@ -191,6 +213,7 @@ ignore_names = []
 extract = []
 count = []
 cli_command = []
+view_stale_s = 604800
 command_timeout_s = 20
 
 [enforce]
@@ -387,8 +410,10 @@ host_units = ["claude-rc@*.service"]
 [hooks]
 forbidden_commands = ["pkill", "killall", "git stash", "git push", "git reset --hard @primary", "rm -rf .ddflow", "--force", "--force-with-lease"]
 allowed_commands = ["ddflow review --force --reason"]
+shell_tools = []
 fixture_max_age_months = 6
 fixture_max_reply_bytes = 65536
+plugin_timeout_s = 60
 refresh_on_upgrade = "propose"
 
 [ids]
@@ -475,17 +500,32 @@ scope = "none"
 job_unit = "auto"
 job_park = true
 pass_env = ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"]
+http_url = ""
+http_user = ""
+http_password_env = "DDFLOW_LANE_HTTP_PASSWORD"
+http_allow_remote = false
+http_timeout_s = 10
+http_events_max_bytes = 65536
+http_max_children = 32
+http_routes = []
 stream_rules_dir = ".ddflow/streams.d"
 auth = {}
 endpoint_slots = 1
+external_consumers = {}
+show_external = true
+external_runners = ["node", "bun", "deno", "python*"]
+external_max_rows = 20
 slot_wait_s = 600
 release_mode = "flag"
 release_max = 4
 release_gates = ["rubber_duck", "critic", "bug_hunt", "dedupe"]
 release_machine_gates = ["standards"]
+chain_ledger = true
+chain_sticky = true
 chain_max_items = 6
 chain_max_est_tokens = 0
 chain_exclude_globs = []
+foreign_ids_max = 16
 chain_max_rows = 20
 park = true
 auto_resume = "advise"
@@ -496,6 +536,7 @@ ttl_s = 1800
 heartbeat_s = 300
 renew_long_commands = true
 renew_log_min_s = 120
+renew_log_local_s = 600
 grace_s = 120
 acquire_timeout_s = 30
 fold_retries = 3
@@ -513,6 +554,7 @@ break_on_timeout = false
 reconcile_tests = "affected"
 inbox_max_chars = 2000
 inbox_max_pending = 50
+inbox_max_receipts = 1000
 inbox_ttl_s = 86400
 inbox_retain_s = 86400
 wait_cap_s = 1800
@@ -539,6 +581,7 @@ verify_load_ratio = 1.0
 
 [locks]
 mode = "enforce"
+write_tools = []
 acquire = "declared"
 hot_files = []
 undeclared_write = "warn"
@@ -558,10 +601,12 @@ review_reuse = "off"
 [log]
 reuse_parsed = true
 max_cached_events = 200000
+lock_wait_notice_s = 5
 redact_builtin_shapes = true
 commit_events = true
 commit_events_at = ["merge", "complete", "release", "stop"]
 commit_events_message = "events: {reason}"
+commit_events_scope = "own"
 checkpoint_push = false
 checkpoint_push_main = false
 checkpoint_remote = "origin"
@@ -590,7 +635,7 @@ on_detect = "warn"
 
 [mcp]
 tools = "auto"
-rare_tools = ["ddflow_hooks", "ddflow_metrics", "ddflow_perf", "ddflow_vigil", "ddflow_digest", "ddflow_dispatch", "ddflow_restart", "ddflow_kill", "ddflow_bug_duplicate", "ddflow_paths", "ddflow_archdeps", "ddflow_constellation", "ddflow_watch", "ddflow_render", "ddflow_correct", "ddflow_spawn", "ddflow_checkpoint", "ddflow_submodules", "ddflow_handoff"]
+rare_tools = ["ddflow_hooks", "ddflow_metrics", "ddflow_perf", "ddflow_vigil", "ddflow_digest", "ddflow_dispatch", "ddflow_restart", "ddflow_kill", "ddflow_bug_duplicate", "ddflow_paths", "ddflow_archdeps", "ddflow_constellation", "ddflow_watch", "ddflow_render", "ddflow_correct", "ddflow_spawn", "ddflow_checkpoint", "ddflow_submodules", "ddflow_handoff", "ddflow_scan"]
 worker_tools = "core"
 lane_tools = ""
 profile_lean_budget_tokens = 16000
@@ -604,6 +649,9 @@ task_max = 4
 on_upgrade = "notify"
 stale_check_every_s = 60.0
 progress_s = 20.0
+progress_queue_max = 1
+progress_max_message_chars = 500
+read_ahead_max = 64
 init_snapshot_max_age_s = 300.0
 shim_restart_max = 3
 shim_restart_window_s = 60.0
@@ -623,7 +671,10 @@ brief_items = 12
 
 [merge]
 require_gates = "warn"
-when_main_red = "hold"
+stale_gate_evidence = "refuse"
+fresh_gates = ["ci", "unit_tests"]
+stale_pins = "warn"
+when_main_red = "promiscuous"
 
 [merge_queue]
 max_batch = 5
@@ -637,6 +688,7 @@ auto_run_after_s = 120
 auto_run_max_parallel = 1
 
 [metrics]
+estimate_model = {}
 min_samples = 10
 top = 5
 runs_window_days = 30
@@ -806,7 +858,7 @@ anchor_interval_s = 900
 
 [quality]
 max_file_bytes = 30000
-default_toml_max_bytes = 40000
+default_toml_max_bytes = 42000
 
 [quota]
 stale_after_s = 900
@@ -836,6 +888,15 @@ correct_digest_new = false
 correct_reason_max_chars = 500
 correct_max_fields = 8
 correct_batch_max = 200
+
+[recover]
+enabled = true
+auto = "safe"
+max_attempts = 2
+grace_s = 3600
+breaker_failures = 3
+breaker_window_s = 3600
+abandon_stale_behind = 0
 
 [recovery]
 session_start = "propose"
@@ -879,6 +940,8 @@ env_vars = []
 
 [review]
 max_rounds = 2
+partial_min_share = 0.5
+retry_unreviewed = true
 settle_all_refuted = true
 on_exceed = "refuse"
 converge_floor = "HIGH"
@@ -1055,9 +1118,23 @@ enabled = false
 max_total_budget_usd = 20.0
 kill_file = ".ddflow/local/spawn.off"
 event_log_bytes = 1000000
+max_resumes = 3
 allow_blocking = false
+keep_ended = 50
+brief_max_age_s = 604800
+list_rows = 20
 route_order = ["native", "process", "manual"]
 max_children = 3
+max_starts = 0
+tmux_binary = "tmux"
+tmux_scope = []
+tmux_socket_prefix = "ddflow"
+tmux_columns = 200
+tmux_rows = 50
+tmux_steer_max_bytes = 4000
+tmux_capture_lines = 200
+tmux_log_tail_bytes = 65536
+tmux_timeout_s = 10.0
 max_depth = 1
 default_profile = ""
 require_model = true
@@ -1157,6 +1234,24 @@ remote_detail_chars = 200
 notify = "relevant"
 relevant_commits = 1
 
+[test_runner]
+kind = "auto"
+match = ""
+narrow_command = ""
+collect_command = ""
+unlimited_failures = ""
+stops_by_default = false
+stop_pattern = ""
+result_format = "auto"
+failure_regex = ""
+ignore_pattern = ""
+pass_regex = ""
+failed_exit = 0
+id_separator = " "
+json_test_field = ""
+json_status_field = ""
+json_fail_value = ""
+
 [tmp]
 root = ""
 allow_system = false
@@ -1166,6 +1261,10 @@ cache_max_bytes = 10737418240
 tests_in_project = true
 pytest_keep = 1
 keep_failed_hours = 24
+spill_env = []
+spill_unrelocatable = []
+spill_globs = ["*tool-output*"]
+spill_max_bytes = 1073741824
 
 [tree]
 depth = 3
@@ -1243,6 +1342,7 @@ merge_strategy = "no-ff"
 remove_on_merge = true
 dispose_finished = true
 sweep_min_age_s = 3600
+removal_wait_s = 600.0
 sweep_interval_s = 900
 stash_retries = 4
 stash_retry_pause_s = 0.25

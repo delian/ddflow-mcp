@@ -9,11 +9,10 @@ the same content must load the same values in either layout.
 from __future__ import annotations
 
 import re
-import time
+from collections import Counter
 from pathlib import Path
 
 import pytest
-from _wait import slow_factor
 
 from ddflow.config import Config, _packaged
 from ddflow.config_sections import _layers as L
@@ -175,18 +174,171 @@ def test_a_damaged_drop_in_warns_names_the_file_and_leaves_the_built_in_defaults
     assert "lease.toml" in capsys.readouterr().err
 
 
-def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout):
+def _effective_values(cfg):
+    return (
+        tuple((sec, getattr(cfg, sec)) for sec in cfg._sections()),
+        dict(cfg.sources),
+    )
+
+
+def _assert_parse_counts(reads, files, times, reason):
+    assert sum(reads.values()) == len(files) * times, reason
+    assert set(reads) == set(files)
+    assert set(reads.values()) == {times}
+
+
+def _assert_layer_stack(
+    cfg, *, ttl, ttl_source, heartbeat, heartbeat_source, every_days, max_missed
+):
+    assert (cfg.lease.ttl_s, cfg.sources["lease.ttl_s"]) == (ttl, ttl_source)
+    assert (cfg.lease.heartbeat_s, cfg.sources["lease.heartbeat_s"]) == (
+        heartbeat,
+        heartbeat_source,
+    )
+    assert (cfg.cadence.every_days, cfg.sources["cadence.every_days"]) == (
+        every_days,
+        "local",
+    )
+    assert (cfg.cadence.max_missed, cfg.sources["cadence.max_missed"]) == (
+        max_missed,
+        "env",
+    )
+
+
+def test_the_drop_in_load_cost_stays_inside_its_budget(tmp_path, layout, monkeypatch):
+    """B1475dffe62: guard the 25 ms budget by parse count, not host wall time."""
     text = DT.render()
     d = tmp_path / "default.d"
     _split(text, d)
     layout(tmp_path / "absent.toml", d)
-    best = float("inf")
-    for _ in range(5):
-        _packaged.packaged.cache_clear()
-        start = time.perf_counter()
-        _packaged.apply_packaged(Config())
-        best = min(best, time.perf_counter() - start)
-    assert best * 1000 < LOAD_BUDGET_MS * slow_factor()
+    files = L.dropin_files(d)
+    assert len(files) > 30, "the synthetic fixture must exercise many parsed files"
+
+    repo = tmp_path / "repo"
+    (repo / ".ddflow" / "local").mkdir(parents=True)
+    _put(repo / ".ddflow", "config.toml", "[lease]\nttl_s = 7000\nheartbeat_s = 42\n")
+    _put(
+        repo / ".ddflow" / "local",
+        "config.toml",
+        "[cadence]\nmax_missed = 5\nevery_days = 2\n",
+    )
+    env = {"DDFLOW_CADENCE_MAX_MISSED": "6"}
+
+    reads = Counter()
+    real_read = L.read_toml
+
+    def counted(path):
+        reads[Path(path)] += 1
+        return real_read(path)
+
+    monkeypatch.setattr(L, "read_toml", counted)
+    real_packaged = _packaged.packaged
+
+    # Fail-before control: disabling only the established decorator gives 5N reads.
+    monkeypatch.setattr(
+        _packaged,
+        "packaged",
+        _packaged.functools.lru_cache(maxsize=0)(real_packaged.__wrapped__),
+    )
+    _packaged.packaged.cache_clear()
+    uncached = [Config.load(repo, env=env) for _ in range(5)]
+    _assert_parse_counts(reads, files, 5, "disabling the cache must cause 5N reads")
+
+    # Restore the production cache and clear that existing cache exactly once.
+    monkeypatch.setattr(_packaged, "packaged", real_packaged)
+    reads.clear()
+    _packaged.packaged.cache_clear()
+    cached = [Config.load(repo, env=env) for _ in range(5)]
+    _assert_parse_counts(
+        reads,
+        files,
+        1,
+        f"five applies must parse each file once to preserve the {LOAD_BUDGET_MS} ms budget intent",
+    )
+
+    uncached_values = [_effective_values(cfg) for cfg in uncached]
+    cached_values = [_effective_values(cfg) for cfg in cached]
+    assert all(values == uncached_values[0] for values in uncached_values)
+    assert all(values == cached_values[0] for values in cached_values)
+    assert cached_values == uncached_values
+    for cfg in (uncached[0], cached[0]):
+        _assert_layer_stack(
+            cfg,
+            ttl=7000,
+            ttl_source="file",
+            heartbeat=42,  # project file over packaged
+            heartbeat_source="file",
+            every_days=2,  # machine-local over packaged
+            max_missed=6,  # environment over machine-local
+        )
+
+
+def test_cache_invalidation_reloads_new_bytes_without_hiding_later_layer_changes(tmp_path, layout):
+    d = tmp_path / "default.d"
+    _put(d, "lease.toml", "[lease]\nttl_s = 4000\nheartbeat_s = 40\n")
+    layout(tmp_path / "absent.toml", d)
+    repo = tmp_path / "repo"
+    (repo / ".ddflow" / "local").mkdir(parents=True)
+    _put(repo / ".ddflow", "config.toml", "[lease]\nttl_s = 7000\n")
+    _put(repo / ".ddflow" / "local", "config.toml", "[cadence]\nevery_days = 2\n")
+
+    env = {"DDFLOW_CADENCE_MAX_MISSED": "6"}
+    first = Config.load(repo, env=env)
+    _assert_layer_stack(
+        first,
+        ttl=7000,
+        ttl_source="file",
+        heartbeat=40,
+        heartbeat_source="default",
+        every_days=2,
+        max_missed=6,
+    )
+
+    # Later layers follow their latest bytes on every load, even before invalidation.
+    _put(d, "lease.toml", "[lease]\nttl_s = 4100\nheartbeat_s = 41\n")
+    _put(repo / ".ddflow", "config.toml", "[lease]\nttl_s = 7100\n")
+    _put(repo / ".ddflow" / "local", "config.toml", "[cadence]\nevery_days = 3\n")
+    env["DDFLOW_CADENCE_MAX_MISSED"] = "7"
+    warm = Config.load(repo, env=env)
+    _assert_layer_stack(
+        warm,
+        ttl=7100,
+        ttl_source="file",
+        heartbeat=40,  # per-process packaged cache is still warm
+        heartbeat_source="default",
+        every_days=3,
+        max_missed=7,
+    )
+
+    _packaged.packaged.cache_clear()
+    refreshed = Config.load(repo, env=env)
+    _assert_layer_stack(
+        refreshed,
+        ttl=7100,
+        ttl_source="file",
+        heartbeat=41,
+        heartbeat_source="default",
+        every_days=3,
+        max_missed=7,
+    )
+
+    # Replacing the layout source takes effect through the same explicit invalidation.
+    replacement = tmp_path / "replacement.d"
+    _put(replacement, "lease.toml", "[lease]\nttl_s = 4200\nheartbeat_s = 52\n")
+    _put(repo / ".ddflow", "config.toml", "[lease]\nttl_s = 7200\n")
+    _put(repo / ".ddflow" / "local", "config.toml", "[cadence]\nevery_days = 4\n")
+    env["DDFLOW_CADENCE_MAX_MISSED"] = "8"
+    layout(tmp_path / "absent.toml", replacement)
+    replaced = Config.load(repo, env=env)
+    _assert_layer_stack(
+        replaced,
+        ttl=7200,
+        ttl_source="file",
+        heartbeat=52,
+        heartbeat_source="default",
+        every_days=4,
+        max_missed=8,
+    )
 
 
 def test_a_directory_named_like_a_drop_in_does_not_hide_the_single_file(tmp_path, layout):

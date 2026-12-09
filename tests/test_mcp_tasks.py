@@ -18,7 +18,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "compat" / "mcp"))
 from stdio_wire import META_CAPS, META_VERSION, Wire, init_repo
 
 from ddflow.api import task_jobs as TJ
+from ddflow.core.outcome import Outcome
+from ddflow.surfaces import mcp
 from ddflow.surfaces import mcp_tasks as T
+from ddflow.surfaces.tools import TOOLS
 
 REV = "2026-07-28"
 EXT = "io.modelcontextprotocol/tasks"
@@ -146,16 +149,33 @@ def test_tasks_cancel_stops_the_run_and_get_says_cancelled(tmp_path):
         w.close()
 
 
-def test_the_task_cap_is_bounded(tmp_path):
+def test_the_task_cap_falls_back_to_a_blocking_call(tmp_path, monkeypatch):
     repo = _repo(tmp_path, extra="task_max = 1\n")
-    w = Wire(repo)
-    try:
-        T.launch_task(repo, "", "sleep 60", agent="t")
-        res = w.request("tools/call", GATE_RUN, meta=_meta())["result"]
-        assert res.get("isError") is True and "task_max" in res["content"][0]["text"]
-        assert "taskId" not in res
-    finally:
-        w.close()
+    spec = dict(TOOLS["ddflow_gate_run"])
+
+    def slow_gate(*_args, **_kwargs):
+        time.sleep(0.1)
+        return Outcome(kind="gate.run", data={"text": "completed"})
+
+    spec["api"] = slow_gate
+    monkeypatch.setitem(TOOLS, "ddflow_gate_run", spec)
+    T.launch_task(repo, "", "sleep 60", agent="t")
+    srv = mcp.Server(repo, called_from=repo)
+    reply = srv.handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                **GATE_RUN,
+                "_meta": {META_VERSION: REV, META_CAPS: {"extensions": {EXT: {}}}},
+            },
+        }
+    )
+    result = reply["result"]
+    assert result.get("isError") is not True
+    assert "taskId" not in result
+    assert "task_max" not in str(result)
 
 
 def test_add_op_is_one_line_per_operation():

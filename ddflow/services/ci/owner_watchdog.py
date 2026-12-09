@@ -7,7 +7,9 @@ the process-group kill -- keeps running for hours and loads the host (`ddflow do
 The run hands the suite two facts in the environment:
 
 * ``DDFLOW_CI_OWNER_PID`` -- the pid of the `ddflow ci run` process;
-* ``DDFLOW_CI_DEADLINE`` -- a ``time.monotonic()`` instant past which the run is over.
+* ``DDFLOW_CI_DEADLINE`` -- a ``time.monotonic()`` instant past which the run is over. It lies
+  `PARENT_FIRST_S` after the run's own timeout of that stage, so the run, which records
+  "unavailable", always ends an overlong suite first (Bbf2de58397).
 
 This module is also a pytest plugin (`tests/conftest.py` registers it). When BOTH variables are
 present it polls the pid and the deadline on a daemon thread and ends the session the moment the
@@ -41,6 +43,11 @@ OWNER_PID_VAR = "DDFLOW_CI_OWNER_PID"
 DEADLINE_VAR = "DDFLOW_CI_DEADLINE"
 #: Poll period of the watchdog thread: bounds how long an orphaned suite runs before it notices.
 POLL_S = 0.5
+#: How long after the run's own timeout of a stage its watchdog is armed. The run kills the
+#: stage's process group at the timeout and records "unavailable"; the watchdog ends only what
+#: the run did not (an orphan, a child that escaped), so nothing in the measured process ever
+#: has to say a run was cut (Bbf2de58397, D-ci-deadline-cut-parent-timeout).
+PARENT_FIRST_S = 60.0
 #: The reason written for each trigger; a failing check's cause must be readable (never an exit
 #: code alone).
 OWNER_GONE = "the ddflow ci run that owns this suite is gone"
@@ -57,6 +64,13 @@ def owner_env(deadline: float, owner_pid: int | None = None) -> dict[str, str]:
         OWNER_PID_VAR: str(PROC.current_pid() if owner_pid is None else owner_pid),
         DEADLINE_VAR: repr(float(deadline)),
     }
+
+
+def watch_env(timeout_s: float) -> dict[str, str]:
+    """The handoff of a stage the run starts now and times out after ``timeout_s``: its watchdog
+    is due `PARENT_FIRST_S` later. Taken per stage, so a suite-slot wait and earlier stages
+    never move it before the stage's timeout (B897491a4c6)."""
+    return owner_env(CLOCK.monotonic() + timeout_s + PARENT_FIRST_S)
 
 
 def pid_alive(pid: int) -> bool:

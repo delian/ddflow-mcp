@@ -28,7 +28,6 @@ GUARDS = (
     "tests/test_readme_split.py",  # B733a792c10: the front door's line limit (default always_tests glob)
     "tests/test_verify_docs.py",  # 2026-11-21: a driver doc edited without its packaged copy
     "tests/test_tier_hint.py",  # 2026-11-21: the same edit, the advisory text
-    "tests/test_api_layer_wire.py",  # 2026-11-21: a new typed tool without its wire-shape row
     "tests/test_session_start_budget.py",  # the session-start token ceiling
 )
 

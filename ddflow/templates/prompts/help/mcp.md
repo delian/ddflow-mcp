@@ -13,7 +13,7 @@ entry into each agent's own config: `.mcp.json` (Claude Code), `.gemini/settings
   call to forget. They are state-aware: what is ready, what is in flight, what setup is
   missing, whether this project has history worth importing, whether an import was left
   unfinished. The text is `.ddflow/prompts/mcp_instructions.md` if you have ejected it.
-- **Tools** — the default `lean` profile lists 16 tools: direct tools plus family tools
+- **Tools** — the default `lean` profile lists 17 tools: direct tools plus family tools
   whose `action` enum selects one of that family's commands. `tools/list` is authoritative
   for the profile actually selected by `[mcp].tools` or the overriding `DDFLOW_MCP_TOOLS`
   environment variable at server start. Commands hidden by
@@ -58,7 +58,7 @@ write `.ddflow/local/worker-mcp-<lane>.json` for each; start that lane with `--m
 
 `tools/list` is paid for on every session, so the tools a daily loop never reaches (the knob
 `[mcp].rare_tools`: hooks, metrics, perf, vigil, digest, dispatch, restart, kill, bug_duplicate, paths,
-archdeps, constellation, watch, render, correct, spawn, checkpoint, submodules, handoff) are left out of the flat `all` tier, and their optional arguments out of their family's schema.
+archdeps, constellation, watch, render, correct, spawn, checkpoint, submodules, handoff, scan) are left out of the flat `all` tier, and their optional arguments out of their family's schema.
 Nothing is removed: each is still callable by its own name and by its family action
 (`ddflow_view` with `action=perf`), and `[mcp].tools = full` lists them flat. To change the set, say it
 to the agent ("treat ddflow_wait as a rarely used tool", "list every tool, none rare") and it runs

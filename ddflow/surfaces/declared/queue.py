@@ -7,6 +7,8 @@ their MCP entries (D-unify 4, B-uni-cmd-migrate.5-lifecycle). `init` has no tool
 
 from __future__ import annotations
 
+import re
+
 from ...core.defaults import DEFAULT_PRIORITY
 from ...core.outcome import OK
 from ..argtypes import GLOBS_HELP, _Globs
@@ -62,6 +64,33 @@ def item_edit(a: dict):
         kind=a.get("kind"),
         set=_list_or_none(a, "set"),
     )
+
+
+def _into_specs(raw) -> list[str]:
+    """The MCP `into` string as split specs (B3c5a0dc18d). One spec per LINE when the string
+    has line breaks: unambiguous, a title may hold anything. Otherwise a list with no `=` is
+    bare ids, cut at every comma; a list with titles is cut only before the next `<id>=` (a
+    non-empty id, or `=` right after the comma for an auto-numbered part), so any other comma
+    stays in its title. A title holding `, word=` cannot be told from a new part in one line:
+    give one spec per line for it. A lone word after a title comma (`A=one, B, C=three`) may
+    be a bare child id, so it is refused rather than folded into the title."""
+    text = str(raw or "")
+    if "\n" in text.strip():
+        parts = text.splitlines()
+    elif "=" not in text:
+        parts = text.split(",")
+    else:
+        parts = re.split(r",(?=\s*[^,=\s]+\s*=|=|\s*=\S)", text)
+        for part in parts:
+            title = part.partition("=")[2]
+            # a lone word after a title comma may be a bare child id: `A=one, B, C=x`
+            glued = re.search(r",\s*([^,=\s]+)\s*(?:,|$)", title)
+            if glued:
+                raise ValueError(
+                    f"into: is {glued.group(1)!r} part of a title or a bare child id? "
+                    "Give one spec per line."
+                )
+    return [p.strip() for p in parts if p.strip()]
 
 
 COMMANDS: tuple[Command, ...] = (
@@ -217,6 +246,7 @@ COMMANDS: tuple[Command, ...] = (
                 needs=a.get("needs", "") or "",
                 globs=a.get("globs", "") or "",
                 body=a.get("body", "") or "",
+                estimate_lines=a.get("estimate_lines"),
                 tags=a.get("tags", "") or "",
                 priority=None if a.get("priority") is None else int(a["priority"]),
                 line=a.get("line", "") or "",
@@ -243,6 +273,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param("tags", help="Comma-separated tags.", cli_help=""),
             Param("body", help="Detail and acceptance criteria.", cli_help=""),
+            Param("estimate_lines", type="integer", help="Planning estimate in changed lines."),
             Param(
                 "kind",
                 help="Work kind: task (default), doc, research or job (its gate pipeline).",
@@ -314,6 +345,7 @@ COMMANDS: tuple[Command, ...] = (
             "needs",
             "globs",
             "body",
+            "estimate_lines",
             "tags",
             "resources",
             "priority",
@@ -339,9 +371,7 @@ COMMANDS: tuple[Command, ...] = (
             # `--into`, a list. Split the string here rather than in the api, so the api
             # keeps the shape that cannot lose a spec containing a comma in its title.
             into=(
-                list(a["into"])
-                if isinstance(a.get("into"), list)
-                else [x.strip() for x in str(a.get("into", "")).split(",") if x.strip()]
+                list(a["into"]) if isinstance(a.get("into"), list) else _into_specs(a.get("into"))
             ),
             globs=a.get("globs", "") or "",
             needs=a.get("needs", "") or "",
@@ -354,7 +384,7 @@ COMMANDS: tuple[Command, ...] = (
             Param("id", help="The item to split.", cli_help="", positional=True),
             Param(
                 "into",
-                help="Comma-separated 'sub-id=title' pairs. At least two.",
+                help="2+ 'id=title' by comma; by line if a title has ', x='.",
                 cli_help="repeatable: 'sub-id=title', or just 'sub-id'",
                 tool_required=True,
                 action="append",

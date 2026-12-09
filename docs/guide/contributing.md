@@ -276,10 +276,18 @@ family  = "anthropic"
 gates   = ["rubber_duck"]
 ```
 
-Auto-launch is **opt-in per reviewer** — starting a multi-gigabyte model server as a
-side effect of asking for a code review is a surprise nobody wants by default. When it
-fails it never leaves a half-started process behind, because a reviewer stuck "starting"
-forever is indistinguishable from one that is down except that it also holds a process.
+To enable auto-launch, configure `launch.command` from an operator terminal and run
+`ddflow reviewers approve NAME`. For existing launch configurations, approve the reviewer
+before its next automatic start. Changes to the launch settings require fresh approval.
+A hand-edited reviewer entry can use an answering endpoint while launch approval is pending.
+Tool-written entries from before launch settings were fingerprinted need fresh approval to
+retain their reviewer trust.
+
+Set `stop_after = true` inside `launch` to stop the server ddflow starts when its review
+finishes or is cancelled. The default is `false`, and an already-running server keeps its
+own lifecycle. Launch output and the last observed PID and state are stored in
+`.ddflow/local/reviewer-servers/`. Set `launch.log_max_bytes` to adjust the per-endpoint
+log limit from its 1 MiB default. Set it to `0` to stop retaining output.
 
 **Keys are never written to the config.** Only `api_key_env`, the *name* of an
 environment variable — the config file is committed, and a key in git is a leaked key.
@@ -360,6 +368,8 @@ ddflow review triage T1 --gate critic --finding 3 --refuted --probe "tests/test_
 ddflow review triage T1 --gate critic --finding 1 --confirmed --probe "fixed in 4f2a, test_y"
 ```
 
+A refutation's `--probe` must name something that can be checked later: a test id, a file path, a commit sha, or the command that ran, with its argument, between backticks, for example `` --probe 'ran `make lint`: clean' `` (single-quote it in a shell, or the backticks run the command there instead). Prose that only describes a run is refused.
+
 `--chunk` re-runs the named chunks of the **same cut** — the same diff, `max_chunk_chars`
 and reviewer, checked before anything is sent — and merges their coverage into the gate's
 recorded outcome. `review triage` records what became of each finding as its own event
@@ -372,7 +382,7 @@ only for a finding whose text is identical (decision D-review-triage). Over MCP 
 `ddflow_review_triage`; `--chunk` is an argument of `ddflow_review`. The `triage` verb is
 required: `--finding`/`--refuted`/`--confirmed`/`--probe` on a plain `review` are refused
 (exit 1) before any reviewer is contacted, as is `--chunk` on `review triage`.
-A re-triage of a settled finding is allowed (the log keeps both events) and its answer names the verdict it replaced; flipping a *refuted* finding to *confirmed* needs a probe that names a test, a file path, a commit sha or a described run, not a bare word (B9ce0128a19).
+Any re-triage of a settled finding, including one with the same verdict, requires the explicit `--replace` scope and exits 3 with the old verdict when that scope is absent. This prevents a wrong finding number from silently replacing the old verdict's author or probe. A permitted replacement keeps both events and its answer names the verdict it replaced. Independently, flipping a *refuted* finding to *confirmed* always needs a probe that names a test, a file path, a commit sha or a described run, not a bare word (B9ce0128a19), even with `--replace`.
 Finding numbers are per gate, so `--gate` is never defaulted on `review triage`: omitted, it is
 refused (exit 1) naming the gates that have findings when several do, and resolved to that gate
 (the output names it) when exactly one does. `ddflow_review_triage`'s `gate` works the same.
@@ -381,6 +391,15 @@ refused (exit 1) naming the gates that have findings when several do, and resolv
 `review triage` takes -- each with severity, location, digest, triage state and probe; omit `--gate` for every
 gate that has a round (a gate whose findings blob is gone is named, not hidden). Over MCP,
 `ddflow_review_triage` without `finding`, `verdict` and `probe` lists them.
+
+**A running review says what it is doing** (B-review-gate-output-buffered). Each line is flushed as it
+happens and names the reviewer: `  [kimi] chunk 2/5 (a.py): reviewed, 3 finding(s), 412s`, the lost states
+`truncated` (the reviewer spent its tokens reasoning), `quota` (its account wall) and `timeout`, or plain
+`NOT reviewed`, and every minute `  [kimi] ... waiting on 2 of 5 chunk(s) (3, 4), ...`. The same lines
+land in the detached job log (`.ddflow/local/jobs/<item>-<stamp>.log`), so a stalled reviewer can be
+shed early; `ddflow review status <item>` (api `review_status.status`) reads them back (each reviewer's last chunk
+states, the run state, the log tail; exit 2 when no detached log exists; `tail=` sets how many log lines it carries). No new knob: the cadence is the existing `[review]` tick, which follows `[lease].heartbeat_s`.
+Ports and adapters: the lines are the runner's existing `on_progress` callback (services layer, no IO); the log is the existing job-log file of `api/jobs.py`, read by `api/review_status.py` with the review lock of `api/review/gate.py`; no new port.
 
 **The review-round budget (`[review]`).** A shipped default in every project, with no
 configuration: a gate (`rubber_duck`, `critic`) gets **2 review rounds** per item, full and

@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conftest import run_cli
 from test_review_triage import _state
 from test_review_triage_scoped_tree import _git, _round, _tri
 
@@ -57,6 +58,41 @@ def test_a_change_inside_the_items_paths_allows_a_round(repo, tmp_path):
     assert _runs(repo) == before + 1
     assert api._rounds_used(_state(repo), "critic") == 2
     assert "rounds used 2/" in text and "justified" in text and "c.py" in text
+
+
+def test_a_task_body_fix_allows_a_rereview_when_reviewed_paths_are_unchanged(repo, tmp_path):
+    """Bug B7f06dbb666: an intent edit is new work even when no reviewed path moved."""
+    _round(repo, tmp_path)
+    assert (
+        api.triage(
+            repo,
+            "T1",
+            gate="critic",
+            finding=1,
+            verdict="confirmed",
+            probe="answered by the task body's ports and adapters paragraph",
+        ).exit
+        == 0
+    )
+    _tri(repo, 2)
+    assert _state(repo).gates["critic"].outcome == "failed"
+    code, _out, err = run_cli(
+        repo, "update", "T1", "--append-body", "Ports and adapters: filesystem access uses ports."
+    )
+    assert code == 0, err
+    before = _runs(repo)
+
+    out, text = _plain(repo)
+
+    assert out.exit == 0, text
+    assert _runs(repo) == before + 1
+    assert api._rounds_used(_state(repo), "critic") == 2
+    assert "reviewed item intent changed" in text
+
+    settled = _runs(repo)
+    out, text = _plain(repo)
+    assert out.exit == NOTHING, text
+    assert _runs(repo) == settled
 
 
 def test_a_main_merge_outside_the_items_paths_is_not_new_work(repo, tmp_path):

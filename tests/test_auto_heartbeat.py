@@ -15,14 +15,17 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from _wait import scaled
 from conftest import run_cli
 
+from ddflow import api
+from ddflow.adapters import proc_server as PS
+from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.api import lifecycle as LC
 from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import forbidden as FB
+from ddflow.services import leases as L
 
 TTL_S = 6
 
@@ -57,44 +60,106 @@ def _claimed(repo: Path, monkeypatch):
     return wt
 
 
-def _lease_live(repo: Path) -> bool:
+def _lease_live(repo: Path, at: float) -> bool:
     st = fold(EventLog(repo, "worker").read_all())
     lease = st.items["T1"].lease
-    return lease is not None and lease.live(time.time(), 0)
+    return lease is not None and lease.live(at, 0)
 
 
-def _long_gate(repo: Path) -> None:
-    """A gate that runs until two full TTLs have passed since the claim: a fake 'ten minute'
-    gate at a short TTL. Nothing but the command's own keeper renews meanwhile."""
-    st = fold(EventLog(repo, "worker").read_all())
-    until = int(st.items["T1"].lease.renewed_at) + 2 * TTL_S + 1
-    ceiling = int(scaled(60) / 0.1)
-    cmd = (
-        f"n=0; while [ $(date +%s) -lt {until} ] && [ $n -lt {ceiling} ]; "
-        "do sleep 0.1; n=$((n+1)); done"
-    )
-    assert run_cli(repo, "config", "gate.unit_tests.command", cmd)[0] == 0
+def _long_gate(repo: Path, monkeypatch) -> tuple[FakeClock, list[bool]]:
+    """Run the real polling loop against a fake subprocess and clock.
+
+    B05184ee527: observations use simulated gate time, not whenever a loaded host schedules
+    an assertion after a subprocess returns. Only the process/watcher adapters are fake: the
+    production runner must still call ``on_tick``, and each renewal observes the lease first.
+    """
+    assert run_cli(repo, "config", "gate.unit_tests.command", ": fake-long-gate")[0] == 0
+    # Start where the claim's lease was last renewed, not at `time.time()`: claim and config subprocesses
+    # run in real time, and on a loaded host they can take longer than TTL_S, so a clock that
+    # starts "now" would find the lease already lapsed before the first renewal.
+    lease = fold(EventLog(repo, "worker").read_all()).items["T1"].lease
+    assert lease is not None
+    clock = FakeClock(wall=lease.renewed_at)
+    monkeypatch.setattr(time, "time", clock.wall)
+    monkeypatch.setattr(time, "monotonic", clock.monotonic)
+    live_before_renewal: list[bool] = []
+    real_renew = L.renew
+
+    def observed_renew(*args, **kwargs):
+        live_before_renewal.append(_lease_live(repo, clock.wall()))
+        return real_renew(*args, **kwargs)
+
+    class LongProcess:
+        pid = 424242
+        returncode = None
+        calls = 0
+
+        def communicate(self, timeout=None):
+            self.calls += 1
+            if self.calls > 2 * TTL_S + 1:
+                self.returncode = 0
+                return "", ""
+            clock.advance(1)
+            raise subprocess.TimeoutExpired("fake-long-gate", timeout)
+
+    process = LongProcess()
+    real_popen = PS._proc.popen
+
+    def popen(*args, **kwargs):
+        if args and args[0] == ": fake-long-gate":
+            return process
+        return real_popen(*args, **kwargs)
+
+    monkeypatch.setattr(L, "renew", observed_renew)
+    monkeypatch.setattr(PS, "_start_watcher", lambda: None)
+    monkeypatch.setattr(PS, "_arm_watcher", lambda *_args: None)
+    monkeypatch.setattr(PS, "_note_cost", lambda *_args: None)
+    monkeypatch.setattr(PS._proc, "popen", popen)
+    monkeypatch.setattr(PS._proc, "kill_group", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(PS, "_drain", lambda *_args: ("", ""))
+    return clock, live_before_renewal
 
 
 def test_a_long_gate_keeps_its_lease_with_no_external_heartbeat(repo, monkeypatch):
     """Acceptance: the gate outlives the lease TTL twice over and the lease is still live at
     its end. (Already true on main before this item; it pins the contract.)"""
     _claimed(repo, monkeypatch)
-    _long_gate(repo)
+    clock, live_before_renewal = _long_gate(repo, monkeypatch)
     before = _renewals(repo)
-    code, out, err = run_cli(repo, "gate", "run", "T1", "unit_tests", "--agent", "worker")
-    assert code == 0, (out, err)
+    out = api.gate_run(repo, "T1", "unit_tests", agent="worker")
+    assert out.exit == 0, out.reason
     assert _renewals(repo) >= before + 2
-    assert _lease_live(repo), "the gate ran past the TTL and the lease lapsed"
+    assert live_before_renewal and all(live_before_renewal), live_before_renewal
+    assert _lease_live(repo, clock.wall()), "the gate ran past the TTL and the lease lapsed"
+
+
+def test_a_slow_setup_before_the_gate_does_not_lapse_the_lease(repo, monkeypatch):
+    """Bfin1-heartbeat-setup-ttl: a loaded host that spends more than the TTL between claim and
+    the gate (simulated by a real-time offset) must not make the fixture see a dead lease."""
+    _claimed(repo, monkeypatch)
+    real_time = time.time
+    monkeypatch.setattr(time, "time", lambda: real_time() + TTL_S + 1)
+    host_now = time.time()  # what the fixture would read as "now" if it asked the host clock
+    clock, live_before_renewal = _long_gate(repo, monkeypatch)
+    # The offset is real: the host clock now reads more than a TTL past the claim, yet the
+    # simulated gate starts inside the lease, whatever `time.time()` says at fixture time.
+    lease = fold(EventLog(repo, "worker").read_all()).items["T1"].lease
+    assert lease is not None and host_now - lease.renewed_at > TTL_S
+    assert clock.wall() - lease.renewed_at < TTL_S
+    out = api.gate_run(repo, "T1", "unit_tests", agent="worker")
+    assert out.exit == 0, out.reason
+    assert live_before_renewal and all(live_before_renewal), live_before_renewal
+    assert _lease_live(repo, clock.wall())
 
 
 def test_the_same_gate_lets_the_lease_lapse_when_the_renewal_is_off(repo, monkeypatch):
     """The test above can fail: with `lease.renew_long_commands` off nothing renews."""
     _claimed(repo, monkeypatch)
     assert run_cli(repo, "config", "lease.renew_long_commands", "false")[0] == 0
-    _long_gate(repo)
-    run_cli(repo, "gate", "run", "T1", "unit_tests", "--agent", "worker")
-    assert not _lease_live(repo)
+    clock, live_before_renewal = _long_gate(repo, monkeypatch)
+    api.gate_run(repo, "T1", "unit_tests", agent="worker")
+    assert not live_before_renewal
+    assert not _lease_live(repo, clock.wall())
 
 
 def test_no_renewal_happens_after_the_command_ended(repo, monkeypatch):

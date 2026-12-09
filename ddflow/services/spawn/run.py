@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..lanes import registry as REG
+from ..lanes.capacity import STRUCTURAL
 
 
 @dataclass(frozen=True)
@@ -46,8 +47,12 @@ class Inputs:
     caller: str  #: the caller's agent id
     caller_depth: int  #: 0 = top-level; a live spawned lane is its own depth
     live: Sequence[REG.Entry] = field(default_factory=tuple)  #: lanes that count against the caps
+    started: Sequence[REG.Entry] = field(default_factory=tuple)  #: every kept lane (`max_starts`)
     key_missing: str = ""  #: the NAME of a key variable the route needs and this process lacks
     endpoint_refusals: Sequence[str] = ()  #: ``capacity.refusals``: a full or too small pool
+    plugin_reason: str = ""  #: why current plugin bytes lack person consent ("" = approved/none)
+    plugin_digest: str = ""  #: current lanehooks plugin-source digest, for diagnostics
+    plugin_harness: str = ""  #: harness of the exact `lanes approve plugin:<harness>` route
 
 
 def _switch(inp: Inputs) -> list[Refusal]:
@@ -93,6 +98,15 @@ def _template(inp: Inputs) -> list[Refusal]:
                     f"a person runs: ddflow lanes approve {inp.template}",
                 )
             )
+        if inp.plugin_reason:
+            out.append(
+                Refusal(
+                    "unapproved",
+                    f"lane hook plugin consent is missing or stale at digest "
+                    f"{inp.plugin_digest or 'unavailable'}: {inp.plugin_reason}",
+                    f"a person runs: ddflow lanes approve plugin:{inp.plugin_harness}",
+                )
+            )
     if not inp.item_known:
         out.append(Refusal("no_item", f"no such item {inp.item!r}", "ddflow next"))
     return out
@@ -129,6 +143,17 @@ def _caps(inp: Inputs) -> list[Refusal]:
                 "ddflow spawn status <lane> to see them, or raise spawn.max_children",
             )
         )
+    if sp.max_starts > 0 and inp.caller:  # an anonymous start has no identity to count
+        began = sum(1 for e in inp.started if e.master == inp.caller)
+        if began >= sp.max_starts:
+            out.append(
+                Refusal(
+                    "max_starts",
+                    f"{inp.caller or 'the caller'} has started {began} lane(s) and "
+                    f"spawn.max_starts is {sp.max_starts}",
+                    "a person raises spawn.max_starts, or ddflow spawn status to see them",
+                )
+            )
     spent = sum(e.budget_usd for e in inp.live)
     if inp.template_found and spent + inp.template_budget_usd > sp.max_total_budget_usd:
         out.append(
@@ -155,7 +180,14 @@ def _route(inp: Inputs) -> list[Refusal]:
             )
         )
     out += [
-        Refusal("endpoint_slots", f"endpoint slot: {why}", "wait for a lane on it to end")
+        Refusal(
+            "endpoint_slots",
+            f"endpoint slot: {why}",
+            # a static declaration never ends: waiting cannot help (capacity.STRUCTURAL)
+            "lower [lanes.external_consumers], or raise [lanes] endpoint_slots (or the route's concurrency)"
+            if STRUCTURAL in why
+            else "wait for the holder named above to end, or raise [lanes] endpoint_slots (or the route's concurrency)",
+        )
         for why in inp.endpoint_refusals
     ]
     return out

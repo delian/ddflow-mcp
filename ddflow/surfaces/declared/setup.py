@@ -57,6 +57,17 @@ def _self_request(a, agent: str = ""):
     )
 
 
+def _configure_checked(repo, a, agent, called_from=None):
+    """Reject a value without its key instead of falling through to a knob listing.
+
+    An explicit ``filter`` remains a read-only query, and ``set`` plus ``value`` remains the
+    explicit write, matching the public CLI grammar (B44677c9b88).
+    """
+    if "value" in a and not a.get("set"):
+        raise ValueError("a value alone sets nothing: ddflow config KEY VALUE [--local]")
+    return _configure_reported(repo, a, agent, called_from=called_from)
+
+
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("config",),
@@ -109,7 +120,7 @@ COMMANDS: tuple[Command, ...] = (
         description='Read or write .ddflow/config.toml (WRITES). No arguments: every knob with value, source and meaning. `set` edits one dotted key in place (preferred); `toml` APPENDS a fragment, e.g.\n[gate.unit_tests]\ncommand = "pytest -q -n auto"\n(needs pytest-xdist). The committed file is generic project policy; anything of THIS machine or operator (a reviewer endpoint, a host, a key variable, worker counts) goes with local=true to the git-ignored .ddflow/local/config.toml, read last and never committed. A reviewer there is a `[[reviewer]]` block; `ddflow_reviewers_detect` write=true writes one.',
         kind="config",
         prose=True,
-        call=_configure_reported,
+        call=_configure_checked,
         wants_called_from=True,
         # PROSE, and `explain=True`: the string path was `config --explain`, which is
         # every knob with its documentation AND its source. The source is the half an
@@ -138,6 +149,11 @@ COMMANDS: tuple[Command, ...] = (
                 "local",
                 type="boolean",
                 help="Write `set`/`toml` to the git-ignored .ddflow/local/config.toml instead of the committed config: for this machine's endpoints, hosts, key variables and sizing.",
+                mcp_only=True,
+            ),
+            Param(
+                "approval",
+                help="Guarded writes: 'request' files an operator approval; their approval id applies it.",
                 mcp_only=True,
             ),
             Param(

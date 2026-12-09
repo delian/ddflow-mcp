@@ -1,0 +1,2 @@
+{"agent":"architecture-reviewer","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"e78883b3022b86a95f6048af6","kind":"ddflow.seen","lamport":261044,"schema":1,"subject":"ddflow","ts":"2026-11-30T13:49:49.383007Z"}
+{"agent":"architecture-reviewer","data":{"cwd":"$HOME/src/ddflow/.ddflow/worktrees/fix-Bd29f4bc5bf","implicit":true,"model":"","tool":""},"id":"ed1f204b76d4557e6ecfb745c","kind":"session.started","lamport":261045,"schema":1,"subject":"s20261130T134942-2118097","ts":"2026-11-30T13:49:49.525775Z"}

@@ -37,16 +37,31 @@ from typing import Any, get_args, get_origin, get_type_hints
 
 from ..core.registry import Registry
 from . import harnessfacts, harnessv2
+from .harnessreg_schema import (
+    BLOCK_MODES,
+    CANONICAL_EVENTS,
+    COMMAND_HOOK_STYLES,
+    DENY_DIALECTS,
+    HOOK_FIELDS,
+    HOOK_STYLES,
+    NATIVE_FORMS,
+    SHAPES,
+    SUPPORT,
+    Commands,
+    Env,
+    Hooks,
+    Instructions,
+    Mcp,
+    Plugin,
+    Skills,
+    Subagents,
+    Transcripts,
+    Verified,
+    Worktrees,
+)
 from .harnessv2 import RESERVED_SECTIONS, V2_SECTIONS, DescriptorError, Reserved
 from .mcpconfig import (
-    SHAPE_COPILOT,
-    SHAPE_CORDIS_PATCH,
-    SHAPE_MCP_DOT_SERVERS,
-    SHAPE_MCP_SERVERS,
     SHAPE_NONE,
-    SHAPE_OPENCODE,
-    SHAPE_SERVERS,
-    SHAPE_TOML,
 )
 
 #: The directory of descriptors, shipped inside the package.
@@ -57,166 +72,6 @@ HARNESS_DIR = Path(__file__).resolve().parent.parent / "harnesses"
 #: ``ddflow/services/metrics/usage_semantics.py``, and ``catalog.toml`` is the feature
 #: catalog (PAR-catalog), read by ``ddflow/services/parity/catalog.py``; neither is a harness.
 _NOT_HARNESS_STEMS = frozenset({"usage", "catalog"})
-
-
-#: The lifecycle every agent's native events are mapped onto, handled once by the hook core.
-CANONICAL_EVENTS = (
-    "session_start",
-    "prompt",
-    "pre_tool",
-    "post_tool",
-    "pre_compact",
-    "stop",
-    "session_end",
-)
-
-#: Hook styles: how an agent's hooks are configured and called.
-HOOK_STYLES = frozenset(
-    {
-        "claude",
-        "gemini",
-        "copilot",
-        "cursor",
-        "cline",
-        "cascade",
-        "antigravity",
-        "plugin",
-        "toml_hooks",
-        "none",
-    }
-)
-#: Styles where ddflow runs as a command hook and needs a normalizer and an emitter.
-COMMAND_HOOK_STYLES = HOOK_STYLES - {"plugin", "none"}
-
-BLOCK_MODES = frozenset({"exit2", "json", "throw", "cancel", "none"})
-#: Tri-state answers for "does it read X", with `nv` = not verified.
-SUPPORT = frozenset({"yes", "no", "conditional", "config", "fallback", "nv"})
-NATIVE_FORMS = frozenset({"whole", "block", "aider-conf"})
-SHAPES = frozenset(
-    {
-        SHAPE_MCP_SERVERS,
-        SHAPE_SERVERS,
-        SHAPE_COPILOT,
-        SHAPE_MCP_DOT_SERVERS,
-        SHAPE_OPENCODE,
-        SHAPE_TOML,
-        SHAPE_CORDIS_PATCH,
-        SHAPE_NONE,
-    }
-)
-
-
-@dataclass(frozen=True)
-class Mcp:
-    path: str  #: project MCP config relative to the repo root; "" when none exists
-    shape: str  #: one of the mcpconfig SHAPE_* constants
-    note: str = ""  #: why this path and shape (what a probe or the docs showed)
-    #: Where the agent records that a project MCP server is TRUSTED, for agents that start
-    #: none they were not told to trust: the repo-relative settings file, the list that
-    #: approves a server and the list that rejects one. All empty = NOT VERIFIED / none.
-    approve_file: str = ""
-    approve_key: str = ""
-    deny_key: str = ""
-    #: A config file INSIDE the agent's own home directory that registers MCP servers, for an
-    #: agent with no launch flag and no project file (Hermes: ``config.yaml``, ``mcp_servers``).
-    #: A lane of such an agent gets a private home holding ddflow's one entry there, and
-    #: ``home_env`` (the variable that moves the agent's home, e.g. ``HERMES_HOME``) points the
-    #: agent at it. The four go together; all empty = the agent has no such door / NOT VERIFIED.
-    config_file: str = ""  #: relative to the home directory, e.g. "config.yaml"
-    config_format: str = ""  #: one of HOME_CONFIG_FORMATS
-    config_key: str = ""  #: dotted key of the table that holds the servers, e.g. "mcp_servers"
-    home_env: str = ""  #: the variable that points the agent at its home directory
-    #: Settings (dotted key -> scalar literal) written beside the servers: the explicit allowlist,
-    #: nothing else is ever written. A literal is typed by `lanes.home_config.scalar`.
-    config_settings: dict[str, str] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class Instructions:
-    reads: tuple[str, ...] = ()  #: instruction files the agent reads
-    agents_md: str = "nv"  #: SUPPORT value: does it read AGENTS.md
-    claude_md: str = "nv"  #: SUPPORT value: does it read CLAUDE.md
-    native_rank: int = 0  #: position among the native surfaces (listings keep a fixed order)
-    native_path: str = (
-        ""  #: the agent's own surface ddflow must also write; "" when AGENTS.md suffices
-    )
-    native_form: str = ""  #: one of NATIVE_FORMS
-    native_why: str = ""  #: why AGENTS.md alone does not reach this agent
-
-
-#: A ``[hooks.fields]`` table maps each of these fact names to a list of dotted stdin paths.
-HOOK_FIELDS = frozenset({"session", "prompt", "source", "model", "cwd", "tool"})
-
-
-@dataclass(frozen=True)
-class Hooks:
-    style: str
-    file: str = ""  #: where the hook config lives, relative to the repo (or `~/`)
-    fields: dict[str, tuple[str, ...]] = field(
-        default_factory=dict
-    )  #: [hooks.fields], stdin field paths by fact
-    emitter: str = ""  #: the stdout emit VARIANT (resolved by the hook core's closed list)
-    inject: tuple[str, ...] = ()  #: canonical events at which a hook's output reaches the model
-    block: str = "none"  #: how a hook blocks: one of BLOCK_MODES
-    session_id: str = ""  #: stdin field that carries the session id
-    events: dict[str, str] = field(default_factory=dict)  #: canonical event -> native name
-
-
-@dataclass(frozen=True)
-class Plugin:
-    none: bool = False
-    mechanism: str = ""
-    manifest: str = ""
-
-
-@dataclass(frozen=True)
-class Commands:
-    none: bool = False
-    dir: str = ""
-    format: str = ""
-    files: dict[str, str] = field(default_factory=dict)  #: repo path -> source under templates/
-
-
-@dataclass(frozen=True)
-class Skills:
-    none: bool = False
-    dir: str = ""
-
-
-@dataclass(frozen=True)
-class Subagents:
-    none: bool = False
-    dir: str = ""
-    files: dict[str, str] = field(default_factory=dict)  #: repo path -> source under templates/
-
-
-@dataclass(frozen=True)
-class Env:
-    session_id: tuple[str, ...] = ()  #: environment variables that carry the session id
-    pid: tuple[str, ...] = ()  #: environment variables that carry the harness process id
-    sessions_dir: str = ""  #: the dir of one `<pid>.json` per live session (sessionId, procStart)
-
-
-@dataclass(frozen=True)
-class Worktrees:
-    none: bool = False
-    dir: str = ""
-
-
-@dataclass(frozen=True)
-class Transcripts:
-    root: tuple[
-        str, ...
-    ] = ()  #: session transcript root dir(s) the harness writes, e.g. ~/.claude/projects
-
-
-@dataclass(frozen=True)
-class Verified:
-    date: str
-    sources: tuple[str, ...]
-    record: str = ""  #: the research record this was read from
-    probe: str = ""  #: the command run against a real binary, when one was on PATH
-    unverified: tuple[str, ...] = ()  #: facts still NOT VERIFIED
 
 
 @dataclass(frozen=True)
@@ -345,6 +200,8 @@ def _validate_hooks(hk: Hooks, where: str) -> None:
         raise DescriptorError(f"{where}: hooks.style must be one of {sorted(HOOK_STYLES)}")
     if hk.block not in BLOCK_MODES:
         raise DescriptorError(f"{where}: hooks.block must be one of {sorted(BLOCK_MODES)}")
+    if hk.deny and hk.deny not in DENY_DIALECTS:
+        raise DescriptorError(f"{where}: hooks.deny must be one of {sorted(DENY_DIALECTS)}")
     bad = sorted(set(hk.events) - set(CANONICAL_EVENTS))
     if bad:
         raise DescriptorError(f"{where}: hooks.events has non-canonical key(s) {', '.join(bad)}")
@@ -387,10 +244,40 @@ def _validate_spawn_launch(h: Harness, where: str) -> None:
 
 
 HOME_CONFIG_FORMATS = ("yaml", "toml", "json")
+#: The route values a ``[mcp].config_route`` setting may name.
+ROUTE_SLOTS = ("base_url", "key_env")
+_ROUTE_SLOT = re.compile(r"\{(" + "|".join(ROUTE_SLOTS) + r")\}")
 _KEY_PATH = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*")
 _HOME_ENV = re.compile(r"[A-Z][A-Z0-9_]*")
 #: Variables a descriptor must not name as the agent's home: the launcher sets or relies on them.
 _NOT_A_HOME_ENV = frozenset({"HOME", "PATH", "PWD", "TMPDIR", "USER", "SHELL", "LD_PRELOAD"})
+
+
+TIMEOUT_UNITS = ("ms", "s")
+
+
+def _validate_tool_timeout(m: Mcp, where: str) -> None:
+    named = bool(m.tool_timeout_key or m.tool_timeout_env)
+    if m.tool_timeout_key and m.tool_timeout_env:
+        raise DescriptorError(
+            f"{where}: mcp.tool_timeout_key and tool_timeout_env are alternatives"
+        )
+    if named and m.tool_timeout_unit not in TIMEOUT_UNITS:
+        raise DescriptorError(
+            f"{where}: mcp.tool_timeout_unit must be one of {list(TIMEOUT_UNITS)}"
+        )
+    if m.tool_timeout_s < 0 or (m.tool_timeout_s > 0 and not named):
+        raise DescriptorError(
+            f"{where}: mcp.tool_timeout_s needs tool_timeout_key or tool_timeout_env, and >= 0 "
+            "(0 leaves the agent's own default)"
+        )
+    if m.tool_timeout_env and (
+        not _HOME_ENV.fullmatch(m.tool_timeout_env) or m.tool_timeout_env in _NOT_A_HOME_ENV
+    ):
+        raise DescriptorError(
+            f"{where}: mcp.tool_timeout_env must be an upper-case variable name other than "
+            f"{sorted(_NOT_A_HOME_ENV)}"
+        )
 
 
 def _validate_home_config(m: Mcp, where: str) -> None:
@@ -400,8 +287,10 @@ def _validate_home_config(m: Mcp, where: str) -> None:
             f"{where}: mcp.config_file, config_format, config_key and home_env go together"
         )
     if not any(group):
-        if m.config_settings:
-            raise DescriptorError(f"{where}: mcp.config_settings needs mcp.config_file")
+        if m.config_settings or m.config_route:
+            raise DescriptorError(
+                f"{where}: mcp.config_settings and config_route need mcp.config_file"
+            )
         return
     if m.config_format not in HOME_CONFIG_FORMATS:
         raise DescriptorError(
@@ -422,10 +311,40 @@ def _validate_home_config(m: Mcp, where: str) -> None:
     for key in m.config_settings:
         if not _KEY_PATH.fullmatch(key):
             raise DescriptorError(f"{where}: mcp.config_settings key {key!r} is not a dotted key")
+    _validate_config_route(m, where)
+
+
+def _validate_config_route(m: Mcp, where: str) -> None:
+    """config_route keys are dotted, new, and their values use only the route slots."""
+    for key, value in m.config_route.items():
+        if not _KEY_PATH.fullmatch(key) or key in m.config_settings:
+            raise DescriptorError(
+                f"{where}: mcp.config_route key {key!r} is not a dotted key or repeats config_settings"
+            )
+        left = _ROUTE_SLOT.sub("", value)
+        if "{" in left or "}" in left:
+            raise DescriptorError(
+                f"{where}: mcp.config_route {key!r} may use only the slots {{base_url}} and {{key_env}}"
+            )
+
+
+def _validate_route_names(h: Harness, where: str) -> None:
+    """A route variable must not be the home variable: the lane sets that one to the private home."""
+    hl = h.headless
+    if hl is None or not h.mcp.home_env:
+        return
+    route = {*hl.key_env, *([hl.base_url_env] if hl.base_url_env else []), *hl.lane_env}
+    if h.mcp.home_env in route:
+        raise DescriptorError(
+            f"{where}: [headless] key_env, base_url_env and lane_env may not name mcp.home_env "
+            f"{h.mcp.home_env!r}: the lane sets it to the private home"
+        )
 
 
 def _validate(h: Harness, where: str) -> None:
     _validate_home_config(h.mcp, where)
+    _validate_tool_timeout(h.mcp, where)
+    _validate_route_names(h, where)
     if h.mcp.shape not in SHAPES:
         raise DescriptorError(f"{where}: mcp.shape {h.mcp.shape!r} is not one of {sorted(SHAPES)}")
     if bool(h.mcp.approve_file) != bool(h.mcp.approve_key):

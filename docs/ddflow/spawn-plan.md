@@ -7,6 +7,7 @@ plan's `run` field says whether that call is available and why not.
     ddflow spawn --plan --worker kilo --model provider/model --item X1
     ddflow spawn --plan --worker claude --model sonnet --effort low --budget-usd 2 --permissions plan
     ddflow spawn --plan --worker claude --master claude --model sonnet   # same harness: a native call
+    ddflow spawn --plan --worker codex --master codex --native-tool collaboration.spawn_agent --model gpt-6.2-sol --item X1
     ddflow spawn --plan --worker kilo --route lan-vllm --model m --remote  # a remote server: instruct only
 
 The parameters are the worker spec: `--worker` (harness id), `--master` (the caller's harness,
@@ -14,6 +15,13 @@ The parameters are the worker spec: `--worker` (harness id), `--master` (the cal
 route), `--effort`, `--permissions` (a profile of the worker's harness), `--budget-usd`, `--item`,
 `--worktree new|adopt|none`, `--task` (text added to the item's brief), `--depth` (the caller's
 own spawn depth) and `--remote` (ddflow runs where it cannot reach your shell or files).
+
+For a session that exposes `collaboration.spawn_agent` with `message` and `task_name`, use
+`--native-tool collaboration.spawn_agent` (`native_tool` in MCP). This identifies the active
+Codex tool contract. The call returns a handle while the worker runs, so the plan provides no
+background flag. The native worker claims the item itself and works in the returned worktree.
+A Codex harness name or local executable version alone leaves its native tool contract unknown.
+A separate credential-backed launch requires the operator's permission.
 
 ## One call: plan and act (P-spawn.engine)
 
@@ -36,7 +44,8 @@ item=I` (`blocking=true timeout=N`). Prompt: "get kilo to do X1" -> `ddflow spaw
   worktree, budget stop), `native` (the caller's own harness starts a subagent with its built-in call
   and the plan prints the arguments), `process` (an argv run as a separate process) or `manual` (a
   printed brief for a harness whose facts nobody read). The order tried is `spawn.route_order`;
-  `run` is tried first wherever `process` is allowed, and is usable when `spawn.enabled` is on, the
+  a usable native route first in that order takes precedence over a supervised run. Otherwise
+  `run` is tried first wherever `process` is allowed. It is usable when `spawn.enabled` is on, the
   kill file is absent, a person approved a lane template for the worker and an `--item` is named;
   the template names the model and budget, so a run needs no `--model`; a `--model` or `--route`
   picks the approved template that names exactly it (none: the `process` route), and an explicit
@@ -149,6 +158,24 @@ engine; until it ships, `scan` says `unavailable`. Over MCP: `ddflow_admin actio
 lane=L timeout=60` or `verb=status lane=L result=true`. Prompt: "wait for lane L and show me what it
 did" -> `ddflow spawn wait L`.
 
+## Resuming a lane (P-agent-parity.launcher)
+
+`ddflow spawn resume <lane> [--task T]` re-invokes an ENDED lane's agent session: the session id its
+stream reported (in the lane's `lane.ended` record) through the descriptor's `[headless].resume_flag`,
+under the same lane identity, worktree and lease, by the same supervisor (budget stop, watchdog, one
+new `lane.ended`). The session gets `--task` (or a default continuation), not the item's whole brief
+again. It is refused, starting nothing, while the lane is live (wait or stop it first), when its
+stream reported no session id, when the harness has no resume flag, when the worktree is gone, past
+`spawn.max_resumes` resumes of that lane, and by every `--run` refusal (kill file, `spawn.enabled`,
+template approval at its digest, caps, key NAME, endpoint slots). Over MCP: `ddflow_admin
+action=spawn verb=resume lane=L task=...`. Prompt: "pick lane L up again and have it add the test" ->
+`ddflow spawn resume L --task "add the test"`, then `ddflow spawn wait L`.
+
+Ports and adapters: resume reuses the lane registry (state, compare-and-swap `update_if_current`),
+the event log (`lane.ended`), the claim/lease verbs, the clock and the one detached job launcher; it
+adds no port and no adapter. The judgement (`services/spawn/resume.py`) is a pure service function;
+the effects stay in `api/spawn_run.py`. A resume stays on the harness the lane started on (a lane that predates that record is refused: start a fresh run).
+
 ## Being told when a lane ends (P-spawn.notify)
 
 A master need not poll: the supervisor's one `lane.ended` event (written while `lanes.end_record` is
@@ -164,10 +191,26 @@ like every other change (`changes.enabled`, `changes.min_interval_s`, `changes.h
 `ddflow spawn wait <lane>` stays for a master that wants to block. `ddflow changes` lists the lane
 entries too.
 
+## Bounded lane files (XA-spawn-prune)
+
+Each spawned lane leaves `.ddflow/local/lanes/<lane>.json`, its `.log`, its `.events.jsonl` and its
+private home; each `{prompt_file}` plan leaves a brief under `.ddflow/local/spawn/briefs/`. At every
+`spawn --run`, all but the newest `spawn.keep_ended` ended lanes lose those files (oldest end first);
+a live lane is never touched, and a lane whose files cannot all be removed keeps its entry until a
+later run removes them. A brief is an input a planned worker may not have read yet, so it is bounded
+by age, not by count: each plan that writes a brief first removes the briefs last written more than
+`spawn.brief_max_age_s` ago (7 days by default, 0 removes none; planning the same brief again restarts its age), on
+every route, also when nothing is ever run (a remote caller's copy on its own machine is its own
+to remove). The committed record of a run, its `lane.ended` event,
+stays. A lane's agent identity writes its own committed event shard (`.ddflow/events/<lane>.jsonl`,
+a few events per run): accepted and measured here, not pruned (it is the log). `ddflow spawn status`
+with no lane lists the known lanes, newest first, each in the state `spawn status <lane>` reports
+(at most `spawn.list_rows`, with a count of the rest).
+
 ## Knobs
 
 `[spawn]`: `enabled`, `max_total_budget_usd`, `kill_file`, `event_log_bytes`, `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
-`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s`, `wait_poll_s` and `allow_blocking`. Set them in the config file at any layer, with
+`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s`, `wait_poll_s`, `keep_ended`, `brief_max_age_s`, `list_rows`, `allow_blocking` and `max_resumes`. Set them in the config file at any layer, with
 `ddflow config spawn.<knob> <value>`, or over MCP with `ddflow_configure`. A harness descriptor's `[headless]` section is the source of its argv and flags (it wins);
 `templates/spawn_facts.toml` tops up what a descriptor has no field for (budget flag, cwd flag, native
 call) and answers alone for a harness whose descriptor has no `[headless]`.

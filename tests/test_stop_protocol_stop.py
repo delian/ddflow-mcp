@@ -344,10 +344,21 @@ def test_a_lease_taken_during_a_slow_commit_is_not_released(repo, monkeypatch):
     assert "claim T1" not in continuation["next_call"]["cli"]
 
 
+def _claimed_legacy(repo, item):
+    """Claim an id that only an OLDER log can hold: `task add` refuses it now (B3c5a0dc18d),
+    so its event is appended as the writer of that time recorded it."""
+    assert run_cli(repo, "init")[0] == 0
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "adopt")
+    EventLog(repo).append("task.added", item, {"title": item, "globs": ["a.py", "b.py"]})
+    code, out, err = _as(repo, AGENT, "claim", item)
+    assert code == 0, out + err
+
+
 def test_b92_pause_fallback_quotes_the_existing_item_for_inspection(repo, monkeypatch):
-    """Roborev 5380: already-claimed inspection is shell-safe for accepted item text."""
+    """Roborev 5380: already-claimed inspection is shell-safe for item text a log holds."""
     item = "X; printf injected; #"
-    _claimed(repo, item)
+    _claimed_legacy(repo, item)
 
     def taken_meanwhile(*_args):
         assert _as(repo, AGENT, "release", item)[0] == 0
@@ -422,7 +433,11 @@ def test_stop_commits_the_event_log(repo):
     tree = _claimed(repo)
     (tree / "a.py").write_text("x = 2\n")
     assert _stop(repo)[0] == 0
-    assert _git(repo, "status", "--porcelain", "--", ".ddflow/events") == ""
+    # `[log].commit_events_scope = own`: the stopping lane's own shard is committed; another
+    # lane's shard stays on disk for that lane's door (0bf7320afc).
+    mine = f".ddflow/events/{AGENT}.jsonl"
+    assert _git(repo, "ls-files", "--", mine) != "", "the lane's shard was never committed"
+    assert _git(repo, "status", "--porcelain", "--", mine) == ""
 
 
 # -- over MCP --------------------------------------------------------------------------

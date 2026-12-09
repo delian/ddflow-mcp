@@ -16,7 +16,14 @@ def _count_recording(st: State, gate: str) -> None:
 
 
 #: Who reviewed, as the review recorded it; a hand record without its own keeps them.
-_REVIEWER_KEYS = ("model", "family", "reviewer", "reviewer_digest")
+_REVIEWER_KEYS = (
+    "model",
+    "family",
+    "reviewer",
+    "reviewer_digest",
+    "reviewer_families",
+    "reviewer_panel",
+)
 
 
 def _carry_reviewer(prior: dict, evidence: dict) -> None:

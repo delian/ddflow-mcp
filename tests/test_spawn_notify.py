@@ -101,6 +101,58 @@ def test_masters_maps_each_lane_to_who_started_it(repo):
                                   binding=True, summary=""), "lead", {LANE: "lead"})  # fmt: skip
 
 
+def test_b007e85f0c9_removal_after_open_does_not_make_unreadable_absent(repo, monkeypatch):
+    """B007e85f0c9: presence comes from the initial open, not a racy second stat."""
+    REG.path(repo, LANE).write_text("{ momentarily unreadable")
+    real_open = Path.open
+
+    def unlink_after_open(file, *args, **kwargs):
+        handle = real_open(file, *args, **kwargs)
+        if file == REG.path(repo, LANE):
+            file.unlink()
+        return handle
+
+    monkeypatch.setattr(Path, "open", unlink_after_open)
+    assert NT.masters(repo).of(LANE) is None
+
+
+def test_b007e85f0c9_a_nul_lane_id_is_absent_not_unresolved(repo):
+    """B007e85f0c9: an impossible registry path preserves read()'s invalid/absent result."""
+    assert NT.masters(repo).of("bad\0lane") == ""
+
+
+@pytest.mark.parametrize("door", ["push", "brief"])
+@pytest.mark.parametrize("invalid_entry", ["{ not json", f'{{"lane": "{LANE}"}}'])
+def test_b007e85f0c9_an_unreadable_registry_entry_holds_the_lane_end(
+    repo, clock, door, invalid_entry
+):
+    """B007e85f0c9: an unresolved owner must not acknowledge a lane end as nobody's."""
+    cfg = Config.load(repo)
+    lead = EventLog(repo, "lead")
+    HD.push(repo, lead, cfg, "lead")
+    before = SN.read(repo, "lead").mark
+    entry = REG.read(repo, LANE)
+    assert entry is not None
+    REG.path(repo, LANE).write_text(invalid_entry)
+    _end(repo)
+
+    def open_door() -> str:
+        if door == "brief":
+            return HD.brief_section(repo, lead, cfg, fold(lead.read_all(), strict=False), "lead")
+        return HD.push(repo, lead, cfg, "lead")
+
+    clock.t += cfg.changes.min_interval_s + 1
+    with pytest.raises(NT.MasterUnavailable, match=LANE) as failure:
+        open_door()
+    assert "restore a valid lane registry entry" in str(failure.value)
+    assert SN.read(repo, "lead").mark == before
+
+    REG.write(entry)
+    clock.t += cfg.changes.min_interval_s + 1
+    assert LANE in open_door()
+    assert SN.read(repo, "lead").mark > before
+
+
 def test_a_master_is_found_past_the_registry_listing_cap(repo, monkeypatch):
     monkeypatch.setattr(REG, "MAX_ENTRIES", 0)  # a listing would see no lane at all
     assert NT.masters(repo).of(LANE) == "lead"
@@ -297,6 +349,92 @@ def test_the_remembered_set_never_livelocks_past_its_cap(repo, clock, monkeypatc
         assert joined.count(f'id="{lane}"') == 1, lane  # every end shown exactly once
 
 
+def test_a_shown_lane_is_not_repeated_behind_a_cut_record(repo, clock, monkeypatch):
+    """B8d6e2961e0: a non-lane cut must also hold the displayed lane cursor."""
+    cfg = Config.load(repo)
+    lead = EventLog(repo, "lead")
+    cursor = HD.push(repo, lead, cfg, "lead")
+    assert cursor == ""
+    monkeypatch.setattr(cfg.changes, "brief_max_lines", 2)
+    lane = CF.Entry(
+        kind="lane",
+        id=LANE,
+        verb="finished",
+        by=LANE,
+        at="",
+        lamport=20,
+        binding=True,
+        summary="lane done",
+    )
+    short = CF.Entry(
+        kind="rule",
+        id="r-short",
+        verb="added",
+        by="agent-a",
+        at="",
+        lamport=30,
+        binding=True,
+        summary="short",
+    )
+    omitted = CF.Entry(
+        kind="rule",
+        id="r-omitted",
+        verb="added",
+        by="agent-a",
+        at="",
+        lamport=10,
+        binding=True,
+        summary="was cut",
+    )
+    monkeypatch.setattr(CF, "changes", lambda *a, **k: [omitted, lane, short])
+    _end(repo)
+
+    clock.t += cfg.changes.min_interval_s + 1
+    first = HD.push(repo, lead, cfg, "lead")
+    assert LANE in first and "r-short" in first and "r-omitted" not in first
+    late = "aa-late-lane"
+    REG.write(
+        REG.Entry(lane=late, repo=str(repo), item="X-2", master="lead", holder=late, state="ended")
+    )
+    late_end = CF.Entry(
+        kind="lane",
+        id=late,
+        verb="finished",
+        by=late,
+        at="",
+        lamport=15,
+        binding=True,
+        summary="late but unread lane end",
+    )
+    monkeypatch.setattr(CF, "changes", lambda *a, **k: [omitted, lane, short, late_end])
+    clock.t += cfg.changes.min_interval_s + 1
+    second = HD.push(repo, lead, cfg, "lead")
+
+    assert "r-omitted" in second and late in second
+    assert (first + second).count(f'id="{LANE}"') == 1
+
+
+def test_a_legacy_lane_threshold_replays_rather_than_losing_a_new_lane():
+    """B8d6e2961e0: an old high-water mark cannot identify newly readable lane ends."""
+
+    def lane(lamport, lane_id):
+        return CF.Entry(
+            kind="lane",
+            id=lane_id,
+            verb="finished",
+            by=lane_id,
+            at="",
+            lamport=lamport,
+            binding=True,
+            summary="lane end",
+        )
+
+    shown_before_upgrade, unread = lane(20, LANE), lane(15, "aa-late-lane")
+    legacy = SN.Seen(mark=9, extra={"lane_after": [20, LANE]})
+
+    assert HD._unshown([shown_before_upgrade, unread], legacy) == [shown_before_upgrade, unread]
+
+
 def test_a_long_middle_lane_line_is_not_skipped_by_a_shorter_later_one(repo, clock, monkeypatch):
     cfg = Config.load(repo)
     lead = EventLog(repo, "lead")
@@ -347,7 +485,7 @@ def test_spawn_run_starts_the_masters_cursor_before_its_lane_can_start(repo, mon
 
     monkeypatch.setattr(SRUN, "job_detach", fake_detach)
     monkeypatch.setattr(SRUN, "launch_brief", lambda *a, **k: "")
-    t = NS(name="kl", digest=lambda: "d", budget_usd=1.0, route="r")
+    t = NS(name="kl", harness="claude", digest=lambda: "d", budget_usd=1.0, route="r")
     monkeypatch.setattr(
         SRUN, "claim", lambda *a, **k: NS(exit=0, data={"holder": "kl-x", "worktree": "/w"})
     )

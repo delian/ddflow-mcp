@@ -13,13 +13,20 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ...config import Config
+from ...core import clock
 from ...core import outcome as O
+from ...core.digest import content_digest
+from ...core.handlers.asks import asks_of
 from ...services import gates as GD
 from ...services import review as RV
+from ...services.approvals import consume as CN
+from ...services.approvals.canon import Canon
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.gates.rounds import full_rounds as _full_rounds
 from ...services.gates.rounds import rounds_used as _rounds_used
 from .._base import _load
+from .failover import reviewer_order
 from .findings import _link_refuted
 from .scope import _budget_on_grants, _justification
 
@@ -38,7 +45,13 @@ _LENSES = {
 
 def _combined_change_lines(cfg, st, args, plain: bool, alike: bool) -> tuple[int, bool]:
     """Diff size and whether this scope is eligible to combine; zero is a real size."""
-    if not (plain and alike):
+    approved_delta = (
+        args["force"]
+        and args["approval"] not in ("", "request")
+        and args["delta"]
+        and not (args["chunks"] or args["commit"] or args["base"])
+    )
+    if not ((plain or approved_delta) and alike):
         return 0, False
     under = int(cfg.review.combined_under_lines or 0)
     if under > 0 or (args["force"] and args["approval"]):
@@ -74,10 +87,12 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     Combined: ONE full review whose intent names every gate's lens, recorded for each gate
     with the same findings and a shared `review_id` (each gate's findings are triaged on
     that gate). Only for a plain review of known lenses (`_LENSES`), served by the same
-    reviewers, with every gate in budget: `--chunk`, `--delta`, `--commit` and `--base` work on one gate's record. An
-    approved forced round stays combined even over the line threshold: separating it would
-    spend one single-use approval per gate (Bea2c015b5e). An agent's unapproved forced call
-    is preflighted against every capped sibling before any gate runs; a terminal person's
+    reviewers, with every gate in budget: `--chunk`, `--commit` and `--base` work on one
+    gate's record, as does `--delta` without a real multi-gate force approval. An approved
+    forced round (including its delta form) stays combined even over the line threshold:
+    separating it would spend one single-use approval per gate (Bea2c015b5e, B9b814e16c8).
+    The delta form upgrades to a full review of the same tree. An agent's unapproved forced
+    call is preflighted against every capped sibling before any gate runs; a terminal person's
     reason-forced call, or one fully covered by standing grants, runs gate by gate so each
     gate keeps its own forcing evidence. The change is measured as the changed lines of the
     diff a full review would send.
@@ -86,7 +101,7 @@ def _review_gates(asked: list[str], args: dict[str, Any]) -> O.Outcome:
     log, cfg, st = _load(repo, args["agent"])
     under = int(cfg.review.combined_under_lines or 0)
     plain = not (args["chunks"] or args["delta"] or args["commit"] or args["base"])
-    alike = all(g in _LENSES for g in asked) and _run()._same_reviewers(repo, asked)
+    alike = all(g in _LENSES for g in asked) and _run()._same_reviewers(repo, asked, cfg=cfg)
     lines, eligible = _run()._combined_change_lines(cfg, st, args, plain, alike)
     unjustified = any(
         not _justification(repo, cfg, st, st.items.get(item), {**args, "gate": g})[0] for g in asked
@@ -153,13 +168,19 @@ def _unapproved_forced_preflight(log, cfg, st, args, asked) -> O.Outcome | None:
     return None
 
 
-def _same_reviewers(repo: Path, gates: list[str]) -> bool:
-    """Is every gate served by the same reviewers? A combined review runs the FIRST gate's,
-    so a gate with a reviewer of its own must not be recorded from another gate's (or as
-    unavailable because the first gate has none)."""
+def _same_reviewers(repo: Path, gates: list[str], *, cfg: Config | None = None) -> bool:
+    """Can the first gate's reviewer pool and execution order serve every requested gate?"""
+    cfg = cfg if cfg is not None else Config.load(repo)
+    definitions = GD.load_gates(repo, cfg)
     revs, dispatch = RV.load_reviewers(repo), RV.ReviewerDispatch()
-    names = [sorted(r.name for r in dispatch.select(revs, g).reviewers) for g in gates]
-    return all(n == names[0] for n in names)
+    routes = []
+    for gate in gates:
+        pool = dispatch.select(revs, gate, definitions.get(gate)).reviewers
+        chain, rest, requested = reviewer_order(pool, gate, cfg)
+        if requested is not None and not chain:
+            return False  # Each gate needs its own unavailable reason.
+        routes.append((pool, chain, rest))
+    return all(route == routes[0] for route in routes)
 
 
 def _changed_lines(cfg, st, args: dict[str, Any]) -> int:
@@ -195,6 +216,41 @@ def _any_out_of_rounds(cfg, it, gates: list[str], _args: dict[str, Any]) -> bool
     return _any_gate_over_cap(it, gates, cfg.review.max_rounds)
 
 
+def _review_force_approved(cfg, st, item: str, gate: str, args, agent_id: str) -> bool:
+    """True when ``args['approval']`` is a valid, unspent approval for ``item.gate``."""
+    approval = str(args["approval"])
+    if approval in ("", "request"):
+        return False
+    it = st.items.get(item)
+    done = _rounds_used(it, gate) if it is not None else 0
+    canon = Canon(
+        verb="review.force",
+        agent=agent_id,
+        item=item,
+        target=gate,
+        args={"round": str(done + 1)},
+        state=content_digest(f"{item}.{gate}:rounds={done}"),
+    )
+    row = asks_of(st).get(approval)
+    level = CN.E.verified_level(row, cfg) if row is not None else 0
+    return not CN._problem(row, canon, clock.now_utc().timestamp(), level, cfg)
+
+
+def _combined_why(
+    cfg, st, item: str, asked: list[str], args, lines: int, under: int, agent_id: str
+) -> str:
+    """Why a combined review is running (or pending approval) before any reviewer starts."""
+    over_cap = _any_gate_over_cap(st.items.get(item), asked, cfg.review.max_rounds)
+    if args["force"] and args["approval"] and over_cap and cfg.review.on_exceed != "warn":
+        if not _review_force_approved(cfg, st, item, asked[0], args, agent_id):
+            return f"{lines} changed line(s), pending approval for a forced round"
+    if lines < under:
+        return f"{lines} changed line(s), under [review].combined_under_lines = {under}"
+    if over_cap and cfg.review.on_exceed == "warn":
+        return f"{lines} changed line(s), past max_rounds ([review].on_exceed = warn)"
+    return f"{lines} changed line(s) in an explicitly approved forced round"
+
+
 def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome:
     say_out: list[str] = []
 
@@ -214,27 +270,25 @@ def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome
         + "; ".join(f"{g}: {_LENSES[g]}" for g in asked)
         + "."
     )
-    why = (
-        f"{lines} changed line(s), under [review].combined_under_lines = {under}"
-        if lines < under
-        else f"{lines} changed line(s) in an explicitly approved forced round"
-    )
+    why = _combined_why(cfg, st, item, asked, args, lines, under, log.agent_id)
     say(f"combined review {rid}: {why}, so one review stands for {names}")
-    # A FULL round whatever `delta_default` says: the other gates copy its record, and a
-    # delta's record is merged with the first gate's own earlier findings.
+    # A FULL round whatever `delta_default` or an approved forced `--delta` says: every gate
+    # copies one record, whose coverage must therefore span all of their earlier findings.
     out = _run()._review_gate(
         **{
             **args,
             "gate": asked[0],
             "intent": intent,
             "full": True,
+            "delta": False,
             "extra_evidence": {"review_id": rid, "combined_gates": asked},
         }
     )
     _l, _c, st = _load(args["repo"], args["agent"])
     rec = st.items[item].gates.get(asked[0]) if item in st.items else None
     gates = GD.load_gates(args["repo"], cfg)
-    if rec is not None and (rec.evidence or {}).get("review_id") == rid:
+    ran = rec is not None and (rec.evidence or {}).get("review_id") == rid
+    if ran:
         for g in asked[1:]:
             ev = {**rec.evidence, **_rounds_for(st.items[item], g, rec.evidence)}
             # a copy of the first gate's record, its measurement included
@@ -267,7 +321,7 @@ def _review_combined(asked, args, lines: int, under: int, log, cfg) -> O.Outcome
             GD.record(log, cfg, item, g, "unavailable", reason=out.reason, gates=gates)
             say(f"recorded {item}.{g} = unavailable (the combined review {rid} could not run)")
     _l, _c, st = _load(args["repo"], args["agent"])
-    if line := _charged_line(cfg, st.items.get(item), asked, rec):
+    if line := _charged_line(cfg, st.items.get(item), asked, rec if ran else None):
         say(line)
     data = {**out.data, "gates": asked, "review_id": rid}
     data["text"] = "\n".join([say_out[0], data.get("text", ""), *say_out[1:]]).strip()

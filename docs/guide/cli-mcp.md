@@ -96,6 +96,20 @@ that enforces claim-before-you-edit.
 - **Prompts** — which a client turns into slash commands. **Tools are things an agent
   calls; prompts are things you invoke.**
 
+**Lane progress in the control session.** The controller that starts a native or supervised lane receives its start, handoffs,
+operator decisions, blockers, merges, completions and exit through the existing change
+feed. An exit describes the worker session. Check the item for its completion status.
+For supervised lanes, `ddflow spawn status <lane> --result` gives the exit details.
+
+When the control session can receive a live wake, use that path and check the session-mail
+receipt. A queued receipt means the message is waiting. On surfaces without live delivery,
+the controller can read the reports on its next interaction in the brief, MCP notes or
+session inbox. `ddflow changes` (MCP `ddflow_changes`) is the explicit fallback, including
+for reports that did not fit in a note. With automatic change injection disabled, run
+`ddflow changes` before launching to initialize the reader and again to read its reports.
+The adopted `delegate` prompt tells the controller
+which milestones to relay in the operator chat and which routine updates to batch.
+
 **A refused call says so first.** Over MCP a tool that did not do what was asked — a claim
 refused for an overlap (exit 3), or any call whose result would otherwise be its success
 shape in nulls — returns a JSON body whose first key is
@@ -219,7 +233,7 @@ claim, heartbeat, gates, complete, merge, status, show, recall, bugs, lessons, d
 sessions, identify, task add/update, wait, review, help, pr sync, similar, setup), `standard`
 is 66 KB (core plus the commonly used rest), `all` is every tool except the rarely used
 ones (the knob `[mcp].rare_tools`: hooks, metrics, perf, vigil, digest, dispatch, restart,
-kill, bug_duplicate, paths, archdeps, constellation, watch, render, correct, spawn, checkpoint, submodules, handoff, the tail the daily loop never reaches; measured as one
+kill, bug_duplicate, paths, archdeps, constellation, watch, render, correct, spawn, checkpoint, submodules, handoff, scan, the tail the daily loop never reaches; measured as one
 MCP call of 5,826 in the Claude Code transcripts of this repository), and `full` is every tool,
 those included. The same set keeps the OPTIONAL arguments of those tools out of their family's
 union schema (a family action still takes them, and the tool's own `--help` lists them), which holds the lean `tools/list`
@@ -246,6 +260,12 @@ paragraph so the client can decode it again helps nobody. But `decision add` ret
 JSON while `task add` returned prose for no reason either could state. Each prose tool
 now carries its justification as the `prose_reason` of its declaration in
 `ddflow/surfaces/exemptions.py`.
+
+## Local session messaging
+
+[Local session and lane messages](../ddflow/session-messaging.md) explains how
+to address a live controller or worker, pick up a fenced notice, and acknowledge
+its receipt from the CLI or MCP.
 
 ## Command reference
 

@@ -11,6 +11,8 @@ from test_spawn_plan import _inputs, _spec
 from ddflow.config_sections.spawn import SpawnConfig
 from ddflow.services.spawn import facts as F
 from ddflow.services.spawn import plan as P
+from ddflow.services.swarm import lanehooks as LH
+from ddflow.services.swarm import lanehooks_plugin as PL
 
 # --- AA-spawn-plan-fixes: placeholders, the real run availability, the run route, the cwd -------
 
@@ -192,6 +194,11 @@ def test_api_offers_run_for_an_approved_template(repo, monkeypatch):
         "approval.granted", t.subject,
         {"subject": t.subject, "digest": t.digest(), "human": True, "user": "op", "host": "h",
          "token_hash": "", "note": ""},
+    )  # fmt: skip
+    EventLog(repo, "operator").append(
+        "approval.granted", LH.consent_subject(t.harness),
+        {"subject": LH.consent_subject(t.harness), "digest": PL.digest(), "human": True,
+         "user": "op", "host": "h", "token_hash": "", "note": ""},
     )  # fmt: skip
     from ddflow.infra import paths
 

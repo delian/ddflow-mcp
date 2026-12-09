@@ -163,7 +163,6 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.api.operations",
         "ddflow.api.reporting.digest",
         "ddflow.api.reporting.overview",
-        "ddflow.api.reporting.recovery",
         "ddflow.api.reporting.recovery_notes",
         "ddflow.api.reporting.views",
         "ddflow.api.reporting.vigil",
@@ -238,7 +237,6 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.services.identity",
         "ddflow.services.importer._plan",
         "ddflow.services.install_info",
-        "ddflow.services.jobs",
         "ddflow.services.lane_headless",
         "ddflow.services.lanerelease",
         "ddflow.services.lanes.capacity",
@@ -376,6 +374,14 @@ def test_ratchet_violations_match_baseline():
         f"grew (NEW importer outside its declared home)={grew}; "
         f"shrank (lower the baseline by removing)={removed}"
     )
+
+
+def test_fsio_beneath_is_a_clock_env_home_not_a_violation():
+    """B113834592e: its public fd operations are a port home, without hiding the import."""
+    clock_env = _families(A.scan(ROOT))["clock-env"]
+    assert "ddflow.adapters.fsio_beneath" in clock_env.home
+    assert "ddflow.adapters.fsio_beneath" in clock_env.importers
+    assert "ddflow.adapters.fsio_beneath" not in clock_env.violations
 
 
 def test_ratchet_reports_every_family_at_once():

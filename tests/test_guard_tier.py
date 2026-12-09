@@ -223,3 +223,42 @@ def test_the_declared_tier_is_under_its_budget_or_names_what_to_move():
     assert spent <= got.budget_s, GD.move_advice(got)
     # a declared guard no run timed yet is named, never counted as free
     assert set(got.unmeasured) <= declared
+
+
+# ---- the dearest guards stay cheap (Bae3366fc63) --------------------------------------------
+
+
+def test_the_flag_parity_guard_starts_no_process_per_command(monkeypatch):
+    """One interpreter per command was 330 serial s of the tier: the help is read in process."""
+    import test_mcp_parity as parity
+
+    def no_process(*args, **kwargs):
+        raise AssertionError(f"the flag ratchet started a process: {args[0]}")
+
+    monkeypatch.setattr(subprocess, "Popen", no_process)
+    assert {"--title", "--globs", "--needs"} <= parity._cli_flags(["task", "add"])
+
+
+def test_the_wire_guard_builds_its_repository_once_and_copies_it(tmp_path, monkeypatch):
+    """Eight CLI starts of the same setup per wire case were most of the tier's cost."""
+    import test_api_layer_wire as wire
+
+    built: list[tuple[str, ...]] = []
+
+    def run(repo, *argv, **kwargs):
+        built.append(argv)
+        (repo / ".ddflow").mkdir(exist_ok=True)
+        (repo / ".ddflow" / f"step{len(built)}").write_text(argv[0], encoding="utf-8")
+        return 0, "", ""
+
+    monkeypatch.setattr(wire, "run_cli", run)
+    template = tmp_path / "template"
+    first, second = tmp_path / "a" / "proj", tmp_path / "b" / "proj"
+    for repo in (first, second):
+        repo.mkdir(parents=True)
+        wire._seeded_repo(repo, template)
+    steps = len(built)
+    assert steps and ("init",) == built[0], built
+    assert sum(1 for argv in built if argv == ("init",)) == 1, "the second case seeded again"
+    names = sorted(p.name for p in (second / ".ddflow").iterdir())
+    assert names == sorted(p.name for p in (first / ".ddflow").iterdir()) and len(names) == steps

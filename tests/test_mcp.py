@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
-from ddflow.surfaces.mcp import TOOLS, _schema, serve
+from ddflow.surfaces.mcp import TOOLS, Server, _schema, serve
 
 
 @pytest.fixture
@@ -96,6 +96,90 @@ def test_a_tool_call_returns_the_cli_result(proj):
     res = r[0]["result"]
     assert res["isError"] is False
     assert json.loads(res["content"][0]["text"])["ready"][0]["id"] == "P1.T1"
+
+
+def test_callable_payload_keeps_result_only_fields(proj, monkeypatch):
+    from ddflow.core import outcome as O
+
+    def fake_invoke(self, spec, args, agent, *a, **k):
+        return O.ok(
+            "phase.completed",
+            id="P1",
+            evidence="all settled",
+            tasks=2,
+            done=1,
+            abandoned=1,
+            release="line-A",
+        )
+
+    monkeypatch.setattr(Server, "_invoke", fake_invoke)
+    reply = Server(proj).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_phase_complete",
+                "arguments": {"id": "P1"},
+            },
+        }
+    )["result"]
+    body = json.loads(reply["content"][0]["text"])
+    assert body["id"] == "P1"
+    assert body["evidence"] == "all settled"
+    assert body["tasks"] == 2
+    assert body["done"] == 1
+    assert body["abandoned"] == 1
+    assert body["release"] == "line-A"
+
+
+def test_callable_payload_receives_bound_args_over_result_data_aliases(proj, monkeypatch):
+    """MCP selects once from the call's bound args plus Outcome-only aliases.
+
+    A request-sensitive selector needs the validated arguments (and those win a same-name
+    result field); a result-sensitive one still sees optional response fields. Selection
+    cannot rewrite result content. Neither side justifies invoking declared code twice,
+    and invocation gets the original args.
+    """
+    from ddflow.core import outcome as O
+
+    selections = []
+
+    def payload(values):
+        assert type(values) is dict
+        selections.append(values)
+        return ("id", "release")
+
+    monkeypatch.setitem(
+        TOOLS,
+        "ddflow_phase_complete",
+        {**TOOLS["ddflow_phase_complete"], "payload": payload},
+    )
+    invocations = []
+
+    def fake_invoke(self, spec, args, agent, *a, **k):
+        invocations.append(args)
+        return O.ok("phase.completed", id="outcome-id", release="line-A")
+
+    monkeypatch.setattr(Server, "_invoke", fake_invoke)
+    reply = Server(proj).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_phase_complete",
+                "arguments": {"id": "request-id"},
+            },
+        }
+    )["result"]
+    body = json.loads(reply["content"][0]["text"])
+    assert invocations == [{"id": "request-id"}]
+    assert len(selections) == 1
+    assert selections[0]["id"] == "request-id"
+    assert selections[0]["release"] == "line-A"
+    assert body["id"] == "outcome-id"  # args select the shape, never rewrite result data
+    assert body["release"] == "line-A"
 
 
 def test_nothing_to_do_is_a_result_not_an_error(proj):

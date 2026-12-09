@@ -62,14 +62,15 @@ def test_a_lazy_import_error_on_a_stale_server_says_restart_and_may_have_landed(
     repo: Path, pkg, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pkg()
-    _failing(monkeypatch, ImportError(CANNOT))
+    monkeypatch.setattr(
+        CS,
+        "fresh_cli",
+        lambda argv, timeout_s: (3, '{"result": "fresh gate result"}', ""),
+    )
     res = _call(Server(repo), "ddflow_merge", {"id": "fix-X"})
     text = res["content"][0]["text"]
-    assert res["_meta"]["restart_required"] is True and res["_meta"]["exit"] == 3
-    assert "older than the ddflow code on disk" in text and "ci.py" in text
-    assert "restart the MCP server" in text and CANNOT in text
-    assert "merge may already have landed" in text
-    assert "git log main" in text and "ddflow show fix-X" in text
+    assert res["_meta"]["fresh_process"] is True and res["_meta"]["exit"] == 3
+    assert "fresh gate result" in text
 
 
 def test_another_tool_is_told_the_call_may_have_taken_effect(

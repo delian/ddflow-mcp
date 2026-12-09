@@ -118,6 +118,15 @@ class Headless:
     #: `-p <text>`: its positional word is a subcommand); absent = the text is a positional word.
     #: A launched lane keeps stdin or ``file_flag``.
     prompt_flag: str = ""
+    #: The variables the agent reads its API KEY from (codex CODEX_API_KEY, gemini GEMINI_API_KEY):
+    #: a route lane hands the key under these names ONLY, by name (read live at launch, never
+    #: written); absent = the key keeps the route's own variable name.
+    key_env: tuple[str, ...] = ()
+    #: The variable that carries the route's endpoint URL to the agent (qwen OPENAI_BASE_URL);
+    #: one of base_url_flag, base_url_env or a {base_url} [mcp].config_route must carry it.
+    base_url_env: str = ""
+    #: Fixed, NON-secret values a route lane sets (copilot COPILOT_PROVIDER_TYPE = openai).
+    lane_env: dict[str, str] = field(default_factory=dict)
     exit_codes: dict[str, str] = field(default_factory=dict)  #: code -> meaning
 
 
@@ -323,6 +332,37 @@ def _check_headless_table(name: str, table: dict, where: str) -> None:
         val = table.get(key)
         if val not in (None, "") and not (isinstance(val, str) and _FLAG.fullmatch(val)):
             raise DescriptorError(f"{where}: headless.{key} must be one flag word such as --dir")
+    _check_route_env(table, where)
+
+
+#: An environment variable name a descriptor may route a value into.
+_ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
+#: Names a route lane never sets from a descriptor: the launcher owns them.
+ROUTE_ENV_RESERVED = frozenset(
+    {"HOME", "PATH", "PWD", "TMPDIR", "USER", "SHELL", "LD_PRELOAD", "DDFLOW_AGENT"}
+)
+
+
+def _check_route_env(table: dict, where: str) -> None:
+    """key_env, base_url_env and lane_env name plain upper-case variables the launcher does not own."""
+    key_env = table.get("key_env") or []
+    if not isinstance(key_env, (list, tuple)):
+        raise DescriptorError(f"{where}: headless.key_env must be a list of variable names")
+    names = list(key_env)
+    if table.get("base_url_env"):
+        names.append(table["base_url_env"])
+    lane_env = table.get("lane_env") or {}
+    if not isinstance(lane_env, dict) or not all(isinstance(v, str) for v in lane_env.values()):
+        raise DescriptorError(f"{where}: headless.lane_env must map variable names to strings")
+    names += list(lane_env)
+    for n in names:
+        if not isinstance(n, str) or not _ENV_NAME.fullmatch(n) or n in ROUTE_ENV_RESERVED:
+            raise DescriptorError(
+                f"{where}: headless.key_env, base_url_env and lane_env take upper-case variable "
+                f"names other than {sorted(ROUTE_ENV_RESERVED)}; got {n!r}"
+            )
+    if len(names) != len(set(names)):
+        raise DescriptorError(f"{where}: headless.key_env, base_url_env and lane_env repeat a name")
 
 
 def _check_none_and_continuation_table(name: str, table: dict, keys: set, where: str) -> None:
@@ -382,7 +422,7 @@ def _validate_test(sec: Reserved, where: str) -> None:
 #: section documented absent.
 SPAWN_TRI = frozenset({"yes", "no", "unknown"})
 SPAWN_NATIVE_TRI = ("blocking", "background", "steer", "resume", "abort")
-SPAWN_NATIVE_TEXT = ("tool", "result", "isolation", "model_param", "effort_param")
+SPAWN_NATIVE_TEXT = ("tool", "result", "isolation", "model_param", "effort_param", "background_arg")
 SPAWN_PROCESS_TEXT = ("launch", "session", "continue_flag", "steer", "abort", "server")
 SPAWN_MANUAL_TEXT = ("open",)
 #: Every key a descriptor may write in `[spawn]`, with the kind of its value.

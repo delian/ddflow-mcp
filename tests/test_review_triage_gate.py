@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import stat
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
 import ddflow.api.review as api
+from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
 
 OK, FAIL = 0, 1
@@ -66,7 +68,16 @@ def _triaged(repo: Path) -> list:
 
 def _cli(repo, *extra):
     return run_cli(
-        repo, "review", "triage", "T1", "--finding", "1", "--refuted", "--probe", "ran it", *extra
+        repo,
+        "review",
+        "triage",
+        "T1",
+        "--finding",
+        "1",
+        "--refuted",
+        "--probe",
+        "`pytest -k probe`: ran it",
+        *extra,
     )
 
 
@@ -75,7 +86,7 @@ def test_omitted_gate_is_refused_when_two_gates_have_findings(repo, tmp_path):
     code, _out, err = _cli(repo)
     assert code == FAIL and "critic" in err and "rubber_duck" in err and "--gate" in err, err
     assert _triaged(repo) == []
-    out = api.triage(repo, "T1", finding=1, verdict="refuted", probe="ran it")
+    out = api.triage(repo, "T1", finding=1, verdict="refuted", probe="`pytest -k probe`: ran it")
     assert out.exit == FAIL and "rubber_duck" in out.reason and "critic" in out.reason
     assert _triaged(repo) == []
 
@@ -102,7 +113,7 @@ def test_mcp_omitted_gate_is_refused_with_two_gates(repo, tmp_path):
     from ddflow.surfaces.mcp import Server
 
     _setup(repo, tmp_path)
-    args = {"id": "T1", "finding": 1, "verdict": "refuted", "probe": "ran it"}
+    args = {"id": "T1", "finding": 1, "verdict": "refuted", "probe": "`pytest -k one`: ran it"}
     call = {"name": "ddflow_review_triage", "arguments": args}
     reply = Server(repo).handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call})
     assert reply["result"].get("isError") and "per gate" in str(reply), reply
@@ -119,7 +130,7 @@ def test_a_gate_with_undigested_findings_still_counts_as_having_findings(repo, t
     ev = dict(st.gates["rubber_duck"].evidence)
     ev["chunk_findings"] = [{"severity": "LOW", "title": "old"}]  # no digest
     log.append("gate.failed", "T1", {"gate": "rubber_duck", "evidence": ev})
-    out = api.triage(repo, "T1", finding=1, verdict="refuted", probe="ran it")
+    out = api.triage(repo, "T1", finding=1, verdict="refuted", probe="`pytest -k probe`: ran it")
     assert out.exit == FAIL and "critic" in out.reason and "rubber_duck" in out.reason
     assert _triaged(repo) == []
 
@@ -127,7 +138,7 @@ def test_a_gate_with_undigested_findings_still_counts_as_having_findings(repo, t
 def test_omitted_gate_with_no_findings_anywhere_is_refused_without_naming_a_default(repo, tmp_path):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "*.py")
-    out = api.triage(repo, "T1", finding=1, verdict="refuted", probe="ran it")
+    out = api.triage(repo, "T1", finding=1, verdict="refuted", probe="`pytest -k probe`: ran it")
     assert out.exit == FAIL and "any gate" in out.reason and "critic" not in out.reason
 
 
@@ -142,8 +153,30 @@ def test_review_outcome_does_not_depend_on_git_activity_outside_the_repo(
     ticks = iter(range(1_000_000))
     real = engine.git_state
 
+    # The reviewer's own frozen snapshot of the repo is where a command reviewer runs and is
+    # watched, so it belongs to the review's tree. Record exactly the scratch trees this
+    # review makes rather than guess at their names.
+    snapshots: set[Path] = set()
+    real_scratch = W.scratch_tree
+
+    @contextmanager
+    def scratch_tree(root, ref, **kwargs):
+        with real_scratch(root, ref, **kwargs) as scratch:
+            # only a review snapshot (the reviewer's `ddflow-review-` prefix) OF the repo
+            # under review is the review's tree
+            if (
+                scratch.path is not None
+                and kwargs.get("prefix") == "ddflow-review-"
+                and Path(root).resolve() == repo.resolve()
+            ):
+                snapshots.add(Path(scratch.path).resolve())
+            yield scratch
+
+    monkeypatch.setattr(W, "scratch_tree", scratch_tree)
+
     def state(where):
-        if Path(where).resolve() == repo.resolve():
+        here = Path(where).resolve()
+        if here == repo.resolve() or any(s in (here, *here.parents) for s in snapshots):
             return real(where)
         return {"head": str(next(ticks))}  # any other checkout: a new state on every look
 

@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "spawn.brief_max_age_s"
+new = '604800'
+why = "Seconds a plan brief is kept after it was last written. (XA-spawn-prune)"
+effect = "Additive: each plan that writes a brief removes the briefs older than this."
+impact = "additive"

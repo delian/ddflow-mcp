@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "spawn.list_rows"
+new = '20'
+why = "Most lanes spawn status with no lane lists. (XA-spawn-prune)"
+effect = "Additive: bounds the new no-lane spawn status listing."
+impact = "additive"

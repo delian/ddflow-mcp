@@ -21,6 +21,8 @@ from typing import Any
 from ...core.digest import content_digest
 from .. import approval
 from ..approvals.canon import Canon
+from ..swarm import lanehooks as LH
+from ..swarm import projectplugin as PP
 from . import auth as AU
 from . import prepare
 
@@ -116,9 +118,20 @@ def problems(t: Template, root: Path | None = None) -> list[str]:
         out.append(f"auth must be one of {list(AU.AUTH_MODES)}")
     if t.name and ("/" in t.name or any(c.isspace() for c in t.name)):
         out.append("name must not contain whitespace or a slash")
-    if (t.name or "").startswith((AU.GRANT_NAME, AU.REVOKE_NAME)):
+    if (t.name or "").startswith(
+        (
+            AU.GRANT_NAME,
+            AU.REVOKE_NAME,
+            LH.GRANT_NAME,
+            LH.REVOKE_NAME,
+            PP.GRANT_NAME,
+            PP.REVOKE_NAME,
+        )
+    ):
         out.append(
-            f"name must not start with {AU.GRANT_NAME!r} or {AU.REVOKE_NAME!r} (reserved for login consents)"
+            "name must not start with auth:, revoke-auth:, plugin:, revoke-plugin:, "
+            "project-plugin: or revoke-project-plugin: "
+            "(reserved for person consent routes)"
         )
     out += _harness_problems(t, root)
     if t.min_hooks not in HOOK_LEVELS:

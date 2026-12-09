@@ -7,12 +7,15 @@ transaction body, and the idle-lease breaking that runs before it.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 from ...config import Config
 from ...core import clock, schedule
 from ...core import globspec as GS
+from ...core.complexity import configured_model, estimate
 from ...core.model import DONE, Item, Lease, State
+from ...core.plain import plain
 from ...core.schedule import capacities, plan_blocker, resource_shortfall
 from ...core.schedule import plan as _plan
 from ...infra.log import EventLog
@@ -20,6 +23,7 @@ from .. import identity as _ID
 from .. import leasebreak as LB
 from .. import leases as _leases
 from .. import parking as PK
+from ..lanes import owner as OW
 from .common import _clone_field, _fold, clash_report, glob_clash, glob_clashes, optimistic_clashes
 from .model import LeaseError, Offer
 from .remote import _remote_drop, _remote_renew, _remote_take
@@ -48,7 +52,29 @@ def _record_claimed_globs(
         log.append(f"{it.family}.updated", it.id, fields)
 
 
-def _renew_in_place(
+def _claiming_session(cfg: Config) -> str:
+    """The caller's session for EVERY new lease; empty is a sessionless claim.
+
+    record_on_claim controls only the legacy lane.owned name record, not this lease fact.
+    """
+    return getattr(OW.current_instance(cfg), "session", "")
+
+
+def _session_data(session: str | None) -> dict[str, str]:
+    """The optional event field; an explicit empty string survives when it IS the claimant."""
+    return {} if session is None else {"session": session}
+
+
+def _planning_snapshot(cfg: Config, item: Item, globs: list[str]) -> dict[str, Any]:
+    """Measure the task's effective write scope once for this lease window."""
+    if not item.is_work:
+        return {}
+    scoped = replace(item, globs=globs) if item.globs != globs else item
+    measurement = estimate(scoped, model=configured_model(cfg.metrics.estimate_model))
+    return {} if measurement is None else {"complexity_estimate": plain(measurement)}
+
+
+def _renew_in_place(  # noqa: PLR0913, PLR0917 -- lease attachments plus the claimant
     log: EventLog,
     existing: Lease,
     item_id: str,
@@ -59,6 +85,8 @@ def _renew_in_place(
     globs: list[str] | None,
     note: str,
     resources: list[str] | None = None,
+    session: str | None = None,
+    optimistic: list[str] | None = None,
 ) -> Lease:
     """Re-acquire by the current holder: a renewal that CARRIES THROUGH attachments.
 
@@ -67,7 +95,14 @@ def _renew_in_place(
     no worktree — and crash recovery then reported "nothing to salvage" over a tree
     full of uncommitted work.
     """
-    upd: dict[str, object] = {"at": now, "holder": holder}
+    # A re-claim moves the lease to THIS caller, empty included. Plain heartbeats use another
+    # writer and omit the field, so they cannot clear the claimant.
+    upd: dict[str, object] = {
+        "at": now,
+        "holder": holder,
+        "event": existing.event,  # target THIS claim window, not whichever one is now displayed
+        **_session_data(session),
+    }
     if worktree:
         upd["worktree"] = worktree
     if branch:
@@ -80,14 +115,20 @@ def _renew_in_place(
         # Carried like globs. Dropped, a re-claim with `--resources gpu:8` exited 0
         # while the lease kept its old reservation (roborev 828).
         upd["resources"] = list(resources)
+    if optimistic:
+        optimistic = list(dict.fromkeys([*existing.optimistic, *optimistic]))
+        upd["optimistic"] = optimistic
     log.append("lease.renewed", item_id, upd)
     existing.renewed_at = now
+    existing.session = session
     existing.worktree = worktree or existing.worktree
     existing.branch = branch or existing.branch
     if globs is not None:
         existing.globs = list(globs)
     if resources is not None:
         existing.resources = list(resources)
+    if optimistic:
+        existing.optimistic = optimistic
     return existing
 
 
@@ -154,6 +195,48 @@ def _tell(granted: Callable[[], None] | None) -> None:
         granted()
 
 
+def _reclaim_optimistic(
+    log: EventLog,
+    cfg: Config,
+    state: State,
+    it: Item,
+    existing: Lease,
+    globs: list[str] | None,
+    now: float,
+    force: bool,
+) -> list[str]:
+    """Admit added globs, returning only those granted by the optimistic merge probe."""
+    if globs is None or cfg.locks.acquire == "lazy":
+        return []
+    added = [glob for glob in globs if glob not in existing.globs]
+    if not added:
+        return []
+    clashes = glob_clashes(state, cfg, it, existing.holder, added, now)
+    optimistic: list[str] = []
+    if clashes and not force:
+        clashes, optimistic = optimistic_clashes(log, cfg, state, it, existing.holder, clashes)
+    if clashes:
+        named, _ids = clash_report(clashes, now=now)
+        raise LeaseError(
+            f"{it.id} cannot widen its live lease: {named}",
+            holder=clashes[0][1].holder,
+            item=it.id,
+        )
+    return optimistic
+
+
+def _problem(
+    globs: list[str] | None, resources: list[str] | None, admit: Callable[[], str] | None
+) -> str:
+    """Why the request cannot be granted whatever the queue says ("" when it can): a malformed
+    glob or resource, or the caller's own ``admit`` answer."""
+    return (
+        GS.problem(globs or [])
+        or (schedule.problem(resources) if resources else "")
+        or (admit() if admit is not None else "")
+    )
+
+
 def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller's offer
     log: EventLog,
     cfg: Config,
@@ -172,6 +255,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
     activity: LB.Activity | None = None,
     broke: list[dict[str, Any]] | None = None,
     granted: Callable[[], None] | None = None,
+    admit: Callable[[], str] | None = None,
 ) -> Lease:
     """Claim an item. Raises ``LeaseError`` (never steals) if someone live holds it. A refusal
     names what the caller could take instead: ``offer`` says (the API hands in the offer
@@ -187,7 +271,13 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
     renewed), still under that hold of the lock: what must be recorded WITH the lease and
     never without it (the claiming control session, Bd7bb244b65) is appended there, so no
     writer and no decision made under the lock comes between the two. Not called on a refusal.
+
+    ``admit`` is asked under the same hold, BEFORE anything is written: a non-empty answer refuses
+    the claim with that text (a decision the caller took from an earlier snapshot, such as who
+    owns the lane's name, is made again against the log as it is now,
+    CM-live-owner-claim-guard).
     """
+    session = _claiming_session(cfg)
     holder = holder or log.agent_id
     now = _leases.time.time()
     pre = _leases._prejudge(log, cfg, item_id, holder, globs, now, break_lease, activity)
@@ -197,7 +287,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
             raise LeaseError(f"no such item {item_id!r}", item=item_id)
         if it.removed:
             raise LeaseError(f"{item_id} was removed", item=item_id)
-        bad = GS.problem(globs or []) or (schedule.problem(resources) if resources else "")
+        bad = _problem(globs, resources, admit)
         if bad:
             raise LeaseError(f"{item_id}: {bad}", item=item_id)
         if it.state == DONE and not force:
@@ -221,9 +311,21 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
         take_over = _take_over(item_id, agent)
         if existing and existing.live(now, cfg.lease.grace_s):
             if existing.holder == holder:
+                optimistic = _reclaim_optimistic(log, cfg, state, it, existing, globs, now, force)
                 _record_claimed_globs(log, it, globs, resources)
                 renewed = _renew_in_place(
-                    log, existing, item_id, holder, now, worktree, branch, globs, note, resources
+                    log,
+                    existing,
+                    item_id,
+                    holder,
+                    now,
+                    worktree,
+                    branch,
+                    globs,
+                    note,
+                    resources,
+                    session,
+                    optimistic=optimistic,
                 )
                 _tell(granted)
                 return renewed
@@ -366,6 +468,25 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
                     alternatives=_alts(offer, state, cfg, item_id, holder, now),
                 )
 
+        # The answer is built BEFORE anything is written: whatever stops it being built (a
+        # long-lived server holding an older `Lease` than this module) must leave no lease
+        # behind a call that then reports failure (Bstale-claim-half-write).
+        planning = _planning_snapshot(cfg, it, mine)
+        lease = Lease(
+            holder=holder,
+            acquired_at=now,
+            renewed_at=now,
+            ttl_s=cfg.lease.ttl_s,
+            session=session,
+            worktree=worktree,
+            branch=branch,
+            globs=mine,
+            note=note,
+            resources=wants,
+            optimistic=optimistic,
+            mode="lazy" if lazy else "declared",
+            **planning,
+        )
         _record_claimed_globs(log, it, globs, resources)
         log.append(
             "lease.acquired",
@@ -380,26 +501,16 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
                 "note": note,
                 "kind": it.kind,
                 "resources": wants,
+                **_session_data(session),
                 "optimistic": optimistic,
                 "mode": "lazy" if lazy else "declared",
+                **planning,
                 **_clone_field(log, holder),
             },
         )
         PK.note_reclaimed(log, state, item_id, holder)
         _tell(granted)
-        return Lease(
-            holder=holder,
-            acquired_at=now,
-            renewed_at=now,
-            ttl_s=cfg.lease.ttl_s,
-            worktree=worktree,
-            branch=branch,
-            globs=mine,
-            note=note,
-            resources=wants,
-            optimistic=optimistic,
-            mode="lazy" if lazy else "declared",
-        )
+        return lease
 
 
 def _prejudge(

@@ -13,23 +13,31 @@ from __future__ import annotations
 import shlex
 import signal
 import sys
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ..adapters import proc as _proc
 from ..adapters.clock import DEFAULT as CLOCK
-from ..core import clock
+from ..core import naming
 from ..core import outcome as O
+from ..infra import hostinfo as H
 from ..services import hookdoors as HD
 from ..services import modelreg
 from ..services import workdir as WD
 from ..services.lanes import capacity as CAP
+from ..services.lanes import ended as EN
 from ..services.lanes import endpoint as E
 from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
+from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
+from ..services.spawn import plan as P
+from ..services.spawn import resume as RSM
 from ..services.spawn import run as R
 from ..services.spawn import stop as ST
+from ..services.swarm import lanehooks as LH
 from ._base import _load
 from .briefing import agent_brief
 from .jobs import job_detach
@@ -56,7 +64,9 @@ def _route_facts(repo: Path, cfg: Any, t: T.Template) -> tuple[str, tuple[str, .
     if not isinstance(ep, E.Endpoint):
         return "", (), str(getattr(ep, "detail", "") or "the route cannot be read")
     key = ep.api_key_env if ep.api_key_env and not E.resolve_key(ep) else ""
-    pools = LN.resolved_pools(cat, t.route, t.model, cfg.lanes.endpoint_slots)
+    pools = LN.resolved_pools(
+        cat, t.route, t.model, cfg.lanes.endpoint_slots, cfg.lanes.external_consumers
+    )
     heads = CAP.view(pools, CAP.busy_counts(pools)) if pools else ()
     return key, tuple(CAP.refusals(heads)), ""
 
@@ -77,12 +87,99 @@ def _refused(refs: list[R.Refusal], **extra: Any) -> O.Outcome:
     return O.refused("spawn", why, refused=[r.to_dict() for r in refs], text=text, **extra)
 
 
+class IdentityRegistryError(OSError):
+    """Lane identity storage could not be checked or written."""
+
+
+def taken_names(repo: Path, log: Any, st: Any) -> tuple[str, ...]:
+    """Every identity a fresh worker must avoid, whatever launch route wrote it.
+
+    Shard stems retain their recorded spelling, including case. ``core.naming`` folds the
+    complete set, so legacy upper-case shards, lease holders and supervised registry entries
+    are collisions on case-insensitive filesystems too.
+    """
+    holders = tuple(it.lease.holder for it in st.items.values() if it.lease and it.lease.holder)
+    try:
+        registry = REG.identity_names(repo)
+    except OSError as exc:
+        raise IdentityRegistryError(f"the lane registry could not be read: {exc}") from exc
+    return (*(p.stem for p in log.shards()), *holders, *registry)
+
+
+def current_name(st: Any, item: str, agent: str) -> str:
+    """The recorded identity when this exact agent resumes its own item, else a fresh launch."""
+    it = st.items.get(item) if item else None
+    lease = it.lease if it is not None else None
+    return lease.holder if lease is not None and lease.holder == agent else ""
+
+
+def reserve_plan_name(repo: Path, cfg: Any, lane: str) -> None:
+    """Reserve the name before returning a process or native plan that the caller may run."""
+    try:
+        REG.reserve_name(
+            repo, lane, now=CLOCK.wall(), max_age_s=cfg.spawn.brief_max_age_s,
+            timeout_s=cfg.lease.acquire_timeout_s,
+        )  # fmt: skip
+    except FileExistsError:
+        raise
+    except OSError as exc:
+        raise IdentityRegistryError(f"the launch identity could not be reserved: {exc}") from exc
+
+
+def _reserve(
+    repo: Path,
+    cfg: Any,
+    t: T.Template,
+    item: str,
+    caller: str,
+    depth: int,
+    log: Any,
+    st: Any,
+) -> REG.Entry:
+    """Atomically allocate lane identity before a claim can become stranded by a race."""
+    reserved: list[REG.Entry] = []
+    here = repo.resolve()
+
+    def reserve(lane: str) -> None:
+        entry = REG.Entry(
+            lane=lane, repo=str(here), item=item, template=t.name, digest=t.digest(), master=caller, harness=t.harness,
+            holder=lane, depth=depth + 1, worktree="", home=str(here / REG.DIR / lane),
+            log=str(here / REG.DIR / f"{lane}.log"), budget_usd=t.budget_usd, route=t.route,
+            started_at=CLOCK.wall(),
+        )  # fmt: skip
+        REG.reserve_name(
+            repo, lane, now=CLOCK.wall(), max_age_s=cfg.spawn.brief_max_age_s,
+            timeout_s=cfg.lease.acquire_timeout_s, entry=entry,
+        )  # fmt: skip
+        reserved.append(entry)
+
+    naming.generate(
+        cfg.naming,
+        role=t.name,
+        family=getattr(t, "harness", "") or getattr(t, "family", ""),
+        hostname=H.hostname(),
+        taken=taken_names(repo, log, st),
+        reserve=reserve,
+    )
+    return reserved[0]
+
+
+def _discard_reservation(repo: Path, lane: str) -> None:
+    """Remove this launch's unused allocation; it never had a supervisor or worker."""
+    try:
+        REG.clear_stop(repo, lane)
+        REG.path(repo, lane).unlink(missing_ok=True)
+    except OSError:
+        pass  # the failed starting entry remains visible and expires from the live caps
+
+
 def _inputs(
     repo: Path, cfg: Any, st: Any, *, template: str, item: str, caller: str, depth: int
 ) -> tuple[R.Inputs, T.Template | None]:
     """Every fact the refusals judge, read once, and the template it judged (the one to start)."""
     now = CLOCK.wall()
-    live = [e for e in REG.entries(repo) if REG.live(e, now)]
+    kept = REG.entries(repo)
+    live = [e for e in kept if REG.live(e, now)]
     templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
     t = templates.get(template)
     cap = cfg.swarm.launch_max_budget_usd
@@ -93,6 +190,7 @@ def _inputs(
     if t and bad_route:
         problems.append(f"route {t.route!r}: {bad_route}")
     it = st.items.get(item)
+    plugin_missing = LH.missing_consent(t.harness, st) if t else None
     inp = R.Inputs(
         spawn=cfg.spawn,
         kill_file=cfg.spawn.kill_file,
@@ -107,16 +205,21 @@ def _inputs(
         caller=caller,
         caller_depth=_depth_of(caller, depth, live),
         live=tuple(live),
+        started=tuple(kept),
         key_missing=key,
         endpoint_refusals=slots,
+        plugin_reason=plugin_missing.how if plugin_missing else "",
+        plugin_digest=plugin_missing.digest if plugin_missing else "",
+        plugin_harness=t.harness if plugin_missing else "",
     )
     return inp, t
 
 
 def _hear_the_end(repo: Path, caller: str) -> None:
-    """The master's change cursor starts before its lane can end (P-spawn.notify), so the lane's
-    end reaches it through the change feed. Best effort: a cursor that cannot be written only
-    means the master reads ``spawn status`` itself."""
+    """Start the owner's change cursor before the claim can emit the first lane milestone.
+
+    If writing the cursor fails, the owner can still read ``spawn status`` directly.
+    """
     try:
         log, _cfg, _st = _load(repo, caller)
         HD.start_cursor(repo, log, caller)
@@ -139,35 +242,47 @@ def launch_brief(repo: Path, item: str, lane: str, caller: str) -> str:
     return str(written) if written else ""
 
 
-def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.Outcome:
-    """Claim the item for the lane, register it and start its supervisor (nothing was refused)."""
-    lane = f"{t.name}-{clock.run_stamp()}"
+def _start(
+    repo: Path, t: T.Template, item: str, caller: str, depth: int, launcher: Launcher | None = None
+) -> O.Outcome:
+    """Reserve a unique lane, claim the item for it and start its supervisor (``launcher``)."""
+    log, cfg, st = _load(repo, caller)
+    try:
+        entry = _reserve(repo, cfg, t, item, caller, depth, log, st)
+    except naming.NameRefused as exc:
+        retry = f"ddflow spawn --run --template {shlex.quote(t.name)} --item {shlex.quote(item)}"
+        return _refused([R.Refusal(**P.identity_refusal(exc, retry))])
+    except OSError as exc:
+        return O.failed("spawn", f"the lane registry could not allocate an identity: {exc}")
+    _hear_the_end(repo, caller)
+    lane = entry.lane
     got = claim(repo, item, agent=lane, note=f"spawned by {caller}: lane {lane}")
     if got.exit != O.OK:
+        _discard_reservation(repo, lane)
         reason = got.reason or "the claim was refused"
         return O.refused("spawn", f"the claim was refused: {reason}", refused=[], text=reason)
     holder = got.data.get("holder") or lane
     worktree = got.data.get("worktree") or ""
-    here = repo.resolve()
-    entry = REG.Entry(
-        lane=lane, repo=str(here), item=item, template=t.name, digest=t.digest(), master=caller,
-        holder=holder, depth=depth + 1, worktree=worktree, home=str(here / REG.DIR / lane),
-        log=str(here / REG.DIR / f"{lane}.log"), budget_usd=t.budget_usd, route=t.route,
-        started_at=CLOCK.wall(),
-    )  # fmt: skip
-    REG.write(entry, exclusive=True)
-    _hear_the_end(repo, caller)
-    brief_file = launch_brief(repo, item, lane, caller)
-    command = " ".join(shlex.quote(a) for a in (sys.executable, "-m", SUPERVISOR, str(here), lane))
-    job = job_detach(
-        repo, item, command, cwd=str(repo), log_file=entry.log, agent=caller,
-        resume=f"ddflow spawn status {lane}",
-    )  # fmt: skip
-    if job.exit != O.OK:
-        why = f"the supervisor did not start: {job.reason}"
-        REG.update(repo, lane, state=REG.FAILED, detail=why)
-        release(repo, item, note=f"spawn {lane} did not start", agent=lane)
+    entry.holder = holder
+    entry.worktree = worktree
+    entry.started_at = CLOCK.wall()  # claim can be slow; allow the full supervisor startup grace
+    try:
+        REG.write(entry)
+    except OSError as exc:
+        why = f"the claimed lane could not be registered: {exc}"
+        released = release(repo, item, note=f"spawn {lane} was not registered", agent=holder)
+        if released.ok:
+            _discard_reservation(repo, lane)
+        else:
+            why += (
+                f"\nThe lease release for {holder} failed: {released.reason}. "
+                f"Inspect the preserved reservation and run ddflow recover --item {item} --plan."
+            )
         return O.failed("spawn", why)
+    brief_file = launch_brief(repo, item, lane, caller)
+    job = _detach(repo, entry, caller, launcher)
+    if job.exit != O.OK:
+        return job
     pid = int(job.data["pid"])
     # the SUPERVISOR records its own pid and start time (spawn_supervise): the job's pid is its
     # `sh` wrapper, and two writers of one file lose updates, so this verb writes none after the start
@@ -187,8 +302,144 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
     )  # fmt: skip
 
 
-def run(repo: Path, *, template: str, item: str, depth: int = 0, agent: str = "") -> O.Outcome:
-    """Start one worker lane from an approved template, detached; see the module docstring."""
+def supervisor_argv(repo: Path, lane: str) -> list[str]:
+    """The argv of the lane's supervisor: what every launcher runs, whatever holds the process."""
+    return [sys.executable, "-m", SUPERVISOR, str(repo.resolve()), lane]
+
+
+def _detached(repo: Path, entry: REG.Entry, caller: str) -> O.Outcome:
+    """The default launcher: the one detached job launcher (its own session, a log, a job record)."""
+    command = " ".join(shlex.quote(a) for a in supervisor_argv(repo, entry.lane))
+    return job_detach(
+        repo, entry.item, command, cwd=str(repo), log_file=entry.log, agent=caller,
+        resume=f"ddflow spawn status {entry.lane}",
+    )  # fmt: skip
+
+
+#: A launcher starts the supervisor of an admitted, claimed, registered lane and answers an Outcome
+#: whose ``data["pid"]`` is the process it started (a backend such as tmux supplies its own).
+Launcher = Callable[[Path, REG.Entry, str], O.Outcome]
+
+
+def _detach(
+    repo: Path, entry: REG.Entry, caller: str, launcher: Launcher | None = None
+) -> O.Outcome:
+    """Start the lane's supervisor with ``launcher`` (default: the one detached job launcher): its
+    outcome (exit 0, its ``pid``), or a failed Outcome (the entry marked failed, the item released)."""
+    lane, item = entry.lane, entry.item
+    job = (launcher or _detached)(repo, entry, caller)
+    if job.exit != O.OK:
+        why = f"the supervisor did not start: {job.reason}"
+        # Keep STARTING through cleanup: a later resume must not renew a lease this failure releases.
+        release(repo, item, note=f"spawn {lane} did not start", agent=entry.holder or lane)
+        REG.update(repo, lane, state=REG.FAILED, detail=why)
+        if (getattr(job, "data", None) or {}).get(
+            "unavailable"
+        ):  # could not run is not a failure to run: keep the exit 2
+            return O.nothing("spawn", why, unavailable=True)
+        return O.failed("spawn", why)
+    return job
+
+
+def _resume_refusals(
+    repo: Path, cfg: Any, st: Any, e: REG.Entry, ended: Any, caller: str
+) -> tuple[list[R.Refusal], T.Template | None]:
+    """Every reason ``e`` may not be resumed (the resume judgement, then every --run refusal),
+    and the template the resume would start."""
+    inp, t = _inputs(
+        repo, cfg, st, template=e.template, item=e.item, caller=caller, depth=max(0, e.depth - 1)
+    )
+    desc = PR.descriptor(t.harness, repo) if t else None
+    flag = desc.headless.resume_flag if desc is not None and desc.headless is not None else ""
+    refs = RSM.refusals(
+        e.lane, e, ended, live=REG.live(e, CLOCK.wall()), resume_flag=flag,
+        max_resumes=cfg.spawn.max_resumes,
+        worktree_exists=bool(e.worktree) and Path(e.worktree).is_dir(),
+        home_kept=not (desc is not None and desc.mcp is not None and desc.mcp.config_file),
+        harness_now=t.harness if t else "",
+    )  # fmt: skip
+    if refs and refs[0].code == "live":
+        return refs, t
+    refs += R.refusals(inp)
+    if t is None and not refs:
+        refs.append(R.Refusal("no_template", f"no lane template {e.template!r}", "ddflow lanes"))
+    return refs, t
+
+
+def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
+    """``spawn resume <lane> [--task T]``: re-invoke an ended lane's agent session, same identity,
+    worktree and lease, through the same supervisor; refused (nothing started) by the resume
+    judgement (``services.spawn.resume``) and by every ``--run`` refusal."""
+    repo = Path(repo)
+    e = REG.read(repo, lane)
+    if e is None:
+        names = ", ".join(x.lane for x in REG.entries(repo)[-5:]) or "none"
+        return O.failed("spawn.resume", f"no spawned lane {lane!r} (known: {names})")
+    log, cfg, st = _load(repo, agent)
+    ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
+    refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
+    if refs or t is None:
+        return _refused(refs)
+    session = RSM.session_of(ended)
+    changes = {
+        "state": REG.STARTING, "session": session, "task": RSM.prompt(e.item, task),
+        "resumes": e.resumes + 1, "digest": t.digest(), "supervisor_pid": 0, "supervisor_start": "",
+        "lane_pid": 0, "started_at": CLOCK.wall(), "ended_at": 0.0, "detail": f"resuming session {session}",
+    }  # fmt: skip
+    if REG.serialized_size(replace(e, **changes)) > REG.MAX_ENTRY_BYTES - REG.ENTRY_HEADROOM:
+        return _refused(
+            [
+                R.Refusal(
+                    "task_too_large",
+                    f"the resumed registry entry would exceed {REG.MAX_ENTRY_BYTES - REG.ENTRY_HEADROOM} bytes: "
+                    "shorten the continuation task",
+                    f"ddflow spawn resume {lane} --task <shorter continuation>",
+                )
+            ]
+        )
+    # Reserve the transition before claiming: prune cannot remove STARTING, and a failed claim
+    # rolls back only our exact reservation. A removed/changed entry therefore has no side effect.
+    entry = REG.update_if_current(repo, lane, e, **changes)
+    if entry is None:
+        return _refused(
+            [
+                R.Refusal(
+                    "superseded",
+                    f"lane {lane} changed while its resume was being admitted; nothing was started",
+                    f"ddflow spawn status {lane}",
+                )
+            ]
+        )
+    got = claim(repo, e.item, agent=e.holder or lane, note=f"spawn resume {lane} by {log.agent_id}")
+    if got.exit != O.OK:
+        reason = got.reason or "the claim was refused"
+        if REG.update_if_current(repo, lane, entry, **e.to_dict()) is None:
+            reason += "; the registry rollback also changed: inspect spawn status before retrying"
+        return O.refused(
+            "spawn.resume", f"the claim was refused: {reason}", refused=[], text=reason
+        )
+    job = _detach(repo, entry, log.agent_id)
+    if job.exit != O.OK:
+        return job
+    pid = int(job.data["pid"])
+    text = (
+        f"resumed lane {lane} on {e.item} (session {session}, resume {e.resumes + 1}): job pid "
+        f"{pid}, worktree {e.worktree}\n  watch: ddflow spawn wait {lane}"
+    )
+    return O.ok(
+        "spawn.resume", text=text,
+        lane={"id": lane, "pid": pid, "session": session, "item": e.item, "worktree": e.worktree,
+              "holder": e.holder, "resumes": e.resumes + 1, "poll": f"ddflow spawn wait {lane}"},
+    )  # fmt: skip
+
+
+def run(
+    repo: Path, *, template: str, item: str, depth: int = 0, agent: str = "",
+    launcher: Launcher | None = None,
+) -> O.Outcome:  # fmt: skip
+    """Start one worker lane from an approved template, detached; see the module docstring.
+    ``launcher`` is how the supervisor is held (a backend's own: tmux); every refusal, the claim and
+    the registry are the same whatever launcher runs it."""
     repo = Path(repo)
     log, cfg, st = _load(repo, agent)
     inp, t = _inputs(repo, cfg, st, template=template, item=item, caller=log.agent_id, depth=depth)
@@ -196,22 +447,63 @@ def run(repo: Path, *, template: str, item: str, depth: int = 0, agent: str = ""
         return _refused(refs)
     if t is None:  # refusals() names a missing template; this only narrows the type
         return O.failed("spawn", f"no lane template {template!r}")
-    return _start(repo, t, item, log.agent_id, inp.caller_depth)
+    _prune(repo, cfg)
+    return _start(repo, t, item, log.agent_id, inp.caller_depth, launcher)
+
+
+def _prune(repo: Path, cfg: Any) -> None:
+    """XA-spawn-prune: bound the ended lanes' files (spawn.keep_ended) before a new lane adds its
+    own. Best effort: a lane whose files cannot all be removed stays for the next run, and no
+    pruning problem refuses the spawn. (Plan briefs are bounded by age where they are written.)"""
+    try:
+        REG.prune(repo, keep=cfg.spawn.keep_ended, now=CLOCK.wall())
+    except (OSError, ValueError, RuntimeError):
+        return
+
+
+def _shown(e: REG.Entry, alive: bool, now: float) -> str:
+    """The state `spawn status` reports: a live state whose supervisor is gone reads ``gone``."""
+    if e.state in REG.LIVE_STATES and e.supervisor_pid and not alive:
+        return "gone"  # the supervisor died without recording an end
+    if e.state in REG.LIVE_STATES and not e.supervisor_pid and not REG.live(e, now):
+        return "gone"  # never recorded a supervisor within the starting grace: it never started
+    return e.state
+
+
+def _listing(repo: Path, cap: int) -> O.Outcome:
+    """`spawn status` with no lane: the known lanes, newest first, at most ``cap``
+    (`spawn.list_rows`), each in the state `spawn status <lane>` reports."""
+    try:
+        every = sorted(REG.all_entries(repo), key=lambda e: (e.started_at, e.lane), reverse=True)
+    except OSError as exc:
+        return O.failed("spawn.status", f"the lane directory cannot be read: {exc}")
+    now = CLOCK.wall()
+    rows = [
+        {
+            "id": e.lane, "state": _shown(e, REG.supervisor_alive(e), now), "item": e.item,
+            "template": e.template, "master": e.master,
+        }
+        for e in every[: max(0, cap)]
+    ]  # fmt: skip
+    more = len(every) - len(rows)
+    lines = [f"{r['id']}: {r['state']} (item {r['item']}, template {r['template']})" for r in rows]
+    if more > 0:
+        lines.append(f"+{more} older lane(s)")
+    text = "\n".join(lines) or "no spawned lanes"
+    return O.ok("spawn.status", text=text, lane={"lanes": rows, "more": max(0, more)})
 
 
 def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     """What the registry and the lane's events file say about ``lane``; read-only."""
     repo = Path(repo)
+    if not lane:
+        return _listing(repo, _load(repo, agent)[1].spawn.list_rows)
     e = REG.read(repo, lane)
     if e is None:
         names = ", ".join(x.lane for x in REG.entries(repo)[-5:]) or "none"
         return O.failed("spawn.status", f"no spawned lane {lane!r} (known: {names})")
     alive = REG.supervisor_alive(e)
-    state = e.state
-    if state in REG.LIVE_STATES and e.supervisor_pid and not alive:
-        state = "gone"  # the supervisor died without recording an end
-    elif state in REG.LIVE_STATES and not e.supervisor_pid and not REG.live(e, CLOCK.wall()):
-        state = "gone"  # never recorded a supervisor within the starting grace: it never started
+    state = _shown(e, alive, CLOCK.wall())
     events = REG.read_events(repo, lane, TAIL_EVENTS)
     data = {
         **e.to_dict(),
