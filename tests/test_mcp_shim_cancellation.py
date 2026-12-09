@@ -55,7 +55,7 @@ def test_cancel_after_pending_removal_but_before_reply_commit_suppresses_respons
     commit_gate.owner = thread
     try:
         thread.start()
-        assert at_commit.wait()
+        assert at_commit.wait(5)
         shim.cancel({"requestId": 17})
         continue_response.set()
         thread.join(2)
@@ -212,7 +212,7 @@ def test_older_shim_generation_cannot_clear_newer_response_cancel(repo, monkeypa
     commit_gate.owner = thread
     try:
         thread.start()
-        assert at_commit.wait(), "B must be inside its commit gate before A retires"
+        assert at_commit.wait(5), "B must be inside its commit gate before A retires"
         shim.cancel({"requestId": 17})  # cancel B before A's retirement, never afterward
         shim.on_frame(first, {"t": "res", "id": 1, "msg": {"result": {"ok": True}}})
         assert shim.pending == {}  # both terminal responses have released pending ownership

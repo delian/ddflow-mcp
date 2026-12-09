@@ -27,7 +27,10 @@ def write_json(shim: Any, obj: dict[str, Any]) -> None:
         try:
             try:
                 text = json.dumps(obj, separators=(",", ":"), allow_nan=False)
-            except ValueError:  # NaN or Infinity cannot be said in JSON: say that instead
+            except (
+                ValueError,
+                TypeError,
+            ):  # NaN or Infinity cannot be said in JSON: say that instead
                 if "id" not in obj:
                     return  # JSON-RPC forbids answering a notification; drop the bad frame
                 rid = _safe_response_id(obj.get("id"))

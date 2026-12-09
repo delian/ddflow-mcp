@@ -205,3 +205,30 @@ def test_queue_knob_is_one_by_default_and_never_unbounded(repo):
         except ValueError:
             continue
         raise AssertionError(f"queue_maxsize={bad!r} accepted")
+
+
+def test_a_waiting_frame_is_queued_before_a_later_one_may_go_direct():
+    """The wait-or-direct decision and the queueing are one step (no overtake)."""
+    from ddflow.surfaces.mcp_heartbeat import ProgressSender
+
+    gate, in_send = threading.Event(), threading.Event()
+    got = []
+
+    def send(frame):
+        got.append(frame["params"]["message"])
+        if frame["params"]["message"] == "a":
+            in_send.set()
+            assert gate.wait(3)
+
+    sender = ProgressSender("t", send, queue_maxsize=8)
+    first = threading.Thread(target=lambda: sender("a"), daemon=True)
+    first.start()
+    assert in_send.wait(3)
+    sender("b")  # sink busy: must wait in the queue, behind "a"
+    sender("c")  # a writer is live, so "c" cannot go direct either
+    gate.set()
+    first.join(3)
+    writer = sender._io_thread
+    if writer is not None:
+        writer.join(3)
+    assert got == ["a", "b", "c"]

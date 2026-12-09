@@ -123,38 +123,40 @@ class ProgressSender:
             )
 
     def _emit(self, params: dict[str, Any]) -> None:
+        # Decide and publish under one guard: a later frame cannot go direct past an earlier
+        # one that has decided to wait but not yet been queued.
         with self._writer_guard:
             direct = (
                 self._io_thread is None
                 and self._deferred.empty()
                 and self._lock.acquire(blocking=False)
             )
-        if direct:  # number and write together: a later value cannot overtake an earlier
-            try:
-                self._send_frame(params)
-            finally:
-                self._lock.release()
-            return
-        self._defer(params)  # a busy sink: never make the caller wait on it
+            if not direct:
+                self._defer_locked(params)
+                return
+        try:  # number and write together: a later value cannot overtake an earlier
+            self._send_frame(params)
+        finally:
+            self._lock.release()
 
-    def _defer(self, params: dict[str, Any]) -> None:
+    def _defer_locked(self, params: dict[str, Any]) -> None:
+        """Queue one frame for the writer; the caller holds `_writer_guard`."""
         if self._cancelled.is_set():
             return
-        with self._writer_guard:
+        try:
+            self._deferred.put_nowait(dict(params))
+        except queue.Full:
+            return  # optional progress coalesces under client backpressure
+        if self._io_thread is None:  # published first: the writer cannot exit on empty
+            self._io_thread = threading.Thread(
+                target=self._drain_deferred, name="ddflow-mcp-progress-writer", daemon=True
+            )
             try:
-                self._deferred.put_nowait(dict(params))
-            except queue.Full:
-                return  # optional progress coalesces under client backpressure
-            if self._io_thread is None:  # published first: the writer cannot exit on empty
-                self._io_thread = threading.Thread(
-                    target=self._drain_deferred, name="ddflow-mcp-progress-writer", daemon=True
-                )
-                try:
-                    self._io_thread.start()
-                except RuntimeError:  # no thread to spare: the frame is simply not sent
-                    self._io_thread = None
-                    with contextlib.suppress(queue.Empty):
-                        self._deferred.get_nowait()
+                self._io_thread.start()
+            except RuntimeError:  # no thread to spare: the frame is simply not sent
+                self._io_thread = None
+                with contextlib.suppress(queue.Empty):
+                    self._deferred.get_nowait()
 
     def _drain_deferred(self) -> None:
         try:
