@@ -34,7 +34,7 @@ def _deliberate_outside_launch(foreign: I.ForeignLaunch) -> bool:
         cfg = Config.load(foreign.primary)
         tmp_root = shared_root(foreign.primary, cfg)
         return named and not I.in_checkout_family(Path.cwd(), foreign.primary, tmp_root)
-    except OSError:
+    except (OSError, ValueError):  # an unreadable or malformed config is no deliberate launch
         return False
 
 

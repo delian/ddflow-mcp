@@ -592,3 +592,23 @@ def test_a_tmp_root_that_cannot_be_resolved_leaves_a_scratch_named_tree_foreign(
 
     monkeypatch.setattr(I.tmproot, "shared_root", loop)
     assert I.foreign_launch_root() is not None  # ... and a resolution fault does not
+
+
+def test_a_custom_root_equal_to_the_checkout_or_with_unlistable_worktrees_excuses_nothing(
+    checkout, monkeypatch
+):
+    primary, _tree = checkout
+    sub = primary / "sub"
+    sub.mkdir(exist_ok=True)
+    assert I.in_checkout_family(sub, primary, primary) is True
+
+    import ddflow.infra.worktree as W
+
+    def boom(*_a, **_k):
+        raise RuntimeError("git unavailable")
+
+    monkeypatch.setattr(W, "list_worktrees", boom)
+    root = primary / ".ddflow" / "lanes"
+    lane = root / "lane1"
+    lane.mkdir(parents=True)
+    assert I.in_checkout_family(lane, primary, root) is True

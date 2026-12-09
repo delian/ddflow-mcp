@@ -479,9 +479,11 @@ def in_checkout_family(start: Path, primary: Path, tmp_root: Path | None = None)
                     if entry.get("worktree")
                 ]
             except Exception:
-                lanes = []
+                lanes = None  # lanes cannot be listed: refuse on the doubt, no custom root excuse
             if (
-                root not in roots
+                lanes is not None
+                and root not in roots
+                and root != want
                 and root.is_relative_to(want)
                 and not any(wt.is_relative_to(root) for wt in lanes)
             ):
