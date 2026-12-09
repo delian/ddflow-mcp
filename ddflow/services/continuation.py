@@ -508,8 +508,9 @@ def _unlatch(
 
 
 def record(repo: Path, sid: str, session: SessionState, decision: C.Decision) -> None:
-    """A forced continuation counts one, and the ready item it offered counts one offer; any other
-    answer leaves the counts as they are (the offers already pruned to the ready set are saved)."""
+    """A forced continuation counts one, and the ready item it offered counts one offer; a STOP that
+    waits on background subagents counts one waited stop (`waited`, bounded by `max_waits`); any
+    other answer leaves the counts as they are (the offers already pruned are saved)."""
     if not sid:
         return
     offers = dict(session.offers)
