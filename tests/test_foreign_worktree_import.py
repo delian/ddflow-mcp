@@ -610,3 +610,15 @@ def test_a_custom_root_equal_to_the_checkout_or_with_unlistable_worktrees_excuse
     lane = root / "lane1"
     lane.mkdir(parents=True)
     assert I.in_checkout_family(lane, primary, root) is True
+
+
+def test_a_fixture_under_an_external_or_ancestor_root_is_outside_the_family(checkout, tmp_path):
+    primary, _tree = checkout
+    fixture = tmp_path / "scratch" / "lane" / "proj"
+    fixture.mkdir(parents=True)
+    _git(fixture, "init", "-q", "-b", "main")
+    assert I.in_checkout_family(fixture, primary, tmp_path / "scratch") is False
+    sibling = primary.parent / "sibling-repo"
+    sibling.mkdir()
+    _git(sibling, "init", "-q", "-b", "main")
+    assert I.in_checkout_family(sibling, primary, primary.parent) is False
