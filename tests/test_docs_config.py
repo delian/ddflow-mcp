@@ -55,6 +55,7 @@ def test_every_knob_is_documented_and_explained():
         "docs.extract",
         "docs.count",
         "docs.cli_command",
+        "docs.view_stale_s",
         "docs.command_timeout_s",
     ]
     assert all(len(C.KNOB_DOCS[k]) > 80 for k in explained), "each knob needs a real doc"

@@ -10,6 +10,7 @@ from ....core import outcome as O
 from ....core.model import ABANDONED, BLOCKED, DONE
 from ....core.stuck import stuck_edges_to
 from ....services import leases as L
+from ....services.lanes.chain_writes import record_terminal
 from ..._base import _load_fresh
 from .._common import _require
 from .dispose import _dispose
@@ -64,7 +65,13 @@ def remove(
     stranded = stuck_edges_to(st, item)
     if it.lease:
         L.release(log, item, note="removed from the queue")
-    log.append(f"{it.family}.removed", item, {"reason": reason})
+    record_terminal(
+        log,
+        f"{it.family}.removed",
+        item,
+        {"reason": reason},
+        chain_ledger=cfg.lanes.chain_ledger,
+    )
     return O.ok(
         "item.removed",
         id=item,

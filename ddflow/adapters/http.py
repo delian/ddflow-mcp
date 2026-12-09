@@ -172,6 +172,27 @@ def endpoint_address(url: str) -> tuple[str, int]:
     return endpoint.hostname or "", port
 
 
+def has_userinfo(url: str) -> bool:
+    """``True`` when ``url`` carries ``user[:password]@`` in its authority: a secret that belongs
+    in a credential setting, never in an address that is logged, echoed or stored."""
+    try:
+        return "@" in urllib.parse.urlsplit(url).netloc
+    except ValueError:  # an unparsable address is never "clean": any "@" in it is taken as userinfo
+        return "@" in url
+
+
+def server_label(url: str) -> str:
+    """``host:port`` of ``url`` and nothing else (no userinfo, path or query): how an outcome or a
+    log line names a server. "" when ``url`` is not a valid address."""
+    try:
+        host, port = endpoint_address(url)
+    except ValueError:
+        return ""
+    if not host:
+        return ""
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
 def require_http_url(url: str) -> None:
     """Raise `HttpSchemeError` unless ``url`` is http(s): `urlopen` follows `file:` too, and
     an address from a config file must never read a local file (bandit B310)."""
@@ -208,6 +229,21 @@ def local_endpoint(base_url: str) -> bool:
     return False
 
 
+def loopback_endpoint(base_url: str) -> bool:
+    """``True`` when ``base_url`` names this machine only: `localhost`, `127.0.0.0/8` or `::1`
+    (stricter than `local_endpoint`, which also takes a private LAN address)."""
+    try:
+        host = (urllib.parse.urlparse(base_url).hostname or "").lower()
+    except ValueError:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class _Tracked:
     """A connection's socket, offered to a caller that must be able to cut it off.
 
@@ -225,9 +261,67 @@ class _Tracked:
             pass
 
 
-def _tracked_opener(on_connect: Callable[[Any], None]) -> urllib.request.OpenerDirector:
+#: What a caller may ask of redirects; anything else is a programming error, never "follow".
+REDIRECT_MODES = ("follow", "same-origin", "refuse")
+
+
+def check_redirect_mode(mode: object) -> None:
+    """Raise `ValueError` unless ``mode`` is a `REDIRECT_MODES` entry (shared by the real client,
+    the fake and the redirect handler, so none of them can fail open on a typo)."""
+    if mode not in REDIRECT_MODES:
+        raise ValueError(f"redirects must be one of {REDIRECT_MODES}, not {mode!r}")
+
+
+#: Headers that carry a credential: dropped when a redirect leaves the origin that was asked.
+_CREDENTIAL_HEADERS = ("authorization", "proxy-authorization", "cookie")
+
+
+def _origin(url: str) -> tuple[str, str, int]:
+    scheme = urllib.parse.urlsplit(url).scheme.lower()
+    host, port = endpoint_address(url)
+    return scheme, host.lower(), port
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib's redirects, except that a hop to another origin (scheme, host or port) carries
+    no credential header (urllib copies every header to the next request), and that a caller
+    can restrict them: `same-origin` follows only hops that stay on the origin asked, `refuse`
+    follows none (the answer is then the 3xx status itself, an `HttpStatusError`)."""
+
+    def __init__(self, mode: str = "follow") -> None:
+        check_redirect_mode(mode)
+        self._mode = mode
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if self._mode == "refuse":
+            return None  # urllib then raises the 3xx as an HTTPError
+        if self._mode == "same-origin" and req.get_method() not in ("GET", "HEAD"):
+            return None  # urllib would replay a POST as a bodiless GET: refuse, never lose a body
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is None:
+            return None
+        if urllib.parse.urlsplit(new.full_url).scheme.lower() not in ("http", "https"):
+            return None  # urllib also follows to ftp:; this client is http(s) only
+        try:
+            moved = _origin(req.full_url) != _origin(new.full_url)
+        except ValueError:  # a Location this server made up (port "x", port 99999): no hop
+            return None
+        if moved and self._mode == "same-origin":
+            return None
+        if moved:
+            for store in (new.headers, new.unredirected_hdrs):
+                for name in [n for n in store if n.lower() in _CREDENTIAL_HEADERS]:
+                    del store[name]
+        return new
+
+
+def _tracked_opener(
+    on_connect: Callable[[Any], None] | None, follow: str = "follow"
+) -> urllib.request.OpenerDirector:
     """`urlopen`'s own opener -- proxies, redirects, TLS defaults -- except that each
-    connection hands its socket to `on_connect` once connected."""
+    connection hands its socket to `on_connect` once connected, and redirects are safe."""
+    if on_connect is None:
+        return urllib.request.build_opener(_SafeRedirect(follow))
 
     class _HTTP(http.client.HTTPConnection):
         def connect(self) -> None:
@@ -247,13 +341,15 @@ def _tracked_opener(on_connect: Callable[[Any], None]) -> urllib.request.OpenerD
         def https_open(self, req):
             return self.do_open(_HTTPS, req, context=self._context)
 
-    return urllib.request.build_opener(_HTTPHandler, _HTTPSHandler)
+    return urllib.request.build_opener(_HTTPHandler, _HTTPSHandler, _SafeRedirect(follow))
 
 
-def _open(req: urllib.request.Request, timeout: float, on_connect):
-    if on_connect is None:
+def _open(req: urllib.request.Request, timeout: float, on_connect, follow: str = "follow"):
+    carries_credentials = any(n.lower() in _CREDENTIAL_HEADERS for n, _ in req.header_items())
+    if on_connect is None and follow == "follow" and not carries_credentials:
+        # nothing to protect and no policy to apply: urlopen's own opener, as before
         return urllib.request.urlopen(req, timeout=timeout)  # nosec B310 -- scheme checked
-    return _tracked_opener(on_connect).open(req, timeout=timeout)  # nosec B310 -- scheme checked
+    return _tracked_opener(on_connect, follow).open(req, timeout=timeout)  # nosec B310 -- scheme checked
 
 
 @port
@@ -278,11 +374,16 @@ class HttpClient(Protocol):
         max_bytes: int | None = None,
         raise_for_status: bool = True,
         on_connect: Callable[[Any], None] | None = None,
+        redirects: str = "follow",
     ) -> HttpResponse:
         """Send the request; an `HttpResponse` (status, headers, body bytes). Raises only
         `HttpError` subclasses: `HttpTimeout`, `HttpConnectionError` (`HttpTlsError`,
         `HttpSchemeError`), `HttpProtocolError` and, unless `raise_for_status` is false,
-        `HttpStatusError`. `on_connect` receives an object with `abort()` once connected."""
+        `HttpStatusError`. `on_connect` receives an object with `abort()` once connected. An unknown
+        `redirects` value raises `ValueError` (a programming error, never read as `follow`).
+        A redirect to another origin never carries `Authorization`, `Proxy-Authorization` or
+        `Cookie`; `redirects` is `follow` (default), `same-origin` (a hop to another origin, or of a
+        body-carrying method, is refused) or `refuse` (the 3xx itself is the answer: an `HttpStatusError`)."""
 
 
 class UrllibHttpClient:
@@ -299,14 +400,17 @@ class UrllibHttpClient:
         max_bytes: int | None = None,
         raise_for_status: bool = True,
         on_connect: Callable[[Any], None] | None = None,
+        redirects: str = "follow",
     ) -> HttpResponse:
-        """One exchange. Raises only `HttpError` subclasses (see the module docstring).
+        """One exchange. Raises only `HttpError` subclasses (see the module docstring), and
+        `ValueError` for an unknown `redirects` mode.
 
         `max_bytes` caps the body read (None reads it all); `raise_for_status=False`
         returns a failing status as an `HttpResponse` instead of raising `HttpStatusError`;
         `on_connect` receives an object with `abort()` once the socket is connected.
         """
         require_http_url(url)
+        check_redirect_mode(redirects)
         req = urllib.request.Request(url, data=body, headers=dict(headers or {}), method=method)
         opened = False
         up = False  # the socket was handed over (only known when the caller asked for it)
@@ -317,7 +421,9 @@ class UrllibHttpClient:
             on_connect(handle)  # type: ignore[misc]  # only installed when on_connect is set
 
         try:
-            with _open(req, timeout, connected if on_connect is not None else None) as resp:
+            with _open(
+                req, timeout, connected if on_connect is not None else None, redirects
+            ) as resp:
                 opened = True
                 return HttpResponse(resp.status, dict(resp.headers), resp.read(max_bytes))
         except urllib.error.HTTPError as exc:

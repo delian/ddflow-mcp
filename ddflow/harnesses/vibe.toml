@@ -16,8 +16,10 @@ claude_md = "nv"
 
 [hooks]
 style = "toml_hooks"
+shell_tools = ["file_system.bash"]
 file = ".vibe/hooks.toml"
 emitter = "silent"
+deny = "decision_deny"
 block = "json"
 
 [hooks.events]
@@ -137,4 +139,4 @@ unverified = [
 s = "unverified"
 src = "https://docs.mistral.ai/vibe/code/cli/hooks"
 d = "2026-12-01"
-note = "no deny reply is sent: the page names {\"decision\": \"deny\", \"reason\"}, which ddflow does not send yet, so a refusal is only reported; not observed to block a live client"
+note = "deny = decision_deny: the reply the page names ({\"decision\": \"deny\", \"reason\"}); not observed to block a live client"

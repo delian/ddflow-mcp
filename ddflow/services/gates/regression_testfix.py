@@ -26,10 +26,12 @@ from ...infra import fsio
 from .. import changes as CH
 from .defs import GateDef
 from .regression_collect import tree_provides
+from .regression_run import NO_TEST_RAN, not_a_failure
 from .runner import run_command_gate
 
 #: What `verify_regression_test` returns. `verified` is the only plain pass; the caller
-#: REFUSES `passed-on-prefix`/`failed-on-fix` and records `could-not-run` as the gap it is.
+#: A close refuses `passed-on-prefix` and `failed-on-fix`. An explicit landed replay
+#: also refuses `could-not-run`, which other callers can record as a gap.
 REGRESSION_VERIFIED = "verified"
 REGRESSION_PASSES_ON_PREFIX = "passed-on-prefix"
 REGRESSION_FAILS_ON_FIX = "failed-on-fix"
@@ -37,9 +39,6 @@ REGRESSION_COULD_NOT_RUN = "could-not-run"
 
 #: The status a close made by a mutation records (`regression_verified`).
 VERIFIED_BY_MUTATION = "verified-by-mutation"
-
-#: pytest exit codes that mean it ran no test: usage error (4), nothing collected (5).
-_NOT_A_TEST_FAILURE = (4, 5)
 
 _KEEP = ("exit", "elapsed_s", "summary", "tail", "output_digest")
 
@@ -72,10 +71,11 @@ def verify_test_only_fix(
     mutation: dict[str, str] | None,
     tools: Tools,
 ) -> tuple[str, dict[str, Any]] | None:
-    """The verdict for a fix confined to test files whose named test passed on the
-    overlaid pre-fix tree; None when the fix is NOT confined to test files (the caller's
-    'passes on the pre-fix tree' refusal stands). Statuses are those of
-    `verify_regression_test`, plus VERIFIED_BY_MUTATION."""
+    """Verify test-only changes when the pre-fix overlay did not prove a failure.
+
+    Return None for changes outside the test files. Verdicts match
+    `verify_regression_test`, with VERIFIED_BY_MUTATION for a measured mutation.
+    """
     UNRUN, PASSES, VERIFIED = (
         REGRESSION_COULD_NOT_RUN,
         REGRESSION_PASSES_ON_PREFIX,
@@ -106,7 +106,7 @@ def verify_test_only_fix(
         else:
             command = tools.command_for(defn.command if defn else "", tests, ptree)
             if not command:
-                restored = "not run (no runnable pytest command)"
+                restored = "not run (the test command cannot be narrowed safely)"
             else:
                 run = GateDef(id="regression_check", title="regression test", command=command)
                 outcome, rev = run_command_gate(run, ptree, cfg=cfg, code_root=tools.code_root)
@@ -115,16 +115,19 @@ def verify_test_only_fix(
                     restored = f"unavailable ({rev.get('reason', 'no reason given')})"
                 # Exit 4/5 is pytest finding nothing to run (usage error, no tests
                 # collected): not a failure OF THE TEST, so not evidence it fails.
-                if outcome == "failed" and rev.get("exit") in _NOT_A_TEST_FAILURE:
+                if outcome == "failed" and rev.get("exit") in NO_TEST_RAN:
                     restored = f"not run (pytest exited {rev.get('exit')}: no test collected)"
-                if outcome == "failed" and rev.get("exit") not in _NOT_A_TEST_FAILURE:
-                    return VERIFIED, {
-                        **ev,
-                        "verified_by": "pre-fix-test-files",
-                        "prefix_tests_restored": True,
-                        "restored_outcome": outcome,
-                        "restored_run": _ran(rev),
-                    }
+                elif outcome == "failed":
+                    if why := not_a_failure(rev, where="the restored pre-fix test files"):
+                        restored = f"not proven ({why})"
+                    else:
+                        return VERIFIED, {
+                            **ev,
+                            "verified_by": "pre-fix-test-files",
+                            "prefix_tests_restored": True,
+                            "restored_outcome": outcome,
+                            "restored_run": _ran(rev),
+                        }
 
     ev["restored_outcome"] = restored
     if not mutation:
@@ -195,7 +198,7 @@ def _by_mutation(
         fsio.replace_text(target, text.replace(old, new, 1), fsync=False)
         command = tools.command_for(defn.command if defn else "", tests, ptree)
         if not command:
-            return UNRUN, {**ev, "reason": "the mutated tree has no runnable pytest command"}
+            return UNRUN, {**ev, "reason": "the mutated tree cannot narrow the test command safely"}
         run = GateDef(id="regression_check", title="regression test", command=command)
         outcome, rev = run_command_gate(run, ptree, cfg=cfg, code_root=tools.code_root)
     ev = {**ev, "mutated_command": command, "mutated_outcome": outcome, "mutated_run": _ran(rev)}
@@ -204,7 +207,7 @@ def _by_mutation(
             **ev,
             "reason": f"the mutated tree could not run the test: {rev.get('reason', '')}",
         }
-    if outcome == "failed" and rev.get("exit") in _NOT_A_TEST_FAILURE:
+    if outcome == "failed" and rev.get("exit") in NO_TEST_RAN:
         return PASSES, {
             **ev,
             "reason": f"the mutated tree ran no test (pytest exited {rev.get('exit')}): a "
@@ -216,4 +219,6 @@ def _by_mutation(
             "reason": "the named test still PASSES with the fix disabled by the supplied "
             "mutation, so it does not guard the fix",
         }
+    if why := not_a_failure(rev, where="the mutated tree"):
+        return PASSES, {**ev, "reason": why}
     return VERIFIED_BY_MUTATION, ev
