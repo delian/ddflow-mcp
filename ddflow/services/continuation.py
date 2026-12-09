@@ -26,7 +26,6 @@ from ..core import continuation as C
 from ..core.events import Event
 from ..core.schedule import plan as schedule_plan
 from ..infra.fsio import Unreadable, atomic_write, read_json
-from . import jobs as J
 from . import meters, quota
 from . import meters_base as B
 from . import quota_eval as QE
@@ -334,11 +333,6 @@ def _ready(st: Any, cfg: Config, agent: str) -> tuple[str, ...]:
     return tuple(it.id for it in p.ready)
 
 
-def _running_jobs(st: Any, agent: str) -> int:
-    """How many ddflow jobs ``agent`` started that are still running on this host."""
-    return sum(1 for j in st.jobs.values() if j.by == agent and J.status(j).state == "running")
-
-
 def _waiting(st: Any, agent: str) -> tuple[str, ...]:
     return tuple(r["id"] for r in AV.waiting_for_a_person(st) if r.get("requested_by") == agent)
 
@@ -425,7 +419,6 @@ def gather(
         ready=ready,
         quota_pause=quota_pause(cfg, harness),
         waiting=_waiting(st, agent),
-        running_subagents=_running_jobs(st, agent),
         consecutive=session.count,
         max_consecutive=cfg.continuation.max_consecutive,
         loop_guard_active=loop_guard_active,

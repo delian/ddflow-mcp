@@ -40,9 +40,6 @@ class Inputs:
     loop_guard_active: bool = False  #: the harness says this stop follows a forced continuation
     loop_guard: str = "honor"
     off_phrase: str = "continue off"  #: what the operator says to turn it off for the session
-    #: background work of this agent still running (its live ddflow jobs): an unscoped session with
-    #: nothing held is not nagged to claim more while it waits on it
-    running_subagents: int = 0
     on_phrase: str = "continue on"  #: ... and back on (it also unparks)
     #: The one item a ddflow-launched (managed) lane is scoped to ("" = not a managed lane: a
     #: user-run session keeps the plain behaviour). Such a lane is never offered other items.
@@ -74,8 +71,8 @@ def off_hint(inp: Inputs) -> str:
         f"(ddflow continues the session while the queue has work. The operator can say "
         f"`{inp.off_phrase}` as a whole prompt to stop this for the session, or run `ddflow "
         f"config continuation.mode off --local` for the project. If you must not continue, "
-        f"file an ask with `ddflow approvals request` so ddflow waits on the operator, or "
-        f"ask the operator to say `{inp.off_phrase}`, and stop.)"
+        f'record the question with `ddflow approvals request <verb> --reason "<why>"` so '
+        f"ddflow waits on the operator (an open ask stops this prompt), then stop.)"
     )
 
 
@@ -87,8 +84,6 @@ def _limit(inp: Inputs) -> str:
         return f"quota pause: {inp.quota_pause}"
     if inp.waiting:
         return f"waiting on the operator: {', '.join(inp.waiting)}"
-    if inp.running_subagents > 0 and not inp.held and not inp.scope:
-        return f"waiting on {inp.running_subagents} running background job(s) of this agent"
     if inp.loop_guard_active and (inp.loop_guard == "honor" or inp.max_consecutive <= 0):
         # with no cap of ddflow's own, the harness's guard is the only bound: never counted away
         return "the harness is already in a forced continuation (its loop guard)"

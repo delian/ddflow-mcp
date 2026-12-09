@@ -56,7 +56,6 @@ def _inp(**kw) -> C.Inputs:
             C.STOP,
             "loop guard",
         ),
-        ({"running_subagents": 3}, C.STOP, "3 running background job"),
     ],
 )
 def test_the_decision(kw, action, why):
@@ -443,24 +442,3 @@ def test_an_unnamed_stop_offers_the_plain_claim_without_a_lane_name(proj):
     assert p.returncode == 0, p.stderr
     reason = json.loads(p.stdout)["reason"]
     assert "`ddflow claim X-1`" in reason and "--agent" not in reason, reason
-
-
-def test_running_jobs_do_not_stop_a_session_that_holds_work_or_a_lane():
-    held = C.decide(_inp(held=("X-1",), running_subagents=2))
-    assert held.action == C.CONTINUE and "X-1" in held.prompt
-    lane = C.decide(_inp(held=("X-1",), scope="X-1", running_subagents=2))
-    assert lane.action == C.CONTINUE
-
-
-def test_running_jobs_counts_only_this_agents_live_jobs(monkeypatch):
-    from types import SimpleNamespace as NS
-
-    from ddflow.services import continuation as CS
-
-    jobs = {
-        "a": NS(by="me", state="running"),
-        "b": NS(by="me", state="exited"),
-        "c": NS(by="other", state="running"),
-    }
-    monkeypatch.setattr(CS.J, "status", lambda j: NS(state=j.state))
-    assert CS._running_jobs(NS(jobs=jobs), "me") == 1
