@@ -482,6 +482,7 @@ def _data_refusal(
     cwd: str | Path,
     lifted: set[str] | None = None,
     env: dict[str, str] | None = None,
+    anchor: str | None = None,
 ) -> Refusal | None:
     """The data-aware refusals (not list entries): a data-losing git form, a kill of a gate
     run, a pytest that would run the whole suite (lifted by `DDFLOW_HOOKS_ALLOW=pytest`), an
@@ -489,21 +490,26 @@ def _data_refusal(
     return (
         _discard_refusal(words, cwd)
         or _gate_kill_refusal(words, cwd)
-        or path_refusal(words, lifted or set(), cwd)
+        or path_refusal(words, lifted or set(), anchor)
         or (None if "pytest" in (lifted or ()) else _pytest_refusal(words))
         or venv_refusal(words, cwd, env or {}, lifted or set())
     )
 
 
-def _effective_cd(words: list[str], cwd: str) -> str | None:
-    """The directory a `cd` command changes to, or None when words are not a cd command."""
+def _effective_cd(words: list[str], cwd: str) -> tuple[bool, str | None]:
+    """(whether `words` is a `cd`, the directory it changes to or None when that cannot be read
+    from the words: a bare `cd`, `cd -`, a `~` or a `$variable`). `cd`'s own options (`-L`, `-P`,
+    `--`) are skipped."""
     head = _head(words)
-    if not head or head[0].rsplit("/", 1)[-1] != "cd" or len(head) < _CD_WORDS:
-        return None
-    target = head[1]
-    if target == "-" or target.startswith(("~", "$")):
-        return None  # a directory this reading cannot resolve: the cwd stays as it was
-    return posixpath.normpath(target if target.startswith("/") else posixpath.join(cwd, target))
+    if not head or head[0].rsplit("/", 1)[-1] != "cd":
+        return False, None
+    rest = [w for w in head[1:] if w not in {"-L", "-P", "-e", "-@", "--"}]
+    if len(rest) != 1 or rest[0] == "-" or any(c in rest[0] for c in "~$`*?[{"):
+        return True, None
+    target = rest[0]
+    return True, posixpath.normpath(
+        target if target.startswith("/") else posixpath.join(cwd, target)
+    )
 
 
 def check(
@@ -524,9 +530,12 @@ def check(
     primary: bool | None = None
     cmds = _commands(command)
     effective_cwd = str(cwd or Path.cwd())
+    anchor: str | None = effective_cwd
     for words in cmds:
-        if changed := _effective_cd(words, effective_cwd):
-            effective_cwd = changed
+        is_cd, moved = _effective_cd(words, effective_cwd)
+        if is_cd:
+            anchor = moved  # None: the shell went somewhere these words do not name
+            effective_cwd = moved or effective_cwd
             continue
         if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):
             continue
@@ -541,7 +550,7 @@ def check(
                 if not primary:
                     continue
             return Refusal(entry, _shown(words), _instead(entry, words))
-        if r := _data_refusal(words, effective_cwd, lifted, env):
+        if r := _data_refusal(words, effective_cwd, lifted, env, anchor):
             return r
     return None
 

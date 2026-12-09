@@ -177,3 +177,17 @@ def test_cd_into_ddflow_then_relative_recursive_rm_is_refused(tmp_path):
     r = FB.check(cmd, Config(), env={}, cwd=str(repo))
     assert r is not None
     assert r.path_guard
+
+
+def test_cd_options_and_unreadable_cd_targets_keep_the_path_guard_exact(tmp_path):
+    repo = tmp_path / "repo"
+    cwd = repo / ".ddflow"
+    cwd.mkdir(parents=True)
+    for opt in ("-P ", "-L ", "-- "):
+        r = FB.check("cd " + opt + str(cwd) + " && rm -rf .", Config(), env={}, cwd=str(repo))
+        assert r is not None and r.path_guard, opt
+    lane = cwd / "local" / "tmp" / "lane"
+    lane.mkdir(parents=True)
+    # a variable operand or an unreadable cd is never anchored under the lane directory
+    assert FB.check('rm -rf "$OUT"', Config(), env={}, cwd=str(lane)) is None
+    assert FB.check('cd "$WT" && rm -rf build', Config(), env={}, cwd=str(lane)) is None
