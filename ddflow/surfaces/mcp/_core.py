@@ -202,6 +202,17 @@ _FIRST_CALL_TRIES = 3
 
 #: Keys a tool's payload carries only when the operation produced them.
 _OPTIONAL_KEYS = ("export_refresh", "ci", "progress", "guidance", "glob_warnings")
+#: Extra projected fields only the named operation can produce, keyed by registry command.
+#: Global optional fields would pollute every tool's output schema and token cost.
+_OPTIONAL_KEYS_BY_COMMAND = {
+    "complete": ("release", "override_by", "deferred_covered"),
+    "phase_complete": ("release",),
+}
+
+
+def _optional_keys_for(command: str) -> tuple[str, ...]:
+    """The optional fields advertised and projected for one registry command."""
+    return (*_OPTIONAL_KEYS, *_OPTIONAL_KEYS_BY_COMMAND.get(command, ()))
 
 
 #: The first protocol revision with `outputSchema` and `structuredContent`.
