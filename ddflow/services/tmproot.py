@@ -220,11 +220,19 @@ def ensure_room(repo: Path, cfg: Config, lane: str) -> None:
         _say(warnings)
 
 
-def _check(path: Path, lane: str, cap: int, warnings: list[str] | None = None) -> None:
+def _check(
+    path: Path,
+    lane: str,
+    cap: int,
+    warnings: list[str] | None = None,
+    allowance: Callable[[], int] | None = None,
+) -> None:
     """Refuse a lane folder past ``cap`` or one whose size cannot be read at all. A folder that
     other writers (a baseline suite) change while it is measured is a best-effort figure: the
     race is said in ``warnings`` and is no refusal; an unreadable folder still is."""
     got = usage(path, tolerant=True)
+    if allowance is not None:  # read AFTER the measure: a live run that grew meanwhile only helps
+        cap += allowance()
     if got.skipped and not got.error and warnings is not None:
         warnings.append(_race_warning(got, f"the temp folder of lane {lane}"))
     if got.error or got.truncated or got.bytes > cap:
@@ -291,8 +299,7 @@ def _make_room(
     except TmpError:
         pass
     shed_kept_runs(repo, cfg, lane)
-    live = _live_bytes(lane, scratch)
-    _check(lane, lane.name, cap + live, warnings)
+    _check(lane, lane.name, cap, warnings, allowance=lambda: _live_bytes(lane, scratch))
 
 
 def _live_bytes(lane: Path, scratch: ScratchRule) -> int:
