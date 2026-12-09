@@ -66,7 +66,7 @@ def test_the_decision(kw, action, why):
 def test_every_prompt_names_the_one_step_off_switches():
     d = C.decide(_inp(off_phrase="stop pushing"))
     assert "say `stop pushing`" in d.prompt and "continuation.mode off" in d.prompt
-    assert "ddflow approvals request" in d.prompt
+    assert "session decline" in d.prompt
     assert "ddflow claim X-1" in d.prompt
 
 
@@ -442,3 +442,87 @@ def test_an_unnamed_stop_offers_the_plain_claim_without_a_lane_name(proj):
     assert p.returncode == 0, p.stderr
     reason = json.loads(p.stdout)["reason"]
     assert "`ddflow claim X-1`" in reason and "--agent" not in reason, reason
+
+
+# --- Bbaff62ba06: a recorded decline, and harness-reported background subagents -----------------
+
+
+def test_a_recorded_decline_stops_the_ready_offer_and_names_who_lifts_it():
+    d = C.decide(_inp(declined="research only"))
+    assert d.action == C.STOP and "declined" in d.reason and "research only" in d.reason
+    assert "operator" in d.reason  # the resumer: the operator's next prompt
+
+
+def test_a_decline_never_stops_work_the_agent_already_holds_nor_a_lane():
+    assert C.decide(_inp(declined="x", held=("H-1",))).action == C.CONTINUE
+    assert C.decide(_inp(declined="x", scope="L-1", held=("L-1",))).action == C.CONTINUE
+
+
+def test_running_background_subagents_make_an_unscoped_idle_session_wait():
+    d = C.decide(_inp(background=3))
+    assert d.action == C.STOP and "3 background" in d.reason
+    assert C.decide(_inp(background=3, held=("H-1",))).action == C.CONTINUE
+    assert C.decide(_inp(background=0)).action == C.CONTINUE  # undeclared or none running
+
+
+def test_the_off_hint_names_only_commands_that_exist():
+    prompt = C.decide(_inp()).prompt
+    assert 'ddflow session decline "<why>"' in prompt
+    assert "approvals request" not in prompt
+
+
+def test_the_background_count_reads_a_count_a_list_or_nothing():
+    from ddflow.api.setup import hooks_continuation as HC
+
+    assert HC.background_count({"bg": 2}, "bg") == 2
+    assert HC.background_count({"bg": ["a", "b", "c"]}, "bg") == 3
+    assert HC.background_count({"bg": {"a": 1}}, "bg") == 1
+    assert HC.background_count({"bg": True}, "bg") == 1
+    assert HC.background_count({"bg": "many"}, "bg") == 0
+    assert HC.background_count({"bg": -4}, "bg") == 0
+    assert HC.background_count({"bg": 2}, "") == 0  # a harness that declares none is unaffected
+    assert HC.background_count({}, "bg") == 0
+
+
+def test_a_decline_with_a_reason_silences_the_stop_hook_until_the_operator_speaks(proj):
+    assert "claim X-1" in _stop(proj)["reason"]
+    code, out, err = run_cli(
+        proj, "session", "decline", "operator asked for research only", agent=AGENT
+    )
+    assert code == 0, out + err
+    assert _stop(proj) == {}
+    assert _stop(proj) == {}  # held for every later stop, not once
+    _prompt(proj, "ok, go ahead")  # the operator speaks: the decline is spent
+    assert "claim X-1" in _stop(proj)["reason"]
+
+
+def test_a_decline_needs_a_reason(proj):
+    code, _out, _err = run_cli(proj, "session", "decline", "  ", agent=AGENT)
+    assert code != 0
+    assert "claim X-1" in _stop(proj)["reason"]
+
+
+def test_another_agents_decline_is_not_this_ones(proj):
+    code, out, err = run_cli(proj, "session", "decline", "no", agent="someone-else")
+    assert code == 0, out + err
+    assert "claim X-1" in _stop(proj)["reason"]
+
+
+def test_taking_an_item_after_a_decline_lifts_it(proj):
+    _prompt(proj, "research only")  # the operator's prompt opens the session the decline joins
+    run_cli(proj, "session", "decline", "no", agent=AGENT)
+    assert _stop(proj) == {}
+    code, out, err = run_cli(proj, "claim", "X-1", agent=AGENT)
+    assert code == 0, out + err
+    assert "Continue X-1" in _stop(proj)["reason"]
+
+
+def test_the_descriptor_background_field_needs_a_mechanism_and_defaults_to_none():
+    from ddflow.services import harnessv2 as H2
+
+    assert H2.Continuation().background_field == ""  # a harness that declares none is unaffected
+    with pytest.raises(H2.DescriptorError, match="background_field"):
+        H2._validate_continuation(H2.Continuation(background_field="bg"), "t.toml")
+    H2._validate_continuation(
+        H2.Continuation(mechanism="stop-hook-block", background_field="bg"), "t.toml"
+    )

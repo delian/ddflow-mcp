@@ -50,6 +50,13 @@ class Inputs:
     #: every command the offer tells it to run carries it, or the lane would act, and claim, as
     #: the control session (B-subagent-lane-uses-control-identity).
     lane: str = ""
+    #: The reason this agent recorded its decline with (`ddflow session decline`), "" = none in
+    #: force. Folded by the caller: in force from the record until the operator's next prompt, or
+    #: until the agent takes an item. It silences only the READY offer, never held work.
+    declined: str = ""
+    #: Background subagents the harness's own stop payload reports still running (a descriptor
+    #: capability, `[continuation] background_field`); 0 when none run or the harness declares none.
+    background: int = 0
 
 
 @dataclass(frozen=True)
@@ -70,9 +77,10 @@ def off_hint(inp: Inputs) -> str:
     return (
         f"(ddflow continues the session while the queue has work. The operator can say "
         f"`{inp.off_phrase}` as a whole prompt to stop this for the session, or run `ddflow "
-        f"config continuation.mode off --local` for the project. If you must not continue, "
-        f'record the question with `ddflow approvals request <verb> --reason "<why>"` so '
-        f"ddflow waits on the operator (an open ask stops this prompt), then stop.)"
+        f"config continuation.mode off --local` for the project. If you must not continue "
+        f"(the operator said not to implement), record why with `{_ddflow(inp)} session decline "
+        f'"<why>"`: offers of new work stop until the operator speaks again (an item you hold '
+        f"is still continued: pause it with a note).)"
     )
 
 
@@ -154,6 +162,18 @@ def decide(inp: Inputs) -> Decision:
     if inp.scope:
         return _scoped(inp)
     reason, prompt = _prompt(inp)
+    if not inp.held and inp.background > 0:
+        # the harness says subagents of this session are still running: their completion starts the
+        # next turn, so the session is waiting, not idle (it ends when the harness reports none)
+        return Decision(
+            STOP, f"waiting on {inp.background} background subagent(s) the harness reports running"
+        )
+    if not inp.held and inp.declined:
+        return Decision(
+            STOP,
+            f"this agent declined to continue ({inp.declined}); the operator's next prompt "
+            f"lifts it",
+        )
     if not prompt:
         if inp.parked:
             return Decision(

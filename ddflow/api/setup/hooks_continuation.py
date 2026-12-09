@@ -119,6 +119,20 @@ def user_scoped(inp: CC.Inputs, user_mode: str, session_set: bool) -> CC.Inputs:
     return replace(inp, mode=user_mode)
 
 
+def background_count(raw: dict[str, Any], field: str) -> int:
+    """How many background subagents the harness's stop payload reports running, through the
+    descriptor's ``[continuation] background_field`` (a count, a list or a map of them). 0 when the
+    harness declares no such field or reports none: it is then unaffected."""
+    got = raw.get(field) if field else None
+    if isinstance(got, bool):
+        return int(got)
+    if isinstance(got, int):
+        return max(0, got)
+    if isinstance(got, list | tuple | dict):
+        return len(got)
+    return 0
+
+
 def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
     """(the prompt that keeps the agent going or "", a stderr note). Only a harness whose descriptor
     names a `[continuation]` mechanism ddflow can answer here is ever kept going."""
@@ -144,6 +158,7 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
         loop_guard_active=guard,
         events=events,
         lane=_lane_name(repo, who),
+        background=background_count(p.raw, mech.background_field),
     )
     inp = user_scoped(
         inp, cfg.continuation.user_mode, released(session, cfg.continuation.user_mode)

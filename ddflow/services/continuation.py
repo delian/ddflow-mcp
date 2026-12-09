@@ -17,6 +17,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +59,14 @@ class SessionState:
     #: is then released from it (HYB-co-hook-scope); a lane never reads it, and the mode itself
     #: stays unpinned so a later project change still reaches the session
     pinned: bool = False
+    #: when the operator last spoke in this session (the committed log's own timestamp format): a
+    #: decline recorded before it is spent. "" = no prompt seen since the state began.
+    prompted_at: str = ""
+
+
+def _stamp() -> str:
+    """Now in the committed log's own timestamp format, so it orders against an event's `ts`."""
+    return datetime.fromtimestamp(CLOCK.wall(), UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def _path(repo: Path, sid: str) -> Path:
@@ -89,6 +98,7 @@ def load_state(repo: Path, sid: str) -> SessionState:
         # a lane that had resumed once (a swallowed second blocker would be the worse error)
         final_gen=got["final_gen"] if isinstance(got.get("final_gen"), str) else "",
         pinned=got.get("pinned") is True,
+        prompted_at=got["prompted_at"] if isinstance(got.get("prompted_at"), str) else "",
     )
 
 
@@ -105,6 +115,7 @@ def save_state(repo: Path, sid: str, st: SessionState) -> None:
                 "final": st.final,
                 "final_gen": st.final_gen,
                 "pinned": st.pinned,
+                "prompted_at": st.prompted_at,
             }
         )
         + "\n",
@@ -170,28 +181,21 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
     pinned = _pinned_after(
         st, off=said == off_p, release=on_only, user_mode=cfg.continuation.user_mode
     )
-    changed = (st.count, mode, st.broken, offers, final, pinned) != (
-        0,
-        st.mode,
-        False,
-        st.offers,
-        st.final,
-        st.pinned,
+    # the operator spoke: a decline recorded so far is spent (always saved, a decline is a record)
+    save_state(
+        repo,
+        sid,
+        replace(
+            st,
+            count=0,
+            mode=mode,
+            broken=False,
+            offers=offers,
+            final=final,
+            pinned=pinned,
+            prompted_at=_stamp(),
+        ),
     )
-    if changed:
-        save_state(
-            repo,
-            sid,
-            replace(
-                st,
-                count=0,
-                mode=mode,
-                broken=False,
-                offers=offers,
-                final=final,
-                pinned=pinned,
-            ),
-        )
     return note
 
 
@@ -333,6 +337,35 @@ def _ready(st: Any, cfg: Config, agent: str) -> tuple[str, ...]:
     return tuple(it.id for it in p.ready)
 
 
+DECLINE_SOURCE = "continuation-decline"
+_DECLINE_PREFIX = "continuation.declined "
+
+
+def decline_text(reason: str) -> str:
+    return _DECLINE_PREFIX + reason.strip()
+
+
+def declined(events: Sequence[Event], agent: str, since: str = "") -> str:
+    """The reason of ``agent``'s decline in force, "" when none. A decline (`session decline`, a
+    `session.note` of source `continuation-decline`) holds from its record until the operator's
+    next prompt (``since``: the session's `prompted_at`) or until the agent takes an item (its
+    next lease): both end it, so it never outlives a change of situation or becomes a standing
+    switch."""
+    if not agent:
+        return ""
+    reason = ""
+    for ev in events:
+        if ev.agent != agent:
+            continue
+        if ev.kind == "lease.acquired":
+            reason = ""
+        elif ev.kind == "session.note" and ev.data.get("source") == DECLINE_SOURCE:
+            text = str(ev.data.get("text") or "")
+            if text.startswith(_DECLINE_PREFIX) and (not since or ev.ts > since):
+                reason = text[len(_DECLINE_PREFIX) :].strip() or "no reason given"
+    return reason
+
+
 def _waiting(st: Any, agent: str) -> tuple[str, ...]:
     return tuple(r["id"] for r in AV.waiting_for_a_person(st) if r.get("requested_by") == agent)
 
@@ -382,6 +415,7 @@ def gather(
     loop_guard_active: bool,
     events: Sequence[Event] = (),
     lane: str = "",
+    background: int = 0,
 ) -> tuple[C.Inputs, SessionState]:
     session = load_state(repo, sid)
     held = () if _shared_identity(st, agent, sid) else _held(st, cfg, agent)
@@ -430,6 +464,8 @@ def gather(
         blocked=blocked,
         final_sent=session.final,
         lane=lane,
+        declined=declined(events, agent, session.prompted_at),
+        background=max(0, background),
     )
     return inp, session
 
