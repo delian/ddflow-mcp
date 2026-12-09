@@ -65,10 +65,18 @@ def asks_confirmation(text: str) -> bool:
     tail = re.sub(r"[*_`]+", "", (text or "")).strip()[-_TAIL:]
     if re.search(r"\?\s*$", tail):
         return True
-    return any(
-        _STRONG.search(sent) or _weak_ask(sent)
-        for sent in _SENTENCE.split(tail)
-    )
+    return any(_STRONG.search(sent) or _weak_ask(sent) for sent in _SENTENCE.split(tail))
+
+
+_EXCERPT = 300  #: longest ask quoted whole; a longer one keeps its head and its tail
+
+
+def excerpt(text: str) -> str:
+    """The ask for a registry detail: whole when short, else its first and last halves."""
+    if len(text) <= _EXCERPT:
+        return text
+    half = _EXCERPT // 2
+    return f"{text[:half]} ... {text[-half:]}"
 
 
 def last_text(events: Iterable[Any]) -> str:

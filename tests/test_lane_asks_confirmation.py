@@ -4,16 +4,14 @@ Fakes only: no agent, no network."""
 
 from __future__ import annotations
 
+import importlib
 from types import SimpleNamespace as NS
 
 from ddflow.api import spawn_supervise as SS
 from ddflow.core import eventkinds  # noqa: F401
-from ddflow.services.lanes import ended as EN
-import importlib
-
 from ddflow.services.engines import stream_map
+from ddflow.services.lanes import ended as EN
 from ddflow.services.lanes import opencode as OC
-
 
 
 class _Lazy:
@@ -84,8 +82,14 @@ def test_supervisor_resumes_with_the_answer(monkeypatch, tmp_path):
     e = NS(resumes=0, holder="h")
     SS._reoffer(tmp_path, "lane1", e, {"class": EN.UNFINISHED}, [_ev("settled", text=ASKED)], 2)
     assert calls == [("lane1", RO.ANSWER, "h")]
-    SS._reoffer(tmp_path, "lane1", NS(resumes=2, holder="h"), {"class": EN.UNFINISHED},
-                [_ev("settled", text=ASKED)], 2)
+    SS._reoffer(
+        tmp_path,
+        "lane1",
+        NS(resumes=2, holder="h"),
+        {"class": EN.UNFINISHED},
+        [_ev("settled", text=ASKED)],
+        2,
+    )
     assert len(calls) == 1
 
 
@@ -100,8 +104,14 @@ def test_spent_budget_leaves_a_visible_ask(monkeypatch, tmp_path):
 
     seen = {}
     monkeypatch.setattr(REG, "update", lambda repo, lane, **kw: seen.update(kw))
-    SS._reoffer(tmp_path, "l", NS(resumes=2, holder="h"), {"class": EN.UNFINISHED},
-                [_ev("settled", text="x" * 400 + ASKED)], 2)
+    SS._reoffer(
+        tmp_path,
+        "l",
+        NS(resumes=2, holder="h"),
+        {"class": EN.UNFINISHED},
+        [_ev("settled", text="x" * 400 + ASKED)],
+        2,
+    )
     assert "asked for confirmation" in seen["detail"] and "Please confirm" in seen["detail"]
     assert "spawn resume l --task" in seen["detail"]
 
@@ -113,8 +123,14 @@ def test_a_refused_resume_leaves_the_ask_visible(monkeypatch, tmp_path):
     seen = {}
     monkeypatch.setattr(REG, "update", lambda repo, lane, **kw: seen.update(kw))
     monkeypatch.setattr(spawn_run, "resume", lambda *a, **k: NS(exit=3, reason="max_resumes"))
-    SS._reoffer(tmp_path, "l", NS(resumes=0, holder="h"), {"class": EN.UNFINISHED},
-                [_ev("settled", text=ASKED)], 2)
+    SS._reoffer(
+        tmp_path,
+        "l",
+        NS(resumes=0, holder="h"),
+        {"class": EN.UNFINISHED},
+        [_ev("settled", text=ASKED)],
+        2,
+    )
     assert "refused (max_resumes)" in seen["detail"] and "spawn resume l --task" in seen["detail"]
 
 
@@ -126,34 +142,40 @@ def test_waiting_for_your_confirmation_and_a_long_tail():
 
 
 def test_negations_and_statements_are_not_asks():
-    for t in ("No need to wait for approval; the brief already authorises this.",
-              "I can confirm that the worktree is clean; the gate is unavailable.",
-              "No further approval is needed for the merge.",
-              "No additional confirmation is required; all gates pass.",
-              "I no longer need your approval; the sync fast-forwarded cleanly.",
-              "The test results confirm that all gates pass.",
-              "I do not need your approval; the work is complete.",
-              "No confirmation is required; all gates pass.",
-              "I confirm that the base is stale. Stopping with gate g2 red.",
-              "I did not require your approval for the sync. Stopping."):
+    for t in (
+        "No need to wait for approval; the brief already authorises this.",
+        "I can confirm that the worktree is clean; the gate is unavailable.",
+        "No further approval is needed for the merge.",
+        "No additional confirmation is required; all gates pass.",
+        "I no longer need your approval; the sync fast-forwarded cleanly.",
+        "The test results confirm that all gates pass.",
+        "I do not need your approval; the work is complete.",
+        "No confirmation is required; all gates pass.",
+        "I confirm that the base is stale. Stopping with gate g2 red.",
+        "I did not require your approval for the sync. Stopping.",
+    ):
         assert not RO.asks_confirmation(t), t
 
 
 def test_a_live_ask_sharing_a_sentence_with_past_or_negated_words():
-    for t in ("The base was stale, so please confirm before I proceed.",
-              "I already resolved the conflict and need your approval to run ddflow sync.",
-              "I need your approval because the worktree is not clean.",
-              "There are no blockers, but I need your approval to merge.",
-              "Waiting for your approval, without which I cannot merge.",
-              "**Confirm this before the merge.**"):
+    for t in (
+        "The base was stale, so please confirm before I proceed.",
+        "I already resolved the conflict and need your approval to run ddflow sync.",
+        "I need your approval because the worktree is not clean.",
+        "There are no blockers, but I need your approval to merge.",
+        "Waiting for your approval, without which I cannot merge.",
+        "**Confirm this before the merge.**",
+    ):
         assert RO.asks_confirmation(t), t
 
 
 def test_a_live_ask_beside_past_words_and_longer():
-    for t in ("Please confirm this mutation of the approved base before I proceed.",
-              "Earlier the sync failed, so please confirm this mutation before I proceed.",
-              "You approved the earlier sync, but please confirm this merge before I proceed.",
-              "The sync takes longer than expected, so I need your confirmation."):
+    for t in (
+        "Please confirm this mutation of the approved base before I proceed.",
+        "Earlier the sync failed, so please confirm this mutation before I proceed.",
+        "You approved the earlier sync, but please confirm this merge before I proceed.",
+        "The sync takes longer than expected, so I need your confirmation.",
+    ):
         assert RO.asks_confirmation(t), t
 
 
@@ -164,6 +186,12 @@ def test_a_resume_result_without_an_exit_is_a_failure(monkeypatch, tmp_path):
     seen = {}
     monkeypatch.setattr(REG, "update", lambda repo, lane, **kw: seen.update(kw))
     monkeypatch.setattr(spawn_run, "resume", lambda *a, **k: None)
-    SS._reoffer(tmp_path, "l", NS(resumes=0, holder="h"), {"class": EN.UNFINISHED},
-                [_ev("settled", text=ASKED)], 2)
+    SS._reoffer(
+        tmp_path,
+        "l",
+        NS(resumes=0, holder="h"),
+        {"class": EN.UNFINISHED},
+        [_ev("settled", text=ASKED)],
+        2,
+    )
     assert "refused" in seen["detail"]
