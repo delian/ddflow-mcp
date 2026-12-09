@@ -6,10 +6,12 @@ uninstall's check-then-unlink still go straight to pathlib, as lanehooks does.
 
 from __future__ import annotations
 
+import errno
 import shutil
 import stat
 import subprocess
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -106,3 +108,30 @@ def test_a_parallel_install_with_other_text_refreshes_our_file_instead_of_failin
     monkeypatch.setattr(PP, "installed", lambda path: next(calls, real(path)))
     assert "updated" in PP.install(target, PP.TEMPLATE + "// newer\n")
     assert target.read_text().endswith("// newer\n")
+
+
+def test_a_claimed_file_read_error_is_not_a_foreign_file(tmp_path, monkeypatch):
+    """B-project-plugin-claim-read-error-as-foreign: both public operations propagate EIO."""
+    real = Path.read_text
+
+    def fail_claim_read(path, *args, **kwargs):
+        if path.name.startswith(f".{PP.FILE_NAME}.claim-"):
+            raise OSError(errno.EIO, "injected read failure")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", fail_claim_read)
+    for operation in ("install", "uninstall"):
+        target = tmp_path / operation / PP.FILE_NAME
+        target.parent.mkdir(parents=True)
+        target.write_text(PP.TEMPLATE)
+        try:
+            if operation == "install":
+                PP.install(target, PP.TEMPLATE + "// changed\n")
+            else:
+                PP.uninstall(target)
+        except OSError as exc:
+            assert type(exc) is OSError and exc.errno == errno.EIO, exc
+        else:
+            raise AssertionError(f"{operation} hid the read error")
+        assert target.read_text(encoding="utf-8") == PP.TEMPLATE
+        assert [p.name for p in target.parent.iterdir()] == [PP.FILE_NAME]
