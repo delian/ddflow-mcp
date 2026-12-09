@@ -8,6 +8,10 @@ delta = "kilo-cline.md"
 path = ".kilo/kilo.json"
 shape = "opencode"
 note = "Kilo's CLI is an opencode fork and reads opencode's shape: `mcp`, NOT `mcpServers`. It was mcpServers until a probe against Kilo 7.2.20 listed that file as 'No MCP servers configured': valid JSON, silently ignored."
+tool_timeout_key = "timeout"
+tool_timeout_unit = "ms"
+tool_timeout_s = 900
+tool_timeout_note = "mcp.<name>.timeout (ms). SOURCE Kilo-Org/kilocode main packages/opencode/src/mcp/index.ts (read 2026-12-08): default 30000, used for connect and tool listing and attached to every tool as McpTool.timeout; the callTool site that consumes it was not read, so that it bounds a tool CALL is UNVERIFIED (not probed on a live lane)."
 
 [instructions]
 reads = ["AGENTS.md", "CLAUDE.md", "CONTEXT.md", ".kilo/", ".kilocode/rules/"]
@@ -22,6 +26,7 @@ deny = "exit2"
 block = "throw"
 session_id = "sessionID"
 inject = ["session_start", "prompt"]
+lane_denied_tools = ["schedule_wakeup"]
 
 [hooks.events]
 session_start = "session.created"

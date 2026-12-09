@@ -102,6 +102,11 @@ A runner that cannot be made to run on after a failure (`unlimited_failures` emp
 `stop_pattern` or `stops_by_default` that applies) is judged partial. Selection by import graph is
 Python's; other stacks run the whole suite until a `covers` map exists.
 
+For a mixed stack, configure the complete suite as one compound command, for example
+`uv run pytest -q && go test ./...`. Selection never discards one side of that command to narrow
+another, and a non-Python test file path is not substituted for the test id its runner expects:
+either case falls back to the configured whole suite, so a document's non-Python reader test runs.
+
 ## A test id the base does not have yet
 
 A member probe over a base that predates a new test treats the absent id as neutral where the

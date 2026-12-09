@@ -1,0 +1,2 @@
+[knob]
+"ddflow/api/review/triaging_batch.py:MAX_BATCH" = "review.triage_batch_max"
