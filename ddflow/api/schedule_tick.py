@@ -135,6 +135,7 @@ def lazy(
             clock=CLOCK.wall,
             mono=CLOCK.monotonic,
         )
+        DR.retry_overdue(Path(repo), cfg, now=CLOCK.wall())  # not held back by the tick's budget
     except ST.NONFATAL as exc:
         ST.SF.raise_if_fatal(exc)  # an out-of-memory group still ends the process
         return
