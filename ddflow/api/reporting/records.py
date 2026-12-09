@@ -17,6 +17,7 @@ from ...core.schedule import plan_blocker
 from ...infra.worktree import absolutise
 from ...services import gates as G
 from ...services import ledger as LG
+from ...services import pause_note as HO
 from ...services import reprobundle as RB
 from ...services.completion import changed_paths, fix_task_for
 from ...services.viewers import inherited_need_ids
@@ -189,6 +190,8 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
     now = CLOCK.wall()
     blocker = plan_blocker(st, cfg, it, now=now, live=st.active_leases(now, cfg.lease.grace_s))
     shown["blocker"] = plain(blocker) if blocker else None
+    if it.paused:
+        shown["handoff"] = {**HO.view(it.paused), "line": HO.line(it.paused)}
     fixed = _corrected(st, "phase" if it.kind == "phase" else "task", item)
     return O.ok(
         "show",

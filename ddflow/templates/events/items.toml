@@ -27,8 +27,8 @@ exempt = "a state change of a record that already exists; it adds no text to com
 [[kind]]
 name = "item.paused"
 doc = "An agent stepped away from an item, with its work saved and a note for the next agent."
-fields = { "branch" = ["str"], "committed" = ["int"], "holder" = ["str"], "not_committed" = ["str"], "note" = ["str"], "sha" = ["str"], "uncommitted" = ["int"], "worktree" = ["str"] }
-text = ["note", "not_committed"]
+fields = { "branch" = ["str"], "committed" = ["int"], "holder" = ["str"], "next" = ["str"], "not_committed" = ["str"], "note" = ["str"], "owed" = ["list"], "sha" = ["str"], "uncommitted" = ["int"], "worktree" = ["str"] }
+text = ["note", "next", "not_committed"]
 lookup = { "branch" = "a branch name", "holder" = "an agent id", "sha" = "a commit id", "worktree" = "a path" }
 exempt = "a state change of a record that already exists; it adds no text to compare"
 

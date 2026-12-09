@@ -13,6 +13,7 @@ import time
 
 from ...api import reporting as A
 from ...api import surf_reporting as R
+from ...core import provenance as PV
 from ...views import output_caps as OC
 from ...views.markdown import (
     addenda_lines,
@@ -351,6 +352,9 @@ def _show(a, c: Ctx, only: str = "") -> int:  # noqa: C901 -- print dispatch, on
     print(f"{it.id} [{it.kind}] {it.title}\n  state {it.state}")
     if it.needs:
         print(f"  needs {', '.join(it.needs)}")
+    if handoff := out.data["item"].get("handoff"):
+        origin = PV.Origin(PV.AGENT, handoff["by"])
+        print(f"  handoff {PV.fence('note', it.id, handoff['line'], origin)}")
     blocker = out.data["item"].get("blocker")
     if blocker:
         # Who works the unmet dep, not only the dep's state (Bc19d52bc58): `next` says why

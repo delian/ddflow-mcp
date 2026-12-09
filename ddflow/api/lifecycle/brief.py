@@ -29,6 +29,7 @@ from ...services import lanerotate as LROT2
 from ...services import leasebreak as LB
 from ...services import leases as L
 from ...services import mainwatch as MW
+from ...services import pause_note as HO
 from ...services import searchcore as SC
 from ...services import shardmarks as SM
 from ...services import skills as SK
@@ -117,7 +118,8 @@ def _paused_line(iid: str, p: dict, share: int) -> str:
     origin = PV.Origin(PV.AGENT, p["by"])
     head = f"- {iid}, paused by {PV.clean(p['by'])} ({p['at'][:16]}): "
     room = share - len(head) - len(PV.fence("note", iid, "", origin))
-    said = f"{_shortened(p['note'], room // 3)} [{where}.{left}]"
+    carry = HO.carry(p)
+    said = f"{_shortened(p['note'], room // 3)}{carry} [{where}.{left}]"
     return head + PV.fence("note", iid, _shortened(said, room), origin)
 
 
