@@ -65,6 +65,20 @@ def test_the_corrected_text_is_what_the_state_holds(seeded, log, rid, kind, fiel
     assert getattr(rec, attr) == "the clean text"
 
 
+def test_completion_sha_correction_updates_item_and_ledger(seeded, log):
+    wrong = "deadbeef" * 5
+    right = "01234567" * 5
+    log.append("item.completed", "T1", {"kind": "task", "sha": wrong})
+    assert _st(seeded).items["T1"].merged_sha == wrong
+
+    _correct(log, "T1", "task", {"sha": right}, reason="typo in completion SHA")
+
+    assert _st(seeded).items["T1"].merged_sha == right
+    from ddflow.services import ledger as LG
+
+    assert LG.build(log.read_all(), "T1")["sha"] == right
+
+
 @pytest.mark.parametrize(
     ("rid", "kind", "field", "book"),
     [

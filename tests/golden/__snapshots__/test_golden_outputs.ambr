@@ -2436,14 +2436,15 @@
           automatically (`[gates].baseline_red_auto`): the message names the item, the
           gate and the failing test ids and the bug. Empty = no inbox message (the
           approvals log and `ddflow doctor` still show it).
-      gates.scrub_env = ['DDFLOW_AGENT', 'DDFLOW_SESSION_ID', 'CLAUDE_SESSION_ID', 'CLAUDE_CODE_SESSION_ID']   [default]
+      gates.scrub_env = ['DDFLOW_AGENT', 'DDFLOW_AGENT_FAMILY', 'DDFLOW_SESSION_ID', 'CLAUDE_SESSION_ID', 'CLAUDE_CODE_SESSION_ID']   [default]
           Environment variables removed from the environment a gate command and the CI
           command run with. Default: the identity variables ddflow reads
-          (`DDFLOW_AGENT` and the session ids `DDFLOW_SESSION_ID`,
-          `CLAUDE_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`): they name the caller, not
-          the suite, and a shell that exports one made tests that read the caller's
-          identity fail in the gate while passing without it. Add a variable a
-          project's tests must not inherit; list one in `keep_env` to preserve it.
+          (`DDFLOW_AGENT`, `DDFLOW_AGENT_FAMILY`, and the session ids
+          `DDFLOW_SESSION_ID`, `CLAUDE_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`): they
+          name the caller, not the suite, and a shell that exports one made tests that
+          read the caller's identity fail in the gate while passing without it. Add a
+          variable a project's tests must not inherit; list one in `keep_env` to
+          preserve it.
       gates.keep_env = []   [default]
           Variables a gate command keeps although `scrub_env` removes them, e.g.
           `["DDFLOW_AGENT"]` for a gate whose command runs ddflow as the calling
