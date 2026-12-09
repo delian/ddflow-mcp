@@ -300,7 +300,10 @@ def _make_room(
     except TmpError:
         pass
     shed_kept_runs(repo, cfg, lane)
-    _check(lane, lane.name, cap, warnings, allowance=live)
+    try:
+        _check(lane, lane.name, cap, warnings, allowance=live)
+    except TmpError:  # once more, fresh: a live run that ended between the measure and the
+        _check(lane, lane.name, cap, warnings, allowance=live)  # allowance made them disagree
 
 
 def _live_bytes(lane: Path, scratch: ScratchRule) -> int:
