@@ -36,6 +36,11 @@ STATE_DIR = Path(".ddflow") / "local" / "continuation"
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
+#: `user_mode` values the on phrase releases a user session from (`auto` already enables it, so a
+#: release would hand it back to a project `off`; `inherit` has nothing to release from).
+RELEASABLE = ("off", "ask")
+
+
 @dataclass(frozen=True)
 class SessionState:
     count: int = 0
@@ -49,6 +54,10 @@ class SessionState:
     #: `_scan` keys them): any change, a resume, a relaunch or another item, re-arms the latch even
     #: when no stop hook ran between that and the next blocker
     final_gen: str = ""
+    #: the operator said the on phrase while `[continuation] user_mode` is set: a user-run session
+    #: is then released from it (HYB-co-hook-scope); a lane never reads it, and the mode itself
+    #: stays unpinned so a later project change still reaches the session
+    pinned: bool = False
 
 
 def _path(repo: Path, sid: str) -> Path:
@@ -79,6 +88,7 @@ def load_state(repo: Path, sid: str) -> SessionState:
         # a latch saved before the generation existed reads 0: at worst one extra final message for
         # a lane that had resumed once (a swallowed second blocker would be the worse error)
         final_gen=got["final_gen"] if isinstance(got.get("final_gen"), str) else "",
+        pinned=got.get("pinned") is True,
     )
 
 
@@ -94,6 +104,7 @@ def save_state(repo: Path, sid: str, st: SessionState) -> None:
                 "offers": st.offers,
                 "final": st.final,
                 "final_gen": st.final_gen,
+                "pinned": st.pinned,
             }
         )
         + "\n",
@@ -103,6 +114,30 @@ def save_state(repo: Path, sid: str, st: SessionState) -> None:
 def _norm(text: str) -> str:
     """A phrase as compared: case, surrounding space and trailing `.`/`!` ignored, both sides."""
     return (text or "").strip().lower().rstrip(".!").strip()
+
+
+def _on_note(user_mode: str, now: str) -> str:
+    """What the on phrase says it did. ``now`` is the project/harness mode a session returns to."""
+    note = f"continuation for this session follows the configuration again (mode {now})"
+    if user_mode in ("auto", "ask"):  # `user_mode` still decides a user-run session's stops
+        note += f"; a user-run session follows `user_mode` ({user_mode}) instead"
+    if user_mode in RELEASABLE:  # the on phrase also releases a user session
+        note = (
+            f"continuation for this session is on (mode {now}; a user-run session is released from "
+            "`user_mode`, a ddflow lane never read it)"
+            if now != "off"
+            else "continuation stays off here: the configured mode (project or harness) is off, so "
+            "the on phrase only releases a user-run session from `user_mode` (a ddflow lane "
+            "never read it)"
+        )
+    return note
+
+
+def _pinned_after(st: SessionState, *, off: bool, release: bool, user_mode: str) -> bool:
+    """The release flag after a prompt: the off phrase ends it, the on phrase sets it while
+    ``user_mode`` is one it releases a session from."""
+    pinned = st.pinned and not off
+    return True if release and user_mode in RELEASABLE else pinned
 
 
 def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "") -> str:
@@ -126,13 +161,36 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
         mode, note = "off", "continuation off for this session" + clash
     elif said == on_p:
         mode = ""
-        now = mode_for(cfg, harness, SessionState())
-        note = f"continuation for this session follows the configuration again (mode {now})"
+        note = _on_note(cfg.continuation.user_mode, mode_for(cfg, harness, SessionState()))
     offers = {} if said == on_p and said != off_p else st.offers  # the on phrase unparks too
-    final = st.final and said != on_p  # the on phrase also lets a lane with a blocker be told again
-    if st.count or mode != st.mode or st.broken or offers != st.offers or final != st.final:
+    # the on phrase also lets a lane with a blocker be told again (a colliding phrase is the off
+    # switch: it leaves the latch alone)
+    final = st.final and not (said == on_p and said != off_p)
+    on_only = said == on_p and said != off_p  # a colliding phrase is the off switch
+    pinned = _pinned_after(
+        st, off=said == off_p, release=on_only, user_mode=cfg.continuation.user_mode
+    )
+    changed = (st.count, mode, st.broken, offers, final, pinned) != (
+        0,
+        st.mode,
+        False,
+        st.offers,
+        st.final,
+        st.pinned,
+    )
+    if changed:
         save_state(
-            repo, sid, replace(st, count=0, mode=mode, broken=False, offers=offers, final=final)
+            repo,
+            sid,
+            replace(
+                st,
+                count=0,
+                mode=mode,
+                broken=False,
+                offers=offers,
+                final=final,
+                pinned=pinned,
+            ),
         )
     return note
 

@@ -1385,6 +1385,19 @@
       continuation.harness_modes = {}   [default]
           A mode per harness id, over `mode` (e.g. `{ <harness id> = "ask" }`); a
           harness left out uses `mode`.
+      continuation.user_mode = 'inherit'   [default]
+          The mode for a USER-RUN session: one ddflow did not launch as a lane (no
+          `lane.launched` note for its agent), such as a person's own agent beside
+          ddflow-managed lanes of the same harness. `inherit` (default, decision
+          D-continue-default-plain-auto-2026-11-27) uses `harness_modes` / `mode` as
+          before; `off` never re-prompts a user session, `ask` only suggests, `auto`
+          continues it. The session's own off/on phrase still wins; a ddflow lane
+          never reads this (its stop latch is its own). `docs/ddflow/coresident-
+          agents.md`. An unrecognised value in a config file is warned about, reported
+          by `doctor` and falls back to 'off', the strictest (a user-run session is
+          never pushed past its own stop); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
       continuation.max_consecutive = 10   [default]
           Most continuations ddflow forces in a row before it lets the agent stop; the
           count resets when the operator speaks (a prompt). 0 means no cap of ddflow's
