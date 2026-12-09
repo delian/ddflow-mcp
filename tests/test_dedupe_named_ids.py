@@ -140,6 +140,31 @@ def test_a_named_bug_does_not_hide_a_same_kind_near_duplicate(repo):
     assert out.data["candidates"][0]["id"] == "T-export"
 
 
+def test_one_named_bug_is_linked_when_the_answer_targets_another_candidate(repo):
+    """A task naming exactly one bug still links it when the caller answers related
+    to a different candidate."""
+    assert A.bug_found(
+        repo, id="B-feature", summary="the export drops duplicate sprint velocity rows",
+        no_task=True, agent="seed",
+    ).exit == 0
+    assert A.task_add(
+        repo, "T-export", title="Fix sprint velocity export",
+        body="drop duplicate sprint velocity rows in the export", agent="a",
+        answer=DD.Answer("new"),
+    ).exit == 0
+    out = A.task_add(
+        repo, "T-near", title="Fix sprint velocity export",
+        body="Fix B-feature: drop duplicate sprint velocity rows in the export", agent="b",
+        answer=DD.Answer("related", "T-export"),
+    )
+    assert out.exit == 0, out.reason
+    links = [
+        e for e in EventLog(repo, "seed").read_all()
+        if e.kind == "link.recorded" and e.subject == "B-feature" and e.data.get("target") == "T-near"
+    ]
+    assert links, "the one named bug was not linked to the new task"
+
+
 def test_task_bug_relation_can_be_disabled(repo, monkeypatch):
     monkeypatch.setenv("DDFLOW_DEDUPE_TASK_NAMES_BUG_RELATED", "false")
     found = A.bug_found(

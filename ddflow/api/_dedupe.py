@@ -550,7 +550,7 @@ def _apply_answer(
     out = _point(st, rec, chosen, note, out, grace_s)
     if chosen.relation == "related" and rec.kind == "task":
         named = [r["id"] for r in shown if r["kind"] == "bug" and "named" in r["flags"]]
-        if len(named) > 1:
+        if named:
             out.fields["related_bugs"] = named
             for target in named:
                 pair = (target, rec.rid)

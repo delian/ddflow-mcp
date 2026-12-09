@@ -47,15 +47,8 @@ def test_a_text_like_filed_records_lists_them_across_kinds(repo):
     kinds = {r["kind"] for r in rows}
     assert {"bug", "task"} <= kinds, rows  # a bug sees the task, and vice versa
     for r in rows:
-        assert set(r) - {"item"} == {
-            "id",
-            "kind",
-            "title",
-            "state",
-            "score",
-            "shared",
-            "flags",
-        }  # item only on bug rows with an item
+        base = {"id", "kind", "title", "state", "score", "shared", "flags"}
+        assert set(r) == base | ({"item"} if r.get("item") else set()), r  # item only when set
         assert 0 < r["score"] <= 1 and r["shared"]
     assert all(r["id"] != "T-other" for r in rows)
     assert {r["state"] for r in rows if r["kind"] == "task"} == {"open"}
