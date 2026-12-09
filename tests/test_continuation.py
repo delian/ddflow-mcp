@@ -603,8 +603,12 @@ def test_the_decline_is_an_mcp_route_of_the_note_tool_and_records_the_same_decli
         }
         return srv.handle(msg)["result"]
 
+    log0, _who0 = ID.open_log(proj, Config.load(proj), AGENT)
+    before = len(log0.read_all())
     blank = call("ddflow_session_note", {"decline": True, "text": "  "})
     assert blank.get("isError"), blank  # a reason is required over MCP too
+    after = len(ID.open_log(proj, Config.load(proj), AGENT)[0].read_all())
+    assert after == before, "a rejected decline appended an event"
     assert _stop(proj)["decision"] == "block"  # nothing was recorded
     for name, args in (
         ("ddflow_session_note", {"decline": True, "text": "via the note tool"}),
