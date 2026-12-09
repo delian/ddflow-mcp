@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters import fsio
+from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.digest import content_digest
 from ..config import Config
 from ..infra import fsio as IFS
@@ -219,11 +220,19 @@ def ensure_room(repo: Path, cfg: Config, lane: str) -> None:
         _say(warnings)
 
 
-def _check(path: Path, lane: str, cap: int, warnings: list[str] | None = None) -> None:
+def _check(
+    path: Path,
+    lane: str,
+    cap: int,
+    warnings: list[str] | None = None,
+    allowance: Callable[[], int] | None = None,
+) -> None:
     """Refuse a lane folder past ``cap`` or one whose size cannot be read at all. A folder that
     other writers (a baseline suite) change while it is measured is a best-effort figure: the
     race is said in ``warnings`` and is no refusal; an unreadable folder still is."""
     got = usage(path, tolerant=True)
+    if allowance is not None:  # read AFTER the measure: a live run that grew meanwhile only helps
+        cap += allowance()
     if got.skipped and not got.error and warnings is not None:
         warnings.append(_race_warning(got, f"the temp folder of lane {lane}"))
     if got.error or got.truncated or got.bytes > cap:
@@ -253,25 +262,118 @@ def _say(warnings: list[str]) -> None:
         sys.stderr.write(f"ddflow: warning: {warning}\n")
 
 
-def ensure_room_active() -> None:
+def ensure_room_active(scratch: ScratchRule | None = None) -> None:
     """`ensure_room` for the lane of the open `active` scope (no scope: nothing to bound). What a
     ci scratch tree asks before it makes one, with no config of its own at hand. A best-effort
-    cache measurement is said on stderr (the gate's captured output), never an error."""
+    cache measurement is said on stderr (the gate's captured output), never an error.
+
+    With ``scratch`` a refusal first reaps what no live process owns (`reap_dead`) and measures
+    again, so the cap refuses live usage only, never the leftovers of a killed run."""
     if _OPEN:
         path, cap, repo, cfg = _OPEN[-1]
         warnings: list[str] = []
         trim_cache(repo, cfg, warnings)
         try:
-            _check(path, path.name, cap, warnings)
+            try:
+                _check(path, path.name, cap, warnings)
+            except TmpError:
+                if scratch is None:
+                    raise
+                _make_room(repo, cfg, path, cap, scratch, warnings)
         finally:
             _say(warnings)
+
+
+def _make_room(
+    repo: Path, cfg: Config, lane: Path, cap: int, scratch: ScratchRule, warnings: list[str]
+) -> None:
+    """The cap refuses what nothing is using. In order, until the lane fits: (1) reap what no live
+    process owns; (2) do not count what a LIVE run owns (its pytest directory, its ci scratch
+    tree): a whole-suite run's own scratch (~5.5 GB) is that run's budget, never a reason to
+    refuse the probe or retry that follows it; (3) shed the red pytest runs kept for a post-mortem
+    (`[tmp].pytest_keep`): the cap outranks retention. Raises the last `TmpError` when it still
+    does not fit (B-control-lane-tmp-regrows-over-cap)."""
+    reap_dead(repo, cfg, lane, scratch)
+    live = lambda: _live_bytes(lane, scratch)  # noqa: E731 -- read after each measure
+    try:
+        return _check(lane, lane.name, cap, warnings, allowance=live)
+    except TmpError:
+        pass
+    shed_kept_runs(repo, cfg, lane)
+    try:
+        _check(lane, lane.name, cap, warnings, allowance=live)
+    except TmpError:  # once more, fresh: a live run that ended between the measure and the
+        _check(lane, lane.name, cap, warnings, allowance=live)  # allowance made them disagree
+
+
+def _live_bytes(lane: Path, scratch: ScratchRule) -> int:
+    """Bytes held by what a live process owns in ``lane``: pytest runs in progress and ci scratch
+    trees whose owner is alive or unjudgeable (never a tree known to be dead)."""
+    total = 0
+    runs, _unreadable = _pytest_runs(lane)
+    for d in runs:
+        if run_in_progress(d):
+            total += usage(d, tolerant=True).bytes
+    for d in lane.glob(f"{scratch.prefix}*"):
+        if d.is_dir() and not d.is_symlink() and scratch.alive(d) is not False:
+            total += usage(d, tolerant=True).bytes
+    return total
+
+
+def shed_kept_runs(repo: Path, cfg: Config, lane: Path) -> list[str]:
+    """Remove the pytest runs of ``lane`` no live process owns, kept for a post-mortem (red runs,
+    `[tmp].pytest_keep`): a lane over its cap gives them up. Never raises; the names removed."""
+    if is_system(repo, cfg):
+        return []
+    removed: list[str] = []
+    try:
+        runs, _unreadable = _pytest_runs(lane)
+        for d in runs:
+            if not run_in_progress(d):
+                IFS.rmtree_owned(d)
+                if not d.exists():
+                    removed.append(str(d.relative_to(lane)))
+    except (OSError, ValueError):
+        pass
+    return removed
+
+
+def reap_dead_active(scratch: ScratchRule) -> list[str]:
+    """`reap_dead` for the lane of the open `active` scope: what a ci run does when it ends, by
+    any path (green, red, timed out), so a killed test process leaves nothing behind."""
+    if not _OPEN:
+        return []
+    path, _cap, repo, cfg = _OPEN[-1]
+    return reap_dead(repo, cfg, path, scratch)
+
+
+def reap_dead(repo: Path, cfg: Config, lane: Path, scratch: ScratchRule) -> list[str]:
+    """Remove from ``lane`` the pytest runs and ci scratch trees whose owner process is dead
+    (`clean_lane`: a live or unjudgeable owner is kept); the names removed. Never raises: a
+    reaper that fails leaves the folder for the cap check to judge."""
+    if is_system(repo, cfg):
+        return []
+    try:
+        removed, _kept = clean_lane(
+            repo,
+            lane,
+            scratch,
+            now=CLOCK.wall(),
+            quiet_after_s=int(cfg.tmp.keep_failed_hours) * 3600.0,
+        )
+    except (OSError, ValueError):
+        return []
+    return removed
 
 
 def report(repo: Path, cfg: Config, lane: str) -> dict[str, Any]:
     """What `ddflow work tmp` says: the root, the lane folder, its size against the cap."""
     lane_path = lane_dir(repo, cfg, lane)
-    got = usage(lane_path)
+    got = usage(lane_path, tolerant=True)  # live runs write it: a vanished entry is no failure
     cap = int(cfg.tmp.max_bytes)
+    unmeasured = got.error or (
+        "the scan could not finish (too many files)" if got.truncated else ""
+    )
     return {
         "root": str(shared_root(repo, cfg)),
         "lane_dir": str(lane_path),
@@ -279,7 +381,9 @@ def report(repo: Path, cfg: Config, lane: str) -> dict[str, Any]:
         "files": got.files,
         "truncated": got.truncated or bool(got.error),
         "cap": cap,
-        "over": bool(got.error) or got.truncated or got.bytes > cap,
+        # bytes counted before a failure are a lower bound; the file guard also proves "over"
+        "over": got.bytes > cap or got.truncated,
+        "unmeasured": unmeasured,
         "top": [{"name": n, "bytes": b} for n, b in got.top],
         "system": is_system(repo, cfg),
     }

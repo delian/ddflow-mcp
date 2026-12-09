@@ -66,13 +66,19 @@ def record(
     # boundary and store a fragment the redactor then never matches (r-secrets).
     clean, _ = S.redact(text, cfg)
     note_text = f"{_MARK} (run {run}) {clean[:cap]}"
+    clean_note, _ = S.redact(note_text, cfg)
     if any(
         e.kind == "session.note"
         and e.subject == sid
         and (e.data or {}).get("item") == item
-        and str((e.data or {}).get("text", "")).startswith(f"{_MARK} (run {run})")
+        and type((e.data or {}).get("final_report_run")) is int
+        and (e.data or {}).get("final_report_run") == run
         for e in evs
     ):
         return O.nothing("final.report", "already noted this run", id=item)
-    S.note(log, cfg, sid, note_text, item=item)
+    log.append(
+        "session.note",
+        sid,
+        {"text": clean_note, "item": item, "final_report_run": run},
+    )
     return O.ok("final.report", id=item, session=sid, chars=min(len(text), cap))
