@@ -158,6 +158,7 @@ from .handlers.links import (
 from .handlers.pausing import PAUSE_HANDLERS
 from .handlers.probe import PROBE_HANDLERS
 from .handlers.record_update import UPDATE_HANDLERS
+from .handlers.recovery import _h_recovery_resumed
 from .handlers.sessions import (
     CI_RESULTS_KEPT,
     _h_ci_result,
@@ -268,6 +269,61 @@ def _notify(observe: Callable[[State, Event], None] | None, st: State, ev: Event
         observe(st, ev)
 
 
+def _apply(st: State, ev: Event, adopted: set, strict: bool) -> None:
+    """Apply ONE event to ``st`` (the body of `fold`'s loop, shared with `extend`)."""
+    st.event_count += 1
+    st.last_lamport = max(st.last_lamport, ev.lamport)
+    if ev.kind in _SESSION_TEXT and ev.id in adopted:
+        return
+    if ev.schema > SCHEMA_VERSION:
+        # Written by a ddflow whose event shape this code does not know: refused when
+        # strict, like an unknown kind, else counted like a skipped kind so the same
+        # "run the newer ddflow" advice applies. Never guessed at.
+        if strict:
+            raise ValueError(
+                f"event {ev.kind!r} at lamport {ev.lamport} has schema {ev.schema}; "
+                f"this code knows {SCHEMA_VERSION}"
+            )
+        key = f"{ev.kind} (schema {ev.schema})"
+        st.skipped_kinds[key] = st.skipped_kinds.get(key, 0) + 1
+        return
+    try:
+        cur = upcast(ev)  # the current shape of its kind; the same object at version 1
+    except NewerPayload:
+        # A payload shape from a NEWER ddflow: preserved in the log, counted, never
+        # guessed at -- the same handling and advice as an unknown kind (D-compat 2).
+        if strict:
+            raise
+        key = f"{ev.kind} (payload v{ev.data.get('v')})"
+        st.skipped_kinds[key] = st.skipped_kinds.get(key, 0) + 1
+        return
+    except Exception as exc:
+        if strict:
+            raise
+        _problem(st, ev, exc)
+        return
+    # Provenance the LOG added to the payload, not part of the kind's shape: read from
+    # the event as written, so an upcaster that rebuilds the payload cannot drop it.
+    older = ev.data.get(OLDER_MARK)
+    if older:
+        st.older_version_events[str(older)] = st.older_version_events.get(str(older), 0) + 1
+    handler = HANDLERS.get(cur.kind)
+    if handler is None:
+        if strict:
+            raise ValueError(f"unknown event kind {cur.kind!r} at lamport {cur.lamport}")
+        st.skipped_kinds[cur.kind] = st.skipped_kinds.get(cur.kind, 0) + 1
+        return
+    if strict:
+        handler(st, cur)
+        return
+    try:
+        handler(st, cur)
+    except Exception as exc:
+        # One malformed event no longer aborts the fold and hides every event after it
+        # (B-uni-compat-events): it is recorded, `doctor` names it, and the fold goes on.
+        _problem(st, cur, exc)
+
+
 @_gc_paused
 def fold(
     events: list[Event],
@@ -303,56 +359,35 @@ def fold(
     for ev in events:
         _notify(observe, st, prev)
         prev = ev
-        st.event_count += 1
-        st.last_lamport = max(st.last_lamport, ev.lamport)
-        if ev.kind in _SESSION_TEXT and ev.id in adopted:
-            continue
-        if ev.schema > SCHEMA_VERSION:
-            # Written by a ddflow whose event shape this code does not know: refused when
-            # strict, like an unknown kind, else counted like a skipped kind so the same
-            # "run the newer ddflow" advice applies. Never guessed at.
-            if strict:
-                raise ValueError(
-                    f"event {ev.kind!r} at lamport {ev.lamport} has schema {ev.schema}; "
-                    f"this code knows {SCHEMA_VERSION}"
-                )
-            key = f"{ev.kind} (schema {ev.schema})"
-            st.skipped_kinds[key] = st.skipped_kinds.get(key, 0) + 1
-            continue
-        try:
-            cur = upcast(ev)  # the current shape of its kind; the same object at version 1
-        except NewerPayload:
-            # A payload shape from a NEWER ddflow: preserved in the log, counted, never
-            # guessed at -- the same handling and advice as an unknown kind (D-compat 2).
-            if strict:
-                raise
-            key = f"{ev.kind} (payload v{ev.data.get('v')})"
-            st.skipped_kinds[key] = st.skipped_kinds.get(key, 0) + 1
-            continue
-        except Exception as exc:
-            if strict:
-                raise
-            _problem(st, ev, exc)
-            continue
-        # Provenance the LOG added to the payload, not part of the kind's shape: read from
-        # the event as written, so an upcaster that rebuilds the payload cannot drop it.
-        older = ev.data.get(OLDER_MARK)
-        if older:
-            st.older_version_events[str(older)] = st.older_version_events.get(str(older), 0) + 1
-        handler = HANDLERS.get(cur.kind)
-        if handler is None:
-            if strict:
-                raise ValueError(f"unknown event kind {cur.kind!r} at lamport {cur.lamport}")
-            st.skipped_kinds[cur.kind] = st.skipped_kinds.get(cur.kind, 0) + 1
-            continue
-        if strict:
-            handler(st, cur)
-            continue
-        try:
-            handler(st, cur)
-        except Exception as exc:
-            # One malformed event no longer aborts the fold and hides every event after it
-            # (B-uni-compat-events): it is recorded, `doctor` names it, and the fold goes on.
-            _problem(st, cur, exc)
+        _apply(st, ev, adopted, strict)
     _notify(observe, st, prev)
+    return st
+
+
+def extend(st: State, events: list[Event], *, strict: bool = False) -> State:
+    """Apply ``events`` that come AFTER everything ``st`` holds, in place: the incremental fold.
+
+    The result is what `fold` of the old events plus these would give (`fold` is this applied
+    to an empty state). A caller that holds a State and appends its own events uses it instead
+    of folding the whole log again (bug B2cd3eb0396); the log stays the only record, the State
+    a derived value that a fresh `fold` rebuilds.
+
+    Refuses (ValueError, nothing applied) an event whose lamport is not after the state's own, and
+    any session-text event: `fold` skips an adopted original wherever it sits in the log, which a
+    State that already holds events cannot know, so such a log is folded whole instead.
+    """
+    for ev in events:
+        if ev.kind in _SESSION_TEXT:
+            raise ValueError(
+                f"event {ev.id} is session text, whose adoption `fold` decides: fold the log"
+            )
+    floor = st.last_lamport
+    for ev in events:
+        if ev.lamport <= floor:
+            # older than what ``st`` holds: a fold would have placed it earlier (or skipped it as
+            # an adopted original); a State cannot reorder, so the caller folds the log instead
+            raise ValueError(f"event {ev.id} is not after the state's last event: fold the log")
+        floor = ev.lamport
+    for ev in events:
+        _apply(st, ev, set(), strict)
     return st

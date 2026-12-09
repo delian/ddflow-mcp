@@ -1,0 +1,28 @@
+{
+  "agent_version": "1.5.13",
+  "captured": "2026-12-04",
+  "event": "PreToolUse",
+  "harness": "antigravity",
+  "note": "one real payload: agy -p headless, model gemini-4-hydrogen-low, hook in .agents/hooks.json of a scratch project; paths, ids redacted",
+  "payload": {
+    "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000",
+    "conversationId": "00000000-0000-0000-0000-000000000000",
+    "cwd": "/scratch/project",
+    "hookEventName": "PreToolUse",
+    "lastUserInput": "Create a new file named hello.txt in the current directory containing the single word hi. Use your file-writing tool. Then stop.",
+    "modelName": "gemini-4-hydrogen-low",
+    "stepIdx": 2,
+    "toolCall": {
+      "args": {
+        "Content": "hi",
+        "Path": "/scratch/project/hello.txt"
+      },
+      "id": "call_0",
+      "name": "write_file"
+    },
+    "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/00000000-0000-0000-0000-000000000000/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/scratch/project"
+    ]
+  }
+}

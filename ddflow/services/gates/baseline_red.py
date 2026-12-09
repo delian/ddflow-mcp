@@ -6,7 +6,7 @@ again in a scratch worktree of the base. If every one of them fails there too, t
 is not this change's: the gate is recorded `partial` (which `complete` accepts only once a person
 has accepted it, `services.gate_accept`) with the reason ``baseline-red: <ids>, bug <id>``. Any id that passes on
 the base, any id the output did not name (a capped list, a fail-fast run) or a command that
-does not run pytest leaves the gate FAILED.
+cannot narrow its tests safely leaves the gate FAILED.
 
 A run that executed nothing measured nothing (B-baseline-branch-only-test-no-tests-ran): an id
 it leaves is `unmeasured`, neither passing nor failing there. A test the base LACKS is known
@@ -17,18 +17,39 @@ unknown path or node id makes pytest abort every id beside it.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ...adapters import env as ENV
+from ...config import Config
+from ...config_sections.baseline import DEFAULT_COUNT_PATTERNS
 from ...core import digest as D
 from ...infra import worktree as W
 from .. import testselect as TS
-from ..ci.failure_text import normalise as normalise_paths
 from ..flakes import LINE_CHARS
-from .baseline import cache_snapshot, cache_store
+from .baseline import SIG_DETAILED, cache_snapshot, cache_store
+from .baseline_red_match import (  # noqa: F401 -- re-exported: callers keep importing these from `baseline_red`
+    _ADDR,
+    _ELLIPSIS,
+    _ITEM,
+    _RUN,
+    _count_matcher,
+    _count_parts,
+    _cut,
+    _differs,
+    _head_shrinks,
+    _list_parts,
+    _list_removed,
+    _list_subset,
+    _norm,
+    _same_failure,
+    _shown,
+    _subset_lines,
+    _tokens,
+)
+from .baseline_sig import failure_sig, is_container_repr, uncompared_why
 from .testcmd import counts_of
 
 GATES = ("ci", "unit_tests")
@@ -53,22 +74,9 @@ EXECUTED = ("passed", "failed", "skipped", "xfailed", "xpassed")
 #: Times one chunk is retried without the ids pytest said the base lacks.
 ROUNDS = 3
 #: There is no probe for such a command, so nothing was lost: the failure stands as it was.
-NOT_PYTEST = "the gate's command does not run pytest"
+NOT_PYTEST = "the gate's command cannot narrow its tests safely"
 _NOT_FOUND = re.compile(r"^ERROR: (?:file or directory )?not found: (.+)$", re.M)
 _PARAM = re.compile(r"^(.*?::[^\[]*)\[.*\]$")
-#: The memory address held in an object repr, and only that: `` at 0x...>``. A repr address is
-#: the one ``0x`` sequence that is BOTH preceded by `` at `` and followed by the repr's closing
-#: ``>``; a hex inside an assertion value (``assert got == 0x10``, ``assert '0x10>' == '0xff>'``)
-#: is not. Two runs of one test print a different ``0x...`` for the same object, so an
-#: address-only difference is the same failure, not a new offender (B9252d46a4b).
-_ADDR = re.compile(r"(?<=\bat )0x[0-9a-f]+(?=>)")
-
-
-def _norm(text: str) -> str:
-    """``text`` with a memory address in an object repr blanked to ``0x`` and the ci tree it ran
-    in blanked to ``<tree>`` (GM-ci-path-normalise): a hex inside an assertion value is left
-    alone, so a genuine value change still reads as a new offender."""
-    return _ADDR.sub("0x", normalise_paths(text))
 
 
 def candidate_ids(gate: str, command: str, ev: dict[str, Any], fail_fast: bool) -> list[str]:
@@ -129,7 +137,8 @@ def on_base(
     import is a leak (DX-baseline-red-env-isolation) and declines the measurement."""
     if not ids:  # all() of nothing is True: no named test is no attribution
         return {"red": False, "why": "no failing test id to run on the base"}
-    if leak := leaked_by_env(tree or repo, env):
+    candidate = tree or repo
+    if leak := leaked_by_env(candidate, env):
         return {
             "red": False,
             "why": (
@@ -152,6 +161,7 @@ def on_base(
     # ``base`` broke since the fork reads as a new failure there: B-ci-baseline-older-than-
     # candidate; B48c70b6773's earlier merge-base pin had this wrong).
     known, cached_sigs, whole = cache_snapshot(repo, sha, ttl_s, None, gdef.command)
+    count_patterns = Config.load(candidate).baseline.count_patterns
     where = {"base": base, "base_sha": sha}
     # A cache entry measured before failure text was kept (old format, no text) has nothing to
     # compare against: re-run it so a later new offender is spotted, its id-only verdict stands
@@ -167,19 +177,39 @@ def on_base(
         if i not in known
         or (
             known.get(i)
-            and (i not in cached_sigs or (len(cached_sigs[i]) == LINE_CHARS and i not in whole))
+            and (
+                i not in cached_sigs
+                or (len(cached_sigs[i]) == LINE_CHARS and i not in whole)
+                or _stale_cut((before or {}).get(i), cached_sigs[i], whole.get(i))
+            )
         )
     ]
     if not todo:
-        return {**_tally(ids, known, before, cached_sigs), **where, "cached": True, "ids": ids}
-    ran = _run_chunks(repo, sha, gdef, todo, run, ttl_s, tree or repo)
+        found = _tally(ids, known, before, cached_sigs, count_patterns)
+        return {**found, **where, "cached": True, "ids": ids}
+    ran = _run_chunks(repo, sha, gdef, todo, run, ttl_s, candidate)
     if isinstance(ran, str):  # why nothing could be measured
-        return _not_run(ran, _tally(ids, known, before, cached_sigs), where)
+        return _not_run(ran, _tally(ids, known, before, cached_sigs, count_patterns), where)
     outcomes, cmds, seen, base_sigs = ran
-    found = _tally(ids, {**known, **seen}, before, {**cached_sigs, **base_sigs})
+    found = _tally(ids, {**known, **seen}, before, {**cached_sigs, **base_sigs}, count_patterns)
     last = outcomes[-1] if outcomes else ""
     return {**found, **where, "isolation": ISOLATION, "command": "; ".join(cmds), "ids": ids,
             "outcome": "failed" if found["red"] or "failed" in outcomes else last}  # fmt: skip
+
+
+def _stale_cut(branch: str | None, cached: str, marker: str | None = None) -> bool:
+    """Is ``cached`` a one-line cut text (measured before the whole lines were kept) while the
+    branch's text is built from those lines? The two cannot be compared; measure the base again
+    (B17ded97c5f). Not when the entry's ``marker`` says the base was already measured with details
+    and gave none (`SIG_DETAILED`): measuring it again would give the same cut text (B199ddfcd37)."""
+    return (
+        marker != SIG_DETAILED
+        and bool(branch)
+        and "\n" in branch
+        and "\n" not in cached
+        and "..." in cached
+        and is_container_repr(cached)
+    )
 
 
 def _tally(
@@ -187,6 +217,7 @@ def _tally(
     known: dict[str, bool],
     before: dict[str, str] | None = None,
     onbase: dict[str, str] | None = None,
+    count_patterns: Sequence[str] = DEFAULT_COUNT_PATTERNS,
 ) -> dict[str, Any]:
     """What ``known`` says of ``ids``: red only when every one of them failed on the base with
     no id shown to differ (an id whose failure text is absent on either side is counted in
@@ -194,7 +225,7 @@ def _tally(
     not a match). A test the base also fails, but DIFFERENTLY, is a new offender, not baseline
     (B-baseline-red-hides-new-offender-in-red-ratchet): it goes to ``different``, so ``still``
     no longer covers it and ``red`` misses it."""
-    different = [i for i in ids if known.get(i) and _differs(i, before, onbase)]
+    different = [i for i in ids if known.get(i) and _differs(i, before, onbase, count_patterns)]
     still = [i for i in ids if known.get(i) and i not in different]
     #: Ids whose failure text is missing on EITHER side: `_differs` returns "not different"
     #: then (it never claims a new offender when the branch or the base text is unknown), so
@@ -203,64 +234,8 @@ def _tally(
     #: full selection whose reach cannot be told) must treat them as not compared (B0f41a2f1d6).
     uncompared = [i for i in ids if not (before or {}).get(i) or not (onbase or {}).get(i)]
     return {"red": len(still) == len(ids), "still_failing": still, "different": different,
-            "unmeasured": [i for i in ids if i not in known], "uncompared": uncompared}  # fmt: skip
-
-
-def _differs(test_id: str, before: dict[str, str] | None, onbase: dict[str, str] | None) -> bool:
-    """Does the failure text the BRANCH showed for ``test_id`` differ from what the base showed?
-    A test the base also fails, but with a DIFFERENT full reason text, is a new offender, not
-    baseline-red. ``failed_reasons`` now keeps each FAILED reason WHOLE (its summary line is not
-    cut), so two reasons that differ only past what the display used to cap to are told apart
-    (B-baseline-red-hides-new-cause); a base whose text is unknown never claims a new offender.
-    A base text that is ambiguous (the legacy cut shape) is re-measured by ``on_base`` before it
-    reaches here, so this comparison is always whole-versus-whole."""
-    base = (onbase or {}).get(test_id)
-    if not base:
-        return False
-    branch = (before or {}).get(test_id)
-    if not branch:
-        return False
-    return not _same_failure(branch, base)
-
-
-#: pytest cuts a long repr to a fixed length, ``head...tail`` (`_pytest._io.saferepr._ellipsize`).
-_ELLIPSIS = "..."
-_RUN = re.compile(r"\.{3,}")
-
-
-def _cut(text: str) -> tuple[int, int] | None:
-    """The span ``(first, last)`` of positions where the first ellipsis of ``text`` may start,
-    or None without one. A run of more than three dots is a cut next to a literal dot (the
-    head ends in ``.`` or the tail starts with one): the cut is one of its last-three windows."""
-    m = _RUN.search(text)
-    return (m.start(), m.end() - len(_ELLIPSIS)) if m else None
-
-
-def _same_failure(branch: str, base: str) -> bool:
-    """Whether two failure texts are one failure, tree paths and addresses blanked. pytest
-    ellipsizes a long repr by LENGTH (``head...tail``, each a fixed number of characters), and
-    the ci tree and the base's scratch tree have paths of different lengths, so the same
-    failure is cut at a different place once the paths are blanked. The RAW texts tell that
-    from a real change: a cut of one repr sits at the same raw position in both, so the heads
-    have the same raw length and so do the tails; only then the blanked head of one must be a
-    prefix of the other's and the blanked tail a suffix. Anything else differs: a changed
-    visible text is not read as a cut (B710b7cc84f). What the cut hides cannot be compared; the
-    few characters one head or tail shows beyond the other's (the root-length difference) are
-    the same loss, so a change confined to them is not seen."""
-    if _norm(branch) == _norm(base):
-        return True
-    cuts = [_cut(branch), _cut(base)]
-    if None in cuts or len(branch) != len(base):
-        return False
-    lo, hi = max(c[0] for c in cuts), min(c[1] for c in cuts)  # type: ignore[index]
-    if lo > hi:  # no one position is a cut in both
-        return False
-    k = lo
-    head_a, tail_a = _norm(branch[:k]), _norm(branch[k + len(_ELLIPSIS) :])
-    head_b, tail_b = _norm(base[:k]), _norm(base[k + len(_ELLIPSIS) :])
-    heads = head_a.startswith(head_b) or head_b.startswith(head_a)
-    tails = tail_a.endswith(tail_b) or tail_b.endswith(tail_a)
-    return heads and tails
+            "unmeasured": [i for i in ids if i not in known], "uncompared": uncompared,
+            **({"uncompared_why": why} if (why := uncompared_why(uncompared, known, before, onbase)) else {})}  # fmt: skip
 
 
 def _failure_sigs(ev: dict[str, Any]) -> dict[str, str]:
@@ -268,7 +243,7 @@ def _failure_sigs(ev: dict[str, Any]) -> dict[str, str]:
     compares against the base's text to spot a new offender in an already-red test. Each FAILED
     reason is kept WHOLE so a new cause past the old display cap is told apart
     (B-baseline-red-hides-new-cause)."""
-    return dict(ev.get("failed_reasons") or {})
+    return {i: sig for i in ev.get("failed_reasons") or {} if (sig := failure_sig(ev, i))}
 
 
 def _not_run(why: str, found: dict[str, Any], where: dict[str, str]) -> dict[str, Any]:
@@ -354,8 +329,7 @@ def _probe(gdef, root: Path, part: list[str], run):
 
 def _base_signatures(ev: dict[str, Any], part: list[str]) -> dict[str, str]:
     """The base run's own failure text per id ({} for ids whose text it kept none of)."""
-    reasons = ev.get("failed_reasons") or {}
-    return {i: reasons[i] for i in part if reasons.get(i)}
+    return {i: sig for i in part if (sig := failure_sig(ev, i))}
 
 
 def _no_verdict(outcome: str, ev: dict[str, Any], asked: int) -> bool:

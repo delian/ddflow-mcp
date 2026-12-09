@@ -294,7 +294,7 @@ def _dropped_unrechecked(it, gate: str) -> list[tuple[str, str]]:
     if (
         rec is None
         or rec.outcome not in ("failed", "passed")
-        or not _complete_full_review(evidence)
+        or not _complete_full_review(evidence, it.runs_of(gate))
     ):
         return []
     found = _findings_payload(evidence)

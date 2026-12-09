@@ -38,11 +38,13 @@ Note from the coordinator: {{ note }}
 <!-- section: gates -->
 ## Gates
 
-`ddflow gate status {{ item }}` names the next gate. A gate that failed or could not run is recorded `failed` or `unavailable`, never skipped or passed. `bug_hunt` and `dedupe` come from a tool run or a stated probe, never from reasoning alone. A bug fix needs a regression test that fails on the unfixed code.
+`ddflow gate status {{ item }}` names the next gate. A gate that failed or could not run is recorded `failed` or `unavailable`, never skipped or passed. A gate or review can run for hours on a loaded host and your own calls time out: start it detached (`ddflow job run {{ item }} '<command>'`), then poll with short calls (`ddflow job list`, `ddflow gate status`) or `ddflow wait`; never sit silent in one long call. Never end your turn, and never schedule a wakeup or reminder and stop, while your item is unfinished: a headless run does not resume on it and the item is stranded. Wait inside the run (`ddflow wait`, short polls), and end only after `ddflow complete`. `bug_hunt` and `dedupe` come from a tool run or a stated probe, never from reasoning alone. A bug fix needs a regression test that fails on the unfixed code.
 <!-- section: finish -->
 ## Finish
 
 `ddflow merge {{ item }} --model <your model family>`, then `ddflow complete {{ item }} --model <your model family>`. End your run with `ddflow session end` (MCP: `ddflow_session action=end`): it commits your event shard, and if it names a dirty file it gives the exact command — run it, then `ddflow session end` again, so nothing of yours is left uncommitted. Commit messages: short, no Co-Authored-By trailer, no model names.
+
+Use the controller's verified session and a stable key for exceptional blocker or handoff reports. A queued receipt awaits pickup. In a continuous lane, end the session when the lane exits.
 <!-- section: forbidden -->
 ## Never
 

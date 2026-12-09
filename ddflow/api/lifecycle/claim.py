@@ -20,7 +20,6 @@ from ...core.schedule import needs_tree, stale_package_globs
 from ...infra import worktree as W
 from ...services import approval as AP
 from ...services import branchsync as BS
-from ...services import choices as CHO
 from ...services import claimguards as GD
 from ...services import leases as L
 from ...services import observed_globs as OG
@@ -36,12 +35,19 @@ from ...services.guidance import retrieve as RT
 from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
 from .._base import _load
-from .._globwarn import hot_file_warnings, missing_globs
 from ..reporting import new_reports
-from ._claim_helpers import _apply_port, _bind_tree, _Bound, _undo_claim
+from ._claim_helpers import _apply_port, _Bound
+from ._claim_timeout import (
+    _attach_claim_warnings,
+    _bind_tree_safe,
+    _note_on_claim_safe,
+    _record_started,
+    _reopen_stale_merge_safe,
+    _undo_or_fail_held,
+)
 from .claim_choice import _bug_default, _tree_choice, _widened
 from .claim_line import _blocking_items, _join_line, _leave_line, _prior_lease, _with_notes
-from .claim_submodules import _claim_warnings, _tree_check
+from .claim_submodules import _tree_check
 from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` read them here
     _bring_local_files,
     _in_leased_tree,
@@ -52,7 +58,6 @@ from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` re
     callers_tree,
 )
 from .planning import alternatives_offer
-from .sync import note_on_claim
 
 
 def _merged_by(events, item: str) -> str:
@@ -334,9 +339,10 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     if early is not None:
         return _refused_early(log, cfg, item, want, queue, early, notes)
     broke: list = []
-    # The owner record, written under the grant's own lock hold (Bd7bb244b65); the control
-    # session is read here, before the lock: it walks the process tree.
-    own = partial(OW.record_claim, log, cfg, log.agent_id, OW.current_instance(cfg), dated=True)
+    # Owner record under the grant's lock hold (Bd7bb244b65); the session is read before it.
+    here = OW.current_instance(cfg)
+    own = partial(OW.record_claim, log, cfg, log.agent_id, here, dated=True)
+    admit = partial(OW.live_other_owner_now, log, cfg, log.agent_id, here)
     lz = _acquire(
         repo,
         log,
@@ -350,28 +356,32 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
         resources,
         agent,
         queue,
-        {"break_lease": break_lease, "broke": broke, "granted": own},
+        {"break_lease": break_lease, "broke": broke, "granted": own, "admit": admit},
     )
     if isinstance(lz, O.Outcome):
         return lz
 
     _leave_line(repo, log.agent_id, item)
-    bound = _bind_tree(repo, log, cfg, st, item, want, held_before, called_from, no_worktree)
+    bound = _bind_tree_safe(
+        repo, log, cfg, st, item, want, held_before, called_from, no_worktree, lz.holder
+    )
     if isinstance(bound, O.Outcome):
         return bound
     wt = bound.wt
     checked = _tree_check(cfg, item, wt)
     if isinstance(checked, O.Outcome):  # an unusable submodule: undone, the tree kept
-        _undo_claim(log, item, held_before, "claim refused: submodule not initialised")
-        return checked
+        held = _undo_or_fail_held(
+            log, item, held_before, lz.holder, "claim refused: submodule not initialised",
+            "and releasing it after submodule refusal timed out on events.lock; "
+            f"re-run `ddflow release {item}`.",
+        )  # fmt: skip
+        return held or checked
     _bring_local_files(repo, cfg, wt)
-    note_on_claim(repo, item, wt, agent)  # a bound existing tree may lag its base (auto_sync)
+    _note_on_claim_safe(repo, item, wt, agent)  # a bound existing tree may lag its base (auto_sync)
     if wt is not None:  # a pin file merges through its driver in the tree an agent works in
         PM.ensure_driver(Path(wt.path), cfg)
-    log.append("item.started", item, {})
-    # The first branch made is where the branching model starts to matter: an unmade
-    # choice is defaulted here, on the record, and followed from now on.
-    CHO.adopt_defaults(log, cfg, ["model", "integration"])
+    timeout_notes: list[str] = []
+    _record_started(log, cfg, item, timeout_notes)
     target_item = st.items.get(item)
     port = _apply_port(repo, cfg, log, st, item, target_item, wt, bound.ours)
     # A REBOUND or ADOPTED tree is the resume path (its branch, and whatever work it still
@@ -387,49 +397,40 @@ def _claim_once(  # noqa: PLR0913 -- the door's own flags
     # `out.data["item"]` is the item actually claimed (the fix task; `claim <bug id>` resolves
     # to it in the surface before `_claim_once`), the same value the old surface hook used.
     out = RB.lead_with(out, repo, events, out.data["item"])
-    # A re-claim of an already-merged item reopens its stale merge, recorded only once the
-    # claim has otherwise succeeded: nothing after this point can refuse it, so a refusal
-    # never strands the item half-reopened (B-rework-of-merged-item-keeps-stale-merge).
-    out.data.update(_reopen_stale_merge(log, claimed, item, wt is not None))
+    # Reopen a stale merge only once the claim has otherwise succeeded (B-rework-of-merged-item-keeps-stale-merge).
+    reopened = _reopen_stale_merge_safe(
+        log, claimed, item, wt is not None, held_before, lz.holder, _reopen_stale_merge
+    )
+    if isinstance(reopened, O.Outcome):
+        return reopened
+    out.data.update(reopened)
     out.data.update(_restarted_abandoned(events, claimed, item))
     # A glob the item declares lives on the item's own branch, not the primary's: a re-claim
     # that rebinds to the item's recorded tree must check THAT tree, or a file committed on the
     # branch but missing (or moved) on main warns that it does not exist
     # (B-claim-glob-warning-ignores-item-tree).
     stand = Path(wt.path) if wt is not None else repo
-    warned = [
-        *missing_globs(stand, cfg, lz.globs),
-        *hot_file_warnings(cfg, lz.globs),
-        *stale_notes,
-        *_claim_warnings(notes, checked),
-        *_no_globs_warning(lz.globs, item, log.agent_id),
-    ]
-    if warned:
-        out.data["glob_warnings"] = warned
+    _attach_claim_warnings(
+        out, stand, cfg, lz, stale_notes, notes, checked, log.agent_id,
+        timeout_notes, bug_globs, _no_globs_warning,
+    )  # fmt: skip
     out.data.update(OG.claim_fields(st, cfg, item, repo))
     out.data.update(_paused_fields(target_item))
-    if bug_globs:
-        out.data["globs_from_bug"] = bug_globs
     return _with_notes(out, notes)
 
 
 def _paused_fields(it) -> dict[str, Any]:
-    """What the agent that paused this item left for whoever takes it, {} when nothing: the
-    claim repeats the brief's note, for a caller that claimed without reading one."""
+    """What the agent that paused this item left for whoever takes it, {} when nothing."""
     if it is None or not it.paused:
         return {}
     p = it.paused
-    note = PV.fence("note", it.id, p["note"], PV.Origin(PV.AGENT, p["by"]))
-    return {"paused": {**p, "note": note}}
+    return {
+        "paused": {**p, "note": PV.fence("note", it.id, p["note"], PV.Origin(PV.AGENT, p["by"]))}
+    }
 
 
 def _resume_merge_back(repo: Path, cfg, wt, bound: _Bound) -> str:
-    """The `merge_back` verdict for a REBOUND or ADOPTED tree (the resume path), "" elsewhere.
-
-    That tree's branch, and whatever committed work it still holds, is kept on the claim, so
-    folding the base back into it only succeeds when the base merges cleanly: the verdict
-    (`up_to_date` | `superseded` | `clean` | `conflicts:<n>` | `unavailable`) lets the
-    resuming lane decide resume-vs-restart on an answer, not judgement (B909a5afe72)."""
+    """The `merge_back` verdict for a REBOUND or ADOPTED tree (B909a5afe72), '' elsewhere."""
     if wt is None or not (bound.rebound or bound.was_adopted):
         return ""
     return BS.merge_back(

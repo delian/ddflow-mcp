@@ -37,6 +37,8 @@ def _tmp_text(out, a) -> str:
         f"  {d['bytes']}{'+' if d['truncated'] else ''} bytes in {d['files']} files, cap "
         f"{d['cap']} ([tmp].max_bytes)" + ("  OVER CAP" if d["over"] else ""),
     ]
+    if d.get("unmeasured"):  # not a size: a ci run is refused until it can be measured
+        lines.append(f"  NOT MEASURED: {d['unmeasured']}")
     lines += [f"  {t['name']}  {t['bytes']} bytes" for t in d["top"]]
     if "removed" in d:
         lines.append(f"  removed {len(d['removed'])} leftover(s) of this lane:")

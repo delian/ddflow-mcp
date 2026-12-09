@@ -18,6 +18,7 @@ from ._local import copy_local_files
 from ._locate import Worktree, _ignore_inside, default_branch, repo_root
 from ._merge import merging
 from ._remote import rev
+from ._reserve import TreeBusy, reserve
 from ._state import sync
 
 
@@ -103,7 +104,15 @@ def _abandon_broken_sync(wt: Worktree, r: G.GitResult) -> str:
     return note
 
 
-def create(repo: Path, cfg: Config, item_id: str, *, base: str = "", branch: str = "") -> Worktree:
+def create(
+    repo: Path,
+    cfg: Config,
+    item_id: str,
+    *,
+    base: str = "",
+    branch: str = "",
+    hold: contextlib.ExitStack | None = None,
+) -> Worktree:
     """Create (or adopt) the worktree for an item. Idempotent by design.
 
     Adoption matters for recovery: after a crash the agent restarts, finds the
@@ -113,6 +122,11 @@ def create(repo: Path, cfg: Config, item_id: str, *, base: str = "", branch: str
     ``base`` and ``branch`` come from `core.flow` when a branching model names them (a
     gitflow ``feature/`` branch off ``develop``, a task stacked on a dependency's
     branch); empty keeps the trunk defaults.
+
+    Waits (bounded) while the tree's own removal is running, so a claim never adopts a tree
+    that `dispose_tree` is deleting (see ``_reserve``). With ``hold`` (an ExitStack the caller
+    owns) the reservation stays held until the caller closes it, so the caller can record the
+    new tree before a disposer may look at it.
     """
     root = repo_root(repo)
     base = base or cfg.worktree.base_ref or default_branch(root)
@@ -123,6 +137,21 @@ def create(repo: Path, cfg: Config, item_id: str, *, base: str = "", branch: str
     # destroyed on exit, taking uncommitted work with it. See container.py.
     wt_root = (root / default_worktree_root(cfg.worktree.root)).resolve()
     path = wt_root / name
+    try:
+        if hold is not None:
+            hold.enter_context(reserve(root, path, cfg.worktree.removal_wait_s))
+            return _create_reserved(root, cfg, item_id, base, branch, wt_root, path)
+        with reserve(root, path, cfg.worktree.removal_wait_s):
+            return _create_reserved(root, cfg, item_id, base, branch, wt_root, path)
+    except fsio.LockTimeout as exc:
+        raise TreeBusy(
+            f"{path} is still being removed after {cfg.worktree.removal_wait_s:g}s ({exc}); retry the claim"
+        ) from exc
+
+
+def _create_reserved(
+    root: Path, cfg: Config, item_id: str, base: str, branch: str, wt_root: Path, path: Path
+) -> Worktree:
     wt = Worktree(item=item_id, path=path, branch=branch, base=base)
 
     if path.exists() and (path / ".git").exists():

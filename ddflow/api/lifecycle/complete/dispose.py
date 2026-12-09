@@ -19,13 +19,11 @@ def _dispose(repo: Path, cfg, log, item: str, callers) -> dict[str, Any]:
     jobs whose process is over, recorded as ended (absent when there were none), and ``jobs_note``
     when collecting them could not run."""
     it = fold(log.read_all(), strict=False).items.get(item)
-    removed, why = (
-        CL.dispose_finished(repo, cfg, log, it, callers=callers) if it is not None else (False, "")
-    )
+    disposed = CL.dispose_finished(repo, cfg, log, it, callers=callers) if it is not None else None
     ended, problem = JB.collect_for_item(log, item)  # its finished jobs end with it (B5127aa5436)
     return {
-        "worktree_removed": removed,
-        "kept_reason": why,
+        "worktree_removed": disposed is not None and disposed.removed == "worktree",
+        "kept_reason": disposed.reason if disposed else "",
         **({"jobs_ended": ended} if ended else {}),
         **({"jobs_note": problem} if problem else {}),
     }

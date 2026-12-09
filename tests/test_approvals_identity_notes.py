@@ -14,6 +14,7 @@ import time
 import pytest
 
 from ddflow.api import approvals as AP
+from ddflow.api.setup import ConfigEdit, configure
 from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
@@ -89,6 +90,20 @@ def test_a_project_without_the_pins_rule_gets_no_such_note(repo):
     )
     got = C.operator_gate(log, Config(), canon, reason="r", now=T0)
     assert not got.ok and "standing pins rule" not in got.message, got.message
+
+
+@pytest.mark.parametrize("approval", ["request", "fixture-receipt"])
+def test_config_approval_requires_a_named_agent(repo, monkeypatch, approval):
+    monkeypatch.setenv("CLAUDECODE", "1")
+
+    def abort_at_approval_boundary(*args, **kwargs):
+        pytest.fail("a derived agent identity reached the approval boundary")
+
+    monkeypatch.setattr(C, "operator_gate", abort_at_approval_boundary)
+    result = configure(repo, ConfigEdit(set="ci.pins_precheck", value="false"), approval=approval)
+
+    assert result.exit == 3
+    assert "--agent" in result.reason and "DDFLOW_AGENT" in result.reason
 
 
 def test_an_answered_approval_is_still_spent_by_another_identity(repo):

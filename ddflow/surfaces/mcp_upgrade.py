@@ -28,6 +28,7 @@ import json
 import os
 import select
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -192,35 +193,75 @@ def execute(srv, replace: Callable[[str, list[str], dict[str, str]], None]) -> N
 class StdinLines:
     """Lines from a file descriptor, read unbuffered beyond the line in hand, so that what the
     client has sent but this process has not read stays in the pipe across an exec (a buffered
-    text stream's read-ahead would be lost). ``idle`` says nothing is waiting."""
+    text stream's read-ahead would be lost). ``idle`` says nothing is waiting.
+
+    A read-ahead thread may consume this iterator while the serving thread decides to exec.
+    Two things keep a following request from being lost between that decision and the exec:
+    waiting for input happens OUTSIDE ``read_lock`` (so the decision can take the lock), and
+    reading, buffering and the ``handover`` mark happen INSIDE it, before the line leaves the
+    buffer. A decider holding ``read_lock`` therefore sees either the bytes still in the pipe
+    or a line already counted by the consumer; never a line taken but unaccounted for."""
 
     def __init__(self, fd: int = 0) -> None:
         self.fd = fd
         self.buf = bytearray()
+        self.read_lock = threading.Lock()
+        self._handover: Callable[[], None] | None = None
+
+    def handover(self, mark: Callable[[], None]) -> None:
+        """Call `mark` for each line while it is still in `buf`, i.e. before it is taken."""
+        self._handover = mark
+
+    def _readable(self, timeout: float | None) -> bool:
+        """Wait up to `timeout` (None: forever) for input. `poll` has no FD_SETSIZE limit, so a
+        descriptor past 1023 is waited on outside the lock like any other."""
+        if timeout is not None:
+            timeout = max(timeout, 0.0)  # a negative value would mean "forever" to poll
+        if hasattr(select, "poll"):
+            poller = select.poll()
+            poller.register(self.fd, select.POLLIN | select.POLLHUP)
+            return bool(poller.poll(None if timeout is None else int(timeout * 1000)))
+        return bool(select.select([self.fd], [], [], timeout)[0])
 
     def idle(self) -> bool:
         if self.buf:
             return False
         try:
-            return not select.select([self.fd], [], [], 0)[0]
+            return not self._readable(0)
         except (OSError, ValueError):
             return False
 
     def __iter__(self):
         while True:
-            at = self.buf.find(b"\n")
-            if at < 0:
-                chunk = os.read(self.fd, 65536)
-                if not chunk:
-                    if self.buf:
-                        line, self.buf = bytes(self.buf), bytearray()
-                        yield line.decode("utf-8", "replace")
-                    return
-                self.buf += chunk
-                continue
-            line = bytes(self.buf[: at + 1])
-            del self.buf[: at + 1]
+            if b"\n" not in self.buf:
+                try:
+                    self._readable(None)  # blocks outside the lock
+                except (OSError, ValueError):
+                    return  # the descriptor is closed or invalid: that is the end of the input
+            with self.read_lock:
+                at = self.buf.find(b"\n")
+                last = False
+                if at >= 0:
+                    line = bytes(self.buf[: at + 1])
+                    self._mark()
+                    del self.buf[: at + 1]
+                else:
+                    chunk = os.read(self.fd, 65536)
+                    if chunk:
+                        self.buf += chunk
+                        continue
+                    if not self.buf:
+                        return
+                    line, last = bytes(self.buf), True  # an unterminated final line
+                    self._mark()
+                    self.buf = bytearray()
             yield line.decode("utf-8", "replace")
+            if last:
+                return
+
+    def _mark(self) -> None:
+        if self._handover is not None:
+            self._handover()
 
 
 def stdio_lines():
