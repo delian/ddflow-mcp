@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from ..api import readme_tools as RT
-from .mcp import _OPTIONAL_KEYS, TOOLS
+from .mcp import _OPTIONAL_KEYS, _OPTIONAL_KEYS_BY_COMMAND, TOOLS
 from .registry import result_schemas
 from .tools import families as F
 from .tools import profiles as P
@@ -27,7 +27,8 @@ def overview() -> str:
     notes = {
         "lean": (
             f": the default (`[mcp].tools = auto`): the {len(F.HOT_SINGLES)} hot singles and "
-            f"{len(P.family_tools('lean'))} families"
+            f"{len(P.family_tools('lean'))} families, plus "
+            + ", ".join(f"`{t}`" for t in P.direct_tools("lean") if t not in F.HOT_SINGLES)
         ),
         "families": ": every family beside the hot singles",
         "hot+families": (
@@ -71,7 +72,10 @@ def render() -> str:
 
 def schemas() -> str:
     """Every tool's declared result schema as JSON (the table `tests/golden/json` pins)."""
-    return json.dumps(result_schemas(TOOLS, _OPTIONAL_KEYS), indent=1) + "\n"
+    return (
+        json.dumps(result_schemas(TOOLS, _OPTIONAL_KEYS, _OPTIONAL_KEYS_BY_COMMAND), indent=1)
+        + "\n"
+    )
 
 
 def main(argv: list[str]) -> int:

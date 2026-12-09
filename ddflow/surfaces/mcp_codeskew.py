@@ -19,6 +19,12 @@ modified after the process began loading code (`_LOADED_NS`) as changed:
   `git log main`, `ddflow show <item>`); an argument error just gets the note appended (an
   unknown knob from a stale config section is not the caller's typo).
 
+Two kinds of write are not run by a stale server at all (`FRESH_WRITES`): they go to a fresh
+CLI process on the code on disk. `complete` and `merge`, so old gate rules do not decide them
+(B1fa3bb35de); and `claim`, which writes the lease and then binds a tree, so a mixed module
+set failing half way would report a failed claim that holds the lease
+(Bstale-claim-half-write).
+
 Derived, not stored (r-derive-dont-store): the only state is the start-time file map in this
 process; nothing is written. Unarmed (a bare `Server` in a test, no `serve`) it says nothing.
 The scan skips what it cannot stat (an OSError), so nothing here raises: a courtesy never turns
@@ -27,15 +33,16 @@ a call into an error.
 
 from __future__ import annotations
 
-import threading
 import json
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
-from ..adapters import proc as PROC
 from ..adapters import fs as _fs
+from ..adapters import proc as PROC
 from ..adapters.clock import DEFAULT as CLOCK
+from ..core.outcome import NOTHING, OK, REFUSED
 from . import mcp_upgrade as _upgrade
 
 #: At most this many python files are looked at (the package has ~1.5k): a bound, never a quota.
@@ -133,6 +140,9 @@ def footer(srv, fallback_every_s: float = 60.0) -> str:
     return note(files)
 
 
+_MAYBE = "The call may already have taken effect before it failed"
+
+
 def _landed(name: str, args: dict[str, Any]) -> str:
     if name == "ddflow_merge":
         item = args.get("id") or "<item>"
@@ -140,10 +150,8 @@ def _landed(name: str, args: dict[str, Any]) -> str:
             " The merge may already have landed (the failing import can come after it): check "
             f"`git log main` and `ddflow show {item}` before retrying; do not assume it failed."
         )
-    return (
-        " The call may already have taken effect before it failed: read the state "
-        "(`ddflow show <item>`, `git log`) before retrying."
-    )
+    item = args.get("id") or "<item>"
+    return f" {_MAYBE}: read the state (`ddflow show {item}`, `git log`) before retrying."
 
 
 def refusal(name: str, args: dict[str, Any], exc: Exception) -> dict[str, Any] | None:
@@ -164,10 +172,38 @@ def refusal(name: str, args: dict[str, Any], exc: Exception) -> dict[str, Any] |
 
 
 GATE_WRITES = frozenset({"ddflow_complete", "ddflow_merge"})
+FRESH_WRITES = GATE_WRITES | {"ddflow_claim"}
+
+#: Per tool: its CLI verb, the arguments that carry a value and the boolean ones. A claim has
+#: no `force`: over MCP an agent's is dropped, and the fresh process must not honour it.
+_CLI: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
+    "ddflow_claim": (
+        "claim",
+        ("globs", "note", "resources", "approval"),
+        ("no_worktree", "queue", "break"),
+    ),
+    "ddflow_complete": (
+        "complete",
+        ("sha", "model", "changelog", "regression_test", "lint_exempt", "approval"),
+        ("force", "check"),
+    ),
+    "ddflow_merge": (
+        "merge",
+        ("message", "approval", "branch", "model"),
+        ("queue", "keep", "allow_dirty", "allow_empty", "force"),
+    ),
+}
 
 
-def _cli_argv(name: str, repo: Path, agent: str, args: dict[str, Any]) -> list[str]:
-    command = "complete" if name == "ddflow_complete" else "merge"
+def _cli_argv(
+    name: str,
+    repo: Path,
+    agent: str,
+    args: dict[str, Any],
+    *,
+    allow_older: str | None = None,
+) -> list[str]:
+    command, valued, switches = _CLI[name]
     default_root = package_root()
     loaded_root = Path(_START.get("root") or default_root)
     source_parent = str(loaded_root.parent)
@@ -177,47 +213,23 @@ def _cli_argv(name: str, repo: Path, agent: str, args: dict[str, Any]) -> list[s
         "sys.argv[0]='ddflow';"
         "runpy.run_module('ddflow',run_name='__main__',alter_sys=True)"
     )
-    argv = [sys.executable, "-c", code, "--repo", str(repo), "--agent", agent, "--json", command]
+    argv = [sys.executable, "-c", code, "--repo", str(repo), "--agent", agent, "--json"]
+    if allow_older is not None:
+        argv.extend(["--allow-older-version", f"--reason={allow_older}"])
+    argv.append(command)
     item = str(args.get("id") or "")
     if item:
         argv.append(item)
-    if name == "ddflow_complete":
-        for key, flag in (
-            ("sha", "--sha"),
-            ("model", "--model"),
-            ("changelog", "--changelog"),
-            ("regression_test", "--regression-test"),
-            ("lint_exempt", "--lint-exempt"),
-            ("approval", "--approval"),
-        ):
-            value = args.get(key)
-            if value:
-                argv.extend([flag, str(value)])
-        for key, flag in (("force", "--force"), ("check", "--check")):
-            if args.get(key):
-                argv.append(flag)
-        mutation = args.get("mutation")
-        if mutation:
-            argv.extend(["--mutation", json.dumps(mutation, separators=(",", ":"))])
-    else:
-        for key, flag in (
-            ("message", "--message"),
-            ("approval", "--approval"),
-            ("branch", "--branch"),
-            ("model", "--model"),
-        ):
-            value = args.get(key)
-            if value:
-                argv.extend([flag, str(value)])
-        for key, flag in (
-            ("queue", "--queue"),
-            ("keep", "--keep"),
-            ("allow_dirty", "--allow-dirty"),
-            ("allow_empty", "--allow-empty"),
-            ("force", "--force"),
-        ):
-            if args.get(key):
-                argv.append(flag)
+    for key in valued:
+        if value := args.get(key):
+            text = ",".join(map(str, value)) if isinstance(value, list) else str(value)
+            if key == "globs" and isinstance(value, list):
+                text = json.dumps(value)  # the one notation a path holding a comma survives
+            # `=`: a note that starts with a dash is a value, not an option.
+            argv.append(f"--{key.replace('_', '-')}={text}")
+    argv.extend(f"--{key.replace('_', '-')}" for key in switches if args.get(key))
+    if name == "ddflow_complete" and (mutation := args.get("mutation")):
+        argv.extend(["--mutation", json.dumps(mutation, separators=(",", ":"))])
     return argv
 
 
@@ -225,41 +237,72 @@ def fresh_cli(argv: list[str], timeout_s: float) -> tuple[int, str, str]:
     """Run the current ddflow CLI in a fresh process. Never reuses loaded gate modules."""
     done = PROC.capture(argv, timeout=timeout_s)
     if done.error is not None:
-        reason = "fresh process timed out" if done.timed_out else f"fresh process unavailable: {done.error}"
+        reason = (
+            "fresh process timed out"
+            if done.timed_out
+            else f"fresh process unavailable: {done.error}"
+        )
         return 2, "", reason
     return int(done.returncode or 0), done.stdout, done.stderr
 
 
-def fresh_gate_decision(
-    srv: Any, name: str, args: dict[str, Any], agent: str, timeout_s: float = 300.0
+def fresh_write(
+    srv: Any,
+    name: str,
+    args: dict[str, Any],
+    agent: str,
+    *,
+    where: Path | None = None,
+    allow_older: Any = None,
+    timeout_s: float = 300.0,
 ) -> dict[str, Any] | None:
-    """On stale gate writes, decide through a fresh CLI process on disk-current code."""
-    if name not in GATE_WRITES:
+    """On a stale server, run a `FRESH_WRITES` call through a fresh CLI process on the code
+    on disk; None when this call is run here. `agent` is never empty (a CLI call naming nobody
+    can be taken for a person's); `where` is the tree the caller stands in (a claim adopts it)."""
+    if name not in FRESH_WRITES:
         return None
     files = changed()
     if not files:
         return None
-    argv = _cli_argv(name, srv.repo, agent, args)
+    if allow_older is not None and not isinstance(allow_older, str):
+        return {
+            "content": [
+                {
+                    "type": "text",
+                    "text": "bad arguments: allow_older_version must be a string: the reason",
+                }
+            ],
+            "isError": True,
+        }
+    argv = _cli_argv(name, where or srv.repo, agent, args, allow_older=allow_older)
     code, stdout, stderr = fresh_cli(argv, timeout_s)
     text = stdout.strip() or stderr.strip()
     if not text:
         text = "fresh ddflow process completed without output"
     meta = {"exit": code, "fresh_process": True, "changed_files": len(files)}
-    unavailable = code == 2 and (
+    unavailable = code == NOTHING and (
         "fresh process unavailable" in text or "fresh process timed out" in text
     )
     if unavailable:
         meta["unavailable"] = True
+    claim = name == "ddflow_claim"
+    # A refused claim is a result to act on, as it is when this server runs it.
+    answered = (OK, NOTHING, REFUSED) if claim else (OK, NOTHING)
+    content = [{"type": "text", "text": text}]
+    if unavailable or code not in (OK, NOTHING, REFUSED):  # it may have died part way
+        content.append({"type": "text", "text": _landed(name, args).strip()})
     return {
-        "content": [{"type": "text", "text": text}],
-        "isError": code not in (0, 2) or unavailable,
+        "content": content,
+        "isError": code not in answered or unavailable,
         "_meta": meta,
     }
 
 
-def append_note(result: dict[str, Any]) -> dict[str, Any]:
+def append_note(result: dict[str, Any], name: str, args: dict[str, Any]) -> dict[str, Any]:
     """`result` with the stale-server note added when the server is stale (an argument error
-    that a stale config section could have caused)."""
+    that a stale config section could have caused). A record class older than its caller is a
+    `TypeError` too, raised after a write: so it also says the call may have landed."""
     if files := changed():
-        result["content"].append({"type": "text", "text": note(files)})
+        text = note(files) + _landed(name, args)
+        result["content"].append({"type": "text", "text": text})
     return result

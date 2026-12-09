@@ -12,8 +12,13 @@ from ..render import emit_json
 
 
 def _print_markers(d: dict) -> None:
-    """The wait, scope and run lines, for the ci gate that records them from the output."""
-    for line in (d.get("wait_line"), d.get("scope_line"), d.get("run_line")):
+    """The wait, scope, run and details lines, for the ci gate that records them from the output."""
+    for line in (
+        d.get("wait_line"),
+        d.get("scope_line"),
+        d.get("run_line"),
+        d.get("details_line"),
+    ):
         if line:
             print(line)
 
@@ -57,6 +62,8 @@ def cmd_ci(a, c: Ctx) -> int:
         print(f"timeout:   {d['timeout_s']}s")
         print(f"available: {'yes' if d['available'] else 'NO -- ' + d['why']}")
         return out.exit
+    if a.verb == "deferred":
+        return _cmd_deferred(a, c)
     if a.verb in ("failed-first", "log"):
         return (_cmd_failed_first if a.verb == "failed-first" else _cmd_log)(a, c)
     # The default is the HEAD of the tree the command runs in: as a gate it runs in the
@@ -74,7 +81,8 @@ def cmd_ci(a, c: Ctx) -> int:
     )
     out = AR.run(c.repo, ref=ref, agent=c.log.agent_id, base=a.base, command=a.command, called_from=where,
                  full=bool(getattr(a, "full", False)),
-                timeout_s=getattr(a, "timeout", None))  # fmt: skip
+                timeout_s=getattr(a, "timeout", None),
+                record_full=bool(a.ref))  # fmt: skip
     return _print_run(out, c)
 
 
@@ -125,6 +133,26 @@ def _cmd_log(a, c: Ctx) -> int:
     for row in d["logs"]:
         print(f"{row['path']}  {row['bytes']} bytes")
     return 0
+
+
+def _cmd_deferred(a, c: Ctx) -> int:
+    """`ddflow ci deferred [--run]`: the merges awaiting the scheduled whole-suite run, and with
+    --run (or when one is due) the run."""
+    out = AR.deferred(c.repo, run=bool(a.run), agent=c.log.agent_id)
+    if c.json:
+        emit_json(out.body(""))
+        return out.exit
+    d = out.data
+    print(d.get("line") or "no merge awaits a full run")
+    if d.get("ran"):
+        print(f"ran: {d.get('state')} -- {d.get('why')}")
+        for item, state in sorted(d.get("items", {}).items()):
+            print(f"  {item}: {state}")
+        for title in d.get("bugs", []):
+            print(f"  bug: {title}")
+    elif out.reason:
+        print(out.reason)
+    return out.exit
 
 
 def _cmd_failed_first(a, c: Ctx) -> int:

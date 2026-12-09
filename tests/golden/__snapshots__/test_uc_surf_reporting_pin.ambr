@@ -589,6 +589,7 @@
       T1 [task] Tokenizer
         state done
         globs src/lex.py
+        planning estimate 252 changed lines (M, calibrated)
         [ ] research
         [ ] rules
         [ ] implement
@@ -616,6 +617,7 @@
         state open
         needs T1
         globs src/parse.py
+        planning estimate 278 changed lines (M, calibrated)
         [ ] research
         [ ] rules
         [ ] implement
@@ -677,7 +679,7 @@
   tuple(
     0,
     '''
-        T1                 done       Tokenizer  [2026-01-01]
+        T1                 done       Tokenizer  [M, ~252 lines]  [2026-01-01]
       
       (PARTIAL LIST: showing 1 of 3 from 0; narrow with --match TEXT or a filter, or see the rest with --all, or the next page: --limit 1 --offset 1)
   
@@ -692,9 +694,9 @@
   tuple(
     0,
     '''
-        T1                 done       Tokenizer  [2026-01-01]
-        T3                 open       Error messages  [2026-01-01]
-        T2                 open       Grammar  [2026-01-01]
+        T1                 done       Tokenizer  [M, ~252 lines]  [2026-01-01]
+        T3                 open       Error messages  [M, ~305 lines]  [2026-01-01]
+        T2                 open       Grammar  [M, ~278 lines]  [2026-01-01]
   
     ''',
     '',
@@ -714,7 +716,7 @@
   tuple(
     0,
     '''
-        T1                 done       Tokenizer  [2026-01-01]
+        T1                 done       Tokenizer  [M, ~252 lines]  [2026-01-01]
   
     ''',
     '',
@@ -734,9 +736,9 @@
   tuple(
     0,
     '''
-        T1                 done       Tokenizer  [2026-01-01]
-        T3                 open       Error messages  [2026-01-01]
-        T2                 open       Grammar  [2026-01-01]
+        T1                 done       Tokenizer  [M, ~252 lines]  [2026-01-01]
+        T3                 open       Error messages  [M, ~305 lines]  [2026-01-01]
+        T2                 open       Grammar  [M, ~278 lines]  [2026-01-01]
   
     ''',
     '',
@@ -1409,6 +1411,7 @@
             "updated": "2026-01-01T00:01:00Z",
             "phase": "P1",
             "tags": [],
+            "priority": 100,
             "parent": "",
             "needs": [],
             "globs": [],
@@ -2065,6 +2068,12 @@
         "contested": [],
         "lease_contest": [],
         "displaced": [],
+        "complexity_estimate": {
+          "lines": 252,
+          "size": "M",
+          "source": "calibrated",
+          "calibration": "2026-11-06"
+        },
         "blocker": null,
         "additions": [],
         "links": [],
@@ -2145,6 +2154,12 @@
         "contested": [],
         "lease_contest": [],
         "displaced": [],
+        "complexity_estimate": {
+          "lines": 278,
+          "size": "M",
+          "source": "calibrated",
+          "calibration": "2026-11-06"
+        },
         "blocker": null,
         "additions": [],
         "links": [],
@@ -2217,6 +2232,7 @@
         "recoverable": [],
         "main": {
           "state": "unknown",
+          "branch": "main",
           "evidence": "none",
           "new_count": 0,
           "owner": "",
@@ -2272,11 +2288,18 @@
             "updated": "2026-01-01T00:10:00Z",
             "phase": "P1",
             "tags": [],
+            "priority": 100,
             "parent": "P1",
             "needs": [],
             "globs": [
               "src/lex.py"
-            ]
+            ],
+            "complexity_estimate": {
+              "lines": 252,
+              "size": "M",
+              "source": "calibrated",
+              "calibration": "2026-11-06"
+            }
           }
         ],
         "total": 3,
@@ -2315,11 +2338,18 @@
             "updated": "2026-01-01T00:10:00Z",
             "phase": "P1",
             "tags": [],
+            "priority": 100,
             "parent": "P1",
             "needs": [],
             "globs": [
               "src/lex.py"
-            ]
+            ],
+            "complexity_estimate": {
+              "lines": 252,
+              "size": "M",
+              "source": "calibrated",
+              "calibration": "2026-11-06"
+            }
           },
           {
             "id": "T3",
@@ -2330,13 +2360,20 @@
             "updated": "2026-01-01T00:04:00Z",
             "phase": "P1",
             "tags": [],
+            "priority": 5,
             "parent": "P1",
             "needs": [
               "T2"
             ],
             "globs": [
               "src/errors.py"
-            ]
+            ],
+            "complexity_estimate": {
+              "lines": 305,
+              "size": "M",
+              "source": "calibrated",
+              "calibration": "2026-11-06"
+            }
           },
           {
             "id": "T2",
@@ -2347,13 +2384,20 @@
             "updated": "2026-01-01T00:03:00Z",
             "phase": "P1",
             "tags": [],
+            "priority": 100,
             "parent": "P1",
             "needs": [
               "T1"
             ],
             "globs": [
               "src/parse.py"
-            ]
+            ],
+            "complexity_estimate": {
+              "lines": 278,
+              "size": "M",
+              "source": "calibrated",
+              "calibration": "2026-11-06"
+            }
           }
         ],
         "total": 3,
@@ -2414,11 +2458,18 @@
             "updated": "2026-01-01T00:10:00Z",
             "phase": "P1",
             "tags": [],
+            "priority": 100,
             "parent": "P1",
             "needs": [],
             "globs": [
               "src/lex.py"
-            ]
+            ],
+            "complexity_estimate": {
+              "lines": 252,
+              "size": "M",
+              "source": "calibrated",
+              "calibration": "2026-11-06"
+            }
           }
         ],
         "total": 1,
@@ -2479,11 +2530,18 @@
             "updated": "2026-01-01T00:10:00Z",
             "phase": "P1",
             "tags": [],
+            "priority": 100,
             "parent": "P1",
             "needs": [],
             "globs": [
               "src/lex.py"
-            ]
+            ],
+            "complexity_estimate": {
+              "lines": 252,
+              "size": "M",
+              "source": "calibrated",
+              "calibration": "2026-11-06"
+            }
           },
           {
             "id": "T3",
@@ -2494,13 +2552,20 @@
             "updated": "2026-01-01T00:04:00Z",
             "phase": "P1",
             "tags": [],
+            "priority": 5,
             "parent": "P1",
             "needs": [
               "T2"
             ],
             "globs": [
               "src/errors.py"
-            ]
+            ],
+            "complexity_estimate": {
+              "lines": 305,
+              "size": "M",
+              "source": "calibrated",
+              "calibration": "2026-11-06"
+            }
           },
           {
             "id": "T2",
@@ -2511,13 +2576,20 @@
             "updated": "2026-01-01T00:03:00Z",
             "phase": "P1",
             "tags": [],
+            "priority": 100,
             "parent": "P1",
             "needs": [
               "T1"
             ],
             "globs": [
               "src/parse.py"
-            ]
+            ],
+            "complexity_estimate": {
+              "lines": 278,
+              "size": "M",
+              "source": "calibrated",
+              "calibration": "2026-11-06"
+            }
           }
         ],
         "total": 3,

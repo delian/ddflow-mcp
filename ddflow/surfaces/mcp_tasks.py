@@ -55,6 +55,9 @@ REVISIONS = ("2026-07-28",)
 #: detached worker) or `job` (the call itself starts the job). Adding an operation is one
 #: `add_op` line, which is how `lanes launch` joins once it exists.
 OPS: dict[str, str] = {}
+#: Internal fallback marker: task capacity is saturated, so the MCP handler must run
+#: the operation through its normal blocking/typed path instead.
+FALLBACK = "__ddflow_task_fallback__"
 
 
 def add_op(tool: str, mode: str = "worker") -> None:
@@ -150,14 +153,14 @@ def _error(text: str, exit_code: int) -> dict[str, Any]:
 
 
 def create_worker(srv: Any, msg: dict[str, Any], agent: str) -> dict[str, Any]:
-    """`CreateTaskResult` for a worker operation, or a plain tool error naming the cap."""
-    mid = msg.get("id")
+    """`CreateTaskResult` for a worker operation, or a blocking fallback at task capacity."""
+    msg.get("id")
     local = srv.repo / ".ddflow" / "local" / "tasks"
     local.mkdir(parents=True, exist_ok=True)
     # The cap check and the launch are one step across every server process of the project.
     with file_lock(local / ".cap.lock", 10.0):
         if why := over_cap(srv.repo, agent):
-            return protocol.ok(mid, _error(why, 2))
+            return {FALLBACK: True, "reason": why}
         return _launch_worker(srv, msg, agent, local)
 
 

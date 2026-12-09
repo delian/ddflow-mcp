@@ -201,7 +201,14 @@ def test_dropping_a_gate_also_drops_it_from_required(repo):
 
 def test_dropping_a_gate_that_is_in_no_pipeline_says_so(repo):
     run_cli(repo, "init")
-    run_cli(repo, "workflow", "drop", "unit_tests")
+    # Taking unit_tests out is a loosening no tool writes: the operator edits the file.
+    conf = repo / ".ddflow" / "config.toml"
+    conf.write_text(
+        conf.read_text()
+        + '\n[gates]\ntask_pipeline = ["implement", "merge"]\n'
+        + 'phase_pipeline = ["research", "merge"]\npromotion_pipeline = ["merge"]\n'
+        + 'required = ["implement", "merge"]\n'
+    )
     code, _out, err = run_cli(repo, "workflow", "drop", "unit_tests")
     assert code == NOTHING, err
 
@@ -209,7 +216,9 @@ def test_dropping_a_gate_that_is_in_no_pipeline_says_so(repo):
 def test_dry_run_writes_nothing(repo):
     run_cli(repo, "init")
     before = _conf(repo)
-    code, out, _ = run_cli(repo, "workflow", "pipeline", "task", "implement,merge", "--dry-run")
+    code, out, _ = run_cli(
+        repo, "workflow", "pipeline", "task", "implement,unit_tests,merge", "--dry-run"
+    )
     assert code == OK, out
     assert "would set" in out, out
     assert _conf(repo) == before
@@ -328,7 +337,9 @@ def test_every_workflow_command_is_reachable_over_mcp(repo):
     # is a phase-only gate: in the task pipeline it breaks `applies_to`. The doc pipeline also
     # runs implement and merge, so dropping them from the task pipeline is no longer incoherent.)
     # `exit` 1 with a reason is the answer here, not a crash and not a silent success.
-    broken = call("ddflow_workflow_pipeline", {"which": "task", "gates": "tasks", "dry_run": True})
+    broken = call(
+        "ddflow_workflow_pipeline", {"which": "task", "gates": "tasks,unit_tests", "dry_run": True}
+    )
     assert broken["isError"] is True, broken
     # Across ALL blocks: the reason is its own content block, not a prefix on the JSON,
     # because prepending it made `json.loads(content[0].text)` fail at character 0 for

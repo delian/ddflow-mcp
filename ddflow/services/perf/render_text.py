@@ -13,6 +13,7 @@ call that returns the uncut report is named by the ``perf`` surface declaration
 from __future__ import annotations
 
 from ..metrics.render import dur, pct
+from . import path_effect
 from .report import Report
 
 #: The eight block characters a sparkline uses, low to high. A bar row reuses them.
@@ -76,9 +77,13 @@ def _headline(report: Report, width: int) -> list[str]:
     out = ["perf report"]
     if slow:
         out.append("  slowest: " + ", ".join(f"{r['gate']} p90 {dur(r['p90_s'])}" for r in slow))
-    proposals = report.not_collected.get("findings", "")
-    if proposals:
-        out.append(f"  proposals: not collected yet ({proposals})")
+    if report.findings:
+        blocked = f" (blocked: {len(report.blocked)})" if report.blocked else ""
+        out.append(f"  findings: {len(report.findings)}{blocked}")
+    else:
+        proposals = report.not_collected.get("findings", "")
+        if proposals:
+            out.append(f"  proposals: not collected yet ({proposals})")
     return [_clip(line, width) for line in out]
 
 
@@ -135,7 +140,7 @@ def _comparison(report: Report, width: int, max_rows: int) -> list[str]:
 
 def render(report: Report, *, width: int = 76, max_rows: int = 20) -> str:
     """The markdown rendering: headline, cycle, waits, rework, gates, comparisons, then the
-    not-collected sections named with the task that will provide them, bounded to
+    not-collected sections with the reason each is omitted, bounded to
     ``max_rows`` rows per section. The cut line names how many rows were omitted and says
     the json (``to_json``) holds every row; it is absent when nothing was cut."""
     width = max(width, 1)
@@ -163,6 +168,14 @@ def render(report: Report, *, width: int = 76, max_rows: int = 20) -> str:
     comparison = _comparison(report, width, max_rows)
     if comparison:
         sections.append(comparison)
+    findings = _findings_lines(report, width, max_rows)
+    if findings:
+        sections.append(findings)
+        if len(report.findings) > max_rows:
+            total_cut += len(report.findings) - max_rows
+    effect_lines = _path_effect_lines(report, width)
+    if effect_lines:
+        sections.append(effect_lines)
     not_collected = _not_collected_lines(report, width, max_rows)
     if not_collected:
         sections.append(not_collected)
@@ -193,6 +206,25 @@ def _comparison_cut(report: Report, max_rows: int) -> int:
     )
 
 
+def _findings_lines(report: Report, width: int, max_rows: int) -> list[str]:
+    if not report.findings:
+        return []
+    out = [_clip("findings:", width)]
+    for f in report.findings[:max_rows]:
+        prefix = "BLOCKED " if f.get("blocks") else ""
+        because = f.get("because") or f.get("kind", "finding")
+        out.append(_clip(f"  {prefix}{because}", width))
+        if f.get("blocks") and f.get("next_call"):
+            out.append(_clip(f"    next: {f['next_call']}", width))
+    return out
+
+
+def _path_effect_lines(report: Report, width: int) -> list[str]:
+    if not report.path_effect or "metrics" not in report.path_effect:
+        return []
+    return [_clip(line, width) for line in path_effect.text(report.path_effect).splitlines()]
+
+
 def _not_collected_lines(report: Report, width: int, max_rows: int) -> list[str]:
     if not report.not_collected:
         return []
@@ -207,7 +239,7 @@ def _not_collected_lines(report: Report, width: int, max_rows: int) -> list[str]
 def to_json(report: Report) -> dict:
     """The report as plain data for tools: every section, with ``not_collected`` named (an
     uncomputed section is never an empty table)."""
-    return {
+    out = {
         "gates": report.gates,
         "cycle": report.cycle,
         "waits": report.waits,
@@ -215,6 +247,15 @@ def to_json(report: Report) -> dict:
         "comparisons": report.comparisons,
         "not_collected": report.not_collected,
     }
+    if report.findings:
+        out["findings"] = report.findings
+    if report.blocked:
+        out["blocked"] = report.blocked
+    if report.path_effect:
+        out["path_effect"] = report.path_effect
+    if report.flaky_rate:
+        out["flaky_rate"] = report.flaky_rate
+    return out
 
 
 __all__ = ["bar", "render", "sparkline", "to_json"]

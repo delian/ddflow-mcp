@@ -15,8 +15,11 @@ ROOT = Path(__file__).resolve().parent.parent
 
 NAMED = [
     "ddflow/services/wake/events.py",
+    "ddflow/surfaces/mcp_codeskew.py",
     "tests/test_ci_owner_watchdog.py",
     "tests/test_event_kind_discovery.py",
+    "tests/test_mcp_stale_gate_decisions.py",
+    "tests/test_adopt.py",
 ]
 
 

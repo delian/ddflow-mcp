@@ -12,7 +12,7 @@ harness), `driver` (names a style or format: stays, keyed by a descriptor field)
 | File | Sites | Class | Replacing descriptor field |
 |---|---|---|---|
 | `ddflow/mcpshim/clients.py` | 31 | data | `[client] names` (clientInfo.name strings per harness) |
-| `ddflow/services/harnessreg.py` | 6 | data | `[session] env` and `[hooks] style` vocabulary |
+| `ddflow/services/harnessreg_schema.py` | 6 | data | `[session] env` and `[hooks] style` vocabulary |
 | `ddflow/services/adopt/_adopt.py` | 1 | data | `[instructions] file` |
 | `ddflow/services/adopt/_docs.py` | 1 | data | `[instructions] file` |
 | `ddflow/config_sections/harness.py` | 1 | data | `[harness].suspended` (the shipped default would move into the descriptor) |

@@ -44,6 +44,42 @@ def test_a_gate_command_does_not_see_the_callers_identity(tmp_path, monkeypatch)
     assert "[unset|unset|unset]" in _gate(tmp_path, monkeypatch)
 
 
+def test_regression_gate_does_not_inherit_primary_checkout_code_roots(monkeypatch, tmp_path):
+    """A scratch/fixed-tree pytest must not import or discover ddflow through the caller's
+    primary checkout. Bug B73837f4cf7: PYTHONPATH and DDFLOW_LAUNCH_ROOT made landed
+    --fixed/pre-fix checks observe live primary state instead of the isolated scratch tree."""
+    primary = tmp_path / "primary"
+    primary.mkdir()
+    unrelated = tmp_path / "unrelated"
+    monkeypatch.delenv("DDFLOW_LAUNCH_ROOT", raising=False)
+    monkeypatch.setenv(
+        "PYTHONPATH",
+        os.pathsep.join(("src", str(primary), str(unrelated))),
+    )
+    show_roots = 'printf "[%s|%s]" "${PYTHONPATH-unset}" "${DDFLOW_LAUNCH_ROOT-unset}"'
+    outcome, ev = G.run_command_gate(
+        G.GateDef(id="regression_check", command=show_roots),
+        tmp_path,
+        code_root=primary,
+    )
+    assert outcome == "passed", ev
+    assert f"[src{os.pathsep}{unrelated}|unset]" in ev["tail"], ev
+
+
+def test_regression_gate_removes_launch_root(monkeypatch, tmp_path):
+    primary = tmp_path / "primary"
+    primary.mkdir()
+    monkeypatch.setenv("PYTHONPATH", str(primary))
+    monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(primary))
+    show_roots = 'printf "[%s|%s]" "${PYTHONPATH-unset}" "${DDFLOW_LAUNCH_ROOT-unset}"'
+    outcome, ev = G.run_command_gate(
+        G.GateDef(id="regression_check", command=show_roots),
+        tmp_path,
+    )
+    assert outcome == "passed", ev
+    assert "[unset|unset]" in ev["tail"], ev
+
+
 def test_a_gate_command_does_not_see_the_callers_active_venv(tmp_path, monkeypatch):
     """B682472298e: a shell that activates a venv (the primary checkout's `.venv`, which
     every fleet agent's shell does) hands `VIRTUAL_ENV` to the gate command; a `uv run
@@ -451,3 +487,34 @@ def test_nested_caller_env_rejects_compound_shell_commands():
         )
         is None
     )
+
+
+def test_b_gate_scrub_author_family_default_child_scrubs_parent_family(tmp_path, monkeypatch):
+    """B-gate-scrub-author-family: an explicit caller DDFLOW_AGENT_FAMILY must not leak into
+    default gate or CI child environments, while gates.keep_env and ci.keep_env preserve it."""
+    show_family = 'printf "[%s]" "${DDFLOW_AGENT_FAMILY-unset}"'
+    monkeypatch.setenv("DDFLOW_AGENT_FAMILY", "anthropic")
+
+    assert child_env(Config(), {"DDFLOW_AGENT_FAMILY": "anthropic", "KEEP": "1"}) == {"KEEP": "1"}
+
+    outcome, ev = G.run_command_gate(G.GateDef(id="t", command=show_family), tmp_path)
+    assert outcome == "passed", ev
+    assert "[unset]" in ev["tail"], ev
+
+    cfg_gate = Config()
+    cfg_gate.gates.keep_env = ["DDFLOW_AGENT_FAMILY"]
+    outcome, ev = G.run_command_gate(G.GateDef(id="t", command=show_family), tmp_path, cfg=cfg_gate)
+    assert outcome == "passed", ev
+    assert "[anthropic]" in ev["tail"], ev
+
+
+def test_b_gate_scrub_author_family_ci_scrubs_and_honors_keep_env(repo, monkeypatch):
+    show_family = 'printf "[%s]" "${DDFLOW_AGENT_FAMILY-unset}"'
+    run_cli(repo, "init")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "adopt"], check=True)
+    monkeypatch.setenv("DDFLOW_AGENT_FAMILY", "anthropic")
+    cfg = Config.load(repo)
+    assert "[unset]" in CI.run(repo, cfg, base="HEAD", command=show_family).output_tail
+    cfg.ci.keep_env = ["DDFLOW_AGENT_FAMILY"]
+    assert "[anthropic]" in CI.run(repo, cfg, base="HEAD", command=show_family).output_tail

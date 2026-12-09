@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..complexity import valid_lines
 from ..events import Event, changelog_of
 from ..records import ABANDONED, BLOCKED, DONE, OPEN, RUNNING, WORK_KINDS, Item, State
 from ._common import _item
@@ -89,6 +90,8 @@ def _apply_definition(st: State, it: Item, d: dict[str, Any], kind: str) -> None
     it.globs = list(d.get("globs", it.globs))
     it.resources = list(d.get("resources", it.resources))
     it.body = d.get("body", it.body)
+    estimate = d.get("estimate_lines")
+    it.estimate_lines = estimate if valid_lines(estimate) else None
     it.needs_apply = d.get("needs_apply", it.needs_apply)
     it.inherit = bool(d.get("inherit", it.inherit))
     it.tags = list(d.get("tags", it.tags))
@@ -141,7 +144,11 @@ def _h_updated(st: State, ev: Event, kind: str) -> None:
     for f in ("title", "parent", "body", "blocked_reason", "line", "author_model"):
         if f in d:
             setattr(it, f, _safe_parent(st, it.id, d[f]) if f == "parent" else d[f])
-    for f in ("needs", "globs", "tags", "resources", "landed_paths"):
+    # ``sha`` is correction-only: complete uses the event field as the landing record,
+    # whereas generic item updates continue not to expose it.
+    if "sha" in d:
+        it.merged_sha = str(d["sha"])
+    for f in ("needs", "globs", "tags", "resources", "landed_paths", "fixes"):
         if f in d:
             setattr(it, f, list(d[f]))
     if "needs_apply" in d:

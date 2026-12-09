@@ -30,7 +30,7 @@ from ..services import permissions as PERM
 from ..services import planefacts as PF
 from ..services.harness import mcp_registered
 from ..services.harnessreg import Harness
-from ..services.hookio import DENY_EMITTERS, Plan, emit, fieldmap
+from ..services.hookio import Plan, emit, fieldmap, native_door
 from .harness_drv import harness_add, harness_lint, harness_probe, harness_test
 from .setup.config import ConfigEdit, configure
 
@@ -47,7 +47,7 @@ NV = "nv"
 #: Best first; `list` reports the best rung any event reaches. An event the descriptor
 #: declares in `[hooks].inject` sits on `DECLARED` unless its handler CAN put something
 #: through the door: session_start's brief always, pre_tool's refusal for the dialects
-#: ddflow can actually deny in (hookio.DENY_EMITTERS). An event WIRED but NOT declared in
+#: ddflow can actually deny in (hookio.native_door). An event WIRED but NOT declared in
 #: `inject` never puts ddflow's output before the model either, so it reports `WIRED` --
 #: except a wired pre_tool of a deny dialect, whose firing can still refuse the call in a
 #: way the agent sees; and a wired session_start is judged by the same rule firstcall's
@@ -61,14 +61,22 @@ def _hook_door_rung(h: Harness, event: str) -> str | None:
     hk = h.hooks
     if hk is None or not (hk.style in HR.COMMAND_HOOK_STYLES and event in hk.events):
         return None
-    can_deny = hk.emitter in DENY_EMITTERS
+    can_deny = native_door(hk.deny or hk.emitter, h.facts)
     if event in hk.inject:
         if event == "session_start":
             # BOTH claims read ONE source -- this hk, never the registry: a copied harness
             # whose inject, events or emitter were changed must be judged by the copy. A
             # _silent dialect renders the neutral reply ("{empty}") and the door is
             # DECLARED.
-            probe = Plan(h.id, fieldmap(hk.fields), hk.emitter, hk.inject, dict(hk.events))
+            probe = Plan(
+                h.id,
+                fieldmap(hk.fields),
+                hk.emitter,
+                hk.inject,
+                dict(hk.events),
+                hk.deny,
+                hk.shell_tools,
+            )
             out = emit(probe, "session_start", "probe").strip()
             return NATIVE if out and out != "{}" else DECLARED
         if event == "pre_tool" and can_deny:

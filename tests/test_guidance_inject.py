@@ -75,11 +75,13 @@ def test_pinned_guidance_is_never_trimmed_whatever_the_budget():
         rec("pin-a", kind="rule", body="always " * 200, enf="block"),
         rec("pin-b", kind="rule", body="also always " * 200, enf="block"),
         rec("mine", globs=["ddflow/**"], body="files only"),
+        rec("more", globs=["ddflow/**"], body="more of the same files", prio=1),
     ]
     got = GI.inject(records, budget=Budget(1, "chars"), **WORK)
-    assert ids(got) == ["pin-a", "pin-b"]  # all of both, whole
+    # all of both pins, whole; the best decision for the files is not starved (B86f685aa08)
+    assert ids(got) == ["pin-a", "pin-b", "mine"]
     assert "always " * 200 in got.text.replace("  ", " ") or got.text.count("always") >= 400
-    assert got.trimmed == ("mine",) and "1 more cut to the budget: mine" in got.text
+    assert got.trimmed == ("more",) and "1 more cut to the budget: more" in got.text
 
 
 def test_the_budget_bounds_the_rest_in_rank_order_and_names_what_it_cut():

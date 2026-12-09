@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from dataclasses import replace
 
 import pytest
 from conftest import run_cli
@@ -95,7 +96,7 @@ def test_kilo_master_claude_worker_names_a_claude_p_argv():
     assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
 
 
-def test_same_harness_prefers_the_native_call_when_nothing_needs_a_process_flag():
+def test_known_nonblocking_native_with_background_arg_remains_the_preferred_route():
     plan = P.plan(_spec("claude"), _inputs("claude", master="claude"))
     assert plan.route == "native"
     call = plan.instruct["native_call"]
@@ -103,6 +104,88 @@ def test_same_harness_prefers_the_native_call_when_nothing_needs_a_process_flag(
     assert call["arguments"]["model"] == "m"
     assert call["arguments"]["isolation"] == "worktree"
     assert call["arguments"]["run_in_background"] is True
+
+
+@pytest.mark.parametrize("worker", ("opencode", "kilo"))
+def test_blocking_same_harness_native_is_replaced_by_a_background_process(worker):
+    """B-control-session-foreground: the operator probe must not select a foreground task."""
+    plan = P.plan(_spec(worker), _inputs(worker, master=worker))
+
+    native = next(c for c in plan.considered if c["route"] == "native")
+    assert plan.route == "process"
+    assert native["usable"] is False and "native.blocking" in native["why"]
+    assert plan.agent_action["background"] is True
+    assert "background" in plan.agent_action["run_with"]
+    assert "ctrl+b" not in json.dumps(plan.to_dict()).lower()
+
+
+def test_unknown_same_harness_native_blocking_is_replaced_by_a_background_process():
+    """B-control-session-foreground: unknown blocking is not permission to occupy the control turn."""
+    plan = P.plan(_spec("codex"), _inputs("codex", master="codex"))
+
+    native = next(c for c in plan.considered if c["route"] == "native")
+    assert plan.route == "process"
+    assert native["usable"] is False
+    assert "native.blocking" in native["why"] and "unknown" in native["why"]
+    assert plan.agent_action["background"] is True
+
+
+def test_nonblocking_native_without_an_effective_background_arg_uses_a_process():
+    """B-control-session-foreground: nonblocking prose without a safe call is not enough."""
+    facts = F.load("claude")
+    native = replace(facts.native, arguments={"isolation": "worktree"})
+    inp = _inputs("claude", master="claude", facts=replace(facts, native=native))
+
+    plan = P.plan(_spec("claude"), inp)
+
+    considered = next(c for c in plan.considered if c["route"] == "native")
+    assert plan.route == "process"
+    assert considered["usable"] is False and "background argument" in considered["why"]
+    assert plan.agent_action["background"] is True
+
+
+def test_unverified_nonblocking_native_is_not_known_safe_even_with_a_background_arg():
+    """B-control-session-foreground: an agent-report lead is not a verified safety contract."""
+    facts = F.load("grok")
+    native = replace(facts.native, arguments={"run_in_background": True})
+    inp = _inputs("grok", master="grok", facts=replace(facts, native=native))
+
+    plan = P.plan(_spec("grok"), inp)
+
+    considered = next(c for c in plan.considered if c["route"] == "native")
+    assert plan.route == "process"
+    assert considered["usable"] is False and "unverified" in considered["why"]
+    assert plan.agent_action["background"] is True
+
+
+def test_descriptor_named_background_arg_keeps_a_verified_nonblocking_native_route():
+    """B-control-session-foreground rubber-duck #1: argument names are harness config."""
+    facts = F.load("claude")
+    native = replace(facts.native, arguments={"defer": True})
+    spawn = replace(facts.spawn, values={**facts.spawn.values, "native.background_arg": "defer"})
+    inp = _inputs("claude", master="claude", facts=replace(facts, native=native, spawn=spawn))
+
+    plan = P.plan(_spec("claude"), inp)
+
+    assert plan.route == "native"
+    assert plan.instruct["native_call"]["arguments"]["defer"] is True
+
+
+def test_unverified_native_call_cannot_supply_a_trusted_background_argument():
+    """B-control-session-foreground: an unverified call is not an effective background route."""
+    facts = F.load("claude")
+    inp = _inputs(
+        "claude",
+        master="claude",
+        facts=replace(facts, native=replace(facts.native, status="unverified")),
+    )
+
+    plan = P.plan(_spec("claude"), inp)
+
+    considered = next(c for c in plan.considered if c["route"] == "native")
+    assert plan.route == "process"
+    assert considered["usable"] is False and "unverified" in considered["why"]
+    assert plan.agent_action["background"] is True
 
 
 def test_native_cannot_set_a_budget_so_the_plan_falls_to_the_process_route():
@@ -247,6 +330,21 @@ def test_cli_spawn_plan_returns_the_plan_as_json(repo):
     plan = json.loads(out)["plan"]
     assert plan["route"] == "process" and plan["ready"] is True
     assert plan["agent_action"]["argv"][plan["agent_action"]["argv"].index("--model") + 1] == "m"
+
+
+@pytest.mark.parametrize("worker", ("opencode", "kilo"))
+def test_cli_same_harness_process_is_detached_without_a_native_task_or_ctrl_b(repo, worker):
+    """B-control-session-foreground: reproduce the operator's same-harness CLI probes."""
+    code, out, err = run_cli(
+        repo, "spawn", "--plan", "--worker", worker, "--model", "m", "--master", worker, "--json"
+    )
+
+    assert code == 0, err
+    plan = json.loads(out)["plan"]
+    action = plan["agent_action"]
+    assert plan["route"] == "process"
+    assert action["background"] is True and "background process" in action["run_with"]
+    assert "ctrl+b" not in json.dumps(plan).lower()
 
 
 def test_cli_without_a_worker_is_refused_naming_the_next_call(repo):

@@ -29,7 +29,10 @@ COMMANDS: tuple[Command, ...] = (
         action="changes",
         tier="all",
         help_group="Reading the queue",
-        description="Records changed since you last looked. since: last, a mark or a date.",
+        description=(
+            "Records changed since you last looked, including milestones and exits for lanes "
+            "you started. The starting point accepts last, a mark or a date."
+        ),
         wire_shape=((["changes"], {})),
         call=_call,
         payload=("entries", "total", "binding", "reader"),

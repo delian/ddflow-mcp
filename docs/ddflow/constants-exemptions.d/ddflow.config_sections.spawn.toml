@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/config_sections/spawn.py:MAX_TMUX_TIMEOUT_S" = 'the upper bound the `spawn.tmux_timeout_s` check enforces (one day; its doc states it): a validation limit of the knob itself, not a workload setting'

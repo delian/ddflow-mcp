@@ -11,6 +11,7 @@ from ...adapters.registry import Registry
 from ...config import Config
 from ...core import clock
 from ...core import progress as PR
+from ...core.complexity import configured_model
 from ...core.events import Event
 from ...core.metrics import VIEWS
 from ...core.model import State
@@ -21,6 +22,9 @@ from .batch import text as batch_text
 from .contention import build as contention_build
 from .contention import has_figures as contention_ok
 from .contention import text as contention_text
+from .estimate import build as estimate_build
+from .estimate import has_figures as estimate_ok
+from .estimate import text as estimate_text
 from .facts import collect
 from .forecast import forecast as forecast_view
 from .grid import sample as grid_sample
@@ -146,6 +150,26 @@ def _own_fold(
             metrics=data,
             text=contention_text(data),
         )
+    if view == "estimate":
+        if probes is None:
+            return Answer(False, "estimate needs a git probe to measure actual landings")
+        data = estimate_build(
+            events,
+            state,
+            now,
+            phase,
+            floor,
+            probes,
+            cfg.metrics.min_samples,
+            model=configured_model(cfg.metrics.estimate_model),
+        )
+        ok = estimate_ok(data)
+        return Answer(
+            ok,
+            "" if ok else "not enough measurable landings outside the calibration window",
+            metrics=data,
+            text=estimate_text(data),
+        )
     if probes is None:
         return Answer(False, "suitewaste needs a git probe to compare trees", failed=True)
     scope = (lambda item: PR.phase_of(state, item) == phase) if phase else None
@@ -167,8 +191,8 @@ def _paths(ctx: Context) -> Answer:
     return _figure(ctx, paths_build, paths_ok, paths_text, "figure")
 
 
-def _variants(ctx: Context) -> Answer:
-    return _figure(ctx, variants_build, variants_ok, variants_text, "figure")
+def _variants(ctx: Context, match: str = "") -> Answer:
+    return _figure(ctx, lambda c: variants_build(c, match), variants_ok, variants_text, "figure")
 
 
 def _retro(item: str, events: Sequence[Event], facts: Any, state: State) -> Answer:
@@ -190,7 +214,7 @@ def _lanes(events: Sequence[Event], cfg: Config, now: float, floor: float | None
     return Answer(not reason, reason, metrics={**g, **u}, text=text_lanes(g, u))
 
 
-def run(  # noqa: C901, PLR0911 -- one return per view in a dispatch table, like ``Server.handle``
+def run(  # noqa: C901, PLR0911, PLR0913 -- one view dispatch and its optional selectors
     events: Sequence[Event],
     state: State,
     cfg: Config,
@@ -201,6 +225,7 @@ def run(  # noqa: C901, PLR0911 -- one return per view in a dispatch table, like
     phase: str = "",
     since: str = "",
     group_by: str = "",
+    match: str = "",
     probes: Probes | None = None,
 ) -> Answer:
     """``now`` is an argument, not a read of the clock: a test freezes it."""
@@ -212,7 +237,7 @@ def run(  # noqa: C901, PLR0911 -- one return per view in a dispatch table, like
         return Answer(False, str(exc), failed=True)
     if phase and phase not in state.items:
         return Answer(False, f"no phase {phase!r}", failed=True)
-    if view in ("swarm", "suitewaste", "killed", "contention"):  # these fold the log themselves
+    if view in ("swarm", "suitewaste", "killed", "contention", "estimate"):
         return _own_fold(view, events, state, cfg, now, phase, floor, probes)
     facts = collect(events, state, now, cfg)
     ctx = Context(facts, cfg, now, floor, phase)
@@ -230,7 +255,7 @@ def run(  # noqa: C901, PLR0911 -- one return per view in a dispatch table, like
     if view == "paths":
         return _paths(ctx)
     if view == "variants":
-        return _variants(ctx)
+        return _variants(ctx, match)
     if view == "skips":
         a = audit(ctx)
         return Answer(True, metrics=a, text=text_skips(a))

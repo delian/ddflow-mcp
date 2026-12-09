@@ -33,6 +33,9 @@ def test_a_scope_for_a_new_lane_makes_its_folder_so_a_child_pytest_can_start(tmp
     with TR.active(repo, Config(), "brand-new-lane"):
         lane = repo / ".ddflow" / "local" / "tmp" / "brand-new-lane"
         assert lane.is_dir() and oct(lane.stat().st_mode & 0o777) == "0o700"
+        assert os.environ["TMPDIR"] == str(lane)
+        assert os.environ["TMP"] == str(lane)
+        assert os.environ["TEMP"] == str(lane)
         run = subprocess.run(
             [PY, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(suite)],
             capture_output=True, text=True, cwd=str(suite), env=dict(os.environ),

@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "ci.max_failed_tests"
+new = "50"
+why = "How many failing test ids a gate lists in its evidence. It was a fixed constant (B8d0932160e)."
+impact = "additive"

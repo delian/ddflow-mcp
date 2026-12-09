@@ -1,0 +1,7 @@
+# Announce the fielded section replacing the legacy opaque map, without dropping customized settings.
+
+[[change]]
+kind = "knob_removed"
+key = "recover"
+old = '{"abandon_stale_behind":0,"auto":"safe","breaker_failures":3,"breaker_window_s":3600,"enabled":true,"grace_s":3600,"max_attempts":2}'
+why = "Recovery becomes a declared recover.* section; keep each existing setting and its bounded-safety meaning while migrating from the anonymous table."

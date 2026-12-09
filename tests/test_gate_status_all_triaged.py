@@ -13,10 +13,14 @@ from __future__ import annotations
 import stat
 from pathlib import Path
 
+import pytest
 from conftest import run_cli
 from helpers import git as _git
 
 import ddflow.api.review as api
+import ddflow.services.gates.outcomes as gate_outcomes
+from ddflow.config import Config
+from ddflow.core.model import GateRecord, Item, State
 
 
 def _setup(repo: Path, tmp_path: Path) -> None:
@@ -52,7 +56,14 @@ def test_a_refuted_failed_review_is_marked_not_blocking(repo, tmp_path):
     _setup(repo, tmp_path)
     out = api.review(repo, gate="critic", item="T1", branch="feat")
     assert out.data["outcome"] == "failed", out.data
-    t = api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ran it: fine")
+    t = api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="refuted",
+        probe="`pytest -k probe` ran it: fine",
+    )
     assert t.exit == 0, t.reason
     code, text, err = run_cli(repo, "gate", "status", "T1")
     assert code == 0, text + err
@@ -70,3 +81,83 @@ def test_an_untriaged_failed_review_still_holds_the_gate(repo, tmp_path):
     assert code == 0, text + err
     assert "next = critic" in text, text
     assert "all findings triaged: not blocking" not in text, text
+
+
+def test_a_confirmed_finding_does_not_get_the_all_refuted_note(repo, tmp_path):
+    """Fully triaged is not enough: confirmed findings must not be described as nonblocking."""
+    _setup(repo, tmp_path)
+    out = api.review(repo, gate="critic", item="T1", branch="feat")
+    assert out.data["outcome"] == "failed", out.data
+    t = api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="confirmed",
+        probe="`pytest -k fix` demonstrates the corrected finding",
+    )
+    assert t.exit == 0, t.reason
+    code, text, err = run_cli(repo, "gate", "status", "T1")
+    assert code == 0, text + err
+    assert "1 finding(s): 0 refuted, 1 confirmed, 0 untriaged" in text, text
+    assert "all findings triaged: not blocking" not in text, text
+
+
+def test_cleared_confirmed_failed_review_keeps_its_answered_status(monkeypatch):
+    """The formatter's added refuted-pass probe must not change existing FAILED adjudication."""
+
+    class FailedItem:
+        @staticmethod
+        def gate_outcome(gate: str) -> str:
+            assert gate == "critic"
+            return "failed"
+
+    monkeypatch.setattr(
+        gate_outcomes,
+        "triage_counts",
+        lambda *_: {"findings": 1, "refuted": 0, "confirmed": 1, "untriaged": 0},
+    )
+    notes = gate_outcomes._answered_failed_reviews(
+        FailedItem(),
+        ["critic"],
+        {},
+        lambda *_: "",  # a later delta cleared the confirmation
+    )
+    assert notes == {"critic": "all findings triaged: not blocking"}
+
+
+@pytest.mark.parametrize(
+    ("required", "measured", "next_gate"),
+    [
+        (False, True, "merge"),
+        (True, True, "ci"),
+        (False, False, "ci"),
+    ],
+    ids=["advisory-measured", "required-measured", "advisory-unmeasured"],
+)
+def test_gate_status_preserves_partial_ci_and_selects_the_actionable_gate(
+    required, measured, next_gate
+):
+    cfg = Config()
+    cfg.gates.task_pipeline = ["ci", "merge"]
+    cfg.gates.required = ["ci", "merge"] if required else ["merge"]
+    test_id = "tests/test_example.py::test_example"
+    evidence = (
+        {
+            "baseline": {
+                "red": True,
+                "ids": [test_id],
+                "auto": {"accepted": False, "ids": [test_id]},
+            }
+        }
+        if measured
+        else {}
+    )
+    item = Item("T1", "task", gates={"ci": GateRecord("ci", "partial", evidence=evidence)})
+
+    status = gate_outcomes.status(State(items={item.id: item}), cfg, item.id)
+
+    assert status.rows == [("ci", "partial"), ("merge", "")]
+    assert status.partial == ["ci"]
+    assert status.blocked_by == []
+    assert status.current == next_gate

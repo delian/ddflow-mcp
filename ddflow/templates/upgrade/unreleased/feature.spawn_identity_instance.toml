@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "spawn_identity_instance"
+why = "Independent process plans reused one worker/item identity and supervised lanes relied on a timestamp, so identical launches could share event shards, lease ownership and stop routing."
+effect = "Every independent process-plan and supervised launch now gets one fresh [naming]-policy instance identity, reused throughout its brief, claim, DDFLOW_AGENT and MCP fields. Plans and supervised launches share local reservations and bounded naming.max_tries retries against case-folded shard, lease and registry identities. Replan unused instructions after spawn.brief_max_age_s. Offline checkouts generate names without a shared counter or coordinator. Recorded same-agent worktree adoption names and explicit declared names are unchanged. No event or configuration migration is needed. Upgrade/restart older launchers and reconnect older MCP servers before relying on the guarantee. Use `ddflow --version` on each launcher to verify that it enforces per-instance allocation."
+impact = "additive"

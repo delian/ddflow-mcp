@@ -17,7 +17,9 @@ def test_brief_has_no_hand_written_half_left():
     assert "ddflow_brief" not in tools.HAND_WRITTEN
     assert not hasattr(commands, "cmd_brief")
     served = tools.TOOLS["ddflow_brief"]
-    assert served["description"].startswith("START HERE every session. Returns a budgeted pack")
+    assert served["description"].startswith(
+        "START HERE every session. Return a budgeted recovery, queue and lesson pack"
+    )
     assert list(served["properties"]) == ["item", "phase", "check_recovery", "for_agent", "role"]
     assert (served["payload"], served["kind"]) == ("text", "brief")
 

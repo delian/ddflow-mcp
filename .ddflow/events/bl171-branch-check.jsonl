@@ -1,0 +1,2 @@
+{"agent":"bl171-branch-check","data":{"format_level":1,"install":"source-tree","version":"0.2.13"},"id":"e08dd76a559c18c02c23646a6","kind":"ddflow.seen","lamport":252731,"schema":1,"subject":"ddflow","ts":"2026-11-29T00:50:41.990357Z"}
+{"agent":"bl171-branch-check","data":{"at":1795913440.985634,"holder":"bl171-branch-policy"},"id":"e92be28dd155472b45e77c0c7","kind":"lease.renewed","lamport":252732,"schema":1,"subject":"BL-branch-policy-check","ts":"2026-11-29T00:50:42.091963Z"}

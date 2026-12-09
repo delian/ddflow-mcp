@@ -18,8 +18,10 @@ from ...api import view_list
 from ...api.knowledge import bugs as KB
 from ...api.viewers import annotate_phase_rows, empty_list, phase_status
 from ..context import NOTHING, OK, REFUSED, Ctx
+from ..declared.knowledge import BY_TOOL as KNOWLEDGE_BY_TOOL
 from ..registry import Command, Param, add_commands
 from ..render import emit_json
+from .decisions import cmd_decision
 from .identify import COMMAND as IDENTIFY
 from .reporting import cmd_bug_show, cmd_research_show
 from .viewers_search import COMMAND as SEARCH
@@ -49,6 +51,12 @@ _ALL_HELP = {
     "": "list every row, not one page (up to the most a list gives)",
 }
 _SHARED_FLAGS = ("state", "phase", "tag", "owner", "since", "match")
+_PRIORITY_PARAM = Param(
+    "priority",
+    type="boolean",
+    cli_only=True,
+    help="include the stored priority column in text output (JSON rows always carry it; no reordering)",
+)
 
 
 #: Phases are few and a page of them hides most (199 phases, 50 shown, the oldest-touched
@@ -84,6 +92,8 @@ def _filter_params(kind: str) -> tuple[Param, ...]:
     # Every kind takes --all so one command line works for any kind; only bugs and lessons
     # narrow by default, so for the others it changes nothing.
     out.append(Param("all", type="boolean", help=_ALL_HELP.get(kind, _ALL_HELP[""])))
+    if kind == "task":
+        out.append(_PRIORITY_PARAM)
     if kind == "bug":
         out.append(
             Param("item", default=None, help="only bugs filed in or against this queue item id")
@@ -131,12 +141,16 @@ _CONTROL = re.compile(
 )
 
 
-def _line(kind: str, r: dict[str, Any]) -> str:
+def _line(kind: str, r: dict[str, Any], *, priority: bool = False) -> str:
     parts = [f"  {r['id']:<18} {r['state']:<10}"]
     if kind == "phase":
         parts.append(f" {r['done']}/{r['total']:<4}")
         parts.append(f" ready {r['ready']:<3}")
+    if priority:
+        parts.append(f" {r['priority']:>8}")
     parts.append(f" {_CONTROL.sub('', r['title'])}")
+    if plan := r.get("complexity_estimate"):
+        parts.append(f"  [{plan['size']}, ~{plan['lines']} lines]")
     tail = [x for x in (r["owner"] and f"@{r['owner']}", r["updated"][:10]) if x]
     if tail:
         parts.append("  [" + " ".join(tail) + "]")
@@ -242,9 +256,9 @@ def _print_notices(kind: str, out, defaulted: bool) -> None:
         print(f"\n({_NARROW_TO[kind]} {kind}s only; --all includes {what})")
 
 
-def _print_rows(kind: str, out, defaulted: bool) -> None:
+def _print_rows(kind: str, out, defaulted: bool, *, priority: bool = False) -> None:
     for r in out.data["rows"]:
-        print(_line(kind, r))
+        print(_line(kind, r, priority=priority))
     _print_notices(kind, out, defaulted)
 
 
@@ -276,7 +290,7 @@ def cmd_list(a, c: Ctx) -> int:
     if out.exit != OK:
         print(out.reason, file=sys.stdout if out.exit == NOTHING else sys.stderr)
         return out.exit
-    _print_rows(kind, out, defaulted)
+    _print_rows(kind, out, defaulted, priority=getattr(a, "priority", False))
     _warn_cut(out, c)
     return OK
 
@@ -386,36 +400,42 @@ COMMANDS = (
 )
 
 
-#: `ddflow_list` kinds whose CLI form is a verb of its own, not a `list` filter set: the word is
-#: accepted so the two surfaces share vocabulary (Bf9b9abac5b), and answered by that verb.
-_OTHER_VIEWERS = ("session", "search")
+_DECISION_LIST = KNOWLEDGE_BY_TOOL["ddflow_decision_list"]
+
+#: `list` kinds whose CLI form is a verb of its own, not a `list` filter set: the word is
+#: answered by that verb's existing owner rather than duplicating its filters or result shape.
+_OTHER_VIEWERS = (_DECISION_LIST.path[0], "session", "search")
 
 
 #: The `list` flags each such verb takes (the rest of `list`'s flags are refused, not dropped).
 _OTHER_OWN = {
+    _DECISION_LIST.path[0]: {p.name for p in _DECISION_LIST.params},
     "session": {"state", "owner", "since", "limit"},
     "search": {"query", "state", "phase", "owner", "since", "limit"},
 }
 
 
 def _refuse(a, c: Ctx, reason: str) -> int:
-    if c.json:
+    if c.json and a.kind != _DECISION_LIST.path[0]:
         emit_json({**empty_list(a.kind), "reason": reason})
     print(reason, file=sys.stderr)
     return REFUSED
 
 
 def _other_viewer(a, c: Ctx) -> int:
-    """`list session` is `session list`; `list search --query TEXT` is `ddflow search TEXT`."""
-    stray = [
-        f"--{p.name}"
-        for p in (*_union_params(), Param("query"))
-        if p.name not in _OTHER_OWN[a.kind] and getattr(a, p.name, None) not in (None, False)
-    ]
+    """Route a generic list kind to the verb that already owns its read contract."""
+    stray = []
+    for p in (*_union_params(), Param("query")):
+        value = getattr(a, p.name, None)
+        if p.name not in _OTHER_OWN[a.kind] and value is not None and value is not False:
+            stray.append(f"--{p.name}")
     if stray:
         return _refuse(
             a, c, f"{a.kind} has no {', '.join(stray)} (`list {a.kind}` does not take it)"
         )
+    if a.kind == _DECISION_LIST.path[0]:
+        a.decision_cmd = _DECISION_LIST.path[1]
+        return cmd_decision(a, c)
     if a.kind == "search":
         if not a.query:
             return _refuse(a, c, "`list search` needs `--query TEXT` (or use `ddflow search TEXT`)")
@@ -467,7 +487,7 @@ def _union_params() -> tuple[Param, ...]:
 #: `ddflow list <kind>`: the CLI half of `ddflow_list` for the record kinds.
 LIST_COMMAND = Command(
     path=("list",),
-    summary="list tasks, phases, bugs, research notes, lessons or sessions (what `<kind> list` shows); `search --query TEXT` is `ddflow search`",
+    summary="list tasks, phases, bugs, research notes, decisions, lessons or sessions (what `<kind> list` shows); `search --query TEXT` is `ddflow search`",
     params=(
         Param(
             "kind",
@@ -483,6 +503,11 @@ LIST_COMMAND = Command(
     handler=cmd_list_any,
     via=("ddflow_list", "task"),
     flag_exempt=_EXPANSION_FLAG_EXEMPT,
+    epilog=(
+        "For kind=decision: --all includes superseded decisions; "
+        "--since keeps only decisions recorded at or after an ISO date; "
+        "--limit returns the newest N decisions (default 25; 0 = all)."
+    ),
 )
 
 
