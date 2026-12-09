@@ -16,7 +16,10 @@ merge that breaks a test is failed, the cleared ones are passed, and a bug is fi
 test file naming the suspects. A runner that cannot narrow by id, a flaky or unbuildable probe, an
 unavailable run, a pass that ran no test, a failure the runner cannot name: every covered merge
 stays awaiting and all are named as suspects. Nobody is passed on a guess, and an unavailable run
-is retried after a quarter of the interval.
+is retried after a quarter of the interval. The reason it gave (a temp folder over its cap, a
+scratch tree that could not be made) is in the run's output, `deferred.log` and a `ci.result`
+event (stage `deferred`, status `unavailable`). The lazy tick starts that retry once the backoff
+ends whenever a request has waited past `[ci].full_suite_max_wait_s`, outside the tick's stage budget.
 
 `ddflow ci deferred` lists what awaits a run; `ddflow ci deferred --run` (MCP: `ddflow_ci`
 action `deferred`, `full`) runs it now.
@@ -28,7 +31,9 @@ run"), never passed; a failing guard is a failure like any other. A partial of t
 for completion and merge while it awaits. An explicit `[ci].command`, `--full`, `tests_scope =
 "full"`, a change git cannot describe, and a project with no guard to run in its place keep the
 whole suite. Only such an item requests a run when it merges (requests are also rebuilt from the
-awaiting gates if the store is lost). The run records the real outcome of each covered item's `ci`
+awaiting gates if the store is lost; a red-main proof that defers the suite of an item whose `ci`
+did not run leaves a `deferred_run` partial on the item for the same rebuild, `ci` untouched; the record names the landed sha and only a run that settled that sha settles it, and
+a record that cannot be written is said at merge). The run records the real outcome of each covered item's `ci`
 gate: passed, or failed for the merge the member search blames; one it could not decide stays
 partial and awaiting.
 

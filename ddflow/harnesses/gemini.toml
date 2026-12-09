@@ -21,6 +21,7 @@ claude_md = "no"
 
 [hooks]
 style = "gemini"
+read_tools = ["read_file", "read_many_files", "search_file_content", "list_directory"]
 file = ".gemini/settings.json"
 emitter = "json_context"
 block = "exit2"
@@ -284,4 +285,4 @@ note = "model defaults to inherit"
 s = "documented"
 src = "https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md"
 d = "2026-12-01"
-note = "BeforeTool deny reply {\"decision\": \"deny\", \"reason\"}, plus a hookSpecificOutput block for VS Code, which shares this variant (that Gemini ignores it is not verified); not observed to block a live client. ddflow's install writes no BeforeTool hook for this agent"
+note = "BeforeTool deny reply {\"decision\": \"deny\", \"reason\"}, plus a hookSpecificOutput block for VS Code, which shares this variant (that Gemini ignores it is not verified); not observed to block a live client. ddflow's install now writes a BeforeTool hook (matcher run_shell_command|write_file|replace; tool names from the Gemini tools reference, matcher is a regex on the tool name per the hooks reference); whether it blocks in a real Gemini was NOT observed. The hooks reference gives timeout in milliseconds, while ddflow writes SessionEnd timeout 30 (seconds for Claude): see the filed bug"

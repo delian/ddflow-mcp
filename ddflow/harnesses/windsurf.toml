@@ -16,9 +16,11 @@ claude_md = "no"
 
 [hooks]
 style = "cascade"
+read_tools = ["view_file", "grep_search"]
 file = ".devin/hooks.json"
 emitter = "silent"
-deny = "none"
+deny = "exit2"
+shell_tools = ["pre_run_command"]
 block = "exit2"
 session_id = "trajectory_id"
 inject = []
@@ -29,6 +31,15 @@ prompt = ["tool_info.user_prompt"]
 source = []
 model = ["model_name"]
 cwd = ["tool_info.cwd"]
+tool = ["agent_action_name"]
+args = ["tool_info"]
+command = ["command_line"]
+
+[facts."hooks.emitter"]
+s = "unverified"
+src = "https://docs.devin.ai/desktop/cascade/hooks"
+d = "2026-12-05"
+note = "deny = exit2: refuse by exit code 2 with the reason on stderr and an empty stdout; no stdout reply is documented. The Cascade hooks page now defers exit codes and the payload to the Devin CLI hooks page (https://docs.devin.ai/cli/extensibility/hooks/overview.md, read 2026-12-05), which documents exit code 2 as Block for Devin CLI and says nothing of Windsurf, Cascade or pre_run_command. The Windsurf rule (exit 2 on a pre hook) and the payload keys (agent_action_name, tool_info.command_line) come from the earlier read of 2026-10-09 (R-hx-windsurf) and were not re-read; not observed to block a live client"
 
 [hooks.events]
 prompt = "pre_user_prompt"

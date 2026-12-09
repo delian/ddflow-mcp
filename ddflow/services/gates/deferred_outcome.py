@@ -9,7 +9,11 @@ which only a ddflow tool that ran the command can write (`Evidence.ci_scope`).
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
+
+from ...core.clock import parse_ts
+from .. import logblobs as LB
 
 REASON = (
     "the whole suite is deferred to the scheduled run ([ci].full_suite_interval_s): this run "
@@ -19,7 +23,7 @@ REASON = (
 
 def is_deferred(scope: Mapping[str, Any] | None) -> bool:
     """Whether a run's scope evidence says its whole suite was left to the scheduled run."""
-    return bool(scope) and scope.get("deferred") is True
+    return isinstance(scope, Mapping) and scope.get("deferred") is True
 
 
 def settle_deferred(outcome: str, scope: Mapping[str, Any] | None) -> tuple[str, str]:
@@ -38,5 +42,46 @@ def awaits_deferred_run(item: Any, gate: str = "ci") -> bool:
         return False
     ev = rec.evidence or {}
     if gate == "ci":
-        return is_deferred(ev.get("ci_scope"))
+        return is_deferred(LB.value(ev, "ci_scope"))
     return ev.get("scope") == "deferred"
+
+
+#: The record of a red-main proof that deferred the suite of an item whose ci did not run: not
+#: a pipeline gate and not a ci result, only what the request store is rebuilt from.
+RED_PROOF_GATE = "deferred_run"
+
+
+def awaits_red_proof_run(item: Any) -> bool:
+    """Whether ``item`` carries a red-proof deferral record that the scheduled run has not
+    settled (the run records the item's ci with the ``deferred-run`` scope)."""
+    rec = getattr(item, "gates", {}).get(RED_PROOF_GATE)
+    if rec is None or rec.outcome != "partial" or (rec.evidence or {}).get("red_proof") is not True:
+        return False
+    ci = item.gates.get("ci")
+    scope = (LB.value(ci.evidence or {}, "ci_scope") or {}) if ci is not None else {}
+    covered = isinstance(scope, Mapping) and scope.get("scope") == "deferred-run"
+    if not covered or ci is None:
+        return True
+    landed = (rec.evidence or {}).get("sha")
+    if landed:  # the record names its landing: only a run that settled that landing settles it
+        return landed != scope.get("sha")
+    # an older record names no landing: a settlement older than the record is an earlier one
+    return not _not_before(ci.at, rec.at)
+
+
+def _when(text: str) -> datetime | None:
+    """An ISO-8601 time (``Z`` or ``z`` for UTC, any precision; a time with no zone is UTC) read by
+    the shared clock; None when it cannot be read."""
+    try:
+        return parse_ts(text.upper() if text.endswith("z") else text, strip=True)
+    except (ValueError, TypeError):
+        return None
+
+
+def _not_before(at: str, other: str) -> bool:
+    """Whether the time ``at`` is not earlier than ``other``. A time that cannot be read is not
+    known to be later: the answer is False, so the request is rebuilt (a rebuild is idempotent)."""
+    a, b = _when(at), _when(other)
+    if a is None or b is None:
+        return False
+    return a >= b

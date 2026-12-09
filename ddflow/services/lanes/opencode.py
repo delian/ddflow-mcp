@@ -47,6 +47,7 @@ from ..lane_headless import ProcessHeadless
 from ..swarm import conformance as cf
 from ..swarm import lanehooks as LH
 from . import endpoint as E
+from . import mcp_timeout
 
 TRANSPORT = "opencode-process"
 #: The only argv text: the task itself travels as an attached private file.
@@ -80,11 +81,11 @@ FACTS = {
     ),
     "acp subcommand": ("opencode 1.19.0 acp --help", "exists; not used (later transport)"),
     "json stream shape (step_start, tool_use, step_finish, error)": (
-        "kilo 7.8.18 run --format json, read live (SW-live-smoke)",
+        "kilo 7.8.18 (SW-live-smoke) and 7.8.40 run --format json, read live; tests/test_kilo_run_stream.py",
         "verified",
     ),
     "usage tokens in stream": (
-        "kilo 7.8.18 step_finish part.tokens.total and part.cost (SW-live-smoke)",
+        "kilo 7.8.18 (SW-live-smoke) and 7.8.40 step_finish part.tokens.total (per step) and part.cost (0 on a local model)",
         "verified",
     ),
 }
@@ -182,6 +183,8 @@ def mcp_entry(
     command: list[str] | None = None,
     *,
     worktree: Path | None = None,
+    harness: str = BINARIES[0],  # the reference binary: the descriptor id is read, not retyped
+    mcp: Any = None,
 ) -> dict[str, Any]:
     """The lane's ddflow MCP server in the opencode shape, with the lane's own identity.
 
@@ -202,10 +205,15 @@ def mcp_entry(
         f"--agent={agent}",
         "mcp",
     ]
-    return mcpconfig.server_entry_for(
+    entry = mcpconfig.server_entry_for(
         mcpconfig.SHAPE_OPENCODE,
         {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": agent}},
     )
+    # the descriptor's generous MCP tool timeout (B-lane-mcp-timeout-under-load); none if unverified.
+    # ``mcp`` is the PROJECT-effective ``[mcp]`` (a `.ddflow/harnesses.d` override), else the shipped one
+    if mcp is None and (desc := harnessreg.get(harness)) is not None:
+        mcp = desc.mcp
+    return mcp_timeout.with_timeout(mcp, entry) if mcp is not None else entry
 
 
 def _merge_config(path: Path, mcp: dict[str, Any], instr: Path) -> None:
@@ -216,6 +224,12 @@ def _merge_config(path: Path, mcp: dict[str, Any], instr: Path) -> None:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         os.fchmod(fh.fileno(), 0o600)
         fh.write(json.dumps(doc, indent=2) + "\n")
+
+
+def _effective_mcp(harness: str, descriptor: Any = None) -> Any:
+    """The ``[mcp]`` this lane obeys: the project-effective descriptor's, else the shipped one."""
+    desc = descriptor if descriptor is not None else harnessreg.get(harness)
+    return getattr(desc, "mcp", None)
 
 
 def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
@@ -349,7 +363,12 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     if isinstance(ep, Result):
         return ep
     instr = write_instructions(home, instructions(agent, item, worktree))
-    _merge_config(ep.config, mcp_entry(repo, agent, mcp_command, worktree=worktree), instr)
+    eff = _effective_mcp(b.name, descriptor)
+    _merge_config(
+        ep.config,
+        mcp_entry(repo, agent, mcp_command, worktree=worktree, harness=b.name, mcp=eff),
+        instr,
+    )
     opts = lane_options(cfg or Config())
     pass_env = tuple(dict.fromkeys((*opts.pop("pass_env"), "PATH")))  # the binary needs PATH
     spec = LaunchSpec(
@@ -364,7 +383,7 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
         cwd=str(worktree),
         env=dict(ep.env),
         secret_env=dict(ep.secret_env),
-        fixed_env={**hooks.env, **tmp_env},
+        fixed_env={**hooks.env, **tmp_env, **(mcp_timeout.launch_env(eff) if eff else {})},
         home=home,
         pass_env=pass_env,
         stream_rules=stream_map.parse_rules(list(STREAM_RULES)),

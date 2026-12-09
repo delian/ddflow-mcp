@@ -123,6 +123,23 @@ def _awaiting(reqs: Sequence[Request]) -> dict[str, str]:
     return {r.item: AWAITING for r in reqs}
 
 
+def _unavailable(
+    items: dict[str, str],
+    why: str,
+    *,
+    suspects: tuple[str, ...] = (),
+    evidence: Mapping[str, Any] | None = None,
+) -> Verdict:
+    """A run that could not tell: every covered merge stays awaiting, nobody is blamed or cleared.
+    The reason the run itself gave (``evidence['reason']``: a temp folder over its cap, a scratch
+    tree that could not be made, ...) is part of ``why``, so a log or event never says only that
+    it was unavailable."""
+    reason = str((evidence or {}).get("reason") or "").strip()
+    if reason and reason not in why:
+        why = f"{why}: {reason}"
+    return Verdict(UNAVAILABLE, items, why=why, suspects=suspects, evidence=evidence)
+
+
 def run_full(
     *,
     command: str,
@@ -140,34 +157,24 @@ def run_full(
     items = _awaiting(requests)
     names = tuple(items)
     if runner is None:
-        return Verdict(
-            UNAVAILABLE, items, why="no test runner reads the test command", suspects=names
-        )
+        return _unavailable(items, "no test runner reads the test command", suspects=names)
     lifted = runner.lift_fail_fast(command, env)
     unlifted = lifted is None and runner.stops_early(command)
     run_command, run_env = lifted if lifted is not None else (command, dict(env))
     outcome, evidence, output = execute(run_command, run_env)
     if outcome == "passed":
         if not (output or "").strip() or runner.ran_nothing(output):
-            return Verdict(
-                UNAVAILABLE, items, why="the run passed but ran no test", evidence=evidence
-            )
+            return _unavailable(items, "the run passed but ran no test", evidence=evidence)
         return Verdict(PASSED, {r.item: PASSED for r in requests}, evidence=evidence)
     if outcome != "failed":
-        return Verdict(
-            UNAVAILABLE, items, why=f"the run was {outcome}", suspects=names, evidence=evidence
-        )
+        return _unavailable(items, f"the run was {outcome}", suspects=names, evidence=evidence)
     failing = tuple(dict.fromkeys(row["id"] for row in runner.failures(output)))
     if unlifted:
-        return Verdict(
-            UNAVAILABLE, items, why="the runner stops at its first failure and cannot be told not to",
-            suspects=names, evidence=evidence,
-        )  # fmt: skip
+        why = "the runner stops at its first failure and cannot be told not to"
+        return _unavailable(items, why, suspects=names, evidence=evidence)
     if not failing:
-        return Verdict(
-            UNAVAILABLE, items, why="the failure names no test the runner can read", suspects=names,
-            evidence=evidence,
-        )  # fmt: skip
+        why = "the failure names no test the runner can read"
+        return _unavailable(items, why, suspects=names, evidence=evidence)
     if not runner.caps.can_narrow_by_id:
         return Verdict(
             FAILED, items, failing=failing, suspects=names, evidence=evidence,

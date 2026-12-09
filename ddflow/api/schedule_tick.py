@@ -21,7 +21,6 @@ from ..core.model import State
 from ..infra.log import EventLog
 from ..services import schedule_doctor as SDOC  # noqa: F401 -- registers the alerts stage
 from ..services import schedule_tick as ST
-from ..services import suitelock as SL
 from ..services import ticks as TK
 from ..services import triggers as TR
 from ..services import watches as _watch  # registers the watch stage
@@ -65,9 +64,8 @@ def deferred_stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
     try:
         if not DR.store_for(env.repo).requests():
             return
-        rows, queued = SL.running(env.cfg)
         rep.stages["deferred"] = DR.start_if_due(
-            env.repo, env.cfg, now=rep.now, idle=not rows and not queued
+            env.repo, env.cfg, now=rep.now, idle=DR.suite_idle(env.cfg)
         )
     except ST.NONFATAL as exc:  # a tick never raises
         ST.SF.raise_if_fatal(exc)
@@ -137,6 +135,7 @@ def lazy(
             clock=CLOCK.wall,
             mono=CLOCK.monotonic,
         )
+        DR.retry_overdue(Path(repo), cfg, now=CLOCK.wall())  # not held back by the tick's budget
     except ST.NONFATAL as exc:
         ST.SF.raise_if_fatal(exc)  # an out-of-memory group still ends the process
         return

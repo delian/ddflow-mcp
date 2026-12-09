@@ -102,7 +102,7 @@ def limits(cfg) -> dict[str, int | bool]:
 def awaits_run(cfg, it) -> bool:
     """Whether the item's ci is a deferred partial and the deferral is on: its whole suite is
     left to the scheduled run (`services.deferred`)."""
-    return cfg.ci.full_suite_interval_s > 0 and awaits_deferred_run(it)
+    return awaits_deferred_run(it) and cfg.ci.full_suite_interval_s > 0
 
 
 def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
@@ -428,7 +428,9 @@ def _selected(
     cmd = run_command(command, [t.path for t in tests], tree)
     if not cmd:
         return Scope(
-            "full", f"{kind}, but the unit_tests command does not run pytest", changed_lines=lines
+            "full",
+            f"{kind}, but the unit_tests command cannot narrow its tests safely",
+            changed_lines=lines,
         )
     return Scope(
         "selected",
@@ -504,7 +506,9 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
         )  # fmt: skip
     cmd = run_command(command, [t.path for t in rest], tree)
     if not cmd:  # tests ci did not run, and no way to run just them: the gate's own command
-        return Scope("full", "the unit_tests command does not run pytest", changed_lines=lines)
+        return Scope(
+            "full", "the unit_tests command cannot narrow its tests safely", changed_lines=lines
+        )
     return Scope(
         "selected", f"{len(rest)} test(s) the ci selected run {sha} did not take",
         command=cmd, tests=rest, changed_lines=lines, cut=sel.cut if sel else [], cut_at=sel.cut_at if sel else 0,

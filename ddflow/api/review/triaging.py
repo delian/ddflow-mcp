@@ -32,6 +32,7 @@ from .findings import (
 from .records import _item_intent, _prior_evidence
 from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _BARE_TEST,
+    _FILE,
     _NODE,
     _PY_PATH,
     _RUN_ARG,
@@ -243,6 +244,29 @@ def _is_numbered_ref(ref, count: int) -> bool:
     return text.isascii() and text.isdigit() and 1 <= int(text) <= count
 
 
+def _names_only_a_test(probe: str) -> bool:
+    """The probe names a test id and no other file: nothing in it can point at another finding."""
+    nodes = [m.group(0) for m in _NODE.finditer(probe)]
+    in_tests = all(
+        Path(n.split("::", 1)[0]).name.startswith("test_")
+        or Path(n.split("::", 1)[0]).name.endswith("_test.py")
+        for n in nodes
+    )
+    return bool(nodes) and in_tests and not _FILE.search(_NODE.sub(" ", probe))
+
+
+def _location_unkeyed(it, gate: str, raw_finding, found: list[dict], probe: str, f: dict) -> bool:
+    """A numbered finding on a gate whose numbering differs, with a probe that neither mentions
+    the finding's location nor names a test id (which `_probe_refusal` found to exist and which
+    can be re-run, B0e0e0799e0)."""
+    return (
+        _is_numbered_ref(raw_finding, len(found))
+        and _per_gate_numbering_differs(it, gate, found)
+        and not _probe_mentions_location(probe, f)
+        and not _names_only_a_test(probe)
+    )
+
+
 def triage(
     repo: Path,
     item: str,
@@ -310,11 +334,7 @@ def triage(
     if not finding:
         return bad(why, findings=len(found))
     f = found[finding - 1]
-    if (
-        _is_numbered_ref(raw_finding, len(found))
-        and _per_gate_numbering_differs(it, gate, found)
-        and not _probe_mentions_location(probe, f)
-    ):
+    if _location_unkeyed(it, gate, raw_finding, found, probe, f):
         loc = f.get("location", "")
         listing = _numbered_listing(it, gate)
         return bad(

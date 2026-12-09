@@ -16,8 +16,6 @@ from ..services import ci as CI
 from ..services import ci_marker as CM
 from ..services import deferred as D
 from ..services import mainwatch as MW
-from ..services import suitelock as SL
-from ..services import testrunner as TRN
 from ..services.ci import admission as AD
 from ..services.ci import deferred_run as DR
 from ..services.ci import failed_first as FF
@@ -29,7 +27,7 @@ from ..services.gates import baseline as BL
 from ..services.gates import runner as GR
 from ..services.gates import suite_shape as SS
 from ..services.gates.deferred_outcome import awaits_deferred_run
-from ..services.gates.defs import GateDef, load_gates
+from ..services.gates.defs import GateDef
 from ..services.gates.handrecord import CI_RUN
 from ..services.red_proof_exec import _ignores_paths
 from ..services.schedule import record_count_cadence
@@ -208,13 +206,14 @@ def _auto_fix_ruff(repo: Path, cfg, st, item: str, res: CI.Result, data: dict) -
         data["corrections"] = {"ruff": ruff, **ready}
 
 
-def _marker_lines(data: dict, res) -> None:
+def _marker_lines(data: dict, res, cfg=None) -> None:
     """The scope, run and details lines a ci gate reads from the printed output."""
     if res.scope:
         data["scope_line"] = CM.marker_line(res.scope)
     if res.run:
         data["run_line"] = CM.run_line(res.run)
-    if line := CM.details_line((res.failures or {}).get("failed_details")):
+    cap = cfg.ci.details_max_chars if cfg is not None else CM.DETAILS_MAX_CHARS
+    if line := CM.details_line((res.failures or {}).get("failed_details"), cap):
         data["details_line"] = line
 
 
@@ -365,7 +364,7 @@ def run(
         data["output_log"] = kept
     data.update(_keep_failing_ids(repo, res))
     _note_unmeasured_baseline(item, data, res.checks, in_ci_gate=in_ci_gate)
-    _marker_lines(data, res)
+    _marker_lines(data, res, cfg)
     _auto_fix_ruff(repo, cfg, st, item, res, data)
     if _should_record_item_gate(item, command, in_ci_gate, full, record_full):
         why = _record_gate(repo, item, res, agent, called_from, data)
@@ -431,10 +430,13 @@ def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:
     )
 
 
-def record_deferred_outcome(repo: Path, item: str, state: str, verdict, agent: str = "") -> None:
+def record_deferred_outcome(
+    repo: Path, item: str, state: str, verdict, agent: str = "", sha: str = ""
+) -> None:
     """Record what the scheduled run settled for ``item``: its `ci` gate becomes passed or failed
     (it was a deferred partial), on evidence only a ddflow run can write (`ran_by`). An item still
-    awaiting keeps its partial."""
+    awaiting keeps its partial. ``sha`` is the landing the run settled (its request's), stamped
+    into the scope so a re-landing is never read as settled by a run of the earlier one."""
     if state not in (D.PASSED, D.FAILED):
         return
     note = f"deferred whole-suite run: {verdict.why or state}"
@@ -454,11 +456,35 @@ def record_deferred_outcome(repo: Path, item: str, state: str, verdict, agent: s
             evidence=Evidence(
                 note=note,
                 ran_by=CI_RUN,
-                ci_scope={"scope": "deferred-run", "covered": True},
+                ci_scope={
+                    "scope": "deferred-run",
+                    "covered": True,
+                    **({"sha": sha} if sha else {}),
+                },
                 exit_code=0 if state == D.PASSED else 1,
             ),
             agent=agent,
         )
+
+
+def _record_unavailable(log, result) -> None:
+    """Record why a deferred run could not tell (a `ci.result` of stage ``deferred``, status
+    ``unavailable``, never a main-red record): without it the reason lived in one process's output."""
+    try:
+        log.append(
+            "ci.result",
+            "ci",
+            {
+                "stage": "deferred",
+                "status": "unavailable",
+                "ok": False,
+                "checks": [
+                    {"id": "deferred_full", "ok": False, "detail": (result.why or "")[:300]}
+                ],
+            },
+        )
+    except (OSError, ValueError):  # a record is a convenience; the run's verdict is the act
+        return
 
 
 def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
@@ -487,17 +513,16 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     }
     if not run and not pending:
         return O.ok("ci.deferred", ran=False, why="no merge awaits a full run", **info)
-    gdef = load_gates(repo, cfg).get("unit_tests")
-    command = gdef.command if gdef is not None else ""
+    suite = DR.suite_of(repo, cfg)
+    command, gdef, runner = suite.command, suite.gate, suite.runner
     head = W.rev(repo, MW.base_branch(repo, cfg))
+    is_ancestor = lambda sha: W.git(repo, "merge-base", "--is-ancestor", sha, head).ok  # noqa: E731
     if not command or not head:
         return O.nothing("ci.deferred", "no unit_tests command or no base branch to test", **info)
     if not SS._runs_whole_suite(gdef):  # a narrowed command would settle merges on a partial run
         return O.nothing(
             "ci.deferred", "the unit_tests command is narrowed, not a whole suite", **info
         )
-    runner = TRN.resolve(command, cfg, repo)
-    rows, queued = SL.running(cfg)
     outputs: list[str] = []
 
     def execute(cmd: str, env):
@@ -519,9 +544,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             return outcome, ev, "".join(outputs)
 
     def search(failing):
-        oldest = D.covered(
-            pending, lambda sha: W.git(repo, "merge-base", "--is-ancestor", sha, head).ok
-        )
+        oldest = D.covered(pending, is_ancestor)
         base = W.rev(repo, f"{oldest[0].sha}^") if oldest else ""
         member = MP.command_runner(command, cfg, timeout_s=0)
         cap = cfg.ci.full_suite_probe_max
@@ -529,8 +552,10 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             return MP.Culprit(MP.UNAVAILABLE, "no search (cap 0 or no base)", suspects=())
         return D.default_search(repo, base, oldest, cap, member)(failing)
 
+    landed = {r.item: r.sha for r in pending}  # each covered request's own landing
+
     def record_item(item: str, state: str, verdict) -> None:
-        record_deferred_outcome(repo, item, state, verdict, agent)
+        record_deferred_outcome(repo, item, state, verdict, agent, landed.get(item, ""))
 
     def file_bug(plan: D.BugPlan) -> None:
         bug_found(
@@ -550,11 +575,11 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         store=store,
         interval_s=interval,
         max_wait_s=wait,
-        idle=not rows and not queued,
+        idle=DR.suite_idle(cfg),
         command=command,
-        env=gdef.env if gdef is not None else {},
+        env=suite.env,
         runner=runner,
-        is_ancestor=lambda sha: W.git(repo, "merge-base", "--is-ancestor", sha, head).ok,
+        is_ancestor=is_ancestor,
         execute=execute,
         search=search,
         record=record_item,
@@ -572,17 +597,20 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     data = {
         "ran": result.ran,
         "state": state,
+        "why": result.why,
         "covered": list(result.covered),
         "items": dict(result.verdict.items) if result.verdict else {},
         "bugs": [b.title for b in result.bugs],
         **info,
     }
+    if state == D.UNAVAILABLE:
+        _record_unavailable(_log, result)  # the reason survives the run
     # Exit codes mean what they say: a run that failed is 1, one that could not tell is 2.
     if state == D.FAILED:
         return O.failed("ci.deferred", result.why or "the deferred whole-suite run failed", **data)
     if state == D.UNAVAILABLE:
         return O.nothing("ci.deferred", result.why or "the deferred run was unavailable", **data)
-    return O.ok("ci.deferred", why=result.why, **data)
+    return O.ok("ci.deferred", **data)
 
 
 def _read_action(

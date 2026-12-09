@@ -276,7 +276,9 @@ def test_supervised_route_exists_before_claim_can_publish_a_start(
     monkeypatch.setattr(spawn_run, "claim", claim)
     monkeypatch.setattr(spawn_run, "launch_brief", lambda *a: "")
     monkeypatch.setattr(spawn_run, "job_detach", lambda *a, **kw: O.ok("job", pid=1))
-    template = SimpleNamespace(name="test", route="local", budget_usd=0.0, digest=lambda: "test")
+    template = SimpleNamespace(
+        name="test", route="local", harness="", budget_usd=0.0, digest=lambda: "test"
+    )
     result = spawn_run._start(tmp_path, template, "ONE", "lead", 0)
 
     assert result.ok

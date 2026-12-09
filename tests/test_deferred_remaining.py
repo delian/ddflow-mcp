@@ -333,3 +333,151 @@ def test_a_forced_unit_tests_run_is_not_left_to_the_scheduled_run(monkeypatch):
     gdef = NS(id="unit_tests", command="pytest -q")
     scope, _got, outcome = GRUN._scoped(None, None, None, None, NS(id="T1"), gdef, None, {}, True)
     assert scope.scope == "full" and outcome is None  # forcing asks for the run
+
+
+def _merged_item_with_skipped_ci(repo, outcome, sha="a" * 40):
+    """A merged T1 whose ci did not run (``outcome``), after a red-main proof that deferred."""
+    from ddflow.api.lifecycle.merge import _record_red_proof_deferral
+    from ddflow.services.gates.defs import load_gates
+
+    _item(repo)
+    if outcome != "absent":
+        run_cli(repo, "gate", "record", "T1", "ci", "--outcome", outcome, "--reason", "no ci here")
+    log, cfg, st = _load(repo, "")
+    it = st.items["T1"]
+    it.merged_sha = "a" * 40
+    _record_red_proof_deferral(
+        log, cfg, repo, it, NS(result="deferred", why="cannot narrow"), sha=sha
+    )
+    assert load_gates(repo, cfg)  # the pipeline is still readable with the extra record
+    return _load(repo, "")[2].items["T1"]
+
+
+@pytest.mark.parametrize("outcome", ["unavailable", "skipped", "absent"])
+def test_a_red_proof_deferral_without_a_ci_run_is_rebuilt_from_the_gates(repo, outcome, tmp_path):
+    from ddflow.services.ci import deferred_run as DR
+
+    it = _merged_item_with_skipped_ci(repo, outcome)
+    it.merged_sha = "a" * 40
+    # the ci record is not fabricated
+    assert (it.gates["ci"].outcome if "ci" in it.gates else "absent") == outcome
+    store = D.Store(tmp_path / "deferred.json")  # the local store was lost
+    assert DR.rebuild_from_gates(store, {"T1": it}, now=5.0) == 1
+    assert [r.item for r in store.requests()] == ["T1"]
+
+
+def test_a_settled_red_proof_deferral_is_not_rebuilt(repo, tmp_path):
+    from ddflow.core.model import GateRecord
+    from ddflow.services.ci import deferred_run as DR
+
+    it = _merged_item_with_skipped_ci(repo, "unavailable")
+    it.merged_sha = "a" * 40
+    it.gates["ci"] = GateRecord(
+        gate="ci", outcome="passed", at="9999-01-01T00:00:00Z",
+        evidence={"ci_scope": {"scope": "deferred-run", "sha": "a" * 40}},
+    )  # fmt: skip
+    store = D.Store(tmp_path / "deferred.json")
+    assert DR.rebuild_from_gates(store, {"T1": it}, now=5.0) == 0
+
+
+def test_a_settlement_older_than_the_red_proof_record_does_not_settle_it(repo, tmp_path):
+    from ddflow.core.model import GateRecord
+    from ddflow.services.ci import deferred_run as DR
+
+    it = _merged_item_with_skipped_ci(repo, "unavailable")
+    it.merged_sha = "a" * 40
+    it.gates["ci"] = GateRecord(
+        gate="ci", outcome="passed", at="2000-01-01T00:00:00Z",
+        evidence={"ci_scope": {"scope": "deferred-run"}},
+    )  # fmt: skip
+    store = D.Store(tmp_path / "deferred.json")
+    assert DR.rebuild_from_gates(store, {"T1": it}, now=5.0) == 1  # a re-landing awaits again
+
+
+def test_settlement_times_compare_as_times_not_as_text():
+    from ddflow.services.gates.deferred_outcome import _not_before
+
+    assert _not_before("2026-01-01T00:00:01Z", "2026-01-01T00:00:00.500000Z")
+    assert not _not_before("2026-01-01T00:00:00Z", "2026-01-01T00:00:00.500000Z")
+
+
+def test_settlement_times_of_mixed_spelling_and_damage_are_safe():
+    from ddflow.services.gates.deferred_outcome import _not_before
+
+    assert not _not_before("2026-01-01T00:00:00Z", "2026-01-01T00:00:00.500000")  # naive = UTC
+    assert not _not_before("2026-01-01T00:00:00z", "2026-01-01T00:00:00.500000z")
+    assert _not_before("2026-01-01T00:00:01+00:00", "2026-01-01T00:00:00.500000")
+    assert not _not_before("garbage", "2026-01-01T00:00:00Z")  # unreadable: not settled
+    assert not _not_before("", "")  # two absent times are no evidence of order
+
+
+def _settled_by(repo, ci_sha, at):
+    from ddflow.core.model import GateRecord
+
+    it = _merged_item_with_skipped_ci(repo, "unavailable", sha="b" * 40)
+    it.merged_sha = "b" * 40
+    scope = {"scope": "deferred-run"} | ({"sha": ci_sha} if ci_sha else {})
+    it.gates["ci"] = GateRecord(gate="ci", outcome="passed", at=at, evidence={"ci_scope": scope})
+    return it
+
+
+def test_a_settlement_of_another_landing_does_not_settle_the_red_proof_record(repo, tmp_path):
+    from ddflow.services.ci import deferred_run as DR
+
+    later = "9999-01-01T00:00:00Z"  # later in time, yet for the earlier landing
+    it = _settled_by(repo, "a" * 40, later)
+    assert DR.rebuild_from_gates(D.Store(tmp_path / "d.json"), {"T1": it}, now=5.0) == 1
+
+
+def test_a_settlement_of_the_same_landing_settles_it_whatever_the_clock(repo, tmp_path):
+    from ddflow.services.ci import deferred_run as DR
+
+    it = _settled_by(repo, "b" * 40, "2000-01-01T00:00:00Z")  # even an earlier time
+    assert DR.rebuild_from_gates(D.Store(tmp_path / "d.json"), {"T1": it}, now=5.0) == 0
+
+
+def test_a_failed_deferral_record_write_is_said(repo, monkeypatch):
+    from ddflow.api.lifecycle import merge_notes as MN
+
+    _item(repo)
+    log, cfg, st = _load(repo, "")
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(MN.GM, "record_measured", boom)
+    said: list[str] = []
+    MN._record_red_proof_deferral(
+        log,
+        cfg,
+        repo,
+        st.items["T1"],
+        NS(result="deferred", why="w"),
+        sha="c" * 40,
+        say=said.append,
+    )
+    assert any("disk full" in line and "deferred" in line for line in said), said
+
+
+def test_a_run_that_names_no_landing_does_not_settle_a_record_that_does(repo, tmp_path):
+    from ddflow.services.ci import deferred_run as DR
+
+    it = _settled_by(repo, "", "9999-01-01T00:00:00Z")  # a later run, naming no sha
+    assert DR.rebuild_from_gates(D.Store(tmp_path / "d.json"), {"T1": it}, now=5.0) == 1
+
+
+def test_a_sink_that_cannot_be_written_to_does_not_break_the_merge(repo, monkeypatch):
+    from ddflow.api.lifecycle import merge_notes as MN
+
+    _item(repo)
+    log, cfg, st = _load(repo, "")
+    monkeypatch.setattr(
+        MN.GM, "record_measured", lambda *a, **k: (_ for _ in ()).throw(OSError("x"))
+    )
+
+    def broken(_line):
+        raise RuntimeError("sink gone")
+
+    MN._record_red_proof_deferral(
+        log, cfg, repo, st.items["T1"], NS(result="deferred", why="w"), sha="c" * 40, say=broken
+    )
