@@ -102,10 +102,9 @@ def _shortened(text: str, room: int) -> str:
 
 
 def _paused_line(iid: str, p: dict, share: int) -> str:
-    """One paused item, within ``share`` characters. All of it is fenced: the note is another
-    agent's, why a commit failed is a line of hook output, and this leads the brief. Shortened
-    BEFORE the fence, the row as a whole: the note comes first and gets a third, so it loses
-    its end and never its start, and no field can make the row too long to keep."""
+    """One paused item, within ``share`` characters, all of it fenced (the note is another
+    agent's, why a commit failed is hook output) and shortened BEFORE the fence: the note comes
+    first and gets a third, so it loses its end and never its start."""
     where = f"branch {p['branch']}" if p["branch"] else "no branch"
     if p["sha"]:
         where += f" at {p['sha'][:12]}"
@@ -118,8 +117,7 @@ def _paused_line(iid: str, p: dict, share: int) -> str:
     origin = PV.Origin(PV.AGENT, p["by"])
     head = f"- {iid}, paused by {PV.clean(p['by'])} ({p['at'][:16]}): "
     room = share - len(head) - len(PV.fence("note", iid, "", origin))
-    carry = HO.carry(p)
-    said = f"{_shortened(p['note'], room // 3)}{carry} [{where}.{left}]"
+    said = f"{_shortened(p['note'], room // 3)}{HO.carry(p)} [{where}.{left}]"
     return head + PV.fence("note", iid, _shortened(said, room), origin)
 
 
