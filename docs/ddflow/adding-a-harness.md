@@ -107,6 +107,8 @@ What each section is for:
 
 Continuation is scoped for a managed lane (B15de17e5f4): an agent ddflow launched (its `lane.launched` audit note) is never offered other queue items at a stop. Once its item has a recorded blocker (`item.paused`, `item.blocked`, `lane.parked`) or has ended it gets one final stop-and-report message and no more; an agent with no launch record (a user-run session) keeps the plain behaviour. This is one core decision (`core.continuation`), so every harness with a continuation mechanism (Claude Stop hook, the kilo/opencode project plugin) shares it.
 
+Holder-less blockers are not wildcard authorization: only a lane's own blocker, or one whose `holder` names the lane, latches it. Unrelated workers cannot stop a lane this way; operators/controllers must name the lane as holder (CM-controller-stamp).
+
 A hook style with no writer yet (`plugin`, `cascade`, `cline`, `antigravity` today) is
 loaded and reported: `onboard harness` says `unknown` for its hooks step, never `n/a` and
 never `done`. A new style is a small writer in `ddflow/services/hookwriters/`, not a new

@@ -120,6 +120,18 @@ def test_event_helper_ignores_other_agents_blockers():
     assert CS.lane_scope(evs, "a") == ("X-1", "")
 
 
+@pytest.mark.parametrize("kind", ["item.paused", "item.blocked", "lane.parked"])
+def test_holderless_blocker_from_unrelated_agent_does_not_latch_lane(kind):
+    """B-continuation-latch-authorship-unchecked: missing holder data is not authorization."""
+    evs = [
+        Event(
+            "session.note", "X-1", {"text": 'lane.launched {"agent": "a"}', "source": "lane-launch"}
+        ),
+        Event(kind, "X-1", {}, agent="unrelated-worker"),
+    ]
+    assert CS.lane_scope(evs, "a") == ("X-1", "")
+
+
 pytestmark = pytest.mark.filterwarnings("ignore")
 
 

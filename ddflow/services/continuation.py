@@ -276,10 +276,11 @@ def _scan(events: Sequence[Event], agent: str) -> tuple[str, str, str]:
     """(the item a ddflow-launched lane ``agent`` is scoped to, its recorded blocker), both "" for
     an agent ddflow did not launch (a user-run session). The launch record is the `lane.launched`
     audit note the launcher writes; the blocker is the newest pause/block/park record of that item
-    after the launch, or "completed" once the item has ended. A pause/block/park that names no
-    holder counts as the lane's own, by whoever recorded it: a controller parking the lane's item
-    latches the lane on purpose (the item is stopped, so the lane reports rather than moves on);
-    one naming another holder is ignored. The third is the latch generation key: the item, its launches and its unblocks."""
+    after the launch, or "completed" once the item has ended. A blocker counts only when the lane
+    wrote it or its holder names the lane; a missing holder is not a wildcard that authorizes every
+    writer. A controller or operator can name the lane as holder, but no controller authority is
+    inferred from a holder-less event. The third is the latch generation key: the item, its launches
+    and its unblocks."""
     scope, at, launches = _launch_of(events, agent)
     if not scope:
         return "", "", ""
@@ -292,7 +293,7 @@ def _scan(events: Sequence[Event], agent: str) -> tuple[str, str, str]:
             continue
         if ev.kind in _ENDED:
             return scope, _ENDED[ev.kind], gen
-        mine = ev.data.get("holder") in ("", None, agent) or ev.agent == agent
+        mine = ev.agent == agent or ev.data.get("holder") == agent
         if ev.kind in _BLOCKERS and mine:
             blocked = _BLOCKERS[ev.kind]
         elif _unblocks(ev, agent):
