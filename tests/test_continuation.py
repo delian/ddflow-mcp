@@ -571,3 +571,37 @@ def test_the_descriptor_background_field_needs_a_mechanism_and_defaults_to_none(
     H2._validate_continuation(
         H2.Continuation(mechanism="stop-hook-block", background_field="bg"), "t.toml"
     )
+
+
+def test_the_wait_budget_is_per_episode_it_renews_once_no_subagent_runs(tmp_path):
+    from ddflow.core.model import State
+    from ddflow.services import continuation as CS
+
+    repo, cfg = tmp_path, Config.load(tmp_path)
+    CS.save_state(repo, "s", CS.SessionState(waited=7))
+    kw = {"agent": "a", "sid": "s", "harness": "claude", "loop_guard_active": False}
+    inp, _ = CS.gather(repo, cfg, State(), background=2, **kw)
+    assert inp.waited == 7  # still the same episode: the count carries
+    inp, _ = CS.gather(repo, cfg, State(), background=0, **kw)
+    assert inp.waited == 0 and CS.load_state(repo, "s").waited == 0
+
+
+def test_the_decline_is_an_mcp_route_of_the_note_tool_and_records_the_same_decline(proj):
+    from ddflow.services import continuation as CS
+    from ddflow.surfaces.mcp import Server
+
+    srv = Server(proj)
+    for name, args in (
+        ("ddflow_session_note", {"decline": True, "text": "  ", "as_agent": AGENT}),
+        ("ddflow_session", {"action": "note", "decline": True, "text": "no", "as_agent": AGENT}),
+    ):
+        msg = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": args},
+        }
+        res = srv.handle(msg)["result"]
+        assert bool(res.get("isError")) == (not args["text"].strip()), res
+    code, out, err = run_cli(proj, "--json", "history", "--kind", "session.note", "--tail", "3")
+    assert CS.DECLINE_SOURCE in out or "continuation.declined" in out, out + err

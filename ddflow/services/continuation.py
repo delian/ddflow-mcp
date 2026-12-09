@@ -430,6 +430,11 @@ def gather(
     # kept while the item is still open work this session has not taken: a park outlives a spell
     # of not being ready (a peer's lease, an unmerged parent), or the budget would renew at every
     # flip; dropped once the item is gone, finished, or held by this agent (it took the offer)
+    if (
+        background <= 0 and session.waited and sid
+    ):  # the subagents are done: the next episode starts afresh
+        session = replace(session, waited=0)
+        save_state(repo, sid, session)
     session = replace(
         session,
         offers={
