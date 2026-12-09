@@ -221,6 +221,7 @@ def test_mcp_expansion_reuses_list_and_status_is_only_a_view_action(repo: Path, 
         assert "ddflow_phase_status" not in names and "ddflow_view" in names
     assert FAMILIES["ddflow_view"].members["phase_status"] == "ddflow_phase_status"
     assert "ddflow_phase_status" not in HOT_SINGLES
+    assert len(HOT_SINGLES) == 9  # main's count: this change adds no always-listed tool
     assert "ddflow_phase_status" not in {
         e["name"]
         for e in __import__(
@@ -248,6 +249,7 @@ def test_phase_view_adds_no_always_listed_tool_and_stays_within_measured_budget(
     # Main measured 59,047 before this action; 353 bytes cover its listing delta and slack.
     assert families + singles <= 59_400
     assert "ddflow_phase_status" not in HOT_SINGLES
+    assert len(HOT_SINGLES) == 9  # main's count: this change adds no always-listed tool
 
 
 def test_phase_status_all_computes_blocking_dependencies_in_one_batch(repo: Path, monkeypatch):
