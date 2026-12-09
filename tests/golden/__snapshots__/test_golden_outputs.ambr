@@ -4121,9 +4121,11 @@
           item before it is reported as flapping. A gate that cannot decide is flaky
           or measuring a moving target; re-running it will not converge.
       loops.max_reopens = 2   [default]
-          How many times an item may be COMPLETED before that is reported as work that
-          will not stay done — usually a sign the acceptance criteria are not written
-          in the item, so each pass finishes something different.
+          How many times a completed item may be REOPENED (DONE -> OPEN via
+          `item.reopened`, excluding abandoned-item rollbacks and repeated `complete`
+          calls) before it is reported as work that will not stay done — usually a
+          sign the acceptance criteria are not written in the item, so each pass
+          finishes something different.
       loops.max_repeated_failures = 3   [default]
           How many CONSECUTIVE failed runs of one gate with the SAME output digest on
           one item are reported as `repeated_failure` (default 3; 0 turns the detector
