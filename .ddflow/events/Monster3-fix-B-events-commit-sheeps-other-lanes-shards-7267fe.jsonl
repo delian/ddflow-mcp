@@ -1,0 +1,2 @@
+{"agent":"Monster3-fix-B-events-commit-sheeps-other-lanes-shards-7267fe","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"ee31094297c07522ce254e021","kind":"ddflow.seen","lamport":305548,"schema":1,"subject":"ddflow","ts":"2026-12-07T18:11:20.249849Z"}
+{"agent":"Monster3-fix-B-events-commit-sheeps-other-lanes-shards-7267fe","data":{"path":".ddflow/worktrees/fix-B-deferred-run-ports"},"id":"eed963b6ab5f3cc0a555f27bf","kind":"worktree.removed","lamport":305549,"schema":1,"subject":"fix-B-deferred-run-ports","ts":"2026-12-07T18:11:20.332663Z"}

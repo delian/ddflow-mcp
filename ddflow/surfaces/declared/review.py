@@ -20,6 +20,8 @@ _REVIEW_EPILOG = (
     "  ddflow review triage <id> --gate G --finding N --refuted|--confirmed --probe ...\n"
     "                                            record what became of one finding\n"
     "  ddflow review show <id> [--gate G]        list the recorded round's numbered findings\n"
+    "  ddflow review status <id>                 each reviewer's chunk states from the item's latest\n"
+    "                                            detached review log (waiting, reviewed, truncated, quota, timeout)\n"
     "--finding/--refuted/--confirmed/--probe/--replace belong to the second form only. It REQUIRES the\n"
     "`triage` verb: without it they are refused, never run as a review.\n"
     "--agent AGENT names who this review is recorded under (a global option, accepted before or\n"
@@ -125,6 +127,8 @@ COMMANDS: tuple[Command, ...] = (
             "--confirmed": "belongs to `review triage`, which is ddflow_review_triage (plain `review` refuses them)",
             "--probe": "belongs to `review triage`, which is ddflow_review_triage (plain `review` refuses them)",
             "--replace": "belongs to `review triage`, which is ddflow_review_triage (plain `review` refuses them)",
+            "--batch-limit": "bounds the CLI-only --batch file; the MCP tool takes one verdict per call",
+            "--batch": "a CLI file of verdicts for `review triage`, which saves the process start per verdict; the long-lived MCP server takes one verdict per ddflow_review_triage call",
             "--force": "lifting the review-round budget belongs to the operator",
             "--reason": "lifting the review-round budget belongs to the operator",
             "--detach": "relaunching the review into a detached session is a CLI concern of surviving the harness time limit; the MCP caller's connection is already the session to stream to",
@@ -271,6 +275,17 @@ COMMANDS: tuple[Command, ...] = (
                 cli_only=True,
             ),
             Param("probe", help="triage: the evidence for the verdict", cli_only=True),
+            Param(
+                "batch_limit",
+                type="integer",
+                help="triage: the most entries one --batch call takes (default 100)",
+                cli_only=True,
+            ),
+            Param(
+                "batch",
+                help="triage: a JSON file ('-' for stdin) of [{finding, verdict, probe}, ...]: many verdicts in one process (each still folds the log once)",
+                cli_only=True,
+            ),
             Param(
                 "replace",
                 type="boolean",
