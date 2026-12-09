@@ -77,7 +77,9 @@ def test_pause_shows_who_when_why_next_and_owed(repo):
     line = next(ln for ln in out.splitlines() if ln.lstrip().startswith("handoff"))
     assert f"paused by {AGENT} at " in line
     assert f": {NOTE}" in line and "; next: rerun rubber_duck" in line
-    assert "owed:" in line and "rubber_duck" in line and "Qowed1" in line
+    owed = line.split("owed: ", 1)[1]
+    assert owed.startswith("approval Qowed1, ")  # the person's ask first, then the gates
+    assert "rubber_duck" in owed and "research" in owed
 
 
 def test_pause_without_next_generates_one_from_the_gate_state(repo):
