@@ -284,17 +284,21 @@ def test_phase_list_loads_one_snapshot_with_agent(repo: Path, monkeypatch):
     _phase(repo, "P1", "Core")
     _task(repo, "P1.T1", "P1", "one", "a/*")
     calls = 0
+    seen: list[tuple] = []
     real_load = AV._load
 
     def counted(*args, **kwargs):
         nonlocal calls
         calls += 1
+        seen.append((args, kwargs))
         return real_load(*args, **kwargs)
 
     monkeypatch.setattr(AV, "_load", counted)
     out = AV.view_read(repo, "phase", requested_agent="holder")
     assert out.exit == OK
     assert calls == 1
+    args, kwargs = seen[0]
+    assert "holder" in args[1:] or "holder" in kwargs.values(), seen
 
 
 def test_status_shares_one_supplied_clock_for_tally_and_upstream(repo: Path, monkeypatch):
