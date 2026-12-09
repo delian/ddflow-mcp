@@ -622,3 +622,15 @@ def test_a_fixture_under_an_external_or_ancestor_root_is_outside_the_family(chec
     sibling.mkdir()
     _git(sibling, "init", "-q", "-b", "main")
     assert I.in_checkout_family(sibling, primary, primary.parent) is False
+
+
+def test_an_in_checkout_custom_root_holding_a_linked_worktree_never_excuses_it(checkout):
+    primary, _tree = checkout
+    root = primary / ".ddflow" / "lanes"
+    root.mkdir(parents=True)
+    lane = root / "lane1"
+    _git(primary, "worktree", "add", "-q", str(lane), "-b", "lane-in-root")
+    assert I.in_checkout_family(lane, primary, root) is True
+    plain = root / "scratch-dir"
+    plain.mkdir()
+    assert I.in_checkout_family(plain, primary, root) is True  # the root holds a lane: no excuse
