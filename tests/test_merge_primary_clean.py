@@ -283,3 +283,25 @@ def test_merge_commits_the_primarys_uncommitted_shard_first(repo):
     assert code == OK, out + err
     assert _git(repo, "show", "main:c.txt").stdout == "branch\n"
     assert '{"e": "branch"}' in _git(repo, "show", "main:.ddflow/events/shared.jsonl").stdout
+
+
+def test_branch_shards_names_only_the_event_shards_a_branch_changes(repo):
+    """`branch_shards` feeds the merge door's own-scope commit: the shards the branch changed
+    since the fork, by file name; nothing else the branch touched, nothing it left alone."""
+    from ddflow.services import eventcommit as EC
+
+    run_cli(repo, "init")
+    events = repo / ".ddflow" / "events"
+    events.mkdir(parents=True, exist_ok=True)
+    (events / "a.jsonl").write_text('{"e": 1}\n')
+    (events / "b.jsonl").write_text('{"e": 2}\n')
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-qb", "feat")
+    (events / "b.jsonl").write_text('{"e": 2}\n{"e": 3}\n')
+    (repo / "c.txt").write_text("x\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "branch")
+    assert EC.branch_shards(repo, base, "feat") == frozenset({"b.jsonl"})
+    assert EC.branch_shards(repo, base, "no-such-branch") == frozenset()

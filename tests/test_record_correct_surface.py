@@ -16,6 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
+from helpers import git as _git
 from helpers import state as _state
 
 from ddflow.core.handlers.asks import asks_of
@@ -305,6 +306,54 @@ def test_the_author_model_of_a_completion_can_be_corrected(proj):
     )
     assert code == 0, (out, err)
     assert _state(proj).items["T1"].author_model == "right-model"
+
+
+def test_the_completion_sha_is_corrected_through_the_existing_cli(proj):
+    wrong = "deadbeef" * 5
+    right = _git(proj, "rev-parse", "HEAD")
+    EventLog(proj, "bob").append("item.completed", "T1", {"kind": "task", "sha": wrong})
+    assert _state(proj).items["T1"].merged_sha == wrong
+
+    code, out, err = run_cli(
+        proj,
+        "correct",
+        "T1",
+        "--field",
+        "sha",
+        "--text",
+        right,
+        "--reason",
+        "typo in the recorded completion SHA",
+    )
+
+    assert code == 0, out + err
+    assert "corrected task T1: sha" in out
+    assert _state(proj).items["T1"].merged_sha == right
+    from ddflow.services import ledger as LG
+
+    assert LG.build(EventLog(proj).read_all(), "T1")["sha"] == right
+
+
+def test_a_completion_sha_correction_must_name_a_real_commit(proj):
+    wrong = "deadbeef" * 5
+    right = _git(proj, "rev-parse", "HEAD")
+    EventLog(proj, "bob").append("item.completed", "T1", {"kind": "task", "sha": right})
+
+    code, out, err = run_cli(
+        proj,
+        "correct",
+        "T1",
+        "--field",
+        "sha",
+        "--text",
+        wrong,
+        "--reason",
+        "typo in the completion SHA",
+    )
+
+    assert code != 0
+    assert "names no commit" in out + err
+    assert _state(proj).items["T1"].merged_sha == right
 
 
 def test_help_and_readme_name_the_verb():

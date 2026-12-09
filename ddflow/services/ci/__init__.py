@@ -77,6 +77,7 @@ _SUBMODULE_OF = {
     "_remove_scratch": "scratch",
     "fsio": "scratch",
     "merge_tree": "scratch",
+    "owner_alive": "scratch",
     "owner_line": "scratch",
     "owner_marker": "scratch",
     # runner

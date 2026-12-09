@@ -64,7 +64,9 @@ def _route_facts(repo: Path, cfg: Any, t: T.Template) -> tuple[str, tuple[str, .
     if not isinstance(ep, E.Endpoint):
         return "", (), str(getattr(ep, "detail", "") or "the route cannot be read")
     key = ep.api_key_env if ep.api_key_env and not E.resolve_key(ep) else ""
-    pools = LN.resolved_pools(cat, t.route, t.model, cfg.lanes.endpoint_slots)
+    pools = LN.resolved_pools(
+        cat, t.route, t.model, cfg.lanes.endpoint_slots, cfg.lanes.external_consumers
+    )
     heads = CAP.view(pools, CAP.busy_counts(pools)) if pools else ()
     return key, tuple(CAP.refusals(heads)), ""
 
