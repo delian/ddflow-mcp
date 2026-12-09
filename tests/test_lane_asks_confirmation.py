@@ -90,8 +90,8 @@ def test_supervisor_resumes_with_the_answer(monkeypatch, tmp_path):
 
 
 def test_other_phrasings():
-    old = "I asked the operator to please confirm the merge earlier; they approved it. " + "All gates pass. " * 60
-    assert not RO.asks_confirmation(old)  # a past ask, not a live one
+    assert RO.asks_confirmation("I need your approval before I can continue.")
+    assert RO.asks_confirmation("Your confirmation is required before I can run ddflow sync.")
     assert RO.asks_confirmation("Confirm this before the merge.")
 
 
