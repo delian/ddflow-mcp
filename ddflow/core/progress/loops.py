@@ -68,9 +68,7 @@ def _static_cycles(state: State, sev: str) -> list[LoopFinding]:
     return out
 
 
-def _repeat_claims(
-    tracked: dict[str, ItemWork], lc, sev: str, state: State
-) -> list[LoopFinding]:
+def _repeat_claims(tracked: dict[str, ItemWork], lc, sev: str, state: State) -> list[LoopFinding]:
     """The commonest runtime loop: claim, fail, release, claim again, forever."""
     out = []
     for r in tracked.values():
