@@ -106,7 +106,7 @@ def verify_test_only_fix(
         else:
             command = tools.command_for(defn.command if defn else "", tests, ptree)
             if not command:
-                restored = "not run (no runnable pytest command)"
+                restored = "not run (the test command cannot be narrowed safely)"
             else:
                 run = GateDef(id="regression_check", title="regression test", command=command)
                 outcome, rev = run_command_gate(run, ptree, cfg=cfg, code_root=tools.code_root)
@@ -198,7 +198,7 @@ def _by_mutation(
         fsio.replace_text(target, text.replace(old, new, 1), fsync=False)
         command = tools.command_for(defn.command if defn else "", tests, ptree)
         if not command:
-            return UNRUN, {**ev, "reason": "the mutated tree has no runnable pytest command"}
+            return UNRUN, {**ev, "reason": "the mutated tree cannot narrow the test command safely"}
         run = GateDef(id="regression_check", title="regression test", command=command)
         outcome, rev = run_command_gate(run, ptree, cfg=cfg, code_root=tools.code_root)
     ev = {**ev, "mutated_command": command, "mutated_outcome": outcome, "mutated_run": _ran(rev)}
