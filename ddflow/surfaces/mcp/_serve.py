@@ -185,6 +185,7 @@ def serve(
             if not srv._progress_calls.end(msg):
                 transport._permitted_notify(era, msg, permit, send)
             return True
+
         # The worker's answer is already modern (it runs `handle`); this also shapes
         # the replies `_offload` makes itself -- busy, failed to start, no answer.
         def committed(frame: dict[str, Any]) -> None:

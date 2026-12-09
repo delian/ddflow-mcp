@@ -384,8 +384,6 @@ def test_waiting_for_output_does_not_block_cancellation_observation(custom_write
     assert len(delivered) == 1, "the committed output completes once output ownership resumes"
 
 
-
-
 def test_late_cancel_after_end_drops_only_that_answer(repo):
     srv = mcp.Server(repo, called_from=repo)
     calls = srv._progress_calls
