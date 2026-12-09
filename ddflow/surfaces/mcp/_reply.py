@@ -19,7 +19,7 @@ from ddflow.core.outcome import EXIT_NAMES, NOTHING, OK, REFUSED
 from .. import registry as _REGISTRY
 from ..mcp_bound import BOUNDS
 from ..tools import TOOLS
-from ._core import _AS_AGENT_SPEC, _OPTIONAL_KEYS, AS_AGENT
+from ._core import _AS_AGENT_SPEC, AS_AGENT, _optional_keys_for
 
 
 def _properties(spec: dict[str, Any]) -> dict[str, tuple[str, str, bool]]:
@@ -90,7 +90,7 @@ def _result_declaration(name: str, spec: dict[str, Any]) -> dict[str, Any]:
     nested record or a body the call decides."""
     command = _REGISTRY.command_name(name)
     payload, text = spec.get("payload", ""), spec.get("text", False)
-    extra = _OPTIONAL_KEYS if isinstance(payload, tuple) else ()
+    extra = _optional_keys_for(command) if isinstance(payload, tuple) else ()
     if (schema := _REGISTRY.output_schema(command, payload, text=text, extra=extra)) is not None:
         return {"outputSchema": schema}
     if (array := _REGISTRY.array_schema(command, payload)) is not None:
@@ -255,7 +255,7 @@ def _outcome_result(
         # was produced, so the shape is unchanged.
         payload_key = (
             *payload_key,
-            *(k for k in _OPTIONAL_KEYS if k in out.data and k not in payload_key),
+            *(k for k in _optional_keys_for(command) if k in out.data and k not in payload_key),
         )
     if as_text:
         # A failed or refused text tool's answer IS its reason: `gate list` refused a
