@@ -166,7 +166,12 @@ def serve(
     notify = transport.notify
     srv.notify = notify
     relays: list = []
-    lines = _ObservedLines(inp, srv._progress_observe, Config.load(repo).mcp.read_ahead_max)
+    permit = srv._progress_calls.response_permitted
+    lines = _ObservedLines(
+        inp,
+        lambda msg: transport._observe_incoming(msg, srv._progress_observe),
+        Config.load(repo).mcp.read_ahead_max,
+    )
 
     def intercept(msg: dict[str, Any], send: Any) -> bool:
         nonlocal relays
@@ -178,11 +183,15 @@ def serve(
         era = _modern_check(msg)
         if isinstance(era, dict):  # refused before a worker is spent on it
             if not srv._progress_calls.end(msg):
-                send(era)
+                transport._permitted_notify(era, msg, permit, send)
             return True
         # The worker's answer is already modern (it runs `handle`); this also shapes
         # the replies `_offload` makes itself -- busy, failed to start, no answer.
-        reply = send if era is None else lambda f: send(_modernize("tools/call", f))
+        def committed(frame: dict[str, Any]) -> None:
+            # permission and the one write share the transport's output lock
+            transport._permitted_notify(frame, msg, permit, send)
+
+        reply = committed if era is None else lambda f: committed(_modernize("tools/call", f))
 
         def relay(frame: dict[str, Any]) -> None:
             # Parent queued beats and worker beats share one client-visible counter.
@@ -203,7 +212,7 @@ def serve(
         _act_on_pending(srv, lines, relays)
 
     try:
-        transport.serve(lines, srv.handle, intercept=intercept, after=after)
+        transport.serve(lines, srv.handle, intercept=intercept, after=after, respond=permit)
         for relay in relays:
             relay.join()
     finally:

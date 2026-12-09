@@ -18,3 +18,5 @@ Port: **ProgressQueue**, declared in `ddflow/adapters/progress_io.py`.
   identity/FIFO and errors.
 - **Message bound:** `mcp.progress_max_message_chars` (default `500`, at least 1, never unlimited)
   caps the Unicode characters kept from a tool's progress line; the tool's result is not shortened.
+- **Deferred writer:** `mcp.progress_queue_max` (default `1`, at least 1, never unbounded) bounds the
+  frames a call retains while its client is not accepting them; more are coalesced, never blocking the call.

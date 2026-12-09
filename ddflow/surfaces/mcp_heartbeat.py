@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import contextlib
 import math
+import queue
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from ..adapters import progress_io as PROGRESS_IO
 from ..config import Config
 
 
@@ -29,6 +31,15 @@ def _interval(repo, every: float | None) -> float | None:
             every = 20.0
     # nan would make wait() return at once (a spin); zero disables background progress.
     return every if math.isfinite(every) and every > 0 else None
+
+
+def _queue_max(repo) -> int:
+    """`mcp.progress_queue_max`, falling back to the default on a broken config."""
+    try:
+        value = Config.load(repo).mcp.progress_queue_max
+    except (OSError, ValueError, KeyError, TypeError):  # a broken config: keep the default
+        return 1
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else 1
 
 
 def _message_chars(repo) -> int:
@@ -49,7 +60,12 @@ class ProgressSender:
         send: Callable[[dict[str, Any]], None],
         *,
         message_chars: int = 500,
+        queue_maxsize: int = 1,
     ) -> None:
+        if isinstance(queue_maxsize, bool) or not isinstance(queue_maxsize, int):
+            raise ValueError("queue_maxsize must be a positive integer")
+        if queue_maxsize < 1:
+            raise ValueError("queue_maxsize must be a positive integer")
         if isinstance(message_chars, bool) or not isinstance(message_chars, int):
             raise ValueError("message_chars must be a positive integer")
         if message_chars < 1:
@@ -62,6 +78,11 @@ class ProgressSender:
             threading.Event()
         )  # set without the send lock: a wedged sink cannot block it
         self._lock = threading.Lock()
+        # Frames that met a busy sink wait here, bounded; a full queue coalesces (drops the
+        # newest): progress is optional, and the caller never waits on the client's pipe.
+        self._deferred = PROGRESS_IO.bounded_progress_queue(maxsize=queue_maxsize)
+        self._io_thread: threading.Thread | None = None
+        self._writer_guard = threading.Lock()
 
     def __call__(self, line: str) -> None:
         self._emit({"message": line.strip()[: self._message_chars]})
@@ -83,23 +104,73 @@ class ProgressSender:
         if self._lock.acquire(timeout=0.25):
             self._lock.release()
 
+    def _send_frame(self, params: dict[str, Any]) -> None:
+        """Number and write one frame; the caller owns `_lock`."""
+        if self._cancelled.is_set():
+            return
+        self._count += 1
+        with contextlib.suppress(Exception):  # best effort: a closed pipe cannot fail the call
+            self._send(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "notifications/progress",
+                    "params": {
+                        **params,
+                        "progressToken": self.token,
+                        "progress": self._count,
+                    },
+                }
+            )
+
     def _emit(self, params: dict[str, Any]) -> None:
-        with self._lock:  # number and write together: a later value cannot overtake an earlier
-            if self._cancelled.is_set():
-                return
-            self._count += 1
-            with contextlib.suppress(Exception):  # best effort: a closed pipe cannot fail the call
-                self._send(
-                    {
-                        "jsonrpc": "2.0",
-                        "method": "notifications/progress",
-                        "params": {
-                            **params,
-                            "progressToken": self.token,
-                            "progress": self._count,
-                        },
-                    }
+        with self._writer_guard:
+            direct = (
+                self._io_thread is None
+                and self._deferred.empty()
+                and self._lock.acquire(blocking=False)
+            )
+        if direct:  # number and write together: a later value cannot overtake an earlier
+            try:
+                self._send_frame(params)
+            finally:
+                self._lock.release()
+            return
+        self._defer(params)  # a busy sink: never make the caller wait on it
+
+    def _defer(self, params: dict[str, Any]) -> None:
+        if self._cancelled.is_set():
+            return
+        with self._writer_guard:
+            try:
+                self._deferred.put_nowait(dict(params))
+            except queue.Full:
+                return  # optional progress coalesces under client backpressure
+            if self._io_thread is None:  # published first: the writer cannot exit on empty
+                self._io_thread = threading.Thread(
+                    target=self._drain_deferred, name="ddflow-mcp-progress-writer", daemon=True
                 )
+                try:
+                    self._io_thread.start()
+                except RuntimeError:  # no thread to spare: the frame is simply not sent
+                    self._io_thread = None
+                    with contextlib.suppress(queue.Empty):
+                        self._deferred.get_nowait()
+
+    def _drain_deferred(self) -> None:
+        try:
+            while not self._cancelled.is_set():
+                with self._writer_guard:
+                    try:
+                        params = self._deferred.get_nowait()
+                    except queue.Empty:
+                        self._io_thread = None  # handed off atomically with the emptiness test
+                        return
+                with self._lock:
+                    self._send_frame(params)
+        finally:
+            with self._writer_guard:
+                if self._io_thread is threading.current_thread():
+                    self._io_thread = None
 
 
 class CallHeartbeat:
@@ -173,6 +244,8 @@ class ProgressCalls:
         self.calls: dict[str, tuple[ProgressSender, CallHeartbeat]] = {}
         self.cancelled: set[Any] = set()
         self.inflight: set[Any] = set()  # tools/call ids begun and not yet ended
+        self.awaiting: set[Any] = set()  # ended calls whose answer is not yet committed
+        self.late_cancelled: set[Any] = set()  # cancelled in that interval: the answer is dropped
         self.lock = threading.RLock()
 
     @staticmethod
@@ -192,7 +265,12 @@ class ProgressCalls:
         with self.lock:
             if (known := self.says.get(token)) is not None:
                 return known
-            say = ProgressSender(token, send, message_chars=_message_chars(self.repo))
+            say = ProgressSender(
+                token,
+                send,
+                message_chars=_message_chars(self.repo),
+                queue_maxsize=_queue_max(self.repo),
+            )
             self.says[token] = say
             return say
 
@@ -235,6 +313,8 @@ class ProgressCalls:
         with self.lock:
             if key in self.inflight:  # a cancel of an unknown or finished id is never kept
                 self.cancelled.add(key)
+            elif key in self.awaiting:  # ended, answer not yet written: decided at its commit
+                self.late_cancelled.add(key)
             known = self.calls.get(key)
             shared = known is not None and any(
                 other[0] is known[0] and k not in self.cancelled
@@ -286,6 +366,8 @@ class ProgressCalls:
             cancelled = key in self.cancelled
             self.cancelled.discard(key)
             self.inflight.discard(key)
+            if not cancelled:
+                self.awaiting.add(key)  # until `response_permitted` commits or drops its answer
             shared = known is not None and any(
                 other[0] is known[0] for other in self.calls.values()
             )  # another active request carries the same token: keep its one counter
@@ -293,11 +375,31 @@ class ProgressCalls:
                 self.says.pop(known[0].token, None)
         if known is not None:
             known[1].stop()
+            if not shared:  # the answer owns the output now: no optional frame may trail it
+                known[0].cancel()
         return cancelled
+
+    def response_permitted(self, frame: dict[str, Any], msg: dict[str, Any] | None = None) -> bool:
+        """Decide a tools/call answer at its commit point; False when cancelled since it ended.
+
+        The transport calls this under its output lock, immediately before the one write, so a
+        cancel observed by the reader either precedes the decision or follows a committed write."""
+        if msg is None or not self.is_call(msg) or "method" in frame or "id" not in frame:
+            return True
+        key = self.key(frame["id"])
+        with self.lock:
+            if key not in self.awaiting:
+                return True
+            self.awaiting.discard(key)
+            late = key in self.late_cancelled
+            self.late_cancelled.discard(key)
+            return not late
 
     def close(self) -> None:
         with self.lock:
             calls = list(self.calls.values())
+            self.awaiting.clear()
+            self.late_cancelled.clear()
             self.calls.clear()
             self.says.clear()
             self.cancelled.clear()
