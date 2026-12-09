@@ -85,6 +85,23 @@ single arbiter, `HYB-co-ownership-approvals`); a session holding none is judged 
 is also a user-run session until the controller registry (`CM-controller-registry`) can tell the
 two apart.
 
+### Declining a continuation (Bbaff62ba06)
+
+An agent that must not start more work (the operator said "research only, do not implement")
+records why with `ddflow session decline "<why>"` (MCP: `ddflow_session_note` with `decline` true
+and the reason as `text`). The stop hook then makes no offer of new work: the record holds until
+the operator's next prompt, or until the agent takes an item (its next lease), whichever is first,
+so it is never a standing switch; it names its reason and who lifts it in the stop note. A
+decline never stops an item the agent holds (pause that with a note) and a ddflow lane keeps its
+own latch. It folds per agent from a `session.note` of source `continuation-decline`.
+
+A harness whose descriptor declares `[continuation] background_field` (the stop payload key that
+reports its still-running background subagents) makes an unscoped session with nothing held wait
+while the payload reports any: their completion starts the next turn, and the wait ends as soon as
+the harness reports none. It is bounded: after `continuation.max_waits` (default 10) waited stops since the
+operator last spoke the offer goes on, and a new episode (none reported in
+between) starts a fresh budget. A harness that declares no field is unaffected.
+
 ## 3. Visibility
 
 `ddflow lanes` ends with an `EXTERNAL` section (and `"external": [...]` in `--json`/MCP): the

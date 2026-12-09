@@ -111,17 +111,21 @@ def array_schema(command: str, payload: Any) -> dict[str, Any] | None:
 
 
 def result_schemas(
-    tools: Mapping[str, Mapping[str, Any]], optional: Iterable[str] = ()
+    tools: Mapping[str, Mapping[str, Any]],
+    optional: Iterable[str] = (),
+    optional_by_command: Mapping[str, Iterable[str]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Every tool's declared result: command, tag, shape, payload and generated schemas.
 
     ``tools`` is the engine's tool table; ``optional`` the fields a projected body adds when
     the call produced them (`mcp._OPTIONAL_KEYS`). The golden file pinning the contract is
     this table (`tests/test_compat_json.py`; ``python -m ddflow.surfaces.tool_table
-    --schemas`` prints it).
+    --schemas`` prints it). ``optional_by_command`` adds conditional fields only where the
+    named operation produces them, rather than advertising them on every object result.
     """
     table: dict[str, dict[str, Any]] = {}
     optional = tuple(optional)  # read once per tool below
+    by_command = optional_by_command or {}
     for tool, spec in tools.items():
         payload, text = spec.get("payload", ""), spec.get("text", False)
         command = command_name(tool)
@@ -134,7 +138,7 @@ def result_schemas(
             row["payload"] = payload
         elif isinstance(payload, tuple):
             row["payload"] = list(payload)
-        extra = optional if isinstance(payload, tuple) else ()
+        extra = (*optional, *by_command.get(command, ())) if isinstance(payload, tuple) else ()
         row["output_schema"] = output_schema(command, payload, text=text, extra=extra)
         row["array_schema"] = array_schema(command, payload)
         table[tool] = row
