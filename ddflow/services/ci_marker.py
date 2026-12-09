@@ -46,6 +46,37 @@ def parse_wait(output: str) -> float | None:
     return float(found[-1]) if found else None
 
 
+#: Printed by `ddflow ci run` with the whole message lines of the failures whose one-line summary
+#: pytest cut (B3747ef9738): `ci run` prints only capped failure tails, so the gate that records
+#: its output could not otherwise see them. One JSON line, ``{test id: [lines]}``.
+DETAILS_MARKER = "ddflow-ci-details "
+_DETAILS_LINE = re.compile(rf"^{DETAILS_MARKER}(\{{.*\}})\s*$", re.M)
+#: Past this many characters the line is not printed (the gate then keeps the cut reason).
+DETAILS_MAX_CHARS = 200_000
+
+
+def details_line(details: dict | None, max_chars: int = DETAILS_MAX_CHARS) -> str:
+    """The marker line for ``details`` ("" when there are none or they are too long to print:
+    past ``max_chars``, `[ci].details_max_chars`)."""
+    if not details:
+        return ""
+    line = DETAILS_MARKER + json.dumps(details, separators=(",", ":"))
+    return line if len(line) <= max_chars else ""
+
+
+def parse_details(output: str) -> dict[str, list[str]]:
+    """The ``{test id: lines}`` a `ci run` printed (its last details line), or {}."""
+    found = _DETAILS_LINE.findall(output or "")
+    try:
+        data = json.loads(found[-1]) if found else {}
+    except ValueError:
+        return {}
+    ok = isinstance(data, dict) and all(
+        isinstance(v, list) and all(isinstance(x, str) for x in v) for v in data.values()
+    )
+    return data if ok else {}
+
+
 def marker_line(evidence: dict) -> str:
     """The one output line that carries a run's scope to the gate that records it."""
     return MARKER + json.dumps(evidence, separators=(",", ":"))

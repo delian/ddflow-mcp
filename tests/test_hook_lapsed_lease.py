@@ -28,6 +28,7 @@ from ddflow.infra.log import EventLog
 from ddflow.services import enforce as E
 from ddflow.services import leases as L
 from ddflow.services.enforce import leasecheck as LC
+from ddflow.services.leases import lifecycle as lease_lifecycle
 
 
 def _setup(repo: Path, cfg, holder: str = "owner", *, lease: bool = True) -> Path:
@@ -186,6 +187,7 @@ def test_the_offered_remedies_are_the_ones_that_work(repo, cfg, monkeypatch):
     assert cfg.lease.reclaim_policy == "report"
     later = time.time() + cfg.lease.ttl_s + cfg.lease.grace_s + 600
     monkeypatch.setattr(L, "time", types.SimpleNamespace(time=lambda: later))
+    monkeypatch.setattr(lease_lifecycle.CLOCK, "wall", lambda: later)
 
     def lease():
         return fold(EventLog(repo, "r").read_all(), strict=False).items["T1"].lease

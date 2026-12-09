@@ -262,6 +262,11 @@ class _GuardMixin:
                 },
             )
 
+    def highest_lamport(self) -> int:
+        """The highest clock value in the log as it is now (`_highest_lamport`): cheap when warm,
+        a reader that holds a folded State asks it whether anything was appended since."""
+        return self._highest_lamport()
+
     def _highest_lamport(self) -> int:
         """The highest clock value in ANY event of any shard.
 

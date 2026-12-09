@@ -138,6 +138,8 @@ from .knowledge import (
     session_start,
     similar,
 )
+from .lane_assignment import lane_assign
+from .lane_foreign_ids import lane_foreign_id
 from .lane_views import lanes, lanes_watch
 from .lanes_owner import lanes_adopt, lanes_owners
 from .lanes_parking import split_text as split_park_text
@@ -160,7 +162,7 @@ from .lifecycle import remove as remove_item
 from .lifecycle import wait as wait_item
 from .mergequeue_add import queue_add, queue_remove, queue_status
 from .mergequeue_run import queue_run
-from .metrics import run_metrics
+from .metrics import run_metrics, variants_text
 from .model_cmds import model_show
 from .model_view import model_list, model_resolve
 from .onboard import onboard as onboard_run
@@ -196,8 +198,8 @@ from .reporting import (
 )
 from .review import review as run_review
 from .review import reviewers_detect, reviewers_list
+from .review import triage as review_triage
 from .review_findings import show as review_show
-from .review_settle import triage as review_triage
 from .rules import (
     Rule,
     RuleDedupAnswer,
@@ -341,6 +343,8 @@ __all__ = [
     "job_end",
     "job_list",
     "job_run",
+    "lane_assign",
+    "lane_foreign_id",
     "lanes",
     "lanes_adopt",
     "lanes_owners",
@@ -442,6 +446,7 @@ __all__ = [
     "upgrade",
     "upgrade_notice",
     "upgrade_start",
+    "variants_text",
     "verify_filed_check",
     "verify_item",
     "verify_sweep",

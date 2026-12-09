@@ -163,7 +163,7 @@ def _refute(repo: Path, n: int) -> str:
         str(n),
         "--refuted",
         "--probe",
-        "ran it: no such bug",
+        "`pytest -k probe` ran it: no such bug",
     )
     assert code == OK, err
     return out
