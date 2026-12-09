@@ -450,7 +450,8 @@ def test_an_unnamed_stop_offers_the_plain_claim_without_a_lane_name(proj):
 def test_a_recorded_decline_stops_the_ready_offer_and_names_who_lifts_it():
     d = C.decide(_inp(declined="research only"))
     assert d.action == C.STOP and "declined" in d.reason and "research only" in d.reason
-    assert "operator" in d.reason  # the resumer: the operator's next prompt
+    # both resumers are named: the operator's next prompt and the agent's own next claim
+    assert "operator's next prompt" in d.reason and "next claim" in d.reason
 
 
 def test_a_decline_never_stops_work_the_agent_already_holds_nor_a_lane():
@@ -588,20 +589,29 @@ def test_the_wait_budget_is_per_episode_it_renews_once_no_subagent_runs(tmp_path
 
 def test_the_decline_is_an_mcp_route_of_the_note_tool_and_records_the_same_decline(proj):
     from ddflow.services import continuation as CS
+    from ddflow.services import identity as ID
     from ddflow.surfaces.mcp import Server
 
     srv = Server(proj)
-    for name, args in (
-        ("ddflow_session_note", {"decline": True, "text": "  ", "as_agent": AGENT}),
-        ("ddflow_session", {"action": "note", "decline": True, "text": "no", "as_agent": AGENT}),
-    ):
+
+    def call(name: str, args: dict) -> dict:
         msg = {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": {"name": name, "arguments": args},
+            "params": {"name": name, "arguments": {**args, "as_agent": AGENT}},
         }
-        res = srv.handle(msg)["result"]
-        assert bool(res.get("isError")) == (not args["text"].strip()), res
-    code, out, err = run_cli(proj, "--json", "history", "--kind", "session.note", "--tail", "3")
-    assert CS.DECLINE_SOURCE in out or "continuation.declined" in out, out + err
+        return srv.handle(msg)["result"]
+
+    blank = call("ddflow_session_note", {"decline": True, "text": "  "})
+    assert blank.get("isError"), blank  # a reason is required over MCP too
+    assert _stop(proj)["decision"] == "block"  # nothing was recorded
+    for name, args in (
+        ("ddflow_session_note", {"decline": True, "text": "via the note tool"}),
+        ("ddflow_session", {"action": "note", "decline": True, "text": "via the family tool"}),
+    ):
+        assert not call(name, args).get("isError")
+        log, _who = ID.open_log(proj, Config.load(proj), AGENT)
+        reasons = [CS.declined([e], AGENT) for e in log.read_all() if e.agent == AGENT]
+        assert [r for r in reasons if r][-1] == args["text"], (name, reasons)
+        assert _stop(proj) == {}  # the Stop hook reads it as the CLI route's decline

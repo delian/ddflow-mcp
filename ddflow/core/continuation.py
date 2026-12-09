@@ -183,6 +183,7 @@ def decide(inp: Inputs) -> Decision:
                 f"({', '.join(inp.parked)}); the operator says `{inp.on_phrase}` to offer it again",
             )
         return Decision(STOP, "the queue has nothing ready for this agent")
+    # a scoped lane never reaches the two guards below: `decide` returned through `_scoped`
     if not inp.held and inp.background > 0 and inp.waited < _wait_cap(inp):
         # the harness says subagents of this session are still running: their completion starts the
         # next turn, so the session is waiting, not idle. Bounded (`_wait_cap`): after that many
