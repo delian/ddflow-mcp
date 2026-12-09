@@ -6,7 +6,7 @@ again in a scratch worktree of the base. If every one of them fails there too, t
 is not this change's: the gate is recorded `partial` (which `complete` accepts only once a person
 has accepted it, `services.gate_accept`) with the reason ``baseline-red: <ids>, bug <id>``. Any id that passes on
 the base, any id the output did not name (a capped list, a fail-fast run) or a command that
-does not run pytest leaves the gate FAILED.
+cannot narrow its tests safely leaves the gate FAILED.
 
 A run that executed nothing measured nothing (B-baseline-branch-only-test-no-tests-ran): an id
 it leaves is `unmeasured`, neither passing nor failing there. A test the base LACKS is known
@@ -74,7 +74,7 @@ EXECUTED = ("passed", "failed", "skipped", "xfailed", "xpassed")
 #: Times one chunk is retried without the ids pytest said the base lacks.
 ROUNDS = 3
 #: There is no probe for such a command, so nothing was lost: the failure stands as it was.
-NOT_PYTEST = "the gate's command does not run pytest"
+NOT_PYTEST = "the gate's command cannot narrow its tests safely"
 _NOT_FOUND = re.compile(r"^ERROR: (?:file or directory )?not found: (.+)$", re.M)
 _PARAM = re.compile(r"^(.*?::[^\[]*)\[.*\]$")
 
