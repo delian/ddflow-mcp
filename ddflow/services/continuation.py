@@ -470,6 +470,7 @@ def gather(
         waiting=_waiting(st, agent),
         consecutive=session.count,
         max_consecutive=cfg.continuation.max_consecutive,
+        max_waits=cfg.continuation.max_waits,
         loop_guard_active=loop_guard_active,
         loop_guard=cfg.continuation.loop_guard,
         off_phrase=cfg.continuation.session_off_phrase,

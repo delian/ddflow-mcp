@@ -463,11 +463,11 @@ def test_a_decline_never_stops_work_the_agent_already_holds_nor_a_lane():
 
 
 def test_the_background_wait_is_bounded_and_yields_to_the_parked_reason():
-    assert C.decide(_inp(background=1, waited=9, max_consecutive=10)).action == C.STOP
-    assert C.decide(_inp(background=1, waited=10, max_consecutive=10)).action == C.CONTINUE
-    # max_consecutive = 0 (no cap of its own) still bounds the wait
-    assert C.decide(_inp(background=1, waited=C.MAX_WAITS_UNCAPPED - 1, max_consecutive=0)).waiting
-    assert C.decide(_inp(background=1, waited=C.MAX_WAITS_UNCAPPED, max_consecutive=0)).forced
+    assert C.decide(_inp(background=1, waited=9, max_waits=10)).action == C.STOP
+    assert C.decide(_inp(background=1, waited=10, max_waits=10)).action == C.CONTINUE
+    # the bound is its own knob, independent of max_consecutive (even 0)
+    assert C.decide(_inp(background=1, waited=2, max_waits=3, max_consecutive=0)).waiting
+    assert C.decide(_inp(background=1, waited=3, max_waits=3, max_consecutive=0)).forced
     d = C.decide(_inp(background=1, ready=(), parked=("X-1",)))
     assert "parked" in d.reason and not d.waiting
     assert C.decide(_inp(background=2)).waiting
@@ -615,3 +615,10 @@ def test_the_decline_is_an_mcp_route_of_the_note_tool_and_records_the_same_decli
         reasons = [CS.declined([e], AGENT) for e in log.read_all() if e.agent == AGENT]
         assert [r for r in reasons if r][-1] == args["text"], (name, reasons)
         assert _stop(proj) == {}  # the Stop hook reads it as the CLI route's decline
+
+
+def test_max_waits_is_a_validated_positive_knob_with_default_ten():
+    from ddflow.config_sections.continuation import ContinuationConfig as CC
+
+    assert CC().max_waits == 10
+    assert Config.load(Path(__file__).parent).continuation.max_waits >= 1

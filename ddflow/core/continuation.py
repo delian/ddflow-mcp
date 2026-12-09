@@ -36,6 +36,7 @@ class Inputs:
     waiting: tuple[str, ...] = ()  #: ids of this agent's asks still waiting for the operator
     consecutive: int = 0  #: continuations already forced since the operator last spoke
     max_consecutive: int = 10
+    max_waits: int = 10  #: stops allowed waiting on `background` subagents between operator prompts
     parked: tuple[str, ...] = ()  #: ready items left out: offered `max_reoffers` times, not taken
     loop_guard_active: bool = False  #: the harness says this stop follows a forced continuation
     loop_guard: str = "honor"
@@ -85,16 +86,6 @@ def off_hint(inp: Inputs) -> str:
         f'"<why>"`: offers of new work stop until the operator speaks again or you claim an item (an item you hold '
         f"is still continued: pause it with a note).)"
     )
-
-
-#: Waited stops allowed when `continuation.max_consecutive` is 0 (no cap of its own): a wait on
-#: background subagents is never unbounded (r-bounded-everything).
-MAX_WAITS_UNCAPPED = 10
-
-
-def _wait_cap(inp: Inputs) -> int:
-    """The most stops a session spends waiting on background subagents between operator prompts."""
-    return inp.max_consecutive if inp.max_consecutive > 0 else MAX_WAITS_UNCAPPED
 
 
 def _limit(inp: Inputs) -> str:
@@ -184,9 +175,9 @@ def decide(inp: Inputs) -> Decision:
             )
         return Decision(STOP, "the queue has nothing ready for this agent")
     # a scoped lane never reaches the two guards below: `decide` returned through `_scoped`
-    if not inp.held and inp.background > 0 and inp.waited < _wait_cap(inp):
+    if not inp.held and inp.background > 0 and inp.waited < inp.max_waits:
         # the harness says subagents of this session are still running: their completion starts the
-        # next turn, so the session is waiting, not idle. Bounded (`_wait_cap`): after that many
+        # next turn, so the session is waiting, not idle. Bounded (`continuation.max_waits`): after that many
         # waited stops since the operator last spoke (a hung subagent) the offer goes on
         return Decision(
             STOP,
