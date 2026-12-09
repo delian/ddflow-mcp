@@ -42,6 +42,7 @@ def _ask(repo, ask_id="Qowed1", item="T1") -> None:
             "verb": "review",
             "subject": f"review {item}",
             "text": "one more round",
+            "expires_at": "2099-01-01T00:00:00Z",
             "canon": json.dumps({"item": item, "verb": "review"}),
         },
     )
