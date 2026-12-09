@@ -21,7 +21,6 @@ An entry that starts with `-` is a flag and matches in any command.
 from __future__ import annotations
 
 import os
-import posixpath
 import re
 from pathlib import Path
 from typing import Any
