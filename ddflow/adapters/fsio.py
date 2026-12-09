@@ -16,11 +16,20 @@ import secrets
 import stat
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from . import tempscope as _ts
+from .fsio_beneath import (  # noqa: F401 -- the no-follow descriptor ops live there, same names here
+    close_fd,
+    fd_size,
+    open_append_nofollow,
+    read_head_nofollow,
+    read_tail_nofollow,
+    truncate_nofollow,
+    write_all,
+)
 from .ports import port
 from .tempscope import prepare_temp, scope_originals, system_temp_root, temp_root, temp_scope  # noqa: F401
 
@@ -323,71 +332,6 @@ def append_line(path: Path | str, line: str) -> None:
         os.close(fd)
 
 
-def open_append_nofollow(path: Path | str, mode: int = 0o600) -> int:
-    """A read-write O_APPEND descriptor that never follows a symlink (``OSError``); `close_fd` it."""
-    return os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, mode)
-
-
-def _read_nofollow(path: Path | str, start: int | None, n: int) -> tuple[bytes, int]:
-    """(up to ``n`` bytes from ``start`` (None: the last ``n``), the size); no symlink, no FIFO block."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    try:
-        size = os.fstat(fd).st_size
-        at = max(0, size - max(0, n)) if start is None else start
-        os.lseek(fd, at, os.SEEK_SET)
-        chunks: list[bytes] = []
-        left = min(max(0, n), size - at)
-        while left > 0:
-            got = os.read(fd, min(left, 1 << 16))
-            if not got:
-                break
-            chunks.append(got)
-            left -= len(got)
-        return b"".join(chunks), size
-    finally:
-        os.close(fd)
-
-
-def read_tail_nofollow(path: Path | str, n: int) -> tuple[bytes, int]:
-    """(the last ``n`` bytes of ``path``, its size), without following a symlink."""
-    return _read_nofollow(path, None, n)
-
-
-def read_head_nofollow(path: Path | str, n: int) -> bytes:
-    """The first ``n`` bytes of ``path``, without following a symlink."""
-    return _read_nofollow(path, 0, n)[0]
-
-
-def truncate_nofollow(path: Path | str, size: int) -> None:
-    """Cut ``path`` to ``size`` bytes, never following a symlink."""
-    fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW)
-    try:
-        os.ftruncate(fd, size)
-    finally:
-        os.close(fd)
-
-
-def write_all(fd: int, data: bytes) -> int:
-    """Write all of ``data`` to ``fd``; the bytes written."""
-    done = 0
-    while done < len(data):
-        n = os.write(fd, data[done:])
-        if n <= 0:
-            break
-        done += n
-    return done
-
-
-def fd_size(fd: int) -> int:
-    return os.fstat(fd).st_size
-
-
-def close_fd(fd: int) -> None:
-    """Close ``fd``, ignoring one already closed."""
-    with contextlib.suppress(OSError):
-        os.close(fd)
-
-
 def lock_path_for(path: Path | str) -> Path:
     """The lock file that guards `path`: `.<name>.lock` beside it."""
     path = Path(path)
@@ -402,8 +346,14 @@ def file_lock(
     poll_s: float = LOCK_POLL_S,
     create: bool = True,
     read_only: bool = False,
+    on_wait: Callable[[float], None] | None = None,
+    notice_s: float = 5.0,
 ) -> Iterator[None]:
     """Hold an exclusive `flock` until the block ends.
+
+    `on_wait(waited_s)` is called ONCE, when the lock has stayed busy for `notice_s`
+    seconds (a bounded wait only): the caller says out loud that it is waiting instead of
+    leaving a silent pause. It never raises into the wait; `notice_s <= 0` never calls it.
 
     `create=False` requires an existing file, as does `read_only=True`, which opens
     the lock without write access. A timeout raises `LockTimeout` (0 tries once).
@@ -419,14 +369,21 @@ def file_lock(
         if timeout_s is None:
             fcntl.flock(fd, fcntl.LOCK_EX)
         else:
-            deadline = time.monotonic() + max(0.0, timeout_s)
+            started = time.monotonic()
+            deadline = started + max(0.0, timeout_s)
+            told = on_wait is None or notice_s <= 0
             while True:
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
-                    if time.monotonic() >= deadline:
+                    now = time.monotonic()
+                    if now >= deadline:
                         raise LockTimeout(lock, timeout_s) from None
+                    if not told and now - started >= notice_s:
+                        told = True
+                        with contextlib.suppress(Exception):
+                            on_wait(now - started)  # type: ignore[misc]
                     time.sleep(poll_s)
         try:
             yield

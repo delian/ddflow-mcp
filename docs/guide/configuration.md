@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1132 knobs across 104 sections, every one documented in place and listed, with its default
+1144 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -159,8 +159,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=b56bb6ff606e -->
-<details><summary>All 1132 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=71cf4243f7a4 -->
+<details><summary>All 1144 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -295,6 +295,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `constellation.max_members` | `100` |  |
 | `continuation.mode` | `"auto"` | `auto` \| `ask` \| `off` |
 | `continuation.harness_modes` | `{}` |  |
+| `continuation.user_mode` | `"inherit"` | `inherit` \| `auto` \| `ask` \| `off` |
 | `continuation.max_consecutive` | `10` |  |
 | `continuation.max_reoffers` | `2` |  |
 | `continuation.loop_guard` | `"honor"` | `honor` \| `count` |
@@ -592,6 +593,10 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.stream_rules_dir` | `".ddflow/streams.d"` |  |
 | `lanes.auth` | `{}` |  |
 | `lanes.endpoint_slots` | `1` |  |
+| `lanes.external_consumers` | `{}` |  |
+| `lanes.show_external` | `true` |  |
+| `lanes.external_runners` | `["node", "bun", "deno", "python*"]` |  |
+| `lanes.external_max_rows` | `20` |  |
 | `lanes.slot_wait_s` | `600` |  |
 | `lanes.release_mode` | `"flag"` | `off` \| `flag` \| `auto` |
 | `lanes.release_max` | `4` |  |
@@ -611,6 +616,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lease.heartbeat_s` | `300` |  |
 | `lease.renew_long_commands` | `true` |  |
 | `lease.renew_log_min_s` | `120` |  |
+| `lease.renew_log_local_s` | `600` |  |
 | `lease.grace_s` | `120` |  |
 | `lease.acquire_timeout_s` | `30` |  |
 | `lease.fold_retries` | `3` |  |
@@ -669,10 +675,12 @@ README, so that a new knob never pushes the front door past its line limit.
 | `locks.review_reuse` | `"off"` | `off` \| `disjoint` |
 | `log.reuse_parsed` | `true` |  |
 | `log.max_cached_events` | `200000` |  |
+| `log.lock_wait_notice_s` | `5` |  |
 | `log.redact_builtin_shapes` | `true` |  |
 | `log.commit_events` | `true` |  |
 | `log.commit_events_at` | `["merge", "complete", "release", "stop"]` |  |
 | `log.commit_events_message` | `"events: {reason}"` |  |
+| `log.commit_events_scope` | `"own"` |  |
 | `log.checkpoint_push` | `false` |  |
 | `log.checkpoint_push_main` | `false` |  |
 | `log.checkpoint_remote` | `"origin"` |  |
@@ -711,6 +719,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `mcp.on_upgrade` | `"notify"` | `notify` \| `reexec` \| `off` |
 | `mcp.stale_check_every_s` | `60.0` |  |
 | `mcp.progress_s` | `20.0` |  |
+| `mcp.progress_max_message_chars` | `500` |  |
+| `mcp.read_ahead_max` | `64` |  |
 | `mcp.init_snapshot_max_age_s` | `300.0` |  |
 | `mcp.shim_restart_max` | `3` |  |
 | `mcp.shim_restart_window_s` | `60.0` |  |
@@ -726,6 +736,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `memory.max_chars` | `280` |  |
 | `memory.brief_items` | `12` |  |
 | `merge.require_gates` | `"warn"` | `warn` \| `refuse` |
+| `merge.stale_gate_evidence` | `"refuse"` | `refuse` \| `off` |
+| `merge.fresh_gates` | `["ci", "unit_tests"]` |  |
 | `merge.stale_pins` | `"warn"` | `warn` \| `refuse` |
 | `merge.when_main_red` | `"promiscuous"` | `hold` \| `warn` \| `allow` \| `promiscuous` |
 | `merge_queue.max_batch` | `5` |  |
