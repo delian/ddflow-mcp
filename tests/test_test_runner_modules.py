@@ -65,7 +65,8 @@ def test_the_gate_and_selection_paths_read_one_stop_rule():
 
     assert _execute._fail_fast is testselect.fail_fast
     assert testselect.fail_fast("pytest -x") and not testselect.fail_fast("pytest -q")
-    assert testselect.is_compound("pytest && pytest") and not testselect.is_compound("pytest -q")
+    runner = testselect.TRN.reader_for("pytest -q")
+    assert runner.appendable("pytest -q") and not runner.appendable("pytest && pytest")
 
 
 def test_red_proof_keeps_its_helpers_and_stays_under_the_size_limit():

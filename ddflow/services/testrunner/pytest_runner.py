@@ -21,7 +21,7 @@ from ...adapters.test_runner import Caps
 from .counts import counts_of, last_count_line
 from .pyproject import declares_xdist, runs_pytest_serially, uses_pytest
 from .pytest_failures import pytest_failures
-from .shell import _segments
+from .shell import _segments, single_invocation
 from .testfiles import is_test_file
 
 
@@ -30,11 +30,14 @@ def _pytest_id(test_id: str) -> bool:
     return "::" in test_id and re.search(r"[./]", test_id.split("::", maxsplit=1)[0]) is not None
 
 
+def is_pytest_word(word: str) -> bool:
+    """Whether ``word`` is the pytest executable (`pytest`, `py.test`, by file name)."""
+    return PurePosixPath(word).name in ("pytest", "py.test")
+
+
 def pytest_at(tokens: list[str]) -> int:
     """The index of the token that runs pytest (`pytest`, `py.test`, by file name), else -1."""
-    return next(
-        (i for i, t in enumerate(tokens) if PurePosixPath(t).name in ("pytest", "py.test")), -1
-    )
+    return next((i for i, t in enumerate(tokens) if is_pytest_word(t)), -1)
 
 
 def runs_pytest(command: str) -> bool:
@@ -152,10 +155,6 @@ def _skip_options(words: list[str], i: int) -> int:
     return i
 
 
-def _is_pytest(word: str) -> bool:
-    return PurePosixPath(word).name in ("pytest", "py.test")
-
-
 def _is_python(word: str) -> bool:
     name = PurePosixPath(word).name
     return name in ("python", "python3") or re.fullmatch(r"python3\.\d+", name) is not None
@@ -164,7 +163,7 @@ def _is_python(word: str) -> bool:
 def _after_python(words: list[str], i: int) -> bool:
     """``words[i:]`` is `python [options] -m pytest ...`."""
     i = _skip_options(words, i)
-    return i + 1 < len(words) and words[i] == "-m" and _is_pytest(words[i + 1])
+    return i + 1 < len(words) and words[i] == "-m" and is_pytest_word(words[i + 1])
 
 
 def _passes_arguments(words: list[str]) -> bool:
@@ -186,7 +185,7 @@ def _walk_launchers(words: list[str]) -> bool:
     if i >= len(words):
         return False
     first = words[i]
-    if _is_pytest(first):
+    if is_pytest_word(first):
         return True
     if _is_python(first):
         return _after_python(words, i + 1)
@@ -198,24 +197,9 @@ def _walk_launchers(words: list[str]) -> bool:
     i = _skip_options(words, i + 1)
     if i >= len(words):
         return False
-    if _is_pytest(words[i]):
+    if is_pytest_word(words[i]):
         return True
     return _is_python(words[i]) and _after_python(words, i + 1)
-
-
-def is_compound(command: str) -> bool:
-    """Whether an option appended at the end of ``command`` may not reach its pytest: more than
-    one invocation (`a && b`, `a; b`, a pipe, two lines), a trailing terminator (`pytest;`), a
-    path to pytest that is not through a known Python launcher (a shell, `env`, `xargs`,
-    `csh`...), a bare `--` (the rest is positional), or a command that cannot be read."""
-    try:
-        segments = [segment for segment in _segments(command) if segment]
-    except ValueError:
-        return True
-    ends_open = command.rstrip(" \t\r").endswith(("\n", ";", "&", "|", "\\"))
-    if len(segments) != 1 or ends_open or "--" in segments[0]:
-        return True
-    return not _passes_arguments(segments[0])
 
 
 def fail_fast(command: str) -> bool:
@@ -341,7 +325,10 @@ class PytestRunner:
         return fail_fast(command)  # pytest stops only when asked
 
     def appendable(self, command: str) -> bool:
-        return not is_compound(command)
+        # ONE invocation with an open end nowhere (`single_invocation`: no `a && b`, trailing
+        # terminator, bare `--` or unreadable syntax) whose pytest is reached through a known launcher
+        words = single_invocation(command)
+        return words is not None and _passes_arguments(words)
 
     def lift_fail_fast(
         self, command: str, env: Mapping[str, str]
@@ -378,25 +365,40 @@ class PytestRunner:
         return pytest_failures(text)
 
     def ran_nothing(self, text: str) -> bool:
-        return False  # pytest says so itself: exit 5 when no test was collected
+        """True for a summary that says no test ran (`no tests ran`, or counts of zero); pytest
+        also exits 5 for it, which the callers read first."""
+        text = re.sub(r"\x1b\[[\d;]*m", "", text)  # colour markup of a --color=yes run
+        last = next((ln for ln in reversed(text.splitlines()) if ln.strip()), "")
+        if re.match(
+            r"^\W*no tests ran(?:, \d+ [A-Za-z]+)* in [\d.]+s\b", last
+        ):  # the summary line, not a test's own output
+            return True
+        found = counts_of(last_count_line(text))
+        # deselected and skipped tests did not run: only an executed verdict means pytest ran one
+        executed = sum(n for kind, n in found.items() if kind not in ("deselected", "skipped"))
+        return bool(found) and executed == 0
 
     def unfiltered(self, command: str) -> str:
         return f"{command} -m ''"
 
-    def probe_command(self, command: str, ids: Sequence[str], root: Path) -> str:
+    def _undeselected(self, command: str, ids: Sequence[str], root: Path) -> str:
+        """The command narrowed to ``ids`` with nothing deselected, "" when it cannot be."""
         narrowed = self.narrow(command, ids, root)
-        if not narrowed:
+        return _without_deselect(narrowed) if narrowed else ""
+
+    def probe_command(self, command: str, ids: Sequence[str], root: Path) -> str:
+        undeselected = self._undeselected(command, ids, root)
+        if not undeselected:
             return ""
-        rooted = f"{_without_deselect(narrowed)} --rootdir={shlex.quote(str(root))}"
-        return f"{rooted} -m '' -k ''"
+        return f"{undeselected} --rootdir={shlex.quote(str(root))} -m '' -k ''"
 
     def collect_command(self, command: str, ids: Sequence[str], root: Path) -> str:
-        narrowed = self.narrow(command, ids, root)
-        if not narrowed:
+        undeselected = self._undeselected(command, ids, root)
+        if not undeselected:
             return ""
         # one -q lists the ids; a second turns the list into per-file counts
         words = [
-            w for w in shlex.split(_without_deselect(narrowed))
+            w for w in shlex.split(undeselected)
             if not re.fullmatch(r"-[qv]+|--quiet|--verbose", w)
         ]  # fmt: skip
         return f"{shlex.join([*words, f'--rootdir={root}'])} --collect-only -q -m '' -k ''"

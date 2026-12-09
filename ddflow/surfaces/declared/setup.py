@@ -152,6 +152,11 @@ COMMANDS: tuple[Command, ...] = (
                 mcp_only=True,
             ),
             Param(
+                "approval",
+                help="Guarded writes: 'request' files an operator approval; their approval id applies it.",
+                mcp_only=True,
+            ),
+            Param(
                 "defaults",
                 type="boolean",
                 help="Print the packaged default.toml (every shipped default and the default workflow) instead of the knobs; cut on a line boundary, its end names `ddflow config defaults` for the whole file.",

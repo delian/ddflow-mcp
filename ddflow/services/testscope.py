@@ -14,6 +14,7 @@ from . import gates as G
 from . import logblobs as LB
 from .completion import changed_paths
 from .docsonly import diff_is_trivial
+from .gates.deferred_outcome import awaits_deferred_run
 from .pipeline_diff import effective_pipeline
 from .testselect import Selected, run_command, select
 
@@ -98,7 +99,34 @@ def limits(cfg) -> dict[str, int | bool]:
     }
 
 
+def awaits_run(cfg, it) -> bool:
+    """Whether the item's ci is a deferred partial and the deferral is on: its whole suite is
+    left to the scheduled run (`services.deferred`)."""
+    return awaits_deferred_run(it) and cfg.ci.full_suite_interval_s > 0
+
+
 def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
+    """The unit_tests scope of ``it``; a whole suite that its deferred partial ci left to the
+    scheduled run is not run here either: the gate is partial, awaiting that run."""
+    scope = _unit_tests_scope(cfg, st, it, command, tree)
+    if (
+        scope.scope == "full"
+        and cfg.gates.unit_tests_scope == "selected"
+        and it.kind != "phase"
+        and not it.promote_to
+        and awaits_run(cfg, it)
+        and _ci_partial_here(it, tree)
+    ):
+        return Scope(
+            "deferred",
+            f"{scope.why}: the whole suite is left to the scheduled run "
+            "([ci].full_suite_interval_s), as the ci gate left it",
+            changed_lines=scope.changed_lines,
+        )
+    return scope
+
+
+def _unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     """Whether the unit_tests gate runs the selection or the whole suite for item ``it``.
 
     The selection (D-gate-economy 1) is for a BUG FIX (the task fixes a bug) or a SMALL
@@ -335,7 +363,9 @@ def _selected(
     cmd = run_command(command, [t.path for t in tests], tree)
     if not cmd:
         return Scope(
-            "full", f"{kind}, but the unit_tests command does not run pytest", changed_lines=lines
+            "full",
+            f"{kind}, but the unit_tests command cannot narrow its tests safely",
+            changed_lines=lines,
         )
     return Scope(
         "selected",
@@ -411,7 +441,9 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
         )  # fmt: skip
     cmd = run_command(command, [t.path for t in rest], tree)
     if not cmd:  # tests ci did not run, and no way to run just them: the gate's own command
-        return Scope("full", "the unit_tests command does not run pytest", changed_lines=lines)
+        return Scope(
+            "full", "the unit_tests command cannot narrow its tests safely", changed_lines=lines
+        )
     return Scope(
         "selected", f"{len(rest)} test(s) the ci selected run {sha} did not take",
         command=cmd, tests=rest, changed_lines=lines, cut=sel.cut if sel else [], cut_at=sel.cut_at if sel else 0,

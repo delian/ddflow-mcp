@@ -19,7 +19,7 @@ from ...adapters.env import DEFAULT as ENV
 from ...adapters.test_runner import TestRunner as _Port
 from ...config import Config
 from ...config_sections._layers import layer_path
-from .declared import PRESETS, DeclaredRunner, Spec, from_config
+from .declared import PRESETS, DeclaredRunner, Spec, from_config, section_of
 from .pytest_runner import PytestRunner
 from .readers import other_failures, set_regex
 
@@ -75,10 +75,7 @@ def resolve(command: str, cfg: Any = None, root: Path | None = None) -> _Port | 
     cfg = cfg if cfg is not None else config_for(root)
     if cfg is UNREADABLE:
         return None
-    try:
-        section = cfg.test_runner
-    except AttributeError:
-        section = None  # no config, or a stand-in without the section
+    section = section_of(cfg)
     kind = section.kind if section is not None else "auto"
     spec = from_config(cfg) if section is not None else None
     if spec is not None:
@@ -99,10 +96,7 @@ def activate(cfg: Any) -> None:
     """Remember, for THIS context (thread or task), the `[test_runner].failure_regex` of ``cfg``
     so a gate's output evidence reads the failures it names (the evidence builder holds no
     config)."""
-    try:
-        section = cfg.test_runner
-    except AttributeError:
-        section = None
+    section = section_of(cfg)
     pattern = section.failure_regex if section is not None else ""
     fields = None
     if section is not None and getattr(section, "result_format", "") == "json-lines":

@@ -243,12 +243,16 @@ merged B-fix (1c2d3e4f) into main
 ```
 
 **What `ddflow cleanup` reports and does.** `ddflow cleanup` classifies every ddflow worktree,
-branch and ci scratch tree and changes nothing; `--apply` (MCP: `ddflow_doctor` action `cleanup`,
+branch and ci scratch tree and changes nothing; `--apply` (MCP: `ddflow_task` action `cleanup`,
 `apply=true`) carries out only the safe rows.
 
 After the worker exits, its coordinator can run `ddflow cleanup --item <id> --apply`
 from outside the worker's checkout. It disposes only the finished, released item using
 the same retention settings and safety checks as completion.
+
+The `ddflow_task` family is listed by the default `lean` MCP profile, so a delegated caller reaches
+item-scoped cleanup with `action=cleanup`, `item=<id>`, `apply=true`, with no config change; the
+coordinator may equally run `ddflow cleanup --item <id> --apply` in a shell.
 
 | class | meaning | `--apply` |
 |---|---|---|

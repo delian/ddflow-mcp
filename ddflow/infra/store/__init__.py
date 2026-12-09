@@ -48,6 +48,11 @@ from ._fingerprint import _has_fts5 as _has_fts5
 from ._fingerprint import _has_trigram as _has_trigram
 from ._fingerprint import code_fingerprint as code_fingerprint
 from ._fingerprint import collect_over_cap as collect_over_cap
+from ._foldseed import SEED_MAX as SEED_MAX
+from ._foldseed import clear_seeds as clear_seeds
+from ._foldseed import seed_count as seed_count
+from ._foldseed import seed_fold as seed_fold
+from ._foldseed import seeded_fold as seeded_fold
 from ._projection import _ProjectionMixin as _ProjectionMixin
 from ._schema import _SchemaMixin as _SchemaMixin
 from ._search import _FTS_TERMS as _FTS_TERMS

@@ -11,6 +11,7 @@ import importlib
 import json
 from pathlib import Path
 
+import pytest
 from conftest import run_cli
 from helpers import git as _git
 from helpers import state as _state
@@ -24,6 +25,7 @@ from ddflow.infra.log import EventLog
 from ddflow.services import baseline_store as BS
 from ddflow.services import ci as CI
 from ddflow.services import mainwatch as MW
+from ddflow.services import red_proof as RP
 
 CMD = "pytest -q"
 LM = importlib.import_module("ddflow.api.lifecycle.merge_mainred")
@@ -615,8 +617,72 @@ def test_current_uses_the_configured_release_branch_not_literal_main(repo: Path)
     assert main.branch == "main" and main.head == second and main.red
 
 
-def test_a_repository_with_nothing_recorded_is_unknown(repo: Path) -> None:
+def test_a_repository_with_nothing_recorded_locally_is_unknown_without_a_remote(repo: Path) -> None:
     _init(repo)
+    assert MW.current(repo, Config.load(repo), _state(repo), live_remote=False).state == MW.UNKNOWN
+
+
+def test_b38f45faabc_failed_github_run_for_the_main_head_is_red(repo: Path, monkeypatch) -> None:
+    """Local green/unknown evidence must not hide a failed remote run of this exact head."""
+    _init(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+
+    def remote(*_args, **_kwargs):
+        return CI.Result("failed", checks=[CI.Check("github ci", False)], sha=head)
+
+    monkeypatch.setattr(MW.CI, "remote_result", remote, raising=False)
+    got = MW.current(repo, Config.load(repo), _state(repo))
+    assert got.state == MW.RED and got.evidence == "check"
+    assert got.head == head and got.checks == ("github ci",)
+    assert not got.owner  # The evidence source is not the item that broke main.
+
+
+@pytest.mark.parametrize("on_merge", ["off", "full"])
+def test_b38f45faabc_a_passed_github_run_alone_never_proves_main_green(
+    repo: Path, monkeypatch, on_merge
+) -> None:
+    """The passing workflows may be lint or packaging only: that is no test evidence."""
+    _init(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+    monkeypatch.setattr(
+        MW.CI,
+        "remote_result",
+        lambda *_a, **_k: CI.Result("passed", checks=[CI.Check("github ci", True)], sha=head),
+        raising=False,
+    )
+    cfg = Config.load(repo)
+    cfg.ci.on_merge = on_merge
+    got = MW.current(repo, cfg, _state(repo))
+    assert got.state == MW.UNKNOWN and got.head == head and not got.verified
+
+
+def test_b38f45faabc_a_passed_github_run_does_not_end_a_failed_local_check(repo, monkeypatch):
+    _init(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+    passed = CI.Result("passed", checks=[CI.Check("github lint", True)], sha=head)
+    st = _state(repo)
+    st.ci_results.append(_bad(head, "tests"))
+    got = MW.evaluate(
+        st, Config.load(repo), head=head, history=[head], load=_loader({}), remote=passed
+    )
+    assert got.state == MW.RED and got.checks == ("tests",)
+
+
+def test_b38f45faabc_remote_result_for_another_sha_is_ignored(repo: Path, monkeypatch) -> None:
+    _init(repo)
+    monkeypatch.setattr(
+        MW.CI,
+        "remote_result",
+        lambda *_a, **_k: CI.Result("passed", checks=[CI.Check("github ci", True)], sha="f" * 40),
+        raising=False,
+    )
+    got = MW.current(repo, Config.load(repo), _state(repo))
+    assert got.state == MW.UNKNOWN and not got.verified
+
+
+def test_a_repository_with_nothing_recorded_is_unknown(repo: Path, monkeypatch) -> None:
+    _init(repo)
+    monkeypatch.setattr(MW.CI, "remote_result", lambda *_a, **_k: None, raising=False)
     got = MW.current(repo, Config.load(repo), _state(repo))
     assert got.state == MW.UNKNOWN and got.head == _git(repo, "rev-parse", "HEAD")
 
@@ -733,3 +799,119 @@ def test_warn_lets_an_unrelated_item_land_while_main_is_red(repo: Path) -> None:
     code, out, err = run_cli(repo, "merge", "T5")
     assert code == 0 and "landing T5 anyway" in out + err, out + err
     assert (repo / "t5.txt").read_text() == "five"
+
+
+def _github_red(monkeypatch, repo: Path) -> str:
+    head = _git(repo, "rev-parse", "HEAD")
+    red = CI.Result("failed", checks=[CI.Check("github ci", False)], sha=head)
+    monkeypatch.setattr(MW.CI, "remote_result", lambda *_a, **_k: red)
+    return head
+
+
+def test_b38f45faabc_a_github_only_red_files_the_fix_task_that_may_merge(repo: Path, monkeypatch):
+    """With `hold`, a red nothing local filed would refuse every merge, its own repair too."""
+    _init(repo)
+    run_cli(repo, "task", "add", "T5", "--title", "t")
+    run_cli(repo, "config", "merge.when_main_red", "hold")
+    _github_red(monkeypatch, repo)
+    cfg = Config.load(repo)
+    assert not _state(repo).bugs  # reading the state files nothing
+    assert MW.current(repo, cfg, _state(repo)).state == MW.RED and not _state(repo).bugs
+    held = LM._main_red_gate(repo, cfg, _state(repo), "T5", None, None)
+    (bug,) = _state(repo).bugs.values()
+    assert bug.open and bug.fix_task and held is not None and bug.fix_task in held.reason
+    assert LM._main_red_gate(repo, cfg, _state(repo), bug.fix_task, None, None) is None
+    assert LM._main_red_gate(repo, cfg, _state(repo), "T5", None, None) is not None
+    assert len(_state(repo).bugs) == 1  # one bug while it is open
+
+
+def test_b38f45faabc_a_github_red_is_not_cleared_by_an_older_fixed_bug(repo: Path, monkeypatch):
+    """GitHub says THIS head fails: a bug of the same workflow closed earlier proves nothing."""
+    _init(repo)
+    head = _github_red(monkeypatch, repo)
+    cfg = Config.load(repo)
+    st = _state(repo)
+    old = CI.bug_id("github ci", cfg)
+    st.bugs[old] = Bug(id=old, fixed_at="2026-11-22T11:00:00+00:00")
+    got = MW.current(repo, cfg, st)
+    assert got.state == MW.RED and got.head == head and not got.fix_tasks
+
+
+def test_b38f45faabc_a_github_only_red_files_its_fix_on_the_merge_target(repo: Path, monkeypatch):
+    """B38f45faabc: a release target must not get a main-scoped, unusable repair task."""
+    _init(repo)
+    _git(repo, "branch", "release/2.x")
+    run_cli(repo, "task", "add", "T5", "--title", "t")
+    run_cli(repo, "config", "merge.when_main_red", "hold")
+    _github_red(monkeypatch, repo)
+    cfg = Config.load(repo)
+
+    held = LM._main_red_gate(repo, cfg, _state(repo), "T5", "release/2.x", None)
+    (bug,) = _state(repo).bugs.values()
+    assert held is not None and bug.open and bug.fix_task
+    assert LM._main_red_gate(repo, cfg, _state(repo), bug.fix_task, "release/2.x", None) is None
+
+
+def test_b38f45faabc_a_forge_tip_reads_workflows_by_branch_not_sha(repo: Path, monkeypatch):
+    """B38f45faabc: the evaluated tip is a SHA, but gh's branch filter needs its name."""
+    _init(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+    cfg = Config.load(repo)
+    cfg.merge.when_main_red = "hold"
+    seen = {}
+
+    def remote(_repo, _cfg, *, head, branch):
+        seen.update(head=head, branch=branch)
+        return CI.Result("failed", checks=[CI.Check("github ci", False)], sha=head)
+
+    monkeypatch.setattr(MW.CI, "remote_result", remote)
+    held, _proof = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(repo),
+        "T5",
+        base="main",
+        head_sha=head,
+        tip=lambda: head,
+        queued=lambda: False,
+    )
+
+    assert "cannot merge T5" in held
+    assert seen == {"head": head, "branch": "main"}
+
+
+def test_b38f45faabc_a_forge_tip_keeps_bug_ownership_on_the_base(repo: Path, monkeypatch):
+    """B38f45faabc: a tip SHA must not hide the base branch's filed repair task."""
+    _init(repo)
+    head = _git(repo, "rev-parse", "HEAD")
+    run_cli(repo, "task", "add", "T5", "--title", "t")
+    run_cli(repo, "config", "merge.when_main_red", "hold")
+    _github_red(monkeypatch, repo)
+    cfg = Config.load(repo)
+    cfg.merge.when_main_red = "hold"
+    assert LM._main_red_gate(repo, cfg, _state(repo), "T5", None, None) is not None
+    (bug,) = _state(repo).bugs.values()
+
+    held_fix, _ = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(repo),
+        bug.fix_task,
+        base="main",
+        head_sha=head,
+        tip=lambda: head,
+        queued=lambda: False,
+    )
+    held_other, _ = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(repo),
+        "T5",
+        base="main",
+        head_sha=head,
+        tip=lambda: head,
+        queued=lambda: False,
+    )
+
+    assert held_fix == ""
+    assert "cannot merge T5" in held_other

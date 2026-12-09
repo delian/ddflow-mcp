@@ -8,12 +8,14 @@ mechanism takes. Split out of `hooks.py` to keep that file under the size ratche
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ...config import Config
 from ...core import continuation as CC
 from ...core.model import fold
+from ...infra.log import bare_agent_id, default_agent_id
 from ...services import continuation as CS
 from ...services import harnessreg as HR
 from ...services import identity as ID
@@ -88,6 +90,35 @@ def _stop_at_end(
     return f"ddflow hooks: stop --auto at the session end: {text}" if text else ""
 
 
+def _lane_name(repo: Path, who: ID.AgentId) -> str:
+    """The name a lane was called under, "" for the tree-derived default. The hook is handed the
+    CLI's already resolved identity as its ``agent``, so the layer alone reads `explicit` for the
+    default too: the derived names themselves are no lane's own (B-subagent-lane-uses-control-identity)."""
+    if who.source == "derived" or who.id in (default_agent_id(repo), bare_agent_id(repo)):
+        return ""
+    return who.id
+
+
+#: `user_mode` values a session's `pinned` release applies to (see services/continuation).
+RELEASABLE = CS.RELEASABLE
+
+
+def released(session, user_mode: str) -> bool:
+    """Whether the session's own choice beats ``user_mode``: a mode the operator set, or the on
+    phrase's release, which only counts while ``user_mode`` is one it releases (`off`/`ask`)."""
+    return bool(session.mode) or (session.pinned and user_mode in RELEASABLE)
+
+
+def user_scoped(inp: CC.Inputs, user_mode: str, session_set: bool) -> CC.Inputs:
+    """A user-run session (no `lane.launched` note: ``inp.scope`` is empty) follows
+    ``[continuation] user_mode`` over the project and harness modes, unless the operator set the
+    session's own mode (the off/on phrases) or ``user_mode`` is `inherit`. A ddflow lane (scoped)
+    never reads it: its latch is lane-private (B15de17e5f4). HYB-co-hook-scope."""
+    if inp.scope or session_set or user_mode == "inherit":
+        return inp
+    return replace(inp, mode=user_mode)
+
+
 def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
     """(the prompt that keeps the agent going or "", a stderr note). Only a harness whose descriptor
     names a `[continuation]` mechanism ddflow can answer here is ever kept going."""
@@ -112,6 +143,10 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
         harness=plan.harness,
         loop_guard_active=guard,
         events=events,
+        lane=_lane_name(repo, who),
+    )
+    inp = user_scoped(
+        inp, cfg.continuation.user_mode, released(session, cfg.continuation.user_mode)
     )
     d = CC.decide(inp)
     CS.record(repo, sid, session, d)
@@ -124,6 +159,8 @@ def _continuation(repo: Path, agent: str, p, plan) -> tuple[str, str]:
         return d.prompt, ""
     if d.action == CC.NOTE:
         return "", f"ddflow: next step ({d.reason}): {d.prompt}"
-    if inp.quota_pause:  # a stop the operator may not expect: say why, never silently
+    if inp.quota_pause or (
+        inp.parked and not inp.ready
+    ):  # unexpected stop: say why, never silently
         return "", f"ddflow: not continued: {d.reason}"
     return "", ""

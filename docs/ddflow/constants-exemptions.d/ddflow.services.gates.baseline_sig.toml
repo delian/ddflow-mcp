@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/gates/baseline_sig.py:_MIN_LINES" = 'structural: a headline and one offender line are the least that can be compared as a subset'

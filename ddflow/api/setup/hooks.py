@@ -228,27 +228,43 @@ def _on_pre_compact(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -
     return _HookResult(result=result, note=note and f"ddflow pre-compact: {note}")
 
 
-def _on_pre_tool(repo: Path, agent: str, p, plan, *, dry_run: bool = False) -> _HookResult:
+def _on_pre_tool(
+    repo: Path, agent: str, p, plan, *, dry_run: bool = False, derived_identity: bool = False
+) -> _HookResult:
     """Refuse a file write outside the agent's lease globs, or a Bash command that breaks
     `[hooks].forbidden_commands`, before it runs. Anything else (another tool, no path, no
     command, any problem) is allowed: a guard that fails closed on its own bug would stop
     every command the agent runs."""
     # The lease-glob check for a tool call that names a file path (reuses the lane check,
     # SW-lane-hooks): a write outside the globs is refused before it happens, and an agent
-    # holding no live lease is stopped. Paths are judged against the repo root, where `_mine`
-    # roots the lease globs.
+    # holding no live lease is stopped. A matched worktree-bound lease roots paths at its tree;
+    # the repo root remains the fallback for no-tree leases and legacy hook callers.
     cfg = Config.load(repo)
-    paths = CK.paths_of(p.raw, cfg.locks.write_tools, args=p.args, tool=p.tool)
+    paths = CK.paths_of(
+        p.raw,
+        cfg.locks.write_tools,
+        args=p.args,
+        tool=p.tool,
+        write_paths=plan.write_paths,
+        read_tools=plan.read_tools,
+    )
     logged = ""  # a `log`-mode refusal: noted and allowed, never a blocker
     if paths and cfg.locks.mode != "off":
-        code, denial = CK.verdict(repo, agent, paths, Path(p.cwd or Path.cwd()), root=repo)
+        code, denial = CK.verdict(
+            repo,
+            agent,
+            paths,
+            Path(p.cwd or Path.cwd()),
+            root=repo,
+            derived_identity=derived_identity,
+        )
         if code == CK.REFUSE:
             if cfg.locks.mode == "log":
                 logged = denial
             else:
                 return _HookResult(result="denied", deny=denial, note=denial)
     command = p.command or CK.tool_args(p.raw).get("command")
-    shells = ("bash", "run_shell_command", "shell", *(t.lower() for t in plan.shell_tools))
+    shells = CK.shell_tools((*cfg.hooks.shell_tools, *plan.shell_tools))
     if p.tool.lower() not in shells or not isinstance(command, str):
         return (
             _HookResult(result="logged", note=logged) if logged else _HookResult(result="allowed")
@@ -374,6 +390,15 @@ _HOOK_HANDLERS = {
 }
 
 
+def refusal_exit(harness: str, data: dict[str, Any]) -> int:
+    """The process exit of one `hooks run` reply: 2 for a refusal under a dialect that refuses by
+    exit code (`[hooks] deny = "exit2"`); 0 for every other run, and for a dry run."""
+    if data.get("dry_run") or data.get("result") != "denied":
+        return 0
+    plan = HI.plan_for(harness)
+    return HI.deny_exit_code(plan) if plan is not None else 0
+
+
 def _run_hook(
     repo: Path, event: str, harness: str, agent: str, stdin: str, *, dry_run: bool = False
 ) -> O.Outcome:
@@ -407,7 +432,24 @@ def _run_hook(
                 dry_run=dry_run,
             )
         payload = HI.normalize(plan.normalizer, event, harness, stdin)
-        res = handler(repo, agent, payload, plan, dry_run=dry_run)
+        # A plugin harness (kilo, opencode) launches this with no `--agent`: the lane's identity
+        # is `DDFLOW_AGENT`. Resolve it once here, as every other surface does, so a handler never
+        # judges a live lease for an anonymous "" (B2c2d789546: "lane  holds no live lease").
+        resolved = ID.resolve(repo, Config.load(repo), agent)
+        agent = resolved.id
+        if event == "pre_tool":
+            # Provenance, not comparison with a name, distinguishes an actually derived
+            # identity from an explicit/ambient name that merely has the same string.
+            res = _on_pre_tool(
+                repo,
+                agent,
+                payload,
+                plan,
+                dry_run=dry_run,
+                derived_identity=resolved.source == "derived",
+            )
+        else:
+            res = handler(repo, agent, payload, plan, dry_run=dry_run)
         if event in _PUSH_EVENTS:
             res = _with_changes(repo, agent, event, payload, plan, res, dry_run=dry_run)
         out = HI.emit(plan, event, res.context)
