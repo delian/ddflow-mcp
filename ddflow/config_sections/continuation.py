@@ -47,6 +47,12 @@ class ContinuationConfig:
         doc='A mode per harness id, over `mode` (e.g. `{ <harness id> = "ask" }`); a harness left out uses `mode`.',
         check=_harness_modes,
     )
+    user_mode: str = knob(
+        "inherit",
+        doc="The mode for a USER-RUN session: one ddflow did not launch as a lane (no `lane.launched` note for its agent), such as a person's own agent beside ddflow-managed lanes of the same harness. `inherit` (default, decision D-continue-default-plain-auto-2026-11-27) uses `harness_modes` / `mode` as before; `off` never re-prompts a user session, `ask` only suggests, `auto` continues it. The session's own off/on phrase still wins; a ddflow lane never reads this (its stop latch is its own). `docs/ddflow/coresident-agents.md`.",
+        choices=("inherit", *MODES),
+        strictest=("off", "a user-run session is never pushed past its own stop"),
+    )
     max_consecutive: int = knob(
         10,
         doc="Most continuations ddflow forces in a row before it lets the agent stop; the count resets when the operator speaks (a prompt). 0 means no cap of ddflow's own (the harness's loop guard still applies).",

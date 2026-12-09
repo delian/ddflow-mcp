@@ -126,6 +126,8 @@ COMMANDS: tuple[Command, ...] = (
             "view",
             "now",
             "lanes",
+            "external",
+            "external_note",
             "gone",
             "more",
             "lane",

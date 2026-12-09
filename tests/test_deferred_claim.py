@@ -238,3 +238,77 @@ def test_start_if_due_records_the_runs_start_identity(tmp_path):
     DR.start_if_due(repo, _cfg(), now=1e6, idle=True, spawn=lambda c, cwd, log: current_pid())
     claim = json.loads((repo / ".ddflow" / "local" / DR.RUN_MARKER).read_text("utf-8"))
     assert claim["start"] == jobs.proc_start(current_pid())
+
+
+def test_claim_marker_reads_and_stats_are_driven_by_fsio_fakes(tmp_path, monkeypatch):
+    """B-deferred-run-ports: marker and process decisions use adapter-supplied facts."""
+    assert hasattr(DR, "fsio"), "claim marker reads and stats bypass the Fsio port"
+    assert hasattr(DR, "proc"), "claim liveness and process identity bypass the Proc port"
+    marker = tmp_path / "absent-marker"
+    monkeypatch.setattr(
+        DR.fsio,
+        "read_text",
+        lambda path, encoding="utf-8": '{"pid": 41, "host": "fake", "at": 1.0}',
+    )
+    monkeypatch.setattr(DR.fsio, "stat_mtime", lambda path: 100.0)
+    monkeypatch.setattr(DR.proc, "alive", lambda pid: pid == 42)
+    monkeypatch.setattr(DR.proc, "proc_start", lambda pid: "start-42")
+
+    assert DR.read_claim(marker) == {"pid": 41, "host": "fake", "at": 1.0}
+    assert DR._stale_marker(marker, now=101.0, deadline_s=1.0) is True
+    claim = {"pid": 42, "host": jobs.host(), "at": 1000.0, "start": "start-42"}
+    assert DR.claim_live(claim, now=999999.0, deadline_s=1.0) is True
+    assert DR.claim_live({**claim, "pid": 41}, now=1001.0, deadline_s=10.0) is False
+    assert DR.claim_live({**claim, "start": "old-process"}, now=1001.0, deadline_s=10.0) is False
+
+    repo = tmp_path / "repo"
+    removed = []
+    DR.store_for(repo).add(D.Request("T1", "a" * 40, 1e6 - 5))
+    monkeypatch.setattr(DR.fsio, "unlink", lambda path, missing_ok: removed.append(path))
+
+    def refuse(command, cwd, log):
+        raise OSError("spawn refused")
+
+    with pytest.raises(OSError, match="spawn refused"):
+        DR.start_if_due(repo, _cfg(), now=1e6, idle=True, spawn=refuse)
+    assert removed == [repo / ".ddflow" / "local" / DR.RUN_MARKER]
+
+
+@pytest.mark.parametrize("stat_result", [None, ("", [])])
+def test_alive_detects_disappearance_between_stat_and_pid_probe(monkeypatch, stat_result):
+    """R6bd8dc9e7b: a process that vanishes before its /proc read is not alive."""
+    from ddflow.adapters import proc
+
+    running = True
+
+    def disappeared(pid):
+        nonlocal running
+        running = False  # the process vanished before its /proc record could be read
+        return stat_result
+
+    monkeypatch.setattr(proc, "_process_stat_parts", disappeared)
+    monkeypatch.setattr(proc, "pid_exists", lambda pid: running)
+
+    assert proc.alive(42) is False
+
+
+def test_damaged_parent_pid_does_not_erase_process_start_identity(monkeypatch):
+    """B-deferred-run-ports: a valid start field survives damage elsewhere in the stat record."""
+    from ddflow.adapters import proc
+
+    fields = ["S", "not-a-pid"] + ["0"] * 18
+    fields[19] = "start-ticks"
+    monkeypatch.setattr(proc, "_process_stat_parts", lambda pid: ("runner", fields))
+    claim = {"pid": 42, "host": jobs.host(), "at": 1000.0, "start": "start-ticks"}
+
+    assert proc.proc_start(42) == "start-ticks"
+    assert DR.claim_live(claim, now=1001.0, deadline_s=10.0) is True
+
+
+def test_zero_pid_does_not_keep_a_local_claim_live(monkeypatch):
+    """B-deferred-run-ports: pid zero names a process group, never a live deferred runner."""
+    monkeypatch.setattr(DR.proc, "_process_stat_parts", lambda pid: None)
+    monkeypatch.setattr(DR.proc, "pid_exists", lambda pid: True)
+    claim = {"pid": 0, "host": jobs.host(), "at": 1000.0}
+
+    assert DR.claim_live(claim, now=1001.0, deadline_s=10.0) is False

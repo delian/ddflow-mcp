@@ -467,6 +467,26 @@ def record_deferred_outcome(
         )
 
 
+def _record_unavailable(log, result) -> None:
+    """Record why a deferred run could not tell (a `ci.result` of stage ``deferred``, status
+    ``unavailable``, never a main-red record): without it the reason lived in one process's output."""
+    try:
+        log.append(
+            "ci.result",
+            "ci",
+            {
+                "stage": "deferred",
+                "status": "unavailable",
+                "ok": False,
+                "checks": [
+                    {"id": "deferred_full", "ok": False, "detail": (result.why or "")[:300]}
+                ],
+            },
+        )
+    except (OSError, ValueError):  # a record is a convenience; the run's verdict is the act
+        return
+
+
 def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     """The `ddflow_ci` action `deferred`: the merges awaiting the scheduled whole-suite run and,
     with ``run`` (or when one is due), the run itself (CI-main-deferred-full). The suite is the
@@ -577,17 +597,20 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     data = {
         "ran": result.ran,
         "state": state,
+        "why": result.why,
         "covered": list(result.covered),
         "items": dict(result.verdict.items) if result.verdict else {},
         "bugs": [b.title for b in result.bugs],
         **info,
     }
+    if state == D.UNAVAILABLE:
+        _record_unavailable(_log, result)  # the reason survives the run
     # Exit codes mean what they say: a run that failed is 1, one that could not tell is 2.
     if state == D.FAILED:
         return O.failed("ci.deferred", result.why or "the deferred whole-suite run failed", **data)
     if state == D.UNAVAILABLE:
         return O.nothing("ci.deferred", result.why or "the deferred run was unavailable", **data)
-    return O.ok("ci.deferred", why=result.why, **data)
+    return O.ok("ci.deferred", **data)
 
 
 def _read_action(

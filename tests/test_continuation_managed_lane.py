@@ -173,3 +173,197 @@ def test_lane_scope_maps_each_record_to_its_word_and_the_decision_acts_on_it():
         d = C.decide(C.Inputs(mode="auto", scope=scope, blocked=blocked, ready=("Y-1",)))
         assert d.item == "" and "Y-1" not in d.prompt
         assert (d.action, d.final) == (action, final), (kind, d)
+
+
+# --- Bd3bce6e4e2: a redacted launch note still scopes the lane ------------------------------------
+
+
+def _note(agent_in_text: str, ev_agent: str = "", extra: dict | None = None) -> Event:
+    body = {"agent": agent_in_text, **(extra or {})}
+    return Event(
+        "session.note",
+        "X-1",
+        {"text": "lane.launched " + json.dumps(body), "source": "lane-launch"},
+        agent=ev_agent,
+    )
+
+
+def _paused_by(agent: str) -> Event:
+    return Event("item.paused", "X-1", {"holder": agent}, agent=agent)
+
+
+def test_a_redacted_launch_note_is_matched_by_the_events_own_agent():
+    me = "kilo-monster3-j6v9"
+    evs = [_note("kilo-[REDACTED:hostname]-j6v9", me), _paused_by(me)]
+    assert CS.lane_scope(evs, me) == ("X-1", "paused")
+
+
+def test_a_redacted_launch_note_is_matched_without_the_events_agent():
+    me = "kilo-monster3-j6v9"
+    evs = [_note("kilo-[REDACTED:hostname]-j6v9", ""), _paused_by(me)]
+    assert CS.lane_scope(evs, me) == ("X-1", "paused")
+
+
+def test_any_redaction_kind_in_the_note_still_matches():
+    me = "lane-secret-host-j6v9"
+    evs = [_note("lane-[REDACTED:secret]-[REDACTED:hostname]-j6v9", ""), _paused_by(me)]
+    assert CS.lane_scope(evs, me) == ("X-1", "paused")
+    # a different lane that the pattern does not fit is not scoped by it
+    assert CS.lane_scope(evs, "other-agent") == ("", "")
+    assert CS.lane_scope(evs, "lane-x-j6v8") == ("", "")  # the literal tail differs
+
+
+def test_a_note_for_another_agent_is_not_taken_for_this_one():
+    evs = [_note("a", "a")]
+    assert CS.lane_scope(evs, "b") == ("", "")
+    assert CS.lane_scope([_note("", "control")], "") == ("", "")
+
+
+def test_a_second_blocker_gets_its_own_final_message_after_the_lane_resumes(tmp_path):
+    """Weak point (a): the final latch holds for one blocker only."""
+    evs = [_note("a", "a"), _paused_by("a")]
+    scope, blocked = CS.lane_scope(evs, "a")
+    assert (scope, blocked) == ("X-1", "paused")
+    assert C.decide(C.Inputs(mode="auto", scope=scope, blocked=blocked)).final
+    st = CS.SessionState(final=True, final_gen="X-1:1:0")  # one launch, no unblock yet
+    CS.save_state(tmp_path, "s", st)
+    # still the same blocker: the latch holds, no second message
+    assert CS._unlatch(tmp_path, "s", st, evs, "a").final is True
+    # resumed AND blocked again with no stop between: the count moved, so the latch is re-armed
+    evs += [Event("lane.resumed", "X-1", {"by": "a"}, agent="a"), _paused_by("a")]
+    st = CS._unlatch(tmp_path, "s", st, evs, "a")
+    assert st.final is False and CS.load_state(tmp_path, "s").final is False
+    # a user-run session (no launch note) is never touched
+    keep = CS.SessionState(final=True)
+    assert CS._unlatch(tmp_path, "s", keep, [], "nobody").final is True
+
+
+def test_a_redacted_name_that_differs_inside_the_marker_still_matches():
+    """The marker stands for any text, so a sibling lane with the same literal ends is the
+    pattern's own agent (the id cannot be told apart once redacted)."""
+    evs = [_note("lane-[REDACTED:secret]-j6v9", "")]
+    assert CS.lane_scope(evs, "lane-whatever-j6v9")[0] == "X-1"
+    assert CS.lane_scope(evs, "lane-whatever-j6v8") == ("", "")
+
+
+def test_a_redacted_note_attributed_to_another_agent_never_matches_by_pattern():
+    evs = [_note("kilo-[REDACTED:hostname]", "kilo-host")]
+    assert CS.lane_scope(evs, "kilo-host-bug-lanes") == ("", "")
+    assert CS.lane_scope(evs, "kilo-host")[0] == "X-1"
+
+
+def test_a_note_naming_another_lane_in_the_clear_is_not_taken_from_the_event_agent():
+    evs = [_note("bob", "alice")]  # a controller (alice) recorded bob's launch
+    assert CS.lane_scope(evs, "alice") == ("", "")
+    assert CS.lane_scope(evs, "bob")[0] == "X-1"
+    # an unreadable body still falls back to the event's own agent
+    bad = Event(
+        "session.note", "X-1", {"text": "lane.launched {oops", "source": "lane-launch"}, agent="a"
+    )
+    assert CS.lane_scope([bad], "a")[0] == "X-1"
+
+
+def test_a_second_blocker_is_reported_again_end_to_end(proj):  # noqa: F811
+    from ddflow.infra.log import EventLog
+
+    _launch(proj, "X-1")
+    _pause(proj, "X-1")
+    first = _stop(proj)
+    assert first.get("decision") == "block" and "recorded blocker" in first["reason"]
+    assert _stop(proj).get("decision") != "block"  # the one final message only
+    EventLog(proj, AGENT).append("lane.resumed", "X-1", {"by": AGENT})
+    _stop(proj)  # unblocked: the latch is lifted
+    _pause(proj, "X-1")
+    again = _stop(proj)
+    assert again.get("decision") == "block" and "recorded blocker" in again["reason"], again
+
+
+def test_a_controller_attributed_redacted_note_scopes_the_matching_lane():
+    me = "kilo-monster3-j6v9"
+    evs = [_note("kilo-[REDACTED:hostname]-j6v9", "control"), _paused_by(me)]
+    assert CS.lane_scope(evs, me) == ("X-1", "paused")
+    assert CS.lane_scope(evs, "someone-else") == ("", "")
+
+
+def test_resume_then_a_second_blocker_before_any_stop_is_reported_again(proj):  # noqa: F811
+    from ddflow.infra.log import EventLog
+
+    _launch(proj, "X-1")
+    _pause(proj, "X-1")
+    assert _stop(proj).get("decision") == "block"
+    EventLog(proj, AGENT).append("lane.resumed", "X-1", {"by": AGENT})
+    _pause(proj, "X-1")  # no stop hook ran between the resume and this blocker
+    again = _stop(proj)
+    assert again.get("decision") == "block" and "recorded blocker" in again["reason"], again
+
+
+def test_an_operator_prompt_keeps_the_final_latch_generation(tmp_path):
+    CS.save_state(tmp_path, "s", CS.SessionState(count=2, final=True, final_gen="X-1:1:0"))
+    CS.on_prompt(tmp_path, Config(), "s", "please carry on")
+    got = CS.load_state(tmp_path, "s")
+    assert got.final is True and got.final_gen == "X-1:1:0" and got.count == 0
+
+
+def test_a_redacted_note_whose_literal_parts_contradict_the_agent_never_scopes_it():
+    evs = [_note("bob-[REDACTED:hostname]", "alice")]
+    assert CS.lane_scope(evs, "alice") == ("", "")  # alice only recorded it
+    assert CS.lane_scope(evs, "bob-host")[0] == "X-1"
+    evs = [_note("kilo-[REDACTED:hostname]-j6v9", "control")]
+    assert CS.lane_scope(evs, "control") == ("", "")
+
+
+def test_a_fully_redacted_note_is_read_from_the_event_agent_alone():
+    evs = [_note("[REDACTED:hostname]", "lane-1")]
+    assert CS.lane_scope(evs, "lane-1")[0] == "X-1"
+    assert CS.lane_scope(evs, "lane-2") == ("", "")
+
+
+def test_a_latch_saved_before_the_generation_existed_errs_toward_one_more_report(tmp_path):
+    import json as _json
+
+    path = CS._path(tmp_path, "s")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_json.dumps({"count": 1, "mode": "", "offers": {}, "final": True}))
+    me = "a"
+    evs = [
+        _note(me, me),
+        _paused_by(me),
+        Event("lane.resumed", "X-1", {"by": me}, agent=me),
+        _paused_by(me),
+    ]
+    st = CS._unlatch(tmp_path, "s", CS.load_state(tmp_path, "s"), evs, me)
+    # the second blocker is never swallowed: the lane is told once more rather than never
+    assert st.final is False and st.final_gen == CS._scan(evs, me)[2]
+    # and the re-armed state holds for that blocker afterwards (one report, not one per stop)
+    assert CS.relatch(
+        st.__class__(final=True, final_gen=st.final_gen), "paused", st.final_gen
+    ).final
+
+
+def test_a_relaunch_re_arms_the_final_latch(tmp_path):
+    """A resumed/relaunched lane (a second launch note) that blocks again before any stop hook
+    ran is told once more: the latch generation counts launches as well as unblocks."""
+    evs = [_note("a", "a"), _paused_by("a")]
+    st = CS.SessionState(final=True, final_gen="X-1:1:0")  # one launch, no unblock yet
+    CS.save_state(tmp_path, "s", st)
+    assert CS._unlatch(tmp_path, "s", st, evs, "a").final is True
+    evs += [_note("a", "a"), _paused_by("a")]
+    got = CS._unlatch(tmp_path, "s", st, evs, "a")
+    assert got.final is False and got.final_gen == CS._scan(evs, "a")[2]
+
+
+def test_a_relaunch_onto_another_item_re_arms_the_latch(tmp_path):
+    def note(item):
+        n = _note("a", "a")
+        return Event(n.kind, item, {**n.data, "item": item}, agent="a")
+
+    def pause(item):
+        return Event("item.paused", item, {"holder": "a"}, agent="a")
+
+    evs = [note("X-1"), pause("X-1"), Event("lane.resumed", "X-1", {"by": "a"}, agent="a")]
+    evs += [pause("X-1")]
+    st = CS.SessionState(final=True, final_gen=CS._scan(evs, "a")[2])
+    assert CS._unlatch(tmp_path, "s", st, evs, "a").final is True
+    evs += [note("Y-1"), pause("Y-1")]  # a different item whose counts could collide
+    got = CS._unlatch(tmp_path, "s", st, evs, "a")
+    assert got.final is False and got.final_gen == CS._scan(evs, "a")[2]

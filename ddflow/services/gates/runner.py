@@ -20,6 +20,7 @@ from ...infra import fsio
 from ...infra import worktree as W
 from .. import cmdrunner
 from .. import inflight as INF
+from .. import logblobs as LB
 from .. import resultcache as RC
 from .. import suitelock as SL
 from .. import tree_bin as TB
@@ -450,7 +451,7 @@ def _run_command_gate_uncached(
     _keep_output_log(ev, out, keep_output, log_host)
     outcome, why = verdict or classify_exit(gdef, p.code, out)
     if gdef.id == "ci":  # a deferred run's pass awaits the scheduled whole-suite run
-        outcome, deferred_why = settle_deferred(str(outcome), ev.get("ci_scope"))
+        outcome, deferred_why = settle_deferred(str(outcome), LB.value(ev, "ci_scope"))
         why = deferred_why or why
     if why:
         ev["reason"] = why
