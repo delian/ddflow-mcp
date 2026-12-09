@@ -24,10 +24,10 @@ def test_every_scenario_names_a_real_tool_and_a_distinct_prompt():
     assert len(SCENARIOS) >= 12
 
 
-def test_the_flat_surface_is_every_tool_and_the_family_surface_is_25():
+def test_the_flat_surface_is_every_tool_and_the_family_surface_is_24():
     assert len(S.flat_tools()) == len(TOOLS)
     fam = S.family_tools()
-    assert len(fam) == 25
+    assert len(fam) == 24
     assert {f["function"]["name"] for f in fam} >= set(families.HOT_SINGLES)
     assert S.size(fam) < 0.6 * S.size(S.flat_tools())
 

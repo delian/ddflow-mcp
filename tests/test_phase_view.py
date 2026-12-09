@@ -247,7 +247,7 @@ def test_phase_view_adds_no_always_listed_tool_and_stays_within_measured_budget(
     singles = sum(len(json.dumps(flat(t), separators=(",", ":")).encode()) for t in HOT_SINGLES)
     # Main measured 59,047 before this action; 353 bytes cover its listing delta and slack.
     assert families + singles <= 59_400
-    assert len(HOT_SINGLES) == 10
+    assert "ddflow_phase_status" not in HOT_SINGLES
 
 
 def test_phase_status_all_computes_blocking_dependencies_in_one_batch(repo: Path, monkeypatch):

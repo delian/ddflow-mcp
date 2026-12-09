@@ -2160,7 +2160,7 @@
 # ---
 # name: test_help[ddflow list]
   '''
-  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--tasks TASKS] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,session,search}]
+  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--priority] [--tasks TASKS] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,decision,session,search}]
   
   positional arguments:
     {task,phase,bug,research,lesson,decision,session,search}
@@ -2180,6 +2180,8 @@
                           most)
     --offset OFFSET       skip this many rows (paging)
     --all                 list every row, not one page (up to the most a list gives)
+    --priority            include the stored priority column in text output (JSON rows always carry
+                          it; no reordering)
     --tasks TASKS         one phase id: expand it into its task list instead of the phase list, each
                           task's dependencies (needs) inline
     --item ITEM           only bugs filed in or against this queue item id
