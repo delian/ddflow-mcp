@@ -27,7 +27,7 @@ _ASKS = re.compile(
     r"please\s+(?:confirm|approve|let me know|advise|clarify)"
     r"|\b(?:shall|should|may|can|could)\s+(?:i|we)\b[^.?!]*\?"
     r"|\b(?:do you|would you)\s+(?:want|like|wish)\b"
-    r"|\b(?:before i proceed|awaiting (?:your )?(?:confirmation|approval)|confirm (?:this|that|whether))\b"
+    r"|\b(?:before i proceed|wait(?:ing)? for your (?:confirmation|approval)|awaiting (?:your )?(?:confirmation|approval)|confirm (?:this|that|whether))\b"
     r"|let me know (?:if|whether|how)"
     r"|\b(?:need|require)s?\s+(?:your\s+)?(?:confirmation|approval|permission|authori[sz]ation)\b"
     r"|\b(?:confirmation|approval|permission|authori[sz]ation)\s+(?:is\s+)?(?:required|needed)\b"
@@ -37,7 +37,7 @@ _ASKS = re.compile(
 
 
 #: How much of the closing prose is read: a past mention earlier in a report is not an ask.
-_TAIL = 300
+_TAIL = 600
 
 
 def asks_confirmation(text: str) -> bool:

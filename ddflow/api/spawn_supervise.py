@@ -179,7 +179,10 @@ def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) ->
                 detail=f"unfinished: it asked for confirmation; {e.resumes} re-offer(s) did not settle it: answer it with spawn resume {lane} --task <answer>",
             )  # fmt: skip
         return
-    spawn_run.resume(repo, lane, task=RO.ANSWER, agent=e.holder or lane)
+    got = spawn_run.resume(repo, lane, task=RO.ANSWER, agent=e.holder or lane)
+    if getattr(got, "exit", O.OK) != O.OK:  # a refused resume must not hide the pending ask
+        why = (getattr(got, "reason", "") or "refused")[:200]
+        REG.update(repo, lane, detail=f"unfinished: it asked for confirmation; the re-offer was refused ({why}): spawn resume {lane} --task <answer>")
 
 
 def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any = None) -> None:
