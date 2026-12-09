@@ -468,7 +468,7 @@ def test_a_custom_root_never_excuses_a_linked_worktree(checkout, monkeypatch, tm
 
 
 def test_a_custom_root_containing_linked_worktrees_never_excuses_them(checkout, tmp_path):
-    primary, tree = checkout
+    primary, _tree = checkout
     root = tmp_path / "scratch"
     root.mkdir()
     lane = root / "lane1"
