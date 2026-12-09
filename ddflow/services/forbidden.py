@@ -512,8 +512,14 @@ def _effective_cd(words: list[str], cwd: str) -> tuple[bool, str | None]:
     )
 
 
-def _absolute_cd(words: list[str]) -> bool:
-    return any(w.startswith("/") for w in _head(words)[1:])
+def _after_cd(words: list[str], cwd: str, anchor: str | None) -> tuple[str, str | None]:
+    """(the shell's directory, the anchor for relative paths) after the `cd` in `words`. The anchor
+    is None when the shell went somewhere the words do not name: a later relative `cd` cannot be
+    read from there either, so only an absolute `cd` anchors again."""
+    moved = _effective_cd(words, cwd)[1]
+    absolute = any(w.startswith("/") for w in _head(words)[1:])
+    lost = moved is None or (anchor is None and not absolute)
+    return moved or cwd, None if lost else moved
 
 
 def check(
@@ -536,13 +542,8 @@ def check(
     effective_cwd = str(cwd or Path.cwd())
     anchor: str | None = effective_cwd
     for words in cmds:
-        is_cd, moved = _effective_cd(words, effective_cwd)
-        if is_cd:
-            # None: the shell went somewhere these words do not name, and a later relative `cd`
-            # cannot be read from there either: only an absolute `cd` anchors again.
-            lost = moved is None or (anchor is None and not _absolute_cd(words))
-            anchor = None if lost else moved
-            effective_cwd = moved or effective_cwd
+        if _effective_cd(words, effective_cwd)[0]:
+            effective_cwd, anchor = _after_cd(words, effective_cwd, anchor)
             continue
         if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):
             continue
