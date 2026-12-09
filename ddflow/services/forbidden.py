@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -512,6 +513,25 @@ def _effective_cd(words: list[str], cwd: str) -> tuple[bool, str | None]:
     )
 
 
+def is_primary_here(cmds: list[list[str]], cwd: str | Path) -> bool:
+    """Whether an `@primary` entry applies: the line works in the primary checkout."""
+    return _elsewhere(cmds) or is_primary(cwd or Path.cwd())
+
+
+def _listed_refusal(
+    words: list[str], entries: list[str], lifted: set[str], primary: Callable[[], bool]
+) -> Refusal | None:
+    """The forbidden-command entry `words` matches, or None."""
+    for raw in entries:
+        entry = " ".join(raw.removesuffix(PRIMARY).split())
+        if entry in lifted or not matches(entry, words):
+            continue
+        if raw.endswith(PRIMARY) and not primary():
+            continue
+        return Refusal(entry, _shown(words), _instead(entry, words))
+    return None
+
+
 def _after_cd(words: list[str], cwd: str, anchor: str | None) -> tuple[str, str | None]:
     """(the shell's directory, the anchor for relative paths) after the `cd` in `words`. The anchor
     is None when the shell went somewhere the words do not name: a later relative `cd` cannot be
@@ -537,7 +557,6 @@ def check(
     everything, lifted = _lifted(env)
     if everything:
         return None
-    primary: bool | None = None
     cmds = _commands(command)
     effective_cwd = str(cwd or Path.cwd())
     anchor: str | None = effective_cwd
@@ -547,18 +566,9 @@ def check(
             continue
         if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):
             continue
-        for raw in entries:
-            only_primary = raw.endswith(PRIMARY)
-            entry = " ".join(raw.removesuffix(PRIMARY).split())
-            if entry in lifted or not matches(entry, words):
-                continue
-            if only_primary:
-                if primary is None:
-                    primary = _elsewhere(cmds) or is_primary(cwd or Path.cwd())
-                if not primary:
-                    continue
-            return Refusal(entry, _shown(words), _instead(entry, words))
-        if r := _data_refusal(words, effective_cwd, lifted, env, anchor):
+        if r := _listed_refusal(words, entries, lifted, lambda: is_primary_here(cmds, cwd)):
+            return r
+        if r := _data_refusal(words, cwd or Path.cwd(), lifted, env, anchor):
             return r
     return None
 
