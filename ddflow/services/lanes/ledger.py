@@ -254,14 +254,14 @@ def remedy_for(lane: Lane) -> str:
         return f"its session ended with {item} unfinished{mid}; resume with: ddflow claim {item}"
     if lane.state != S.STOPPED_UNKNOWN:
         return ""
-    if lane.why:
-        return f"{lane.why}; resume with: ddflow claim {item}"
     if lane.mid_gate:
         return (
             f"it died inside the {safe(lane.mid_gate)} gate (last event "
             f"{safe(lane.last_event_kind)}); resume with: ddflow claim {item}, then re-run "
             f"{safe(lane.mid_gate)}"
         )
+    if lane.why:
+        return f"{lane.why}; resume with: ddflow claim {item}"
     if lane.last_event_kind == "lease.renewed":
         return (
             "heartbeats only since its last work (last event lease.renewed); resume from its "
@@ -277,7 +277,7 @@ def _item_why(st: State, cfg: Config, item: str, now: float) -> str:
     """The derived reason line of ``item`` when its state itself explains a stopped lane
     (paused, landed or blocked: a lapsed lease keeps its mid-gate and heartbeat remedies); "" otherwise. No events are read here."""
     found = WNR.derive(st, cfg, (), item, now=now)
-    return found["line"] if found and found["kind"] in ("paused", "landed", "blocked") else ""
+    return found["line"] if found and found["kind"] == "paused" else ""
 
 
 def _held(st: State, name: str) -> Item | None:

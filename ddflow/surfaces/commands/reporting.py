@@ -325,9 +325,9 @@ def _show_handoff(it, item_data: dict) -> None:
             "released",
             "blocked",
             "lapsed",
+            "stranded",
         ):  # holds another agent's words
-            by = (item_data.get("handoff") or {}).get("by", "")
-            line = PV.fence("note", it.id, line, PV.Origin(PV.AGENT, by))
+            line = PV.fence("note", it.id, line, PV.Origin(PV.AGENT, why.get("by", "")))
         print(f"  why {line}")
 
 

@@ -11,11 +11,12 @@ old log renders with whatever events it has.
 | `landed` | its branch merged and `ddflow complete <id>` is owed |
 | `paused` | the pause note (who, when, reason, next step, owed gates and approvals, see pause-note.md) and whether the lease was released and the tree kept |
 | `blocked` | the recorded `item.blocked` reason, or the unmet dependency the plan names |
+| `stranded` | a lane's run ended (`lane.ended`, any class but ok) with the item still open, and the move for that class |
 | `released` | the last lease was given back, by whom and with which note |
 | `ready` | nothing holds it and nothing blocks it |
 
 A running item (live lease), a finished or removed one has no line. `ddflow lanes` uses the same
-function for a stopped lane that left no `lane.ended` record: its remedy leads with the line
+function for a stopped lane that left no `lane.ended` record whose item an agent paused: its remedy (after the mid-gate case) leads with the line
 instead of "last recorded step is ...". No knob and no new MCP tool: the `show` result gains a
 field, the listing cap is `lease.pause_listed_files`.
 

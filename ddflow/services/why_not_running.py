@@ -11,6 +11,7 @@ The kinds, in the order they are judged for an item that is neither done nor rem
 * ``landed``   its branch merged and `complete` is still owed.
 * ``paused``   an agent stepped away (`pause`, `stop`): the pause note, then the release.
 * ``blocked``  an `item.blocked` reason, or an unmet dependency / cycle the plan names.
+* ``stranded`` a lane's run ended (`lane.ended`, any class but ok) with it still open.
 * ``released`` the last lease was given back with no pause note.
 * ``ready``    nothing holds it and nothing blocks it.
 """
@@ -25,6 +26,7 @@ from ..core.events import Event
 from ..core.records.gates import BLOCKED
 from ..core.schedule import plan_blocker
 from . import pause_note as PN
+from .lanes.ended import ends_by_lane_item, move_for
 
 _SHA = 12
 
@@ -37,8 +39,9 @@ def _at(ev: Event) -> str:
     return ev.ts[:16]
 
 
-def _hit(kind: str, line: str, *evidence: str) -> dict[str, Any]:
-    return {"kind": kind, "line": line, "evidence": [e for e in evidence if e]}
+def _hit(kind: str, line: str, *evidence: str, by: str = "") -> dict[str, Any]:
+    """``by`` is whoever wrote the words in ``line`` (the fence origin when it is shown)."""
+    return {"kind": kind, "line": line, "evidence": [e for e in evidence if e], "by": by}
 
 
 def _paused(it, events, item, listed: int) -> dict[str, Any]:
@@ -46,9 +49,13 @@ def _paused(it, events, item, listed: int) -> dict[str, Any]:
     line = PN.line(it.paused, listed=listed)
     gave_back = _last(events, item, "lease.released")
     if gave_back is not None and (pause is None or gave_back.lamport >= pause.lamport):
-        line += "; lease released"
+        who = gave_back.data.get("by") or gave_back.data.get("holder") or gave_back.agent
+        line += f"; lease released by {who} at {_at(gave_back)}"
         line += f", tree kept at {it.worktree}" if it.worktree else ""
-    return _hit("paused", line, pause.id if pause else "", gave_back.id if gave_back else "")
+    return _hit(
+        "paused", line, pause.id if pause else "", gave_back.id if gave_back else "",
+        by=it.paused.get("by", ""),
+    )  # fmt: skip
 
 
 def _lapsed(it, events, item) -> dict[str, Any]:
@@ -58,6 +65,7 @@ def _lapsed(it, events, item) -> dict[str, Any]:
         "lapsed",
         f"lease of {who} lapsed: it went silent without a pause or release",
         ev.id if ev else "",
+        by=who,
     )
 
 
@@ -67,8 +75,23 @@ def _released(events, item) -> dict[str, Any] | None:
         return None
     who = ev.data.get("by") or ev.data.get("holder") or ev.agent
     note = ev.data.get("note") or ev.data.get("reason") or ""
+    line = f"released by {who} at {_at(ev)}" + (f": {note}" if note else "")
+    return _hit("released", line, ev.id, by=ev.agent)
+
+
+def _stranded(events, item) -> dict[str, Any] | None:
+    """A lane's run ended with the item still open (`lane.ended`, any class but a clean ok)."""
+    best: tuple[str, str, dict[str, Any]] | None = None
+    for lane, items in ends_by_lane_item(events).items():
+        got = items.get(item)
+        if got and (best is None or got[0] >= best[0]):
+            best = (got[0], lane, got[1])
+    if best is None or best[2].get("class") in ("ok", None):
+        return None
+    _ts, lane, data = best
+    sentence, _cmd = move_for(str(data["class"]), lane, str(data.get("reset") or ""))
     return _hit(
-        "released", f"released by {who} at {_at(ev)}" + (f": {note}" if note else ""), ev.id
+        "stranded", f"lane {lane} ended ({data['class']}) with it unfinished: {sentence}", by=lane
     )
 
 
@@ -76,7 +99,10 @@ def _blocked(st, cfg, it, events, item, now) -> dict[str, Any] | None:
     if it.state == BLOCKED:
         ev = _last(events, item, "item.blocked")
         return _hit(
-            "blocked", f"blocked: {it.blocked_reason or 'no reason recorded'}", ev.id if ev else ""
+            "blocked",
+            f"blocked: {it.blocked_reason or 'no reason recorded'}",
+            ev.id if ev else "",
+            by=ev.agent if ev else "",
         )
     why = plan_blocker(st, cfg, it, now=now, live=st.active_leases(now, cfg.lease.grace_s))
     if why is None:
@@ -109,6 +135,7 @@ def derive(
         return _paused(it, events, item, cfg.lease.pause_listed_files)
     return (
         _blocked(st, cfg, it, events, item, now)
+        or _stranded(events, item)
         or _released(events, item)
         or _hit("ready", "open: nothing holds it and nothing blocks it")
     )

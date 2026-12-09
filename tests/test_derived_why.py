@@ -118,7 +118,7 @@ def test_a_blocked_item_gives_its_recorded_reason(repo):
     assert w["kind"] == "blocked" and "waiting on a vendor" in w["line"]
 
 
-def test_the_reason_is_unknown_only_when_no_event_explains_it(repo):
+def test_an_unknown_item_has_nothing_to_explain(repo):
     _init(repo)
     st = fold(EventLog(repo).read_all(), strict=False)
     assert W.derive(st, Config.load(repo), [], "nope", now=0.0) is None
@@ -167,3 +167,33 @@ def test_the_ledger_fills_why_for_a_stopped_lane_whose_item_was_paused(repo):
     run_cli(repo, "--agent", AGENT, "pause", "T1", "--note", "review owed")
     st = fold(EventLog(repo).read_all(), strict=False)
     assert "paused by lane-a" in _item_why(st, Config.load(repo), "T1", 4_000_000_000.0)
+
+
+def test_paused_and_released_names_who_released_and_when(repo):
+    _init(repo)
+    _task(repo)
+    _claim(repo)
+    run_cli(repo, "--agent", AGENT, "pause", "T1", "--note", "review owed")
+    w = _why(repo)
+    assert f"lease released by {AGENT} at 20" in w["line"] and "tree kept at" in w["line"]
+    assert w["by"] == AGENT  # the fence origin is the pause note's author
+
+
+def test_a_stranded_lane_is_named_with_its_class_and_the_move(repo):
+    _init(repo)
+    _task(repo)
+    EventLog(repo).append(
+        "lane.ended", "lane-x", {"lane": "lane-x", "item": "T1", "class": "unfinished"}
+    )
+    w = _why(repo)
+    assert w["kind"] == "stranded" and "lane-x" in w["line"] and "unfinished" in w["line"]
+    assert w["by"] == "lane-x"
+
+
+def test_a_released_why_is_attributed_to_the_releaser(repo):
+    _init(repo)
+    _task(repo)
+    _claim(repo)
+    run_cli(repo, "--agent", AGENT, "release", "T1", "--note", "wrong item")
+    w = _why(repo)
+    assert w["kind"] == "released" and w["by"] == AGENT
