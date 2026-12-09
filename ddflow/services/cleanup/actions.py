@@ -12,6 +12,7 @@ import contextlib
 import sys
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 from ...config import Config
@@ -19,7 +20,9 @@ from ...core.model import fold
 from ...infra import fsio
 from ...infra import worktree as W
 from ...infra.log import EventLog
+from .. import changes as CH
 from .. import ci as CI
+from .. import red_proof as RP
 from ..leaseclock import localize
 from ..pins import pin_files
 from .model import Disposal, Plan, TreeState, _Protected
@@ -121,6 +124,61 @@ def _remove_planned(repo: Path, cfg: Config, log: EventLog, t: TreeState, base: 
     ]
 
 
+_LOG_PATHS = (".ddflow/events/", ".ddflow/blobs/")
+
+
+def _merge_planned(
+    repo: Path, cfg: Config, log: EventLog, t: TreeState, base: str, done: list[str]
+) -> bool:
+    """Apply `[merge].when_main_red` against ``base`` before landing ``t``; return whether it merged."""
+    item_id = t.item or t.name
+    st = fold(log.read_all(), strict=False)
+    source_sha = W.rev(repo, t.branch)
+    got = RP.judge(repo, cfg, st, item_id, branch=base, source_sha=source_sha)
+    if got.refusal:
+        t.action, t.kind, t.done = "", "red", got.refusal
+        done.append(f"kept {t.name}: {got.refusal}")
+        return False
+    if got.evidence:
+        done.append(got.evidence)
+    wt = W.Worktree(item=item_id, path=Path(t.path), branch=t.branch, base=base)
+    if got.proof is not None:
+        target_sha = W.rev(repo, base)
+        moved = (
+            CH.changed_paths(
+                repo, got.proof.target_sha, tip=target_sha, include=("committed",), fork=False
+            )
+            if target_sha
+            else None
+        )
+        if moved is None or not all(p.startswith(_LOG_PATHS) for p in moved):
+            reason = (
+                f"cannot merge {item_id}: {base} moved during the standalone run, so what "
+                "would land is not what was run; run `ddflow cleanup --apply` again "
+                "([merge].when_main_red = promiscuous)"
+            )
+            t.action, t.kind, t.done = "", "red", reason
+            done.append(f"kept {t.name}: {reason}")
+            return False
+        r = W.merge(
+            repo,
+            cfg,
+            replace(wt, branch=got.proof.source_sha),
+            message=f"merge {t.item or t.branch} (cleanup)",
+            base_sha=target_sha,
+        )
+    else:
+        r = W.merge(repo, cfg, wt, message=f"merge {t.item or t.branch} (cleanup)")
+    done.append(
+        f"{'merged' if r.ok else 'FAILED to merge'} {t.branch}"
+        + ("" if r.ok else f": {(r.err or r.out).splitlines()[0][:120]}")
+    )
+    if not r.ok:
+        return False
+    t.action, t.ahead = "remove", 0  # merged: nothing is ahead of the base any more
+    return True
+
+
 def apply(repo: Path, cfg: Config, plan: Plan, log: EventLog) -> list[str]:
     """Perform only the safe actions. Dirty trees are never touched, whatever is set.
 
@@ -162,15 +220,8 @@ def apply(repo: Path, cfg: Config, plan: Plan, log: EventLog) -> list[str]:
             with unless_claimed() as guard:
                 if kept(t, guard):
                     continue
-            wt = W.Worktree(item=t.item or t.name, path=Path(t.path), branch=t.branch, base=base)
-            r = W.merge(repo, cfg, wt, message=f"merge {t.item or t.branch} (cleanup)")
-            done.append(
-                f"{'merged' if r.ok else 'FAILED to merge'} {t.branch}"
-                + ("" if r.ok else f": {(r.err or r.out).splitlines()[0][:120]}")
-            )
-            if not r.ok:
+            if not _merge_planned(repo, cfg, log, t, base, done):
                 continue
-            t.action, t.ahead = "remove", 0  # merged: nothing is ahead of the base any more
         if t.action == "remove":
             done.extend(_remove_planned(repo, cfg, log, t, base))
     for t in plan.stale_branches:

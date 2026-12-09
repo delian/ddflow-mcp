@@ -46,7 +46,7 @@ from ...services.guidance.kinds import unreconciled_with
 from ...views import markdown as render_md
 from .. import resume_lanes as RL
 from .._base import _load, events_of
-from ..reporting import new_reports
+from ..reporting.records import _planning_estimate_block, new_reports
 from ..reporting.waitcycles import wait_findings, wait_report
 from ..schedule_tick import lazy as _schedule_tick
 from .heartbeat import _waiters
@@ -519,6 +519,7 @@ def brief(
     contest_text = _contest_block(repo, cfg, log, st)
     paused_text = _paused_block(st, cfg, item, log.agent_id)
     lanes_text = RL.brief_block(repo, log, cfg, st, p, recovery, (item_arg, held_ids), dry_run)
+    reports_block += _planning_estimate_block(st.items.get(item), cfg)
     prepended = (
         inbox_text
         + paused_text

@@ -485,7 +485,7 @@ def test_spawn_run_starts_the_masters_cursor_before_its_lane_can_start(repo, mon
 
     monkeypatch.setattr(SRUN, "job_detach", fake_detach)
     monkeypatch.setattr(SRUN, "launch_brief", lambda *a, **k: "")
-    t = NS(name="kl", digest=lambda: "d", budget_usd=1.0, route="r")
+    t = NS(name="kl", harness="claude", digest=lambda: "d", budget_usd=1.0, route="r")
     monkeypatch.setattr(
         SRUN, "claim", lambda *a, **k: NS(exit=0, data={"holder": "kl-x", "worktree": "/w"})
     )

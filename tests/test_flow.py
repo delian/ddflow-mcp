@@ -22,11 +22,14 @@ from helpers import flow_config as _cfg
 from helpers import git as _git
 from helpers import state_as_reader as _state
 
+from ddflow.api import ci as CA
 from ddflow.config import Config
 from ddflow.core import flow as F
 from ddflow.core.model import REVIEW, Item, State
 from ddflow.infra import forge as FG
 from ddflow.infra import worktree as W
+from ddflow.infra.log import EventLog
+from ddflow.services import ci as CI
 
 AUTHOR = "claude-opus-5"
 
@@ -218,6 +221,35 @@ def test_gitflow_hotfix_lands_on_main_AND_develop_without_a_checkout(gitflow):
     assert "back-merged into develop" in err
 
 
+@pytest.mark.parametrize(
+    ("failed_base", "bugfix_tag", "back_merge"),
+    [("main", "bugfix", True), ("develop", "hotfix", False)],
+)
+def test_gitflow_generated_fix_uses_failed_base_and_back_merges_production(
+    gitflow: Path, failed_base: str, bugfix_tag: str, back_merge: bool
+) -> None:
+    repo = gitflow
+    assert run_cli(repo, "config", "worktree.base_ref", failed_base)[0] == 0
+    assert run_cli(repo, "config", "flow.bugfix_tags", json.dumps([bugfix_tag]))[0] == 0
+    failure = CI.Result(
+        "failed", [CI.Check("fixture check", False)], sha=_git(repo, "rev-parse", failed_base)
+    )
+    _, fix_tasks = CA.file_failures(repo, failure, stage="merge")
+    [fix] = fix_tasks.values()
+
+    code, out, err = run_cli(repo, "--json", "claim", fix)
+
+    assert code == 0, err
+    claimed = json.loads(out)
+    assert claimed["base"] == failed_base
+    _commit(Path(claimed["worktree"]), "redfix.py", "fixed\n", "fix: red branch")
+    code, _, err = run_cli(repo, "merge", fix)
+    assert code == 0, err
+    assert _git(repo, "show", "develop:redfix.py") == "fixed"
+    assert W.git(repo, "cat-file", "-e", "main:redfix.py").ok == back_merge
+    assert ("back-merged into develop" in err) == back_merge
+
+
 def test_merge_into_a_branch_checked_out_elsewhere_is_refused(repo):
     cfg = Config()
     _git(repo, "branch", "other")
@@ -345,9 +377,19 @@ def test_merge_in_pr_mode_opens_a_request_and_frees_the_agent(pr_repo):
     assert "T1" not in out, "a tree parked for review is not a crash to salvage"
 
 
+def _assert_chain_end_after_completion(repo: Path, item: str) -> None:
+    events = EventLog(repo).read_all()
+    completed = next(e for e in events if e.kind == "item.completed" and e.subject == item)
+    ends = [e for e in events if e.kind == "lane.chain.ended" and e.subject == "delivery"]
+    assert len(ends) == 1 and ends[0].data["item"] == item
+    assert ends[0].lamport == completed.lamport + 1
+
+
 def test_an_approved_green_request_is_merged_and_the_item_completes(pr_repo):
     repo, forge, remote = pr_repo
     _work(repo, "T1", "a.py", "a\n")
+    code, out, err = run_cli(repo, "lanes", "assign", "delivery", "--items", "T1")
+    assert code == 0, out + err
     run_cli(repo, "merge", "T1", "--model", AUTHOR)
     code, out, err = run_cli(repo, "--json", "pr", "sync")
     assert code == 0, err
@@ -364,6 +406,7 @@ def test_an_approved_green_request_is_merged_and_the_item_completes(pr_repo):
     it = _state(repo).items["T1"]
     assert it.state == "done"
     assert it.gates["merge"].evidence["pr"].endswith("/pull/1")
+    _assert_chain_end_after_completion(repo, "T1")
     merge_call = forge.calls("pr", "merge")[0]
     assert "--match-head-commit" in merge_call, "must pin the approved head"
     assert (
@@ -423,6 +466,7 @@ def test_requested_changes_come_back_as_work_with_the_review_attached(pr_repo):
     assert code == 0, err
     assert Path(json.loads(out)["worktree"]) == tree, "must resume the same tree"
     _commit(tree, "a.py", "renamed\n", "fix: review")
+    pass_pipeline(repo, "T1", omit=("merge",))  # the fix is a new head: the gates run on it again
     code, out, err = run_cli(repo, "--json", "merge", "T1", "--model", AUTHOR)
     assert code == 0, err
     assert len(forge.st["prs"]) == 1, "a re-push must update the request, not open another"
@@ -451,6 +495,42 @@ def test_an_incomplete_pipeline_opens_no_request(pr_repo):
     assert code == 3 and "could not complete even once merged" in err
     assert forge.st["prs"] == [] and not forge.calls("pr", "create")
     assert _state(repo).items["T1"].state != REVIEW
+
+
+def test_a_fix_task_with_an_open_bug_opens_its_request_and_leaves_the_bug_open(pr_repo):
+    """The bug stays open until the fix lands, and the request is what lands it: an open
+    bug must not stop the request from opening (B-pr-generated-fix-closure-cycle). Closure
+    after landing is the completion's open-bug blocker, untouched here."""
+    repo, forge, _ = pr_repo
+    code, out, err = run_cli(
+        repo,
+        "--json",
+        "bug",
+        "found",
+        "--id",
+        "BPR1",
+        "--summary",
+        "pr fixture bug",
+        "--globs",
+        "a.py",
+    )
+    assert code == 0, err
+    fix = json.loads(out)["fix_task"]
+    _work(repo, fix, "a.py", "a\n")
+    code, _out, err = run_cli(repo, "merge", fix, "--model", AUTHOR)
+    assert code == 0, err
+    assert forge.st["prs"], "the request must open"
+    assert _state(repo).items[fix].state == REVIEW
+    assert _state(repo).bugs["BPR1"].open, "closure waits for the landing"
+    # the completion still refuses without the regression test: closure stays required
+    code, out, err = run_cli(repo, "complete", fix, "--check")
+    assert code == 1 and "fixes open bug(s) BPR1" in out + err, out + err
+    # and once the request actually lands, the sync does not complete it past the open bug
+    forge.approve(1)
+    run_cli(repo, "pr", "sync")
+    assert forge.calls("pr", "merge"), "the request lands"
+    assert _state(repo).items[fix].state != "done"
+    assert _state(repo).bugs["BPR1"].open
 
 
 def test_an_unreachable_forge_is_exit_2_and_changes_nothing(pr_repo):
@@ -517,3 +597,27 @@ def gitflow_pr(pr_repo):
     with (repo / ".ddflow" / "config.toml").open("a") as fh:
         fh.write('model = "gitflow"\n')
     return repo, forge, remote
+
+
+def test_gitflow_generated_production_fix_opens_back_merge_request(gitflow_pr) -> None:
+    repo, forge, _remote = gitflow_pr
+    failure = CI.Result(
+        "failed", [CI.Check("fixture check", False)], sha=_git(repo, "rev-parse", "main")
+    )
+    filed, fix_tasks = CA.file_failures(repo, failure, stage="merge")
+    [bug] = filed
+    [fix] = fix_tasks.values()
+    _work(repo, fix, "redfix.py", "fixed\n")
+    code, _, err = run_cli(repo, "bug", "invalid", bug, "--reason", "fixture-only failure")
+    assert code == 0, err
+
+    code, _, err = run_cli(repo, "merge", fix, "--model", AUTHOR)
+
+    assert code == 0, err
+    assert forge.pr(1)["base"] == "main"
+    forge.approve(1)
+    forge.edit(1, checks=[{"status": "COMPLETED", "conclusion": "SUCCESS"}])
+    code, _, err = run_cli(repo, "pr", "sync")
+    assert code == 0, err
+    back_merge = forge.pr(2)
+    assert (back_merge["head"], back_merge["base"]) == ("main", "develop")

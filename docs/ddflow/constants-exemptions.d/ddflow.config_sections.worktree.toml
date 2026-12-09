@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/config_sections/worktree.py:MAX_WAIT_S" = 'the validation ceiling of worktree.removal_wait_s (a day): a structural bound that keeps a configured wait finite, not a workload setting'

@@ -77,3 +77,36 @@ globs is compared.
 It does not start a lane, assign an item to a lane or record a lane assignment: the ledger is
 `AD-lane-chain-ledger`, the successor naming `AD-chain-continue`, the per-lane token estimate
 `AD-refill-budget`. It does not replace `co_location_hints`, which stays as the ready-only hint.
+
+## Record an assignment
+
+A controller can record the ordered work for a lane after deciding which lane will perform it.
+Use either CLI route with the same lane and item order.
+
+```text
+ddflow lanes assign delivery --items T1,T2 --handle native-id
+ddflow session assign delivery --items T1,T2 --handle native-id
+```
+
+Over MCP, call `ddflow_session` with `action="assign"`, `lane="delivery"`,
+`text="T1,T2"`, and optionally `handle="native-id"`. Use a handle from the harness
+that launched the lane. The committed log applies its redaction rules before the handle can
+appear in `ddflow lanes --json`.
+
+The lane row carries `controller`, `handle`, `chain`, a zero-based `cursor`, and
+`next_item`. Local and pull request completion move the cursor and record `lane.chain.advanced` or
+`lane.chain.ended` in the same write. Once all items are complete, the cursor equals the
+chain length and `next_item` is empty. If the next item is removed or abandoned, the
+assignment ends with the cursor unchanged and no successor. This includes batch changes,
+renames, and automatic removal of a settled follow-up. Reopening an earlier item returns
+an active chain's cursor to that item. An ended assignment retains its historical cursor,
+and the controller can assign a new chain. Repeating the same active assignment is
+idempotent, including when the log masks its handle.
+The assignment limit is `lanes.chain_max_items`. The ordinary lease and dependency checks
+continue to govern each claim.
+
+`lanes.chain_ledger` defaults to true. Set `chain_ledger = false` under `[lanes]` in the
+project config, run `ddflow config lanes.chain_ledger false`, or call `ddflow_configure`
+with `set="lanes.chain_ledger"` and `value="false"`. You can also ask the control session to
+turn off the lane chain ledger. Disabling the ledger hides the assignment fields and pauses
+writing assignment and cursor records. Existing records remain in the event history.

@@ -8,21 +8,34 @@ import os
 import time
 from pathlib import Path
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
 from ..core.globs import match
 from ..infra import worktree as W
 from ..services import ci as CI
 from ..services import ci_marker as CM
+from ..services import deferred as D
+from ..services import mainwatch as MW
 from ..services.ci import admission as AD
+from ..services.ci import deferred_run as DR
 from ..services.ci import failed_first as FF
+from ..services.ci import member_probe as MP
 from ..services.ci import outlog as OL
+from ..services.ci.scratch import merge_tree
 from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
+from ..services.gates import runner as GR
+from ..services.gates import suite_shape as SS
+from ..services.gates.deferred_outcome import awaits_deferred_run
+from ..services.gates.defs import GateDef
 from ..services.gates.handrecord import CI_RUN
+from ..services.red_proof_exec import _ignores_paths
 from ..services.schedule import record_count_cadence
 from ._base import _load
+from ._dedupe import Answer
 from .ci import lease_tick, status
 from .gates import Evidence, record
+from .knowledge import bug_found
 
 #: Set by `gate run` in the environment of the command it runs: the gate that will record
 #: the outcome itself, so a nested `ddflow ci run` must not record it a second time.
@@ -193,6 +206,17 @@ def _auto_fix_ruff(repo: Path, cfg, st, item: str, res: CI.Result, data: dict) -
         data["corrections"] = {"ruff": ruff, **ready}
 
 
+def _marker_lines(data: dict, res, cfg=None) -> None:
+    """The scope, run and details lines a ci gate reads from the printed output."""
+    if res.scope:
+        data["scope_line"] = CM.marker_line(res.scope)
+    if res.run:
+        data["run_line"] = CM.run_line(res.run)
+    cap = cfg.ci.details_max_chars if cfg is not None else CM.DETAILS_MAX_CHARS
+    if line := CM.details_line((res.failures or {}).get("failed_details"), cap):
+        data["details_line"] = line
+
+
 def _keep_failing_ids(repo: Path, res) -> dict:
     """The evidence caps the list of failing tests; the whole one is kept aside (read by
     `gate_baseline` to measure a red ci against the base), with a note when it cannot be."""
@@ -323,20 +347,24 @@ def run(
         ref, why = _item_ref(repo, st.items[ref])
         if why:
             return O.nothing("ci.run", why, status="unavailable")
-    res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full,
-                   klass=_suite_class(st, item))  # fmt: skip
+    in_ci_gate = os.environ.get(IN_GATE_ENV) == "ci"
+    try:
+        res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full,
+                       klass=_suite_class(st, item))  # fmt: skip
+    except KeyboardInterrupt:
+        if not in_ci_gate:
+            raise
+        # A nested CI run can report its own interruption. An arbitrary shell exit 130
+        # cannot prove that any signal was delivered.
+        return O.nothing("ci.run", "CI was interrupted before a verdict", status="unavailable")
     if res.output:  # the printed and recorded tail is `[ci].tail_chars` long
         res.output_tail = OL.tail_of(res.output, cfg)
     data = res.as_data()
     if kept := _keep_output(repo, cfg, res, item, log_to):
         data["output_log"] = kept
     data.update(_keep_failing_ids(repo, res))
-    in_ci_gate = os.environ.get(IN_GATE_ENV) == "ci"
     _note_unmeasured_baseline(item, data, res.checks, in_ci_gate=in_ci_gate)
-    if res.scope:
-        data["scope_line"] = CM.marker_line(res.scope)
-    if res.run:
-        data["run_line"] = CM.run_line(res.run)
+    _marker_lines(data, res, cfg)
     _auto_fix_ruff(repo, cfg, st, item, res, data)
     if _should_record_item_gate(item, command, in_ci_gate, full, record_full):
         why = _record_gate(repo, item, res, agent, called_from, data)
@@ -402,6 +430,222 @@ def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:
     )
 
 
+def record_deferred_outcome(
+    repo: Path, item: str, state: str, verdict, agent: str = "", sha: str = ""
+) -> None:
+    """Record what the scheduled run settled for ``item``: its `ci` gate becomes passed or failed
+    (it was a deferred partial), on evidence only a ddflow run can write (`ran_by`). An item still
+    awaiting keeps its partial. ``sha`` is the landing the run settled (its request's), stamped
+    into the scope so a re-landing is never read as settled by a run of the earlier one."""
+    if state not in (D.PASSED, D.FAILED):
+        return
+    note = f"deferred whole-suite run: {verdict.why or state}"
+    if state == D.FAILED and verdict.failing:
+        note += f"; failing: {', '.join(verdict.failing[:8])}"
+    gates = ["ci"]
+    held = _load(repo, agent)[2].items.get(item)
+    if held is not None and awaits_deferred_run(held, "unit_tests"):
+        gates.append("unit_tests")  # the gate that left its whole suite to this run too
+    for gate in gates:
+        record(
+            repo,
+            item,
+            gate,
+            outcome=state,
+            reason="" if state == D.PASSED else note,
+            evidence=Evidence(
+                note=note,
+                ran_by=CI_RUN,
+                ci_scope={
+                    "scope": "deferred-run",
+                    "covered": True,
+                    **({"sha": sha} if sha else {}),
+                },
+                exit_code=0 if state == D.PASSED else 1,
+            ),
+            agent=agent,
+        )
+
+
+def _record_unavailable(log, result) -> None:
+    """Record why a deferred run could not tell (a `ci.result` of stage ``deferred``, status
+    ``unavailable``, never a main-red record): without it the reason lived in one process's output."""
+    try:
+        log.append(
+            "ci.result",
+            "ci",
+            {
+                "stage": "deferred",
+                "status": "unavailable",
+                "ok": False,
+                "checks": [
+                    {"id": "deferred_full", "ok": False, "detail": (result.why or "")[:300]}
+                ],
+            },
+        )
+    except (OSError, ValueError):  # a record is a convenience; the run's verdict is the act
+        return
+
+
+def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
+    """The `ddflow_ci` action `deferred`: the merges awaiting the scheduled whole-suite run and,
+    with ``run`` (or when one is due), the run itself (CI-main-deferred-full). The suite is the
+    project's own unit_tests command, read through the `[test_runner]` adapter."""
+    _log, cfg, _st = _load(repo, agent)
+    store = DR.store_for(repo)
+    now = CLOCK.wall()
+    interval, wait = cfg.ci.full_suite_interval_s, cfg.ci.full_suite_max_wait_s
+    try:
+        DR.rebuild_if_on(cfg, store, _st.items, now=now)  # the gates are the record
+        pending = store.requests()
+    except (OSError, ValueError) as err:  # could not run, not "nothing awaits": exit 2
+        return O.nothing(
+            "ci.deferred",
+            f"the deferred-run store cannot be read now ({err})",
+            enabled=interval > 0,
+        )
+    info = {
+        "enabled": interval > 0,
+        "pending": [r.item for r in pending],
+        "line": DR.awaiting_line(pending, now=now, max_wait_s=wait),
+        "interval_s": interval,
+        "max_wait_s": wait,
+    }
+    if not run and not pending:
+        return O.ok("ci.deferred", ran=False, why="no merge awaits a full run", **info)
+    suite = DR.suite_of(repo, cfg)
+    command, gdef, runner = suite.command, suite.gate, suite.runner
+    head = W.rev(repo, MW.base_branch(repo, cfg))
+    is_ancestor = lambda sha: W.git(repo, "merge-base", "--is-ancestor", sha, head).ok  # noqa: E731
+    if not command or not head:
+        return O.nothing("ci.deferred", "no unit_tests command or no base branch to test", **info)
+    if not SS._runs_whole_suite(gdef):  # a narrowed command would settle merges on a partial run
+        return O.nothing(
+            "ci.deferred", "the unit_tests command is narrowed, not a whole suite", **info
+        )
+    outputs: list[str] = []
+
+    def execute(cmd: str, env):
+        with merge_tree(repo, head, "") as (tree, why):
+            if tree is None:
+                return "unavailable", {"reason": str(why)}, ""
+            gate = GateDef(
+                id="deferred_full", command=cmd, env=dict(env), timeout_s=DR.budget_s(cfg)
+            )
+            if runner is not None and _ignores_paths(gate, tree, runner):
+                # the head's config leaves tests out: a pass would settle merges on a partial run
+                return "unavailable", {"reason": "the test config of the head ignores tests"}, ""
+            outcome, ev = GR.run_command_gate(
+                gate,
+                tree,
+                cfg=cfg,
+                keep_output=lambda out: outputs.append(out) or "",
+            )
+            return outcome, ev, "".join(outputs)
+
+    def search(failing):
+        oldest = D.covered(pending, is_ancestor)
+        base = W.rev(repo, f"{oldest[0].sha}^") if oldest else ""
+        member = MP.command_runner(command, cfg, timeout_s=0)
+        cap = cfg.ci.full_suite_probe_max
+        if not base or cap <= 0:
+            return MP.Culprit(MP.UNAVAILABLE, "no search (cap 0 or no base)", suspects=())
+        return D.default_search(repo, base, oldest, cap, member)(failing)
+
+    landed = {r.item: r.sha for r in pending}  # each covered request's own landing
+
+    def record_item(item: str, state: str, verdict) -> None:
+        record_deferred_outcome(repo, item, state, verdict, agent, landed.get(item, ""))
+
+    def file_bug(plan: D.BugPlan) -> None:
+        bug_found(
+            repo,
+            id="",
+            title=plan.title,
+            summary=f"{plan.title}. Failing ids: {', '.join(plan.ids)}",
+            severity="high",
+            answer=Answer(relation="new"),
+            agent=agent,
+            item=plan.suspects[0] if len(plan.suspects) == 1 else "",
+            evidence="deferred whole-suite run (CI-main-deferred-full)",
+        )
+
+    result = DR.tick(
+        now=now,
+        store=store,
+        interval_s=interval,
+        max_wait_s=wait,
+        idle=DR.suite_idle(cfg),
+        command=command,
+        env=suite.env,
+        runner=runner,
+        is_ancestor=is_ancestor,
+        execute=execute,
+        search=search,
+        record=record_item,
+        file_bug=file_bug,
+        bug_cap=cfg.ci.full_suite_bug_max,
+        force=run,
+    )
+    state = result.verdict.state if result.verdict else ""
+    after = store.requests()  # what still awaits a run now, not before this one
+    info = {
+        **info,
+        "pending": [r.item for r in after],
+        "line": DR.awaiting_line(after, now=now, max_wait_s=wait),
+    }
+    data = {
+        "ran": result.ran,
+        "state": state,
+        "why": result.why,
+        "covered": list(result.covered),
+        "items": dict(result.verdict.items) if result.verdict else {},
+        "bugs": [b.title for b in result.bugs],
+        **info,
+    }
+    if state == D.UNAVAILABLE:
+        _record_unavailable(_log, result)  # the reason survives the run
+    # Exit codes mean what they say: a run that failed is 1, one that could not tell is 2.
+    if state == D.FAILED:
+        return O.failed("ci.deferred", result.why or "the deferred whole-suite run failed", **data)
+    if state == D.UNAVAILABLE:
+        return O.nothing("ci.deferred", result.why or "the deferred run was unavailable", **data)
+    return O.ok("ci.deferred", **data)
+
+
+def _read_action(
+    repo: Path,
+    action: str,
+    *,
+    ref: str,
+    base: str,
+    command: str,
+    full: bool,
+    timeout_s: int | None,
+    agent: str,
+    called_from: Path | None,
+) -> O.Outcome | None:
+    """The `ddflow_ci` actions that do not run the checks (None: not one of them)."""
+    stray = bool(base or command or timeout_s is not None)
+    if action == "failed-first":
+        if stray or full:
+            return O.refused("ci", "base, command, full and timeout are for action=run")
+        return failed_first(repo, ref=ref, agent=agent)
+    if action == "log":
+        if stray or full:
+            return O.refused("ci", "base, command, full and timeout are for action=run")
+        return output_logs(repo, ref=ref, agent=agent, where=called_from)
+    if action == "deferred":
+        if stray or ref:
+            return O.refused("ci", "base, command, ref and timeout are for action=run")
+        return deferred(repo, run=full, agent=agent)
+    if action == "status":
+        if stray or ref not in ("", "HEAD"):
+            return O.refused("ci", "ref, base, command and timeout are for action=run")
+        return status(repo, agent=agent)
+    return None
+
+
 def ci_tool(
     repo: Path,
     *,
@@ -414,7 +658,7 @@ def ci_tool(
     full: bool = False,
     timeout_s: int | None = None,
 ) -> O.Outcome:
-    """The `ddflow_ci` tool: action run | status | failed-first | log. ``ref`` empty is no ref (the held item's
+    """The `ddflow_ci` tool: action run | status | failed-first | log | deferred. ``ref`` empty is no ref (the held item's
     branch, Be81c39acb8); a ref named, `HEAD` included, is taken at its word (B8f41346d9f)."""
     if action == "run":
         explicit_ref = bool(ref)
@@ -431,16 +675,12 @@ def ci_tool(
             timeout_s=timeout_s,
             record_full=explicit_ref,
         )
-    if action == "failed-first":
-        if base or command or full or timeout_s is not None:
-            return O.refused("ci", "base, command, full and timeout are for action=run")
-        return failed_first(repo, ref=ref, agent=agent)
-    if action == "log":
-        if base or command or full or timeout_s is not None:
-            return O.refused("ci", "base, command, full and timeout are for action=run")
-        return output_logs(repo, ref=ref, agent=agent, where=called_from)
-    if action == "status":
-        if base or command or ref not in ("", "HEAD") or timeout_s is not None:
-            return O.refused("ci", "ref, base, command and timeout are for action=run")
-        return status(repo, agent=agent)
-    return O.refused("ci", f"unknown action {action!r}: run | status | failed-first | log")
+    got = _read_action(
+        repo, action, ref=ref, base=base, command=command, full=full, timeout_s=timeout_s,
+        agent=agent, called_from=called_from,
+    )  # fmt: skip
+    if got is not None:
+        return got
+    return O.refused(
+        "ci", f"unknown action {action!r}: run | status | failed-first | log | deferred"
+    )
