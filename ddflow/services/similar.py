@@ -289,7 +289,7 @@ def _related_only(c: Candidate, kind: str, dd) -> bool:
     (B50cd07e49a): both describe that work. ``[dedupe].research_task_asks`` restores the
     ask for all of these; identical text still asks.
     """
-    if dd.research_task_asks or "identical" in c.flags:
+    if "identical" in c.flags:
         return False
     if (
         getattr(dd, "task_names_bug_related", True)
@@ -298,6 +298,8 @@ def _related_only(c: Candidate, kind: str, dd) -> bool:
         and "named" in c.flags
     ):
         return True
+    if dd.research_task_asks:
+        return False
     if _note_vs_work(kind, c.kind):
         return True
     return kind in _ABOUT_WORK and c.kind == "bug" and "same_item" in c.flags

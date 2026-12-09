@@ -254,6 +254,19 @@ def test_named_identical_bug_against_its_task_is_related(repo):
         agent="a",
     )
     assert out.exit == 0, out.reason
+    assert out.data["related"] == "B-feature", out.data
+
+
+def test_task_names_bug_related_holds_with_research_task_asks(repo, monkeypatch):
+    """The named-bug exemption is independent of [dedupe].research_task_asks."""
+    monkeypatch.setenv("DDFLOW_DEDUPE_RESEARCH_TASK_ASKS", "true")
+    summary = "the export drops duplicate sprint velocity rows"
+    assert A.bug_found(repo, id="B-feature", summary=summary, no_task=True, agent="seed").exit == 0
+    out = A.task_add(
+        repo, "T-feature", title="Fix the sprint velocity export", body="Fix B-feature: " + summary, agent="a"
+    )
+    assert out.exit == 0, out.reason
+    assert out.data["related"] == "B-feature", out.data
 
 
 def test_same_item_unquoted_bug_candidate_does_not_refuse(repo):
