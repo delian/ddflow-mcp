@@ -33,6 +33,7 @@ from ..infra import git as G
 from ..infra import paths as _paths
 from ..infra import proc as P
 from ..infra.container import in_container
+from ..infra.worktree import list_worktrees
 from . import tmproot
 
 #: The distribution name on the index, and what `uvx` resolves.
@@ -471,14 +472,12 @@ def in_checkout_family(start: Path, primary: Path, tmp_root: Path | None = None)
             # any linked worktree of the checkout. Otherwise `/tmp`, the project root,
             # or a directory containing `.ddflow/worktrees/*` could excuse a real lane.
             try:
-                from ..infra.worktree import list_worktrees
-
                 lanes = [
                     Path(entry["worktree"]).resolve()
                     for entry in list_worktrees(want)
                     if entry.get("worktree")
                 ]
-            except Exception:
+            except (OSError, ValueError, RuntimeError):
                 lanes = None  # lanes cannot be listed: refuse on the doubt, no custom root excuse
             if (
                 lanes is not None

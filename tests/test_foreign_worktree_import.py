@@ -602,12 +602,10 @@ def test_a_custom_root_equal_to_the_checkout_or_with_unlistable_worktrees_excuse
     sub.mkdir(exist_ok=True)
     assert I.in_checkout_family(sub, primary, primary) is True
 
-    import ddflow.infra.worktree as W
-
     def boom(*_a, **_k):
         raise RuntimeError("git unavailable")
 
-    monkeypatch.setattr(W, "list_worktrees", boom)
+    monkeypatch.setattr(I, "list_worktrees", boom)
     root = primary / ".ddflow" / "lanes"
     lane = root / "lane1"
     lane.mkdir(parents=True)
