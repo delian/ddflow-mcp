@@ -368,3 +368,17 @@ def test_qualified_receipt_fallback_needs_verified_provenance():
         "roborev": {"verified": True, "agent": "unknown-agent"},
     }
     assert not _independent_receipt(evidence["model"], evidence, cfg)[0]
+
+
+def test_qualified_receipt_fallback_ignores_an_unverified_receipt_family():
+    """An unverified roborev receipt carrying a family never proves independence."""
+    cfg = Config()
+    cfg.agent.families = {
+        "private-model": "independent-family",
+        "claude-author": "writing-family",
+    }
+    evidence = {
+        "model": "public-provider.invalid/[REDACTED:name]",
+        "roborev": {"verified": False, "agent": "unknown-agent", "family": "independent-family"},
+    }
+    assert not _independent_receipt(evidence["model"], evidence, cfg)[0]
