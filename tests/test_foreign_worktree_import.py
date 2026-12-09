@@ -601,6 +601,7 @@ def test_a_custom_root_equal_to_the_checkout_or_with_unlistable_worktrees_excuse
     sub = primary / "sub"
     sub.mkdir(exist_ok=True)
     assert I.in_checkout_family(sub, primary, primary) is True
+    assert I.in_checkout_family(primary, primary, primary) is True  # the root itself
 
     def boom(*_a, **_k):
         raise RuntimeError("git unavailable")
