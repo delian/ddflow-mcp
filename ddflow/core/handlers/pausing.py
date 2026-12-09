@@ -25,6 +25,8 @@ def h_paused(st: State, ev: Event) -> None:
         "worktree": d.get("worktree", ""),
         "uncommitted": d.get("uncommitted", 0),
         "not_committed": d.get("not_committed", ""),
+        "next": d.get("next", ""),
+        "owed": list(d.get("owed") or []),
     }
     if it.lease is not None:
         it.lease.started = True
