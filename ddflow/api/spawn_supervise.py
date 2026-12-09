@@ -187,7 +187,7 @@ def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) ->
         REG.update(
             repo,
             lane,
-            detail=f"unfinished: it asked for confirmation; the re-offer was refused ({why}): spawn resume {lane} --task <answer>",
+            detail=f"unfinished: it asked for confirmation ({RO.excerpt(RO.last_text(events))!r}); the re-offer was refused ({why}): spawn resume {lane} --task <answer>",
         )
 
 

@@ -131,6 +131,7 @@ def test_a_refused_resume_leaves_the_ask_visible(monkeypatch, tmp_path):
         [_ev("settled", text=ASKED)],
         2,
     )
+    assert "Please confirm" in seen["detail"]
     assert "refused (max_resumes)" in seen["detail"] and "spawn resume l --task" in seen["detail"]
 
 
@@ -194,4 +195,14 @@ def test_a_resume_result_without_an_exit_is_a_failure(monkeypatch, tmp_path):
         [_ev("settled", text=ASKED)],
         2,
     )
-    assert "refused" in seen["detail"]
+    assert "refused" in seen["detail"] and "Please confirm" in seen["detail"]
+
+
+def test_a_negator_in_an_earlier_clause_does_not_hide_a_live_ask():
+    for t in (
+        "No blockers remain \u2014 I need your confirmation to proceed.",
+        "The base is not synced and I need your approval to merge.",
+        "The worktree is not clean but I need your approval to merge.",
+        "Waiting on your approval to merge.",
+    ):
+        assert RO.asks_confirmation(t), t

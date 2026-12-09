@@ -36,7 +36,7 @@ _STRONG = re.compile(
     re.IGNORECASE,
 )
 _WEAK = re.compile(
-    r"\bwait(?:ing)? for (?:your )?(?:confirmation|approval|permission)\b"
+    r"\bwait(?:ing)? (?:for|on) (?:your )?(?:confirmation|approval|permission)\b"
     r"|(?:^|[.;!]\s+|\byou )confirm (?:this|that|whether)\b"
     r"|\b(?:need|require)s?\s+(?:your\s+)?(?:confirmation|approval|permission|authori[sz]ation)\b"
     r"|\b(?:confirmation|approval|permission|authori[sz]ation)\s+(?:is\s+)?(?:required|needed)\b",
@@ -45,6 +45,8 @@ _WEAK = re.compile(
 _NEGATED = re.compile(r"\b(?:no|not|never|without)\b|n't", re.IGNORECASE)
 #: How far before a weak match a negator still negates it ("no longer need", "No further approval").
 _NEG_REACH = 30
+#: Where one clause ends and the next begins (a negator belongs to its own clause only).
+_CLAUSE = re.compile(r"[,;:()\u2014\u2013]|\s-\s|\b(?:and|but|so|because|however)\b", re.IGNORECASE)
 _SENTENCE = re.compile(r"(?<=[.;!?])\s+|\n+")
 
 
@@ -55,7 +57,7 @@ _TAIL = 2000
 def _weak_ask(sent: str) -> bool:
     """A weak form whose own few words before it (and its own words) carry no negator."""
     for m in _WEAK.finditer(sent):
-        clause = re.split(r"[,;:]", sent[max(0, m.start() - _NEG_REACH) : m.end()])[-1]
+        clause = _CLAUSE.split(sent[max(0, m.start() - _NEG_REACH) : m.end()])[-1]
         if not _NEGATED.search(clause):
             return True
     return False
