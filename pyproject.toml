@@ -58,7 +58,7 @@ dependencies = [
 [project.scripts]
 # Two entry points on purpose. `ddflow` is the human/CI surface; `ddflow-mcp` is what
 # an MCP client spawns, so the client's config never has to carry a subcommand.
-ddflow = "ddflow.surfaces.cli:main"
+ddflow = "ddflow.surfaces.startup:main"
 # `ddflow-mcp` is the stdlib shim (ddflow.mcpshim.shim): it holds the client's connection while a
 # worker child serves it. One-line fallback to the previous in-process server: set
 # DDFLOW_MCP_SHIM=0 in the MCP server's environment, or run `python -m ddflow.surfaces.mcp`.
@@ -109,13 +109,17 @@ include = ["ddflow/", "docs/", "tests/", "demos/", "probes/", ".importlinter",
 # test nobody runs.
 markers = [
     "slow: end-to-end scenarios; minutes, not seconds",
-    # Selects the scenarios alone among the slow tests, so the pre-push hook can run them in
-    # ONE pytest session with the unit tests: `-m "not slow or scenarios"`.
+    # Labels the scenario subset; those tests also carry `slow`, and CI runs them in a separate
+    # manual hook with `-m slow` rather than in the ordinary pytest tier.
     "scenarios: the end-to-end scenarios in tests/test_scenarios.py",
     # Keeps the CLI's foreign-launch guard live in a test; every other test runs it stubbed.
     "real_foreign_guard: run the real foreign-launch guard under cli.main/_guard_foreign_launch",
 ]
 addopts = "-m 'not slow'"
+# A passing test's `tmp_path` goes at once (default `all` keeps every one until the session
+# ends: about 5.5 GB per whole-suite run). Failed tests keep theirs, one run's worth.
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 1
 
 # The dev toolchain, declared ONCE and here rather than as a `[project.optional-
 # dependencies]` extra, because `uv run` and `uv sync` install this group by default

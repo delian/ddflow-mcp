@@ -6,6 +6,7 @@ One test per reader, each asserting what the reader returns when the value is th
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -108,6 +109,38 @@ def test_triage_compares_the_files_the_round_reviewed_not_the_stub(repo, monkeyp
     assert seen == [{"a.py": "h1"}] and moved == []
 
 
+def test_a_deferred_ci_whose_ci_scope_is_out_of_line_still_awaits_the_scheduled_run(repo):
+    """`awaits_deferred_run` reads `ci_scope` off the recorded ci: a stub hid `deferred`, so the
+    deferred partial never asked for its whole-suite run (B7d4e2b3b4d)."""
+    from ddflow.services.gates.deferred_outcome import awaits_deferred_run
+
+    it = _item(repo, "ci", "partial", ci_scope={"scope": "selected", "deferred": True})
+    assert awaits_deferred_run(it, "ci") is True
+
+
+def test_a_deferred_ci_whose_scope_blob_is_gone_is_not_read_as_deferred_and_does_not_raise(repo):
+    """The reader hands back `Unavailable` (a str) for a lost blob: not a mapping, so not deferred."""
+    from ddflow.services.gates.deferred_outcome import awaits_deferred_run, is_deferred
+
+    it = _item(repo, "ci", "partial", ci_scope={"scope": "selected", "deferred": True})
+    for blob in (repo / ".ddflow" / "blobs").rglob("*.json"):
+        blob.unlink()
+    assert awaits_deferred_run(it, "ci") is False
+    assert is_deferred(B.Unavailable("x", "is missing")) is False
+
+
+def test_a_settled_red_proof_whose_ci_scope_is_out_of_line_is_not_asked_for_again(repo):
+    """`awaits_red_proof_run` reads the settling run's `ci_scope` off the recorded ci: a stub made
+    every settled red-proof look unsettled and rebuilt its whole-suite request (B7d4e2b3b4d)."""
+    from ddflow.services.gates.deferred_outcome import RED_PROOF_GATE, awaits_red_proof_run
+
+    log = _log(repo)
+    _gate(log, RED_PROOF_GATE, "partial", red_proof=True, sha="abc123")
+    _gate(log, "ci", "passed", ci_scope={"scope": "deferred-run", "sha": "abc123"})
+    it = fold(log.read_all(), strict=False).items["T1"]
+    assert awaits_red_proof_run(it) is False
+
+
 # Structural guard (PS-evidence-readers-resolve). A line that reads one of these evidence keys off a
 # RECORDED gate must read the blob back (`LB.full` / `LB.value`). The sites below read something that
 # is not a recorded gate, or a value that is read through `LB` before it gets there.
@@ -128,17 +161,136 @@ _NOT_A_RECORD = {
 }
 
 
+_CADENCE_FILE = "ddflow/services/schedule.py"
+
+
+def _binding_before(function: ast.FunctionDef, name: str, use_line: int) -> ast.expr | None:
+    """Return a single direct assignment to a local before its read."""
+    targets = [
+        node
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name) and node.id == name and not isinstance(node.ctx, ast.Load)
+    ]
+    if len(targets) != 1 or targets[0].lineno >= use_line:
+        return None
+    return next(
+        (
+            stmt.value
+            for stmt in function.body
+            if isinstance(stmt, ast.Assign) and stmt.targets == targets
+        ),
+        None,
+    )
+
+
+def _reads_cadence_evidence(function: ast.FunctionDef, evidence: str, use_line: int) -> bool:
+    assignment = _binding_before(function, evidence, use_line)
+    match assignment:
+        case ast.Call(
+            func=ast.Attribute(value=ast.Name(id=last), attr="get"),
+            args=[ast.Constant(value="evidence")],
+            keywords=[],
+        ):
+            last_run = _binding_before(function, last, assignment.lineno)
+        case _:
+            return False
+    match last_run:
+        case ast.Subscript(value=ast.Name(id=runs), slice=index) if ast.unparse(index) == "-1":
+            recorded = _binding_before(function, runs, last_run.lineno)
+        case _:
+            return False
+    args = (*function.args.posonlyargs, *function.args.args)
+    if recorded is None or len(args) < 2:
+        return False
+    state, name = args[:2]
+    return ast.unparse(recorded) == f"{state.arg}.cadences.get({name.arg}, [])"
+
+
+def _inline_cadence_line(function: ast.FunctionDef) -> int | None:
+    reads = []
+    for stmt in function.body:
+        match stmt:
+            case ast.Assign(
+                value=ast.IfExp(
+                    body=ast.Call(
+                        func=ast.Attribute(value=ast.Name(id=evidence), attr="get"),
+                        args=[ast.Constant(value="baseline")],
+                        keywords=[],
+                    ) as read
+                )
+            ) if _reads_cadence_evidence(function, evidence, read.lineno):
+                reads.append(read.lineno)
+    return reads[0] if len(reads) == 1 else None
+
+
+def _bare_evidence_reads(rel: str, source: str) -> list[str]:
+    lines = source.splitlines()
+    inline_cadence = None
+    # cadence.ran stays inline. Trace the count reader back to that source before exempting it.
+    if rel == _CADENCE_FILE and "cadence.ran" not in B.KINDS:
+        for node in ast.parse(source).body:
+            if isinstance(node, ast.FunctionDef) and node.name == "count_at_last_run":
+                inline_cadence = _inline_cadence_line(node)
+                break
+    return [
+        f"{rel}:{n}: {line.strip()}"
+        for n, line in enumerate(lines, 1)
+        if _READ.search(line)
+        and "LB." not in line
+        and "_blob_value" not in line
+        and (n != inline_cadence or len(_READ.findall(line)) > 1)
+    ]
+
+
 def test_every_read_of_a_blob_able_key_off_a_recorded_gate_reads_the_blob_back():
     root = Path(__file__).resolve().parents[1] / "ddflow"
     bare = []
     for path in sorted(root.rglob("*.py")):
         rel = path.relative_to(root.parent).as_posix()
-        if rel in _NOT_A_RECORD:
-            continue
-        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if _READ.search(line) and "LB." not in line and "_blob_value" not in line:
-                bare.append(f"{rel}:{n}: {line.strip()}")
+        if rel not in _NOT_A_RECORD:
+            bare.extend(_bare_evidence_reads(rel, path.read_text(encoding="utf-8")))
     assert not bare, "reads a possible blob stub as the value:\n" + "\n".join(bare)
+
+
+def test_guard_exempts_only_the_inline_cadence_count_read(monkeypatch):
+    source = """\
+def count_at_last_run(st, name, gate):
+    runs = st.cadences.get(name, [])
+    last = runs[-1]
+    cadence_evidence = last.get("evidence")
+    raw = (
+        cadence_evidence.get("baseline")
+        if isinstance(cadence_evidence, dict)
+        else last.get("result", "0")
+    )
+    later = gate.evidence.get("baseline")
+    return raw, later
+def read_gate_evidence(record):
+    return record.evidence.get("ci_scope")
+"""
+    cadence_read = f'{_CADENCE_FILE}:6: cadence_evidence.get("baseline")'
+    inside = f'{_CADENCE_FILE}:10: later = gate.evidence.get("baseline")'
+    outside = f'{_CADENCE_FILE}:13: return record.evidence.get("ci_scope")'
+    assert _bare_evidence_reads(_CADENCE_FILE, source) == [inside, outside]
+
+    monkeypatch.setattr(B, "KINDS", B.KINDS | {"cadence.ran"})
+    assert _bare_evidence_reads(_CADENCE_FILE, source) == [cadence_read, inside, outside]
+
+
+def test_guard_reports_baseline_read_when_its_value_comes_from_gate_evidence():
+    source = """\
+def count_at_last_run(st, name, gate):
+    runs = st.cadences.get(name, [])
+    last = runs[-1]
+    ev = last.get("evidence")
+    ev = gate.evidence
+    raw = (
+        ev.get("baseline") if isinstance(ev, dict) and "baseline" in ev else last.get("result", "0")
+    )
+    return raw
+"""
+    lookup = source.splitlines()[6].strip()
+    assert _bare_evidence_reads(_CADENCE_FILE, source) == [f"{_CADENCE_FILE}:7: {lookup}"]
 
 
 def test_the_guard_pattern_sees_a_read_with_a_default_and_a_note_read():

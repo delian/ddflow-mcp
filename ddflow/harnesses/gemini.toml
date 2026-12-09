@@ -12,7 +12,7 @@ config_format = "json"
 config_key = "mcpServers"
 home_env = "GEMINI_CLI_HOME"
 config_settings = { "security.auth.selectedType" = "gemini-api-key" }
-note = "Lane door: gemini has no MCP launch flag, so a lane gets a lane-private GEMINI_CLI_HOME (the docs: root of the user-level config; the CLI uses <root>/.gemini) whose settings.json holds ddflow's one mcpServers entry plus security.auth.selectedType = gemini-api-key (without it a headless run exits 41 'Invalid auth method selected'). Verified 2026-11-26 on @google/gemini-cli 0.71.1 (probes/agents/gemini/out/p11, p12, p14; [mcp] takes no [facts] overlay, Bc41e66c025): in an UNTRUSTED folder every MCP server, user-level ones too, is disabled (gemini mcp list: Disabled) and a headless run exits 55, so the lane passes --skip-trust ([headless].lane_argv); trusted, ddflow connected (clientInfo gemini-cli-mcp-client) and the model was offered mcp_ddflow_ddflow_brief, but ONLY in approval mode yolo (auto_edit hid every MCP tool and run_shell_command from the headless model). A private home holds no Google login: such a lane needs an API-key route (GEMINI_API_KEY); the route endpoint is not handed over yet (GOOGLE_GEMINI_BASE_URL; B7921b946e6)."
+note = "Lane door: gemini has no MCP launch flag, so a lane gets a lane-private GEMINI_CLI_HOME (the docs: root of the user-level config; the CLI uses <root>/.gemini) whose settings.json holds ddflow's one mcpServers entry plus security.auth.selectedType = gemini-api-key (without it a headless run exits 41 'Invalid auth method selected'). Verified 2026-11-26 on @google/gemini-cli 0.71.1 (probes/agents/gemini/out/p11, p12, p14; [mcp] takes no [facts] overlay, Bc41e66c025): in an UNTRUSTED folder every MCP server, user-level ones too, is disabled (gemini mcp list: Disabled) and a headless run exits 55, so the lane passes --skip-trust ([headless].lane_argv); trusted, ddflow connected (clientInfo gemini-cli-mcp-client) and the model was offered mcp_ddflow_ddflow_brief, but ONLY in approval mode yolo (auto_edit hid every MCP tool and run_shell_command from the headless model). A private home holds no Google login: such a lane needs an API-key route (GEMINI_API_KEY); a route lane hands its key as GEMINI_API_KEY and its endpoint as GOOGLE_GEMINI_BASE_URL ([headless].key_env, base_url_env; fix-B7921b946e6)."
 
 [instructions]
 reads = ["GEMINI.md"]
@@ -21,6 +21,7 @@ claude_md = "no"
 
 [hooks]
 style = "gemini"
+read_tools = ["read_file", "read_many_files", "search_file_content", "list_directory"]
 file = ".gemini/settings.json"
 emitter = "json_context"
 block = "exit2"
@@ -70,6 +71,8 @@ lane_argv = ["--skip-trust"]
 model_flag = "--model"
 output_flag = "--output-format"
 output_format = "stream-json"
+key_env = ["GEMINI_API_KEY"]
+base_url_env = "GOOGLE_GEMINI_BASE_URL"
 resume_flag = "--resume"
 autonomy = "yolo"
 exit_codes = { "0" = "the turn completed", "1" = "general error or API failure; also an unknown flag (observed)", "41" = "authentication: no usable auth method (observed)", "42" = "input error (docs)", "53" = "turn limit exceeded (docs)", "55" = "the folder is not trusted (observed)" }
@@ -179,6 +182,22 @@ ver = "0.71.1"
 by = "container probe, aa-B"
 note = "`gemini mcp list` connects as mcp-test-client 0.0.1 instead"
 
+[facts."headless.key_env"]
+s = "verified"
+src = "probe: headless gemini with GEMINI_API_KEY set and selectedType gemini-api-key reached the stub and answered (probes/agents/gemini/out/p14-stub-stdin); docs: GEMINI_API_KEY is the Gemini API key"
+d = "2026-11-27"
+ver = "0.71.1"
+by = "container probe, aa-B"
+note = "the stub accepted any key, so the value check is the service's; the variable name is what the lane hands over"
+
+[facts."headless.base_url_env"]
+s = "verified"
+src = "probe: GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8098 sent every request to the stub (probes/agents/gemini/out/p14-stub-stdin, streamGenerateContent); docs: it overrides the Gemini API base URL for gemini-api-key auth, HTTPS unless localhost"
+d = "2026-11-27"
+ver = "0.71.1"
+by = "container probe, aa-B"
+note = "a LAN route must be https or loopback for this variable (docs)"
+
 [verified]
 date = "2026-10-09"
 sources = ["https://github.com/google-gemini/gemini-cli/tree/main/docs/hooks"]
@@ -261,3 +280,9 @@ src = "https://geminicli.com/docs/core/subagents/"
 d = "2026-11-16"
 by = "docs read, lane-spawn-facts"
 note = "model defaults to inherit"
+
+[facts."hooks.emitter"]
+s = "documented"
+src = "https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md"
+d = "2026-12-01"
+note = "BeforeTool deny reply {\"decision\": \"deny\", \"reason\"}, plus a hookSpecificOutput block for VS Code, which shares this variant (that Gemini ignores it is not verified); not observed to block a live client. ddflow's install now writes a BeforeTool hook (matcher run_shell_command|write_file|replace; tool names from the Gemini tools reference, matcher is a regex on the tool name per the hooks reference); whether it blocks in a real Gemini was NOT observed. The hooks reference gives timeout in milliseconds, while ddflow writes SessionEnd timeout 30 (seconds for Claude): see the filed bug"

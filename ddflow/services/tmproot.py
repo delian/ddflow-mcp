@@ -8,31 +8,53 @@ system temp directory is used only when the operator opts in (``[tmp].allow_syst
 
 * `shared_root` / `lane_dir` resolve the folders (pure; ``create=True`` makes them).
 * `active` is the scope a command runs in: `tempfile`, `fsio` and the environment every child
-  inherits (``TMPDIR``, pytest's ``PYTEST_DEBUG_TEMPROOT``) point at the lane folder. It makes
-  nothing until something asks for a temporary path.
-* `env_for` is the environment of a child started for ANOTHER lane (a lane launch): that lane's own
-  folder, never the launcher's.
+  inherits (``TMPDIR``, pytest's ``PYTEST_DEBUG_TEMPROOT``) point at the lane folder, which is
+  private and present from the moment it is exported.
+* `env_for` is the environment of a child started for ANOTHER lane: its own folder, not the launcher's.
 * `socket_dir` is a short per-lane folder for Unix sockets (a path is at most 107 bytes); it fails
-  closed, naming the length, rather than hand back a path `bind` would refuse. (The pty adapter,
-  `adapters.pty`, can also reach a longer path through a directory descriptor on Linux; a socket user
-  without that, and a portable one, takes this folder.)
+  closed, naming the length, rather than hand back a path `bind` would refuse.
+* `tmpspill` holds the harness tool-output spill contract (extra variables, report, bounded trim).
 * `ensure_room` / `report` bound a lane's folder by ``[tmp].max_bytes``.
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import re
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ..adapters import fsio
+from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.digest import content_digest
 from ..config import Config
 from ..infra import fsio as IFS
 from ..infra import worktree as _W
+from . import tmpspill as TS
+from .tmproot_usage import (  # noqa: F401 -- re-exported: callers keep importing these from `tmproot`
+    _RUN_DIR,
+    _WORKER_DIR,
+    SCAN_MAX_FILES,
+    TOP_NAMED,
+    Usage,
+    _AliasedInvocation,
+    _Budget,
+    _directory_entries,
+    _directory_version,
+    _entry_stat,
+    _pytest_current_alias,
+    _pytest_invocation,
+    _Race,
+    _read_error,
+    _real_root_stat,
+    _require_same_root,
+    _tolerant_entries,
+    usage,
+)
 
 #: The AF_UNIX `sun_path` limit on Linux, bytes (108 with the NUL).
 SOCKET_PATH_MAX = 107
@@ -40,10 +62,6 @@ SOCKET_PATH_MAX = 107
 SOCKET_NAME_ROOM = 20
 #: Longest lane folder name; a longer lane name is cut and given a short hash.
 LANE_NAME_MAX = 48
-#: Most files `usage` counts before it says "at least".
-SCAN_MAX_FILES = 200_000
-#: Largest subfolders a refusal names.
-TOP_NAMED = 3
 _LANE_OK = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -111,14 +129,21 @@ def make_private(d: Path) -> None:
         d.chmod(0o700)
 
 
-def env_for(repo: Path, cfg: Config, lane: str, *, create: bool = False) -> dict[str, str]:
-    """The environment a child started for ``lane`` gets: its OWN lane folder as ``TMPDIR`` and
-    ``PYTEST_DEBUG_TEMPROOT`` (not the launcher's), and with ``[tmp].cache_in_project`` the package
-    caches inside the project. Empty for the system opt-in."""
+def env_for(repo: Path, cfg: Config, lane: str, *, create: bool = True) -> dict[str, str]:
+    """The environment a child started for ``lane`` gets: its OWN lane folder as ``TMPDIR``,
+    ``TMP``, ``TEMP`` and ``PYTEST_DEBUG_TEMPROOT`` (not the launcher's), plus package caches
+    inside the project, so harness and tool-output spill lands in the lane root. The folder is made
+    private before export; ``create=False`` is for a caller that made it. Empty for the system opt-in."""
     if is_system(repo, cfg):
         return {}
     lane_path = lane_dir(repo, cfg, lane, create=create)
-    env = {"TMPDIR": str(lane_path), "PYTEST_DEBUG_TEMPROOT": str(lane_path)}
+    env = {
+        "TMPDIR": str(lane_path),
+        "TMP": str(lane_path),
+        "TEMP": str(lane_path),
+        "PYTEST_DEBUG_TEMPROOT": str(lane_path),
+    }
+    env.update(TS.env_names(cfg, str(lane_path)))
     if cfg.tmp.cache_in_project:
         cache = shared_root(repo, cfg) / "cache"
         env["UV_CACHE_DIR"] = str(cache / "uv")
@@ -130,6 +155,7 @@ def lane_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
     """`env_for` for a lane about to LAUNCH: refused (`TmpError`) when its folder is over the cap,
     otherwise made, so the child finds it."""
     trim_cache(repo, cfg)
+    is_system(repo, cfg) or TS.trim(lane_dir(repo, cfg, lane), cfg)
     ensure_room(repo, cfg, lane)
     return env_for(repo, cfg, lane, create=True)
 
@@ -137,8 +163,8 @@ def lane_env(repo: Path, cfg: Config, lane: str) -> dict[str, str]:
 @contextlib.contextmanager
 def active(repo: Path, cfg: Config, lane: str) -> Iterator[Path]:
     """Run a block with the lane's temp folder as the process's temp directory (``tempfile``,
-    `fsio`, and the environment of every child). Nothing is created until a temporary path is
-    asked for. The system opt-in changes nothing."""
+    `fsio`, and the environment of every child). The folder is made before it is exported.
+    The system opt-in changes nothing."""
     path = lane_dir(repo, cfg, lane)
     if is_system(repo, cfg):
         yield path
@@ -154,7 +180,7 @@ def active(repo: Path, cfg: Config, lane: str) -> Iterator[Path]:
     _OPEN.append((path, int(cfg.tmp.max_bytes), Path(repo), cfg))
     try:
         with fsio.temp_scope(
-            shared, path, env_for(repo, cfg, lane), make=lambda: make_private(path)
+            shared, path, env_for(repo, cfg, lane, create=False), make=lambda: make_private(path)
         ):
             yield path
     finally:
@@ -182,101 +208,187 @@ def socket_dir(repo: Path, cfg: Config, lane: str, *, create: bool = False) -> P
     return d
 
 
-@dataclass(frozen=True)
-class Usage:
-    bytes: int = 0
-    files: int = 0
-    truncated: bool = False
-    top: tuple[tuple[str, int], ...] = ()  #: (subfolder, bytes), largest first
-
-
-def usage(path: Path, *, max_files: int = SCAN_MAX_FILES) -> Usage:
-    """Bytes under ``path`` (symlinks not followed, at most ``max_files`` files counted) and its
-    largest immediate subfolders."""
-    base = Path(path)
-    if not base.is_dir():
-        return Usage()
-    total = files = 0
-    per: dict[str, int] = {}
-    truncated = False
-    try:
-        children = sorted(base.iterdir())
-    except OSError:
-        return Usage()
-    for child in children:
-        try:
-            walk = [child] if not child.is_dir() or child.is_symlink() else child.rglob("*")
-            for p in walk:
-                if files >= max_files:
-                    truncated = True
-                    break
-                if p.is_symlink() or not p.is_file():
-                    continue
-                files += 1
-                size = p.lstat().st_size
-                total += size
-                per[child.name] = per.get(child.name, 0) + size
-        except OSError:
-            continue
-        if truncated:
-            break
-    top = tuple(sorted(per.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_NAMED])
-    return Usage(total, files, truncated, top)
-
-
 def ensure_room(repo: Path, cfg: Config, lane: str) -> None:
     """Refuse (`TmpError`) when the lane's temp folder is already past ``[tmp].max_bytes``, naming
     the largest subfolders. The system opt-in is not ours to measure."""
     if is_system(repo, cfg):
         return
-    _check(lane_dir(repo, cfg, lane), lane, int(cfg.tmp.max_bytes))
+    warnings: list[str] = []
+    try:
+        _check(lane_dir(repo, cfg, lane), lane, int(cfg.tmp.max_bytes), warnings)
+    finally:
+        _say(warnings)
 
 
-def _check(path: Path, lane: str, cap: int) -> None:
-    got = usage(path)
-    if got.truncated or got.bytes > cap:
+def _check(
+    path: Path,
+    lane: str,
+    cap: int,
+    warnings: list[str] | None = None,
+    allowance: Callable[[], int] | None = None,
+) -> None:
+    """Refuse a lane folder past ``cap`` or one whose size cannot be read at all. A folder that
+    other writers (a baseline suite) change while it is measured is a best-effort figure: the
+    race is said in ``warnings`` and is no refusal; an unreadable folder still is."""
+    got = usage(path, tolerant=True)
+    if allowance is not None:  # read AFTER the measure: a live run that grew meanwhile only helps
+        cap += allowance()
+    if got.skipped and not got.error and warnings is not None:
+        warnings.append(_race_warning(got, f"the temp folder of lane {lane}"))
+    if got.error or got.truncated or got.bytes > cap:
         named = ", ".join(f"{n} ({b} bytes)" for n, b in got.top)
-        held = (
-            f"could not be measured: the scan could not finish (more than {got.files} files, "
-            f"{got.bytes} bytes counted when it stopped), so it is held past [tmp].max_bytes {cap}"
-            if got.truncated
-            else f"holds {got.bytes} bytes, past [tmp].max_bytes {cap}"
-        )
+        if got.error:
+            held = (
+                f"could not be measured: {got.error} ({got.files} files, {got.bytes} bytes "
+                f"counted when it stopped), so [tmp].max_bytes {cap} cannot be admitted"
+            )
+        elif got.truncated:
+            held = (
+                f"could not be measured: the scan could not finish (more than {got.files} "
+                f"files, {got.bytes} bytes counted when it stopped), so it is held past "
+                f"[tmp].max_bytes {cap}"
+            )
+        else:
+            held = f"holds {got.bytes} bytes, past [tmp].max_bytes {cap}"
         raise TmpError(
             f"the temp folder of lane {lane} {held}: largest {named or 'files'} "
             f"(`ddflow work tmp --clean` removes this lane's own leftovers; or raise the cap)"
         )
 
 
-def ensure_room_active() -> None:
+def _say(warnings: list[str]) -> None:
+    """Best-effort measurement warnings, on stderr (a gate's captured output)."""
+    for warning in warnings:
+        sys.stderr.write(f"ddflow: warning: {warning}\n")
+
+
+def ensure_room_active(scratch: ScratchRule | None = None) -> None:
     """`ensure_room` for the lane of the open `active` scope (no scope: nothing to bound). What a
-    ci scratch tree asks before it makes one, with no config of its own at hand."""
+    ci scratch tree asks before it makes one, with no config of its own at hand. A best-effort
+    cache measurement is said on stderr (the gate's captured output), never an error.
+
+    With ``scratch`` a refusal first reaps what no live process owns (`reap_dead`) and measures
+    again, so the cap refuses live usage only, never the leftovers of a killed run."""
     if _OPEN:
         path, cap, repo, cfg = _OPEN[-1]
-        trim_cache(repo, cfg)
-        _check(path, path.name, cap)
+        warnings: list[str] = []
+        trim_cache(repo, cfg, warnings)
+        try:
+            try:
+                _check(path, path.name, cap, warnings)
+            except TmpError:
+                if scratch is None:
+                    raise
+                _make_room(repo, cfg, path, cap, scratch, warnings)
+        finally:
+            _say(warnings)
+
+
+def _make_room(
+    repo: Path, cfg: Config, lane: Path, cap: int, scratch: ScratchRule, warnings: list[str]
+) -> None:
+    """The cap refuses what nothing is using. In order, until the lane fits: (1) reap what no live
+    process owns; (2) do not count what a LIVE run owns (its pytest directory, its ci scratch
+    tree): a whole-suite run's own scratch (~5.5 GB) is that run's budget, never a reason to
+    refuse the probe or retry that follows it; (3) shed the red pytest runs kept for a post-mortem
+    (`[tmp].pytest_keep`): the cap outranks retention. Raises the last `TmpError` when it still
+    does not fit (B-control-lane-tmp-regrows-over-cap)."""
+    reap_dead(repo, cfg, lane, scratch)
+    live = lambda: _live_bytes(lane, scratch)  # noqa: E731 -- read after each measure
+    try:
+        return _check(lane, lane.name, cap, warnings, allowance=live)
+    except TmpError:
+        pass
+    shed_kept_runs(repo, cfg, lane)
+    try:
+        _check(lane, lane.name, cap, warnings, allowance=live)
+    except TmpError:  # once more, fresh: a live run that ended between the measure and the
+        _check(lane, lane.name, cap, warnings, allowance=live)  # allowance made them disagree
+
+
+def _live_bytes(lane: Path, scratch: ScratchRule) -> int:
+    """Bytes held by what a live process owns in ``lane``: pytest runs in progress and ci scratch
+    trees whose owner is alive or unjudgeable (never a tree known to be dead)."""
+    total = 0
+    runs, _unreadable = _pytest_runs(lane)
+    for d in runs:
+        if run_in_progress(d):
+            total += usage(d, tolerant=True).bytes
+    for d in lane.glob(f"{scratch.prefix}*"):
+        if d.is_dir() and not d.is_symlink() and scratch.alive(d) is not False:
+            total += usage(d, tolerant=True).bytes
+    return total
+
+
+def shed_kept_runs(repo: Path, cfg: Config, lane: Path) -> list[str]:
+    """Remove the pytest runs of ``lane`` no live process owns, kept for a post-mortem (red runs,
+    `[tmp].pytest_keep`): a lane over its cap gives them up. Never raises; the names removed."""
+    if is_system(repo, cfg):
+        return []
+    removed: list[str] = []
+    try:
+        runs, _unreadable = _pytest_runs(lane)
+        for d in runs:
+            if not run_in_progress(d):
+                IFS.rmtree_owned(d)
+                if not d.exists():
+                    removed.append(str(d.relative_to(lane)))
+    except (OSError, ValueError):
+        pass
+    return removed
+
+
+def reap_dead_active(scratch: ScratchRule) -> list[str]:
+    """`reap_dead` for the lane of the open `active` scope: what a ci run does when it ends, by
+    any path (green, red, timed out), so a killed test process leaves nothing behind."""
+    if not _OPEN:
+        return []
+    path, _cap, repo, cfg = _OPEN[-1]
+    return reap_dead(repo, cfg, path, scratch)
+
+
+def reap_dead(repo: Path, cfg: Config, lane: Path, scratch: ScratchRule) -> list[str]:
+    """Remove from ``lane`` the pytest runs and ci scratch trees whose owner process is dead
+    (`clean_lane`: a live or unjudgeable owner is kept); the names removed. Never raises: a
+    reaper that fails leaves the folder for the cap check to judge."""
+    if is_system(repo, cfg):
+        return []
+    try:
+        removed, _kept = clean_lane(
+            repo,
+            lane,
+            scratch,
+            now=CLOCK.wall(),
+            quiet_after_s=int(cfg.tmp.keep_failed_hours) * 3600.0,
+        )
+    except (OSError, ValueError):
+        return []
+    return removed
 
 
 def report(repo: Path, cfg: Config, lane: str) -> dict[str, Any]:
     """What `ddflow work tmp` says: the root, the lane folder, its size against the cap."""
     lane_path = lane_dir(repo, cfg, lane)
-    got = usage(lane_path)
+    got = usage(lane_path, tolerant=True)  # live runs write it: a vanished entry is no failure
     cap = int(cfg.tmp.max_bytes)
+    unmeasured = got.error or (
+        "the scan could not finish (too many files)" if got.truncated else ""
+    )
     return {
         "root": str(shared_root(repo, cfg)),
         "lane_dir": str(lane_path),
         "bytes": got.bytes,
         "files": got.files,
-        "truncated": got.truncated,
+        "truncated": got.truncated or bool(got.error),
         "cap": cap,
-        "over": got.truncated or got.bytes > cap,
+        # bytes counted before a failure are a lower bound; the file guard also proves "over"
+        "over": got.bytes > cap or got.truncated,
+        "unmeasured": unmeasured,
         "top": [{"name": n, "bytes": b} for n, b in got.top],
         "system": is_system(repo, cfg),
     }
 
 
-#: A pytest run's own directory below ``pytest-of-<user>``.
-_RUN_DIR = re.compile(r"pytest-\d+")
 #: Bytes in a KiB, for the size line.
 _KIB = 1024
 _UNITS = ("B", "KiB", "MiB", "GiB", "TiB")
@@ -439,6 +551,14 @@ def finish_pytest_run(repo: Path, cfg: Config, current: Path, *, green: bool, no
     are touched: a base temp anywhere else (the system temp) is only measured."""
     current = Path(current)
     got = usage(current)
+    if got.error:
+        return RunEnd(
+            current.name,
+            got.bytes,
+            got.files,
+            green,
+            skipped=f"could not be measured: {got.error}",
+        )
     shared = shared_root(repo, cfg)
     if not _RUN_DIR.fullmatch(current.name) or not _under(current, shared) or is_system(repo, cfg):
         return RunEnd(
@@ -468,18 +588,54 @@ def finish_pytest_run(repo: Path, cfg: Config, current: Path, *, green: bool, no
     return RunEnd(current.name, got.bytes, got.files, green, tuple(kept), tuple(removed))
 
 
-def trim_cache(repo: Path, cfg: Config) -> int:
+#: errno of a directory another writer refilled (or replaced) while it was being removed.
+_REFILLED = (errno.ENOTEMPTY, errno.EEXIST, errno.EISDIR, errno.ENOTDIR, errno.EBUSY)
+
+
+def _race_warning(got: Usage, what: str = "the temporary cache") -> str:
+    return (
+        f"{what} changed while it was measured ({got.skipped} entries vanished or "
+        f"changed; the {got.files} files counted, {got.bytes} bytes, are a best-effort figure)"
+    )
+
+
+def trim_cache(repo: Path, cfg: Config, warnings: list[str] | None = None) -> int:
     """Empty ``<root>/cache`` (the package caches that moved into the project) when it holds more
     than ``[tmp].cache_max_bytes``; the bytes freed. A cache is regenerable, so past its cap it is
-    emptied, never a reason to refuse work. Nothing with the caches off or on the system temp."""
+    emptied, never a reason to refuse work. Nothing with the caches off or on the system temp.
+
+    Other lanes write the cache while it is measured, so the measurement is best effort: entries
+    that vanish or listings that change are skipped and said in ``warnings`` (when given), never an
+    error. A cache that cannot be read at all still raises `TmpError`: its bound is then unknown."""
     if not cfg.tmp.cache_in_project or is_system(repo, cfg):
         return 0
     cache = shared_root(repo, cfg) / "cache"
-    got = usage(cache)
+    got = usage(cache, tolerant=True)
+    if got.error:
+        raise TmpError(f"the temporary cache could not be measured: {got.error}")
+    if got.skipped and warnings is not None:
+        warnings.append(_race_warning(got))
     if not got.truncated and got.bytes <= int(cfg.tmp.cache_max_bytes):
         return 0
-    for child in sorted(cache.iterdir()):
-        IFS.rmtree_owned(child) if child.is_dir() and not child.is_symlink() else child.unlink(
-            missing_ok=True
-        )
+    try:
+        children = sorted(cache.iterdir())
+    except FileNotFoundError:
+        return got.bytes
+    hard: OSError | None = None
+    for child in children:
+        try:
+            IFS.rmtree_owned(child) if child.is_dir() and not child.is_symlink() else child.unlink(
+                missing_ok=True
+            )
+        except FileNotFoundError:
+            continue  # another lane removed it first: the aim is reached
+        except OSError as exc:
+            if exc.errno not in _REFILLED:  # not a race (permissions, read-only): visible, below
+                hard = hard or exc
+            elif (
+                warnings is not None
+            ):  # a writer refilled it while it was emptied: trimmed next run
+                warnings.append(f"the temporary cache could not be fully emptied ({exc.strerror})")
+    if hard is not None:  # after every child was tried, so one bad child never spares the rest
+        raise TmpError(f"the temporary cache could not be emptied: {hard.strerror}") from hard
     return got.bytes

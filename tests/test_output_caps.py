@@ -533,3 +533,25 @@ def test_status_json_is_held_to_the_same_budget_on_cli_and_mcp():
     assert "truncated" not in wire.data and wire.data["in_flight"] == plain.data["in_flight"]
     prose = O.ok("next", text="p" * 30, blocked=rows())
     assert "truncated" in OC.apply(None, prose, "next", cfg=cfg, wire=True).data
+
+
+def test_paths_nested_oversized_list_is_replaced_within_the_char_budget_B4c36ba3ad4():
+    """B4c36ba3ad4: one retained variants row alone may not defeat max_chars."""
+    out = O.ok(
+        "metrics",
+        metrics={
+            "directly_follows": [],
+            "variants": [{"sequence": ["research"] * 2000, "n": 1}],
+            "overlap": {},
+            "superseded_passes": [],
+            "out_of_order": [],
+            "next": {},
+        },
+        text="",
+    )
+
+    cut = OC.apply(None, out, "paths", cfg=_cfg(max_rows=1, max_chars=1000))
+
+    assert len(json.dumps(cut.data["metrics"])) < 1000
+    assert cut.data["metrics"]["variants"] == [{"cut": "1 row(s) too large for [output].max_chars"}]
+    assert cut.data["truncated"]["lists"]["variants"] == 1

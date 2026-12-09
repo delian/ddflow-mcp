@@ -53,6 +53,17 @@ def test_version_runs_without_importing_yaml():
     assert _probe(code) == "False"
 
 
+def test_version_launcher_does_not_import_api_or_declared_surfaces():
+    code = (
+        "import sys; from ddflow.surfaces import startup\n"
+        "startup.main(['--version'])\n"
+        "loaded = [name for name in sys.modules if name.startswith('ddflow.api') "
+        "or name.startswith('ddflow.surfaces.declared')]\n"
+        "print(len(loaded))"
+    )
+    assert int(_probe(code)) == 0
+
+
 def test_no_ddflow_module_imports_yaml_at_module_level():
     top = re.compile(r"^(import yaml|from yaml\b)", re.M)
     offenders = [

@@ -254,9 +254,15 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
     -- a detached review records its round before it exits -- with `next_actions` naming what
     to do with the round.
 
-    ``lease`` (instead of ``item``) waits for a LEASE: an agent id until it holds nothing, or
-    a path/glob until no other agent's live lease covers it. A bare wait returns the first
-    ready item at once, whatever it is -- it cannot wait on a lease (Bff1731a132).
+    ``lease`` (instead of ``item``) waits for a LEASE: an agent id (until it holds nothing),
+    an item id (until its holder releases), or a path/glob (until no other agent's live lease
+    covers it, as `claim` judges cover: a shared glob overlaps nothing). Precedence is holder,
+    then live glob, then item id. A blocked wait names its holder. A free item or unknown
+    literal is READY and names the target; nothing is claimed. Your own agent id is refused,
+    and an item you hold is also refused unless a live holder/glob collision takes precedence.
+    An item-id lease waits only for the holder, unlike an item wait, which waits until the item
+    can be claimed. A bare wait returns the first ready item at once, whatever it is -- it
+    cannot wait on a lease (Bff1731a132).
 
     ``notify`` registers how to reach this waiter when its wake fires, and is surfaced to
     the holder's `release`/`complete` ``woke`` list: "" (default) = the waiter polls

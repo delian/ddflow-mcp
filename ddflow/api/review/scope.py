@@ -22,7 +22,7 @@ from ..review_findings import _rows as _numbered_findings
 from ..review_supersede import superseded_digests
 from .delta import _NOTHING_CHANGED, _delta_diff, _head_of, _kind, _last_head, _pick_diff
 from .findings import _SETTLED
-from .records import _last_review, _prior_evidence, _review_runs
+from .records import _item_intent, _last_review, _prior_evidence, _review_runs
 from .triaging import _moved_paths, _name_paths, _rerun_scope
 
 
@@ -113,11 +113,23 @@ def _untriaged_numbers(it, gate: str, last: dict) -> list[int] | None:
     ]
 
 
+def _intent_change(it, last: dict) -> str:
+    """Why a changed or unreadable intent snapshot justifies a round, or "" if it is unchanged."""
+    reviewed_intent = last.get("reviewed_intent")
+    if not reviewed_intent:
+        return "the reviewed item intent cannot be compared with the last round's"
+    return (
+        "reviewed item intent changed"
+        if reviewed_intent != content_digest(_item_intent(it))
+        else ""
+    )
+
+
 def _justification(repo: Path, cfg, st, it, a: dict[str, Any]) -> tuple[bool, str]:
     """(is a round justified, why) for a call to review ``a['item']``'s ``a['gate']``
     (``[review].require_new_work``, decision D-review-rounds-4): a round after a recorded one
-    needs new work -- the item's reviewed paths differ from that round's `reviewed_paths`, or
-    a finding of it is untriaged. Anything it cannot tell is justified: only a proven
+    needs new work -- the item's reviewed paths or recorded intent digest differ from that
+    round's, or a finding of it is untriaged. Anything it cannot tell is justified: only a proven
     repeat is refused."""
     if not (it and a["item"]):
         return True, ""
@@ -136,6 +148,8 @@ def _justification(repo: Path, cfg, st, it, a: dict[str, Any]) -> tuple[bool, st
         return True, "the last round's findings cannot be read"
     if open_:
         return True, "finding " + ", ".join(f"#{n}" for n in open_) + " untriaged"
+    if intent_change := _intent_change(it, last):
+        return True, intent_change
     wt, _held = item_tree(repo, cfg, st, it, a["called_from"])
     moved = _moved_paths(repo, it, wt, last.get(RP.REVIEWED_PATHS_FIELD))
     if moved is None:
@@ -209,6 +223,7 @@ def _is_partial_retry(it, a: dict[str, Any], kind: str) -> bool:
         and ev.get("status") == "PARTIAL"
         and bool(ev.get("unreviewed"))
         and not ev.get("retry_of_partial")
+        and not ev.get("round_uncharged")  # an uncharged round has no charge to retry free
         and not _kept_copy(last)
     )
 
@@ -254,7 +269,8 @@ def _scope(repo, cfg, st, log, it, say, revs, *, locals_: dict[str, Any]):
     delta = _wants_delta(repo, cfg, it, a, say)
     new, old = _superseded(repo, cfg, it, a) if it and item and not a["chunks"] else (set(), set())
     a["supers"], a["supers_new"] = new | old, new
-    a["fix"] = not delta and _is_fix_round(cfg, it, a)
+    # A plain review can qualify as a free fix when delta_default already selected that cut.
+    a["fix"] = not (delta and a["delta"]) and _is_fix_round(cfg, it, a)
     delta = delta or a["fix"]
     kind = _kind(repo, cfg, it, item, gate, a["chunks"], delta, a["commit"], a["base"])
     a["partial_retry"] = _is_partial_retry(it, a, kind)

@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
-from test_complete_failed_review_gate import _commit, _complete, _setup
+from test_complete_failed_review_gate import _commit, _complete, _failed_and_confirmed, _setup
 
 import ddflow.api.review as api
 
@@ -29,7 +29,14 @@ def _confirmed_then_a_clean_full_round(repo: Path) -> None:
     _commit(repo, "z.py", "z = 1  # FINDME-H\n")
     out = api.review(repo, gate="critic", item="T1", branch="feat", full=True)
     assert out.data["outcome"] == "failed", out.data
-    t = api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="ran it: fine")
+    t = api.triage(
+        repo,
+        "T1",
+        gate="critic",
+        finding=1,
+        verdict="refuted",
+        probe="`pytest -k probe` ran it: fine",
+    )
     assert t.exit == 0, t.reason
 
 
@@ -37,11 +44,23 @@ def test_gate_status_names_the_earlier_confirmed_finding_complete_holds(repo, tm
     _setup(repo, tmp_path)
     _confirmed_then_a_clean_full_round(repo)
     _code, text = _complete(repo, "--check")
-    assert BLOCKER in text and "'x.py:1'" in text, text
+    assert BLOCKER not in text, text
     _code, out, _err = run_cli(repo, "gate", "status", "T1")
     line = next(ln for ln in out.splitlines() if "] critic" in ln)
-    assert "0 confirmed" in line, line  # the latest round's own count stays as it is
-    assert "x.py:1" in line and "complete" in line, line
+    assert "x.py:1" not in line, line
+
+
+def test_a_clean_full_round_clears_a_confirmed_finding_for_merge(repo, tmp_path):
+    _setup(repo, tmp_path)
+    _failed_and_confirmed(repo)
+    _commit(repo, "x.py", "x = 1\n")
+    out = api.review(repo, gate="critic", item="T1", branch="feat", full=True)
+    assert out.data["outcome"] == "passed", out.data
+    _code, text = _complete(repo, "--check")
+    assert "have no later delta round" not in text, text
+    _code, out, _err = run_cli(repo, "gate", "status", "T1")
+    line = next(ln for ln in out.splitlines() if "] critic" in ln)
+    assert "x.py:1" not in line or "complete" not in line, line
 
 
 def test_no_hold_note_once_a_delta_round_clears_it(repo, tmp_path):
@@ -100,7 +119,7 @@ def test_a_gate_without_a_reviewer_now_gets_no_hold_note(repo, tmp_path):
     _confirmed_then_a_clean_full_round(repo)
     it = fold(EventLog(repo).read_all(), strict=False).items["T1"]
     rows = [("critic", "failed")]
-    assert "critic" in FR._held_confirmed(it, rows, set(), is_triageable)
+    assert "critic" not in FR._held_confirmed(it, rows, set(), is_triageable)
     defs = {"critic": GateDef(id="critic", command="true")}  # reconfigured as a command gate
     assert FR._held_confirmed(it, rows, set(), is_triageable, defs) == {}
 

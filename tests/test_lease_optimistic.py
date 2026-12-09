@@ -15,6 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
@@ -54,7 +56,8 @@ def _branch_edit(repo: Path, name: str, path: str, old: str, new: str) -> None:
     _git(repo, "checkout", "-q", "main")
 
 
-def test_a_clean_merge_grants_the_overlapping_claim(repo: Path) -> None:
+@pytest.mark.parametrize("reclaim", [False, True])
+def test_a_clean_merge_grants_the_overlapping_claim(repo: Path, reclaim: bool) -> None:
     (repo / "shared.txt").write_text("one\ntwo\nthree\n")
     _git(repo, "add", "shared.txt")
     _git(repo, "commit", "-qm", "shared")
@@ -62,7 +65,9 @@ def test_a_clean_merge_grants_the_overlapping_claim(repo: Path) -> None:
     _optimistic_on(repo)
     _branch_edit(repo, "ddflow/A", "shared.txt", "three\n", "three\nfour\n")  # appends a line
     assert LC.claim(repo, "A", agent="a", no_worktree=True).exit == 0
-    out = LC.claim(repo, "B", agent="b", no_worktree=True)
+    if reclaim:
+        assert LC.claim(repo, "B", agent="b", globs="other.txt", no_worktree=True).exit == 0
+    out = LC.claim(repo, "B", agent="b", globs="shared.txt" if reclaim else "", no_worktree=True)
     assert out.exit == 0, out.reason
     st = fold(EventLog(repo, "r").read_all())
     assert st.items["B"].lease is not None
@@ -80,7 +85,8 @@ def test_the_knob_off_keeps_the_plain_refusal(repo: Path) -> None:
     assert out.exit == 3, out.reason
 
 
-def test_a_real_conflict_between_two_branches_stays_exclusive(repo: Path) -> None:
+@pytest.mark.parametrize("reclaim", [False, True])
+def test_a_real_conflict_between_two_branches_stays_exclusive(repo: Path, reclaim: bool) -> None:
     """The probe compares the TWO branches: a claimant that already has a branch editing the
     same line is refused, even though each branch alone merges cleanly into main."""
     (repo / "shared.txt").write_text("x\n")
@@ -91,7 +97,9 @@ def test_a_real_conflict_between_two_branches_stays_exclusive(repo: Path) -> Non
     _branch_edit(repo, "ddflow/A", "shared.txt", "x\n", "A\n")  # A: x -> A (clean vs main)
     _branch_edit(repo, "ddflow/B", "shared.txt", "x\n", "B\n")  # B: x -> B (clean vs main)
     assert LC.claim(repo, "A", agent="a", no_worktree=True).exit == 0
-    out = LC.claim(repo, "B", agent="b", no_worktree=True)
+    if reclaim:
+        assert LC.claim(repo, "B", agent="b", globs="other.txt", no_worktree=True).exit == 0
+    out = LC.claim(repo, "B", agent="b", globs="shared.txt" if reclaim else "", no_worktree=True)
     assert out.exit == 3, "granted although ddflow/A and ddflow/B conflict on the same line"
     assert "shared.txt" in out.reason and "A" in out.reason, out.reason
 

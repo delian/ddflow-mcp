@@ -49,7 +49,7 @@ def clip(cfg: Config, text: str) -> tuple[str, bool]:
 
 def _line(cfg: Config, value: str) -> str:
     clean, _n = redact(str(value or ""), cfg)
-    return " ".join(clean.split())[: max(0, int(cfg.handoff_pack.note_chars))]
+    return PV.clean(clean, cap=max(0, int(cfg.handoff_pack.note_chars)))
 
 
 def record(
@@ -101,7 +101,10 @@ def latest(events: Sequence[Event], cfg: Config) -> dict[str, dict[str, Any]]:
             "item": PV.clean(str(e.data.get("item") or "")),
             "text": body,
             "agent_id": PV.clean(str(e.data.get("agent_id") or "")),
-            "brief": PV.clean(str(e.data.get("brief") or "")),
+            "brief": PV.clean(
+                str(e.data.get("brief") or ""),
+                cap=max(0, int(cfg.handoff_pack.note_chars)),
+            ),
             "cut": cut or bool(e.data.get("cut")),
             "id": e.id,
         }

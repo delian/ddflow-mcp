@@ -120,7 +120,7 @@ def test_the_mapping_reaches_the_recorded_outcome_end_to_end(repo):
 
 def test_a_long_gate_keeps_its_lease_alive(repo):
     run_cli(repo, "init")
-    (repo / ".ddflow" / "config.toml").write_text("[lease]\nheartbeat_s = 1\n")
+    (repo / ".ddflow" / "config.toml").write_text("[lease]\nheartbeat_s = 1\nrenew_log_min_s = 0\n")
     (repo / ".ddflow" / "gates.toml").write_text(
         '[gate.unit_tests]\ncommand = "sleep 3.5"\ncwd = "repo"\n'
     )
@@ -136,7 +136,7 @@ def test_a_long_gate_keeps_its_lease_alive(repo):
 
 def test_a_gate_run_by_someone_else_does_not_renew_a_lease_it_does_not_hold(repo):
     run_cli(repo, "init")
-    (repo / ".ddflow" / "config.toml").write_text("[lease]\nheartbeat_s = 1\n")
+    (repo / ".ddflow" / "config.toml").write_text("[lease]\nheartbeat_s = 1\nrenew_log_min_s = 0\n")
     (repo / ".ddflow" / "gates.toml").write_text(
         '[gate.unit_tests]\ncommand = "sleep 2.5"\ncwd = "repo"\n'
     )
@@ -156,7 +156,7 @@ def test_the_lease_is_renewed_on_the_CALLERS_thread(repo, monkeypatch):
     from ddflow.services import leases as L
 
     run_cli(repo, "init")
-    (repo / ".ddflow" / "config.toml").write_text("[lease]\nheartbeat_s = 1\n")
+    (repo / ".ddflow" / "config.toml").write_text("[lease]\nheartbeat_s = 1\nrenew_log_min_s = 0\n")
     (repo / ".ddflow" / "gates.toml").write_text(
         '[gate.unit_tests]\ncommand = "sleep 2.5"\ncwd = "repo"\n'
     )

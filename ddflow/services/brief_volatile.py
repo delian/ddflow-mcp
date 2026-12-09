@@ -41,8 +41,10 @@ def _companions_line(v: dict[str, Any]) -> str:
     )
     return (
         'Companions not wired up ("not checked" is not "missing"; '
-        f"`ddflow_companions` probes, has install commands):{ids}. Propose to the "
-        "operator; install nothing unasked."
+        f"`ddflow_companions` probes, has install commands):{ids}. At the first "
+        "connection of a new session, Propose install/register consent to the operator "
+        "once and adopt only approved gaps; install or register nothing without approval "
+        "(install nothing unasked)."
     )
 
 

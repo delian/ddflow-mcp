@@ -18,7 +18,7 @@ from ._aliases import Alias, _check_aliases, _hide_from_abbreviation
 
 #: The per-CALL identity override every tool but `ddflow_identify` accepts (see mcp.py).
 AS_AGENT = "as_agent"
-AS_AGENT_SPEC: tuple[str, str, bool] = ("string", "Subagent name, this call only.", False)
+AS_AGENT_SPEC: tuple[str, str, bool] = ("string", "Subagent name", False)
 
 #: JSON types a parameter may declare.
 TYPES = ("string", "boolean", "integer", "number", "array")
@@ -58,6 +58,9 @@ class Param:
     #: Not offered on the MCP surface / on the CLI.
     cli_only: bool = False
     mcp_only: bool = False
+    #: Optional advanced argument omitted from the compact family listing.
+    #: The direct tool still describes it, and the family router accepts it.
+    listed_in_family: bool = True
     #: argparse's ``nargs`` (``"?"``: optional, so not required on MCP). On a flag, ``"?"``
     #: makes its value optional: ``--apply`` alone is ``const``, ``--apply repairs`` is
     #: ``repairs``, and left off it is ``default`` (``None``).

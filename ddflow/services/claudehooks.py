@@ -28,10 +28,12 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from ..config import Config
 from ..infra import tomlcfg
 from ..infra.fsio import Managed, NewerContent, RegionError, Unreadable, read_json
 from ..infra.log import running_version
 from .enforce import backup_edited, command_line
+from .swarm.lanehooks_check import write_tool_matcher
 
 #: What identifies OUR hook among the operator's: the subcommand it runs. Matched as a
 #: substring of the command, because the interpreter path in front of it varies.
@@ -55,6 +57,10 @@ CLAUDE_SETTINGS = ".claude/settings.json"
 #: ``Bash`` matcher keeps refusing the forbidden commands (LK-write-hook-wire).
 WRITE_MATCHER = "Edit|Write|MultiEdit|NotebookEdit"
 PRETOOL_MATCHER = f"Bash|{WRITE_MATCHER}"
+#: Gemini CLI's built-in shell and file-writing tools (docs: reference/tools.md). Its BeforeTool
+#: matcher is a regex on the tool name (docs: hooks/reference.md). Not observed against a live
+#: Gemini: the install is documented, not verified to block.
+GEMINI_PRETOOL_MATCHER = "run_shell_command|write_file|replace"
 
 
 @dataclass(frozen=True)
@@ -78,6 +84,9 @@ class HookSpec:
     #: D-compat): the hook's IDENTITY stays `name`, so a hook installed under the old
     #: command is refreshed in place, never orphaned beside a second one.
     run: str = ""
+    #: The shared handler event (`pre_tool`): the line is then `hooks run <event_id> --harness
+    #: <agent>`, built from the row's own agent, so the row names no harness id in a string.
+    event_id: str = ""
     #: Seconds the harness lets the hook run (0 = its default). SessionEnd has 1.5 s by
     #: default, which a log fold cannot fit.
     timeout: int = 0
@@ -90,6 +99,8 @@ class HookSpec:
     @property
     def subcommand(self) -> str:
         """The `ddflow` arguments the hook line runs."""
+        if self.event_id:
+            return f"hooks run {self.event_id} --harness {self.agent}"
         return f"hooks {self.run or self.name}"
 
     @property
@@ -187,6 +198,16 @@ HOOKS: tuple[HookSpec, ...] = (
         run="run pre_compact --harness gemini",
     ),
     _gemini(
+        "pre-tool",
+        "BeforeTool",
+        GEMINI_SETTINGS,
+        GEMINI_PRETOOL_MATCHER,
+        "commands an agent is told never to run (pkill, git stash, git push, force flags) are "
+        "refused before they run, and a file write outside its lease ([hooks].forbidden_commands "
+        "and [locks].mode)",
+        event_id="pre_tool",
+    ),
+    _gemini(
         "session-end",
         "SessionEnd",
         GEMINI_SETTINGS,
@@ -215,12 +236,15 @@ def command(h: HookSpec) -> str:
 
 def install_spec(repo: Path, h: HookSpec) -> str:
     """Add (or refresh) `h` in its settings file."""
+    matcher = h.matcher
+    if h.name == "pre-tool" and matcher:
+        matcher = write_tool_matcher(matcher, Config.load(repo).locks.write_tools)
     return install(
         repo,
         command(h),
         event=h.event,
         marker=h.marker,
-        matcher=h.matcher,
+        matcher=matcher,
         rel=h.file,
         purpose=h.purpose,
         timeout=h.timeout,

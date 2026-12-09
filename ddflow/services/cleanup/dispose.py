@@ -11,16 +11,28 @@ from __future__ import annotations
 import contextlib
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from ...config import Config
 from ...core import clock as CK
 from ...core.model import DONE, Item, State, fold
+from ...infra import fsio
 from ...infra import worktree as W
 from ...infra.log import EventLog
+from ...infra.log._lock import AppendLockTimeout
 from ..leaseclock import localize
 from .model import Disposal, _key
 from .stranded import _protected
+
+
+@dataclass(frozen=True)
+class FinishedDisposal:
+    """The confirmed removal target and the reason or follow-up to report."""
+
+    removed: Literal["worktree", "branch", ""] = ""
+    reason: str = ""
 
 
 def record_item_removed(log: EventLog, it) -> None:
@@ -63,14 +75,64 @@ def dispose_tree(
       caller measured the tree itself.
     * ``landed_tip`` is the weaker proof (a landed item's merge/pin leftovers are the only
       commits up to that commit): not forced, so git refuses a file written after the caller's check itself.
-    * **Logged**: a removal that worked appends `worktree.removed` -- for ``item`` when given,
-      else for every item whose recorded tree is this path (B5e83fb22cb).
+    * **Logged**: a removal that worked appends `worktree.removed` for every item still bound to
+      this path, read afresh after the removal (B5e83fb22cb): an item rebound to another tree
+      meanwhile, ``item`` included, keeps its newer binding.
 
     ``log`` None is a project that keeps no event log: no lock, no guard, nothing to record.
     """
     root = W.repo_root(repo)
-    with log.transaction() if log else contextlib.nullcontext():
-        if log is not None:
+    if log is None:
+        had_branch = bool(wt.branch) and W.branch_exists(root, wt.branch)
+        r = W.remove(repo, cfg, wt, force=bool(forced_by), landed_tip=landed_tip)
+        if not r.ok:
+            return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")
+        return _drop_branch_after(root, wt, had_branch)
+    # The lease check and the reservation of the tree are taken together under the log's lock
+    # (short); the removal itself, which can take minutes, runs under the tree's reservation
+    # only, so unrelated appenders do not queue behind it
+    # (B-worktree-disposal-global-event-lock). A claim of THIS tree appends its lease and
+    # then waits in `W.create` for the reservation, so it cannot adopt a tree being deleted.
+    with contextlib.ExitStack() as reservation:
+        stop = _judge_and_reserve(log, root, cfg, wt, item, reservation)
+        if stop is not None:
+            return stop
+        had_branch = bool(wt.branch) and W.branch_exists(root, wt.branch)
+        # A tree already gone (an earlier call removed it but could not record it: the log
+        # stayed locked) is only recorded, so a retry repairs the fold instead of failing in git.
+        if wt.path.exists():
+            r = W.remove(repo, cfg, wt, force=bool(forced_by), landed_tip=landed_tip)
+            if not r.ok:
+                return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")
+        else:  # drop git's registration of the missing tree too, so a new claim can add it
+            stale = W.forget_registration(root, wt.path)
+            if stale:
+                return Disposal("failed", f"{wt.path} is gone but {stale}")
+        try:
+            with log.transaction():
+                # path-conditional, read afresh: an item rebound to another tree while the
+                # removal ran keeps its new binding
+                record_removed(log, root, str(wt.path))
+        except AppendLockTimeout:
+            # visible stop, not silence: the tree is gone, the fold still points at it. A retry
+            # only records it (the tree is already gone).
+            return Disposal(
+                "failed",
+                f"worktree {wt.path} removed but `worktree.removed` was not recorded: the event "
+                f"log stayed locked for {log.lock_timeout_s:g}s; branch {wt.branch} is as git left it",
+                had_branch=had_branch,
+            )
+        # still under the reservation: a claim waiting for it must not meet the branch deletion
+        return _drop_branch_after(root, wt, had_branch)
+
+
+def _judge_and_reserve(
+    log, root: Path, cfg: Config, wt: W.Worktree, item, stack
+) -> Disposal | None:
+    """Under the log's lock (short): refuse a protected tree, else reserve it on ``stack``.
+    None means reserved; a `Disposal` is the visible stop."""
+    try:
+        with log.transaction():
             guard = _protected(
                 root,
                 cfg,
@@ -80,15 +142,20 @@ def dispose_tree(
             kind, reason = guard.why(str(wt.path), wt.branch)
             if kind:
                 return Disposal("refused", reason, kind)
-        had_branch = bool(wt.branch) and W.branch_exists(root, wt.branch)
-        r = W.remove(repo, cfg, wt, force=bool(forced_by), landed_tip=landed_tip)
-        if not r.ok:
-            return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")
-        if log is not None:
-            if item is not None:
-                record_item_removed(log, item)
-            else:
-                record_removed(log, root, str(wt.path))
+            try:
+                stack.enter_context(W.reserve(root, wt.path, 0))
+            except fsio.LockTimeout:
+                return Disposal("refused", f"{wt.path} is already being removed", "held")
+    except AppendLockTimeout:
+        return Disposal(
+            "failed",
+            f"the event log stayed locked for {log.lock_timeout_s:g}s; nothing was removed, retry",
+        )
+    return None
+
+
+def _drop_branch_after(root: Path, wt: W.Worktree, had_branch: bool) -> Disposal:
+    """The branch of a tree just removed: deleted when fully merged, else named as left."""
     if had_branch and W.branch_exists(root, wt.branch):
         rb = W.git(root, "branch", "-d", wt.branch)
         if not rb.ok:
@@ -118,8 +185,8 @@ def stands_in(tree: Path, *wheres: Path | None) -> bool:
 
 def dispose_finished(
     repo: Path, cfg: Config, log: EventLog, it: Item, *, callers: tuple[Path | None, ...] = ()
-) -> tuple[bool, str]:
-    """(removed, why kept) for the OWN tree and branch of an item that is finished with:
+) -> FinishedDisposal:
+    """Report disposal of the OWN tree and branch of an item that is finished with:
     done, abandoned or removed (B79319c6ada, B4757c428f4).
 
     The one rule `merge` already follows, for the other ways an item ends. Only what
@@ -129,45 +196,78 @@ def dispose_finished(
     reason says how to look at it; "" means there was nothing to do.
     """
     if not (cfg.worktree.dispose_finished and cfg.worktree.remove_on_merge):
-        return False, ""  # `remove_on_merge = false` is the standing "keep my trees" setting
-    if not it.worktree or it.adopted:
-        return False, ""
+        return (
+            FinishedDisposal()
+        )  # `remove_on_merge = false` is the standing "keep my trees" setting
+    if it.adopted:
+        return FinishedDisposal()
+    if not it.worktree:
+        return _drop_branch(repo, cfg, log, it)
     path = W.load_path(repo, it.worktree)
     if not path.exists():
         return _drop_branch(repo, cfg, log, it)
     if stands_in(path, *callers):
-        return False, (
-            f"worktree {path} kept: you are standing in it, and removing it would leave your "
+        return FinishedDisposal(
+            reason=f"worktree {path} kept: you are standing in it, and removing it would leave your "
             f"shell in a deleted directory. cd {W.repo_root(repo)} -- the next `ddflow brief` "
             f"or `ddflow cleanup --apply` removes it."
         )
-    base = cfg.worktree.base_ref or W.default_branch(repo)
+    base = it.base or cfg.worktree.base_ref or W.default_branch(repo)
     wt = W.Worktree(item=it.id, path=path, branch=it.branch, base=base)
     # late-bound: honours monkeypatch of the package attr
     _dispose_tree = sys.modules[__package__].dispose_tree
 
     gone = _dispose_tree(repo, cfg, log, wt, item=it)
     if gone.removed:
-        return True, (f"branch {it.branch} left: {gone.branch_left}" if gone.branch_left else "")
-    return False, f"worktree {path} and branch {it.branch} kept: {gone.why}"
+        reason = f"branch {it.branch} left: {gone.branch_left}" if gone.branch_left else ""
+        return FinishedDisposal("worktree", reason)
+    return FinishedDisposal(reason=f"worktree {path} and branch {it.branch} kept: {gone.why}")
 
 
-def _drop_branch(repo: Path, cfg: Config, log: EventLog, it: Item) -> tuple[bool, str]:
+def _drop_branch(repo: Path, cfg: Config, log: EventLog, it: Item) -> FinishedDisposal:
     """The branch of an item whose tree is already gone (removed by hand): deleted when it is
     fully merged (`git branch -d` never deletes unmerged work), never while a live lease holds
     it, and named in the answer when it is kept."""
     root = W.repo_root(repo)
     if not it.branch or not W.branch_exists(root, it.branch):
-        return False, ""
+        return FinishedDisposal()
     with log.transaction():
         held = _protected(root, cfg, localize(fold(log.read_all(), strict=False), log, time.time()))
         kind, _why = held.why("", it.branch)
         if kind:
-            return False, ""
-        done = W.git(root, "branch", "-d", it.branch)
+            return FinishedDisposal()
+        base = it.base or cfg.worktree.base_ref or W.default_branch(root)
+        merged = W.git(root, "merge-base", "--is-ancestor", it.branch, base)
+        if merged.code == 1:
+            return FinishedDisposal(
+                reason=f"branch {it.branch} kept: its tip is not merged into {base}"
+            )
+        if not merged.ok:
+            why = (merged.err or merged.out).strip() or f"git exit {merged.code}"
+            return FinishedDisposal(
+                reason=f"branch {it.branch} kept: could not verify merged state against {base}: {why}",
+            )
+        # Git checks the configured upstream when deleting a branch. Use the item's recorded
+        # base for this invocation while keeping Git's own checked-out-worktree check.
+        upstream = f"refs/heads/{base.removeprefix('refs/heads/')}"
+        done = W.git(
+            root,
+            "-c",
+            f"branch.{it.branch}.remote=.",
+            "-c",
+            f"branch.{it.branch}.merge={upstream}",
+            "branch",
+            "-d",
+            "--",
+            it.branch,
+        )
     if done.ok:
-        return False, f"branch {it.branch} removed (its worktree was already gone)"
-    return False, f"branch {it.branch} kept: {(done.err or done.out).strip() or 'not merged'}"
+        return FinishedDisposal(
+            "branch", f"branch {it.branch} removed (its worktree was already gone)"
+        )
+    return FinishedDisposal(
+        reason=f"branch {it.branch} kept: {(done.err or done.out).strip() or 'not merged'}"
+    )
 
 
 def _finish_stamps(log: EventLog) -> dict[str, str]:
@@ -222,8 +322,9 @@ def sweep_finished(
         finished_for = CK.age_s(stamp, now) if stamp else 0.0
         if finished_for < cfg.worktree.sweep_min_age_s:
             continue  # too fresh, or no finish time: the tree may be an agent's cwd
-        removed, why = dispose_finished(repo, cfg, log, it, callers=callers)
-        if removed:
+        disposed = dispose_finished(repo, cfg, log, it, callers=callers)
+        why = disposed.reason
+        if disposed.removed == "worktree":
             out.append(f"removed the finished worktree of {it.id}" + (f"; {why}" if why else ""))
         elif why:
             out.append(f"{it.id}: {why}")

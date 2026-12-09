@@ -87,7 +87,7 @@ def test_the_same_claim_raised_again_at_a_shifted_line_inherits_the_refutation(r
     wording = _setup(repo, tmp_path)
     out = _review(repo)
     assert out.exit == OK and _ev(repo)["review_kind"] == "full", out.reason
-    probe = "ran the suite: the limit is guarded on every path"
+    probe = "ran `pytest -q`: the limit is guarded on every path"
     assert (
         api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe=probe).exit == OK
     )
@@ -131,7 +131,17 @@ def test_a_different_claim_at_the_same_place_is_not_carried(repo, tmp_path):
     findings in one file stay distinct, so an unrelated finding is not hidden."""
     wording = _setup(repo, tmp_path)
     assert _review(repo).exit == OK
-    assert api.triage(repo, "T1", gate="critic", finding=1, verdict="refuted", probe="p").exit == OK
+    assert (
+        api.triage(
+            repo,
+            "T1",
+            gate="critic",
+            finding=1,
+            verdict="refuted",
+            probe="`pytest -k probe` ran it: p",
+        ).exit
+        == OK
+    )
     wording.write_text("x.py:40|an unrelated new defect")
     (repo / "x.py").write_text(
         "def set_limit():\n    return 1  # FINDME moved\n" + "line = 0\n" * 40

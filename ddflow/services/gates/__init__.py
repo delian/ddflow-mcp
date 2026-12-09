@@ -49,6 +49,14 @@ from .baseline import (  # noqa: F401
     write_full,
 )
 from .baseline_red import bug_id, candidate_ids, leaked_by_env, on_base, reason_text  # noqa: F401
+from .baseline_sig import echo_within, failure_sig, is_container_repr, uncompared_why  # noqa: F401
+from .deferred_outcome import (  # noqa: F401
+    RED_PROOF_GATE,
+    awaits_deferred_run,
+    awaits_red_proof_run,
+    is_deferred,
+    settle_deferred,
+)
 from .defs import (  # noqa: F401
     DEFAULT_GATES,
     GateDef,
@@ -158,6 +166,7 @@ from .outcomes import (  # noqa: F401
 )
 from .regression_collect import tree_provides  # noqa: F401
 from .regression_diag import describe_run, load_snapshot  # noqa: F401
+from .regression_env import isolate_regression_code_roots  # noqa: F401
 from .regression_run import NO_TEST_RAN, not_a_failure, not_a_pass  # noqa: F401
 from .regression_testfix import (  # noqa: F401
     VERIFIED_BY_MUTATION,
@@ -190,7 +199,14 @@ from .reviewers import (  # noqa: F401
     run_watching_git,
     tier_notes,
 )
-from .rounds import delta_rounds, full_rounds, kept_copy, rounds_used, settled_pass  # noqa: F401
+from .rounds import (  # noqa: F401
+    delta_rounds,
+    full_rounds,
+    kept_copy,
+    rounds_used,
+    settled_pass,
+    uncharged_rounds,
+)
 from .runner import (  # noqa: F401
     KEEP_RUN_LOGS,
     OUTPUT_TAIL_CHARS,
@@ -210,6 +226,7 @@ from .running import (  # noqa: F401
     clear_started,
     dead_runs,
     gate_run_for_pid,
+    in_flight,
     live_run,
     live_run_any,
     live_runs,
@@ -224,6 +241,7 @@ from .skip_followup import (  # noqa: F401
     settle,
     settle_completed,
 )
+from .stale_head import moved_since, stale_gate_blockers, tested_head  # noqa: F401
 from .testcmd import (  # noqa: F401
     MAX_SUMMARY_LINES,
     Runner,

@@ -318,12 +318,84 @@ def _ast_sites() -> dict[str, list[str]]:
 
 
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_FROM_IMPORT = re.compile(r"\bfrom\s+[A-Za-z_][A-Za-z0-9_.]*\s+import\s+(.+)")
+_IMPORT = re.compile(r"\bimport\s+([A-Za-z_][A-Za-z0-9_.]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_.]*)*)")
+
+
+def _explicit_all_names(node: ast.expr | None) -> set[str]:
+    """Names named explicitly by an `__all__` list/tuple."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _explicit_all_names(node.left) | _explicit_all_names(node.right)
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return {
+            elt.value
+            for elt in node.elts
+            if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+        }
+    return set()
+
+
+def _import_string_names(value: str) -> set[str]:
+    """Names in reference-shaped Python import strings; plain/dotted data stays ignored."""
+    names: set[str] = set()
+    if match := _FROM_IMPORT.search(value):
+        for imported in match.group(1).split(","):
+            name = imported.strip().split(" as ", 1)[0]
+            names.add(name.rpartition(".")[2])
+    if match := _IMPORT.search(value):
+        for imported in match.group(1).split(","):
+            name = imported.strip().split(" as ", 1)[0]
+            names.add(name.rpartition(".")[2])
+    return names
+
+
+def _node_references(n: ast.AST) -> set[str]:
+    """Reference names carried by one AST node."""
+    if isinstance(n, ast.Name):
+        return {n.id}
+    if isinstance(n, ast.Attribute):
+        return {n.attr}
+    if isinstance(n, ast.alias):
+        return set(filter(None, (n.name.rpartition(".")[2], n.asname)))
+    if isinstance(n, ast.Assign):
+        if any(isinstance(t, ast.Name) and t.id == "__all__" for t in n.targets):
+            return _explicit_all_names(n.value)
+    if isinstance(n, ast.AnnAssign):
+        if isinstance(n.target, ast.Name) and n.target.id == "__all__":
+            return _explicit_all_names(n.value)
+    if isinstance(n, ast.AugAssign):
+        if isinstance(n.target, ast.Name) and n.target.id == "__all__":
+            return _explicit_all_names(n.value)
+    if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call):
+        call = n.value
+        if (
+            isinstance(call.func, ast.Attribute)
+            and isinstance(call.func.value, ast.Name)
+            and call.func.value.id == "__all__"
+            and call.func.attr in ("append", "extend")
+        ):
+            out: set[str] = set()
+            for arg in call.args:
+                out |= _explicit_all_names(arg)
+            return out
+    if isinstance(n, ast.Constant) and isinstance(n.value, str):
+        return _import_string_names(n.value)
+    return set()
+
+
+def _registration_decorator(node: ast.AST) -> bool:
+    """Whether a decorator is an explicit registration, not an ordinary wrapper."""
+    fn = node.func if isinstance(node, ast.Call) else node
+    if isinstance(fn, ast.Name):
+        return fn.id in {"rule", "register"}
+    return isinstance(fn, ast.Attribute) and fn.attr in {"rule", "register"}
 
 
 def _unreferenced(sources: dict[str, str]) -> list[str]:
-    """`path:line name` of each module-level function whose name appears nowhere in
-    `sources` (path -> text) but its own `def`: not as a name, an attribute, an import,
-    or an identifier inside a string (`python -c "from m import f"`, a dispatch table).
+    """`path:line name` of each module-level function that has no AST reference.
+
+    Plain names and dict keys in string literals are data, not Python references.
+    Import strings and explicit `__all__` lists are reference-shaped and count.
     By name, not by binding: a name used anywhere counts as used everywhere, so this
     under-reports and never calls live code dead."""
     defs: list[tuple[str, int, str]] = []
@@ -334,16 +406,10 @@ def _unreferenced(sources: dict[str, str]) -> list[str]:
             (path, n.lineno, n.name)
             for n in tree.body
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and not any(_registration_decorator(d) for d in n.decorator_list)
         ]
         for n in ast.walk(tree):
-            if isinstance(n, ast.Name):
-                used.add(n.id)
-            elif isinstance(n, ast.Attribute):
-                used.add(n.attr)
-            elif isinstance(n, ast.alias):
-                used.update(filter(None, (n.name.rpartition(".")[2], n.asname)))
-            elif isinstance(n, ast.Constant) and isinstance(n.value, str):
-                used.update(_IDENTIFIER.findall(n.value))
+            used.update(_node_references(n))
     return [
         f"{path}:{line} {name}"
         for path, line, name in defs

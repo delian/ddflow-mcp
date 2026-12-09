@@ -9,13 +9,14 @@ from __future__ import annotations
 import time
 import weakref
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
 
 from ..config import Config
-from ..core.model import State, fold
-from ..infra.log import EventLog, read_memo  # noqa: F401  (read_memo: the CLI executor's scope)
+from ..core.model import State, extend, fold
+from ..infra.log import APPEND_HOOKS, EventLog, read_memo  # noqa: F401  (read_memo: the CLI executor's scope)
+from ..infra.store import seed_fold
 from ..services import identity as ID
 from ..services import shardmarks as SM
 from ..services.choices import overlay
@@ -28,17 +29,73 @@ _SCOPE: ContextVar[dict[tuple[str, str], tuple[EventLog, Config, State, tuple | 
 )
 
 
+#: Whether the current `load_scope` follows appends; its held loads are then checked for freshness.
+_FOLLOW: ContextVar[bool] = ContextVar("ddflow_load_scope_follow", default=False)
+
+
 @contextmanager
-def load_scope() -> Iterator[None]:
-    """Within it, `_load` of one project and agent folds the log ONCE and hands later
-    callers the same (log, config, state) while the shard signature is unchanged. A writer
-    in the burst makes the next `_load` re-read the appended tail through the ordinary
-    validated reader. The scope is request-owned and cleared on exit, never a global cache."""
+def load_scope(*, follow: bool = False) -> Iterator[None]:
+    """Within it, `_load` of one project and agent folds the log ONCE and hands every later
+    caller the same (log, config, state). For a READ-ONLY burst such as the MCP handshake,
+    which asks several readers about the same moment (B-mcp-initialize-folds-log): each
+    loading on its own folded the whole log again, ~0.5 s apiece on a real corpus.
+
+    ``follow=True`` is for a WRITER that appends many events in one scope (`review triage --batch`,
+    bug B2cd3eb0396): the scope's State is then brought forward by every event appended to its
+    project while the scope lasts (`core.model.extend`), so the load after an append is the held
+    State plus that event, not another fold of the whole log (seconds each at 300k events). The
+    State stays a derived value: the log is still the only record, and a new scope or process
+    folds it afresh. It follows this process's appends only: an event another writer lands after
+    the last one is caught by the freshness check of the next `_load` (a log whose highest lamport
+    is not the State's drops the held load and folds afresh).
+
+    Ports and adapters: no port, no adapter. The api layer (this module) holds the scope; it
+    reads the event-log store port (`EventLog`) through the existing `APPEND_HOOKS` observer and
+    applies events with the pure `core.model.extend`; there is no I/O of its own."""
     token = _SCOPE.set({})
+    follow_token = _FOLLOW.set(follow)
+    scope = _SCOPE.get()
+    hook = _following(scope) if follow else None
+    if hook is not None:
+        APPEND_HOOKS.append(hook)
     try:
         yield
     finally:
+        if hook is not None and hook in APPEND_HOOKS:
+            APPEND_HOOKS.remove(hook)
         _SCOPE.reset(token)
+        _FOLLOW.reset(follow_token)
+
+
+def _following(scope: dict):
+    """An append hook that applies each event to the States ``scope`` holds for its project.
+
+    Only when the event is the very next one the held State could see: a fresh append takes the
+    lamport after the highest in the whole log, so ``ev.lamport == st.last_lamport + 1`` means no
+    other writer's event landed between the fold and this append. Anything else (another agent
+    wrote in between, an event `extend` refuses, an error) DROPS the held load, and the next
+    `_load` folds the log afresh: the State is never one that the log did not have."""
+
+    def hook(log, ev, _start, _end) -> None:
+        root = str(Path(log.root).resolve())
+        for key, (_log, _cfg, st, _sig) in list(scope.items()):
+            if key[0] != root:
+                continue
+            _FOLDED_FROM.pop(id(st), None)  # the events it was folded from are now stale
+            applied = False
+            with suppress(Exception):  # as the append's own guard: an error drops the load
+                if _SCOPE.get() is not scope:
+                    # appended from another thread or context: that is a foreign writer, and a
+                    # State must not be mutated from a context that does not own it
+                    raise ValueError("an append from outside the scope")
+                if ev.lamport != st.last_lamport + 1:
+                    raise ValueError("an event this State did not see came first")
+                extend(st, [ev])
+                applied = True
+            if not applied:
+                scope.pop(key, None)
+
+    return hook
 
 
 #: id(State) -> (weak reference to it, the events it was folded from). A command that needs the
@@ -56,6 +113,7 @@ def remember_events(st: State, events: list, signature: tuple | None = None) -> 
         events,
         signature,
     )
+    seed_fold(st, events)  # the index asks for it before folding the same events again
 
 
 def events_of(st: State) -> list | None:
@@ -109,15 +167,41 @@ def _load(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     held = scope.get(key)
     if held is not None:
         log, cfg, st, signature = held
-        # None means a live shard could not be stated: read again rather than claim the
-        # old snapshot is current. Two consecutive unknown signatures are never a match.
-        if signature is not None and log.read_signature() == signature:
+        if _FOLLOW.get():
+            # a following scope extends its State in place on this process's appends, so a
+            # signature taken at fold time is stale by design: freshness is the lamport check
+            if not _log_moved((log, cfg, st)):
+                return log, cfg, st
+        elif signature is not None and log.read_signature() == signature:
+            # None means a live shard could not be stated: read again rather than claim the
+            # old snapshot is current. Two consecutive unknown signatures are never a match.
             return log, cfg, st
     # Label the fold with the version captured BEFORE its read. A due tick or another lane
     # can append after the fold; storing a post-fold signature would hide that event forever.
     loaded = _load_fresh(repo, agent)
     scope[key] = (*loaded, _fold_signature(loaded[2]))
     return loaded
+
+
+def _log_moved(held: tuple[EventLog, Config, State]) -> bool:
+    """True when the log holds an event the held State has not seen (any writer, any process)."""
+    log, _cfg, st = held
+    with suppress(Exception):  # an unreadable log counts as moved: the caller refolds
+        return log.highest_lamport() != st.last_lamport
+    return True
+
+
+def _open(repo: Path, agent: str = "") -> tuple[EventLog, Config, ID.AgentId]:
+    """The config and the log, WITHOUT reading or folding the log.
+
+    For a write that decides from a fold of its own, taken under the append lock (`update`):
+    `_load` folds the whole log, then reads the shard marks, then ticks, and the caller folded
+    again anyway (B-update-add-globs-slow). Same config-first identity resolution as
+    `_load_fresh`, and the identity it resolved (the caller re-homes pre-upgrade leases with it). The
+    recorded flow choices are NOT overlaid here: the caller applies `overlay` to the state it folds."""
+    cfg = Config.load(repo)
+    log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
+    return log, cfg, who
 
 
 def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
@@ -133,11 +217,24 @@ def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     # writing back is a third copy of the same drift: `config --explain` reported
     # `agent.id = ""  [default]` from this path while the argv path reported the value the
     # env var actually set (`identity.bind`: the layer that actually WON).
-    log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
-    # Capture before the fold so an append during ticks/read makes the next scoped load miss.
-    signature = log.read_signature() if _SCOPE.get() is not None else None
-    events = log.read_all()
-    st = fold(events, strict=False)
+    # A tree-derived name reads its leases from a State. When the identity reads this project's
+    # log (`_aliased` reads `cfg.root`'s), the log is read and folded ONCE, before the identity,
+    # and that State is handed over instead of a second fold of the whole log (Be23b4ac523,
+    # B392062475c). Another project's log keeps the identity's own read.
+    # The signature is captured BEFORE the read so an append during ticks/read makes the next
+    # scoped load miss.
+    scoped = _SCOPE.get() is not None
+    if cfg.root is None or Path(cfg.root).resolve() == Path(repo).resolve():
+        tlog = EventLog(repo, "tree-identity", log_cfg=cfg.log)
+        signature = tlog.read_signature() if scoped else None
+        events = tlog.read_all()
+        st = fold(events, strict=False)
+        log, who = ID.open_log(repo, cfg, agent, bind_cfg=True, state=st)
+    else:
+        log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
+        signature = log.read_signature() if scoped else None
+        events = log.read_all()
+        st = fold(events, strict=False)
     # The high-water mark of every shard rises with what this clone sees (Ba24a8d32ee): a later
     # shard with FEWER events is a loss `doctor` and `brief` name. Cheap, never raises.
     SM.observe(repo, log)

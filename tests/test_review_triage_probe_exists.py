@@ -56,9 +56,10 @@ def test_a_probe_naming_an_existing_test_or_plain_command_is_accepted(repo, tmp_
     for probe in (
         "pytest tests/test_other_module.py::test_fn",
         "tests/test_real.py::TestA::test_real",
+        "`pytest tests/test_real.py::TestA::test_real`",
         "tests/test_other_module.py::TestKid::test_from_base",
         "pytest -k test_other_module",
         "pytest tests/test_real.py ok: test_real",
     ):
-        assert _triage(repo, 1, "confirmed", probe).exit == OK, probe
-    assert _triage(repo, 2, "refuted", "ran it: nothing there").exit == OK
+        assert _triage(repo, 1, "confirmed", probe, replace=True).exit == OK, probe
+    assert _triage(repo, 2, "refuted", "`pytest -k two`: nothing there").exit == OK

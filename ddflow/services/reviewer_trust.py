@@ -4,8 +4,9 @@ Bug B3f9b8a4ac0: an agent appended a `[[reviewer]]` of kind `command` whose comm
 printed `STATUS: NO FINDINGS`, declared it family google, and `ddflow review` recorded a
 cross-family critic pass. The operator's decision (option C):
 
-* every tool write refuses a NEW or CHANGED `kind = "command"` reviewer unless the
-  caller is a person -- a command reviewer runs anything and can print any verdict;
+* every tool write refuses a new or changed executable reviewer unless the caller is
+  a person. Command reviewers and server launch commands can both run programs;
+* a server launch requires approval of the reviewer entry including its launch settings;
 * every tool write that creates or changes a reviewer's identity appends
   `reviewer.configured` (who, and a digest of the entry);
 * `gates.record` stamps that digest into the evidence `ddflow review` writes;
@@ -23,12 +24,14 @@ Like human gates, this makes tampering VISIBLE; it does not stop a shell edit of
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from ..config import Config
 from ..core.digest import content_digest
 from ..core.events import canonical
+from ..core.model import fold
 from ..infra import tomlcfg as TC
+from ..infra.log import EventLog
 
 # The person-only checks are the approval primitive's (B-uni-approval) and the agent marker
 # rule is services.identity's; re-exported so `reviewer_trust.agent_marker` and friends
@@ -47,31 +50,79 @@ IDENTITY = ("name", "kind", "base_url", "model", "family", "command")
 
 
 class ReviewerRefused(ValueError):
-    """A tool tried to write a command reviewer without a person behind it."""
+    """A tool tried to configure or approve a reviewer without authorization."""
 
     exit_code = 3  # REFUSED, not bad arguments (`core.outcome.exit_for`, B5f3a650c40)
 
 
+class ReviewerIdentity(NamedTuple):
+    digest: str
+    legacy_digest: str
+    kind: str
+    executable: bool
+
+
+def _launch_command(rev: Any) -> str:
+    return (getattr(rev, "launch", None) or {}).get("command", "")
+
+
+def _executable(rev: Any) -> bool:
+    return rev.kind == "command" or bool(_launch_command(rev))
+
+
+def _digests(rev: Any) -> tuple[str, str]:
+    body: dict[str, Any] = {k: str(getattr(rev, k, "") or "") for k in IDENTITY}
+    legacy = content_digest(canonical(body), length=16)
+    if not (launch := getattr(rev, "launch", None)):
+        return legacy, ""
+    body["launch"] = launch
+    return content_digest(canonical(body), length=16), legacy
+
+
 def digest(rev: Any) -> str:
-    """A stable fingerprint of a reviewer's identity fields."""
-    body = {k: str(getattr(rev, k, "") or "") for k in IDENTITY}
-    return content_digest(canonical(body), length=16)
+    """A stable fingerprint of a reviewer's identity and launch settings."""
+    return _digests(rev)[0]
 
 
-def snapshot(repo: Path) -> dict[str, tuple[str, str]] | None:
-    """name -> (digest, kind) for every reviewer configured now; None if they do not load."""
+def snapshot(repo: Path) -> dict[str, ReviewerIdentity] | None:
+    """The current reviewer identities by name, or None if they cannot be loaded."""
 
     from .review import load_reviewers  # deferred: review -> gates -> reviewer_trust
 
     try:
-        return {r.name: (digest(r), r.kind) for r in load_reviewers(Path(repo))}
+        return {
+            r.name: ReviewerIdentity(*_digests(r), r.kind, _executable(r))
+            for r in load_reviewers(Path(repo))
+        }
     except Exception:
         return None
 
 
 def digest_of(repo: Path, name: str) -> str:
     """The current digest of reviewer ``name``, or ``""``."""
-    return (snapshot(repo) or {}).get(name, ("", ""))[0]
+    identity = (snapshot(repo) or {}).get(name)
+    return identity.digest if identity else ""
+
+
+def requires_launch_approval(repo: Path | None, rev: Any, *, starting: bool) -> bool:
+    """Require exact approval to start a server or use an entry with legacy write provenance.
+
+    The old digest identifies previously recorded tool writes. It cannot approve the
+    launch settings it omitted, and an entry with that provenance must not start
+    contributing independent reviews merely because the digest format changed.
+    """
+    if repo is None:
+        return starting
+    try:
+        log = EventLog(repo, log_cfg=Config.load(repo).log)
+        state = fold(log.read_all(), strict=False)
+        current, legacy = _digests(rev)
+        if state.reviewer_approvals.get(current, {}).get("name") == rev.name:
+            return False
+        return starting or legacy in state.reviewer_writes
+    except (OSError, ValueError):
+        # Unreadable approval evidence cannot authorize a launch-capable entry.
+        return True
 
 
 def _files(repo: Path) -> tuple[Path, ...]:
@@ -84,7 +135,7 @@ def _log(repo: Path, agent: str):
 
 
 def write(repo: Path, path: Path, text: str, *, person: bool = False, agent: str = "") -> None:
-    """Write one config file as a tool: refuse a command reviewer, record the rest.
+    """Write one config file as a tool, requiring a person for executable reviewers.
 
     Judged on the EFFECTIVE reviewers before and after, not on the text written: a
     block can change an entry defined in another layer, and the overlay merges by name.
@@ -105,7 +156,7 @@ def write(repo: Path, path: Path, text: str, *, person: bool = False, agent: str
     TC.atomic_write(path, text)
     after = snapshot(repo)
     changed = {} if after is None else {n: v for n, v in after.items() if before.get(n) != v}
-    commands = sorted(n for n, (_d, kind) in changed.items() if kind == "command")
+    commands = sorted(n for n, identity in changed.items() if identity.executable)
 
     def undo() -> None:
         if saved is None:
@@ -118,10 +169,10 @@ def write(repo: Path, path: Path, text: str, *, person: bool = False, agent: str
         if after is None:
             raise ReviewerRefused(_unreadable("after"))
         raise ReviewerRefused(
-            f"refusing to write the command reviewer(s) {', '.join(commands)}: a "
-            f"kind='command' reviewer runs any program and can print any verdict, so only "
-            f"a person adds one (decision D-reviewer-trust). Add it by editing "
-            f".ddflow/local/reviewers.toml, or with `ddflow reviewers add` from your own "
+            f"refusing to write command-capable reviewer(s) {', '.join(commands)}: "
+            f"only a person configures a reviewer command or launch command "
+            f"(decision D-reviewer-trust-r2). Use "
+            f".ddflow/local/reviewers.toml or `ddflow reviewers add` from your own "
             f"terminal. Nothing was written."
         )
     if not changed:
@@ -133,11 +184,16 @@ def write(repo: Path, path: Path, text: str, *, person: bool = False, agent: str
     # effect is harmless: it can only withhold trust, never grant it.
     try:
         log = _log(repo, agent)
-        for name, (dig, kind) in sorted(changed.items()):
+        for name, identity in sorted(changed.items()):
             log.append(
                 "reviewer.configured",
                 name,
-                {"digest": dig, "kind": kind, "person": bool(person), "user": _user()},
+                {
+                    "digest": identity.digest,
+                    "kind": identity.kind,
+                    "person": bool(person),
+                    "user": _user(),
+                },
             )
     except Exception as exc:
         undo()
@@ -160,10 +216,11 @@ def _unreadable(when: str) -> str:
 def pending(repo: Path, st: Any) -> list[dict[str, Any]]:
     """Reviewers whose CURRENT entry a tool wrote and no person has approved."""
     out = []
-    for name, (dig, kind) in sorted((snapshot(repo) or {}).items()):
-        w = st.reviewer_writes.get(dig)
+    for name, identity in sorted((snapshot(repo) or {}).items()):
+        dig = identity.digest
+        w = st.reviewer_writes.get(dig) or st.reviewer_writes.get(identity.legacy_digest)
         if w and dig not in st.reviewer_approvals:
-            out.append({"name": name, "digest": dig, "kind": kind, **w})
+            out.append({"name": name, "digest": dig, "kind": identity.kind, **w})
     return out
 
 
@@ -171,11 +228,11 @@ def _agent_route(
     repo: Path, rev, name: str, dig: str, why: str, approval: str, note: str, agent: str
 ) -> dict:
     """For an agent: the stamp of the operator's approval of exactly this reviewer entry, or a
-    `ReviewerRefused` that names the route. An entry that runs a program (kind command) is T3
+    `ReviewerRefused` that names the route. An entry that runs a program is T3
     (it executes code and prints any verdict): approvable over chat only by a TYPED answer when
     the operator opted in on the host (D-RA-T3-chat), never otherwise."""
     log = _log(Path(repo), agent)  # the agent that runs this, not the clone-derived id
-    verb = "reviewers.approve_command" if rev.kind == "command" else "reviewers.approve"
+    verb = "reviewers.approve_command" if _executable(rev) else "reviewers.approve"
     canon = Canon(verb=verb, agent=log.agent_id, item=name, state=dig)
     decision = CN.operator_gate(
         log, Config.load(Path(repo)), canon, approval_id=approval, reason=note
@@ -222,6 +279,8 @@ def approve(
         raise ReviewerRefused(str(exc)) from exc
     who = granted.actor.user
     where = rev.command if rev.kind == "command" else rev.base_url
+    if rev.kind != "command" and (starts := _launch_command(rev)):
+        where += f", launch command {starts!r}"
     return (
         f"reviewer {name!r} approved by {who}: kind {rev.kind}, {where}, model "
         f"{rev.model or '-'}, family {rev.resolved_family() or 'unknown'} (digest {dig})"

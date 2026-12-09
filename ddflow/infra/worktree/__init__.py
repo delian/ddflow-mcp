@@ -64,6 +64,8 @@ _SUBMODULE_OF = {
     "_ignore_inside": "_locate",
     # _local
     "SKIP_ABSENT": "_local",
+    "SKIP_DIFFERS": "_local",
+    "SKIP_EDITED": "_local",
     "SKIP_FAILED": "_local",
     "SKIP_OUTSIDE": "_local",
     "SKIP_PRESENT": "_local",
@@ -110,6 +112,10 @@ _SUBMODULE_OF = {
     # _create
     "create": "_create",
     "isolate_venv": "_create",
+    # _reserve
+    "reserve": "_reserve",
+    "TreeBusy": "_reserve",
+    "forget_registration": "_reserve",
     # _diff
     "_DIFF_PREFIXES": "_diff",
     "_diff_text": "_diff",

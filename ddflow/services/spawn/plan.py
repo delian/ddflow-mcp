@@ -22,20 +22,22 @@ or that a cap forbids, is a ``refused`` entry that names the exact next call (r-
 
 from __future__ import annotations
 
-import re
 import shlex
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
+from ...config_sections.naming import NamingConfig
 from ...config_sections.spawn import SpawnConfig
+from ...core import naming
+from . import identity as ID
 from . import runroute as RR
-from .facts import BINARY, BRIEF, PROMPT_FILE, Facts
+from .facts import BINARY, BRIEF, PROMPT_FILE, Facts, native_safety_why, native_task_name
+from .identity import identity_for, identity_refusal
 from .runroute import DIR, RunInfo
 
 SCHEMA = "spawn_plan@1"
 ENVELOPE = "agent_action@1"
 WORKTREES = ("new", "adopt", "none")
-_NAME_BAD = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,8 @@ class Spec:
     task: str = ""  #: free text added to the item's brief (the whole brief without an item)
     depth: int = 0  #: how deep the caller itself is (0 = the top; a spawned worker is 1)
     master: str = ""  #: the caller's harness as the caller wrote it ("" = not given: auto)
+    native_tool: str = ""  #: the qualified native tool exposed in the caller's session
+    blocking: bool = False  #: the caller requested waiting for a supervised run
 
 
 @dataclass(frozen=True)
@@ -95,6 +99,11 @@ class Inputs:
     run: RunInfo = field(default_factory=RunInfo)
     brief_file: str = ""  #: where the brief is for a `{prompt_file}` argv, "" = nowhere
     brief_written: bool = False  #: the api wrote it there (false: the caller writes it first)
+    naming: NamingConfig = field(default_factory=NamingConfig)
+    taken_names: tuple[str, ...] = ()  #: shard, lease-holder and registry identities to avoid
+    current_name: str = ""  #: this same agent's recorded identity, kept on resume
+    hostname: str = ""  #: OS hostname for the shared host part (no probe by the pure planner)
+    agent_name: str = ""  #: already resolved once by the api; empty = resolve here
 
 
 @dataclass
@@ -131,19 +140,17 @@ def _refuse(p: Plan, code: str, reason: str, nxt: str) -> None:
     p.refused.append({"code": code, "reason": reason, "next": nxt})
 
 
-def agent_name(spec: Spec) -> str:
-    """The identity the worker acts as: the harness and the item, in the characters a name allows."""
-    raw = f"{spec.worker}-{spec.item or 'worker'}"
-    return (_NAME_BAD.sub("-", raw).strip("-._") or "worker")[
-        :64
-    ]  # AGENT_NAME allows 64 characters
+def agent_name(spec: Spec, **options: Any) -> str:
+    return ID.agent_name(spec.worker, spec.item, **options)
 
 
 def _again(spec: Spec, **change: Any) -> str:
     """The exact call that repeats this one with ``change`` (a flag, or `-flag` to drop one)."""
     parts = ["ddflow spawn --plan", f"--worker {shlex.quote(spec.worker)}"]
     given = {
+        "blocking": spec.blocking,
         "master": spec.master,
+        "native-tool": spec.native_tool,
         "model": spec.model,
         "route": spec.route,
         "effort": spec.effort,
@@ -153,14 +160,20 @@ def _again(spec: Spec, **change: Any) -> str:
         "worktree": "" if spec.worktree == "new" else spec.worktree,
     }
     for k, v in change.items():
-        given[k.replace("_", "-")] = v
+        flag = k.replace("_", "-")
+        if flag.startswith("-"):
+            given.pop(flag[1:], None)
+        else:
+            given[flag] = v
     for k, v in given.items():
-        if v != "":
+        if v is True:
+            parts.append(f"--{k}")
+        elif v is not False and v != "":
             parts.append(f"--{k} {shlex.quote(str(v))}")
     return " ".join(parts)
 
 
-def _checks(spec: Spec, inp: Inputs, p: Plan, model: str) -> str:
+def _checks(spec: Spec, inp: Inputs, p: Plan, model: str, name: str) -> str:
     """Refuse what the caps, the knobs or the worker's facts forbid; returns the permission profile."""
     f = inp.facts
     if not inp.worker_known:
@@ -200,11 +213,11 @@ def _checks(spec: Spec, inp: Inputs, p: Plan, model: str) -> str:
             "no model named: the harness would choose it, and a hidden model cannot be costed",
             _again(spec, model="<model id>"),
         )
-    _route_checks(spec, inp, p)
+    _route_checks(spec, inp, p, name)
     return _flag_checks(spec, inp, p, f)
 
 
-def _route_checks(spec: Spec, inp: Inputs, p: Plan) -> None:
+def _route_checks(spec: Spec, inp: Inputs, p: Plan, name: str = "") -> None:
     if inp.route and inp.route.problem:
         _refuse(
             p,
@@ -231,12 +244,12 @@ def _route_checks(spec: Spec, inp: Inputs, p: Plan) -> None:
     if spec.item and inp.item is None:
         _refuse(p, "item_unknown", f"no item {spec.item!r}", "ddflow list")
     if inp.brief_problem:
+        name = name or agent_name(spec)
         _refuse(
             p,
             "brief_failed",
             f"the lane brief for {spec.item!r} could not be rendered: {inp.brief_problem}",
-            f"ddflow brief --for-agent {agent_name(spec)} {spec.item}  (read why), then repeat "
-            f"{_again(spec)}",
+            f"ddflow brief --for-agent {name} {spec.item}  (read why), then repeat {_again(spec)}",
         )
     if spec.worktree == "adopt" and not (inp.item and inp.item.worktree):
         _refuse(
@@ -329,12 +342,18 @@ def _argv(spec: Spec, inp: Inputs, model: str, profile: str, cwd: str, binary: s
 def _native_why(spec: Spec, inp: Inputs) -> str:
     """Why the caller's own native subagent call cannot start this worker ("" = it can)."""
     f = inp.facts
+    if spec.blocking:
+        return "--blocking requests a supervised run"
     if not inp.caller_agent:
         return "a native call is made by an agent; the caller is a person"
     if not (f and f.native):
         return f"{spec.worker} has no native subagent call on record"
     if inp.master != spec.worker:
         return f"the caller is {inp.master or 'unknown'}; a native call starts its own harness"
+    if why := native_safety_why(f, spec.native_tool):
+        return why
+    if inp.spawn.require_model and not spec.model:
+        return "the native call would use the caller's unnamed model"
     asked = [
         k
         for k, v in (
@@ -348,17 +367,28 @@ def _native_why(spec: Spec, inp: Inputs) -> str:
     return f"a native call cannot set {', '.join(asked)} per call" if asked else ""
 
 
+def _native_first(spec: Spec, inp: Inputs) -> bool:
+    return inp.spawn.route_order[:1] == ["native"] and not _native_why(spec, inp)
+
+
 def _consider(spec: Spec, inp: Inputs, run: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Each route in the configured order, usable or why not. The supervised `run` route comes
-    first wherever `process` is allowed: it is a process route ddflow supervises."""
+    """A usable native-first route precedes supervised processes; otherwise run keeps priority."""
     f = inp.facts
     out = []
-    if run is not None and "process" in inp.spawn.route_order:
-        out.append(RR.run_route(spec, run, inp.spawn.default_profile))
+    supervised = (
+        RR.run_route(spec, run, inp.spawn.default_profile)
+        if run is not None and "process" in inp.spawn.route_order
+        else None
+    )
+    native_first = _native_first(spec, inp)
+    if supervised and not native_first:
+        out.append(supervised)
     for r in inp.spawn.route_order:
         if r == "native":
             why = _native_why(spec, inp)
             out.append({"route": r, "usable": not why, "why": why or "same harness, built-in call"})
+            if supervised and native_first:
+                out.append(supervised)
         elif r == "process":
             why = "" if f and f.argv else f"no headless facts for {spec.worker}"
             why = why or RR.unrendered(f.argv if f else (), inp.brief_file)
@@ -445,7 +475,7 @@ def _unverified(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
 
 
 def _describe(spec: Spec, inp: Inputs, p: Plan, profile: str) -> None:
-    """The caps in force, the worker's identity and the permissions profile, refused or not."""
+    """The caps and permissions in force even when the request is refused."""
     f = inp.facts
     p.caps = {
         "max_children": inp.spawn.max_children,
@@ -453,13 +483,6 @@ def _describe(spec: Spec, inp: Inputs, p: Plan, profile: str) -> None:
         "depth": spec.depth,
         "budget_usd": spec.budget_usd,
         "budget_ceiling_usd": inp.budget_ceiling,
-    }
-    n = agent_name(spec)
-    p.identity = {
-        "agent": n,
-        "env": {"DDFLOW_AGENT": n},
-        "flag": f"--agent {n}",
-        "mcp": {"as_agent": n},
     }
     p.permissions = {
         "profile": profile,
@@ -560,7 +583,18 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
         spec = replace(spec, item=inp.item.id)
     p = Plan(worker=spec.worker, master=inp.master, brief=inp.brief)
     model = inp.route.model_arg if inp.route else spec.model
-    profile = _checks(spec, inp, p, model)
+    try:
+        name = inp.agent_name or agent_name(
+            spec,
+            config=inp.naming,
+            taken=inp.taken_names,
+            current=inp.current_name,
+            hostname=inp.hostname,
+        )
+    except naming.NameRefused as exc:
+        p.refused.append(identity_refusal(exc, _again(spec)))
+        return p
+    profile = _checks(spec, inp, p, model, name)
     _describe(spec, inp, p, profile)
     _unverified(spec, inp, p, model)
     p.run = RR.run_info(spec, inp.remote, inp.run)
@@ -579,6 +613,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
         return p
     cwd = _cwd(spec, inp)
     p.route, p.ready = chosen, True
+    p.identity = identity_for(name)
     p.local = not inp.remote and (chosen == "run" or (bool(inp.binary) and chosen == "process"))
     if chosen == "run":
         p.mode = "run"
@@ -617,11 +652,12 @@ def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd:
         return
     if p.route == "native":
         assert f.native is not None
+        tool = spec.native_tool if f.native.scopes else f.native.tool
         args = {
             **f.native.arguments,
             **({"model": model} if model else {}),
-            "prompt": inp.brief,
-            "description": f"{spec.worker} worker {spec.item}".strip(),
+            f.native.message_arg: inp.brief,
+            f.native.name_arg: native_task_name(f.native, spec.worker, spec.item),
         }
         for a in f.native.unverified_args:
             p.unverified.append(
@@ -633,12 +669,13 @@ def _route_body(spec: Spec, inp: Inputs, p: Plan, model: str, profile: str, cwd:
         p.instruct = {
             "kind": "native_call",
             "native_call": {
-                "tool": f.native.tool,
+                "tool": tool,
                 "arguments": args,
                 "status": f.native.status,
                 "source": f.native.source,
+                "message_arg": f.native.message_arg,
             },
-            "how": f"make this {f.native.tool} call from your own session",
+            "how": f"make this {tool} call from your own session",
         }
         return
     argv = _argv(spec, inp, model, profile, cwd, f.binary)

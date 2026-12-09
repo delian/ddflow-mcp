@@ -19,9 +19,9 @@ exempt = "a state change of a record that already exists; it adds no text to com
 [[kind]]
 name = "item.completed"
 doc = "An item was completed."
-fields = { "changelog" = ["dict", "str"], "chore" = ["dict", "str"], "evidence" = ["str"], "forced" = ["bool"], "imported" = ["bool"], "kind" = ["str"], "ledger" = ["dict"], "not_applicable" = ["dict"], "override_by" = ["str"], "overridden" = ["list"], "sha" = ["str"] }
+fields = { "authors" = ["list"], "changelog" = ["dict", "str"], "chore" = ["dict", "str"], "evidence" = ["str"], "forced" = ["bool"], "imported" = ["bool"], "kind" = ["str"], "ledger" = ["dict"], "not_applicable" = ["dict"], "override_by" = ["str"], "overridden" = ["list"], "sha" = ["str"] }
 text = ["changelog", "evidence", "not_applicable", "chore"]
-lookup = { "kind" = "a kind word", "ledger" = "files, tests and counts", "override_by" = "who overrode: a rule, an approval id or --force", "overridden" = "gate names" }
+lookup = { "authors" = "nested writer identities and commit counts compared for authorship", "kind" = "a kind word", "ledger" = "files, tests and counts", "override_by" = "who overrode: a rule, an approval id or --force", "overridden" = "gate names" }
 exempt = "a state change of a record that already exists; it adds no text to compare"
 
 [[kind]]
