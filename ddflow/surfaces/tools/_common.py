@@ -193,7 +193,7 @@ def _configure_reported(repo, a, agent, called_from=None):
     out = report_budget_change(
         repo,
         edit,
-        _api().configure(repo, edit, agent=agent),
+        _api().configure(repo, edit, agent=agent, approval=a.get("approval", "") or ""),
         agent=agent,
     )
     if edit.defaults and out.exit == O.OK and isinstance(out.data.get("text"), str):
@@ -214,6 +214,7 @@ def _bisect(repo, a):
         timeout_s=float(a.get("timeout") or 600),
         repeat=a.get("repeat", 1),
         max_runs=a.get("max_runs", 200),
+        members=a.get("members", "") or "",
     )
 
 

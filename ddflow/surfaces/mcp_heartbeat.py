@@ -1,50 +1,320 @@
-"""A heartbeat for MCP calls that can run silent for minutes (B7b3b4cf483).
+"""Best-effort MCP progress delivery for calls that can run silent for minutes.
 
-Claude Code resets its idle timer on every `notifications/progress` for a call that sent a
-`_meta.progressToken`, and aborts a call that stays quiet for its window. A gate command
-that prints nothing for ten minutes sent no frame at all. This sends one every
-`[mcp].progress_s` seconds from a thread for as long as the call runs, through the same
-sender (and so the same counter) as a tool's own per-line progress."""
+The interval remains the generic ``[mcp].progress_s`` knob. A tokened call can be
+noticed by the input reader while another call still runs, so its one heartbeat moves
+through queued -> running -> finished/cancelled without starting a second emitter.
+Some clients reset an idle timer on progress; others have an independent wall clock or
+ignore it. Progress therefore never changes the tool result and never promises that a
+client stays alive. A closed notification channel is deliberately ignored.
+"""
 
 from __future__ import annotations
 
+import contextlib
 import math
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from typing import Any
 
 from ..config import Config
+
+
+def _interval(repo, every: float | None) -> float | None:
+    if every is None:
+        try:
+            every = float(Config.load(repo).mcp.progress_s)
+        except Exception:  # a broken config must not fail the call it reports on
+            every = 20.0
+    # nan would make wait() return at once (a spin); zero disables background progress.
+    return every if math.isfinite(every) and every > 0 else None
+
+
+def _message_chars(repo) -> int:
+    """`mcp.progress_max_message_chars`, falling back to the default on a broken config."""
+    try:
+        value = Config.load(repo).mcp.progress_max_message_chars
+    except (OSError, ValueError, KeyError, TypeError):  # a broken config: keep the default
+        return 500
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else 500
+
+
+class ProgressSender:
+    """One monotonically increasing counter shared by a call, its tools and its proxy."""
+
+    def __init__(
+        self,
+        token: str | int,
+        send: Callable[[dict[str, Any]], None],
+        *,
+        message_chars: int = 500,
+    ) -> None:
+        if isinstance(message_chars, bool) or not isinstance(message_chars, int):
+            raise ValueError("message_chars must be a positive integer")
+        if message_chars < 1:
+            raise ValueError("message_chars must be a positive integer")
+        self.token = token
+        self._send = send
+        self._message_chars = message_chars
+        self._count = 0
+        self._cancelled = (
+            threading.Event()
+        )  # set without the send lock: a wedged sink cannot block it
+        self._lock = threading.Lock()
+
+    def __call__(self, line: str) -> None:
+        self._emit({"message": line.strip()[: self._message_chars]})
+
+    def relay(self, frame: dict[str, Any]) -> None:
+        """Forward a worker's progress through THIS counter, not the worker's fresh one."""
+        params = frame.get("params")
+        # `total` is in the worker's units; `progress` here is the shared counter, so it goes.
+        kept = {k: v for k, v in params.items() if k != "total"} if isinstance(params, dict) else {}
+        if isinstance(kept.get("message"), str):
+            kept["message"] = kept["message"].strip()[: self._message_chars]
+        self._emit(kept)
+
+    def cancel(self) -> None:
+        """No further frame, from a heartbeat or from a tool still calling this sender."""
+        self._cancelled.set()
+        # Let a frame that already passed the check finish before the caller goes on to answer,
+        # but never wait on a wedged sink: the wait is bounded.
+        if self._lock.acquire(timeout=0.25):
+            self._lock.release()
+
+    def _emit(self, params: dict[str, Any]) -> None:
+        with self._lock:  # number and write together: a later value cannot overtake an earlier
+            if self._cancelled.is_set():
+                return
+            self._count += 1
+            with contextlib.suppress(Exception):  # best effort: a closed pipe cannot fail the call
+                self._send(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "notifications/progress",
+                        "params": {
+                            **params,
+                            "progressToken": self.token,
+                            "progress": self._count,
+                        },
+                    }
+                )
+
+
+class CallHeartbeat:
+    """A single bounded-cadence thread for one request's whole progress lifecycle."""
+
+    def __init__(
+        self,
+        repo,
+        name: str,
+        say: Callable[[str], None] | None,
+        every: float | None = None,
+    ) -> None:
+        self.name = name
+        self.say = say
+        self.every = _interval(repo, every)
+        self.done = threading.Event()
+        self._phase = "queued"
+        self._cancelled = False
+        self._state_lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._start = time.monotonic()
+
+    def start(self) -> None:
+        if self.say is None or self.every is None or self._thread is not None:
+            return
+        self._thread = threading.Thread(
+            target=self._beat, name=f"ddflow-heartbeat-{self.name}", daemon=True
+        )
+        self._thread.start()
+
+    def running(self) -> None:
+        with self._state_lock:
+            self._phase = "running"
+
+    def cancel(self) -> None:
+        with self._state_lock:
+            self._cancelled = True
+        self.stop()
+
+    def stop(self) -> None:
+        self.done.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1)  # a wedged notification sink cannot wedge the call itself
+
+    def _beat(self) -> None:
+        assert self.every is not None
+        while not self.done.wait(self.every):
+            with self._state_lock:
+                if self._cancelled:
+                    return
+                phase = self._phase
+            elapsed = time.monotonic() - self._start
+            message = (
+                f"{self.name} queued behind another call ({elapsed:.0f}s)"
+                if phase == "queued"
+                else f"{self.name} still running ({elapsed:.0f}s)"
+            )
+            if self.say is not None:
+                self.say(message)
+
+
+class ProgressCalls:
+    """Per-CONNECTION request state; never a process-global progress callback registry."""
+
+    def __init__(self, repo, token_of, notify) -> None:
+        self.repo = repo
+        self.token_of = token_of
+        self.notify = notify  # a callable: Server.notify is installed after construction
+        self.says: dict[str | int, ProgressSender] = {}
+        self.calls: dict[str, tuple[ProgressSender, CallHeartbeat]] = {}
+        self.cancelled: set[Any] = set()
+        self.inflight: set[Any] = set()  # tools/call ids begun and not yet ended
+        self.lock = threading.RLock()
+
+    @staticmethod
+    def key(mid: Any) -> str:
+        """A hashable key even for a malformed, unhashable JSON-RPC id."""
+        return f"{type(mid).__name__}:{mid!r}"
+
+    @staticmethod
+    def is_call(msg: dict[str, Any]) -> bool:
+        return msg.get("method") == "tools/call" and "id" in msg
+
+    def sender(self, params: dict[str, Any]) -> ProgressSender | None:
+        token = self.token_of(params)
+        send = self.notify()
+        if token is None or send is None:
+            return None
+        with self.lock:
+            if (known := self.says.get(token)) is not None:
+                return known
+            say = ProgressSender(token, send, message_chars=_message_chars(self.repo))
+            self.says[token] = say
+            return say
+
+    def begin(self, msg: dict[str, Any], *, running: bool) -> bool:
+        """Start/find this request's heartbeat. False means it was cancelled already."""
+        if not self.is_call(msg):
+            return True
+        key = self.key(msg.get("id"))
+        with self.lock:
+            self.inflight.add(key)
+            if key in self.cancelled:
+                return False
+            params = msg.get("params")
+            say = self.sender(params) if isinstance(params, dict) else None
+            if say is None:
+                return True
+            known = self.calls.get(key)
+            if known is None:
+                name = params.get("name", "tools/call")
+                call = CallHeartbeat(self.repo, name if isinstance(name, str) else repr(name), say)
+                call.start()
+                self.calls[key] = (say, call)
+            else:
+                call = known[1]
+            if running:
+                call.running()
+            return True
+
+    def observe(self, msg: dict[str, Any]) -> None:
+        """The reader noticed a message, possibly long before the serial handler reaches it."""
+        if msg.get("method") == "notifications/cancelled":
+            params = msg.get("params")
+            if isinstance(params, dict) and "requestId" in params:
+                self.cancel(params["requestId"])
+            return
+        self.begin(msg, running=False)
+
+    def cancel(self, mid: Any) -> None:
+        key = self.key(mid)
+        with self.lock:
+            if key in self.inflight:  # a cancel of an unknown or finished id is never kept
+                self.cancelled.add(key)
+            known = self.calls.get(key)
+            shared = known is not None and any(
+                other[0] is known[0] and k not in self.cancelled
+                for k, other in self.calls.items()
+                if k != key
+            )
+            if known is not None and not shared and self.says.get(known[0].token) is known[0]:
+                self.says.pop(known[0].token, None)  # a later call with this token starts fresh
+        if known is not None:
+            if not shared:  # a sender another ACTIVE request shares must keep serving it
+                known[0].cancel()
+            known[1].cancel()
+
+    def offloading(self, msg: dict[str, Any]) -> None:
+        """One beat BEFORE the worker starts, so no gap and nothing out of order behind it."""
+        known = self.calls.get(self.key(msg.get("id")))
+        if known is not None:
+            known[0]("handing the call to a worker")
+
+    def offloaded(self, msg: dict[str, Any]) -> None:
+        """The worker owns periodic beats now; the parent retains only its relay counter."""
+        known = self.calls.get(self.key(msg.get("id")))
+        if known is not None:
+            known[1].stop()
+
+    def relay(self, msg: dict[str, Any], frame: dict[str, Any]) -> dict[str, Any] | None:
+        """One ordered stream across parent queueing and worker execution; None if handled/dropped."""
+        key = self.key(msg.get("id"))
+        with self.lock:
+            known = self.calls.get(key)
+            cancelled = key in self.cancelled
+        is_answer = "method" not in frame and frame.get("id") == msg.get("id")
+        if is_answer:
+            return None if self.end(msg) else frame
+        if cancelled:
+            return None
+        if known is not None and frame.get("method") == "notifications/progress":
+            known[0].relay(frame)
+            return None
+        return frame
+
+    def end(self, msg: dict[str, Any]) -> bool:
+        """Finish delivery BEFORE an answer is written; return whether to suppress that answer."""
+        if not self.is_call(msg):
+            return False
+        key = self.key(msg.get("id"))
+        with self.lock:
+            known = self.calls.pop(key, None)
+            cancelled = key in self.cancelled
+            self.cancelled.discard(key)
+            self.inflight.discard(key)
+            shared = known is not None and any(
+                other[0] is known[0] for other in self.calls.values()
+            )  # another active request carries the same token: keep its one counter
+            if known is not None and not shared and self.says.get(known[0].token) is known[0]:
+                self.says.pop(known[0].token, None)
+        if known is not None:
+            known[1].stop()
+        return cancelled
+
+    def close(self) -> None:
+        with self.lock:
+            calls = list(self.calls.values())
+            self.calls.clear()
+            self.says.clear()
+            self.cancelled.clear()
+            self.inflight.clear()
+        for _say, call in calls:
+            call.stop()
 
 
 @contextmanager
 def heartbeat(
     repo, name: str, say: Callable[[str], None] | None, every: float | None = None
 ) -> Iterator[None]:
-    """Call ``say`` every ``every`` seconds (default `[mcp].progress_s`) while the block
-    runs. No ``say`` (the client sent no progress token) or an interval of 0 is no thread."""
-    if say is None:
-        yield
-        return
-    if every is None:
-        try:
-            every = float(Config.load(repo).mcp.progress_s)
-        except Exception:  # a broken config must not fail the call it would keep alive
-            every = 20.0
-    if not math.isfinite(every) or every <= 0:  # nan would make wait() return at once: a spin
-        yield
-        return
-    done = threading.Event()
-    start = time.monotonic()
-
-    def beat() -> None:
-        while not done.wait(every):
-            say(f"{name} still running ({time.monotonic() - start:.0f}s)")
-
-    t = threading.Thread(target=beat, name=f"ddflow-heartbeat-{name}", daemon=True)
-    t.start()
+    """Call ``say`` every ``every`` seconds while the block runs (compatibility wrapper)."""
+    call = CallHeartbeat(repo, name, say, every)
+    call.running()
+    call.start()
     try:
         yield
     finally:
-        done.set()
-        t.join(timeout=1)
+        call.stop()

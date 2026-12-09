@@ -10,12 +10,22 @@ than duplicating `XA-spawn-lineage` and `AD-lane-chain-ledger`).
 ## The record
 
 `ddflow claim` writes one `lane.owned` event (`[lane_owner] record_on_claim`): the lane, the
-owning harness session id, its instance (host, boot id, pid namespace, pid and process start time,
-read from the harness session file or `CLAUDE_PID` and `CLAUDE_CODE_SESSION_ID`) and an EPOCH.
+owning control session, its process instance (host, boot id, pid namespace, pid and process
+start time) and an epoch. ddflow discovers the session through the harness descriptor. If the
+harness offers no session discovery, set `DDFLOW_COORDINATOR` in the environment before
+launching ddflow or its MCP server. ddflow uses that declared id and checks the launch parent's
+process start time. With no usable launch parent (PID 0/1, as in some container process
+topologies), it uses the declaring process's own observable identity instead, still as
+declaration-only evidence, rather than leaving ownership unrecorded. An unreadable launch
+parent above PID 1 still leaves ownership unrecorded.
+When a valid harness session later identifies the same process, ddflow retains the declared
+coordinator's name and uses the verified process on subsequent claims.
 The first owner is epoch 1; another owner instance claiming the lane takes the next epoch; the
 same instance claiming again writes nothing, and the same session in a new process life only
 refreshes the instance at the same epoch. The owner's heartbeat is the lane's own: a renewal of
-one of its leases. A command under no known session records no owner.
+one of its leases. An MCP `ddflow_claim` with `as_agent` records the named agent's lane under the
+server's coordinator. `[lane_owner] record_on_claim = false` disables those owner events, never
+the doctor notes that name unfinished lanes with no owner on record.
 
 ## See the owners
 
@@ -30,9 +40,15 @@ lists, orphans first:
 - `unowned`: a lane holding a lease with no owner on record (claimed before owners were
   recorded, or by a command under no session).
 - `mine`: this control session owns it. `peer`: another live session does.
+- A declared owner with only launch parent evidence appears as an undecided `peer`. The parent
+  may be a short-lived command wrapper. The original coordinator can resume using its declared
+  identity. For an operator decision, `ddflow show <id>` identifies the current lease holder and
+  `ddflow recover --plan --item <id>` shows the available recovery actions.
 
 A lane whose owner is dead and which holds no unfinished lease is a finished lane, not an orphan
 (`--all` lists it). Rows are cut at `[lanes] fleet_max_rows` and say how many were left out.
+`ddflow doctor` names lanes that hold unfinished leases without a recorded owner, whether or
+not owner-event recording is enabled.
 `services.lanes.owner.orphans(...)` is the same list as a short Python read, the seam the
 session-start resume (`resume-lanes.md`) builds on.
 
@@ -46,7 +62,10 @@ and the other is told the epoch moved (exit 3, nothing written). It also writes 
 
 - A dead owner is taken at once; without `--epoch` the swap is on the epoch read now.
 - An owner that cannot be checked from here is taken only when its heartbeat is stale AND you
-  pass its epoch (you looked).
+  pass its epoch (you looked). Launch-parent evidence alone is not proof that the declared
+  coordinator died: a different coordinator cannot adopt through this stale-heartbeat/epoch route.
+  The declared coordinator resumes using its declared identity; another coordinator follows
+  `ddflow recover --plan --item <id>` for an operator decision.
 - A live owner is not an orphan and is not taken, and adopt never signals or stops a process (a
   harness session is the coordinator itself; stopping it is the operator's act). The one exception is a stalled owner (a paused or hung process, the case fencing exists
   for): alive but with no sign of life for `[lane_owner] ttl_s`, it is taken when you pass its
@@ -64,6 +83,23 @@ session owns it (`[lane_owner] fence`: `refuse`, the default, or `off`): the lan
 `heartbeat` and `claim` say which session and epoch own it now. The old owner may come back from
 a pause (the Kleppmann case) and must not keep acting as the lane. A stranger that never owned the
 lane is not fenced, and a session that owns it by id is not fenced by its own older record.
+
+A claim under a lane name whose latest owner is ANOTHER control session that is decidably alive
+(same host and pid namespace, the process running) is refused (exit 3) instead of taking epoch+1:
+the refusal names the owner session and the next call (claim under a name of your own with
+`--agent`, or `as_agent` over MCP; or ask that session to release it; `ddflow lanes owners`).
+A dead owner's name is still taken over, the same session never conflicts, an owner that cannot
+be checked from here is left to `adopt`'s rules, and `[lane_owner] fence = off` checks nothing.
+No new key: the same `fence` knob.
+
+## Lane identity inside a lane worktree
+
+A lane that runs ddflow from its own worktree (or a subdirectory) without naming itself acts as the
+holder of the one live lease whose worktree contains the directory it stands in
+(`services.identity`, source `tree`), never as the tree-derived `host-<item>-<hash>` name that no
+lane made; the control checkout is no lane's tree and keeps its derived name. An explicit name
+(`--agent`, `DDFLOW_AGENT`, `as_agent`) always wins. The Stop-hook continuation offer to a lane
+with a name of its own repeats it in the commands it suggests (`ddflow --agent <lane> claim <item>`).
 
 ## Configure it
 

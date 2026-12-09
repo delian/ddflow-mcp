@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.launch_lock_wait_s"
+new = '30'
+why = "Seconds a dispatch launch tick waits for another tick's launch lock."
+impact = "additive"

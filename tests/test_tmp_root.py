@@ -24,6 +24,7 @@ from conftest import run_cli
 from ddflow.adapters import fsio
 from ddflow.config import Config
 from ddflow.services import tmproot as TR
+from ddflow.services import tmpspill as TS
 
 ROOT = Path(__file__).resolve().parents[1]
 ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
@@ -34,6 +35,19 @@ def _cfg(**knobs) -> Config:
     for k, v in knobs.items():
         setattr(cfg.tmp, k, v)
     return cfg
+
+
+def _configured_lane(repo: Path, cfg: Config, lane: str) -> Path:
+    """The documented lane path, derived independently of ``tmproot.lane_dir``."""
+    configured = cfg.tmp.root.strip()
+    if configured:
+        root = Path(configured).expanduser()
+        root = root if root.is_absolute() else repo / root
+    elif cfg.tmp.allow_system:
+        root = fsio.system_temp_root()
+    else:
+        root = repo / ".ddflow" / "local" / "tmp"
+    return root / lane
 
 
 # -- the knobs ----------------------------------------------------------------------------
@@ -322,7 +336,8 @@ def test_a_cli_command_runs_inside_the_scope_and_leaves_it_after(repo):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "work", "tmp", "--agent", "lane-x")
     assert code == 0, (out, err)
-    assert str(repo / ".ddflow" / "local" / "tmp" / "lane-x") in out
+    expected = _configured_lane(repo, Config.load(repo), "lane-x")
+    assert str(expected) in out
     assert tempfile.tempdir is None or "lane-x" not in str(tempfile.tempdir)
 
 
@@ -334,7 +349,7 @@ def test_the_ci_scratch_tree_is_made_in_the_lane_dir(repo):
     with TR.active(repo, cfg, "me"):
         with S.merge_tree(repo, "HEAD", "") as (tree, fail):
             assert tree is not None, fail
-            assert Path(tree).parent == repo / ".ddflow" / "local" / "tmp" / "me"
+            assert Path(tree).parent == _configured_lane(repo, cfg, "me")
             # ddflow still knows its own scratch tree: the foreign-launch guard excuses it and
             # `cleanup` treats a markerless one there as ci's (not "a name made elsewhere")
             from ddflow.services import install_info as II
@@ -363,7 +378,7 @@ def test_the_lane_launch_env_carries_the_lanes_own_tmpdir(repo):
 
     cfg = Config.load(repo)
     env = P.lane_tmp_env(repo, cfg, "lane-3")
-    assert env["TMPDIR"] == str(repo / ".ddflow" / "local" / "tmp" / "lane-3")
+    assert env["TMPDIR"] == str(_configured_lane(repo, cfg, "lane-3"))
 
 
 # -- one home for tempfile ----------------------------------------------------------------
@@ -613,3 +628,142 @@ def test_a_tolerant_walk_that_stops_at_the_file_cap_is_still_truncated(tmp_path)
         (cache / f"f{i}").write_bytes(b"x")
     got = TR.usage(cache, max_files=2, tolerant=True)
     assert got.truncated and not got.error  # the cap is a refusal of its own, race or not
+
+
+# --- harness tool-output spill contract (DX-lane-tool-output-tmp) -------------------------------
+
+
+def test_spill_env_names_get_the_lane_root_for_a_harness_with_its_own_variable(tmp_path):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_env=["COPILOT_TOOL_OUTPUT_DIR", "TMPDIR"])
+    env = TR.env_for(repo, cfg, "lane-a")
+    lane = str(TR.lane_dir(repo, cfg, "lane-a"))
+    assert env["COPILOT_TOOL_OUTPUT_DIR"] == lane and env["TMPDIR"] == lane
+
+
+def test_system_opt_in_exports_no_spill_env(tmp_path):
+    cfg = _cfg(allow_system=True, spill_env=["X_SPILL"])
+    assert TR.env_for(tmp_path, cfg, "l") == {}
+
+
+def test_a_harness_listed_unrelocatable_is_reported_not_claimed_isolated(tmp_path):
+    cfg = _cfg(spill_unrelocatable=["stubborn"])
+    assert TS.gap(cfg, "stubborn", TR.is_system(tmp_path, cfg)) != ""
+    assert "stubborn" in TS.gap(cfg, "stubborn", TR.is_system(tmp_path, cfg))
+    assert TS.gap(cfg, "other", TR.is_system(tmp_path, cfg)) == ""
+
+
+def test_the_system_opt_in_is_reported_as_a_spill_gap_for_every_harness(tmp_path):
+    cfg = _cfg(allow_system=True)
+    assert "system" in TS.gap(cfg, "any", TR.is_system(tmp_path, cfg))
+
+
+def test_spill_files_are_trimmed_oldest_first_to_the_cap_and_others_kept(tmp_path):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_max_bytes=250)
+    lane = TR.lane_dir(repo, cfg, "l", create=True)
+    for i, name in enumerate(
+        ["copilot-tool-output-1", "copilot-tool-output-2", "copilot-tool-output-3"]
+    ):
+        p = lane / name
+        p.write_bytes(b"x" * 100)
+        os.utime(p, (1000 + i, 1000 + i))
+    keep = lane / "unrelated.txt"
+    keep.write_bytes(b"y" * 500)
+    removed = TS.trim(TR.lane_dir(repo, cfg, "l"), cfg)
+    assert removed == 100
+    assert not (lane / "copilot-tool-output-1").exists()
+    assert (lane / "copilot-tool-output-2").exists() and keep.exists()
+
+
+def test_spill_directories_are_trimmed_too_and_a_symlink_is_never_followed(tmp_path):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_max_bytes=0)
+    lane = TR.lane_dir(repo, cfg, "l", create=True)
+    d = lane / "x-tool-output-dir"
+    d.mkdir()
+    (d / "f").write_bytes(b"z" * 10)
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"keep me")
+    (lane / "y-tool-output-link").symlink_to(outside)
+    TS.trim(TR.lane_dir(repo, cfg, "l"), cfg)
+    assert not d.exists() and outside.read_bytes() == b"keep me"
+
+
+def test_lane_env_trims_spill_at_launch_and_still_counts_spill_in_the_lane_total(tmp_path):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_max_bytes=10, max_bytes=10_000)
+    lane = TR.lane_dir(repo, cfg, "l", create=True)
+    (lane / "a-tool-output-1").write_bytes(b"x" * 100)
+    TR.lane_env(repo, cfg, "l")
+    assert not (lane / "a-tool-output-1").exists()
+    (lane / "b-tool-output-2").write_bytes(b"x" * 5)
+    assert TR.usage(lane).bytes >= 5  # room accounting covers spill files
+
+
+def test_prepare_notes_an_unrelocatable_harness(tmp_path):
+    from ddflow.services.lanes import prepare as P
+
+    cfg = _cfg(spill_unrelocatable=["h1"])
+    assert "h1" in P.spill_note(tmp_path, cfg, "h1")
+    assert P.spill_note(tmp_path, cfg, "h2") == ""
+
+
+def test_a_spill_env_name_with_a_hyphen_or_a_dot_is_exported_not_dropped(tmp_path):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_env=["X-SPILL.DIR", "bad=name", ""])
+    env = TR.env_for(repo, cfg, "l")
+    assert env["X-SPILL.DIR"] == str(TR.lane_dir(repo, cfg, "l"))
+    assert "bad=name" not in env and "" not in env
+
+
+@pytest.mark.parametrize("pattern", ["..", ".", "*/*", "../*"])
+def test_a_spill_glob_can_only_ever_match_direct_children_of_the_lane_folder(tmp_path, pattern):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_globs=[pattern], spill_max_bytes=0)
+    lane = TR.lane_dir(repo, cfg, "l", create=True)
+    sibling = TR.lane_dir(repo, cfg, "other", create=True)
+    (sibling / "keep").write_bytes(b"k")
+    (lane / "own").write_bytes(b"o")
+    (lane / "sub").mkdir()
+    (lane / "sub" / "deep").write_bytes(b"d")
+    TS.trim(TR.lane_dir(repo, cfg, "l"), cfg)
+    assert (sibling / "keep").exists() and lane.is_dir()
+    assert (lane / "sub" / "deep").exists()
+
+
+def test_a_zero_cap_removes_empty_spill_files_and_folders_too(tmp_path):
+    repo = tmp_path / "proj"
+    (repo / ".ddflow").mkdir(parents=True)
+    cfg = _cfg(spill_max_bytes=0)
+    lane = TR.lane_dir(repo, cfg, "l", create=True)
+    (lane / "a-tool-output-empty").write_bytes(b"")
+    (lane / "b-tool-output-emptydir").mkdir()
+    TS.trim(TR.lane_dir(repo, cfg, "l"), cfg)
+    assert not (lane / "a-tool-output-empty").exists()
+    assert not (lane / "b-tool-output-emptydir").exists()
+
+
+def test_a_file_vanishing_while_a_spill_folder_is_sized_does_not_zero_the_folder(
+    tmp_path, monkeypatch
+):
+    d = tmp_path / "x-tool-output-dir"
+    d.mkdir()
+    (d / "keep").write_bytes(b"k" * 10)
+    gone = d / "gone"
+    gone.write_bytes(b"g")
+    real = Path.lstat
+
+    def lstat(self, *a, **k):
+        if self == gone:
+            raise FileNotFoundError(str(self))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    assert TS._size(d) == 10

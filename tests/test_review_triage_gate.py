@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import stat
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
 import ddflow.api.review as api
+from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
 
 OK, FAIL = 0, 1
@@ -151,8 +153,30 @@ def test_review_outcome_does_not_depend_on_git_activity_outside_the_repo(
     ticks = iter(range(1_000_000))
     real = engine.git_state
 
+    # The reviewer's own frozen snapshot of the repo is where a command reviewer runs and is
+    # watched, so it belongs to the review's tree. Record exactly the scratch trees this
+    # review makes rather than guess at their names.
+    snapshots: set[Path] = set()
+    real_scratch = W.scratch_tree
+
+    @contextmanager
+    def scratch_tree(root, ref, **kwargs):
+        with real_scratch(root, ref, **kwargs) as scratch:
+            # only a review snapshot (the reviewer's `ddflow-review-` prefix) OF the repo
+            # under review is the review's tree
+            if (
+                scratch.path is not None
+                and kwargs.get("prefix") == "ddflow-review-"
+                and Path(root).resolve() == repo.resolve()
+            ):
+                snapshots.add(Path(scratch.path).resolve())
+            yield scratch
+
+    monkeypatch.setattr(W, "scratch_tree", scratch_tree)
+
     def state(where):
-        if Path(where).resolve() == repo.resolve():
+        here = Path(where).resolve()
+        if here == repo.resolve() or any(s in (here, *here.parents) for s in snapshots):
             return real(where)
         return {"head": str(next(ticks))}  # any other checkout: a new state on every look
 

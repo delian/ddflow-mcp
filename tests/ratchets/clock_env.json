@@ -34,8 +34,6 @@
  "ddflow/services/leasebreak.py": 1,
  "ddflow/services/leasekeep.py": 8,
  "ddflow/services/leases/claim.py": 6,
- "ddflow/services/leases/common.py": 1,
- "ddflow/services/leases/lifecycle.py": 7,
  "ddflow/services/mergequeue.py": 5,
  "ddflow/services/model_stamp.py": 4,
  "ddflow/services/onboard_tests.py": 2,

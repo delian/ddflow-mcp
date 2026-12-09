@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._docs import declare, knob
+from ._docs import declare, int_at_least, knob
 
 #: What `[hooks].refresh_on_upgrade` accepts (WF-hooks-drift-doctor).
 HOOK_REFRESH_ON_UPGRADE = ("off", "propose", "apply")
@@ -35,6 +35,10 @@ class HooksConfig:
         factory=lambda: ["ddflow review --force --reason"],
         doc='Commands exempt from forbidden_commands, in the same word-sequence form: the one `--force` ddflow itself documents, `ddflow review --force --reason "..."` for an extra review round. A command matching an entry here is allowed even when it also matches a forbidden one.',
     )
+    shell_tools: list[str] = knob(
+        factory=list,
+        doc="Extra tool names, beside the built-in shell tools and the `[hooks] shell_tools` each harness descriptor declares, whose `command` the lane guard (`ddflow.services.swarm.lanehooks_check`, run by a lane's private hook and a plugin-based harness) judges against forbidden_commands. Compared case-insensitively. [] (default) adds none: a new agent whose shell tool has another name lists it here, or declares it in its descriptor.",
+    )
     fixture_max_age_months: int = knob(
         default=6,
         doc="A recorded payload fixture or a walked tier-2 checklist older than this many whole months is flagged for re-recording: by `ddflow harness record <id>`, and in the fixture gap report. A flag, never a failure.",
@@ -42,6 +46,12 @@ class HooksConfig:
     fixture_max_reply_bytes: int = knob(
         default=65536,
         doc="`ddflow harness record` keeps an MCP reply in session/mcp.json up to this many bytes, after redaction. A longer reply is replaced by `_truncated` with its size and this cap, so a fixture never reads as complete when it is not.",
+    )
+
+    plugin_timeout_s: int = knob(
+        default=60,
+        check=int_at_least(1),
+        doc='Seconds the project plugin ddflow writes for a plugin-style harness (a descriptor with `[hooks] style = "plugin"`) waits for one `ddflow hooks run` before it gives up and lets the turn go on (the hook fails open). The value is written into the plugin file by `ddflow hooks install --harness <id>`, so a change takes effect at the next install.',
     )
 
     refresh_on_upgrade: str = knob(

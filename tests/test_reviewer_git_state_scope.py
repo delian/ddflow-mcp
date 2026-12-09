@@ -102,10 +102,8 @@ def test_known_gap_a_stash_drop_alone_is_not_seen(tmp_path):
     assert git_state(repo) == before
 
 
-def test_api_review_runs_the_command_reviewer_in_the_items_worktree(repo, tmp_path):
-    """The api threads the item's tree to the reviewer (run.py passes tree=), so a command
-    reviewer's cwd is the claimed item's own worktree, not the primary checkout the review
-    was started from (B708761957b wired at the service layer, not the call site)."""
+def test_api_review_runs_the_command_reviewer_in_a_temporary_worktree(repo, tmp_path):
+    """The API runs the command in a detached snapshot and removes it after the review."""
     seen = tmp_path / "reviewer-cwd.txt"
     run_cli(repo, "init")
     (repo / ".ddflow" / "config.toml").write_text(
@@ -125,4 +123,6 @@ def test_api_review_runs_the_command_reviewer_in_the_items_worktree(repo, tmp_pa
     code, out, err = run_cli(repo, "review", "T1")
     assert code == 0, out + err  # OK: reviewed, 0 findings, recorded passed
     assert seen.exists(), out + err
-    assert Path(seen.read_text().strip()).resolve() == wt, out + err
+    snapshot = Path(seen.read_text().strip()).resolve()
+    assert snapshot not in {repo.resolve(), wt}, out + err
+    assert not snapshot.exists(), out + err
