@@ -26,6 +26,7 @@ deny = "exit2"
 block = "throw"
 session_id = "sessionID"
 inject = ["session_start", "prompt"]
+lane_denied_tools = ["schedule_wakeup"]
 
 [hooks.events]
 session_start = "session.created"
