@@ -8,7 +8,7 @@ each point is a child task.
 | # | Point | Child | State |
 |---|-------|-------|-------|
 | 1 | Capacity: slots count every consumer | `HYB-co-capacity` | this page, below |
-| 2 | Plugin and hook scope: a user-run session is a user | `HYB-co-hook-scope` | open |
+| 2 | Plugin and hook scope: a user-run session is a user | `HYB-co-hook-scope` | section 2 below |
 | 3 | Visibility: user-run sessions as read-only external rows | `HYB-co-visibility` | section 3 below |
 | 4 | Isolation: lane HOME vs the user's HOME | `HYB-co-isolation` | open |
 | 5, 6 | Lease arbitration, the user's own approvals | `HYB-co-ownership-approvals` | needs `CM-controller-registry` |
@@ -63,6 +63,27 @@ read at the call sites (`api/` launch, pull and spawn run). No new port, no I/O 
 
 Not done here: observing undeclared consumers by process or connection scan. The count is
 declared by the user; an undeclared session is still unseen by the slot probe.
+
+## 2. Plugin and hook scope
+
+One identity rule for every harness, plugin or command hook: a session with a `lane.launched`
+note for its agent is a ddflow **lane** (`services/continuation.lane_scope`, merged
+B15de17e5f4/Bd3bce6e4e2): scoped to its item, latched on a recorded blocker, never offered other
+work. Any other session is a **user-run** session: it has no scope and no latch.
+
+For continuation (the stop-time re-prompt of the project plugin and the Stop hooks) a user-run
+session reads `[continuation] user_mode` over `harness_modes` and `mode`: `inherit` (default,
+keeps decision D-continue-default-plain-auto-2026-11-27, so a person's session is continued as
+before), `off` (never re-prompted), `ask` (a note only), `auto`. The session's own off/on phrase
+still wins (the on phrase releases a session from `user_mode` `off` or `ask`, back to the project's
+own mode; under `auto` there is nothing to release) and a lane never reads the knob. Set `user_mode = "off"` in the user layer to stop
+ddflow re-prompting a person's own agent beside managed lanes.
+
+Not changed: the pre-tool lease check applies to every session that holds a lease (the lease is the
+single arbiter, `HYB-co-ownership-approvals`); a session holding none is judged by
+`[locks].mode`. Default `off` for user sessions is NOT shipped: the operator's own control session
+is also a user-run session until the controller registry (`CM-controller-registry`) can tell the
+two apart.
 
 ## 3. Visibility
 
