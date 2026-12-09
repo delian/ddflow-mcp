@@ -63,7 +63,7 @@ def heartbeat(
         if missing is not None:
             return missing
     gone = st.items.get(item)
-    if (early := _no_renewal(log, cfg, gone, item)) is not None:
+    if (early := _no_renewal(log, cfg, gone, item, events=events_of(st))) is not None:
         return early
     began = time.time()  # before the renewal: the lease is live at this instant once renewed
     renewed = L.renew(log, item)
@@ -126,26 +126,29 @@ def _drift(repo: Path, st, cfg, item: str) -> str:
 _STATE_WORD = {DONE: "completed"}
 
 
-def _last_lease_event(log, item: str) -> str:
+def _last_lease_event(log, item: str, events=None) -> str:
     """The kind of the newest lease event on ``item`` (waiting notices are not the lease's)."""
     kinds = [
         e.kind
-        for e in log.read_all()
+        for e in (log.read_all() if events is None else events)
         if e.subject == item and e.kind.startswith("lease.") and e.kind != "lease.waiting"
     ]
     return kinds[-1] if kinds else ""
 
 
-def _no_renewal(log, cfg, gone, item: str) -> O.Outcome | None:
+def _is_released(log, gone, item: str, events) -> bool:
+    if gone is None or gone.terminal or gone.lease is not None or gone.removed:
+        return False
+    loaded = log.read_all() if events is None else events
+    return _last_lease_event(log, item, loaded) == "lease.released" and not [
+        n for n in LB.broken_notices(loaded, log.agent_id) if n["item"] == item
+    ]
+
+
+def _no_renewal(log, cfg, gone, item: str, events=None) -> O.Outcome | None:
     """The answer for an item whose lease must not be renewed, or None to renew."""
     finished = gone is not None and gone.terminal
-    released = (
-        gone is not None
-        and gone.lease is None
-        and not gone.removed
-        and _last_lease_event(log, item) == "lease.released"
-        and not [n for n in LB.broken_notices(log.read_all(), log.agent_id) if n["item"] == item]
-    )
+    released = _is_released(log, gone, item, events)
     if finished or released:
         # A loop that outlives its item or its lease must not fail or extend anything
         # (LK-auto-heartbeat); a lease TAKEN from this agent still says so.
