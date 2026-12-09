@@ -71,16 +71,8 @@ def record(
         e.kind == "session.note"
         and e.subject == sid
         and (e.data or {}).get("item") == item
-        and (
-            (
-                type((e.data or {}).get("final_report_run")) is int
-                and (e.data or {}).get("final_report_run") == run
-            )
-            or (
-                "final_report_run" not in (e.data or {})
-                and (e.data or {}).get("text") == clean_note
-            )
-        )
+        and type((e.data or {}).get("final_report_run")) is int
+        and (e.data or {}).get("final_report_run") == run
         for e in evs
     ):
         return O.nothing("final.report", "already noted this run", id=item)

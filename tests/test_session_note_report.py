@@ -67,22 +67,3 @@ def test_final_report_dedupes_by_structured_final_report_run_including_run_zero(
         n for n in _notes(repo, "S", "T1") if (n.data or {}).get("final_report_run") == 0
     ]
     assert len(report_notes) == 1
-
-
-def test_legacy_final_report_without_structured_field_still_dedupes_exact_report(repo):
-    """Legacy final-report notes written without ``final_report_run`` still dedupe when
-    the exact same report is recorded again, while unrelated prefix notes do not."""
-    run_cli(repo, "init")
-    log = EventLog(repo, "alice")
-    log.append("task.added", "T1", {"title": "t", "globs": "x.py"})
-    log.append(
-        "item.completed",
-        "T1",
-        {"kind": "task", "evidence": "did it", "author_model": "m"},
-    )
-    cfg = Config.load(repo)
-    S.note(log, cfg, "S", "[final-report] (run 1) did it", item="T1")
-
-    dup = FNR.record(repo, "T1", session="S", report_body="did it")
-    assert dup.exit == 2, dup
-    assert len(_notes(repo, "S", "T1")) == 1
