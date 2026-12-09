@@ -18,6 +18,7 @@ claude_md = "yes"
 style = "claude"
 file = ".devin/hooks.v1.json"
 emitter = "plain"
+deny = "decision_block"
 block = "exit2"
 session_id = "session_id"
 inject = ["session_start", "prompt"]
@@ -46,3 +47,8 @@ sources = ["https://docs.devin.ai/cli/extensibility/hooks/overview"]
 record = "R-hx-windsurf"
 unverified = ["CLI worktree dir"]
 
+[facts."hooks.emitter"]
+s = "unverified"
+src = "https://docs.devin.ai/cli/extensibility/hooks/overview"
+d = "2026-12-01"
+note = "deny = decision_block: the reply the page names ({\"decision\": \"block\", \"reason\"}); not observed to block a live client"

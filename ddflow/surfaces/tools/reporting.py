@@ -42,7 +42,9 @@ TOOLS: dict[str, dict[str, Any]] = {
     },
     "ddflow_identify": {
         "description": (
-            "Declare WHO you are on this connection before anything that writes. Call it first when 2+ agents or subagents work this repository at once: identity attributes every claim, gate outcome and review; the tree-derived default merges agents in one tree into one (a review would pass independence against itself). Pick a short stable name (your role). Idempotent. A SUBAGENT sharing its parent's connection must NOT call this; it passes `as_agent` (CLI `--agent`) per call. Stateless 2026-07-28 requests: name yourself per call (as_agent or _meta ddflow/agent)."
+            "Declare an identity before writes. Use a short stable role name when sharing a repository. "
+            "Identity follows claims, gate outcomes and reviews. Subagents share the parent's "
+            "connection and pass `as_agent` (`--agent` on CLI) instead."
         ),
         "properties": {
             "agent": (

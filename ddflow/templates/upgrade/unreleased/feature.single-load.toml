@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "single-load"
+why = "Common read commands entered the event log and rebuilt redundant projections several times, and status health facets could observe different log versions (B38f7effd99)."
+effect = "CLI read scopes reuse one State while shard signatures are unchanged and transparently re-read after an append. next, show, status, health/phase aggregates and released-item heartbeat no-op responses reuse that State's events; pending status approvals also expose expires_at. No configuration, daemon, persistent cache or replay-format change is added."
+impact = "additive"

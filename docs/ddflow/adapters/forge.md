@@ -9,3 +9,5 @@ A forge reached through its CLI, holding no token and speaking no HTTP. Multi-ad
 - **Conformance cases:** none yet (they arrive with the fake).
 
 The pattern is in [README.md](README.md).
+
+`base_queued(base)` says whether a merge into `base` only enqueues (GitHub merge queue, GitLab merge trains): True, False, or None when the forge could not be asked, never read as "no". ddflow uses it before it asks a forge to merge onto a red base. The fake keeps the answer in `queued_bases`.

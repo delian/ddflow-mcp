@@ -57,7 +57,13 @@ def apply(repo: Path, st: State, led: dict[str, Any], item_id: str) -> dict[str,
         return led
     # A recorded sha that is a real commit is the landing; only otherwise search. The file
     # list must come from the SAME commit the ledger names.
-    found = (led["sha"], RECORDED) if _is_commit(repo, led["sha"]) else None
+    found = None
+    if _is_commit(repo, led["sha"]):
+        it = st.items.get(item_id)
+        if it is not None and led["sha"] == it.merged_sha:
+            found = (led["sha"], "the merge sha the log recorded")
+        else:
+            found = (led["sha"], "the sha the completion recorded")
     found = found or find_commit(repo, st, item_id)
     it = st.items.get(item_id)
     if found is None or it is None:
@@ -78,6 +84,14 @@ def apply(repo: Path, st: State, led: dict[str, Any], item_id: str) -> dict[str,
         "backfill": {
             "sha": sha,
             "how": how,
-            "kind": "recorded" if how.startswith(RECORDED) else "found",
+            "kind": (
+                "recorded"
+                if how
+                in (
+                    "the merge sha the log recorded",
+                    "the sha the completion recorded",
+                )
+                else "found"
+            ),
         },
     }

@@ -795,30 +795,8 @@
  "ddflow_cleanup": {
   "command": "cleanup",
   "schema": "cleanup@1",
-  "shape": "object",
-  "payload": [
-   "trees",
-   "stale_branches",
-   "orphan_blobs"
-  ],
-  "output_schema": {
-   "type": "object",
-   "properties": {
-    "schema": {
-     "const": "cleanup@1"
-    },
-    "trees": {},
-    "stale_branches": {},
-    "orphan_blobs": {},
-    "export_refresh": {},
-    "ci": {},
-    "progress": {},
-    "guidance": {},
-    "glob_warnings": {},
-    "refusal": {}
-   },
-   "additionalProperties": true
-  },
+  "shape": "dynamic",
+  "output_schema": null,
   "array_schema": null
  },
  "ddflow_onboard": {
@@ -1444,7 +1422,12 @@
    "polluters",
    "candidates",
    "summary",
-   "runs"
+   "runs",
+   "mode",
+   "cleared",
+   "suspects",
+   "context",
+   "probes"
   ],
   "output_schema": {
    "type": "object",
@@ -1458,6 +1441,11 @@
     "candidates": {},
     "summary": {},
     "runs": {},
+    "mode": {},
+    "cleared": {},
+    "suspects": {},
+    "context": {},
+    "probes": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -1601,7 +1589,13 @@
   "payload": [
    "session",
    "how",
-   "item"
+   "item",
+   "lane",
+   "controller",
+   "handle",
+   "chain",
+   "cursor",
+   "next_item"
   ],
   "output_schema": {
    "type": "object",
@@ -1612,6 +1606,12 @@
     "session": {},
     "how": {},
     "item": {},
+    "lane": {},
+    "controller": {},
+    "handle": {},
+    "chain": {},
+    "cursor": {},
+    "next_item": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -2265,7 +2265,9 @@
   "schema": "session_start@1",
   "shape": "object",
   "payload": [
-   "session"
+   "session",
+   "address",
+   "mailbox_token"
   ],
   "output_schema": {
    "type": "object",
@@ -2274,6 +2276,8 @@
      "const": "session_start@1"
     },
     "session": {},
+    "address": {},
+    "mailbox_token": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -2520,6 +2524,8 @@
    "view",
    "now",
    "lanes",
+   "external",
+   "external_note",
    "gone",
    "more",
    "lane",
@@ -2535,7 +2541,13 @@
    "owners",
    "owner",
    "log",
-   "parked"
+   "parked",
+   "controller",
+   "handle",
+   "chain",
+   "cursor",
+   "next_item",
+   "foreign_ids"
   ],
   "output_schema": {
    "type": "object",
@@ -2546,6 +2558,8 @@
     "view": {},
     "now": {},
     "lanes": {},
+    "external": {},
+    "external_note": {},
     "gone": {},
     "more": {},
     "lane": {},
@@ -2562,6 +2576,12 @@
     "owner": {},
     "log": {},
     "parked": {},
+    "controller": {},
+    "handle": {},
+    "chain": {},
+    "cursor": {},
+    "next_item": {},
+    "foreign_ids": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3075,7 +3095,16 @@
    "actions_total",
    "actions_omitted",
    "chains",
-   "text"
+   "text",
+   "backend",
+   "started",
+   "skipped",
+   "held",
+   "launching",
+   "enabled",
+   "kill_file",
+   "kill_file_present",
+   "refused"
   ],
   "output_schema": {
    "type": "object",
@@ -3093,6 +3122,15 @@
     "actions_omitted": {},
     "chains": {},
     "text": {},
+    "backend": {},
+    "started": {},
+    "skipped": {},
+    "held": {},
+    "launching": {},
+    "enabled": {},
+    "kill_file": {},
+    "kill_file_present": {},
+    "refused": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3363,8 +3401,11 @@
   "shape": "object",
   "payload": [
    "now",
+   "match",
    "metrics",
-   "text"
+   "text",
+   "truncated",
+   "next"
   ],
   "output_schema": {
    "type": "object",
@@ -3373,8 +3414,11 @@
      "const": "paths@1"
     },
     "now": {},
+    "match": {},
     "metrics": {},
     "text": {},
+    "truncated": {},
+    "next": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3663,8 +3707,13 @@
   "payload": [
    "to",
    "sent",
+   "pending",
+   "route",
    "wake",
-   "id"
+   "id",
+   "receipt",
+   "live",
+   "status"
   ],
   "output_schema": {
    "type": "object",
@@ -3674,8 +3723,13 @@
     },
     "to": {},
     "sent": {},
+    "pending": {},
+    "route": {},
     "wake": {},
     "id": {},
+    "receipt": {},
+    "live": {},
+    "status": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3693,7 +3747,10 @@
   "shape": "object",
   "payload": [
    "messages",
-   "count"
+   "count",
+   "addresses",
+   "id",
+   "receipt"
   ],
   "output_schema": {
    "type": "object",
@@ -3703,6 +3760,9 @@
     },
     "messages": {},
     "count": {},
+    "addresses": {},
+    "id": {},
+    "receipt": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

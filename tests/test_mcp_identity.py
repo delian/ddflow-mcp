@@ -49,7 +49,10 @@ def test_identify_is_reachable_as_a_tool(repo):
     in `tools/list` with a description that says WHEN to reach for it."""
     assert "ddflow_identify" in TOOLS
     desc = TOOLS["ddflow_identify"]["description"]
-    assert "more than one agent" in desc or "subagent" in desc
+    assert desc.startswith("Declare an identity before writes.")
+    assert "when sharing a repository" in desc
+    assert "Subagents share the parent's connection" in desc
+    assert "`as_agent`" in desc
     assert len(desc) > 40
 
 

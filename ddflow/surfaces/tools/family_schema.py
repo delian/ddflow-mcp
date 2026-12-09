@@ -77,11 +77,17 @@ def member_props(tool: str) -> dict[str, tuple[str, str, bool]]:
 
 
 def unlisted_arg(tool: str, arg: str, required: bool, rare: frozenset[str] = RARE_TOOLS) -> bool:
-    """The rarity condition: ``arg`` of a rarely used tool (`rare.RARE_TOOLS`) that is OPTIONAL and
-    not its ``action``. ``_union`` drops it only when it is also NOT a joined per-action parameter
-    (a joined one keeps its per-action clause); the tool, its `--help` and `ddflow_help` have it,
-    and a call that passes it still works. A required argument and `action` are always listed."""
-    return tool in rare and not required and arg != ACTION
+    """Omit optional arguments of rare tools and advanced declaration options.
+
+    A joined per-action argument stays listed by `_union`. The direct tool and its help
+    retain every option, and the family router accepts them. Required arguments stay listed.
+    """
+    if required or arg == ACTION:
+        return False
+    if tool in rare:
+        return True
+    declared = DECLARED.get(tool)
+    return bool(declared and any(p.name == arg and not p.listed_in_family for p in declared.params))
 
 
 def _union(family: Family, rare: frozenset[str] = RARE_TOOLS) -> dict[str, tuple[set[str], str]]:
@@ -100,11 +106,18 @@ def _union(family: Family, rare: frozenset[str] = RARE_TOOLS) -> dict[str, tuple
                 continue
             if arg == ACTION:
                 types, said = union.get(OP, (set(), ""))
-                union[OP] = (types | {kind}, f"{said} {act}: {text}".strip())
+                union[OP] = (types | {kind}, f"{said} {act}".strip())
                 continue
             types, best = union.get(arg, (set(), ""))
             if arg in joined:
-                union[arg] = (types | {kind}, f"{best} {act}: {text}".strip())
+                choices = None
+                cmd = DECLARED.get(tool)
+                if cmd is not None:
+                    param = next((p for p in cmd.params if p.name == arg), None)
+                    if param is not None:
+                        choices = param.choices
+                clause = f"{act}: {','.join(map(str, choices))}" if choices else f"{act}: {text}"
+                union[arg] = (types | {kind}, f"{best} {clause}".strip())
             else:
                 union[arg] = (types | {kind}, text if len(text) > len(best) else best)
     return union
@@ -123,6 +136,19 @@ def _joined_params(family: Family) -> set[str]:
         for p in cmd.params:
             values.setdefault(p.name, set()).add(tuple(p.choices) if p.choices else None)
     return {n for n, seen in values.items() if len(seen) > 1}
+
+
+def _joined_choices(family: Family, arg: str) -> tuple[str, ...]:
+    """All bounded choices a joined parameter can take across its actions."""
+    choices: set[str] = set()
+    for tool in family.members.values():
+        cmd = DECLARED.get(tool)
+        if cmd is None:
+            continue
+        param = next((p for p in cmd.params if p.name == arg), None)
+        if param is not None:
+            choices.update(param.choices or ())
+    return tuple(sorted(choices))
 
 
 def _listed(text: str) -> str:
@@ -178,7 +204,7 @@ def family_entry(name: str, rare: frozenset[str] = RARE_TOOLS) -> dict[str, Any]
         Param(
             n,
             type="string" if len(types) > 1 else next(iter(types)),
-            help=_listed(text) if n not in (OP, *joined) else text,
+            help=_listed(text),
         )
         for n, (types, text) in union.items()
     )
@@ -186,10 +212,14 @@ def family_entry(name: str, rare: frozenset[str] = RARE_TOOLS) -> dict[str, Any]
     for n, (types, _text) in union.items():
         if len(types) > 1:
             schema["properties"][n]["type"] = sorted(types)
+        if n in joined:
+            choices = _joined_choices(family, n)
+            if choices:
+                schema["properties"][n]["enum"] = list(choices)
     schema["properties"][ACTION] = {
         "type": "string",
         "enum": list(family.actions()),
-        "description": "What to do; see the tool description for each action's arguments.",
+        "description": "See the tool description.",
     }
     if name in TOOLS:
         schema.pop("required", None)  # a self-named tool called with no action is the legacy one

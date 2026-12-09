@@ -83,18 +83,89 @@ def _lane_key(e: CF.Entry) -> tuple[int, str]:
     return (e.lamport, e.id)
 
 
+def _entry_key(e: CF.Entry) -> tuple[int, str, str, str, str, str]:
+    """The source event identity plus its ordering fields; record fields alone can collide."""
+    return (e.lamport, e.kind, e.id, e.verb, e.by, e.event_id)
+
+
+def _shown_keys(cur: SN.Seen) -> list[tuple[int, str, str, str, str, str]]:
+    """Entries already shown while the cursor waits behind an omitted one.
+
+    Missing or malformed schema-1 ``extra`` data simply replays: it never loses a change.
+    A legacy five-field row keeps an empty event identity for synthetic/older entries.
+    """
+    raw = cur.extra.get("shown_after")
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for row in raw:
+        if not isinstance(row, list):
+            continue
+        try:
+            lamport, kind, rid, verb, by, *tail = row
+            if len(tail) > 1:
+                continue
+            event_id = str(tail[0]) if tail else ""
+            out.append((int(lamport), str(kind), str(rid), str(verb), str(by), event_id))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _door_line(e: CF.Entry) -> str:
+    return f"- {'[binding] ' if e.binding else ''}{_fence(e)}"
+
+
+def _displayed(
+    entries: list[CF.Entry], text: str, *, prefix: bool = False
+) -> tuple[list[CF.Entry], list[CF.Entry]]:
+    """Partition entry OCCURRENCES by the exact lines emitted, consuming duplicate fences.
+
+    With ``prefix``, a lane end after the first omitted occurrence returns to the pending
+    partition even if it was emitted, preserving the existing ordered lane delivery contract.
+    """
+    available = text.splitlines()
+    shown, cut = [], []
+    for e in entries:
+        line = _door_line(e)
+        if line not in available:
+            cut.append(e)
+            continue
+        available.remove(line)
+        shown.append(e)
+    if prefix and cut:
+        first = next(i for i, e in enumerate(entries) if e is cut[0])
+        return entries[:first], entries[first:]
+    return shown, cut
+
+
+def _replay_extra(
+    cur: SN.Seen, next_mark: int, shown: list[CF.Entry]
+) -> dict[str, list[list[object]]]:
+    """JSON replay IDs above ``next_mark``; older IDs can never be read again."""
+    keys = sorted(
+        [*_shown_keys(cur), *(_entry_key(e) for e in shown)],
+        key=lambda key: (key[0], key[1:]),
+    )
+    return {"shown_after": [list(key) for key in keys if key[0] > next_mark]}
+
+
 def _unshown(found: list[CF.Entry], cur: SN.Seen) -> list[CF.Entry]:
-    """``found`` without the lane ends a door already showed while the cursor waits behind a
-    lane end cut for length (P-spawn.notify): those at or before the remembered position."""
-    after = cur.extra.get("lane_after")
-    if not isinstance(after, list):
-        return found
-    try:
-        lamport, lane = after
-        at = (int(lamport), str(lane))
-    except (TypeError, ValueError):  # a hand-edited value: show everything again
-        return found
-    return [e for e in found if not (e.kind == NT.KIND and _lane_key(e) <= at)]
+    """Remove only entries this reader already saw while omitted entries remain pending.
+
+    Legacy ``lane_after`` is deliberately not a filter: its threshold cannot distinguish an
+    already-shown lane from a newly readable lower-position lane. A soft upgrade may replay
+    the old position once, then exact identities preserve at-least-once without new repeats.
+    """
+    shown = _shown_keys(cur)
+    out = []
+    for e in found:
+        key = _entry_key(e)
+        if key not in shown:
+            out.append(e)
+            continue
+        shown.remove(key)  # one replay ID suppresses one occurrence, never its equal-key twin
+    return out
 
 
 def _ack(
@@ -106,27 +177,35 @@ def _ack(
     mark: int,
     sizes: tuple[tuple[str, int], ...],
 ) -> None:
-    """Move the cursor after ``text`` was delivered: past everything, unless a lane end was cut
-    for length: then only to just before the first one cut, with no shard sizes (the next door
-    reads again), and the position of the last lane end shown (Lamport clock, id: two values,
-    bounded) so the next door starts after it; every lane end drains in order, none repeats. A
-    count-only output (no record shown at all) is the configured delivery and moves on. Other
-    kinds keep today's cut-and-count (B8d6e2961e0)."""
+    """Acknowledge delivered entries, leaving every entry cut for length pending.
+
+    While a backlog drains, the mark sits immediately before its earliest omitted entry and
+    empty shard sizes force a reread. Legacy ``lane_after`` thresholds are retired and cleared;
+    ``shown_after`` suppresses exactly the entries already shown above that mark, so a newly
+    readable lane below another lane's position is never swallowed. Both clear after the drain.
+    A count-only output remains the configured full delivery and advances normally.
+    """
     lanes = sorted((e for e in found if e.kind == NT.KIND), key=_lane_key)
-    # only the in-order PREFIX counts as shown: a later, shorter line the length cut let through
-    # after a skipped one is shown again by the next door (a repeat, never a loss)
-    first_cut = next((i for i, e in enumerate(lanes) if _fence(e) not in text), len(lanes))
-    shown, cut = lanes[:first_cut], lanes[first_cut:]
+    # Only the in-order lane PREFIX counts as shown: a skipped long line stays ahead of shorter
+    # later lines, preserving their exact-once order when one door cuts for length.
+    shown_lanes, cut_lanes = _displayed(lanes, text, prefix=True)
+    others = sorted(
+        (e for e in found if e.kind != NT.KIND),
+        key=lambda e: (not e.binding, -e.lamport, ""),
+    )
+    shown_others, cut_others = _displayed(others, text)
+    cut = [*cut_lanes, *cut_others]
     kinds = CF.summarize(found)["kinds"]
-    if cut and shown:
-        last = max(shown, key=_lane_key)
-        SN.advance(
-            repo, reader, min(e.lamport for e in cut) - 1, (), delivered=kinds, pushed=True,
-            extra={"lane_after": [last.lamport, last.id]},
-        )  # fmt: skip
+    if cut and (shown_lanes or shown_others):
+        next_mark = min(e.lamport for e in cut) - 1
+        # Entries at or below the new mark can never be read again; retaining their keys would
+        # only grow the cursor. The rest are replay identities, not record text or secrets.
+        extra: dict[str, Any] = _replay_extra(cur, next_mark, [*shown_lanes, *shown_others])
+        extra["lane_after"] = None
+        SN.advance(repo, reader, next_mark, (), delivered=kinds, pushed=True, extra=extra)
         return
-    clear = {"lane_after": None} if cur.extra.get("lane_after") else None
-    SN.advance(repo, reader, mark, sizes, delivered=kinds, pushed=True, extra=clear)
+    clear = {key: None for key in ("lane_after", "shown_after") if cur.extra.get(key) is not None}
+    SN.advance(repo, reader, mark, sizes, delivered=kinds, pushed=True, extra=clear or None)
 
 
 def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:
@@ -138,7 +217,7 @@ def _lines(entries: list[CF.Entry], max_lines: int) -> list[str]:
             (0, False, *_lane_key(e)) if e.kind == NT.KIND else (1, not e.binding, -e.lamport, "")
         ),
     )
-    shown = [f"- {'[binding] ' if e.binding else ''}{_fence(e)}" for e in ranked[:max_lines]]
+    shown = [_door_line(e) for e in ranked[:max_lines]]
     more = len(ranked) - len(shown)
     if more > 0:
         shown.append(f"+{more} more: `ddflow changes`")
@@ -157,8 +236,11 @@ def _cut(lines: list[str], head: str, max_tokens: int) -> str:
         lines = lines[:-1]
     kept: list[str] = []
     used = approx_tokens(head)
+    lane_cut = False
     for ln in lines:
-        if used + approx_tokens(ln) > max_tokens and kept:
+        lane = f'kind="{NT.KIND}"' in ln
+        if (lane and lane_cut) or (kept and used + approx_tokens(ln) > max_tokens):
+            lane_cut |= lane
             more += 1
             continue
         kept.append(ln)
@@ -196,7 +278,18 @@ def pending(
         binding_kinds=_binding_kinds(),
         clean=_clean(cfg),
     )
+    found.extend(lane_milestones(repo, events, cfg, reader, base))
     return found, mark, sizes, cur
+
+
+def lane_milestones(
+    repo: Path, events: list[Event], cfg: Config, reader: str, since: int
+) -> list[CF.Entry]:
+    """The controller's concise lane reports for both implicit and explicit change doors."""
+    clean = _clean(cfg)
+    return [
+        CF.lane_milestone(report, clean) for report in NT.milestones(repo, events, reader, since)
+    ]
 
 
 def _masters_lanes(
@@ -379,6 +472,7 @@ def push(
         )
         if e.binding or not cfg.changes.inject_binding_only
     ]
+    found.extend(lane_milestones(repo, events, cfg, reader, int(cur.mark or 0)))
     found = _unshown(found, cur)
     if not found:
         SN.advance(

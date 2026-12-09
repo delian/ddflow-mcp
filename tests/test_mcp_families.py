@@ -30,16 +30,14 @@ def test_one_listing_per_family_and_none_for_singles():
 
 
 def test_a_shared_choice_parameter_lists_every_actions_values():
-    """`view` belongs to `metrics` and `lanes` with different values; the union must say
-    each action's, not drop one for the longer (bug B-family-view-param-one-help)."""
+    """`view` belongs to `metrics` and `lanes` with different values; keep one bounded
+    listing per joined parameter instead of joining every member text unbounded
+    (bug B3ce0e046bf)."""
     view = FS.family_entry("ddflow_view")["inputSchema"]["properties"]["view"]["description"]
-    assert "metrics: summary" in view  # metrics' clause names its own first value
-    for value in ("forecast", "retro", "skips", "stages", "locks", "swarm"):
-        assert value in view
-    assert "skips, lanes, stages" in view  # `lanes` is a metrics view too, metrics' own run
-    assert "lanes: state" in view  # lanes' clause names its own first value
-    for value in ("brief", "advise", "fleet", "resume"):
-        assert value in view
+    assert len(view) <= FS.LISTED_TEXT_MAX
+    assert "lanes:" in view
+    view_enum = FS.family_entry("ddflow_view")["inputSchema"]["properties"]["view"]["enum"]
+    assert {"state", "brief", "summary", "forecast", "fleet", "resume"} <= set(view_enum)
 
 
 @pytest.mark.parametrize("family", FAMILY_NAMES)
@@ -148,10 +146,7 @@ def test_a_listed_argument_text_stays_short_and_says_when_it_was_cut():
     that loads the family. The member keeps it whole; only the listing is cut."""
     for family in FAMILY_NAMES:
         for name, prop in FS.family_entry(family)["inputSchema"]["properties"].items():
-            if name != FS.OP and name not in FS._joined_params(F.FAMILIES[family]):
-                # `op` and a joined per-action parameter list one clause per member, each
-                # one needed
-                assert len(prop.get("description", "")) <= FS.LISTED_TEXT_MAX, (family, name)
+            assert len(prop.get("description", "")) <= FS.LISTED_TEXT_MAX, (family, name)
     full = FS.member_props("ddflow_lesson_add")["pattern"][1]
     listed = FS.family_entry("ddflow_memory")["inputSchema"]["properties"]["pattern"]["description"]
     assert len(full) > FS.LISTED_TEXT_MAX and listed.endswith(FS.CUT_MARK)

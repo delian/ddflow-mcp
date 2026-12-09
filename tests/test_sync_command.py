@@ -72,6 +72,38 @@ def test_sync_merges_the_base_and_reports_gate_validity(repo):
     assert "gates_valid" in out.data and "gates_stale" in out.data
 
 
+def test_sync_reports_ci_refresh_before_unit_tests(repo, monkeypatch):
+    monkeypatch.delenv("DDFLOW_AGENT", raising=False)
+    monkeypatch.delenv("DDFLOW_AGENT_FAMILY", raising=False)
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.setenv("DDFLOW_GATES_TASK_PIPELINE", '["ci", "unit_tests", "merge"]')
+    wt = _claimed(repo)
+    _land(wt, "src/mine.py")
+    code, stdout, stderr = run_cli(
+        wt, "gate", "record", "T1", "ci", "--outcome", "passed", "--evidence", "suite"
+    )
+    assert code == 0, stdout + stderr
+    ci = _items(repo)["T1"].gates["ci"]
+    assert ci.evidence["tree_sha"] == _git(wt, "rev-parse", "--short=12", "HEAD") + "+clean"
+
+    _land(repo, "docs/elsewhere.md")
+    out = sync(repo, item="T1", agent=ME)
+
+    assert out.ok and out.data["status"] == "merged", out.data
+    assert "ci" in out.data["gates_valid"], out.data
+    assert "Run `ddflow gate run T1 ci` before `unit_tests`" in out.data["text"]
+
+    code, stdout, stderr = run_cli(
+        wt, "gate", "record", "T1", "ci", "--outcome", "passed", "--evidence", "refreshed suite"
+    )
+    assert code == 0, stdout + stderr
+    refreshed = _items(repo)["T1"].gates["ci"]
+    assert refreshed.evidence["tree_sha"] == _git(wt, "rev-parse", "--short=12", "HEAD") + "+clean"
+    current = sync(repo, item="T1", agent=ME)
+    assert current.data["status"] == "current"
+    assert "before `unit_tests`" not in (current.data.get("text") or current.reason)
+
+
 def test_uncommitted_changes_refuse_the_sync(repo):
     wt = _claimed(repo)
     _land(repo, "src/a.py")

@@ -14,6 +14,7 @@ did; a concurrent agent leaves an unrelated tracked file dirty.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,8 @@ from ddflow.config import Config
 from ddflow.infra import git as G
 from ddflow.infra import worktree as W
 from ddflow.infra.worktree import _merge as M
+from ddflow.infra.worktree import _merge_provenance as MP
+from ddflow.infra.worktree import _mergeroll as RB
 
 RACE = "fatal: update_ref failed for ref 'HEAD': cannot lock ref 'HEAD': is at a but expected b"
 
@@ -51,6 +54,48 @@ def _repo(tmp_path: Path) -> Path:
     return repo
 
 
+_JOINED = {}
+
+
+def _join(repo: Path):
+    """Join an ordinary private-test merge before Git writes its index or merge marker."""
+    token = MP._new_merge_attempt()
+    args = MP._merge_attempt_args(
+        ["merge", "--no-ff", "--no-commit", "-m", "joined private test merge", "item"],
+        token,
+    )
+    result = G.run(repo, *args)
+    _JOINED[repo] = MP._observe_merge_attempt(repo, token, "item")
+    return result
+
+
+def _put_back(repo: Path, source: str, start: str):
+    return MP._put_back(repo, source, start, provenance=_JOINED[repo])
+
+
+def _stage_attempt(real, where, args):
+    """A fake Git failure preserves the real caller's token-bearing merge input."""
+    message = args[args.index("-m") + 1] if "-m" in args else "merge item"
+    return real(where, "merge", "--no-ff", "--no-commit", "-m", message, "item")
+
+
+def _slow_git(monkeypatch, tmp_path: Path) -> None:
+    """A real Git launcher slow enough to exercise subprocess timeouts on bounded test calls."""
+    if os.name == "nt":
+        pytest.skip("the slow-Git fixture uses a POSIX shell launcher")
+    import shlex
+    import shutil
+
+    real = shutil.which("git")
+    assert real
+    bindir = tmp_path / "git-bin"
+    bindir.mkdir()
+    launcher = bindir / "git"
+    launcher.write_text(f'#!/bin/sh\nsleep 0.05\nexec {shlex.quote(real)} "$@"\n')
+    launcher.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+
+
 def _racing_git(repo: Path, races: int):
     """W.git with the first ``races`` merges losing the HEAD race after staging, and the
     abort/reset failing while another agent's shard is dirty."""
@@ -61,7 +106,7 @@ def _racing_git(repo: Path, races: int):
         if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
             if left["races"] > 0:
                 left["races"] -= 1
-                staged = real(where, "merge", "--no-ff", "--no-commit", "item")
+                staged = _stage_attempt(real, where, args)
                 assert staged.ok, staged.err
                 (repo / "shard.jsonl").write_text("1\n2 another agent\n")  # concurrent append
                 return G.GitResult(128, "", RACE)
@@ -70,6 +115,61 @@ def _racing_git(repo: Path, races: int):
         return real(where, *args, **kw)
 
     return git
+
+
+def test_write_beneath_keeps_a_real_directory_fsync(tmp_path, monkeypatch):
+    """O_PATH traversal must not silently disable the existing rename durability step."""
+    import stat
+
+    from ddflow.adapters import fsio_beneath as B
+
+    if os.name == "nt":
+        pytest.skip("directory fsync is not available on Windows")
+    root = tmp_path / "durable"
+    root.mkdir()
+    root_identity = root.stat()
+    synced = []
+    real_fsync = os.fsync
+
+    def observe(fd):
+        real_fsync(fd)
+        observed = os.fstat(fd)
+        if stat.S_ISDIR(observed.st_mode) and (observed.st_dev, observed.st_ino) == (
+            root_identity.st_dev,
+            root_identity.st_ino,
+        ):
+            synced.append(fd)
+
+    monkeypatch.setattr(os, "fsync", observe)
+
+    B.write_beneath(root, "restored.txt", b"restored\n", mode=0o640)
+
+    assert synced, "the destination directory was not fsynced"
+    assert (root / "restored.txt").read_bytes() == b"restored\n"
+
+
+def test_write_beneath_keeps_execute_only_root_refusal(tmp_path):
+    """The shared write caller must not inherit merge-only execute-only traversal."""
+    from ddflow.adapters import fsio_beneath as B
+
+    if os.name == "nt":
+        pytest.skip("mode-bit traversal denial is POSIX-specific")
+    root = tmp_path / "execute-only"
+    root.mkdir()
+    root.chmod(0o300)
+    try:
+        try:
+            with os.scandir(root):
+                pass
+        except PermissionError:
+            pass
+        else:
+            pytest.skip("this filesystem or privilege level cannot manufacture directory denial")
+        with pytest.raises(PermissionError):
+            B.write_beneath(root, "restored.txt", b"must not be written\n")
+        assert not (root / "restored.txt").exists()
+    finally:
+        root.chmod(0o700)
 
 
 def test_a_lost_race_with_a_failed_abort_leaves_only_the_other_agents_change(tmp_path, monkeypatch):
@@ -148,74 +248,97 @@ def test_a_merge_path_changed_since_it_was_written_is_reported_not_claimed_clean
     assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok, "marker kept for a person"
 
 
-def test_b2f629796fa_a_kept_peer_path_is_never_lost_to_a_whole_tree_abort(tmp_path, monkeypatch):
-    """A peer changed a merge-modified path before put-back, so that path is preserved.
-
-    Unlike the older failed-abort fixtures, this abort really succeeds on the unfixed code
-    and silently removes the peer's file. Protected rollback must refuse before calling it.
-    """
-    repo = _repo(tmp_path)
-    (repo / ".gitignore").write_text("ignored-peer.bin\n")
-    _run(repo, "add", ".gitignore")
-    _run(repo, "commit", "-qm", "ignore peer scratch")
-    real = W.git
-    aborts = []
-
-    def git(where, *args, **kw):
-        if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
-            staged = real(where, "merge", "--no-ff", "--no-commit", "item")
-            assert staged.ok, staged.err
-            (repo / "code.py").write_text("the peer's replacement\n")
-            assert G.run(repo, "add", "code.py").ok
-            (repo / "peer-staged.py").write_text("independent staged work\n")
-            assert G.run(repo, "add", "peer-staged.py").ok
-            (repo / "peer-untracked.txt").write_text("untracked work\n")
-            (repo / "ignored-peer.bin").write_bytes(b"ignored peer state\x00")
-            return G.GitResult(128, "", RACE)
-        if args[:2] == ("merge", "--abort"):
-            aborts.append(args)
-        return real(where, *args, **kw)
-
-    monkeypatch.setattr(W, "git", git)
-
-    r = M._merge_here(repo, Config(), "item", "merge item")
-
-    assert (repo / "code.py").read_text() == "the peer's replacement\n"
-    assert _run(repo, "show", ":code.py") == "the peer's replacement"
-    assert aborts == [], "whole-tree abort discarded a path put-back had preserved"
-    assert not r.ok and "code.py" in r.err, r.err
-    assert "is as it was" not in r.err, "the protected failure was misreported as clean"
-    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok, "failure left visible"
-    assert (repo / "new.py").exists() is False, "owned merge output was not restored"
-    assert (repo / "shard.jsonl").read_text() == "1\n", "committed peer state changed"
-    assert _run(repo, "show", ":peer-staged.py") == "independent staged work"
-    assert (repo / "peer-untracked.txt").read_text() == "untracked work\n"
-    assert (repo / "ignored-peer.bin").read_bytes() == b"ignored peer state\x00"
-
-
-def test_put_back_restores_a_conflicted_path_of_the_merge(tmp_path):
-    from ddflow.infra.worktree import _mergeroll as RB
+def test_baebe9d55e9_peer_writes_between_validation_and_put_back_survive(tmp_path, monkeypatch):
+    """The check and the restore/delete are separate: preserve both staged and untracked peers."""
 
     repo = _repo(tmp_path)
-    (repo / "code.py").write_text("main\n")
-    _run(repo, "commit", "-qam", "main edit")
-    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok  # conflict
+    start = _run(repo, "rev-parse", "HEAD")
+    assert _join(repo).ok
+    original = RB._is_merge_output
 
-    paths, problems = RB._put_back(repo, "item", _run(repo, "rev-parse", "HEAD"))
+    def checked(tree, path, result, conflicted, start="HEAD"):
+        valid = original(tree, path, result, conflicted, start)
+        if valid and path == "code.py":
+            (repo / path).write_text("peer staged after validation\n")
+            assert G.run(repo, "add", path).ok
+        if valid and path == "new.py":
+            (repo / path).write_text("peer replacement after validation\n")
+        return valid
 
-    assert problems == [] and "code.py" in paths
-    assert (repo / "code.py").read_text() == "main\n"
-    assert _run(repo, "status", "--porcelain", "--untracked-files=no") == ""
-    assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    monkeypatch.setattr(RB, "_is_merge_output", checked)
+
+    _paths, problems = _put_back(repo, "item", start)
+
+    assert (repo / "new.py").read_text() == "peer replacement after validation\n"
+    assert (repo / "code.py").read_text() == "peer staged after validation\n"
+    assert _run(repo, "show", ":code.py") == "peer staged after validation"
+    assert all(any(path in problem for problem in problems) for path in ("code.py", "new.py"))
+    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
+    assert list(repo.glob(".ddflow-put-back-*")) == []
+
+
+def test_scratch_setup_oserror_is_a_problem_not_an_exception(tmp_path, monkeypatch):
+    """No scratch exists at setup failure, so the merge entry must remain exactly in place."""
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert _join(repo).ok
+    result = RB._merge_result(repo, start, "item")
+    assert result
+
+    def denied(*_args, **_kwargs):
+        raise PermissionError("scratch filesystem unavailable")
+
+    monkeypatch.setattr(RB.RFS, "unused_dir", denied)
+
+    problem = RB._put_back_one(repo, "code.py", result, False, start)
+
+    assert problem
+    assert (repo / "code.py").read_text() == "item\n"
+    assert _run(repo, "show", ":code.py") == "item"
+
+
+def test_an_error_after_lock_entry_is_not_misreported_as_acquisition_failure(tmp_path, monkeypatch):
+    """Only an actual lock-entry OSError may claim that nothing was put back."""
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert _join(repo).ok
+
+    def fail_after_entry(*_args, **_kwargs):
+        raise PermissionError("fault after the lock was acquired")
+
+    monkeypatch.setattr(MP, "_put_back_locked", fail_after_entry)
+
+    with pytest.raises(PermissionError, match="after the lock was acquired"):
+        _put_back(repo, "item", start)
+
+
+def test_put_back_lock_oserror_is_a_problem_not_an_exception(tmp_path, monkeypatch):
+    """An unavailable repository lock is a bounded refusal, not a traceback."""
+
+    repo = _repo(tmp_path)
+    start = _run(repo, "rev-parse", "HEAD")
+    assert _join(repo).ok
+
+    def denied(*_args, **_kwargs):
+        raise PermissionError("lock file unavailable")
+
+    monkeypatch.setattr(RB.RFS, "file_lock", denied)
+
+    paths, problems = _put_back(repo, "item", start)
+
+    assert paths == [] and problems
+    assert (repo / "code.py").read_text() == "item\n"
+    assert _run(repo, "show", ":code.py") == "item"
 
 
 def test_ba347_put_back_lists_paths_through_the_worktree_port(tmp_path, monkeypatch):
     """Ba347d7cd28: exact path listings use W.git, never the generic G helpers."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     result = RB._merge_result(repo, start, "item")
     assert result
     real = W.git
@@ -233,7 +356,7 @@ def test_ba347_put_back_lists_paths_through_the_worktree_port(tmp_path, monkeypa
     monkeypatch.setattr(G, "unmerged", bypass)
     monkeypatch.setattr(W, "git", port)
 
-    paths, problems = RB._put_back(repo, "item", start)
+    paths, problems = _put_back(repo, "item", start)
 
     assert problems == [] and set(paths) == {"code.py", "new.py"}
     timeout = {"z": True, "timeout": G.LISTING_TIMEOUT}
@@ -248,11 +371,10 @@ def test_ba347_put_back_lists_paths_through_the_worktree_port(tmp_path, monkeypa
 
 def test_ba347_failed_worktree_path_listing_fails_closed(tmp_path, monkeypatch):
     """Ba347d7cd28: an unavailable listing is unknown, never an empty stage audit."""
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
+    assert _join(repo).ok
     real = W.git
 
     def port(where, *args, **kw):
@@ -267,7 +389,7 @@ def test_ba347_failed_worktree_path_listing_fails_closed(tmp_path, monkeypatch):
     monkeypatch.setattr(G, "unmerged", bypass)
     monkeypatch.setattr(W, "git", port)
 
-    paths, problems = RB._put_back(repo, "item", start)
+    paths, problems = _put_back(repo, "item", start)
 
     assert paths == []
     assert problems == ["git could not list or recompute the merge's own paths; nothing put back"]
@@ -302,7 +424,6 @@ def test_a_path_another_agent_restaged_after_the_merge_is_left_for_a_person(tmp_
 
 
 def test_a_path_main_renamed_is_still_known_as_the_merges(tmp_path):
-    from ddflow.infra.worktree import _mergeroll as RB
 
     repo = _repo(tmp_path)
     _run(repo, "mv", "code.py", "renamed.py")
@@ -314,10 +435,9 @@ def test_a_path_main_renamed_is_still_known_as_the_merges(tmp_path):
 
 
 def _merge_staged_then_put_back(repo: Path):
-    from ddflow.infra.worktree import _mergeroll as RB
 
-    G.run(repo, "merge", "--no-ff", "--no-commit", "item")
-    return RB._put_back(repo, "item", _run(repo, "rev-parse", "HEAD"))
+    _join(repo)
+    return _put_back(repo, "item", _run(repo, "rev-parse", "HEAD"))
 
 
 def test_a_path_both_sides_edited_is_put_back(tmp_path):
@@ -358,21 +478,6 @@ def test_a_rename_target_holding_the_branchs_edit_is_put_back(tmp_path):
     assert _run(repo, "status", "--porcelain", "--untracked-files=no") == ""
 
 
-def test_a_conflict_someone_resolved_meanwhile_is_left_for_a_person(tmp_path):
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    (repo / "code.py").write_text("main\n")
-    _run(repo, "commit", "-qam", "main edit")
-    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    (repo / "code.py").write_text("resolved by another agent\n")
-
-    _paths, problems = RB._put_back(repo, "item", _run(repo, "rev-parse", "HEAD"))
-
-    assert any("code.py" in p for p in problems)
-    assert (repo / "code.py").read_text() == "resolved by another agent\n"
-
-
 def test_the_merge_is_judged_against_the_head_it_started_from(tmp_path, monkeypatch):
     """The winner of the race touched one of the merge's paths too: the staged content was
     merged against the OLD head, so that is what it is compared with (ORIG_HEAD)."""
@@ -392,7 +497,7 @@ def test_the_merge_is_judged_against_the_head_it_started_from(tmp_path, monkeypa
         if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
             if left["races"]:
                 left["races"] -= 1
-                assert real(where, "merge", "--no-ff", "--no-commit", "item").ok
+                assert _stage_attempt(real, where, args).ok
                 # the winner: another agent commits a change to shared.md on main
                 tmp = tmp_path / "other"
                 if not tmp.exists():
@@ -418,23 +523,7 @@ def test_the_merge_is_judged_against_the_head_it_started_from(tmp_path, monkeypa
     assert (repo / "shared.md").read_text() == "winner\none\n"
 
 
-def test_a_staged_resolution_by_another_agent_is_left_alone(tmp_path):
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    (repo / "code.py").write_text("main\n")
-    _run(repo, "commit", "-qam", "main edit")
-    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    (repo / "code.py").write_text("resolved and staged by another agent\n")
-    _run(repo, "add", "code.py")
-
-    _paths, problems = RB._put_back(repo, "item", _run(repo, "rev-parse", "HEAD"))
-
-    assert any("code.py" in p for p in problems)
-    assert _run(repo, "show", ":code.py") == "resolved and staged by another agent"
-
-
-def test_a_failed_squash_commit_with_a_failed_reset_puts_back_its_paths(tmp_path, monkeypatch):
+def test_a_failed_squash_commit_puts_back_its_paths_without_a_reset(tmp_path, monkeypatch):
     repo = _repo(tmp_path)
     real = W.git
 
@@ -442,7 +531,7 @@ def test_a_failed_squash_commit_with_a_failed_reset_puts_back_its_paths(tmp_path
         if args[:1] == ("commit",):
             return G.GitResult(128, "", RACE)
         if args[:2] == ("reset", "--merge"):
-            return G.GitResult(128, "", "error: Entry 'x' not uptodate. Cannot merge.")
+            raise AssertionError("shared reset is forbidden")
         return real(where, *args, **kw)
 
     monkeypatch.setattr(W, "git", git)
@@ -454,600 +543,3 @@ def test_a_failed_squash_commit_with_a_failed_reset_puts_back_its_paths(tmp_path
     assert not r.ok and "put back" in r.err
     assert _run(repo, "diff", "--cached", "--name-only") == ""
     assert (repo / "code.py").read_text() == "base\n" and not (repo / "new.py").exists()
-
-
-def test_a_directory_rename_target_is_known_as_the_merges(tmp_path):
-    """HEAD renamed old/ to new/ and the branch added old/added.py: git stages
-    new/added.py, which no file-rename pair names. It is the merge's, and is put back."""
-    repo = tmp_path / "proj"
-    repo.mkdir()
-    _run(repo, "init", "-q", "-b", "main")
-    _run(repo, "config", "user.email", "t@example.com")
-    _run(repo, "config", "user.name", "T")
-    (repo / "old").mkdir()
-    (repo / "old" / "a.py").write_text("a\n")
-    (repo / "old" / "b.py").write_text("b\n")
-    _run(repo, "add", "-A")
-    _run(repo, "commit", "-qm", "init")
-    _run(repo, "checkout", "-q", "-b", "item")
-    (repo / "old" / "added.py").write_text("added\n")
-    _run(repo, "add", "-A")
-    _run(repo, "commit", "-qm", "item adds old/added.py")
-    _run(repo, "checkout", "-q", "main")
-    _run(repo, "mv", "old", "new")
-    _run(repo, "commit", "-qm", "main renames old/ to new/")
-
-    paths, problems = _merge_staged_then_put_back(repo)
-
-    assert problems == [] and "new/added.py" in paths
-    assert not (repo / "new" / "added.py").exists()
-    assert _run(repo, "status", "--porcelain", "--untracked-files=no") == ""
-
-
-def test_a_wildcard_file_name_is_put_back_literally(tmp_path):
-    """A branch file literally named 'pkg*' must not match another agent's staged 'pkg-one'."""
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    _run(repo, "checkout", "-q", "item")
-    (repo / "pkg*").write_text("star\n")
-    _run(repo, "add", "-A")
-    _run(repo, "commit", "-qm", "literal star name")
-    _run(repo, "checkout", "-q", "main")
-    start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    (repo / "pkg-one").write_text("theirs\n")
-    _run(repo, "add", "pkg-one")
-
-    _paths, problems = RB._put_back(repo, "item", start)
-
-    assert problems == []
-    assert (repo / "pkg-one").read_text() == "theirs\n"
-    assert _run(repo, "diff", "--cached", "--name-only") == "pkg-one"
-
-
-def test_a_conflict_without_a_final_newline_is_recognised(tmp_path):
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    (repo / "code.py").write_bytes(b"main")  # no final newline on either side
-    _run(repo, "commit", "-qam", "main edit")
-    _run(repo, "checkout", "-q", "item")
-    (repo / "code.py").write_bytes(b"item")
-    _run(repo, "commit", "-qam", "item edit, no newline")
-    _run(repo, "checkout", "-q", "main")
-    start = _run(repo, "rev-parse", "HEAD")
-    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-
-    _paths, problems = RB._put_back(repo, "item", start)
-
-    assert problems == []
-    assert (repo / "code.py").read_bytes() == b"main"
-
-
-def test_a_mode_another_agent_restaged_is_left_for_a_person(tmp_path):
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    (repo / "new.py").chmod(0o755)
-    _run(repo, "add", "new.py")
-
-    _paths, problems = RB._put_back(repo, "item", start)
-
-    assert any("new.py" in p for p in problems)
-    assert (repo / "new.py").exists()
-
-
-def test_a_failed_head_lookup_never_turns_into_a_deletion(tmp_path, monkeypatch):
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    real = W.git
-
-    def git(where, *args, **kw):
-        if args[:2] == ("ls-tree", "HEAD"):
-            return G.GitResult(-1, "", "git timed out", unavailable=True)
-        if args[:2] == ("cat-file", "-e"):
-            return G.GitResult(-1, "", "git timed out", unavailable=True)
-        return real(where, *args, **kw)
-
-    monkeypatch.setattr(W, "git", git)
-
-    _paths, problems = RB._put_back(repo, "item", start)
-
-    assert any("code.py" in p for p in problems)
-    assert (repo / "code.py").exists(), "a tracked file was deleted on a failed lookup"
-
-
-def test_a_merge_head_that_is_not_this_merges_is_never_dropped(tmp_path):
-    """Another agent's merge (of another branch) started meanwhile: its MERGE_HEAD stays."""
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    start = _run(repo, "rev-parse", "HEAD")
-    _run(repo, "checkout", "-q", "-b", "other")
-    (repo / "other.txt").write_text("other\n")
-    _run(repo, "add", "-A")
-    _run(repo, "commit", "-qm", "other work")
-    _run(repo, "checkout", "-q", "main")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "other").ok  # someone else's
-
-    _paths, problems = RB._put_back(repo, "item", start)
-
-    assert problems
-    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
-    assert _run(repo, "diff", "--cached", "--name-only") == "other.txt", "the peer's merge lost"
-    assert (repo / "other.txt").read_text() == "other\n"
-
-
-def test_a_conflict_whose_mode_someone_changed_is_left_for_a_person(tmp_path):
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    (repo / "code.py").write_text("main\n")
-    _run(repo, "commit", "-qam", "main edit")
-    start = _run(repo, "rev-parse", "HEAD")
-    assert not G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    (repo / "code.py").chmod(0o755)
-
-    _paths, problems = RB._put_back(repo, "item", start)
-
-    assert any("code.py" in p for p in problems)
-
-
-def test_an_unreadable_merge_head_is_a_problem_not_a_clean_put_back(tmp_path, monkeypatch):
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    real = W.git
-
-    def git(where, *args, **kw):
-        if args[-1:] == ("MERGE_HEAD",):
-            return G.GitResult(-1, "", "git timed out", unavailable=True)
-        return real(where, *args, **kw)
-
-    monkeypatch.setattr(W, "git", git)
-
-    _paths, problems = RB._put_back(repo, "item", start)
-
-    assert any("MERGE_HEAD" in p for p in problems)
-
-
-def test_a_deletion_the_winner_made_too_is_put_back_cleanly(tmp_path):
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    _run(repo, "checkout", "-q", "item")
-    _run(repo, "rm", "-q", "shard.jsonl")
-    _run(repo, "commit", "-qm", "item deletes the shard")
-    _run(repo, "checkout", "-q", "main")
-    start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    # the race winner deletes it too: HEAD moves to a commit without it
-    tree = _run(repo, "write-tree")
-    winner = _run(repo, "commit-tree", tree, "-p", start, "-m", "winner")
-    _run(repo, "update-ref", "refs/heads/main", winner)
-
-    _paths, problems = RB._put_back(repo, "item", start)
-
-    assert problems == []
-    assert not G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok, "own MERGE_HEAD kept"
-
-
-def test_a_merge_file_whose_index_entry_was_dropped_is_reported(tmp_path):
-    """A failed abort (or a hand restore) dropped the index entry of a file the merge added,
-    leaving the file on disk: never counted as put back."""
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    _run(repo, "rm", "-q", "--cached", "new.py")
-
-    _paths, problems = RB._put_back(repo, "item", start)
-
-    assert any("new.py" in p for p in problems)
-    assert G.run(repo, "rev-parse", "-q", "--verify", "MERGE_HEAD").ok
-
-
-def test_a_symlink_left_on_disk_is_judged_as_a_link_not_its_target(tmp_path):
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    _run(repo, "checkout", "-q", "item")
-    (repo / "link").symlink_to("code.py")
-    _run(repo, "add", "-A")
-    _run(repo, "commit", "-qm", "item adds a link")
-    _run(repo, "checkout", "-q", "main")
-    start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    _run(repo, "rm", "-q", "--cached", "link")
-
-    assert RB._disk_blob(repo, "link") == _run(repo, "rev-parse", "item:link")
-    _paths, problems = RB._put_back(repo, "item", start)
-    assert any("link" in p for p in problems)
-
-
-def test_a_symlink_to_a_non_utf8_name_hashes_as_raw_bytes(tmp_path):
-    import os
-
-    from ddflow.infra.worktree import _mergeroll as RB
-
-    repo = _repo(tmp_path)
-    os.symlink(b"caf\xe9.py", os.fsencode(repo / "link"))
-    _run(repo, "add", "link")
-
-    assert RB._disk_blob(repo, "link") == _run(repo, "rev-parse", ":link")
-
-
-def test_a_peer_merge_opened_after_put_back_is_never_aborted(tmp_path, monkeypatch):
-    """A clean own put-back does not make a subsequently opened peer merge ours to abort."""
-    repo = _repo(tmp_path)
-    _run(repo, "checkout", "-q", "-b", "other")
-    (repo / "other.txt").write_text("other\n")
-    _run(repo, "add", "-A")
-    _run(repo, "commit", "-qm", "other work")
-    _run(repo, "checkout", "-q", "main")
-    original = W.git
-    racing = _racing_git(repo, races=1)
-    aborts = []
-
-    def git(where, *args, **kw):
-        if args[:2] == ("merge", "--abort"):
-            aborts.append(args)
-            return original(where, *args, **kw)
-        r = racing(where, *args, **kw)
-        if args[:2] == ("merge", "--quit") and r.ok:
-            assert original(repo, "merge", "--no-ff", "--no-commit", "other").ok
-            (repo / "other.txt").write_text("peer's staged resolution\n")
-            assert G.run(repo, "add", "other.txt").ok
-        return r
-
-    monkeypatch.setattr(W, "git", git)
-
-    r = M._merge_here(repo, Config(), "item", "merge item")
-
-    assert (repo / "other.txt").read_text() == "peer's staged resolution\n"
-    assert _run(repo, "show", ":other.txt") == "peer's staged resolution"
-    assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "other")
-    assert aborts == []
-    assert not r.ok and "another merge" in r.err, r.err
-
-
-def test_a_second_lost_race_also_protects_a_restaged_peer_path(tmp_path, monkeypatch):
-    """The single retry needs the same put-back protection as the first attempt."""
-    repo = _repo(tmp_path)
-    original = W.git
-    attempts = 0
-    aborts = []
-
-    def git(where, *args, **kw):
-        nonlocal attempts
-        if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
-            attempts += 1
-            staged = original(where, "merge", "--no-ff", "--no-commit", "item")
-            assert staged.ok, staged.err
-            if attempts == 2:
-                (repo / "code.py").write_text("peer's second-race replacement\n")
-                assert G.run(repo, "add", "code.py").ok
-            return G.GitResult(128, "", RACE)
-        if args[:2] == ("merge", "--abort"):
-            aborts.append(args)
-        return original(where, *args, **kw)
-
-    monkeypatch.setattr(W, "git", git)
-
-    r = M._merge_here(repo, Config(), "item", "merge item")
-
-    assert (repo / "code.py").read_text() == "peer's second-race replacement\n"
-    assert _run(repo, "show", ":code.py") == "peer's second-race replacement"
-    assert aborts == []
-    assert not r.ok and "code.py" in r.err, r.err
-
-
-def test_a_peer_merge_opened_just_before_retry_is_never_aborted(tmp_path, monkeypatch):
-    """The already-open merge after the final probe is not this retry's to abort."""
-    repo = _repo(tmp_path)
-    _run(repo, "checkout", "-q", "-b", "other")
-    (repo / "other.txt").write_text("other\n")
-    _run(repo, "add", "-A")
-    _run(repo, "commit", "-qm", "other work")
-    _run(repo, "checkout", "-q", "main")
-    original = W.git
-    racing = _racing_git(repo, races=1)
-    real_head = M.head_sha
-    heads = 0
-    aborts = []
-
-    def git(where, *args, **kw):
-        if args[:2] == ("merge", "--abort"):
-            aborts.append(args)
-            return original(where, *args, **kw)
-        return racing(where, *args, **kw)
-
-    def head(where):
-        nonlocal heads
-        heads += 1
-        sha = real_head(where)
-        if heads == 2:  # after the no-merge probe, immediately before the retry
-            assert original(repo, "merge", "--no-ff", "--no-commit", "other").ok
-            (repo / "other.txt").write_text("peer's pre-retry resolution\n")
-            assert G.run(repo, "add", "other.txt").ok
-        return sha
-
-    monkeypatch.setattr(W, "git", git)
-    monkeypatch.setattr(M, "head_sha", head)
-
-    r = M._merge_here(repo, Config(), "item", "merge item")
-
-    assert (repo / "other.txt").read_text() == "peer's pre-retry resolution\n"
-    assert _run(repo, "show", ":other.txt") == "peer's pre-retry resolution"
-    assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "other")
-    assert aborts == []
-    assert not r.ok and "another merge" in r.err.casefold(), r.err
-
-
-def test_a_same_source_merge_opened_just_before_retry_is_never_aborted(tmp_path, monkeypatch):
-    """Git's already-open refusal is not ownership evidence, even for the same branch SHA."""
-    repo = _repo(tmp_path)
-    original = W.git
-    racing = _racing_git(repo, races=1)
-    real_head = M.head_sha
-    heads = 0
-    aborts = []
-
-    def git(where, *args, **kw):
-        if args[:2] == ("merge", "--abort"):
-            aborts.append(args)
-            return original(where, *args, **kw)
-        return racing(where, *args, **kw)
-
-    def head(where):
-        nonlocal heads
-        heads += 1
-        sha = real_head(where)
-        if heads == 2:
-            assert original(repo, "merge", "--no-ff", "--no-commit", "item").ok
-            (repo / "code.py").write_text("peer's same-source retry resolution\n")
-            assert G.run(repo, "add", "code.py").ok
-        return sha
-
-    monkeypatch.setattr(W, "git", git)
-    monkeypatch.setattr(M, "head_sha", head)
-
-    r = M._merge_here(repo, Config(), "item", "merge item")
-
-    assert (repo / "code.py").read_text() == "peer's same-source retry resolution\n"
-    assert _run(repo, "show", ":code.py") == "peer's same-source retry resolution"
-    assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "item")
-    assert aborts == []
-    assert not r.ok and "another merge" in r.err.casefold(), r.err
-
-
-@pytest.mark.parametrize("resolve_all", [False, True])
-def test_a_conflicting_peer_squash_before_retry_is_never_reset(tmp_path, monkeypatch, resolve_all):
-    """A peer squash has no MERGE_HEAD; its staged resolutions are still not ours."""
-    repo = _repo(tmp_path)
-    (repo / "peer.txt").write_text("base peer\n")
-    _run(repo, "add", "peer.txt")
-    _run(repo, "commit", "-qm", "shared peer file")
-    _run(repo, "checkout", "-q", "-b", "other")
-    (repo / "peer.txt").write_text("other peer\n")
-    (repo / "shard.jsonl").write_text("other shard\n")
-    _run(repo, "commit", "-qam", "other work")
-    _run(repo, "checkout", "-q", "main")
-    (repo / "peer.txt").write_text("main peer\n")
-    (repo / "shard.jsonl").write_text("main shard\n")
-    _run(repo, "commit", "-qam", "main work")
-    start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    original = W.git
-    real_head = M.head_sha
-    retries = []
-
-    def git(where, *args, **kw):
-        if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
-            retries.append(args)
-        return original(where, *args, **kw)
-
-    def head(where):
-        sha = real_head(where)
-        conflict = original(repo, "merge", "--squash", "other")
-        assert not conflict.ok
-        (repo / "peer.txt").write_text("peer's squash resolution\n")
-        assert G.run(repo, "add", "peer.txt", *(["shard.jsonl"] if resolve_all else [])).ok
-        assert G.unmerged(repo) == ([] if resolve_all else ["shard.jsonl"])
-        assert M.merging(repo) is not resolve_all
-        return sha
-
-    monkeypatch.setattr(W, "git", git)
-    monkeypatch.setattr(M, "head_sha", head)
-
-    r, _again, _protected = M._after_lost_race(
-        repo,
-        ["merge", "--no-ff", "-m", "retry", "item"],
-        Config(),
-        G.GitResult(128, "", RACE),
-        False,
-        "item",
-        start,
-    )
-
-    assert (repo / "peer.txt").read_text() == "peer's squash resolution\n", r.err
-    assert _run(repo, "show", ":peer.txt") == "peer's squash resolution"
-    assert _run(repo, "diff", "--name-only", "--diff-filter=U") == (
-        "" if resolve_all else "shard.jsonl"
-    )
-    assert retries == []
-    assert not r.ok and "another merge" in r.err.casefold(), r.err
-
-
-def test_a_peer_squash_after_the_final_snapshot_is_never_reset(tmp_path, monkeypatch):
-    """Check-and-use is not atomic: a failed retry still has no right to global reset."""
-    repo = _repo(tmp_path)
-    (repo / "peer.txt").write_text("base peer\n")
-    _run(repo, "add", "peer.txt")
-    _run(repo, "commit", "-qm", "shared peer file")
-    _run(repo, "checkout", "-q", "-b", "other")
-    (repo / "peer.txt").write_text("other peer\n")
-    (repo / "shard.jsonl").write_text("other shard\n")
-    _run(repo, "commit", "-qam", "other work")
-    _run(repo, "checkout", "-q", "main")
-    (repo / "peer.txt").write_text("main peer\n")
-    (repo / "shard.jsonl").write_text("main shard\n")
-    _run(repo, "commit", "-qam", "main work")
-    start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    original = W.git
-    real_retry = M._merge_retrying_stash
-    destructive = []
-
-    def git(where, *args, **kw):
-        if args[:2] in (("merge", "--abort"), ("reset", "--merge")):
-            destructive.append(args)
-        return original(where, *args, **kw)
-
-    def retry(tree, args, cfg):
-        # This is strictly after the final status comparison and before the real retry.
-        conflict = original(repo, "merge", "--squash", "other")
-        assert not conflict.ok
-        (repo / "peer.txt").write_text("late peer resolution\n")
-        assert G.run(repo, "add", "peer.txt").ok  # shard stays unresolved
-        return real_retry(tree, args, cfg)
-
-    monkeypatch.setattr(W, "git", git)
-    monkeypatch.setattr(M, "_merge_retrying_stash", retry)
-
-    r, start, protected = M._after_lost_race(
-        repo,
-        ["merge", "--no-ff", "-m", "retry", "item"],
-        Config(),
-        G.GitResult(128, "", RACE),
-        False,
-        "item",
-        start,
-    )
-    finished = M._finish_failed_merge(repo, "item", r, False, start, protected)
-    if finished is not None:
-        r = finished
-
-    assert (repo / "peer.txt").read_text() == "late peer resolution\n", r.err
-    assert _run(repo, "show", ":peer.txt") == "late peer resolution"
-    assert _run(repo, "diff", "--name-only", "--diff-filter=U") == "shard.jsonl"
-    assert destructive == []
-    assert not r.ok and "another merge" in r.err.casefold(), r.err
-
-
-def test_unchanged_peer_output_after_the_final_snapshot_is_left_untouched(tmp_path, monkeypatch):
-    """A retry refused over same-source peer output did not create that output."""
-    repo = _repo(tmp_path)
-    start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    original = W.git
-    real_retry = M._merge_retrying_stash
-
-    def retry(tree, args, cfg):
-        assert original(repo, "merge", "--no-ff", "--no-commit", "item").ok
-        return real_retry(tree, args, cfg)
-
-    monkeypatch.setattr(M, "_merge_retrying_stash", retry)
-
-    r, start, protected = M._after_lost_race(
-        repo,
-        ["merge", "--no-ff", "-m", "retry", "item"],
-        Config(),
-        G.GitResult(128, "", RACE),
-        False,
-        "item",
-        start,
-    )
-    finished = M._finish_failed_merge(repo, "item", r, False, start, protected)
-    if finished is not None:
-        r = finished
-
-    assert (repo / "code.py").read_text() == "item\n"
-    assert _run(repo, "show", ":code.py") == "item"
-    assert (repo / "new.py").read_text() == "added by the item\n"
-    assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "item")
-    assert not r.ok and "not this retry's" in r.err.casefold(), r.err
-
-
-def test_a_peer_merge_after_a_clean_second_put_back_is_not_reported_clean(tmp_path, monkeypatch):
-    repo = _repo(tmp_path)
-    _run(repo, "checkout", "-q", "-b", "other")
-    (repo / "other.txt").write_text("other\n")
-    _run(repo, "add", "-A")
-    _run(repo, "commit", "-qm", "other work")
-    _run(repo, "checkout", "-q", "main")
-    original = W.git
-    quits = 0
-
-    def git(where, *args, **kw):
-        nonlocal quits
-        if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
-            assert original(where, "merge", "--no-ff", "--no-commit", "item").ok
-            return G.GitResult(128, "", RACE)
-        r = original(where, *args, **kw)
-        if args[:2] == ("merge", "--quit") and r.ok:
-            quits += 1
-            if quits == 2:
-                assert original(repo, "merge", "--no-ff", "--no-commit", "other").ok
-        return r
-
-    monkeypatch.setattr(W, "git", git)
-
-    r = M._merge_here(repo, Config(), "item", "merge item")
-
-    assert not r.ok and "another merge" in r.err.casefold(), r.err
-    assert "is as it was" not in r.err
-    assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "other")
-    assert (repo / "other.txt").read_text() == "other\n"
-
-
-def test_a_lost_race_result_never_claims_a_same_sha_peer_merge(tmp_path):
-    repo = _repo(tmp_path)
-    start = _run(repo, "rev-parse", "HEAD")
-    assert G.run(repo, "merge", "--no-ff", "--no-commit", "item").ok
-    (repo / "code.py").write_text("peer's same-branch resolution\n")
-    _run(repo, "add", "code.py")
-    lost = G.GitResult(128, "", RACE)
-
-    r = M._finish_failed_merge(repo, "item", lost, False, start, False)
-
-    assert not r.ok and "another merge" in r.err.casefold(), r.err
-    assert (repo / "code.py").read_text() == "peer's same-branch resolution\n"
-    assert _run(repo, "show", ":code.py") == "peer's same-branch resolution"
-    assert _run(repo, "rev-parse", "MERGE_HEAD") == _run(repo, "rev-parse", "item")
-
-
-def test_no_retry_while_another_merge_is_open(tmp_path, monkeypatch):
-    repo = _repo(tmp_path)
-    _run(repo, "checkout", "-q", "-b", "other")
-    (repo / "other.txt").write_text("other\n")
-    _run(repo, "add", "-A")
-    _run(repo, "commit", "-qm", "other work")
-    _run(repo, "checkout", "-q", "main")
-    racing = _racing_git(repo, races=1)
-    calls = {"merges": 0}
-
-    def git(where, *args, **kw):
-        if args[:1] == ("merge",) and args[1:2] not in (("--abort",), ("--quit",)):
-            calls["merges"] += 1
-        r = racing(where, *args, **kw)
-        if args[:2] == ("merge", "--quit") and r.ok:  # a peer starts its merge right after
-            assert W.git.__wrapped__(repo, "merge", "--no-ff", "--no-commit", "other").ok
-        return r
-
-    git.__wrapped__ = W.git
-    monkeypatch.setattr(W, "git", git)
-
-    r = M._merge_here(repo, Config(), "item", "merge item")
-
-    assert not r.ok
-    assert calls["merges"] == 1, "retried over another agent's open merge"

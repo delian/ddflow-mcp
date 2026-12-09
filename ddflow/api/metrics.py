@@ -6,6 +6,7 @@ time injected (``now``) so a test freezes it.
 
 from __future__ import annotations
 
+import importlib
 import time
 from pathlib import Path
 
@@ -16,6 +17,11 @@ from ..services.metrics.lockgit import GitProbes
 from ._base import _load
 
 
+def variants_text(metrics: dict) -> str:
+    """The variants view's human text for full or already-capped metrics data."""
+    return importlib.import_module("ddflow.services.metrics.path_variants").text(metrics)
+
+
 def run_metrics(
     repo: Path,
     *,
@@ -24,6 +30,7 @@ def run_metrics(
     phase: str = "",
     since: str = "",
     group_by: str = "",
+    match: str = "",
     now: float | None = None,
     agent: str = "",
     trigger: bool = False,
@@ -45,14 +52,16 @@ def run_metrics(
         phase=phase or "",
         since=since or "",
         group_by=group_by or "",
+        match=match or "",
         probes=(
             GitProbes(
                 repo,
                 cfg.locks.probe_timeout_s,
                 cfg.locks.probe_merge_tree_min_git,
                 cfg.gates.doc_globs,
+                churn_exclude=cfg.scheduler.facts_churn_exclude,
             )
-            if view in ("locks", "suitewaste")
+            if view in ("locks", "suitewaste", "estimate")
             else None
         ),
     )
@@ -61,6 +70,7 @@ def run_metrics(
         "now": at,
         "phase": phase or "",
         "since": since or "",
+        "match": match or "",
         "metrics": ans.metrics,
         "text": ans.text,
         "filed": [],

@@ -80,14 +80,15 @@ exempt = "a state change of a record that already exists; it adds no text to com
 [[kind]]
 name = "worktree.created"
 doc = "A worktree was created for an item."
-fields = { "base" = ["str"], "branch" = ["str"], "path" = ["str"] }
+fields = { "base" = ["str"], "base_sha" = ["str"], "branch" = ["str"], "path" = ["str"] }
+lookup = { "base_sha" = "the commit sha the worktree forked from" }
 exempt = "a state change of a record that already exists; it adds no text to compare"
 
 [[kind]]
 name = "worktree.merged"
 doc = "An item's branch was merged."
-fields = { "borrowed" = ["bool"], "branch" = ["str"], "branch_head" = ["str"], "gates" = ["dict"], "landed_after" = ["str"], "landed_before" = ["str"], "outside_globs" = ["list"], "sha" = ["str"] }
-lookup = { "branch_head" = "a sha", "gates" = "gate names and their recorded outcomes", "landed_after" = "a sha", "landed_before" = "a sha", "outside_globs" = "globs" }
+fields = { "borrowed" = ["bool"], "branch" = ["str"], "branch_head" = ["str"], "fork_before" = ["str"], "gates" = ["dict"], "landed_after" = ["str"], "landed_before" = ["str"], "outside_globs" = ["list"], "sha" = ["str"] }
+lookup = { "branch_head" = "a sha", "fork_before" = "the fork-base sha compared for landed authorship", "gates" = "gate names and their recorded outcomes", "landed_after" = "a sha", "landed_before" = "a sha", "outside_globs" = "globs" }
 exempt = "a state change of a record that already exists; it adds no text to compare"
 
 [[kind]]

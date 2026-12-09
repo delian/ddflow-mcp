@@ -12,9 +12,12 @@ REFUSED, not recorded as a silent gap.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
@@ -26,11 +29,12 @@ from ddflow.infra.log import EventLog
 OK, REFUSED = 0, 3
 
 
-def _found_in_task(repo: Path) -> Path:
+def _found_in_task(repo: Path, *, branch_only: bool = False) -> Path:
     """Task T1 in a worktree that fixes `src.f()` (1 -> 2) and adds its fail-first test;
     bug B1 filed against T1 with no task of its own."""
     run_cli(repo, "init")
-    (repo / "src.py").write_text("def f():\n    return 1\n")
+    initial = 2 if branch_only else 1
+    (repo / "src.py").write_text(f"def f():\n    return {initial}\n")
     run_cli(repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest -q")
     _commit(repo, "src, and a runner that can run a node id")
     code, _out, err = run_cli(
@@ -39,11 +43,14 @@ def _found_in_task(repo: Path) -> Path:
     assert code == OK, err
     code, _out, err = run_cli(repo, "claim", "T1")
     assert code == OK, err
+    wt = _worktree(repo, "T1")
+    if branch_only:
+        (wt / "src.py").write_text("def f():\n    return 1\n")
+        _commit(wt, "introduce branch-local defect")
     code, _out, err = run_cli(
         repo, "bug", "found", "--id", "B1", "--item", "T1", "--no-task", "--summary", "f is 1"
     )
     assert code == OK, err
-    wt = _worktree(repo, "T1")
     (wt / "src.py").write_text("def f():\n    return 2\n")
     (wt / "tests").mkdir(exist_ok=True)
     (wt / "tests" / "test_f.py").write_text(FAILS_FIRST)
@@ -56,6 +63,92 @@ def test_a_no_task_bug_is_verified_against_its_items_worktree(repo):
     out = api.bug_fixed(repo, "B1", regression_test="tests/test_f.py::test_f")
     assert out.exit == OK, out.reason
     assert out.data["regression_verified"] == "verified", out.data
+
+
+def test_branch_only_fix_verifies_the_named_repair_and_current_head(repo):
+    wt = _found_in_task(repo, branch_only=True)
+    fix = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
+    prefix = subprocess.check_output(
+        ["git", "-C", str(wt), "rev-parse", "HEAD^"], text=True
+    ).strip()
+    (wt / "src.py").write_text("def f():\n    return 2  # settled on this branch\n")
+    _commit(wt, "record later branch work")
+    head = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
+    test = "tests/test_f.py::test_f"
+
+    old_route = api.bug_fixed(repo, "B1", regression_test=test)
+    assert old_route.exit == REFUSED and "pre-fix tree" in old_route.reason
+    code, out, err = run_cli(
+        repo, "--json", "bug", "fixed", "B1", "--regression-test", test, "--fix-commit", fix
+    )
+
+    assert code == OK, out + err
+    body = json.loads(out)
+    proof = body["regression_verify"]
+    assert body["regression_verified"] == "verified"
+    assert proof["fix_commit"] == fix and proof["pre_fix_sha"] == prefix
+    assert proof["fixed_head"] == head != fix
+    assert proof["prefix_outcome"] == "failed" and proof["fix_outcome"] == "passed"
+
+
+def test_branch_only_proof_refuses_when_current_head_regresses_after_the_repair(repo):
+    wt = _found_in_task(repo, branch_only=True)
+    repair = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
+    (wt / "src.py").write_text("def f():\n    return 1\n")
+    _commit(wt, "reintroduce the defect after the named repair")
+
+    code, out, err = run_cli(
+        repo,
+        "bug",
+        "fixed",
+        "B1",
+        "--regression-test",
+        "tests/test_f.py::test_f",
+        "--fix-commit",
+        repair,
+    )
+
+    assert code == REFUSED, out + err
+    assert "does not pass on the fixed tree (failed" in out + err
+    assert not [event for event in EventLog(repo).read_all() if event.kind == "bug.fixed"]
+
+
+@pytest.mark.parametrize(
+    ("source", "reason"),
+    [
+        ("base", "repair commit must be after"),
+        ("diverged", "repair commit is not on the reporting item's branch"),
+    ],
+)
+def test_branch_only_proof_refuses_commit_outside_the_item_through_mcp(repo, source, reason):
+    from ddflow.surfaces.mcp import Server
+
+    _found_in_task(repo, branch_only=True)
+    if source == "diverged":
+        (repo / "src.py").write_text("def f():\n    return 2  # unrelated work on main\n")
+        _commit(repo, "advance main after the item forked")
+    candidate = subprocess.check_output(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"], text=True
+    ).strip()
+    response = Server(repo).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_bug_fixed",
+                "arguments": {
+                    "id": "B1",
+                    "regression_test": "tests/test_f.py::test_f",
+                    "fix_commit": candidate,
+                },
+            },
+        }
+    )["result"]
+
+    assert response["_meta"]["exit"] == REFUSED
+    assert reason in response["content"][0]["text"]
+    assert not [event for event in EventLog(repo).read_all() if event.kind == "bug.fixed"]
 
 
 def test_a_no_task_bugs_test_that_passes_before_the_fix_is_refused(repo):

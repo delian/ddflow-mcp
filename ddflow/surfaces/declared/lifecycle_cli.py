@@ -310,6 +310,9 @@ CLAIM_BODY = (
     "port_advice",
     "globs",
     "tree",
+    "here",
+    "broke",
+    "claim_notes",
 )
 
 
@@ -484,6 +487,8 @@ COMPLETE_OPTIONAL = (
     "wake",
     # B650483d96e: who set the conditions aside (a standing rule, an approval, --force)
     "override_by",
+    # the gates only the scheduled whole-suite run settles: its own class, not `forced`
+    "deferred_covered",
 )
 
 
@@ -513,7 +518,7 @@ def complete_notes(out, a, ctx) -> Iterator[str]:
         yield f"WARNING: {up} stays open -- its sub-tasks are done, but: {first}"
 
 
-# Declared MCP compatibility fields. Conditional `release` and `override_by` belong to
+# Declared MCP compatibility fields. Conditional `release`, `override_by` and `deferred_covered` belong to
 # `mcp._OPTIONAL_KEYS_BY_COMMAND["complete"]`; a callable declaration would erase this schema.
 COMPLETE_MCP_PAYLOAD = (
     *COMPLETE_BODY[:10],

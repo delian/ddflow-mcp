@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.http_routes"
+new = '[]'
+why = "CP-backend-opencode: Overrides of the session routes the http-session backend calls."
+impact = "additive"

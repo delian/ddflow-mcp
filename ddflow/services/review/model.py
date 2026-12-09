@@ -15,6 +15,7 @@ from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...config import Config, _is_code_tree, family_for
+from ...config_sections.agent import match_family
 from ...core.digest import content_digest
 from ...infra import tomlcfg
 from .. import modelreg as _modelreg
@@ -41,6 +42,12 @@ WELL_KNOWN_ENDPOINTS: tuple[tuple[str, str], ...] = (
 family_of = family_for
 
 
+def configured_reviewer_family(model: str, families: dict[str, str]) -> str:
+    """Keep project ambiguity as unknown and leave an absent hint to shipped defaults."""
+    family = match_family(model, families)
+    return "" if family is None else family or "unknown"
+
+
 #: Ready-made settings for the providers people actually use, READ from the model catalog
 #: (`modelreg.presets`, DRV-model-catalog). `ddflow reviewers add --preset openai` writes the
 #: block; nothing here is required, it just saves an operator looking up a base_url and
@@ -62,6 +69,7 @@ class LaunchSpec:
     ready_url: str = ""
     ready_timeout_s: int = 120
     stop_after: bool = False
+    log_max_bytes: int = 1024 * 1024
 
 
 @dataclass
@@ -391,6 +399,8 @@ class ReviewResult:
     #: chunk, an off-contract reply), which is retried or absorbed -- this is the ENDPOINT's
     #: account, which no chunk tuning fixes and a different reviewer's account might.
     degraded: str = ""
+    #: Another reviewer's one retry of this result's unreviewed chunks (`retry.fold`).
+    retried: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def label(self) -> str:
@@ -423,6 +433,7 @@ class ReviewResult:
             "max_chunk_chars": self.max_chunk_chars,
             "chunks_total": self.chunks_total,
             "waves": self.waves,
+            **({"chunk_retry": self.retried} if self.retried else {}),
             "chunk_findings": [
                 {
                     "chunk": f.chunk,
@@ -476,7 +487,7 @@ def load_reviewers(root: Path) -> list[Reviewer]:
     for name, block in blocks.items():
         rev = Reviewer(**{**block, "name": name})
         if not rev.family and families is not None:
-            rev.family = family_for(rev.model, families)
+            rev.family = configured_reviewer_family(rev.model, families)
         out.append(rev)
     return out
 

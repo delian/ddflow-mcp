@@ -11,7 +11,9 @@ research notes through no door at all. This is the one call the doors share (MEM
    score (`services.similar`, the engine recall and the duplicate check share) at or above
    `[cadence].recall_recheck_floor`. Deterministic matches never depend on a score; the score
    only ranks what has no structural link. Anything the session already saw is skipped.
-3. **Drop to fit, say so.** What the remaining budget cannot hold is dropped lowest-ranked
+3. **Drop to fit, say so.** Guidance can take at most its share of the budget from these,
+   however long its pinned text is, and the best record of each kind is carried even when it
+   does not fit (B86f685aa08). The rest of what does not fit is dropped lowest-ranked
    first, and the block ALWAYS ends with a `left out:` line naming what was dropped (or that
    nothing was), so nothing is silently hidden.
 4. **Index-first.** Each line is `[id] (kind, why it applies)` and a fenced one-line text;
@@ -192,21 +194,28 @@ def retrieve(
     budget: Budget | None = None,
     seen: frozenset[str] = frozenset(),
     heading: str = "## Guidance that governs this work",
+    kinds: frozenset[str] | None = None,
 ) -> Retrieval:
     """Everything the project remembers that bears on work on ``globs`` (tagged ``tags``,
     described by ``text``) at ``gate``, cut to ``budget`` (None: no bound), with a closing
-    `left out:` line. An empty Retrieval (no text) when nothing bears on the work."""
+    `left out:` line. The budget is not a ceiling on the whole block: pinned and reserved
+    guidance and the one best record of each category are carried past it (B86f685aa08).
+    An explicit ``kinds`` set limits what enters the budget. Return an empty Retrieval
+    when no eligible record bears on the work.
+    """
     globs, tags = list(globs), list(tags)
     gbudget = Budget(int(budget.limit * GUIDANCE_SHARE), budget.unit) if budget else None
-    inj = GI.for_work(cfg, st, globs, tags, gate=gate, budget=gbudget, heading=heading)
+    inj = GI.for_work(cfg, st, globs, tags, gate=gate, budget=gbudget, heading=heading, kinds=kinds)
     hits = _hits(cfg, st, globs, tags, text, seen)
+    if kinds is not None:
+        hits = [hit for hit in hits if hit.kind in kinds]
     if not inj.applied and not hits:
         return Retrieval()
     block = inj.text.replace(inj.cut + "\n", "") if inj.cut else inj.text
     if not inj.applied:
         block = "\n".join([heading, "", f"_{PV.DATA_RULE}_", ""]) + "\n"
     left = [f"{a.record.kind}:{a.record.id}" for a in inj.applied if a.record.id in inj.trimmed]
-    kept, cut = _fit(hits, budget, block, left)
+    kept, cut = _fit(hits, budget, block, left, gbudget)
     left += [h.cite for h in cut]
     lines = [h.line() for h in kept]
     out = [block.rstrip("\n")]
@@ -223,20 +232,31 @@ def retrieve(
 
 
 def _fit(
-    hits: list[Hit], budget: Budget | None, block: str, left: Sequence[str] = ()
+    hits: list[Hit],
+    budget: Budget | None,
+    block: str,
+    left: Sequence[str] = (),
+    share: Budget | None = None,
 ) -> tuple[list[Hit], list[Hit]]:
-    """The hits that fit what the guidance block and the wrapper lines leave of ``budget``, in
-    rank order, and the rest. Strict: a hit that does not fit is left out however high it ranks
-    (a smaller one behind it may still fit), so the block stays within the budget -- except
-    pinned guidance, which `inject` never trims and which can alone exceed a tiny one."""
-    if budget is None or not hits:
+    """The hits to carry, in rank order, and the rest. The room is what the guidance block and
+    the wrapper lines leave of ``budget``; the block counts for no more than ``share``, so text
+    that is never trimmed (pinned, reserved, floors) cannot take the hits' part. The best hit of
+    each kind is carried whether it fits or not (B86f685aa08); any other must fit, so a smaller
+    one behind a large one may still be carried."""
+    if budget is None or share is None or not hits:
         return list(hits), []
     wrapper = budget.cost(ALSO) + budget.cost(_left_line([*left, *(h.cite for h in hits)]))
-    room = budget.limit - budget.cost(block) - wrapper
-    kept: list[Hit] = []
+    room = budget.limit - min(budget.cost(block), share.limit) - wrapper
+    best: dict[str, Hit] = {}
     for h in hits:
+        best.setdefault(h.kind, h)
+    kept = list(best.values())
+    room -= sum(budget.cost(h.line() + "\n") for h in kept)
+    for h in hits:
+        if h in kept:
+            continue
         cost = budget.cost(h.line() + "\n")
         if cost <= room:
             kept.append(h)
             room -= cost
-    return kept, [h for h in hits if h not in kept]
+    return [h for h in hits if h in kept], [h for h in hits if h not in kept]

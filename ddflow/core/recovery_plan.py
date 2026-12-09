@@ -133,13 +133,22 @@ def _capped(item: str, attempts: int, limits: Limits) -> Action:
 
 
 def _resume(r: dict[str, Any], attempts: int) -> Action:
-    force = ""
-    if r.get("kind") == "expired_lease" and r.get("unmerged_commits", 0):
-        force = " --force"
+    item = r["item"]
+    if r.get("kind") == "expired_lease" and r.get("salvageable") is None:
+        # Unmeasurable expired leases are left untouched by `recover --apply`, and
+        # `unmerged_commits` may be `-1` (truthy). Never offer `--force` (agents cannot
+        # use it) or bare `claim` (which refuses an expired lease); plain release then
+        # claim is the working route (B-recover-offers-force).
+        command = f"ddflow release {item} && ddflow claim {item}"
+    else:
+        force = ""
+        if r.get("kind") == "expired_lease" and (r.get("unmerged_commits") or 0) > 0:
+            force = " --force"
+        command = f"ddflow claim {item}{force}"
     return Action(
-        r["item"],
+        item,
         PROPOSE,
-        f"ddflow claim {r['item']}{force}",
+        command,
         (
             f"{r.get('unmerged_commits', 0)} unmerged commit(s) and the worktree are kept"
             if r.get("salvageable")
@@ -212,7 +221,7 @@ def _repair_base_ref(r: dict[str, Any], attempts: int) -> Action:
     )
 
 
-def _recovery_actions(facts: Facts, limits: Limits) -> list[Action]:
+def _recovery_actions(facts: Facts, limits: Limits, *, allow_abandon: bool = True) -> list[Action]:
     out: list[Action] = []
     # The cap gates RESUME- and EXPIRY-shaped recoveries. A clean orphan is never
     # capped: its cleanup loses nothing whatever the expire history, and describing it
@@ -229,7 +238,7 @@ def _recovery_actions(facts: Facts, limits: Limits) -> list[Action]:
             # A stale flag-valued base_ref is repaired whatever the salvage verdict:
             # the value is invalid today, so resetting it cannot hide real work.
             out.append(_repair_base_ref(r, attempts))
-        if _stale_backlog(r, limits):
+        if allow_abandon and _stale_backlog(r, limits):
             # The stale-backlog class is settled by POLICY, not the agent-and-attempt loop:
             # it is never cap-gated (it is a conclusive settle, not a spent attempt) and
             # never re-claimed -- abandon stops the expire-to-claim loop at its root.
@@ -335,15 +344,17 @@ def _queue_actions(items: tuple[str, ...]) -> list[Action]:
     ]
 
 
-def triage(facts: Facts, now: float, limits: Limits) -> list[Action]:
+def triage(facts: Facts, now: float, limits: Limits, *, allow_abandon: bool = True) -> list[Action]:
     """Every action for these facts: SAFE_AUTO first, then PROPOSE, then OPERATOR.
 
     ``now`` is the caller's clock, used only for an honest timestamp in evidence-less
     reasons; the triage itself reads facts alone, so it can be replayed for any moment.
     PROPOSE and OPERATOR are shown, never done; SAFE_AUTO is what an apply may run.
+    ``allow_abandon=False`` keeps a plain expired-lease sweep's expiry, rather than let
+    stale-backlog diversion turn that surface into an abandonment.
     """
     out = (
-        _recovery_actions(facts, limits)
+        _recovery_actions(facts, limits, allow_abandon=allow_abandon)
         + _dead_run_actions(facts.dead)
         + _job_actions(facts.jobs)
         + _queue_actions(facts.queue)

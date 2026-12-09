@@ -6,14 +6,22 @@ decide which overlapping globs another lease really covers.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
+from collections.abc import Iterator
 from pathlib import Path
 
+from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.clock import Clock
 from ...config import Config
 from ...core import clock
 from ...core import globs as GL
 from ...core.admission import conflicts, glob_conflict
 from ...core.admission import glob_clashes as _glob_clashes
+from ...core.clock import iso_at
+from ...core.events import RECOVERY_RESUMED_KIND
 from ...core.flow import branch_name, line_key
+from ...core.handlers.recovery import attempts_of
 from ...core.model import HANDLERS, Item, Lease, State, fold, upcast
 from ...infra import worktree as W
 from ...infra.log import EventLog, bare_agent_id
@@ -34,10 +42,105 @@ def _clone_field(log: EventLog, holder: str) -> dict[str, str]:
     return {"clone": clone} if clone else {}
 
 
-def _fold(log: EventLog) -> State:
+def _wall_now(clock: Clock | None = None) -> float:
+    """Wall time from a supplied clock, or the shared default clock port."""
+    return (CLOCK if clock is None else clock).wall()
+
+
+#: A fold the caller made UNDER the append lock and has appended nothing since: `_fold` hands
+#: it back instead of reading and folding the log again (`pinned_fold`).
+_PINNED: contextvars.ContextVar[tuple[Path, State] | None] = contextvars.ContextVar(
+    "ddflow_leases_pinned_fold", default=None
+)
+
+
+@contextlib.contextmanager
+def pinned_fold(log: EventLog, state: State | None) -> Iterator[None]:
+    """Inside the block ``_fold(log)`` answers ``state``: the caller folded ``log`` under the
+    append lock and appends nothing until the block ends, so no other writer can have moved it.
+    An `update` decided from one fold and then folded four times more
+    (B-update-add-globs-slow). The pin names the log's root: a fold of any other project inside
+    the block reads its own log. ``None`` pins nothing. Never keep a pin across an append: the
+    next fold must see it."""
+    token = _PINNED.set(None if state is None else (Path(log.root), state))
+    try:
+        yield
+    finally:
+        _PINNED.reset(token)
+
+
+def _fold(log: EventLog, *, clock: Clock | None = None) -> State:
     """The state of the log as read now: the `decide` that `EventLog.decide_then_append`
     runs outside the append lock, and again under it if the log changed in between."""
-    return localize(fold(log.read_all(), strict=False), log, _leases.time.time())
+    now = _wall_now() if clock is None else _wall_now(clock)
+    pinned = _PINNED.get()
+    if pinned is not None and pinned[0] == Path(log.root):
+        return localize(pinned[1], log, now)  # the pinned fold, timed as of now
+    return localize(fold(log.read_all(), strict=False), log, now)
+
+
+def record_resume(
+    log: EventLog,
+    item: str,
+    lease_event: str,
+    *,
+    clock: Clock | None = None,
+    fresh_expiry: bool = False,
+) -> bool:
+    """Record one actual safe resume/expiry attempt, at most once for this lease event.
+
+    The read and the possible append share one optimistic decision. Existing legacy expiry
+    history makes an already-expired attempt visible; it is not another attempt. A repeated
+    caller, clone, or per-item recovery applies no event. An absent identity is an error.
+    Fresh-expiry callers identify a lease.expired just written by their operation: they
+    deduplicate explicit resumes, not that authorising expiry. Backfill keeps old deadlines.
+    Returns True iff this invocation appended the new recovery.resumed record.
+    """
+    if not isinstance(lease_event, str) or not lease_event:
+        raise ValueError("record_resume requires the exact nonempty lease.event")
+
+    def decide() -> State:
+        st = _fold(log, clock=clock)
+        st._legacy_recovery_attempt = any(
+            event.kind == "lease.expired"
+            and event.subject == item
+            and (event.data.get("event") or event.id) == lease_event
+            for event in log.read_all()
+        )
+        return st
+
+    with log.decide_then_append(decide) as st:
+        seen = attempts_of(st).get(item, {})
+        if lease_event in seen or (st._legacy_recovery_attempt and not fresh_expiry):
+            # Existing resume/legacy history is one attempt; never slide its grace deadline.
+            return False
+        log.append(
+            RECOVERY_RESUMED_KIND,
+            item,
+            {"at": iso_at(_wall_now(clock)), "lease": lease_event},
+        )
+    return True
+
+
+def record_expiry_attempt(
+    log: EventLog,
+    item: str,
+    lease_event: str,
+    *,
+    clock: Clock | None = None,
+    fresh_expiry: bool = False,
+) -> bool:
+    """Attribute a matching expiry, preserving legacy deadlines unless explicitly fresh."""
+    for event in reversed(log.read_all()):
+        if (
+            event.subject == item
+            and event.kind == "lease.expired"
+            and (event.data.get("event") or event.id) == lease_event
+        ):
+            # Only an explicitly new expiry may supplement the legacy history with its
+            # one canonical resume marker; a retry keeps the original attempt's deadline.
+            return record_resume(log, item, lease_event, clock=clock, fresh_expiry=fresh_expiry)
+    raise ValueError(f"cannot attribute recovery {item} to the intended expiry event {lease_event}")
 
 
 def _assert_scope(log: EventLog, state: State | None, mark, item_id: str = "") -> None:

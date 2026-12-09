@@ -21,7 +21,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from ..api._base import missing_item_hint, read_memo
+from ..api._base import load_scope, missing_item_hint, read_memo
 from ..core.outcome import EXIT_NAMES, FAIL, OK, REFUSED
 from ..core.plain import plain
 from .registry import Command
@@ -46,19 +46,15 @@ def arguments(cmd: Command, ns: argparse.Namespace) -> dict[str, Any]:
 
 
 def _call(cmd: Command, args: dict[str, Any], ctx: Any) -> Any:
-    """``cmd.call`` for the parsed ``args``, as the identity and from the place its policy
-    says (`registry.CliPolicy`)."""
+    """``cmd.call`` for the parsed ``args``, as the identity the caller asked for and from
+    the place its policy says (`registry.CliPolicy`)."""
     policy = cmd.cli
-    if policy is not None and policy.typed_agent:
-        agent = ctx.requested_agent
-    else:
-        agent = ctx.log.agent_id if getattr(ctx, "log", None) else ""
     more: dict[str, Any] = {}
     if cmd.wants_called_from:
         more["called_from"] = ctx.called_from
     if policy is not None and policy.call_kwargs is not None:
         more.update(policy.call_kwargs(ctx))
-    return cmd.call(ctx.repo, args, agent, **more)
+    return cmd.call(ctx.repo, args, ctx.requested_agent, **more)
 
 
 def _run_policy(cmd: Command, args: dict[str, Any], out: Any, ctx: Any) -> int:
@@ -102,7 +98,7 @@ def run(cmd: Command, ns: argparse.Namespace, ctx: Any) -> int:
     check's answer says why on stderr too; otherwise the human reads ``render``. A command
     with a ``cli`` policy prints as that says instead (`_run_policy`)."""
     args = arguments(cmd, ns)
-    with read_memo():  # an unchanged log is read from disk once per command (B7d27cdbbcf)
+    with read_memo(), load_scope():  # one validated State per command (B38f7effd99)
         out = _call(cmd, args, ctx)
     if out.exit == FAIL and out.reason:
         out.reason = missing_item_hint(out.reason, ctx.repo)

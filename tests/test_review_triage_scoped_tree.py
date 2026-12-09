@@ -16,8 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 from test_review_triage import _setup, _state
 
+import ddflow.api.review as ST
 import ddflow.api.review as api
-import ddflow.api.review_settle as ST
 
 
 def _git(wt: Path, *args: str) -> None:
@@ -45,7 +45,9 @@ def _round(repo: Path, tmp_path: Path) -> Path:
 
 
 def _tri(repo: Path, n: int):
-    return ST.triage(repo, "T1", gate="critic", finding=n, verdict="refuted", probe="ran it")
+    return ST.triage(
+        repo, "T1", gate="critic", finding=n, verdict="refuted", probe="`pytest -k probe`: ran it"
+    )
 
 
 def _settle(repo: Path):

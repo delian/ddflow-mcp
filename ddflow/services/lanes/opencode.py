@@ -34,6 +34,7 @@ from ...infra import proc as P
 from .. import harnessreg, mcpconfig, modelreg
 from .. import lane_iolog_view as IV
 from .. import tmproot as TR
+from .. import tmpspill as TS
 from ..engines import stream_map
 from ..lane_driver import (
     LaunchSpec,
@@ -46,12 +47,15 @@ from ..lane_headless import ProcessHeadless
 from ..swarm import conformance as cf
 from ..swarm import lanehooks as LH
 from . import endpoint as E
+from . import mcp_timeout
 
 TRANSPORT = "opencode-process"
 #: The only argv text: the task itself travels as an attached private file.
 MESSAGE = "Do the task described in the attached file."
 #: Preference order; the first one on the search path wins (opencode is the reference, kilo its fork).
 BINARIES = ("opencode", "kilo")
+#: OpenCode removed --dir by this major version; --worktree creates a tree instead.
+OPENCODE_WITHOUT_DIR_MAJOR = 2
 #: Machine-local override per binary: ``DDFLOW_<NAME>_BIN`` names the executable (never committed).
 ENV_PATTERN = "DDFLOW_{}_BIN"
 #: Directories searched after PATH (kilo installs under the user's local bin).
@@ -62,8 +66,11 @@ LIVE_PROBE = unavailable(
 )
 #: Facts about the run command and its stream: (value, status, where it was read).
 FACTS = {
-    "run --format json --model --dir": ("kilo run --help, 7.8.18", "verified"),
-    "--auto (permissions)": ("kilo 7.8.18 and opencode 1.19.0 run --help", "verified"),
+    "run --format json --model": (
+        "kilo 7.8.18 and opencode 2.3.0 run --help",
+        "verified",
+    ),
+    "--auto (permissions)": ("kilo 7.8.18 and opencode 2.3.0 run --help", "verified"),
     "mcp+instructions+provider in home config": (
         "`debug config` on a scratch HOME",
         "verified: kilo 7.8.18, opencode 1.19.0",
@@ -74,11 +81,11 @@ FACTS = {
     ),
     "acp subcommand": ("opencode 1.19.0 acp --help", "exists; not used (later transport)"),
     "json stream shape (step_start, tool_use, step_finish, error)": (
-        "kilo 7.8.18 run --format json, read live (SW-live-smoke)",
+        "kilo 7.8.18 (SW-live-smoke) and 7.8.40 run --format json, read live; tests/test_kilo_run_stream.py",
         "verified",
     ),
     "usage tokens in stream": (
-        "kilo 7.8.18 step_finish part.tokens.total and part.cost (SW-live-smoke)",
+        "kilo 7.8.18 (SW-live-smoke) and 7.8.40 step_finish part.tokens.total (per step) and part.cost (0 on a local model)",
         "verified",
     ),
 }
@@ -176,6 +183,8 @@ def mcp_entry(
     command: list[str] | None = None,
     *,
     worktree: Path | None = None,
+    harness: str = BINARIES[0],  # the reference binary: the descriptor id is read, not retyped
+    mcp: Any = None,
 ) -> dict[str, Any]:
     """The lane's ddflow MCP server in the opencode shape, with the lane's own identity.
 
@@ -196,10 +205,15 @@ def mcp_entry(
         f"--agent={agent}",
         "mcp",
     ]
-    return mcpconfig.server_entry_for(
+    entry = mcpconfig.server_entry_for(
         mcpconfig.SHAPE_OPENCODE,
         {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": agent}},
     )
+    # the descriptor's generous MCP tool timeout (B-lane-mcp-timeout-under-load); none if unverified.
+    # ``mcp`` is the PROJECT-effective ``[mcp]`` (a `.ddflow/harnesses.d` override), else the shipped one
+    if mcp is None and (desc := harnessreg.get(harness)) is not None:
+        mcp = desc.mcp
+    return mcp_timeout.with_timeout(mcp, entry) if mcp is not None else entry
 
 
 def _merge_config(path: Path, mcp: dict[str, Any], instr: Path) -> None:
@@ -212,12 +226,21 @@ def _merge_config(path: Path, mcp: dict[str, Any], instr: Path) -> None:
         fh.write(json.dumps(doc, indent=2) + "\n")
 
 
+def _effective_mcp(harness: str, descriptor: Any = None) -> Any:
+    """The ``[mcp]`` this lane obeys: the project-effective descriptor's, else the shipped one."""
+    desc = descriptor if descriptor is not None else harnessreg.get(harness)
+    return getattr(desc, "mcp", None)
+
+
 def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
     """The headless command; every value a whole-element placeholder (E4). The run command, the
     model and output flags and the ``--auto`` profile are read from the ``[headless]`` and
     ``[autonomy]`` sections of the binary's descriptor (kilo.toml, opencode.toml; XA-headless-
-    facts-claude-kilo); ``descriptor`` replaces it (a test, a project override). The worktree and
-    task-file flags are ``[headless] dir_flag`` and ``file_flag`` (XA-headless-dir-file-fields)."""
+    facts-claude-kilo); ``descriptor`` replaces it (a test, a project override). The optional
+    worktree flag and required task-file flag are ``[headless] dir_flag`` and ``file_flag``
+    (XA-headless-dir-file-fields). OpenCode V2 omits ``dir_flag`` because its process already
+    launches in the item worktree. Kilo and OpenCode V1 descriptors retain the optional flag;
+    a legacy descriptor remaining after a V2 upgrade cannot reintroduce the rejected argument."""
     h = descriptor if descriptor is not None else harnessreg.get(b.name)
     head = h.headless if h is not None else None
     if head is None or head.none or not head.argv:
@@ -234,7 +257,16 @@ def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
                 f"{b.name}: [headless].autonomy {head.autonomy!r} is not an [autonomy] profile"
             )
         auto = tuple(profiles[head.autonomy].split())
-    where = (head.dir_flag, "{dir}") if head.dir_flag else ()
+    version = b.version.lower().removeprefix(BINARIES[0]).strip().lstrip("v")
+    major = version.partition(".")[0]
+    opencode_v2 = (
+        b.name == BINARIES[0]
+        and b.read
+        and major.isdigit()
+        and int(major) >= OPENCODE_WITHOUT_DIR_MAJOR
+    )
+    # --dir is not a V2 cwd alias: an old override must not crash a softly upgraded binary.
+    where = (head.dir_flag, "{dir}") if head.dir_flag and not opencode_v2 else ()
     # the task text is a private file (the closed placeholder list has no prompt); the file flag
     # takes a list, so it comes last and the one-line message first (run --help of both)
     return (b.path, *head.argv[1:], MESSAGE, head.output_flag, head.output_format,
@@ -255,6 +287,19 @@ def lane_argv(b: Binary, *, descriptor: Any = None) -> tuple[str, ...] | Result:
         )
 
 
+def _with_session(
+    b: Binary, argv: tuple[str, ...], *, descriptor: Any = None
+) -> tuple[str, ...] | Result:
+    """``argv`` with ``[headless].resume_flag {session}`` before the message (the file flag takes
+    a list, so it stays last); unavailable when the descriptor names no resume flag."""
+    h = descriptor if descriptor is not None else harnessreg.get(b.name)
+    flag = h.headless.resume_flag if h is not None and h.headless is not None else ""
+    if not flag:
+        return unavailable(f"{b.name}: the descriptor gives no [headless].resume_flag: no resume")
+    at = argv.index(MESSAGE) if MESSAGE in argv else len(argv)
+    return (*argv[:at], flag, "{session}", *argv[at:])
+
+
 @dataclass(frozen=True)
 class LanePrep:
     binary: Binary
@@ -262,6 +307,7 @@ class LanePrep:
     hooks: LH.Prepared
     endpoint: E.Prepared
     home: Path
+    notes: tuple[str, ...] = ()  #: what the launch reports (an unrelocatable tool-output spill)
 
     @property
     def level(self) -> str:
@@ -286,6 +332,8 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     allow_unverified: bool = False,
     cfg: Config | None = None,
     mcp_command: list[str] | None = None,
+    session: str = "",
+    descriptor: Any = None,
 ) -> LanePrep | LH.Consent | Result:
     """Write the lane's private config and return the launch. ``Consent`` (the plugin needs the
     operator's approval) or an ``unavailable`` Result means no model was reached and the lane
@@ -293,9 +341,13 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     b = binary or select()
     if isinstance(b, Result):
         return b
-    argv = lane_argv(b)
+    argv = lane_argv(b, descriptor=descriptor)
     if isinstance(argv, Result):
         return argv
+    if session:  # resume: the descriptor's resume flag with the session, before the message
+        argv = _with_session(b, argv, descriptor=descriptor)
+        if isinstance(argv, Result):
+            return argv
     home = Path(home)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     hooks = LH.prepare(repo, worktree, home, b.name, agent, state=state,
@@ -311,25 +363,43 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     if isinstance(ep, Result):
         return ep
     instr = write_instructions(home, instructions(agent, item, worktree))
-    _merge_config(ep.config, mcp_entry(repo, agent, mcp_command, worktree=worktree), instr)
+    eff = _effective_mcp(b.name, descriptor)
+    _merge_config(
+        ep.config,
+        mcp_entry(repo, agent, mcp_command, worktree=worktree, harness=b.name, mcp=eff),
+        instr,
+    )
     opts = lane_options(cfg or Config())
     pass_env = tuple(dict.fromkeys((*opts.pop("pass_env"), "PATH")))  # the binary needs PATH
     spec = LaunchSpec(
         name=agent,
         argv=argv,
-        values={"model": ep.model, "dir": str(worktree)},
+        values={
+            "model": ep.model,
+            "dir": str(worktree),
+            **({"session": session} if session else {}),
+        },
         prompt=prompt,
         cwd=str(worktree),
         env=dict(ep.env),
         secret_env=dict(ep.secret_env),
-        fixed_env={**hooks.env, **tmp_env},
+        fixed_env={**hooks.env, **tmp_env, **(mcp_timeout.launch_env(eff) if eff else {})},
         home=home,
         pass_env=pass_env,
         stream_rules=stream_map.parse_rules(list(STREAM_RULES)),
         io_log=IV.for_launch(repo, cfg or Config(), agent),
         **opts,
     )
-    return LanePrep(b, spec, hooks, ep, home)
+    return LanePrep(
+        b,
+        spec,
+        hooks,
+        ep,
+        home,
+        tuple(
+            n for n in (TS.gap(cfg or Config(), b.name, TR.is_system(repo, cfg or Config())),) if n
+        ),
+    )
 
 
 def cleanup(home: Path) -> str:
