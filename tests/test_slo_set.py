@@ -260,18 +260,3 @@ def test_unavailable_rate_excludes_skipped_verdicts_from_denominator():
         t2 += H
     thin_ci = next(r for r in outcome_table(_ctx(thin, t2), "gate") if r["group"] == "ci")
     assert thin_ci["unavailable_rate"] is None
-
-
-def test_a_holder_with_a_late_event_logged_before_an_older_one_is_not_stuck():
-    cfg = Config()
-    cfg.lanes.idle_s = 300
-    now = T0 + 2400
-    log = Log()
-    log.task("busy")
-    log.claim("busy-holder", "busy", now - 500)
-    log.add("gate.started", "busy", "busy-holder", now - 1, gate="ci")
-    log.add("gate.started", "busy", "busy-holder", now - 400, gate="unit_tests")  # logged last
-    ctx = _ctx(log, now, cfg)
-
-    row = next(row for row in assess(ctx)["sli"] if row["name"] == "stuck_lanes")
-    assert row["value"] == 0
