@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_mcp_soft_shim import FAKE, FAST, INIT, Conn, conn, put_snapshot  # noqa: F401  (the harness)
@@ -334,6 +335,36 @@ def test_a_reply_that_cannot_be_said_in_json_becomes_a_typed_error(tmp_path):
     assert not sh.gone
 
 
+def test_an_unencodable_notification_is_dropped_not_answered(tmp_path):
+    sh = SH.Shim(tmp_path, [sys.executable, FAKE])
+    sh.out = io.StringIO()
+
+    sh.write(
+        {
+            "jsonrpc": "2.0",
+            "method": "notifications/progress",
+            "params": {"progressToken": "opaque", "progress": float("nan")},
+        }
+    )
+
+    assert sh.out.getvalue() == "", "JSON-RPC forbids a response to a notification"
+    assert not sh.gone, "dropping one unencodable notification leaves the connection available"
+
+
+@pytest.mark.parametrize("bad_id", [[], {"nested": 1}])
+def test_malformed_worker_ids_do_not_break_commit_or_cancellation_cleanup(tmp_path, bad_id):
+    from ddflow.mcpshim import responses as R
+
+    sh = SH.Shim(tmp_path, [sys.executable, FAKE])
+    sh.out = io.StringIO()
+    response = {"jsonrpc": "2.0", "id": "client", "result": {"kept": True}}
+    R.expect_client_response(sh, "client", bad_id)
+    R.commit_client_response(sh, "client", bad_id, response, True)
+    R.forget_client_cancellation(sh, "client", bad_id)
+    assert [json.loads(line) for line in sh.out.getvalue().splitlines()] == [response]
+    assert sh._committed_client_responses == set()
+
+
 def test_cancel_matches_ids_by_json_number_equality(tmp_path, conn):
     c = conn("slow:x/slow", env={"FAKE_SLOW_S": "0.6"})
     c.rpc("x/slow", 1.0)
@@ -391,3 +422,157 @@ def test_read_line_reports_each_kind_of_oversize():
     assert wire.read_line(io.StringIO("x" * 20 + "\n"), 10) == ("", wire.OVERSIZE_PENDING)
     assert wire.read_line(io.StringIO("x" * 50), 10) == ("", wire.OVERSIZE_PENDING)
     assert wire.read_line(io.StringIO("\u20ac" * 5 + "\n"), 10) == ("", wire.OVERSIZE_DONE)
+
+
+# ---- served without a worker (continued from the base shim module) --------------------------------
+
+
+def test_ping_is_answered_without_waking_a_worker(tmp_path, conn):
+    c = conn()
+    assert c.call("ping", 5) == {"jsonrpc": "2.0", "id": 5, "result": {}}
+    c.close()
+    assert c.started() == 0
+
+
+def test_a_fresh_snapshot_answers_initialize_and_the_lists_without_a_worker(tmp_path, conn):
+    c = conn()
+    data = put_snapshot(c.repo)
+    r = c.call("initialize", 1, **INIT)
+    assert r["id"] == 1 and r["result"]["instructions"] == "FROM SNAPSHOT"
+    assert r["result"] == S.initialize_result(data, "2025-11-25")
+    c.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    assert c.call("tools/list", 2)["result"] == S.tools_list_result(data)
+    assert c.call("prompts/list", 3)["result"] == S.prompts_list_result(data)
+    c.close()
+    assert c.started() == 0, "a worker was started for what the snapshot answers"
+
+
+def _assert_blocked_write_does_not_hold_shim_condition(repo, monkeypatch, frame):
+    from ddflow.mcpshim.shim import Shim
+
+    shim = Shim(repo, ["unused"])
+    worker = object()
+    shim.pending[1] = (9, True, "x/y", worker)
+    entered, release, probed, writer_done = (threading.Event() for _ in range(4))
+
+    def blocked_write(_reply):
+        entered.set()
+        release.wait()  # the test releases this port in finally; no scheduler-expiry shortcut
+        writer_done.set()
+
+    monkeypatch.setattr(shim, "write", blocked_write)
+    writer = threading.Thread(target=lambda: shim.on_frame(worker, frame), daemon=True)
+    probe = None
+    try:
+        writer.start()
+
+        def acquire_condition():
+            with shim.cv:
+                # A self-expiring fake port could not prove lock ordering here.
+                if not writer_done.is_set():
+                    shim.pending[2] = (10, True, "x/y", worker)
+                    probed.set()
+
+        assert entered.wait(2), "the existing client-output port must be blocked"
+        probe = threading.Thread(target=acquire_condition, daemon=True)
+        probe.start()
+        assert probed.wait(2), (
+            "a competing reader must proceed while client output is backpressured"
+        )
+    finally:
+        release.set()
+        if writer.ident is not None:
+            writer.join(3)
+        if probe is not None and probe.ident is not None:
+            probe.join(3)
+    assert not writer.is_alive() and not probe.is_alive()
+
+
+def test_blocked_reply_write_does_not_hold_shim_condition(repo, monkeypatch):
+    _assert_blocked_write_does_not_hold_shim_condition(
+        repo, monkeypatch, {"t": "res", "id": 1, "msg": {"result": {}}}
+    )
+
+
+def test_blocked_notification_write_does_not_hold_shim_condition(repo, monkeypatch):
+    notice = {"method": "notifications/progress", "params": {"progressToken": "p"}}
+    _assert_blocked_write_does_not_hold_shim_condition(
+        repo, monkeypatch, {"t": "note", "id": None, "msg": notice}
+    )
+
+
+def test_a_corrupt_snapshot_file_is_ignored(tmp_path, conn):
+    c = conn()
+    S.path(c.repo).parent.mkdir(parents=True)
+    S.path(c.repo).write_text("{broken")
+    assert c.call("initialize", 1, **INIT)["result"]["echo"]["method"] == "initialize"
+    c.close()
+
+
+@pytest.mark.parametrize(
+    "edit,why",
+    [
+        ({"version": "0.0.1"}, "another version wrote it"),
+        ({"client": "someone-else"}, "another client's tier"),
+        ({"client": ""}, "no client recorded"),
+        ({"written_at": 1.0}, "too old"),
+        ({"written_at": "yesterday"}, "bad age"),
+        ({"form": 99}, "unknown form"),
+    ],
+)
+def test_a_snapshot_that_is_not_for_this_connection_is_not_served(tmp_path, conn, edit, why):
+    c = conn()
+    put_snapshot(c.repo, **edit)
+    r = c.call("initialize", 1, **INIT)
+    assert r["result"]["echo"]["method"] == "initialize", why
+    assert c.started() == 1
+    c.close()
+
+
+def test_nested_nonfinite_response_ids_are_replaced_with_null(repo):
+    from ddflow.mcpshim.shim import Shim
+
+    shim = Shim(repo, ["unused"])
+    output = io.StringIO()
+    shim.out = output
+    client_id = [{"nan": float("nan"), "inf": [float("inf"), {"neg": float("-inf")}]}]
+    shim.write({"jsonrpc": "2.0", "id": client_id, "result": {}})
+    text = output.getvalue()
+    parsed = json.JSONDecoder(
+        parse_constant=lambda token: (_ for _ in ()).throw(ValueError(token))
+    ).decode(text)
+    assert parsed["id"] == [{"nan": None, "inf": [None, {"neg": None}]}]
+
+
+def test_real_shim_writes_worker_result_and_notification(repo, monkeypatch):
+    from ddflow.mcpshim.shim import Shim
+
+    worker = SimpleNamespace(dead=False, send=lambda frame: True)
+    shim = Shim(repo, ["unused"])
+    monkeypatch.setattr(shim, "ensure_worker", lambda: (worker, None))
+    shim.out = io.StringIO()
+    shim.forward(
+        {"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {}},
+        17,
+        True,
+        "tools/call",
+    )
+
+    def serve():
+        shim.on_frame(
+            worker,
+            {"t": "note", "id": None, "msg": {"method": "notifications/ready", "params": {}}},
+        )
+        shim.on_frame(
+            worker,
+            {"t": "res", "id": 1, "msg": {"jsonrpc": "2.0", "id": 99, "result": {"ok": True}}},
+        )
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    thread.join(2)
+    frames = [json.loads(raw) for raw in shim.out.getvalue().splitlines()]
+    assert not thread.is_alive(), "real output must complete, not recurse on the response lock"
+    assert [frame.get("method") for frame in frames] == ["notifications/ready", None]
+    assert frames[1]["id"] == 17 and frames[1]["result"] == {"ok": True}
+    assert shim._cancelled_completed_clients == {} and shim._awaiting_client_replies == {}

@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.progress_queue_max"
+new = "1"
+why = "Most optional progress frames a call retains while its client is not accepting them; more are coalesced, never blocking the call. At least 1, never unbounded."
+effect = "None at the default of 1, which is the previous one-pending-frame behaviour."
+impact = "additive"
