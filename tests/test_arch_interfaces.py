@@ -351,8 +351,11 @@ def test_real_tree_ratchet_against_committed_baseline():
 
 
 def test_proc_adapter_has_one_shell_spawn_boundary(tmp_path: Path):
-    path = "adapters/proc.py"
-    repo = _tree(tmp_path, {path: (ROOT / "ddflow" / path).read_text()})
+    import ast
+
+    proc_files = sorted((ROOT / "ddflow" / "adapters").glob("proc*.py"))
+    files = {f"adapters/{p.name}": p.read_text() for p in proc_files}
+    repo = _tree(tmp_path, files)
     shell_sites = [
         site
         for family in I.scan(repo).families
@@ -360,6 +363,16 @@ def test_proc_adapter_has_one_shell_spawn_boundary(tmp_path: Path):
         for site in family.sites
     ]
     assert len(shell_sites) == 1, shell_sites
+    ast_shell_true = [
+        (p.name, node.lineno)
+        for p in proc_files
+        for node in ast.walk(ast.parse(p.read_text()))
+        if isinstance(node, ast.keyword)
+        and node.arg == "shell"
+        and isinstance(node.value, ast.Constant)
+        and node.value.value is True
+    ]
+    assert len(ast_shell_true) == 1, ast_shell_true
 
 
 def test_scan_is_cheap_enough_for_the_suite():
