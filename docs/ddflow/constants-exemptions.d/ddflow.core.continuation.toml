@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/core/continuation.py:MAX_WAITS_UNCAPPED" = "a floor that keeps the background-subagent wait bounded when the operator sets continuation.max_consecutive = 0 (no cap of ddflow's own); with any other value the bound IS that knob, so a wait is never unbounded (r-bounded-everything); a separate knob is a decision for the operator"
