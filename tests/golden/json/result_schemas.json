@@ -246,8 +246,63 @@
  "ddflow_complete": {
   "command": "complete",
   "schema": "complete@1",
-  "shape": "dynamic",
-  "output_schema": null,
+  "shape": "object",
+  "payload": [
+   "id",
+   "sha",
+   "author_model",
+   "author_family",
+   "model_source",
+   "independence",
+   "forced",
+   "coverage_gaps",
+   "note",
+   "woke",
+   "wake",
+   "bugs_closed",
+   "umbrellas_completed",
+   "umbrella_refused",
+   "refuted_passes",
+   "worktree_removed",
+   "kept_reason",
+   "chore"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "complete@1"
+    },
+    "id": {},
+    "sha": {},
+    "author_model": {},
+    "author_family": {},
+    "model_source": {},
+    "independence": {},
+    "forced": {},
+    "coverage_gaps": {},
+    "note": {},
+    "woke": {},
+    "wake": {},
+    "bugs_closed": {},
+    "umbrellas_completed": {},
+    "umbrella_refused": {},
+    "refuted_passes": {},
+    "worktree_removed": {},
+    "kept_reason": {},
+    "chore": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "release": {},
+    "override_by": {},
+    "deferred_covered": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
   "array_schema": null
  },
  "ddflow_merge": {
@@ -3404,8 +3459,35 @@
  "ddflow_phase_complete": {
   "command": "phase_complete",
   "schema": "phase_complete@1",
-  "shape": "dynamic",
-  "output_schema": null,
+  "shape": "object",
+  "payload": [
+   "id",
+   "evidence",
+   "tasks",
+   "done",
+   "abandoned"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "phase_complete@1"
+    },
+    "id": {},
+    "evidence": {},
+    "tasks": {},
+    "done": {},
+    "abandoned": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "release": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
   "array_schema": null
  },
  "ddflow_phase_lift": {
