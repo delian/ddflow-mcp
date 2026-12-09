@@ -1,0 +1,57 @@
+# One coordinated group of bounded recovery defaults, folded into a release.
+
+[[change]]
+kind = "knob_added"
+key = "recover"
+new = '{"enabled":true,"auto":"safe","max_attempts":2,"grace_s":3600,"breaker_failures":3,"breaker_window_s":3600,"abandon_stale_behind":0}'
+why = "Default-on observation with bounded fenced safe actions: unique per-lease attempt caps, deadlines for progress, and an enabling stop/propose mode. The separate [recovery] session-start knobs remain orthogonal."
+impact = "additive"
+
+[[change]]
+kind = "knob_added"
+key = "recover.abandon_stale_behind"
+new = "0"
+why = "Minimum positive branch-behind count before safe stale-backlog abandonment is considered. Zero permits behind > 0 only when code_behind and unmerged_commits are both zero, with every other fence unchanged."
+impact = "additive"
+
+[[change]]
+kind = "knob_added"
+key = "recover.auto"
+new = '"safe"'
+why = "To only apply existing bounded, fenced SAFE_AUTO effects in safe mode, or present those actions without effects in propose mode."
+impact = "additive"
+
+[[change]]
+kind = "knob_added"
+key = "recover.breaker_failures"
+new = "3"
+why = "How many distinct resume attempts must finish grace_s without meaningful progress during breaker_window_s before the recovery circuit opens."
+impact = "additive"
+
+[[change]]
+kind = "knob_added"
+key = "recover.breaker_window_s"
+new = "3600"
+why = "The sliding seconds window during which grace-expired attempts without meaningful progress count toward the circuit breaker."
+impact = "additive"
+
+[[change]]
+kind = "knob_added"
+key = "recover.enabled"
+new = "true"
+why = "Master switch for recovery side effects; disabling it shows findings without performing them, independently of auto=propose."
+impact = "additive"
+
+[[change]]
+kind = "knob_added"
+key = "recover.grace_s"
+new = "3600"
+why = "Seconds allowed after a recovery attempt for an evidence-bearing gate outcome, merge or branch sync to demonstrate meaningful progress."
+impact = "additive"
+
+[[change]]
+kind = "knob_added"
+key = "recover.max_attempts"
+new = "2"
+why = "Maximum distinct expiry/resume attempts per item before an operator decision is required; duplicate applications and unrelated jobs count zero."
+impact = "additive"

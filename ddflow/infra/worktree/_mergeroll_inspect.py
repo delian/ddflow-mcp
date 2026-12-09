@@ -1,0 +1,37 @@
+"""Post-merge working-tree inspection for merge put-back."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from .. import worktree as _W
+from ._mergeroll_git import _blob
+
+
+def _disk_blob(tree: Path, path: str) -> str:
+    """The blob id git would store for the working copy of ``path`` ("" when it cannot tell):
+    a symlink as its target text (git stores links, it never follows them), a file through the
+    path's filters (`hash-object` applies them by default)."""
+    on_disk = tree / path
+    if on_disk.is_symlink():
+        target = bytes(on_disk.readlink())  # raw bytes: a target need not be text
+        r = _W.git(tree, "hash-object", "--stdin", input=target)
+    elif on_disk.is_file():
+        r = _W.git(tree, "hash-object", "--", path)
+    else:
+        return ""
+    return r.out if r.ok else ""
+
+
+def _left_on_disk(tree: Path, path: str, start: str) -> str:
+    """One of the merge's paths that is no longer staged (an index entry dropped by a failed
+    abort or by hand) but whose working copy is neither what ``start`` nor HEAD has: the merge's content
+    may still be on disk, so it is reported, never silently counted as put back."""
+    on_disk = tree / path
+    known = {_blob(tree, f"{start}:{path}"), _blob(tree, f"HEAD:{path}")}  # before, or main now
+    if not on_disk.exists() and not on_disk.is_symlink():
+        return "" if "" in known else f"{path}: missing from disk, not staged; left as found"
+    have = _disk_blob(tree, path)
+    if have and have in known - {""}:
+        return ""
+    return f"{path}: not staged but its working copy is neither {start[:12]}'s nor HEAD's; left as found"

@@ -263,7 +263,7 @@ def test_on_connect_uses_the_tracking_opener_and_abort_shuts_the_socket(monkeypa
             return _Resp(200, {}, b"ok")
 
     made = []
-    monkeypatch.setattr(H, "_tracked_opener", lambda cb: made.append(cb) or Opener())
+    monkeypatch.setattr(H, "_tracked_opener", lambda cb, *_: made.append(cb) or Opener())
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("plain path"))
     c = H.UrllibHttpClient()
     assert c.request("GET", "http://a/", timeout=1, on_connect=got.append).body == b"ok"
@@ -444,7 +444,7 @@ def test_a_peer_that_hangs_up_before_any_response_is_connected_when_the_socket_w
 
     opener = Opener()
 
-    def tracked(cb):
+    def tracked(cb, *_):
         opener.cb = cb
         return opener
 

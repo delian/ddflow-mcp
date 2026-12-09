@@ -124,8 +124,10 @@ def test_distinct_item_names_remain_distinct_in_native_tool():
         inp = _inputs("codex", master="codex", item=P.ItemInfo(item))
         plan = P.plan(_spec("codex", native_tool="collaboration.spawn_agent"), inp)
         names.append(plan.instruct["native_call"]["arguments"]["task_name"])
+        identity = plan.identity["agent"]
         assert plan.claim["mcp"]["arguments"]["id"] == item
-        assert plan.claim["mcp"]["arguments"]["as_agent"] == f"codex-{item}"
+        assert plan.claim["mcp"]["arguments"]["as_agent"] == identity
+        assert plan.identity["env"]["DDFLOW_AGENT"] == identity
     assert names[0] != names[1]
 
 

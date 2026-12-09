@@ -22,20 +22,22 @@ or that a cap forbids, is a ``refused`` entry that names the exact next call (r-
 
 from __future__ import annotations
 
-import re
 import shlex
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
+from ...config_sections.naming import NamingConfig
 from ...config_sections.spawn import SpawnConfig
+from ...core import naming
+from . import identity as ID
 from . import runroute as RR
 from .facts import BINARY, BRIEF, PROMPT_FILE, Facts, native_safety_why, native_task_name
+from .identity import identity_for, identity_refusal
 from .runroute import DIR, RunInfo
 
 SCHEMA = "spawn_plan@1"
 ENVELOPE = "agent_action@1"
 WORKTREES = ("new", "adopt", "none")
-_NAME_BAD = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 @dataclass(frozen=True)
@@ -97,6 +99,11 @@ class Inputs:
     run: RunInfo = field(default_factory=RunInfo)
     brief_file: str = ""  #: where the brief is for a `{prompt_file}` argv, "" = nowhere
     brief_written: bool = False  #: the api wrote it there (false: the caller writes it first)
+    naming: NamingConfig = field(default_factory=NamingConfig)
+    taken_names: tuple[str, ...] = ()  #: shard, lease-holder and registry identities to avoid
+    current_name: str = ""  #: this same agent's recorded identity, kept on resume
+    hostname: str = ""  #: OS hostname for the shared host part (no probe by the pure planner)
+    agent_name: str = ""  #: already resolved once by the api; empty = resolve here
 
 
 @dataclass
@@ -133,12 +140,8 @@ def _refuse(p: Plan, code: str, reason: str, nxt: str) -> None:
     p.refused.append({"code": code, "reason": reason, "next": nxt})
 
 
-def agent_name(spec: Spec) -> str:
-    """The identity the worker acts as: the harness and the item, in the characters a name allows."""
-    raw = f"{spec.worker}-{spec.item or 'worker'}"
-    return (_NAME_BAD.sub("-", raw).strip("-._") or "worker")[
-        :64
-    ]  # AGENT_NAME allows 64 characters
+def agent_name(spec: Spec, **options: Any) -> str:
+    return ID.agent_name(spec.worker, spec.item, **options)
 
 
 def _again(spec: Spec, **change: Any) -> str:
@@ -170,7 +173,7 @@ def _again(spec: Spec, **change: Any) -> str:
     return " ".join(parts)
 
 
-def _checks(spec: Spec, inp: Inputs, p: Plan, model: str) -> str:
+def _checks(spec: Spec, inp: Inputs, p: Plan, model: str, name: str) -> str:
     """Refuse what the caps, the knobs or the worker's facts forbid; returns the permission profile."""
     f = inp.facts
     if not inp.worker_known:
@@ -210,11 +213,11 @@ def _checks(spec: Spec, inp: Inputs, p: Plan, model: str) -> str:
             "no model named: the harness would choose it, and a hidden model cannot be costed",
             _again(spec, model="<model id>"),
         )
-    _route_checks(spec, inp, p)
+    _route_checks(spec, inp, p, name)
     return _flag_checks(spec, inp, p, f)
 
 
-def _route_checks(spec: Spec, inp: Inputs, p: Plan) -> None:
+def _route_checks(spec: Spec, inp: Inputs, p: Plan, name: str = "") -> None:
     if inp.route and inp.route.problem:
         _refuse(
             p,
@@ -241,12 +244,12 @@ def _route_checks(spec: Spec, inp: Inputs, p: Plan) -> None:
     if spec.item and inp.item is None:
         _refuse(p, "item_unknown", f"no item {spec.item!r}", "ddflow list")
     if inp.brief_problem:
+        name = name or agent_name(spec)
         _refuse(
             p,
             "brief_failed",
             f"the lane brief for {spec.item!r} could not be rendered: {inp.brief_problem}",
-            f"ddflow brief --for-agent {agent_name(spec)} {spec.item}  (read why), then repeat "
-            f"{_again(spec)}",
+            f"ddflow brief --for-agent {name} {spec.item}  (read why), then repeat {_again(spec)}",
         )
     if spec.worktree == "adopt" and not (inp.item and inp.item.worktree):
         _refuse(
@@ -472,7 +475,7 @@ def _unverified(spec: Spec, inp: Inputs, p: Plan, model: str) -> None:
 
 
 def _describe(spec: Spec, inp: Inputs, p: Plan, profile: str) -> None:
-    """The caps in force, the worker's identity and the permissions profile, refused or not."""
+    """The caps and permissions in force even when the request is refused."""
     f = inp.facts
     p.caps = {
         "max_children": inp.spawn.max_children,
@@ -480,13 +483,6 @@ def _describe(spec: Spec, inp: Inputs, p: Plan, profile: str) -> None:
         "depth": spec.depth,
         "budget_usd": spec.budget_usd,
         "budget_ceiling_usd": inp.budget_ceiling,
-    }
-    n = agent_name(spec)
-    p.identity = {
-        "agent": n,
-        "env": {"DDFLOW_AGENT": n},
-        "flag": f"--agent {n}",
-        "mcp": {"as_agent": n},
     }
     p.permissions = {
         "profile": profile,
@@ -587,7 +583,18 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
         spec = replace(spec, item=inp.item.id)
     p = Plan(worker=spec.worker, master=inp.master, brief=inp.brief)
     model = inp.route.model_arg if inp.route else spec.model
-    profile = _checks(spec, inp, p, model)
+    try:
+        name = inp.agent_name or agent_name(
+            spec,
+            config=inp.naming,
+            taken=inp.taken_names,
+            current=inp.current_name,
+            hostname=inp.hostname,
+        )
+    except naming.NameRefused as exc:
+        p.refused.append(identity_refusal(exc, _again(spec)))
+        return p
+    profile = _checks(spec, inp, p, model, name)
     _describe(spec, inp, p, profile)
     _unverified(spec, inp, p, model)
     p.run = RR.run_info(spec, inp.remote, inp.run)
@@ -606,6 +613,7 @@ def plan(spec: Spec, inp: Inputs) -> Plan:
         return p
     cwd = _cwd(spec, inp)
     p.route, p.ready = chosen, True
+    p.identity = identity_for(name)
     p.local = not inp.remote and (chosen == "run" or (bool(inp.binary) and chosen == "process"))
     if chosen == "run":
         p.mode = "run"

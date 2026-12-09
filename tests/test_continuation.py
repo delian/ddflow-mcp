@@ -56,8 +56,7 @@ def _inp(**kw) -> C.Inputs:
             C.STOP,
             "loop guard",
         ),
-        ({"declined": "research only"}, C.STOP, "agent declined: research only"),
-        ({"running_subagents": 3}, C.STOP, "3 running background subagent"),
+        ({"running_subagents": 3}, C.STOP, "3 running background job"),
     ],
 )
 def test_the_decision(kw, action, why):
@@ -135,7 +134,7 @@ def proj(repo, monkeypatch, tmp_path):
 def test_a_stop_with_ready_work_blocks_with_the_next_step_and_the_off_switch(proj):
     got = _stop(proj)
     assert got.get("decision") == "block", got
-    assert "ddflow claim X-1" in got["reason"] and "continue off" in got["reason"]
+    assert "ddflow --agent lane-c claim X-1" in got["reason"] and "continue off" in got["reason"]
 
 
 def test_a_held_item_is_named_first(proj):
@@ -152,6 +151,7 @@ def test_the_loop_guard_is_honored_by_default_and_can_be_counted(proj):
 
 def test_the_cap_stops_it_and_an_operator_prompt_resets_the_count(proj):
     _set(proj, "continuation.max_consecutive", "2")
+    _set(proj, "continuation.max_reoffers", "0")  # the cap alone is under test, not parking
     assert _stop(proj).get("decision") == "block"
     assert _stop(proj).get("decision") == "block"
     assert _stop(proj) == {}  # two in a row: the third stop is let through, never a loop
@@ -326,3 +326,141 @@ def test_a_second_session_of_the_same_agent_is_not_told_to_continue_the_first_on
     _prompt(proj, "hello", sid="s-other")
     got = _stop(proj, sid="s-other")
     assert "X-1" not in json.dumps(got), got  # X-1 is not ready (held) and not offered as held
+
+
+# --- an offer the session does not take is parked (B0907ca5961) ---------------------------------
+
+
+def test_the_decision_names_the_item_it_offers():
+    assert C.decide(_inp()).item == "X-1"
+    assert C.decide(_inp(held=("H-1",))).item == ""  # held work is the session's own, not an offer
+    assert C.decide(_inp(ready=())).item == ""
+
+
+def test_an_offer_the_session_never_takes_is_parked_and_survives_the_operator_speaking(proj):
+    run_cli(
+        proj, "task", "add", "Y-1", "--title", "more", "--globs", "src/y/*.py", "--priority", "500"
+    )
+    assert "claim X-1" in _stop(proj)["reason"]
+    assert "claim X-1" in _stop(proj)["reason"]  # offered twice: continuation.max_reoffers
+    _prompt(proj, "hello")  # the operator's prompt resets the count, not the parked offer
+    third = _stop(proj)
+    assert "X-1" not in json.dumps(third), third  # parked: the next ready item is offered instead
+    assert "claim Y-1" in third["reason"]
+
+
+def test_when_every_ready_item_is_parked_the_agent_may_stop_and_the_operator_is_told(proj):
+    _stop(proj)
+    _stop(proj)
+    code, out, err = _hook(proj, "stop", {"session_id": "s-1"})
+    assert code == 0 and out.strip() == "", out
+    assert "X-1" in err and "parked" in err and "continue on" in err, err
+
+
+def test_parking_can_be_turned_off_and_the_on_phrase_clears_it(proj):
+    _stop(proj)
+    _stop(proj)
+    assert _stop(proj) == {}
+    _prompt(proj, "continue off")
+    _prompt(proj, "continue on")  # the operator asks for continuation again
+    assert "claim X-1" in _stop(proj)["reason"]
+    _set(proj, "continuation.max_reoffers", "0")
+    for _ in range(4):
+        assert "claim X-1" in _stop(proj, sid="s-2")["reason"]
+
+
+def test_a_parked_item_is_offered_again_once_it_has_left_and_returned_to_the_ready_set(proj):
+    _stop(proj)
+    _stop(proj)
+    assert _stop(proj) == {}
+    code, out, err = run_cli(proj, "claim", "X-1", agent=AGENT)  # the session takes it after all
+    assert code == 0, out + err
+    assert "Continue X-1" in _stop(proj)["reason"]  # held, so no longer ready: the park is dropped
+    code, out, err = run_cli(proj, "release", "X-1", "--note", "t", agent=AGENT)
+    assert code == 0, out + err
+    assert "claim X-1" in _stop(proj)["reason"]  # ready again: a fresh offer
+
+
+def test_an_item_overlapping_a_live_lease_of_another_agent_is_not_offered(proj):
+    run_cli(
+        proj, "task", "add", "P-1", "--title", "parent", "--globs", "src/x/*.py", "--priority", "1"
+    )
+    code, out, err = run_cli(proj, "claim", "P-1", agent="someone-else")
+    assert code == 0, out + err
+    run_cli(proj, "task", "add", "F-1", "--title", "follow-up", "--globs", "src/x/sub/*.py")
+    reason = json.dumps(_stop(proj))
+    assert "F-1" not in reason and "X-1" not in reason, reason
+
+
+def test_a_park_outlives_a_spell_of_the_item_not_being_ready(proj):
+    _stop(proj)
+    _stop(proj)
+    assert _stop(proj) == {}  # parked
+    code, out, err = run_cli(proj, "claim", "X-1", agent="someone-else")  # not ready for a while
+    assert code == 0, out + err
+    assert _stop(proj) == {}
+    code, out, err = run_cli(proj, "release", "X-1", "--note", "t", agent="someone-else")
+    assert code == 0, out + err
+    assert _stop(proj) == {}  # ready again, still parked: the budget did not renew
+
+
+def test_a_follow_up_of_an_unmerged_item_is_not_offered(proj):
+    run_cli(proj, "remove", "X-1")
+    run_cli(proj, "task", "add", "P-2", "--title", "parent", "--globs", "src/z/*.py")
+    code, out, err = run_cli(proj, "claim", "P-2", agent="someone-else")
+    assert code == 0, out + err
+    code, out, err = run_cli(
+        proj,
+        "task",
+        "add",
+        "F-2",
+        "--title",
+        "follow-up",
+        "--needs",
+        "P-2",
+        "--globs",
+        "src/f/*.py",
+    )
+    assert code == 0, out + err
+    assert _stop(proj) == {}
+
+
+def test_a_ready_offer_keeps_the_calling_lanes_identity(proj):
+    """B-subagent-lane-uses-control-identity: a resumed lane is not renamed to the control tree."""
+    assert "ddflow --agent lane-c claim X-1" in _stop(proj)["reason"]
+
+
+def test_an_unnamed_stop_offers_the_plain_claim_without_a_lane_name(proj):
+    """The hook default (tree-derived) identity is no lane's own name: the offer must not repeat it."""
+    p = subprocess.run(
+        [sys.executable, "-m", "ddflow", "--repo", str(proj), "hooks", "run", "stop",
+         "--harness", "claude"],
+        input=json.dumps({"session_id": "s-u", "stop_hook_active": False}),
+        capture_output=True, text=True, cwd=proj, timeout=300,
+        env={**{k: v for k, v in os.environ.items() if k != "DDFLOW_AGENT"},
+             "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
+    )  # fmt: skip
+    assert p.returncode == 0, p.stderr
+    reason = json.loads(p.stdout)["reason"]
+    assert "`ddflow claim X-1`" in reason and "--agent" not in reason, reason
+
+
+def test_running_jobs_do_not_stop_a_session_that_holds_work_or_a_lane():
+    held = C.decide(_inp(held=("X-1",), running_subagents=2))
+    assert held.action == C.CONTINUE and "X-1" in held.prompt
+    lane = C.decide(_inp(held=("X-1",), scope="X-1", running_subagents=2))
+    assert lane.action == C.CONTINUE
+
+
+def test_running_jobs_counts_only_this_agents_live_jobs(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from ddflow.services import continuation as CS
+
+    jobs = {
+        "a": NS(by="me", state="running"),
+        "b": NS(by="me", state="exited"),
+        "c": NS(by="other", state="running"),
+    }
+    monkeypatch.setattr(CS.J, "status", lambda j: NS(state=j.state))
+    assert CS._running_jobs(NS(jobs=jobs), "me") == 1

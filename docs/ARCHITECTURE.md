@@ -64,6 +64,21 @@ unoptimised path's.
   (the fold keeps only the newest renewal, and `_late_renewal` widens a window from it, so
   the same bound applies there). A claim, a re-claim and anything that changes the worktree,
   branch, globs or resources is always written (`services/logcoalesce.py`).
+- **Renewals are throttled to one per `[lease].renew_log_local_s` (600 s) per lane.** The
+  heartbeats in between are kept in the uncommitted `.ddflow/local/lease-live` file and
+  overlaid on this clone's own leases by `leaseclock.localize`, so `lanes`, expiry and takeover
+  here see the newest heartbeat; a file that cannot be written makes the heartbeat write its
+  event. Another clone sees the last written renewal, at most a third of the TTL behind.
+  Old runs are compacted once, reversibly, by `python -m ddflow.services.logcompact`
+  (`plan`, `apply --yes`, `restore ARCHIVE`): the last renewal of each run of one lease's
+  plain renewals becomes a summary (`compacted: {count, ...}`), the rest and the summary's
+  original line go to `.ddflow/archive/lease-renewed-<stamp>.jsonl`, and the lease state of the
+  compacted log is proven equal first. A clone that had seen a rewritten shard reports it as
+  lost events until `ddflow doctor --accept-lost-events`.
+  `renew_log_min_s = 0` still writes every heartbeat, whatever the local window. Ports and
+  adapters: no new port. The liveness file is a `LocalStore` document (the same infra store the
+  lease-seen ledger uses), the compaction reuses `adapters.clock`, `adapters.digest`,
+  `infra.fsio` and `EventLog`; the planner is pure.
 - **Large gate evidence lives out of line (opt-in, `[log].evidence_blobs`).** A value under a `[log].evidence_blob_keys` key
   of at least `evidence_blob_min_bytes` is stored once under `.ddflow/blobs/<aa>/<sha256>.json`
   and the event keeps `{"$blob": "sha256:…", "bytes": n}`. The event id hashes the reference
@@ -109,6 +124,57 @@ finished* item, so an agent with a stale snapshot re-did completed work — 50 c
 agent's worktree is sometimes irreplaceable and sometimes a superseded draft, and nothing
 in the metadata tells them apart — only a diff does ([R5](RESEARCH.md)). `ddflow
 recover` measures each tree and prints the exact `git diff` to run. It never deletes.
+
+**Bounded expiry keeps its layers.** `core/handlers/recovery.py` folds one
+`recovery.resumed` per exact lease identity; it stores timestamps, not health or a
+completed item. `services/recovery.py` attaches this attempt to the actual matching
+`lease.expired` transition in its own validated log decision transaction, after the
+expiry path rechecks the exact claim/tree fence. One shared event read per guard
+evaluation supplies its per-item progress index and deadline checks. Only a real gate
+verdict, merge or branch sync counts as post-attempt progress; `gate.unavailable` is not
+such a verdict, including when emitted by this recovery sweep, and never proves health.
+Cap exhaustion
+returns an operator action
+with a resumer, next call, review deadline and zero automatic retries, rather than
+silently expiring or leaving work in limbo. Undated evidence instead gives only that
+item the same bounded review action; unrelated dated recovery continues. The global
+breaker reads a supplied event log, or the existing repository log without writing a
+snapshot when a caller supplies only the repository and configuration.
+
+**Ports and layers.** The existing clock protocol in `adapters/clock.py`, with its shipped default,
+is reused at guard, stop-review, and resume-record boundaries. Those entry points accept an
+optional protocol clock; pure guard evaluation also accepts a resolved `now`. Defaults are
+unchanged, and tests inject the shipped fake in `adapters/fakes/clock.py` rather than
+relying on a host-time read or replacing an interface. The reporting entry point accepts
+that optional clock for Python embedding, so triage, stop/operator decisions and resume
+writes use one chosen epoch instead of independently resolving the default at each step.
+`core/clock.py` normalizes timestamp
+text. Pure attempt folding lives in `core/handlers/recovery.py` and is registered through
+`core/model_handlers.py`; central model dispatch consumes that registry. Services implement
+recovery policy with the existing lease/worktree primitives and event-log I/O boundary.
+Reporting reuses the same policy for CLI and MCP. No new port, provider, endpoint or harness-specific
+dependency was introduced.
+Verified decision snapshots carry merged resume/legacy-expiry evidence outside the append
+transaction; cap evaluation reuses that map instead of refolding under the lock. Both
+reporting plan/apply surfaces return the same structured operator decisions, and plain
+apply reports caught safe-step failures rather than exit 0. Its triage disables only
+stale-backlog diversion, preserving literal expiry. Resume recording also deduplicates
+existing legacy expiries without moving an old attempt's deadline. The API layer supplies the
+same guarded plan/apply behavior to CLI and MCP callers. An apply skips shown-only rows
+without another guard read. Safe effects cache parsed evidence by log mark and invalidate
+it on appends, but recompute grace/window verdicts with current time on every check.
+
+Coordination refusal and mid-pass stopping carry structured `paused` and `stop_reason`
+fields through reporting; flock contention also has `coordination="flock_busy"` in its
+row. These are refusal outcomes, not a falsely successful empty apply. Whole-pass status
+carries those fields even with no safe-action rows. Gone-orphan cleanup is the last guarded
+effect in the same recovery lock and runs only when safe recovery completes unpaused;
+contention or a mid-pass stop therefore cannot append `worktree.removed`. Deliberate
+stale/fenced no-ops remain distinct from actual safe-step failures. A post-expiry
+bookkeeping or cleanup failure keeps `applied=true` while failing the command; a committed
+expiry is not silently rewritten as unapplied when those later operations fail. Its separate
+`cleanup_error` is not a global pause, and a blocker still prevents all cleanup effects. Ordinary and legacy expiry paths decide freshness
+before the transition, so an idempotent retry cannot advance an older attempt's deadline.
 
 ## Dependencies are inherited
 

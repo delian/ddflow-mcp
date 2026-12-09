@@ -89,6 +89,7 @@ def test_run_reports_failed_when_a_command_hooked_agent_has_an_unknown_emitter(m
             style="claude",  # a COMMAND_HOOK_STYLE
             fields={},  # no `[hooks.fields]`: the default field map resolves
             emitter="bogus",  # no such EMIT_VARIANTS key
+            deny="",
             inject=(),
             events={},
         ),
@@ -114,6 +115,7 @@ def test_run_resolves_the_hook_plan_from_the_given_descriptor(monkeypatch):
             style="claude",
             fields={},  # the default field map (Claude's dialect)
             emitter="plain",
+            deny="",
             inject=(),
             events={},
         ),

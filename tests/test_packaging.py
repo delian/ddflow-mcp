@@ -36,18 +36,30 @@ def _installed_means_installed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PYTHONPATH", raising=False)
 
 
+def _build_distribution(project: Path, out: Path) -> None:
+    build = subprocess.run(
+        [
+            "uv",
+            "build",
+            "--cache-dir",
+            str(out.with_name(f"{out.name}-uv-cache")),
+            "--out-dir",
+            str(out),
+        ],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        timeout=600,
+    )
+    assert build.returncode == 0, f"uv build failed:\n{build.stdout}\n{build.stderr}"
+
+
 @pytest.fixture(scope="module")
 def wheel(tmp_path_factory) -> Path:
     if not shutil.which("uv"):
         pytest.skip("uv is not installed; cannot build the distribution")
     out = tmp_path_factory.mktemp("dist")
-    r = subprocess.run(
-        ["uv", "build", "--project", str(ROOT), "--out-dir", str(out)],
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    assert r.returncode == 0, f"uv build failed:\n{r.stdout}\n{r.stderr}"
+    _build_distribution(ROOT, out)
     wheels = list(out.glob("*.whl"))
     assert len(wheels) == 1, f"expected one wheel, got {wheels}"
     return wheels[0]
@@ -468,7 +480,7 @@ def _copy_tree(dst: Path) -> Path:
     return dst
 
 
-def test_editing_only_init_py_moves_the_version_everywhere(tmp_path):
+def test_editing_only_init_py_moves_the_version_everywhere(tmp_path, monkeypatch):
     """The acceptance for the single source: change `ddflow/__init__.py`, render
     server.json, and the wheel, `ddflow --version`, the MCP banner, server.json (version,
     pypi package, both OCI tags) and `uv lock --check` all follow -- nothing else edited."""
@@ -493,14 +505,13 @@ def test_editing_only_init_py_moves_the_version_everywhere(tmp_path):
             assert pkg["version"] == "9.8.7", pkg
 
     out = tmp_path / "dist"
-    b = subprocess.run(
-        ["uv", "build", "--out-dir", str(out)],
-        cwd=tree,
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    assert b.returncode == 0, b.stderr
+    # An unusable caller cache makes a fallback to the shared cache fail deterministically.
+    ambient_cache = tmp_path / "ambient-uv-cache"
+    ambient_cache.touch()
+    with monkeypatch.context() as build_env:
+        build_env.setenv("UV_CACHE_DIR", str(ambient_cache))
+        build_env.delenv("UV_NO_CACHE", raising=False)
+        _build_distribution(tree, out)
     assert [w.name for w in out.glob("*.whl")] == ["ddflow_mcp-9.8.7-py3-none-any.whl"]
 
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
