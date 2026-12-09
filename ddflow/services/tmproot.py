@@ -319,8 +319,8 @@ def report(repo: Path, cfg: Config, lane: str) -> dict[str, Any]:
         "files": got.files,
         "truncated": got.truncated or bool(got.error),
         "cap": cap,
-        "over": not got.error
-        and (got.truncated or got.bytes > cap),  # the file guard proves it over
+        # bytes counted before a failure are a lower bound; the file guard also proves "over"
+        "over": got.bytes > cap or (got.truncated and not got.error),
         "unmeasured": unmeasured,
         "top": [{"name": n, "bytes": b} for n, b in got.top],
         "system": is_system(repo, cfg),

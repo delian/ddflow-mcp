@@ -161,3 +161,12 @@ def test_a_run_that_dies_inside_the_tree_is_still_reaped_and_the_deferred_runner
             assert tree is not None
             raise TimeoutError("the run was killed")
     assert not dead.exists()
+
+
+def test_a_partial_count_already_past_the_cap_is_over_even_if_the_scan_failed(
+    monkeypatch, tmp_path
+):
+    """Bytes counted before a failure are a lower bound: past the cap they prove it is over."""
+    monkeypatch.setattr(TR, "usage", lambda p, **kw: TR.Usage(bytes=2000, files=3, error="gone"))
+    rep = TR.report(tmp_path / "proj", _cfg(1000), "me")
+    assert rep["over"] is True and rep["unmeasured"] == "gone"
