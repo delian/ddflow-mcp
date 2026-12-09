@@ -420,6 +420,62 @@ def test_a_sandbox_in_the_projects_temp_folder_is_outside_the_family(checkout, m
     assert capsys.readouterr().err == ""
 
 
+def test_a_sandbox_in_an_explicit_project_tmp_root_is_outside_the_family(
+    checkout, monkeypatch, capsys
+):
+    from ddflow.api.guard_launch import guard_foreign_launch
+    from ddflow.core.outcome import OK
+
+    primary, tree = checkout
+    (primary / ".ddflow").mkdir(exist_ok=True)
+    (primary / ".ddflow" / "config.toml").write_text(
+        '[tmp]\nroot = ".ddflow/local/msg"\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(PATHS, "package_parent", lambda: tree)
+    monkeypatch.setenv("PYTHONPATH", str(tree))
+    monkeypatch.setattr(I, "repoint_shared_editable", lambda foreign, primary: pytest.fail("reset"))
+    tail = Path(".ddflow/local/msg/lane-x/pytest-of-u/pytest-0/proj")
+    box = primary / tail
+    box.mkdir(parents=True)
+    _git(box, "init", "-q", "-b", "main")
+    monkeypatch.chdir(box)
+    assert guard_foreign_launch() == OK
+    assert capsys.readouterr().err == ""
+
+
+def test_canonical_and_custom_roots_are_both_scratch_space(checkout):
+    primary, _tree = checkout
+    canonical = primary / ".ddflow" / "local" / "tmp" / "lane"
+    custom = primary / ".ddflow" / "local" / "msg" / "lane"
+    assert I.in_checkout_family(canonical, primary) is False
+    assert I.in_checkout_family(custom, primary, custom.parent) is False
+
+
+@pytest.mark.parametrize("custom", [".", ".."])
+def test_an_ancestor_custom_root_never_excuses_the_checkout(checkout, custom):
+    primary, _tree = checkout
+    root = (primary / custom).resolve()
+    assert I.in_checkout_family(primary, primary, root) is True
+
+
+def test_a_custom_root_never_excuses_a_linked_worktree(checkout, monkeypatch, tmp_path):
+    primary, tree = checkout
+    root = tmp_path / "scratch"
+    assert I.in_checkout_family(tree, primary, root) is True
+    other = primary.parent / "other-lane"
+    _git(primary, "worktree", "add", "-q", str(other), "-b", "other")
+    assert I.in_checkout_family(other, primary, root) is True
+
+
+def test_a_custom_root_containing_linked_worktrees_never_excuses_them(checkout, tmp_path):
+    primary, _tree = checkout
+    root = tmp_path / "scratch"
+    root.mkdir()
+    lane = root / "lane1"
+    _git(primary, "worktree", "add", "-q", str(lane), "-b", "lane1")
+    assert I.in_checkout_family(lane, primary, root) is True
+
+
 def test_the_projects_other_local_folders_do_not_leave_the_family(checkout, monkeypatch):
     """Only the temp folder is scratch: a directory elsewhere under `.ddflow/local` (or a
     folder merely NAMED tmp elsewhere in the checkout) is still the checkout's own."""
@@ -536,3 +592,46 @@ def test_a_tmp_root_that_cannot_be_resolved_leaves_a_scratch_named_tree_foreign(
 
     monkeypatch.setattr(I.tmproot, "shared_root", loop)
     assert I.foreign_launch_root() is not None  # ... and a resolution fault does not
+
+
+def test_a_custom_root_equal_to_the_checkout_or_with_unlistable_worktrees_excuses_nothing(
+    checkout, monkeypatch
+):
+    primary, _tree = checkout
+    sub = primary / "sub"
+    sub.mkdir(exist_ok=True)
+    assert I.in_checkout_family(sub, primary, primary) is True
+    assert I.in_checkout_family(primary, primary, primary) is True  # the root itself
+
+    def boom(*_a, **_k):
+        raise RuntimeError("git unavailable")
+
+    monkeypatch.setattr(I, "list_worktrees", boom)
+    root = primary / ".ddflow" / "lanes"
+    lane = root / "lane1"
+    lane.mkdir(parents=True)
+    assert I.in_checkout_family(lane, primary, root) is True
+
+
+def test_a_fixture_under_an_external_or_ancestor_root_is_outside_the_family(checkout, tmp_path):
+    primary, _tree = checkout
+    fixture = tmp_path / "scratch" / "lane" / "proj"
+    fixture.mkdir(parents=True)
+    _git(fixture, "init", "-q", "-b", "main")
+    assert I.in_checkout_family(fixture, primary, tmp_path / "scratch") is False
+    sibling = primary.parent / "sibling-repo"
+    sibling.mkdir()
+    _git(sibling, "init", "-q", "-b", "main")
+    assert I.in_checkout_family(sibling, primary, primary.parent) is False
+
+
+def test_an_in_checkout_custom_root_holding_a_linked_worktree_never_excuses_it(checkout):
+    primary, _tree = checkout
+    root = primary / ".ddflow" / "lanes"
+    root.mkdir(parents=True)
+    lane = root / "lane1"
+    _git(primary, "worktree", "add", "-q", str(lane), "-b", "lane-in-root")
+    assert I.in_checkout_family(lane, primary, root) is True
+    plain = root / "scratch-dir"
+    plain.mkdir()
+    assert I.in_checkout_family(plain, primary, root) is True  # the root holds a lane: no excuse
