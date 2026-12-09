@@ -551,6 +551,11 @@ def test_taking_an_item_after_a_decline_lifts_it(proj):
     code, out, err = run_cli(proj, "claim", "X-1", agent=AGENT)
     assert code == 0, out + err
     assert "Continue X-1" in _stop(proj)["reason"]
+    # give the item back with no operator prompt in between: the claim ended the decline, so the
+    # ready offer resumes (a decline that only an operator prompt lifted would still hold)
+    code, out, err = run_cli(proj, "pause", "X-1", "--note", "back", agent=AGENT)
+    assert code == 0, out + err
+    assert "ddflow --agent lane-c claim X-1" in _stop(proj).get("reason", "")
 
 
 def test_the_descriptor_background_field_needs_a_mechanism_and_defaults_to_none():
