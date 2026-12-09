@@ -52,7 +52,8 @@ def test_main_refuses_a_denied_tool_for_its_harness_and_allows_it_elsewhere(
     rc = LC.main(["--repo", str(tmp_path), "--agent", "lane-x", "--harness", "kilo"])
     assert rc == 2 and "not available to a lane" in capsys.readouterr().err
     monkeypatch.setattr("sys.stdin", io.StringIO(call))
-    assert LC.main(["--repo", str(tmp_path), "--agent", "lane-x", "--harness", "claude"]) != 2
+    assert LC.main(["--repo", str(tmp_path), "--agent", "lane-x", "--harness", "claude"]) == 0
+    assert "not available to a lane" not in capsys.readouterr().err
 
 
 def test_the_check_argv_carries_the_harness_so_the_guard_scopes_the_list(tmp_path):
