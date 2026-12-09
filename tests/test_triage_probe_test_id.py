@@ -152,3 +152,37 @@ def test_source_node_id_is_not_a_test_id(repo):
     )
     assert out.exit != OK
     assert _triaged(repo) == []
+
+
+def test_test_id_naming_conventions():
+    """B23c5c5b4ac: both Python test filename styles work, without every test*.py
+    source helper becoming a test."""
+    from ddflow.api.review.triaging import _names_only_a_test
+
+    true_ids = (
+        "tests/test_x.py::test_y",
+        "tests/my_case_test.py::test_y",
+        "tests/pkg/another_test.py::test_y",
+    )
+    for probe in true_ids:
+        assert _names_only_a_test(probe), probe
+
+    false_ids = (
+        "tests/test.py::test_y",
+        "tests/testx.py::test_y",
+        "tests/testing.py::test_y",
+        "tests/test_x.pyc::test_y",
+        "tests/test_x.py::test_y plus pkg/queue.py::Queue::push",
+    )
+    for probe in false_ids:
+        assert not _names_only_a_test(probe), probe
+
+
+def test_both_correct_basename_forms_can_record(repo):
+    from ddflow.api.review.triaging import _names_only_a_test
+
+    for basename in ("test_x.py", "some_test.py"):
+        path = repo / "tests" / basename
+        (repo / "tests").mkdir(exist_ok=True)
+        path.write_text("def test_y():\n    assert True\n")
+        assert _names_only_a_test(f"tests/{basename}::test_y")
