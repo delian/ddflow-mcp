@@ -176,7 +176,7 @@ def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) ->
         if (data or {}).get("class") == EN.UNFINISHED and RO.asks_confirmation(RO.last_text(events)):
             REG.update(  # budget spent: the pending ask stays visible, never a silent limbo
                 repo, lane,
-                detail=f"unfinished: it asked for confirmation ({RO.last_text(events)[:200]!r}); {e.resumes} re-offer(s) did not settle it: answer it with spawn resume {lane} --task <answer>",
+                detail=f"unfinished: it asked for confirmation ({RO.last_text(events)[-200:]!r}); {e.resumes} re-offer(s) did not settle it: answer it with spawn resume {lane} --task <answer>",
             )  # fmt: skip
         return
     got = spawn_run.resume(repo, lane, task=RO.ANSWER, agent=e.holder or lane)

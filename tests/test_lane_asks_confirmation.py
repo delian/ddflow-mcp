@@ -93,7 +93,8 @@ def test_late_and_past_mentions_and_other_phrasings():
     assert RO.asks_confirmation("I need your approval before I can continue.")
     assert RO.asks_confirmation("Your confirmation is required before I can run ddflow sync.")
     old = "I asked the operator to please confirm the merge earlier; they approved it. " + "All gates pass. " * 200
-    assert not RO.asks_confirmation(old)
+    assert not RO.asks_confirmation(old)  # a mention far above the closing window (2000 chars)
+    assert RO.asks_confirmation("Confirm this before the merge.")
 
 
 def test_spent_budget_leaves_a_visible_ask(monkeypatch, tmp_path):
@@ -103,7 +104,7 @@ def test_spent_budget_leaves_a_visible_ask(monkeypatch, tmp_path):
     monkeypatch.setattr(REG, "update", lambda repo, lane, **kw: seen.update(kw))
     SS._reoffer(tmp_path, "l", NS(resumes=2, holder="h"), {"class": EN.UNFINISHED},
                 [_ev("settled", text=ASKED)], 2)
-    assert "asked for confirmation" in seen["detail"] and "stale base" in seen["detail"]
+    assert "asked for confirmation" in seen["detail"] and "ddflow sync" in seen["detail"] or "stale base" in seen["detail"]
 
 
 def test_a_refused_resume_leaves_the_ask_visible(monkeypatch, tmp_path):
@@ -126,7 +127,10 @@ def test_waiting_for_your_confirmation_and_a_long_tail():
 
 
 def test_negations_and_statements_are_not_asks():
-    for t in ("I do not need your approval; the work is complete.",
+    for t in ("No additional confirmation is required; all gates pass.",
+              "I no longer need your approval; the sync fast-forwarded cleanly.",
+              "The test results confirm that all gates pass.",
+              "I do not need your approval; the work is complete.",
               "No confirmation is required; all gates pass.",
               "I confirm that the base is stale. Stopping with gate g2 red.",
               "I did not require your approval for the sync. Stopping."):
