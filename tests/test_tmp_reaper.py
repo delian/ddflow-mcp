@@ -64,7 +64,7 @@ def test_over_cap_with_unowned_usage_refuses_and_touches_no_live_run(lane):
     (d / "other" / "f").write_bytes(b"x" * 5000)  # not a run: counts, nothing may remove it
     with TR.active(repo, cfg, "me"), pytest.raises(TR.TmpError):
         TR.ensure_room_active(_rule())
-    assert live.exists()
+    assert live.exists() and (d / "other" / "f").exists()
 
 
 def test_merge_tree_exit_reaps_the_dead_runs_scratch(lane):
@@ -216,3 +216,10 @@ def test_a_kept_red_run_is_not_shed_when_the_live_allowance_already_makes_room(l
     with TR.active(repo, cfg, "me"):
         TR.ensure_room_active(_rule())
     assert live.exists() and red.exists()
+
+
+def test_a_file_guard_hit_is_over_even_when_an_error_was_also_seen(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        TR, "usage", lambda p, **kw: TR.Usage(bytes=1, files=9, truncated=True, error="EACCES")
+    )
+    assert TR.report(tmp_path / "proj", _cfg(1000), "me")["over"] is True
