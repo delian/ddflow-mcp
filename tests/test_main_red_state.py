@@ -812,15 +812,16 @@ def test_b38f45faabc_a_github_only_red_files_the_fix_task_that_may_merge(repo: P
     """With `hold`, a red nothing local filed would refuse every merge, its own repair too."""
     _init(repo)
     run_cli(repo, "task", "add", "T5", "--title", "t")
+    run_cli(repo, "config", "merge.when_main_red", "hold")
     _github_red(monkeypatch, repo)
     cfg = Config.load(repo)
     assert not _state(repo).bugs  # reading the state files nothing
     assert MW.current(repo, cfg, _state(repo)).state == MW.RED and not _state(repo).bugs
-    held = LM._main_red_gate(repo, cfg, _state(repo), "T5", None)
+    held = LM._main_red_gate(repo, cfg, _state(repo), "T5", None, None)
     (bug,) = _state(repo).bugs.values()
     assert bug.open and bug.fix_task and held is not None and bug.fix_task in held.reason
-    assert LM._main_red_gate(repo, cfg, _state(repo), bug.fix_task, None) is None
-    assert LM._main_red_gate(repo, cfg, _state(repo), "T5", None) is not None
+    assert LM._main_red_gate(repo, cfg, _state(repo), bug.fix_task, None, None) is None
+    assert LM._main_red_gate(repo, cfg, _state(repo), "T5", None, None) is not None
     assert len(_state(repo).bugs) == 1  # one bug while it is open
 
 
@@ -841,6 +842,7 @@ def test_b38f45faabc_a_github_only_red_files_its_fix_on_the_merge_target(repo: P
     _init(repo)
     _git(repo, "branch", "release/2.x")
     run_cli(repo, "task", "add", "T5", "--title", "t")
+    run_cli(repo, "config", "merge.when_main_red", "hold")
     _github_red(monkeypatch, repo)
     cfg = Config.load(repo)
 
@@ -883,10 +885,11 @@ def test_b38f45faabc_a_forge_tip_keeps_bug_ownership_on_the_base(repo: Path, mon
     _init(repo)
     head = _git(repo, "rev-parse", "HEAD")
     run_cli(repo, "task", "add", "T5", "--title", "t")
+    run_cli(repo, "config", "merge.when_main_red", "hold")
     _github_red(monkeypatch, repo)
     cfg = Config.load(repo)
     cfg.merge.when_main_red = "hold"
-    assert LM._main_red_gate(repo, cfg, _state(repo), "T5", None) is not None
+    assert LM._main_red_gate(repo, cfg, _state(repo), "T5", None, None) is not None
     (bug,) = _state(repo).bugs.values()
 
     held_fix, _ = RP.forge_merge_hold(
