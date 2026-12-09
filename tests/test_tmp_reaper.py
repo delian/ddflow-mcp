@@ -1,0 +1,129 @@
+"""B-control-lane-tmp-regrows-over-cap: scratch of a run that was killed or timed out is reaped
+(its owner pid is dead), the cap check reaps before it refuses, and `work tmp` says OVER CAP only
+when the measured size is past the cap."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import pytest
+
+from ddflow.config import Config
+from ddflow.services import ci as CI
+from ddflow.services import tmproot as TR
+from ddflow.services.ci import scratch as SC
+from ddflow.surfaces.declared import work as WORK
+
+DEAD_PID = 4194999  # above pid_max on Linux: never alive
+
+
+def _cfg(cap: int) -> Config:
+    cfg = Config()
+    cfg.tmp.max_bytes = cap
+    cfg.tmp.cache_in_project = False
+    return cfg
+
+
+def _run(base: Path, n: int, pid: int, size: int = 1000) -> Path:
+    d = base / f"pytest-{n}"
+    (d / "popen-gw0").mkdir(parents=True)
+    (d / "popen-gw0" / "f").write_bytes(b"x" * size)
+    (d / f".run-{pid}").write_text("")
+    return d
+
+
+def _rule() -> TR.ScratchRule:
+    return TR.ScratchRule(CI.SCRATCH_PREFIX, CI.owner_marker, lambda tree: None)
+
+
+@pytest.fixture
+def lane(tmp_path):
+    repo = tmp_path / "proj"
+    cfg = _cfg(500)
+    d = TR.lane_dir(repo, cfg, "me", create=True)
+    base = d / "pytest-of-user"
+    base.mkdir()
+    return repo, cfg, d, base
+
+
+def test_over_cap_with_only_dead_scratch_is_reaped_then_admitted(lane):
+    repo, cfg, _d, base = lane
+    dead = _run(base, 1, DEAD_PID)
+    with TR.active(repo, cfg, "me"):
+        TR.ensure_room_active(_rule())  # fails on the unfixed code: refused as over the cap
+    assert not dead.exists()
+
+
+def test_over_cap_with_live_usage_still_refuses_and_touches_nothing(lane):
+    repo, cfg, _d, base = lane
+    live = _run(base, 2, os.getpid())
+    with TR.active(repo, cfg, "me"), pytest.raises(TR.TmpError):
+        TR.ensure_room_active(_rule())
+    assert live.exists()
+
+
+def test_merge_tree_exit_reaps_the_dead_runs_scratch(lane):
+    repo, cfg, _d, base = lane
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x",
+        ],
+        check=True,
+    )
+    cfg.tmp.max_bytes = 10**9
+    dead = _run(base, 3, DEAD_PID)
+    live = _run(base, 4, os.getpid())
+    with TR.active(repo, cfg, "me"):
+        with SC.merge_tree(repo, "HEAD", "") as (tree, _why):
+            assert tree is not None
+            assert dead.exists()  # reaped when the run ends, not while it is going
+    assert not dead.exists() and live.exists()
+
+
+def test_report_says_over_only_when_the_size_is_past_the_cap(monkeypatch, tmp_path):
+    cfg = _cfg(10**9)
+    seen = {}
+
+    def fake_usage(path, **kw):
+        seen.update(kw)
+        return TR.Usage(bytes=1000, files=3, error="a listing changed while it was read")
+
+    monkeypatch.setattr(TR, "usage", fake_usage)
+    rep = TR.report(tmp_path / "proj", cfg, "me")
+    assert rep["over"] is False  # 1000 bytes is not past 1e9; fails on the unfixed code
+    assert rep["unmeasured"] and seen.get("tolerant") is True
+    monkeypatch.setattr(TR, "usage", lambda p, **kw: TR.Usage(bytes=2 * 10**9, files=3))
+    assert TR.report(tmp_path / "proj", cfg, "me")["over"] is True
+
+
+def test_the_label_names_an_unmeasurable_folder_not_over_cap():
+    base = {
+        "lane": "me",
+        "lane_dir": "/x",
+        "system": False,
+        "files": 1,
+        "bytes": 5,
+        "cap": 100,
+        "top": [],
+        "truncated": True,
+    }
+    unmeasured = NS(data={**base, "over": False, "unmeasured": "scan stopped"})
+    text = WORK._tmp_text(unmeasured, {})
+    assert "OVER CAP" not in text and "NOT MEASURED" in text
+    over = NS(data={**base, "over": True, "unmeasured": ""})
+    assert "OVER CAP" in WORK._tmp_text(over, {})

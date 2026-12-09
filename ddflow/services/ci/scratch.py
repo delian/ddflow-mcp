@@ -161,8 +161,34 @@ def _regen_after_merge(tree: Path) -> None:
         )
 
 
+def _scratch_rule() -> TR.ScratchRule:
+    """How the lane reaper recognises and judges a ci scratch tree (late import: the cleanup
+    package imports this one)."""
+    from ..cleanup.plan import _owner_alive
+
+    return TR.ScratchRule(SCRATCH_PREFIX, owner_marker, _owner_alive)
+
+
 @contextmanager
 def merge_tree(
+    repo: Path,
+    ref: str,
+    base: str,
+    pins: Callable[[], Iterable[str]] | None = None,
+    deadline_s: float | None = None,
+) -> Iterator[tuple[Path | None, str]]:
+    """`_merge_tree`, and whatever way it ends (verdict, failure, timeout of the checks inside)
+    the lane's scratch no live process owns is reaped: a killed or timed-out test run leaves its
+    pytest directory behind (B-control-lane-tmp-regrows-over-cap)."""
+    try:
+        with _merge_tree(repo, ref, base, pins, deadline_s) as got:
+            yield got
+    finally:
+        TR.reap_dead_active(_scratch_rule())
+
+
+@contextmanager
+def _merge_tree(
     repo: Path,
     ref: str,
     base: str,
@@ -186,7 +212,9 @@ def merge_tree(
     # `left()` from this same cutoff, so the total is bounded by the caller's deadline.
     cutoff = CLOCK.monotonic() + deadline_s if deadline_s is not None else None
     try:
-        TR.ensure_room_active()  # the lane's temp folder is bounded ([tmp].max_bytes); its cost is
+        TR.ensure_room_active(
+            _scratch_rule()
+        )  # the lane's temp folder is bounded ([tmp].max_bytes); its cost is
     except TR.TmpError as e:  # inside the deadline above, which every git call below draws on
         yield None, Failure(str(e), CANNOT_MERGE)
         return
