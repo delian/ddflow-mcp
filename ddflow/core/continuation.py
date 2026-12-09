@@ -82,7 +82,7 @@ def off_hint(inp: Inputs) -> str:
         f"`{inp.off_phrase}` as a whole prompt to stop this for the session, or run `ddflow "
         f"config continuation.mode off --local` for the project. If you must not continue "
         f"(the operator said not to implement), record why with `{_ddflow(inp)} session decline "
-        f'"<why>"`: offers of new work stop until the operator speaks again (an item you hold '
+        f'"<why>"`: offers of new work stop until the operator speaks again or you claim an item (an item you hold '
         f"is still continued: pause it with a note).)"
     )
 
@@ -189,8 +189,8 @@ def decide(inp: Inputs) -> Decision:
     if not inp.held and inp.declined:
         return Decision(
             STOP,
-            f"this agent declined to continue ({inp.declined}); the operator's next prompt "
-            f"lifts it",
+            f"this agent declined to continue ({inp.declined}); the operator's next prompt or "
+            f"this agent's next claim lifts it",
         )
     text = f"{prompt} {off_hint(inp)}"
     offered = "" if inp.held else inp.ready[0]
