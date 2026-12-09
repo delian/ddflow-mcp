@@ -72,14 +72,25 @@ def _worst_unavailable(ctx: Context) -> float | None:
     return max(present) if present else None
 
 
-def _live_holds(ctx: Context) -> int:
-    """Live lanes still holding a lease at report time: an open lease is one the fold did
-    not close (its end is the read time). A held item nobody finished is waste, not
-    progress; the facts proxy for a stuck lane."""
-    now = ctx.now
-    return len(
-        {lease.holder for lease in ctx.facts.leases if lease.end is None or lease.end >= now}
-    )
+def _stuck_holders(ctx: Context) -> int | None:
+    """Live lease holders quiet for the coordinator's idle interval."""
+    idle_s = ctx.cfg.lanes.idle_s
+    if idle_s <= 0:
+        return None  # [lanes].idle_s = 0 flags no idle lane: the SLI has no data, not a zero
+    state = ctx.facts.state
+    if state is None:
+        return None
+
+    last_activity: dict[str, float] = {}
+    for lease in state.active_leases(ctx.now, ctx.cfg.lease.grace_s).values():
+        event_times = ctx.facts.agents.get(lease.holder)
+        last_activity[lease.holder] = max(
+            last_activity.get(lease.holder, 0.0),
+            lease.acquired_at,
+            lease.renewed_at,
+            *(event_times or (0.0,)),
+        )
+    return sum(ctx.now - last >= idle_s for last in last_activity.values())
 
 
 def _events_per_item(ctx: Context, minimum: int) -> float | None:
@@ -145,7 +156,7 @@ def assess(ctx: Context) -> dict:
     queue = _p90(queue_waits(ctx), minimum)
     unavailable = _worst_unavailable(ctx)
     red = _red_main(ctx, minimum)
-    held = _live_holds(ctx)
+    stuck = _stuck_holders(ctx)
     growth = _events_per_item(ctx, minimum)
     signal = _review_signal(ctx, minimum)
 
@@ -197,12 +208,12 @@ def assess(ctx: Context) -> dict:
         },
         {
             "name": "stuck_lanes",
-            "value": held,
+            "value": stuck,
             "target": s.target_stuck_lanes,
             "unit": "",
-            "breached": _breach(held, s.target_stuck_lanes),
+            "breached": _breach(stuck, s.target_stuck_lanes),
             "burn": False,
-            "note": "live held lanes",
+            "note": "live lease holders quiet for at least [lanes].idle_s",
         },
         {
             "name": "log_events_per_item",
