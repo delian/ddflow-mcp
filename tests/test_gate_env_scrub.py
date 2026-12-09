@@ -503,9 +503,7 @@ def test_b_gate_scrub_author_family_default_child_scrubs_parent_family(tmp_path,
 
     cfg_gate = Config()
     cfg_gate.gates.keep_env = ["DDFLOW_AGENT_FAMILY"]
-    outcome, ev = G.run_command_gate(
-        G.GateDef(id="t", command=show_family), tmp_path, cfg=cfg_gate
-    )
+    outcome, ev = G.run_command_gate(G.GateDef(id="t", command=show_family), tmp_path, cfg=cfg_gate)
     assert outcome == "passed", ev
     assert "[anthropic]" in ev["tail"], ev
 
@@ -520,4 +518,3 @@ def test_b_gate_scrub_author_family_ci_scrubs_and_honors_keep_env(repo, monkeypa
     assert "[unset]" in CI.run(repo, cfg, base="HEAD", command=show_family).output_tail
     cfg.ci.keep_env = ["DDFLOW_AGENT_FAMILY"]
     assert "[anthropic]" in CI.run(repo, cfg, base="HEAD", command=show_family).output_tail
-
