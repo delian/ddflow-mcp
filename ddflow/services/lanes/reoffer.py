@@ -18,7 +18,7 @@ ANSWER = (
     "for your claimed item (ddflow sync, commit, gates, merge, complete) is pre-authorised. "
     "Never end your turn to ask. Anything outside that (a push, another repo, a destructive "
     "act, a choice only a person can make) is not authorised: ask with ddflow approvals ask, "
-    "then ddflow wait --timeout 900 at most three times; if still unanswered, record the exact "
+    "then ddflow wait --timeout 300 at most three times (the one place a long wait is allowed); if still unanswered, record the exact "
     "pending decision (ddflow session note) and end. Continue the item now."
 )
 
@@ -27,17 +27,17 @@ _ASKS = re.compile(
     r"please\s+(?:confirm|approve|let me know|advise|clarify)"
     r"|\b(?:shall|should|may|can|could)\s+(?:i|we)\b[^.?!]*\?"
     r"|\b(?:do you|would you)\s+(?:want|like|wish)\b"
-    r"|\b(?:before i proceed|wait(?:ing)? for your (?:confirmation|approval)|awaiting (?:your )?(?:confirmation|approval)|confirm (?:this|that|whether))\b"
+    r"|\b(?:before i proceed|wait(?:ing)? for your (?:confirmation|approval)|awaiting (?:your )?(?:confirmation|approval)|(?<!i )(?<!we )confirm (?:this|that|whether))\b"
     r"|let me know (?:if|whether|how)"
-    r"|\b(?:need|require)s?\s+(?:your\s+)?(?:confirmation|approval|permission|authori[sz]ation)\b"
-    r"|\b(?:confirmation|approval|permission|authori[sz]ation)\s+(?:is\s+)?(?:required|needed)\b"
+    r"|(?<!not )(?<!n't )(?<!no )\b(?:need|require)s?\s+(?:your\s+)?(?:confirmation|approval|permission|authori[sz]ation)\b"
+    r"|(?<!no )(?<!not )\b(?:confirmation|approval|permission|authori[sz]ation)\s+(?:is\s+)?(?:required|needed)\b"
     r"|\?\s*$",
     re.IGNORECASE,
 )
 
 
 #: How much of the closing prose is read: a past mention earlier in a report is not an ask.
-_TAIL = 600
+_TAIL = 2000
 
 
 def asks_confirmation(text: str) -> bool:

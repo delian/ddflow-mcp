@@ -92,7 +92,7 @@ def test_supervisor_resumes_with_the_answer(monkeypatch, tmp_path):
 def test_late_and_past_mentions_and_other_phrasings():
     assert RO.asks_confirmation("I need your approval before I can continue.")
     assert RO.asks_confirmation("Your confirmation is required before I can run ddflow sync.")
-    old = "I asked the operator to please confirm the merge earlier; they approved it. " + "All gates pass. " * 60
+    old = "I asked the operator to please confirm the merge earlier; they approved it. " + "All gates pass. " * 200
     assert not RO.asks_confirmation(old)
 
 
@@ -103,7 +103,7 @@ def test_spent_budget_leaves_a_visible_ask(monkeypatch, tmp_path):
     monkeypatch.setattr(REG, "update", lambda repo, lane, **kw: seen.update(kw))
     SS._reoffer(tmp_path, "l", NS(resumes=2, holder="h"), {"class": EN.UNFINISHED},
                 [_ev("settled", text=ASKED)], 2)
-    assert "asked for confirmation" in seen["detail"]
+    assert "asked for confirmation" in seen["detail"] and "stale base" in seen["detail"]
 
 
 def test_a_refused_resume_leaves_the_ask_visible(monkeypatch, tmp_path):
@@ -120,4 +120,13 @@ def test_a_refused_resume_leaves_the_ask_visible(monkeypatch, tmp_path):
 
 def test_waiting_for_your_confirmation_and_a_long_tail():
     assert RO.asks_confirmation("I'll wait for your confirmation before running ddflow sync.")
-    assert RO.asks_confirmation(ASKED + " The worktree is clean. " * 12)
+    assert RO.asks_confirmation(ASKED + " The worktree is clean. " * 40)
+    assert RO.asks_confirmation("I need your approval before I can continue.\n\n" + "x" * 700)
+
+
+def test_negations_and_statements_are_not_asks():
+    for t in ("I do not need your approval; the work is complete.",
+              "No confirmation is required; all gates pass.",
+              "I confirm that the base is stale. Stopping with gate g2 red.",
+              "I did not require your approval for the sync. Stopping."):
+        assert not RO.asks_confirmation(t), t
