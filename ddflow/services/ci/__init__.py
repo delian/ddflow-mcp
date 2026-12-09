@@ -48,6 +48,10 @@ _SUBMODULE_OF = {
     "_stage_list": "precommit",
     "resolve_command": "precommit",
     "tripwire_ids": "precommit",
+    "with_slow_tier": "precommit",
+    # remote
+    "REMOTE_CHECK": "remote",
+    "remote_result": "remote",
     # shell
     "_escaped": "shell",
     "_leading_skip": "shell",

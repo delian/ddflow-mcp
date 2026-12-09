@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/ci/remote.py:_LIMIT" = 'resource-safety bound on one read-only GitHub workflow-list response (r-bounded-everything); the item specifies a fixed 50-run evidence window, not a workload setting'
