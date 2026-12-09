@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -164,7 +165,7 @@ def triage_counts(it, gate: str) -> dict[str, int] | None:
 
 def _passed_over_carried(rec) -> bool:
     """A recorded PASS whose findings were carried from an earlier round (hand record)."""
-    return rec.outcome == "passed" and bool((rec.evidence or {}).get("findings_carried"))
+    return bool(rec and rec.outcome == "passed" and (rec.evidence or {}).get("findings_carried"))
 
 
 def untriaged_note(it, gate: str) -> str:
@@ -309,9 +310,7 @@ def _answered_failed_reviews(it, gates: list[str], defs, unresolved) -> dict[str
             if not c or any((c["untriaged"], c["confirmed"], c["refuted"] != c["findings"])):
                 continue
         gd = (defs or {}).get(g)
-        if gd is not None and not gd.reviewer:
-            continue  # a command gate: a failure is a failure, never an answered one
-        if unresolved(it, g):
+        if (gd is not None and not gd.reviewer) or unresolved(it, g):
             continue
         out[g] = ANSWERED_REVIEW_NOTE
     return out
@@ -347,12 +346,12 @@ def _stale_mark(notes: Sequence[StaleNote] | None) -> dict[str, str]:
 def _settled(
     state, it, gates: list[str], required, na, answered: dict[str, str], cfg
 ) -> dict[str, bool]:
-    """gate -> nothing left to do: not applicable, an answered review failure, a pass (or a
-    skip when not required), or a partial a person/measurement accepted."""
+    """Treat measured advisory partials as settled while keeping their partial outcome."""
     return {
         g: g in na
         or g in answered
         or it.gate_satisfied(g, g in required)
+        or (g not in required and not GA.refusal(it, g))
         or GA.accepted(state, it, g, cfg).ok
         for g in gates
     }
@@ -391,8 +390,11 @@ def status(
     rows = [(g, it.gate_outcome(g)) for g in gates]
     from .failed_review import _filing_ids, _held_confirmed, unresolved_review_failure  # a cycle
 
-    answered = _answered_failed_reviews(it, gates, defs, unresolved_review_failure)
-    held = _held_confirmed(it, rows, _filing_ids(state), is_triageable, defs)
+    known = _filing_ids(state)
+    answered = _answered_failed_reviews(
+        it, gates, defs, functools.partial(unresolved_review_failure, known=known)
+    )
+    held = _held_confirmed(it, rows, known, is_triageable, defs)
     settled = _settled(state, it, gates, required, na, answered, cfg)
     done = [g for g in gates if settled[g] and g not in na]
     blocked = [g for g in _with_outcome(rows, "failed") if g not in answered]

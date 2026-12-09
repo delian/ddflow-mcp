@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import pytest
 
-from ddflow.config import FAMILY_HINTS, Config, family_for, router_set
+from ddflow.config import Config, family_for, router_set
+from ddflow.config_sections.agent import FAMILY_HINTS
 from ddflow.services.gates.reviewers import review_tier
 
 

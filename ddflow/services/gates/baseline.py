@@ -40,6 +40,12 @@ SIG_AT = 2
 #: marker (B60e9e09308: re-measure the legacy, never a genuine whole 240-char reason).
 SIG_WHOLE_AT = 3
 SIG_WHOLE = "whole"
+#: The same slot, stamped by code that also tried to read the base's whole detail lines
+#: (`failure_sig`): an entry holding a one-line cut text that carries it was measured with details
+#: and the base could not supply them (too many offenders, a format with none), so a branch built
+#: from detail lines must not re-measure it on every run (B199ddfcd37). An entry without it was
+#: measured before details existed and is re-measured once.
+SIG_DETAILED = "whole+details"
 
 
 def _path(repo: Path, sha: str, command: str = "") -> Path:
@@ -87,15 +93,17 @@ def cache_signatures(
 
 def cache_snapshot(
     repo: Path, sha: str, ttl_s: int, now: float | None = None, command: str = ""
-) -> tuple[dict[str, bool], dict[str, str], dict[str, bool]]:
+) -> tuple[dict[str, bool], dict[str, str], dict[str, str]]:
     """``(known, sigs, whole)`` from ONE cache read, so the three never disagree when a concurrent
     ``cache_store`` rewrites the file between separate calls (B60e9e09308). ``known``: id ->
-    failed on the base; ``sigs``: id -> whole failure text; ``whole``: id -> True for a text kept
-    WHOLE."""
+    failed on the base; ``sigs``: id -> whole failure text; ``whole``: id -> the marker (truthy:
+    `SIG_WHOLE`, or `SIG_DETAILED` once details were tried) of a text kept WHOLE."""
     entries = _entries(repo, sha, ttl_s, now, command)
     known = {k: bool(v[0]) for k, v in entries.items()}
     sigs = {k: str(v[SIG_AT]) for k, v in entries.items() if len(v) > SIG_AT and v[SIG_AT]}
-    whole = {k: True for k, v in entries.items() if len(v) > SIG_WHOLE_AT and v[SIG_WHOLE_AT]}
+    whole = {
+        k: v[SIG_WHOLE_AT] for k, v in entries.items() if len(v) > SIG_WHOLE_AT and v[SIG_WHOLE_AT]
+    }
     return known, sigs, whole
 
 
@@ -143,7 +151,7 @@ def cache_store(
             # The WHOLE marker is stamped on the text FULLY (only an entry WITHOUT it can still
             # be the legacy cut-to-LINE_CHARS shape): it is what tells "kept whole" apart from
             # "cut" when the whole text happens to be exactly LINE_CHARS long (B60e9e09308).
-            merged[i] = [f, now, sig, SIG_WHOLE if sig else ""]
+            merged[i] = [f, now, sig, SIG_DETAILED if sig else ""]
         path.parent.mkdir(parents=True, exist_ok=True)
         fsio.ensure_ignored_dir(path.parent)
         atomic_write(path, json.dumps({"sha": sha, "ids": merged}))

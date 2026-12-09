@@ -13,6 +13,7 @@ from ...adapters.proc import current_pid
 from ...config import Config
 from ...infra import fsio
 from .. import durations as DU
+from .. import suitelock as SL
 from .. import workers as WK
 from ..cmdrunner import CommandRunner, Declared
 from ..flakes import failed_tests
@@ -242,16 +243,17 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
         cmd_ = _with_workers(raw, cfg, used, label, holding_suite=holding_suite)
         before += f"\n$ {cmd_}\n"
         left = max(min(budget, 60), budget - int(spent))  # what is left, 60 s at least
-        p = CommandRunner().run(
-            Declared(cmd_, "the pre-commit `tests` hook"),
-            cwd=tree,
-            env={**stage_env(cfg), **(env_extra or {}), **watch_env(left), **DU.stage_env()},
-            timeout_s=left,
-            check_installed=True,  # a missing runner is unavailable, not a failed test
-            on_tick=on_tick,
-            tick_s=tick_s,
-            suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).next_unit(),
-        )
+        with nullcontext() if holding_suite else SL.test_activity():
+            p = CommandRunner().run(
+                Declared(cmd_, "the pre-commit `tests` hook"),
+                cwd=tree,
+                env={**stage_env(cfg), **(env_extra or {}), **watch_env(left), **DU.stage_env()},
+                timeout_s=left,
+                check_installed=True,  # a missing runner is unavailable, not a failed test
+                on_tick=on_tick,
+                tick_s=tick_s,
+                suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).next_unit(),
+            )
         spent += p.elapsed_s
         scope.ok[label] = p.ran and p.code == 0
         if not p.ran or _killed(p):  # killed by a signal: not a verdict (B512a5d7f35)

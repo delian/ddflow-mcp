@@ -9,6 +9,8 @@ Before: the recovery scan measured every expired lease with its own `git status`
 from __future__ import annotations
 
 import os
+import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -73,15 +75,54 @@ class _Spawns:
         monkeypatch.setattr(subprocess, "Popen", CountingPopen)
 
 
+_OID = re.compile(r"\b[0-9a-f]{40}(?:[0-9a-f]{24})?\b")
+
+
+def _command_form(argv) -> str:
+    """One subprocess as a command form: the ``-C <repo>`` prefix and any commit object id
+    (random per fixture) are dropped or masked, so the form is stable across fixtures."""
+    a = [str(x) for x in argv]
+    if len(a) > 2 and a[1] == "-C":
+        a = [a[0], *a[3:]]
+    return _OID.sub("<oid>", shlex.join(a))
+
+
+def spawn_signature(argv_list) -> str:
+    """The primary diagnostic: the count and the sorted command forms with their counts.
+    It changes when a real extra subprocess appears, not when object ids differ."""
+    forms: dict[str, int] = {}
+    for a in argv_list:
+        f = _command_form(a)
+        forms[f] = forms.get(f, 0) + 1
+    return f"{len(argv_list)} subprocesses: " + "; ".join(
+        f"{n}x {f}" for f, n in sorted(forms.items())
+    )
+
+
+def test_spawn_signature_ignores_object_ids_but_not_real_differences():
+    def fixture(oid: str, extra: bool = False):
+        a = [["git", "-C", "/r/" + oid[:8], "merge-base", oid, "main"] for _ in range(2)]
+        a.append(["git", "-C", "/r/x", "rev-parse", "HEAD"])
+        if extra:
+            a.append(["git", "-C", "/r/x", "symbolic-ref", "HEAD"])
+        return a
+
+    one, two = fixture("a" * 40), fixture("b1c2d3e4" * 5)
+    assert spawn_signature(one) == spawn_signature(two)
+    assert spawn_signature(one) != spawn_signature(fixture("a" * 40, extra=True))
+    assert "a" * 40 not in spawn_signature(one)
+    # argument boundaries are part of the command form
+    assert spawn_signature([["git", "log", "a b"]]) != spawn_signature([["git", "log", "a", "b"]])
+    # a short hex-looking argument is a command difference, not an object id
+    assert spawn_signature([["git", "x", "deadbee"]]) != spawn_signature([["git", "x", "cafebab"]])
+
+
 def test_status_with_126_stale_leases_spawns_few_processes(repo, monkeypatch):
     _seed_stale(repo)
     spawns = _Spawns(monkeypatch)
     out = RP.status(repo, agent="reader")
     assert out.exit == 0, out.reason
-    assert len(spawns.argv) <= MAX_SPAWNS, (
-        f"{len(spawns.argv)} subprocesses for {STALE} stale leases: {sorted({' '.join(a[3:5]) if a[0] == 'git' else a[0] for a in spawns.argv})} "
-        + str([" ".join(a[3:] if a[1] == "-C" else a) for a in spawns.argv])
-    )
+    assert len(spawns.argv) <= MAX_SPAWNS, f"{STALE} stale leases: {spawn_signature(spawns.argv)}"
 
 
 def test_brief_sweeps_finished_worktrees_at_most_once_per_interval(repo, monkeypatch):
@@ -246,3 +287,26 @@ def test_a_tree_named_through_a_symlink_or_a_loop_gets_an_honest_head(repo, tmp_
     assert facts.head(tmp_path / "alias") == _git(repo, "rev-parse", "HEAD")
     assert facts.head(tmp_path / "a") == ""
     assert facts.ahead(tmp_path / "a", "main") == -1
+
+
+def test_main_state_resolves_the_default_branch_once(repo, monkeypatch):
+    """`status` calls `mainwatch.current` once; target and bug scope share one resolution."""
+    from ddflow.config import Config
+    from ddflow.services import mainwatch as MW
+
+    run_cli(repo, "init")
+    cfg = Config.load(repo)
+    cfg.worktree.base_ref = ""
+    calls: list[str] = []
+    real = MW.W.default_branch
+
+    def counted(root):
+        calls.append(str(root))
+        return real(root)
+
+    monkeypatch.setattr(MW.W, "default_branch", counted)
+    state = MW.current(
+        repo, cfg, __import__("ddflow.core.model", fromlist=["fold"]).fold([], strict=False)
+    )
+    assert len(calls) == 1
+    assert state.branch == real(repo)

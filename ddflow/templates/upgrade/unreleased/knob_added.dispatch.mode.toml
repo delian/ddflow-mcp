@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.mode"
+new = '"propose"'
+why = "Whether dispatch only proposes or may launch lanes (operator-only; launch needs the local layer)."
+impact = "additive"

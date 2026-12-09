@@ -12,21 +12,28 @@ from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
 
+from ..adapters import proc as PROC
+from ..adapters import procscan as PS
 from ..core import outcome as O
+from ..infra import worktree as W
 from ..services import approval as AP
 from ..services import coordinator_view as CV
 from ..services import fleet as FR
 from ..services import flowstate as FL
+from ..services import harnessreg as HR
 from ..services import lanes as LN
 from ..services import suitelock as SL
 from ..services.approvals import consume as CN
 from ..services.gates import running
 from ..services.lanes import auth as AU
 from ..services.lanes import ended as EN
+from ..services.lanes import external as EXT
 from ..services.lanes import launch_template as T
 from ..services.lanes import lead as LD
+from ..services.lanes import registry as LREG
 from ..services.lanes.redraw import watch as _watch
 from ..services.swarm import lanehooks as LH
+from ..services.swarm import projectplugin as PP
 from ._base import _load
 from .fleet import fleet_view
 from .lanes_directive import brief_section, lane_directive
@@ -37,6 +44,7 @@ from .lanes_pty import lanes_pty
 from .lifecycle.planning import plan_for
 from .reporting.waitcycles import wait_moves, wait_report
 from .resume_lanes import resume_plan
+from .setup import hooks_plugin as HP
 
 #: Every view `lanes()` answers (the declared surface lists all but `lease`, an internal one).
 VIEWS = (
@@ -146,6 +154,8 @@ def lane_template_approve(
         return O.failed("lanes", "a template name is required: `ddflow lanes approve <name>`")
     if name.startswith((AU.GRANT_NAME, AU.REVOKE_NAME)):
         return _login_consent(name, cfg, log, agent, approval, note)
+    if name.startswith((PP.GRANT_NAME, PP.REVOKE_NAME)):
+        return _plugin_consent(name, cfg, log, agent, approval, note, mod=PP, what="project")
     if name.startswith((LH.GRANT_NAME, LH.REVOKE_NAME)):
         return _plugin_consent(name, cfg, log, agent, approval, note)
     templates, _notes = T.load(Path(repo) / cfg.swarm.launch_templates_file)
@@ -214,25 +224,41 @@ def _login_consent(
     )
 
 
-def _plugin_consent(
-    name: str, cfg, log, agent: str, approval: str = "", note: str = ""
-) -> O.Outcome:
-    """Consent to (or withdraw) the exact lane hook plugin bytes for one harness.
+def _project_data(harness: str, cfg) -> str:
+    """The rendered data of the project plugin for the consent preview; "" for a harness with no
+    plugin (the canonical request then refuses it by name)."""
+    h = HR.get(harness)
+    if h is None or h.hooks is None or h.hooks.style != "plugin":
+        return ""
+    try:
+        return HP.consent_data(h, cfg)
+    except ValueError:  # a descriptor the plugin cannot be rendered from: no data to show
+        return ""
 
-    CLI and MCP reach this same path through ``lanes approve``. The canonical request carries
-    the authoritative ``lanehooks.consent_diff`` preview, file/version metadata and digest;
+
+def _plugin_consent(
+    name: str, cfg, log, agent: str, approval: str = "", note: str = "", *, mod=LH, what="lane"
+) -> O.Outcome:
+    """Consent to (or withdraw) the exact hook plugin bytes for one harness.
+
+    ``mod`` picks the plugin (``lanehooks``: the lane's private plugin; ``projectplugin``: the
+    project plugin). CLI and MCP reach this same path through ``lanes approve``. The canonical
+    request carries ``mod.consent_diff``, the authoritative preview, with file/version metadata and digest;
     ``_stamp`` validates every agent-presented approval id against that current state.
     """
-    revoking = name.startswith(LH.REVOKE_NAME)
-    harness = name[len(LH.REVOKE_NAME if revoking else LH.GRANT_NAME) :]
+    revoking = name.startswith(mod.REVOKE_NAME)
+    harness = name[len(mod.REVOKE_NAME if revoking else mod.GRANT_NAME) :]
     if not harness:
-        prefix = LH.REVOKE_NAME if revoking else LH.GRANT_NAME
+        prefix = mod.REVOKE_NAME if revoking else mod.GRANT_NAME
         return O.failed("lanes", f"name the harness: `ddflow lanes approve {prefix}<harness>`")
+    data = "" if revoking or mod is not PP else _project_data(harness, cfg)
     try:
         proxy = _stamp(
             log,
             cfg,
-            lambda who: LH.canon(who, harness, revoking=revoking),
+            lambda who: mod.canon(
+                who, harness, revoking=revoking, **({"data": data} if data else {})
+            ),
             agent,
             approval,
             note,
@@ -240,13 +266,18 @@ def _plugin_consent(
         if isinstance(proxy, O.Outcome):
             return proxy
         if revoking:
-            granted = LH.revoke(log, harness, requested_agent=agent, proxy=proxy, note=note)
+            granted = mod.revoke(log, harness, requested_agent=agent, proxy=proxy, note=note)
         else:
-            granted = LH.grant(log, harness, requested_agent=agent, proxy=proxy, note=note)
+            granted = mod.grant(log, harness, requested_agent=agent, proxy=proxy, note=note)
     except AP.ApprovalRefused as exc:
         return O.refused("lanes.approve", str(exc) + PERSON)
     action = "revoked" if revoking else "approved"
-    preview = "" if revoking else "\n\nApproved plugin diff:\n" + LH.consent_diff()
+    preview = (
+        ""
+        if revoking
+        else "\n\nApproved plugin diff:\n"
+        + (mod.consent_diff(data) if data else mod.consent_diff())
+    )
     return O.ok(
         "lanes.approve",
         name=name,
@@ -254,7 +285,7 @@ def _plugin_consent(
         digest=granted.digest,
         approved_by=granted.actor.user,
         text=(
-            f"{harness} lane hook plugin {action} at digest {granted.digest} by "
+            f"{harness} {what} hook plugin {action} at digest {granted.digest} by "
             f"{granted.actor.user}{preview}"
         ),
     )
@@ -270,6 +301,59 @@ def _coordinator(data: dict, ledger, st, cfg, at: float, offer, item: str, view:
     if view == "lease":
         data["holders"] = cv["holders"]
     return O.ok("lanes", **data)
+
+
+def _add_external(
+    data: dict, repo: Path, cfg, st, at: float, table: PS.ProcTable = PS.DEFAULT
+) -> bool:
+    """Put the external rows in the answer and their section in its text; whether there are any.
+    ``external_note`` says, with the next step, when the host cannot be scanned (a structured
+    answer for a remote or container server: the local agent runs the listing itself)."""
+    ext = external_rows(repo, cfg, st, at, table)
+    data["external"] = [r.as_dict() for r in ext]
+    data["external_note"] = ""
+    if ext:
+        data["text"] = "\n".join(x for x in (data["text"], EXT.render(ext)) if x)
+    elif cfg.lanes.show_external and not table.available():
+        data["external_note"] = EXT.UNAVAILABLE
+        data["text"] = "\n".join(x for x in (data["text"], "EXTERNAL: " + EXT.UNAVAILABLE) if x)
+    return bool(ext)
+
+
+def external_rows(repo: Path, cfg, st, at: float, table: PS.ProcTable = PS.DEFAULT) -> list:
+    """User-run sessions of known harnesses (HYB-co-visibility): read-only, found in the
+    ``table`` snapshot, with the item of the live lease whose worktree holds their directory.
+    Off with ``[lanes] show_external = false``; live ddflow lanes (registered pids) are never
+    listed."""
+    if not cfg.lanes.show_external or not table.available():
+        return []
+    names = {
+        h: tuple(d.detect.process_names)
+        for h in HR.ids()
+        if (d := HR.get(h)) is not None and getattr(d, "detect", None) is not None
+    }
+    lane_pids = [
+        pid
+        for e in LREG.all_entries(repo)
+        if LREG.live(e, at)  # an ended entry's pid may belong to anyone now
+        for pid in (e.lane_pid, e.supervisor_pid)
+        if pid > 0
+    ]
+    rows = EXT.scan(
+        names,
+        table.snapshot(),
+        own_pid=PROC.current_pid(),
+        own_uid=table.own_uid(),
+        skip_pids=lane_pids,
+        runners=tuple(cfg.lanes.external_runners),
+        limit=int(cfg.lanes.external_max_rows),
+    )
+    leases = [
+        (iid, str(W.load_path(repo, lz.worktree)), lz.holder)
+        for iid, lz in st.active_leases(at, cfg.lease.grace_s).items()
+        if lz.worktree
+    ]
+    return EXT.attach_items(rows, leases)
 
 
 def _live_run(repo: Path):
@@ -385,6 +469,8 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
         "view": view,
         "now": at,
         "lanes": [ln.as_dict(at) for ln in ledger],
+        "external": [],
+        "external_note": "",
         "gone": 0,
         "more": 0,
         "lane": "",
@@ -401,6 +487,12 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
         "owner": {},
         "log": {},
         "parked": [],
+        "controller": None,
+        "handle": None,
+        "chain": None,
+        "cursor": None,
+        "next_item": None,
+        "foreign_ids": None,
     }
     parked = park_outcome(
         Path(repo), view, lane, (reason, restore), data, (log, cfg, st, at, agent)
@@ -428,8 +520,10 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     data["lanes"] = [ln.as_dict(at) for ln in roster.shown]
     data.update(roster.counts())
     data["text"] = LN.render_ledger(roster.shown, at, roster.footer)
-    if not roster.shown:
-        return O.nothing("lanes", "no lanes active in the window", **data)
+    has_external = _add_external(data, Path(repo), cfg, st, at)
+    if not roster.shown:  # exit 2 is about lanes; the external sessions ride along in the data
+        more = f"; {len(data['external'])} user-run session(s) listed as external" * has_external
+        return O.nothing("lanes", f"no lanes active in the window{more}", **data)
     return O.ok("lanes", **data)
 
 
