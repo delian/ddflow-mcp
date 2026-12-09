@@ -24,7 +24,7 @@ from ...services.cleanup import removed_with_live_lease
 from ...services.leaseclock import localize
 from ...views.markdown import may_hold_work, split_harness
 from .. import resume_lanes as RL
-from .._base import _load, events_of
+from .._base import _load, events_or_read
 from ..lifecycle.planning import plan_for
 from .waitcycles import health_lines, wait_findings, wait_report, wait_rows
 
@@ -105,11 +105,11 @@ STATUS_LIST_LIMIT = 25
 BY_TAG_TOP_BLOCKERS = 5
 
 
-def _health(log, st, cfg, repo, cycles, rec, p) -> list[str]:
+def _health(log, st, cfg, repo, cycles, rec, p, events=None) -> list[str]:
     """The Health lines: the lanes' findings, then one line when lanes can be resumed
     (RS-session-start-resume)."""
-    lines = health_lines(log, st, cfg, repo, cycles, recoveries=rec)
-    resumable = RL.status_line(repo, log, cfg, st, p, rec)
+    lines = health_lines(log, st, cfg, repo, cycles, recoveries=rec, events=events)
+    resumable = RL.status_line(repo, log, cfg, st, p, rec, events=events)
     return [*lines, resumable] if resumable else lines
 
 
@@ -138,7 +138,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
     log, cfg, st = _load(repo, agent)
     # The events `_load` folded, not a second read of the log: an append by another agent since
     # would make this read newer than `st` and fold the whole log again for nothing.
-    events = events_of(st) or log.read_all()
+    events = events_or_read(log, st)
     if st.event_count != len(events):  # a State not folded from these events
         st = localize(fold(events, strict=False), log, time.time())
     tracked = PR.work(events, st)
@@ -229,7 +229,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
         ]
     cycles, alarms = wait_report(log, st, cfg, events)
     data.update(wait_rows(cycles, alarms))  # the structured form of the lines under Health
-    health = _health(log, st, cfg, repo, cycles, rec, p)
+    health = _health(log, st, cfg, repo, cycles, rec, p, events=events)
     if health:
         data["health"] = health  # stalled / locked / runaway lanes (`ddflow health`)
     if taken:
@@ -261,6 +261,7 @@ def status(repo: Path, *, agent: str = "", full: bool = False, by_tag: str = "")
                 "verb": r["verb"],
                 "agent": r["requested_by"],
                 "digest": r["digest"],
+                "expires_at": r.get("expires_at", ""),
                 "answer": V.answer_form(r),
             }
             for r in approvals

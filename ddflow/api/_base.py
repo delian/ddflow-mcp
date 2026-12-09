@@ -23,8 +23,9 @@ from ..services.choices import overlay
 from ..services.leaseclock import localize
 
 #: The loads made inside one `load_scope`, by (project, agent); None outside any scope.
-_SCOPE: ContextVar[dict[tuple[str, str], tuple[EventLog, Config, State]] | None] = ContextVar(
-    "ddflow_load_scope", default=None
+#: The fourth tuple element is the shard signature that State was folded from.
+_SCOPE: ContextVar[dict[tuple[str, str], tuple[EventLog, Config, State, tuple | None]] | None] = (
+    ContextVar("ddflow_load_scope", default=None)
 )
 
 
@@ -77,7 +78,7 @@ def _following(scope: dict):
 
     def hook(log, ev, _start, _end) -> None:
         root = str(Path(log.root).resolve())
-        for key, (_log, _cfg, st) in list(scope.items()):
+        for key, (_log, _cfg, st, _sig) in list(scope.items()):
             if key[0] != root:
                 continue
             _FOLDED_FROM.pop(id(st), None)  # the events it was folded from are now stale
@@ -102,12 +103,16 @@ def _following(scope: dict):
 #: again: an append by another agent in between made a second read newer than the fold, which
 #: the command then folded AGAIN (the whole log, ~1 s of a 216k-event brief). The reference is
 #: weak and the entry drops with its State, so nothing here outlives the command.
-_FOLDED_FROM: dict[int, tuple[weakref.ref, list]] = {}
+_FOLDED_FROM: dict[int, tuple[weakref.ref, list, tuple | None]] = {}
 
 
-def remember_events(st: State, events: list) -> None:
+def remember_events(st: State, events: list, signature: tuple | None = None) -> None:
     key = id(st)
-    _FOLDED_FROM[key] = (weakref.ref(st, lambda _r, k=key: _FOLDED_FROM.pop(k, None)), events)
+    _FOLDED_FROM[key] = (
+        weakref.ref(st, lambda _r, k=key: _FOLDED_FROM.pop(k, None)),
+        events,
+        signature,
+    )
     seed_fold(st, events)  # the index asks for it before folding the same events again
 
 
@@ -115,6 +120,18 @@ def events_of(st: State) -> list | None:
     """The events ``st`` was folded from by `_load`, or None for a State made elsewhere."""
     held = _FOLDED_FROM.get(id(st))
     return held[1] if held is not None and held[0]() is st else None
+
+
+def events_or_read(log: EventLog, st: State) -> list:
+    """The events folded into ``st``; only a State made elsewhere reads the log."""
+    events = events_of(st)
+    return log.read_all() if events is None else events
+
+
+def _fold_signature(st: State) -> tuple | None:
+    """The pre-read State signature, or None when reuse is unsafe/unneeded."""
+    held = _FOLDED_FROM.get(id(st))
+    return held[2] if held is not None and held[0]() is st else None
 
 
 def missing_item_hint(reason: str, repo: Path) -> str:
@@ -147,13 +164,23 @@ def _load(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     if scope is None:
         return _load_fresh(repo, agent)
     key = (str(Path(repo).resolve()), agent)
-    if key in scope and _FOLLOW.get() and _log_moved(scope[key]):
-        del scope[
-            key
-        ]  # another writer appended since: decide on the log as it is, not a stale State
-    if key not in scope:
-        scope[key] = _load_fresh(repo, agent)
-    return scope[key]
+    held = scope.get(key)
+    if held is not None:
+        log, cfg, st, signature = held
+        if _FOLLOW.get():
+            # a following scope extends its State in place on this process's appends, so a
+            # signature taken at fold time is stale by design: freshness is the lamport check
+            if not _log_moved((log, cfg, st)):
+                return log, cfg, st
+        elif signature is not None and log.read_signature() == signature:
+            # None means a live shard could not be stated: read again rather than claim the
+            # old snapshot is current. Two consecutive unknown signatures are never a match.
+            return log, cfg, st
+    # Label the fold with the version captured BEFORE its read. A due tick or another lane
+    # can append after the fold; storing a post-fold signature would hide that event forever.
+    loaded = _load_fresh(repo, agent)
+    scope[key] = (*loaded, _fold_signature(loaded[2]))
+    return loaded
 
 
 def _log_moved(held: tuple[EventLog, Config, State]) -> bool:
@@ -194,12 +221,18 @@ def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     # log (`_aliased` reads `cfg.root`'s), the log is read and folded ONCE, before the identity,
     # and that State is handed over instead of a second fold of the whole log (Be23b4ac523,
     # B392062475c). Another project's log keeps the identity's own read.
+    # The signature is captured BEFORE the read so an append during ticks/read makes the next
+    # scoped load miss.
+    scoped = _SCOPE.get() is not None
     if cfg.root is None or Path(cfg.root).resolve() == Path(repo).resolve():
-        events = EventLog(repo, "tree-identity", log_cfg=cfg.log).read_all()
+        tlog = EventLog(repo, "tree-identity", log_cfg=cfg.log)
+        signature = tlog.read_signature() if scoped else None
+        events = tlog.read_all()
         st = fold(events, strict=False)
         log, who = ID.open_log(repo, cfg, agent, bind_cfg=True, state=st)
     else:
         log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
+        signature = log.read_signature() if scoped else None
         events = log.read_all()
         st = fold(events, strict=False)
     # The high-water mark of every shard rises with what this clone sees (Ba24a8d32ee): a later
@@ -216,7 +249,7 @@ def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     # A lease of ANOTHER clone is timed from when this clone first saw it renewed, not by the
     # claimant's wall clock (B5a6651cd8e). Here, once, like the overlay: every command's `st`.
     localize(st, log, time.time())
-    remember_events(st, events)
+    remember_events(st, events, signature)
     overlay(cfg, st)
     _run_ticks(repo, log, cfg, st)
     return log, cfg, st
@@ -236,8 +269,11 @@ def _run_ticks(repo: Path, log: EventLog, cfg: Config, st: State) -> None:
     try:
         from ..services import ticks as TK
 
-        # `log.read_all`, not its result: the log is read only when a tick asks for it
-        TK.run_due(TK.TickCtx(Path(repo), cfg, st, log.read_all))
+        # Lazy for a State made elsewhere; the ordinary `_load` path already has the
+        # events, so a due tick asks about that same version rather than reading again.
+        events = events_of(st)
+        read_events = log.read_all if events is None else lambda: events
+        TK.run_due(TK.TickCtx(Path(repo), cfg, st, read_events))
     except Exception:
         return
 
