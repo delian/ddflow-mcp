@@ -74,7 +74,8 @@ def test_report_uses_the_existing_truncated_projection_for_measurement_errors(
     repo = tmp_path / "proj"
     monkeypatch.setattr(TR, "usage", lambda *_a, **_kw: TR.Usage(files=2, error="unreadable"))
     result = TR.report(repo, _cfg(max_bytes=1000), "me")
-    assert result["truncated"] is True and result["over"] is True
+    assert result["truncated"] is True and result["unmeasured"] == "unreadable"
+    assert result["over"] is False  # B-control-lane-tmp-regrows-over-cap: no size, no OVER CAP
     assert "error" not in result, "declared CLI/MCP payload tuples keep their existing schema"
 
 
