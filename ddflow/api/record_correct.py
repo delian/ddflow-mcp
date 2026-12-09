@@ -21,6 +21,7 @@ from ..core import digest as D
 from ..core import outcome as O
 from ..core import record_fields as RF
 from ..core.handlers import record_update as RU
+from ..infra import worktree as W
 from ..services import identity as IDN
 from ..services.approvals import consume as CN
 from ..services.approvals.canon import Canon
@@ -153,6 +154,23 @@ def _new_values(kind: str, fields: Mapping[str, Any]) -> tuple[dict[str, Any], O
     return new, None
 
 
+def _validate_new_sha(
+    repo: Path, kind: str, new: Mapping[str, Any]
+) -> tuple[dict[str, Any], O.Outcome | None]:
+    """Resolve a corrected completion SHA to a real commit, or refuse."""
+    if kind not in ("task", "phase") or "sha" not in new:
+        return dict(new), None
+    raw = str(new["sha"]).strip()
+    resolved = W.rev(repo, raw) if raw else ""
+    if not resolved:
+        return {}, O.failed(
+            VERB,
+            f"{raw or '(empty)'} names no commit in this repository; no correction was recorded. "
+            f"{NEAREST}",
+        )
+    return {**new, "sha": resolved}, None
+
+
 def _permission(
     loaded: tuple[Any, Any, Any],
     kind: str,
@@ -250,6 +268,9 @@ def correct(
     if refusal is not None:
         return refusal
     new, refusal = _new_values(kind, fields)
+    if refusal is not None:
+        return refusal
+    new, refusal = _validate_new_sha(repo, kind, new)
     if refusal is not None:
         return refusal
     stamp, refusal = _permission(

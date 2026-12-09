@@ -144,6 +144,10 @@ def _h_updated(st: State, ev: Event, kind: str) -> None:
     for f in ("title", "parent", "body", "blocked_reason", "line", "author_model"):
         if f in d:
             setattr(it, f, _safe_parent(st, it.id, d[f]) if f == "parent" else d[f])
+    # ``sha`` is correction-only: complete uses the event field as the landing record,
+    # whereas generic item updates continue not to expose it.
+    if "sha" in d:
+        it.merged_sha = str(d["sha"])
     for f in ("needs", "globs", "tags", "resources", "landed_paths", "fixes"):
         if f in d:
             setattr(it, f, list(d[f]))
