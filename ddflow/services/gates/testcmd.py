@@ -14,12 +14,23 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..testrunner.counts import _COUNT, _VERDICT, counts_of, last_count_line  # noqa: F401
+from ..testrunner.pyproject import (  # noqa: F401
+    _COMMENT,
+    _PY_MANIFESTS,
+    _PYTEST,
+    _PYTEST_NAME,
+    _XDIST_CHOSEN,
+    declares_xdist,
+    runs_pytest_serially,
+    uses_pytest,
+)
+
 # -- what a runner prints -------------------------------------------------------------
 
 #: A test runner's own verdict lines, wherever in the output they fall: pytest's
 #: `=== 3 failed, 112 passed in 4.2s ===` banners (bare under `-q`), unittest's `Ran 12 tests in 0.1s`
 #: and `FAILED (failures=2)` / `OK (skipped=1)`.
-_VERDICT = r"(passed|failed|errors?|skipped|xfailed|xpassed|deselected)"
 _SUMMARY_LINE = re.compile(
     rf"=+ .*\b({_VERDICT[1:-1]}|no tests ran)\b.* =+"
     # pytest -q: the same verdicts, with no banner
@@ -27,9 +38,6 @@ _SUMMARY_LINE = re.compile(
     r"|Ran \d+ tests? in \S+"
     r"|(OK|FAILED) \(.*\)"
 )
-#: `2 passed, 1 failed in 3.41s` and friends, in the same vocabulary; group 1 is the number,
-#: group 2 the verdict.
-_COUNT = re.compile(rf"(\d+) {_VERDICT}\b")
 #: How many summary lines are kept: the first and last half of them when there are more.
 MAX_SUMMARY_LINES = 20
 
@@ -41,22 +49,6 @@ def summary_lines(out: str) -> list[str]:
         return found
     half = MAX_SUMMARY_LINES // 2
     return [*found[:half], f"... {len(found) - 2 * half} more ...", *found[-half:]]
-
-
-def last_count_line(out: str) -> str:
-    """The last line of ``out`` that counts verdicts (``3 passed``), stripped; "" if none.
-    Wider than `summary_lines`: a line need not be a whole banner (jest's
-    ``Tests: 3 passed, 3 total`` counts)."""
-    for line in reversed(out.splitlines()):
-        if _COUNT.search(line):
-            return line.strip()
-    return ""
-
-
-def counts_of(summary: str) -> dict[str, int]:
-    """``{"passed": 112, "failed": 3}`` from a summary line (plurals folded: ``errors`` ->
-    ``error``)."""
-    return {m.group(2).rstrip("s"): int(m.group(1)) for m in _COUNT.finditer(summary)}
 
 
 def coverage_of(evidence: dict) -> str:
@@ -75,67 +67,11 @@ def coverage_of(evidence: dict) -> str:
 # serially in 49 minutes on a 192-core machine, and in under a minute with pytest-xdist.
 # Every per-item gate waited on that, so the cheapest speed-up in the workflow was a flag.
 
-#: Where a Python project declares what it installs. Read as TEXT, never imported: the
-#: question is what the PROJECT's environment will have, and ddflow's own interpreter is
-#: a different environment.
-_PY_MANIFESTS = (
-    "pyproject.toml", "uv.lock", "poetry.lock", "Pipfile", "Pipfile.lock",
-    "setup.cfg", "setup.py", "tox.ini",
-)  # fmt: skip
-
-_PYTEST = re.compile(r"(?:^|[\s/])(?:py\.test|pytest)(?:\s|$)")
-
-#: A pytest command that has already chosen its workers: `-n N`, `-nauto`,
-#: `--numprocesses`, `--dist`, or xdist switched off with `-p no:xdist` -- the last two
-#: are how an operator says serial is deliberate, and deliberate is not advised against.
-_XDIST_CHOSEN = re.compile(r"(?:^|\s)(?:-n\s*\S|--numprocesses\b|--dist\b|-p\s*no:xdist\b)")
-
-
-#: A `#` comment in TOML, INI, requirements and Python alike -- at line start or after
-#: whitespace, so the `#egg=` fragment of a requirement URL is not taken for one.
-_COMMENT = re.compile(r"(?:^|\s)#.*$", re.MULTILINE)
-
-#: Whole package names: `pytest-xdist-foo` is not pytest-xdist, `pytest-cov` is not
-#: pytest; `[tool.pytest.ini_options]` IS pytest configuration, so `.` may border it.
-_XDIST_NAME = re.compile(r"(?<![\w.-])pytest[-_]xdist(?![\w-])", re.IGNORECASE)
-_PYTEST_NAME = re.compile(r"(?<![\w-])pytest(?![\w-])", re.IGNORECASE)
-
-
-def _manifest_texts(root: Path) -> list[str]:
-    """Each Python manifest's text with comments removed: a commented-out dependency is
-    not a declared one."""
-    names = [*_PY_MANIFESTS, *sorted(p.name for p in root.glob("requirements*.txt"))]
-    out = []
-    for name in names:
-        try:
-            out.append(
-                _COMMENT.sub("", (root / name).read_text(encoding="utf-8", errors="replace"))
-            )
-        except OSError:
-            continue
-    return out
-
 
 def _named_in(root: Path) -> list[str]:
     """The manifests (relative names) whose text, comments removed, names pytest."""
     names = [*_PY_MANIFESTS, *sorted(p.name for p in root.glob("requirements*.txt"))]
     return [n for n in names if _PYTEST_NAME.search(_COMMENT.sub("", file_text(root / n)))]
-
-
-def declares_xdist(root: Path) -> bool:
-    """Whether the project's manifests declare pytest-xdist."""
-    return any(_XDIST_NAME.search(t) for t in _manifest_texts(root))
-
-
-def uses_pytest(root: Path) -> bool:
-    """Evidence the project's tests run under pytest: its own files, or a manifest naming it."""
-    if (root / "conftest.py").is_file() or (root / "pytest.ini").is_file():
-        return True
-    return any(_PYTEST_NAME.search(t) for t in _manifest_texts(root))
-
-
-def runs_pytest_serially(command: str) -> bool:
-    return bool(_PYTEST.search(command)) and not _XDIST_CHOSEN.search(command)
 
 
 def suggested_test_command(root: Path) -> str:

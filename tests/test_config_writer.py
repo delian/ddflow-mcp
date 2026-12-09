@@ -72,9 +72,9 @@ def test_a_real_bracketed_array_is_still_replaced_whole(repo):
     assert code == OK, err
     assert _cfg(repo)["gates"]["task_pipeline"] == ["implement", "unit_tests", "merge"]
 
-    code, _out, err = run_cli(repo, "workflow", "pipeline", "task", "implement,merge")
+    code, _out, err = run_cli(repo, "workflow", "pipeline", "task", "implement,unit_tests")
     assert code == OK, err
-    assert _cfg(repo)["gates"]["task_pipeline"] == ["implement", "merge"]
+    assert _cfg(repo)["gates"]["task_pipeline"] == ["implement", "unit_tests"]
     # and the file is still parseable, i.e. no orphaned bracket
     assert _cfg(repo)["gates"]
 

@@ -10,8 +10,8 @@ exempt = "a state change of a record that already exists; it adds no text to com
 [[kind]]
 name = "lease.acquired"
 doc = "An agent leased an item and its files."
-fields = { "agent" = ["str"], "at" = ["float"], "branch" = ["str"], "clone" = ["str"], "expires_at" = ["int"], "globs" = ["list"], "holder" = ["str"], "kind" = ["str"], "mode" = ["str"], "note" = ["str"], "optimistic" = ["list"], "resources" = ["list"], "session" = ["str"], "ttl_s" = ["int"], "worktree" = ["str"] }
-text = ["note"]
+fields = { "agent" = ["str"], "at" = ["float"], "branch" = ["str"], "clone" = ["str"], "complexity_estimate" = ["dict"], "expires_at" = ["int"], "globs" = ["list"], "holder" = ["str"], "kind" = ["str"], "mode" = ["str"], "note" = ["str"], "optimistic" = ["list"], "resources" = ["list"], "session" = ["str"], "ttl_s" = ["int"], "worktree" = ["str"] }
+text = ["complexity_estimate", "note"]
 lookup = { "agent" = "an agent id", "clone" = "the claiming clone id", "holder" = "an agent id", "kind" = "a kind word", "mode" = "the lease mode: lazy or declared", "optimistic" = "claimed globs granted after a clean merge probe", "session" = "the claiming control session's id; empty for a sessionless claim" }
 exempt = "a state change of a record that already exists; it adds no text to compare"
 
@@ -34,6 +34,6 @@ exempt = "a state change of a record that already exists; it adds no text to com
 [[kind]]
 name = "lease.renewed"
 doc = "A lease was extended."
-fields = { "at" = ["float"], "branch" = ["str"], "event" = ["str"], "globs" = ["list"], "holder" = ["str"], "resources" = ["list"], "session" = ["str"], "worktree" = ["str"] }
-lookup = { "event" = "the id of the lease.acquired event this re-claim renews", "holder" = "an agent id", "session" = "the re-claiming control session's id; empty for a sessionless re-claim" }
+fields = { "at" = ["float"], "branch" = ["str"], "event" = ["str"], "globs" = ["list"], "holder" = ["str"], "optimistic" = ["list"], "resources" = ["list"], "session" = ["str"], "worktree" = ["str"] }
+lookup = { "event" = "the id of the lease.acquired event this re-claim renews", "holder" = "an agent id", "optimistic" = "claimed globs granted after a clean merge probe", "session" = "the re-claiming control session's id; empty for a sessionless re-claim" }
 exempt = "a state change of a record that already exists; it adds no text to compare"

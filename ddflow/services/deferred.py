@@ -1,0 +1,349 @@
+"""The deferred whole-suite run (CI-main-deferred-full, D-deferred-full-suite-2026-12-01).
+
+Merges stay fast and do not wait for the whole suite. Each merge that skipped it leaves a
+`Request`; one scheduled run tests the head once for every merge awaiting it, at the first idle
+moment (`[ci].full_suite_interval_s` since the last run, the suite slot free) and at the latest
+`[ci].full_suite_max_wait_s` after the oldest request. A pass settles every covered merge; a
+failure is attributed to a merge only by the member search, narrowed by test id; anything the run
+or the search could not say leaves the merges awaiting and names every suspect: nobody is passed
+on a guess.
+
+Nothing here assumes a language. The suite is the project's configured test command, read through
+the `TestRunner` port (`ddflow.adapters.test_runner`): whether the full run may stop at its first
+failure, which test ids failed and whether the runner can narrow a run by id are the adapter's
+answers. The run itself and the member search come in as functions (`execute`, `search`), so the
+rule is pure and tests drive it without a process; `default_search` is the real one.
+
+Ports and adapters: the test runner port, the command-gate runner (`execute`, built by the
+caller), the member probe, and one local JSON store (`Store`) written atomically.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ..adapters.fsio import atomic_write, file_lock
+from .ci import member_probe as MP
+from .ci.member_probe import FOUND, Culprit
+
+PASSED = "passed"
+FAILED = "failed"
+UNAVAILABLE = "unavailable"
+AWAITING = "awaiting"
+
+#: A run that came back unavailable is retried after this share of the interval.
+RETRY_SHARE = 0.25
+#: The most failing test files one run files a bug for (the rest are named in the first).
+DEFAULT_BUG_CAP = 5
+
+Execute = Callable[[str, Mapping[str, str]], "tuple[str, dict[str, Any], str]"]
+Search = Callable[[list[str]], Culprit]
+
+
+@dataclass(frozen=True)
+class Request:
+    """One merge that landed without the whole suite: its item and the commit that landed it."""
+
+    item: str
+    sha: str
+    at: float
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """What one run settled. ``items`` maps each covered item to passed / failed / awaiting."""
+
+    state: str
+    items: dict[str, str]
+    failing: tuple[str, ...] = ()
+    culprits: tuple[str, ...] = ()
+    suspects: tuple[str, ...] = ()
+    why: str = ""
+    evidence: Mapping[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class BugPlan:
+    """One bug to file: a failing test file, its failing ids and the merges that may be to blame."""
+
+    file: str
+    ids: tuple[str, ...]
+    suspects: tuple[str, ...]
+    title: str
+
+
+# --- when ---------------------------------------------------------------------------------
+
+
+def due(
+    *,
+    now: float,
+    requests: Sequence[Request],
+    last_start: float,
+    interval_s: float,
+    max_wait_s: float,
+    idle: bool,
+    last_unavailable: float = 0.0,
+) -> tuple[bool, str]:
+    """``(due, why)``: a run is due when something awaits one and the knob is on, and either the
+    suite slot is idle and ``interval_s`` has passed since the last run, or the oldest request has
+    waited ``max_wait_s`` (a busy slot does not hold that one back). A run that came back
+    unavailable is not retried before a quarter of the interval, the max wait included."""
+    if not requests:
+        return False, "no merge awaits a full run"
+    if interval_s <= 0:
+        return False, "[ci].full_suite_interval_s = 0: the deferred run is off"
+    if last_unavailable and now - last_unavailable < interval_s * RETRY_SHARE:
+        return False, "the last run was unavailable; retrying after a quarter of the interval"
+    oldest = min(r.at for r in requests)
+    if max_wait_s > 0 and now - oldest >= max_wait_s:
+        return True, f"the oldest request has waited {int(now - oldest)} s (max {int(max_wait_s)})"
+    if not idle:
+        return False, "the suite slot is busy"
+    if now - last_start < interval_s:
+        return False, f"the last run started {int(now - last_start)} s ago"
+    return True, "idle, and the interval has passed"
+
+
+def covered(requests: Sequence[Request], is_ancestor: Callable[[str], bool]) -> list[Request]:
+    """The requests a run of some head covers: those whose merge commit is in its history."""
+    return [r for r in requests if is_ancestor(r.sha)]
+
+
+# --- the run ------------------------------------------------------------------------------
+
+
+def _awaiting(reqs: Sequence[Request]) -> dict[str, str]:
+    return {r.item: AWAITING for r in reqs}
+
+
+def _unavailable(
+    items: dict[str, str],
+    why: str,
+    *,
+    suspects: tuple[str, ...] = (),
+    evidence: Mapping[str, Any] | None = None,
+) -> Verdict:
+    """A run that could not tell: every covered merge stays awaiting, nobody is blamed or cleared.
+    The reason the run itself gave (``evidence['reason']``: a temp folder over its cap, a scratch
+    tree that could not be made, ...) is part of ``why``, so a log or event never says only that
+    it was unavailable."""
+    reason = str((evidence or {}).get("reason") or "").strip()
+    if reason and reason not in why:
+        why = f"{why}: {reason}"
+    return Verdict(UNAVAILABLE, items, why=why, suspects=suspects, evidence=evidence)
+
+
+def run_full(
+    *,
+    command: str,
+    env: Mapping[str, str],
+    requests: Sequence[Request],
+    runner: Any,
+    execute: Execute,
+    search: Search,
+) -> Verdict:
+    """Run the whole suite once for ``requests`` (oldest first) and say what each merge got.
+
+    ``runner`` is the `TestRunner` that reads ``command`` (None: no adapter does, so nothing is
+    run). ``execute(command, env)`` runs it once and answers ``(outcome, evidence, output)``;
+    ``search(failing_ids)`` is the member search over the covered merges."""
+    items = _awaiting(requests)
+    names = tuple(items)
+    if runner is None:
+        return _unavailable(items, "no test runner reads the test command", suspects=names)
+    lifted = runner.lift_fail_fast(command, env)
+    unlifted = lifted is None and runner.stops_early(command)
+    run_command, run_env = lifted if lifted is not None else (command, dict(env))
+    outcome, evidence, output = execute(run_command, run_env)
+    if outcome == "passed":
+        if not (output or "").strip() or runner.ran_nothing(output):
+            return _unavailable(items, "the run passed but ran no test", evidence=evidence)
+        return Verdict(PASSED, {r.item: PASSED for r in requests}, evidence=evidence)
+    if outcome != "failed":
+        return _unavailable(items, f"the run was {outcome}", suspects=names, evidence=evidence)
+    failing = tuple(dict.fromkeys(row["id"] for row in runner.failures(output)))
+    if unlifted:
+        why = "the runner stops at its first failure and cannot be told not to"
+        return _unavailable(items, why, suspects=names, evidence=evidence)
+    if not failing:
+        why = "the failure names no test the runner can read"
+        return _unavailable(items, why, suspects=names, evidence=evidence)
+    if not runner.caps.can_narrow_by_id:
+        return Verdict(
+            FAILED, items, failing=failing, suspects=names, evidence=evidence,
+            why="the runner cannot narrow a run by test id, so no merge can be cleared or blamed",
+        )  # fmt: skip
+    found = search(list(failing))
+    if found.state != FOUND:
+        return Verdict(
+            FAILED, items, failing=failing, suspects=found.suspects or names, evidence=evidence,
+            why=f"{found.state}: {found.why}",
+        )  # fmt: skip
+    verdicts = dict(items)
+    for name in found.cleared:
+        if name in verdicts:
+            verdicts[name] = PASSED
+    for name in found.culprits:
+        if name in verdicts:
+            verdicts[name] = FAILED
+    return Verdict(
+        FAILED, verdicts, failing=failing, culprits=tuple(found.culprits), evidence=evidence,
+        why=found.why,
+    )  # fmt: skip
+
+
+def bug_plans(
+    failing: Sequence[str],
+    runner: Any,
+    *,
+    suspects: Sequence[str],
+    cap: int = DEFAULT_BUG_CAP,
+) -> list[BugPlan]:
+    """One bug per failing test file (deduplicated by file), at most ``cap``, each naming the
+    merges that may be to blame. The file is the runner's own notion (`file_of`)."""
+    by_file: dict[str, list[str]] = {}
+    for test_id in failing:
+        by_file.setdefault(runner.file_of(test_id), []).append(test_id)
+    plans = []
+    kept = list(by_file.items())[: max(cap, 0)]
+    rest = [i for f, ids in list(by_file.items())[max(cap, 0) :] for i in ids]
+    for n, (file, own) in enumerate(kept):
+        names = ", ".join(suspects) or "unknown"
+        # the cap leaves files out: the first bug names their failures
+        ids = [*own, *rest] if n == 0 else own
+        plans.append(
+            BugPlan(
+                file=file,
+                ids=tuple(ids),
+                suspects=tuple(suspects),
+                title=f"deferred full run: {file} fails ({len(ids)} test(s)); suspects: {names}"
+                + (
+                    f" (+{len(rest)} failure(s) in {len(by_file) - len(kept)} more file(s))"
+                    if n == 0 and rest
+                    else ""
+                ),
+            )
+        )
+    return plans
+
+
+def default_search(repo: Path, base_sha: str, requests: Sequence[Request], cap: int, run: Any):
+    """The real member search over the covered merges, bounded by ``cap`` probe runs. ``run`` is
+    `member_probe.command_runner(...)`, which narrows by id through the adapter."""
+    members = [MP.Member(r.item, r.sha) for r in requests]
+
+    def search(failing: list[str]) -> Culprit:
+        return MP.probe_members(repo, base_sha, members, failing, run, max_probes=cap)
+
+    return search
+
+
+# --- the store ----------------------------------------------------------------------------
+
+
+class Store:
+    """The pending requests and the last run's times, in one small JSON file. Every change is a
+    read-modify-write under an exclusive file lock (a merge adds while the detached run settles).
+    A damaged file is moved aside to ``<name>.corrupt`` and read as empty: a lost request is
+    rediscovered from the awaiting gates, and a crash here must not stop a merge."""
+
+    LOCK_WAIT_S = 10.0
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def _read(self, *, repair: bool = False) -> dict[str, Any]:
+        """The file's data. Not JSON reads as empty; only a writer under the lock (``repair``)
+        moves such a file aside, so a reader never races a writer's half-written view."""
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except ValueError:  # an OSError is not corruption: it propagates
+            if repair:
+                with contextlib.suppress(OSError):
+                    self.path.replace(self.path.with_name(self.path.name + ".corrupt"))
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _peek(self) -> dict[str, Any]:
+        """`_read` for the readers: an OSError (a transient error, no damage of the content) is
+        raised, never read as an empty store: "nothing awaits a run" would be a wrong answer."""
+        return self._read()
+
+    def _change(self, edit: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with file_lock(self.path.with_name(self.path.name + ".lock"), self.LOCK_WAIT_S):
+            atomic_write(self.path, json.dumps(edit(self._read(repair=True)), sort_keys=True))
+
+    @staticmethod
+    def _rows(data: Mapping[str, Any]) -> list[dict[str, Any]]:
+        return [r for r in data.get("requests", []) if isinstance(r, dict)]
+
+    def requests(self) -> list[Request]:
+        out = []
+        for row in self._rows(self._peek()):
+            try:
+                at = float(row["at"])
+                if not math.isfinite(at):  # no time to wait from: a damaged row, not a request
+                    continue
+                out.append(Request(str(row["item"]), str(row["sha"]), at))
+            except (KeyError, TypeError, ValueError):
+                continue
+        return sorted(out, key=lambda r: r.at)
+
+    def add(self, request: Request) -> None:
+        def edit(data: dict[str, Any]) -> dict[str, Any]:
+            rows = self._rows(data)
+            if any(r.get("item") == request.item and r.get("sha") == request.sha for r in rows):
+                return data  # the same merge: one request
+            rows.append({"item": request.item, "sha": request.sha, "at": request.at})
+            return {**data, "requests": rows}
+
+        self._change(edit)
+
+    def add_missing(self, requests: Sequence[Request]) -> int:
+        """Add the requests of items the store holds none for, in one locked change; how many."""
+        added = 0
+
+        def edit(data: dict[str, Any]) -> dict[str, Any]:
+            nonlocal added
+            rows = self._rows(data)
+            held = {r.get("item") for r in rows}
+            for request in requests:
+                if request.item not in held:
+                    rows.append({"item": request.item, "sha": request.sha, "at": request.at})
+                    held.add(request.item)
+                    added += 1
+            return {**data, "requests": rows} if added else data
+
+        self._change(edit)
+        return added
+
+    def settle(self, items: Sequence[str]) -> None:
+        gone = set(items)
+        self._change(
+            lambda data: {
+                **data,
+                "requests": [r for r in self._rows(data) if r.get("item") not in gone],
+            }
+        )
+
+    def last_start(self) -> float:
+        return float(self._peek().get("last_start", 0.0) or 0.0)
+
+    def last_unavailable(self) -> float:
+        return float(self._peek().get("last_unavailable", 0.0) or 0.0)
+
+    def note_start(self, at: float) -> None:
+        self._change(lambda data: {**data, "last_start": at})
+
+    def note_unavailable(self, at: float) -> None:
+        self._change(lambda data: {**data, "last_unavailable": at})

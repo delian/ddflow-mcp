@@ -276,6 +276,8 @@
     '''
       Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
       
+      Planning estimate 278 changed lines (M, calibrated).
+      
       ## Open workflow choices
       
       Nobody has decided these for this project. Ask the operator if you can; if they do not care, choose what suits the project with `ddflow flow choose <knob> <value> --reason ...`. Left alone, the default shown is applied the first time it matters and followed from then on.
@@ -331,6 +333,8 @@
     0,
     '''
       Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
+      Planning estimate 278 changed lines (M, calibrated).
       
       ## Open workflow choices
       
@@ -388,6 +392,8 @@
     0,
     '''
       Upgraded ddflow to <VERSION> (this project predates version stamps): run `ddflow upgrade --plan`
+      
+      Planning estimate 278 changed lines (M, calibrated).
       
       ## Open workflow choices
       
@@ -520,16 +526,16 @@
           let onboarding fill it in per harness. Change it for the project (`ddflow
           config --set agent.family deepseek`), for this machine (add --local), per
           run (DDFLOW_AGENT_FAMILY), or over MCP with `ddflow_configure`.
-      agent.routers = {'hydrafusion': []}   [default]
-          Model-name substring to the SET of families a router author draws on -- a
-          model that routes each task across providers, such as Copilot's HydraFusion.
-          A reviewer is independent of a router only when its family is outside the
-          whole set; every entry whose name matches adds its families, and one left
-          empty makes the set unknown. Checked before `families`. Default {hydrafusion
-          = []}: GitHub publishes no fixed roster, so the set is empty and `complete
-          --model hydrafusion` refuses until you list the families your plan routes
-          to, e.g. routers = { hydrafusion = ["anthropic", "openai", "google"] }. From
-          the env, JSON only.
+      agent.routers = {'fusion': [], 'hydrafusion': [], 'auto': []}   [default]
+          Model-name substring to the set of families a router author draws on, such
+          as Copilot Fusion. Keys match case-insensitively. The key `auto` matches
+          only the bare model name. A reviewer must be outside the union of all
+          matching entries. Any empty matching entry makes the router's family set
+          unknown. The shipped keys `fusion`, `hydrafusion`, and `auto` have empty
+          sets. A project map replaces these defaults. Doctor reports uncovered
+          shipped names. A known single-family model using a shipped router name must
+          have no matching router entry and an exact model name entry in `families`.
+          From the env, JSON only.
       agent.roles = {'operator': ['*'], 'bot': ['read', 'claim', 'note', 'start_lane', 'approve_marked'], 'agent': ['read', 'claim', 'note'], 'observer': ['read']}   [default]
           Role name to the capabilities it holds: the one table every auth and
           approval path is to ask (serve auth, hub and scoped tokens, the approvals
@@ -849,6 +855,12 @@
           sha records only and measures every sha. Change it for the project (`ddflow
           config baseline.max_behind 0`), for this machine (add --local), per run
           (DDFLOW_BASELINE_MAX_BEHIND), or over MCP with `ddflow_configure`.
+      baseline.count_patterns = ['{count} offender', '{count} offenders', '{count} violation', '{count} violations', '{count} errors', '{count} of {total} failed']   [default]
+          Literal patterns from the start of a failure headline, such as '{count}
+          offenders' or '{count} of {total} failed'. The recognized {count} may stay
+          the same or drop by the number of removed detail lines. An optional {total}
+          must stay numerically equal, and all other text must match. An empty list
+          requires exact headlines.
       bugs.file_task = True   [default]
           Whether `bug found` files the bug's fix task in the queue (default true):
           `fix-<bug id>`, tagged as a bug fix, under the found item's own OPEN phase
@@ -1094,6 +1106,39 @@
           How many characters of the END of a ci run's output are printed after a
           failure and recorded as its `output_tail` (default 4000, from 100 to
           200000). The whole output is in the `keep_log` file.
+      ci.detail_lines = 100   [default]
+          The most message lines of one failing test's failure section a gate keeps as
+          `failed_details` (default 100, from 0 to 10000; 0 keeps none). A longer
+          section is not kept at all, since a partial offender list would read as
+          fewer offenders. They stand in for a failure reason pytest CUT, so the
+          baseline-red comparison can still tell an improvement from a new offender
+          (B17ded97c5f).
+      ci.detail_chars = 300   [default]
+          The longest single line of a failure section a gate keeps as
+          `failed_details` (default 300, from 0 to 100000): a section holding a longer
+          line is not kept. See `detail_lines`.
+      ci.detail_tests = 10   [default]
+          How many failing tests of one run keep `failed_details` (default 10, from 0
+          to 1000; 0 keeps none). See `detail_lines`.
+      ci.details_max_chars = 200000   [default]
+          The most characters of the `ddflow-ci-details` line a `ddflow ci run` prints
+          for the gate that records its output (default 200000, from 0 to 50000000; 0
+          prints none). Past it the gate keeps the cut reasons, which compare
+          conservatively (B3747ef9738).
+      ci.max_failed_tests = 50   [default]
+          How many failing test ids (FAILED and ERROR each) a gate lists in its
+          evidence (default 50, from 1 to 100000); the rest are counted as
+          `failed_tests_more`. The whole list of a run is in the gate's blob.
+      ci.max_tails = 10   [default]
+          How many failure sections' tails a gate keeps as `failure_tails` (default
+          10, from 0 to 10000).
+      ci.tail_lines = 12   [default]
+          How many of the last lines of each failure section are kept in its
+          `failure_tails` entry (default 12, from 1 to 10000).
+      ci.line_chars = 240   [default]
+          How many characters of each failure-tail line are kept (default 240, from 1
+          to 100000), and so of an ERROR reason recovered from a tail's last line. A
+          reason the summary line gives (FAILED or ERROR) is kept whole.
       ci.workers = 'auto'   [default]
           The pytest-xdist worker count that replaces `{workers}` in the gate commands
           and in `ddflow tests` output: `auto` (default) computes it when the tests
@@ -1159,6 +1204,10 @@
       ci.suite_queue_grace_s = 120   [default]
           Seconds a run that gave up waiting for the full-suite lock keeps its place
           in the queue, so a retry within it is not sent to the back.
+      ci.progress_s = 30.0   [default]
+          Seconds between the progress lines `ddflow gate run ci` prints to stderr
+          while it queues for the full-suite lock or tests (queued or testing, suites
+          running, time elapsed). 0 keeps the gate silent.
       ci.keep_env = []   [default]
           Variables the CI command keeps although `[gates].scrub_env` removes them
           from a gate's or the CI command's environment (the caller's identity
@@ -1209,6 +1258,26 @@
           when available, never an unavailable run for its absence); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      ci.full_suite_interval_s = 14400   [default]
+          Seconds between deferred whole-suite runs (default 14400; 0 = off: nothing
+          is deferred). Where an item's ci / unit_tests would take the whole suite,
+          the project's test command runs through the `[test_runner]` adapter only as
+          a deferred batch: one run at the first idle moment once this long has passed
+          since the last, for every merge awaiting it. Per stack: any runner
+          `[test_runner]` reads.
+      ci.full_suite_max_wait_s = 86400   [default]
+          The longest a merge waits for its deferred whole-suite run (default 86400; 0
+          = no limit): the oldest request this old forces a run even when the suite
+          slot is busy or one ran a moment ago.
+      ci.full_suite_probe_max = 40   [default]
+          At most this many probe runs the member search of a failed deferred run may
+          spend narrowing the failing test ids over the covered merges (default 40; 0
+          = no search: every covered merge stays awaiting and is named a suspect). A
+          runner that cannot narrow by test id never searches.
+      ci.full_suite_bug_max = 5   [default]
+          At most this many bugs one failed deferred whole-suite run files (default
+          5), one per failing test file; the failures of the files left out are named
+          in the first bug.
       ci.covering_run_max = 20   [default]
           How many recorded whole-suite `unit_tests` runs of OTHER items `ddflow gate
           run <merged item> unit_tests` examines (newest first) for one that settles
@@ -1316,10 +1385,33 @@
       continuation.harness_modes = {}   [default]
           A mode per harness id, over `mode` (e.g. `{ <harness id> = "ask" }`); a
           harness left out uses `mode`.
+      continuation.user_mode = 'inherit'   [default]
+          The mode for a USER-RUN session: one ddflow did not launch as a lane (no
+          `lane.launched` note for its agent), such as a person's own agent beside
+          ddflow-managed lanes of the same harness. `inherit` (default, decision
+          D-continue-default-plain-auto-2026-11-27) uses `harness_modes` / `mode` as
+          before; `off` never re-prompts a user session, `ask` only suggests, `auto`
+          continues it. The session's own off/on phrase still wins; a ddflow lane
+          never reads this (its stop latch is its own). `docs/ddflow/coresident-
+          agents.md`. An unrecognised value in a config file is warned about, reported
+          by `doctor` and falls back to 'off', the strictest (a user-run session is
+          never pushed past its own stop); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
       continuation.max_consecutive = 10   [default]
           Most continuations ddflow forces in a row before it lets the agent stop; the
           count resets when the operator speaks (a prompt). 0 means no cap of ddflow's
           own (the harness's loop guard still applies).
+      continuation.max_reoffers = 2   [default]
+          How many times ddflow offers the same ready item to a session that has not
+          claimed it before it parks that offer for the session and offers the next
+          ready item, or lets the agent stop when none is left (a coordinator that
+          delegates, or a session that cannot take the item, would otherwise be re-
+          offered it after every answer). The park survives the operator speaking and
+          a spell of the item not being ready; its count is forgotten when the item is
+          removed or finished, when this agent holds it, or when the operator says
+          `session_on_phrase`. Only offers ddflow forces count (`ask` mode only
+          suggests). 0 never parks.
       continuation.loop_guard = 'honor'   [default]
           How the harness's own loop flag (the descriptor's `[continuation]
           loop_guard`, a flag in the stop event's payload) is read: `honor` stops when
@@ -1466,6 +1558,45 @@
           window_s`. Both use this same value and become unavailable when their
           respective count is exhausted; 0 disables both unattended routes. Guidance-
           only dispatch scope and person questions remain separate.
+      dispatch.mode = 'propose'   [default]
+          What `ddflow dispatch` does with the plan: 'propose' (default) only advises,
+          'launch' lets `ddflow dispatch --launch` (a tick run by a control session,
+          cron or a scheduler job) START the planned lanes through the lane backend
+          `dispatch.backend`, from operator-approved launch templates only. Operator-
+          only: a committed project file cannot turn launching on; set it in
+          .ddflow/local/config.toml or with `ddflow config --local --set
+          dispatch.mode=launch`. Launching also needs `dispatch.enabled`, no kill file
+          and the backend's own start gate (for `spawn`: `spawn.enabled`, its caps and
+          kill file). An unrecognised value in a config file is warned about, reported
+          by `doctor` and falls back to 'propose', the strictest (dispatch only
+          advises and never starts a lane); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
+      dispatch.enabled = True   [default]
+          The kill switch of launching (default true, which launches nothing by
+          itself: `dispatch.mode` still says propose). false refuses every `ddflow
+          dispatch --launch` at once; `ddflow dispatch off` also creates the kill file
+          (`dispatch.kill_file`) for the same effect without a config write. Stops no
+          lane that already runs (`ddflow spawn stop` does).
+      dispatch.kill_file = '.ddflow/local/dispatch.off'   [default]
+          The kill file of dispatch launching, relative to the project: while it
+          exists `ddflow dispatch --launch` starts nothing. `ddflow dispatch off`
+          creates it, `on` removes it.
+      dispatch.backend = 'spawn'   [default]
+          The lane backend `ddflow dispatch --launch` starts lanes through when the
+          call names none (default `spawn`, the in-process engine); any name
+          registered in `services.lanes.backend.BACKENDS` (tmux, paseo, orca, http,
+          cloud agent) works with no change here. Operator-only, as it decides what
+          runs the lane.
+      dispatch.launch_max = 3   [default]
+          Most lanes one `ddflow dispatch --launch` tick starts (default 3), on top of
+          the free slots (`schedule.max_parallel_tasks`) and the backend's own caps. 0
+          starts none.
+      dispatch.launch_lock_wait_s = 30   [default]
+          Seconds a `ddflow dispatch --launch` tick waits for another tick's per-
+          project launch lock before it is refused (default 30). Plan and start are
+          one step under the lock, so two ticks never plan the same free slot. 0 tries
+          once.
       docs.severity = 'warn'   [default]
           What a finding from `ddflow docs check` costs. 'warn' (default) reports it
           and leaves the docs gate skippable with a reason. 'block' keeps the docs
@@ -1549,6 +1680,13 @@
           project's own scripts: `[project.scripts]` in pyproject.toml and `bin` in
           package.json. A command that cannot run (missing, timing out) is a note,
           never a pass.
+      docs.view_stale_s = 604800   [default]
+          `ddflow doctor` notes a generated view (`docs/ddflow/QUEUE.md`, LESSONS.md,
+          LESSONS-SUMMARY.md, RESEARCH.md) that no longer matches what the event log
+          renders AND was rendered more than this many seconds before now (default
+          604800, seven days), judged by the `as-of` time in the view's first line. A
+          view with no such stamp (written before stamps) that differs is noted at
+          once. Run `ddflow render` to regenerate it. 0 turns the note off.
       docs.command_timeout_s = 20   [default]
           Seconds one `--help` walk step, one count command or the `lint_command` may
           run before the check records it as not run (a note) instead of waiting.
@@ -2293,14 +2431,15 @@
           automatically (`[gates].baseline_red_auto`): the message names the item, the
           gate and the failing test ids and the bug. Empty = no inbox message (the
           approvals log and `ddflow doctor` still show it).
-      gates.scrub_env = ['DDFLOW_AGENT', 'DDFLOW_SESSION_ID', 'CLAUDE_SESSION_ID', 'CLAUDE_CODE_SESSION_ID']   [default]
+      gates.scrub_env = ['DDFLOW_AGENT', 'DDFLOW_AGENT_FAMILY', 'DDFLOW_SESSION_ID', 'CLAUDE_SESSION_ID', 'CLAUDE_CODE_SESSION_ID']   [default]
           Environment variables removed from the environment a gate command and the CI
           command run with. Default: the identity variables ddflow reads
-          (`DDFLOW_AGENT` and the session ids `DDFLOW_SESSION_ID`,
-          `CLAUDE_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`): they name the caller, not
-          the suite, and a shell that exports one made tests that read the caller's
-          identity fail in the gate while passing without it. Add a variable a
-          project's tests must not inherit; list one in `keep_env` to preserve it.
+          (`DDFLOW_AGENT`, `DDFLOW_AGENT_FAMILY`, and the session ids
+          `DDFLOW_SESSION_ID`, `CLAUDE_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`): they
+          name the caller, not the suite, and a shell that exports one made tests that
+          read the caller's identity fail in the gate while passing without it. Add a
+          variable a project's tests must not inherit; list one in `keep_env` to
+          preserve it.
       gates.keep_env = []   [default]
           Variables a gate command keeps although `scrub_env` removes them, e.g.
           `["DDFLOW_AGENT"]` for a gate whose command runs ddflow as the calling
@@ -2713,6 +2852,13 @@
           one `--force` ddflow itself documents, `ddflow review --force --reason
           "..."` for an extra review round. A command matching an entry here is
           allowed even when it also matches a forbidden one.
+      hooks.shell_tools = []   [default]
+          Extra tool names, beside the built-in shell tools and the `[hooks]
+          shell_tools` each harness descriptor declares, whose `command` the lane
+          guard (`ddflow.services.swarm.lanehooks_check`, run by a lane's private hook
+          and a plugin-based harness) judges against forbidden_commands. Compared
+          case-insensitively. [] (default) adds none: a new agent whose shell tool has
+          another name lists it here, or declares it in its descriptor.
       hooks.fixture_max_age_months = 6   [default]
           A recorded payload fixture or a walked tier-2 checklist older than this many
           whole months is flagged for re-recording: by `ddflow harness record <id>`,
@@ -2721,6 +2867,12 @@
           `ddflow harness record` keeps an MCP reply in session/mcp.json up to this
           many bytes, after redaction. A longer reply is replaced by `_truncated` with
           its size and this cap, so a fixture never reads as complete when it is not.
+      hooks.plugin_timeout_s = 60   [default]
+          Seconds the project plugin ddflow writes for a plugin-style harness (a
+          descriptor with `[hooks] style = "plugin"`) waits for one `ddflow hooks run`
+          before it gives up and lets the turn go on (the hook fails open). The value
+          is written into the plugin file by `ddflow hooks install --harness <id>`, so
+          a change takes effect at the next install.
       hooks.refresh_on_upgrade = 'propose'   [default]
           Whether `ddflow upgrade` refreshes the managed harness hooks
           (`.claude/settings.json`, `.gemini/settings.json`): a hook the descriptor
@@ -3229,6 +3381,37 @@
           process, besides its own private home and the key names its launch spec
           lists. Everything else is dropped, so the operator's credentials and
           settings do not reach the lane.
+      lanes.http_url = ''   [default]
+          Address of the agent server the `http-session` lane backend steers (a
+          `serve` command that exposes sessions over HTTP), e.g.
+          `http://127.0.0.1:<port>`. Empty (the default): the backend answers
+          unavailable, never a guessed address. A non-loopback address is refused
+          unless `http_allow_remote` is true. Not verified against a running server on
+          this host.
+      lanes.http_user = ''   [default]
+          User name of the server's basic authentication. Used only when the variable
+          named by `http_password_env` holds a password.
+      lanes.http_password_env = 'DDFLOW_LANE_HTTP_PASSWORD'   [default]
+          NAME of the environment variable holding the server's basic-auth password
+          (never the password itself). Empty or unset: no Authorization header is
+          sent. The password is never written to an outcome or the log. Operator-only:
+          an agent cannot point it at another secret.
+      lanes.http_allow_remote = False   [default]
+          Whether the `http-session` backend may talk to a server at a non-loopback
+          address (localhost, 127.0.0.0/8, ::1), a private LAN address included. Off:
+          such an address is refused (nothing leaves the machine without consent).
+      lanes.http_timeout_s = 10   [default]
+          Seconds one request to the agent server may take, and how long the event
+          stream is read for `logs` before it ends with no events.
+      lanes.http_events_max_bytes = 65536   [default]
+          Most bytes of the server's event stream `logs` reads in one call.
+      lanes.http_max_children = 32   [default]
+          Most child sessions of a lane's session `stop` and `unblock` will walk and
+          abort (breadth first); the result says when the list was cut.
+      lanes.http_routes = []   [default]
+          Overrides of the session routes the `http-session` backend calls, each
+          `name=METHOD /path` with `{id}` for the session (names: prompt, abort,
+          status, children, messages, events). Empty: the defaults.
       lanes.stream_rules_dir = '.ddflow/streams.d'   [default]
           Project directory (relative to the repository root) holding one
           `<harness>.toml` of `[[rule]]` stream rules per harness that a descriptor-
@@ -3254,6 +3437,28 @@
           `concurrency` fact and `[schedule] resources` names no capacity for it (pool
           `ep-<route>`). The scheduler never plans more lanes than this on one
           endpoint, and a launched lane takes one flock slot of it.
+      lanes.external_consumers = {}   [default]
+          Consumers of an endpoint that ddflow did not start, per route: a table
+          `[lanes.external_consumers]` of `<route> = <count>` (a person's own agent
+          session on the same endpoint, key or quota). They count against the route's
+          slots like a lane, so a launch waits or is refused naming them instead of
+          overrunning the endpoint. Empty: none declared (a user-run session is
+          invisible to the slot files unless declared here). `docs/ddflow/coresident-
+          agents.md` has the envelope.
+      lanes.show_external = True   [default]
+          List user-run agent sessions of known harnesses (found by a process scan of
+          the same user, `[detect] process_names` of the descriptors) as read-only
+          EXTERNAL rows in `ddflow lanes`, with the item of the live lease whose
+          worktree holds their directory, so a control session does not start a
+          duplicate on it. ddflow never controls, signals or reads the session's
+          files. `docs/ddflow/coresident-agents.md`.
+      lanes.external_runners = ['node', 'bun', 'deno', 'python*']   [default]
+          Interpreter names (glob patterns) whose first script argument names the
+          program for the EXTERNAL scan: an agent started as `node /path/<agent>` is
+          recognised by `<agent>`. Add the launcher of an agent installed some other
+          way.
+      lanes.external_max_rows = 20   [default]
+          Most external sessions `ddflow lanes` lists (the scan stops there).
       lanes.slot_wait_s = 600   [default]
           Seconds a launched lane waits for a free endpoint or GPU slot before giving
           up with a report (it holds no lease while it waits and starts no daemon). 0
@@ -3284,6 +3489,12 @@
           Gates, besides ci and (by `[merge_queue].run_unit_tests`) unit_tests, that
           the integrator runs itself for a released item when they carry no passed
           outcome. Every other gate must carry an outcome before release.
+      lanes.chain_ledger = True   [default]
+          Record ordered lane assignments and their cursor as work completes; show
+          them in `ddflow lanes --json`.
+      lanes.chain_sticky = True   [default]
+          Prefer a lane's recorded chain successor when it is ready. False uses the
+          normal queue order.
       lanes.chain_max_items = 6   [default]
           Most items one lane chain holds (`ddflow next` / `ddflow dispatch`
           `chains`). Items that depend on each other, or write the same files, are
@@ -3300,6 +3511,10 @@
           Globs that never join two items into one lane chain, besides `[lease]
           shared_globs`: files nearly every item touches (a changelog, a hub module)
           that would otherwise chain the whole queue into one lane. Empty by default.
+      lanes.foreign_ids_max = 16   [default]
+          Most foreign ids (a control plane's agent id, a harness session id, a
+          terminal handle, a tmux target) kept and shown per lane, the newest; a later
+          record of the same backend and kind replaces the earlier. 0 keeps every one.
       lanes.chain_max_rows = 20   [default]
           Most chains `ddflow next --json` and `ddflow dispatch --json` return under
           `chains`, the earliest first (a chain's `after` edges only name earlier
@@ -3354,6 +3569,21 @@
           holder's last heartbeat implies, so the window in force is never wider than
           heartbeat_s or grace_s (the slack the lease already allows): raising this
           alone changes nothing. 0 writes every heartbeat.
+      lease.renew_log_local_s = 600   [default]
+          The window `renew_log_min_s` uses when the heartbeat can ALSO be kept in
+          this clone's uncommitted liveness file (`.ddflow/local/lease-live`): a
+          heartbeat is written to the log only when the lease's last written renewal
+          is at least this many seconds old (never more than a third of ttl_s, nor
+          half of `[locks].snapshot_max_age_s` while the lease snapshot is on: only
+          lease events refresh that snapshot), so one lane writes about one
+          `lease.renewed` per window instead of one per `renew_log_min_s`. Every
+          reader in this clone (`lanes`, expiry, takeover, claims) reads the lease as
+          renewed at the newest heartbeat, from that file; a reader without it
+          (another clone of the shards) sees the last written renewal, at most this
+          window behind, and ttl_s is at least three windows. A file that cannot be
+          written makes the heartbeat write its event as before. 0 uses
+          `renew_log_min_s` alone (the pre-throttle window); `renew_log_min_s = 0`
+          writes every heartbeat whatever this says.
       lease.grace_s = 120   [default]
           Extra slack added to ttl_s before an expired lease is reported as
           reclaimable, absorbing clock skew between machines sharing an NFS checkout.
@@ -3460,6 +3690,9 @@
       lease.inbox_max_pending = 50   [default]
           Most undelivered messages a lane's inbox holds; a further send is refused
           rather than dropping an older one.
+      lease.inbox_max_receipts = 1000   [default]
+          Max instance-addressed messages and retained receipts per checkout. A full
+          receipt store refuses new requests until existing records expire.
       lease.inbox_ttl_s = 86400   [default]
           Seconds an undelivered inbox message stays before it is dropped, so a lane
           that never reads cannot keep an inbox forever. 0 keeps them until read.
@@ -3591,6 +3824,14 @@
           another agent's lease covers is refused, not logged); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      locks.write_tools = []   [default]
+          Additional exact tool names whose file-path arguments go through the pre-
+          tool lease check, such as project-provided file writers. Built-in
+          classifications still apply. For project hooks with a matcher, pick up new
+          names with `ddflow hooks install --harness <name>`. Private lane matchers
+          read the names when the lane starts. Hooks that receive every tool call read
+          the setting on each call. Set by file, `ddflow config locks.write_tools`,
+          DDFLOW_LOCKS_WRITE_TOOLS or MCP.
       locks.acquire = 'declared'   [default]
           How a claim takes its leases (D-lock-lifecycle-answers / DX-lease-lazy-
           acquire): 'declared' (today) acquires the whole declaring globs as exclusive
@@ -3741,6 +3982,12 @@
           Above the ceiling the cache is not used and reads cost what they always did
           — graceful, not a failure. A project big enough to hit this wants an on-disk
           state snapshot rather than a bigger process.
+      log.lock_wait_notice_s = 5   [default]
+          A command that has waited this many seconds for the events append lock says
+          so once on stderr, naming the holder (pid and command) and how long it will
+          keep waiting, instead of pausing silently: on a loaded host a write can
+          queue behind other lanes for minutes. 0 stays silent. The wait itself is
+          bounded by `[lease] acquire_timeout_s`.
       log.redact_builtin_shapes = True   [default]
           Also apply ddflow's built-in credential shapes (`core/secret_shapes.py`:
           Google/Gemini, Anthropic, OpenAI, xAI, Groq, GitHub, AWS, Slack, Stripe,
@@ -3763,6 +4010,13 @@
       log.commit_events_message = 'events: {reason}'   [default]
           The commit message of an event-log commit; `{reason}` is the door and item,
           e.g. `complete T1`. Keep it short.
+      log.commit_events_scope = 'own'   [default]
+          Whose shards an event-log commit at a door takes: `own` (the committing
+          lane's own shard; blobs it names land first in a separate lane-neutral
+          commit, so reverting the shard commit drops no evidence) or `all` (every
+          dirty shard and its blobs together, the older behaviour). A shard `own`
+          leaves is not lost: it stays on disk, listed by `doctor`, and its lane's
+          next door commits it.
       log.checkpoint_push = False   [default]
           Let `ddflow checkpoint --push` push the checkpoint commit. Off by default:
           pushing is the operator's word, so with it off the verb only commits the
@@ -4074,14 +4328,32 @@
           bounded, not per call. A skew refusal always looks at once. 0 looks on every
           call.
       mcp.progress_s = 20.0   [default]
-          Seconds between the `notifications/progress` an offloaded MCP tool
-          (`ddflow_gate_run`, `ddflow_gate_verify`, `ddflow_ci`, `ddflow_verify`,
-          `ddflow_bisect`, `ddflow_wait`, `ddflow_review`) sends while it runs,
-          whatever it prints, when the client asked for progress
-          (`_meta.progressToken`). Claude Code resets its idle timer on each one and
-          aborts a call that stays silent for its window (30 s in a probe), so a quiet
-          gate would be cut off even though its worker finishes. 0 sends none beyond a
-          tool's own per-line progress. Read per call.
+          Seconds between periodic `notifications/progress` for every `tools/call`
+          whose request carries `_meta.progressToken`, including time queued behind
+          another call. The notification echoes that token and increases `progress`; 0
+          sends no periodic frames beyond a tool's own per-line progress. Delivery is
+          best effort and never changes the call's result. Some clients reset an idle
+          timer on progress; independent wall-clock limits and clients that do not
+          reset are unaffected. Read per call.
+      mcp.progress_queue_max = 1   [default]
+          Most optional `notifications/progress` frames a call retains while its
+          client is not accepting them. More frames may be coalesced or dropped under
+          backpressure; cancellation may discard pending progress, but never changes
+          the tool result. The default of 1 preserves one pending frame, chosen
+          independently of `read_ahead_max`. At least 1: zero is never an unbounded
+          queue. Read once when the call's sender is created.
+      mcp.progress_max_message_chars = 500   [default]
+          Most Unicode characters retained from a progress message after stripping
+          whitespace. The default of 500 preserves existing progress text. Longer text
+          is truncated, while the tool's result is not shortened by this progress
+          setting. At least 1, never meaning unlimited. Read once when the call's
+          sender is created.
+      mcp.read_ahead_max = 64   [default]
+          The most raw MCP requests the input reader may hold while a serial call
+          runs. Reading ahead only marks tokened calls queued for progress; it never
+          executes them concurrently. A full queue stops reads and leaves transport
+          backpressure in place, bounding memory and heartbeat threads. Read once per
+          connection.
       mcp.init_snapshot_max_age_s = 300.0   [default]
           `initialize` and `server/discover` answer from the cached interface snapshot
           (`.ddflow/local/mcp-interface.json`, written by a server after a handshake
@@ -4194,24 +4466,76 @@
           unsettled required gates needs --force and an approval); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
-      merge.when_main_red = 'hold'   [default]
-          What `ddflow merge` does while main is RED (DX-main-red-state; `ddflow main`
-          says why): a NEW failing test in the newest whole-suite record of main, or a
-          failed post-merge check that no closed bug has answered. 'hold' (default): a
-          merge of an item that does not fix main is refused before any git action,
-          naming the red, its owner and the fix task; the fix task of the red's bug,
-          and the item that broke main, still merge. 'warn': the branch lands and a
-          progress line names the red. Known-red ids (failing in the earlier record
-          too) never make main red. Nobody forces past a hold: the way through is the
-          fix task, or this knob set to 'warn'. An agent's edit of this knob is a
-          `config.set`, which needs a person's approval. Change it for the project
-          (`ddflow config merge.when_main_red warn`), for this machine (add --local),
+      merge.stale_gate_evidence = 'refuse'   [default]
+          What `ddflow merge` does when a gate in `fresh_gates` holds a passed or
+          partial outcome recorded at a commit other than the branch head being
+          merged, with files the item itself changed since (Bd6e420f545: a baseline-
+          red partial ci from before later commits let lint-failing code reach main).
+          'refuse' (default): the merge is refused before any git action, naming the
+          gates and the exact `gate run` to repeat; a difference only in files the
+          item never touched (the base moved) does not count, and evidence naming no
+          readable commit is unknown, never a refusal. 'off': not checked. Strictest
+          first: refuse, off. An agent's edit of this knob is a `config.set`, which
+          needs a person's approval. An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to 'refuse', the strictest (a
+          merge over a gate outcome recorded at an older head is refused); `config
+          --set`, `ddflow_configure` and the environment refuse it, and so does
+          loading ddflow's own source tree, where the file and the code are one
+          commit.
+      merge.fresh_gates = ['ci', 'unit_tests']   [default]
+          Gate ids whose passed or partial outcome must describe the branch head
+          `ddflow merge` lands (see `stale_gate_evidence`). Review gates are left out:
+          they carry their own staleness and reuse rules; add one here to bind it too.
+      merge.stale_pins = 'warn'   [default]
+          What `ddflow merge` does when the tree it lands carries a stale pin file
+          (golden snapshot, transcript, generated knob table; `ddflow pins regenerate
+          --check`; Bb24dd5d331: the merge driver fires only on a textual conflict, so
+          a merge that adds a knob without re-recording a pin leaves it red on main).
+          'warn' (default): the branch lands and the post-merge progress line names
+          the stale pins (`[pins].merge_check`). 'refuse' (independent of
+          merge_check): the merge is refused before any git action, names the pins and
+          the command (`ddflow pins regenerate`, which an agent files for approval),
+          unless the pin is already stale on main and listed by the live `pins
+          refresh-main` owner (not this item's). The check is read-only, each recipe
+          bounded by `[pins].after_merge_timeout_s`; one that cannot finish is unknown
+          and never refuses. Strictest first: refuse, warn. An agent's edit of this
+          knob is a `config.set`, which needs a person's approval. An unrecognised
+          value in a config file is warned about, reported by `doctor` and falls back
+          to 'refuse', the strictest (a merge whose tree carries a stale pin is
+          refused naming it); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
+      merge.when_main_red = 'promiscuous'   [default]
+          What `ddflow merge` does while its target branch is RED (DX-main-red-state;
+          `ddflow main` says why): a NEW failing test in the newest whole-suite record
+          of that branch, or a failed post-merge check that no closed bug has
+          answered. The target is [worktree].base_ref, the repository default branch
+          or the item's release or environment branch, not necessarily a branch named
+          main. 'promiscuous' (default): the merge lands only when the change's own
+          tests pass standalone, on the source commit merged with the target in a
+          clean detached worktree: the test files it adds or modifies, the tests the
+          selector finds for each changed code file (`[gates]` selection bounds, no
+          file budget) and the always-run guards, run with `[gate.unit_tests].command`
+          (pytest) and its timeout. Where the covering tests cannot be narrowed (a hub
+          module, test infrastructure) the whole suite runs too and only already red
+          failures not covering the change are tolerated. A failing test, a code file
+          no test covers, a timeout, a partial result or a run that could not happen
+          holds the merge. Documents only (`[gates].doc_globs`) with no covering test
+          lands, recorded as nothing to run (even where an always-run guard is
+          declared). 'hold': every merge that does not fix the red is refused before
+          any git action; the fix task of the red's bug and the item that broke the
+          branch still merge. 'warn': the branch lands and a progress line names the
+          red. 'allow': the branch lands with no warning; progress still records the
+          red and the policy. Known-red ids never make a branch red. Strictest first:
+          hold, promiscuous, warn, allow. Loosening it needs the operator or an
+          approval they answered; tightening is free. Change it for the project
+          (`ddflow config merge.when_main_red hold`), for this machine (add --local),
           per run (DDFLOW_MERGE_WHEN_MAIN_RED), or over MCP with `ddflow_configure`.
           An unrecognised value in a config file is warned about, reported by `doctor`
           and falls back to 'hold', the strictest (a merge that does not fix a red
-          main is refused); `config --set`, `ddflow_configure` and the environment
-          refuse it, and so does loading ddflow's own source tree, where the file and
-          the code are one commit.
+          working branch is refused); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
       merge_queue.max_batch = 5   [default]
           How many queue entries one `ddflow queue run` integrates before it returns
           (each merges main into its branch, regenerates the pins, runs the ci gate
@@ -4260,6 +4584,14 @@
           How many automatically started integrator jobs may be alive at once. The
           queue's own lock still lets only one integrate, so more than 1 only matters
           for a very short overlap while one ends and the next starts.
+      metrics.estimate_model = {}   [default]
+          Planning estimate overrides. An empty table uses the shipped calibration.
+          Set enabled = false for filer estimates only. The optional keys are cutoff
+          (ISO date), intercept, margin (0.01 to 100), size_limits (four ascending
+          positive line counts), weights for the structural features, and title_terms
+          or body_terms for word weights. An explicitly supplied weight table replaces
+          that shipped table. Set the same table via ddflow config --set
+          metrics.estimate_model or the ddflow_configure MCP action.
       metrics.min_samples = 10   [default]
           Fewest samples a metrics figure may rest on. Under it the figure is reported
           unavailable (n/a, with its sample count), never as a number, and a view with
@@ -4956,7 +5288,7 @@
           an exempt one that grew (the exemptions are the shrink-only baseline
           tests/file_size_baseline.txt). An organisation that wants the limit held for
           every clone sets and locks it in its shared config. 0 turns the check off.
-      quality.default_toml_max_bytes = 40000   [default]
+      quality.default_toml_max_bytes = 42000   [default]
           The packaged `ddflow/templates/default.toml` may be up to this many BYTES.
           It is a generated catalog of every knob, default and doc, not a hand-held
           source file, so it does not share the r-small-files `max_file_bytes` bound;
@@ -5061,6 +5393,47 @@
           One approval request lists every one of them with the value it holds and the
           value it would get, and carries one use per record: this bound is the length
           of the question a person reads and the most uses one answer grants.
+      recover.enabled = True   [default]
+          Master switch for recovery side effects (default true). Observation and
+          plans remain available. false, or the existing .ddflow/local/recovery.stop
+          marker, prevents every permit/apply action. A disabled stop is never
+          reported as healthy.
+      recover.auto = 'safe'   [default]
+          How recovery treats actions classified SAFE_AUTO: 'safe' (default) applies
+          only the existing bounded, fenced effects; 'propose' shows every such action
+          as PROPOSE and never applies it. 'propose' is the strictest interpretation
+          for a typo. No background resume is launched. An unrecognised value in a
+          config file is warned about, reported by `doctor` and falls back to
+          'propose', the strictest (every safe-looking step is shown only, never
+          executed); `config --set`, `ddflow_configure` and the environment refuse it,
+          and so does loading ddflow's own source tree, where the file and the code
+          are one commit.
+      recover.max_attempts = 2   [default]
+          Maximum safe expiry/resume attempts per item (default 2). A cap requires an
+          operator plan for that item and does not block independent items. Attempts
+          are counted once per actual lease identity/effect, not per job, proposal or
+          repeated apply. 0 refuses new expire/resume attempts while retaining cleanup
+          proposals.
+      recover.grace_s = 3600   [default]
+          Seconds allowed after a recovery/resume action for an evidence-bearing
+          progress event (default 3600). A gate outcome, merge or branch sync counts;
+          an unrelated job does not. 0 requires that progress at the attempt
+          timestamp. Unknown progress does not count as healthy.
+      recover.breaker_failures = 3   [default]
+          How many distinct resume attempts must finish grace_s without progress
+          during breaker_window_s before the recovery circuit opens (default 3). While
+          open, plans remain readable but no new safe effect is applied. 0 disables
+          that circuit without changing the enabled kill switch.
+      recover.breaker_window_s = 3600   [default]
+          The sliding interval, seconds, in which grace-expired, progressless resume
+          attempts count toward the circuit breaker (default 3600). 0 disables window-
+          based opening. Expired evidence ages out; unrelated jobs and repeated apply
+          verbs do not renew or enlarge it.
+      recover.abandon_stale_behind = 0   [default]
+          Minimum positive behind-count for safe stale-backlog abandonment. 0 allows
+          it for any positive branch-behind count that has no code-bearing behind work
+          or merge-ready commits. This changes drift policy only; it does not allow
+          dirty/unmeasurable/adopted/live trees, unowned hosts or a cap bypass.
       recovery.session_start = 'propose'   [default]
           What a new control session does about lanes it could resume (their owner
           session is dead, the machine restarted, a lease is about to lapse, or
@@ -5257,6 +5630,31 @@
           the project (`ddflow config --set review.max_rounds 3`), for this machine
           (add --local), per run (DDFLOW_REVIEW_MAX_ROUNDS), or over MCP with
           `ddflow_configure` (the operator is told when an agent does).
+      review.partial_min_share = 0.5   [default]
+          The share of a round's chunks a PARTIAL review must have reviewed to charge
+          a round of [review].max_rounds (default 0.5; 0 = every partial round is
+          charged, as before). A round whose reviewers spent their tokens reasoning
+          (TRUNCATED), ran out of quota or were killed reviewed little or nothing yet
+          used a round of the budget (bug B-review-rounds-wasted-on-truncated-output);
+          below this share the round is recorded as partial with `round_uncharged` and
+          each lost chunk's reason, and charges nothing, for at most
+          [review].max_rounds such rounds per gate (so a reviewer that is always cut
+          short cannot loop without the budget moving). A round that reviewed no chunk
+          is unavailable and never charged. The gate stays partial, never passed.
+          Change it for the project (`ddflow config --set review.partial_min_share
+          0.75`), for this machine (add --local), per run
+          (DDFLOW_REVIEW_PARTIAL_MIN_SHARE), or over MCP with `ddflow_configure`.
+      review.retry_unreviewed = True   [default]
+          Whether the chunks one reviewer could not review (truncated, off contract,
+          quota, timeout) are retried ONCE on another reviewer of the gate's chain
+          before the round ends (default true). Only the files of the lost chunks are
+          sent; the retry's findings join the round in the first reviewer's chunk
+          numbering, and the record's `chunk_retry` names the reviewer, why each chunk
+          was lost the first time and which it recovered. false = the round ends
+          partial as soon as the first reviewer answers. Change it for the project
+          (`ddflow config --set review.retry_unreviewed false`), for this machine (add
+          --local), per run (DDFLOW_REVIEW_RETRY_UNREVIEWED), or over MCP with
+          `ddflow_configure`.
       review.settle_all_refuted = True   [default]
           Whether the `ddflow review triage` that gives the LAST open finding of a
           failed review round its verdict, when every finding of the round was
@@ -6285,6 +6683,11 @@
           `.ddflow/local/lanes/` for `ddflow spawn status`; events past it are
           counted, not kept. The committed record of the run is its `lane.ended`
           event.
+      spawn.max_resumes = 3   [default]
+          Most times `ddflow spawn resume <lane>` may re-invoke one lane's agent
+          session (its stream's session id, the descriptor's
+          `[headless].resume_flag`), same identity, worktree and lease. 0 refuses
+          every resume.
       spawn.allow_blocking = False   [default]
           Whether `ddflow spawn --worker W --item I --blocking` may start a supervised
           lane and then wait for it (at most `wait_timeout_s`). false (the default)
@@ -6319,6 +6722,46 @@
           Most workers one master may have running at once. The plan states the cap in
           force; it cannot count workers started by hand, which no record names (that
           count is `unverified` in the plan). 0 refuses every spawn.
+      spawn.max_starts = 0   [default]
+          Most lanes one caller (a person's session or a trusted bot) may have started
+          that the lane registry still keeps (ended lanes stay for
+          `spawn.keep_ended`): a caller at the cap is refused, every start has the
+          caller's identity in its claim. 0 (the default) sets no cap. The start gate
+          for bots: only operator-approved templates start at all.
+      spawn.tmux_binary = 'tmux'   [default]
+          The tmux program the `tmux` lane backend runs (a name on PATH or a path). It
+          always names a private socket (`-L`), so it never touches a person's own
+          tmux server. A missing program makes every tmux verb answer `unavailable`,
+          never a pass.
+      spawn.tmux_scope = []   [default]
+          An argv prefix put before the command that may START the tmux server (`new-
+          session`), so the server leaves the lane's own process group: a server
+          started from a lane shell dies with it. [] (the default) runs tmux directly;
+          a site on systemd may set `["systemd-run", "--user", "--scope"]`. The words
+          are run as given: only a person sets this.
+      spawn.tmux_socket_prefix = 'ddflow'   [default]
+          The start of the private tmux socket name (`<prefix>-<8 hex of the project
+          path>`): one server per project, named so a person can find it with `tmux -L
+          <name> ls`. 1 to 24 characters of a-z, 0-9, dash and underscore; anything
+          else reads as `ddflow`.
+      spawn.tmux_columns = 200   [default]
+          Width in columns of a tmux lane's pane: what `capture-pane` wraps at, so a
+          wider pane keeps long tool lines whole. 0 uses 200.
+      spawn.tmux_rows = 50   [default]
+          Height in rows of a tmux lane's pane. 0 uses 50.
+      spawn.tmux_steer_max_bytes = 4000   [default]
+          Most bytes one `steer` may type into a tmux lane's pane (one printable line;
+          a newline or a control character is refused). 0 refuses every steer.
+      spawn.tmux_capture_lines = 200   [default]
+          Most pane lines `report` reads back from a tmux lane (secrets masked),
+          newest last. 0 reads none.
+      spawn.tmux_log_tail_bytes = 65536   [default]
+          Most bytes of a tmux lane's log `report` (once the session has ended) and
+          `logs` read, newest end: a longer log is cut at the start, so a bigger value
+          keeps more of a long lane and costs more tokens. 0 reads none.
+      spawn.tmux_timeout_s = 10.0   [default]
+          Seconds one tmux command may take before it is stopped and the verb answers
+          failed. 0 or less uses 10; more than a day (86400) is refused.
       spawn.max_depth = 1   [default]
           Deepest chain of spawns: a caller that is itself a worker at this depth may
           not spawn another (1: a worker never spawns). The plan refuses when the
@@ -6695,6 +7138,91 @@
           How many of the new base commits must touch the item's files before `notify
           = relevant` speaks (default 1). A higher number keeps a busy base from
           interrupting for a single touch; 0 speaks for any code change, like `all`.
+      test_runner.kind = 'auto'   [default]
+          The runner kind of the project's test command: 'auto' (default) picks the
+          first built-in kind that recognises the command (pytest, go test, cargo test
+          or nextest, jest or vitest, ctest), 'pytest', 'go', 'cargo', 'jest',
+          'ctest', 'junit' (any runner that prints or writes JUnit XML: declare
+          `match` and `narrow_command`), or 'custom' (everything declared below). A
+          command no kind recognises has no per-test reading: the promiscuous proof,
+          the member bisect and the scheduled whole-suite run record it unavailable or
+          partial, never a pass. An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to 'auto', the strictest (an
+          unknown kind reads like none chosen: the built-in kinds recognise only their
+          own commands); `config --set`, `ddflow_configure` and the environment refuse
+          it, and so does loading ddflow's own source tree, where the file and the
+          code are one commit.
+      test_runner.match = ''   [default]
+          Regular expression that a command of the 'junit' or 'custom' kind matches
+          (searched in the whole command text, e.g. `\bmake\s+check\b`). Empty: the
+          kind recognises nothing.
+      test_runner.narrow_command = ''   [default]
+          Template that narrows the command to named test ids, for 'junit' and
+          'custom' (and overriding a built-in kind's own): `{command}` is the
+          configured command, `{ids}` the ids joined by spaces, `{ids_regex}` the ids
+          regex-escaped and joined by `|`. Empty: the runner cannot narrow by id, so a
+          proof that needs it is unavailable.
+      test_runner.collect_command = ''   [default]
+          Template of a command that lists, one id per line, the ids a narrowed run
+          would run (`{command}`, `{ids}`, `{ids_regex}` as above). Empty: ids cannot
+          be listed, and a member bisect of a parametrised case stops undecided.
+      test_runner.unlimited_failures = ''   [default]
+          The argument that makes the runner run on after a failure (cargo: `--no-
+          fail-fast`, pytest: `--maxfail=0`), appended by the proof and the member
+          probe. Empty: the runner cannot be made to run on, so a command that stops
+          at its first failure is judged partial.
+      test_runner.stops_by_default = False   [default]
+          Whether the runner stops at its first failure unless `unlimited_failures` is
+          on the command (cargo test does; go test and jest do not). It cannot turn a
+          built-in kind's own default off: declare `kind = 'custom'` for that. A
+          command whose runner stops by default and does not carry the argument is
+          read as stopping early.
+      test_runner.stop_pattern = ''   [default]
+          Regular expression that, found in the command text, means it stops at its
+          first failure (`-failfast`, `--bail`, `--stop-on-failure`).
+      test_runner.result_format = 'auto'   [default]
+          How failing tests are read from the run's output: 'auto' (default: every
+          built-in reading, which each anchor on their own marker lines), a built-in
+          ('go', 'cargo', 'jest', 'ctest', 'tap', 'junit-xml' when the command prints
+          the XML, 'json-lines' for one JSON object per line) or 'regex' (the
+          `failure_regex` below). An output no reading recognises names no failing
+          test: the proof then cannot tolerate or excuse any, and holds. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'auto', the strictest (an unknown format reads like auto);
+          `config --set`, `ddflow_configure` and the environment refuse it, and so
+          does loading ddflow's own source tree, where the file and the code are one
+          commit.
+      test_runner.failure_regex = ''   [default]
+          For 'regex': a regular expression matched on each output line, with the
+          named group `id` (the failing test's id) and optionally `why` and `kind`
+          (`ERROR` for an error that is not a failed assertion).
+      test_runner.ignore_pattern = ''   [default]
+          Regular expression that, found in the command text or the environment's
+          options, means the run leaves tests out (a path ignore, a filter): the proof
+          is then unavailable, because nothing counts what was left out.
+      test_runner.pass_regex = ''   [default]
+          Regular expression matched on each output line that counts ONE passed test
+          (`^--- PASS:` for `go test -v`). With no passing test counted and no summary
+          line the run is read as having verified nothing: the proof is unavailable,
+          not a pass.
+      test_runner.failed_exit = 0   [default]
+          The exit status of a run in which tests ran and some failed; 0 (default) is
+          the kind's own (pytest, go test, jest and a declared runner: 1; cargo test:
+          101; ctest: 8). Any other failing status is a usage or build error and names
+          no failing test.
+      test_runner.id_separator = ' '   [default]
+          What joins the ids in `{ids}` of the narrow and collect templates. A space
+          (default) quotes each id as its own word; any other separator (`,`) joins
+          them into ONE quoted word (`--tests={ids}` becomes `--tests='a,b'`).
+      test_runner.json_test_field = ''   [default]
+          For the 'json-lines' format (one JSON object per output line, such as `go
+          test -json`): the field that names the test. Empty (default): `Test`.
+      test_runner.json_status_field = ''   [default]
+          For 'json-lines': the field that holds the outcome. Empty (default):
+          `Action`.
+      test_runner.json_fail_value = ''   [default]
+          For 'json-lines': the outcome value that means the test failed. Empty
+          (default): `fail`.
       tmp.root = ''   [default]
           The folder every temporary directory of ddflow is made in (default empty:
           `<project>/.ddflow/local/tmp`, git-ignored, mode 0700, one `<lane>/`
@@ -6763,6 +7291,34 @@
           Change it for the project (`ddflow config tmp.keep_failed_hours 72`), for
           this machine (add --local), per run (DDFLOW_TMP_KEEP_FAILED_HOURS), or over
           MCP with `ddflow_configure`.
+      tmp.spill_env = []   [default]
+          Extra environment variables a lane child gets set to its lane folder, beside
+          `TMPDIR`, `TMP`, `TEMP` (default none): the names a harness reads for its
+          OWN tool-output spill when it ignores the standard ones. Add a name here
+          when `ddflow work tmp` shows spill files under the system temp. A harness
+          descriptor field replaces this later. KNOWN LIMIT: the standard variables
+          only relocate a harness whose runtime honours them (a Node or Python runtime
+          does); no harness is verified or listed by default, so a default lane for a
+          harness that ignores them is NOT reported as unisolated until you list it in
+          `spill_env` or `spill_unrelocatable` (follow-up DX-descriptor-spill-field).
+          Change it for the project (`ddflow config tmp.spill_env`), for this machine
+          (add --local), or over MCP with `ddflow_configure`.
+      tmp.spill_unrelocatable = []   [default]
+          Harness ids known to write tool-output spill outside the lane folder
+          whatever the environment says (default none: an unverified harness is not
+          listed). A listed harness still launches, with a note that its spill is NOT
+          isolated, never a claim of project-local isolation. Change it for the
+          project, this machine (--local), or over MCP.
+      tmp.spill_globs = ['*tool-output*']   [default]
+          Name patterns of harness tool-output spill files and folders directly inside
+          the lane folder (default `*tool-output*`, e.g. <agent>-tool-output-*). They
+          are the ones `spill_max_bytes` bounds; they also count in the lane total and
+          go with the folder when the lane closes.
+      tmp.spill_max_bytes = 1073741824   [default]
+          Most bytes the spill files of one lane may hold (default 1 GiB). Past it the
+          OLDEST spill files are removed at the next lane launch, ci run or gate run,
+          until the rest fit; other files in the lane folder are never touched. 0
+          removes every spill file at launch.
       tree.depth = 3   [default]
           How many levels of needs `ddflow tree --item ID` walks up or down (default
           3); a row at the cut says how many more lie below it and the flag that
@@ -7160,6 +7716,11 @@
           an item finished a moment ago may be the directory an agent is still
           standing in, so only trees finished longer ago than this are swept at
           session start.
+      worktree.removal_wait_s = 600.0   [default]
+          How long a claim waits for the removal of the very worktree it would bind
+          (`dispose_tree` removes a tree without holding the event log's append lock,
+          under a per-tree reservation) before it stops with a message to retry.
+          Bounded on purpose; a removal of a large tree can take minutes.
       worktree.sweep_interval_s = 900   [default]
           The most often the `brief` sweeps finished items' leftover worktrees
           (`dispose_finished`): the sweep drops a git branch per tree and took 17 s on
@@ -7338,6 +7899,7 @@
         state open
         needs T1
         globs src/parse.py
+        planning estimate 278 changed lines (M, calibrated)
         [ ] research
         [ ] rules
         [ ] implement

@@ -25,6 +25,7 @@ from urllib.request import url2pathname
 
 from ..adapters.env import DEFAULT as ENV
 from ..adapters.env import Env
+from ..config import Config
 from ..config_sections import _compat as CV
 from ..core import version as V
 from ..infra import fsio
@@ -32,6 +33,7 @@ from ..infra import git as G
 from ..infra import paths as _paths
 from ..infra import proc as P
 from ..infra.container import in_container
+from . import tmproot
 
 #: The distribution name on the index, and what `uvx` resolves.
 DIST_NAME = "ddflow-mcp"
@@ -387,6 +389,21 @@ def _in_project_tmp(real: Path) -> bool:
     return False
 
 
+def _in_configured_tmp(real: Path) -> bool:
+    """Is ``real`` in a lane folder (or directly in) the ``[tmp].root`` of the project it is a
+    worktree of? A nested command runs under its own TMPDIR, so no open scope names an explicit
+    root; the project's configuration still does (B-custom-tmp-foreign-scratch). An unreadable
+    configuration answers False: refuse, never excuse, on a doubt."""
+    primary = _paths.primary_checkout(real)
+    if primary is None:
+        return False
+    try:
+        shared = tmproot.shared_root(primary, Config.load(primary)).resolve()
+    except (OSError, RuntimeError, ValueError):  # ValueError covers a malformed TOML file
+        return False
+    return shared in (real.parent, real.parent.parent)
+
+
 def _is_scratch_tree(root: Path) -> bool:
     """ddflow's own throwaway tree: a directory carrying one of `SCRATCH_PREFIXES` names,
     directly in a temp dir, checked out DETACHED (`scratch_tree` always detaches; a lane's
@@ -399,6 +416,7 @@ def _is_scratch_tree(root: Path) -> bool:
         real.parent not in _scratch_parents()
         and not _in_lane_folder(real)
         and not _in_project_tmp(real)
+        and not _in_configured_tmp(real)
     ):
         return False
     return _paths.detached_worktree(real)

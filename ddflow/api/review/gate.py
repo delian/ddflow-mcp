@@ -15,11 +15,14 @@ from ...infra import worktree as W
 from ...infra.log._lock import AppendLockTimeout
 from ...services import gates as GD
 from ...services import identity as ID
+from ...services import review as RV
 from ...services.completion import changed_paths
 from ...services.gates import measured as GR
 from ...services.gates import running as RUN
 from ...services.gates.rounds import delta_rounds as _delta_rounds
 from ...services.gates.rounds import rounds_used as _rounds_used
+from ...services.gates.rounds import uncharged_rounds as _uncharged_rounds
+from ...services.review import retry as RT
 from ...services.review_retriage import settled_by_retriage
 from .._base import _load, _load_fresh
 from ..gate_guard import closed_item_refusal, wrong_tree_refusal
@@ -90,6 +93,24 @@ def _log_started(log, it, item: str, gate: str) -> None:
 _REVIEW_LOCK_GATE = "review"
 
 
+def _review_expected_s(repo: Path) -> int:
+    """How long a review may take at most: the reviewers' total budgets, summed (a chain tries
+    them one after another). The registered run says it, so a lane waiting on it is in flight
+    (`running.in_flight`) for that long and no longer. A reviewer whose budget is unset or
+    malformed adds nothing (it never zeroes the others'); 0 when none has a usable budget."""
+    try:
+        reviewers = list(RV.load_reviewers(repo) or [])
+    except (OSError, ValueError, TypeError):  # advisory: registered with no expected duration
+        return 0
+    total = 0
+    for r in reviewers:
+        try:
+            total += max(0, int(r.total_budget_s))
+        except (AttributeError, OverflowError, TypeError, ValueError):
+            continue
+    return total
+
+
 def _claim_or_refuse_twin(repo: Path, item: str, sha: str) -> tuple[Any, O.Outcome | None]:
     """(marker, refusal): claim the per-ITEM review lock, or refuse a second review of the
     same item while one is live (B8664a1e0c6). Its record is per item, not per gate or per
@@ -102,7 +123,9 @@ def _claim_or_refuse_twin(repo: Path, item: str, sha: str) -> tuple[Any, O.Outco
     is refused too, because without it a concurrent review could not be refused."""
     if not item:
         return None, None
-    marker, twin = RUN.claim_started(repo, item, _REVIEW_LOCK_GATE, sha, same_commit=False)
+    marker, twin = RUN.claim_started(
+        repo, item, _REVIEW_LOCK_GATE, sha, same_commit=False, expected_s=_review_expected_s(repo)
+    )
     if twin is not None:
         return None, O.nothing(
             "review",
@@ -150,6 +173,27 @@ def _unknown_item(repo: Path, item: str, agent: str, gate: str) -> O.Outcome | N
         return None
     gone = " (it was removed from the queue)" if it is not None else ""
     return O.failed("review", f"no such item {item!r}{gone}", id=item, gate=gate)
+
+
+def _review_gate_names(gate: str) -> list[str]:
+    return list(dict.fromkeys(name.strip() for name in gate.split(",") if name.strip())) or [gate]
+
+
+def review_gate_refusal(
+    repo: Path, item: str, gate: str, *, definitions: dict[str, GD.GateDef] | None = None
+) -> O.Outcome | None:
+    """Validate all names before reviewing, recording a cancellation, or launching a job."""
+    if definitions is None:
+        definitions = GD.load_gates(repo, Config.load(repo))
+    undeclared = [name for name in _review_gate_names(gate) if name not in definitions]
+    if not undeclared:
+        return None
+    # A reviewer can name a custom gate without a separate [gate.*] block.
+    routed = {name for reviewer in RV.load_reviewers(repo) for name in reviewer.gates}
+    for name in undeclared:
+        if name not in routed:
+            return O.refused("review", f"unknown review gate {name!r}", id=item, gate=name)
+    return None
 
 
 def _misplaced(repo, item, agent, gate, branch, commit, called_from, force, reason):
@@ -240,6 +284,11 @@ def _terminated_gate(
     for key in ("reviewer", "diff_sha", "chunks_total", "max_chunk_chars", "wanted"):
         if key in plan:
             evidence[key] = plan[key]
+    cap = cfg.review.max_rounds
+    if not (0 < cap <= _uncharged_rounds(st.items.get(item), gate)) and (
+        free := RT.uncharged(evidence, cfg.review.partial_min_share)
+    ):
+        evidence["round_uncharged"] = free
     evidence.setdefault(
         "coverage", f"{len(reviewed)}/{evidence.get('chunks_total') or '?'} chunk(s) reviewed"
     )
@@ -265,7 +314,6 @@ def _terminated(
     `_keep_reviewed_round` for why a delta never over a round this run already recorded
     (Bed9d75dd1c)."""
     repo, item = args["repo"], args["item"]
-    gate_names = [g.strip() for g in args["gate"].split(",") if g.strip()]
     fallback = (
         f"the review was terminated by {signame} before a reviewer finished: {_NOTHING_REVIEWED}"
     )
@@ -274,8 +322,10 @@ def _terminated(
     log, cfg, st = _load(repo, args["agent"])
     it = st.items.get(item) if item else None
     gates = GD.load_gates(repo, cfg)
-    if it is not None and gate_names:  # an id no item has is never recorded (B8d9e8108f8)
-        for g in gate_names:
+    if (refused := review_gate_refusal(repo, item, args["gate"], definitions=gates)) is not None:
+        return refused
+    if it is not None:  # an id no item has is never recorded (B8d9e8108f8)
+        for g in _review_gate_names(args["gate"]):
             rec = it.gates.get(g) if it else None
             if rec and rec.outcome and clock.epoch(rec.at) >= clock.epoch(started_at):
                 kept.append(f"{g} = {rec.outcome}")  # this run already recorded it
@@ -297,6 +347,23 @@ def _terminated(
         findings=[],
         text=reason,
     )
+
+
+def _free_round(it, gate: str, cfg, evidence: dict, say) -> bool:
+    """Whether this record charges no round: the retry of a partial round, or a thin partial
+    round (`RT.uncharged`; marked `round_uncharged` here). At most `max_rounds` thin rounds stay
+    free, so a reviewer that is always cut short cannot loop without the budget moving
+    (r-bounded-everything)."""
+    if evidence.get("retry_of_partial"):
+        return True
+    cap = cfg.review.max_rounds
+    if 0 < cap <= _uncharged_rounds(it, gate):
+        return False
+    free = RT.uncharged(evidence, cfg.review.partial_min_share)
+    if free:
+        evidence["round_uncharged"] = free
+        say(f"→ {free['why']}")
+    return bool(free)
 
 
 def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
@@ -333,8 +400,8 @@ def _record_review(  # noqa: PLR0913 -- everything the run knew when it finished
     evidence["chunk_findings"] = reviewed
     evidence["findings"] = len(reviewed)
     evidence["titles"] = [f["title"] for f in reviewed[:10]]
-    if evidence.get("retry_of_partial"):
-        evidence["rounds"] = done  # the retry of a partial round is no round of its own
+    if _free_round(it, gate, cfg, evidence, say):
+        evidence["rounds"] = done  # a free round (retry of a partial, or a thin one) is no round
         evidence.pop("round", None)
     if kind == "chunk" and it is not None:
         # A re-run of part of a DELTA round stays that delta's record: the next --chunk

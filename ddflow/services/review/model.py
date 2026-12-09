@@ -69,6 +69,7 @@ class LaunchSpec:
     ready_url: str = ""
     ready_timeout_s: int = 120
     stop_after: bool = False
+    log_max_bytes: int = 1024 * 1024
 
 
 @dataclass
@@ -398,6 +399,8 @@ class ReviewResult:
     #: chunk, an off-contract reply), which is retried or absorbed -- this is the ENDPOINT's
     #: account, which no chunk tuning fixes and a different reviewer's account might.
     degraded: str = ""
+    #: Another reviewer's one retry of this result's unreviewed chunks (`retry.fold`).
+    retried: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def label(self) -> str:
@@ -430,6 +433,7 @@ class ReviewResult:
             "max_chunk_chars": self.max_chunk_chars,
             "chunks_total": self.chunks_total,
             "waves": self.waves,
+            **({"chunk_retry": self.retried} if self.retried else {}),
             "chunk_findings": [
                 {
                     "chunk": f.chunk,

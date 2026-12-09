@@ -60,3 +60,58 @@ and the whole-suite runs take them).
 
 Prompt example: "how much does the always-run tier cost?" is `ddflow ci run --list-guards`;
 "cap the tier at ten minutes" is `ddflow config ci.guard_budget_s 600`.
+
+## Which change broke a test
+
+When a run over several merged changes fails, `ddflow bisect` says which change did it:
+
+```console
+$ ddflow bisect tests/test_report.py::test_totals --cmd 'pytest -q {tests}' --members v1.4..main
+```
+
+Only the failing tests are run (several ids comma-separated), never the suite, on subsets of
+the first-parent commits of the range: the commit before it plus the chosen changes, in a
+throwaway worktree. A merged item's commit is named by the item. A failure is run twice before
+it blames anyone, and `--max-runs` bounds the runs. Only the answer `found` names culprits and
+clears the others. A change that only adds (or moves) the failing test, without which it is not even there, is named as `context`: it is neither a culprit nor cleared. `undecided` (a subset cannot be built without a change left out),
+`not_reproducible` (flaky), `cap_reached` and `unavailable` leave every change a suspect;
+`preexisting` says the tests already failed before the range. The command must run pytest.
+This is a terminal and ddflow-internal operation: it has no MCP parameter (it runs tests for
+minutes).
+
+Prompt example: "which merge broke test_totals since v1.4?" is the command above.
+
+## Other test runners (`[test_runner]`)
+
+ddflow reads the project's configured ci / unit_tests command through the `TestRunner` port
+(`docs/ddflow/adapters/test_runner.md`), so the promiscuous main-red proof, the member bisect
+(`ddflow bisect --members`) and the gate baseline are not pytest-only. With `kind = "auto"` (the
+default) the command decides: pytest, `go test`, `cargo test` / `cargo nextest run`, `jest` /
+`vitest`, `ctest`. Anything else is declared:
+
+```toml
+[test_runner]
+kind = "junit"                       # a runner that prints (or `cat`s) JUnit XML
+match = '\brun-suite\b'
+narrow_command = "{command} {ids}"   # {ids} joined, {ids_regex} escaped and joined by |
+pass_regex = '<testcase [^>]*/>$'    # one match per passed test: a run that counted none verified nothing
+```
+
+A command no kind recognises has no per-test reading and is recorded unavailable (never passed).
+A runner that cannot be made to run on after a failure (`unlimited_failures` empty and a
+`stop_pattern` or `stops_by_default` that applies) is judged partial. Selection by import graph is
+Python's; other stacks run the whole suite until a `covers` map exists.
+
+For a mixed stack, configure the complete suite as one compound command, for example
+`uv run pytest -q && go test ./...`. Selection never discards one side of that command to narrow
+another, and a non-Python test file path is not substituted for the test id its runner expects:
+either case falls back to the configured whole suite, so a document's non-Python reader test runs.
+
+## A test id the base does not have yet
+
+A member probe over a base that predates a new test treats the absent id as neutral where the
+runner can prove it absent. Where the runner can list ids (pytest's `--collect-only`, a preset's `go test -list` or
+`ctest -N`, or a `[test_runner].collect_command` you declare), the listing proves absence: an id
+the finished listing does not name is absent, except a child of a listed id (a Go subtest), which a
+listing cannot decide. A runner with no listing command keeps the run itself as the judge, and a listing that did not finish leaves
+the probe undecided rather than guess.

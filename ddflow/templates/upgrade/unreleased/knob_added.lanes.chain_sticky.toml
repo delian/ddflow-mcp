@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.chain_sticky"
+new = "true"
+why = "Prefer the lane's next ready assigned item in pull, release and continuation messages."
+impact = "additive"

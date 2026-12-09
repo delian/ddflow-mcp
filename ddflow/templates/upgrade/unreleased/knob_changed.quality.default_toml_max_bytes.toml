@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_changed"
+key = "quality.default_toml_max_bytes"
+old = "41000"
+new = "42000"
+why = "The six dispatch launch knobs grew the generated default.toml catalog past 41000 bytes."
+effect = "a project that set no value now allows a packaged default.toml up to 42000 bytes; a value anyone set is unchanged"

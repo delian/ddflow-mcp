@@ -69,7 +69,6 @@ from __future__ import annotations
 
 import ast
 import re
-import shlex
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -77,26 +76,19 @@ from pathlib import Path, PurePosixPath
 from ..core import globs
 from ..infra import git as GIT
 from . import changes as CH
-from . import gates as G
 from . import testidents as TI
 from . import testreach as TR
+from . import testrunner as TRN
 from .ci import testscope_reads as READS
+from .testrunner import pytest_runner as PT
+from .testrunner.shell import single_invocation
+from .testrunner.testfiles import is_test_file
 
 #: The reads index's cache, in the checkout's git-ignored local layer.
 READS_CACHE = Path(".ddflow") / "local" / "cache" / "test-reads.json"
 
-#: A test file by name, in the conventions of pytest, Jest/Vitest and Go.
-_TEST_FILE = re.compile(
-    r"(?:^|/)(?:test_[^/]*\.py|[^/]*_test\.py|[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|[^/]*_test\.go)$"
-)
-
-
 #: A stem this short (`db`, `io`) is inside too many test names to mean anything.
 _MIN_STEM = 3
-
-
-def is_test_file(path: str) -> bool:
-    return bool(_TEST_FILE.search(path))
 
 
 def _signature(source: str) -> str | None:
@@ -176,6 +168,10 @@ class Selection:
     tests: list[Selected] = field(default_factory=list)
     unparsed: list[str] = field(default_factory=list)  #: .py files the graph could not read
     cut: list[Selected] = field(default_factory=list)  #: over the budget, not selected
+    #: Tests a route that reaches the change picked (changed, under a changed conftest, an
+    #: importer, a data reader, declared, a reader of the path): a test only a name, a spelled
+    #: identifier, a listing or a shared phrase picked is not here.
+    backed: set[str] = field(default_factory=set)
     cut_at: list[str] = field(default_factory=list)  #: hubs the import walk did not pass
     full: str = ""  #: why only the whole suite is safe (a hub or test infrastructure changed)
     #: Every changed ``.py`` file differs from its base only by import ordering, whitespace
@@ -213,6 +209,10 @@ class _Picks:
     def __init__(self) -> None:
         self.by: dict[str, tuple[str, int]] = {}
         self.backed: set[str] = set()
+        #: Tests a route that reaches the change picked: a changed test, one under a changed
+        #: conftest, an importer, a data reader or a declared one, a reader of the changed path.
+        #: Not a spelled identifier, a listed name, a shared phrase or a name guess.
+        self.routed: set[str] = set()
         self.led: set[str] = set()
         self.reach: Counter[str] = (
             Counter()
@@ -234,9 +234,16 @@ class _Picks:
         elif rank < self.by[test][1]:
             self.by[test] = (self.by[test][0], rank)
 
-    def many(self, found: dict[str, str], rank: int) -> None:
+    def many(self, found: dict[str, str], rank: int, routed: bool = False) -> None:
         for t, why in found.items():
             self(t, why, rank)
+            if routed:
+                self.routed.add(t)
+
+    def route(self, test: str, why: str, rank: int) -> None:
+        """`__call__` for a route that reaches the change."""
+        self(test, why, rank)
+        self.routed.add(test)
 
 
 def _by_name(changed: list[str], tests: list[str], pick: _Picks) -> None:
@@ -266,7 +273,7 @@ def _by_conftest(changed: list[str], tests: list[str], pick: _Picks, budget: int
         scope = str(PurePosixPath(c).parent)
         under = [t for t in tests if scope in (".", "") or t.startswith(scope + "/")]
         for t in under:
-            pick(t, f"under changed {c}", RANK_CHANGED)
+            pick.route(t, f"under changed {c}", RANK_CHANGED)
         if 0 < budget < len(under):
             full = f"{c} is test infrastructure for {len(under)} tests (budget {budget})"
     return full
@@ -282,6 +289,7 @@ def _bounded(sel: Selection, picks: _Picks, max_files: int) -> None:
         keep = ordered[: max(max_files, floor)]
         sel.cut = [Selected(t, *picks.by[t]) for t in ordered[len(keep) :]]
     sel.tests = [Selected(t, *picks.by[t]) for t in sorted(keep)]
+    sel.backed = set(picks.routed)
 
 
 def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
@@ -323,7 +331,7 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
     pick = _Picks()
     for c in changed:
         if is_test_file(c) and (tree / c).exists():
-            pick(c, "changed", RANK_CHANGED)
+            pick.route(c, "changed", RANK_CHANGED)
     sel.full = _by_conftest(changed, tests, pick, max_files)
 
     graph = TR.build(tree, py, changed)
@@ -334,11 +342,11 @@ def select(  # noqa: PLR0913 -- the knobs and the stand-ins for git's answers
     sel.neutral, sel.full = _hub_answer(tree, base, changed, hubs, sel.full)
     for t, (why, hops) in walked.files.items():
         if t in tests:
-            pick(t, why, RANK_DIRECT if hops == 1 else RANK_TWO_HOP)
+            pick.route(t, why, RANK_DIRECT if hops == 1 else RANK_TWO_HOP)
 
     _by_name(changed, tests, pick)
-    pick.many(_data_readers(tree, changed, tests, pick.reach), RANK_DECLARED)
-    pick.many(governed(tree, changed, tests), RANK_DECLARED)
+    pick.many(_data_readers(tree, changed, tests, pick.reach), RANK_DECLARED, routed=True)
+    pick.many(governed(tree, changed, tests), RANK_DECLARED, routed=True)
     if idents is None:
         idents = TI.changed_identifiers(tree, base, [c for c in changed if c in py])
     if membership is None:
@@ -373,7 +381,7 @@ def _read_paths(
     index = READS.build(tree, tests, cache=Path(tree) / READS_CACHE if local.is_dir() else None)
     picked, cut = READS.readers(index, [c for c in changed if not is_test_file(c)], cap=cap)
     for test, why in picked.items():
-        pick(test, why, RANK_READS)
+        pick.route(test, why, RANK_READS)
     return [Selected(t, why, RANK_READS) for t, why in sorted(cut.items()) if t not in pick.by]
 
 
@@ -488,74 +496,39 @@ def _dirs_below_tests(path: str, homes: set[str]) -> list[str] | None:
     return None
 
 
-def fail_fast(command: str) -> bool:
-    """Whether a test command stops at its first failure (`-x`, `--exitfirst`, `--maxfail`)."""
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        return True  # cannot tell: do not read a missing failure line as a pass
-    return any(t in ("-x", "--exitfirst") or t.startswith("--maxfail") for t in tokens)
+def pytest_at(tokens: list[str]) -> int:
+    """The index of the token that runs pytest, else -1 (the pytest adapter's reading)."""
+    return PT.pytest_at(tokens)
 
 
-def run_command(configured: str, tests: list[str], root: Path) -> str:
-    """A command that runs ``tests`` the way the project runs its suite, in parallel.
+def runs_pytest(command: str) -> bool:
+    """Whether the command ITSELF names pytest (`run_command` would otherwise synthesize
+    ``pytest -q`` for a pytest project whose command is ``make test``)."""
+    return PT.runs_pytest(command)
 
-    Built from the configured unit_tests command when it runs pytest: its runner prefix
-    (`uv run pytest`) and its options (`--timeout=420`, `-n 48`) are kept, the path
-    arguments are replaced by the selected files. `-n {workers}` is added when the command
-    chose no worker count and the project declares pytest-xdist. "" when the project
-    does not run pytest: the files are the answer then.
 
-    An entry may be a test FILE or a pytest NODE ID (`tests/x.py::test_y`), so callers
-    that name one test (`bug fixed --regression-test`, B-bugfix-verified) can run it
-    through the project's own runner prefix rather than a second command.
-    """
-    py_tests = [t for t in tests if t.endswith(".py") or "::" in t]
-    if not py_tests:
+def run_command(configured: str, tests: list[str], root: Path, cfg=None) -> str:
+    """A command that runs ``tests`` the way the project runs its suite, in parallel: the
+    configured command read and narrowed by the test runner that recognises it
+    (`ddflow.services.testrunner`; ``cfg`` or the ``root``'s `[test_runner]` may declare one).
+    A command no runner recognises is narrowed as pytest's when the project is one, else "":
+    the files are the answer then. A non-empty compound command, a non-Python test FILE, and any
+    test FILE given to a non-Python runner return "" too: test-scope callers fall back to the
+    configured whole suite; other callers report that a narrow run is unavailable, rather than
+    dropping one runner or matching no test (B6b447407d5)."""
+    if configured.strip() and single_invocation(configured) is None:
         return ""
-    try:
-        tokens = shlex.split(configured) if configured.strip() else []
-    except ValueError:
-        tokens = []
-    at = next(
-        (i for i, t in enumerate(tokens) if PurePosixPath(t).name in ("pytest", "py.test")),
-        -1,
-    )
-    if at >= 0:
-        cmd = [*tokens[: at + 1], *_without_test_locations(tokens[at + 1 :], root)]
-    elif G.uses_pytest(root):
-        cmd = ["pytest", "-q"]
-    else:
+    runner = TRN.resolve(configured, cfg, root)
+    if any(
+        is_test_file(t)
+        and (not t.endswith(".py") or (runner is not None and runner is not TRN.PYTEST))
+        for t in tests
+    ):
         return ""
-    if G.runs_pytest_serially(shlex.join(cmd)) and G.declares_xdist(root):
-        cmd += ["-n", "{workers}"]
-    if all("::" in t for t in py_tests):
-        # A run made only of NAMED tests (node ids): the suite's marker filter (`-m 'not slow'` in
-        # addopts) must not deselect it, or a slow regression test runs nothing (Bc332daa185).
-        cmd += ["-m", ""]
-    # `{workers}` is the run-time worker count (services/workers.py); join would quote it.
-    return shlex.join([*cmd, *py_tests]).replace("'{workers}'", "{workers}")
+    return (runner or TRN.PYTEST).narrow(configured, tests, root)
 
 
-#: pytest options whose value is the NEXT token. A value is never a test location, even
-#: when it names a directory (`--rootdir tests`).
-_VALUE_FLAGS = frozenset(
-    {"-c", "-p", "-k", "-m", "-o", "-W", "-n", "--rootdir", "--confcutdir", "--basetemp",
-     "--ignore", "--ignore-glob", "--deselect", "--timeout", "--maxfail", "--numprocesses",
-     "--dist", "--durations", "--junitxml", "--cov", "--cov-report", "--log-level"}
-)  # fmt: skip
-
-
-def _without_test_locations(args: list[str], root: Path) -> list[str]:
-    """``args`` minus the TEST LOCATIONS it names (`tests/`, `tests/test_x.py`,
-    `tests/test_x.py::test_y`), so the selected files replace them. Everything else is
-    kept -- an option's value above all, even one naming a file (`-c pytest.ini`). A test file
-    ``root`` lacks is a location too: a command narrowed on a branch names files the base has
-    not, and pytest aborts over one (B-baseline-branch-only-test-no-tests-ran)."""
-    out: list[str] = []
-    for i, t in enumerate(args):
-        value_of_flag = i > 0 and args[i - 1] in _VALUE_FLAGS
-        location = "::" in t or (root / t).is_dir() or is_test_file(t)
-        if t.startswith("-") or value_of_flag or not location:
-            out.append(t)
-    return out
+def fail_fast(command: str, cfg=None, root: Path | None = None) -> bool:
+    """Whether a test command stops at its first failure, as its runner reads it; a command no
+    runner recognises is read as pytest's (the conservative reading: unreadable stops)."""
+    return TRN.reader_for(command, cfg, root).stops_early(command)
