@@ -24,6 +24,8 @@ LANE_HANDLERS = {
     # `lanes owners` and the stale-owner fence, folded into nothing (RS-owner-epoch)
     "lane.owned": h_lane_record,
     "lane.assigned": h_lane_record,
+    # first writer: api/lane_foreign_ids.py (CP-foreign-ids); read by the lane ledger, folded into nothing
+    "lane.foreign_id": h_lane_record,
     "lane.chain.advanced": h_lane_record,
     "lane.chain.ended": h_lane_record,
     # first writer: services/resume_plan_act.py (a session start); read by the per-lane hourly cap

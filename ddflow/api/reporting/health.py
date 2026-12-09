@@ -61,15 +61,17 @@ from ...services.export import select as export_select
 from ...services.gates import load_gates
 from ...services.guidance import ruleview as RULEVIEW
 from ...services.lanes import auth as LAUTH
+from ...services.lanes import owner as LOWNER
 from ...services.review import degraded_notes, load_reviewers
 from ...views import human
-from ...views.markdown import render_views
+from ...views.markdown import render_views, stale_views
 from .. import items as _items
 from .._base import _load
 from ..lifecycle.planning import plan_for
 from ..refs import stale_references
 from .foldnotes import FOLD_PROBLEMS_SHOWN, fold_problem_notes  # noqa: F401  (re-exported)
 from .health_notes import _dupe_note, _export_target_notes, _rules_findings, _untitled
+from .mcpfresh import _doctor_notes as _mcp_server_notes
 from .records import _contest_problems
 from .recovery_notes import _recovery_findings
 from .waitcycles import wait_findings, wait_order, wait_report, wait_rows
@@ -406,6 +408,7 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     notes += [f"{g.shard}: accepted the new count ({g.now}, was {g.was})" for g in accepted]
     notes.extend(unknown_tier_notes(st.items.values()))
     notes.extend(_orphan_notes(events))
+    notes.extend(LOWNER.unowned_notes(events, st, cfg))
     notes += [*export_select.doctor_notes(repo, cfg, st), *_export_target_notes(repo, cfg)]
     notes.extend(RULEVIEW.notes(repo, cfg, st))
     notes.extend(OVR.notes(events, st, cfg))  # forced completions, skips, typed-chat T3 uses ...
@@ -489,9 +492,12 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     # Shared files (D-shared-globs): an append-only glob git does not union-merge, and a
     # shared generated file with no merge strategy at all.
     # the rendered views tell a quoted conflict block from a conflict (B-viewmarkers)
-    shared_problems, shared_notes = SF.findings(repo, cfg, render_views(st, cfg))
+    fresh_views = render_views(st, cfg)
+    shared_problems, shared_notes = SF.findings(repo, cfg, fresh_views)
     problems += shared_problems
     notes += shared_notes
+    # A generated view that fell behind the log (DOC-queue-render-stamp): a note with its stamp.
+    notes += stale_views(repo, cfg, fresh_views)
     # The workflow's own coherence. A pipeline naming a gate that has no definition is the
     # one config error that is both silent and permanent -- every item entering the
     # pipeline blocks on an outcome that can never be recorded -- so it belongs in the
@@ -519,6 +525,7 @@ def doctor(  # noqa: PLR0915 -- the doctor registry grows one statement per find
     _rules_findings(repo, st.highest_version, problems, notes)
 
     _launcher_findings(repo, problems, notes, cfg.enforce.commit_without_lease)
+    notes.extend(_mcp_server_notes(repo))  # a stale or legacy MCP server (B183a60f80a)
     found, extra = stale_references(repo, parser, tools)
     problems += found
     notes += extra

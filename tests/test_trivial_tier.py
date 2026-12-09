@@ -18,7 +18,10 @@ from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
 from ddflow.services import completion as CO
 from ddflow.services import gates as G
+from ddflow.services import testscope as TSC
 from ddflow.services.docsonly import TRIVIAL_EXCUSED_GATES, diff_is_docs_only, diff_is_trivial
+from ddflow.services.testscope import unit_tests_scope
+from ddflow.services.testselect import Selected, Selection
 
 
 def _state(repo):
@@ -86,6 +89,19 @@ def test_a_logic_change_does_not_accept_the_trivial_tier(repo):
     s = _pipeline(repo, cfg)
     assert "rubber_duck" in s.pipeline and "critic" in s.pipeline and "ci" in s.pipeline, s.pipeline
     assert CO.needs_independent_reviewer(it, cfg, CO.changed_paths(repo, it), repo)
+
+
+def test_an_event_log_only_change_keeps_the_review_and_ci_gates(repo):
+    cfg = _with_ci(Config.load(repo))
+    cfg.gates.unit_tests_scope = "selected"
+    it = _worktree_change(repo, ".ddflow/events/fixture.jsonl", "", "\n")
+    tree = W.load_path(repo, it.worktree)
+
+    status = _pipeline(repo, cfg)
+    scope = unit_tests_scope(cfg, _state(repo), it, "uv run pytest -q", tree)
+
+    assert set(TRIVIAL_EXCUSED_GATES) <= set(status.pipeline)
+    assert (scope.scope, scope.needs_ci) == ("full", True)
 
 
 def test_a_logic_change_already_landed_is_not_trivial_from_the_primary(repo):
@@ -288,3 +304,194 @@ def test_a_staged_logic_edit_on_a_committed_path_is_not_trivial(repo):
         check=True,
     )
     assert not diff_is_trivial(it, cfg, repo, CO.changed_paths(repo, it))
+
+
+def _reader_scope(command, readers, monkeypatch, tmp_path):
+    """The unit_tests scope for a trivial change with the given selected reader tests."""
+    monkeypatch.setattr(
+        TSC,
+        "select",
+        lambda *args, **kwargs: Selection(
+            base="main", tests=[Selected(path, "reads docs/guide.md") for path in readers]
+        ),
+    )
+    return TSC._selected(
+        Config(),
+        None,
+        Item(id="X", kind="task", title="t", globs=["docs/**"]),
+        command,
+        tmp_path,
+        "main",
+        "a trivial change",
+        1,
+    )
+
+
+def test_a_mixed_runner_command_runs_every_configured_suite(monkeypatch, tmp_path):
+    """B6b447407d5: dropping the Go half of a compound command skips its reader test."""
+    scope = _reader_scope(
+        "pytest -q && go test ./...",
+        ["tests/test_reader.py", "reader/docs_test.go"],
+        monkeypatch,
+        tmp_path,
+    )
+    assert scope.scope == "full", (scope.scope, scope.command)
+    assert scope.command == "", "the gate must run the configured command with every runner"
+
+
+def test_an_unrecognised_compound_command_runs_every_configured_suite(monkeypatch, tmp_path):
+    """B6b447407d5: an unknown runner may still hide a second configured suite."""
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    scope = _reader_scope(
+        "make python-tests && make go-reader-tests",
+        ["tests/test_docs.py"],
+        monkeypatch,
+        tmp_path,
+    )
+    assert scope.scope == "full", (scope.scope, scope.command)
+    assert scope.command == "", "the gate must not discard the unrecognised second suite"
+
+
+def test_an_unrecognised_mixed_runner_command_runs_the_configured_suite(monkeypatch, tmp_path):
+    """B6b447407d5/critic e633b6a8287879e1: opaque make targets still form one suite."""
+    (tmp_path / "pyproject.toml").write_text('[dependency-groups]\ndev = ["pytest"]\n')
+    scope = _reader_scope(
+        "make python-tests && make go-reader-tests",
+        ["tests/test_reader.py"],
+        monkeypatch,
+        tmp_path,
+    )
+    assert scope.scope == "full", (scope.scope, scope.command)
+    assert scope.command == "", "the gate must not replace opaque compound commands"
+
+
+def test_a_go_reader_file_runs_the_go_suite_not_a_file_named_test(monkeypatch, tmp_path):
+    """B6b447407d5: a Go file path is not a TestX id that `go test -run` can select."""
+    scope = _reader_scope("go test ./...", ["reader/docs_test.go"], monkeypatch, tmp_path)
+    assert scope.scope == "full", (scope.scope, scope.command)
+    assert scope.command == "", "the gate must run its configured Go suite"
+
+
+def test_an_empty_command_keeps_the_default_runner_narrowing(monkeypatch, tmp_path):
+    """B6b447407d5/standards: a compound guard is not an empty default command."""
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    scope = _reader_scope("", ["tests/test_docs.py"], monkeypatch, tmp_path)
+    assert scope.scope == "selected", (scope.scope, scope.command)
+    assert scope.command == "pytest -q tests/test_docs.py", scope.command
+
+
+def test_ci_scope_explains_a_mixed_suite_cannot_be_narrowed(monkeypatch, tmp_path):
+    """B6b447407d5/standards: refusing a mixed command does not mean pytest is absent."""
+    from ddflow.services import ci_scope as CS
+
+    monkeypatch.setattr(CS, "tests_entry", lambda *_: "pytest -q && go test ./...")
+    monkeypatch.setattr(CS, "changed_files", lambda *_: ["docs/guide.md"])
+    monkeypatch.setattr(
+        CS,
+        "select",
+        lambda *_a, **_k: Selection(
+            base="main",
+            changed=["docs/guide.md"],
+            tests=[Selected("tests/test_docs.py", "reads docs")],
+        ),
+    )
+    monkeypatch.setattr(CS, "always_tests", lambda *_: [])
+    got = CS.plan(Config(), tmp_path, "main", requested="selected")
+    assert got.scope == "full", got
+    assert "cannot narrow its tests safely" in got.why, got.why
+
+
+def test_an_env_wrapped_python_suite_keeps_its_narrowing(monkeypatch, tmp_path):
+    """B6b447407d5: append-only flag detection must not disable the env/uv adapter."""
+    (tmp_path / "tests").mkdir()  # the suite path must be an existing test location
+    scope = _reader_scope(
+        "env DDFLOW_DEMO_NO_REVIEWER=1 uv run pytest tests/ -q",
+        ["tests/test_docs.py"],
+        monkeypatch,
+        tmp_path,
+    )
+    assert scope.scope == "selected", (scope.scope, scope.command)
+    assert scope.command == "env DDFLOW_DEMO_NO_REVIEWER=1 uv run pytest -q tests/test_docs.py", (
+        scope.command
+    )
+
+
+def test_a_python_file_is_not_a_go_test_id(monkeypatch, tmp_path):
+    """B6b447407d5/standards: every file path is unsafe for Go's test-name filter."""
+    scope = _reader_scope("go test ./...", ["tests/test_docs.py"], monkeypatch, tmp_path)
+    assert scope.scope == "full", (scope.scope, scope.command)
+    assert scope.command == "", "the gate must run its configured Go suite"
+
+
+def test_mixed_suite_refusals_name_the_actual_problem(monkeypatch, tmp_path):
+    """B6b447407d5/standards: every caller explains unnarrowable tests without runner guesses."""
+    import contextlib
+    from types import SimpleNamespace as NS
+
+    from ddflow.api import gate_passed_failures as GPF
+    from ddflow.api import roadmap_obsolete as RO
+    from ddflow.services.gates import baseline_red as BR
+    from ddflow.services.gates import regression_testfix as RTF
+    from ddflow.services.testselect import run_command
+
+    command = "pytest -q && go test ./..."
+    tree = NS(path=tmp_path, error="")
+    monkeypatch.setattr(BR.W, "scratch_tree", lambda *_a, **_k: contextlib.nullcontext(tree))
+    why = BR._run_chunks(
+        tmp_path,
+        "1" * 40,
+        NS(command=command),
+        ["tests/test_docs.py"],
+        lambda *_: ("", {}),
+        0,
+        tmp_path,
+    )
+    assert "cannot narrow" in why, why
+
+    _, why = GPF.apply(
+        tmp_path,
+        None,
+        NS(worktree=""),
+        "unit_tests",
+        NS(cwd="", command=command),
+        "passed",
+        {"failed_tests": ["tests/test_docs.py"]},
+        None,
+    )
+    assert "cannot narrow" in why, why
+
+    monkeypatch.setattr(RO.W, "default_branch", lambda *_: "main")
+    monkeypatch.setattr(RO.W, "rev", lambda *_: "1" * 40)
+    monkeypatch.setattr(RO.W, "scratch_tree", lambda *_a, **_k: contextlib.nullcontext(tree))
+    gate = NS(is_command_gate=True, command=command)
+    with RO.runner(
+        tmp_path, Config(), {"B1": ["tests/test_docs.py"]}, gates={"unit_tests": gate}
+    ) as recheck:
+        got = recheck("B1", "tests/test_docs.py")
+    assert got.status == "unavailable"
+    assert "cannot narrow" in got.detail, got.detail
+
+    restored, fixed = tmp_path / "restored", tmp_path / "fixed"
+    restored.mkdir()
+    fixed.mkdir()
+    (fixed / "a.py").write_text("guarded\n", encoding="utf-8")
+    (restored / "a.py").write_text("unguarded\n", encoding="utf-8")
+    tools = RTF.Tools(
+        merge_tree=lambda *_: contextlib.nullcontext((restored, None)),
+        command_for=run_command,
+        code_root=tmp_path,
+    )
+    outcome, ev = RTF._by_mutation(
+        tmp_path,
+        Config(),
+        fixed,
+        "1" * 40,
+        ["tests/test_docs.py"],
+        NS(command=command),
+        ["a.py"],
+        {"file": "a.py", "old": "guarded", "new": "unguarded"},
+        {},
+        tools,
+    )
+    assert outcome == RTF.REGRESSION_COULD_NOT_RUN
+    assert "cannot narrow" in ev["reason"], ev["reason"]

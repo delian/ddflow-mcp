@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "ci.details_max_chars"
+new = "200000"
+why = "The most characters of the ddflow-ci-details line a ci run prints. It was a fixed constant (B8d0932160e)."
+impact = "additive"

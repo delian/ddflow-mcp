@@ -25,7 +25,7 @@ from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
 from . import guards as GD
-from .precommit import DEFAULT_COMMAND, PRE_PUSH_RUN, resolve_command
+from .precommit import DEFAULT_COMMAND, PRE_PUSH_RUN, resolve_command, with_slow_tier
 from .runner_stages import (  # noqa: F401  (the names this module's callers and tests still read here)
     _STAGE_NAMES,
     TESTS_FAILED,
@@ -123,6 +123,8 @@ def _plan(cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_
     if for_item and not override:
         asked = "selected" if not full and cfg.ci.tests_scope == "selected" else "full"
         scope = CS.plan(cfg, tree, base, requested=asked, tier=GD.tier(cfg, tree, repo=repo))
+        if scope.scope == "full":  # Selection itself escalated: it owns the slow tier too.
+            cmd = with_slow_tier(tree, cfg, cmd)
     return cmd, scope
 
 
@@ -260,7 +262,9 @@ def _merged_once(repo, cfg, sha, base, cmd, decide):
         return _busy_result(cmd, sha, busy)
 
 
-def _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used) -> Result:
+def _settled_result(
+    p, elapsed, out_prefix, waited, cmd, scope, sha, base, used, cfg=None
+) -> Result:
     """The settled `Result` of a run past its verdict: a timeout or a run that never started is its
     own Result, anything else is the command's Result, in both cases with the seconds it queued and
     the seconds the command itself ran."""
@@ -270,7 +274,7 @@ def _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used)
         # cost; only a TIMEOUT ran (for this many seconds). None means "no run" (B28537b615d).
         unfinished.elapsed_s = round(elapsed, 1) if p.kind == TIMEOUT else None
         return unfinished
-    res = _result(p, out_prefix, cmd, sha, base, scope)
+    res = _result(p, out_prefix, cmd, sha, base, scope, cfg)
     res.waited_s = waited
     res.elapsed_s = round(elapsed, 1)
     if scope is None and used:
@@ -344,7 +348,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
             env_extra,
             klass=klass,
         )
-        return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used)
+        return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used, cfg)
 
     def scoped_run(tree):
         # A selected run plans the scope now: run without the slot if it fits, else return None so
@@ -395,7 +399,7 @@ def _settle(  # noqa: PLR0913 -- the whole resolver tail, one keyword per facet
     if p is None:  # the fresh merge refused the run: a conflict, or stale pins
         out_prefix.waited_s = waited
         return out_prefix
-    return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used)
+    return _settled_result(p, elapsed, out_prefix, waited, cmd, scope, sha, base, used, cfg)
 
 
 def _run_under_slot(  # noqa: PLR0913 -- the run's whole context, one parameter per facet
@@ -541,15 +545,12 @@ def _default_on_the_diff(
     default that scopes: on the base itself there is no branch to compare with, so the commit just
     made is its first parent."""
     whole_suite = full or (not override and cfg.ci.tests_scope == "full")
+    if whole_suite:
+        return cmd if override else with_slow_tier(tree, cfg, cmd)
     # This mirrors the `asked` below (`"selected" if not full and tests_scope == "selected" else
     # "full"`): both read "whole suite" as the SAME two cases only because `[ci].tests_scope` is a
     # binary {selected, full} choice. Keep them in step if the choice ever gains a third value.
-    if (
-        whole_suite
-        or (override and not changed_from)
-        or cfg.ci.command.strip()
-        or DEFAULT_COMMAND not in cmd
-    ):
+    if (override and not changed_from) or cfg.ci.command.strip() or DEFAULT_COMMAND not in cmd:
         return cmd
     # (`merge` always says where its range began; this is for a caller that does not.)
     since = changed_from or (f"{sha}^" if W.rev(repo, base) == sha else base)
@@ -606,7 +607,7 @@ def _scope_evidence(scope, sha: str) -> dict:
     return ev
 
 
-def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
+def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) -> Result:
     out = out_prefix + p.output  # a shell "not found" exit is the command's verdict: it ran
     # A negative exit is a signal: the process was killed from outside before it could report
     # a verdict, so it is unavailable, never a failed check (B512a5d7f35). `p.code` is None only
@@ -648,7 +649,7 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope) -> Result:
         else (f"{cmd} killed by signal {-p.code}" if killed else f"{cmd} exited {p.code}"),
         output_tail=out[-TAIL_CHARS:],
         output=out,
-        failures=failure_evidence(out) if p.code != 0 and not killed else {},
+        failures=failure_evidence(out, cfg) if p.code != 0 and not killed else {},
         scope=_scope_evidence(scope, sha),
     )
 

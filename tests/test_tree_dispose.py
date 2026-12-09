@@ -436,3 +436,236 @@ def test_the_removal_scan_sees_every_way_to_call_it(tmp_path):
     (tmp_path / "e.py").write_text("from ..infra import worktree as W\nW.list_worktrees(1)\n")
     (tmp_path / "f.py").write_text("items = []\nitems.remove(1)\n")
     assert _removal_callers(tmp_path) == ["a.py", "b.py", "c.py", "d.py"]
+
+
+# -- a slow removal must not hold the global append lock (B-worktree-disposal-global-event-lock) --
+
+
+def test_a_stalled_removal_does_not_block_an_unrelated_append(repo, monkeypatch):
+    """`git worktree remove` of a big tree takes minutes; held under the append lock it made
+    every other claim exit 2 on AppendLockTimeout. Forced deterministically: the removal
+    parks on an event while an unrelated append, with a short bound, must still succeed."""
+    import threading
+
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    parked, release = threading.Event(), threading.Event()
+    real_remove = W.remove
+
+    def slow_remove(*args, **kwargs):
+        parked.set()
+        assert release.wait(timeout=30), "the test never released the removal"
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(W, "remove", slow_remove)
+    result: list = []
+    t = threading.Thread(
+        target=lambda: result.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt))
+    )
+    t.start()
+    try:
+        assert parked.wait(timeout=30), "the removal never started"
+        other = EventLog(repo, "other", lock_timeout_s=3.0)
+        other.append("session.note", "unrelated", {"text": "append while a removal is stalled"})
+    finally:
+        release.set()
+        t.join(timeout=60)
+    assert result and result[0].removed, result
+    assert not tree.exists()
+
+
+def test_a_claim_of_the_tree_being_removed_waits_for_the_removal_then_makes_a_new_tree(
+    repo, monkeypatch
+):
+    """The lock is let go during the removal, so exclusion for THIS tree is its own reservation
+    (B19d87ac436 must stay fixed): a claim of it waits in `W.create` until the removal has ended
+    and then finds no tree and makes a new one; it never adopts the tree being deleted."""
+    import threading
+
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    parked, release = threading.Event(), threading.Event()
+    real_remove = W.remove
+
+    def slow_remove(*args, **kwargs):
+        parked.set()
+        assert release.wait(timeout=60), "the test never released the removal"
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(W, "remove", slow_remove)
+    outcome: list = []
+    claims: list = []
+    t = threading.Thread(
+        target=lambda: outcome.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt))
+    )
+    t.start()
+    c = threading.Thread(target=lambda: claims.append(run_cli(repo, "claim", "T1", agent="worker")))
+    try:
+        assert parked.wait(timeout=30), "the removal never started"
+        c.start()
+        c.join(timeout=8)
+        assert c.is_alive(), f"the claim did not wait for the removal of its tree: {claims}"
+        # it waits on the TREE's reservation, not on the global append lock: another append
+        # (the claim's own lease is already in) still goes through while the removal is stalled
+        EventLog(repo, "other", lock_timeout_s=3.0).append(
+            "session.note", "unrelated", {"text": "append during the stalled removal"}
+        )
+    finally:
+        release.set()
+        t.join(timeout=60)
+        if c.ident is not None:  # started
+            c.join(timeout=120)
+    assert outcome and outcome[0].removed, outcome
+    assert claims and claims[0][0] == OK, claims
+    held = W.load_path(repo, _item(repo).worktree)
+    assert held.exists(), "the claim was left with a deleted tree"
+    assert _item(repo).lease is not None
+
+
+def test_a_second_disposal_of_a_tree_under_removal_is_refused_not_queued(repo, monkeypatch):
+    """Two disposers of one tree: the second sees the reservation and stops, visibly."""
+    import threading
+
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    parked, release = threading.Event(), threading.Event()
+    real_remove = W.remove
+
+    def slow_remove(*args, **kwargs):
+        parked.set()
+        assert release.wait(timeout=60)
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(W, "remove", slow_remove)
+    first: list = []
+    t = threading.Thread(
+        target=lambda: first.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt))
+    )
+    t.start()
+    try:
+        assert parked.wait(timeout=30)
+        second = C.dispose_tree(repo, cfg, EventLog(repo, "d2"), wt)
+        assert second.outcome == "refused" and "already being removed" in second.why, second
+    finally:
+        release.set()
+        t.join(timeout=60)
+    assert first and first[0].removed, first
+
+
+def test_a_claim_adopting_the_tree_being_removed_waits_for_the_removal(repo, monkeypatch):
+    """An agent standing in a landed item's tree claims ANOTHER item: adoption would bind that
+    tree, whose lease names no path yet. It waits for the removal like a claim of the tree."""
+    import threading
+
+    tree = _released_tree(repo)
+    assert run_cli(repo, "task", "add", "T2", "--title", "Next", "--globs", "b.py")[0] == OK
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    parked, release = threading.Event(), threading.Event()
+    real_remove = W.remove
+
+    def slow_remove(*args, **kwargs):
+        parked.set()
+        assert release.wait(timeout=60)
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(W, "remove", slow_remove)
+    outcome: list = []
+    claims: list = []
+    t = threading.Thread(
+        target=lambda: outcome.append(C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt))
+    )
+    t.start()
+    c = threading.Thread(target=lambda: claims.append(run_cli(tree, "claim", "T2", agent="worker")))
+    try:
+        assert parked.wait(timeout=30)
+        c.start()
+        c.join(timeout=8)
+        assert c.is_alive(), f"the adopting claim did not wait for the removal: {claims}"
+    finally:
+        release.set()
+        t.join(timeout=60)
+        if c.ident is not None:  # started
+            c.join(timeout=120)
+    assert outcome and outcome[0].removed, outcome
+    assert claims and claims[0][0] == OK, claims
+    bound = fold(EventLog(repo).read_all(), strict=False).items["T2"].worktree
+    assert W.load_path(repo, bound).exists(), "T2 was bound to the tree that was removed"
+
+
+def test_a_retry_records_a_removal_whose_record_was_lost_to_a_locked_log(repo):
+    """The tree is gone but `worktree.removed` never landed (the log stayed locked): the next
+    disposal only records it rather than failing in git on a path that no longer exists."""
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(tree)], check=True)
+    assert not tree.exists() and _recorded_tree(repo) != ""
+    d = C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)
+    assert d.removed, d
+    assert _recorded_tree(repo) == "", "the fold still points at the removed tree"
+
+
+def test_a_claim_that_outwaits_a_removal_could_not_run_and_holds_no_lease(repo):
+    """The wait is bounded by `[worktree].removal_wait_s`: a removal that outlasts it is
+    "could not run" (exit 2), and the fresh claim is undone, not left half-taken."""
+    tree = _released_tree(repo)
+    cfg_code, cfg_out, cfg_err = run_cli(repo, "config", "--set", "worktree.removal_wait_s", "0.5")
+    assert cfg_code == OK, cfg_out + cfg_err
+    with W.reserve(repo, tree, 0):  # a removal in flight
+        code, out, err = run_cli(repo, "claim", "T1", agent="worker")
+    assert code == 2 and "still being removed" in out + err, (code, out, err)
+    assert _item(repo).lease is None, "the refused claim left a lease"
+    assert tree.exists()
+
+
+def test_an_item_rebound_during_the_removal_keeps_its_new_tree(repo, monkeypatch):
+    """The removal runs without the log lock, so the item may be bound to ANOTHER tree meanwhile;
+    recording the removal must not clear that newer binding."""
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    item = _item(repo)
+    real_remove = W.remove
+
+    def rebind_then_remove(*args, **kwargs):
+        EventLog(repo, "other").append(
+            "worktree.created",
+            "T1",
+            {"path": "elsewhere", "branch": "ddflow/T1-b", "base": "main", "base_sha": ""},
+        )
+        return real_remove(*args, **kwargs)
+
+    monkeypatch.setattr(W, "remove", rebind_then_remove)
+    d = C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt, item=item)
+    assert d.removed, d
+    assert _recorded_tree(repo) == "elsewhere", "the removal erased the item's newer tree"
+
+
+def test_a_retry_forgets_only_the_missing_trees_registration(repo):
+    """The tree vanished by hand: its registration goes; a peer's (also missing) stays."""
+    import shutil
+
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    assert run_cli(repo, "task", "add", "T2", "--title", "Peer", "--globs", "b.py")[0] == OK
+    assert run_cli(repo, "claim", "T2", agent="peer")[0] == OK
+    peer = _tree_of(repo, "T2")
+    shutil.rmtree(tree)
+    shutil.rmtree(peer)  # transiently missing, e.g. a dropped mount
+    assert C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt).removed
+    listed = subprocess.run(
+        ["git", "-C", str(repo), "worktree", "list", "--porcelain"], capture_output=True, text=True
+    ).stdout
+    assert str(tree) not in listed, "git still registers the removed tree"
+    assert str(peer) in listed, "a peer's registration was dropped with it"
+
+
+def test_a_locked_registration_is_not_forgotten(repo):
+    """A `git worktree lock`ed tree whose directory is transiently missing keeps its registration."""
+    import shutil
+
+    tree = _released_tree(repo)
+    wt, cfg = _wt(repo, tree), Config.load(repo)
+    subprocess.run(["git", "-C", str(repo), "worktree", "lock", str(tree)], check=True)
+    shutil.rmtree(tree)
+    d = C.dispose_tree(repo, cfg, EventLog(repo, "d"), wt)
+    assert d.outcome == "failed" and "locked" in d.why, d
+    assert _recorded_tree(repo) != "", "a failed disposal must not clear the binding"

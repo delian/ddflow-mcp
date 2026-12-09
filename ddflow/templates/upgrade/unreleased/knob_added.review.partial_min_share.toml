@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "review.partial_min_share"
+new = "0.5"
+why = "A PARTIAL review round that reviewed under this share of its chunks charges no round of review.max_rounds."
+impact = "additive"
