@@ -4335,6 +4335,13 @@
           best effort and never changes the call's result. Some clients reset an idle
           timer on progress; independent wall-clock limits and clients that do not
           reset are unaffected. Read per call.
+      mcp.progress_queue_max = 1   [default]
+          Most optional `notifications/progress` frames a call retains while its
+          client is not accepting them. More frames may be coalesced or dropped under
+          backpressure; cancellation may discard pending progress, but never changes
+          the tool result. The default of 1 preserves one pending frame, chosen
+          independently of `read_ahead_max`. At least 1: zero is never an unbounded
+          queue. Read once when the call's sender is created.
       mcp.progress_max_message_chars = 500   [default]
           Most Unicode characters retained from a progress message after stripping
           whitespace. The default of 500 preserves existing progress text. Longer text
