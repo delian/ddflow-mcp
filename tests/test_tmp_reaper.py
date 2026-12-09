@@ -57,9 +57,11 @@ def test_over_cap_with_only_dead_scratch_is_reaped_then_admitted(lane):
     assert not dead.exists()
 
 
-def test_over_cap_with_live_usage_still_refuses_and_touches_nothing(lane):
-    repo, cfg, _d, base = lane
+def test_over_cap_with_unowned_usage_refuses_and_touches_no_live_run(lane):
+    repo, cfg, d, base = lane
     live = _run(base, 2, os.getpid())
+    (d / "other").mkdir()
+    (d / "other" / "f").write_bytes(b"x" * 5000)  # not a run: counts, nothing may remove it
     with TR.active(repo, cfg, "me"), pytest.raises(TR.TmpError):
         TR.ensure_room_active(_rule())
     assert live.exists()
@@ -170,3 +172,34 @@ def test_a_partial_count_already_past_the_cap_is_over_even_if_the_scan_failed(
     monkeypatch.setattr(TR, "usage", lambda p, **kw: TR.Usage(bytes=2000, files=3, error="gone"))
     rep = TR.report(tmp_path / "proj", _cfg(1000), "me")
     assert rep["over"] is True and rep["unmeasured"] == "gone"
+
+
+def test_a_live_runs_own_scratch_over_the_cap_does_not_refuse_the_next_check(lane):
+    """The whole-suite run's own pytest session (~5.5 GB) must not make the probe or retry that
+    follows it 'unavailable'; the run that owns it is alive and bounded by its own settings."""
+    repo, cfg, _d, base = lane
+    live = _run(base, 6, os.getpid(), size=5000)  # 10x the 500 byte cap, owner alive
+    with TR.active(repo, cfg, "me"):
+        TR.ensure_room_active(_rule())  # fails on the unfixed code: refused
+    assert live.exists()
+
+
+def test_kept_red_runs_are_shed_for_the_cap_but_live_ones_are_not(lane):
+    repo, cfg, _d, base = lane
+    red = base / "pytest-7"  # a finished red run: no marker, kept for a post-mortem
+    (red / "popen-gw0").mkdir(parents=True)
+    (red / "popen-gw0" / "f").write_bytes(b"x" * 5000)
+    live = _run(base, 8, os.getpid(), size=100)
+    with TR.active(repo, cfg, "me"):
+        TR.ensure_room_active(_rule())
+    assert not red.exists() and live.exists()
+
+
+def test_a_lane_over_the_cap_with_unowned_usage_that_cannot_be_shed_still_refuses(lane):
+    repo, cfg, d, _base = lane
+    (d / "ddflow-ci.stuck").mkdir()
+    (d / "ddflow-ci.stuck" / "f").write_bytes(b"x" * 5000)  # no marker: owner unjudgeable
+    (d / "other").mkdir()
+    (d / "other" / "f").write_bytes(b"x" * 5000)  # not a run: nothing may remove it
+    with TR.active(repo, cfg, "me"), pytest.raises(TR.TmpError):
+        TR.ensure_room_active(_rule())

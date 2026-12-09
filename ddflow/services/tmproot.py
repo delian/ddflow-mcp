@@ -269,11 +269,62 @@ def ensure_room_active(scratch: ScratchRule | None = None) -> None:
             try:
                 _check(path, path.name, cap, warnings)
             except TmpError:
-                if scratch is None or not reap_dead(repo, cfg, path, scratch):
+                if scratch is None:
                     raise
-                _check(path, path.name, cap, warnings)
+                _make_room(repo, cfg, path, cap, scratch, warnings)
         finally:
             _say(warnings)
+
+
+def _make_room(
+    repo: Path, cfg: Config, lane: Path, cap: int, scratch: ScratchRule, warnings: list[str]
+) -> None:
+    """The cap refuses what nothing is using. In order, until the lane fits: (1) reap what no live
+    process owns; (2) do not count what a LIVE run owns (its pytest directory, its ci scratch
+    tree): a whole-suite run's own scratch (~5.5 GB) is that run's budget, never a reason to
+    refuse the probe or retry that follows it; (3) shed the red pytest runs kept for a post-mortem
+    (`[tmp].pytest_keep`): the cap outranks retention. Raises the last `TmpError` when it still
+    does not fit (B-control-lane-tmp-regrows-over-cap)."""
+    reap_dead(repo, cfg, lane, scratch)
+    try:
+        return _check(lane, lane.name, cap, warnings)
+    except TmpError:
+        pass
+    shed_kept_runs(repo, cfg, lane)
+    live = _live_bytes(lane, scratch)
+    _check(lane, lane.name, cap + live, warnings)
+
+
+def _live_bytes(lane: Path, scratch: ScratchRule) -> int:
+    """Bytes held by what a live process owns in ``lane``: pytest runs in progress and ci scratch
+    trees whose owner is alive or unjudgeable (never a tree known to be dead)."""
+    total = 0
+    runs, _unreadable = _pytest_runs(lane)
+    for d in runs:
+        if run_in_progress(d):
+            total += usage(d, tolerant=True).bytes
+    for d in lane.glob(f"{scratch.prefix}*"):
+        if d.is_dir() and not d.is_symlink() and scratch.alive(d) is not False:
+            total += usage(d, tolerant=True).bytes
+    return total
+
+
+def shed_kept_runs(repo: Path, cfg: Config, lane: Path) -> list[str]:
+    """Remove the pytest runs of ``lane`` no live process owns, kept for a post-mortem (red runs,
+    `[tmp].pytest_keep`): a lane over its cap gives them up. Never raises; the names removed."""
+    if is_system(repo, cfg):
+        return []
+    removed: list[str] = []
+    try:
+        runs, _unreadable = _pytest_runs(lane)
+        for d in runs:
+            if not run_in_progress(d):
+                IFS.rmtree_owned(d)
+                if not d.exists():
+                    removed.append(str(d.relative_to(lane)))
+    except (OSError, ValueError):
+        pass
+    return removed
 
 
 def reap_dead_active(scratch: ScratchRule) -> list[str]:
