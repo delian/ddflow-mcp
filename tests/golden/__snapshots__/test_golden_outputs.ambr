@@ -1104,8 +1104,10 @@
           more often than in the middle. The text is redacted before it is cut.
       ci.tail_chars = 4000   [default]
           How many characters of the END of a ci run's output are printed after a
-          failure and recorded as its `output_tail` (default 4000, from 100 to
-          200000). The whole output is in the `keep_log` file.
+          failure and recorded as its `output_tail`, and how many of a command gate's
+          output characters its evidence keeps as `tail` (default 4000, from 100 to
+          200000; output_evidence without a config keeps its legacy 2000-character
+          default). The whole output is in the `keep_log` file.
       ci.detail_lines = 100   [default]
           The most message lines of one failing test's failure section a gate keeps as
           `failed_details` (default 100, from 0 to 10000; 0 keeps none). A longer
@@ -4113,9 +4115,11 @@
           item before it is reported as flapping. A gate that cannot decide is flaky
           or measuring a moving target; re-running it will not converge.
       loops.max_reopens = 2   [default]
-          How many times an item may be COMPLETED before that is reported as work that
-          will not stay done — usually a sign the acceptance criteria are not written
-          in the item, so each pass finishes something different.
+          How many times a completed item may be REOPENED (DONE -> OPEN via
+          `item.reopened`, excluding abandoned-item rollbacks and repeated `complete`
+          calls) before it is reported as work that will not stay done — usually a
+          sign the acceptance criteria are not written in the item, so each pass
+          finishes something different.
       loops.max_repeated_failures = 3   [default]
           How many CONSECUTIVE failed runs of one gate with the SAME output digest on
           one item are reported as `repeated_failure` (default 3; 0 turns the detector
