@@ -49,6 +49,7 @@ from .._base import _load, events_of
 from ..reporting.records import _planning_estimate_block, new_reports
 from ..reporting.waitcycles import wait_findings, wait_report
 from ..schedule_tick import lazy as _schedule_tick
+from .brief_paused import _paused_block, _paused_line, _shortened  # noqa: F401 -- re-exported
 from .heartbeat import _waiters
 from .planning import plan_for
 from .ready import DEFAULT_CHECK_RECOVERY, _unknown_phase
@@ -91,63 +92,6 @@ def _queue_block(repo: Path, st, cfg) -> str:
     """Entries waiting in the merge queue with nobody integrating, "" when all is well."""
     warn = LR.warning(repo, cfg, st)
     return f"\n\n## Merge queue\n\n{warn}" if warn else ""
-
-
-def _shortened(text: str, room: int) -> str:
-    """``text`` within ``room`` characters, said to be cut. Clamped: a share smaller than the
-    row's own text makes ``room`` negative, and `text[:-n]` would keep nearly all of it."""
-    cut = " ..."
-    return text if len(text) <= room else text[: max(0, room - len(cut))].rstrip() + cut
-
-
-def _paused_line(iid: str, p: dict, share: int) -> str:
-    """One paused item, within ``share`` characters. All of it is fenced: the note is another
-    agent's, why a commit failed is a line of hook output, and this leads the brief. Shortened
-    BEFORE the fence, the row as a whole: the note comes first and gets a third, so it loses
-    its end and never its start, and no field can make the row too long to keep."""
-    where = f"branch {p['branch']}" if p["branch"] else "no branch"
-    if p["sha"]:
-        where += f" at {p['sha'][:12]}"
-    left = (
-        f" {p['uncommitted']} file(s) NOT committed, still in {p['worktree']}: "
-        f"{p['not_committed']}."
-        if p["not_committed"]  # with no count too: an unreadable tree is not a clean one
-        else ""
-    )
-    origin = PV.Origin(PV.AGENT, p["by"])
-    head = f"- {iid}, paused by {PV.clean(p['by'])} ({p['at'][:16]}): "
-    room = share - len(head) - len(PV.fence("note", iid, "", origin))
-    said = f"{_shortened(p['note'], room // 3)} [{where}.{left}]"
-    return head + PV.fence("note", iid, _shortened(said, room), origin)
-
-
-def _paused_block(st, cfg, item: str, me: str) -> str:
-    """Where agents stopped (`pause`, `stop`), "" when no item waits to be resumed.
-
-    Leads the brief: the note is the first thing the next agent should read. An item
-    someone else now holds is theirs to carry on; the focused item comes first, then the
-    latest. Capped in rows and, like the reports block, at half of the budget."""
-    rows = sorted(
-        (
-            (iid == item, it.paused["at"], iid)
-            for iid, it in st.items.items()
-            if it.paused
-            and not it.removed
-            and not it.terminal
-            and (it.lease is None or it.lease.holder == me)
-        ),
-        reverse=True,
-    )
-    shown = rows[: cfg.lease.pause_brief_items]
-    if not shown:
-        return ""
-    cap = Budget(cfg.session.brief_max_tokens, "tokens").chars // 2
-    share = cap // (len(shown) + 1)  # one share over for the heading and the "more" line
-    lines = [_paused_line(iid, st.items[iid].paused, share) for _, _, iid in shown]
-    if len(rows) > len(shown):
-        lines.append(f"- {len(rows) - len(shown)} more paused: `ddflow history --kind item.paused`")
-    text = "## Paused: resume here\n\n" + "\n".join(lines) + "\n\n"
-    return text if len(text) <= cap else text[:cap].rsplit("\n", 1)[0] + "\n\n"
 
 
 def _waits_block(log, st, cfg) -> str:

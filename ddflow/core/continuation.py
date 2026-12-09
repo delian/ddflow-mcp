@@ -36,6 +36,7 @@ class Inputs:
     waiting: tuple[str, ...] = ()  #: ids of this agent's asks still waiting for the operator
     consecutive: int = 0  #: continuations already forced since the operator last spoke
     max_consecutive: int = 10
+    max_waits: int = 10  #: stops allowed waiting on `background` subagents between operator prompts
     parked: tuple[str, ...] = ()  #: ready items left out: offered `max_reoffers` times, not taken
     loop_guard_active: bool = False  #: the harness says this stop follows a forced continuation
     loop_guard: str = "honor"
@@ -50,6 +51,15 @@ class Inputs:
     #: every command the offer tells it to run carries it, or the lane would act, and claim, as
     #: the control session (B-subagent-lane-uses-control-identity).
     lane: str = ""
+    #: The reason this agent recorded its decline with (`ddflow session decline`), "" = none in
+    #: force. Folded by the caller: in force from the record until the operator's next prompt, or
+    #: until the agent takes an item. It silences only the READY offer, never held work.
+    declined: str = ""
+    #: Background subagents the harness's own stop payload reports still running (a descriptor
+    #: capability, `[continuation] background_field`); 0 when none run or the harness declares none.
+    background: int = 0
+    #: stops already spent waiting on those subagents since the operator last spoke
+    waited: int = 0
 
 
 @dataclass(frozen=True)
@@ -59,6 +69,7 @@ class Decision:
     prompt: str = ""
     item: str = ""  #: the READY item this offers (empty: held work, or no offer)
     final: bool = False  #: the one last stop-and-report message to a lane with a recorded blocker
+    waiting: bool = False  #: a stop spent waiting on the harness's background subagents (counted)
 
     @property
     def forced(self) -> bool:
@@ -70,8 +81,10 @@ def off_hint(inp: Inputs) -> str:
     return (
         f"(ddflow continues the session while the queue has work. The operator can say "
         f"`{inp.off_phrase}` as a whole prompt to stop this for the session, or run `ddflow "
-        f"config continuation.mode off --local` for the project. If you must not continue, "
-        f"answer with the reason and stop.)"
+        f"config continuation.mode off --local` for the project. If you must not continue "
+        f"(the operator said not to implement), record why with `{_ddflow(inp)} session decline "
+        f'"<why>"`: offers of new work stop until the operator speaks again or you claim an item (an item you hold '
+        f"is still continued: pause it with a note).)"
     )
 
 
@@ -161,6 +174,22 @@ def decide(inp: Inputs) -> Decision:
                 f"({', '.join(inp.parked)}); the operator says `{inp.on_phrase}` to offer it again",
             )
         return Decision(STOP, "the queue has nothing ready for this agent")
+    # a scoped lane never reaches the two guards below: `decide` returned through `_scoped`
+    if not inp.held and inp.background > 0 and inp.waited < inp.max_waits:
+        # the harness says subagents of this session are still running: their completion starts the
+        # next turn, so the session is waiting, not idle. Bounded (`continuation.max_waits`): after that many
+        # waited stops since the operator last spoke (a hung subagent) the offer goes on
+        return Decision(
+            STOP,
+            f"waiting on {inp.background} background subagent(s) the harness reports running",
+            waiting=True,
+        )
+    if not inp.held and inp.declined:
+        return Decision(
+            STOP,
+            f"this agent declined to continue ({inp.declined}); the operator's next prompt or "
+            f"this agent's next claim lifts it",
+        )
     text = f"{prompt} {off_hint(inp)}"
     offered = "" if inp.held else inp.ready[0]
     return Decision(NOTE if inp.mode == "ask" else CONTINUE, reason, text, offered)
