@@ -11,6 +11,7 @@ tick holds no process, clock or event-log code, and a test drives it with fakes.
 from __future__ import annotations
 
 import json
+import math
 import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -18,12 +19,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ...adapters import fsio, proc
 from ...adapters.fsio import LockTimeout, atomic_write, file_lock
-from ...adapters.proc import current_pid
 from .. import deferred as D
 from .. import jobs
 from .. import suitelock as SL
 from .. import testrunner as TRN
+from ..gates.deferred_outcome import awaits_deferred_run, awaits_red_proof_run
 from ..gates.defs import load_gates
 
 
@@ -36,6 +38,28 @@ class Tick:
     verdict: D.Verdict | None = None
     covered: tuple[str, ...] = ()
     bugs: tuple[D.BugPlan, ...] = field(default=())
+
+
+def due_now(
+    store: D.Store,
+    *,
+    now: float,
+    interval_s: float,
+    max_wait_s: float,
+    idle: bool,
+    requests: Sequence[D.Request] | None = None,
+) -> tuple[bool, str]:
+    """Whether the deferred run is due, and why: the scheduling state (requests, last start, last
+    unavailable) read from the store once, for every caller."""
+    return D.due(
+        now=now,
+        requests=store.requests() if requests is None else requests,
+        last_start=store.last_start(),
+        interval_s=interval_s,
+        max_wait_s=max_wait_s,
+        idle=idle,
+        last_unavailable=store.last_unavailable(),
+    )
 
 
 def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
@@ -58,14 +82,8 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
 ) -> Tick:
     """Run the deferred suite when it is due (or ``force``), once, for every covered merge."""
     pending = store.requests()
-    go, why = D.due(
-        now=now,
-        requests=pending,
-        last_start=store.last_start(),
-        interval_s=interval_s,
-        max_wait_s=max_wait_s,
-        idle=idle,
-        last_unavailable=store.last_unavailable(),
+    go, why = due_now(
+        store, now=now, interval_s=interval_s, max_wait_s=max_wait_s, idle=idle, requests=pending
     )
     if not go and not (force and pending):
         return Tick(False, why)
@@ -108,36 +126,133 @@ def store_for(repo: Path) -> D.Store:
     return D.Store(Path(repo) / ".ddflow" / "local" / "deferred.json")
 
 
-def request_after_merge(repo: Path, cfg: Any, item: str, sha: str, now: float) -> bool:
+def _leave_request(repo: Path, cfg: Any, item: str, sha: str, now: float, awaiting: bool) -> bool:
+    """Leave the request (True), or decide there is none to leave (False); a store that cannot be
+    written raises."""
+    if cfg.ci.full_suite_interval_s <= 0 or not awaiting:
+        return False
+    if suite_of(repo, cfg).runner is None:
+        return False
+    store_for(repo).add(D.Request(item, sha, now))
+    return True
+
+
+@dataclass(frozen=True)
+class Suite:
+    """The project's unit_tests command and the `[test_runner]` adapter that reads it (None when
+    nothing does: such a suite is never run, so nothing awaits it)."""
+
+    command: str = ""
+    env: Mapping[str, str] = field(default_factory=dict)
+    runner: Any = None
+    gate: Any = None  #: the unit_tests `GateDef` the command was read from
+
+
+def suite_of(repo: Path, cfg: Any) -> Suite:
+    """Read the unit_tests gate and resolve its runner, once for every caller."""
+    gdef = load_gates(Path(repo), cfg).get("unit_tests")
+    if gdef is None or not gdef.command:
+        return Suite()
+    return Suite(gdef.command, dict(gdef.env), TRN.resolve(gdef.command, cfg, Path(repo)), gdef)
+
+
+def suite_idle(cfg: Any) -> bool:
+    """Whether the suite slot has nothing running or queued: a run may start without waiting."""
+    rows, queued = SL.running(cfg)
+    return not rows and not queued
+
+
+def request_after_merge(
+    repo: Path,
+    cfg: Any,
+    item: str,
+    sha: str,
+    now: float,
+    *,
+    awaiting: bool = True,
+    on_error: Callable[[Exception], None] | None = None,
+) -> bool:
     """Leave a request for the scheduled whole-suite run after ``item`` landed as ``sha``: when
-    the deferral is on and a `[test_runner]` adapter reads the project's unit_tests command (a
-    suite nothing can read is never run, so nothing awaits it). Never raises: it rides a merge."""
+    the deferral is on, ``awaiting`` (the item's ci is a deferred partial, or its red-main proof
+    left the whole suite to the run) and a `[test_runner]` adapter reads the project's unit_tests
+    command (a suite nothing can read is never run, so nothing awaits it). Never raises: it
+    rides a merge; ``on_error`` hears why a request could not be left (the caller says it)."""
     try:
-        if cfg.ci.full_suite_interval_s <= 0:
-            return False
-        gdef = load_gates(Path(repo), cfg).get("unit_tests")
-        if gdef is None or not gdef.command or TRN.resolve(gdef.command, cfg, Path(repo)) is None:
-            return False
-        store_for(repo).add(D.Request(item, sha, now))
-        return True
-    except (OSError, ValueError, LookupError, TypeError, AttributeError, LockTimeout):
+        return _leave_request(repo, cfg, item, sha, now, awaiting)
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, LockTimeout) as err:
         # a request is a convenience; the merge is the act
+        if on_error is not None:
+            on_error(err)
         return False
 
 
 #: The claim of the one deferred run alive on this checkout, and its output.
 RUN_MARKER = "deferred.run"
 RUN_LOG = "deferred.log"
-#: Seconds a tick waits for the claim lock (a launch takes a moment).
-CLAIM_WAIT_S = 30.0
 
 
-def _marker_pid(path: Path) -> int:
+def read_claim(path: Path) -> dict[str, Any] | None:
+    """The claim marker's record (``pid``, ``host``, ``at``): {} when there is none, None when
+    it exists but cannot be read (a transient error, damage): then nothing is known, and a tick
+    must not take the claim over."""
     try:
-        pid = json.loads(path.read_text(encoding="utf-8")).get("pid")
-    except (OSError, ValueError, AttributeError):
-        return 0
-    return pid if isinstance(pid, int) else 0
+        data = json.loads(fsio.read_text(path, encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _stale_marker(marker: Path, now: float, deadline_s: float) -> bool:
+    """Whether an UNREADABLE marker is old enough (by its file time, since its own text cannot be
+    trusted) that its claim would have expired: a damaged marker then does not lock the run out
+    for good."""
+    try:
+        return abs(now - fsio.stat_mtime(marker)) >= deadline_s  # a time ahead of ours is as old
+    except OSError:
+        return False
+
+
+def claim_live(claim: Mapping[str, Any], *, now: float, deadline_s: float) -> bool:
+    """Whether a run claim still holds. It must name a sane time (a claim without one is not
+    trusted). On THIS host a claim that recorded its process's start identity holds exactly while
+    that process lives with that identity, however long it runs (a recycled pid has another start
+    time); a claim without one, or of another host (whose process cannot be checked here), holds
+    inside its deadline, and for a local one the pid must be alive as well."""
+    at = claim.get("at")
+    pid = claim.get("pid")
+    if not isinstance(at, int | float) or isinstance(at, bool):
+        return False
+    try:
+        if not math.isfinite(at):
+            return False
+    except OverflowError:  # an integer too large for a float is not a time
+        return False
+    if at > now + deadline_s:  # from the future
+        return False
+    if claim.get("host", jobs.host()) == jobs.host():
+        if not (isinstance(pid, int) and not isinstance(pid, bool) and proc.alive(pid)):
+            return False
+        start = claim.get("start")
+        if isinstance(start, str) and start:
+            return proc.proc_start(pid) == start  # the same process, however long it has run
+    return now - at < deadline_s
+
+
+def budget_s(cfg: Any) -> int:
+    """The seconds the detached run's gate may take: the claim's own deadline (`_deadline_s`:
+    `[ci].timeout_s`, the longest a request waits when that is unlimited), so the run is never
+    cut short of what the claim holds for it, nor held beyond. A whole suite is what it runs: the
+    CI budget, not the unit_tests gate's default."""
+    return int(_deadline_s(cfg))
+
+
+def _deadline_s(cfg: Any) -> float:
+    """How long a run may hold the claim: the CI command's own budget (`[ci].timeout_s`; when that
+    is unlimited, the longest a request waits), so a run is never owed more than it was given."""
+    budget = float(cfg.ci.timeout_s)
+    return budget if budget > 0 else float(cfg.ci.full_suite_max_wait_s) or 86400.0
 
 
 def start_if_due(
@@ -146,20 +261,18 @@ def start_if_due(
     *,
     now: float,
     idle: bool,
-    spawn: Callable[..., int] = jobs.launch,
+    spawn: Callable[..., int] | None = None,
 ) -> str:
     """Start the deferred run detached when one is due and none is alive; what happened, in a
     line. Called from merge (and `ddflow ci deferred`): one run at a time per checkout, claimed by
     a marker holding the run's pid, so a second tick finds it and does nothing."""
     store = store_for(repo)
-    go, why = D.due(
+    go, why = due_now(
+        store,
         now=now,
-        requests=store.requests(),
-        last_start=store.last_start(),
         interval_s=cfg.ci.full_suite_interval_s,
         max_wait_s=cfg.ci.full_suite_max_wait_s,
         idle=idle,
-        last_unavailable=store.last_unavailable(),
     )
     if not go:
         return f"not due: {why}"
@@ -167,18 +280,55 @@ def start_if_due(
     argv = [sys.executable, "-m", "ddflow", "ci", "deferred", "--run"]
     # One claim at a time: the check and the write happen under one lock, and the claim names the
     # claimant's own pid (alive) until the run's pid replaces it.
-    with file_lock(marker.with_name(marker.name + ".lock"), CLAIM_WAIT_S):
-        pid = _marker_pid(marker)
-        if pid and jobs.alive(pid):
-            return f"running (pid {pid})"
-        atomic_write(marker, json.dumps({"pid": current_pid(), "at": now}))
+    with file_lock(marker.with_name(marker.name + ".lock"), float(cfg.ci.suite_queue_grace_s)):
+        held = read_claim(marker)
+        if held is None and not _stale_marker(marker, now, _deadline_s(cfg)):
+            return "not started: the claim marker cannot be read"
+        held = held or {}
+        if claim_live(held, now=now, deadline_s=_deadline_s(cfg)):
+            return f"running (pid {held.get('pid')} on {held.get('host', 'this host')})"
+        atomic_write(
+            marker, json.dumps({"pid": proc.current_pid(), "host": jobs.host(), "at": now})
+        )
         try:
-            pid = spawn(shlex.join(argv), Path(repo), marker.with_name(RUN_LOG))
+            pid = (spawn or jobs.launch)(shlex.join(argv), Path(repo), marker.with_name(RUN_LOG))
         except (OSError, RuntimeError):
-            marker.unlink(missing_ok=True)
+            fsio.unlink(marker, missing_ok=True)
             raise
-        atomic_write(marker, json.dumps({"pid": pid, "at": now}))
+        atomic_write(
+            marker,
+            json.dumps({"pid": pid, "host": jobs.host(), "at": now, "start": proc.proc_start(pid)}),
+        )
+
     return f"started (pid {pid}): {why}"
+
+
+def retry_overdue(
+    repo: Path,
+    cfg: Any,
+    *,
+    now: float,
+    spawn: Callable[..., int] | None = None,
+) -> str:
+    """Start the retry of a deferred run that ended unavailable, once its backoff is over, when a
+    request has waited past ``[ci].full_suite_max_wait_s``; "" when nothing is overdue. It rides
+    the lazy tick outside the tick's own stage budget (an earlier stage that spends the budget
+    must not starve the one run everything waits for). Bounded: the claim marker (one run per
+    checkout), the unavailable backoff and the claim's own time (a run that died before it could
+    note anything is not restarted inside the backoff either) all stand in front of a start. The
+    run itself still takes the suite lock and the host-load admission like any other."""
+    wait = float(cfg.ci.full_suite_max_wait_s)
+    interval = float(cfg.ci.full_suite_interval_s)
+    if wait <= 0 or interval <= 0:
+        return ""
+    reqs = store_for(repo).requests()
+    if not reqs or now - min(r.at for r in reqs) < wait:
+        return ""
+    claim = read_claim(Path(repo) / ".ddflow" / "local" / RUN_MARKER) or {}
+    at = claim.get("at")
+    if isinstance(at, int | float) and 0 <= now - at < interval * D.RETRY_SHARE:
+        return ""  # the last start is inside the backoff: it ended (or is running) there
+    return start_if_due(repo, cfg, now=now, idle=suite_idle(cfg), spawn=spawn)
 
 
 def tick_after_merge(
@@ -188,17 +338,25 @@ def tick_after_merge(
     sha: str,
     now: float,
     say: Callable[[str], None],
-    spawn: Callable[..., int] = jobs.launch,
+    spawn: Callable[..., int] | None = None,
+    *,
+    awaiting: bool = True,
 ) -> None:
     """After a merge: leave its request, and start the deferred run when one is due and the suite
     slot is idle. Never raises and never blocks: it rides a merge."""
-    if not request_after_merge(repo, cfg, item, sha, now):
+    lost: list[Exception] = []
+    if not request_after_merge(repo, cfg, item, sha, now, awaiting=awaiting, on_error=lost.append):
+        if lost:  # said, never silent: the item's ci gate still holds it for a rebuild
+            say(
+                f"deferred whole-suite run: the request for {item} was NOT recorded ({lost[0]}); "
+                "`ddflow ci deferred --run` rebuilds it from the item's awaiting ci gate, or "
+                "from its deferred_run record when its ci did not run"
+            )
         return
     try:
-        rows, queued = SL.running(cfg)
         say(
             "deferred whole-suite run: "
-            + start_if_due(repo, cfg, now=now, idle=not rows and not queued, spawn=spawn)
+            + start_if_due(repo, cfg, now=now, idle=suite_idle(cfg), spawn=spawn)
         )
     except (
         OSError,
@@ -210,3 +368,22 @@ def tick_after_merge(
         LockTimeout,
     ) as err:
         say(f"deferred whole-suite run: not started ({err})")
+
+
+def rebuild_from_gates(store: D.Store, items: Mapping[str, Any], *, now: float) -> int:
+    """Re-add the requests of merged items whose ci gate is a deferred partial and that the store
+    does not hold (a lost or damaged file); how many were added. The gates are the record, the
+    store a cache of it."""
+    wanted = [
+        D.Request(item_id, it.merged_sha, now)
+        for item_id, it in items.items()
+        if getattr(it, "merged_sha", "") and (awaits_deferred_run(it) or awaits_red_proof_run(it))
+    ]
+    return store.add_missing(wanted)  # one locked change: no request is added twice or lost
+
+
+def rebuild_if_on(cfg: Any, store: D.Store, items: Mapping[str, Any], *, now: float) -> int:
+    """`rebuild_from_gates` while the deferral is on, else nothing."""
+    if cfg.ci.full_suite_interval_s <= 0:
+        return 0
+    return rebuild_from_gates(store, items, now=now)

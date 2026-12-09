@@ -11,18 +11,22 @@ rather than the project's.
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import sys
+from pathlib import Path
 
 # The SUBMODULE. `from ...api import review` would bind the re-exported function; this
 # form reads `ddflow.api.review` out of sys.modules and cannot be shadowed.
 import ddflow.api.review as A
 import ddflow.api.review_findings as RS
+import ddflow.api.review_status as RSt
 
 from ...api import jobs as AJ
 from ...api import surf_setup as SS
 from ...api._base import _load
+from ...api.review.triaging_batch import MAX_BATCH
 from ...config import csv_list
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx
 
@@ -51,6 +55,46 @@ def _triage(a, c: Ctx, item: str) -> int:
     return OK
 
 
+def _triage_batch(a, c: Ctx, item: str) -> int:
+    """`review triage <id> --gate G --batch FILE`: many verdicts, one process."""
+    if (
+        a.finding is not None
+        or a.refuted
+        or a.confirmed
+        or (a.probe or "")
+        or getattr(a, "replace", False)
+    ):
+        print(
+            '--batch carries its own finding/verdict/probe: drop the single-verdict flags (an entry may carry "replace": true)',
+            file=sys.stderr,
+        )
+        return FAIL
+    try:
+        if a.batch == "-":
+            raw = getattr(sys.stdin, "buffer", sys.stdin).read()
+            if isinstance(raw, bytes):
+                raw = raw.decode("utf-8")
+        else:
+            raw = Path(a.batch).read_text(encoding="utf-8")
+        entries = json.loads(raw)
+    except (OSError, ValueError) as exc:
+        print(f"--batch {a.batch}: cannot read a JSON list of entries ({exc})", file=sys.stderr)
+        return FAIL
+    if not isinstance(entries, list):
+        print(f"--batch {a.batch}: expected a JSON list of entries", file=sys.stderr)
+        return FAIL
+    out = ST.triage_batch(
+        c.repo,
+        item,
+        gate=a.gate or "",
+        entries=entries,
+        limit=MAX_BATCH if a.batch_limit is None else a.batch_limit,
+        agent=c.requested_agent,
+    )
+    print(out.data.get("text") or out.reason, file=sys.stdout if out.exit == OK else sys.stderr)
+    return out.exit
+
+
 def _detach_refused(a) -> str:
     """The refusal for `--detach` on a verb that runs no review, or "" when it is not set.
 
@@ -75,6 +119,8 @@ def _triage_verb(a, c: Ctx, ids: list[str]) -> int:
     if a.chunk:
         print("--chunk re-reviews; `review triage` only records a verdict", file=sys.stderr)
         return FAIL
+    if getattr(a, "batch", None):
+        return _triage_batch(a, c, ids[1])
     if (
         a.finding is None
         and not a.refuted
@@ -134,6 +180,22 @@ def _show_verb(a, c: Ctx, ids: list[str]) -> int:
         out.data["text"],
         {k: out.data[k] for k in ("id", "gate", "findings", "unreadable")},
     )
+    return OK
+
+
+def _status_verb(a, c: Ctx, ids: list[str]) -> int:
+    """`review status <id>`: the chunk lines the item's latest detached review has printed."""
+    if message := _detach_refused(a):
+        print(message, file=sys.stderr)
+        return FAIL
+    if len(ids) != 2:  # noqa: PLR2004 -- the verb and the item
+        print("usage: ddflow review status <id>", file=sys.stderr)
+        return FAIL
+    out = RSt.status(c.repo, ids[1])
+    if out.exit != OK:
+        print(out.reason, file=sys.stderr)
+        return out.exit
+    c.out(out.data["text"], {k: out.data[k] for k in ("id", "log", "state", "chunks")})
     return OK
 
 
@@ -367,6 +429,10 @@ def _detach(a, c: Ctx) -> int:
     return OK
 
 
+#: `review show` / `review status`: the read-only verbs.
+_READ_VERBS = {"show": _show_verb, "status": _status_verb}
+
+
 def cmd_review(a, c: Ctx) -> int:
     ids = list(a.id or [])
     if ids[:1] == ["triage"]:
@@ -374,8 +440,8 @@ def cmd_review(a, c: Ctx) -> int:
     if message := _review_argument_hint(a, c, ids):
         print(message, file=sys.stderr)
         return FAIL
-    if ids[:1] == ["show"]:
-        return _show_verb(a, c, ids)
+    if ids[:1] and ids[0] in _READ_VERBS:
+        return _READ_VERBS[ids[0]](a, c, ids)
     resolved = _one_item_and_gate(a, ids)
     if resolved is None:
         return FAIL

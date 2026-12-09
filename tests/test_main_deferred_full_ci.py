@@ -522,7 +522,9 @@ def test_an_unreadable_store_is_not_treated_as_corrupt(tmp_path, monkeypatch):
         return real(self, *a, **k)
 
     monkeypatch.setattr(Path, "read_text", broken)
-    assert store.requests() == [] and not (tmp_path / "d.json.corrupt").exists()
+    with pytest.raises(OSError):  # not "nothing awaits": the caller says it could not read
+        store.requests()
+    assert not (tmp_path / "d.json.corrupt").exists()
     monkeypatch.setattr(Path, "read_text", real)
     assert [r.item for r in store.requests()] == ["a"]  # nothing was destroyed
 

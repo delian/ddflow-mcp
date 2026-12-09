@@ -20,6 +20,7 @@ from ...infra import fsio
 from ...infra import worktree as W
 from .. import cmdrunner
 from .. import inflight as INF
+from .. import logblobs as LB
 from .. import resultcache as RC
 from .. import suitelock as SL
 from .. import tree_bin as TB
@@ -27,13 +28,14 @@ from .. import workers as WK
 from ..ci_marker import failed_checks, parse_marker, parse_run, parse_wait
 from ..flakes import failed_tests, failure_evidence
 from ..gateenv import child_env, env_evidence
-from ..perf import testtimes
 from ..testrunner import activate
+from .deferred_outcome import settle_deferred
 from .defs import DEFAULT_GATES, GateDef, command_provenance
 from .drift import _account_for_drift
 from .evidence import diff_stat, digest, tree_identity
 from .regression_env import isolate_regression_code_roots
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
+from .test_durations import capture_test_durations  # noqa: F401
 from .testcmd import suggested_test_command, summary_lines
 
 #: Where `gate run` keeps each run's full output, under the primary's `.ddflow/`.
@@ -73,7 +75,9 @@ def run_log_writer(repo: Path, item_id: str, gate: str) -> Callable[[str], str]:
     return keep
 
 
-def _unavailable_evidence(gdef: GateDef, p: cmdrunner.CommandRun) -> dict[str, Any]:
+def _unavailable_evidence(
+    gdef: GateDef, p: cmdrunner.CommandRun, cfg: Any = None
+) -> dict[str, Any]:
     """The evidence of a command gate whose command did not run: why, and never a failure."""
     if p.kind == cmdrunner.MISSING:
         return {
@@ -89,7 +93,7 @@ def _unavailable_evidence(gdef: GateDef, p: cmdrunner.CommandRun) -> dict[str, A
             "timed_out": True,
             "elapsed_s": round(p.elapsed_s, 1),
             **_cost_evidence(p),
-            **output_evidence(p.output),
+            **output_evidence(p.output, cfg),
         }
     if p.kind == cmdrunner.NOT_FOUND:
         return {"reason": p.reason, "command": gdef.command, "exit": p.code}
@@ -126,7 +130,7 @@ def _wait_evidence(
 OUTPUT_TAIL_CHARS = 2000
 
 
-def output_evidence(text: str) -> dict[str, Any]:
+def output_evidence(text: str, cfg: Any = None) -> dict[str, Any]:
     """What a gate keeps about the OUTPUT of its command: a digest of all of it (so the
     output can be checked against a kept copy), its size, the tail, and the suite's own
     verdict lines from ALL of it -- a gate that reruns its failures ends on the rerun's
@@ -140,7 +144,7 @@ def output_evidence(text: str) -> dict[str, Any]:
         "summary": summary_lines(text),
         # WHICH tests failed and the end of each failure -- the summary line alone says
         # "3 failed" and nobody can tell which three (B-uc-gate-failure-evidence).
-        **failure_evidence(text),
+        **failure_evidence(text, cfg),
     }
 
 
@@ -215,7 +219,14 @@ def _run_holding_the_suite_lock(
 
 
 def _run_evidence(
-    gdef: GateDef, cwd: Path, p: Any, out: str, command: str, auto: Any, lock_wait: Any
+    gdef: GateDef,
+    cwd: Path,
+    p: Any,
+    out: str,
+    command: str,
+    auto: Any,
+    lock_wait: Any,
+    cfg: Any = None,
 ) -> dict[str, Any]:
     """The evidence of a command that RAN: what it was, how long it took, which tree it looked at."""
     ev = {
@@ -225,7 +236,7 @@ def _run_evidence(
         "exit": p.code,
         "elapsed_s": round(p.elapsed_s, 1),
         **_cost_evidence(p),
-        **output_evidence(out),
+        **output_evidence(out, cfg),
         # Which tests a `ddflow ci run` took (its last marker line): D-test-economy-r2.
         **({"ci_scope": sc} if gdef.id == "ci" and (sc := parse_marker(out)) else {}),
         # What that run tested and where it started (CL-run-events): its last run line.
@@ -427,16 +438,19 @@ def _run_command_gate_uncached(
                 "waited_s": round(busy.waited_s, 6),
             }
     if not p.ran:
-        ev = _unavailable_evidence(gdef, p)
+        ev = _unavailable_evidence(gdef, p, conf)
         if p.kind == cmdrunner.TIMEOUT:
             _keep_output_log(ev, p.output, keep_output, log_host)
         return "unavailable", ev
     out = p.output
-    ev = _run_evidence(gdef, cwd, p, out, command, auto, lock_wait)
+    ev = _run_evidence(gdef, cwd, p, out, command, auto, lock_wait, conf)
     # The secret-shaped variable NAMES the command saw or lost (never values), and the mode.
     ev.update(env_evidence(conf))
     _keep_output_log(ev, out, keep_output, log_host)
     outcome, why = verdict or classify_exit(gdef, p.code, out)
+    if gdef.id == "ci":  # a deferred run's pass awaits the scheduled whole-suite run
+        outcome, deferred_why = settle_deferred(str(outcome), LB.value(ev, "ci_scope"))
+        why = deferred_why or why
     if why:
         ev["reason"] = why
     if outcome == "failed":
@@ -581,17 +595,3 @@ _SHELL_META = cmdrunner.SHELL_META
 _SHELL_BUILTINS = cmdrunner.SHELL_WORDS
 _missing_executable = cmdrunner.executable_missing
 _looks_like_not_found = cmdrunner.looks_like_not_found
-
-
-def capture_test_durations(repo, item_id: str, gate: str, xml_report: str, workers: int) -> dict:
-    """PM-test-durations: parse a gate's junit report, fold the per-test durations into the
-    local ring, and return only the ROLLUP (count, top slowest, per-file totals, skew,
-    serial-equivalent seconds, critical-path floor) to ride the gate's evidence. The runner's
-    own pytest/junit output feeds this; other stacks plug the same parse_junit port. A report
-    that cannot be parsed is ``{"unavailable": True}``, never zero."""
-    try:
-        cases = testtimes.parse_junit(xml_report)
-        testtimes.fold(cases, repo, gate)
-        return testtimes.rollup(cases, workers)
-    except (OSError, ValueError, SyntaxError):  # ElementTree.ParseError is a SyntaxError
-        return {"unavailable": True, "item": item_id, "gate": gate}

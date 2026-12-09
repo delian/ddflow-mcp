@@ -92,7 +92,7 @@ def _global_stop_reason(repo: Path, cfg=None, log=None, *, clock: Clock | None =
         if log is not None
         else EventLog(repo, cache_writes=False, log_cfg=_config(repo, cfg).log)
     )
-    if breaker_open(log, cfg, evidence=_guard_evidence(log), clock=clock):
+    if breaker_open(log, cfg, guard_evidence=_guard_evidence(log), clock=clock):
         return "circuit-breaker open"
     return ""
 
@@ -267,7 +267,7 @@ def apply(
                 results.append(
                     (position, {"item": a.item, "applied": False, "note": f"failed: {e!r}"})
                 )
-        if after_effects is not None and not paused_reason:
+        if after_effects is not None and not paused_reason and not _mode_stop_reason(repo, cfg):
             if kill_switch(repo, cfg, log, clock=clock):
                 paused_reason = stop_reason(repo, cfg, log, clock=clock) or (
                     "recovery stop observed; current cause requires inspection"

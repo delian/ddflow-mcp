@@ -53,8 +53,9 @@ class HookPayload:
     model: str = ""
     cwd: str = ""
     tool: str = ""  #: the tool name on a tool event
-    #: the tool call's argument object (`[hooks.fields] args`); {} when the dialect declares none
-    args: dict[str, Any] = field(default_factory=dict)
+    #: the tool call's argument object (`[hooks.fields] args`); {} when it is present and empty,
+    #: None when no declared path holds one (the lane check then reads the legacy keys)
+    args: dict[str, Any] | None = None
     command: str = ""  #: the shell command in `args` (`[hooks.fields] command`)
     #: the parsed stdin, for a handler that needs more
     raw: dict[str, Any] = field(default_factory=dict)
@@ -121,7 +122,7 @@ def normalize(normalizer: FieldMap, event: str, harness: str, stdin: str) -> Hoo
         cwd=_first_text(raw, fm.cwd) or "",
         tool=_first_text(raw, fm.tool) or "",
         args=args,
-        command=_first_text(args, fm.command) or "",
+        command=_first_text(args or {}, fm.command) or "",
         raw=raw,
         malformed=malformed,
     )
@@ -148,8 +149,8 @@ def _first_text(raw: dict[str, Any], paths: tuple[str, ...]) -> str | None:
     return None
 
 
-def _first_object(raw: dict[str, Any], paths: tuple[str, ...]) -> dict[str, Any]:
-    """The first path holding an object, or a JSON string of one; {} when none does."""
+def _first_object(raw: dict[str, Any], paths: tuple[str, ...]) -> dict[str, Any] | None:
+    """The first path holding an object, or a JSON string of one; None when none does."""
     for p in paths:
         v = _dig(raw, p)
         if isinstance(v, str):
@@ -159,7 +160,7 @@ def _first_object(raw: dict[str, Any], paths: tuple[str, ...]) -> dict[str, Any]
                 continue
         if isinstance(v, dict):
             return v
-    return {}
+    return None
 
 
 def parse_stdin(stdin: str) -> dict[str, Any]:
@@ -253,6 +254,8 @@ class Plan:
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> the agent's name
     deny: str = ""  #: the deny dialect (`[hooks] deny`); empty: the emit variant's own
     shell_tools: tuple[str, ...] = ()  #: `[hooks] shell_tools`
+    write_paths: dict[str, tuple[str, ...]] = field(default_factory=dict)  #: `[hooks.write_paths]`
+    read_tools: tuple[str, ...] = ()  #: `[hooks] read_tools`
 
     @property
     def deny_dialect(self) -> str:
@@ -279,6 +282,8 @@ def plan_for(harness: str) -> Plan | None:
         dict(h.hooks.events),
         h.hooks.deny,
         h.hooks.shell_tools,
+        dict(h.hooks.write_paths),
+        h.hooks.read_tools,
     )
 
 
@@ -321,6 +326,17 @@ def _deny_cursor(native: str, reason: str) -> dict[str, Any]:
     return {"permission": "deny", "user_message": reason, "agent_message": reason}
 
 
+def _deny_cancel(native: str, reason: str) -> dict[str, Any]:
+    """Cline's SDK hooks: `cancel` stops the pending tool call, `errorMessage` goes to the agent."""
+    return {"cancel": True, "errorMessage": reason}
+
+
+def _deny_exit_code(native: str, reason: str) -> dict[str, Any]:
+    """A dialect that answers by exit code, not stdout: no reply object (`emit_deny` prints
+    nothing, the reason goes to stderr, `deny_exit_code` names the exit)."""
+    return {}
+
+
 def _deny_json_context(native: str, reason: str) -> dict[str, Any]:
     """The JSON-context agents: Gemini and Tabnine document `decision`, VS Code the nested
     `hookSpecificOutput`. One reply carries both; that either ignores the other's keys is NOT
@@ -340,7 +356,12 @@ DENY_REPLIES: dict[str, Deny] = {
     "additional_context_snake": _deny_cursor,
     "decision_deny": _deny_decision,
     "decision_block": _deny_block,
+    "cancel": _deny_cancel,
+    "exit2": _deny_exit_code,
 }
+
+#: The deny dialects that refuse by exit code (the value), with an empty stdout.
+DENY_EXIT_CODES: dict[str, int] = {"exit2": 2}
 
 #: The variants `harness list` reports as a native pre-tool door. Deliberately narrower than
 #: `DENY_REPLIES`: the other replies are documented only, and the table claims no blocking that
@@ -362,4 +383,12 @@ def emit_deny(plan: Plan, event: str, reason: str) -> str | None:
     reply = DENY_REPLIES.get(plan.deny_dialect)
     if reply is None:
         return None
+    if plan.deny_dialect in DENY_EXIT_CODES:
+        return ""
     return json.dumps(reply(plan.events.get(event) or "PreToolUse", reason))
+
+
+def deny_exit_code(plan: Plan) -> int:
+    """The exit code a refusal must end with under ``plan``'s dialect: 2 for an exit-code
+    dialect, 0 for one that answers on stdout (and for a hook that is not refusing)."""
+    return DENY_EXIT_CODES.get(plan.deny_dialect, 0)

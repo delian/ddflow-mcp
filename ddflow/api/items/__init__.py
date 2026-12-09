@@ -17,6 +17,7 @@ from ddflow.core import _reexport
 
 from ...core.defaults import DEFAULT_PRIORITY as DEFAULT_PRIORITY
 from .._base import _load as _load
+from .._base import _open as _open
 
 #: Public (and patch-covered) name -> the submodule that defines it.
 _SUBMODULE_OF = {

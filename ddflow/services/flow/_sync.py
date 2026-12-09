@@ -7,28 +7,31 @@ Part of the former ``ddflow/services/flow.py``, split into submodules that stay 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 from ...config import Config
 from ...core import flow as F
-from ...core import pr_approvers as PA
 from ...core.model import REVIEW, Item
 from ...infra import forge as FG
 from ...infra import git as GIT
-from ...infra import proc as P
 from ...infra import worktree as W
 from ...infra.log import EventLog
 from .. import completion as CM
 from .. import gates as G
-from .. import red_proof as RP
 from ..cleanup import dispose_tree
 from ..gates import failed_review as GO
 from ..gates import measured as GR
-from ..gates import runner as GL
 from ..lanes.chain_writes import record_terminal
 from ._core import _state, back_merge_targets, target
 from ._cut import _sync_releases
 from ._report import Change, SyncReport
+from ._sync_held import (  # noqa: F401 -- re-exported: callers keep importing these from `_sync`
+    _base_off_proof,
+    _held_back,
+    _held_for_a_person,
+    _held_for_red,
+    _remote_tip,
+    _waiting,
+)
 
 
 def _changed(it: Item, info: FG.PRInfo) -> bool:
@@ -497,11 +500,11 @@ def _apply(
     if not ready:
         rep.waiting.append(_waiting(it.id, info))
         return
-    if _held_back(repo, cfg, log, forge, it, info, rep):
+    proved: dict[str, str] = {}
+    if _held_back(repo, cfg, log, forge, it, info, rep, proved):
         return
     try:
-        # The target's tip BEFORE the forge merges: where a rebase's commits will start.
-        base_before = _remote_tip(repo, cfg, info.base)
+        base_before = proved["base_before"]
         forge.merge(
             info.number, strategy=cfg.worktree.merge_strategy, head_sha=info.head_sha, auto=False
         )
@@ -515,6 +518,7 @@ def _apply(
         return
     if after.state == "merged":
         rep.changes.append(Change(it.id, "merged_by_ddflow", "approved and green", after.url))
+        _report_unproved_base(repo, cfg, after, proved, rep, it.id)
         _settle_merged(repo, cfg, log, forge, _state(log).items[it.id], after, rep, base_before)
         return
     if after.queue:
@@ -525,6 +529,29 @@ def _apply(
         log.append("pr.synced", it.id, qdata)
         rep.changes.append(Change(it.id, "queued", _queue_detail(after), after.url))
     rep.waiting.append({**_waiting(it.id, after), "queued": True})
+
+
+def _report_unproved_base(
+    repo: Path, cfg: Config, info: FG.PRInfo, proved: dict[str, str], rep: SyncReport, item: str
+) -> None:
+    """Say so when the forge landed the head on a base other than the one it was proved on.
+
+    The forge binds the head, not the base, so a commit can still reach the base between the
+    last tip read and its merge; that cannot be refused beforehand, only seen afterwards."""
+    if not proved.get("tip"):
+        return
+    W.fetch(repo, cfg.flow.remote, info.base)
+    before = _landing(repo, cfg, info, proved["tip"]).get("landed_before", "")
+    if before and before != proved["tip"]:
+        rep.changes.append(
+            Change(
+                item,
+                "red_proof_base_moved",
+                f"{info.base} moved from {proved['tip'][:12]} to {before[:12]} before the forge "
+                "merged: the head landed on a base its standalone run did not see",
+                info.url,
+            )
+        )
 
 
 def _merge_ready(cfg: Config, info: FG.PRInfo, final: str) -> bool:
@@ -545,103 +572,6 @@ def _merge_ready(cfg: Config, info: FG.PRInfo, final: str) -> bool:
         # dependency's merge. It waits to be retargeted.
         and info.base == final
     )
-
-
-def _held_for_a_person(cfg: Config, it: Item, info: FG.PRInfo, rep: SyncReport) -> bool:
-    """SH-bot-approval-guard: True (and the request reported waiting, saying why) when the
-    forge says "approved" but not by a person -- only a bot, the author, ddflow's own
-    login, nobody on `[flow].pr_approvers`, or nobody the forge could name."""
-    person = PA.judge(
-        [(a.login, a.kind, a.at) for a in info.approvals],
-        author=info.author,
-        viewer=info.viewer,
-        allowed=cfg.flow.pr_approvers,
-        known=info.approvals_known,
-        head_at=info.head_at,
-        note=info.approvals_note,
-    )
-    if person.ok:
-        return False
-    row = _waiting(it.id, info)
-    row["note"] = "; ".join(x for x in (row.get("note", ""), person.reason) if x)
-    if cfg.flow.pr_bot_approvals == "signal" and person.bots:
-        row["bot_approvals"] = list(person.bots)
-    rep.waiting.append(row)
-    return True
-
-
-def _held_back(
-    repo: Path,
-    cfg: Config,
-    log: EventLog,
-    forge: FG.Forge,
-    it: Item,
-    info: FG.PRInfo,
-    rep: SyncReport,
-) -> bool:
-    """May ddflow not ask the forge to merge now: no person approved, or the base is red."""
-    return _held_for_a_person(cfg, it, info, rep) or _held_for_red(
-        repo, cfg, log, forge, it, info, rep
-    )
-
-
-def _held_for_red(
-    repo: Path,
-    cfg: Config,
-    log: EventLog,
-    forge: FG.Forge,
-    it: Item,
-    info: FG.PRInfo,
-    rep: SyncReport,
-) -> bool:
-    """True (and the request reported waiting, saying why) while the base is red under ``hold``
-    or the head the forge would merge has not passed standalone (``promiscuous``).
-    Asked right before ddflow's own `forge.merge`, so a newer head or newly-red base is caught."""
-    if cfg.merge.when_main_red not in ("hold", "promiscuous"):
-        return False
-    if cfg.merge.when_main_red == "promiscuous":
-        W.fetch(repo, cfg.flow.remote, it.branch)
-    reason, proof = RP.forge_merge_hold(
-        repo,
-        cfg,
-        _state(log),
-        it.id,
-        base=info.base,
-        head_sha=info.head_sha,
-        tip=lambda: _remote_tip(repo, cfg, info.base),
-        keep_output=GL.run_log_writer(repo, it.id, RP.GATE_ID),
-        queued=lambda: forge.base_queued(info.base),
-    )
-    if proof is not None:
-        rep.changes.append(Change(it.id, "red_proof", proof.text(), info.url))
-    if not reason:
-        return False
-    row = _waiting(it.id, info)
-    row["note"] = "; ".join(x for x in (row.get("note", ""), reason) if x)
-    rep.waiting.append(row)
-    return True
-
-
-def _remote_tip(repo: Path, cfg: Config, branch: str) -> str:
-    """The remote's current tip of ``branch`` ("" when it cannot be read).
-
-    Asked of the remote itself (`ls-remote`): it needs no remote-tracking ref (a
-    single-branch clone or an odd refspec has none) and no shared FETCH_HEAD (parallel
-    worktrees fetch concurrently). The fetch is only to have the objects. This is a snapshot
-    taken BEFORE the forge merges, which is all `_rebase_start` asks of it: it checks the
-    range by count and by the change itself, so a tip that moved (or an unreadable one)
-    makes that proof decline (the change-itself proof may still hold); only when both
-    decline does the old first parent stand, as before B178.
-    """
-    remote = cfg.flow.remote
-    try:
-        asked = W.git(repo, "ls-remote", remote, f"refs/heads/{branch}", timeout=60)
-    except P.TimeoutExpired:
-        return ""
-    tip = asked.out.split()[0] if asked.ok and asked.out else ""
-    if not tip or not W.fetch(repo, remote, branch).ok:
-        return ""
-    return tip if W.rev(repo, tip) else ""
 
 
 def _report_queue(
@@ -670,21 +600,3 @@ def _report_queue(
 def _queue_detail(info: FG.PRInfo) -> str:
     where = f"position {info.queue_position}" if info.queue_position else "position unknown"
     return f"in the merge queue, {where}" + (f" ({info.queue_state})" if info.queue_state else "")
-
-
-def _waiting(item: str, info: FG.PRInfo) -> dict[str, Any]:
-    row: dict[str, Any] = {
-        "id": item,
-        "url": info.url,
-        "review": info.review,
-        "checks": info.checks,
-        "base": info.base,
-    }
-    if info.queue:
-        row.update(queued=True, queue_position=info.queue_position, queue_state=info.queue_state)
-    if not info.queue_known:
-        row["note"] = (
-            "the merge queue could not be read, so ddflow will not merge this until it can "
-            "(a second `gh pr merge` on a queued request is a second enqueue)"
-        )
-    return row
