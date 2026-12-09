@@ -88,7 +88,6 @@ def test_the_complete_projection_carries_the_class():
 
 def test_the_mcp_payload_keeps_the_class_only_when_present():
     from ddflow.surfaces.declared import lifecycle_cli as L
-
     from ddflow.surfaces.mcp._core import _optional_keys_for
 
     # static payload (schema stays an object), the class advertised only as an optional key
