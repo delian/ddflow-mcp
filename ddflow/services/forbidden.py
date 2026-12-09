@@ -512,6 +512,10 @@ def _effective_cd(words: list[str], cwd: str) -> tuple[bool, str | None]:
     )
 
 
+def _absolute_cd(words: list[str]) -> bool:
+    return any(w.startswith("/") for w in _head(words)[1:])
+
+
 def check(
     command: str,
     cfg: Config,
@@ -534,7 +538,10 @@ def check(
     for words in cmds:
         is_cd, moved = _effective_cd(words, effective_cwd)
         if is_cd:
-            anchor = moved  # None: the shell went somewhere these words do not name
+            # None: the shell went somewhere these words do not name, and a later relative `cd`
+            # cannot be read from there either: only an absolute `cd` anchors again.
+            lost = moved is None or (anchor is None and not _absolute_cd(words))
+            anchor = None if lost else moved
             effective_cwd = moved or effective_cwd
             continue
         if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):

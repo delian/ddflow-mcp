@@ -191,3 +191,12 @@ def test_cd_options_and_unreadable_cd_targets_keep_the_path_guard_exact(tmp_path
     # a variable operand or an unreadable cd is never anchored under the lane directory
     assert FB.check('rm -rf "$OUT"', Config(), env={}, cwd=str(lane)) is None
     assert FB.check('cd "$WT" && rm -rf build', Config(), env={}, cwd=str(lane)) is None
+
+
+def test_a_relative_cd_after_an_unreadable_cd_is_not_anchored_to_a_stale_directory(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / ".ddflow" / "local").mkdir(parents=True)
+    cmd = 'cd "$D" && cd local && rm -rf tmp'
+    assert FB.check(cmd, Config(), env={}, cwd=str(tmp_path)) is None
+    absolute = "cd " + str(repo / ".ddflow") + " && rm -rf ."
+    assert FB.check(absolute, Config(), env={}, cwd=str(tmp_path)) is not None
