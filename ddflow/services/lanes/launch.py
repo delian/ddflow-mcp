@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -174,13 +175,19 @@ def conformance_level(
     return report.level
 
 
-def resolved_pools(cat: modelreg.Catalog, route: str, model: str, default_slots: int) -> tuple:
+def resolved_pools(
+    cat: modelreg.Catalog,
+    route: str,
+    model: str,
+    default_slots: int,
+    external: Mapping[str, int] | None = None,
+) -> tuple:
     """The endpoint `Pool` objects a lane on ``route`` takes (its own pool only; task
     ``--resources`` pools are the task's, not a lane's). Empty when the route is unreadable."""
     ep = EP.resolve(cat, route, model, require_tools=False)
     if isinstance(ep, EP.Result):
         return ()
-    return CAPACITY.pools_for(ep, default_slots, {})
+    return CAPACITY.pools_for(ep, default_slots, {}, external=external)
 
 
 def endpoint_pools(
@@ -189,11 +196,12 @@ def endpoint_pools(
     model: str,
     default_slots: int,
     directory: Path | str | None = None,
+    external: Mapping[str, int] | None = None,
 ) -> tuple:
     """The endpoint pool headroom a lane on ``route`` needs now: the route's ``concurrency``
     (or ``default_slots``) against the slots busy in ``directory`` (the host slot dir when
     None). Empty when the route cannot be read."""
-    pools = resolved_pools(cat, route, model, default_slots)
+    pools = resolved_pools(cat, route, model, default_slots, external)
     return CAPACITY.view(pools, CAPACITY.busy_counts(pools, directory)) if pools else ()
 
 
@@ -225,7 +233,13 @@ def _constraints(req: Request, w: Weights) -> list[str]:
             level=conformance_level(
                 req.repo, req.agent, max_age_s=req.cfg.swarm.conformance_max_age_s
             ),
-            pools=endpoint_pools(req.cat, t.route, t.model, req.cfg.lanes.endpoint_slots),
+            pools=endpoint_pools(
+                req.cat,
+                t.route,
+                t.model,
+                req.cfg.lanes.endpoint_slots,
+                external=req.cfg.lanes.external_consumers,
+            ),
         ),
     )
     out = score.refusals(sc_item, lane, req.world, w)
@@ -246,7 +260,13 @@ def _start(req: Request, t: T.Template, drv: Any, spec: Any) -> tuple[Any, conte
     slots = contextlib.ExitStack()
     slots.enter_context(
         CAPACITY.acquire(
-            resolved_pools(req.cat, t.route, t.model, req.cfg.lanes.endpoint_slots),
+            resolved_pools(
+                req.cat,
+                t.route,
+                t.model,
+                req.cfg.lanes.endpoint_slots,
+                req.cfg.lanes.external_consumers,
+            ),
             req.cfg.lanes.slot_wait_s,
         )
     )
