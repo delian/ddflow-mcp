@@ -260,3 +260,32 @@ def test_unavailable_rate_excludes_skipped_verdicts_from_denominator():
         t2 += H
     thin_ci = next(r for r in outcome_table(_ctx(thin, t2), "gate") if r["group"] == "ci")
     assert thin_ci["unavailable_rate"] is None
+
+
+def test_stuck_lanes_uses_the_latest_event_time_whatever_the_order():
+    cfg = Config()
+    cfg.lanes.idle_s = 300
+    now = T0 + 2400
+    log = Log()
+    log.task("busy")
+    log.claim("busy-holder", "busy", now - 500)
+    log.add("gate.started", "busy", "busy-holder", now - 1, gate="ci")
+    ctx = _ctx(log, now, cfg)
+    ctx.facts.agents["busy-holder"] = [now - 1, now - 400]  # the newest event logged first
+
+    row = next(row for row in assess(ctx)["sli"] if row["name"] == "stuck_lanes")
+    assert row["value"] == 0
+
+
+def test_a_live_holder_with_no_agent_events_is_measured_from_its_lease():
+    cfg = Config()
+    cfg.lanes.idle_s = 300
+    now = T0 + 2400
+    log = Log()
+    log.task("lonely")
+    log.claim("lonely-holder", "lonely", now - 500)
+    ctx = _ctx(log, now, cfg)
+    ctx.facts.agents.pop("lonely-holder", None)
+
+    row = next(row for row in assess(ctx)["sli"] if row["name"] == "stuck_lanes")
+    assert row["value"] == 1
