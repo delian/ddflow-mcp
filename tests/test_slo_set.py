@@ -193,9 +193,10 @@ def test_stuck_lanes_counts_only_quiet_holders_of_live_leases():
     row = next(row for row in assess(ctx)["sli"] if row["name"] == "stuck_lanes")
     assert row["value"] == 1
 
-    cfg.lanes.idle_s = 0
+    cfg.lanes.idle_s = 0  # documented as "flags none": no data for the SLI, never a false zero
     row = next(row for row in assess(ctx)["sli"] if row["name"] == "stuck_lanes")
-    assert row["value"] == 0
+    assert row["value"] is None
+    assert row["breached"] is False
 
 
 def test_command_latency_note_does_not_name_done_pm_sampler():

@@ -76,7 +76,7 @@ def _stuck_holders(ctx: Context) -> int | None:
     """Live lease holders quiet for the coordinator's idle interval."""
     idle_s = ctx.cfg.lanes.idle_s
     if idle_s <= 0:
-        return 0
+        return None  # [lanes].idle_s = 0 flags no idle lane: the SLI has no data, not a zero
     state = ctx.facts.state
     if state is None:
         return None
