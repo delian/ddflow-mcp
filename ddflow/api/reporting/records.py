@@ -20,7 +20,7 @@ from ...services import ledger as LG
 from ...services import reprobundle as RB
 from ...services.completion import changed_paths, fix_task_for
 from ...services.viewers import inherited_need_ids
-from .._base import _load, missing_item_hint
+from .._base import _load, events_or_read, missing_item_hint
 from ..rules.read import rule_get
 
 #: How much of one record's text a rendering carries. The record is whole in the log and
@@ -174,7 +174,7 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
     def diff():
         return changed_paths(repo, it)
 
-    led = LG.build(_log.read_all(), item) if it.state == "done" else None
+    led = LG.build(events_or_read(_log, st), item) if it.state == "done" else None
     shown = absolutise(repo, plain(it))
     if it.is_work:
         shown["complexity_estimate"] = plain(
