@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "why-not-running"
+why = "`ddflow show` printed only 'state open' for an item an agent had paused and released, and `ddflow lanes` said 'stopped (reason unknown)' (SC-derived-why)."
+effect = "`ddflow show` (text line `why`, JSON `why` with kind, line and evidence event ids) derives from the log why an item is not running: lapsed lease, landed with complete owed, paused (the pause note, then the release), blocked (recorded reason or the unmet dependency), released (by whom), or ready. A stopped lane with no end record leads its remedy with the same line. Nothing is stored; a log without any of those events renders the next fallback."
+impact = "additive"

@@ -1,0 +1,26 @@
+# Why is this item not running?
+
+`ddflow show <id>` prints one `why` line for every open item nobody is running, and the JSON
+carries `why: {kind, line, evidence}` (the evidence is the event ids the line is built from).
+It is derived on every read from the folded state and the event list; nothing is stored, so an
+old log renders with whatever events it has.
+
+| kind | line says |
+|---|---|
+| `lapsed` | a lease is recorded but its holder went silent (or its expiry was recorded) |
+| `landed` | its branch merged and `ddflow complete <id>` is owed |
+| `paused` | the pause note (who, when, reason, next step, owed gates and approvals, see pause-note.md) and whether the lease was released and the tree kept |
+| `blocked` | the recorded `item.blocked` reason, or the unmet dependency the plan names |
+| `released` | the last lease was given back, by whom and with which note |
+| `ready` | nothing holds it and nothing blocks it |
+
+A running item (live lease), a finished or removed one has no line. `ddflow lanes` uses the same
+function for a stopped lane that left no `lane.ended` record: its remedy leads with the line
+instead of "last recorded step is ...". No knob and no new MCP tool: the `show` result gains a
+field, the listing cap is `lease.pause_listed_files`.
+
+## Ports and adapters
+
+No port. `services/why_not_running.py` is pure (folded state, event list and `now` in, a dict
+out); `now` is passed by `api/reporting/records.py` (`adapters.clock`) and by the lanes ledger,
+which already receives it. Rendering is in `surfaces/commands/reporting.py`.
