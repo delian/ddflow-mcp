@@ -292,13 +292,16 @@ def test_nonterminal_item_reopened_event_is_ignored():
     `item.reopened`, the fold treats `item.reopened` as a no-op and `_reopened`
     must not count it."""
     cfg = Config()
-    cfg.loops.max_reopens = 1
+    cfg.loops.max_reopens = 2
     evs = [
         ev(1, "task.added", "T", {"parent": "P"}),
         ev(2, "item.completed", "T", {"sha": "s1"}),
         ev(3, "item.started", "T", {}),
         ev(4, "item.reopened", "T", {"reason": "noop"}),
+        ev(5, "item.completed", "T", {"sha": "s2"}),
+        ev(6, "item.reopened", "T", {"reason": "real"}),
     ]
+    # one real reopen (DONE -> OPEN) is below max_reopens=2; counting the no-op too would reach it
     assert "reopened" not in kinds(detect(evs, cfg))
 
 
