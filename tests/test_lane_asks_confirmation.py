@@ -103,8 +103,8 @@ def test_spent_budget_leaves_a_visible_ask(monkeypatch, tmp_path):
     seen = {}
     monkeypatch.setattr(REG, "update", lambda repo, lane, **kw: seen.update(kw))
     SS._reoffer(tmp_path, "l", NS(resumes=2, holder="h"), {"class": EN.UNFINISHED},
-                [_ev("settled", text=ASKED)], 2)
-    assert "asked for confirmation" in seen["detail"] and "ddflow sync" in seen["detail"] or "stale base" in seen["detail"]
+                [_ev("settled", text="x" * 400 + ASKED)], 2)
+    assert "asked for confirmation" in seen["detail"] and "Please confirm" in seen["detail"]
 
 
 def test_a_refused_resume_leaves_the_ask_visible(monkeypatch, tmp_path):
@@ -138,3 +138,13 @@ def test_negations_and_statements_are_not_asks():
               "I confirm that the base is stale. Stopping with gate g2 red.",
               "I did not require your approval for the sync. Stopping."):
         assert not RO.asks_confirmation(t), t
+
+
+def test_a_live_ask_sharing_a_sentence_with_past_or_negated_words():
+    for t in ("The base was stale, so please confirm before I proceed.",
+              "I already resolved the conflict and need your approval to run ddflow sync.",
+              "I need your approval because the worktree is not clean.",
+              "There are no blockers, but I need your approval to merge.",
+              "Waiting for your approval, without which I cannot merge.",
+              "**Confirm this before the merge.**"):
+        assert RO.asks_confirmation(t), t

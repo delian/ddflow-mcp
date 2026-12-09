@@ -43,7 +43,9 @@ _WEAK = re.compile(
 )
 _NEGATED = re.compile(r"\b(?:no|not|never|longer|without)\b|n't", re.IGNORECASE)
 #: A sentence reporting a past ask ("I asked ... earlier; they approved it") is not a live one.
-_PAST = re.compile(r"\b(?:asked|earlier|already|previously|approved|was|were)\b", re.IGNORECASE)
+_PAST = re.compile(r"\b(?:asked|earlier|previously|approved)\b", re.IGNORECASE)
+#: How far before a weak match a negator still negates it ("no longer need", "No further approval").
+_NEG_REACH = 30
 _SENTENCE = re.compile(r"(?<=[.;!])\s+|\n+")
 
 
@@ -51,16 +53,23 @@ _SENTENCE = re.compile(r"(?<=[.;!])\s+|\n+")
 _TAIL = 2000
 
 
-def asks_confirmation(text: str) -> bool:
-    tail = (text or "").strip()[-_TAIL:]
-    if re.search(r"\?\s*$", tail):
-        return True
-    for sent in _SENTENCE.split(tail):
-        if _PAST.search(sent):
-            continue
-        if _STRONG.search(sent) or (_WEAK.search(sent) and not _NEGATED.search(sent)):
+def _weak_ask(sent: str) -> bool:
+    """A weak form whose own few words before it (and its own words) carry no negator."""
+    for m in _WEAK.finditer(sent):
+        clause = re.split(r"[,;:]", sent[max(0, m.start() - _NEG_REACH) : m.end()])[-1]
+        if not _NEGATED.search(clause):
             return True
     return False
+
+
+def asks_confirmation(text: str) -> bool:
+    tail = re.sub(r"[*_`]+", "", (text or "")).strip()[-_TAIL:]
+    if re.search(r"\?\s*$", tail):
+        return True
+    return any(
+        not _PAST.search(sent) and (_STRONG.search(sent) or _weak_ask(sent))
+        for sent in _SENTENCE.split(tail)
+    )
 
 
 def last_text(events: Iterable[Any]) -> str:
