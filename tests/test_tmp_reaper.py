@@ -203,3 +203,16 @@ def test_a_lane_over_the_cap_with_unowned_usage_that_cannot_be_shed_still_refuse
     (d / "other" / "f").write_bytes(b"x" * 5000)  # not a run: nothing may remove it
     with TR.active(repo, cfg, "me"), pytest.raises(TR.TmpError):
         TR.ensure_room_active(_rule())
+    assert (d / "ddflow-ci.stuck" / "f").exists() and (d / "other" / "f").exists()
+
+
+def test_a_kept_red_run_is_not_shed_when_the_live_allowance_already_makes_room(lane):
+    """Evidence is given up only when the live discount is not enough (B-control-lane-...)."""
+    repo, cfg, _d, base = lane
+    live = _run(base, 9, os.getpid(), size=5000)
+    red = base / "pytest-10"
+    (red / "popen-gw0").mkdir(parents=True)
+    (red / "popen-gw0" / "f").write_bytes(b"x" * 100)  # unowned 100 B fits the 500 B cap
+    with TR.active(repo, cfg, "me"):
+        TR.ensure_room_active(_rule())
+    assert live.exists() and red.exists()

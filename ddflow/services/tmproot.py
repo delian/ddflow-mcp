@@ -294,12 +294,13 @@ def _make_room(
     (`[tmp].pytest_keep`): the cap outranks retention. Raises the last `TmpError` when it still
     does not fit (B-control-lane-tmp-regrows-over-cap)."""
     reap_dead(repo, cfg, lane, scratch)
+    live = lambda: _live_bytes(lane, scratch)  # noqa: E731 -- read after each measure
     try:
-        return _check(lane, lane.name, cap, warnings)
+        return _check(lane, lane.name, cap, warnings, allowance=live)
     except TmpError:
         pass
     shed_kept_runs(repo, cfg, lane)
-    _check(lane, lane.name, cap, warnings, allowance=lambda: _live_bytes(lane, scratch))
+    _check(lane, lane.name, cap, warnings, allowance=live)
 
 
 def _live_bytes(lane: Path, scratch: ScratchRule) -> int:
