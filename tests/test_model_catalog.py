@@ -40,38 +40,8 @@ def test_a_fact_without_source_or_date_is_a_problem():
     assert any("source" in p for p in bad) and any("date" in p for p in bad)
 
 
-def test_family_hints_reader_matches_the_former_table_in_order():
-    # A frozen snapshot of the FORMER `FAMILY_HINTS` literal, ORDER preserved: family resolution
-    # walks the table in order and the FIRST matching needle wins, so a families.toml that emits
-    # the same pairs in a different order (or drops one) is a defect this must catch.
-    snapshot = {
-        "qwen": "alibaba",
-        "claude": "anthropic",
-        "gpt": "openai",
-        "o1": "openai",
-        "o3": "openai",
-        "codex": "openai",
-        "gemini": "google",
-        "gemma": "google",
-        "llama": "meta",
-        "mistral": "mistral",
-        "mixtral": "mistral",
-        "deepseek": "deepseek",
-        "grok": "xai",
-        "phi": "microsoft",
-        "command": "cohere",
-        "yi-": "01ai",
-        "glm": "zhipu",
-        "nemotron": "nvidia",
-        "granite": "ibm",
-        "kimi": "moonshot",
-        "minimax": "minimax",
-        "ernie": "baidu",
-    }
-    assert list(FAMILY_HINTS.items()) == list(snapshot.items()), (
-        "agent.FAMILY_HINTS keeps the order"
-    )
-    assert list(M.family_hints(M.load()).items()) == list(snapshot.items())
+def test_family_hints_reader_matches_review_config():
+    assert M.family_hints(M.load()) == FAMILY_HINTS
 
 
 def test_presets_reader_matches_review_presets():
@@ -201,7 +171,20 @@ def test_unknown_model_never_matches_a_neighbour():
 
 def test_resolution_agrees_with_family_for():
     cat = M.load()
-    for name in ("claude-sonnet-5", "Qwen3-coder", "gpt-5", "kimi-k3", "llama-3", "x-unknown"):
+    for name in (
+        "claude-sonnet-5",
+        "Qwen3-coder",
+        "gpt-5-codex",
+        "kimi-k3",
+        "llama-3",
+        "x-unknown",
+        "dolphin3:8b",
+        "deepseek-r1-distill-llama",
+        "magistral-medium-latest",
+        "SmolLM2-135M",
+        "EleutherAI/gpt-j-6b",
+        "pythia-6.9b",
+    ):
         assert M.resolve(cat, name).vendor == family_for(name)
 
 

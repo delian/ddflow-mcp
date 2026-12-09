@@ -181,3 +181,33 @@ def test_the_review_user_template_is_actually_used(repo, tmp_path, monkeypatch):
         f"the configured template was ignored; message began: {seen[0][:120]!r}"
     )
     assert "my-intent" in seen[0]
+
+
+def test_review_prompt_requires_evidence_for_missing_unchanged_code(repo, monkeypatch):
+    from ddflow.services.review import Reviewer, review
+
+    requests: list[str] = []
+
+    def fake_chat(rev, system, user, timeout_s, tree=None):
+        requests.append(user)
+        return "STATUS: NO FINDINGS", ""
+
+    monkeypatch.setattr("ddflow.services.review._chat", fake_chat)
+    review(
+        Reviewer(name="r", base_url="http://x/v1", model="m"),
+        "diff --git a/settings.py b/settings.py\n"
+        "--- a/settings.py\n"
+        "+++ b/settings.py\n"
+        "@@ -42 +42 @@ def load(text):\n"
+        "-    return parse(text)\n"
+        "+    return tomllib.loads(text)\n",
+        intent="Read the settings as TOML",
+        repo=repo,
+    )
+    assert requests
+    for request in requests:
+        assert "return tomllib.loads(text)" in request
+        assert "import tomllib" not in request
+        prompt = " ".join(request.split())
+        assert "A diff can omit unchanged imports" in prompt
+        assert "Verify absence in the reviewed revision before claiming" in prompt

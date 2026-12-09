@@ -17,7 +17,7 @@
   plus ``-rA``. Each id gets its OWN verdict from pytest's short test summary: ``passed`` only
   when a PASSED line names it and no other status does; ``failed`` when a FAILED line names
   it. A skipped, errored or never-collected id (an empty file, a test the base no longer has),
-  a command that is not pytest, no unit_tests gate, no base or no scratch tree is
+  a command whose tests cannot be narrowed, no unit_tests gate, no base or no scratch tree is
   ``unavailable`` with the reason -- never a pass.
 
 Nothing here closes a bug or abandons a task: the operator decides each proposal.
@@ -34,11 +34,10 @@ side effects are injectable for tests and fakes: ``runner(..., gates=, run=)`` a
 from __future__ import annotations
 
 import contextlib
-import shlex
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from ..core import defs as D
@@ -325,11 +324,7 @@ def _runs_pytest(command: str) -> bool:
     """Does the CONFIGURED command run pytest itself? (`testselect.run_command` would otherwise
     synthesize ``pytest -q`` for a pytest project whose command is ``make test``: a different
     runner, environment and options than the project's own.)"""
-    try:
-        tokens = shlex.split(command)
-    except ValueError:
-        return False
-    return any(PurePosixPath(t).name in ("pytest", "py.test") for t in tokens)
+    return TS.runs_pytest(command)
 
 
 def _default_run(cfg):
@@ -380,10 +375,10 @@ def runner(
                 why = f"the base {base or '(none)'} does not resolve"
             elif (where := checkout(sha)) is None:
                 why = f"no scratch checkout of {base} could be made"
-            elif not _runs_pytest(gdef.command) or not (
-                cmd := TS.run_command(gdef.command, ids, where)
-            ):
+            elif not _runs_pytest(gdef.command):
                 why = "the unit_tests command does not run pytest"
+            elif not (cmd := TS.run_command(gdef.command, ids, where)):
+                why = "the unit_tests command cannot narrow its tests safely"
             if why:
                 return {i: _unavailable(why) for i in ids}
             outcome, ev = execute(replace(gdef, id=RUN_ID, command=f"{cmd} -rA"), where)

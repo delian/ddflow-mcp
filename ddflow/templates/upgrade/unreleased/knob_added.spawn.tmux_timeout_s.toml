@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "spawn.tmux_timeout_s"
+new = '10.0'
+why = "CP-backend-tmux: seconds one tmux command may take."
+impact = "additive"

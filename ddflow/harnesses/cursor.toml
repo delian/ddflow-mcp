@@ -20,6 +20,7 @@ native_why = "Cursor ranks project rules ABOVE AGENTS.md, so AGENTS.md alone is 
 
 [hooks]
 style = "cursor"
+read_tools = ["read_file", "grep_search"]
 file = ".cursor/hooks.json"
 emitter = "additional_context_snake"
 block = "exit2"
@@ -32,6 +33,7 @@ prompt = ["prompt"]
 source = []
 model = ["model"]
 cwd = ["workspace_roots.0"]
+tool = ["tool_name"]
 
 [hooks.events]
 session_start = "sessionStart"
@@ -274,3 +276,9 @@ src = "https://cursor.com/docs/subagents"
 d = "2026-11-16"
 by = "docs read, lane-spawn-facts"
 note = "subagents sharing a checkout can overwrite each other's changes"
+
+[facts."hooks.emitter"]
+s = "documented"
+src = "https://docs.grok.com/build/agents-window/hooks"
+d = "2026-12-01"
+note = "preToolUse deny reply {\"permission\": \"deny\", \"user_message\", \"agent_message\"}, read on the page cursor.com/docs/hooks redirects to, which describes the Agents Window; CLI coverage not verified; not observed to block a live client"

@@ -43,6 +43,8 @@ EXAMPLES = {
     # redaction/boundary fixtures: each test still asserts the address does NOT leak
     # through, so the literal is a fixture here, never a committed host.
     "tests/test_export_security.py": {"10.1.2" + ".3"},
+    # a documentation address (RFC 5737 TEST-NET-1) in a route-catalog fixture
+    "tests/test_kilo_run_stream.py": {"192.0.2" + ".7"},
     "tests/test_harness_cli_drivers.py": {
         "10.0.0" + ".5",
         "10.1.2" + ".3",

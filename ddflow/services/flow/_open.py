@@ -19,7 +19,9 @@ from ...infra.log import EventLog
 from .. import choices as CH
 from .. import completion as CM
 from .. import leases as L
+from .. import red_proof as RP
 from ._core import _state, stacked_on, target
+from ._sync import _remote_tip
 from .pr_template import render_body
 
 
@@ -49,13 +51,18 @@ def pre_merge_blockers(
     the refusal arrives after the merge, when it can no longer stop anything. So the
     verdict is computed as if the merge gate had passed, and anything left is a reason
     not to ask anyone yet. A branch not merged yet is no such reason: the request is what
-    merges it.
+    merges it. Likewise a fix task's still-open bug: it closes with the task once the fix
+    has landed (`--regression-test`, checked then), and the request is what lands it.
     """
     hypo = copy.deepcopy(st)
     it = hypo.items[item_id]
     it.gates["merge"] = GateRecord(gate="merge", outcome="passed")
     blockers = CM.verdict(hypo, cfg, item_id, repo=repo, model=model).blockers
-    return [b for b in blockers if CM.UNMERGED_BLOCKER not in b]
+    return [
+        b
+        for b in blockers
+        if CM.UNMERGED_BLOCKER not in b and not b.startswith(CM.OPEN_BUG_BLOCKER)
+    ]
 
 
 def pr_body(
@@ -143,16 +150,44 @@ def open_request(
     CH.adopt_defaults(log, cfg, ["pr_merge", "on_changes_requested", "stack"])
     out.ok, out.number, out.url = True, info.number, info.url
     if cfg.flow.pr_merge == "auto" and on is None:
-        try:
-            forge.merge(
-                info.number,
-                strategy=cfg.worktree.merge_strategy,
-                head_sha=info.head_sha,
-                auto=True,
-            )
-        except (FG.ForgeError, FG.ForgeUnavailable) as exc:
-            out.warnings.append(
-                f"auto-merge could not be requested ({exc}); `pr sync` will still "
-                f"complete the item once a person merges it."
-            )
+        _request_auto_merge(repo, cfg, log, forge, item_id, info, out)
     return out
+
+
+def _request_auto_merge(
+    repo: Path,
+    cfg: Config,
+    log: EventLog,
+    forge: FG.Forge,
+    item_id: str,
+    info: FG.PRInfo,
+    out: Opened,
+) -> None:
+    """`[flow].pr_merge = "auto"`: ask the forge to merge once it may. On a red base under
+    hold or promiscuous it is not asked."""
+    held, _ = RP.forge_merge_hold(
+        repo,
+        cfg,
+        _state(log),
+        item_id,
+        base=out.base,
+        head_sha=info.head_sha,
+        tip=lambda: _remote_tip(repo, cfg, out.base),
+        queued=lambda: forge.base_queued(out.base),
+        deferred=True,
+    )
+    if held:
+        out.warnings.append(f"auto-merge not requested: {held}")
+        return
+    try:
+        forge.merge(
+            info.number,
+            strategy=cfg.worktree.merge_strategy,
+            head_sha=info.head_sha,
+            auto=True,
+        )
+    except (FG.ForgeError, FG.ForgeUnavailable) as exc:
+        out.warnings.append(
+            f"auto-merge could not be requested ({exc}); `pr sync` will still "
+            f"complete the item once a person merges it."
+        )

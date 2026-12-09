@@ -93,7 +93,10 @@ recorded it:
 - **Pinned is never trimmed.** Pinned means an always-scope rule that `block`s (a way to pin a
   decision explicitly is a later task's) -- not merely a decision that names no files, or a project with a dozen of them
   would get a page at every claim. `claim`, `gate status` and the reviewers' block spend a
-  budget (a quarter of `[session].brief_max_tokens`) on the *unpinned* guidance only, in rank
+  budget (a quarter of `[session].brief_max_tokens`) on the guidance that is neither pinned nor
+  a reserved rule (`[session].claim_rules_reserved`) -- those take nothing from it, however long
+  they are. No governing category is starved: when the budget holds no decision scoped to the
+  files, gate or tags (or no such rule), the best one is added past it. The rest goes in rank
   order, folding repeated text, quoting a long body to 600 characters and ending with one line
   that names what was cut. The brief keeps its own hard cap: what ranks first leads its
   section, so a section's cut from the bottom reaches it last.
@@ -114,13 +117,15 @@ work. Rank, best first: a **file** match (the lesson's `globs` overlap the item'
 match, then the **text score** at or above `[cadence].recall_recheck_floor` (the same engine
 recall and the duplicate check use). A structural match never depends on a score. Everything
 is cut to the door's budget (a quarter of `[session].brief_max_tokens`, 60% of it for the
-guidance), lowest-ranked first, and the block **always ends with a `left out:` line**: the
+guidance; pinned and reserved text counts for no more than that 60%), lowest-ranked first --
+except that the best lesson, memory and research note are always carried -- and the block **always ends with a `left out:` line**: the
 ranked ids it dropped, or "nothing". Each added line is an index entry,
 `[id] (lesson, files: src/x/*) <fenced one-liner>`; `ddflow show <id>` reads the whole record.
 A lesson with no `rule` shows its why/how.
 
 Ask the same question by hand: `ddflow recall --item T1` (MCP `ddflow_recall` with `item`)
-prints that block for a task, within `--max-chars`; `--json` carries `text`, `shown` and
+prints that block for a task, within `--max-chars` (pinned rules, reserved rules and the best
+record of each kind are carried even past it); `--json` carries `text`, `shown` and
 `left_out`. A lesson only gets a file match if it carries `globs` (`lesson add --pattern ...
 --globs ...`); the rest are found by text. Not yet: the brief keeps its own lesson search, and
 a seen-ledger that lets a later door skip what an earlier one showed (`retrieve(seen=...)` is
@@ -509,6 +514,11 @@ or fails on the fixed one. The pre-fix run needs the fix task working in a workt
 bug filed `--item X --no-task`, fixed in X itself: X working in its worktree, so close it
 before X merges), the project's `gate.unit_tests` runner and a base ref; when the comparison cannot be made the
 check is recorded `regression_verified = could-not-run`, never `verified`.
+For a defect introduced and repaired on the reporting item's unmerged branch, run
+`ddflow bug fixed <bug> --regression-test <node-id> --fix-commit <sha>` (MCP `fix_commit`).
+The commit must belong to that branch after it forked from the base. ddflow runs the test
+on the repair commit's first parent and on the branch's current committed head, then
+records both revisions with the result. The proof requires a measured failure and pass.
 `--skip-regression-verify --verify-reason "<why>"` (MCP `verify_regression` /
 `verify_reason`) records the override instead, and the reason is required.
 A fix task claimed **after** its fix reached the base through some other commit has no

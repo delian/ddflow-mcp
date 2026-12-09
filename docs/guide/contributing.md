@@ -276,10 +276,18 @@ family  = "anthropic"
 gates   = ["rubber_duck"]
 ```
 
-Auto-launch is **opt-in per reviewer** — starting a multi-gigabyte model server as a
-side effect of asking for a code review is a surprise nobody wants by default. When it
-fails it never leaves a half-started process behind, because a reviewer stuck "starting"
-forever is indistinguishable from one that is down except that it also holds a process.
+To enable auto-launch, configure `launch.command` from an operator terminal and run
+`ddflow reviewers approve NAME`. For existing launch configurations, approve the reviewer
+before its next automatic start. Changes to the launch settings require fresh approval.
+A hand-edited reviewer entry can use an answering endpoint while launch approval is pending.
+Tool-written entries from before launch settings were fingerprinted need fresh approval to
+retain their reviewer trust.
+
+Set `stop_after = true` inside `launch` to stop the server ddflow starts when its review
+finishes or is cancelled. The default is `false`, and an already-running server keeps its
+own lifecycle. Launch output and the last observed PID and state are stored in
+`.ddflow/local/reviewer-servers/`. Set `launch.log_max_bytes` to adjust the per-endpoint
+log limit from its 1 MiB default. Set it to `0` to stop retaining output.
 
 **Keys are never written to the config.** Only `api_key_env`, the *name* of an
 environment variable — the config file is committed, and a key in git is a leaked key.
@@ -383,6 +391,15 @@ refused (exit 1) naming the gates that have findings when several do, and resolv
 `review triage` takes -- each with severity, location, digest, triage state and probe; omit `--gate` for every
 gate that has a round (a gate whose findings blob is gone is named, not hidden). Over MCP,
 `ddflow_review_triage` without `finding`, `verdict` and `probe` lists them.
+
+**A running review says what it is doing** (B-review-gate-output-buffered). Each line is flushed as it
+happens and names the reviewer: `  [kimi] chunk 2/5 (a.py): reviewed, 3 finding(s), 412s`, the lost states
+`truncated` (the reviewer spent its tokens reasoning), `quota` (its account wall) and `timeout`, or plain
+`NOT reviewed`, and every minute `  [kimi] ... waiting on 2 of 5 chunk(s) (3, 4), ...`. The same lines
+land in the detached job log (`.ddflow/local/jobs/<item>-<stamp>.log`), so a stalled reviewer can be
+shed early; `ddflow review status <item>` (api `review_status.status`) reads them back (each reviewer's last chunk
+states, the run state, the log tail; exit 2 when no detached log exists; `tail=` sets how many log lines it carries). No new knob: the cadence is the existing `[review]` tick, which follows `[lease].heartbeat_s`.
+Ports and adapters: the lines are the runner's existing `on_progress` callback (services layer, no IO); the log is the existing job-log file of `api/jobs.py`, read by `api/review_status.py` with the review lock of `api/review/gate.py`; no new port.
 
 **The review-round budget (`[review]`).** A shipped default in every project, with no
 configuration: a gate (`rubber_duck`, `critic`) gets **2 review rounds** per item, full and

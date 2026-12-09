@@ -60,8 +60,7 @@ ADD_TOOLS = (
 DEDUPE_PROPERTIES: dict[str, tuple[str, str, bool]] = {
     "relation": (
         "string",
-        "Answer to a 'possible duplicate' refusal: new | extends:ID | duplicate_of:ID | "
-        "related:ID | merge_into:ID. Omit at first.",
+        "Duplicate-refusal answer: new|extends:ID|duplicate_of:ID|related:ID|merge_into:ID.",
         False,
     ),
     "check_only": (

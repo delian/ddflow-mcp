@@ -18,8 +18,10 @@ from ...api import surf_reporting as R
 from ...api.knowledge import bugs as KB
 from ...api.viewers import empty_list
 from ..context import NOTHING, OK, REFUSED, Ctx
+from ..declared.knowledge import BY_TOOL as KNOWLEDGE_BY_TOOL
 from ..registry import Command, Param, add_commands
 from ..render import emit_json
+from .decisions import cmd_decision
 from .identify import COMMAND as IDENTIFY
 from .reporting import cmd_bug_show, cmd_research_show
 from .viewers_search import COMMAND as SEARCH
@@ -137,6 +139,8 @@ def _line(kind: str, r: dict[str, Any], *, priority: bool = False) -> str:
     if priority:
         parts.append(f" {r['priority']:>8}")
     parts.append(f" {_CONTROL.sub('', r['title'])}")
+    if plan := r.get("complexity_estimate"):
+        parts.append(f"  [{plan['size']}, ~{plan['lines']} lines]")
     tail = [x for x in (r["owner"] and f"@{r['owner']}", r["updated"][:10]) if x]
     if tail:
         parts.append("  [" + " ".join(tail) + "]")
@@ -304,36 +308,42 @@ COMMANDS = (
 )
 
 
-#: `ddflow_list` kinds whose CLI form is a verb of its own, not a `list` filter set: the word is
-#: accepted so the two surfaces share vocabulary (Bf9b9abac5b), and answered by that verb.
-_OTHER_VIEWERS = ("session", "search")
+_DECISION_LIST = KNOWLEDGE_BY_TOOL["ddflow_decision_list"]
+
+#: `list` kinds whose CLI form is a verb of its own, not a `list` filter set: the word is
+#: answered by that verb's existing owner rather than duplicating its filters or result shape.
+_OTHER_VIEWERS = (_DECISION_LIST.path[0], "session", "search")
 
 
 #: The `list` flags each such verb takes (the rest of `list`'s flags are refused, not dropped).
 _OTHER_OWN = {
+    _DECISION_LIST.path[0]: {p.name for p in _DECISION_LIST.params},
     "session": {"state", "owner", "since", "limit"},
     "search": {"query", "state", "phase", "owner", "since", "limit"},
 }
 
 
 def _refuse(a, c: Ctx, reason: str) -> int:
-    if c.json:
+    if c.json and a.kind != _DECISION_LIST.path[0]:
         emit_json({**empty_list(a.kind), "reason": reason})
     print(reason, file=sys.stderr)
     return REFUSED
 
 
 def _other_viewer(a, c: Ctx) -> int:
-    """`list session` is `session list`; `list search --query TEXT` is `ddflow search TEXT`."""
-    stray = [
-        f"--{p.name}"
-        for p in (*_union_params(), Param("query"))
-        if p.name not in _OTHER_OWN[a.kind] and getattr(a, p.name, None) not in (None, False)
-    ]
+    """Route a generic list kind to the verb that already owns its read contract."""
+    stray = []
+    for p in (*_union_params(), Param("query")):
+        value = getattr(a, p.name, None)
+        if p.name not in _OTHER_OWN[a.kind] and value is not None and value is not False:
+            stray.append(f"--{p.name}")
     if stray:
         return _refuse(
             a, c, f"{a.kind} has no {', '.join(stray)} (`list {a.kind}` does not take it)"
         )
+    if a.kind == _DECISION_LIST.path[0]:
+        a.decision_cmd = _DECISION_LIST.path[1]
+        return cmd_decision(a, c)
     if a.kind == "search":
         if not a.query:
             return _refuse(a, c, "`list search` needs `--query TEXT` (or use `ddflow search TEXT`)")
@@ -385,7 +395,7 @@ def _union_params() -> tuple[Param, ...]:
 #: `ddflow list <kind>`: the CLI half of `ddflow_list` for the record kinds.
 LIST_COMMAND = Command(
     path=("list",),
-    summary="list tasks, phases, bugs, research notes, lessons or sessions (what `<kind> list` shows); `search --query TEXT` is `ddflow search`",
+    summary="list tasks, phases, bugs, research notes, decisions, lessons or sessions (what `<kind> list` shows); `search --query TEXT` is `ddflow search`",
     params=(
         Param(
             "kind",
@@ -400,6 +410,11 @@ LIST_COMMAND = Command(
     ),
     handler=cmd_list_any,
     via=("ddflow_list", "task"),
+    epilog=(
+        "For kind=decision: --all includes superseded decisions; "
+        "--since keeps only decisions recorded at or after an ISO date; "
+        "--limit returns the newest N decisions (default 25; 0 = all)."
+    ),
 )
 
 

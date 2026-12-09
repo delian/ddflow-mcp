@@ -518,6 +518,7 @@
   },
   "item.completed": {
    "fields": {
+    "authors": ["list"],
     "changelog": ["dict", "str"],
     "chore": ["dict", "str"],
     "evidence": ["str"],
@@ -601,6 +602,14 @@
    },
    "v": 1
   },
+  "lane.assigned": {
+   "fields": {
+    "chain": ["list"],
+    "controller": ["str"],
+    "handle": ["str"]
+   },
+   "v": 1
+  },
   "lane.budget_stopped": {
    "fields": {
     "cap": ["float"],
@@ -627,6 +636,23 @@
     "reason": ["str"],
     "source": ["str"],
     "spent": ["float"]
+   },
+   "v": 1
+  },
+  "lane.chain.advanced": {
+   "fields": {
+    "assignment": ["str"],
+    "cursor": ["int"],
+    "item": ["str"]
+   },
+   "v": 1
+  },
+  "lane.chain.ended": {
+   "fields": {
+    "assignment": ["str"],
+    "cause": ["str"],
+    "cursor": ["int"],
+    "item": ["str"]
    },
    "v": 1
   },
@@ -659,12 +685,22 @@
    },
    "v": 1
   },
+  "lane.foreign_id": {
+   "fields": {
+    "backend": ["str"],
+    "kind": ["str"],
+    "value": ["str"]
+   },
+   "v": 1
+  },
   "lane.owned": {
    "fields": {
     "boot_id": ["str"],
     "epoch": ["int"],
     "host": ["str"],
     "lane": ["str"],
+    "launch_parent": ["bool"],
+    "launch_parent_pidns": ["str"],
     "pid": ["int"],
     "pidns": ["str"],
     "prev_epoch": ["int"],
@@ -724,6 +760,7 @@
     "at": ["float"],
     "branch": ["str"],
     "clone": ["str"],
+    "complexity_estimate": ["dict"],
     "expires_at": ["int"],
     "globs": ["list"],
     "holder": ["str"],
@@ -771,6 +808,7 @@
     "event": ["str"],
     "globs": ["list"],
     "holder": ["str"],
+    "optimistic": ["list"],
     "resources": ["list"],
     "session": ["str"],
     "worktree": ["str"]
@@ -1046,6 +1084,13 @@
    },
    "v": 1
   },
+  "recovery.resumed": {
+   "fields": {
+    "at": ["str"],
+    "lease": ["str"]
+   },
+   "v": 1
+  },
   "release.closed": {
    "fields": {},
    "v": 1
@@ -1313,6 +1358,7 @@
    "fields": {
     "body": ["str"],
     "dedupe": ["dict"],
+    "estimate_lines": ["int"],
     "extends": ["str"],
     "fixes": ["list"],
     "globs": ["list"],
@@ -1462,6 +1508,7 @@
     "borrowed": ["bool"],
     "branch": ["str"],
     "branch_head": ["str"],
+    "fork_before": ["str"],
     "gates": ["dict"],
     "landed_after": ["str"],
     "landed_before": ["str"],
