@@ -2164,7 +2164,8 @@
         "why": {
           "kind": "ready",
           "line": "open: nothing holds it and nothing blocks it",
-          "evidence": []
+          "evidence": [],
+          "by": ""
         },
         "additions": [],
         "links": [],
