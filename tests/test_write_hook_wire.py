@@ -10,9 +10,11 @@ refusal promises. The check is turned by `[locks].mode = enforce|log|off`.
 from __future__ import annotations
 
 import json
+import re
 
 from ddflow.api import setup as AS
 from ddflow.services import claudehooks as CH
+from ddflow.services.swarm import lanehooks as LH
 from ddflow.services.swarm import lanehooks_check as CK
 
 
@@ -21,6 +23,23 @@ def test_claude_pretool_matcher_covers_the_write_tools():
     matcher = CH.spec("claude", "pre-tool").matcher
     for tool in ("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"):
         assert tool in matcher.split("|"), matcher
+
+
+def test_configured_writer_reaches_both_claude_matchers(repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("DDFLOW_LOCKS_WRITE_TOOLS", '["Fixture.Save"]')
+    spec = CH.spec("claude", "pre-tool")
+    CH.install_spec(repo, spec)
+    project = json.loads((repo / spec.file).read_text(encoding="utf-8"))
+    lane = LH.prepare(repo, repo, tmp_path / "lane-home", "claude", "lane-1", git_fallback=False)
+    assert isinstance(lane, LH.Prepared)
+    private = json.loads(lane.files[0].read_text(encoding="utf-8"))
+
+    for settings in (project, private):
+        matcher = settings["hooks"]["PreToolUse"][0]["matcher"]
+        assert re.fullmatch(matcher, "Edit")
+        assert re.fullmatch(matcher, "Fixture.Save")
+        assert not re.fullmatch(matcher, "FixtureXSave")
+        assert not re.search(matcher, "OtherFixture.Save")
 
 
 def test_verdict_names_the_holder_and_the_options(repo, monkeypatch):

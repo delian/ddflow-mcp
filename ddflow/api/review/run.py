@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from ...core import outcome as O
+from ...infra import worktree as W
 from ...services import gates as GD
 from ...services import prompts as P
 from ...services import review as RV
@@ -14,8 +17,9 @@ from ...services import review_exclude as REX
 from ...services import review_manifest as RM
 from ...services.gates import running as RUN
 from ...services.gates.rounds import delta_rounds as _delta_rounds
+from ...services.review import retry as RT
+from ...services.review.snapshot import _capture_review_edits, _reviewer_snapshot
 from .._base import _load
-from ..gates import item_tree
 from ..lifecycle.author import _author_model
 from ..review_supersede import round_evidence
 from .context import (
@@ -26,7 +30,11 @@ from .context import (
     _with_previous_findings,
 )
 from .delta import _head_of
-from .diff import diff_for  # noqa: F401  (legacy alias read by callers and tests)
+from .diff import (
+    _review_source,
+    _ReviewSource,
+    diff_for,  # noqa: F401  (legacy alias read by callers and tests)
+)
 from .failover import run_reviewers as _run_reviewers
 from .findings import _announce_rerun
 from .gate import (
@@ -38,8 +46,10 @@ from .gate import (
     _misplaced,
     _name_the_item,
     _record_review,
+    _review_gate_names,
     _say_selection,
     _unknown_item,
+    review_gate_refusal,
 )
 from .records import (
     PROGRESS_EVERY_S,
@@ -119,29 +129,116 @@ def review(  # noqa: PLR0913 -- what to diff is one of commit | branch | the ite
     refused = _misplaced(repo, item, agent, gate, branch, commit, called_from, force, reason)
     if refused is not None:  # a refusal is falsy
         return refused
-    asked = list(dict.fromkeys(g.strip() for g in gate.split(",") if g.strip()))
-    _l, _c, _st = _load(repo, agent)
-    taken = _head_of(repo, _st.items.get(item), branch, commit)
+    _log, cfg, state = _load(repo, agent)
+    if (
+        refused := review_gate_refusal(repo, item, gate, definitions=GD.load_gates(repo, cfg))
+    ) is not None:
+        return refused
+    asked = _review_gate_names(gate)
+    taken = _head_of(repo, state.items.get(item), branch, commit)
     marker, twin_refusal = _claim_or_refuse_twin(repo, item, taken)
     if twin_refusal is not None:  # a refusal is falsy
         return twin_refusal
     try:
         if len(asked) > 1:
             return _review_gates(asked, args)
-        return _review_gate(**{**args, "gate": asked[0] if asked else gate})
+        return _review_gate(**{**args, "gate": asked[0]})
     finally:
         RUN.clear_started(marker)
 
 
-def _reviewed_tree(repo: Path, cfg, st, it, called_from: Path | None) -> Path:
-    """The tree the reviewer is run in and watched in: the item's own worktree when it has
-    one (B708761957b), or the primary (``repo``) for a review with no item.
+def _review_edits(revs, tree: Path, head: str, source: _ReviewSource | None, delta: bool):
+    if head and source is not None and source.refusal is None and not source.branch and revs:
+        return _capture_review_edits(
+            tree,
+            head,
+            include_untracked=source.worktree is None and not delta,
+            exclude=source.exclude,
+        )
+    return None
 
-    Hoisted out of ``_review_gate`` so threading the tree does not push that long function
-    past the complexity ratchet; the conditional lives here while the call site stays one
-    plain call.
-    """
-    return (item_tree(repo, cfg, st, it, called_from)[0] if it else None) or repo
+
+def _captures_delta(it, gate: str, chunks, base: str, delta: bool) -> bool:
+    if delta:
+        return True
+    if it is None or not chunks or base:
+        return False
+    return bool(_prior_evidence(it.gates.get(gate)).get("delta_from"))
+
+
+@contextmanager
+def _frozen_review_source(
+    revs, tree: Path, head: str, source: _ReviewSource | None, edits
+) -> Iterator[tuple[_ReviewSource | None, str]]:
+    """Compute a review's diff and its path evidence from the one captured set of edits,
+    whatever kind of reviewer reads it (a save between two live reads would otherwise make
+    the recorded paths describe another file version than the prompt)."""
+    if not revs:
+        yield source, ""
+        return
+    source = replace(source or _ReviewSource(), head=head)
+    if source.refusal is not None:
+        yield source, ""
+        return
+    untracked = tuple(W.untracked_files(tree)) if source.worktree is not None else None
+    timeout_s = max(r.timeout_s for r in revs)
+    with _reviewer_snapshot(tree, head, edits, timeout_s) as (snapshot, error):
+        yield replace(source, snapshot=snapshot, untracked=untracked), error
+
+
+def _snapshot_subject(it, source: _ReviewSource | None):
+    if it is not None and source is not None and source.snapshot is not None:
+        return replace(it, worktree=str(source.snapshot))
+    return it
+
+
+def _run_in_review_tree(reviewer, tree: Path, head: str, capture, run):
+    if reviewer.kind != "command":
+        return run(tree)
+    edits, capture_error = capture
+    if capture_error:
+        return RV.ReviewResult(
+            reviewer.name, reviewer.model, reviewer.resolved_family(), reason=capture_error
+        )
+    with _reviewer_snapshot(tree, head, edits, reviewer.timeout_s) as (snapshot, error):
+        if snapshot is None:
+            return RV.ReviewResult(
+                reviewer.name, reviewer.model, reviewer.resolved_family(), reason=error
+            )
+        return run(snapshot)
+
+
+def _scope_from_capture(repo, cfg, st, log, it, say, revs, sargs):
+    """Select the round and produce its diff and evidence from one capture."""
+    item, gate = sargs["item"], sargs["gate"]
+    branch, commit = sargs["branch"], sargs["commit"]
+    called_from = sargs["called_from"]
+    # The head the diff is taken from, captured BEFORE the diff (B4f5be8179f): a commit
+    # landing in between is then in the diff AND after this head, so it is reviewed again
+    # by the next delta rather than counted as reviewed by none.
+    source = None if commit else _review_source(repo, cfg, st, item, branch, called_from)
+    taken = _head_of(repo, it, source.branch if source else branch, commit)
+    # An explicit ref still uses the item's local submodule repositories when present.
+    # _review_edits separately decides whether the chosen source includes working edits.
+    item_tree = W.load_path(repo, it.worktree) if it is not None and it.worktree else None
+    tree = item_tree if item_tree is not None and item_tree.is_dir() else repo
+    review_edits, snapshot_error, snapshot = None, "", {}
+    with ExitStack() as review_inputs:
+        # The diff selector knows the effective round, including automatic deltas and fixes.
+        def prepare_source(effective_delta: bool) -> _ReviewSource | None:
+            nonlocal review_edits, snapshot_error, snapshot
+            use_delta = _captures_delta(it, gate, sargs["chunks"], sargs["base"], effective_delta)
+            review_edits = _review_edits(revs, tree, taken, source, use_delta)
+            frozen, snapshot_error = review_inputs.enter_context(
+                _frozen_review_source(revs, tree, taken, source, review_edits)
+            )
+            # Every round attests the frozen files its diff came from.
+            snapshot = _reviewed_snapshot(repo, cfg, st, _snapshot_subject(it, frozen), called_from)
+            return frozen
+
+        sargs["prepare_source"] = prepare_source
+        scope = _scope(repo, cfg, st, log, it, say, revs, locals_=sargs)
+    return scope, tree, taken, (review_edits, snapshot_error), snapshot
 
 
 def _delta_kept(it, gate: str, kind: str) -> list | None:
@@ -183,6 +280,26 @@ def _ready_reviewers(selected, st, gate: str, cfg, say) -> tuple[list[RV.Reviewe
             + "`ddflow doctor` names the degraded reviewers."
         )
     return revs, ""
+
+
+def _keep_for(keeps: dict, files, repo: Path, item: str, gate: str, name: str):
+    """The reply file a whole-diff run of reviewer `name` keeps (None for a retry of
+    chosen files), registered in `keeps`."""
+    if files:
+        return None
+    keeps[name] = _ReplyFile(repo, item, gate, name)
+    return keeps[name]
+
+
+def _teller(transcript: list[str], on_progress: Callable[[str], None] | None):
+    """A `say` that records each line in `transcript` and forwards it to `on_progress`."""
+
+    def say(line: str) -> None:
+        transcript.append(line)
+        if on_progress:
+            on_progress(line)
+
+    return say
 
 
 def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | the item's tree, and called_from says where the caller stands
@@ -239,10 +356,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     # deliveries, rather than a second rendering of the same run.
     transcript: list[str] = []
 
-    def say(line: str) -> None:
-        transcript.append(line)
-        if on_progress:
-            on_progress(line)
+    say = _teller(transcript, on_progress)
 
     log, cfg, st = _load(repo, agent)
     gates = GD.load_gates(repo, cfg)
@@ -292,13 +406,6 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     it = st.items.get(item)
     author_model, _ = _author_model(st, agent, "", cfg)
     revs = _order_cross_family_first(revs, author_model, cfg, say, gate=gate)
-    # The head the diff is taken from, captured BEFORE the diff (B4f5be8179f): a commit
-    # landing in between is then in the diff AND after this head, so it is reviewed again
-    # by the next delta rather than counted as reviewed by none.
-    taken = _head_of(repo, it, branch, commit)
-    # ...and the content the reviewer is sent is read now too (B44548e189d): `reviewed_paths`
-    # taken when the round is recorded would claim as reviewed what changed meanwhile.
-    snapshot = _reviewed_snapshot(repo, cfg, st, it, called_from)
     sargs: dict[str, Any] = {
         "item": item,
         "gate": gate,
@@ -314,9 +421,10 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         "approval": approval,
         "full": full,
     }
-    kind, done, forced, diff, how, why, rerun = _scope(
-        repo, cfg, st, log, it, say, revs, locals_=sargs
+    scope, tree, taken, capture, snapshot = _scope_from_capture(
+        repo, cfg, st, log, it, say, revs, sargs
     )
+    kind, done, forced, diff, how, why, rerun = scope
     supers, fix = sargs.get("supers") or set(), bool(sargs.get("fix"))
     extra_evidence = round_evidence(extra_evidence, supers, fix, _delta_rounds(it, gate), say)
     extra_evidence = _cite_grant(extra_evidence, sargs.get("grant", ""))
@@ -367,36 +475,46 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     _log_started(log, it, item, gate)
     results = []
     say(_BACKGROUND_HINT)
-    # The tree the reviewer is run in and watched in is the item's own worktree when it
-    # has one (B708761957b): a command reviewer must leave it as it found it, and only it
-    # is watched -- the primary (repo) is the honest fallback for a review with no item.
-    tree = _reviewed_tree(repo, cfg, st, it, called_from)
 
-    def one(r):
-        keep = keeps[r.name] = _ReplyFile(repo, item, gate, r.name)
-        say(f"→ {r.name} ({r.resolved_family()}) reviewing {len(diff)} chars from {how}")
-        return RV.review(
+    def one(r, files=None):
+        sent = RT.files_diff(diff, files) if files else diff
+        keep = _keep_for(keeps, files, repo, item, gate, r.name)
+        say(f"→ {r.name} ({r.resolved_family()}) reviewing {len(sent)} chars from {how}")
+        return _run_in_review_tree(
             r,
-            diff,
-            intent,
-            context=context,
-            repo=repo,
-            tree=tree,
-            prompt_overrides=overrides,
-            on_progress=say,
-            on_tick=keep_lease,
-            tick_s=tick_s,
-            only=only,
-            on_chunk=keep.add if item else None,
-            on_plan=keep.plan if item else None,
-            manifest=RM.for_review(diff, skipped, cfg),
-            chunk_max_tokens=cfg.review.chunk_max_tokens,
-            split_rounds=cfg.review.split_rounds,
+            tree,
+            taken,
+            capture,
+            lambda review_tree: RV.review(
+                r,
+                sent,
+                intent,
+                context=context,
+                repo=repo,
+                tree=review_tree,
+                cfg=cfg,
+                prompt_overrides=overrides,
+                on_progress=say,
+                on_tick=keep_lease,
+                tick_s=tick_s,
+                only=None if files else only,
+                on_chunk=keep.add if item and keep else None,
+                on_plan=keep.plan if item and keep else None,
+                manifest=RM.for_review(diff, skipped, cfg),
+                chunk_max_tokens=cfg.review.chunk_max_tokens,
+                split_rounds=cfg.review.split_rounds,
+            ),
         )
 
     extra_evidence = extra_evidence if extra_evidence is not None else {}
+
+    def retry_lost(r, files):
+        second = one(r, files)
+        _note_degraded(second, r, gate, cfg.review.degraded_cooldown_s, extra_evidence, say)
+        return second
+
     for r, res in _run_reviewers(
-        revs, gate, cfg, repo, one, say, extra_evidence, rerun=bool(prior)
+        revs, gate, cfg, repo, one, say, extra_evidence, rerun=bool(prior), retry=retry_lost
     ):
         refused = _rerun_refusal(prior, res, item, gate)
         if refused is not None:

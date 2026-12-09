@@ -28,6 +28,28 @@ _STAMPING = contextvars.ContextVar("ddflow_waves_auto_stamping", default=False)
 _SCOPE = contextvars.ContextVar("ddflow_waves_auto_scope", default=None)
 
 
+#: Fields of an item edit that no wave depends on (`services.waves`: a wave comes from the
+#: needs, the parent/umbrella links, the kind and whether the item is open; "glob overlap is
+#: ignored"). An update that sets only these cannot move a wave.
+WAVE_NEUTRAL_FIELDS = frozenset({"globs", "resources", "priority", "body", "title"})
+
+
+def moves_waves(ev) -> bool:
+    """Could ``ev`` change a wave? False only for what provably cannot: a lease event (a
+    claim's globs and resources are not the item's needs) and an `*.updated` that sets only
+    `WAVE_NEUTRAL_FIELDS`. Everything else counts, so a restamp is skipped never wrongly:
+    a glob-only `update --add-globs` folded and planned the whole queue again for nothing
+    (B-update-add-globs-slow)."""
+    kind = getattr(ev, "kind", "") or ""
+    if kind.startswith("lease."):
+        return False
+    if kind.endswith(".updated"):
+        data = getattr(ev, "data", None)
+        if isinstance(data, dict) and data and set(data) <= WAVE_NEUTRAL_FIELDS:
+            return False
+    return True
+
+
 @contextlib.contextmanager
 def _own_appends(root, who):
     """Counts the events THIS process appends for the caller while the block runs.
@@ -39,7 +61,7 @@ def _own_appends(root, who):
     token = object()
 
     def hook(wlog, ev, _start, _end):
-        if _SCOPE.get() is token and wlog.root == root and ev.agent == who:
+        if _SCOPE.get() is token and wlog.root == root and ev.agent == who and moves_waves(ev):
             seen[0] += 1
 
     APPEND_HOOKS.append(hook)

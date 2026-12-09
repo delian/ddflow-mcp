@@ -28,10 +28,12 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from ..config import Config
 from ..infra import tomlcfg
 from ..infra.fsio import Managed, NewerContent, RegionError, Unreadable, read_json
 from ..infra.log import running_version
 from .enforce import backup_edited, command_line
+from .swarm.lanehooks_check import write_tool_matcher
 
 #: What identifies OUR hook among the operator's: the subcommand it runs. Matched as a
 #: substring of the command, because the interpreter path in front of it varies.
@@ -234,12 +236,15 @@ def command(h: HookSpec) -> str:
 
 def install_spec(repo: Path, h: HookSpec) -> str:
     """Add (or refresh) `h` in its settings file."""
+    matcher = h.matcher
+    if h.name == "pre-tool" and matcher:
+        matcher = write_tool_matcher(matcher, Config.load(repo).locks.write_tools)
     return install(
         repo,
         command(h),
         event=h.event,
         marker=h.marker,
-        matcher=h.matcher,
+        matcher=matcher,
         rel=h.file,
         purpose=h.purpose,
         timeout=h.timeout,

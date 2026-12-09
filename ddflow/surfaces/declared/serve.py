@@ -40,10 +40,8 @@ def _redeem(repo, args, agent, code=None) -> O.Outcome:
     return _api().redeem(repo, args.get("code", "") if code is None else code, agent)
 
 
-_CLI = CliPolicy(typed_agent=True, shown=(O.OK,))
-_CLI_REDEEM = CliPolicy(
-    typed_agent=True, shown=(O.OK,), call_kwargs=lambda _ctx: {"code": _read_code()}
-)
+_CLI = CliPolicy(shown=(O.OK,))
+_CLI_REDEEM = CliPolicy(shown=(O.OK,), call_kwargs=lambda _ctx: {"code": _read_code()})
 
 COMMANDS: tuple[Command, ...] = (
     Command(

@@ -1,0 +1,1 @@
+{"ids":["tests/test_architecture_guards.py::test_ratchet[duplicate_code_clusters]","tests/test_layering.py::test_no_mutually_importing_pair_has_a_module_level_edge","tests/test_no_agent_literals.py::test_no_new_agent_literal"],"sha":"6b4a9116cafd9ce5435f3b9f72f7acdecc77a0be"}

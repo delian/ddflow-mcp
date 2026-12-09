@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "spawn.tmux_scope"
+new = '[]'
+why = "CP-backend-tmux: an argv prefix before the command that starts the tmux server (a scope that outlives the lane shell)."
+impact = "additive"

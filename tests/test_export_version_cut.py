@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -52,7 +53,7 @@ def _set_enforce(repo: Path, **values: str) -> None:
             (
                 index
                 for index in range(section + 1, len(lines))
-                if re.match(r"^\s*\[[^]]+\]\s*(?:#.*)?$", lines[index])
+                if re.match(r"^\s*\[(?:\[[^]]+\]|[^]]+)\]\s*(?:#.*)?$", lines[index])
             ),
             len(lines),
         )
@@ -255,13 +256,22 @@ def gitflow_pr(repo, tmp_path, monkeypatch):
     return repo, Forge(state), remote
 
 
+def _bare_git(remote: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "--git-dir", str(remote), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
 def test_pr_mode_carries_the_changelog_in_the_release_request(gitflow_pr):
     repo, forge, remote = gitflow_pr
     _done(repo, "T1", "Shiny new thing", _commit(repo, "a.py", "feat: shiny"))
     _git(repo, "push", "-q", "origin", "develop")
     code, out, err = _cut(repo, "--changelog")
     assert code == 0, out + err
-    head = _git(remote, "show", "release/1.1.0:CHANGELOG.md")
+    head = _bare_git(remote, "show", "release/1.1.0:CHANGELOG.md")
     assert "## [1.1.0]" in head and "- Shiny new thing" in head
     assert "Shiny new thing" in forge.pr(1)["body"], "the request body is the version's section"
     assert _git(repo, "tag", "-l") == "v1.0.0", "the tag waits for the merged request"
@@ -271,7 +281,7 @@ def test_pr_mode_carries_the_changelog_in_the_release_request(gitflow_pr):
     assert code == 0
     assert (
         subprocess.run(
-            ["git", "-C", str(remote), "cat-file", "-e", "release/1.2.0:CHANGELOG.md"],
+            ["git", "--git-dir", str(remote), "cat-file", "-e", "release/1.2.0:CHANGELOG.md"],
             capture_output=True,
         ).returncode
         != 0
@@ -303,6 +313,45 @@ def test_a_bump_that_fails_after_the_changelog_commit_says_the_changelog_commit_
     assert landed[:10] in text and "git revert" in text and "stays" in text, text
     assert 'version = "1.0.0"' in (repo / "pyproject.toml").read_text(), "the bump rolled back"
     assert _git(repo, "tag", "-l", "v1.1.0") == ""
+
+
+@pytest.mark.parametrize("array_table", ["hooks", "reviewer"])
+@pytest.mark.parametrize("hook_views", ["off", None], ids=["replacement", "insertion"])
+def test_set_enforce_stays_inside_its_own_table_B38d1450f35(proj, array_table, hook_views):
+    """An array-of-tables or plain table after [enforce] bounds BOTH write paths."""
+    repo = proj
+    config = repo / ".ddflow" / "config.toml"
+    hook = ['name = "guard"', 'kind = "command"', 'command = "echo keep"']
+    if hook_views is not None:
+        hook.append(f'generated_views = "{hook_views}"')
+    enforce = '[enforce]\ngenerated_views = "off"\n' if hook_views is not None else "[enforce]\n"
+    config.write_text(
+        enforce
+        + "\n"
+        + f"[[{array_table}]]\n"
+        + "\n".join(hook)
+        + "\n\n[session]\nbrief_max_tokens = 1200\n"
+    )
+
+    _set_enforce(repo, generated_views="block", commit_without_lease="off")
+    data = tomllib.loads(config.read_text())
+
+    assert data["enforce"]["generated_views"] == "block"
+    assert data["enforce"]["commit_without_lease"] == "off"
+    expected_hook = {"name": "guard", "kind": "command", "command": "echo keep"}
+    if hook_views is not None:
+        expected_hook["generated_views"] = hook_views
+    assert data[array_table] == [expected_hook]
+    assert data["session"] == {"brief_max_tokens": 1200}
+
+    if array_table == "reviewer":
+        _git(repo, "add", ".ddflow")
+        _git(repo, "commit", "-qm", "chore: bound enforce table")
+        assert run_cli(repo, "hooks", "install")[0] == 0
+        code, out, err = _cut(repo, "--changelog")
+        assert code == 0, out + err
+        assert json.loads(out)["changelog"] == "CHANGELOG.md"
+        assert "[1.1.0]" in _git(repo, "show", "v1.1.0:CHANGELOG.md")
 
 
 def test_cut_with_changelog_commits_under_a_blocking_generated_views_policy(proj):
@@ -361,7 +410,7 @@ def test_gitflow_cut_commits_the_changelog_under_a_blocking_generated_views_poli
     _git(repo, "push", "-q", "origin", "develop")
     code, out, err = _cut(repo, "--changelog")
     assert code == 0, out + err
-    assert "## [1.1.0]" in _git(remote, "show", "release/1.1.0:CHANGELOG.md")
+    assert "## [1.1.0]" in _bare_git(remote, "show", "release/1.1.0:CHANGELOG.md")
 
 
 def test_a_tag_already_gone_is_not_an_error_on_the_normal_path(proj):

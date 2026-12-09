@@ -11,18 +11,22 @@ rather than the project's.
 
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import sys
+from pathlib import Path
 
 # The SUBMODULE. `from ...api import review` would bind the re-exported function; this
 # form reads `ddflow.api.review` out of sys.modules and cannot be shadowed.
 import ddflow.api.review as A
 import ddflow.api.review_findings as RS
+import ddflow.api.review_status as RSt
 
 from ...api import jobs as AJ
 from ...api import surf_setup as SS
 from ...api._base import _load
+from ...api.review.triaging_batch import MAX_BATCH
 from ...config import csv_list
 from ..context import FAIL, NOTHING, OK, REFUSED, Ctx
 
@@ -51,6 +55,46 @@ def _triage(a, c: Ctx, item: str) -> int:
     return OK
 
 
+def _triage_batch(a, c: Ctx, item: str) -> int:
+    """`review triage <id> --gate G --batch FILE`: many verdicts, one process."""
+    if (
+        a.finding is not None
+        or a.refuted
+        or a.confirmed
+        or (a.probe or "")
+        or getattr(a, "replace", False)
+    ):
+        print(
+            '--batch carries its own finding/verdict/probe: drop the single-verdict flags (an entry may carry "replace": true)',
+            file=sys.stderr,
+        )
+        return FAIL
+    try:
+        if a.batch == "-":
+            raw = getattr(sys.stdin, "buffer", sys.stdin).read()
+            if isinstance(raw, bytes):
+                raw = raw.decode("utf-8")
+        else:
+            raw = Path(a.batch).read_text(encoding="utf-8")
+        entries = json.loads(raw)
+    except (OSError, ValueError) as exc:
+        print(f"--batch {a.batch}: cannot read a JSON list of entries ({exc})", file=sys.stderr)
+        return FAIL
+    if not isinstance(entries, list):
+        print(f"--batch {a.batch}: expected a JSON list of entries", file=sys.stderr)
+        return FAIL
+    out = ST.triage_batch(
+        c.repo,
+        item,
+        gate=a.gate or "",
+        entries=entries,
+        limit=MAX_BATCH if a.batch_limit is None else a.batch_limit,
+        agent=c.requested_agent,
+    )
+    print(out.data.get("text") or out.reason, file=sys.stdout if out.exit == OK else sys.stderr)
+    return out.exit
+
+
 def _detach_refused(a) -> str:
     """The refusal for `--detach` on a verb that runs no review, or "" when it is not set.
 
@@ -75,6 +119,8 @@ def _triage_verb(a, c: Ctx, ids: list[str]) -> int:
     if a.chunk:
         print("--chunk re-reviews; `review triage` only records a verdict", file=sys.stderr)
         return FAIL
+    if getattr(a, "batch", None):
+        return _triage_batch(a, c, ids[1])
     if (
         a.finding is None
         and not a.refuted
@@ -137,13 +183,33 @@ def _show_verb(a, c: Ctx, ids: list[str]) -> int:
     return OK
 
 
-def _stray_triage_flags(a, ids: list[str]) -> str:
-    """The message for triage flags given without the verb, or "".
+def _status_verb(a, c: Ctx, ids: list[str]) -> int:
+    """`review status <id>`: the chunk lines the item's latest detached review has printed."""
+    if message := _detach_refused(a):
+        print(message, file=sys.stderr)
+        return FAIL
+    if len(ids) != 2:  # noqa: PLR2004 -- the verb and the item
+        print("usage: ddflow review status <id>", file=sys.stderr)
+        return FAIL
+    out = RSt.status(c.repo, ids[1])
+    if out.exit != OK:
+        print(out.reason, file=sys.stderr)
+        return out.exit
+    c.out(out.data["text"], {k: out.data[k] for k in ("id", "log", "state", "chunks")})
+    return OK
+
+
+def _review_argument_hint(a, c: Ctx, ids: list[str]) -> str:
+    """Help for a misplaced verb or for triage flags given without the verb.
 
     The triage flags are accepted by this parser (it is the verb's parser too) but mean
     nothing to a review. Ignoring them started a 25-minute reviewer run the caller never
     asked for (bug B3531d304ec), so refuse BEFORE any reviewer is contacted.
     """
+    if len(ids) == _ITEM_AND_GATE and ids[0] != "show" and ids[1] in ("triage", "show"):
+        item, verb = ids
+        if A.review_gate_refusal(c.repo, item, verb) is not None:
+            return f"did you mean `ddflow review {verb} {shlex.quote(item)}`?"
     stray = [
         flag
         for flag, given in (
@@ -192,6 +258,30 @@ def _one_item_and_gate(a, ids: list[str]) -> tuple[list[str], str] | None:
     """One item and the gate, or None with the refusal printed. `review <id> <gate>` spells
     the gate positionally; giving it twice names it twice."""
     gate = a.gate or ""
+    raw = list(getattr(a, "_argv", []) or [])
+    after_dash = set(raw[raw.index("--") + 1 :]) if "--" in raw else set()
+    bad = next(
+        (
+            tok
+            for i, tok in enumerate(ids)
+            if tok.startswith("-") and (i > 0 or tok not in after_dash)
+        ),
+        None,
+    )
+    if bad is not None:
+        print(
+            f"{bad!r} looks like a flag, not an item or gate name; "
+            "pass options like `--agent NAME` before `review` (e.g. `ddflow --agent NAME review ...`)",
+            file=sys.stderr,
+        )
+        return None
+    if gate.startswith("-"):
+        print(
+            f"{gate!r} looks like a flag, not a gate name; "
+            "pass options like `--agent NAME` before `review` (e.g. `ddflow --agent NAME review ...`)",
+            file=sys.stderr,
+        )
+        return None
     if len(ids) == _ITEM_AND_GATE:
         if gate and gate != ids[1]:
             print(f"the gate is given twice: {ids[1]!r} and --gate {gate!r}", file=sys.stderr)
@@ -287,14 +377,19 @@ def _detach(a, c: Ctx) -> int:
     if not argv:
         print("--detach needs the review's own arguments to relaunch", file=sys.stderr)
         return FAIL
-    busy = A.review_in_flight(c.repo, a.id[0] if a.id else "")
+    item = a.id[0] if a.id else ""
+    refused = A.review_gate_refusal(c.repo, item, getattr(a, "gate", "") or "critic")
+    if refused is not None:
+        _report_refusal(a, c, refused)
+        return refused.exit
+    busy = A.review_in_flight(c.repo, item)
     if busy is not None:
         # A live review of the item refuses its twin: say so here, not in a job log (B6fc5db6a69).
         print(busy.reason, file=sys.stderr)
         return busy.exit
     out = AJ.job_detach(
         c.repo,
-        a.id[0] if a.id else "",
+        item,
         shlex.join([sys.executable, "-m", "ddflow", *argv]),
         cwd=str(c.called_from),
         agent=c.log.agent_id,
@@ -334,20 +429,24 @@ def _detach(a, c: Ctx) -> int:
     return OK
 
 
+#: `review show` / `review status`: the read-only verbs.
+_READ_VERBS = {"show": _show_verb, "status": _status_verb}
+
+
 def cmd_review(a, c: Ctx) -> int:
     ids = list(a.id or [])
     if ids[:1] == ["triage"]:
         return _triage_verb(a, c, ids)
-    if message := _stray_triage_flags(a, ids):
+    if message := _review_argument_hint(a, c, ids):
         print(message, file=sys.stderr)
         return FAIL
-    if ids[:1] == ["show"]:
-        return _show_verb(a, c, ids)
+    if ids[:1] and ids[0] in _READ_VERBS:
+        return _READ_VERBS[ids[0]](a, c, ids)
     resolved = _one_item_and_gate(a, ids)
     if resolved is None:
         return FAIL
     ids, gate = resolved
-    a.gate = gate  # _report_refusal names it
+    a.gate = gate  # Use the resolved gate for detached preflight and refusal output.
     if getattr(a, "detach", False):
         return _detach(a, c)
     out = A.review(

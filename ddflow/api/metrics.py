@@ -59,8 +59,9 @@ def run_metrics(
                 cfg.locks.probe_timeout_s,
                 cfg.locks.probe_merge_tree_min_git,
                 cfg.gates.doc_globs,
+                churn_exclude=cfg.scheduler.facts_churn_exclude,
             )
-            if view in ("locks", "suitewaste")
+            if view in ("locks", "suitewaste", "estimate")
             else None
         ),
     )
