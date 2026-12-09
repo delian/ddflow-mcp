@@ -68,6 +68,28 @@ def known_read_tools(extra: Collection[str] = ()) -> frozenset[str]:
     )
 
 
+def lane_denied_tools() -> frozenset[str]:
+    """The tool names no managed lane may call, lower-cased: every descriptor's
+    `[hooks] lane_denied_tools` (data, never a name in this code)."""
+    return frozenset(
+        t.lower() for h in harnessreg.load() if h.hooks for t in h.hooks.lane_denied_tools
+    )
+
+
+def denied_tool_verdict(payload: Any) -> tuple[int, str]:
+    """(REFUSE, reason) when the call names a tool a lane may not use, else (0, "")."""
+    if not isinstance(payload, dict):
+        return 0, ""
+    tool = str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
+    if not tool or tool.lower() not in lane_denied_tools():
+        return 0, ""
+    return REFUSE, (
+        f"ddflow lane: the {tool} tool is not available to a lane: a headless run does not "
+        "resume on it, so the item would be stranded. Stay in the run: wait with `ddflow wait` "
+        "or short polls, and end your turn only after `ddflow complete`."
+    )
+
+
 def shell_tools(extra: Collection[str] = ()) -> frozenset[str]:
     """The shell tool names, lower-cased: built-ins, descriptors', and ``extra`` (`[hooks].shell_tools`)."""
     return frozenset(
@@ -437,7 +459,9 @@ def main(argv: list[str] | None = None) -> int:
         repo = Path(a.repo)
         cfg = Config.load(repo)
         paths = paths_of(payload, cfg.locks.write_tools)
-        code, msg = verdict(repo, a.agent, paths, cwd, Path(a.worktree) if a.worktree else None)
+        code, msg = denied_tool_verdict(payload)
+        if code == 0:
+            code, msg = verdict(repo, a.agent, paths, cwd, Path(a.worktree) if a.worktree else None)
         if code == 0:  # a refused path needs no second reason; a note (allowed) stays beside it
             ccode, cmsg = command_verdict(
                 payload,
