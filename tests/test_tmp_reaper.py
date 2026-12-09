@@ -127,3 +127,37 @@ def test_the_label_names_an_unmeasurable_folder_not_over_cap():
     assert "OVER CAP" not in text and "NOT MEASURED" in text
     over = NS(data={**base, "over": True, "unmeasured": ""})
     assert "OVER CAP" in WORK._tmp_text(over, {})
+
+
+def test_a_run_that_dies_inside_the_tree_is_still_reaped_and_the_deferred_runner_uses_it(lane):
+    """The deferred runner (`cirun.deferred`) enters this same `merge_tree`; a command that raises
+    (a timeout surfacing as an error) leaves the dead owner's pytest directory no longer."""
+    from ddflow.api import cirun
+
+    assert cirun.merge_tree is SC.merge_tree
+    repo, cfg, _d, base = lane
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "x",
+        ],
+        check=True,
+    )
+    cfg.tmp.max_bytes = 10**9
+    dead = _run(base, 5, DEAD_PID)
+    with TR.active(repo, cfg, "me"), pytest.raises(TimeoutError):
+        with cirun.merge_tree(repo, "HEAD", "") as (tree, _why):
+            assert tree is not None
+            raise TimeoutError("the run was killed")
+    assert not dead.exists()
