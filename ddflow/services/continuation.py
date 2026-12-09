@@ -127,7 +127,7 @@ def _on_note(user_mode: str, now: str) -> str:
             "`user_mode`, a ddflow lane never read it)"
             if now != "off"
             else "continuation stays off here: the configured mode (project or harness) is off, "
-            "so the on phrase only releases this session from `user_mode`"
+            "so the on phrase only releases a user-run session from `user_mode` (a ddflow lane never read it)"
         )
     return note
 

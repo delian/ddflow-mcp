@@ -85,6 +85,8 @@ def test_a_lane_that_heard_the_on_phrase_still_follows_a_later_project_off(tmp_p
     cfg.continuation.user_mode = "auto"  # a user session would now continue; a lane must not
     scoped = lane()
     scoped = type(scoped)(**{**scoped.__dict__, "mode": CS.mode_for(cfg, "", session)})
+    # not released (a lane never is): the scope check alone keeps it stopped; without it, `auto` wins
+    assert CC.decide(user_scoped(scoped, "auto", False)).action == CC.STOP
     assert CC.decide(user_scoped(scoped, "auto", session.pinned)).action == CC.STOP
     plain = type(scoped)(**{**scoped.__dict__, "scope": ""})
     assert CC.decide(user_scoped(plain, "auto", False)).action == CC.CONTINUE  # the user does
