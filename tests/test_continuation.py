@@ -456,6 +456,40 @@ def test_a_recorded_decline_stops_the_ready_offer_and_names_who_lifts_it():
 def test_a_decline_never_stops_work_the_agent_already_holds_nor_a_lane():
     assert C.decide(_inp(declined="x", held=("H-1",))).action == C.CONTINUE
     assert C.decide(_inp(declined="x", scope="L-1", held=("L-1",))).action == C.CONTINUE
+    # a lane that holds nothing is stopped by its own rule, not by the decline
+    lane = C.decide(_inp(declined="x", scope="L-1"))
+    assert lane.action == C.STOP and "declined" not in lane.reason
+
+
+def test_the_background_wait_is_bounded_and_yields_to_the_parked_reason():
+    assert C.decide(_inp(background=1, waited=9, max_consecutive=10)).action == C.STOP
+    assert C.decide(_inp(background=1, waited=10, max_consecutive=10)).action == C.CONTINUE
+    assert C.decide(_inp(background=1, waited=99, max_consecutive=0)).action == C.STOP  # no cap
+    d = C.decide(_inp(background=1, ready=(), parked=("X-1",)))
+    assert "parked" in d.reason and not d.waiting
+    assert C.decide(_inp(background=2)).waiting
+
+
+def test_a_decline_ends_at_a_later_prompt_or_a_later_lease():
+    from ddflow.core.events import Event
+    from ddflow.services import continuation as CS
+
+    def note(ts, who="a"):
+        return Event(
+            "session.note",
+            "s",
+            {"text": CS.decline_text("why"), "source": CS.DECLINE_SOURCE},
+            who,
+            ts=ts,
+        )
+
+    old, new = "2026-12-09T10:00:00.000000Z", "2026-12-09T11:00:00.000000Z"
+    assert CS.declined([note(new)], "a", old) == "why"
+    assert CS.declined([note(old)], "a", new) == ""  # the operator spoke after it
+    assert CS.declined([note(new, "b")], "a") == ""  # another agent's
+    lease = Event("lease.acquired", "X-1", {}, "a", ts=new)
+    assert CS.declined([note(old), lease], "a") == ""  # the agent took an item since
+    assert CS.declined([lease, note(new)], "a") == "why"  # a decline after the claim holds
 
 
 def test_running_background_subagents_make_an_unscoped_idle_session_wait():

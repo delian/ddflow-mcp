@@ -62,6 +62,7 @@ class SessionState:
     #: when the operator last spoke in this session (the committed log's own timestamp format): a
     #: decline recorded before it is spent. "" = no prompt seen since the state began.
     prompted_at: str = ""
+    waited: int = 0  #: stops spent waiting on background subagents since the operator last spoke
 
 
 def _stamp() -> str:
@@ -99,6 +100,7 @@ def load_state(repo: Path, sid: str) -> SessionState:
         final_gen=got["final_gen"] if isinstance(got.get("final_gen"), str) else "",
         pinned=got.get("pinned") is True,
         prompted_at=got["prompted_at"] if isinstance(got.get("prompted_at"), str) else "",
+        waited=got["waited"] if isinstance(got.get("waited"), int) and got["waited"] > 0 else 0,
     )
 
 
@@ -116,6 +118,7 @@ def save_state(repo: Path, sid: str, st: SessionState) -> None:
                 "final_gen": st.final_gen,
                 "pinned": st.pinned,
                 "prompted_at": st.prompted_at,
+                "waited": st.waited,
             }
         )
         + "\n",
@@ -194,6 +197,7 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
             final=final,
             pinned=pinned,
             prompted_at=_stamp(),
+            waited=0,
         ),
     )
     return note
@@ -466,6 +470,7 @@ def gather(
         lane=lane,
         declined=declined(events, agent, session.prompted_at),
         background=max(0, background),
+        waited=session.waited,
     )
     return inp, session
 
@@ -500,8 +505,16 @@ def record(repo: Path, sid: str, session: SessionState, decision: C.Decision) ->
         offers[decision.item] = offers.get(decision.item, 0) + 1
     count = session.count + 1 if decision.forced else session.count
     final = session.final or decision.final
-    if decision.forced or final != session.final or offers != load_state(repo, sid).offers:
-        save_state(repo, sid, replace(session, count=count, offers=offers, final=final))
+    waited = session.waited + 1 if decision.waiting else session.waited
+    if (
+        decision.forced
+        or decision.waiting
+        or final != session.final
+        or offers != load_state(repo, sid).offers
+    ):
+        save_state(
+            repo, sid, replace(session, count=count, offers=offers, final=final, waited=waited)
+        )
 
 
 #: The stdout each `[continuation].mechanism` takes to keep the agent going (None: ddflow has no

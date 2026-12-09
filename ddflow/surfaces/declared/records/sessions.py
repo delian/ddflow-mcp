@@ -272,7 +272,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "decline",
                 type="boolean",
-                help="Record a decline: `text` is the reason. The Stop hook then stops offering new work until the operator's next prompt.",
+                help="Record a decline: `text` is the reason. The Stop hook then stops offering new work until the operator's next prompt or the agent's next claim.",
                 mcp_only=True,
                 listed_in_family=False,
             ),
@@ -298,11 +298,11 @@ COMMANDS: tuple[Command, ...] = (
     Command(
         path=("session", "decline"),
         via=("ddflow_session_note", "decline"),
-        summary="decline to continue, with a reason: the Stop hook stops offering new work until the operator speaks",
+        summary="decline to continue, with a reason: the Stop hook stops offering new work until the operator speaks or you claim an item",
         call=_decline,
         payload=("session", "how", "declined"),
         render=lambda out, _args: (
-            f"declined: {out.data['declined']} (until the operator's next prompt)"
+            f"declined: {out.data['declined']} (until the operator's next prompt or your next claim)"
         ),
         params=(
             Param(

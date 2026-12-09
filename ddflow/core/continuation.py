@@ -57,6 +57,8 @@ class Inputs:
     #: Background subagents the harness's own stop payload reports still running (a descriptor
     #: capability, `[continuation] background_field`); 0 when none run or the harness declares none.
     background: int = 0
+    #: stops already spent waiting on those subagents since the operator last spoke
+    waited: int = 0
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,7 @@ class Decision:
     prompt: str = ""
     item: str = ""  #: the READY item this offers (empty: held work, or no offer)
     final: bool = False  #: the one last stop-and-report message to a lane with a recorded blocker
+    waiting: bool = False  #: a stop spent waiting on the harness's background subagents (counted)
 
     @property
     def forced(self) -> bool:
@@ -162,18 +165,6 @@ def decide(inp: Inputs) -> Decision:
     if inp.scope:
         return _scoped(inp)
     reason, prompt = _prompt(inp)
-    if not inp.held and inp.background > 0:
-        # the harness says subagents of this session are still running: their completion starts the
-        # next turn, so the session is waiting, not idle (it ends when the harness reports none)
-        return Decision(
-            STOP, f"waiting on {inp.background} background subagent(s) the harness reports running"
-        )
-    if not inp.held and inp.declined:
-        return Decision(
-            STOP,
-            f"this agent declined to continue ({inp.declined}); the operator's next prompt "
-            f"lifts it",
-        )
     if not prompt:
         if inp.parked:
             return Decision(
@@ -182,6 +173,25 @@ def decide(inp: Inputs) -> Decision:
                 f"({', '.join(inp.parked)}); the operator says `{inp.on_phrase}` to offer it again",
             )
         return Decision(STOP, "the queue has nothing ready for this agent")
+    if (
+        not inp.held
+        and inp.background > 0
+        and (inp.max_consecutive <= 0 or inp.waited < inp.max_consecutive)
+    ):
+        # the harness says subagents of this session are still running: their completion starts the
+        # next turn, so the session is waiting, not idle. Bounded: after `max_consecutive` waited
+        # stops since the operator last spoke (a hung subagent) the offer goes on (r-bounded-everything)
+        return Decision(
+            STOP,
+            f"waiting on {inp.background} background subagent(s) the harness reports running",
+            waiting=True,
+        )
+    if not inp.held and inp.declined:
+        return Decision(
+            STOP,
+            f"this agent declined to continue ({inp.declined}); the operator's next prompt "
+            f"lifts it",
+        )
     text = f"{prompt} {off_hint(inp)}"
     offered = "" if inp.held else inp.ready[0]
     return Decision(NOTE if inp.mode == "ask" else CONTINUE, reason, text, offered)
