@@ -39,9 +39,9 @@ def _at(ev: Event) -> str:
     return ev.ts[:16]
 
 
-def _hit(kind: str, line: str, *evidence: str, by: str = "") -> dict[str, Any]:
+def _hit(kind: str, line: str, *evidence: str, by: str = "", at: str = "") -> dict[str, Any]:
     """``by`` is whoever wrote the words in ``line`` (the fence origin when it is shown)."""
-    return {"kind": kind, "line": line, "evidence": [e for e in evidence if e], "by": by}
+    return {"kind": kind, "line": line, "evidence": [e for e in evidence if e], "by": by, "at": at}
 
 
 def _paused(it, events, item, listed: int) -> dict[str, Any]:
@@ -76,7 +76,7 @@ def _released(events, item) -> dict[str, Any] | None:
     who = ev.data.get("by") or ev.data.get("holder") or ev.agent
     note = ev.data.get("note") or ev.data.get("reason") or ""
     line = f"released by {who} at {_at(ev)}" + (f": {note}" if note else "")
-    return _hit("released", line, ev.id, by=ev.agent)
+    return _hit("released", line, ev.id, by=ev.agent, at=ev.ts)
 
 
 def _stranded(events, item) -> dict[str, Any] | None:
@@ -88,10 +88,17 @@ def _stranded(events, item) -> dict[str, Any] | None:
             best = (got[0], lane, got[1])
     if best is None or best[2].get("class") in ("ok", None):
         return None
-    _ts, lane, data = best
+    ts, lane, data = best
     sentence, _cmd = move_for(str(data["class"]), lane, str(data.get("reset") or ""))
+    ended = next(
+        (e for e in events if e.kind == "lane.ended" and e.ts == ts and e.data == data), None
+    )
     return _hit(
-        "stranded", f"lane {lane} ended ({data['class']}) with it unfinished: {sentence}", by=lane
+        "stranded",
+        f"lane {lane} ended ({data['class']}) with it unfinished: {sentence}",
+        ended.id if ended else "",
+        by=lane,
+        at=ts,
     )
 
 
@@ -133,9 +140,9 @@ def derive(
         )
     if it.paused:
         return _paused(it, events, item, cfg.lease.pause_listed_files)
-    return (
-        _blocked(st, cfg, it, events, item, now)
-        or _stranded(events, item)
-        or _released(events, item)
-        or _hit("ready", "open: nothing holds it and nothing blocks it")
-    )
+    if (hit := _blocked(st, cfg, it, events, item, now)) is not None:
+        return hit
+    # the newer of the two explains the state now: a release after a lane ended supersedes it
+    ended, released = _stranded(events, item), _released(events, item)
+    newest = max((h for h in (ended, released) if h), key=lambda h: h["at"], default=None)
+    return newest or _hit("ready", "open: nothing holds it and nothing blocks it")

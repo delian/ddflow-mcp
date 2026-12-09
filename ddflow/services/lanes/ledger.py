@@ -274,8 +274,10 @@ def remedy_for(lane: Lane) -> str:
 
 
 def _item_why(st: State, cfg: Config, item: str, now: float) -> str:
-    """The derived reason line of ``item`` when its state itself explains a stopped lane
-    (paused, landed or blocked: a lapsed lease keeps its mid-gate and heartbeat remedies); "" otherwise. No events are read here."""
+    """The derived reason line of ``item`` when an agent paused it ("" otherwise): the one
+    state that explains a stopped lane whose remedy is to claim the item again (a landed item
+    needs `complete`, a blocked one its dependency, a lapsed lease keeps its mid-gate and
+    heartbeat remedies). No events are read here."""
     found = WNR.derive(st, cfg, (), item, now=now)
     return found["line"] if found and found["kind"] == "paused" else ""
 

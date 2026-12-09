@@ -186,7 +186,11 @@ def test_a_stranded_lane_is_named_with_its_class_and_the_move(repo):
         "lane.ended", "lane-x", {"lane": "lane-x", "item": "T1", "class": "unfinished"}
     )
     w = _why(repo)
+    from ddflow.services.lanes.ended import move_for
+
     assert w["kind"] == "stranded" and "lane-x" in w["line"] and "unfinished" in w["line"]
+    assert move_for("unfinished", "lane-x")[0] in w["line"]  # the move for that class
+    assert len(w["evidence"]) == 1 and w["evidence"][0].startswith("e")
     assert w["by"] == "lane-x"
 
 
@@ -197,3 +201,14 @@ def test_a_released_why_is_attributed_to_the_releaser(repo):
     run_cli(repo, "--agent", AGENT, "release", "T1", "--note", "wrong item")
     w = _why(repo)
     assert w["kind"] == "released" and w["by"] == AGENT
+
+
+def test_a_release_after_a_lane_ended_supersedes_the_stranded_reason(repo):
+    _init(repo)
+    _task(repo)
+    EventLog(repo).append(
+        "lane.ended", "lane-x", {"lane": "lane-x", "item": "T1", "class": "unfinished"}
+    )
+    _claim(repo)
+    run_cli(repo, "--agent", AGENT, "release", "T1", "--note", "wrong item")
+    assert _why(repo)["kind"] == "released"

@@ -2165,7 +2165,8 @@
           "kind": "ready",
           "line": "open: nothing holds it and nothing blocks it",
           "evidence": [],
-          "by": ""
+          "by": "",
+          "at": ""
         },
         "additions": [],
         "links": [],
