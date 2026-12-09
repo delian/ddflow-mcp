@@ -87,6 +87,16 @@ def off_hint(inp: Inputs) -> str:
     )
 
 
+#: Waited stops allowed when `continuation.max_consecutive` is 0 (no cap of its own): a wait on
+#: background subagents is never unbounded (r-bounded-everything).
+MAX_WAITS_UNCAPPED = 10
+
+
+def _wait_cap(inp: Inputs) -> int:
+    """The most stops a session spends waiting on background subagents between operator prompts."""
+    return inp.max_consecutive if inp.max_consecutive > 0 else MAX_WAITS_UNCAPPED
+
+
 def _limit(inp: Inputs) -> str:
     """Why no continuation may happen now, "" when none of the limits holds."""
     if inp.mode == "off":
@@ -173,14 +183,10 @@ def decide(inp: Inputs) -> Decision:
                 f"({', '.join(inp.parked)}); the operator says `{inp.on_phrase}` to offer it again",
             )
         return Decision(STOP, "the queue has nothing ready for this agent")
-    if (
-        not inp.held
-        and inp.background > 0
-        and (inp.max_consecutive <= 0 or inp.waited < inp.max_consecutive)
-    ):
+    if not inp.held and inp.background > 0 and inp.waited < _wait_cap(inp):
         # the harness says subagents of this session are still running: their completion starts the
-        # next turn, so the session is waiting, not idle. Bounded: after `max_consecutive` waited
-        # stops since the operator last spoke (a hung subagent) the offer goes on (r-bounded-everything)
+        # next turn, so the session is waiting, not idle. Bounded (`_wait_cap`): after that many
+        # waited stops since the operator last spoke (a hung subagent) the offer goes on
         return Decision(
             STOP,
             f"waiting on {inp.background} background subagent(s) the harness reports running",

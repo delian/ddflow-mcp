@@ -464,7 +464,9 @@ def test_a_decline_never_stops_work_the_agent_already_holds_nor_a_lane():
 def test_the_background_wait_is_bounded_and_yields_to_the_parked_reason():
     assert C.decide(_inp(background=1, waited=9, max_consecutive=10)).action == C.STOP
     assert C.decide(_inp(background=1, waited=10, max_consecutive=10)).action == C.CONTINUE
-    assert C.decide(_inp(background=1, waited=99, max_consecutive=0)).action == C.STOP  # no cap
+    # max_consecutive = 0 (no cap of its own) still bounds the wait
+    assert C.decide(_inp(background=1, waited=C.MAX_WAITS_UNCAPPED - 1, max_consecutive=0)).waiting
+    assert C.decide(_inp(background=1, waited=C.MAX_WAITS_UNCAPPED, max_consecutive=0)).forced
     d = C.decide(_inp(background=1, ready=(), parked=("X-1",)))
     assert "parked" in d.reason and not d.waiting
     assert C.decide(_inp(background=2)).waiting
@@ -499,6 +501,8 @@ def test_running_background_subagents_make_an_unscoped_idle_session_wait():
     assert C.decide(_inp(background=0)).action == C.CONTINUE  # undeclared or none running
     lane = C.decide(_inp(background=3, scope="L-1", held=("L-1",)))
     assert lane.action == C.CONTINUE and not lane.waiting  # a lane keeps its own latch
+    idle_lane = C.decide(_inp(background=3, scope="L-1"))  # a lane holding nothing: not a wait
+    assert not idle_lane.waiting and "not held by this lane" in idle_lane.reason
 
 
 def test_the_off_hint_names_only_commands_that_exist():
