@@ -408,6 +408,16 @@ def quota_pause(cfg: Config, harness: str) -> str:
     return ""
 
 
+def _renewed(repo: Path, sid: str, session: SessionState, background: int) -> SessionState:
+    """``session`` with its wait count renewed (and saved) once the harness reports no running
+    background subagent: the next episode starts a fresh budget."""
+    if background > 0 or not session.waited or not sid:
+        return session
+    fresh = replace(session, waited=0)
+    save_state(repo, sid, fresh)
+    return fresh
+
+
 def gather(
     repo: Path,
     cfg: Config,
@@ -430,11 +440,7 @@ def gather(
     # kept while the item is still open work this session has not taken: a park outlives a spell
     # of not being ready (a peer's lease, an unmerged parent), or the budget would renew at every
     # flip; dropped once the item is gone, finished, or held by this agent (it took the offer)
-    if (
-        background <= 0 and session.waited and sid
-    ):  # the subagents are done: the next episode starts afresh
-        session = replace(session, waited=0)
-        save_state(repo, sid, session)
+    session = _renewed(repo, sid, session, background)
     session = replace(
         session,
         offers={

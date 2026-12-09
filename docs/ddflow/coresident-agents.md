@@ -98,7 +98,9 @@ own latch. It folds per agent from a `session.note` of source `continuation-decl
 A harness whose descriptor declares `[continuation] background_field` (the stop payload key that
 reports its still-running background subagents) makes an unscoped session with nothing held wait
 while the payload reports any: their completion starts the next turn, and the wait ends as soon as
-the harness reports none. A harness that declares no field is unaffected.
+the harness reports none. It is bounded: after `continuation.max_consecutive` waited stops since the
+operator last spoke (10 when that is 0) the offer goes on, and a new episode (none reported in
+between) starts a fresh budget. A harness that declares no field is unaffected.
 
 ## 3. Visibility
 
