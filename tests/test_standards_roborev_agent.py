@@ -280,7 +280,9 @@ def test_an_unanswered_lookup_still_records_a_reason(tmp_path, monkeypatch):
 
     monkeypatch.setattr(RR, "review_of", lambda where, sha: (None, ""))
     ev = {"reviewed_sha": "a" * 40}
-    by, note = AG._roborev_reviewer(tmp_path, None, "standards", ev, "kilo", skip=False)
+    by, note = AG._roborev_reviewer(
+        tmp_path, None, "standards", ev, "kilo", skip=False, cfg=Config()
+    )
     assert by == "kilo" and ev["roborev"] == {"verified": False, "why": "roborev gave no answer"}
     assert note == "NOTE: roborev gave no answer."
 
