@@ -321,3 +321,16 @@ def test_the_brief_gives_each_agent_a_private_scratch_directory(proj):
         assert "<scratchpad>" not in out  # no unfilled placeholder
         texts[name] = line
     assert texts["sub-7"] != texts["sub-8"]
+
+
+def test_brief_and_lane_instructions_state_headless_autonomy():
+    from ddflow.services import agent_brief  # noqa: F401
+    from ddflow.services.lanes import opencode as OC
+    from pathlib import Path
+
+    brief = (Path(__file__).parent.parent / "ddflow/templates/prompts/agent_brief.md").read_text()
+    instr = OC.instructions("a", "i", Path("/w"))
+    for text in (brief, instr):
+        low = text.lower()
+        assert "nobody can answer" in low and "pre-authorised" in low
+        assert "never end your turn to ask" in low

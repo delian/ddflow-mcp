@@ -1,0 +1,78 @@
+"""B-kilo-lane-asks-confirmation-in-headless-run: a headless lane that ends its turn asking the
+(absent) user to confirm is told to proceed, through the same resume route, bounded.
+Fakes only: no agent, no network."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace as NS
+
+from ddflow.api import spawn_supervise as SS
+from ddflow.core import eventkinds  # noqa: F401
+from ddflow.services.lanes import ended as EN
+from ddflow.services.lanes import reoffer as RO
+from ddflow.services.engines import stream_map
+from ddflow.services.lanes import opencode as OC
+
+ASKED = (
+    "Reconciling the item's stale base requires ddflow sync ... which performs a git merge. "
+    "Please confirm this mutation before I proceed; I'll request separate confirmation before "
+    "any required commit."
+)
+
+
+def _ev(event, **f):
+    return NS(event=event, fields=f, seq=0)
+
+
+def test_confirmation_text_is_detected():
+    assert RO.asks_confirmation(ASKED)
+    assert RO.asks_confirmation("I did the work.\nShall I proceed?")
+    assert RO.asks_confirmation("Let me know if you want me to continue.")
+    assert not RO.asks_confirmation("Done: merged and completed the item.")
+    assert not RO.asks_confirmation("")
+
+
+def test_last_text_must_be_the_final_prose():
+    done = [_ev("settled", text=ASKED), _ev("tool", name="bash"), _ev("settled", text="All done.")]
+    assert RO.last_text(done) == "All done."
+    asked = [_ev("tool", name="bash"), _ev("settled", text=ASKED), _ev("usage", tokens=1)]
+    assert RO.last_text(asked) == ASKED
+    assert RO.last_text([_ev("tool"), _ev("settled", text=ASKED), _ev("tool")]) == ""
+
+
+def test_real_stream_text_is_found():
+    line = '{"type":"text","sessionID":"s","part":{"text":"Please confirm before I proceed."}}'
+    evs = list(stream_map.map_stream([line], stream_map.parse_rules(list(OC.STREAM_RULES))))
+    assert RO.asks_confirmation(RO.last_text(evs))
+
+
+def test_reoffer_only_unfinished_asking_and_under_the_cap():
+    evs = [_ev("settled", text=ASKED)]
+    ok = lambda **k: RO.should_reoffer({"class": EN.UNFINISHED}, evs, resumes=0, cap=2, **k)  # noqa: E731
+    assert ok()
+    assert not RO.should_reoffer({"class": EN.UNFINISHED}, evs, resumes=2, cap=2)
+    assert not RO.should_reoffer({"class": EN.UNFINISHED}, evs, resumes=0, cap=0)
+    assert not RO.should_reoffer({"class": EN.OK}, evs, resumes=0, cap=2)
+    assert not RO.should_reoffer(
+        {"class": EN.UNFINISHED}, [_ev("settled", text="stopped.")], resumes=0, cap=2
+    )
+
+
+def test_answer_names_authorisation_and_the_sanctioned_route():
+    a = RO.ANSWER.lower()
+    assert "proceed" in a and "authoris" in a and "ddflow wait" in a
+
+
+def test_supervisor_resumes_with_the_answer(monkeypatch, tmp_path):
+    from ddflow.api import spawn_run
+
+    calls = []
+    monkeypatch.setattr(
+        spawn_run, "resume", lambda repo, lane, task="", agent="": calls.append((lane, task, agent))
+    )
+    e = NS(resumes=0, holder="h")
+    SS._reoffer(tmp_path, "lane1", e, {"class": EN.UNFINISHED}, [_ev("settled", text=ASKED)], 2)
+    assert calls == [("lane1", RO.ANSWER, "h")]
+    SS._reoffer(tmp_path, "lane1", NS(resumes=2, holder="h"), {"class": EN.UNFINISHED},
+                [_ev("settled", text=ASKED)], 2)
+    assert len(calls) == 1

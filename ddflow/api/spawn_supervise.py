@@ -35,6 +35,7 @@ from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
 from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
+from ..services.lanes import reoffer as RO
 from ..services.lanes import watchdog as WD
 from ..services.swarm import score
 from ._base import _load, _load_fresh
@@ -165,6 +166,16 @@ def _item_open(repo: Path, item: str, agent: str) -> bool:
 def _unfinished_signal(repo: Path, item: str, agent: str) -> tuple[str, ...]:
     """``("unfinished",)`` when the lane's item is still open, so an exit 0 is not read as ok."""
     return (EN.UNFINISHED_SIGNAL,) if _item_open(repo, item, agent) else ()
+
+
+def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) -> None:
+    """A lane that ended its turn asking the absent user to confirm is answered and resumed
+    (the ``spawn resume`` route), at most ``cap`` times; any refusal leaves it `unfinished`."""
+    if not RO.should_reoffer(data, events, resumes=e.resumes, cap=cap):
+        return
+    from . import spawn_run  # lazy: spawn_run starts this module as the supervisor
+
+    spawn_run.resume(repo, lane, task=RO.ANSWER, agent=e.holder or lane)
 
 
 def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any = None) -> None:
@@ -321,6 +332,7 @@ def supervise(repo: Path, lane: str) -> int:
         repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(),
         detail=f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept",
     )  # fmt: skip
+    _reoffer(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
     return O.OK
 
 

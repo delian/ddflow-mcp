@@ -1,0 +1,57 @@
+"""A headless lane that ends its turn asking for confirmation (B-kilo-lane-asks-confirmation-in-
+headless-run). Nobody can answer a headless run, so the supervisor answers for the controller:
+the lane's worktree mutations are pre-authorised, proceed. The re-invocation is the existing
+``spawn resume`` route, bounded by ``[continuation].max_reoffers``. Pure: no agent names, no I/O.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from typing import Any
+
+from . import ended as EN
+
+#: What a lane that asked is told. It names the sanctioned route for a real operator need.
+ANSWER = (
+    "Proceed: this run is headless, nobody can answer, and every mutation in your own worktree "
+    "for your claimed item (ddflow sync, commit, gates, merge, complete) is pre-authorised. "
+    "Never end your turn to ask. If you truly need the operator, use ddflow approvals ask or an "
+    "approval request, then ddflow wait and keep polling. Continue the item now."
+)
+
+#: A model's last prose that hands the turn back to a user (a structural heuristic, not a knob).
+_ASKS = re.compile(
+    r"please\s+(?:confirm|approve|let me know|advise|clarify)"
+    r"|\b(?:shall|should|may|can|could)\s+(?:i|we)\b[^.?!]*\?"
+    r"|\b(?:do you|would you)\s+(?:want|like|wish)\b"
+    r"|\b(?:before i proceed|awaiting (?:your )?(?:confirmation|approval)|confirm (?:this|that|whether))\b"
+    r"|let me know (?:if|whether|how)"
+    r"|\?\s*$",
+    re.IGNORECASE,
+)
+
+
+def asks_confirmation(text: str) -> bool:
+    return bool(text and _ASKS.search(text.strip()))
+
+
+def last_text(events: Iterable[Any]) -> str:
+    """The lane's final prose: the newest settled text with no tool call after it ('' otherwise)."""
+    text = ""
+    for ev in events:
+        kind = getattr(ev, "event", "")
+        if kind == "settled":
+            text = str((getattr(ev, "fields", None) or {}).get("text") or "")
+        elif kind not in ("usage", "started"):
+            text = ""
+    return text
+
+
+def should_reoffer(
+    ended: Mapping[str, Any] | None, events: Iterable[Any], *, resumes: int, cap: int
+) -> bool:
+    """Unfinished, its last prose asks, and fewer than ``cap`` re-offers were made."""
+    if (ended or {}).get("class") != EN.UNFINISHED or resumes >= cap:
+        return False
+    return asks_confirmation(last_text(events))
