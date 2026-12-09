@@ -159,6 +159,7 @@ max_members = 100
 [continuation]
 mode = "auto"
 harness_modes = {}
+user_mode = "inherit"
 max_consecutive = 10
 max_reoffers = 2
 loop_guard = "honor"
@@ -330,7 +331,7 @@ baseline_red_auto = "on"
 baseline_cache_ttl_s = 86400
 baseline_red_rate_warn = 10
 baseline_red_notify_to = "coordinator"
-scrub_env = ["DDFLOW_AGENT", "DDFLOW_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID"]
+scrub_env = ["DDFLOW_AGENT", "DDFLOW_AGENT_FAMILY", "DDFLOW_SESSION_ID", "CLAUDE_SESSION_ID", "CLAUDE_CODE_SESSION_ID"]
 keep_env = []
 scrub_secret_names = "warn"
 secret_name_patterns = ["_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_PASSWD"]
@@ -510,6 +511,10 @@ http_routes = []
 stream_rules_dir = ".ddflow/streams.d"
 auth = {}
 endpoint_slots = 1
+external_consumers = {}
+show_external = true
+external_runners = ["node", "bun", "deno", "python*"]
+external_max_rows = 20
 slot_wait_s = 600
 release_mode = "flag"
 release_max = 4
@@ -531,6 +536,7 @@ ttl_s = 1800
 heartbeat_s = 300
 renew_long_commands = true
 renew_log_min_s = 120
+renew_log_local_s = 600
 grace_s = 120
 acquire_timeout_s = 30
 fold_retries = 3
@@ -595,10 +601,12 @@ review_reuse = "off"
 [log]
 reuse_parsed = true
 max_cached_events = 200000
+lock_wait_notice_s = 5
 redact_builtin_shapes = true
 commit_events = true
 commit_events_at = ["merge", "complete", "release", "stop"]
 commit_events_message = "events: {reason}"
+commit_events_scope = "own"
 checkpoint_push = false
 checkpoint_push_main = false
 checkpoint_remote = "origin"
@@ -641,6 +649,9 @@ task_max = 4
 on_upgrade = "notify"
 stale_check_every_s = 60.0
 progress_s = 20.0
+progress_queue_max = 1
+progress_max_message_chars = 500
+read_ahead_max = 64
 init_snapshot_max_age_s = 300.0
 shim_restart_max = 3
 shim_restart_window_s = 60.0
@@ -660,6 +671,8 @@ brief_items = 12
 
 [merge]
 require_gates = "warn"
+stale_gate_evidence = "refuse"
+fresh_gates = ["ci", "unit_tests"]
 stale_pins = "warn"
 when_main_red = "promiscuous"
 
@@ -927,6 +940,8 @@ env_vars = []
 
 [review]
 max_rounds = 2
+partial_min_share = 0.5
+retry_unreviewed = true
 settle_all_refuted = true
 on_exceed = "refuse"
 converge_floor = "HIGH"

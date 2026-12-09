@@ -28,6 +28,7 @@ from ...services.cleanup import dispose_tree, stands_in
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
+from ...services.gates import stale_head as SH
 from ...services.gates.evidence import _is_ancestor, head_of, normal_fingerprint
 from ...services.pins import pin_files
 from ...services.pins import regenerate as regenerate_pins
@@ -172,20 +173,39 @@ def _ci_fields(ci_after: dict) -> dict:
     return {"ci": ci_after, "post_merge_check": ci_after} if ci_after else {}
 
 
-def _commit_shards_before_merge(log, cfg, item: str) -> None:
+def _commit_shards_before_merge(log, cfg, item: str, branch: str = "", base: str = "") -> None:
     """Commit the primary's uncommitted event shards before the git merge, unless the
     strategy is a fast-forward: landing them on the target drifts it past the branch's fork
     and makes ``git merge --ff-only`` report diverged branches instead of landing
     (B83b4102c08). For ff-only the shards are committed after the landing, on the
-    fast-forwarded target, by the post-merge `commit_at` in `merge`."""
+    fast-forwarded target, by the post-merge `commit_at` in `merge`.
+
+    Under `commit_events_scope = own` the commit takes the lane's own shard and every shard the
+    branch changes too: git refuses the merge over a changed shard the primary holds
+    uncommitted, whoever owns it."""
     if cfg.worktree.merge_strategy != "ff-only":
-        EC.commit_at(log, cfg, "merge", f"merge {item}")
+        shards = EC.branch_shards(log.root, base, branch) if branch and base else frozenset()
+        EC.commit_at(log, cfg, "merge", f"merge {item}", also=shards)
 
 
 def _gate_blockers(repo: Path, cfg, st, item: str) -> str:
     """The first failed-gate blocker that stops ``item`` landing, or ""."""
     found = GO.failed_review_blockers(st, cfg, item, G.load_gates(repo, cfg))
     return (found or OC.failed_ci_blockers(st, cfg, item) or [""])[0]
+
+
+def _stale_gate_refusal(repo: Path, cfg, st, item: str, wt: W.Worktree) -> O.Outcome | None:
+    """`[merge].stale_gate_evidence = refuse` (Bd6e420f545): the refusal for a `fresh_gates`
+    outcome recorded at another head than the branch about to land (``wt.branch``, the one
+    `_what_to_land` resolved, so a branch inferred from the caller's tree counts too), or None."""
+    if cfg.merge.stale_gate_evidence != "refuse":
+        return None
+    found = SH.stale_gate_blockers(repo, cfg, st, item, wt.branch, wt.base)
+    if not found:
+        return None
+    return O.refused(
+        "worktree.merged", f"cannot merge {item}: {found[0]}", id=item, sha="", dirty=[]
+    )
 
 
 def _landing_refusal(
@@ -231,7 +251,9 @@ def _landing_refusal(
     if empty is not None:
         return empty
     wrong = _wrong_base(st, it, wt, f"{cfg.flow.remote}/{wt.base}", item)
-    return wrong or _stale_pin_refusal(repo, cfg, wt, item)
+    # `is not None`, never truthiness: a refused Outcome is falsy (`Outcome.__bool__` is `ok`), so
+    # `wrong or ...` dropped the wrong-base refusal and the merge landed (Bae26845463, L7d2051a7f6)
+    return wrong if wrong is not None else _stale_pin_refusal(repo, cfg, wt, item)
 
 
 def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome | None:

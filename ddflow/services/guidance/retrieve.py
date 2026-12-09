@@ -194,15 +194,21 @@ def retrieve(
     budget: Budget | None = None,
     seen: frozenset[str] = frozenset(),
     heading: str = "## Guidance that governs this work",
+    kinds: frozenset[str] | None = None,
 ) -> Retrieval:
     """Everything the project remembers that bears on work on ``globs`` (tagged ``tags``,
     described by ``text``) at ``gate``, cut to ``budget`` (None: no bound), with a closing
     `left out:` line. The budget is not a ceiling on the whole block: pinned and reserved
-    guidance and the one best record of each category are carried past it (B86f685aa08). An empty Retrieval (no text) when nothing bears on the work."""
+    guidance and the one best record of each category are carried past it (B86f685aa08).
+    An explicit ``kinds`` set limits what enters the budget. Return an empty Retrieval
+    when no eligible record bears on the work.
+    """
     globs, tags = list(globs), list(tags)
     gbudget = Budget(int(budget.limit * GUIDANCE_SHARE), budget.unit) if budget else None
-    inj = GI.for_work(cfg, st, globs, tags, gate=gate, budget=gbudget, heading=heading)
+    inj = GI.for_work(cfg, st, globs, tags, gate=gate, budget=gbudget, heading=heading, kinds=kinds)
     hits = _hits(cfg, st, globs, tags, text, seen)
+    if kinds is not None:
+        hits = [hit for hit in hits if hit.kind in kinds]
     if not inj.applied and not hits:
         return Retrieval()
     block = inj.text.replace(inj.cut + "\n", "") if inj.cut else inj.text

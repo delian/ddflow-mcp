@@ -37,7 +37,7 @@ from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
 from ..services.lanes import watchdog as WD
 from ..services.swarm import score
-from ._base import _load
+from ._base import _load, _load_fresh
 from .lane_backend import record_session
 from .lifecycle.heartbeat import release
 from .model_cmds import LOCAL
@@ -148,7 +148,26 @@ def _release_if_transient(repo: Path, e: Any, lane: str, data: dict | None) -> N
     )
 
 
-def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event) -> None:
+def _item_open(repo: Path, item: str, agent: str) -> bool:
+    """The lane's item is a unit of work not done or abandoned, read from the log as it is NOW
+    (the run changed it): an exit 0 over such an item is not a success. A state that cannot be
+    read is unknown, not done, so it reads as open: the lane is then `unfinished` (check the
+    item), never `ok` on no evidence. An item the log does not hold, or a phase, is not open."""
+    if not item:
+        return False
+    try:
+        it = _load_fresh(repo, agent)[2].items.get(item)
+    except (OSError, ValueError):
+        return True
+    return it is not None and it.is_work and not it.terminal
+
+
+def _unfinished_signal(repo: Path, item: str, agent: str) -> tuple[str, ...]:
+    """``("unfinished",)`` when the lane's item is still open, so an exit 0 is not read as ok."""
+    return (EN.UNFINISHED_SIGNAL,) if _item_open(repo, item, agent) else ()
+
+
+def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any = None) -> None:
     """Start the silence and wall bounds' thread: when one fires the lane is stopped with the
     `idle_timeout` signal and the sentence goes to the end record (only if that stop WON)."""
 
@@ -158,7 +177,10 @@ def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event) -> None:
 
     if wd.idle_s or wd.wall_s:
         threading.Thread(
-            target=WD.run, args=(wd, CLOCK.monotonic, fired, done), daemon=True
+            target=WD.run,
+            args=(wd, CLOCK.monotonic, fired, done),
+            kwargs={"busy": busy},
+            daemon=True,
         ).start()
 
 
@@ -272,7 +294,7 @@ def supervise(repo: Path, lane: str) -> int:
         lambda sid: record_session(repo, lane, t.harness, sid, agent=e.holder or lane),
     )
     done = threading.Event()
-    _start_watchdog(wd, stop, done)
+    _start_watchdog(wd, stop, done, WD.item_busy(repo, e.item, CLOCK.wall))
     escalate = _drain(tee, handle, driver, cfg, t, log, e, signals, done)
     if escalate is not None:
         escalate.cancel()
@@ -283,7 +305,9 @@ def supervise(repo: Path, lane: str) -> int:
         lane=lane,
         item=e.item,
         events=tee.seen,
-        signals=tuple(dict.fromkeys(signals)),
+        signals=tuple(
+            dict.fromkeys([*signals, *_unfinished_signal(repo, e.item, e.holder or lane)])
+        ),
         detail=details[0] if details else "",
     )
     _release_if_transient(repo, e, lane, data)

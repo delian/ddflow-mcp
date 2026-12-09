@@ -466,6 +466,7 @@ def test_requested_changes_come_back_as_work_with_the_review_attached(pr_repo):
     assert code == 0, err
     assert Path(json.loads(out)["worktree"]) == tree, "must resume the same tree"
     _commit(tree, "a.py", "renamed\n", "fix: review")
+    pass_pipeline(repo, "T1", omit=("merge",))  # the fix is a new head: the gates run on it again
     code, out, err = run_cli(repo, "--json", "merge", "T1", "--model", AUTHOR)
     assert code == 0, err
     assert len(forge.st["prs"]) == 1, "a re-push must update the request, not open another"

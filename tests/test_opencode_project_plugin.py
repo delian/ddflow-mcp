@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import stat
 import subprocess
@@ -104,11 +105,14 @@ console.log(JSON.stringify({ calls, comp, keys: Object.keys(h) }));
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is needed to run the plugin")
 def test_fake_harness_drives_every_event(tmp_path):
+    """B-test-fake-script-unquoted-path: every event works below a spaced base directory."""
+    tmp_path = tmp_path / "base temp dir with spaces"
+    tmp_path.mkdir()
     log = tmp_path / "log.jsonl"
     fake = tmp_path / "fake-ddflow"
     fake.write_text(
         "#!/bin/sh\n"
-        f'printf \'%s\\t%s\\n\' "$*" "$(cat)" >> {log}\n'
+        f'printf \'%s\\t%s\\n\' "$*" "$(cat)" >> {shlex.quote(str(log))}\n'
         'case "$1" in pre_compact) echo "NOTE";; stop) echo \'{"continue": "go on"}\';; esac\n'
     )
     fake.chmod(fake.stat().st_mode | stat.S_IXUSR)

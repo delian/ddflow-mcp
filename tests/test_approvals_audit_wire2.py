@@ -105,7 +105,11 @@ def test_listing_three_harness_approvals_scans_the_store_once_not_once_per_ask(
     t2.write_text("{}")
 
     kilo_reads: list[str] = []
-    monkeypatch.setattr(H, "read_only_rows", lambda p, *a, **k: kilo_reads.append(str(p)) or [])
+    from ddflow.services.approvals import _harness_scan as scan_module  # where the kilo read lives
+
+    monkeypatch.setattr(
+        scan_module, "read_only_rows", lambda p, *a, **k: kilo_reads.append(str(p)) or []
+    )
     monkeypatch.setattr(H, "_files", lambda cfg, since: [t1, t2])
     monkeypatch.setattr(H, "_kilo_dbs", lambda cfg: [Path("/nonexistent/kilo.db")])
     real_read_text = Path.read_text
