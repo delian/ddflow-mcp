@@ -112,6 +112,9 @@ prints, 200000); 0 keeps none. The failed ids and tails a gate lists have their 
 `.ddflow/config.toml` (or `.ddflow/local/config.toml` for this machine), with `ddflow config --set
 ci.detail_lines 200`, or over MCP with `ddflow_configure`.
 
+The same `[ci].tail_chars` also bounds the ordinary `tail` kept in every command gate's evidence
+(Bb781ce5207), so the gate and `ci run` keep the same amount of trailing output.
+
 - the file: `[ci]` `keep_log = "always"`, `log_max_bytes = 2000000`, `tail_chars = 8000` in `.ddflow/config.toml` (or `.ddflow/local/config.toml` for this machine);
 - the CLI: `ddflow config --set ci.keep_log always`; per run, `DDFLOW_CI_KEEP_LOG=always`; read it back with `ddflow ci log <item>`;
 - MCP: `ddflow_configure` with `toml: '[ci]\nkeep_log = "always"'` and `ddflow_ci` with `action: "log"` (existing tools, no new one);
