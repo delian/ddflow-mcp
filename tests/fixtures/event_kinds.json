@@ -538,8 +538,10 @@
     "branch": ["str"],
     "committed": ["int"],
     "holder": ["str"],
+    "next": ["str"],
     "not_committed": ["str"],
     "note": ["str"],
+    "owed": ["list"],
     "sha": ["str"],
     "uncommitted": ["int"],
     "worktree": ["str"]
