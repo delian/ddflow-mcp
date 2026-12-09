@@ -146,10 +146,21 @@ def _land(repo, cfg, wt, item: str, proof, message: str):
     return W.merge(repo, cfg, landing, message=message, base_sha=target_sha), None
 
 
-def _source(repo, cfg, st, it, target: str, branch: str, called_from, say, rechecked: bool = False):
+def _source(
+    repo,
+    cfg,
+    st,
+    it,
+    target: str,
+    branch: str,
+    called_from,
+    say,
+    rechecked: bool = False,
+    agent: str = "",
+):
     """What to land (`_what_to_land`), or why not -- a red working branch first, before
     any git action (DX-main-red-state: `hold` and a target that does not resolve)."""
-    if (held_back := _main_red_gate(repo, cfg, st, it.id, target, say)) is not None:
+    if (held_back := _main_red_gate(repo, cfg, st, it.id, target, say, agent)) is not None:
         return held_back
     found = _what_to_land(repo, cfg, st, it, target, branch, called_from)
     if isinstance(found, O.Outcome):
@@ -251,7 +262,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         )
     target = FS.target(repo, cfg, it, st)
     borrowed = not it.worktree  # claimed --no-worktree: land the branch it was worked on
-    source = _source(repo, cfg, st, it, target, branch, called_from, on_progress, rechecked)
+    source = _source(repo, cfg, st, it, target, branch, called_from, on_progress, rechecked, agent)
     if isinstance(source, O.Outcome):
         return source
     wt, dirty, outside = source
