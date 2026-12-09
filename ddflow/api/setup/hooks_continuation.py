@@ -126,8 +126,8 @@ def background_count(raw: dict[str, Any], field: str) -> int:
     got = raw.get(field) if field else None
     if isinstance(got, bool):
         return int(got)
-    if isinstance(got, int):
-        return max(0, got)
+    if isinstance(got, int | float):
+        return max(0, int(got))
     if isinstance(got, list | tuple | dict):
         return len(got)
     return 0

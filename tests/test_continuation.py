@@ -516,6 +516,7 @@ def test_the_background_count_reads_a_count_a_list_or_nothing():
     from ddflow.api.setup import hooks_continuation as HC
 
     assert HC.background_count({"bg": 2}, "bg") == 2
+    assert HC.background_count({"bg": 2.0}, "bg") == 2  # a count a serializer wrote as a float
     assert HC.background_count({"bg": ["a", "b", "c"]}, "bg") == 3
     assert HC.background_count({"bg": {"a": 1}}, "bg") == 1
     assert HC.background_count({"bg": True}, "bg") == 1
@@ -621,8 +622,12 @@ def test_the_decline_is_an_mcp_route_of_the_note_tool_and_records_the_same_decli
         assert _stop(proj) == {}  # the Stop hook reads it as the CLI route's decline
 
 
-def test_max_waits_is_a_validated_positive_knob_with_default_ten():
+def test_max_waits_is_a_validated_positive_knob_with_default_ten(proj):
     from ddflow.config_sections.continuation import ContinuationConfig as CC
 
     assert CC().max_waits == 10
-    assert Config.load(Path(__file__).parent).continuation.max_waits >= 1
+    for bad in ("0", "-1", "many"):
+        code, out, err = run_cli(proj, "config", "continuation.max_waits", bad, "--local")
+        assert code != 0, (bad, out + err)  # a non-positive or non-integer bound is refused
+    _set(proj, "continuation.max_waits", "3")
+    assert Config.load(proj).continuation.max_waits == 3  # an operator value is read
