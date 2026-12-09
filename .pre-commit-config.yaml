@@ -27,7 +27,7 @@
 # (tests/test_mcp_load.py, minutes of timing-sensitive runs).
 minimum_pre_commit_version: "3.2.0"
 default_install_hook_types: [pre-push]
-default_stages: [pre-push, manual]
+default_stages: [pre-push]
 
 repos:
   - repo: local
@@ -79,24 +79,42 @@ repos:
         always_run: true
         pass_filenames: false
 
-      # -- the CI `tests` and `scenarios` jobs, as ONE pytest session -----------------
+      # -- the CI `tests` job; the separate slow scenarios job is below ----------------
       - id: tests
-        # One session, not two hooks in a row: the scenarios run beside the unit tests
-        # instead of after them. `-n auto` is one worker per CPU the machine has, and
-        # `worksteal` lets an idle worker take tests queued behind a long one -- the default
-        # scheduler hands tests out in batches, which put all six scenarios on three
-        # workers, two each, back to back (6 min instead of under 2 on a 192-thread box).
-        # DDFLOW_DEMO_NO_REVIEWER: CI has no model server, so its scenarios take the
-        # no-reviewer path; on a machine with one, a real review made mcp-orchestration
-        # alone take 89-240 s, depending on the server's load.
-        name: "unit tests + end-to-end scenarios (CI: tests, scenarios)"
+        # `-n auto` is one worker per CPU the machine has, and `worksteal` lets an idle
+        # worker take tests queued behind a long one. The separate manual stage below runs
+        # the slow scenarios once after this ordinary suite, rather than duplicating them.
+        name: "unit and integration tests (CI: tests)"
         entry: >-
-          env DDFLOW_DEMO_NO_REVIEWER=1
-          uv run pytest tests/ -m "not slow or scenarios" -q --timeout=420
+          uv run pytest tests/ -m "not slow" -q --timeout=420
           -n auto --dist worksteal
         language: system
         files: ^(ddflow/|tests/|demos/|pyproject\.toml$|uv\.lock$|\.importlinter$)
         pass_filenames: false
+
+      # -- the GitHub slow tier: compat, scenarios and MCP conformance ----------------
+      # The manual stage keeps these bounded jobs out of selected per-item CI. The default
+      # whole-suite and post-merge commands run it once after the ordinary pre-push hooks.
+      - id: compat-slow
+        name: "compatibility matrix (CI: compat)"
+        entry: uv run --locked pytest tests/compat -m slow -q --timeout=1800
+        language: system
+        pass_filenames: false
+        stages: [manual]
+      - id: scenarios-slow
+        name: "end-to-end scenarios (CI: scenarios)"
+        entry: >-
+          env DDFLOW_DEMO_NO_REVIEWER=1
+          uv run --locked pytest tests/test_scenarios.py -m slow -q --timeout=1800
+        language: system
+        pass_filenames: false
+        stages: [manual]
+      - id: mcp-conformance-slow
+        name: "MCP inspector CLI (CI: mcp-protocol)"
+        entry: uv run --locked python scripts/ci/mcp-conformance run --fetch
+        language: system
+        pass_filenames: false
+        stages: [manual]
 
   # A workflow file that does not validate fails on GitHub before any job runs.
   - repo: https://github.com/python-jsonschema/check-jsonschema
