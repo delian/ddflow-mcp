@@ -88,7 +88,7 @@ def _stuck_holders(ctx: Context) -> int | None:
             last_activity.get(lease.holder, 0.0),
             lease.acquired_at,
             lease.renewed_at,
-            event_times[-1] if event_times else 0.0,
+            max(event_times, default=0.0),
         )
     return sum(ctx.now - last >= idle_s for last in last_activity.values())
 
