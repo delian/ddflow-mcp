@@ -467,6 +467,15 @@ def test_a_custom_root_never_excuses_a_linked_worktree(checkout, monkeypatch, tm
     assert I.in_checkout_family(other, primary, root) is True
 
 
+def test_a_custom_root_containing_linked_worktrees_never_excuses_them(checkout, tmp_path):
+    primary, tree = checkout
+    root = tmp_path / "scratch"
+    root.mkdir()
+    lane = root / "lane1"
+    _git(primary, "worktree", "add", "-q", str(lane), "-b", "lane1")
+    assert I.in_checkout_family(lane, primary, root) is True
+
+
 def test_the_projects_other_local_folders_do_not_leave_the_family(checkout, monkeypatch):
     """Only the temp folder is scratch: a directory elsewhere under `.ddflow/local` (or a
     folder merely NAMED tmp elsewhere in the checkout) is still the checkout's own."""
