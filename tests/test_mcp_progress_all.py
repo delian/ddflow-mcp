@@ -195,3 +195,51 @@ def test_the_heartbeat_crosses_the_worker_process_to_the_client(repo):
     got = [f["params"]["progress"] for f in beats]
     assert got == sorted(set(got))
     assert frames[-1].get("id") == 7  # the answer follows the beats
+
+
+def test_progress_message_bound_is_configurable(repo):
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    (repo / ".ddflow" / "config.toml").write_text("[mcp]\nprogress_max_message_chars = 7\n")
+    srv = mcp.Server(repo, called_from=repo)
+    frames = []
+    srv.notify = frames.append
+
+    sender = srv._progress({"_meta": {"progressToken": "t"}})
+    assert sender is not None
+    sender("x" * 700)
+
+    assert len(frames) == 1
+    assert frames[0]["params"]["message"] == "xxxxxxx"
+    assert frames[0]["params"]["progressToken"] == "t"
+    from ddflow.config import _KNOB_CHECKS
+
+    assert _KNOB_CHECKS["mcp.progress_max_message_chars"](0)
+    assert not _KNOB_CHECKS["mcp.progress_max_message_chars"](500)
+
+
+def test_progress_sender_rejects_a_nonpositive_message_bound():
+    from ddflow.surfaces.mcp_heartbeat import ProgressSender
+
+    for bad in (0, -1, True, 1.5):
+        with pytest.raises(ValueError, match="message_chars"):
+            ProgressSender("t", lambda _frame: None, message_chars=bad)
+
+
+def test_a_relayed_message_is_cut_to_the_senders_bound():
+    from ddflow.surfaces.mcp_heartbeat import ProgressSender
+
+    sent = []
+    sender = ProgressSender("t", sent.append, message_chars=7)
+    sender.relay({"params": {"progress": 1, "message": "  " + "y" * 700}})
+    assert sent[0]["params"]["message"] == "yyyyyyy"
+
+
+def test_an_invalid_configured_bound_keeps_the_default_instead_of_failing_the_call(repo):
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    (repo / ".ddflow" / "config.toml").write_text("[mcp]\nprogress_max_message_chars = 0\n")
+    srv = mcp.Server(repo, called_from=repo)
+    frames = []
+    srv.notify = frames.append
+    sender = srv._progress({"_meta": {"progressToken": "t"}})
+    sender("z" * 700)
+    assert len(frames[0]["params"]["message"]) == 500, "fail open to the old limit, never fail"

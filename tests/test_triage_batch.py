@@ -167,3 +167,128 @@ def test_cli_batch_limit_zero_is_refused(repo, tmp_path):
     )
     assert code != 0 and "at least 1" in out + err
     assert _triaged(repo) == []
+
+
+def test_batch_refuses_a_zero_finding_string_before_recording(repo):
+    _setup_two_gates(repo)
+    zero = {"finding": "0", "verdict": "confirmed", "probe": "abc1234"}
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[_entries()[0], zero])
+    assert out.exit != OK
+    assert _triaged(repo) == []
+
+
+def test_cli_batch_from_stdin_reads_utf8(repo):
+    import os
+    import subprocess
+
+    _setup_two_gates(repo)
+    entries = _entries()
+    entries[0]["probe"] = "fixed d1.py:5 na\u00efve in abc1234"
+    env = {**os.environ, "PYTHONIOENCODING": "ascii", "LC_ALL": "C"}
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ddflow",
+            "--repo",
+            str(repo),
+            "review",
+            "triage",
+            "T1",
+            "--gate",
+            "rubber_duck",
+            "--batch",
+            "-",
+        ],
+        input=json.dumps(entries, ensure_ascii=False).encode("utf-8"),
+        capture_output=True,
+        env=env,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert len(_triaged(repo)) == 2
+
+
+def test_batch_handles_a_non_ascii_digit_without_raising(repo):
+    """isdigit accepts characters int does not: the validator must still return an Outcome."""
+    _setup_two_gates(repo)
+    entry = {"finding": "²", "verdict": "confirmed", "probe": "abc1234"}
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[entry])
+    assert out.exit != OK
+    assert "²" in out.reason + out.data.get("text", "")
+
+
+def test_batch_refuses_unicode_decimal_zero_before_recording(repo):
+    """int accepts Unicode decimal zero: no ASCII-only escape from the missing-id refusal."""
+    _setup_two_gates(repo)
+    for identifier in ("\u0660", "\u0660" * 6):
+        zero = {"finding": identifier, "verdict": "confirmed", "probe": "abc1234"}
+        out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[_entries()[0], zero])
+        assert out.exit != OK
+    assert _triaged(repo) == []
+
+
+def test_batch_handles_a_decimal_string_above_the_int_limit(repo):
+    """The numeric zero test must not int-convert an attacker-sized identifier."""
+    _setup_two_gates(repo)
+    entry = {"finding": "1" * 5000, "verdict": "confirmed", "probe": "abc1234"}
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[entry])
+    assert out.exit != OK
+
+
+def test_cli_batch_accepts_a_text_stream_without_a_buffer(repo, monkeypatch):
+    """A real in-process command keeps io.StringIO stdin support while bytes stay UTF-8."""
+    import io
+    from types import SimpleNamespace
+
+    from ddflow.surfaces.commands.review import _triage_batch
+
+    _setup_two_gates(repo)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(_entries())))
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    args = SimpleNamespace(
+        finding=None,
+        refuted=False,
+        confirmed=False,
+        probe="",
+        replace=False,
+        batch="-",
+        batch_limit=None,
+        gate="rubber_duck",
+    )
+    context = SimpleNamespace(repo=repo, requested_agent="batch-test")
+    assert _triage_batch(args, context, "T1") == OK
+    assert len(_triaged(repo)) == 2
+
+
+def test_batch_keeps_an_all_zero_digest_prefix(repo):
+    """Six zeroes can name a hexadecimal digest; the missing-id guard is for short zeroes."""
+    _setup_two_gates(repo)
+    from ddflow.config import Config
+    from ddflow.infra.log import EventLog
+    from ddflow.services import gates as GD
+
+    GD.record(
+        EventLog(repo),
+        Config.load(repo),
+        "T1",
+        "rubber_duck",
+        "failed",
+        reason="prefix fixture",
+        evidence={
+            "chunk_findings": [{"digest": "000000abcdef", "severity": "LOW", "title": "prefix"}]
+        },
+    )
+    entry = {"finding": "000000", "verdict": "confirmed", "probe": "abc1234"}
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[entry])
+    assert out.exit == OK, out
+
+
+def test_batch_refuses_a_hash_zero_before_recording(repo):
+    """The resolver's optional # marker must not bypass the missing-id prevalidation."""
+    _setup_two_gates(repo)
+    zero = {"finding": "#0", "verdict": "confirmed", "probe": "abc1234"}
+    out = api.triage_batch(repo, "T1", gate="rubber_duck", entries=[_entries()[0], zero])
+    assert out.exit != OK
+    assert _triaged(repo) == []

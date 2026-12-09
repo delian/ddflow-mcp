@@ -18,7 +18,7 @@ from ._aliases import Alias, _check_aliases, _hide_from_abbreviation
 
 #: The per-CALL identity override every tool but `ddflow_identify` accepts (see mcp.py).
 AS_AGENT = "as_agent"
-AS_AGENT_SPEC: tuple[str, str, bool] = ("string", "Subagent name, this call only.", False)
+AS_AGENT_SPEC: tuple[str, str, bool] = ("string", "Subagent name", False)
 
 #: JSON types a parameter may declare.
 TYPES = ("string", "boolean", "integer", "number", "array")

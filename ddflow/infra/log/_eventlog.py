@@ -245,7 +245,7 @@ class EventLog(_GuardMixin, _ReadMixin):
             finally:
                 _HELD[key] -= 1
             return
-        with _flock(self.lock_path, self.lock_timeout_s):
+        with _flock(self.lock_path, self.lock_timeout_s, self.log_cfg.lock_wait_notice_s):
             _HELD[key] = 1
             try:
                 yield self
@@ -279,7 +279,9 @@ class EventLog(_GuardMixin, _ReadMixin):
             contextlib.nullcontext()
             if _HELD.get(_held_key(self.lock_path), 0)
             else _flock(
-                self.lock_path, self.lock_timeout_s if lock_timeout_s is None else lock_timeout_s
+                self.lock_path,
+                self.lock_timeout_s if lock_timeout_s is None else lock_timeout_s,
+                self.log_cfg.lock_wait_notice_s,
             )
         )
         with ctx:

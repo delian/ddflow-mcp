@@ -1,4 +1,4 @@
 [exempt]
 "ddflow/services/tmproot.py:SOCKET_PATH_MAX" = 'the AF_UNIX sun_path limit of the kernel (107 bytes plus the NUL), not a workload setting'
 "ddflow/services/tmproot.py:LANE_NAME_MAX" = 'the longest folder name made from a lane name (longer ones are cut and hashed): keeps the socket path and the lane path short, structural'
-"ddflow/services/tmproot.py:SCAN_MAX_FILES" = 'the most files one size check counts before it fails closed; bounds a walk, and a folder past it is refused with the cap named ([tmp].max_bytes is the tunable)'
+"ddflow/services/tmproot_usage.py:SCAN_MAX_FILES" = 'the most files one size check counts before it fails closed; bounds a walk, and a folder past it is refused with the cap named ([tmp].max_bytes is the tunable)'

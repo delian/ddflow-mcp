@@ -1,0 +1,137 @@
+"""Split from `harness` to keep each module under the size ratchet; `harness` re-exports these names."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+from ...config import Config
+from ...core import clock
+from ...infra.docindex import read_only_rows
+from .. import harnessreg
+
+KILO_TOOL = "question"
+
+
+@dataclass(frozen=True)
+class Attested:
+    tool_use_id: str
+    answer: str
+    at: str
+    file: str
+
+
+def _stat_key(path: str) -> tuple[int, int]:
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return (-1, -1)  # missing/unreadable: one stable key, so a failed read is not re-fired
+    return (st.st_mtime_ns, st.st_size)
+
+
+def _kilo_answer(state: Any, question: str) -> str:
+    """The answer text a completed Kilo `question` part holds for exactly ``question``, or ""."""
+    if not isinstance(state, dict) or state.get("status") != "completed":
+        return ""
+    _input = state.get("input")
+    _meta = state.get("metadata")
+    if not isinstance(_input, dict) or not isinstance(_meta, dict):
+        return ""  # a ``question`` part whose input/metadata is not a dict holds no answer
+    questions = _input.get("questions")
+    answers = _meta.get("answers")
+    if not isinstance(questions, list) or not isinstance(answers, list):
+        return ""
+    for i, q in enumerate(questions):
+        if isinstance(q, dict) and q.get("question") == question:
+            ans = answers[i] if i < len(answers) else None
+            return ans[0] if isinstance(ans, list) and len(ans) == 1 else ""
+    return ""
+
+
+def _kilo_question_parts(path: str) -> tuple[tuple[Any, ...], ...]:
+    """Every `question` tool part in one Kilo transcript store, cached by the file's stat (bug
+    Bdb4ef97bd5): the query used to run once per consumed ask, so listing N overrides
+    re-scanned the whole store N times. The per-ask ``since`` and ``marker`` filters move to
+    `scan_kilo`, so one read serves every ask. No rows when this is not a readable Kilo store
+    (wrong schema, locked, missing)."""
+    return _kilo_question_parts_cached(path, *_stat_key(path))
+
+
+@cache
+def _kilo_question_parts_cached(path: str, mtime_ns: int, size: int) -> tuple[tuple[Any, ...], ...]:
+    rows = read_only_rows(
+        Path(path),
+        "SELECT id, time_created, data FROM part "
+        "WHERE json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.tool') = ? "
+        "ORDER BY time_created ASC",
+        (KILO_TOOL,),
+    )
+    return tuple(tuple(r) for r in rows)
+
+
+def scan_kilo(path: Path, question: str, marker: str, since: float) -> list[Attested]:
+    """The accepted answer to exactly ``question`` in one Kilo transcript store (``marker`` is
+    the ask id: every question part about it contains it). Only the harness-written `question`
+    tool part counts -- its `state.metadata.answers` holds the option the person picked; text
+    the agent wrote is not such a part, and a T3 act never counts (its filter wants a typed
+    answer, which this is not)."""
+    found: list[Attested] = []
+    for pid, created, raw in _kilo_question_parts(str(path)):
+        if raw is None or not isinstance(created, (int, float)) or isinstance(created, bool):
+            continue  # a NULL/malformed time_created/data the SQL filter once dropped: skip, never compare
+        if created < since * 1000 or marker not in raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            continue
+        ans = _kilo_answer(data.get("state"), question)
+        if ans:
+            found.append(Attested(f"kilo:{pid}", ans, clock.iso_at(created / 1000), str(path)))
+    return found
+
+
+def _root_depth(source: str, roots: Any) -> int:
+    """How deep the deepest of ``roots`` holding the file ``source`` is (0: none holds it).
+    One unresolvable root is skipped, never the rest."""
+    best = 0
+    for r in roots:
+        try:
+            root = Path(r).expanduser().resolve()
+            if Path(source).expanduser().resolve().is_relative_to(root):
+                best = max(best, len(root.parts) + 1)
+        except (OSError, ValueError, RuntimeError, KeyError):
+            continue
+    return best
+
+
+def _under(source: str, roots: Any) -> bool:
+    """Whether the file ``source`` lies below one of ``roots`` (symlinks resolved)."""
+    return _root_depth(source, roots) > 0
+
+
+def _transcript_owner(source: str) -> Any:
+    """The descriptor whose `[transcripts].root` most specifically holds ``source`` (a fact
+    read from the descriptors, never a name written here), or None."""
+    held = [
+        (_root_depth(source, h.transcripts.root), h) for h in harnessreg.load() if h.transcripts
+    ]
+    held = [x for x in held if x[0]]
+    return max(held, key=lambda x: x[0])[1] if held else None
+
+
+def _reply_owner(source: str, namespace: str, exact: bool, cfg: Config | None) -> Any:
+    """The descriptor a reply proof is checked against, or None. An exact (legacy) proof names
+    no harness, so the one whose root holds ``source`` is used (any transcript harness when
+    only a configured dir does); a namespaced one names its harness, which must not be
+    another's: a descriptor root holding the file for a different harness refuses it."""
+    holder = _transcript_owner(source)
+    if exact:
+        if holder is None and cfg is not None and _under(source, cfg.approvals.transcript_dirs):
+            return next((h for h in harnessreg.load() if h.transcripts), None)
+        return holder
+    named = next((h for h in harnessreg.load() if h.id == namespace and h.transcripts), None)
+    return None if holder is not None and named and holder.id != named.id else named

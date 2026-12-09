@@ -22,7 +22,10 @@ def test_unchanged_cursor_accounts_for_all_omitted_actions(repo, cfg, monkeypatc
     monkeypatch.setattr(api, "_stream", lambda _read: stream)
     monkeypatch.setattr(api, "_bounded_result_view", lambda _read, data: data)
     monkeypatch.setattr(api, "_requires_audit", lambda *_: False)
-    read = SimpleNamespace(move_rows=[], monitor_dirty=False, events=[], cfg=cfg)
+    from ddflow.api import dispatch_projection
+
+    monkeypatch.setattr(dispatch_projection, "_complete_pause_evidence", lambda *_: True)
+    read = SimpleNamespace(move_rows=[], monitor_dirty=False, events=[], cfg=cfg, log=None)
 
     result = api._dispatch_result(read, stream["fingerprint"])
 

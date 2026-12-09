@@ -237,7 +237,6 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.services.identity",
         "ddflow.services.importer._plan",
         "ddflow.services.install_info",
-        "ddflow.services.jobs",
         "ddflow.services.lane_headless",
         "ddflow.services.lanerelease",
         "ddflow.services.lanes.capacity",

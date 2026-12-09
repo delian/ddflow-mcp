@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "merge.stale_gate_evidence"
+new = '"refuse"'
+why = "What `ddflow merge` does about a ci or unit_tests outcome recorded at an older head than the branch it lands: refuse (default, names the gate and the rerun) or off."
+impact = "additive"

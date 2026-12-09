@@ -18,12 +18,14 @@ from helpers import item_of as _item
 
 import ddflow.api.gates as AG
 from ddflow.infra import fsio as fsio_mod
+from ddflow.infra.log import _lock as LK
 from ddflow.infra.log._lock import AppendLockTimeout
 
 
 def _contend_once_the_events_lock(real, monkeypatch) -> dict:
-    """A `file_lock` that times out the FIRST acquire of the events lock, then passes.
-    The zero-timeout probe `_still_locked` uses (``timeout_s == 0``) is never contended."""
+    """The append lock's wait (`_lock.fair_lock`) times out the FIRST acquire of the events
+    lock, then passes. The zero-timeout probe `_still_locked` uses is a plain `fsio.file_lock`
+    and is never contended."""
     timed_out = {"done": False}
 
     def contended(lock, timeout_s=None, **kw):
@@ -32,7 +34,7 @@ def _contend_once_the_events_lock(real, monkeypatch) -> dict:
             raise fsio_mod.LockTimeout(Path(lock), timeout_s)
         return real(lock, timeout_s, **kw)
 
-    monkeypatch.setattr(fsio_mod, "file_lock", contended)
+    monkeypatch.setattr(LK, "fair_lock", contended)
     return timed_out
 
 
@@ -42,7 +44,7 @@ def test_a_finished_outcome_retries_a_contended_events_lock(repo, monkeypatch):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "a.py")
 
-    timed_out = _contend_once_the_events_lock(fsio_mod.file_lock, monkeypatch)
+    timed_out = _contend_once_the_events_lock(LK.fair_lock, monkeypatch)
 
     # `research` is first in the pipeline, so the record is its ONLY append (nothing is
     # out of order yet); the contention therefore hits the outcome append itself.
@@ -61,7 +63,7 @@ def test_record_lock_wait_s_zero_keeps_one_attempt_and_loses_the_outcome(repo, m
     run_cli(repo, "config", "--set", "lease.record_lock_wait_s", "0")
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "a.py")
 
-    timed_out = _contend_once_the_events_lock(fsio_mod.file_lock, monkeypatch)
+    timed_out = _contend_once_the_events_lock(LK.fair_lock, monkeypatch)
 
     with pytest.raises(AppendLockTimeout):
         AG.record(repo, "T1", "research", outcome="passed", evidence=AG.Evidence(note="done"))

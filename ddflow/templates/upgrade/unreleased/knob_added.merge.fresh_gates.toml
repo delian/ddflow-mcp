@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "merge.fresh_gates"
+new = '["ci", "unit_tests"]'
+why = "The gates whose passed or partial outcome must describe the branch head being merged."
+impact = "additive"

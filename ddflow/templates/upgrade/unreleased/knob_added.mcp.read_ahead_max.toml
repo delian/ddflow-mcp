@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "mcp.read_ahead_max"
+new = "64"
+why = "Bounds raw MCP requests held while a serial call runs, so every queued tokened call can heartbeat without unbounded memory or heartbeat threads; filling the queue preserves ordinary transport backpressure."
+impact = "additive"

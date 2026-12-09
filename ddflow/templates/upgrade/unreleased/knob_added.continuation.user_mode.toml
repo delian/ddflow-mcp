@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "continuation.user_mode"
+new = "\"inherit\""
+why = "A user-run session beside ddflow lanes can have its own continuation mode (HYB-co-hook-scope)."
+impact = "additive"

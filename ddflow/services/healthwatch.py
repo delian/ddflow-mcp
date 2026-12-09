@@ -279,14 +279,7 @@ def _live_run_items(repo: Path, held: dict[str, Any], now: float) -> set[str]:
     past its expected duration is no longer in flight, and one that recorded none
     (``expected_s`` 0) is not within an expected duration either -- so neither is in
     flight, and the lane is judged idle or stalled as its progress says."""
-    out: set[str] = set()
-    for i in held:
-        if any(
-            m.expected_s > 0 and now - clock.epoch(m.at) < m.expected_s
-            for m in running.live_runs(repo, i)
-        ):
-            out.add(i)
-    return out
+    return {i for i in held if running.in_flight(repo, i, now)}
 
 
 def _base(cfg, repo: Path) -> str:

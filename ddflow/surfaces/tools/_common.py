@@ -193,7 +193,7 @@ def _configure_reported(repo, a, agent, called_from=None):
     out = report_budget_change(
         repo,
         edit,
-        _api().configure(repo, edit, agent=agent),
+        _api().configure(repo, edit, agent=agent, approval=a.get("approval", "") or ""),
         agent=agent,
     )
     if edit.defaults and out.exit == O.OK and isinstance(out.data.get("text"), str):

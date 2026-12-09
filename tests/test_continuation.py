@@ -132,7 +132,7 @@ def proj(repo, monkeypatch, tmp_path):
 def test_a_stop_with_ready_work_blocks_with_the_next_step_and_the_off_switch(proj):
     got = _stop(proj)
     assert got.get("decision") == "block", got
-    assert "ddflow claim X-1" in got["reason"] and "continue off" in got["reason"]
+    assert "ddflow --agent lane-c claim X-1" in got["reason"] and "continue off" in got["reason"]
 
 
 def test_a_held_item_is_named_first(proj):
@@ -421,3 +421,23 @@ def test_a_follow_up_of_an_unmerged_item_is_not_offered(proj):
     )
     assert code == 0, out + err
     assert _stop(proj) == {}
+
+
+def test_a_ready_offer_keeps_the_calling_lanes_identity(proj):
+    """B-subagent-lane-uses-control-identity: a resumed lane is not renamed to the control tree."""
+    assert "ddflow --agent lane-c claim X-1" in _stop(proj)["reason"]
+
+
+def test_an_unnamed_stop_offers_the_plain_claim_without_a_lane_name(proj):
+    """The hook default (tree-derived) identity is no lane's own name: the offer must not repeat it."""
+    p = subprocess.run(
+        [sys.executable, "-m", "ddflow", "--repo", str(proj), "hooks", "run", "stop",
+         "--harness", "claude"],
+        input=json.dumps({"session_id": "s-u", "stop_hook_active": False}),
+        capture_output=True, text=True, cwd=proj, timeout=300,
+        env={**{k: v for k, v in os.environ.items() if k != "DDFLOW_AGENT"},
+             "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
+    )  # fmt: skip
+    assert p.returncode == 0, p.stderr
+    reason = json.loads(p.stdout)["reason"]
+    assert "`ddflow claim X-1`" in reason and "--agent" not in reason, reason

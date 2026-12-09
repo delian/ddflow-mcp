@@ -301,7 +301,10 @@ def test_a_duplicate_launch_is_refused_by_the_slot_before_any_process_or_home(
     pools = (CAP.Pool("ep-fault", 1),)
     monkeypatch.setattr(LAUNCH, "resolved_pools", lambda *a, **k: pools)
     req = SimpleNamespace(
-        cat=None, cfg=SimpleNamespace(lanes=SimpleNamespace(endpoint_slots=1, slot_wait_s=0))
+        cat=None,
+        cfg=SimpleNamespace(
+            lanes=SimpleNamespace(endpoint_slots=1, slot_wait_s=0, external_consumers={})
+        ),
     )
     tpl = SimpleNamespace(route="ep", model="m")
     starts = []

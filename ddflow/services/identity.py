@@ -52,6 +52,7 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core.model import Lease, State, fold
+from ..infra import paths as PATHS
 from ..infra import worktree as W
 from ..infra.log import EventLog, bare_agent_id, clone_suffix_since, default_agent_id
 from . import leases as L
@@ -117,7 +118,13 @@ def with_credential(proof: Credential) -> Iterator[None]:
         _PROOF_REQUIRED.reset(demand)
 
 
-def resolve(root: Path | str, cfg: Config | None = None, declared: str = "") -> AgentId:
+def resolve(
+    root: Path | str,
+    cfg: Config | None = None,
+    declared: str = "",
+    *,
+    state: State | None = None,
+) -> AgentId:
     """The identity a write will carry, and WHICH LAYER produced it.
 
     A verified token comes first and answers its own name: it is proof, the rest are claims.
@@ -143,7 +150,7 @@ def resolve(root: Path | str, cfg: Config | None = None, declared: str = "") -> 
     """
     if (proof := _CREDENTIAL.get()) is not None:
         return AgentId(proof.name, "token")  # a proof outranks every declaration, `as_agent` too
-    return _aliased(root, cfg, _named(root, cfg, declared))
+    return _aliased(root, cfg, _named(root, cfg, declared), state)
 
 
 def _named(root: Path | str, cfg: Config | None, declared: str) -> AgentId:
@@ -160,30 +167,101 @@ def _named(root: Path | str, cfg: Config | None, declared: str) -> AgentId:
     return AgentId(default_agent_id(root), "derived")
 
 
-def _aliased(root: Path | str, cfg: Config | None, who: AgentId) -> AgentId:
+#: Whether this CLI invocation resolves the lane-tree rule. Every invocation sets it (`Ctx`), so
+#: nothing leaks from one in-process command to the next. A command that ENDS the caller's own
+#: hold (`stop`, `pause`, `release`) turns it off: standing in a lane's tree must not make the
+#: caller that lane (B900f0b671b). The layer stays `derived`, so `not_the_claimer` still applies.
+_TREE_RULE: ContextVar[bool] = ContextVar("ddflow_tree_identity_rule", default=True)
+
+
+def allow_tree_identity(allowed: bool) -> None:
+    """Decide, for the rest of this CLI invocation, whether the lane-tree rule applies."""
+    _TREE_RULE.set(allowed)
+
+
+def _unfolded_tree_state(repo: Path, cfg: Config | None) -> State | None:
+    """The fold the lane-tree rule reads when the caller has none; None when a shard cannot be
+    read. That is the command's own finding to report (a hook says "could not run", exit 2):
+    naming the caller must not crash before it can."""
+    try:
+        events = EventLog(repo, "tree-identity", log_cfg=getattr(cfg, "log", None)).read_all()
+    except OSError:
+        return None
+    return fold(events, strict=False)
+
+
+def _aliased(
+    root: Path | str, cfg: Config | None, who: AgentId, state: State | None = None
+) -> AgentId:
     """A name the holder of a live lease declared as its alias acts as that holder
-    (`identity_alias`); the identity only, never `agent_marker`."""
+    (`identity_alias`); the identity only, never `agent_marker`. ``state`` is the State the
+    caller has folded already: the tree-derived name reads its leases instead of folding the log
+    a second time (Be23b4ac523, B392062475c)."""
     grace = getattr(getattr(cfg, "lease", None), "grace_s", 0) if cfg is not None else 0
     holder = alias_of(root, who.id, grace_s=grace, log_cfg=getattr(cfg, "log", None))
     if holder:
         return AgentId(holder, "alias")
-    if who.source != "derived" or cfg is None:
+    if who.source != "derived" or cfg is None or not _TREE_RULE.get():
         return who
     repo = cfg.root or Path(root)
-    events = EventLog(repo, "tree-identity", log_cfg=getattr(cfg, "log", None)).read_all()
-    st = fold(events, strict=False)
+    if state is None:
+        state = _unfolded_tree_state(repo, cfg)
+        if state is None:
+            return who  # no lease can be read, so the name stays the derived one
+    st = state
     live = st.active_leases(CLOCK.wall(), grace)
-    holders = {
-        lease.holder
-        for item, lease in live.items()
-        if lease.worktree
-        and not st.items[item].removed
-        and not st.items[item].lease_contest
-        and W.load_path(repo, lease.worktree).resolve() == Path(root).resolve()
-    }
+    here = PATHS.calling_dir()
+    mine = Path(root).resolve()
+    inside: dict[Path, set[str]] = {}  # trees the caller's directory is in
+    rooted: dict[Path, set[str]] = {}  # the tree the root it was pointed at IS
+    for item, lease in live.items():
+        if not lease.worktree or st.items[item].removed or st.items[item].lease_contest:
+            continue
+        tree = W.load_path(repo, lease.worktree).resolve()
+        if _contains(tree, here):
+            inside.setdefault(tree, set()).add(lease.holder)
+        elif tree == mine:
+            rooted.setdefault(tree, set()).add(lease.holder)
+    inside, rooted = _own_checkout(here, mine, inside, rooted)
+    # The MOST SPECIFIC tree the caller stands in wins; only when the directory is in none of
+    # them does the root it was pointed at decide (as before).
     # B1d0b9c62f6: a tree-derived name introduced a third "agent" beside the claim holder.
     # Derive only from ONE unambiguous live tree lease; never award an ambiguous one.
-    return AgentId(holders.pop(), "tree") if len(holders) == 1 else who
+    trees = inside or rooted
+    if not trees:
+        return who
+    holders = trees[max(trees, key=lambda t: len(t.parts))]
+    if len(holders) != 1:
+        return who
+    holder = next(iter(holders))
+    # the holder IS the derived name: nobody else's, so the caller stays the derived default
+    # (the layer says so to every check that treats a derived name as a shared one)
+    return who if holder == who.id else AgentId(holder, "tree")
+
+
+def _own_checkout(
+    here: Path | None, mine: Path, inside: dict[Path, set[str]], rooted: dict[Path, set[str]]
+) -> tuple[dict[Path, set[str]], dict[Path, set[str]]]:
+    """The candidates that are the checkout the caller stands in. A lease on a tree that merely
+    ENCLOSES it (the primary, around the lane worktrees under it) is not that checkout's: a lane
+    with no lease yet must not be taken for the control session that holds one. Candidates stay
+    untouched when the caller is outside the root, in no git checkout, or there are none."""
+    if here is None or not (inside or rooted) or not (here == mine or mine in here.parents):
+        return inside, rooted
+    top = PATHS.checkout_root(here)
+    if top is None:
+        return inside, rooted
+    return (
+        {t: h for t, h in inside.items() if t == top or top in t.parents},
+        {t: h for t, h in rooted.items() if t == top},
+    )
+
+
+def _contains(tree: Path, here: Path | None) -> bool:
+    """Whether the caller's working directory is the lease's worktree ``tree`` or inside it (a lane
+    runs ddflow from its worktree, or a subdirectory, with `--repo` or discovery naming the
+    PRIMARY checkout, so the root alone would never match: B-subagent-lane-uses-control-identity)."""
+    return here is not None and (tree == here or tree in here.parents)
 
 
 #: Environment variables an agent harness sets in the shells it runs, so a command it
@@ -310,11 +388,13 @@ def open_log(
     *,
     lock_timeout_s: float | None = None,
     bind_cfg: bool = False,
+    state: State | None = None,
 ) -> tuple[EventLog, AgentId]:
     """Resolve the identity and open the log as that agent; also returns the answer. ``bind_cfg`` also writes the
     answer back into ``cfg`` (see :func:`bind`); ``lock_timeout_s`` defaults to
-    ``[lease].acquire_timeout_s`` (a hook passes a shorter wait)."""
-    who = resolve(root, cfg, declared)
+    ``[lease].acquire_timeout_s`` (a hook passes a shorter wait). ``state`` is a State the caller
+    folded already, which a tree-derived identity reads its leases from (see `_aliased`)."""
+    who = resolve(root, cfg, declared, state=state)
     if bind_cfg:
         bind(cfg, who)
     log = EventLog(

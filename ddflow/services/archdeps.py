@@ -62,7 +62,9 @@ STDLIB_HOMES: dict[str, tuple[str, ...]] = {
     # behind write_beneath/unlink_beneath instead of being merged into fsio or re-exported.
     "clock-env": (
         "ddflow.adapters.fsio_beneath",
+        "ddflow.mcpshim.fresh",  # the shim's own freshness check: its monotonic/wall clock
         "ddflow.mcpshim.shim",
+        "ddflow.mcpshim.stale",  # the shim's worker registry: pid, scandir and kill, no adapters
         "ddflow.mcpshim.wire",
     ),
     "fsio": ("ddflow.adapters.fsio",),

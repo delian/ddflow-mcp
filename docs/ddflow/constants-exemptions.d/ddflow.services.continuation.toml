@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/continuation.py:_MIN_LITERAL" = 'safety floor of the redacted-agent-name fallback (Bd3bce6e4e2): a note with no agent of its own matches a pattern only when at least this many literal characters survive the redaction, so an all-redacted name cannot stand for every lane; it decides what counts as a name match, never a workload setting'

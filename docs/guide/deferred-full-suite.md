@@ -16,7 +16,10 @@ merge that breaks a test is failed, the cleared ones are passed, and a bug is fi
 test file naming the suspects. A runner that cannot narrow by id, a flaky or unbuildable probe, an
 unavailable run, a pass that ran no test, a failure the runner cannot name: every covered merge
 stays awaiting and all are named as suspects. Nobody is passed on a guess, and an unavailable run
-is retried after a quarter of the interval.
+is retried after a quarter of the interval. The reason it gave (a temp folder over its cap, a
+scratch tree that could not be made) is in the run's output, `deferred.log` and a `ci.result`
+event (stage `deferred`, status `unavailable`). The lazy tick starts that retry once the backoff
+ends whenever a request has waited past `[ci].full_suite_max_wait_s`, outside the tick's stage budget.
 
 `ddflow ci deferred` lists what awaits a run; `ddflow ci deferred --run` (MCP: `ddflow_ci`
 action `deferred`, `full`) runs it now.

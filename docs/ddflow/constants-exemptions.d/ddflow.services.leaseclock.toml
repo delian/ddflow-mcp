@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/services/leaseclock.py:LIVE_SCHEMA" = "Format version of the local lease-live document: a protocol invariant, not a tunable."
+"ddflow/services/leaseclock.py:LIVE_KEEP_S" = "Retention of entries in a derived, uncommitted local file (a day); an entry only ever matters while its lease lives, so no deployment has a reason to change it."

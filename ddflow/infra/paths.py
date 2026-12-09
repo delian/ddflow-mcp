@@ -34,6 +34,27 @@ from . import git as G
 from . import proc as P
 
 
+def calling_dir() -> Path | None:
+    """The directory the caller stands in (resolved), or None when it is gone. The one place a
+    service asks the process for its working directory: identity reads it to tell which lane
+    worktree a command runs from."""
+    try:
+        return Path.cwd().resolve()
+    except OSError:
+        return None
+
+
+def checkout_root(path: Path) -> Path | None:
+    """The git working tree ``path`` stands in (the nearest directory at or above it with a
+    `.git` entry: a directory in the primary checkout, a pointer file in a linked worktree),
+    or None when it is in none: which of a repository's checkouts a directory belongs to. Read
+    from the files git keeps, not by running git."""
+    for here in (path, *path.parents):
+        if (here / ".git").exists():
+            return here
+    return None
+
+
 @lru_cache(maxsize=1)
 def package_dir() -> Path:
     """The `ddflow/` package directory itself."""

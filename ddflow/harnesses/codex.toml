@@ -13,6 +13,10 @@ config_key = "mcp_servers"
 home_env = "CODEX_HOME"
 config_route = { "model_provider" = "ddflow-route", "model_providers.ddflow-route.name" = "ddflow route", "model_providers.ddflow-route.base_url" = "{base_url}", "model_providers.ddflow-route.env_key" = "{key_env}", "model_providers.ddflow-route.wire_api" = "responses" }
 note = "Lane door: `codex exec` has no MCP flag, so a lane gets a lane-private CODEX_HOME whose config.toml holds ddflow's one [mcp_servers.ddflow] entry (HR-lane-mcp-inject). Probed 2026-11-26 on 0.172.0: `codex mcp list` showed it enabled, and `codex exec` started it, sent initialize and tools/list, and offered the model namespace mcp__ddflow. A private CODEX_HOME holds no saved login: such a lane needs an API-key route (CODEX_API_KEY) or AA-lane-native-auth; a route lane writes a custom provider into that config.toml ([mcp].config_route: model_provider ddflow-route, its base_url and env_key = CODEX_API_KEY, wire_api responses) and hands the key as CODEX_API_KEY, by name (fix-B7921b946e6; codex ignores OPENAI_BASE_URL, probes/agents/codex-env). --ignore-user-config skips this file, so a lane must not pass it. Evidence: probes/agents/codex/out/p11, p12, p13 (verified 2026-11-26, codex-cli 0.172.0; [mcp] takes no [facts] overlay, so the date lives here)."
+tool_timeout_key = "tool_timeout_sec"
+tool_timeout_unit = "s"
+tool_timeout_s = 900
+tool_timeout_note = "[mcp_servers.<name>] tool_timeout_sec: read from openai/codex source 4faf60f (default 300), docs/ddflow/research/mcp-client-matrix.md; not probed in a lane."
 
 [instructions]
 reads = ["AGENTS.md", "AGENTS.override.md"]

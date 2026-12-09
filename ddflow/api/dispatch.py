@@ -22,7 +22,7 @@ from typing import Any
 from ..adapters import digest as DG
 from ..adapters import entropy as ENTROPY
 from ..adapters.clock import DEFAULT as CLOCK
-from ..adapters.fsio import _read_nofollow as read_range_nofollow
+from ..adapters.fsio_beneath import _read_nofollow as read_range_nofollow
 from ..adapters.proc import current_pid
 from ..config import Config
 from ..core import outcome as O
@@ -805,12 +805,23 @@ def _recover_acted_tick(read: _Read, stream: dict[str, Any]) -> bool:
     if checkpoint is None:
         return False
     stream["_pause_checkpoint"] = checkpoint
-    _pending, done = _tick_paths(read.repo, fingerprint)
+    pending, done = _tick_paths(read.repo, fingerprint)
     if _done_tick(read.log, done, fingerprint, _audit_is_proven):
+        _retire_bound_reservation(read.log, pending, done)
         return True
     if _rebuild_index(read.log, fingerprint=fingerprint) is None:
         return False
     return _done_tick(read.log, done, fingerprint, _audit_is_proven) is not None
+
+
+def _retire_bound_reservation(log, pending: Path, done: Path) -> None:
+    """Drop a leftover pending reservation only when the proven done marker names its exact version."""
+    if not pending.exists():
+        return
+    material = _pending_document(done, limit=_marker_limit(log.root))[0]
+    binding = material.get("reservation_digest") if isinstance(material, dict) else None
+    if isinstance(binding, str):
+        _delete_if_same(pending, binding)
 
 
 def _tick_blocker(read: _Read, stream: dict[str, Any], since: str) -> O.Outcome | None:

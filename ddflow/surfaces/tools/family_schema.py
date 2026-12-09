@@ -219,7 +219,7 @@ def family_entry(name: str, rare: frozenset[str] = RARE_TOOLS) -> dict[str, Any]
     schema["properties"][ACTION] = {
         "type": "string",
         "enum": list(family.actions()),
-        "description": "What to do; see the tool description for each action's arguments.",
+        "description": "See the tool description.",
     }
     if name in TOOLS:
         schema.pop("required", None)  # a self-named tool called with no action is the legacy one

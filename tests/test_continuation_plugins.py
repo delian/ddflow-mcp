@@ -63,7 +63,7 @@ def test_a_stop_with_ready_work_replies_with_the_continue_prompt(proj, hid):
     code, out, err = _hook(proj, "stop", {"session_id": "s-1", "cwd": str(proj)}, hid)
     assert code == 0, err
     got = json.loads(out)
-    assert "ddflow claim X-1" in got["continue"], got
+    assert "ddflow --agent plug-agent claim X-1" in got["continue"], got
 
 
 @pytest.mark.parametrize("hid", ["kilo", "opencode"])

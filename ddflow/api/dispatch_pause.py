@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters import digest as DG
-from ..adapters.fsio import _read_nofollow as read_range_nofollow
+from ..adapters.fsio_beneath import _read_nofollow as read_range_nofollow
 from ..config import Config
 from ..core.events import Event
 from ..infra import fsio as FS

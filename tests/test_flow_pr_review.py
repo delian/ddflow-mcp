@@ -60,6 +60,7 @@ def test_an_answered_change_request_does_not_bounce_the_item_again(pr_repo):
     run_cli(repo, "pr", "sync")
     run_cli(repo, "claim", "T1")
     _commit(tree, "a.py", "renamed\n", "fix: review")
+    pass_pipeline(repo, "T1", omit=("merge",))  # the fix is a new head: the gates run on it again
     run_cli(repo, "merge", "T1", "--model", AUTHOR)
     for _ in range(2):
         run_cli(repo, "pr", "sync")

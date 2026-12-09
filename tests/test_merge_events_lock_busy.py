@@ -19,6 +19,7 @@ from ddflow.core.model import fold
 from ddflow.infra import fsio as fsio_mod
 from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
+from ddflow.infra.log import _lock as LK
 from ddflow.infra.log._lock import AppendLockTimeout
 
 
@@ -39,14 +40,14 @@ def _setup(repo):
 def _busy_after_landing(monkeypatch, *, times: int) -> dict:
     """The events lock times out `times` acquires once git's merge has landed."""
     seen = {"landed": False, "left": times, "hit": 0}
-    real_lock, real_merge = fsio_mod.file_lock, W.merge
+    real_lock, real_merge = LK.fair_lock, W.merge
 
     def merge(*a, **kw):
         r = real_merge(*a, **kw)
         seen["landed"] = r.ok
         return r
 
-    def lock(path, timeout_s=None, **kw):
+    def lock(path, timeout_s=None, **kw):  # the append lock's wait (`_lock.fair_lock`)
         if seen["landed"] and timeout_s and Path(path).name == "events.lock" and seen["left"] != 0:
             seen["left"] -= 1
             seen["hit"] += 1
@@ -54,7 +55,7 @@ def _busy_after_landing(monkeypatch, *, times: int) -> dict:
         return real_lock(path, timeout_s, **kw)
 
     monkeypatch.setattr(W, "merge", merge)
-    monkeypatch.setattr(fsio_mod, "file_lock", lock)
+    monkeypatch.setattr(LK, "fair_lock", lock)
     return seen
 
 

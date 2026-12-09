@@ -43,19 +43,35 @@ _STEM_MAX = 120
 _STEM = re.compile(r"[^A-Za-z0-9-]")
 
 
+#: Wording that marks a refusal caused by the static declaration alone (waiting cannot help).
+STRUCTURAL = "declared as consumers ddflow"
+
+
 @dataclass(frozen=True)
 class Pool:
     name: str
     limit: int
     need: int = 1  #: slots one lane holds of this pool
+    external: int = 0  #: slots held by consumers ddflow did not start (declared, never flocked)
+    endpoint: bool = (
+        False  #: an endpoint route's pool (its limit is route concurrency or endpoint_slots)
+    )
+
+    @property
+    def usable(self) -> int:
+        """Slots a ddflow lane may flock: the limit less the external consumers."""
+        return max(0, self.limit - self.external)
 
 
 @dataclass(frozen=True)
 class Headroom:
     pool: str
     limit: int
-    busy: int
+    busy: int  #: all consumers: ddflow-held flock slots plus ``external``
     need: int = 1
+    external: int = 0  #: of ``busy``, the share held by consumers ddflow did not start
+    flocked: int = 0  #: flock slots held by ddflow lanes (before the clamp to ``limit``)
+    endpoint: bool = False
 
     @property
     def free(self) -> int:
@@ -95,21 +111,36 @@ def pools_for(
     default_slots: int,
     caps: Mapping[str, int],
     resources: Sequence[str] = (),
+    external: Mapping[str, int] | None = None,
 ) -> tuple[Pool, ...]:
     """The pools a lane on ``ep`` takes a slot of: the endpoint's own, then each resource in
     ``resources`` (task syntax, ``gpu:4``). Name order, which is also the acquisition order."""
     own = endpoint_pool(ep.route)
     limit = ep.concurrency or caps.get(own) or default_slots
-    pools = {own: Pool(own, max(1, int(limit)))}
+    ext = external or {}
+    # declared by route name or by pool name; never more than the limit
+    declared = int(ext.get(ep.route, ext.get(own, 0)))
+    cap = max(1, int(limit))
+    pools = {own: Pool(own, cap, 1, max(0, min(declared, cap)), True)}
     for name, need in parse_resources(list(resources)).items():
         pools[name] = Pool(name, max(1, int(caps.get(name, 1))), need)
     return tuple(pools[k] for k in sorted(pools))
 
 
 def view(pools: Sequence[Pool], busy: Mapping[str, int]) -> tuple[Headroom, ...]:
-    """Each pool with how many of its slots are busy (an unprobed pool counts as idle)."""
+    """Each pool with how many of its slots are busy (an unprobed pool counts as idle): the
+    flocked slots of ddflow lanes plus the declared external consumers."""
     return tuple(
-        Headroom(p.name, p.limit, min(p.limit, busy.get(p.name, 0)), p.need) for p in pools
+        Headroom(
+            p.name,
+            p.limit,
+            min(p.limit, busy.get(p.name, 0) + p.external),
+            p.need,
+            p.external,
+            busy.get(p.name, 0),
+            p.endpoint,
+        )
+        for p in pools
     )
 
 
@@ -128,9 +159,39 @@ def refusals(heads: Sequence[Headroom]) -> list[str]:
     for h in heads:
         if h.need > h.limit:
             out.append(f"pool {h.pool} needs {h.need} slot(s) but has {h.limit}")
+        elif h.external and h.limit - h.external < h.need:
+            out.append(  # static declaration: waiting cannot free what the config reserves
+                f"pool {h.pool}: {h.external} of {h.limit} slots are {STRUCTURAL}"
+                f" did not start ([lanes.external_consumers], keyed by route name), leaving "
+                f"{max(0, h.limit - h.external)} for ddflow but {h.need} needed; lower that "
+                "declaration or raise [lanes] endpoint_slots (or the route's concurrency)"
+                + (f"; also held by ddflow lanes on this host: {h.flocked}" if h.flocked else "")
+            )
         elif not h.fits:
-            out.append(f"pool {h.pool} full: {h.busy} of {h.limit} slots busy, {h.need} needed")
+            out.append(
+                f"pool {h.pool} full: {h.flocked + h.external} of {h.limit} slots busy, {h.need} needed; "
+                f"{_holders(h)}; wait for one to end{_raise_hint(h)}"
+            )
     return out
+
+
+def _raise_hint(h: Headroom) -> str:
+    """The way to more room: endpoint pools only (a resource pool's capacity is `[schedule] resources`)."""
+    if h.endpoint:
+        return ", or raise [lanes] endpoint_slots (or the route's concurrency) if the endpoint serves more"
+    return f", or raise its capacity in [schedule] resources ({h.pool})"
+
+
+def _holders(h: Headroom) -> str:
+    """Who holds the busy slots: ddflow lanes (any project on this host) and declared others."""
+    lanes = h.flocked
+    parts = [f"{lanes} held by ddflow lanes on this host"]
+    if h.external:
+        parts.append(
+            f"{h.external} by consumers ddflow did not start "
+            "([lanes.external_consumers] declares them)"
+        )
+    return ", ".join(parts)
 
 
 def _lane_share(h: Headroom) -> float:
@@ -175,8 +236,10 @@ def _try_all(
     for p in pools:
         sl = SLOTS.Slots(d, p.name)
         try:
+            if p.need > p.usable:  # the external consumers leave too few slots for ddflow
+                raise SLOTS.SlotsTimeout(p.name, p.limit, 0.0)
             got[p.name] = tuple(
-                stack.enter_context(sl.try_hold(p.limit)).index for _ in range(p.need)
+                stack.enter_context(sl.try_hold(p.usable)).index for _ in range(p.need)
             )
         except SLOTS.SlotsTimeout:
             stack.close()

@@ -229,5 +229,5 @@
 ["protocol", "mcp", "ddflow/surfaces/mcp/_handlers.py", 8]
 ["protocol", "mcp", "ddflow/surfaces/mcp/_offload.py", 1]
 ["protocol", "mcp", "ddflow/surfaces/mcp/_serve.py", 1]
-["protocol", "mcp", "ddflow/surfaces/mcp/_server.py", 2]
+["protocol", "mcp", "ddflow/surfaces/mcp_heartbeat.py", 6]
 ["protocol", "mcp", "ddflow/surfaces/startcost_texts.py", 3]

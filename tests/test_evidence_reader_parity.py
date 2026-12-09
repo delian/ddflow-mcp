@@ -109,6 +109,38 @@ def test_triage_compares_the_files_the_round_reviewed_not_the_stub(repo, monkeyp
     assert seen == [{"a.py": "h1"}] and moved == []
 
 
+def test_a_deferred_ci_whose_ci_scope_is_out_of_line_still_awaits_the_scheduled_run(repo):
+    """`awaits_deferred_run` reads `ci_scope` off the recorded ci: a stub hid `deferred`, so the
+    deferred partial never asked for its whole-suite run (B7d4e2b3b4d)."""
+    from ddflow.services.gates.deferred_outcome import awaits_deferred_run
+
+    it = _item(repo, "ci", "partial", ci_scope={"scope": "selected", "deferred": True})
+    assert awaits_deferred_run(it, "ci") is True
+
+
+def test_a_deferred_ci_whose_scope_blob_is_gone_is_not_read_as_deferred_and_does_not_raise(repo):
+    """The reader hands back `Unavailable` (a str) for a lost blob: not a mapping, so not deferred."""
+    from ddflow.services.gates.deferred_outcome import awaits_deferred_run, is_deferred
+
+    it = _item(repo, "ci", "partial", ci_scope={"scope": "selected", "deferred": True})
+    for blob in (repo / ".ddflow" / "blobs").rglob("*.json"):
+        blob.unlink()
+    assert awaits_deferred_run(it, "ci") is False
+    assert is_deferred(B.Unavailable("x", "is missing")) is False
+
+
+def test_a_settled_red_proof_whose_ci_scope_is_out_of_line_is_not_asked_for_again(repo):
+    """`awaits_red_proof_run` reads the settling run's `ci_scope` off the recorded ci: a stub made
+    every settled red-proof look unsettled and rebuilt its whole-suite request (B7d4e2b3b4d)."""
+    from ddflow.services.gates.deferred_outcome import RED_PROOF_GATE, awaits_red_proof_run
+
+    log = _log(repo)
+    _gate(log, RED_PROOF_GATE, "partial", red_proof=True, sha="abc123")
+    _gate(log, "ci", "passed", ci_scope={"scope": "deferred-run", "sha": "abc123"})
+    it = fold(log.read_all(), strict=False).items["T1"]
+    assert awaits_red_proof_run(it) is False
+
+
 # Structural guard (PS-evidence-readers-resolve). A line that reads one of these evidence keys off a
 # RECORDED gate must read the blob back (`LB.full` / `LB.value`). The sites below read something that
 # is not a recorded gate, or a value that is read through `LB` before it gets there.

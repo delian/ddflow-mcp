@@ -44,9 +44,9 @@ BASELINE: dict[str, tuple[int, str]] = {
         "the legacy hook table: the identities of hook entries already written into "
         "operators' settings files, kept byte for byte",
     ),
-    "ddflow/services/harnessreg.py": (
+    "ddflow/services/harnessreg_schema.py": (
         6,
-        "the hook-style vocabulary, the legacy session variables and the title doc",
+        "the hook-style vocabulary, moved with its constants out of harnessreg.py",
     ),
     "ddflow/adapters/reviewer_clients.py": (
         1,

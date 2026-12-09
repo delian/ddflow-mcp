@@ -14,6 +14,11 @@ MIN_PREFIX = 6
 _HEX = re.compile(r"[0-9a-f]+")
 
 
+def normalize(ref) -> str:
+    """The one selector normalization shared by prevalidation and digest lookup."""
+    return str(ref if ref is not None else "").strip().lstrip("#").lower()
+
+
 def resolve(ref, found: list[dict], where: str) -> tuple[int, str]:
     """The 1-based number of the finding ``ref`` names, or ``(0, why)``.
 
@@ -21,7 +26,7 @@ def resolve(ref, found: list[dict], where: str) -> tuple[int, str]:
     characters, of a digest. Rows with the same digest share one triage identity.
     ``found`` is the gate's recorded findings.
     """
-    text = str(ref if ref is not None else "").strip().lstrip("#").lower()
+    text = normalize(ref)
     listing = "\n".join(
         f"  #{n} digest {f.get('digest', '')} [{f.get('severity', '')}] {f.get('title', '')}"
         for n, f in enumerate(found, 1)
@@ -30,8 +35,13 @@ def resolve(ref, found: list[dict], where: str) -> tuple[int, str]:
         "a number (#N) or a unique digest prefix of at least "
         f"{MIN_PREFIX} hex characters; the findings of {where}:\n{listing}"
     )
-    if text.isascii() and text.isdigit() and 1 <= int(text) <= len(found):
-        return int(text), ""
+    if text.isascii() and text.isdigit():
+        try:
+            ordinal = int(text)
+        except ValueError:
+            ordinal = 0
+        if 1 <= ordinal <= len(found):
+            return ordinal, ""
     if len(text) >= MIN_PREFIX and _HEX.fullmatch(text):
         hits = [n for n, f in enumerate(found, 1) if str(f.get("digest", "")).startswith(text)]
         digests = {str(found[n - 1].get("digest", "")) for n in hits}

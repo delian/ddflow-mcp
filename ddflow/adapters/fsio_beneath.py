@@ -237,3 +237,71 @@ def unlink_beneath(root: Path | str, rel: Path | str) -> bool:
         return False
     finally:
         os.close(dfd)
+
+
+# -- descriptor ops that never follow a symlink (the Fsio port re-exports them) -------------
+
+
+def open_append_nofollow(path: Path | str, mode: int = 0o600) -> int:
+    """A read-write O_APPEND descriptor that never follows a symlink (``OSError``); `close_fd` it."""
+    return os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, mode)
+
+
+def _read_nofollow(path: Path | str, start: int | None, n: int) -> tuple[bytes, int]:
+    """(up to ``n`` bytes from ``start`` (None: the last ``n``), the size); no symlink, no FIFO block."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        size = os.fstat(fd).st_size
+        at = max(0, size - max(0, n)) if start is None else start
+        os.lseek(fd, at, os.SEEK_SET)
+        chunks: list[bytes] = []
+        left = min(max(0, n), size - at)
+        while left > 0:
+            got = os.read(fd, min(left, 1 << 16))
+            if not got:
+                break
+            chunks.append(got)
+            left -= len(got)
+        return b"".join(chunks), size
+    finally:
+        os.close(fd)
+
+
+def read_tail_nofollow(path: Path | str, n: int) -> tuple[bytes, int]:
+    """(the last ``n`` bytes of ``path``, its size), without following a symlink."""
+    return _read_nofollow(path, None, n)
+
+
+def read_head_nofollow(path: Path | str, n: int) -> bytes:
+    """The first ``n`` bytes of ``path``, without following a symlink."""
+    return _read_nofollow(path, 0, n)[0]
+
+
+def truncate_nofollow(path: Path | str, size: int) -> None:
+    """Cut ``path`` to ``size`` bytes, never following a symlink."""
+    fd = os.open(path, os.O_WRONLY | os.O_NOFOLLOW)
+    try:
+        os.ftruncate(fd, size)
+    finally:
+        os.close(fd)
+
+
+def write_all(fd: int, data: bytes) -> int:
+    """Write all of ``data`` to ``fd``; the bytes written."""
+    done = 0
+    while done < len(data):
+        n = os.write(fd, data[done:])
+        if n <= 0:
+            break
+        done += n
+    return done
+
+
+def fd_size(fd: int) -> int:
+    return os.fstat(fd).st_size
+
+
+def close_fd(fd: int) -> None:
+    """Close ``fd``, ignoring one already closed."""
+    with contextlib.suppress(OSError):
+        os.close(fd)

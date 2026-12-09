@@ -236,3 +236,17 @@ def test_a_client_table_value_is_normalised_and_a_bad_one_is_the_default(monkeyp
     monkeypatch.setitem(P.CLIENT_PROFILES, "typo", "familes")
     assert P.settle("auto", "Padded") == "hot+families"
     assert P.settle("auto", "typo") == "lean"
+
+
+def test_optional_agent_identity_is_preserved_within_the_lean_byte_cap(repo, monkeypatch):
+    """B489f0dccef: byte relief cannot come from dropping the per-call identity option."""
+    monkeypatch.delenv("DDFLOW_MCP_TOOLS", raising=False)
+    _srv, tools = _listed(repo)
+    assert len(tools) == 17
+    field = next(t for t in tools if t["name"] == "ddflow_gate")
+    agent = field["inputSchema"]["properties"]["as_agent"]
+    assert agent["type"] == "string"
+    assert agent["description"].startswith("Subagent name")
+    assert agent.get("required", False) is False
+    assert "as_agent" not in field["inputSchema"].get("required", [])
+    assert _bytes(tools) < 36_000

@@ -20,6 +20,8 @@ _REVIEW_EPILOG = (
     "  ddflow review triage <id> --gate G --finding N --refuted|--confirmed --probe ...\n"
     "                                            record what became of one finding\n"
     "  ddflow review show <id> [--gate G]        list the recorded round's numbered findings\n"
+    "  ddflow review status <id>                 each reviewer's chunk states from the item's latest\n"
+    "                                            detached review log (waiting, reviewed, truncated, quota, timeout)\n"
     "--finding/--refuted/--confirmed/--probe/--replace belong to the second form only. It REQUIRES the\n"
     "`triage` verb: without it they are refused, never run as a review.\n"
     "--agent AGENT names who this review is recorded under (a global option, accepted before or\n"

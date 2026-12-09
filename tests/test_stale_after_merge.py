@@ -72,7 +72,9 @@ def test_a_gate_run_on_uncommitted_edits_that_were_then_committed_is_not_stale(r
     assert NOTE not in said, said
 
 
-def test_an_edit_after_the_gate_that_landed_is_still_reported_and_named(repo):
+def test_an_edit_after_the_gate_that_landed_is_still_reported_and_named(repo, monkeypatch):
+    # [merge].stale_gate_evidence refuses this landing (Bd6e420f545); off, complete still names it
+    monkeypatch.setenv("DDFLOW_MERGE_STALE_GATE_EVIDENCE", "off")
     tree = _claimed(repo)
     (tree / "a.py").write_text("a = 1\n")
     _git(tree, "add", "a.py")
@@ -146,7 +148,8 @@ def test_legacy_evidence_on_a_clean_branch_head_is_not_stale_after_merge(repo, c
 
 
 @pytest.mark.parametrize("clean", ["clean", LEGACY_CLEAN])
-def test_legacy_evidence_on_an_older_commit_is_stale_after_merge(repo, clean):
+def test_legacy_evidence_on_an_older_commit_is_stale_after_merge(repo, clean, monkeypatch):
+    monkeypatch.setenv("DDFLOW_MERGE_STALE_GATE_EVIDENCE", "off")  # Bd6e420f545: else merge refuses
     tree = _claimed(repo)
     (tree / "a.py").write_text("a = 1\n")
     _git(tree, "add", "a.py")

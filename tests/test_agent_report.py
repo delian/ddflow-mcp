@@ -42,6 +42,10 @@ def _land(repo, late: bool = False, main_moves: bool = False):
         (tree / "b.py").write_text("b = 2\n")
         _git(tree, "add", "b.py")
         _git(tree, "commit", "-qm", "late")
+        # merge refuses a stale ci/unit_tests outcome (Bd6e420f545), so those two run again on
+        # the late head; the review gates keep describing the earlier tree
+        for gate in ("ci", "unit_tests"):
+            run_cli(repo, "gate", "record", "T1", gate, "--outcome", "passed", "--evidence", gate)
     if main_moves:  # the base gains a file the item never touched, after the gates passed
         (repo / "other.py").write_text("o = 1\n")
         _git(repo, "add", "other.py")

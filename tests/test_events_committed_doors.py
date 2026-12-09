@@ -433,3 +433,129 @@ def test_a_post_commit_hook_that_stages_does_not_hide_our_commit(repo, monkeypat
     monkeypatch.setattr(eventcommit.W, "git", foreign_commit_first)
     sha, note = eventcommit.commit_shards(repo, "mine")
     assert sha and "made again" in note, (sha, note)
+
+
+def _other_lane_shard(repo, name="lane-other-abc123.jsonl"):
+    p = repo / ".ddflow" / "events" / name
+    p.write_text('{"a": 1}\n')
+    return f".ddflow/events/{name}"
+
+
+def test_a_door_commits_only_its_own_lanes_shard(repo):
+    """B-events-commit-sweeps-other-lanes-shards: another lane's dirty shard is left to its
+    own commit (not lost: still on disk, still listed uncommitted)."""
+    from ddflow.api import knowledge as K
+
+    _project(repo)
+    other = _other_lane_shard(repo)
+    out = K.session_end(repo, "s1")
+    assert "events_committed" in out.data
+    files = _git(repo, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert files and other not in files
+    assert EC.uncommitted_shards(repo) == [other]
+    assert (repo / other).read_text() == '{"a": 1}\n'
+
+
+def test_scope_all_still_commits_every_shard(repo):
+    from ddflow.api import knowledge as K
+
+    _project(repo)
+    assert run_cli(repo, "config", "log.commit_events_scope", "all")[0] == 0
+    _git(repo, "commit", "-qam", "config")
+    other = _other_lane_shard(repo)
+    K.session_end(repo, "s1")
+    files = _git(repo, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert other in files
+
+
+def test_an_unknown_scope_is_rejected_before_any_door(repo):
+    """An invalid scope cannot silently widen an own-lane commit into an all-lane one.
+
+    B-events-commit-sweeps-other-lanes-shards: the config boundary refuses the bad value,
+    so no door runs and no shard can be swept into a commit by that fallback.
+    """
+    import pytest
+
+    from ddflow.config import Config
+
+    _project(repo)
+    other = _other_lane_shard(repo)
+    (repo / ".ddflow" / "config.toml").write_text(
+        '[log]\ncommit_events_scope = "own "\n', encoding="utf-8"
+    )
+    before = _git(repo, "rev-parse", "HEAD")
+    with pytest.raises(ValueError, match=r"log\.commit_events_scope.*not a scope"):
+        Config.load(repo)
+    assert _git(repo, "rev-parse", "HEAD") == before
+    assert other in EC.uncommitted_shards(repo)
+
+
+def _lane_shard_with_blob(repo, name, value):
+    import json
+
+    from ddflow.core import blobref as B
+    from ddflow.infra.blobstore import BlobStore
+
+    raw = B.body(value)
+    ref = B.address(raw)
+    store = BlobStore(repo)
+    store.put(ref, raw)
+    rel = _other_lane_shard(repo, name)
+    (repo / rel).write_text(
+        json.dumps({"kind": "x", "evidence": {"tail": {B.KEY: ref}}}) + "\n", encoding="utf-8"
+    )
+    return rel, str(store.path(ref).relative_to(repo))
+
+
+def test_own_scope_commits_blobs_separately_from_the_naming_shard(repo):
+    """B-events-commit-sweeps-other-lanes-shards: reverting a shard cannot remove its evidence."""
+    _project(repo)
+    mine, mine_blob = _lane_shard_with_blob(repo, "lane-mine-def456.jsonl", "mine")
+    other, other_blob = _lane_shard_with_blob(repo, "lane-other-abc123.jsonl", "other")
+    sha, note = EC.commit_shards(repo, "mine", only=frozenset({Path(mine).name}))
+    assert sha, note
+    files = _git(repo, "show", "--name-only", "--format=", "HEAD").splitlines()
+    assert files == [mine]
+    neutral = _git(repo, "show", "--name-only", "--format=", "HEAD^").splitlines()
+    assert neutral == [mine_blob]
+    assert other not in files and other not in neutral
+    assert other_blob not in files and other_blob not in neutral
+    assert EC.uncommitted_blobs(repo) == [other_blob]
+
+
+def test_reverting_one_lane_does_not_remove_a_shared_blob(repo):
+    """B-events-commit-sweeps-other-lanes-shards: jointly named evidence has no single owner."""
+    _project(repo)
+    mine, shared_blob = _lane_shard_with_blob(repo, "lane-mine-def456.jsonl", "shared")
+    other, other_blob = _lane_shard_with_blob(repo, "lane-other-abc123.jsonl", "shared")
+    assert shared_blob == other_blob
+
+    first, note = EC.commit_shards(repo, "mine", only=frozenset({Path(mine).name}))
+    assert first, note
+    second, second_note = EC.commit_shards(repo, "other", only=frozenset({Path(other).name}))
+    assert second, second_note
+    assert _git(repo, "ls-files", "--", shared_blob) == shared_blob
+
+    _git(repo, "revert", "--no-edit", first)
+    assert (repo / shared_blob).is_file()
+    assert _git(repo, "ls-files", "--", shared_blob) == shared_blob
+    assert shared_blob not in EC.uncommitted_blobs(repo)
+
+
+def test_a_crashed_lanes_shard_is_listed_by_doctor_and_recoverable(repo):
+    """B-events-commit-sweeps-other-lanes-shards: a lane that died without a door leaves its
+    shard uncommitted under the own scope; `doctor` names its owner and the exact recovery
+    command, and that command commits it (nothing is lost)."""
+    from ddflow.api import knowledge as K
+    from ddflow.api.reporting import health
+
+    _project(repo)
+    other = _other_lane_shard(repo)
+    K.session_end(repo, "s1")
+    notes = health._loose_shards(repo)
+    assert len(notes) == 1 and "lane-other-abc123" in notes[0]
+    assert "git add .ddflow/events" in notes[0]
+    _git(repo, "add", ".ddflow/events")
+    _git(repo, "commit", "-qm", "events", "--", ".ddflow/events")
+    assert EC.uncommitted_shards(repo) == []
+    assert other in _git(repo, "show", "--name-only", "--format=", "HEAD").splitlines()

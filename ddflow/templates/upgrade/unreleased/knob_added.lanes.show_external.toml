@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.show_external"
+new = "true"
+why = "User-run agent sessions are visible as read-only external rows in ddflow lanes (HYB-co-visibility)."
+impact = "additive"

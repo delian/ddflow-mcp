@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/lanes/external.py:_DEPTH" = 'a bound on the parent chain walked, so a corrupt process table can never loop it (r-bounded-everything); not a workload setting'

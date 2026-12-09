@@ -130,7 +130,13 @@ def _unavailable(
     suspects: tuple[str, ...] = (),
     evidence: Mapping[str, Any] | None = None,
 ) -> Verdict:
-    """A run that could not tell: every covered merge stays awaiting, nobody is blamed or cleared."""
+    """A run that could not tell: every covered merge stays awaiting, nobody is blamed or cleared.
+    The reason the run itself gave (``evidence['reason']``: a temp folder over its cap, a scratch
+    tree that could not be made, ...) is part of ``why``, so a log or event never says only that
+    it was unavailable."""
+    reason = str((evidence or {}).get("reason") or "").strip()
+    if reason and reason not in why:
+        why = f"{why}: {reason}"
     return Verdict(UNAVAILABLE, items, why=why, suspects=suspects, evidence=evidence)
 
 

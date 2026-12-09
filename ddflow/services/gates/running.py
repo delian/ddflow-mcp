@@ -160,6 +160,16 @@ def live_runs(repo: Path, item: str) -> list[Marker]:
     return out
 
 
+def in_flight(repo: Path, item: str, now: float) -> bool:
+    """``item`` has a live registered run still WITHIN its expected duration: work in flight,
+    so a lane waiting on it is neither idle nor stalled. A live run past its expected duration,
+    or one that recorded none (``expected_s`` 0), is not in flight: the one rule the health
+    judge and the lane supervisor's silence bound share."""
+    return any(
+        m.expected_s > 0 and now - clock.epoch(m.at) < m.expected_s for m in live_runs(repo, item)
+    )
+
+
 def _is_live(m: Marker) -> bool:
     now = proc_start(m.pid) if m.pid_start else ""
     return alive(m.pid) and not (m.pid_start and now and now != m.pid_start)

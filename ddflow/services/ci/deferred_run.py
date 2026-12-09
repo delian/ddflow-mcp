@@ -19,8 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ...adapters import fsio, proc
 from ...adapters.fsio import LockTimeout, atomic_write, file_lock
-from ...adapters.proc import current_pid
 from .. import deferred as D
 from .. import jobs
 from .. import suitelock as SL
@@ -196,7 +196,7 @@ def read_claim(path: Path) -> dict[str, Any] | None:
     it exists but cannot be read (a transient error, damage): then nothing is known, and a tick
     must not take the claim over."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(fsio.read_text(path, encoding="utf-8"))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError):
@@ -209,7 +209,7 @@ def _stale_marker(marker: Path, now: float, deadline_s: float) -> bool:
     trusted) that its claim would have expired: a damaged marker then does not lock the run out
     for good."""
     try:
-        return abs(now - marker.stat().st_mtime) >= deadline_s  # a time ahead of ours is as old
+        return abs(now - fsio.stat_mtime(marker)) >= deadline_s  # a time ahead of ours is as old
     except OSError:
         return False
 
@@ -232,11 +232,11 @@ def claim_live(claim: Mapping[str, Any], *, now: float, deadline_s: float) -> bo
     if at > now + deadline_s:  # from the future
         return False
     if claim.get("host", jobs.host()) == jobs.host():
-        if not (isinstance(pid, int) and not isinstance(pid, bool) and jobs.alive(pid)):
+        if not (isinstance(pid, int) and not isinstance(pid, bool) and proc.alive(pid)):
             return False
         start = claim.get("start")
         if isinstance(start, str) and start:
-            return jobs.proc_start(pid) == start  # the same process, however long it has run
+            return proc.proc_start(pid) == start  # the same process, however long it has run
     return now - at < deadline_s
 
 
@@ -287,17 +287,48 @@ def start_if_due(
         held = held or {}
         if claim_live(held, now=now, deadline_s=_deadline_s(cfg)):
             return f"running (pid {held.get('pid')} on {held.get('host', 'this host')})"
-        atomic_write(marker, json.dumps({"pid": current_pid(), "host": jobs.host(), "at": now}))
+        atomic_write(
+            marker, json.dumps({"pid": proc.current_pid(), "host": jobs.host(), "at": now})
+        )
         try:
             pid = (spawn or jobs.launch)(shlex.join(argv), Path(repo), marker.with_name(RUN_LOG))
         except (OSError, RuntimeError):
-            marker.unlink(missing_ok=True)
+            fsio.unlink(marker, missing_ok=True)
             raise
         atomic_write(
             marker,
-            json.dumps({"pid": pid, "host": jobs.host(), "at": now, "start": jobs.proc_start(pid)}),
+            json.dumps({"pid": pid, "host": jobs.host(), "at": now, "start": proc.proc_start(pid)}),
         )
+
     return f"started (pid {pid}): {why}"
+
+
+def retry_overdue(
+    repo: Path,
+    cfg: Any,
+    *,
+    now: float,
+    spawn: Callable[..., int] | None = None,
+) -> str:
+    """Start the retry of a deferred run that ended unavailable, once its backoff is over, when a
+    request has waited past ``[ci].full_suite_max_wait_s``; "" when nothing is overdue. It rides
+    the lazy tick outside the tick's own stage budget (an earlier stage that spends the budget
+    must not starve the one run everything waits for). Bounded: the claim marker (one run per
+    checkout), the unavailable backoff and the claim's own time (a run that died before it could
+    note anything is not restarted inside the backoff either) all stand in front of a start. The
+    run itself still takes the suite lock and the host-load admission like any other."""
+    wait = float(cfg.ci.full_suite_max_wait_s)
+    interval = float(cfg.ci.full_suite_interval_s)
+    if wait <= 0 or interval <= 0:
+        return ""
+    reqs = store_for(repo).requests()
+    if not reqs or now - min(r.at for r in reqs) < wait:
+        return ""
+    claim = read_claim(Path(repo) / ".ddflow" / "local" / RUN_MARKER) or {}
+    at = claim.get("at")
+    if isinstance(at, int | float) and 0 <= now - at < interval * D.RETRY_SHARE:
+        return ""  # the last start is inside the backoff: it ended (or is running) there
+    return start_if_due(repo, cfg, now=now, idle=suite_idle(cfg), spawn=spawn)
 
 
 def tick_after_merge(

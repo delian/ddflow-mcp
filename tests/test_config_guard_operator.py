@@ -90,6 +90,34 @@ def test_an_mcp_call_is_refused_without_any_agent_name(proj):
     assert _pipeline(proj) is None
 
 
+def test_an_mcp_agent_can_request_and_spend_a_config_approval(proj):
+    """B949092ce11: MCP-only agents have the same approval route as CLI agents."""
+
+    def spend(approval):
+        return mcp.Server(proj, agent="bot", called_from=proj).handle(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "ddflow_configure",
+                    "arguments": {"set": KEY, "value": LOOSE, "approval": approval},
+                },
+            }
+        )
+
+    reply = spend("request")
+    assert "result" in reply, reply
+    assert reply["result"]["_meta"]["exit"] == REFUSED, reply
+    ask_id = re.search(r"approval (Q[0-9a-f]+)", str(reply))[1]
+    assert _pipeline(proj) is None
+
+    _answer(proj, ask_id)
+    reply = spend(ask_id)
+    assert reply["result"]["_meta"]["exit"] == OK, reply
+    assert _pipeline(proj) == LOOSE
+
+
 def test_an_agent_spending_the_operators_answer_may_loosen_once(proj):
     ask_id = _request(proj)
     code, _o, err = _spend(proj, ask_id)

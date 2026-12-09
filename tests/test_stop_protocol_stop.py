@@ -433,7 +433,11 @@ def test_stop_commits_the_event_log(repo):
     tree = _claimed(repo)
     (tree / "a.py").write_text("x = 2\n")
     assert _stop(repo)[0] == 0
-    assert _git(repo, "status", "--porcelain", "--", ".ddflow/events") == ""
+    # `[log].commit_events_scope = own`: the stopping lane's own shard is committed; another
+    # lane's shard stays on disk for that lane's door (0bf7320afc).
+    mine = f".ddflow/events/{AGENT}.jsonl"
+    assert _git(repo, "ls-files", "--", mine) != "", "the lane's shard was never committed"
+    assert _git(repo, "status", "--porcelain", "--", mine) == ""
 
 
 # -- over MCP --------------------------------------------------------------------------

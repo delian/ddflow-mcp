@@ -492,6 +492,10 @@ NOT_A_REFUSAL: dict[str, str] = {
     "ddflow/services/export/select.py:brief_line": "an operator-facing brief line: the operator is its reader",
     "ddflow/surfaces/commands/knowledge.py:_session_text": "refuses to read prose from a tty, not an act",
     "ddflow/services/help.py:<module>": "help text about the CLI as a surface",
+    "ddflow/api/review_status.py:status": (
+        "read-only: the nothing-to-show message says a foreground review streams to its own "
+        "terminal; no act is refused"
+    ),
 }
 
 BY_VERB = {s.verb: s for s in SITES}

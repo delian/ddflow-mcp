@@ -63,12 +63,24 @@ def _knob(name: str, default: float) -> float:
 LOAD_AGENTS = int(_knob("DDFLOW_LOAD_AGENTS", 12))
 #: Calls each agent makes.
 LOAD_CALLS = int(_knob("DDFLOW_LOAD_CALLS", 15))
+#: Ceiling on the mean write latency through the full MCP surface. Generous on purpose (B0597db14d3):
+#: the 12 spawned agents oversubscribe the cores, and on a host at load ~100 a 2 s ceiling failed a
+#: run that passed whole. A wedged lock is caught by LOAD_TIMEOUT_S; this only bounds slowness, and stays below it
+#: (budget x calls < timeout) so a slow-but-live worker reaches the latency assertion first.
+_DEFAULT_WRITE_BUDGET_S = 10.0
+WRITE_LATENCY_BUDGET_S = _knob("DDFLOW_WRITE_LATENCY_BUDGET_S", _DEFAULT_WRITE_BUDGET_S)
+#: Waves `_pool_map` runs the agents in: its pool holds at most twice the cores at once.
+POOL_WAVES = -(-LOAD_AGENTS // min(LOAD_AGENTS, (os.cpu_count() or 4) * 2))
 #: Whole-run ceiling. This is the DEADLOCK detector, not a performance assertion: a
 #: wedged `flock` does not fail, it hangs, and a hang with no bound reads as a stuck CI
-#: job rather than as a bug.
-LOAD_TIMEOUT_S = _knob("DDFLOW_LOAD_TIMEOUT_S", 240.0)
-#: Ceiling on the mean write latency through the full MCP surface.
-WRITE_LATENCY_BUDGET_S = _knob("DDFLOW_WRITE_LATENCY_BUDGET_S", 2.0)
+#: job rather than as a bug. Never below what the write budget allows every wave (plus margin),
+#: so a slow-but-live run reaches the latency assertion instead of being called a deadlock.
+LOAD_TIMEOUT_S = _knob(
+    "DDFLOW_LOAD_TIMEOUT_S", max(240.0, 1.5 * POOL_WAVES * LOAD_CALLS * WRITE_LATENCY_BUDGET_S + 60)
+)
+#: Rounds of reads timed on each side of the growth test; the best one is compared (see `_best_of`).
+_DEFAULT_READ_ROUNDS = 3
+READ_ROUNDS = int(_knob("DDFLOW_READ_ROUNDS", _DEFAULT_READ_ROUNDS))
 #: How much slower a read may get when the log grows by `GROWTH_FACTOR`. Folding is
 #: O(events), so some growth is EXPECTED and the test asserts it stays roughly linear
 #: rather than pretending it is flat. Superlinear here means an accidental O(n^2).
@@ -401,7 +413,17 @@ def test_a_read_modify_write_loop_under_contention_loses_nothing(repo):
 # -- 3. and it has to stay fast as the log grows ---------------------------------------
 
 
+def _best_of(measure, rounds: int) -> float:
+    """The fastest of ``rounds`` measurements: a scheduler stall on a loaded host only ever makes
+    one round slower, so the minimum is the cost of the read itself (B0597db14d3)."""
+    return min(measure() for _ in range(max(1, rounds)))
+
+
 def _time_read(repo: Path, n: int = 5) -> float:
+    return _best_of(lambda: _time_read_once(repo, n), READ_ROUNDS)
+
+
+def _time_read_once(repo: Path, n: int) -> float:
     from ddflow.surfaces.mcp import Server
 
     srv = Server(repo)
@@ -415,6 +437,35 @@ def _time_read(repo: Path, n: int = 5) -> float:
     for _ in range(n):
         srv.handle(dict(msg))
     return (time.monotonic() - t0) / n
+
+
+def test_the_write_budget_is_reachable_before_the_deadlock_timeout():
+    """B0597db14d3: a worker whose mean write sits within the budget must finish its calls inside
+    the whole-pool timeout, or the run is misreported as a deadlock before the budget is judged."""
+    assert WRITE_LATENCY_BUDGET_S * LOAD_CALLS * POOL_WAVES < LOAD_TIMEOUT_S
+    assert _DEFAULT_WRITE_BUDGET_S >= 5.0, "the 2 s default failed whole runs on a loaded host"
+
+
+def test_the_growth_test_times_reads_through_the_best_of_wiring(monkeypatch):
+    """B0597db14d3: `_time_read` (what the growth test calls) must go through `_best_of` over
+    READ_ROUNDS rounds, not take the single noisy mean it used to."""
+    rounds = iter([5.0, 4.0, 3.0, 1.0, 9.0])
+    monkeypatch.setattr(sys.modules[__name__], "_time_read_once", lambda repo, n: next(rounds))
+    monkeypatch.setattr(sys.modules[__name__], "READ_ROUNDS", 4)
+    assert _time_read(None) == 1.0, "the fourth (last asked) round is the best: READ_ROUNDS is read"
+    assert next(rounds) == 9.0, "and exactly READ_ROUNDS rounds were timed"
+
+
+def test_the_default_times_more_than_one_round_of_reads():
+    """B0597db14d3: one round is the single noisy mean that made the growth test flaky."""
+    assert _DEFAULT_READ_ROUNDS >= 2
+
+
+def test_the_read_timer_reports_the_best_round_not_one_noisy_one():
+    """B0597db14d3: one stalled round must not fail the growth test."""
+    rounds = iter([5.0, 1.0, 3.0])
+    assert _best_of(lambda: next(rounds), 3) == 1.0
+    assert _best_of(lambda: 2.0, 0) == 2.0, "at least one round always runs"
 
 
 def test_read_latency_grows_no_worse_than_linearly_with_the_log(repo):
