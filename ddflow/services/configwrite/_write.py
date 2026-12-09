@@ -21,7 +21,6 @@ from ..approvals import config_guard as AG
 from ..identity import agent_marker
 from ._edits import (
     DEFAULT_GUARDS,
-    AppendText,
     Block,
     Edit,
     EditResult,
@@ -43,6 +42,7 @@ from ._problems import (
     _appended_keys,
     _gate_table_problems,
     _guarded_human_gates,
+    _guarded_values,
     _human_cleared,
     _new_range_problems,
     _parsed,
@@ -95,67 +95,6 @@ def _human_refusal(verb: str, blocked: list[str]) -> str:
     )
 
 
-APPROVAL_SENSITIVE_KEYS = frozenset(
-    {
-        "approvals.policy",
-        "approvals.policy_max_uses",
-        "approvals.policy_pin_recipes",
-        "approvals.policy_unavailable_runs",
-        "approvals.auto_approve_after_retries",
-        "approvals.standing_window_s",
-        "approvals.standing_verbs",
-    }
-)
-
-
-def _edited_keys(edit: Edit) -> set[str]:
-    """The dotted `section.key` names a set or an append writes (`[gate.*]` is judged apart)."""
-    if isinstance(edit, SetPairs):
-        return {".".join(_key_parts(key)) for key, _value in edit.pairs}
-    if not isinstance(edit, AppendText):
-        return set()
-    return {
-        f"{section}.{key}"
-        for section, values in tomllib.loads(edit.text).items()
-        if section != "gate" and isinstance(values, dict)
-        for key in values
-    }
-
-
-def _gate_command_keys(edit: Edit, keys: set[str]) -> list[str]:
-    """The `gate.<id>.command` keys this edit writes."""
-    if isinstance(edit, SetPairs):
-        return [key for key in keys if key.startswith("gate.") and key.endswith(".command")]
-    return [
-        f"gate.{gate_id}.command"
-        for gate_id, values in (tomllib.loads(edit.text).get("gate") or {}).items()
-        if isinstance(values, dict) and "command" in values
-    ]
-
-
-def _agent_config_refusal(edit: Edit) -> str:
-    """Why an AGENT's unapproved edit needs a person, or "". The caller has asked
-    `agent_marker` whether this is an agent's write."""
-    keys = _edited_keys(edit)
-    if keys & APPROVAL_SENSITIVE_KEYS:
-        sensitive = ", ".join(sorted(keys & APPROVAL_SENSITIVE_KEYS))
-        return KeyRefused(
-            f"refusing agent config edit of {sensitive}: standing approval settings need a "
-            "person's approval; re-run with `--approval request`, then spend the answered ID."
-        )
-    if gate_keys := _gate_command_keys(edit, keys):
-        return KeyRefused(
-            f"refusing agent gate command edit of {', '.join(sorted(gate_keys))}: "
-            "gate commands need a person's approval."
-        )
-    if "hooks.forbidden_commands" in keys:
-        return KeyRefused(
-            "refusing agent edit of hooks.forbidden_commands: weakening the command guard "
-            "needs a person's approval."
-        )
-    return ""
-
-
 def _text_refusal(text: str) -> str:
     """Why TOML text to append is refused before anything is read, or ""."""
     try:
@@ -170,17 +109,17 @@ def _text_refusal(text: str) -> str:
     return ""
 
 
-def _schema_problem(edit: Edit, text: str, path: Path) -> str:
+def _schema_problem(edit: Edit, text: str, path: Path, *, layer: str = "file") -> str:
     """Why the RESULT is not a loadable config (`Config.check`, strict for what the edit
     writes), or "". A `KeyRefused` for a known knob with a value it cannot take."""
     said = "that edit" if isinstance(edit, SetPairs) else "appending this"
     try:
         result = tomllib.loads(text)
         if isinstance(edit, SetPairs):
-            Config.check(result, written=_written_keys(edit.pairs))
+            Config.check(result, written=_written_keys(edit.pairs), layer=layer)
         else:
             data = tomllib.loads(edit.text)
-            Config.check(result, written=_appended_keys(data))
+            Config.check(result, written=_appended_keys(data), layer=layer)
             _check_reviewer_fields(data, path)
     except InvalidValue as exc:  # a known knob, a value it cannot take: refused
         return KeyRefused(f"{said} would break the config: {exc}")
@@ -254,7 +193,14 @@ def _workflow_refusal(repo: Path, before: set[str], text: str, layer: str) -> st
 
 
 def _result_problem(
-    repo: Path, edit: Edit, layer: str, path: Path, prev: str, text: str, guards: Guards
+    repo: Path,
+    edit: Edit,
+    layer: str,
+    path: Path,
+    prev: str,
+    text: str,
+    guards: Guards,
+    operator: bool,
 ) -> str:
     """Why the composed ``text`` may not replace ``prev`` in ``path``, or "".
 
@@ -274,13 +220,20 @@ def _result_problem(
         return ""
     local = layer == "local"
     before = _workflow_problems(repo, prev, local=local) if guards.workflow else set()
-    if problem := _schema_problem(edit, text, path):
+    if problem := _schema_problem(edit, text, path, layer=layer):
         return problem
     if new_range := _new_range_problems(repo, prev, text, local):
         return KeyRefused(_range_refusal(new_range))
     return (
         _gate_problem(prev, text)
-        or KeyRefused(AG.problem(_parsed(prev), _parsed(text)))
+        or KeyRefused(
+            AG.problem(
+                _parsed(prev),
+                _parsed(text),
+                effective=_guarded_values(repo, prev, text, local),
+                operator=operator,
+            )
+        )
         or _human_removed(repo, edit, prev, text, layer)
         or (_workflow_refusal(repo, before, text, layer) if guards.workflow else "")
     )
@@ -317,10 +270,8 @@ def apply_edit(
     refusal = _key_refusal(edit.pairs) if isinstance(edit, SetPairs) else _text_refusal(edit.text)
     if refusal:
         return EditResult(refusal)
-    if person is False and agent_marker(agent) and not approved:
-        refusal = _agent_config_refusal(edit)
-        if refusal:
-            return EditResult(refusal)
+    # The operator's write: their own shell, or an agent spending their approval.
+    operator = person or approved or not agent_marker(agent)
     own = edit.own if isinstance(edit, Block) and layer == "local" and edit.own else "config.toml"
     path = TC.layer_path(repo, layer, own)
     if layer == "local":
@@ -335,7 +286,7 @@ def apply_edit(
         if refused := format_problem(prev, path):
             return EditResult(refused, prev)
         text, failure = _compose(prev, edit)
-        failure = failure or _result_problem(repo, edit, layer, path, prev, text, guards)
+        failure = failure or _result_problem(repo, edit, layer, path, prev, text, guards, operator)
         if failure:
             return EditResult(failure, text)
         if not dry_run:

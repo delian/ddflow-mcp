@@ -1,0 +1,5 @@
+[[change]]
+kind = "event_kind_added"
+key = "lane.foreign_id"
+why = "Records a handle another system gave a lane, with the backend that owns it."
+impact = "additive"

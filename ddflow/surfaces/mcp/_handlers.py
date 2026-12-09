@@ -26,7 +26,6 @@ from .. import mcp_protocol as protocol
 from .. import mcp_tasks as _TASKS
 from .. import mcp_upgrade as _upgrade
 from .. import registry as _REGISTRY
-from ..mcp_heartbeat import heartbeat
 from ..mcp_protocol import err as _err
 from ..mcp_protocol import ok as _ok
 from ..tools import TOOLS
@@ -39,12 +38,10 @@ from ._core import (
     _FIRST_CALL_TRIES,
     _STALE_CHECK_EVERY_S,
     ALLOW_OLDER,
-    OFFLOADED,
     RESOURCE_BY_URI,
     RESOURCES,
     _default_agent,
     _modern_identify_note,
-    _progress_token,
     _surf,
 )
 from ._instructions import _obligation_footer
@@ -363,7 +360,8 @@ class _Handlers:
                 return _ok(mid, stale)
             return _ok(mid, _text(str(exc), meta={"exit": REFUSED}))
         if declared_exit(exc) is None and isinstance(exc, (KeyError, TypeError, ValueError)):
-            return _ok(mid, _codeskew.append_note(_text(f"bad arguments: {exc}", error=True)))
+            bad = _text(f"bad arguments: {exc}", error=True)
+            return _ok(mid, _codeskew.append_note(bad, name, args))
         if code is None:
             if (stale := _codeskew.refusal(name, args, exc)) is not None:
                 return _ok(mid, stale)  # a stale server's mixed modules, not an internal error
@@ -372,26 +370,32 @@ class _Handlers:
         body = f"{type(exc).__name__}: {exc}"  # as the CLI prints it
         return _ok(mid, _text(body, error=failed, meta={"exit": code}))
 
+    def _fresh(self, call: _Call) -> dict[str, Any] | None:
+        """A write a stale server hands to a fresh process (`mcp_codeskew.fresh_write`), as
+        the identity and from the tree this server would have used; None to run it here."""
+        where = self.repo
+        if call.name == "ddflow_claim" and not self._someone_else(call.per_call):
+            where = self.called_from or self.repo
+        who = call.agent or _default_agent(self.repo)[0]
+        return _codeskew.fresh_write(
+            self, call.name, call.args, who, where=where, allow_older=call.allow_older
+        )
+
     def _call_api(self, mid: Any, call: _Call) -> dict[str, Any]:
         """Run a tool's typed `api` and shape its reply, footers last."""
         name, spec, args, agent = call.name, call.spec, call.args, call.agent
-        if fresh := _codeskew.fresh_gate_decision(self, name, args, agent):
+        if name in _codeskew.FRESH_WRITES and (fresh := self._fresh(call)):
             return _ok(mid, fresh)
         try:
             if call.allow_older is not None:
                 self._override_skew(call.allow_older, agent)
-            with heartbeat(
-                self.repo, name, self._progress(call.params) if name in OFFLOADED else None
-            ):
-                result = self._invoke(spec, args, agent, call.per_call, call.params)
-                if name == "ddflow_list":
-                    result = _finish_list_read(self.repo, result, args)
+            result = self._invoke(spec, args, agent, call.per_call, call.params)
+            if name == "ddflow_list":
+                result = _finish_list_read(self.repo, result, args)
         except Exception as exc:
             if (answer := self._failed(mid, call, exc)) is None:
                 raise  # a bug: the transport answers it as an internal error
             return answer
-        finally:
-            self._says.pop(_progress_token(call.params), None)
         # `text` may be a bool or a predicate on the arguments: `render`
         # returns a document with `--show` and a file list without it, and which
         # it is cannot be known until the call.

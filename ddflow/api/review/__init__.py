@@ -95,6 +95,7 @@ from .gate import (
     _say_selection,
     _terminated,
     _unknown_item,
+    review_gate_refusal,
     review_in_flight,
 )
 from .records import (
@@ -169,6 +170,7 @@ from .triaging import (
     reviewed_other_tree,
     triage,
 )
+from .triaging_batch import triage_batch
 
 __all__ = [
     "PROGRESS_EVERY_S",
@@ -296,6 +298,7 @@ __all__ = [
     "diff_for",
     "probe_problem",
     "review",
+    "review_gate_refusal",
     "review_in_flight",
     "reviewed_other_tree",
     "reviewer_block",
@@ -303,4 +306,5 @@ __all__ = [
     "reviewers_detect",
     "reviewers_list",
     "triage",
+    "triage_batch",
 ]

@@ -2,26 +2,43 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
+from ...adapters import git as GIT
 from ...config import csv_list
 from ...core import outcome as O
+from ...core.redact_errors import FAILED_MARKER
 from ...services import eventcommit as EC
 from ...services import handoff_pack as HP
 from ...services import inbox as IB
+from ...services import session_mail as SM
 from ...services import sessions as S
+from ...services.wake import sinks as WAKE
 from .._base import _load
 from ..schedule_tick import lazy as _schedule_tick
 from .self_assessment import auto_file
 
 
-def session_start(repo: Path, *, model: str = "", tool: str = "", agent: str = "") -> O.Outcome:
-
+def session_start(
+    repo: Path, *, model: str = "", tool: str = "", mailbox: bool = False, agent: str = ""
+) -> O.Outcome:
     log, cfg, _st = _load(repo, agent)
-    started = S.start(log, cfg, model=model, agent_tool=tool)
+    data = {"address": "", "mailbox_token": ""}
+    if mailbox:
+        try:
+            binding, token = SM.registration(log, cfg)
+        except SM.Refusal as exc:
+            return O.refused("session.started", str(exc))
+    else:
+        binding, token = None, ""
+    started = S.start(log, cfg, model=model, agent_tool=tool, mailbox=binding)
+    if mailbox:
+        data["address"] = SM.Directory(log, cfg, lanes=False).resolve(f"session:{started}").instance
+        data["mailbox_token"] = token
     _schedule_tick(repo, via="session_start", agent=agent)  # lazy, never raises
-    return O.ok("session.started", session=started)
+    return O.ok("session.started", session=started, **data)
 
 
 #: Why an empty session record is refused rather than written.
@@ -85,16 +102,73 @@ def session_note(
     return O.ok("session.note", session=sid, how=how, item=item or "")
 
 
-def session_message(
-    repo: Path, to: str, text: str, *, reason: str = "message", item: str = "", agent: str = ""
-) -> O.Outcome:
-    """Durably queue a message for ``to``'s next wait, watch, heartbeat or brief.
+def _notify_message(log, cfg, repo: Path, receipt: dict, fresh: bool) -> str:
+    if not fresh:
+        return "replayed"
+    if cfg.wake.sink != "command":
+        return "unsupported"
+    # The configured notifier sees only the verified route and receipt ID. The mailbox
+    # committed already. A notifier failure cannot roll back that acceptance.
+    try:
+        result = WAKE.wake(log, cfg, repo, receipt["recipient"], "message", receipt["id"])
+    except (OSError, ValueError):
+        return "failed"
+    return "accepted" if result.ok else "failed"
 
-    Queue acceptance is NOT delivery or acknowledgement: ``sent`` stays false until a
-    transport can prove delivery (this command has no such transport). The pending route
-    names the new portable fallback: the receiver's next brief drains the same inbox.
-    """
+
+def session_message(  # noqa: PLR0913 -- shared CLI/MCP message fields
+    repo: Path,
+    to: str,
+    text: str,
+    *,
+    reason: str = "message",
+    item: str = "",
+    agent: str = "",
+    as_address: str = "",
+    key: str = "",
+    ttl_s: float | None = None,
+    decision: str = "",
+    live: bool = False,
+    legacy_agent: bool = False,
+) -> O.Outcome:
+    """Queue a local instance or legacy agent message. Queue acceptance leaves it pending."""
     log, cfg, _st = _load(repo, agent)
+    if not legacy_agent and to.startswith(("session:", "lane:")):
+        try:
+            receipt, fresh = SM.queue(
+                log,
+                cfg,
+                to,
+                text,
+                actor=as_address,
+                reason=reason or "message",
+                item=item,
+                decision=decision,
+                key=key,
+                ttl_s=ttl_s,
+            )
+        except SM.Refusal as exc:
+            return O.refused("session.message", str(exc), to=to, status="refused")
+        if receipt["status"] == "refused":
+            return O.refused("session.message", receipt["reason"], to=to, receipt=receipt)
+        notice = _notify_message(log, cfg, repo, receipt, fresh) if live else ""
+        return O.ok(
+            "session.message",
+            to=to,
+            sent=False,
+            pending=receipt["status"] == "queued",
+            route="session_inbox",
+            wake=reason or "message",
+            id=receipt["id"],
+            receipt=receipt,
+            live=notice,
+        )
+    if as_address or key or ttl_s is not None or decision or live:
+        return O.refused(
+            "session.message",
+            "instance messaging options require a session: or lane: address",
+            to=to,
+        )
     msg, why = IB.send(
         repo,
         to,
@@ -133,14 +207,53 @@ def session_message(
     return O.ok("session.message", to=to, wake=msg.reason, id=msg.id, **pending)
 
 
-def session_inbox(repo: Path, *, agent: str = "") -> O.Outcome:
-    """The lane's retained delivered messages, fenced as untrusted data, oldest first. The
-    read verb of bug B-inbox-message-gone-after-heartbeat: wait, watch, heartbeat or brief
-    delivers and retains a message (`[lease].inbox_retain_s`), and this re-reads it after
-    truncated output lost the text."""
+def session_inbox(
+    repo: Path,
+    *,
+    agent: str = "",
+    as_address: str = "",
+    receipt_id: str = "",
+    ack: bool = False,
+) -> O.Outcome:
+    """Pick up local mail, or address a receipt without picking up other messages."""
+    if receipt_id or ack:
+        if not receipt_id:
+            return O.refused("session.inbox", "acknowledgement requires a receipt ID")
+        out = _receipt_outcome(repo, receipt_id, agent=agent, as_address=as_address, ack=ack)
+        out.data.update(messages=[], count=0, addresses=[])
+        return out
     log, cfg, _st = _load(repo, agent)
-    msgs = IB.delivered(repo, cfg.agent.id or log.agent_id, retain_s=cfg.lease.inbox_retain_s)
-    return O.ok("session.inbox", messages=IB.view(msgs), count=len(msgs))
+    try:
+        addressed, addresses = SM.inbox(log, cfg, actor=as_address)
+    except SM.Refusal as exc:
+        return O.refused("session.inbox", str(exc))
+    legacy = (
+        []
+        if as_address
+        else IB.view(IB.delivered(repo, log.agent_id, retain_s=cfg.lease.inbox_retain_s))
+    )
+    messages = [*legacy, *addressed]
+    return O.ok(
+        "session.inbox",
+        messages=messages,
+        count=len(messages),
+        addresses=addresses,
+        id="",
+        receipt=None,
+    )
+
+
+def _receipt_outcome(
+    repo: Path, id: str, *, as_address: str = "", agent: str = "", ack: bool = False
+) -> O.Outcome:
+    """Look up a receipt, or acknowledge it as the exact current recipient."""
+    log, cfg, _st = _load(repo, agent)
+    key = "session.ack" if ack else "session.receipt"
+    try:
+        receipt = SM.receipt(log, cfg, id, actor=as_address, ack=ack)
+    except SM.Refusal as exc:
+        return O.refused(key, str(exc), id=id, receipt=None)
+    return O.ok(key, id=id, receipt=receipt)
 
 
 def session_adopt_orphans(repo: Path, *, agent: str = "") -> O.Outcome:
@@ -150,10 +263,202 @@ def session_adopt_orphans(repo: Path, *, agent: str = "") -> O.Outcome:
     return O.ok("session.adopted", adopted=S.adopt_orphans(log))
 
 
+def _event_shards(log, event_id: str) -> list[Path]:
+    found: list[Path] = []
+    for shard in log.shards():
+        lines = shard.read_text(encoding="utf-8").splitlines()
+        for raw in lines:
+            try:
+                if json.loads(raw).get("id") == event_id:
+                    found.append(shard)
+                    break
+            except (ValueError, TypeError, AttributeError):
+                continue
+    return found
+
+
+def _has_event_id(text: str, event_id: str) -> bool:
+    for raw in text.splitlines():
+        try:
+            if json.loads(raw).get("id") == event_id:
+                return True
+        except (ValueError, TypeError, AttributeError):
+            continue
+    return False
+
+
+def _head_commit_state(toplevel: Path, rel: str, event_id: str) -> str:
+    head = GIT.run(toplevel, "rev-parse", "--verify", "HEAD")
+    if not head.ok:
+        err = (head.err or "").lower()
+        return (
+            "uncommitted"
+            if ("needed a single revision" in err or "unknown revision" in err)
+            else "unknown"
+        )
+    res = GIT.run(toplevel, "show", f"HEAD:{rel}")
+    if res.ok:
+        return "committed" if _has_event_id(res.text(), event_id) else "uncommitted"
+    err = (res.err or "").lower()
+    return "uncommitted" if ("does not exist" in err or "not in 'head'" in err) else "unknown"
+
+
+def _index_commit_state(toplevel: Path, rel: str, event_id: str) -> str:
+    ls = GIT.run(toplevel, "ls-files", "--error-unmatch", rel)
+    if not ls.ok:
+        err = (ls.err or "").lower()
+        return "uncommitted" if "did not match any file" in err else "unknown"
+    idx = GIT.run(toplevel, "show", f":{rel}")
+    if not idx.ok:
+        return "unknown"
+    return "staged" if _has_event_id(idx.text(), event_id) else "uncommitted"
+
+
+def _history_commit_state(toplevel: Path, rel: str, event_id: str) -> str:
+    hist = GIT.run(toplevel, "log", "-n", "1", "--all", "-S", event_id, "--format=%H", "--", rel)
+    if hist.ok:
+        return "committed" if hist.text().strip() else "uncommitted"
+    err = (hist.err or "").lower()
+    if "does not have any commits yet" in err or "bad default revision" in err:
+        return "uncommitted"
+    return "unknown"
+
+
+def _commit_state(root: Path, shard: Path, event_id: str, *, with_history: bool = True) -> str:
+    """Return 'committed', 'staged', 'uncommitted', or 'unknown' (fail-closed)."""
+    top = GIT.run(root, "rev-parse", "--show-toplevel")
+    if not top.ok:
+        err = (top.err or "").lower()
+        return "uncommitted" if "not a git repository" in err else "unknown"
+    toplevel = Path(top.text().strip())
+    try:
+        rel = shard.resolve().relative_to(toplevel.resolve()).as_posix()
+    except ValueError:
+        return "unknown"
+    if with_history:
+        hist_state = _history_commit_state(toplevel, rel, event_id)
+        if hist_state != "uncommitted":
+            return hist_state
+    head_state = _head_commit_state(toplevel, rel, event_id)
+    if head_state != "uncommitted":
+        return head_state
+    return _index_commit_state(toplevel, rel, event_id)
+
+
+def _check_uncommitted_shards(
+    root: Path, shards: list[Path], event_id: str, *, with_history: bool
+) -> O.Outcome | None:
+    for shard in shards:
+        state = _commit_state(root, shard, event_id, with_history=with_history)
+        if state == "committed":
+            return O.refused(
+                "session.redacted",
+                f"event {event_id!r} is already committed to git history; redacting the "
+                "working copy will not remove it from git history (a person must scrub "
+                "history and rotate any secret)",
+                id=event_id,
+            )
+        if state == "staged":
+            return O.refused(
+                "session.redacted",
+                f"event {event_id!r} is staged in the git index; unstage the shard before "
+                "redacting so git commit cannot record the unredacted copy",
+                id=event_id,
+            )
+        if state != "uncommitted":
+            return O.failed(
+                "session.redacted",
+                f"cannot determine whether event {event_id!r} is committed to git history",
+                id=event_id,
+            )
+    return None
+
+
+def session_redact(
+    repo: Path,
+    event_id: str,
+    *,
+    field: str = "text",
+    reason: str = "",
+    agent: str = "",
+) -> O.Outcome:
+    """Redact one free-text field of an uncommitted event in place, keeping log validity."""
+
+    log, _cfg, _st = _load(repo, agent)
+    # Run the expensive git history probe outside the append lock, then re-verify index/HEAD under it.
+    try:
+        pre_shards = _event_shards(log, event_id)
+    except OSError as exc:
+        return O.failed(
+            "session.redacted", f"cannot verify shard history for {event_id!r}: {exc}", id=event_id
+        )
+    if pre_shards:
+        refusal = _check_uncommitted_shards(log.root, pre_shards, event_id, with_history=True)
+        if refusal is not None:
+            return refusal
+    with log.transaction():
+        ev = log._find_event(event_id)
+        if ev is None:
+            return O.failed("session.redacted", f"no event {event_id!r}", id=event_id)
+        if field not in ev.data:
+            return O.failed(
+                "session.redacted", f"no field {field!r} in event {event_id!r}", id=event_id
+            )
+        try:
+            shards = _event_shards(log, event_id)
+        except OSError as exc:
+            return O.failed(
+                "session.redacted",
+                f"cannot verify shard history for {event_id!r}: {exc}",
+                id=event_id,
+            )
+        if not shards:
+            return O.failed(
+                "session.redacted", f"no shard found for event {event_id!r}", id=event_id
+            )
+        refusal = _check_uncommitted_shards(log.root, shards, event_id, with_history=False)
+        if refusal is not None:
+            return refusal
+        redacted = None
+        for _ in range(len(shards)):
+            if log._find_event(event_id) is None:
+                break
+            _original, redacted = log.redact_event_text(event_id, field, FAILED_MARKER)
+        assert redacted is not None
+        refusal = _check_uncommitted_shards(log.root, shards, event_id, with_history=False)
+        if refusal is not None:
+            note_subject = ev.subject if ev.kind.startswith("session.") else ""
+            why = reason.strip() or "manual redaction"
+            log.append(
+                "session.note",
+                note_subject,
+                {"text": f"redacted event {redacted.id} ({field}): {why}", "item": ""},
+            )
+            return O.Outcome(
+                refusal.kind,
+                {**refusal.data, "redacted_id": redacted.id},
+                exit=refusal.exit,
+                reason=f"{refusal.reason} (working copy updated to {redacted.id})",
+            )
+        note_subject = ev.subject if ev.kind.startswith("session.") else ""
+        why = reason.strip() or "manual redaction"
+        log.append(
+            "session.note",
+            note_subject,
+            {"text": f"redacted event {redacted.id} ({field}): {why}", "item": ""},
+        )
+    return O.ok("session.redacted", id=redacted.id, original_id=event_id, field=field)
+
+
 def session_end(repo: Path, session: str, *, summary: str = "", agent: str = "") -> O.Outcome:
 
     log, cfg, _st = _load(repo, agent)
-    S.end(log, session, summary=summary)
+    try:
+        with log.decide_then_append(lambda: SM.Directory(log, cfg, lanes=False)) as directory:
+            directory.check_close(session)
+            S.end(log, session, summary=summary)
+    except SM.Refusal as exc:
+        return O.refused("session.ended", str(exc), session=session)
     assessed = auto_file(repo, text=summary, trigger="session_end", agent=agent)
     return O.ok(
         "session.ended",

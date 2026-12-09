@@ -1,19 +1,44 @@
 """Result-based guards for security-relevant config changes.
 
-The typed-chat opt-in is person-only. The same result comparison now protects settings whose
-loosening needs the operator: weakening gate/workflow coverage, lease enforcement, harness
-approval acceptance, operator-token enforcement or hook-command exemptions. Tightening stays
-free; an unknown direction is refused. The guard reads no identity, so an alternate spelling or
-edit route cannot bypass it."""
+The typed-chat opt-in is written by no tool. The same result comparison protects settings
+whose loosening needs the operator: weakening gate/workflow coverage, lease enforcement,
+harness approval acceptance, operator-token enforcement, hook-command exemptions or what a merge
+does on a red working branch (hold, then promiscuous, then warn, then allow)
+(D-config-guard-answers-2026-11-30). Tightening stays free; an unknown direction counts as
+loosening. The direction is judged on the values in force, so a key the file did not hold is
+not unknown. The writer says whether this write is the operator's -- their own shell, or an
+approval they answered (D-config-guard-operator-loosens-2026-12-01); this module reads no
+identity."""
 
 from __future__ import annotations
 
 from typing import Any
 
+from ...config import RENAMED
+
 ON = "accept_chat_for_t3"
 FORBID = "forbid_chat_for_t3"
 UNIT_TESTS = "unit_tests"
 _MISSING = object()
+
+#: Settings whose own documentation says an agent may not change them without a person (the
+#: operator's own shell or an approval they answered may). `merge.when_main_red` is not here:
+#: it has a direction, judged by `_red_refusal`.
+APPROVAL_SENSITIVE_KEYS = (
+    "approvals.auto_approve_after_retries",
+    "approvals.policy",
+    "approvals.policy_max_uses",
+    "approvals.policy_pin_recipes",
+    "approvals.policy_unavailable_runs",
+    "approvals.require_approval",
+    "approvals.standing_verbs",
+    "approvals.standing_window_s",
+    "merge.require_gates",
+    "premerge.enabled",
+)
+FORBIDDEN_COMMANDS = "hooks.forbidden_commands"
+#: `merge.when_main_red`, loosest first.
+_RED_RANK = {"allow": 0, "warn": 1, "promiscuous": 2, "hold": 3}
 
 
 def _held(data: dict[str, Any], knob: str) -> bool:
@@ -131,6 +156,17 @@ def _mode_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
     return _refusal("enforce.commit_without_lease") if rank[after] < rank[before] else ""
 
 
+def _red_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
+    before = _value(prev, "merge", "when_main_red")
+    after = _value(now, "merge", "when_main_red")
+    if after in (before, "hold"):
+        return ""
+    known = all(isinstance(v, str) and v in _RED_RANK for v in (before, after))
+    if known and _RED_RANK[after] > _RED_RANK[before]:
+        return ""
+    return _refusal("merge.when_main_red")
+
+
 def _boolean_refusal(
     prev: dict[str, Any],
     now: dict[str, Any],
@@ -149,8 +185,91 @@ def _boolean_refusal(
     return _refusal(f"{section}.{knob}") if after is loosen_to else ""
 
 
-def problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
-    """Why this edit may not be written by a tool, or ""."""
+def _dotted(data: dict[str, Any], key: str) -> object:
+    """What ``data`` says for ``key``, under its current name or an old one (a write moves an
+    old key to the new one, which changes nothing)."""
+    for name in (key, *(old for old, (new, _s, _r) in RENAMED.items() if new == key)):
+        section, _, knob = name.partition(".")
+        if (found := _value(data, section, knob)) is not _MISSING:
+            return found
+    return _MISSING
+
+
+def _differs(a: object, b: object) -> bool:
+    """Not the same value: ``1`` is not ``True`` here, as it is not in TOML."""
+    return type(a) is not type(b) or a != b
+
+
+def _gate_field(data: dict[str, Any], field: str) -> dict[str, object]:
+    """``{gate id: value}`` of every `[gate.<id>]` table that sets ``field``."""
+    gates = data.get("gate")
+    if not isinstance(gates, dict):
+        return {}
+    return {
+        gid: spec[field] for gid, spec in gates.items() if isinstance(spec, dict) and field in spec
+    }
+
+
+def _human_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
+    """A gate's `human` flag that goes away, or that the edit sets to anything but true, however
+    the edit is spelled (a table value reached it past the by-name guards)."""
+    was, human = _gate_field(prev, "human"), _gate_field(now, "human")
+    lost = sorted(
+        f"gate.{gid}.human"
+        for gid in {*was, *human}
+        if _differs(human.get(gid, _MISSING), was.get(gid, _MISSING))
+        and human.get(gid) is not True
+        and (gid in human or was[gid])
+    )
+    if not lost:
+        return ""
+    return (
+        f"refusing to clear {', '.join(lost)}: whether a gate is a human checkpoint is the "
+        "operator's decision. The operator edits the file that declares it."
+    )
+
+
+def agent_problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
+    """Why an AGENT may not turn ``prev`` into ``now`` without a person's approval, or "".
+    Judged on the parsed files, so no spelling of an edit walks past it."""
+    if changed := [
+        k for k in APPROVAL_SENSITIVE_KEYS if _differs(_dotted(prev, k), _dotted(now, k))
+    ]:
+        return (
+            f"refusing agent config edit of {', '.join(changed)}: these settings need a "
+            "person's approval; re-run with `--approval request`, then spend the answered ID."
+        )
+    was, is_now = _gate_field(prev, "command"), _gate_field(now, "command")
+    if gates := sorted(
+        f"gate.{gid}.command"
+        for gid in {*was, *is_now}
+        if _differs(was.get(gid, _MISSING), is_now.get(gid, _MISSING))
+    ):
+        return (
+            f"refusing agent gate command edit of {', '.join(gates)}: "
+            "gate commands need a person's approval; re-run with `--approval request`, then "
+            "spend the answered ID."
+        )
+    if _differs(_dotted(prev, FORBIDDEN_COMMANDS), _dotted(now, FORBIDDEN_COMMANDS)):
+        return (
+            f"refusing agent edit of {FORBIDDEN_COMMANDS}: weakening the command guard "
+            "needs a person's approval; re-run with `--approval request`, then spend the "
+            "answered ID."
+        )
+    return ""
+
+
+def problem(
+    prev: dict[str, Any],
+    now: dict[str, Any],
+    *,
+    effective: tuple[dict[str, Any], dict[str, Any]] | None = None,
+    operator: bool = False,
+) -> str:
+    """Why this edit may not be written, or "". ``prev``/``now`` are the written file's tables;
+    ``effective`` the values in force before and after (None when they cannot be read, and
+    then a key the file did not hold has no known direction). ``operator``: this write is
+    theirs, so the loosening checks do not apply; the typed-chat toggles always do."""
     if _held(now, ON) and not _held(prev, ON):
         return (
             f"[approvals].{ON} lets a typed chat answer approve a tier-3 act: no tool writes it. "
@@ -162,6 +281,14 @@ def problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
             f"[approvals].{FORBID} only tightens: no tool lifts it. The operator edits the file "
             "that sets it."
         )
+    if refused := _human_refusal(prev, now):
+        return refused
+    if operator:
+        return ""
+    return _loosening(*(effective or (prev, now))) or agent_problem(prev, now)
+
+
+def _loosening(prev: dict[str, Any], now: dict[str, Any]) -> str:
     return (
         _list_refusal(
             prev,
@@ -180,6 +307,7 @@ def problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
             empty_is_tightening=True,
         )
         or _mode_refusal(prev, now)
+        or _red_refusal(prev, now)
         or _boolean_refusal(
             prev,
             now,

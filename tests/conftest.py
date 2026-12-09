@@ -105,6 +105,15 @@ def _no_real_job_units(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_host_process_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[lanes].show_external`` (default on) lists the host's real agent sessions in `ddflow
+    lanes`; a test must not see (or depend on) the processes of the machine it runs on, and
+    `run_cli` subprocesses inherit this. tests/test_coresident_visibility.py scans a fake process
+    table instead."""
+    monkeypatch.setenv("DDFLOW_LANES_SHOW_EXTERNAL", "false")
+
+
+@pytest.fixture(autouse=True)
 def _no_real_suite_scopes(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[ci].suite_scope`` (default auto) runs every ci / unit_tests suite in a transient systemd
     USER scope; a test that calls `CI.run` started a REAL one on the host (B48e41da237). Off for
@@ -169,6 +178,32 @@ def _no_ambient_harness_marker(monkeypatch: pytest.MonkeyPatch) -> None:
     from ddflow.services.identity import HARNESS_MARKERS
 
     for var in HARNESS_MARKERS:
+        monkeypatch.delenv(var, raising=False)
+
+
+CALLER_IDENTITY_VARS = (
+    "DDFLOW_AGENT",
+    "DDFLOW_SESSION_ID",
+    "CLAUDE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_ID",
+    "GEMINI_SESSION_ID",
+)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Drop the caller's identity before collection too: module-level reads and parametrize
+    lists see the scrubbed environment, not a lane's."""
+    for var in CALLER_IDENTITY_VARS:
+        os.environ.pop(var, None)
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_caller_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lane exports `DDFLOW_AGENT` (and a harness a session id): ddflow reads them as the
+    caller, so tests of person-only or identity paths read false reds under a lane. Gates scrub
+    these (`[gates].scrub_env`); a hand-run pytest did not. A test of the variable sets it itself
+    (the fixture also guards a test that leaked one)."""
+    for var in CALLER_IDENTITY_VARS:
         monkeypatch.delenv(var, raising=False)
 
 

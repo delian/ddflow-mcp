@@ -34,11 +34,19 @@ from typing import Any
 
 from .. import __version__
 from . import announce as A
+from . import fresh as F
 from . import proto as WP
 from . import snapshot as S
+from . import stale as ST
 from . import swap as SW
 from .child import Worker
 from .limits import CEILINGS, DEFAULTS, clamp, limits_for  # noqa: F401
+from .responses import (
+    commit_client_response,
+    deliver_response,
+    expect_client_response,
+    notification_allowed,
+)
 from .wire import (  # noqa: F401
     INCOMPATIBLE,
     OVERSIZE_PENDING,
@@ -51,6 +59,7 @@ from .wire import (  # noqa: F401
     lost,
     read_line,
 )
+from .writing import write_json
 
 FALLBACK_ENV = "DDFLOW_MCP_SHIM"  # "0": run the previous entry (`ddflow.surfaces.mcp`) instead
 META_VERSION = "io.modelcontextprotocol/protocolVersion"
@@ -69,6 +78,7 @@ class Shim:
         limits: Mapping[str, Any] | None = None,
         env: Mapping[str, str] | None = None,
         called_from: Path | None = None,
+        src_root: Path | None = None,
     ):
         self.repo, self.argv, self.env = Path(repo), worker_argv, env
         self.lim = {**DEFAULTS, **clamp(dict(limits or {}))}
@@ -76,35 +86,28 @@ class Shim:
         self.lock = threading.RLock()
         self.cv = threading.Condition(self.lock)
         self.spawn_lock = threading.Lock()
-        self.out_lock = threading.Lock()
+        self.out_lock = threading.RLock()
         self.out: Any = None
         self.gone = False
         self.worker: Worker | None = None
         self.starts: deque[float] = deque()
         self.fatal: dict[str, Any] | None = None  # sticky: the worker's protocol is not ours
         self.pending: dict[int, tuple[Any, bool, str, Worker]] = {}
+        self._cancelled: set[int] = set()  # tombstones suppress notes after cancelled answers too
+        self._cancelled_completed_clients: dict = {}
+        self._awaiting_client_replies: dict = {}
+        self._committed_client_responses = set()
         self.next_rid = 1
         self.protocol = ""
         self.client_info: dict[str, str] = {}
         self.snapshot: dict[str, Any] | None = None
-
-    # -- the client side ---------------------------------------------------------------------------
+        self.version = __version__  # what a snapshot must have been written by (fresh.servable)
+        self.src_root = Path(src_root) if src_root else ST.package_root()
+        self.src_checked = float("-inf")  # monotonic time of the last source look
+        self.stale_refusal: tuple[dict[str, Any], Any] | None = None
 
     def write(self, obj: dict[str, Any]) -> None:
-        with self.out_lock:
-            if self.gone:
-                return
-            try:
-                try:
-                    text = json.dumps(obj, separators=(",", ":"), allow_nan=False)
-                except ValueError:  # NaN or Infinity cannot be said in JSON: say that instead
-                    rid = obj.get("id")
-                    rid = None if isinstance(rid, float) and not math.isfinite(rid) else rid
-                    text = json.dumps(fail(rid, -32603, "unencodable reply", "unencodable"))
-                self.out.write(text + "\n")
-                self.out.flush()
-            except (OSError, ValueError):
-                self.gone = True
+        write_json(self, obj)
 
     def run(self, stdin: Any, stdout: Any) -> int:
         self.out = stdout
@@ -124,10 +127,10 @@ class Shim:
                         log(f"internal error ({type(exc).__name__})")
         finally:
             self.shutdown()
+            ST.forget(self.repo)
         return 0
 
     def decode(self, line: str) -> dict[str, Any] | None:
-        """The request or notification in `line`, or None (a refusal was written if one is owed)."""
         try:
             msg = json.loads(line, parse_constant=_no_constant)
         except (ValueError, RecursionError):
@@ -150,7 +153,7 @@ class Shim:
         if msg is None:
             return
         try:
-            A.of(self).intercept(msg) or self.route(msg)  # (a listen is answered there)
+            A.of(self).intercept(msg) or self.route(msg)
         except Exception as exc:  # the caller is owed an answer: say what kind, never what
             log(f"internal error ({type(exc).__name__})")
             if "id" in msg:
@@ -172,12 +175,31 @@ class Shim:
         self.forward(msg, cid, has_id, method)
 
     def cancel(self, params: Any) -> None:
-        """The client cancelled a request: its late answer is not sent (the worker runs on)."""
-        want = params.get("requestId") if isinstance(params, dict) else None
+        if not isinstance(params, dict) or "requestId" not in params:
+            return
+        want = params["requestId"]
         with self.lock:
-            for rid, (cid, has_id, _m, _w) in list(self.pending.items()):
+            try:
+                pending_reply = want in self._awaiting_client_replies or any(
+                    entry[0] == want and entry[1] for entry in self.pending.values()
+                )
+            except TypeError:
+                pending_reply = False
+            for rid, (cid, has_id, _m, _w) in tuple(self.pending.items()):
+                if rid in self._committed_client_responses:
+                    continue  # a committed emission may finish after its cancel arrives
                 if has_id and cid == want and not isinstance(want, bool):
-                    self.pending[rid] = (cid, False, _m, _w)  # answered by nobody
+                    self.pending[rid] = (cid, False, _m, _w)
+                    self._cancelled.add(rid)
+                    if pending_reply:
+                        self._cancelled_completed_clients.setdefault(cid, set()).add(rid)
+            if not isinstance(want, bool) and pending_reply:
+                uncommitted = (
+                    self._awaiting_client_replies.get(want, set())
+                    - self._committed_client_responses
+                )
+                if uncommitted:
+                    self._cancelled_completed_clients.setdefault(want, set()).update(uncommitted)
 
     def initialize(self, msg: dict[str, Any], params: dict[str, Any]) -> None:
         info = params.get("clientInfo")
@@ -197,30 +219,9 @@ class Shim:
         self.write({"jsonrpc": "2.0", "id": msg["id"], "result": reply})
 
     def servable(self, want: Any) -> dict[str, Any] | None:
-        """The snapshot this connection may be answered from, or None (ask a worker)."""
-        data = S.read(self.repo)
-        if data is None or not S.fresh(data, __version__):
-            return None
-        name = self.client_info.get("name", "")
-        if not name or data.get("client") != name:
-            return None  # the tier (and so the tool list) was chosen for another client
-        age_cap = {**self.lim, **clamp(data.get("limits"))}["init_max_age_s"]
-        written = data.get("written_at")
-        if isinstance(written, bool) or not isinstance(written, (int, float)):
-            return None
-        if age_cap <= 0 or not 0 <= time.time() - written <= age_cap:
-            return None
-        # `tools` were built for the newest protocol: a connection on an older one asks a worker.
-        return (
-            data
-            if S.initialize_result(data, want)["protocolVersion"] == data["protocols"][0]
-            else None
-        )
-
-    # -- the worker side ----------------------------------------------------------------------------
+        return F.servable(self, want)
 
     def ensure_worker(self) -> tuple[Worker | None, dict[str, Any] | None]:
-        """A ready worker, or `(None, (code, message, ddflow code, extras))` as a typed error."""
         with self.spawn_lock:
             if self.fatal:
                 return None, self.fatal
@@ -275,6 +276,7 @@ class Shim:
                     restart_agent=True,
                 )
                 return None, self.fatal
+            ST.record_worker(self, w)
             return w, None
 
     def conn(self) -> dict[str, Any]:
@@ -286,20 +288,36 @@ class Shim:
         }
 
     def forward(self, msg: dict[str, Any], cid: Any, has_id: bool, method: str) -> None:
+        # (a notification just follows the current worker)
+        if has_id and (bad := F.freshen(self)) is not None:
+            return self.write({**bad, "id": cid})
         w, bad = self.ensure_worker()
-        if bad is not None:
+        if bad is not None or w.dead:
             if has_id:
-                self.write({**bad, "id": cid})
+                with self.lock:
+                    rid, self.next_rid = self.next_rid, self.next_rid + 1
+                    expect_client_response(self, cid, rid)
+                commit_client_response(
+                    self, cid, rid, dict(bad, id=cid) if bad is not None else lost(cid), has_id
+                )
             return
         with self.lock:
-            if w.dead:  # it died between `ensure_worker` and here: nobody will answer
-                if has_id:
-                    self.write(lost(cid))
-                return
             rid, self.next_rid = self.next_rid, self.next_rid + 1
-            self.pending[rid] = (cid, has_id, method, w)
+            live = not w.dead  # EOF may have arrived after the initial fast-path check
+            expect_client_response(self, cid, rid)
+            if live:
+                self.pending[rid] = (cid, has_id, method, w)
+        if not live:
+            commit_client_response(self, cid, rid, bad or lost(cid), has_id)
+            return
         if not w.send(WP.request(rid, msg, self.conn())):
-            w.kill()  # its reader sees EOF and answers whatever is pending
+            with self.lock:
+                # Do not duplicate a lost() reply already owned by an EOF handler.
+                own_pending = self.pending.pop(rid, None)
+                self._cancelled.discard(rid)
+            w.kill()
+            if own_pending is not None:
+                commit_client_response(self, cid, rid, lost(cid), has_id)
 
     def on_frame(self, w: Worker, frame: dict[str, Any]) -> None:
         kind = frame["t"]
@@ -311,36 +329,14 @@ class Shim:
             if msg.get("method") == SW.METHOD and "id" not in msg:  # a worker asks for a swap
                 SW.start(self, w)
             elif isinstance(msg.get("method"), str) and "id" not in msg:  # a notification only
-                self.write(msg)
+                with self.out_lock:
+                    if notification_allowed(self, frame, w):
+                        # Emit under out_lock without holding the cancellation lock during client I/O.
+                        self.write(msg)
             else:
                 log("dropped a worker note that was not a notification")
         elif kind in ("res", "error"):
-            with self.cv:
-                entry = self.pending.get(frame.get("id"))
-                if entry is None or entry[3] is not w:
-                    log(f"dropped a worker {kind} for an unknown request")
-                    return
-                del self.pending[frame["id"]]
-                self.cv.notify_all()
-            cid, has_id, method, _ = entry
-            if kind == "error":
-                reply = fail(
-                    cid,
-                    -32603,
-                    "ddflow's worker refused the call",
-                    "worker_error",
-                    worker_code=str(frame.get("code"))[:64],
-                    retry=True,
-                )
-            elif frame["msg"] is None:
-                reply = fail(cid, -32603, "ddflow's worker gave no answer", "no_answer")
-            else:
-                reply = {**frame["msg"], "id": cid}  # the id is the client's, whatever it says
-                result = reply.get("result")
-                if method == "initialize" and isinstance(result, dict):
-                    self.protocol = str(result.get("protocolVersion") or self.protocol)
-            if has_id:
-                self.write(reply)
+            deliver_response(self, w, frame)
 
     def on_exit(self, w: Worker) -> None:
         with self.cv:
@@ -348,16 +344,15 @@ class Shim:
             if self.worker is w:
                 self.worker = None
             orphans = [(r, e) for r, e in self.pending.items() if e[3] is w]
+            self._cancelled.difference_update(r for r, _ in orphans)
             for rid, _ in orphans:
                 del self.pending[rid]
             self.cv.notify_all()
         w.ready.set()
-        for _, (cid, has_id, _m, _w) in orphans:
-            if has_id:
-                self.write(lost(cid))
+        for rid, (cid, has_id, _m, _w) in orphans:
+            commit_client_response(self, cid, rid, lost(cid), has_id)
 
     def shutdown(self) -> None:
-        """EOF: let the worker finish what it runs and drain, bounded; then reap it."""
         w = self.worker
         if w is None:
             return
@@ -374,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if os.environ.get(FALLBACK_ENV) == "0":  # one-line fallback to the previous entry
         os.execv(sys.executable, [sys.executable, "-m", "ddflow.surfaces.mcp", *args])
-        return 1
+        return 1  # preserved for mocked execv and legacy callers; real execv never returns
     if "--version" in args:
         sys.stdout.write(__version__ + "\n")
         return 0

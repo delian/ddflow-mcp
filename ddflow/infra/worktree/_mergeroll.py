@@ -17,27 +17,22 @@ outside that set is never read or touched. For each own path that is staged or u
 * anything else (someone edited it, or edited and re-staged it): left exactly as found and
   reported as a PROBLEM, never as put back.
 
-MERGE_HEAD is dropped with ``git merge --quit`` (which touches no file) only when every path
-was put back; otherwise it stays, so the half-merge stays visible to a person and `doctor`.
+Lineage and marker removal belong to the owning transaction; these per-path
+capture/index helpers accept its lineage callbacks and never decide ownership themselves.
 """
 
 from __future__ import annotations
 
-import os
-import re
 import stat
-import sys
-from itertools import islice
+from collections.abc import Callable
 from pathlib import Path
 
-from ddflow.adapters import proc as P
 from ddflow.adapters.fs import (
-    link_file_exclusive,
     move_path_nofollow,
     new_file_mode,
+    new_private_dir,
     read_link_bytes,
     read_regular_file_nofollow,
-    scan_capture_entries,
     set_regular_file_mode_nofollow,
     symlink_file_exclusive,
     write_file_exclusive,
@@ -46,113 +41,41 @@ from ddflow.adapters.fs import (
 from .. import fsio as RFS
 from .. import git as G
 from .. import worktree as _W
+from ._mergeroll_git import (
+    _OID,  # noqa: F401 -- re-exported
+    _blob,
+    _core_symlinks_disabled,
+    _literal,
+    _merge_result,  # noqa: F401 -- re-exported
+    _own_paths,  # noqa: F401 -- re-exported
+    _owner_executable,
+    _result_entry,
+    _staged_entry,
+    _unmerged_entries,
+)
+from ._mergeroll_inspect import (
+    _disk_blob,  # noqa: F401 -- re-exported
+    _left_on_disk,  # noqa: F401 -- re-exported
+)
+from ._mergeroll_recovery import (
+    _CAPTURE_DIR_MODE,
+    _CAPTURE_FORMAT,
+    _CAPTURE_MARKER,
+    _CAPTURE_PAYLOAD,
+    _CAPTURE_PENDING_FORMAT,
+    _RECOVERY_DIRS,  # noqa: F401 -- re-exported
+    _RECOVERY_ENTRIES,  # noqa: F401 -- re-exported
+    _recover_captures,  # noqa: F401 -- re-exported
+    _recover_one_capture,  # noqa: F401 -- re-exported
+    _return_capture,
+)
 
-#: A full object id as git prints it (SHA-1 or SHA-256).
-_OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 #: git's words for a merge commit that lost the race for HEAD to another commit.
 _RACE = ("cannot lock ref 'HEAD'", "update_ref failed for ref 'HEAD'")
-#: Crash recovery is deliberately bounded; reaching either limit leaves named recovery state.
-_RECOVERY_DIRS = 32
-_RECOVERY_ENTRIES = 64
-_CAPTURE_MARKER = "CAPTURE"
-_CAPTURE_PAYLOAD = "payload"
-_CAPTURE_FORMAT = b"ddflow merge put-back capture v1\n"
-_CAPTURE_PENDING_FORMAT = b"ddflow merge put-back capture pending\n"
-_CAPTURE_DIR_MODE = 0o700
-
-
-def _literal(path: str) -> str:
-    """``path`` as a LITERAL pathspec: a file named ``pkg*`` must never match ``pkg-one``."""
-    return f":(literal){path}"
 
 
 def _lost_race(err: str) -> bool:
     return any(words in (err or "") for words in _RACE)
-
-
-def _own_paths(tree: Path, start: str, result: str) -> list[str] | None:
-    """Every path the merge wrote: where its result tree differs from the head it started
-    from -- the branch's changes, auto-combined files, file AND directory rename targets,
-    conflicts. Listed through `W.git`'s NUL-delimited result, so any file name round-trips.
-    None when git cannot say (nothing is then put back)."""
-    return _W.git(
-        tree,
-        "diff",
-        "--name-only",
-        "--no-renames",
-        start,
-        result,
-        z=True,
-        timeout=G.LISTING_TIMEOUT,
-    ).paths()
-
-
-def _blob(tree: Path, spec: str) -> str:
-    r = _W.git(tree, "rev-parse", "-q", "--verify", spec)
-    return r.out if r.ok else ""
-
-
-def _merge_result(tree: Path, start: str, source: str) -> str | None:
-    """The tree a merge of ``source`` into ``start`` produces (conflicted files hold their
-    markers, as the merge wrote them), or None when git cannot compute it (git < 2.38)."""
-    r = _W.git(tree, "merge-tree", "--write-tree", "--no-messages", start, source)
-    first = (r.out or "").splitlines()[0].strip() if r.out else ""
-    return first if r.code in (0, 1) and _OID.fullmatch(first) else None
-
-
-def _staged_entry(tree: Path, path: str) -> tuple[str, str] | None:
-    """``(mode, blob)`` of the stage-0 index entry, ("", "") for absence, None if unreadable."""
-    r = _W.git(tree, "ls-files", "-s", "--", _literal(path))
-    if not r.ok:
-        return None
-    mode, blob, stage = [*r.out.split("\t", 1)[0].split(), "", "", ""][:3]
-    return (mode, blob) if stage == "0" else ("", "")
-
-
-def _unmerged_entries(tree: Path, path: str) -> tuple[tuple[str, str, str], ...] | None:
-    """All stage-1/2/3 ``(mode, blob, stage)`` entries, or None when unreadable."""
-    r = _W.git(tree, "ls-files", "-s", "--", _literal(path))
-    if not r.ok:
-        return None
-    entries = []
-    for line in r.out.splitlines():
-        mode, blob, stage = [*line.split("\t", 1)[0].split(), "", "", ""][:3]
-        if stage in {"1", "2", "3"}:
-            entries.append((mode, blob, stage))
-    return tuple(entries)
-
-
-def _result_entry(tree: Path, result: str, path: str) -> tuple[str, str] | None:
-    """``(mode, blob)`` of ``path``, ("", "") for confirmed absence, None if unreadable."""
-    r = _W.git(tree, "ls-tree", result, "--", _literal(path))
-    if not r.ok:
-        return None
-    mode, _kind, blob = [*r.out.split("\t", 1)[0].split(), "", "", ""][:3]
-    return (mode, blob)
-
-
-def _core_symlinks_disabled(tree: Path) -> bool | None:
-    """Git's core.symlinks value (unset = enabled), or None when it cannot be read."""
-    r = _W.git(tree, "config", "--type=bool", "core.symlinks")
-    unset = r.code == 1 and not r.unavailable and not r.out and not r.err
-    if not r.ok and not unset:
-        return None
-    return bool(r.ok and r.out == "false")
-
-
-def _owner_executable(tree: Path, on_disk: Path) -> tuple[bool, bool | None]:
-    """``(known, owner-exec)``; None ignores bits when fileMode is confirmed false."""
-    r = _W.git(tree, "config", "--type=bool", "core.fileMode")
-    unset = r.code == 1 and not r.unavailable and not r.out and not r.err
-    if not r.ok and not unset:
-        return False, None
-    if r.ok and r.out == "false":
-        return True, None
-    try:
-        mode = on_disk.stat().st_mode
-    except OSError:
-        return False, None
-    return True, bool(mode & 0o100)
 
 
 def _conflict_as_written(tree: Path, path: str, result: str, start: str, want: str) -> bool:
@@ -276,117 +199,33 @@ def _capture_matches(
     return False, f"{path}: changed after validation; its original entry is protected, not put back"
 
 
-def _chmod_capture_fd(fd: int) -> None:
-    """Permission one open capture directory, never the path a peer may have substituted."""
-    try:
-        os.fchmod(fd, _CAPTURE_DIR_MODE)
-    except OSError as original:
-        # Linux O_PATH descriptors reject fchmod. Their stable proc/devfd name still names
-        # the OPEN directory even when the capture pathname has become somebody else's link.
-        for root in ("/proc/self/fd", "/dev/fd"):
-            try:
-                Path(root, str(fd)).chmod(_CAPTURE_DIR_MODE)
-            except OSError:
-                continue
-            return
-        raise original
-
-
-def _mkdir_capture_isolated(path: Path) -> tuple[int, int]:
-    """Create in a child's own umask and return the fresh directory's device and inode."""
-    try:
-        made = P.run(
-            [
-                sys.executable,
-                "-c",
-                "import os,sys; os.umask(0); os.mkdir(sys.argv[1], 0o700); "
-                "st=os.stat(sys.argv[1], follow_symlinks=False); "
-                "print(st.st_dev, st.st_ino)",
-                str(path),
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=P.TIMEOUTS["probe"],
-        )
-    except (OSError, P.TimeoutExpired) as exc:
-        raise OSError(f"isolated capture directory creation failed ({exc})") from exc
-    if made.returncode:
-        raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
-    try:
-        fields = tuple(int(field) for field in made.stdout.split())
-        reported_dev, reported_ino = fields
-    except ValueError as exc:
-        raise OSError("isolated capture directory creation reported invalid identity") from exc
-    return reported_dev, reported_ino
-
-
 def _new_capture_dir(path: Path) -> None:
     """Create one fresh owner-readable capture directory without reusing a peer's path.
 
     Capture metadata is private implementation state, not a restored worktree file: an umask
     that removes owner read must not make crash recovery or temp-tree measurement impossible.
-    ``mkdir`` without ``exist_ok`` is the ownership boundary. Permissioning uses a no-follow
-    descriptor and verifies its identity, never a pathname chmod through a replacement link.
-    Failed setup stays in place: a later pathname removal could delete a peer's replacement.
+    The no-follow descriptor work lives behind the fs port (`adapters.fs.new_private_dir`); failed setup
+    stays in place, because a later pathname removal could delete a peer's replacement.
     """
-    if os.name == "nt":
-        path.mkdir(mode=_CAPTURE_DIR_MODE)
-        return
-    execute_only = next(
-        (flag for name in ("O_PATH", "O_EXEC", "O_SEARCH") if (flag := getattr(os, name, None))),
-        None,
-    )
-    if execute_only is None:
-        created_identity = _mkdir_capture_isolated(path)
-    else:
-        path.mkdir(mode=_CAPTURE_DIR_MODE)
-    created = path.lstat()
-    if not stat.S_ISDIR(created.st_mode):
-        raise OSError(f"new capture path is not a directory: {path}")
-    if execute_only is None:
-        if (created.st_dev, created.st_ino) != created_identity:
-            raise OSError(f"new capture directory was replaced during permission setup: {path}")
-        if stat.S_IMODE(created.st_mode) != _CAPTURE_DIR_MODE:
-            raise OSError(f"could not make new capture directory owner-readable: {path}")
-        return
-    flags = execute_only | os.O_DIRECTORY | os.O_NOFOLLOW
-    try:
-        fd = os.open(path, flags)
-        try:
-            opened = os.fstat(fd)
-            current = path.lstat()
-            if (
-                not stat.S_ISDIR(current.st_mode)
-                or (current.st_dev, current.st_ino) != (created.st_dev, created.st_ino)
-                or (opened.st_dev, opened.st_ino) != (created.st_dev, created.st_ino)
-            ):
-                raise OSError(f"new capture directory was replaced during permission setup: {path}")
-            _chmod_capture_fd(fd)
-            opened = os.fstat(fd)
-            current = path.lstat()
-            if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (
-                opened.st_dev,
-                opened.st_ino,
-            ):
-                raise OSError(f"new capture directory was replaced during permission setup: {path}")
-            if stat.S_IMODE(opened.st_mode) != _CAPTURE_DIR_MODE:
-                raise OSError(f"could not make new capture directory owner-readable: {path}")
-        finally:
-            os.close(fd)
-    except OSError as exc:
-        exc.add_note(f"automatic removal would be unsafe; fresh capture path left at {path}")
-        raise
+    new_private_dir(path, _CAPTURE_DIR_MODE)
 
 
 def _capture_for_put_back(
-    tree: Path, path: str, result: str, conflicted: bool, start: str
+    tree: Path,
+    path: str,
+    result: str,
+    conflicted: bool,
+    start: str,
+    *,
+    before_mutate: Callable[[], bool] | None = None,
 ) -> tuple[tuple[Path, Path] | None, str]:
     """Atomically capture a working-path candidate, then independently validate that capture.
 
     Returns ``((scratch, captured), error)``. A peer replacement in the old validation window
     fails the second validation and is returned or kept as recovery, never restored/deleted.
     """
+    if before_mutate is not None and not before_mutate():
+        return None, f"{path}: merge lineage changed before capture setup; left as found"
     on_disk = tree / path
     if not on_disk.exists() and not on_disk.is_symlink():
         result_entry = _result_entry(tree, result, path)
@@ -426,6 +265,8 @@ def _capture_for_put_back(
             f"original entry left as found{retained}"
         )
     try:
+        if before_mutate is not None and not before_mutate():
+            return None, f"{path}: merge lineage changed before capture; left as found"
         move_path_nofollow(on_disk, captured)  # same filesystem; atomic capture of this entry
     except OSError as exc:
         return None, f"{path}: could not capture for protected put-back ({exc}); left as found"
@@ -445,106 +286,6 @@ def _capture_for_put_back(
     if exact:
         return (scratch, captured), ""
     return (scratch, captured), problem
-
-
-def _return_capture(tree: Path, path: str, capture: tuple[Path, Path] | None, reason: str) -> str:
-    """Return a changed entry without replacing any new path, or keep an explicit recovery."""
-    if capture is None:
-        return reason
-    scratch, captured = capture
-    on_disk = tree / path
-    if on_disk.exists() or on_disk.is_symlink():
-        return f"{reason}; {on_disk} appeared too, so both it and recovery {captured} were kept"
-    if not captured.is_symlink() and not captured.is_file():
-        return f"{reason}; the captured entry remains at {captured} for a person to restore"
-    try:
-        # Preserve the exact entry: hard-link relationships, timestamps and inode metadata all
-        # stay intact. Unsupported links keep an actionable capture instead of substituting a copy.
-        link_file_exclusive(captured, on_disk)
-    except OSError as exc:
-        return (
-            f"{reason}; could not return it without replacing another path ({exc}); kept {captured}"
-        )
-    RFS.rmtree_owned(scratch)
-    return reason
-
-
-def _recover_one_capture(tree: Path, scratch: Path) -> str:
-    """Recover one marked directory, or return the explicit reason it must be retained."""
-    payload = scratch / _CAPTURE_PAYLOAD
-    marker = scratch / _CAPTURE_MARKER
-    try:
-        marker_stat = marker.lstat()
-        formats = (_CAPTURE_FORMAT, _CAPTURE_PENDING_FORMAT)
-        marker_bytes = b""
-        if stat.S_ISREG(marker_stat.st_mode) and marker_stat.st_size in {
-            len(fmt) for fmt in formats
-        }:
-            marker_bytes = marker.read_bytes()
-        if marker_bytes == _CAPTURE_PENDING_FORMAT:
-            return f"{scratch}: incomplete capture setup or move; left for a person"
-        if marker_bytes != _CAPTURE_FORMAT:
-            return ""
-    except FileNotFoundError:
-        return ""  # no marker means this prefix is not owned put-back recovery state
-    except OSError as exc:
-        return f"{scratch}: could not inspect capture ownership ({exc}); left for a person"
-    try:
-        payload_mode = payload.lstat().st_mode
-    except FileNotFoundError:
-        return f"{scratch}: marked capture payload is missing; left for a person"
-    except OSError as exc:
-        return f"{scratch}: could not inspect marked capture payload ({exc}); left for a person"
-    if not stat.S_ISDIR(payload_mode):
-        return f"{scratch}: marked capture payload is not a directory; left for a person"
-    try:
-        entries, seen = scan_capture_entries(payload, _RECOVERY_ENTRIES)
-    except OSError as exc:
-        return f"{scratch}: could not enumerate capture ({exc}); left for a person"
-    if seen > _RECOVERY_ENTRIES:
-        return f"{scratch}: recovery entry limit reached; left for a person"
-    if not entries:
-        try:
-            RFS.rmtree_owned(scratch, ignore_errors=False)
-        except OSError as exc:
-            return f"{scratch}: could not remove empty capture ({exc}); left for a person"
-        if scratch.exists():
-            return f"{scratch}: empty capture directory remains; left for a person"
-        return ""
-    if len(entries) != 1:
-        return f"{scratch}: ambiguous interrupted put-back; left for a person"
-    captured = entries[0]
-    path = captured.relative_to(payload).as_posix()
-    reason = f"{path}: interrupted put-back recovery from {captured}"
-    problem = _return_capture(tree, path, (scratch, captured), reason)
-    return problem if scratch.exists() else ""
-
-
-def _recover_captures(tree: Path) -> list[str]:
-    """Return marked captures stranded by process/host termination, within explicit bounds.
-
-    The path below the marked ``payload/`` is the original repository-relative name, including
-    any root or nested .gitignore. Callers hold the repository put-back lock, so a live capture
-    cannot look abandoned. Unknown directories and existing replacement paths remain untouched.
-    """
-    problems = []
-    directories = list(
-        islice(
-            (p for p in tree.glob(".ddflow-put-back-*") if p.is_dir() and not p.is_symlink()),
-            _RECOVERY_DIRS + 1,
-        )
-    )
-    if len(directories) > _RECOVERY_DIRS:
-        problems.append(
-            f"more than {_RECOVERY_DIRS} interrupted put-back directories; "
-            "recovery stopped at its bound"
-        )
-    problems.extend(
-        problem
-        for scratch in directories[:_RECOVERY_DIRS]
-        if (problem := _recover_one_capture(tree, scratch))
-    )
-    return problems
 
 
 def _head_entry_kind(head: G.GitResult) -> str:
@@ -581,6 +322,8 @@ def _restore_owned_index(
     unmerged: tuple[tuple[str, str, str], ...],
     source: str,
     head_present: bool,
+    *,
+    before_mutate: Callable[[], bool] | None = None,
 ) -> str:
     """Validate and restore one index entry inside Git's own ``index.lock`` transaction.
 
@@ -605,7 +348,10 @@ def _restore_owned_index(
     problem = ""
     candidate_copied = False
     try:
-        owned, problem = _index_ownership(tree, path, result, conflicted, unmerged)
+        if before_mutate is not None and not before_mutate():
+            owned, problem = False, "merge lineage changed at the index lock; no index was restored"
+        else:
+            owned, problem = _index_ownership(tree, path, result, conflicted, unmerged)
         if not owned:
             pass  # the ownership helper's explicit reason is already in ``problem``
         else:
@@ -706,9 +452,20 @@ def _finish_put_back(
     source: str,
     head: G.GitResult,
     capture: tuple[Path, Path] | None,
+    *,
+    before_mutate: Callable[[], bool] | None = None,
 ) -> str:
     """Commit the owned index transaction, then create HEAD's path without clobbering."""
-    problem = _restore_owned_index(tree, path, result, conflicted, unmerged, source, bool(head.out))
+    problem = _restore_owned_index(
+        tree,
+        path,
+        result,
+        conflicted,
+        unmerged,
+        source,
+        bool(head.out),
+        before_mutate=before_mutate,
+    )
     if problem:
         reason = f"{path}: {problem}"
         return _return_capture(tree, path, capture, reason) if capture else reason
@@ -731,15 +488,27 @@ def _finish_put_back(
     return ""
 
 
-def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: str) -> str:
+def _put_back_one(
+    tree: Path,
+    path: str,
+    result: str,
+    conflicted: bool,
+    start: str,
+    *,
+    before_mutate: Callable[[], bool] | None = None,
+) -> str:
     """Put back one of the merge's paths; the reason it could not, or ""."""
+    if before_mutate is not None and not before_mutate():
+        return f"{path}: merge lineage changed before path validation; left as found"
     if not _is_merge_output(tree, path, result, conflicted, start):
         return f"{path}: not exactly what the merge wrote; left as found for a person"
     unmerged = _unmerged_entries(tree, path) if conflicted else ()
     if conflicted and not unmerged:
         detail = "could not be read" if unmerged is None else "are absent"
         return f"{path}: its conflict stage entries {detail}; left for a person"
-    capture, problem = _capture_for_put_back(tree, path, result, conflicted, start)
+    capture, problem = _capture_for_put_back(
+        tree, path, result, conflicted, start, before_mutate=before_mutate
+    )
     if problem:
         return _return_capture(tree, path, capture, problem)
     source = _blob(tree, "HEAD^{commit}")
@@ -756,96 +525,6 @@ def _put_back_one(tree: Path, path: str, result: str, conflicted: bool, start: s
             "index and path left for a person"
         )
         return _return_capture(tree, path, capture, reason)
-    return _finish_put_back(tree, path, result, conflicted, unmerged, source, head, capture)
-
-
-def _put_back(tree: Path, source: str, start: str) -> tuple[list[str], list[str]]:
-    """Serialize live captures and restart recovery with a process-released repository lock."""
-    location = _W.git(tree, "rev-parse", "--path-format=absolute", "--git-path", "index")
-    if not location.ok or not location.out:
-        return [], [f"git could not locate its put-back lock ({location.err}); nothing put back"]
-    lock = Path(location.out).parent / "ddflow-put-back.lock"
-    try:
-        manager = RFS.file_lock(lock, timeout_s=0)
-        manager.__enter__()
-    except RFS.LockTimeout:
-        return [], ["another merge put-back is active; its live captures were left untouched"]
-    except OSError as exc:
-        return [], [f"could not hold the merge put-back lock ({exc}); nothing put back"]
-    try:
-        return _put_back_locked(tree, source, start)
-    finally:
-        manager.__exit__(None, None, None)
-
-
-def _put_back_locked(tree: Path, source: str, start: str) -> tuple[list[str], list[str]]:
-    """``(the merge's paths put back, problems)`` after a merge of ``source``, begun on the
-    commit ``start``, that git could not commit or abort. ``start`` is the head the caller
-    read just before that attempt (after a lost race HEAD is the WINNER's commit, and
-    ORIG_HEAD is a shared slot any agent's git command rewrites); "" puts nothing back."""
-    recovery = _recover_captures(tree)
-    result = _merge_result(tree, start, source) if start else None
-    own = _own_paths(tree, start, result) if result else None
-    staged = _W.git(
-        tree, "diff", "--cached", "--name-only", "--no-renames", z=True, timeout=G.LISTING_TIMEOUT
-    ).paths()
-    unmerged = _W.git(
-        tree, "diff", "--name-only", "--diff-filter=U", z=True, timeout=G.LISTING_TIMEOUT
-    ).paths()
-    if own is None or staged is None or unmerged is None or result is None:
-        return [], [
-            *recovery,
-            "git could not list or recompute the merge's own paths; nothing put back",
-        ]
-    touched = set(staged) | set(unmerged)
-    paths = [p for p in own if p in touched]
-    problems = recovery + [
-        m for m in (_put_back_one(tree, p, result, p in unmerged, start) for p in paths) if m
-    ]
-    problems += [m for m in (_left_on_disk(tree, p, start) for p in own if p not in touched) if m]
-    if not problems:
-        problems += _drop_own_merge_head(tree, source)
-    return paths, problems
-
-
-def _disk_blob(tree: Path, path: str) -> str:
-    """The blob id git would store for the working copy of ``path`` ("" when it cannot tell):
-    a symlink as its target text (git stores links, it never follows them), a file through the
-    path's filters (`hash-object` applies them by default)."""
-    on_disk = tree / path
-    if on_disk.is_symlink():
-        target = bytes(on_disk.readlink())  # raw bytes: a target need not be text
-        r = _W.git(tree, "hash-object", "--stdin", input=target)
-    elif on_disk.is_file():
-        r = _W.git(tree, "hash-object", "--", path)
-    else:
-        return ""
-    return r.out if r.ok else ""
-
-
-def _left_on_disk(tree: Path, path: str, start: str) -> str:
-    """One of the merge's paths that is no longer staged (an index entry dropped by a failed
-    abort or by hand) but whose working copy is neither what ``start`` nor HEAD has: the merge's content
-    may still be on disk, so it is reported, never silently counted as put back."""
-    on_disk = tree / path
-    known = {_blob(tree, f"{start}:{path}"), _blob(tree, f"HEAD:{path}")}  # before, or main now
-    if not on_disk.exists() and not on_disk.is_symlink():
-        return "" if "" in known else f"{path}: missing from disk, not staged; left as found"
-    have = _disk_blob(tree, path)
-    if have and have in known - {""}:
-        return ""
-    return f"{path}: not staged but its working copy is neither {start[:12]}'s nor HEAD's; left as found"
-
-
-def _drop_own_merge_head(tree: Path, source: str) -> list[str]:
-    """Drop MERGE_HEAD only when it is THIS merge's (it names ``source``'s commit): another
-    agent's merge begun meanwhile keeps its marker, and is reported."""
-    probe = _W.git(tree, "rev-parse", "-q", "--verify", "MERGE_HEAD")
-    if not probe.ok:  # absent is git's plain "no" (exit 1); anything else could not tell
-        absent = probe.code == 1 and not probe.unavailable
-        return [] if absent else [f"MERGE_HEAD: could not read it ({probe.err or probe.code})"]
-    head = probe.out
-    if head != _blob(tree, f"{source}^{{commit}}"):
-        return [f"MERGE_HEAD names {head[:12]}, not {source}: another merge is open; left alone"]
-    quit_ = _W.git(tree, "merge", "--quit")
-    return [] if quit_.ok else [f"MERGE_HEAD: {quit_.err}"]
+    return _finish_put_back(
+        tree, path, result, conflicted, unmerged, source, head, capture, before_mutate=before_mutate
+    )

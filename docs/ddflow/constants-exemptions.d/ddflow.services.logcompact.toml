@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/services/logcompact.py:DEFAULT_OLDER_THAN_S" = "Default of the one-time compaction command's --older-than-s argument, which is the per-run control."
+"ddflow/services/logcompact.py:MIN_RUN" = "A run of one renewal has nothing to fold into: structural, not a tunable."

@@ -87,7 +87,12 @@ def test_a_declared_file_that_was_never_created_fails(repo):
 def test_a_commit_that_is_not_in_the_repository_fails(repo):
     run_cli(repo, "init")
     _task(repo, "w.py")
-    run_cli(repo, "complete", "T1", "--sha", "0123456789abcdef0123456789abcdef01234567", "--force")
+    # Seed the corrupt legacy event this checker must diagnose; new completion refuses it.
+    EventLog(repo).append(
+        "item.completed",
+        "T1",
+        {"kind": "task", "sha": "0123456789abcdef0123456789abcdef01234567"},
+    )
     out = verify(repo, "T1")
     assert out.exit == O.FAIL and _claims(out)["landed"]["status"] == "fail"
 

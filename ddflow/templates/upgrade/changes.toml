@@ -1018,6 +1018,13 @@ impact = "additive"
 
 [[release.change]]
 kind = "knob_added"
+key = "log.commit_events_scope"
+new = "\"own\""
+why = "An event-log commit at a door takes only the committing lane's own shard (own) instead of every dirty shard (all)."
+impact = "additive"
+
+[[release.change]]
+kind = "knob_added"
 key = "log.pre_push_events"
 new = "\"warn\""
 why = "What the pre-push hook does when event shards are not committed: warn, block or off."
@@ -1336,6 +1343,13 @@ kind = "knob_added"
 key = "lease.renew_log_min_s"
 new = "120"
 why = "A heartbeat closer than this to the last written renewal is acknowledged but not logged, so renewals stop dominating the log."
+impact = "additive"
+
+[[release.change]]
+kind = "knob_added"
+key = "lease.renew_log_local_s"
+new = "600"
+why = "Window for writing lease.renewed when the heartbeat is also kept in the local liveness file, so a lane writes about one renewal per 10 minutes."
 impact = "additive"
 
 [[release.change]]
@@ -2559,4 +2573,39 @@ kind = "knob_added"
 key = "lanes.fleet_reason_chars"
 new = '120'
 why = "Characters of a stop reason the fleet registry keeps."
+impact = "additive"
+
+[[release.change]]
+kind = "knob_added"
+key = "tmp.spill_env"
+new = '[]'
+why = "Extra variables a lane child gets set to its lane folder so a harness's own tool-output spill stays in the lane temp root."
+impact = "additive"
+
+[[release.change]]
+kind = "knob_added"
+key = "tmp.spill_unrelocatable"
+new = '[]'
+why = "Harness ids known to spill outside the lane folder; their lanes launch with a not-isolated note."
+impact = "additive"
+
+[[release.change]]
+kind = "knob_added"
+key = "tmp.spill_globs"
+new = '["*tool-output*"]'
+why = "Names of harness tool-output spill files in the lane folder that spill_max_bytes bounds."
+impact = "additive"
+
+[[release.change]]
+kind = "knob_added"
+key = "tmp.spill_max_bytes"
+new = '1073741824'
+why = "Most bytes of harness tool-output spill one lane keeps; the oldest are removed at launch."
+impact = "additive"
+
+[[release.change]]
+kind = "knob_added"
+key = "worktree.removal_wait_s"
+new = '600.0'
+why = "How long a claim waits for the removal of the very worktree it would bind (removal no longer holds the event log's append lock), in seconds."
 impact = "additive"

@@ -51,6 +51,9 @@ TAIL_MAX_BYTES = 65536
 #: today and becomes an ImportError at startup the moment somebody makes the other eager.
 #: Moving the derivation to `model` removes the pair rather than balancing it (B127).
 
+#: One actual safe expiry/resume keyed by the lease event identity (never an apply retry).
+RECOVERY_RESUMED_KIND = "recovery.resumed"
+
 #: The package a per-domain event FAMILY lives in. `discover_handlers` scans its modules
 #: for `<DOMAIN>_HANDLERS` mappings, so `model.HANDLERS` derives the family kinds instead
 #: of importing and `**`-splatting each one: a new family then edits only its own
@@ -132,6 +135,9 @@ PROVENANCE_KINDS: frozenset[str] = frozenset(
         "decision.superseded",
         "phase.added",
         "task.added",
+        # The actual expiry/resume effect, not an apply attempt. A compaction must not
+        # under-count caps or reset grace by discarding a lease's distinct effect identity.
+        RECOVERY_RESUMED_KIND,
         # B191: which of two rival adds an item IS. It carries the kept definition, so
         # a log that kept the adds and dropped this would fold the contest back open.
         # (No replay renderer yet: `replay` skips it, as it does any kind without one.)

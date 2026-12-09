@@ -58,12 +58,14 @@ def test_a_gate_command_that_looks_like_a_number_stays_a_string(repo):
 def test_a_typed_value_is_written_as_its_type_and_a_spelled_one_as_the_literal_it_spells(repo):
     res = CW.apply_edit(
         repo,
-        CW.SetPairs([("lease.ttl_s", 600), ("gates.required", ["a", "5"])]),
+        CW.SetPairs(
+            [("lease.ttl_s", 600), ("gates.required", ["implement", "unit_tests", "merge", "5"])]
+        ),
         guards=CW.Guards(False),
     )
     assert res.error == "", res.error
     assert _committed(repo)["lease"] == {"ttl_s": 600}
-    assert _committed(repo)["gates"]["required"] == ["a", "5"]
+    assert _committed(repo)["gates"]["required"] == ["implement", "unit_tests", "merge", "5"]
     res = CW.apply_edit(repo, CW.SetPairs([("lease.ttl_s", CW.Spelled("700"))]))
     assert res.error == "" and _committed(repo)["lease"] == {"ttl_s": 700}
     res = CW.apply_edit(repo, CW.SetPairs([("flow.tag_prefix", "700")]))
@@ -92,11 +94,13 @@ def test_no_edit_clears_a_human_gate_flag(repo, edit, layer):
 @pytest.mark.parametrize("kind", [CW.AppendText, CW.Block])
 def test_a_text_edit_cannot_drop_a_human_gate_from_a_pipeline(repo, kind):
     run_cli(repo, "config", "--append-toml", HUMAN)
-    run_cli(repo, "workflow", "pipeline", "task", "research,plan_approved,implement")
+    run_cli(repo, "workflow", "pipeline", "task", "research,plan_approved,implement,unit_tests")
     # The local layer is read last: its pipeline would win on this machine, with nothing
     # in any committed diff to show it.
     res = CW.apply_edit(
-        repo, kind('[gates]\ntask_pipeline = ["research", "implement"]\n'), layer="local"
+        repo,
+        kind('[gates]\ntask_pipeline = ["research", "implement", "unit_tests"]\n'),
+        layer="local",
     )
     assert "human-approval" in res.error, res.error
     assert not TC.layer_path(repo, "local").exists()
@@ -111,9 +115,13 @@ def test_an_appended_unknown_section_is_refused_like_a_set(repo):
 
 def test_appending_a_pipeline_naming_an_undefined_gate_is_refused(repo):
     """The workflow judgement was `--set`'s alone; an append reached the same state."""
-    res = CW.apply_edit(repo, CW.AppendText('[gates]\ntask_pipeline = ["implement", "ghost"]\n'))
+    res = CW.apply_edit(
+        repo, CW.AppendText('[gates]\ntask_pipeline = ["implement", "unit_tests", "ghost"]\n')
+    )
     assert "ghost" in res.error, res.error
-    ok = CW.apply_edit(repo, CW.AppendText('[gates]\ntask_pipeline = ["implement"]\n'))
+    ok = CW.apply_edit(
+        repo, CW.AppendText('[gates]\ntask_pipeline = ["implement", "unit_tests"]\n')
+    )
     assert ok.error == "", ok.error
 
 
