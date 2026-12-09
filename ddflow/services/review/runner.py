@@ -16,12 +16,16 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
+from ...config import Config, ConfigConflict
 from ...core import blobref as B
 from ...core import unidiff
 from ...core.digest import content_digest
+from ...core.redact import mask_secrets
 from .. import prompts as PR
+from ..redact_report import session_patterns
 from . import checklist as CK
 from .engine import (
+    DID_NOT_CONVERGE,
     TRUNCATED,
     _chunk_budget,
     chunk_files,
@@ -261,8 +265,11 @@ class _Progress:
     a review that said nothing for half an hour was killed as hung (bug B9d8bd466c3).
     """
 
-    def __init__(self, files, started, timeout_s, on_progress=None, on_tick=None) -> None:
+    def __init__(
+        self, files, started, timeout_s, on_progress=None, on_tick=None, *, reviewer: str = ""
+    ) -> None:
         self.files, self.started, self.timeout_s = files, started, timeout_s
+        self.who = f"[{reviewer}] " if reviewer else ""
         self.round_started = started
         self.on_progress, self.on_tick = on_progress, on_tick
 
@@ -272,7 +279,20 @@ class _Progress:
 
     def _where(self, i: int) -> str:
         names = ", ".join(self.files[i]) or "no file header"
-        return f"chunk {i + 1}/{len(self.files)} ({names})"
+        return f"{self.who}chunk {i + 1}/{len(self.files)} ({names})"
+
+    @staticmethod
+    def _lost_state(err: str) -> str:
+        """Why a chunk was not reviewed, in one word an agent can read at a glance: truncated
+        (the reviewer spent its tokens reasoning), quota (its account wall), timeout, or the
+        plain "NOT reviewed"."""
+        if err.startswith(TRUNCATED):
+            return "truncated"
+        if classify_exhaustion(err):  # the account wall is the cause even behind a prefix
+            return "quota"
+        if err.startswith(DID_NOT_CONVERGE) or "timed out" in err:
+            return "timeout"
+        return "NOT reviewed"
 
     def settled(self, i: int, got: tuple[str, str], how: str = "") -> None:
         content, err = got
@@ -282,13 +302,14 @@ class _Progress:
             self._say(f"  {self._where(i)}: reviewed{how}, {len(found)} finding(s), {elapsed}")
             return
         why = (err or ("off contract" if content else "empty completion")).splitlines()[0]
-        self._say(f"  {self._where(i)}: NOT reviewed{how}, {elapsed} -- {why[:200]}")
+        state = self._lost_state(err or "")
+        self._say(f"  {self._where(i)}: {state}{how}, {elapsed} -- {why[:200]}")
 
     def tick(self, waiting: list[int], how: str = "") -> None:
         if self.on_tick:
             self.on_tick()
         self._say(
-            f"  ... waiting on {len(waiting)} of {len(self.files)} chunk(s){how} "
+            f"  {self.who}... waiting on {len(waiting)} of {len(self.files)} chunk(s){how} "
             f"({', '.join(str(i + 1) for i in waiting)}), "
             f"{time.time() - self.started:.0f}s elapsed, {time.time() - self.round_started:.0f}s "
             f"in this round; each request is cut at {self.timeout_s}s"
@@ -313,6 +334,29 @@ def _name_unreviewed(res: ReviewResult) -> None:
     res.reason = "\n".join([*([res.reason] if res.reason else []), head, *lines])
 
 
+def _prepare_review(
+    rev: Reviewer,
+    diff: str,
+    res: ReviewResult,
+    repo: Path | None,
+    cfg: Config | None,
+    lifetime: ExitStack,
+) -> ReviewResult | tuple[str, ...]:
+    """Resolve and validate the error policy before preflight can start a reviewer."""
+    try:
+        if cfg is None and repo is not None:
+            cfg = Config.load(repo)
+        patterns = tuple(session_patterns(cfg))
+        mask_secrets("", patterns)
+    except (OSError, ValueError, ConfigConflict):
+        res.reason = (
+            "could not load the project's redaction policy. Check its ddflow configuration."
+        )
+        return res
+    problem = _preflight(rev, diff, res, repo, lifetime)
+    return problem if problem is not None else patterns
+
+
 def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     rev: Reviewer,
     diff: str,
@@ -321,6 +365,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     context: str = "",
     repo: Path | None = None,
     tree: Path | None = None,
+    cfg: Config | None = None,
     prompt_overrides: dict[str, str] | None = None,
     only: list[int] | None = None,
     on_progress: Callable[[str], None] | None = None,
@@ -341,6 +386,8 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     caller can keep the finding bodies even if the run is cut short (bug B206).
     ``tree`` is the working tree under review: a command reviewer must leave it as it
     found it, and only it is watched (B708761957b).
+    ``cfg`` supplies the existing project redaction policy for reviewer errors. Without it,
+    load the policy from ``repo``, or use the shipped defaults if no repo was supplied.
     ``manifest`` (``review_manifest.build``) lists the whole change; every chunk's prompt
     carries it, so a reviewer can check what a sibling chunk adds.
     ``only`` names the chunks (1-based, as a full run numbers them) to send; the rest
@@ -356,9 +403,9 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     started = time.time()
 
     with ExitStack() as lifetime:
-        problem = _preflight(rev, diff, res, repo, lifetime)
-        if problem is not None:
-            return problem
+        secret_patterns = _prepare_review(rev, diff, res, repo, cfg, lifetime)
+        if isinstance(secret_patterns, ReviewResult):
+            return secret_patterns
 
         stripped = strip_hunk_context(diff)
         chunk_budget = _chunk_budget(rev)
@@ -413,7 +460,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             res.status, res.reason = ERROR, f"review_user template: {exc}"
             return res
 
-        progress = _Progress(files, started, rev.timeout_s, on_progress, on_tick)
+        progress = _Progress(files, started, rev.timeout_s, on_progress, on_tick, reviewer=rev.name)
 
         def _keep(n: int, got: tuple[str, str]) -> None:
             if on_chunk and got[0]:
@@ -433,6 +480,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             on_tick=lambda waiting: progress.tick([wanted[k] - 1 for k in waiting]),
             tick_s=tick_s,
             tree=tree,
+            secret_patterns=secret_patterns,
         )
         # The retry races PARTS of the lost chunks, so its indices are not chunk numbers:
         # its ticks name the chunks being retried instead (critic).
@@ -451,6 +499,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             tick_s=tick_s,
             rounds=split_rounds,
             partial=partial,
+            secret_patterns=secret_patterns,
         )
     for k, (before, after) in enumerate(zip(first, results, strict=True)):
         if before != after:

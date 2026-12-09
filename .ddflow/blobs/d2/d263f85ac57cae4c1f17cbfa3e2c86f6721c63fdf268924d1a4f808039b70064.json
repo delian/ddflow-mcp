@@ -1,0 +1,1 @@
+{"ids":["tests/test_adapter_forge_policy.py::test_path_glob_classes_never_consume_a_slash[refs/heads/x[a/]y]","tests/test_adapter_forge_policy.py::test_posix_digit_class_matches_the_documented_ref_glob","tests/test_adapter_forge_policy.py::test_numbered_codeowners_section_requirements_are_not_silently_dropped"],"sha":"9bdd5f82cc31d21f141328738b64012c1dd9fd65"}

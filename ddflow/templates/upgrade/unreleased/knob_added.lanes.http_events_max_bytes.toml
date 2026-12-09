@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "lanes.http_events_max_bytes"
+new = '65536'
+why = "CP-backend-opencode: Most bytes of the event stream logs reads per call."
+impact = "additive"

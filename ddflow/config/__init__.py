@@ -24,7 +24,7 @@ from ..config_sections._docs import (  # noqa: F401
     declared_tables,
 )
 from ..config_sections._layers import ConfigConflict, layer_path, read_toml  # noqa: F401
-from ..config_sections.agent import FAMILY_HINTS, family_for, router_set  # noqa: F401
+from ..config_sections.agent import family_for, router_set  # noqa: F401
 from ..config_sections.ci import CI_ON_MERGE_MODES, CI_TESTS_SCOPES  # noqa: F401
 from ..config_sections.dedupe import DEDUPE_KINDS, DEDUPE_ON_MATCH  # noqa: F401
 from ..config_sections.docs import DOCS_LINK_MODES, EXTRACT_KINDS  # noqa: F401

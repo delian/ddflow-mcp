@@ -14,8 +14,9 @@ from typing import Any
 
 from ..core import outcome as O
 from ..services import items as IT
+from ..services.lanes.chain_writes import append_prepared_terminals, prepare_terminal_ledger
 from . import batch
-from ._base import _load
+from ._base import _load, _load_fresh, events_of
 
 
 def _dependents(st, old: str) -> list:
@@ -69,8 +70,15 @@ def rename(
     and abandoning ``old`` as a tombstone, in one locked step."""
     kind = "item.renamed"
     log, _cfg, _st = _load(repo, agent)
-    with log.transaction():
-        log, cfg, st = _load(repo, agent)
+
+    def read_decision():
+        current_log, cfg, st = _load_fresh(repo, agent)
+        ledger = prepare_terminal_ledger(
+            current_log, enabled=not dry_run and cfg.lanes.chain_ledger, events=events_of(st)
+        )
+        return current_log, cfg, st, ledger
+
+    with log.decide_then_append(read_decision) as (log, cfg, st, ledger):
         it = st.items.get(old)
         refusal = _problem(st, it, old, new, parent)
         if refusal is not None:
@@ -93,6 +101,7 @@ def rename(
             needs=list(it.needs),
             globs=list(it.globs),
             resources=list(it.resources) or None,
+            estimate_lines=it.estimate_lines,
             body=it.body,
             tags=list(it.tags),
             priority=it.priority,
@@ -110,7 +119,11 @@ def rename(
         for d in deps:
             log.append(f"{d.family}.updated", d.id, {"needs": _moved(d.needs, old, new, d.id)})
         why = f"renamed to {new}" + (f": {reason}" if reason else "")
-        log.append("item.abandoned", old, {"reason": why, "kind": it.kind, "renamed_to": new})
+        append_prepared_terminals(
+            log,
+            [("item.abandoned", old, {"reason": why, "kind": it.kind, "renamed_to": new})],
+            ledger,
+        )
     return O.ok(kind, **data)
 
 

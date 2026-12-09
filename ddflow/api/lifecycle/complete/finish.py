@@ -20,6 +20,7 @@ from ....services import session_note_report as FNR
 from ....services import umbrella as UM
 from ....services.export import refresh as RF
 from ....services.gates import skip_followup as SF
+from ....services.lanes.chain_writes import record_terminal
 from ..._base import _load_fresh
 from ...bug_reopen import refile_reported
 from ...report import item_report
@@ -44,6 +45,7 @@ from .approval import (
 from .checks import _failed_review, _na_map, _phase_suite, _refuted_extra, _umbrella_children
 from .closing import _close_arg_refusal, _close_bugs, _phase_end_self_assessment
 from .dispose import _dispose
+from .sha import _invalid_sha_outcome, _validated_completion_sha
 
 
 def _closing_tail(hard: bool, agent: str, it, gates: list[str], cfg=None) -> str:
@@ -100,7 +102,7 @@ def _check_report(item: str, v, hard: list[str], it, agent: str, cfg=None) -> O.
     return O.failed("item.checked", "\n".join(lines), **data)
 
 
-def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the verdict is one story
+def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion facet; the verdict is one story
     repo: Path,
     item: str,
     *,
@@ -177,6 +179,11 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     )
     if bad is not None:
         return bad
+    validated_sha, sha_error, sha_warning = _validated_completion_sha(repo, it, sha)
+    if sha_error:
+        return _invalid_sha_outcome(item, sha_error, check)
+    if validated_sha:
+        sha = validated_sha
 
     # The author is whoever completes; the model it declared at `session start` is its
     # model unless it says otherwise here (B7a5c63e3d2). Both surfaces arrive here, so
@@ -200,6 +207,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
         model=model,
         **({"log": log, "kids": umbrella} if umbrella else {}),
     )
+    v.warnings += [sha_warning] if sha_warning else []
     v.blockers += [b for b in (_phase_suite(repo, cfg, log, st, it, agent),) if b]
     hard = _failed_review(repo, cfg, st, item, v, umbrella)
     hard += CM._own_branch_unmerged(st, cfg, it, repo)
@@ -281,7 +289,8 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     refiled = refile_reported(log, cfg, item, CM.reported_against(st, item, cfg))
     waiting = _waiters(repo, item)  # before the release: see `release`
 
-    log.append(
+    record_terminal(
+        log,
         "item.completed",
         item,
         {
@@ -292,6 +301,8 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
             "overridden": v.blockers if force else [],
             **who,
             **stamp,
+            # Optional: gates only the scheduled whole-suite run settles; not `forced`.
+            **CM.deferred_fields(v),
             # Optional, like `changelog`: the sub-tasks a settled umbrella completed with.
             **({"umbrella": umbrella} if umbrella else {}),
             # Optional (B-complete-requires-model-even-when-recorded): the author model
@@ -309,6 +320,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
             # durable record (B-na-required-gate). Absent = none excused.
             **({"not_applicable": _na_map(v.na_evidence)} if v.na_evidence else {}),
         },
+        chain_ledger=cfg.lanes.chain_ledger,
     )
     L.release(log, item, note="completed")
     SF.settle_completed(log, st, cfg, item)
@@ -350,6 +362,7 @@ def complete(  # noqa: PLR0913, C901 -- one keyword per completion facet; the ve
     )  # lazy, never raises; its events ride the commit
     extra.update(_commit_events(log, cfg, f"complete {item}", "complete"))
     extra.update(_inbox(repo, cfg, cfg.agent.id or log.agent_id, consume=False))
+    extra.update(CM.deferred_fields(v))
     return O.ok("item.completed", forced=forced, woke=waiting, **who, **base, **extra)
 
 

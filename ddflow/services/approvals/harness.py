@@ -21,7 +21,6 @@ import json
 import os
 import re
 import stat
-from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -30,12 +29,24 @@ from ...config import Config
 from ...config_sections._layers import LAYERS, layer_path, read_toml
 from ...core import clock
 from ...core.model import fold
-from ...infra.docindex import read_only_rows
 from .. import configwrite as CW
 from .. import harnessreg
 from ..actors import resolve_actor
 from ..ask import engine as E
 from . import policy as PO
+from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importing these from `harness`
+    KILO_TOOL,
+    Attested,
+    _kilo_answer,
+    _kilo_question_parts,
+    _kilo_question_parts_cached,
+    _reply_owner,
+    _root_depth,
+    _stat_key,
+    _transcript_owner,
+    _under,
+    scan_kilo,
+)
 
 TOOL = "AskUserQuestion"
 CODEX_WORK_QUESTION = "request_user_input_async"
@@ -59,7 +70,6 @@ _TRUE = ("1", "true", "yes", "on")
 #: A surfaced AskUserQuestion is a `part` row whose `data.tool` is `question` and whose answer
 #: is the person's selected option in `state.metadata.answers` -- the harness-written record.
 KILO_DB = Path("~/.local/share/kilo/kilo.db").expanduser()
-KILO_TOOL = "question"
 
 
 def _forbidden(cfg: Config) -> bool:
@@ -108,14 +118,6 @@ def typed_t3(row: dict[str, Any], cfg: Config, level: int) -> bool:
         and str(row.get("proof", "")).startswith(TYPED_PROOF)
         and chat_t3(cfg)
     )
-
-
-@dataclass(frozen=True)
-class Attested:
-    tool_use_id: str
-    answer: str
-    at: str
-    file: str
 
 
 def labels(ask_id: str) -> tuple[str, str]:
@@ -286,14 +288,6 @@ def _text(answer: Any) -> str:
     if isinstance(answer, str):
         return answer
     return answer[0] if isinstance(answer, list) and len(answer) == 1 else ""
-
-
-def _stat_key(path: str) -> tuple[int, int]:
-    try:
-        st = Path(path).stat()
-    except OSError:
-        return (-1, -1)  # missing/unreadable: one stable key, so a failed read is not re-fired
-    return (st.st_mtime_ns, st.st_size)
 
 
 def _lines(path: str) -> tuple[str, ...]:
@@ -540,68 +534,6 @@ def scan_typed(path: Path, ask: dict[str, Any], min_chars: int) -> list[Attested
     return found
 
 
-def _kilo_answer(state: Any, question: str) -> str:
-    """The answer text a completed Kilo `question` part holds for exactly ``question``, or ""."""
-    if not isinstance(state, dict) or state.get("status") != "completed":
-        return ""
-    _input = state.get("input")
-    _meta = state.get("metadata")
-    if not isinstance(_input, dict) or not isinstance(_meta, dict):
-        return ""  # a ``question`` part whose input/metadata is not a dict holds no answer
-    questions = _input.get("questions")
-    answers = _meta.get("answers")
-    if not isinstance(questions, list) or not isinstance(answers, list):
-        return ""
-    for i, q in enumerate(questions):
-        if isinstance(q, dict) and q.get("question") == question:
-            ans = answers[i] if i < len(answers) else None
-            return ans[0] if isinstance(ans, list) and len(ans) == 1 else ""
-    return ""
-
-
-def _kilo_question_parts(path: str) -> tuple[tuple[Any, ...], ...]:
-    """Every `question` tool part in one Kilo transcript store, cached by the file's stat (bug
-    Bdb4ef97bd5): the query used to run once per consumed ask, so listing N overrides
-    re-scanned the whole store N times. The per-ask ``since`` and ``marker`` filters move to
-    `scan_kilo`, so one read serves every ask. No rows when this is not a readable Kilo store
-    (wrong schema, locked, missing)."""
-    return _kilo_question_parts_cached(path, *_stat_key(path))
-
-
-@cache
-def _kilo_question_parts_cached(path: str, mtime_ns: int, size: int) -> tuple[tuple[Any, ...], ...]:
-    rows = read_only_rows(
-        Path(path),
-        "SELECT id, time_created, data FROM part "
-        "WHERE json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.tool') = ? "
-        "ORDER BY time_created ASC",
-        (KILO_TOOL,),
-    )
-    return tuple(tuple(r) for r in rows)
-
-
-def scan_kilo(path: Path, question: str, marker: str, since: float) -> list[Attested]:
-    """The accepted answer to exactly ``question`` in one Kilo transcript store (``marker`` is
-    the ask id: every question part about it contains it). Only the harness-written `question`
-    tool part counts -- its `state.metadata.answers` holds the option the person picked; text
-    the agent wrote is not such a part, and a T3 act never counts (its filter wants a typed
-    answer, which this is not)."""
-    found: list[Attested] = []
-    for pid, created, raw in _kilo_question_parts(str(path)):
-        if raw is None or not isinstance(created, (int, float)) or isinstance(created, bool):
-            continue  # a NULL/malformed time_created/data the SQL filter once dropped: skip, never compare
-        if created < since * 1000 or marker not in raw:
-            continue
-        try:
-            data = json.loads(raw)
-        except ValueError:
-            continue
-        ans = _kilo_answer(data.get("state"), question)
-        if ans:
-            found.append(Attested(f"kilo:{pid}", ans, clock.iso_at(created / 1000), str(path)))
-    return found
-
-
 def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
     """Every accepted answer to this request's question, from transcripts touched since the
     request was filed (oldest first, both channels: an answer read after it was asked cannot
@@ -632,41 +564,19 @@ def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
     Only a harness that writes transcripts counts, so never ``typed:``, which grants more."""
     tool, _, place = hit.tool_use_id.partition(":")
     namespace, _, recorded = str(proof).partition(":")
-    if hit.tool_use_id == str(proof) and tool != CODEX_WORK_QUESTION:
+    exact = hit.tool_use_id == str(proof)
+    if exact and tool != CODEX_WORK_QUESTION:
         return True
-    if hit.tool_use_id == str(proof):
-        namespace = "codex"
-        recorded = place
-    if namespace != "codex":
-        return False
-    if tool != CODEX_WORK_QUESTION or recorded != place:
-        return False
     source = hit.file.strip()
-    if not source:
+    if not source or tool != CODEX_WORK_QUESTION or (recorded if not exact else place) != place:
         return False
-    source_name = Path(source).name.lower()
-    if not (source_name.startswith("rollout-") and source_name.endswith(".jsonl")):
+    owner = _reply_owner(source, namespace, exact, cfg)
+    name = Path(source).name.lower()
+    if owner is None or not (name.startswith("rollout-") and name.endswith(".jsonl")):
         return False
-    roots: list[str] = []
-    codex = next((h for h in harnessreg.load() if h.id == "codex"), None)
-    if codex is not None and codex.transcripts:
-        roots.extend(codex.transcripts.root)
-    if cfg is not None:
-        roots.extend(cfg.approvals.transcript_dirs)
-    if not roots:
-        return False
-    try:
-        hit_path = Path(source).expanduser()
-        hit_path = hit_path.resolve()
-        for root in roots:
-            try:
-                if hit_path.is_relative_to(Path(root).expanduser().resolve()):
-                    return True
-            except (OSError, ValueError):
-                continue
-        return False
-    except (OSError, ValueError):
-        return False
+    return _under(
+        source, [*owner.transcripts.root, *(cfg.approvals.transcript_dirs if cfg else ())]
+    )
 
 
 def verify(row: dict[str, Any], cfg: Config) -> bool:
