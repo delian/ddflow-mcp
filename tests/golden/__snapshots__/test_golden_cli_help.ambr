@@ -2463,7 +2463,7 @@
 # ---
 # name: test_help[ddflow pause]
   '''
-  usage: ddflow pause [-h] [--note NOTE] id
+  usage: ddflow pause [-h] [--note NOTE] [--next NEXT] id
   
   positional arguments:
     id
@@ -2471,6 +2471,7 @@
   options:
     -h, --help   show this help message and exit
     --note NOTE  where you stopped and the next step (required)
+    --next NEXT  the next step for whoever resumes (default: generated from the gates)
   
   '''
 # ---
@@ -3936,6 +3937,19 @@
   
   '''
 # ---
+# name: test_help[ddflow session decline]
+  '''
+  usage: ddflow session decline [-h] [--session SESSION] text
+  
+  positional arguments:
+    text               why you must not continue (e.g. the operator said not to implement)
+  
+  options:
+    -h, --help         show this help message and exit
+    --session SESSION  Session ID (default: latest open).
+  
+  '''
+# ---
 # name: test_help[ddflow session end]
   '''
   usage: ddflow session end [-h] [--summary SUMMARY] session
@@ -4067,16 +4081,18 @@
 # ---
 # name: test_help[ddflow session]
   '''
-  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,assign,adopt-orphans,end,list,show} ...
+  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,assign,decline,adopt-orphans,end,list,show} ...
   
   positional arguments:
-    {start,prompt,message,inbox,receipt,ack,note,assign,adopt-orphans,end,list,show}
+    {start,prompt,message,inbox,receipt,ack,note,assign,decline,adopt-orphans,end,list,show}
       message             queue a pending message for another lane (delivery is not acknowledged)
       inbox               pick up instance messages or read retained agent messages
       receipt             Look up the state of a local message as its sender or verified recipient.
       ack                 Acknowledge a local message after pickup as its current verified
                           recipient.
       assign              record the lane's ordered item chain
+      decline             decline to continue, with a reason: the Stop hook stops offering new work
+                          until the operator speaks or you claim an item
       adopt-orphans       attach prompts/notes recorded with no session id to a session
       list                sessions, newest first: agent, span, items, prompts, state
       show                one session: every prompt and note in order, redacted
@@ -5313,6 +5329,7 @@
     'ddflow session ack',
     'ddflow session adopt-orphans',
     'ddflow session assign',
+    'ddflow session decline',
     'ddflow session end',
     'ddflow session inbox',
     'ddflow session list',
