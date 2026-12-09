@@ -250,6 +250,15 @@ def link_file_exclusive(src: Path | str, dst: Path | str) -> None:
     # Unsupported hard links are surfaced: the caller keeps exact recovery, never a copy.
 
 
+def link_path(src: Path | str, dst: Path | str) -> None:
+    """Hard-link ``src`` as ``dst``, never replacing ``dst`` and never following a symlink at
+    ``src``: ``FileExistsError`` when ``dst`` is taken (``os.link(follow_symlinks=False)``).
+
+    Unlike `link_file_exclusive`, the parents are resolved the way the OS does, so a path a prior
+    rename accepted through a symlinked parent can be put back through it."""
+    os.link(src, dst, follow_symlinks=False)
+
+
 def new_file_mode(path: Path | str, executable: bool) -> int:
     """Native mode for a new file beneath the destination's own ACL/mount defaults."""
     dfd, _, identity = _safe_parent(path, make=True)

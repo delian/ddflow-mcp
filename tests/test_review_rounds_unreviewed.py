@@ -93,7 +93,9 @@ def test_a_round_that_reviewed_a_quarter_of_its_chunks_charges_no_round(repo, tm
     _commit(repo, {"d.py": "w = 4"})
     again = _review(repo)
     assert again.data["outcome"] == "partial" and "review rounds" not in again.reason
-    assert "round_uncharged" not in _gate(repo).evidence  # ... but only max_rounds thin rounds are free
+    assert (
+        "round_uncharged" not in _gate(repo).evidence
+    )  # ... but only max_rounds thin rounds are free
     _commit(repo, {"e.py": "w = 5"})
     assert _review(repo).data["outcome"] == "partial"  # the one free retry of that charged round
     _commit(repo, {"f.py": "w = 6"})
@@ -122,8 +124,7 @@ def _second(repo: Path, tmp_path: Path, body: str) -> None:
     cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
     cfg = repo / ".ddflow" / "config.toml"
     cfg.write_text(
-        cfg.read_text()
-        + f'[[reviewer]]\nname = "second"\nkind = "command"\ncommand = "{cli}"\n'
+        cfg.read_text() + f'[[reviewer]]\nname = "second"\nkind = "command"\ncommand = "{cli}"\n'
         'model = "gemini-2.5-flash"\ngates = ["critic"]\nhedge = 1\nmax_chunk_chars = 150\n'
     )
 
@@ -132,7 +133,10 @@ _CLEAN = "echo 'STATUS: NO FINDINGS'\n"
 
 
 def _chain(repo: Path, extra: str = "") -> None:
-    _config(repo, 'delta_default = false\nmax_rounds = 0\npriority_default = ["fake", "second"]\n' + extra)
+    _config(
+        repo,
+        'delta_default = false\nmax_rounds = 0\npriority_default = ["fake", "second"]\n' + extra,
+    )
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "config")
 
@@ -194,8 +198,8 @@ def test_files_diff_keeps_only_the_named_files():
 
 
 def test_fold_numbers_a_finding_in_the_chunk_of_its_file_even_if_that_chunk_stayed_lost():
-    from ddflow.services.review.model import Finding, ReviewResult
     from ddflow.services.review import retry as RT
+    from ddflow.services.review.model import Finding, ReviewResult
 
     first = ReviewResult(reviewer="a", model="m", family="f", chunks_total=3, chunks_reviewed=1)
     first.reviewed = [1]
@@ -212,8 +216,8 @@ def test_fold_numbers_a_finding_in_the_chunk_of_its_file_even_if_that_chunk_stay
 
 
 def test_fold_keeps_the_findings_of_a_retry_that_recovered_no_whole_chunk():
-    from ddflow.services.review.model import Finding, ReviewResult
     from ddflow.services.review import retry as RT
+    from ddflow.services.review.model import Finding, ReviewResult
 
     first = ReviewResult(reviewer="a", model="m", family="f", chunks_total=2, chunks_reviewed=1)
     first.reviewed = [1]
@@ -226,8 +230,8 @@ def test_fold_keeps_the_findings_of_a_retry_that_recovered_no_whole_chunk():
 
 
 def test_fold_names_each_chunks_own_retry_reason():
-    from ddflow.services.review.model import ReviewResult
     from ddflow.services.review import retry as RT
+    from ddflow.services.review.model import ReviewResult
 
     first = ReviewResult(reviewer="a", model="m", family="f", chunks_total=3, chunks_reviewed=1)
     first.reviewed = [1]
@@ -257,7 +261,9 @@ def test_a_killed_round_that_reviewed_under_the_share_charges_no_round(repo, tmp
 
     began, pidfile = _setup_kill(repo, tmp_path)
     cfg = repo / ".ddflow" / "config.toml"
-    cfg.write_text(cfg.read_text().replace("max_rounds = 0", "max_rounds = 4\npartial_min_share = 0.9"))
+    cfg.write_text(
+        cfg.read_text().replace("max_rounds = 0", "max_rounds = 4\npartial_min_share = 0.9")
+    )
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "cfg")
     _kill_when_slow_chunk_starts(repo, began, pidfile, tmp_path)
