@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "ci.line_chars"
+new = "240"
+why = "How many characters of a failure-tail line and of an ERROR reason are kept. It was a fixed constant (B8d0932160e)."
+impact = "additive"

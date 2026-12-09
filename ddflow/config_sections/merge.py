@@ -20,6 +20,22 @@ class MergeConfig:
         choices=("warn", "refuse"),
         strictest=("refuse", "a merge with unsettled required gates needs --force and an approval"),
     )
+    stale_gate_evidence: str = knob(
+        "refuse",
+        doc="What `ddflow merge` does when a gate in `fresh_gates` holds a passed or partial outcome recorded at a commit other than the branch head being merged, with files the item itself changed since (Bd6e420f545: a baseline-red partial ci from before later commits let lint-failing code reach main). 'refuse' (default): the merge is refused before any git action, naming the gates and the exact `gate run` to repeat; a difference only in files the item never touched (the base moved) does not count, and evidence naming no readable commit is unknown, never a refusal. 'off': not checked. Strictest first: refuse, off. An agent's edit of this knob is a `config.set`, which needs a person's approval.",
+        choices=("refuse", "off"),
+        strictest=("refuse", "a merge over a gate outcome recorded at an older head is refused"),
+    )
+    fresh_gates: list[str] = knob(
+        factory=lambda: ["ci", "unit_tests"],
+        doc="Gate ids whose passed or partial outcome must describe the branch head `ddflow merge` lands (see `stale_gate_evidence`). Review gates are left out: they carry their own staleness and reuse rules; add one here to bind it too.",
+    )
+    stale_pins: str = knob(
+        "warn",
+        doc="What `ddflow merge` does when the tree it lands carries a stale pin file (golden snapshot, transcript, generated knob table; `ddflow pins regenerate --check`; Bb24dd5d331: the merge driver fires only on a textual conflict, so a merge that adds a knob without re-recording a pin leaves it red on main). 'warn' (default): the branch lands and the post-merge progress line names the stale pins (`[pins].merge_check`). 'refuse' (independent of merge_check): the merge is refused before any git action, names the pins and the command (`ddflow pins regenerate`, which an agent files for approval), unless the pin is already stale on main and listed by the live `pins refresh-main` owner (not this item's). The check is read-only, each recipe bounded by `[pins].after_merge_timeout_s`; one that cannot finish is unknown and never refuses. Strictest first: refuse, warn. An agent's edit of this knob is a `config.set`, which needs a person's approval.",
+        choices=("warn", "refuse"),
+        strictest=("refuse", "a merge whose tree carries a stale pin is refused naming it"),
+    )
     when_main_red: str = knob(
         "promiscuous",
         doc="What `ddflow merge` does while its target branch is RED (DX-main-red-state; `ddflow main` says why): a NEW failing test in the newest whole-suite record of that branch, or a failed post-merge check that no closed bug has answered. The target is [worktree].base_ref, the repository default branch or the item's release or environment branch, not necessarily a branch named main. 'promiscuous' (default): the merge lands only when the change's own tests pass standalone, on the source commit merged with the target in a clean detached worktree: the test files it adds or modifies, the tests the selector finds for each changed code file (`[gates]` selection bounds, no file budget) and the always-run guards, run with `[gate.unit_tests].command` (pytest) and its timeout. Where the covering tests cannot be narrowed (a hub module, test infrastructure) the whole suite runs too and only already red failures not covering the change are tolerated. A failing test, a code file no test covers, a timeout, a partial result or a run that could not happen holds the merge. Documents only (`[gates].doc_globs`) with no covering test lands, recorded as nothing to run (even where an always-run guard is declared). 'hold': every merge that does not fix the red is refused before any git action; the fix task of the red's bug and the item that broke the branch still merge. 'warn': the branch lands and a progress line names the red. 'allow': the branch lands with no warning; progress still records the red and the policy. Known-red ids never make a branch red. Strictest first: hold, promiscuous, warn, allow. Loosening it needs the operator or an approval they answered; tightening is free. Change it for the project (`ddflow config merge.when_main_red hold`), for this machine (add --local), per run (DDFLOW_MERGE_WHEN_MAIN_RED), or over MCP with `ddflow_configure`.",

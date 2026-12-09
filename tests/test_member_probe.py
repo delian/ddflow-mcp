@@ -1,0 +1,516 @@
+"""Which merged change broke a failing test (CL-member-probe): only the failing ids, on subsets
+of the merged range, bounded, and nothing is cleared on a guess."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from ddflow.services.ci import member_probe as MP
+
+PYTEST = MP.TRN.PYTEST
+
+FAILING = ["tests/test_x.py::test_x"]
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def commit(repo: Path, files: dict[str, str], message: str) -> str:
+    for name, text in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+def merge(repo: Path, name: str, files: dict[str, str]) -> str:
+    git(repo, "checkout", "-q", "-b", name)
+    commit(repo, files, name)
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "-m", f"merge {name}", name)
+    return git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.name", "t")
+    git(root, "config", "user.email", "t@example.invalid")
+    commit(root, {"tests/test_x.py": "def test_x():\n    pass\n"}, "base")
+    return root
+
+
+def range_of(repo: Path, n: int = 6) -> tuple[str, list[MP.Member]]:
+    base = git(repo, "rev-parse", "HEAD")
+    members = [
+        MP.Member(f"item{i}", merge(repo, f"item{i}", {f"m{i}.txt": "x\n"}))
+        for i in range(1, n + 1)
+    ]
+    return base, members
+
+
+def broken_when(*names: str, seen: list | None = None):
+    """A runner that fails the failing test exactly when the tree holds every one of ``names``."""
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        if seen is not None:
+            seen.append(list(ids))
+        return not all((tree / n).is_file() for n in names)
+
+    return run
+
+
+def find(repo, base, members, run, **kw) -> MP.Culprit:
+    return MP.probe_members(repo, base, members, FAILING, run, **kw)
+
+
+def test_the_one_member_that_broke_it_is_found_and_the_rest_cleared(repo):
+    base, members = range_of(repo)
+    seen: list = []
+    got = find(repo, base, members, broken_when("m4.txt", seen=seen))
+    assert got.state == MP.FOUND
+    assert got.culprits == ("item4",)
+    assert got.cleared == ("item1", "item2", "item3", "item5", "item6")
+    assert got.suspects == ()
+    assert all(ids == FAILING for ids in seen)  # only the failing ids, never the suite
+
+
+def test_an_interacting_pair_is_reported_as_a_pair(repo):
+    base, members = range_of(repo)
+    got = find(repo, base, members, broken_when("m2.txt", "m5.txt"))
+    assert got.state == MP.FOUND
+    assert got.culprits == ("item2", "item5")
+
+
+def test_two_independent_breakages_are_both_found(repo):
+    base, members = range_of(repo)
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        return not ((tree / "m2.txt").is_file() or (tree / "m5.txt").is_file())
+
+    got = find(repo, base, members, run)
+    assert got.state == MP.FOUND
+    assert got.culprits == ("item2", "item5")
+    assert "item2" not in got.cleared and "item5" not in got.cleared
+
+
+def test_a_subset_that_cannot_be_built_clears_nobody(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    one = MP.Member("item1", merge(repo, "item1", {"shared.txt": "one\n"}))
+    two = MP.Member("item2", merge(repo, "item2", {"shared.txt": "two\n"}))  # needs item1
+    got = find(repo, base, [one, two], broken_when("shared.txt", "never"))
+    assert got.state == MP.NOT_REPRODUCIBLE
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        f = tree / "shared.txt"
+        return not (f.is_file() and f.read_text() == "two\n")
+
+    got = find(repo, base, [one, two], run)
+    assert got.state == MP.UNDECIDED
+    assert got.cleared == ()
+    assert got.suspects == ("item1", "item2")
+
+
+def test_a_run_that_could_not_be_made_is_unknown_never_bad(repo):
+    base, members = range_of(repo, 3)
+    got = find(repo, base, members, lambda tree, ids: None)
+    assert got.state == MP.UNAVAILABLE
+    assert (got.culprits, got.cleared) == ((), ())
+    assert got.suspects == ("item1", "item2", "item3")
+
+
+def test_a_flaky_failure_names_every_member_and_clears_none(repo):
+    base, members = range_of(repo, 3)
+    answers = iter([False, True])
+    got = find(repo, base, members, lambda tree, ids: next(answers, True))
+    assert got.state == MP.NOT_REPRODUCIBLE
+    assert got.cleared == ()
+    assert got.suspects == ("item1", "item2", "item3")
+
+
+def test_a_test_failing_before_the_range_blames_no_member(repo):
+    base, members = range_of(repo, 3)
+    got = find(repo, base, members, lambda tree, ids: False)
+    assert got.state == MP.PREEXISTING
+    assert (got.culprits, got.cleared) == ((), ())
+
+
+def test_the_probe_cap_is_kept(repo):
+    base, members = range_of(repo)
+    seen: list = []
+    got = find(repo, base, members, broken_when("m4.txt", seen=seen), max_probes=3)
+    assert got.state == MP.CAP
+    assert len(seen) <= 3
+    assert got.cleared == ()
+    assert "item4" in got.suspects
+
+
+def test_commit_members_reads_the_first_parent_range(repo):
+    base, members = range_of(repo, 2)
+    commit(repo, {".ddflow/events/a.jsonl": "{}\n"}, "events: only the log")
+    head = git(repo, "rev-parse", "HEAD")
+    names = {members[0].sha: "T1"}
+    got = MP.commit_members(repo, base, head, names)
+    assert [(m.name, m.sha) for m in got] == [
+        ("T1", members[0].sha),
+        (members[1].sha[:12], members[1].sha),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [("def test_x():\n    pass\n", True), ("def test_x():\n    assert False\n", False),
+     ("import nothing_like_this\n", False)],
+)  # fmt: skip
+def test_the_default_runner_reads_pytest_honestly(repo, body, expected):
+    (repo / "tests/test_x.py").write_text(body, encoding="utf-8")
+    run = MP.command_runner(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
+    assert run(repo, FAILING) is expected
+
+
+def test_the_default_runner_passes_a_test_the_tree_does_not_have_yet(repo):
+    run = MP.command_runner(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
+    assert run(repo, ["tests/test_later.py::test_new"]) is True
+
+
+def test_a_test_not_yet_in_its_file_does_not_read_as_failing(repo):
+    run = MP.command_runner(f"{sys.executable} -m pytest -q -p no:cacheprovider", None)
+    assert run(repo, ["tests/test_x.py::test_added_later"]) is True
+
+
+def test_a_command_that_is_not_pytest_cannot_probe(repo):
+    run = MP.command_runner("make test", None)
+    assert run(repo, FAILING) is None
+
+
+def test_ddflow_bisect_members_names_the_commit_that_broke_the_test(repo):
+    from ddflow.api import bisect as API
+
+    base = git(repo, "rev-parse", "HEAD")
+    merge(repo, "good", {"a.txt": "x\n"})
+    bad = merge(repo, "bad", {"tests/test_x.py": "def test_x():\n    assert False\n"})
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider {{tests}}"
+    out = API.bisect(repo, FAILING[0], cmd, members=f"{base}..main")
+    assert out.exit == 0, out.reason
+    assert out.data["state"] == "found"
+    assert out.data["polluters"] == [bad[:12]]
+    assert len(out.data["cleared"]) == 1
+
+
+def test_ddflow_bisect_members_needs_a_range(repo):
+    from ddflow.api import bisect as API
+
+    out = API.bisect(repo, FAILING[0], "pytest {tests}", members="main")
+    assert out.exit == 1
+    assert "BASE..HEAD" in out.reason
+
+
+def test_a_base_pass_that_does_not_repeat_blames_nobody(repo):
+    base, members = range_of(repo, 3)
+    calls: list = []
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        held = sum((tree / f"m{i}.txt").is_file() for i in (1, 2, 3))
+        calls.append(held)
+        if held == 0:
+            return calls.count(0) == 1  # passes once, then fails: flaky before the range
+        return False
+
+    got = find(repo, base, members, run)
+    assert got.state == MP.NOT_REPRODUCIBLE
+    assert (got.culprits, got.cleared) == ((), ())
+
+
+def test_the_clearing_pass_is_run_twice(repo):
+    base, members = range_of(repo, 3)
+    rest: list = []
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        has = [(tree / f"m{i}.txt").is_file() for i in (1, 2, 3)]
+        if has == [True, False, True]:  # everything but the culprit
+            rest.append(1)
+            return len(rest) == 1
+        return not has[1]
+
+    got = find(repo, base, members, run)
+    assert got.state == MP.NOT_REPRODUCIBLE
+    assert got.cleared == ()
+
+
+def test_a_test_moved_by_a_later_change_does_not_clear_the_one_that_broke_it(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    broke = MP.Member("broke", merge(repo, "broke", {"bug.txt": "x\n"}))
+    moved = MP.Member(
+        "moved", merge(repo, "moved", {"tests/test_y.py": "def test_y():\n    pass\n"})
+    )
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        return not ((tree / "bug.txt").is_file() and (tree / "tests/test_y.py").is_file())
+
+    got = find(repo, base, [broke, moved], run)
+    assert got.state == MP.FOUND
+    assert got.culprits == ("broke", "moved")
+
+
+@pytest.mark.parametrize(
+    ("ev", "wanted", "expected"),
+    [
+        # a file asked by the caller: any failing node in it is the failure asked about
+        ({"exit": 1, "failed_tests": ["tests/test_b.py::test_b"]},
+         ["tests/test_a.py::test_a", "tests/test_b.py"], False),
+        # another test failing, none that was asked: unknown, never a pass
+        ({"exit": 1, "failed_tests": ["tests/test_b.py::test_other"]},
+         ["tests/test_b.py::test_new"], None),
+        # a parametrised id asked without its parameter
+        ({"exit": 1, "failed_tests": ["tests/test_b.py::test_y[1]"]},
+         ["tests/test_a.py::test_new", "tests/test_b.py::test_y"], False),
+        # the file did not load
+        ({"exit": 2, "failed_tests": ["tests/test_b.py"]},
+         ["tests/test_b.py::test_y"], False),
+        # a class asked by its id: a failing method beneath it is the failure asked about
+        ({"exit": 1, "failed_tests": ["tests/test_a.py::TestA::test_a"]},
+         ["tests/test_a.py::TestA", "tests/test_b.py::test_new"], False),
+        # a test pytest's own configuration added failed, none that was asked: unknown
+        ({"exit": 1, "failed_tests": ["tests/test_other.py::test_z"]},
+         ["tests/test_b.py::test_y"], None),
+        # exit 1 and nothing named: pytest's configuration may have added tests, so unknown
+        ({"exit": 1, "failed_tests": []}, ["tests/test_b.py::test_y"], None),
+        # nothing about what was asked: unknown
+        ({"exit": 3, "failed_tests": []}, ["tests/test_b.py::test_y"], None),
+    ],
+)  # fmt: skip
+def test_the_verdict_matches_failures_to_the_ask(ev, wanted, expected):
+    assert MP._verdict(PYTEST, "failed", ev, wanted) is expected
+
+
+def test_bisect_members_needs_the_placeholder_too(repo):
+    from ddflow.api import bisect as API
+
+    out = API.bisect(repo, FAILING[0], "pytest -q", members="HEAD..HEAD")
+    assert out.exit == 1
+    assert "{tests}" in out.reason
+
+
+def test_a_placeholder_glued_to_a_word_is_not_a_placeholder(repo):
+    from ddflow.api import bisect as API
+
+    out = API.bisect(repo, FAILING[0], "pytest -q{tests}", members="HEAD..HEAD")
+    assert out.exit == 1
+    assert "{tests}" in out.reason
+
+
+def test_only_the_placeholder_is_taken_out_of_the_command(monkeypatch, repo):
+    from ddflow.api import bisect as API
+
+    seen: list[str] = []
+    monkeypatch.setattr(
+        API.MP,
+        "command_runner",
+        lambda command, cfg, **kw: seen.append(command) or (lambda t, i: True),
+    )
+    API.bisect(
+        repo, FAILING[0], 'pytest -q --deselect "t.py::t[a  b]" {tests}', members="HEAD..HEAD"
+    )
+    assert seen == ['pytest -q --deselect "t.py::t[a  b]" ']
+
+
+def test_an_unrelated_failure_beside_a_widened_ask_is_never_a_pass():
+    wanted = ["tests/a.py::test_new", "tests/b.py::test_b"]
+    for ev in (
+        {"exit": 1, "failed_tests": ["tests/a.py::other"]},
+        {"exit": 1, "failed_tests": []},  # a summary that could not be parsed
+        {"exit": 1, "failed_tests": ["tests/a.py::other"], "failed_tests_more": 3},
+    ):
+        assert MP._verdict(PYTEST, "failed", ev, wanted) is None
+    assert MP._verdict(PYTEST, "passed", {}, wanted) is True
+
+
+def test_a_fractional_timeout_is_kept_not_dropped(monkeypatch, repo):
+    seen: list[int] = []
+
+    def fake(gdef, tree, **kw):
+        seen.append(gdef.timeout_s)
+        return "passed", {}
+
+    monkeypatch.setattr(MP.G, "run_command_gate", fake)
+    run = MP.command_runner(f"{sys.executable} -m pytest -q", None, timeout_s=0.5)
+    assert run(repo, FAILING) is True
+    assert seen == [1]
+
+
+@pytest.mark.parametrize("cmd", ["pytest -q {tests}", 'pytest -q "{tests}"', "pytest -q '{tests}'"])
+def test_a_quoted_placeholder_is_a_placeholder(cmd, monkeypatch, repo):
+    from ddflow.api import bisect as API
+
+    seen: list[str] = []
+    monkeypatch.setattr(
+        API.MP,
+        "command_runner",
+        lambda command, cfg, **kw: seen.append(command) or (lambda t, i: True),
+    )
+    API.bisect(repo, FAILING[0], cmd, members="HEAD..HEAD")
+    assert seen == ["pytest -q "]
+
+
+def test_a_comma_inside_a_parameter_is_part_of_the_id():
+    assert MP.split_ids("a.py::t[x,y], b.py::u") == ["a.py::t[x,y]", "b.py::u"]
+    assert MP.split_ids("a.py::t[1],a.py::t[2]") == ["a.py::t[1]", "a.py::t[2]"]
+
+
+def test_a_range_git_cannot_list_is_unavailable_not_empty(repo):
+    from ddflow.api import bisect as API
+
+    out = API.bisect(repo, FAILING[0], "pytest {tests}", members="HEAD..HEAD")
+    assert out.exit == 2 and out.data["state"] == MP.UNAVAILABLE  # an empty range
+    base = git(repo, "rev-parse", "HEAD")
+    with pytest.raises(ValueError, match=r"could not tell|could not list"):
+        MP.commit_members(repo, base, "0" * 40, {})
+
+
+def test_the_json_form_keeps_cleared_and_suspects_and_a_git_failure_renders(repo, monkeypatch):
+    from ddflow.api import bisect as API
+    from ddflow.surfaces.declared import export as EX
+
+    base = git(repo, "rev-parse", "HEAD")
+    merge(repo, "one", {"a.txt": "x\n"})
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider {{tests}}"
+    out = API.bisect(repo, FAILING[0], cmd, members=f"{base}..main")
+    for key in ("mode", "cleared", "suspects", "probes"):
+        assert key in out.data
+    assert "unknown" not in EX._bisect_text(out, {})
+
+    def broken(*a, **k):
+        raise ValueError("git could not list")
+
+    monkeypatch.setattr(API.MP, "commit_members", broken)
+    out = API.bisect(repo, FAILING[0], cmd, members=f"{base}..main")
+    assert out.exit == 2
+    assert "unknown" in EX._bisect_text(out, {})
+    assert "git could not list" in EX._bisect_text(out, {})
+
+
+def test_a_lucky_pass_in_the_search_never_names_an_innocent_change(repo):
+    base, members = range_of(repo, 4)
+    lone = {"n": 0}
+
+    def run(tree: Path, ids: list[str]) -> bool | None:
+        has = [(tree / f"m{i}.txt").is_file() for i in (1, 2, 3, 4)]
+        if has == [False, False, False, True]:  # item4 alone: passes once, by luck
+            lone["n"] += 1
+            return lone["n"] == 1
+        return not has[3]
+
+    got = find(repo, base, members, run)
+    assert "item3" not in got.culprits
+    assert got.state == MP.NOT_REPRODUCIBLE
+    assert got.cleared == ()
+
+
+def test_a_config_only_commit_is_a_member_but_a_log_only_commit_is_not(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    cfg = merge(repo, "cfg", {".ddflow/config.toml": "[ci]\n"})
+    merge(repo, "records", {".ddflow/events/a.jsonl": "{}\n", ".ddflow/blobs/00/x.json": "{}\n"})
+    got = MP.commit_members(repo, base, "main", {})
+    assert [m.sha for m in got] == [cfg]
+
+
+def test_a_wrapper_is_never_swapped_for_plain_pytest(repo):
+    (repo / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    for wrapper in ("make test", "tox -e py311 --"):
+        assert MP.command_runner(wrapper, None)(repo, FAILING) is None
+
+
+def test_a_range_over_diverged_history_is_refused(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "side")
+    side = commit(repo, {"side.txt": "x\n"}, "side")
+    git(repo, "checkout", "-q", "main")
+    commit(repo, {"main.txt": "x\n"}, "main")
+    with pytest.raises(ValueError, match="not an ancestor"):
+        MP.commit_members(repo, git(repo, "rev-parse", "main"), side, {})
+    assert base
+
+
+def test_an_absolute_victim_path_is_read_in_the_subset_not_the_primary(repo):
+    from ddflow.api import bisect as API
+
+    base = git(repo, "rev-parse", "HEAD")
+    bad = merge(repo, "bad", {"tests/test_x.py": "def test_x():\n    assert False\n"})
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider {{tests}}"
+    out = API.bisect(repo, f"{repo}/tests/test_x.py::test_x", cmd, members=f"{base}..main")
+    assert out.data["state"] == "found"
+    assert out.data["polluters"] == [bad[:12]]
+    out = API.bisect(repo, "/etc/hosts::t", cmd, members=f"{base}..main")
+    assert out.exit == 1
+
+
+def test_a_base_beside_the_first_parent_line_is_refused(repo):
+    git(repo, "checkout", "-q", "-b", "side")
+    side = commit(repo, {"side.txt": "x\n"}, "side")
+    git(repo, "checkout", "-q", "main")
+    commit(repo, {"m1.txt": "x\n"}, "m1")
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+    with pytest.raises(ValueError, match="first-parent"):
+        MP.commit_members(repo, side, "main", {})
+
+
+def test_a_rename_into_the_records_is_still_a_change(repo):
+    commit(repo, {".ddflow/config.toml": "[ci]\nx = 1\n"}, "config")
+    base = git(repo, "rev-parse", "HEAD")
+    git(repo, "config", "diff.renames", "true")
+    git(repo, "checkout", "-q", "-b", "mv")
+    (repo / ".ddflow/events").mkdir(parents=True)
+    git(repo, "mv", ".ddflow/config.toml", ".ddflow/events/config.toml")
+    git(repo, "commit", "-q", "-m", "mv")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "merge", "-q", "--no-ff", "-m", "merge mv", "mv")
+    assert len(MP.commit_members(repo, base, "main", {})) == 1
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["make test", "tox -e py311 --", "uv run tox"],
+)
+def test_a_command_without_pytest_is_not_pytest(cmd):
+    assert PYTEST.recognizes(cmd) is False
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["pytest -q", "uv run --with pytest-xdist pytest -q", "python -m pytest", "FOO=1 pytest -q"],
+)
+def test_pytest_and_runners_are_pytest(cmd):
+    assert PYTEST.recognizes(cmd) is True
+
+
+def test_a_dotted_directory_is_inside_the_repository(repo):
+    from ddflow.api import bisect as API
+
+    assert API._relative(repo, f"{repo}/..fixtures/test_x.py::t") == "..fixtures/test_x.py::t"
+    assert API._relative(repo, "../x.py::t") == ""
+
+
+def test_a_parameter_added_inside_the_range_is_found(repo):
+    from ddflow.api import bisect as API
+
+    one = "import pytest\n\n@pytest.mark.parametrize('n', [1])\ndef test_p(n):\n    assert n\n"
+    commit(repo, {"tests/test_p.py": one}, "one case")
+    base = git(repo, "rev-parse", "HEAD")
+    merge(repo, "harmless", {"a.txt": "x\n"})
+    two = one.replace("[1]", "[1, 0]")
+    bad = merge(repo, "bad", {"tests/test_p.py": two})
+    cmd = f"{sys.executable} -m pytest -q -p no:cacheprovider {{tests}}"
+    out = API.bisect(repo, "tests/test_p.py::test_p[0]", cmd, members=f"{base}..main")
+    assert out.data["state"] == "found", out.data
+    assert out.data["polluters"] == [bad[:12]]

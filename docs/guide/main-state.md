@@ -16,6 +16,21 @@ check still has an open bug. A passed post-merge check proves **green** only whe
 tests (`on_merge = "full"`); with no record that speaks for the head the answer is **unknown**,
 which is a different answer from green.
 
+When the repository has a GitHub remote and the authenticated `gh` CLI is available, the check
+also reads the newest completed GitHub push workflow run per workflow for the exact main head.
+A failed run makes main **red** even when the local evidence is green or unknown, and a bug of
+the same workflow closed earlier does not clear it. `ddflow merge` (and `ddflow main --file`)
+files one bug and fix task per failed workflow before the hold, so the repair can land; the
+views that only read file nothing. Workflows are told apart by their id, not their name.
+A completed remote success
+proves nothing about the tests (the workflows may only lint or package): it neither turns main
+green nor ends a failed local check. The read is read-only and bounded by `watch.timeout_s`.
+An offline/unavailable answer, an unfinished run, or a non-GitHub repository adds no evidence,
+so local development and other forges keep their existing behavior. This fresh lookup runs when
+local evidence is not already red for `ddflow main` and merge decisions; generic `status`, `brief`
+and the operator-queue digest deliberately use local evidence only, keeping those read-only views
+offline and bounded. Results are deliberately not cached while remote runs can change state.
+
 `ddflow main` names the last verified sha, the failing tests, the owner item (the one merged
 between the two records when exactly one was, else a short suspect list) and the fix task of
 the bug filed for the red. `ddflow status` always shows the line, the brief opens with it when
@@ -63,9 +78,17 @@ red test also uses is not by itself a reason to hold.
 infrastructure, an unknown file type, an unreadable import graph) the named tests run first and then
 the whole suite, the command as written, on the same merged tree, queued for the host's suite slot
 and under its worker limit. It passes when every failure is one already red on the target. A known
-red test that is among the named tests covers the change: whether the change causes it cannot be
-told, so the merge is held and says so. A new failure, a failure that cannot be named, a suite that
+red test that the change owns or reaches covers it: whether the change causes it cannot be told, so
+the merge is held and says so. A new failure, a failure that cannot be named, a suite that
 stops at its first failure, times out, is partial or could not run holds too.
+
+**A red that does not cover the change does not hold** (D-promiscuous-tolerate-main-red-2026-12-02).
+A failing named test is tolerated, and recorded as `tolerated` in the proof, when it is red on the
+target with the same failure text (the digest the target's suite record keeps; a record or run with
+no text compares nothing and does not claim a new failure) and it is neither a test the change adds
+or modifies nor one that reaches the change: a changed, declared or directly or doubly imported
+test. An always-run guard and a pick by a shared string are named, but they do not reach the
+change, so such a guard red on main with the same failure no longer blocks every merge.
 
 The merge is also held when a test of the change fails, when a changed code file has no covering
 test, when the command is unset or does not run pytest, and when a run is unavailable, times out, is

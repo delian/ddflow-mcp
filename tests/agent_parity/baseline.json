@@ -1,0 +1,30 @@
+{
+ "score": {
+  "aider": 0,
+  "antigravity": 0,
+  "claude": 1,
+  "cline": 0,
+  "codex": 0,
+  "cody": 0,
+  "copilot": 0,
+  "cursor": 0,
+  "devin": 0,
+  "dsh": 0,
+  "gemini": 0,
+  "glm": 0,
+  "goose": 0,
+  "grok": 1,
+  "hermes": 1,
+  "kilo": 1,
+  "kimi": 0,
+  "opencode": 1,
+  "openhands": 0,
+  "qodo": 0,
+  "qwen": 0,
+  "replit": 0,
+  "tabnine": 0,
+  "vibe": 2,
+  "vscode": 0,
+  "windsurf": 0
+ }
+}

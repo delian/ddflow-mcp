@@ -22,14 +22,16 @@ function.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core.digest import content_digest
 from ..infra import worktree as W
 from . import baseline_store as BS
 from . import ci as CI
+from .ci import deferred_run as DR
 from .gates.defs import load_gates
 
 GREEN = "green"
@@ -37,7 +39,8 @@ RED = "red"
 UNKNOWN = "unknown"
 
 #: The `ci.result` stages that speak for main itself (a gate's or a pre-push run does not).
-MAIN_STAGES = ("merge", "schedule")
+#: "github" is the live/read-back remote workflow result for the exact main head.
+MAIN_STAGES = ("merge", "schedule", "github")
 #: What `[merge].when_main_red` may say.
 WHEN_MAIN_RED = ("hold", "warn", "allow", "promiscuous")
 #: The suspects named for a red main: a short blame list wins (CL-failure-packet).
@@ -206,13 +209,17 @@ def _older_attributed_failure(records: list[dict], index: int, scope) -> bool:
 
 
 def _streak(
-    st: Any, history: Sequence[str] | Callable[[str], bool | None] | None = None
+    st: Any,
+    history: Sequence[str] | Callable[[str], bool | None] | None = None,
+    remote: Any = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     """The failed streak and newest pass on THIS branch, newest evidence first.
 
     ``history`` is a sequence for pure evaluation or an exact per-sha ancestry predicate with no
     suite-window truncation. False means another branch; None from the predicate means indeterminate
     and keeps failures visible. A legacy pass cannot hide an OLDER attributed MAIN_STAGES failure.
+    A live remote FAILURE is newest evidence. A remote success is deliberately absent: the
+    workflows that passed may run no tests, so it neither proves main green nor ends a streak.
     """
     branch_shas = set(history) if history is not None and not callable(history) else None
     cached: dict[str, bool | None] = {}
@@ -221,6 +228,17 @@ def _streak(
         for r in st.ci_results
         if r.get("stage") in MAIN_STAGES and r.get("status") != "unavailable"
     ]
+    if remote is not None and not remote.ok:
+        records.append(
+            {
+                "stage": "github",
+                "ok": False,
+                "status": remote.status,
+                "sha": remote.sha,
+                "subject": "github",
+                "checks": [{"id": c.id, "ok": c.ok, "detail": c.detail} for c in remote.checks],
+            }
+        )
 
     def scope(record: dict) -> bool | None:
         sha = str(record.get("sha") or "")
@@ -358,6 +376,9 @@ def _last_clean(history: Sequence[str], load: Loader, start: int, max_behind: in
     return ""
 
 
+_ANY_BUG_SCOPE = BugScope()
+
+
 @dataclass(frozen=True)
 class _Checks:
     """What the failed post-merge checks say (pure)."""
@@ -375,16 +396,19 @@ def _check_evidence(
     cfg: Any,
     history: Sequence[str] | Callable[[str], bool | None] | None = None,
     *,
-    bug_scope: BugScope = BugScope(),
+    bug_scope: BugScope = _ANY_BUG_SCOPE,
+    remote: Any = None,
 ) -> _Checks:
-    streak, last_ok = _streak(st, history)
+    streak, last_ok = _streak(st, history, remote=remote)
     ids = sorted({c for r in streak for c in _failed_ids(r)})
     bugs, cleared = _bugs_of(st, cfg, ids, bug_scope)
     first = streak[-1] if streak else {}
     who = str(first.get("subject", ""))
+    # A live remote failure speaks for THIS head: a bug closed earlier does not clear it.
+    live_red = remote is not None and not remote.ok
     return _Checks(
-        tuple(ids), tuple(bugs), bool(streak) and not cleared,
-        "" if who == "ci" else who, str(first.get("at", "")), last_ok,
+        tuple(ids), tuple(bugs), bool(streak) and (live_red or not cleared),
+        "" if who in ("ci", "github") else who, str(first.get("at", "")), last_ok,
     )  # fmt: skip
 
 
@@ -473,13 +497,17 @@ def evaluate(
     load: Loader,
     branch: str = "",
     check_scope: Callable[[str], bool | None] | None = None,
-    bug_scope: BugScope = BugScope(),
+    bug_scope: BugScope = _ANY_BUG_SCOPE,
+    remote: Any = None,
 ) -> MainState:
-    """The state of main from the folded ``st``, ``history`` (shas, head first) and ``load``
-    (a sha's baseline record or None). Pure: no git, no file."""
+    """Evaluate local branch evidence and an optional remote result for the exact head.
+
+    Pure: no git, no file and no network. Branch ancestry comes only from the supplied history.
+    """
     max_behind = max(0, int(getattr(getattr(cfg, "baseline", None), "max_behind", 0) or 0))
     scope = check_scope if check_scope is not None else history if branch else None
-    chk = _check_evidence(st, cfg, scope, bug_scope=bug_scope)
+    live_remote = remote if remote is not None and remote.sha == head else None
+    chk = _check_evidence(st, cfg, scope, bug_scope=bug_scope, remote=live_remote)
     suite = _suite_evidence(st, cfg, history, load, max_behind, bug_scope)
     common = _common(st, head, chk, suite)
     common["branch"] = branch
@@ -501,19 +529,49 @@ def suite_command(repo: Path, cfg: Any) -> str:
     return gate.command if gate is not None else ""
 
 
+def red_digests(repo: Path, cfg: Any, state: MainState) -> dict[str, str]:
+    """The failure digest of each id the record behind ``state`` names red ({} when none is
+    stored): what a failure of a standalone run is compared with."""
+    command = suite_command(repo, cfg)
+    rec = (
+        BS.load(repo, state.record, command, keep_days=int(cfg.baseline.keep))
+        if state.record and command
+        else None
+    )
+    return dict(rec.failing) if rec is not None else {}
+
+
 def base_branch(repo: Path, cfg: Any, target: str = "") -> str:
     return target or cfg.worktree.base_ref or W.default_branch(W.repo_root(repo))
 
 
-def bug_scope(repo: Path, branch: str) -> BugScope:
-    """Keep unowned historical filings on the default and recognize known owners' branches."""
-    default = W.default_branch(W.repo_root(repo)).removeprefix("refs/heads/")
+def _default_branch(repo: Path) -> str:
+    return W.default_branch(W.repo_root(repo))
+
+
+def bug_scope(repo: Path, branch: str, default: str = "") -> BugScope:
+    """Keep unowned historical filings on the default and recognize known owners' branches.
+    ``default``: the default branch when the caller already resolved it (each resolution is
+    three git processes, and `status` calls this once per call)."""
+    default = (default or _default_branch(repo)).removeprefix("refs/heads/")
     return BugScope(branch.removeprefix("refs/heads/"), default)
 
 
-def current(repo: Path, cfg: Any, st: Any, branch: str = "") -> MainState:
-    """The state of the working branch of ``repo``. Never raises: git or the store missing
-    reads as ``unknown``."""
+def current(
+    repo: Path,
+    cfg: Any,
+    st: Any,
+    branch: str = "",
+    *,
+    live_remote: bool = True,
+    remote_branch: str = "",
+    scope_branch: str = "",
+) -> MainState:
+    """Evaluate ``branch`` (occasionally a tip SHA); remote queries and bugs have their own names.
+    Never raises for a missing git ref/store. Bounded read-only views may disable live lookup."""
+    default = ""
+    if not (branch or cfg.worktree.base_ref):
+        default = branch = _default_branch(repo)  # resolved once: it is also the bug scope's
     branch = base_branch(repo, cfg, branch)
     head = W.rev(repo, branch)
     if not head:
@@ -532,16 +590,43 @@ def current(repo: Path, cfg: Any, st: Any, branch: str = "") -> MainState:
         result = W.git(repo, "merge-base", "--is-ancestor", sha, head)
         return result.ok if result.code in (0, 1) else None
 
-    return evaluate(
-        st,
-        cfg,
-        head=head,
-        history=history,
-        load=load,
-        branch=branch,
-        check_scope=check_scope,
-        bug_scope=bug_scope(repo, branch),
-    )
+    def evaluate_branch(*, remote: Any = None) -> MainState:
+        return evaluate(
+            st,
+            cfg,
+            head=head,
+            history=history,
+            load=load,
+            branch=branch,
+            check_scope=check_scope,
+            bug_scope=bug_scope(repo, scope_branch or branch, default),
+            remote=remote,
+        )
+
+    local = evaluate_branch()
+    if local.red or not live_remote:
+        return _awaiting_run(repo, cfg, local)
+    remote = CI.remote_result(repo, cfg, head=head, branch=remote_branch or branch)
+    if remote is None:
+        return _awaiting_run(repo, cfg, local)
+    return _awaiting_run(repo, cfg, evaluate_branch(remote=remote))
+
+
+def _awaiting_run(repo: Path, cfg: Any, state: MainState) -> MainState:
+    """An unknown main with a deferred whole-suite run pending says so (status, doctor, brief):
+    the run is what will settle it. Never raises; a store that cannot be read says nothing."""
+    if state.state != UNKNOWN or cfg.ci.full_suite_interval_s <= 0:
+        return state
+    try:
+        pending = DR.store_for(repo).requests()
+        line = DR.awaiting_line(
+            pending, now=CLOCK.wall(), max_wait_s=float(cfg.ci.full_suite_max_wait_s)
+        )
+    except (OSError, ValueError, OverflowError) as exc:
+        # unreadable (or a row no time can be made of) is not "nothing pending": say so
+        note = f"the deferred-run store cannot be read now ({type(exc).__name__}): a full run may be pending"
+        return replace(state, why="; ".join(filter(None, (state.why, note))))
+    return replace(state, why=line) if line else state
 
 
 # ---- what `merge` does with it -------------------------------------------------------------
@@ -597,7 +682,7 @@ def merge_verdict(cfg: Any, state: MainState, item: str, *, proof: Any = None) -
 def brief_block(repo: Path, cfg: Any, st: Any) -> str:
     """The first thing an agent reads while main is RED, "" otherwise: green and unknown say
     nothing in the brief (`ddflow main`, `ddflow status`)."""
-    state = current(repo, cfg, st)
+    state = current(repo, cfg, st, live_remote=False)
     if not state.red:
         return ""
     mode = cfg.merge.when_main_red

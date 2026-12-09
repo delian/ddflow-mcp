@@ -199,6 +199,7 @@ def test_the_tools_that_need_to_know_where_the_caller_stands_still_say_so():
         "ddflow_brief",
         "ddflow_ci",
         "ddflow_claim",
+        "ddflow_cleanup",
         "ddflow_complete",
         "ddflow_configure",
         "ddflow_gate_run",
