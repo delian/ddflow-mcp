@@ -10,6 +10,7 @@ from ...adapters import git as GIT
 from ...config import csv_list
 from ...core import outcome as O
 from ...core.redact_errors import FAILED_MARKER
+from ...services import continuation as CS
 from ...services import eventcommit as EC
 from ...services import handoff_pack as HP
 from ...services import inbox as IB
@@ -100,6 +101,20 @@ def session_note(
     sid, how = S.resolve(log, session)
     S.note(log, cfg, sid, text, item=item)
     return O.ok("session.note", session=sid, how=how, item=item or "")
+
+
+def session_decline(repo: Path, session: str, reason: str, *, agent: str = "") -> O.Outcome:
+    """Record that this agent declines to continue, with its reason: ddflow's Stop-hook offers of
+    new work then stop until the operator's next prompt or until the agent takes an item
+    (Bbaff62ba06). A reason is required; nothing here lifts or extends a limit of the hook."""
+    if not (reason or "").strip():
+        return O.failed(
+            "session.decline", _EMPTY_SESSION_TEXT.format(what="decline reason"), session=session
+        )
+    log, cfg, _st = _load(repo, agent)
+    sid, how = S.resolve(log, session)
+    S.note(log, cfg, sid, CS.decline_text(reason), source=CS.DECLINE_SOURCE)
+    return O.ok("session.decline", session=sid, how=how, declined=reason.strip())
 
 
 def _notify_message(log, cfg, repo: Path, receipt: dict, fresh: bool) -> str:
