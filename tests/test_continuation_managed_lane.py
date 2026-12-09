@@ -121,17 +121,28 @@ def test_event_helper_ignores_other_agents_blockers(writer):
     assert CS.lane_scope(evs, "a") == ("X-1", "")
 
 
+def test_event_helper_lane_authorship_overrides_other_holder():
+    evs = [
+        Event(
+            "session.note", "X-1", {"text": 'lane.launched {"agent": "a"}', "source": "lane-launch"}
+        ),
+        Event("item.blocked", "X-1", {"holder": "b"}, agent="a"),
+    ]
+    assert CS.lane_scope(evs, "a") == ("X-1", "blocked")
+
+
+@pytest.mark.parametrize("writer", ["a", "controller", "operator", "unrelated-worker"])
 @pytest.mark.parametrize(
     ("kind", "word"),
     [("item.paused", "paused"), ("item.blocked", "blocked"), ("lane.parked", "parked")],
 )
-def test_holderless_blocker_from_any_writer_is_accepted_queue_state(kind, word):
+def test_holderless_blocker_from_any_writer_is_accepted_queue_state(kind, word, writer):
     """B-continuation-latch-authorship-unchecked: the accepted rule keeps a blocker terminal."""
     evs = [
         Event(
             "session.note", "X-1", {"text": 'lane.launched {"agent": "a"}', "source": "lane-launch"}
         ),
-        Event(kind, "X-1", {}, agent="unrelated-worker"),
+        Event(kind, "X-1", {}, agent=writer),
     ]
     scope, blocked = CS.lane_scope(evs, "a")
     assert (scope, blocked) == ("X-1", word)
