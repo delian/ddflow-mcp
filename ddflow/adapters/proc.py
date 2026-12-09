@@ -318,9 +318,8 @@ def capture(
 
 
 def _popen_shell(command: str, *, cls: type = subprocess.Popen, **kwargs: Any) -> subprocess.Popen:
-    return popen(
+    return cls(
         command,
-        cls=cls,
         shell=True,  # nosec B602 B604 -- the operator's authorized shell line
         **kwargs,
     )
