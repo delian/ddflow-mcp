@@ -120,6 +120,7 @@ def test_a_refused_resume_leaves_the_ask_visible(monkeypatch, tmp_path):
 
 def test_waiting_for_your_confirmation_and_a_long_tail():
     assert RO.asks_confirmation("I'll wait for your confirmation before running ddflow sync.")
+    assert RO.asks_confirmation("Waiting for confirmation before I run ddflow sync.")
     assert RO.asks_confirmation(ASKED + " The worktree is clean. " * 40)
     assert RO.asks_confirmation("I need your approval before I can continue.\n\n" + "x" * 700)
 

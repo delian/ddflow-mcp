@@ -27,7 +27,7 @@ _ASKS = re.compile(
     r"please\s+(?:confirm|approve|let me know|advise|clarify)"
     r"|\b(?:shall|should|may|can|could)\s+(?:i|we)\b[^.?!]*\?"
     r"|\b(?:do you|would you)\s+(?:want|like|wish)\b"
-    r"|\b(?:before i proceed|wait(?:ing)? for your (?:confirmation|approval)|awaiting (?:your )?(?:confirmation|approval)|(?<!i )(?<!we )confirm (?:this|that|whether))\b"
+    r"|\b(?:before i proceed|wait(?:ing)? for (?:your )?(?:confirmation|approval|permission)|awaiting (?:your )?(?:confirmation|approval)|(?<!i )(?<!we )confirm (?:this|that|whether))\b"
     r"|let me know (?:if|whether|how)"
     r"|(?<!not )(?<!n't )(?<!no )\b(?:need|require)s?\s+(?:your\s+)?(?:confirmation|approval|permission|authori[sz]ation)\b"
     r"|(?<!no )(?<!not )\b(?:confirmation|approval|permission|authori[sz]ation)\s+(?:is\s+)?(?:required|needed)\b"
