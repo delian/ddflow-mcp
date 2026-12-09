@@ -7,6 +7,7 @@ mean 'claim'?` — the one actionable word came after the whole command list. An
 person had to read 80 command names to find it.
 """
 
+import pytest
 from conftest import run_cli
 
 
@@ -29,3 +30,42 @@ def test_a_typo_with_no_near_command_still_points_at_help_without_a_hint(repo):
     assert "--help" in err, err
     assert "choose from" not in err, err
     assert len(err.splitlines()) <= 5, err
+
+
+@pytest.mark.parametrize(
+    ("args", "hint"),
+    [
+        pytest.param(
+            ("research", "add", "--probe_output", "fixture"), "--probe-output", id="research"
+        ),
+        pytest.param(
+            ("gate", "record", "fixture", "standards", "--reviewed_sha=fixture"),
+            "--reviewed-sha",
+            id="nested",
+        ),
+        pytest.param(
+            ("gate", "--", "record", "fixture", "standards", "--reviewed_sha=fixture"),
+            "--reviewed-sha",
+            id="subcommand-after-double-dash",
+        ),
+    ],
+)
+def test_an_underscore_option_typo_has_a_short_dashed_flag_hint(repo, args, hint):
+    code, _out, err = run_cli(repo, *args)
+    assert code == 2, err
+    assert f"Did you mean '{hint}'?" in err, err
+    assert len(err.splitlines()) == 1, err
+    assert "usage:" not in err, err
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("doctor", "--probe_output", "fixture"),
+        ("gate", "record", "fixture", "standards", "--", "--reviewed_sha"),
+    ],
+)
+def test_an_underscore_option_hint_respects_the_command_and_end_of_options(repo, args):
+    code, _out, err = run_cli(repo, *args)
+    assert code == 2, err
+    assert "Did you mean" not in err, err

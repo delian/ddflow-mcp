@@ -17,13 +17,50 @@ from pathlib import Path
 from conftest import run_cli
 
 from ddflow.surfaces import registry as R
-from ddflow.surfaces.mcp import _OPTIONAL_KEYS, TOOLS, Server
+from ddflow.surfaces.mcp import _OPTIONAL_KEYS, _OPTIONAL_KEYS_BY_COMMAND, TOOLS, Server
 
 GOLDEN = Path(__file__).parent / "golden" / "json" / "result_schemas.json"
 
 
 def _table() -> dict:
-    return R.result_schemas(TOOLS, _OPTIONAL_KEYS)
+    return R.result_schemas(TOOLS, _OPTIONAL_KEYS, _OPTIONAL_KEYS_BY_COMMAND)
+
+
+def test_lifecycle_results_keep_their_declared_fields_and_optional_release():
+    """B175's opt-in release result must not erase the legacy compatibility pins."""
+    legacy = {
+        "ddflow_complete": {
+            "id",
+            "sha",
+            "author_model",
+            "author_family",
+            "model_source",
+            "independence",
+            "forced",
+            "coverage_gaps",
+            "note",
+            "woke",
+            "wake",
+            "bugs_closed",
+            "umbrellas_completed",
+            "umbrella_refused",
+            "refuted_passes",
+            "worktree_removed",
+            "kept_reason",
+            "chore",
+        },
+        "ddflow_phase_complete": {"id", "evidence", "tasks", "done", "abandoned"},
+    }
+    table = _table()
+    for tool, fields in legacy.items():
+        row = table[tool]
+        assert row["shape"] == "object", tool
+        properties = row["output_schema"]["properties"]
+        assert fields <= properties.keys(), tool
+        assert "release" in properties, tool
+    for tool, row in table.items():
+        if tool not in legacy and row["shape"] == "object":
+            assert "release" not in row["output_schema"]["properties"], tool
 
 
 def test_the_result_schemas_are_pinned():
