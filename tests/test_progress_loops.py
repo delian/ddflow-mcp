@@ -188,6 +188,8 @@ def test_a_merged_but_uncompleted_item_is_advised_to_complete_not_split_or_aband
     evs = _thrash(cfg.loops.max_claims_per_item)
     evs.append(ev(99, "worktree.merged", "T", {"sha": "abc"}))
     finding = next(f for f in detect(evs, cfg) if f.kind == "repeat_claims")
+    assert "already merged but never completed" in finding.detail
+    assert "after it was merged" not in finding.detail
     assert "complete T" in finding.detail
     assert "unit_tests" in finding.detail
     assert "split" not in finding.detail

@@ -92,7 +92,7 @@ def _repeat_claims(tracked: dict[str, ItemWork], lc, sev: str, state: State) -> 
         it = state.items.get(r.item)
         if it is not None and it.merged_sha:
             detail = (
-                f"claimed and given up {len(deliberate)} times after it was merged "
+                f"claimed and given up {len(deliberate)} times; it is already merged but never completed "
                 f"(holders: {', '.join(f'{h}x{n}' for h, n in holders.most_common())}; "
                 f"{r.gate_runs} gate runs, {len(r.commits)} commits). "
                 f"`ddflow complete {r.item} --model <model>` finishes the merged item, "
