@@ -160,13 +160,23 @@ def brief_block(repo, log, cfg, st, plan, recovery, focus, dry_run: bool) -> str
     return "\n".join(lines) + "\n" if lines else ""
 
 
-def status_line(repo: Path, log: Any, cfg: Config, st: Any, plan: Any, recovery: Any = None) -> str:
+def status_line(
+    repo: Path, log: Any, cfg: Config, st: Any, plan: Any, recovery: Any = None, events=None
+) -> str:
     """The one line `ddflow status` carries ('' for none)."""
     if cfg.recovery.session_start == "off":
         return ""
     now = CLOCK.wall()
     got = plan_of(
-        repo, log, cfg, st, log.read_all(), now, plan, recovery=recovery, directives=False
+        repo,
+        log,
+        cfg,
+        st,
+        log.read_all() if events is None else events,
+        now,
+        plan,
+        recovery=recovery,
+        directives=False,
     )
     return RP.status_line(got)
 
