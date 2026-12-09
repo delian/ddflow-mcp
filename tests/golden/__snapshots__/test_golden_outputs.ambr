@@ -1414,6 +1414,12 @@
           removed or finished, when this agent holds it, or when the operator says
           `session_on_phrase`. Only offers ddflow forces count (`ask` mode only
           suggests). 0 never parks.
+      continuation.max_waits = 10   [default]
+          Most stops a session spends waiting on background subagents its harness
+          reports running (the descriptor's `[continuation] background_field`) before
+          ddflow goes on and offers the ready work again; the count resets when the
+          operator speaks and when none is reported. Bounds the wait so a hung
+          subagent never silences the queue.
       continuation.loop_guard = 'honor'   [default]
           How the harness's own loop flag (the descriptor's `[continuation]
           loop_guard`, a flag in the stop event's payload) is read: `honor` stops when
@@ -4115,9 +4121,11 @@
           item before it is reported as flapping. A gate that cannot decide is flaky
           or measuring a moving target; re-running it will not converge.
       loops.max_reopens = 2   [default]
-          How many times an item may be COMPLETED before that is reported as work that
-          will not stay done — usually a sign the acceptance criteria are not written
-          in the item, so each pass finishes something different.
+          How many times a completed item may be REOPENED (DONE -> OPEN via
+          `item.reopened`, excluding abandoned-item rollbacks and repeated `complete`
+          calls) before it is reported as work that will not stay done — usually a
+          sign the acceptance criteria are not written in the item, so each pass
+          finishes something different.
       loops.max_repeated_failures = 3   [default]
           How many CONSECUTIVE failed runs of one gate with the SAME output digest on
           one item are reported as `repeated_failure` (default 3; 0 turns the detector
