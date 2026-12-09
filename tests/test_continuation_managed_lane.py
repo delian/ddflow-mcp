@@ -110,12 +110,13 @@ def test_a_user_run_session_without_a_launch_record_keeps_offering(proj):  # noq
     assert first.get("decision") == "block" and "claim X-1" in first["reason"]
 
 
-def test_event_helper_ignores_other_agents_blockers():
+@pytest.mark.parametrize("writer", ["b", "unrelated-worker"])
+def test_event_helper_ignores_other_agents_blockers(writer):
     evs = [
         Event(
             "session.note", "X-1", {"text": 'lane.launched {"agent": "a"}', "source": "lane-launch"}
         ),
-        Event("item.paused", "X-1", {"holder": "b"}, agent="b"),
+        Event("item.paused", "X-1", {"holder": "b"}, agent=writer),
     ]
     assert CS.lane_scope(evs, "a") == ("X-1", "")
 

@@ -107,7 +107,7 @@ What each section is for:
 
 Managed-lane continuation is scoped (B15de17e5f4): a ddflow-launched agent (its `lane.launched` note) is never offered another item at a stop. A recorded blocker (`item.paused`, `item.blocked`, `lane.parked`) or ended item produces one final stop-and-report message, then nothing; user-run sessions without a launch record keep plain behaviour. All harness continuation mechanisms share `core.continuation`.
 
-Holder-less blockers intentionally latch regardless of writer (B-continuation-latch-authorship-unchecked): they report item queue state, not authorization, and hiding one would make the lane continue blocked work indefinitely. Events naming another holder are ignored unless the lane wrote them. No controller stamp is needed; the blocker already stops scheduling (CM-controller-stamp).
+Holder-less blockers latch for every writer (B-continuation-latch-authorship-unchecked): they are queue state, not authorization; hiding one would let the lane continue blocked work indefinitely. Other holders are ignored unless the lane wrote the event. The final report hands resumption to the launching controller, and an unblock/resume re-arms the latch; no controller stamp is needed.
 
 A hook style with no writer yet (`plugin`, `cascade`, `cline`, `antigravity` today) is
 loaded and reported: `onboard harness` says `unknown` for its hooks step, never `n/a` and
