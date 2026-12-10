@@ -297,7 +297,7 @@ def test_a_later_lint_hook_main_never_reached_is_not_waived_as_mains(project):  
     _write(project, {"pkg/main_drift.py": "M   =  1\n"})
     cfg = Config.load(project)
     first = TG.Check(TG.COMMAND, "c", f"{BIN}/ruff format --check pkg/main_drift.py && false")
-    found = MTG.Found()
+    found = MTG._Found()
     run = MTG._Run(project, cfg, _git(project, "rev-parse", "main"), None)
     _scope, _last, out = MTG.RS.run_tree_checks(cfg, project, [first], 60)
     MTG._command_failed(run, first, out, found)

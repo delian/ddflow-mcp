@@ -47,7 +47,7 @@ SHOWN = 5
 
 
 @dataclass
-class Found:
+class _Found:
     """What the checks said of one landing."""
 
     outcome: str = PASSED
@@ -140,7 +140,7 @@ def _covered(run: _Run, it, checks: list[TG.Check], landing: str) -> bool:
     return same_set and _same_tree(run.repo, str(LB.value(seen, "tree") or ""), landing)
 
 
-def _tests_failed(run: _Run, check: TG.Check, tree: Path, suite: str, output: str, found: Found):
+def _tests_failed(run: _Run, check: TG.Check, tree: Path, suite: str, output: str, found: _Found):
     """Settle a failed guard-test stage: each failing id is run on the base, and one that passes
     there or fails differently is the landing's own."""
     ev = failure_evidence(output, run.cfg)
@@ -174,7 +174,7 @@ def _tests_failed(run: _Run, check: TG.Check, tree: Path, suite: str, output: st
     _weigh(check, ids, on_base, found)
 
 
-def _weigh(check: TG.Check, ids: list[str], on_base: dict, found: Found) -> None:
+def _weigh(check: TG.Check, ids: list[str], on_base: dict, found: _Found) -> None:
     """Sort the failing ``ids`` by what the base said: the same failure text on both sides is
     main's; a failure the base fails too with a text missing on either side proves nothing; one the
     base could not run is unknown; any other is the landing's own."""
@@ -193,7 +193,7 @@ def _weigh(check: TG.Check, ids: list[str], on_base: dict, found: Found) -> None
         found.note(UNAVAILABLE, f"{check.id}: {_some(seen)} {why}")
 
 
-def _command_failed(run: _Run, check: TG.Check, output: str, found: Found) -> None:
+def _command_failed(run: _Run, check: TG.Check, output: str, found: _Found) -> None:
     """Settle a failed command: the same output on the base alone is the base's own failure. Only
     for one invocation: in `a && b` a failing `a` leaves `b` unrun on both sides, so the same output
     says nothing of what `b` would have found."""
@@ -218,7 +218,7 @@ def _command_failed(run: _Run, check: TG.Check, output: str, found: Found) -> No
     found.note(FAILED, f"{check.id} failed: {' | '.join(tail)}")
 
 
-def _judge(run: _Run, it, source: str) -> Found | None:
+def _judge(run: _Run, it, source: str) -> _Found | None:
     """What the checks say of ``source`` merged with the base; None when the project declares no
     tier or the two conflict (git's own merge refuses that and says where)."""
     with merge_tree(run.repo, source, run.target, lambda: pin_files(run.repo, run.cfg)) as made:
@@ -226,19 +226,19 @@ def _judge(run: _Run, it, source: str) -> Found | None:
         if tree is None:
             if getattr(why, "kind", "") == CONFLICT:
                 return None
-            return Found(UNAVAILABLE, str(why), evidence={"sha": source})
+            return _Found(UNAVAILABLE, str(why), evidence={"sha": source})
         suite = _suite(run.repo, run.cfg, tree)
         checks = TG.checks(run.cfg, tree, suite)
         if not checks:
             return None
         landing = W.git(tree, "rev-parse", "HEAD^{tree}").out.strip()
         if _covered(run, it, checks, landing):
-            return Found(evidence={"covered": True})
+            return _Found(evidence={"covered": True})
         return _run_checks(run, checks, tree, suite, landing, source)
 
 
-def _run_checks(run: _Run, checks, tree: Path, suite: str, landing: str, source: str) -> Found:
-    found, states, tests = Found(), {}, None
+def _run_checks(run: _Run, checks, tree: Path, suite: str, landing: str, source: str) -> _Found:
+    found, states, tests = _Found(), {}, None
     for check in checks:
         scope, last, output = RS.run_tree_checks(
             run.cfg, tree, [check], int(run.cfg.ci.timeout_s), run.tick
@@ -269,7 +269,7 @@ def _run_checks(run: _Run, checks, tree: Path, suite: str, landing: str, source:
     return found
 
 
-def _still_the_base(run: _Run, base: str, found: Found) -> None:
+def _still_the_base(run: _Run, base: str, found: _Found) -> None:
     """The base may have moved while the checks ran: what would land was then not judged."""
     now = W.rev(run.repo, base)
     moved = now != run.target and not _only_log(
@@ -281,7 +281,7 @@ def _still_the_base(run: _Run, base: str, found: Found) -> None:
         found.note(UNAVAILABLE, f"{base} moved during the run, so what would land was not judged")
 
 
-def _record(log, repo: Path, cfg, it, found: Found, say) -> None:
+def _record(log, repo: Path, cfg, it, found: _Found, say) -> None:
     """Write the outcome on the item. Never stops the merge: a record that could not be written
     is said."""
     note = found.why or (
@@ -297,7 +297,7 @@ def _record(log, repo: Path, cfg, it, found: Found, say) -> None:
         say(f"whole-tree checks: the outcome was NOT recorded for {it.id} ({err})")
 
 
-def _refusal(item: str, base: str, found: Found) -> O.Outcome:
+def _refusal(item: str, base: str, found: _Found) -> O.Outcome:
     again = (
         f"Run `ddflow sync` in the worktree, fix it, commit, run `ddflow gate run {item} ci`, "
         "then merge again"
@@ -344,7 +344,7 @@ def _tree_guards(repo: Path, cfg, log, it, base: str, source: str, say) -> O.Out
     return None
 
 
-def before_landing(repo: Path, cfg, log, st, it, item: str, base: str, source: str, say):
+def _before_landing(repo: Path, cfg, log, st, it, item: str, base: str, source: str, say):
     """What must hold before git lands ``source``: the whole-tree checks on the merge result, then
     the red-main proof (`_proof_gate`, whose ``(proof, refusal)`` this returns). The merge queue's
     own run of the suite is recorded on the item, so it covers the checks while the base stands
