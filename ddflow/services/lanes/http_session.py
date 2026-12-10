@@ -90,7 +90,19 @@ def parse_sse(text: str) -> tuple[list[dict[str, Any]], int]:
         except ValueError:
             obj = None
         if isinstance(obj, dict):
-            if "error" in obj and not isinstance(obj.get("type"), str) and not event_session(obj):
+            event_error = any(
+                line.startswith("event:") and line[6:].strip() == "error" for line in lines
+            )
+            kind = obj.get("type")
+            is_error = (
+                event_error
+                or kind in ("error", "session.error")
+                or (
+                    not isinstance(kind, str)
+                    and any(key in obj for key in ("error", "message", "detail", "code"))
+                )
+            )
+            if is_error and not event_session(obj):
                 dropped += 1
             else:
                 out.append(obj)
