@@ -1708,7 +1708,10 @@
 # ---
 # name: test_help[ddflow history]
   '''
-  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--by-agent LOG_AGENT] [--tail TAIL]
+  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--by-agent LOG_AGENT] [--tail TAIL] [ITEM]
+  
+  positional arguments:
+    ITEM                  restrict to one item (alias for --item)
   
   options:
     -h, --help            show this help message and exit
