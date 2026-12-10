@@ -242,7 +242,6 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     whose process gave no answer (a timeout) does, and a check that could not be built
     (``problem``) is only itself unavailable."""
     p, spent = hooks
-    on_tick, tick_s = tick or (None, 0)
     before = p.output
     todo = _stages(scope)
     red = p if p.code else None  # the first stage that failed: a whole suite may have already
@@ -255,22 +254,7 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
             cmd_ = _with_workers(stage.command, cfg, used, stage.id, holding_suite=holding_suite)
             before += f"\n$ {cmd_}\n"
             left = max(min(budget, 60), budget - int(spent))  # what is left, 60 s at least
-            with nullcontext() if holding_suite else SL.test_activity():
-                p = CommandRunner().run(
-                    Declared(cmd_, stage.source),
-                    cwd=tree,
-                    env={
-                        **stage_env(cfg),
-                        **(env_extra or {}),
-                        **watch_env(left),
-                        **DU.stage_env(),
-                    },
-                    timeout_s=left,
-                    check_installed=True,  # a missing runner is unavailable, not a failed test
-                    on_tick=on_tick,
-                    tick_s=tick_s,
-                    suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).next_unit(),
-                )
+            p = _run_stage(cfg, tree, stage, cmd_, left, tick, holding_suite, env_extra, suite)
             spent += p.elapsed_s
             p = _counted(stage, p, scope, cfg, tree)
         scope.ok[stage.id] = p.ran and p.code == 0
@@ -291,6 +275,32 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
         unran.update(mute)
     _say_what_ran(scope, unran)
     return _verdict(red, dark, p), before, spent
+
+
+def _run_stage(  # noqa: PLR0913, PLR0917 -- the run's context, one parameter per facet
+    cfg: Config,
+    tree: Path,
+    stage: TG.Check,
+    command: str,
+    left: int,
+    tick,
+    holding_suite: bool,
+    env_extra,
+    suite,
+) -> CommandRun:
+    """One stage's process, at most ``left`` seconds."""
+    on_tick, tick_s = tick or (None, 0)
+    with nullcontext() if holding_suite else SL.test_activity():
+        return CommandRunner().run(
+            Declared(command, stage.source),
+            cwd=tree,
+            env={**stage_env(cfg), **(env_extra or {}), **watch_env(left), **DU.stage_env()},
+            timeout_s=left,
+            check_installed=True,  # a missing runner is unavailable, not a failed test
+            on_tick=on_tick,
+            tick_s=tick_s,
+            suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).next_unit(),
+        )
 
 
 def _tree_checks(scope) -> list[TG.Check]:
