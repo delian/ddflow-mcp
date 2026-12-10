@@ -134,7 +134,9 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
     if row is None:
         return O.failed("approvals.show", f"no ask {ask_id}")
     now = time.time()
-    tail = f"\n  requested by: {row['requested_by']}  (any identity may spend an answered approval of the same command)"
+    tail = f"\n  requested by: {row['requested_by']}"
+    if row["type"] != "question":
+        tail += "  (any identity may spend an answered approval of the same command)"
     tail += f"\n  status  : {_status(row, now)}  (expires {row['expires_at']})"
     if row["type"] == "question" and row["options"]:
         tail += f"\n  options : {' | '.join(row['options'])}"
