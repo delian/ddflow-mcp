@@ -1,7 +1,8 @@
 """The `approvals` commands, declared once (RA-cli), and their MCP face (RA-mcp, D-RA-6).
 
-The CLI carries every verb. Over MCP there is NO new tool: three actions of `ddflow_session`
-(`ask` files a request and returns its handle at once, `asks` lists the caller's OWN asks,
+The CLI carries every verb. Over MCP there is NO new tool: four actions of `ddflow_session`
+(`ask` files a request and returns its handle at once, `question` does the same for an open
+question (HYB-question-relay), `asks` lists the caller's OWN asks,
 `withdraw` takes back the caller's own), and the optional `approval` parameter the gated
 actions already carry (complete, gate skip, claim, review approve ...). Answering (approve,
 deny, revoke, attest) is a person's act and no tool carries it: the answer verbs are not
@@ -38,6 +39,7 @@ def _asks(repo, a, agent):
             r
             for r in rows
             if r["status"].split(",")[0].split(":")[0] in ("pending", "approved", "stale")
+            or r["status"] == "answered"
         ]
     text = "\n".join(f"{r['id']}  {r['status']:<14} {r['verb']}" for r in rows) or "no asks"
     return O.ok("approvals.asks", agent=who, asks=rows, text=text)
@@ -50,6 +52,61 @@ def _withdraw(repo, a, agent):
         return O.refused("approvals.withdraw", f"{ask_id} is not one of {who}'s own asks")
     return _api().approvals_withdraw(repo, ask_id, agent=agent)
 
+
+def _question(repo, a, agent):
+    return importlib.import_module("ddflow.api.approvals_question").approvals_question(
+        repo,
+        a.get("text", "") or "",
+        options=a.get("options") or [],
+        item=a.get("item", "") or "",
+        key=a.get("key", "") or "",
+        agent=agent,
+    )
+
+
+_QUESTION = Command(
+    path=("approvals", "question"),
+    summary="an agent asks the operator an open question; prints its id at once, and `wait --approval ID` returns the answer",
+    tool="ddflow_session_question",
+    family="ddflow_session",
+    action="question",
+    tier="all",
+    description="Ask the operator an open question: free text, or one of 2-4 `options`. Returns "
+    "its id at once; `ddflow_wait approval=<id>` then hands you the answer, once. A person "
+    "answers, never an agent. Asking the same again returns the same id. Not for acts already "
+    "authorised in your own worktree (sync, commit, gates, merge, complete).",
+    call=_question,
+    payload=("id", "new", "item", "next"),
+    params=(
+        Param(
+            "text",
+            help="The question, one decision.",
+            cli_help="the question: one decision, in plain words",
+            required=True,
+            positional=True,
+        ),
+        Param(
+            "options",
+            repeat=True,
+            flag="--option",
+            metavar="TEXT",
+            help="2-4 choices; omit for a free-text answer.",
+            cli_help="one choice (repeat it, 2 to 4 times); none: the person answers in free text",
+        ),
+        Param(
+            "item",
+            help="The item it is about (default: the one you hold).",
+            cli_help="the item it is about (default: the one item you hold a lease on)",
+            default="",
+        ),
+        Param(
+            "key",
+            help="Dedupe key: the same key never asks twice.",
+            cli_help="dedupe key: a retry with the same key returns the first question, even after its answer was delivered",
+            default="",
+        ),
+    ),
+)
 
 _MCP = (
     Command(
@@ -114,6 +171,7 @@ _DIGEST = Param(
 
 COMMANDS: tuple[Command, ...] = (
     *_MCP,
+    _QUESTION,
     Command(
         path=("approvals", "list"),
         summary="the approval requests waiting for a person, and the approved ones not yet spent",

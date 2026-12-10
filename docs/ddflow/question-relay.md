@@ -1,0 +1,68 @@
+# Questions from a lane to the operator
+
+A headless worker has nobody to ask. `ddflow approvals question` gives any agent, in any harness,
+one route to the operator, and gives the answer back to it. The question is an ask in the event log,
+like an approval, so every view that lists asks shows it. Only a person can answer it.
+
+## The lane
+
+1. Ask. The command returns at once with an id:
+
+   ```
+   ddflow approvals question "Which port should the service use?" --option 80 --option 8080
+   ```
+
+   MCP: `ddflow_session action=question text=... options=[...]`. Without options the operator answers
+   in free text; with options there are two to four. `--item` defaults to the one item the lane holds.
+   Asking the same again returns the same id. `--key` makes that hold after the answer was delivered.
+2. Wait: `ddflow wait --approval ID --timeout 300` (MCP: `ddflow_wait approval=ID`). Exit 0 prints
+   the answer; JSON and MCP carry it in `answer`. An answer is handed over once, to the agent that
+   asked or to the one that now holds the item. `ddflow approvals show ID` still shows it later.
+3. Nobody answers after three waits: the wait prints a `ddflow pause` command that records the
+   question as the reason. Run it and end. Never guess the answer.
+
+Do not ask about acts that are already authorised in the lane's own worktree: sync, commit, gates,
+merge and complete.
+
+## The control session
+
+- **Learn of it at once:** run `ddflow wait --asks mine --max-s 3600` in the background. It exits when
+  a lane this session started has a new question or approval, and prints the next command for each. It
+  also reports a question answered after its lane ended. Run it again with the `--token` it printed.
+  `--asks all` covers every agent. There is no daemon. The next ddflow hook still carries the notice
+  as before, for a session that is not watching.
+- **Put it to the operator:** `ddflow approvals ask ID` prints the question for the harness's own
+  question tool. Show it unaltered, then run `ddflow approvals attest ID`. The answer is read from the
+  transcript the harness wrote, never from the control session's word. Transcripts of Claude Code,
+  Kilo and Codex are read. Any other harness shows the operator the command below.
+- A question tool needs at least two options, so a free-text question carries two stand-ins. Picking
+  one answers nothing; the operator types the answer instead.
+
+## The operator
+
+`ddflow approvals pending` lists what waits. `ddflow approvals answer ID --text "..."` answers, with
+one of the options or the free text. Both `answer` and `attest` say who carries on: a running lane
+reads the answer with its wait. For a lane that has ended they print
+`ddflow spawn resume LANE --task "..."`, which the control session or the operator runs.
+
+A question stays open for `[agent].ask_ttl_s` (a day by default), then expires; the lane asks again.
+No setting was added. Length and the number of open questions per agent follow
+`[lease].inbox_max_chars` and `[lease].inbox_max_pending`.
+
+## The harness's own question tool in a headless run
+
+| Harness | What happens | Evidence |
+|---|---|---|
+| Kilo | denied: every `kilo run` session stores the rule `question: deny` | `kilo run` source, and the stored rules of over 9000 sessions on one machine (7.8.40) |
+| opencode | assumed the same: Kilo's runner is a fork of it | not probed |
+| Claude Code | denied or removed, depending on the permission flags; not available in subagents | its documentation; not probed on a live lane |
+
+So the tool never reaches a person from a lane. The lane hook refuses it as well
+(`[hooks] lane_denied_tools` in the harness descriptor), and the refusal names the command above.
+
+## Trust
+
+An agent cannot answer, whatever its identity. Question and answer are data: one printable line,
+fenced when another agent reads them. An answer that claims the chat channel is handed over only
+while the transcript still proves it. The limits are those of
+[approvals](approvals.md#limits-stated-plainly).

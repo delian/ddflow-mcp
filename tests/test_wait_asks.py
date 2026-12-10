@@ -1,0 +1,127 @@
+"""`wait --asks`: a control session learns promptly that one of its lanes needs a person
+(HYB-question-relay). Fake lanes and a fake control session; no agent, no network."""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+import pytest
+
+from ddflow.api import approvals_answer as AA
+from ddflow.api import lifecycle as L
+from ddflow.config import Config
+from ddflow.core import outcome as O
+from ddflow.infra.log import EventLog
+from ddflow.services import lane_directive
+from ddflow.services.lanes import registry
+
+
+@pytest.fixture(autouse=True)
+def _a_person(monkeypatch):
+    for var in ("DDFLOW_AGENT", "CLAUDECODE"):
+        monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture
+def project(repo) -> Path:
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    EventLog(repo, "lead").append("task.added", "ONE", {"title": "ONE", "kind": "task"})
+    return repo
+
+
+def _lane(repo: Path, lane: str, master: str, state: str = registry.ENDED) -> None:
+    registry.write(
+        registry.Entry(
+            lane=lane, repo=str(repo), master=master, holder=lane, item="ONE", state=state
+        )
+    )
+
+
+def _ask(repo: Path, lane: str, text: str = "Which port?") -> str:
+    from ddflow.api.approvals_question import approvals_question
+
+    return approvals_question(repo, text, agent=lane).data["id"]
+
+
+def _watch(repo: Path, agent: str = "lead", **kw) -> O.Outcome:
+    kw = {"timeout_s": 0, "poll_s": 0.05, **({} if "token" in kw else {"asks": "mine"}), **kw}
+    return L.wait(repo, agent=agent, **kw)
+
+
+def test_it_returns_the_moment_a_lane_asks(project):
+    _lane(project, "lane-a", "lead")
+    got = []
+    t = threading.Thread(target=lambda: got.append(_watch(project, timeout_s=20)))
+    t.start()
+    q = _ask(project, "lane-a")
+    t.join(30)
+    (out,) = got
+    assert out.exit == O.OK and out.data["ready"] == [q]
+    assert f"ddflow approvals ask {q}" in out.data["advice"]
+    assert "Which port?" not in out.data["advice"], "the lane's words are not in the notice"
+
+
+def test_the_token_reports_each_ask_once_and_a_second_lane_again(project):
+    _lane(project, "lane-a", "lead")
+    _lane(project, "lane-b", "lead")
+    q = _ask(project, "lane-a")
+    first = _watch(project)
+    assert first.data["ready"] == [q]
+    quiet = _watch(project, token=first.data["wake"]["token"])
+    assert quiet.exit == O.NOTHING and quiet.data["ready"] == []
+    second = _ask(project, "lane-b")
+    assert _watch(project, token=quiet.data["wake"]["token"]).data["ready"] == [second]
+
+
+def test_mine_is_the_lanes_this_session_started_and_all_is_every_agents(project):
+    _lane(project, "lane-a", "somebody-else")
+    q = _ask(project, "lane-a")
+    assert _watch(project).data["ready"] == []
+    assert _watch(project, agent="somebody-else").data["ready"] == [q]
+    assert _watch(project, asks="all").data["ready"] == [q]
+    assert _watch(project, agent="lane-a", asks="all").data["ready"] == [], "not one's own"
+
+
+def test_a_subagent_lane_is_routed_by_its_launch_directive(project):
+    lead = EventLog(project, "lead")
+    lane_directive.record(
+        lead, Config.load(project), "s", "worker", "brief", item="ONE", agent_id="handle"
+    )
+    q = _ask(project, "worker")
+    assert _watch(project).data["ready"] == [q]
+
+
+def test_an_unreadable_lane_entry_shows_the_ask_rather_than_losing_it(project):
+    _lane(project, "lane-a", "lead")
+    registry.path(project, "lane-a").write_text("{")
+    q = _ask(project, "lane-a")
+    assert _watch(project).data["ready"] == [q]
+
+
+def test_an_answer_nobody_is_left_to_read_names_who_resumes_the_lane(project):
+    _lane(project, "lane-a", "lead")
+    q = _ask(project, "lane-a")
+    token = _watch(project).data["wake"]["token"]
+    AA.approvals_answer(project, q, text="80")
+    out = _watch(project, token=token)
+    (row,) = out.data["asks"]
+    assert row["id"] == q and row["kind"] == "answered"
+    assert "ddflow spawn resume lane-a" in row["next"]
+    assert L.wait(project, approval=q, timeout_s=0, agent="lane-a").exit == O.OK
+    assert _watch(project, token=token).data["ready"] == [], "the lane read it"
+
+
+def test_an_approval_is_watched_like_a_question(project):
+    from ddflow.services.ask import engine as E
+
+    _lane(project, "lane-a", "lead")
+    log = EventLog(project, "lane-a")
+    asked = E.request(log, Config(), subject="ONE", content="x", text="approve?")
+    (row,) = _watch(project).data["asks"]
+    assert (row["id"], row["kind"]) == (asked.id, "approval")
+
+
+@pytest.mark.parametrize("bad", [{"asks": "theirs"}, {"item": "ONE"}, {"token": "nonsense", "asks": "mine"}])
+def test_a_watch_that_cannot_be_is_refused(project, bad):
+    assert _watch(project, **{"asks": "mine", **bad}).exit == O.FAIL

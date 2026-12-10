@@ -186,23 +186,33 @@ def _surfaced_question(row: dict[str, Any]) -> str:
     return row["text"]
 
 
+#: Structured question tools demand choices and let the person type instead of choosing. These two
+#: stand in for a free-text question's missing choices; picking one is not an answer.
+NO_CHOICES = (
+    ("I will type my answer", "use the free-text field of this question"),
+    ("Not now", "leave the question open"),
+)
+
+
+def _not_an_answer(row: dict[str, Any], answer: str) -> bool:
+    return row["type"] == E.QUESTION and not row["options"] and answer in dict(NO_CHOICES)
+
+
 def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str, Any]:
     """The AskUserQuestion input the agent must send, unaltered. An approval offers
     approve/deny (a generic request also the standing-window choice); a question offers its
-    preset options (one is the answer) when it has them, else a free-text answer for exactly
-    its text (no `options` key: the person types the answer)."""
+    preset options (one is the answer) when it has them, else the two stand-ins of `NO_CHOICES`,
+    because the tool refuses a question with fewer than two: the person types the answer."""
     if row["type"] == E.QUESTION:
+        choices = [
+            (str(o), "answer the question with this option") for o in row.get("options") or []
+        ]
         q: dict[str, Any] = {
             "question": _surfaced_question(row),
             "header": "Question",
             "multiSelect": False,
+            "options": [{"label": o, "description": d} for o, d in choices or NO_CHOICES],
         }
-        opts = row.get("options") or []
-        if opts:
-            q["options"] = [
-                {"label": str(o), "description": "answer the question with this option"}
-                for o in opts
-            ]
         return {"questions": [q]}
     yes, no = labels(row["id"])
     options = [
@@ -631,6 +641,11 @@ def attest(
         return False, WAITING + (
             f"no answer to {ask_id} in the transcripts under {', '.join(cfg.approvals.transcript_dirs)}"
             f": put `ddflow approvals ask {ask_id}` to the person with AskUserQuestion first"
+        )
+    if _not_an_answer(row, hit.answer):
+        return False, WAITING + (
+            f"the person picked {hit.answer!r}, which answers nothing: {ask_id} stays open; put "
+            f"`ddflow approvals ask {ask_id}` to them again when they are ready to type it"
         )
     if row["type"] == E.QUESTION:
         if row.get("options"):

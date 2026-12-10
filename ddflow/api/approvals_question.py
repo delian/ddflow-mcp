@@ -1,0 +1,117 @@
+"""`approvals question`: an agent asks the operator an open question (HYB-question-relay), and what
+happens to the asker once a person has answered. Nothing here answers: an answer is a person's act
+(`approvals answer`) or the harness transcript's (`approvals attest`)."""
+
+from __future__ import annotations
+
+import shlex
+from pathlib import Path
+from typing import Any
+
+from ..adapters.clock import DEFAULT as CLOCK
+from ..core import outcome as O
+from ..services import inbox as IB
+from ..services.approvals import question as Q
+from ..services.lanes import registry as REG
+from ._base import _load
+
+KIND = "approvals.question"
+
+
+def _own_item(st, cfg, agent: str) -> str:
+    """The one item ``agent`` holds a live lease on, or ""."""
+    live = st.active_leases(CLOCK.wall(), cfg.lease.grace_s)
+    mine = [i for i, lz in live.items() if lz.holder == agent]
+    return mine[0] if len(mine) == 1 else ""
+
+
+def read_command(ask_id: str) -> str:
+    return f"ddflow wait --approval {ask_id}"
+
+
+def park_advice(ask_id: str, item: str) -> str:
+    """What an asker does when nobody answers: park with the question on record, then end."""
+    if not item:
+        return (
+            f"if nobody answers, record it (`ddflow session note`, naming {ask_id}) and end; "
+            "never guess the answer"
+        )
+    return (
+        f"if nobody answers, park and end, never guess: `ddflow pause {shlex.quote(item)} --note "
+        f"'waits for the operator: question {ask_id}' --next '{read_command(ask_id)}'`"
+    )
+
+
+def approvals_question(
+    repo: Path,
+    text: str,
+    *,
+    options: list[str] | None = None,
+    item: str = "",
+    key: str = "",
+    agent: str = "",
+) -> O.Outcome:
+    """File ``text`` for the operator and return its id at once; `wait --approval ID` then
+    returns the answer. The same question again returns the same id."""
+    log, cfg, st = _load(repo, agent)
+    me = log.agent_id
+    if item and item not in st.items:
+        return O.failed(KIND, f"no item {item}")
+    item = item or _own_item(st, cfg, me)
+    try:
+        got = Q.file(log, cfg, agent=me, text=text, options=options or [], item=item, key=key)
+    except Q.AskRefused as exc:
+        return O.refused(KIND, str(exc))
+    word = "filed" if got.new else f"was already asked ({got.state})"
+    return O.ok(
+        KIND,
+        id=got.id,
+        new=got.new,
+        item=item,
+        next=read_command(got.id),
+        text=f"question {got.id} {word}: a person answers it, never an agent. Its answer comes "
+        f"from `{read_command(got.id)} --timeout 300`; {park_advice(got.id, item)}",
+    )
+
+
+def lane_entry(repo: Path, agent: str) -> REG.Entry | None:
+    """The supervised lane whose worker identity is ``agent``, or None."""
+    e = REG.read(repo, agent)
+    return e if e is not None and e.holder in ("", agent) else None
+
+
+def resume_call(repo: Path, row: dict[str, Any]) -> str:
+    """Who continues the asker of an answered question, and with which command."""
+    ask_id, asker = row["id"], row["requested_by"]
+    e = lane_entry(repo, asker)
+    if e is None:
+        item = Q.record_of(row).get("item")
+        other = f", or whoever claims {item}," if item else ""
+        return (
+            f"{asker}{other} reads it with `{read_command(ask_id)}`; if {asker} has stopped, "
+            "the session that started it resumes it under the same identity"
+        )
+    if REG.live(e, CLOCK.wall()):
+        return f"{asker} is running and reads it with `{read_command(ask_id)}`"
+    task = f"The operator answered question {ask_id}: run `{read_command(ask_id)}`, then continue."
+    return (
+        f"lane {asker} has ended: its controller ({e.master or 'the session that started it'}) or "
+        f"you resume it with `ddflow spawn resume {shlex.quote(e.lane)} --task {shlex.quote(task)}`"
+    )
+
+
+def answered(repo: Path, cfg, row: dict[str, Any]) -> str:
+    """After a person answered ``row``: wake the asker through its inbox (the id only, never the
+    answer) and say who carries on. An inbox that refuses changes nothing: the answer is in the
+    log and the wait reads it there."""
+    IB.send(
+        repo,
+        row["requested_by"],
+        f"Your question {row['id']} was answered: `{read_command(row['id'])}` hands it to you.",
+        sender="ddflow",
+        item=str(Q.record_of(row).get("item") or ""),
+        max_chars=cfg.lease.inbox_max_chars,
+        max_pending=cfg.lease.inbox_max_pending,
+        ttl_s=cfg.lease.inbox_ttl_s,
+    )
+    return f"Next: {resume_call(repo, row)}"

@@ -1,0 +1,218 @@
+"""An agent's open question to the operator: filed once, answered by a person, delivered once
+(HYB-question-relay).
+
+The question is an ask of type ``question`` on the one ask engine, so every surface that shows an
+ask shows it, and only a person answers it (`ask.engine.answer`, the harness channel). This module
+adds what a worker needs around that: filing with a dedupe key, who may read the answer, and the
+single delivery. Question and answer text are DATA: one printable line here, fenced by the callers
+that hand them to another agent."""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass
+from typing import Any
+
+from ...config import Config
+from ...core import provenance as P
+from ...core.handlers.asks import ANSWERED, APPROVED, PENDING, WITHDRAWN, asks_of, status
+from ...core.model import fold
+from ..ask import engine as E
+
+AskRefused = E.AskRefused
+QUESTION = E.QUESTION
+#: What the structured question tools accept: the narrowest one takes two to four choices.
+MIN_OPTIONS, MAX_OPTIONS = 2, 4
+#: Words the engine itself records as outcomes: an option spelled so would read as a grant.
+RESERVED = frozenset({APPROVED, E.DENIED, ANSWERED})
+
+
+@dataclass(frozen=True)
+class Filed:
+    id: str
+    #: False when the same question was already asked and is returned unchanged.
+    new: bool
+    state: str
+
+
+def flat(text: str) -> str:
+    """One printable line: no control, format or line-break character reaches the person."""
+    return " ".join("".join(c if c.isprintable() else " " for c in str(text)).split())
+
+
+def record_of(row: dict[str, Any]) -> dict[str, Any]:
+    """What was asked (item, text, options, key), from the row's canonical record."""
+    try:
+        got = json.loads(row.get("canon") or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _checked(cfg: Config, text: str, options: list[str]) -> tuple[str, list[str]]:
+    text, options = flat(text), [flat(o) for o in options]
+    limit = cfg.lease.inbox_max_chars
+    if not text:
+        raise AskRefused("a question needs its text: what should the operator decide?")
+    if sum(map(len, (text, *options))) > limit:
+        raise AskRefused(
+            f"the question is longer than {limit} characters ([lease].inbox_max_chars): ask the "
+            "one decision, and keep the detail in the item or a note"
+        )
+    if options and not (
+        MIN_OPTIONS <= len(options) <= MAX_OPTIONS
+        and all(options)
+        and len({o.casefold() for o in options}) == len(options)
+    ):
+        raise AskRefused(
+            f"give {MIN_OPTIONS} to {MAX_OPTIONS} different options, or none for a free-text answer"
+        )
+    if bad := [o for o in options if o.casefold() in RESERVED]:
+        raise AskRefused(f"{bad[0]!r} is ddflow's own word for an outcome: name the choice itself")
+    return text, options
+
+
+def _existing(rows, agent: str, want: dict[str, Any], now: float) -> dict[str, Any] | None:
+    """This agent's earlier ask of the same question, if it still stands. A key stands until its
+    ask expires or is withdrawn; without one, an answer already delivered ends it."""
+    for r in sorted(rows, key=lambda r: r["requested_at"], reverse=True):
+        if r["type"] != QUESTION or r["requested_by"] != agent:
+            continue
+        rec, key = record_of(r), want["key"]
+        if rec.get("key", "") != key or status(r, now) not in (PENDING, ANSWERED):
+            continue
+        if rec == want:
+            if key or not r["used"]:
+                return r
+        elif key:
+            raise AskRefused(
+                f"key {key!r} already names {r['id']}, another question: use another key, or "
+                f"take that one back with `ddflow approvals withdraw {r['id']}`"
+            )
+    return None
+
+
+def file(
+    log,
+    cfg: Config,
+    *,
+    agent: str,
+    text: str,
+    options: list[str] | tuple[str, ...] = (),
+    item: str = "",
+    key: str = "",
+    now: float | None = None,
+) -> Filed:
+    """Ask the operator ``text`` (one of ``options``, or free text). Asking the same thing again
+    returns the first ask, so a retry never asks twice."""
+    text, opts = _checked(cfg, text, list(options))
+    want = {"item": item, "key": flat(key), "options": opts, "text": text}
+    with log.decide_then_append(lambda: asks_of(fold(log.read_all(), strict=False))) as asks:
+        at = time.time() if now is None else now
+        if row := _existing(asks.values(), agent, want, at):
+            return Filed(row["id"], False, status(row, at))
+        waiting = sum(
+            r["type"] == QUESTION and r["requested_by"] == agent and status(r, at) == PENDING
+            for r in asks.values()
+        )
+        if waiting >= cfg.lease.inbox_max_pending:
+            raise AskRefused(
+                f"{waiting} of your questions already wait for the operator "
+                "([lease].inbox_max_pending): wait for those or withdraw one"
+            )
+        canon = json.dumps(want, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        about = f" about {item}" if item else ""
+        asked = E.request(
+            log,
+            cfg,
+            subject=item or f"a question from {agent}",
+            kind=QUESTION,
+            text=f"Agent {agent} asks{about}: {text}",
+            digest=E.digest_of(canon),
+            canon=canon,
+            options=opts,
+            now=now,
+        )
+        return Filed(asked.id, True, PENDING)
+
+
+def waiting_on(state, agent: str, item: str = "", now: float | None = None) -> list[str]:
+    """Ids of ``agent``'s questions (about ``item``) that no person has answered yet."""
+    at = time.time() if now is None else now
+    return [
+        r["id"]
+        for r in asks_of(state).values()
+        if r["type"] == QUESTION
+        and r["requested_by"] == agent
+        and status(r, at) == PENDING
+        and (not item or record_of(r).get("item") == item)
+    ]
+
+
+def may_read(row: dict[str, Any], agent: str, holds: bool) -> bool:
+    """The asker, or whoever now holds the item the question is about (``holds``): a successor
+    must not have to ask again."""
+    return row["requested_by"] == agent or holds
+
+
+def undelivered(row: dict[str, Any]) -> bool:
+    return row["type"] == QUESTION and row["state"] == ANSWERED and not row["used"]
+
+
+def unproven(row: dict[str, Any], cfg: Config) -> str:
+    """Why an answered row cannot be shown to be a person's answer, or ""."""
+    if not row["human"] or row["source"] not in E.ANSWER_SOURCES:
+        return f"the answer to {row['id']} is not recorded as a person's"
+    if E.verified_level(row, cfg) < row["level"]:
+        return (
+            f"the answer to {row['id']} claims the {row['via']} channel, and its record there "
+            "no longer proves it: ask again"
+        )
+    return ""
+
+
+def why_not(row: dict[str, Any], agent: str, holds: bool, cfg: Config, now: float) -> str:
+    """Why waiting on this question cannot end with an answer for ``agent``, or ""."""
+    qid, state = row["id"], status(row, now)
+    if not may_read(row, agent, holds):
+        return (
+            f"{qid} was asked by {row['requested_by']}: only that agent, or the holder of the "
+            f"item it is about, is handed the answer (`ddflow approvals show {qid}` shows it)"
+        )
+    if state == PENDING:
+        return ""
+    if state != ANSWERED:
+        word = "was withdrawn" if state == WITHDRAWN else "expired unanswered"
+        return f"{qid} {word}: ask again if the decision is still needed"
+    if row["used"]:
+        by = row["consumed"][-1]["by"]
+        return (
+            f"the answer to {qid} was already handed to {by}: an answer is used once "
+            f"(`ddflow approvals show {qid}` shows it)"
+        )
+    return unproven(row, cfg)
+
+
+def answer_text(row: dict[str, Any]) -> str:
+    """The person's words: the chosen option, or the free text."""
+    return row["answer"] or row["outcome"]
+
+
+def fenced_answer(row: dict[str, Any]) -> str:
+    """The question with its answer, as data for the agent that asked."""
+    q = P.fence("question", row["id"], row["text"], P.Origin(P.AGENT, row["requested_by"]))
+    a = P.fence("answer", row["id"], answer_text(row), P.Origin(P.OPERATOR, row["answered_by"]))
+    return f"{q}\n{a}"
+
+
+def deliver(log, ask_id: str, agent: str) -> dict[str, Any] | None:
+    """Hand the answer over: record its single use and return the row, or None when another call
+    took it first."""
+    with log.decide_then_append(
+        lambda: asks_of(fold(log.read_all(), strict=False)).get(ask_id)
+    ) as row:
+        if row is None or not undelivered(row):
+            return None
+        log.append("ask.consumed", ask_id, {"id": ask_id, "by": agent, "digest": row["digest"]})
+        return row
