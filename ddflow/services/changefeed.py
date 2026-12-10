@@ -15,6 +15,7 @@ redactor) and is somebody's words: a door fences it as data.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
@@ -45,6 +46,8 @@ BINDING_KINDS = frozenset({"rule", "decision"})
 _QUIET_VERBS = frozenset({"acked"})
 #: The longest summary or reason a line carries: titles and reasons are somebody's words.
 _CAP = 160
+#: Control characters (a terminal escape, a newline) never reach a line the feed prints.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 @dataclass(frozen=True)
@@ -74,7 +77,7 @@ class Entry:
 
 
 def _one_line(text: object, clean: Callable[[str], str]) -> str:
-    out = " ".join(clean(str(text or "")).split())
+    out = " ".join(_CONTROL.sub(" ", clean(str(text or ""))).split())
     return out if len(out) <= _CAP else out[: _CAP - 1] + "…"
 
 
@@ -230,3 +233,83 @@ def summarize(entries: list[Entry]) -> dict[str, Any]:
     for e in entries:
         by_kind[e.kind] = by_kind.get(e.kind, 0) + 1
     return {"total": len(entries), "binding": sum(e.binding for e in entries), "kinds": by_kind}
+
+
+#: item event kind -> (verb, field of its data that says why). The newest one per item stands.
+_ITEM_VERBS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "item.started": ("started", ()),
+    "item.paused": ("paused", ("note",)),
+    "item.blocked": ("blocked", ("reason",)),
+    "item.abandoned": ("abandoned", ("reason",)),
+    "lease.released": ("released", ("note", "reason")),
+    "worktree.merged": ("merged", ()),
+    "item.completed": ("completed", ()),
+}
+
+
+def _item_summary(ev: Event, clean: Callable[[str], str]) -> str:
+    d = ev.data if isinstance(ev.data, dict) else {}
+    _verb, fields = _ITEM_VERBS[ev.kind]
+    text = next((str(d[f]) for f in fields if d.get(f)), "")
+    if ev.kind == "worktree.merged" and d.get("sha"):
+        text = f"at {str(d['sha'])[:12]}"
+    out = _one_line(text, clean)
+    if ev.kind == "item.paused" and any(
+        str(o).startswith("approval ") for o in d.get("owed") or []
+    ):
+        out += " (approval pending)"
+    return out
+
+
+def item_transitions(
+    events: Iterable[Event],
+    since: int = 0,
+    *,
+    exclude_agent: str | None = None,
+    clean: Callable[[str], str] = str,
+    limit: int = 0,
+) -> list[Entry]:
+    """One entry per item whose state changed above ``since``: the newest transition and its
+    reason, with 'and released' when a pause was followed by the release of its lease. Repeated
+    transitions of one item collapse (budget); ordered by the log counter, never by wall time.
+    ``limit`` keeps the newest that many (0 = all)."""
+    last: dict[str, Event] = {}
+    paused_at: dict[str, Event] = {}
+    for ev in events:
+        if ev.lamport <= since or ev.kind not in _ITEM_VERBS:
+            continue
+        if exclude_agent is not None and ev.agent == exclude_agent:
+            continue
+        if ev.kind == "item.paused":
+            paused_at[ev.subject] = ev
+        elif ev.kind != "lease.released":
+            paused_at.pop(ev.subject, None)  # any later transition ends the pause story
+        if ev.lamport >= (last[ev.subject].lamport if ev.subject in last else -1):
+            last[ev.subject] = ev
+    out = []
+    for item, ev in last.items():
+        verb = _ITEM_VERBS[ev.kind][0]
+        shown = ev
+        if ev.kind == "lease.released" and item in paused_at:
+            shown = paused_at[item]
+            same = ev.agent == shown.agent
+            verb = (
+                "paused and released"
+                if same
+                else f"paused (released by {_one_line(ev.agent, clean)})"
+            )
+        out.append(
+            Entry(
+                kind="item",
+                id=_one_line(item, clean),
+                verb=verb,
+                by=_one_line(shown.agent, clean),
+                at=ev.ts,
+                lamport=ev.lamport,
+                binding=False,
+                summary=_item_summary(shown, clean),
+                event_id=_event_id(ev),
+            )
+        )
+    out.sort(key=lambda e: (e.lamport, e.id))
+    return out[-limit:] if limit else out
