@@ -418,6 +418,9 @@ def test_a_guard_the_suite_does_not_collect_is_not_held_by_it(project):
     cfg.ci.tree_guards = [SIZE]
     assert TG.checks(cfg, project, "pytest tests/ -q")[0].held
     assert not TG.checks(cfg, project, "pytest -q")[0].held, "no path named: not known"
+    assert TG.checks(cfg, project, "python -m pytest tests/ -q")[0].held, "-m pytest: the launcher"
+    for filtered in ("pytest tests/ -q -k 'not file_size'", 'pytest tests/ -m "not slow" -q'):
+        assert not TG.checks(cfg, project, filtered)[0].held, f"{filtered} may deselect a guard"
 
 
 def test_a_whole_suite_run_claims_no_guard_while_the_caller_skips_hooks(project, monkeypatch):

@@ -156,7 +156,7 @@ def _tests_check(cfg: Config, tree: Path, suite: str) -> Check | None:
         "guards from [ci].tree_guards_command and take them out of [ci].tree_guards"
     )
     name, problem = f"tree-guard tests ({len(guards)} files)", "" if narrowed else why
-    held = _collected(suite, guards, tree)
+    held = _collected(suite, guards, tree) and not _filtered(cfg, suite, tree)
     return Check(TESTS, name, narrowed, tuple(guards), problem, tests=True, held=held)
 
 
@@ -167,6 +167,24 @@ def _collected(suite: str, guards: list[str], tree: Path) -> bool:
     roots = [w.rstrip("/") for w in words if not w.startswith("-") and (Path(tree) / w).exists()]
     roots = [r for r in roots if r not in ("", ".")] or (["."] if "." in words else [])
     return bool(roots) and all(_under(g, roots) for g in guards)
+
+
+#: Options by which a test command runs fewer tests than its paths hold (a marker, a keyword, a
+#: deselected id): such a suite is not known to have run any one guard.
+SELECTORS = ("-k", "-m", "--deselect")
+
+
+def _filtered(cfg: Config, suite: str, tree: Path) -> bool:
+    """Whether ``suite`` may leave a test out of the paths it names: a selection option, or the
+    runner's own configuration hiding paths (`TestRunner.hides_paths`)."""
+    words = single_invocation(suite) or []
+    # `python -m pytest`: that -m names the module to run, not a marker
+    words = [
+        w for i, w in enumerate(words) if not (w == "-m" and words[i + 1 : i + 2] == ["pytest"])
+    ]
+    picked = any(w in SELECTORS or w.startswith(tuple(f"{o}=" for o in SELECTORS)) for w in words)
+    runner = TRN.reader_for(suite, cfg, tree)
+    return picked or runner.hides_paths(suite, {}, Path(tree))
 
 
 def _under(path: str, roots: list[str]) -> bool:
