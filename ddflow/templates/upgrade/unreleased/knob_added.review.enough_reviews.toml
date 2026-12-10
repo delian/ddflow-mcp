@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "review.enough_reviews"
+new = "1"
+why = "A gate's round stops calling its remaining reviewers once this many reviewers outside the author's family reviewed every chunk; 0 runs every reviewer."
+effect = "A round used to call every reviewer of the gate in turn even after an independent review was in; it now stops there, and names the reviewers it did not call."
+impact = "additive"

@@ -102,6 +102,20 @@ class ReviewConfig:
         2,
         doc="How many times a review chunk that never came back -- out of tokens (`TRUNCATED`) or out of time (`DID NOT CONVERGE`, a request cut at the reviewer's `timeout_s`) on every copy -- is split in halves and sent again (default 2; 1 = once, and a value below 1 is read as 1; each half that is lost again is halved in the next round; all inside the reviewer's `total_budget_s`). A chunk some halves of which still never came back is recorded as unreviewed with how many parts were, and the findings of the parts that were are kept (bug B587e607ad9: a ~4.5k-char chunk got no answer in 1800 s twice).",
     )
+    retry_min_answered: float = knob(
+        0.5,
+        doc="The share of the chunks one reviewer was sent that it must have answered on its first pass for its chunks lost to size (TRUNCATED, DID NOT CONVERGE) to be halved and retried (default 0.5; 0 = always retry). Below it the reviewer has shown it cannot answer: it is dropped for the round, its lost chunks stay NOT reviewed with why, and the round moves on to the next reviewer. Measured on this project's logs over a week: a reviewer that answered under half its chunks recovered 6-34% of them on the retry, for 20+ hours, one that answered most recovered 96% (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09). A review of a single chunk is exempt: its chunk is still halved and retried when it splits. Change it for the project (`ddflow config --set review.retry_min_answered 0.25`), for this machine (add --local), per run (DDFLOW_REVIEW_RETRY_MIN_ANSWERED), or over MCP with `ddflow_configure`.",
+        check=lambda v: (
+            ""
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1
+            else "must be a number from 0 to 1"
+        ),
+    )
+    enough_reviews: int = knob(
+        1,
+        doc="How many reviewers from outside the author's family must have reviewed EVERY chunk before a gate's round stops calling its remaining reviewers (default 1, what `complete` requires; 0 = every reviewer of the gate runs, as before). A reviewer that answered only part of the diff, could not answer, or is of the author's own family does not count, and nothing counts when the author's family is unknown. The reviewers not called are named in the output and in the record's `round_stopped`. A week of this project's logs spent 240 of 264 reviewer-hours on reviewers called after such a review was already in. Change it for the project (`ddflow config --set review.enough_reviews 2`), for this machine (add --local), per run (DDFLOW_REVIEW_ENOUGH_REVIEWS), or over MCP with `ddflow_configure`.",
+        check=int_at_least(0),
+    )
     degraded_cooldown_s: int = knob(
         3600,
         doc="How many seconds a reviewer marked degraded by a quota/exhaustion wall (an HTTP 403/429, a vendor quota or rate limit) stays shed from its gates before it is re-probed (default 3600, one hour). One transient rate-limit used to disable a cross-family reviewer forever (bug B066719c493): the mark would never clear, so grok/gemini/kimi stayed shed and every `complete` refused on reviewer-independence. A degraded reviewer is dropped from the gate's pool only while this mark is younger than this many seconds; once it is older, the reviewer is re-attempted for the next gate (and re-marked if the wall is still up). 0 re-probes a degraded reviewer on every review (the mark blocks no run); a negative value also re-probes on every review. Change it for the project (`ddflow config review.degraded_cooldown_s 1800`), for this machine (add --local), per run (DDFLOW_REVIEW_DEGRADED_COOLDOWN_S), or over MCP with `ddflow_configure`.",
