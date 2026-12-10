@@ -321,3 +321,12 @@ def test_behind_a_fail_fast_suite_a_failure_main_has_too_still_lands(project):  
     _claimed(project, "refuse", {"pkg/mod.py": "A = 2\n"})
     out, said, _before = _merge(project)
     assert out.exit == 0 and "already" in said, out.reason
+
+
+def test_a_failure_whose_text_could_not_be_compared_is_no_pass(project, monkeypatch):  # noqa: F811
+    """`still_failing` with `uncompared`: the base fails it too, but nothing shows it fails the same."""
+    _claimed(project, "refuse", BAD["size"][0])
+    same_id = lambda *a, **k: {"still_failing": a[3], "unmeasured": [], "uncompared": a[3]}  # noqa: E731
+    monkeypatch.setattr(MTG.BR, "on_base", same_id)
+    out, _said, _before = _merge(project)
+    assert out.exit == 3 and "compared" in out.reason, out.reason

@@ -171,14 +171,26 @@ def _tests_failed(run: _Run, check: TG.Check, tree: Path, suite: str, output: st
         tree,
         BR._failure_sigs(ev),
     )
-    still = set(on_base.get("still_failing") or ())
-    blind = [i for i in on_base.get("unmeasured") or () if i not in still]
-    new = [i for i in ids if i not in still and i not in blind]
+    _weigh(check, ids, on_base, found)
+
+
+def _weigh(check: TG.Check, ids: list[str], on_base: dict, found: Found) -> None:
+    """Sort the failing ``ids`` by what the base said: the same failure text on both sides is
+    main's; a failure the base fails too with a text missing on either side proves nothing; one the
+    base could not run is unknown; any other is the landing's own."""
+    failing = set(on_base.get("still_failing") or ())
+    unproven = set(on_base.get("uncompared") or ()) & failing
+    still = failing - unproven
+    blind = [i for i in on_base.get("unmeasured") or () if i not in failing]
+    new = [i for i in ids if i not in failing and i not in blind]
     found.already += [i for i in ids if i in still]
     if new:
         found.note(FAILED, f"{check.id}: {_some(new)}")
     if blind:
         found.note(UNAVAILABLE, f"{check.id}: {_some(blind)} could not be run on the base")
+    if seen := [i for i in ids if i in unproven]:
+        why = "fail on the base too, but their failure texts could not be compared"
+        found.note(UNAVAILABLE, f"{check.id}: {_some(seen)} {why}")
 
 
 def _command_failed(run: _Run, check: TG.Check, output: str, found: Found) -> None:

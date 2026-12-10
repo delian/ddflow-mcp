@@ -180,7 +180,7 @@ def _automatic(
     return kept, out
 
 
-def tier(cfg, tree: Path, *, repo: Path | None = None) -> Tier:
+def tier(cfg, tree: Path, *, repo: Path | None = None, tree_files: list[str] | None = None) -> Tier:
     """The guard tier of ``tree``: declared guards plus the cheap contract tests that joined,
     with what each cost (the durations store of ``repo``, default ``tree``) and what was left out."""
     tree = Path(tree)
@@ -198,7 +198,8 @@ def tier(cfg, tree: Path, *, repo: Path | None = None) -> Tier:
         )
     elif budget > 0:
         # a tree guard runs in its own stage, outside this budget and the per-test cap
-        taken = {g.path for g in declared} | {p for p, _ in out} | set(TG.files(cfg, tree))
+        whole = TG.files(cfg, tree) if tree_files is None else tree_files
+        taken = {g.path for g in declared} | {p for p, _ in out} | set(whole)
         auto, more = _automatic(cfg, tree, data, taken, budget, spent)
         out += more
     guards = [*declared, *auto]

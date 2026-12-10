@@ -506,13 +506,22 @@ def test_no_declared_guard_adds_no_stage_and_no_evidence(project):
     assert set(res.scope["ran"]) <= {"hooks", "selected", "always"}
 
 
-def test_list_guards_names_the_set_its_commands_and_the_globs_that_match_nothing(project):
+def test_list_guards_names_the_set_its_commands_and_the_globs_that_match_nothing(
+    project, monkeypatch
+):
     cfg = Config()
     cfg.ci.tree_guards = [SIZE, "tests/test_gone.py"]
     lines = "\n".join(GD.listing(GD.tier(cfg, project)) + TG.listing(cfg, project))
     assert "tree guards: 1 test file(s)" in lines and SIZE in lines
     assert "pre-commit run ruff-format" in lines
     assert "matches no file: tests/test_gone.py" in lines
+    calls = []
+    real = TG.G.paths
+    monkeypatch.setattr(TG.G, "paths", lambda *a, **k: calls.append(a) or real(*a, **k))
+    from ddflow.api import ci as API_CI
+
+    API_CI.guards(project, where=project)
+    assert len(calls) == 1, "one listing serves the tier and the summary"
     code, out, _ = run_cli(project, "ci", "run", "--list-guards")
     assert code == 0 and "tree guards: 2 test file(s)" in out
 

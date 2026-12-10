@@ -200,8 +200,8 @@ def guards(repo: Path, *, where: Path | None = None, agent: str = "") -> O.Outco
     test file cost (the durations of ``repo``), why it is in and what the budget left out."""
     _log, cfg, _st = _load(repo, agent)
     tree = Path(where or repo)
-    got = GD.tier(cfg, tree, repo=repo)
     said = TG.summary(cfg, tree)
+    got = GD.tier(cfg, tree, repo=repo, tree_files=said["files"])
     return O.ok(
         "ci.guards",
         lines=GD.listing(got) + TG.listing(cfg, tree, said),

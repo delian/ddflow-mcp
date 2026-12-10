@@ -273,17 +273,23 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
         if at == len(todo) - 1 or (not p.ran and not stage.problem):
             break
         before += p.output
-    # Alone, a crashed test stage fails the run by itself; beside named failures it would hide.
-    # A whole-tree check is no verdict even alone: the merge compares what it printed with the
-    # base, and every failure it printed may be the base's while the rest went unseen.
+    return _settled(scope, unran, mute, failed, (red_id, red, dark), p), before, spent
+
+
+def _settled(scope, unran: set[str], mute: list[str], failed: int, reds, last):
+    """The deciding run once every stage ran. Alone, a crashed test stage fails the run by itself;
+    beside named failures it would hide. A whole-tree check is no verdict even alone: the merge
+    compares what it printed with the base, and every failure it printed may be the base's while
+    the rest went unseen; when that one stage is the only failure, the run is unavailable."""
+    red_id, red, dark = reds
     unran.update(m for m in mute if failed > 1 or m not in _STAGE_NAMES)
     _say_what_ran(scope, unran)
-    if failed == 1 and red is not None and red_id in unran:  # its one failure gave no verdict
+    if failed == 1 and red is not None and red_id in unran:
         red, dark = (
             None,
             dark or replace(red, status="unavailable", reason=_no_verdict(red_id, red)),
         )
-    return _verdict(red, dark, p), before, spent
+    return _verdict(red, dark, last)
 
 
 def _no_verdict(stage: str, p) -> str:
