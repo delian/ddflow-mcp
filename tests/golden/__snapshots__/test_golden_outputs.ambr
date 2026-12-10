@@ -4342,6 +4342,21 @@
           each look reads the installed version from disk and folds the log, so it is
           bounded, not per call. A skew refusal always looks at once. 0 looks on every
           call.
+      mcp.busy_after_s = 10.0   [default]
+          The most seconds one MCP call to an everyday verb (claim, heartbeat,
+          release, gate record and skip, task add, update, bug found, and the
+          decision, lesson, memory, research and session records) waits for the event
+          log's lock, all its waits together, while another process holds it. Past it
+          the call answers `busy: retry in S s, lock held by pid N (command)` with
+          `busy`, `retry_in_s` and `holder` in the result's `_meta` (exit 2) instead
+          of outliving the client's timeout (-32001). A busy answer means nothing was
+          written, so the same call is safe to repeat. The bound is on waiting for the
+          lock, not on reading the log; a lock one process keeps is answered before
+          the log is read. Once a call has written, the rest of it waits as long as
+          `[lease].acquire_timeout_s` allows. It only shortens a wait; long runs (gate
+          run, review, merge, complete) and the CLI are not affected, and reads take
+          no lock. Keep it below your client's tool timeout. 0 turns it off. Read per
+          call.
       mcp.progress_s = 20.0   [default]
           Seconds between periodic `notifications/progress` for every `tools/call`
           whose request carries `_meta.progressToken`, including time queued behind

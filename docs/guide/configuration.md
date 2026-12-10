@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1149 knobs across 104 sections, every one documented in place and listed, with its default
+1150 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -162,8 +162,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=d3eff8793918 -->
-<details><summary>All 1149 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=3e7c720f6291 -->
+<details><summary>All 1150 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -723,6 +723,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `mcp.task_max` | `4` |  |
 | `mcp.on_upgrade` | `"notify"` | `notify` \| `reexec` \| `off` |
 | `mcp.stale_check_every_s` | `60.0` |  |
+| `mcp.busy_after_s` | `10.0` |  |
 | `mcp.progress_s` | `20.0` |  |
 | `mcp.progress_queue_max` | `1` |  |
 | `mcp.progress_max_message_chars` | `500` |  |
