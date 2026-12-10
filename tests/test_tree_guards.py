@@ -346,6 +346,20 @@ def test_a_tree_git_cannot_list_is_unavailable_not_a_tree_without_guards(project
     assert "could not list" in "\n".join(TG.listing(cfg, project))
 
 
+def test_the_tree_is_listed_once_so_a_later_failure_cannot_empty_it(project, monkeypatch):
+    real, calls = TG.G.paths, []
+
+    def once(*args, **kw):
+        calls.append(args)
+        return real(*args, **kw) if len(calls) == 1 else None
+
+    monkeypatch.setattr(TG.G, "paths", once)
+    cfg = Config()
+    cfg.ci.tree_guards_command = ""
+    (only,) = TG.checks(cfg, project, SUITE)
+    assert only.files == (LITERALS, SIZE) and len(calls) == 1
+
+
 def test_a_check_with_no_answer_decides_over_a_later_one_that_passed(project):
     """Whatever order the tier lists them in: the next check may come after the unanswered one."""
     unbuilt = TG.Check("tree-pins", "the pins", problem="no recipe could be read")

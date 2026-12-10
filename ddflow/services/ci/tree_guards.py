@@ -92,7 +92,11 @@ def _matching(cfg: Config, tree: Path) -> dict[str, list[str]] | None:
 
 def files(cfg: Config, tree: Path) -> list[str]:
     """The test files of ``tree`` that `[ci].tree_guards` names."""
-    return sorted({p for found in (_matching(cfg, tree) or {}).values() for p in found})
+    return _named(_matching(cfg, tree) or {})
+
+
+def _named(found: dict[str, list[str]]) -> list[str]:
+    return sorted({p for tests in found.values() for p in tests})
 
 
 def unmatched(cfg: Config, tree: Path) -> list[str]:
@@ -138,10 +142,11 @@ def _command_check(cfg: Config, command: str) -> Check:
 
 
 def _tests_check(cfg: Config, tree: Path, suite: str) -> Check | None:
-    if _matching(cfg, tree) is None:
+    found = _matching(cfg, tree)
+    if found is None:
         why = "git could not list the files of the tree, so its guards are unknown"
         return Check(TESTS, "tree-guard tests", problem=why, tests=True, held=True)
-    guards = files(cfg, tree)
+    guards = _named(found)
     if not guards:
         return None
     narrowed = run_command(suite, guards, tree, cfg) if suite else ""
