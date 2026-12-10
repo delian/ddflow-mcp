@@ -266,3 +266,48 @@ def test_chunks_lost_to_quota_count_as_unanswered_for_the_retry_share(monkeypatc
     rev = Reviewer(name="r", base_url="http://127.0.0.1:9/v1", model="m", max_chunk_chars=300)
     R.review(rev, _files(10), "i", retry_min_answered=0.5)
     assert calls == [10], f"2 of 10 answered is below 0.5: no retry, got {calls}"
+
+
+# -- what counts towards the stop, and who is named as not run (roborev 7325) ----------
+
+
+def _stop_cfg(repo: Path):
+    from ddflow.config import Config
+
+    run_cli(repo, "init")
+    (repo / ".ddflow" / "config.toml").write_text('[agent]\nfamily = "anthropic"\n')
+    return Config.load(repo)
+
+
+def _done(name: str, family: str, model: str, **kw) -> R.ReviewResult:
+    res = R.ReviewResult(reviewer=name, model=model, family=family, **kw)
+    res.status, res.chunks_total, res.chunks_reviewed = R.REVIEWED, 2, 2
+    return res
+
+
+def test_a_review_another_reviewer_completed_does_not_end_the_round(repo):
+    from ddflow.api.review.run_reviewers import _round_stop
+
+    cfg = _stop_cfg(repo)
+    revs = [
+        Reviewer(name=n, model=m) for n, m in (("cross", "gemini-2.5-pro"), ("later", "kimi-k2"))
+    ]
+    folded = _done("cross", "google", "gemini-2.5-pro")
+    folded.retried = [{"reviewer": "same", "family": "anthropic", "recovered": [2]}]
+    evidence: dict = {}
+    enough = _round_stop(cfg, "anthropic", revs, lambda _l: None, evidence)
+    assert not enough(folded, [folded]) and "round_stopped" not in evidence
+
+
+def test_not_run_leaves_out_the_chain_attempts_and_retry_reviewers(repo):
+    from ddflow.api.review.run_reviewers import _round_stop
+
+    cfg = _stop_cfg(repo)
+    names = ("walled", "clean", "helper", "spare")
+    revs = [Reviewer(name=n, model="gemini-2.5-pro") for n in names]
+    evidence: dict = {"failover": {"attempts": [{"reviewer": "walled"}, {"reviewer": "clean"}]}}
+    clean = _done("clean", "google", "gemini-2.5-pro")
+    side = _done("helper", "anthropic", "claude-sonnet-4")
+    enough = _round_stop(cfg, "anthropic", revs, lambda _l: None, evidence)
+    assert enough(clean, [side, clean])
+    assert evidence["round_stopped"]["not_run"] == ["spare"], evidence

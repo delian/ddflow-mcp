@@ -37,10 +37,10 @@ if only the author's family answers, the gate stays unavailable for independence
 Reviewers outside the chain run one after another. The round stops calling them once
 `[review].enough_reviews` reviewers (default 1, which is what `complete` requires) from
 outside the author's family have reviewed every chunk. A reviewer that reviewed only part of
-the diff does not count. Neither does one that could not answer, nor one from the author's own
-family. When the author's family is unknown, nothing counts and every reviewer runs. The
-reviewers that were not called are named in the output and in `round_stopped` on the gate
-record. `0` runs every reviewer of the gate.
+the diff does not count, and neither does one whose lost chunks another reviewer recovered.
+Neither does one that could not answer, nor one from the author's own family. When the author's family is unknown, nothing counts and every reviewer runs. The
+reviewers that were not called (not tried by the failover chain, not used for a retry) are
+named in the output and in `round_stopped` on the gate record. `0` runs every reviewer of the gate.
 
 Inside one reviewer, a chunk lost to its own size (`TRUNCATED`, `DID NOT CONVERGE`) is retried
 in halves (`[review].split_rounds`), with three exceptions:
