@@ -147,6 +147,22 @@
   
   '''
 # ---
+# name: test_help[ddflow approvals question]
+  '''
+  usage: ddflow approvals question [-h] [--option TEXT] [--item ITEM] [--key KEY] text
+  
+  positional arguments:
+    text           the question: one decision, in plain words
+  
+  options:
+    -h, --help     show this help message and exit
+    --option TEXT  one choice (repeat it, 2 to 4 times); none: the person answers in free text
+    --item ITEM    the item it is about (default: the one item you hold a lease on)
+    --key KEY      dedupe key: a retry with the same key returns the first question, even after its
+                   answer was delivered
+  
+  '''
+# ---
 # name: test_help[ddflow approvals request]
   '''
   usage: ddflow approvals request [-h] [--item ITEM] [--target TARGET] [--reason REASON] verb
@@ -212,10 +228,12 @@
 # ---
 # name: test_help[ddflow approvals]
   '''
-  usage: ddflow approvals [-h] {list,pending,log,show,why,request,ask,attest,approve,deny,answer,revoke,withdraw} ...
+  usage: ddflow approvals [-h] {question,list,pending,log,show,why,request,ask,attest,approve,deny,answer,revoke,withdraw} ...
   
   positional arguments:
-    {list,pending,log,show,why,request,ask,attest,approve,deny,answer,revoke,withdraw}
+    {question,list,pending,log,show,why,request,ask,attest,approve,deny,answer,revoke,withdraw}
+      question            an agent asks the operator an open question; prints its id at once, and
+                          `wait --approval ID` returns the answer
       list                the approval requests waiting for a person, and the approved ones not yet
                           spent
       pending             the requests still waiting for a person, each with its digest and its
@@ -4694,7 +4712,7 @@
 # ---
 # name: test_help[ddflow wait]
   '''
-  usage: ddflow wait [-h] [--item ITEM] [--phase PHASE] [--kind {task,phase}] [--globs GLOBS] [--lease LEASE] [--approval APPROVAL] [--job JOB] [--token TOKEN] [--notify NOTIFY] [--timeout TIMEOUT] [--poll POLL] [--max-s MAX_S]
+  usage: ddflow wait [-h] [--item ITEM] [--phase PHASE] [--kind {task,phase}] [--globs GLOBS] [--lease LEASE] [--approval APPROVAL] [--asks {mine,all}] [--job JOB] [--token TOKEN] [--notify NOTIFY] [--timeout TIMEOUT] [--poll POLL] [--max-s MAX_S]
   
   options:
     -h, --help           show this help message and exit
@@ -4715,7 +4733,11 @@
                          wait, which waits until the item can be claimed. A bare wait returns the
                          first ready item at once
     --approval APPROVAL  wait for an operator-approval request id until it is answered; ready then
-                         means re-run the gated command with --approval ID
+                         means re-run the gated command with --approval ID. With a question's id:
+                         until a person answered it, then print the answer (handed over once)
+    --asks {mine,all}    a control session's watch: return when a lane you started (mine) or any
+                         agent (all) has a new question or approval for the operator; run it in the
+                         background, its exit is the wake
     --job JOB            wait for a job (a detached review's run handle) instead of an item, lease
                          or approval: until its process is over and its round is recorded
     --token TOKEN        resume token from an earlier wait
@@ -5101,6 +5123,7 @@
     'ddflow approvals list',
     'ddflow approvals log',
     'ddflow approvals pending',
+    'ddflow approvals question',
     'ddflow approvals request',
     'ddflow approvals revoke',
     'ddflow approvals show',
