@@ -21,6 +21,7 @@ import pytest
 from conftest import run_cli
 from helpers import rpc_call
 
+from ddflow.api import surf_mcp as SURF
 from ddflow.infra.log import (
     AppendLockTimeout,
     EventLog,
@@ -34,7 +35,6 @@ from ddflow.infra.log import _lock as LK
 from ddflow.infra.log._busy import current
 from ddflow.surfaces import mcp_codeskew as CS
 from ddflow.surfaces.mcp import OFFLOADED, Server
-from ddflow.surfaces.mcp import _handlers as HND
 from ddflow.surfaces.mcp._core import BUSY_BOUND
 
 #: The bound under test, far below the log's own waits (30 s and 180 s), and the most a bounded
@@ -164,7 +164,7 @@ def test_a_long_run_is_never_bounded():
 def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(project, monkeypatch, verb):
     """The lock is taken AFTER the call's first look at it (that look is off here), so the verb
     runs up to its own append and must have left nothing behind by then."""
-    monkeypatch.setattr(HND, "busy_if_stuck", lambda _path: None)
+    monkeypatch.setattr(SURF, "busy_if_stuck", lambda _path: None)
     srv = _server(project)
     assert not rpc_call(srv, "ddflow_claim", id="T0").get("isError")
     if verb in ("ddflow_session_note", "ddflow_session_prompt"):
@@ -361,7 +361,7 @@ def test_outside_a_bound_nothing_changes(project):
 def test_a_claim_handed_to_a_fresh_process_is_bounded_too(project, monkeypatch):
     """A server older than the code on disk runs the claim in a new ddflow process."""
     monkeypatch.setattr(CS, "changed", lambda: ["ddflow/x.py"])
-    monkeypatch.setattr(HND, "busy_if_stuck", lambda _path: None)  # taken after the first look
+    monkeypatch.setattr(SURF, "busy_if_stuck", lambda _path: None)  # taken after the first look
     srv = _server(project)
     before = _disk(project)
     with _held(project) as pid:
@@ -388,7 +388,7 @@ def test_a_fresh_process_gets_what_is_left_of_the_bound(project, monkeypatch):
         given.append(busy_after_s)
         return {"content": [{"type": "text", "text": "ok"}], "_meta": {"exit": 0}}
 
-    monkeypatch.setattr(HND, "busy_if_stuck", spent)
+    monkeypatch.setattr(SURF, "busy_if_stuck", spent)
     monkeypatch.setattr(CS, "fresh_write", fresh)
     rpc_call(_server(project), "ddflow_claim", id="T1")
     assert given == [pytest.approx(BOUND_S - 0.3)]

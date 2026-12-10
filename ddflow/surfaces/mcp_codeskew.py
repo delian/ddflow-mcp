@@ -43,7 +43,6 @@ from ..adapters import fs as _fs
 from ..adapters import proc as PROC
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core.outcome import NOTHING, OK, REFUSED
-from ..infra.log import busy_meta
 from . import mcp_upgrade as _upgrade
 
 #: At most this many python files are looked at (the package has ~1.5k): a bound, never a quota.
@@ -301,8 +300,6 @@ def fresh_write(
     )
     if unavailable:
         meta["unavailable"] = True
-    if code == NOTHING:
-        meta.update(busy_meta(text))
     claim = name == "ddflow_claim"
     # A refused claim is a result to act on, as it is when this server runs it.
     answered = (OK, NOTHING, REFUSED) if claim else (OK, NOTHING)

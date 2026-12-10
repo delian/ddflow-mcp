@@ -20,7 +20,6 @@ from ddflow.core.outcome import NOTHING, OK, REFUSED, declared_exit, exit_for
 from ...adapters import mcp as MCP
 from ...api.harness import HR
 from ...infra import harness_identity
-from ...infra.log import AppendLockTimeout, bounded_wait, busy_if_stuck, events_lock
 from .. import mcp_codeskew as _codeskew
 from .. import mcp_next as _NEXT
 from .. import mcp_protocol as protocol
@@ -382,7 +381,7 @@ class _Handlers:
         if call.name == "ddflow_claim" and not self._someone_else(call.per_call):
             where = self.called_from or self.repo
         who = call.agent or _default_agent(self.repo)[0]
-        return _codeskew.fresh_write(
+        out = _codeskew.fresh_write(
             self,
             call.name,
             call.args,
@@ -391,14 +390,19 @@ class _Handlers:
             allow_older=call.allow_older,
             busy_after_s=busy_s,
         )
+        meta = (out or {}).get("_meta") or {}
+        if meta.get("exit") == NOTHING:  # a busy answer of the fresh process: the same fields
+            meta.update(_surf().busy_meta(" ".join(c.get("text", "") for c in out["content"])))
+        return out
 
     def _call_api(self, mid: Any, call: _Call) -> dict[str, Any]:
         """Run the call, its footers included, inside its bound on the events lock
         (`_core.busy_after_s`; none for a tool that is not `BUSY_BOUND`)."""
-        with bounded_wait(busy_after_s(self.repo, call.name)) as bound:
+        surf = _surf()  # the events lock's bound, through the api layer
+        with surf.bounded_wait(busy_after_s(self.repo, call.name)) as bound:
             try:
-                busy_if_stuck(events_lock(self.repo))
-            except AppendLockTimeout as exc:
+                surf.busy_if_stuck(surf.events_lock(self.repo))
+            except surf.AppendLockTimeout as exc:
                 return self._failed(mid, call, exc) or {}
             # a fresh process gets what is left, not a bound of its own (0 would mean "none")
             return self._run_api(mid, call, max(bound.left, 0.1) if bound else 0.0)

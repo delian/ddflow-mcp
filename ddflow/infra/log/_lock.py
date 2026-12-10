@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .. import fsio
 from ._busy import Bound, current
-from ._ticket import fair_lock, holder, holder_text, queue_length, queue_text
+from ._ticket import _locked_by_other, fair_lock, holder, holder_text, queue_length, queue_text
 
 #: Transaction depth per (pid, thread, lock path), NOT per EventLog instance.
 #: `fcntl.flock` is per-open-file-description, so a second `os.open` of the same file
@@ -287,17 +287,8 @@ def busy_if_stuck(path: Path) -> None:
         note = holder(path)
         return (note.get("pid"), note.get("at")) if note else None
 
-    def taken() -> bool:
-        try:
-            with fsio.file_lock(path, 0, create=False):
-                return False
-        except fsio.LockTimeout:
-            return True
-        except OSError:  # cannot be probed: no proof that it is stuck, the verb says what is wrong
-            return False
-
     first = who_has_it()
-    while taken() and who_has_it() == first:
+    while _locked_by_other(path) and who_has_it() == first:
         if time.monotonic() - started >= bound.left:
             bound.spend(time.monotonic() - started)
             raise _busy_timeout(path, bound)
