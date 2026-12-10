@@ -146,6 +146,9 @@ from ._lock import (
 from ._lock import (
     busy_meta as busy_meta,
 )
+from ._lock import (
+    events_lock as events_lock,
+)
 from ._memo import read_memo as read_memo
 from ._memo import reads_once as reads_once
 from ._parse import (

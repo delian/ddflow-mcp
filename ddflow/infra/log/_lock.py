@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .. import fsio
-from . import _busy
+from ._busy import Bound, current
 from ._ticket import fair_lock, holder, holder_text, queue_length, queue_text
 
 #: Transaction depth per (pid, thread, lock path), NOT per EventLog instance.
@@ -23,6 +23,11 @@ from ._ticket import fair_lock, holder, holder_text, queue_length, queue_text
 #: thread: re-entry on the same thread is the deadlock case; a DIFFERENT thread is a
 #: different writer and must park on the flock like another process (Bf7f6540615).
 _HELD: dict[tuple[int, int, str], int] = {}
+
+
+def events_lock(root: Path | str) -> Path:
+    """The append lock of the log of the project at ``root``."""
+    return Path(root) / ".ddflow" / "events.lock"
 
 
 def _held_key(path: Path) -> tuple[int, int, str]:
@@ -182,7 +187,7 @@ class AppendLockTimeout(TimeoutError):
 _JUST_RELEASED = "the lock was just released"
 
 
-def _busy_timeout(path: Path, bound: _busy.Bound) -> AppendLockTimeout:
+def _busy_timeout(path: Path, bound: Bound) -> AppendLockTimeout:
     """The short answer a bounded call gives: when to retry, who holds the lock, what it means."""
     waiting = queue_length(path)
     who = _who(path).strip()
@@ -213,7 +218,7 @@ def busy_meta(text: str) -> dict[str, object]:
 
 @contextlib.contextmanager
 def _flock(
-    path: Path, timeout_s: float, notice_s: float = 5.0, *, bound: _busy.Bound | None = None
+    path: Path, timeout_s: float, notice_s: float = 5.0, *, bound: Bound | None = None
 ) -> Iterator[None]:
     """Exclusive advisory lock, with a bounded wait and a real error on timeout.
 
@@ -273,7 +278,7 @@ def busy_if_stuck(path: Path) -> None:
     Asked before a verb reads the log: on a large log that fold alone takes many seconds, and a
     call that will meet a stuck lock should say so without paying for it first. A lock that moves
     is no reason to refuse, however long its line: the verb takes its turn in it afterwards."""
-    bound = _busy.current()
+    bound = current()
     if bound is None or not path.exists():
         return
     started = time.monotonic()

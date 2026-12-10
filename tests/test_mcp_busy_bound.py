@@ -28,6 +28,7 @@ from ddflow.infra.log import (
     bounded_wait,
     busy_if_stuck,
     busy_meta,
+    events_lock,
 )
 from ddflow.infra.log import _lock as LK
 from ddflow.infra.log._busy import current
@@ -198,7 +199,7 @@ def test_a_stuck_lock_is_answered_before_the_log_is_read(project, monkeypatch):
 
 def test_a_lock_that_changes_hands_is_not_stuck(project):
     """Busy writers one after another: the verb takes its turn, it is not refused up front."""
-    lock = project / ".ddflow" / "events.lock"
+    lock = events_lock(project)
     done = threading.Event()
 
     def hold_on_and_off() -> None:
@@ -231,7 +232,7 @@ def test_the_first_look_polls_and_does_not_spin(project, monkeypatch):
 
     monkeypatch.setattr(LK.fsio, "file_lock", counted)
     with _held(project), bounded_wait(1.0), pytest.raises(AppendLockTimeout):
-        busy_if_stuck(project / ".ddflow" / "events.lock")
+        busy_if_stuck(events_lock(project))
     assert 2 <= len(looks) < 1.0 / LK._STUCK_POLL_S + 60  # the rest: naming the holder rescans
 
 
@@ -250,7 +251,7 @@ def test_a_lock_that_cannot_be_probed_is_not_called_busy(project, monkeypatch):
 
     monkeypatch.setattr(LK.fsio, "file_lock", broken)
     with bounded_wait(0.1):
-        assert busy_if_stuck(project / ".ddflow" / "events.lock") is None  # no busy raised
+        assert busy_if_stuck(events_lock(project)) is None  # no busy raised
 
 
 def test_a_family_call_is_bounded_as_its_member(project):

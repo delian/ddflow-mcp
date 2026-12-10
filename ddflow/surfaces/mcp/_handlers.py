@@ -20,7 +20,7 @@ from ddflow.core.outcome import NOTHING, OK, REFUSED, declared_exit, exit_for
 from ...adapters import mcp as MCP
 from ...api.harness import HR
 from ...infra import harness_identity
-from ...infra.log import AppendLockTimeout, EventLog, bounded_wait, busy_if_stuck
+from ...infra.log import AppendLockTimeout, bounded_wait, busy_if_stuck, events_lock
 from .. import mcp_codeskew as _codeskew
 from .. import mcp_next as _NEXT
 from .. import mcp_protocol as protocol
@@ -397,7 +397,7 @@ class _Handlers:
         (`_core.busy_after_s`; none for a tool that is not `BUSY_BOUND`)."""
         with bounded_wait(busy_after_s(self.repo, call.name)) as bound:
             try:
-                busy_if_stuck(EventLog(self.repo, "busy-check").lock_path)
+                busy_if_stuck(events_lock(self.repo))
             except AppendLockTimeout as exc:
                 return self._failed(mid, call, exc) or {}
             # a fresh process gets what is left, not a bound of its own (0 would mean "none")
