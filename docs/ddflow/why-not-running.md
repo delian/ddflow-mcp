@@ -35,5 +35,7 @@ which already receives it. Rendering is in `surfaces/commands/reporting.py`.
 | `discarded` | a person gave parked work up: who and why (`lane.discarded`) |
 
 `ddflow next --state interrupted` prints `why: ...` under each row (JSON: `why` on the row).
+Ports and adapters: no port; the same pure derivation, with `now` and the events passed in.
+Writer-side `next`, `owed` and `backup` fields on those events are the follow-up SC-handoff-fields.
 A bundle or backup path is not a separate field: the kept tree and branch of a parked lane are
 the backup, and the line names them. Release and pause notes were already carried (pause-note.md).

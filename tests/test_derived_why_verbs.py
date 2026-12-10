@@ -55,8 +55,9 @@ def test_a_parked_item_names_the_cause_the_kept_tree_and_the_restore_condition(r
     )
     w = _why(repo)
     assert w["kind"] == "parked" and w["by"] == "sys"
-    for part in ("lease broken for T2", "break", ".ddflow/worktrees/T1", "ddflow/T1", "T2"):
+    for part in ("lease broken for T2", "break", ".ddflow/worktrees/T1", "ddflow/T1"):
         assert part in w["line"]
+    assert "restores when item T2" in w["line"]  # the restore condition, not the reason's T2
 
 
 def test_a_discarded_parked_lane_says_who_discarded_and_why(repo):
