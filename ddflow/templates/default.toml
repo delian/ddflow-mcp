@@ -183,6 +183,7 @@ ask_threshold = 0.55
 max_candidates = 3
 min_words = 8
 research_task_asks = false
+task_names_bug_related = true
 kinds = ["bug", "task", "phase", "lesson", "decision", "research", "memory", "rule"]
 
 [digest]
