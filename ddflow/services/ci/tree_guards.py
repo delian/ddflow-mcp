@@ -153,6 +153,8 @@ def listing(cfg: Config, tree: Path) -> list[str]:
     guards, command = files(cfg, tree), command_of(cfg, tree)
     lines = [f"tree guards: {len(guards)} test file(s) on the merged tree, in every selected ci"]
     lines += [f"  {p}" for p in guards]
+    if _matching(cfg, tree) is None:
+        lines.append("  unknown: git could not list the files of this tree")
     lines.append(f"  command: {command or '(none)'}")
     lines += [f"  matches no file: {g}" for g in unmatched(cfg, tree)]
     return lines

@@ -22,6 +22,7 @@ from ddflow.api import gate_baseline as GB
 from ddflow.config import Config
 from ddflow.services import ci as CI
 from ddflow.services.ci import guards as GD
+from ddflow.services.ci import runner_stages as RS
 from ddflow.services.ci import tree_guards as TG
 from ddflow.services.cmdrunner import TIMEOUT, CommandRun, CommandRunner
 from ddflow.services.gates import baseline as BL
@@ -342,6 +343,13 @@ def test_a_tree_git_cannot_list_is_unavailable_not_a_tree_without_guards(project
     cfg.ci.tree_guards_command = ""
     (only,) = TG.checks(cfg, project, "pytest")
     assert only.problem and not only.command
+    assert "could not list" in "\n".join(TG.listing(cfg, project))
+
+
+def test_the_checks_alone_say_nothing_of_hooks_they_never_had(project):
+    failing = [TG.Check("tree-command", "tree-guard command", "false")]
+    scope, _last, _out = RS.run_tree_checks(Config.load(project), project, failing, 60)
+    assert "tree-guard command failed" in scope.why and "hooks" not in scope.why
 
 
 def test_no_declared_guard_adds_no_stage_and_no_evidence(project):

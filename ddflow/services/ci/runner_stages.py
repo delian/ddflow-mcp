@@ -350,7 +350,7 @@ def run_tree_checks(cfg: Config, tree: Path, checks: list[TG.Check], budget: int
     """``(scope, last run, output)`` of the whole-tree ``checks`` alone on ``tree``: the stages a selected ci
     runs, for a caller that has a tree and no selection. ``scope.ok`` and ``scope.unran`` say how
     each ended."""
-    scope = CS.Plan("selected", "the whole-tree checks", tree_checks=list(checks))
+    scope = CS.Plan("tree", "the whole-tree checks", tree_checks=list(checks))
     scope.unran = set()
     start = (CommandRun("ran", code=0), 0.0)
     p, before, _spent = _run_test_stages(

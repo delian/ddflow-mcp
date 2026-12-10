@@ -43,7 +43,7 @@ EVIDENCE_PATHS = 120
 
 @dataclass
 class Plan:
-    scope: str  #: "selected" | "full"
+    scope: str  #: "selected" | "full" | "tree" (the whole-tree checks alone, `ddflow merge`)
     why: str
     command: str = ""  #: the pytest command for the selected tests ("" for full)
     skip: str = ""  #: the hook ids the main command skips
