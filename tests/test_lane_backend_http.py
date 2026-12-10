@@ -102,7 +102,7 @@ def test_basic_auth_header():
 def test_sse_counts_dropped_frames():
     events, dropped = HS.parse_sse(
         SSE
-        + "\ndata: {not json\n\n: keepalive\n\nevent: ping\n\ndata:\n\nx-keepalive: 1\n\ndata: [1]\n\n<html>login</html>"
+        + "\ndata: {not json\n\n: keepalive\n\nevent: ping\n\ndata:\n\nx-keepalive: 1\n\nx-keepalive\n\ndata: [1]\n\n<html>login</html>"
         + '\n\nBad Gateway\n\n{"error":"unauthorized"}\n\n\ufeff<!DOCTYPE html>\n\n'
     )
     assert dropped == 6

@@ -72,7 +72,7 @@ def _sse_noop(lines: list[str]) -> bool:
     fields = [line for line in lines if line.strip() and not line.startswith(":")]
     return all(
         line in ("data", "event", "id", "retry")
-        or re.match(r"[A-Za-z][A-Za-z0-9_.-]*:", line) is not None
+        or re.match(r"[A-Za-z][A-Za-z0-9_.-]*(?::|$)", line) is not None
         for line in fields
     )
 
