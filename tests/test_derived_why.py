@@ -211,4 +211,23 @@ def test_a_release_after_a_lane_ended_supersedes_the_stranded_reason(repo):
     )
     _claim(repo)
     run_cli(repo, "--agent", AGENT, "release", "T1", "--note", "wrong item")
-    assert _why(repo)["kind"] == "released"
+    w = _why(repo)
+    assert w["kind"] == "released" and w["by"] == AGENT and "wrong item" in w["line"]
+    assert f"released by {AGENT} at 20" in w["line"]
+
+
+def test_the_order_is_the_log_counter_not_the_timestamp(repo):
+    """A lane.ended stamped LATER than the release it precedes in the log must not win."""
+    _init(repo)
+    _task(repo)
+    _claim(repo)
+    run_cli(repo, "--agent", AGENT, "release", "T1", "--note", "wrong item")
+    log = EventLog(repo)
+    ev = log.append("lane.ended", "lane-x", {"lane": "lane-x", "item": "T1", "class": "unfinished"})
+    events = log.read_all()
+    last = next(e for e in events if e.id == ev.id) if ev is not None else events[-1]
+    assert last.lamport > max(e.lamport for e in events if e.kind == "lease.released")
+    # the ending has the newer counter, so it explains the state now
+    st = fold(events, strict=False)
+    w = W.derive(st, Config.load(repo), events, "T1", now=4_000_000_000.0)
+    assert w["kind"] == "stranded"

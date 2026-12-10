@@ -39,9 +39,18 @@ def _at(ev: Event) -> str:
     return ev.ts[:16]
 
 
-def _hit(kind: str, line: str, *evidence: str, by: str = "", at: str = "") -> dict[str, Any]:
+def _hit(
+    kind: str, line: str, *evidence: str, by: str = "", at: str = "", seq: int = 0
+) -> dict[str, Any]:
     """``by`` is whoever wrote the words in ``line`` (the fence origin when it is shown)."""
-    return {"kind": kind, "line": line, "evidence": [e for e in evidence if e], "by": by, "at": at}
+    return {
+        "kind": kind,
+        "line": line,
+        "evidence": [e for e in evidence if e],
+        "by": by,
+        "at": at,
+        "seq": seq,
+    }
 
 
 def _paused(it, events, item, listed: int) -> dict[str, Any]:
@@ -76,7 +85,7 @@ def _released(events, item) -> dict[str, Any] | None:
     who = ev.data.get("by") or ev.data.get("holder") or ev.agent
     note = ev.data.get("note") or ev.data.get("reason") or ""
     line = f"released by {who} at {_at(ev)}" + (f": {note}" if note else "")
-    return _hit("released", line, ev.id, by=ev.agent, at=ev.ts)
+    return _hit("released", line, ev.id, by=ev.agent, at=ev.ts, seq=ev.lamport)
 
 
 def _stranded(events, item) -> dict[str, Any] | None:
@@ -99,6 +108,7 @@ def _stranded(events, item) -> dict[str, Any] | None:
         ended.id if ended else "",
         by=lane,
         at=ts,
+        seq=ended.lamport if ended else 0,
     )
 
 
@@ -142,7 +152,8 @@ def derive(
         return _paused(it, events, item, cfg.lease.pause_listed_files)
     if (hit := _blocked(st, cfg, it, events, item, now)) is not None:
         return hit
-    # the newer of the two explains the state now: a release after a lane ended supersedes it
+    # the later of the two explains the state now: a release after a lane ended supersedes it.
+    # Ordered by the log's Lamport counter, not by wall-clock text; a tie keeps the release.
     ended, released = _stranded(events, item), _released(events, item)
-    newest = max((h for h in (ended, released) if h), key=lambda h: h["at"], default=None)
+    newest = max((h for h in (released, ended) if h), key=lambda h: h["seq"], default=None)
     return newest or _hit("ready", "open: nothing holds it and nothing blocks it")
