@@ -35,6 +35,7 @@ from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _BARE_TEST,
     _FILE,
     _NODE,
+    _PY_GLOB,
     _PY_PATH,
     _RUN_ARG,
     _SHA,
@@ -72,6 +73,8 @@ def probe_problem(roots: list[Path], probe: str) -> str:
     test is checked: a pytest node id (`tests/x.py::test_y`, `::Class::test_y`) must name an
     existing file defining each part, and a bare `test_name` must be defined somewhere under
     `tests/`. A node that resolves nowhere was never run, so the verdict rests on nothing."""
+    if glob := _PY_GLOB.search(probe):
+        return f"probe names {glob.group(0)!r}, but a glob is not a test reference"
     nodes = [m.group(0).rstrip(".,;:)\"'") for m in _NODE.finditer(probe)]
     # The resolver `bug fixed --regression-test` uses: every worktree, bases, parametrize ids.
     missing, _unchecked = _unresolved_tests(roots[-1], ",".join(nodes)) if nodes else ([], [])

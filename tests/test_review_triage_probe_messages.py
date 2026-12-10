@@ -49,6 +49,18 @@ def test_a_test_file_stem_is_answered_with_the_file_and_the_node_form(repo, tmp_
     assert "tests/test_stemmed.py::<test name>" in why, why
 
 
+def test_a_pytest_glob_is_not_misread_as_a_truncated_test_name(repo, tmp_path):
+    """B9a1eb6fbd8: explain the glob instead of reporting its prefix as a missing test."""
+    _project(repo, tmp_path)
+    why = _refusal(repo, "tests/test_x_*.py ... passes")
+    assert "tests/test_x_*.py" in why, why
+    assert "a glob is not a test reference" in why, why
+    assert "test 'test_x_'" not in why, why
+    assert "path::node id" in why, why
+    assert "test name defined under tests/" in why, why
+    assert "command that was run" in why, why
+
+
 def test_a_missing_node_says_it_looked_in_every_worktree(repo, tmp_path):
     _project(repo, tmp_path)
     why = _refusal(repo, "tests/test_real.py::test_not_there")
