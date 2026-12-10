@@ -125,8 +125,7 @@ def next_(
         "filter": {"tag": list(tags), "phase": phase},
         "_render": {"plan": p, "own_sections": _own_sections(held, merged)},
     }
-    if why := _whys(st, cfg, log, [n.split(" ", 1)[0] for n in p.interrupted]):
-        data["why"] = why  # only when something is interrupted: the usual `next` is unchanged
+    data.update(_why_field(st, cfg, log, p))
     if contested := [LS.contest_row(st, cfg, i) for i in LS.contested_items(st)]:
         data["contested"] = contested
     if _actionable(p):
@@ -142,6 +141,12 @@ def next_(
     return O.nothing(
         "next", f"{head} ({p.summary()}).{_held_hint(held)}{_wait_hint(p)}{p.close_note()}", **data
     )
+
+
+def _why_field(st, cfg, log, p) -> dict[str, Any]:
+    """``{"why": {id: line}}`` only when something is interrupted: the usual `next` is unchanged."""
+    why = _whys(st, cfg, log, [n.split(" ", 1)[0] for n in p.interrupted])
+    return {"why": why} if why else {}
 
 
 def _whys(st, cfg, log, ids: list[str]) -> dict[str, str]:

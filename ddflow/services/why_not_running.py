@@ -164,6 +164,32 @@ def _blocked(st, cfg, it, events, item, now) -> dict[str, Any] | None:
     return _hit("blocked", f"blocked by {why.detail}")
 
 
+def _landed(it, events, item) -> dict[str, Any]:
+    ev = _last(events, item, "worktree.merged")
+    return _hit(
+        "landed",
+        f"landed as {it.merged_sha[:_SHA]}; complete is owed: `ddflow complete {item}`",
+        ev.id if ev else "",
+    )
+
+
+def _open(st, cfg, it, events, item, now) -> dict[str, Any]:
+    """An open item nobody holds: parked, landed, paused, blocked, stranded, released or ready."""
+    if (hit := _parked(st, events, item)) is not None:
+        return hit
+    if it.merged_sha:
+        return _landed(it, events, item)
+    if it.paused:
+        return _paused(it, events, item, cfg.lease.pause_listed_files)
+    if (hit := _blocked(st, cfg, it, events, item, now)) is not None:
+        return hit
+    # the later of the two explains the state now: a release after a lane ended supersedes it.
+    # Ordered by the log's Lamport counter, not by wall-clock text; a tie keeps the release.
+    ended, released = _stranded(events, item), _released(events, item)
+    newest = max((h for h in (released, ended) if h), key=lambda h: h["seq"], default=None)
+    return newest or _hit("ready", "open: nothing holds it and nothing blocks it")
+
+
 def derive(
     st, cfg: Config, events: Sequence[Event], item: str, *, now: float
 ) -> dict[str, Any] | None:
@@ -181,22 +207,4 @@ def derive(
         return None
     if lease is not None:
         return _lapsed(it, events, item)
-    if (hit := _parked(st, events, item)) is not None:
-        return hit
-    if it.merged_sha:
-        sha = it.merged_sha[:_SHA]
-        ev = _last(events, item, "worktree.merged")
-        return _hit(
-            "landed",
-            f"landed as {sha}; complete is owed: `ddflow complete {item}`",
-            ev.id if ev else "",
-        )
-    if it.paused:
-        return _paused(it, events, item, cfg.lease.pause_listed_files)
-    if (hit := _blocked(st, cfg, it, events, item, now)) is not None:
-        return hit
-    # the later of the two explains the state now: a release after a lane ended supersedes it.
-    # Ordered by the log's Lamport counter, not by wall-clock text; a tie keeps the release.
-    ended, released = _stranded(events, item), _released(events, item)
-    newest = max((h for h in (released, ended) if h), key=lambda h: h["seq"], default=None)
-    return newest or _hit("ready", "open: nothing holds it and nothing blocks it")
+    return _open(st, cfg, it, events, item, now)
