@@ -617,17 +617,11 @@ def _scope_evidence(scope, sha: str) -> dict:
 def _stage_checks(scope) -> list[Check]:
     """One check per stage after the hooks that gave an answer: the selected tests, the always-run
     guards and each whole-tree check."""
-    found = [
-        Check(f"{label} tests ({count} files)", scope.ok[label])
-        for label, count in (("selected", len(scope.tests)), ("always", len(scope.always)))
-        if label in scope.ok
-    ]
     unran = getattr(scope, "unran", set())
-    return found + [
-        Check(c.name, scope.ok[c.id])
-        for c in scope.tree_checks
-        if c.id in scope.ok and c.id not in unran
-    ]
+    said = {k: ok for k, ok in scope.ok.items() if k not in unran}
+    counts = {"selected": len(scope.tests), "always": len(scope.always)}
+    tests = [Check(f"{k} tests ({n} files)", said[k]) for k, n in counts.items() if k in said]
+    return tests + [Check(c.name, said[c.id]) for c in scope.tree_checks if c.id in said]
 
 
 def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) -> Result:

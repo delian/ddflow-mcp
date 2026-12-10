@@ -323,13 +323,17 @@ def test_a_command_of_the_projects_own_runs_in_a_whole_suite_run_too(project, ok
     assert "suite" in res.output and res.scope["tree_guards"]["checks"] == ["tree-command"]
 
 
-def test_a_failed_command_behind_a_whole_suite_is_not_baseline_red(project):
-    scope = {
-        "scope": "full",
-        "ran": {"tree-command": False},
-        "tree_guards": {"checks": ["tree-command"]},
-    }
-    assert "tree-command" in GB._guards_unran("ci", {"ci_scope": scope})
+@pytest.mark.parametrize("check", ["tree-command", "tree-pins"])
+def test_a_failed_check_that_is_no_test_is_never_baseline_red(check):
+    """Its failure is in no list of failing ids, whichever check the tier gains next."""
+    scope = {"scope": "full", "ran": {check: False}, "tree_guards": {"checks": [check]}}
+    assert check in GB._guards_unran("ci", {"ci_scope": scope})
+
+
+def test_a_stage_that_gave_no_answer_is_not_listed_as_a_failed_check(project, monkeypatch):
+    _branch(project, RED)
+    _dark(monkeypatch, SIZE)
+    assert "tree-guard" not in " ".join(c.id for c in _ci(project).checks if not c.ok)
 
 
 def test_a_tree_git_cannot_list_is_unavailable_not_a_tree_without_guards(project, monkeypatch):
