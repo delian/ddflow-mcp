@@ -305,15 +305,15 @@ def test_task_names_bug_related_holds_with_research_task_asks():
     identical text still asks."""
     from types import SimpleNamespace
 
-    from ddflow.services.similar import Candidate, _related_only
+    from ddflow.services.similar import Candidate, related_only
 
     dd = SimpleNamespace(research_task_asks=True, task_names_bug_related=True)
     named = Candidate(id="B1", kind="bug", score=0.6, flags=("named",))
-    assert _related_only(named, "task", dd)
+    assert related_only(named, "task", dd)
     ident = Candidate(id="B1", kind="bug", score=1.0, flags=("named", "identical"))
-    assert not _related_only(ident, "task", dd)
+    assert not related_only(ident, "task", dd)
     off = SimpleNamespace(research_task_asks=True, task_names_bug_related=False)
-    assert not _related_only(named, "task", off)
+    assert not related_only(named, "task", off)
 
 
 def test_same_item_unquoted_bug_candidate_does_not_refuse(repo):
@@ -386,3 +386,25 @@ def test_named_cross_kind_relates_an_identical_bug_filed_on_the_records_item():
     rec = SimpleNamespace(kind="task", item="T-parent")
     shown = [{"id": "B1", "kind": "bug", "flags": ["named", "identical"], "item": "T-parent"}]
     assert DD._named_cross_kind(shown, rec, cfg).target == "B1"
+
+
+def test_warn_mode_never_refuses_an_identical_cross_kind_add(repo, monkeypatch):
+    """B5de55f0f64 (review): on_match = warn prints candidates and adds, it never refuses."""
+    monkeypatch.setenv("DDFLOW_DEDUPE_ON_MATCH", "warn")
+    summary = "Fix sprint velocity export: drop duplicate export rows"
+    assert A.bug_found(repo, id="B-feature", summary=summary, no_task=True, agent="seed").exit == 0
+    out = A.task_add(repo, "T-feature", title=summary, body=summary, agent="a")
+    assert out.exit == 0, out.reason
+
+
+def test_show_assessment_honours_related_only_before_refusing(repo):
+    """B5de55f0f64 (review): a research note beside the task it governs is related, not a copy."""
+    text = "Why does the sprint velocity export drop duplicate export rows during generation"
+    out = A.research_add(
+        repo,
+        A.ResearchFinding(question=text, verdict="THEORETICAL", claim=text, id="R-note"),
+        agent="seed",
+    )
+    assert out.exit == 0, out.reason
+    task = A.task_add(repo, "T-feature", title=text + " today", body=text + " now", agent="a")
+    assert task.exit == 0, task.reason

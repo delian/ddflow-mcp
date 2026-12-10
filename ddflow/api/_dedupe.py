@@ -426,6 +426,9 @@ def _ask_trigger_refusal(shown: list[dict[str, Any]], rec: Record, cfg: Config) 
         and "filed_against" not in r["flags"]
         and "same_item" not in r["flags"]
         and not (rec.item and r.get("item") == rec.item)
+        and not sim.related_only(
+            sim.Candidate(r["id"], r["kind"], r["score"], tuple(r["flags"])), rec.kind, cfg.dedupe
+        )
     ]
     if not triggers:
         return None
@@ -438,20 +441,18 @@ def _ask_trigger_refusal(shown: list[dict[str, Any]], rec: Record, cfg: Config) 
     )
 
 
-def _named_identical_refusal(
+def _identical_text_refusal(
     shown: list[dict[str, Any]], rec: Record, cfg: Config
 ) -> O.Outcome | None:
-    if rec.kind != "task":
-        return None
-    # The text is the bug's own duplicate only when EVERY field it has says what the bug's
-    # headline says (or the digests are identical); sharing the title alone is not that.
+    # The text is another kind's own duplicate only when EVERY field it has says what that
+    # record's headline says (or the digests are identical); sharing the title alone is not
+    # that. Identical text asks whatever min_words and the related-only policy say.
     fields = [_norm(x) for x in (rec.title, rec.body) if x.strip()]
     hit = next(
         (
             r
             for r in shown
-            if r["kind"] == "bug"
-            and "named" in r["flags"]
+            if r["kind"] != rec.kind
             and (
                 "identical" in r["flags"]
                 or (fields and all(f == _norm(r["title"]) for f in fields))
@@ -476,16 +477,17 @@ def _choose_nonask(
     found: Any, shown: list[dict[str, Any]], rec: Record, cfg: Config
 ) -> tuple[Answer, bool, O.Outcome | None]:
     """Choose behavior for warn/show/additions without an ask/refusal."""
-    refused = _exact_cross_refusal(found, shown, rec, cfg)
-    if refused is not None:
-        return Answer(), False, refused
-    if found.action == "show":
-        refused = _ask_trigger_refusal(shown, rec, cfg)
-        if refused is not None:
-            return Answer(), False, refused
-    identical_refusal = _named_identical_refusal(shown, rec, cfg)
-    if identical_refusal is not None:
-        return Answer(), False, identical_refusal
+    # ``warn`` never refuses (on_match = "warn" prints the candidates and adds). A ``show``
+    # assessment already applied the ask predicate to the candidates it saw, so the
+    # re-score below honours the same knobs: min_words and the related-only policy.
+    if cfg.dedupe.on_match == "ask":
+        refusal = _exact_cross_refusal(found, shown, rec, cfg)
+        if refusal is None and found.action == "show" and found.words >= cfg.dedupe.min_words:
+            refusal = _ask_trigger_refusal(shown, rec, cfg)
+        if refusal is None:
+            refusal = _identical_text_refusal(shown, rec, cfg)
+        if refusal is not None:
+            return Answer(), False, refusal
     named = _named_cross_kind(shown, rec, cfg)
     if named.target:
         return named, True, None
@@ -501,7 +503,7 @@ def _choose_ask(
     refused = _exact_cross_refusal(found, shown, rec, cfg)
     if refused is not None:
         return Answer(), False, refused
-    identical_refusal = _named_identical_refusal(shown, rec, cfg)
+    identical_refusal = _identical_text_refusal(shown, rec, cfg)
     if identical_refusal is not None:
         return Answer(), False, identical_refusal
     refused = _ask_trigger_refusal(shown, rec, cfg)
