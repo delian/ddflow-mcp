@@ -144,7 +144,7 @@ covering_run_max = 20
 guard_budget_s = 1200
 guard_test_max_s = 1.0
 always_tests = ["tests/test_constants_ratchet.py", "tests/test_layering*.py", "tests/golden/**", "tests/test_uc_surf_setup_ops_transcript.py", "tests/test_uc_surf_loop_transcript.py", "tests/test_readme_*.py", "tests/test_mcp_tool_budget.py", "tests/test_mcp_parity.py"]
-tree_guards = ["tests/test_arch_*.py", "tests/test_architecture_guards.py", "tests/test_config_layout.py", "tests/test_event_upcasters.py", "tests/test_evidence_reader_parity.py", "tests/test_file_size_ratchet.py", "tests/test_module_splits.py", "tests/test_no_agent_literals.py", "tests/test_numeric_knob_ratchet.py", "tests/test_parity_gate.py", "tests/test_ports_contract.py", "tests/test_repo_is_generic.py"]
+tree_guards = ["auto"]
 tree_guards_command = "auto"
 
 [companions]

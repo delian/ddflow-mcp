@@ -1332,17 +1332,19 @@
           seconds they cost); an empty closure still runs the whole suite (which holds
           them). Empty list: only the selection (and any `ALWAYS = True` file) runs.
       ci.tree_guards = ['tests/test_arch_*.py', 'tests/test_architecture_guards.py', 'tests/test_config_layout.py', 'tests/test_event_upcasters.py', 'tests/test_evidence_reader_parity.py', 'tests/test_file_size_ratchet.py', 'tests/test_module_splits.py', 'tests/test_no_agent_literals.py', 'tests/test_numeric_knob_ratchet.py', 'tests/test_parity_gate.py', 'tests/test_ports_contract.py', 'tests/test_repo_is_generic.py']   [default]
-          Globs of the test files whose input is the WHOLE tree (architecture, file
-          size, module splits, descriptor parity, ...): no import closure selects them
-          and they are held to neither `guard_test_max_s` nor `guard_budget_s`. Every
-          selected `ddflow ci run` runs them on the merged tree (the base plus the
-          branch) as a stage of their own, and `[merge].tree_guards` runs them before
-          a landing. They are narrowed through the project's test runner; a stack
-          whose runner cannot be narrowed to files leaves this empty and names its
-          guards in `tree_guards_command`. A check that cannot run makes the run
-          unavailable, never passed. The ci gate evidence counts them as `tree_guards`
-          (files, tests) and `ddflow ci run --list-guards` prints the set. Empty list:
-          no guard tests.
+          Globs of the test files whose input is the WHOLE tree: no import closure
+          selects them and they are held to neither `guard_test_max_s` nor
+          `guard_budget_s`. Every selected `ddflow ci run` runs them on the merged
+          tree (the base plus the branch) as a stage of their own, and
+          `[merge].tree_guards` runs them before a landing. They are narrowed through
+          the project's test runner; a stack whose runner cannot be narrowed to files
+          leaves this empty and names its guards in `tree_guards_command`. A check
+          that cannot run makes the run unavailable, never passed. The ci gate
+          evidence counts them as `tree_guards` (files, tests) and `ddflow ci run
+          --list-guards` prints the set. `auto` (default) is the set ddflow ships for
+          a Python project (architecture, file size, module splits, descriptor parity,
+          ...; a name that matches no file adds nothing); add globs beside it, or
+          leave it out to replace it. Empty list: no guard tests.
       ci.tree_guards_command = 'auto'   [default]
           One command run on the whole merged tree beside the `tree_guards` tests, as
           written (e.g. `go vet ./... && go test ./internal/arch`). auto (default):
