@@ -393,8 +393,9 @@ class _Handlers:
         meta = (out or {}).get("_meta") or {}
         if meta.get("exit") == NOTHING:  # a busy answer of the fresh process: the same reply
             busy = _surf().busy_meta("\n".join(c.get("text", "") for c in out["content"]))
-            if busy:
-                out["content"].insert(0, {"type": "text", "text": busy.pop("text")})
+            if busy:  # its lines carry the answer among others: the answer alone leads, once
+                rest = [c for c in out["content"] if busy["text"] not in c.get("text", "")]
+                out["content"] = [{"type": "text", "text": busy.pop("text")}, *rest]
                 meta.update(busy)
         return out
 

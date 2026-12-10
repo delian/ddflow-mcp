@@ -440,6 +440,7 @@ def test_a_claim_handed_to_a_fresh_process_is_bounded_too(project, monkeypatch):
     assert meta["fresh_process"] and meta["busy"] is True, out
     assert meta["retry_in_s"] >= 1 and meta["holder"].startswith(f"pid {pid} ("), meta
     assert _text(out).startswith("busy: retry in ") and f"pid {pid} (" in _text(out)
+    assert _text(out).count("busy: retry in ") == 1, _text(out)  # not twice
     assert took < CEILING_S * 2  # plus an interpreter's start
     assert _disk(project) == before
     assert rpc_call(srv, "ddflow_claim", id="T1")["_meta"]["exit"] == 0
