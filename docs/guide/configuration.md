@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1147 knobs across 104 sections, every one documented in place and listed, with its default
+1148 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -162,8 +162,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=dbc2fbcc3019 -->
-<details><summary>All 1147 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=4c6c1dafbb1c -->
+<details><summary>All 1148 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -316,6 +316,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `dedupe.max_candidates` | `3` |  |
 | `dedupe.min_words` | `8` |  |
 | `dedupe.research_task_asks` | `false` |  |
+| `dedupe.task_names_bug_related` | `true` |  |
 | `dedupe.kinds` | (long: see `ddflow config --explain`) |  |
 | `digest.escalate_after` | `"1h, 24h"` |  |
 | `digest.escalate_after_red_main` | `"6h"` |  |
