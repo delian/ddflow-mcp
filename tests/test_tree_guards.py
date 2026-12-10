@@ -346,6 +346,15 @@ def test_a_tree_git_cannot_list_is_unavailable_not_a_tree_without_guards(project
     assert "could not list" in "\n".join(TG.listing(cfg, project))
 
 
+def test_a_check_with_no_answer_decides_over_a_later_one_that_passed(project):
+    """Whatever order the tier lists them in: the next check may come after the unanswered one."""
+    unbuilt = TG.Check("tree-pins", "the pins", problem="no recipe could be read")
+    passing = TG.Check("tree-command", "the command", "true")
+    scope, last, _out = RS.run_tree_checks(Config.load(project), project, [unbuilt, passing], 60)
+    assert scope.ok == {"tree-pins": False, "tree-command": True} and scope.unran == {"tree-pins"}
+    assert not last.ran and "no recipe" in last.reason
+
+
 def test_the_checks_alone_say_nothing_of_hooks_they_never_had(project):
     failing = [TG.Check("tree-command", "tree-guard command", "false")]
     scope, _last, _out = RS.run_tree_checks(Config.load(project), project, failing, 60)

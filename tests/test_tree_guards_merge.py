@@ -260,3 +260,32 @@ def test_the_merge_queues_landing_is_checked_when_main_moved_past_its_run(projec
     _write(project, {SIZE: SIZE_GUARD.replace("> 400", "> 300")})
     out = api.merge_item(project, "T1", agent="bot", rechecked=True)
     assert out.exit == 3 and SIZE in out.reason, out.reason
+
+
+# ---- each answer weighs what it says --------------------------------------------------------
+
+
+def test_a_failure_the_base_could_not_be_asked_about_is_no_pass(project, monkeypatch):  # noqa: F811
+    _claimed(project, "refuse", BAD["size"][0])
+    blind = lambda *a, **k: {"still_failing": [], "unmeasured": a[3]}  # noqa: E731
+    monkeypatch.setattr(MTG.BR, "on_base", blind)
+    out, _said, _before = _merge(project)
+    assert out.exit == 3 and "could not be run on the base" in out.reason, out.reason
+    assert _record(project)["kind"] == "gate.unavailable"
+
+
+def _with_drift_on_main(repo: Path, files: dict[str, str]) -> tuple:
+    _write(repo, {"pkg/main_drift.py": "M   =  1\n"})
+    _claimed(repo, "refuse", files)
+    return _merge(repo)
+
+
+def test_lint_drift_main_has_too_does_not_stop_the_item(project):  # noqa: F811
+    out, said, _before = _with_drift_on_main(project, {"pkg/mod.py": "A = 2\n"})
+    assert out.exit == 0, out.reason
+    assert "already" in said and "tree-command" in said, said
+
+
+def test_new_lint_drift_beside_mains_is_refused(project):  # noqa: F811
+    out, _said, _before = _with_drift_on_main(project, {"pkg/mod.py": "A   =  2\n"})
+    assert out.exit == 3 and "tree-command" in out.reason, out.reason
