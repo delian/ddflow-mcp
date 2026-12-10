@@ -149,7 +149,7 @@ def bug_found(  # noqa: PLR0913 -- BACKLOG B179: a BugDraft record, as task_add'
     # What the reply then SAYS about the task -- claim it now, it is queued, ask -- is the
     # `[bugs].on_found` knob's business (B-bugs-fix-now), decided from `fix_task` here.
     fix: dict[str, Any] = {"fix_task": "", "filed": False}
-    with log.transaction():
+    with RB.unstored_when_busy(repo, repro), log.transaction():
         # Decided from the log as it is NOW, under the lock: a task another process filed
         # (or claimed) since `_load` must be seen, or it is filed twice -- a second
         # definition of a live id, over its holder.

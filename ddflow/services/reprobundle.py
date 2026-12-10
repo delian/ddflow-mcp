@@ -11,7 +11,9 @@ prints it. `[bugs] repro_capture = off` stores nothing.
 
 from __future__ import annotations
 
+import contextlib
 import math
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,7 @@ from ..core import clock
 from ..core.model import State
 from ..core.redact import redact_leaves
 from ..infra.blobstore import BlobStore
+from ..infra.log import AppendLockTimeout
 from . import cmdlog, logblobs
 from . import repro_facts as F
 from . import reprocheck as RC
@@ -195,6 +198,19 @@ def store(repo: Path, bundle: dict[str, Any]) -> dict[str, Any]:
         "mode": bundle.get("mode", ""),
         "truncated": bool(bundle.get("truncated")),
     }
+
+
+@contextlib.contextmanager
+def unstored_when_busy(repo: Path, repro: dict[str, Any]) -> Iterator[None]:
+    """Around the write of the event that links ``repro`` (`attach`'s answer): a busy events lock
+    (`infra.log.bounded_wait`) wrote no event, and the repeated call collects a bundle of its own,
+    so this one's blob goes rather than staying behind with no bug that names it."""
+    try:
+        yield
+    except AppendLockTimeout as exc:
+        if exc.busy and (ref := (repro.get("repro") or {}).get("ref")):
+            BlobStore(repo).remove(str(ref))
+        raise
 
 
 def read(repo: Path, link: dict[str, Any] | None) -> Any:

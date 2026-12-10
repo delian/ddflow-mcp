@@ -1,0 +1,342 @@
+"""fix-B-lane-mcp-busy-bound: a hot MCP verb answers `busy` instead of outliving its client.
+
+A lane's MCP client gives a call tens of seconds. While another process held the events lock a
+heartbeat or a claim waited `[lease].acquire_timeout_s` (30 s) and a gate record
+`[lease].record_lock_wait_s` (180 s), so the lane saw -32001 and did not know what happened.
+The lock is held here by a REAL other process, and every verb in `BUSY_BOUND` is called for real.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+from conftest import run_cli
+from helpers import rpc_call
+
+from ddflow.infra.log import AppendLockTimeout, EventLog, bounded_wait
+from ddflow.surfaces import mcp_codeskew as CS
+from ddflow.surfaces.mcp import OFFLOADED, Server
+from ddflow.surfaces.mcp._core import BUSY_BOUND
+
+#: The bound under test, far below the log's own waits (30 s and 180 s), and the most a bounded
+#: call may take on a loaded machine: well under the 30 s an unbounded one would.
+BOUND_S = 0.4
+CEILING_S = 12.0
+
+_HOLDER = (
+    "import fcntl,sys,time\n"
+    "f=open(sys.argv[1],'a')\n"
+    "fcntl.flock(f,fcntl.LOCK_EX)\n"
+    "print('held',flush=True)\n"
+    "time.sleep(float(sys.argv[2]))\n"
+)
+
+
+@contextmanager
+def _held(repo: Path, for_s: float = 600) -> Iterator[int]:
+    """Another process holds the events lock; yields its pid."""
+    lock = repo / ".ddflow" / "events.lock"
+    p = subprocess.Popen(
+        [sys.executable, "-c", _HOLDER, str(lock), str(for_s)], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert p.stdout is not None and p.stdout.readline().strip() == "held"
+        yield p.pid
+    finally:
+        p.kill()
+        p.communicate()
+
+
+def _knob(repo: Path, seconds: float) -> None:
+    assert run_cli(repo, "config", "--set", "mcp.busy_after_s", str(seconds))[0] == 0
+
+
+@pytest.fixture
+def project(repo: Path) -> Path:
+    assert run_cli(repo, "init")[0] == 0
+    _knob(repo, BOUND_S)
+    log = EventLog(repo, "lane")
+    log.append("phase.added", "P", {"title": "a phase"})
+    for t in ("T0", "T1"):
+        log.append("task.added", t, {"title": f"{t} work", "parent": "P", "globs": [f"{t}.py"]})
+    log.append("bug.found", "B1", {"summary": "the parser drops the last row"})
+    log.append("bug.found", "B2", {"summary": "colours are wrong in the dark theme"})
+    return repo
+
+
+def _server(repo: Path) -> Server:
+    """A connection whose first call is behind it: the session-start preamble is not under test."""
+    srv = Server(repo, agent="lane")
+    srv._first_call_done = True
+    return srv
+
+
+def _disk(repo: Path) -> dict[str, bytes]:
+    """Everything a write could leave behind: the project's files, the log, git's refs and
+    worktrees. Machine-local derived state (`.ddflow/local`) is not a record."""
+    out = {
+        str(p.relative_to(repo)): p.read_bytes()
+        for p in sorted(repo.rglob("*"))
+        if p.is_file() and ".git/" not in f"{p}/" and ".ddflow/local/" not in str(p)
+    }
+    for args in (("for-each-ref",), ("worktree", "list")):
+        out[" ".join(args)] = subprocess.run(
+            ["git", "-C", str(repo), *args], capture_output=True, check=True
+        ).stdout
+    return out
+
+
+def _text(result: dict) -> str:
+    return "\n".join(c["text"] for c in result["content"])
+
+
+#: One ordinary call per bounded verb. `test_every_bounded_verb_is_tried` keeps it complete.
+CALLS: dict[str, dict[str, object]] = {
+    "ddflow_claim": {"id": "T1"},
+    "ddflow_heartbeat": {"id": "T0"},
+    "ddflow_release": {"id": "T0", "note": "done with it"},
+    "ddflow_gate_record": {
+        "id": "T0",
+        "gate": "research",
+        "outcome": "passed",
+        "evidence": "read the parser and its tests",
+    },
+    "ddflow_gate_skip": {"id": "T0", "gate": "research", "reason": "nothing to research"},
+    "ddflow_task_add": {"id": "N1", "title": "a brand new idea", "phase": "P"},
+    "ddflow_update": {"id": "T1", "title": "retitled"},
+    "ddflow_bug_found": {"summary": "saving twice loses the header"},
+    "ddflow_bug_invalid": {"id": "B2", "reason": "works as drawn"},
+    "ddflow_research_add": {
+        "question": "does the cache survive a restart?",
+        "verdict": "CONFIRMED",
+        "claim": "it does",
+        "probe": "restart",
+        "probe_output": "kept",
+    },
+    "ddflow_decision_add": {"title": "use tabs", "decision": "tabs it is"},
+    "ddflow_lesson_add": {"title": "read the log first", "rule": "open it before guessing"},
+    "ddflow_memory_add": {"text": "the build box has 8 cores"},
+    "ddflow_session_start": {},
+    "ddflow_session_note": {"text": "half way"},
+    "ddflow_session_prompt": {"text": "please fix the parser"},
+}
+
+
+def test_every_bounded_verb_is_tried():
+    assert set(CALLS) == set(BUSY_BOUND)
+
+
+def test_a_long_run_is_never_bounded():
+    """A finished gate, review or landing must outwait the lock: its outcome is paid for."""
+    long = OFFLOADED | {"ddflow_merge", "ddflow_complete", "ddflow_pause", "ddflow_stop"}
+    assert not BUSY_BOUND & long
+
+
+@pytest.mark.parametrize("verb", sorted(CALLS))
+def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(project, verb):
+    srv = _server(project)
+    assert not rpc_call(srv, "ddflow_claim", id="T0").get("isError")
+    if verb in ("ddflow_session_note", "ddflow_session_prompt"):
+        rpc_call(srv, "ddflow_session_start")
+    args = CALLS[verb]
+    if verb == "ddflow_heartbeat":  # an ordinary renewal just after a claim is not logged
+        assert run_cli(project, "config", "--set", "lease.renew_log_min_s", "0")[0] == 0
+    before = _disk(project)
+
+    with _held(project) as pid:
+        t0 = time.monotonic()
+        busy = rpc_call(srv, verb, **args)
+        took = time.monotonic() - t0
+
+    text = _text(busy)
+    assert text.startswith("busy: retry in "), text
+    assert f"lock held by pid {pid} (" in text and "nothing was written" in text.lower()
+    meta = busy["_meta"]
+    assert meta["exit"] == 2 and meta["busy"] is True
+    assert meta["retry_in_s"] >= 1 and f"pid {pid}" in meta["holder"]
+    assert not busy.get("isError")
+    assert took < CEILING_S, took
+    assert _disk(project) == before
+
+    again = rpc_call(srv, verb, **args)  # the very same call, once the lock is free
+    assert not again.get("isError"), again
+    assert "busy" not in again.get("_meta", {}) and again.get("_meta", {}).get("exit", 0) == 0, (
+        again
+    )
+    assert _disk(project) != before
+
+
+def test_a_family_call_is_bounded_as_its_member(project):
+    with _held(project):
+        out = rpc_call(_server(project), "ddflow_memory", action="add", text="a fact")
+    assert _text(out).startswith("busy: ")
+
+
+@pytest.mark.parametrize("verb,args", [("ddflow_show", {"id": "T0"}), ("ddflow_brief", {})])
+def test_a_read_does_not_wait_for_the_lock(project, monkeypatch, verb, args):
+    """Also on a connection's FIRST call, which starts a session beside its answer."""
+    monkeypatch.setenv("DDFLOW_SESSION_FIRST_CALL", "true")
+    srv = Server(project, agent="lane")
+    with _held(project):
+        t0 = time.monotonic()
+        out = rpc_call(srv, verb, **args)
+        took = time.monotonic() - t0
+    assert not out.get("isError") and "busy" not in _text(out)[:20]
+    assert took < CEILING_S
+
+
+def test_the_knob_at_zero_waits_as_before(project):
+    assert run_cli(project, "config", "--set", "lease.acquire_timeout_s", "1")[0] == 0
+    _knob(project, 0)
+    with _held(project):
+        out = rpc_call(_server(project), "ddflow_memory_add", text="a fact")
+    assert _text(out).startswith("AppendLockTimeout: could not acquire ")
+    assert out["_meta"] == {"exit": 2}
+
+
+def test_an_unbounded_verb_keeps_the_log_own_wait(project):
+    """The bound is the named verbs', not everything that arrives over MCP."""
+    assert run_cli(project, "config", "--set", "lease.acquire_timeout_s", "1")[0] == 0
+    with _held(project):
+        out = rpc_call(_server(project), "ddflow_phase_add", id="P9", title="another phase")
+    assert "busy: " not in _text(out) and "could not acquire" in _text(out)
+
+
+# -- the bound itself --------------------------------------------------------------------
+
+
+def test_the_bound_is_for_the_call_not_for_each_wait(project):
+    log = EventLog(project, "lane")
+    with _held(project), bounded_wait(0.6):
+        t0 = time.monotonic()
+        for _ in range(8):
+            with pytest.raises(AppendLockTimeout) as e:
+                log.append("memory.recorded", "M", {"text": "x"}, lock_timeout_s=60)
+            assert e.value.busy
+        assert time.monotonic() - t0 < CEILING_S
+
+
+def test_after_a_write_the_wait_is_the_log_own_and_never_called_busy(project):
+    """Half a call is on disk: `busy, nothing was written` would be a lie, and giving up early
+    would leave it half done, so the rest of the call waits as long as it always did."""
+    log = EventLog(project, "lane", lock_timeout_s=1.5)
+    with bounded_wait(0.1):
+        log.append("memory.recorded", "M1", {"text": "x"})
+        with _held(project):
+            t0 = time.monotonic()
+            with pytest.raises(AppendLockTimeout) as e:
+                log.append("memory.recorded", "M2", {"text": "y"})
+            assert time.monotonic() - t0 >= 1.5
+    assert not e.value.busy and not str(e.value).startswith("busy")
+
+
+def test_what_follows_the_answer_does_not_delay_it(project, monkeypatch):
+    """Wave stamping runs after the verb wrote. It is best effort (the next write does it), so it
+    must not hold a ready answer back for the log's whole wait."""
+    from ddflow.api import waves
+
+    taken: list[float] = []
+
+    def restamp(repo, agent=""):
+        with _held(repo):
+            t0 = time.monotonic()
+            try:
+                EventLog(repo, "lane").append("memory.recorded", "MW", {"text": "stamp"})
+            finally:
+                taken.append(time.monotonic() - t0)
+
+    monkeypatch.setenv("DDFLOW_WAVES_AUTO_STAMP", "true")
+    monkeypatch.setattr(waves, "restamp", restamp)
+    out = rpc_call(_server(project), "ddflow_task_add", id="N2", title="some new work", phase="P")
+    assert json.loads(out["content"][0]["text"])["schema"].startswith("task_add@")
+    assert taken and taken[0] < CEILING_S
+
+
+def test_outside_a_bound_nothing_changes(project):
+    with _held(project):
+        with pytest.raises(AppendLockTimeout) as e:
+            EventLog(project, "lane", lock_timeout_s=0.3).append(
+                "memory.recorded", "M", {"text": "x"}
+            )
+    assert not e.value.busy and str(e.value).startswith("could not acquire ")
+
+
+def test_a_claim_handed_to_a_fresh_process_is_bounded_too(project, monkeypatch):
+    """A server older than the code on disk runs the claim in a new ddflow process."""
+    monkeypatch.setattr(CS, "changed", lambda: ["ddflow/x.py"])
+    srv = _server(project)
+    before = _disk(project)
+    with _held(project) as pid:
+        t0 = time.monotonic()
+        out = rpc_call(srv, "ddflow_claim", id="T1")
+        took = time.monotonic() - t0
+    assert out["_meta"]["fresh_process"] and out["_meta"]["busy"] is True, out
+    assert "busy: retry in " in _text(out) and f"pid {pid} (" in _text(out)
+    assert took < CEILING_S * 2  # plus an interpreter's start
+    assert _disk(project) == before
+    assert rpc_call(srv, "ddflow_claim", id="T1")["_meta"]["exit"] == 0
+
+
+# -- real contention ---------------------------------------------------------------------
+
+_LANE = """
+import json, sys, time
+from pathlib import Path
+from ddflow.surfaces.mcp import Server
+repo, name, n = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+srv = Server(repo, agent=name)
+srv._first_call_done = True
+busy = worst = 0
+for i in range(n):
+    give_up = time.monotonic() + 90
+    while True:
+        t0 = time.monotonic()
+        out = srv.handle({"jsonrpc": "2.0", "id": i, "method": "tools/call", "params": {
+            "name": "ddflow_memory_add",
+            "arguments": {"id": f"{name}-{i}", "text": f"{name} learned fact {i}", "relation": "new"}}})["result"]
+        worst = max(worst, time.monotonic() - t0)
+        if not out.get("_meta", {}).get("busy"):
+            break
+        busy += 1
+        if time.monotonic() > give_up:
+            sys.exit("starved")
+        time.sleep(0.05)
+    if out.get("isError") or out.get("_meta", {}).get("exit", 0):
+        sys.exit(json.dumps(out))
+print(json.dumps({"busy": busy, "worst": worst}))
+"""
+
+
+def test_four_lanes_under_a_held_lock_write_each_record_exactly_once(project):
+    """Four lane processes write while a fifth holds the lock for longer than the bound: calls
+    are refused as busy, retried as told, and every record lands once, none twice, none lost."""
+    lanes, each = 4, 3
+    with _held(project, for_s=4 * BOUND_S + 4):
+        procs = [
+            subprocess.Popen(
+                [sys.executable, "-c", _LANE, str(project), f"lane{k}", str(each)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                cwd=Path(__file__).resolve().parents[1],
+            )
+            for k in range(lanes)
+        ]
+        outs = [p.communicate(timeout=240) for p in procs]
+    assert all(p.returncode == 0 for p in procs), outs
+    stats = [json.loads(out.splitlines()[-1]) for out, _ in outs]
+    assert sum(s["busy"] for s in stats) >= lanes, stats  # every lane met the held lock
+    assert max(s["worst"] for s in stats) < CEILING_S, stats
+    got = [
+        e.subject
+        for e in EventLog(project, "reader").read_all()
+        if e.kind == "memory.recorded" and e.subject.startswith("lane")
+    ]
+    assert sorted(got) == sorted(f"lane{k}-{i}" for k in range(lanes) for i in range(each))

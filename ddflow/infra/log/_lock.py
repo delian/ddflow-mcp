@@ -12,7 +12,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .. import fsio
-from ._ticket import fair_lock, holder_text, queue_text
+from . import _busy
+from ._ticket import fair_lock, holder_text, queue_length, queue_text
 
 #: Transaction depth per (pid, thread, lock path), NOT per EventLog instance.
 #: `fcntl.flock` is per-open-file-description, so a second `os.open` of the same file
@@ -171,10 +172,31 @@ class AppendLockTimeout(TimeoutError):
     """
 
     exit_code = 2  # NOTHING (`core.outcome.exit_for`)
+    #: The wait was cut by the call's own bound (`_busy.bounded_wait`) before the call wrote
+    #: anything: the same call is safe to repeat, in ``retry_in_s`` seconds.
+    busy = False
+    retry_in_s = 0
+    holder = ""
+
+
+def _busy_timeout(path: Path, bound: _busy.Bound) -> AppendLockTimeout:
+    """The short answer a bounded call gives: when to retry, who holds the lock, what it means."""
+    waiting = queue_length(path)
+    who = _who(path).strip()
+    exc = AppendLockTimeout(
+        f"busy: retry in {bound.retry_in_s(waiting)} s, "
+        + (f"lock {who[:1].lower()}{who[1:]}" if who else "the lock was just released.")
+        + " Nothing was written: the same call is safe to repeat."
+    )
+    exc.busy, exc.retry_in_s = True, bound.retry_in_s(waiting)
+    exc.holder = who.removeprefix("Held by ").removeprefix("Holder: ").removesuffix(".")
+    return exc
 
 
 @contextlib.contextmanager
-def _flock(path: Path, timeout_s: float, notice_s: float = 5.0) -> Iterator[None]:
+def _flock(
+    path: Path, timeout_s: float, notice_s: float = 5.0, *, bound: _busy.Bound | None = None
+) -> Iterator[None]:
     """Exclusive advisory lock, with a bounded wait and a real error on timeout.
 
     The lock file is created once and NEVER atomically replaced: renaming over a lock
@@ -186,8 +208,12 @@ def _flock(path: Path, timeout_s: float, notice_s: float = 5.0) -> Iterator[None
     a timeout under machine load was suspected and could not be told from a wedged agent).
     A wait that outlasts ``notice_s`` (``[log].lock_wait_notice_s``) says so on stderr, once,
     naming the holder, instead of leaving a silent pause (B-update-add-globs-slow).
+    ``bound`` is the calling verb's (`_busy`): it can only shorten the wait, and a wait it cut
+    before the call wrote anything fails as busy.
     """
     started = time.monotonic()
+    if bound is not None:
+        timeout_s = bound.cap(timeout_s)
 
     def say(waited: float) -> None:
         sys.stderr.write(
@@ -202,10 +228,16 @@ def _flock(path: Path, timeout_s: float, notice_s: float = 5.0) -> Iterator[None
                 fair_lock(path, timeout_s, poll_s=0.02, on_wait=say, notice_s=notice_s)
             )
         except fsio.LockTimeout:
+            if bound is not None:
+                bound.spend(time.monotonic() - started)
+                if bound.busy:
+                    raise _busy_timeout(path, bound) from None
             raise AppendLockTimeout(
                 f"could not acquire {path} within {timeout_s}s "
                 f"(waited {time.monotonic() - started:.1f}s, this is pid {os.getpid()})."
                 f"{_who(path)} Another agent may be wedged, or the machine is "
                 f"overloaded -- check `ddflow doctor`"
             ) from None
+        if bound is not None:
+            bound.spend(time.monotonic() - started)
         yield

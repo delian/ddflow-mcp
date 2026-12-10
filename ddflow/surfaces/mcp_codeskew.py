@@ -195,6 +195,16 @@ _CLI: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
 }
 
 
+#: Gives the fresh process the bound this server's call has (`infra.log.bounded_wait`), for its
+#: whole run. Code on disk that has no such bound (a downgrade) just waits as it always did.
+_BUSY_PRELUDE = (
+    "import ddflow.infra.log as _l;"
+    "_b=getattr(_l,'bounded_wait',None);"
+    "_b=_b and _b({});"
+    "_b and _b.__enter__();"
+)
+
+
 def _cli_argv(
     name: str,
     repo: Path,
@@ -202,6 +212,7 @@ def _cli_argv(
     args: dict[str, Any],
     *,
     allow_older: str | None = None,
+    busy_after_s: float = 0.0,
 ) -> list[str]:
     command, valued, switches = _CLI[name]
     default_root = package_root()
@@ -211,7 +222,8 @@ def _cli_argv(
         "import runpy,sys;"
         f"sys.path.insert(0,{source_parent!r});"
         "sys.argv[0]='ddflow';"
-        "runpy.run_module('ddflow',run_name='__main__',alter_sys=True)"
+        + (_BUSY_PRELUDE.format(busy_after_s) if busy_after_s > 0 else "")
+        + "runpy.run_module('ddflow',run_name='__main__',alter_sys=True)"
     )
     argv = [sys.executable, "-c", code, "--repo", str(repo), "--agent", agent, "--json"]
     if allow_older is not None:
@@ -255,6 +267,7 @@ def fresh_write(
     where: Path | None = None,
     allow_older: Any = None,
     timeout_s: float = 300.0,
+    busy_after_s: float = 0.0,
 ) -> dict[str, Any] | None:
     """On a stale server, run a `FRESH_WRITES` call through a fresh CLI process on the code
     on disk; None when this call is run here. `agent` is never empty (a CLI call naming nobody
@@ -274,7 +287,9 @@ def fresh_write(
             ],
             "isError": True,
         }
-    argv = _cli_argv(name, where or srv.repo, agent, args, allow_older=allow_older)
+    argv = _cli_argv(
+        name, where or srv.repo, agent, args, allow_older=allow_older, busy_after_s=busy_after_s
+    )
     code, stdout, stderr = fresh_cli(argv, timeout_s)
     text = stdout.strip() or stderr.strip()
     if not text:
@@ -285,6 +300,8 @@ def fresh_write(
     )
     if unavailable:
         meta["unavailable"] = True
+    if code == NOTHING and "busy: retry in " in text:
+        meta["busy"] = True
     claim = name == "ddflow_claim"
     # A refused claim is a result to act on, as it is when this server runs it.
     answered = (OK, NOTHING, REFUSED) if claim else (OK, NOTHING)
