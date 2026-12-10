@@ -242,6 +242,9 @@ def test_unauthorised_and_unpaid_accounts_are_account_walls():
     # a bare number in a diff or a size is not an account wall
     assert classify_exhaustion("line 401 of x.py") == ""
     assert classify_exhaustion("402 files changed") == ""
+    assert classify_exhaustion("HTTP/1.1 402 Payment Required") == "HTTP/1.1 402"
+    assert classify_exhaustion("command exited 1: 402 Payment Required") == "402 payment required"
+    assert classify_exhaustion("processed 402 payment records") == ""
     assert classify_exhaustion("TRUNCATED: the model consumed all 4020 tokens") == ""
 
 

@@ -222,7 +222,7 @@ class Finding:
 #: unreviewed chunks' reasons).
 _EXHAUSTION_RE = re.compile(
     r"HTTP(?:/\d(?:\.\d)?)?\s*(?:401|402|403|429)\b|\b(?:403|429)\b|"
-    r"\berror[ \t_-]?code:?\s*(?:401|402)\b|\b(?:401\s+unauthori[sz]ed|402\s+payment)\b|"
+    r"\berror[ \t_-]?code:?\s*(?:401|402)\b|\b(?:401\s+unauthori[sz]ed|402\s+payment[ \t_-]required)\b|"
     r"\b(?:authentication|payment)[ \t_-]required\b|"
     r"(?<![A-Za-z])quota(?![A-Za-z])|\b(?:rate|usage|request|concurrency)[ \t_-]?limits?(?![A-Za-z])",
     re.IGNORECASE,
