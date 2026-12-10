@@ -143,24 +143,42 @@ def test_a_named_bug_does_not_hide_a_same_kind_near_duplicate(repo):
 def test_one_named_bug_is_linked_when_the_answer_targets_another_candidate(repo):
     """A task naming exactly one bug still links it when the caller answers related
     to a different candidate."""
-    assert A.bug_found(
-        repo, id="B-feature", summary="the export drops duplicate sprint velocity rows",
-        no_task=True, agent="seed",
-    ).exit == 0
-    assert A.task_add(
-        repo, "T-export", title="Fix sprint velocity export",
-        body="drop duplicate sprint velocity rows in the export", agent="a",
-        answer=DD.Answer("new"),
-    ).exit == 0
+    assert (
+        A.bug_found(
+            repo,
+            id="B-feature",
+            summary="the export drops duplicate sprint velocity rows",
+            no_task=True,
+            agent="seed",
+        ).exit
+        == 0
+    )
+    assert (
+        A.task_add(
+            repo,
+            "T-export",
+            title="Fix sprint velocity export",
+            body="drop duplicate sprint velocity rows in the export",
+            agent="a",
+            answer=DD.Answer("new"),
+        ).exit
+        == 0
+    )
     out = A.task_add(
-        repo, "T-near", title="Fix sprint velocity export",
-        body="Fix B-feature: drop duplicate sprint velocity rows in the export", agent="b",
+        repo,
+        "T-near",
+        title="Fix sprint velocity export",
+        body="Fix B-feature: drop duplicate sprint velocity rows in the export",
+        agent="b",
         answer=DD.Answer("related", "T-export"),
     )
     assert out.exit == 0, out.reason
     links = [
-        e for e in EventLog(repo, "seed").read_all()
-        if e.kind == "link.recorded" and e.subject == "B-feature" and e.data.get("target") == "T-near"
+        e
+        for e in EventLog(repo, "seed").read_all()
+        if e.kind == "link.recorded"
+        and e.subject == "B-feature"
+        and e.data.get("target") == "T-near"
     ]
     assert links, "the one named bug was not linked to the new task"
 
@@ -324,3 +342,37 @@ def test_same_item_unquoted_bug_candidate_does_not_refuse(repo):
         agent="a",
     )
     assert out.exit == 0, out.reason
+
+
+def test_a_task_sharing_only_the_bug_title_is_not_refused_as_its_duplicate(repo):
+    """B5de55f0f64: equal titles are not duplication; only identical text refuses."""
+    title = "Fix sprint velocity export"
+    found = A.bug_found(
+        repo,
+        id="B-feature",
+        summary=title,
+        no_task=True,
+        agent="seed",
+    )
+    assert found.exit == 0
+    out = A.task_add(
+        repo,
+        "T-feature",
+        title=title,
+        body="Tracks B-feature: a unique tracker with entirely different wording about orchids",
+        agent="a",
+    )
+    assert out.exit == 0, out.reason
+
+
+def test_named_cross_kind_relates_an_identical_same_item_or_filed_against_bug():
+    """B5de55f0f64: an identical named bug filed against / on the same item is related."""
+    from types import SimpleNamespace
+
+    cfg = SimpleNamespace(dedupe=SimpleNamespace(task_names_bug_related=True))
+    rec = SimpleNamespace(kind="task")
+    for flag in ("same_item", "filed_against"):
+        shown = [{"id": "B1", "kind": "bug", "flags": ["named", "identical", flag]}]
+        assert DD._named_cross_kind(shown, rec, cfg).target == "B1", flag
+    plain = [{"id": "B1", "kind": "bug", "flags": ["named", "identical"]}]
+    assert DD._named_cross_kind(plain, rec, cfg).target == ""

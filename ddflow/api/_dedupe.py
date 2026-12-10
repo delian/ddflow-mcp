@@ -354,6 +354,15 @@ def _bad_answer(st, rec: Record, answer: Answer) -> str:
     return ""
 
 
+def _norm(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _answered_by_filing(row: dict[str, Any]) -> bool:
+    """A candidate filed against, or on the same item as, the new record is already answered."""
+    return "filed_against" in row["flags"] or "same_item" in row["flags"]
+
+
 def _named_cross_kind(shown: list[dict[str, Any]], rec: Record, cfg: Config) -> Answer:
     """A task that names a bug tracks that bug, so the pair is related, not duplicate."""
     if rec.kind != "task" or not cfg.dedupe.task_names_bug_related:
@@ -364,7 +373,9 @@ def _named_cross_kind(shown: list[dict[str, Any]], rec: Record, cfg: Config) -> 
             (
                 r["id"]
                 for r in shown
-                if r["kind"] == "bug" and "named" in r["flags"] and "identical" not in r["flags"]
+                if r["kind"] == "bug"
+                and "named" in r["flags"]
+                and ("identical" not in r["flags"] or _answered_by_filing(r))
             ),
             "",
         ),
@@ -428,17 +439,21 @@ def _named_identical_refusal(
 ) -> O.Outcome | None:
     if rec.kind != "task":
         return None
-    texts = {" ".join(x.split()).casefold() for x in (rec.title, rec.body, rec.text) if x.strip()}
+    # The text is the bug's own duplicate only when EVERY field it has says what the bug's
+    # headline says (or the digests are identical); sharing the title alone is not that.
+    fields = [_norm(x) for x in (rec.title, rec.body) if x.strip()]
     hit = next(
         (
             r
             for r in shown
             if r["kind"] == "bug"
             and "named" in r["flags"]
-            and "same_item" not in r["flags"]
-            and "filed_against" not in r["flags"]
+            and (
+                "identical" in r["flags"]
+                or (fields and all(f == _norm(r["title"]) for f in fields))
+            )
+            and not _answered_by_filing(r)
             and not (rec.item and r.get("item") == rec.item)
-            and " ".join(r["title"].split()).casefold() in texts
         ),
         None,
     )
