@@ -395,13 +395,13 @@ class _Handlers:
     def _call_api(self, mid: Any, call: _Call) -> dict[str, Any]:
         """Run the call, its footers included, inside its bound on the events lock
         (`_core.busy_after_s`; none for a tool that is not `BUSY_BOUND`)."""
-        wait_s = busy_after_s(self.repo, call.name)
-        with bounded_wait(wait_s):
+        with bounded_wait(busy_after_s(self.repo, call.name)) as bound:
             try:
                 busy_if_stuck(EventLog(self.repo, "busy-check").lock_path)
             except AppendLockTimeout as exc:
                 return self._failed(mid, call, exc) or {}
-            return self._run_api(mid, call, wait_s)
+            # a fresh process gets what is left, not a bound of its own (0 would mean "none")
+            return self._run_api(mid, call, max(bound.left, 0.1) if bound else 0.0)
 
     def _run_api(self, mid: Any, call: _Call, wait_s: float) -> dict[str, Any]:
         """Run a tool's typed `api` and shape its reply, footers last."""

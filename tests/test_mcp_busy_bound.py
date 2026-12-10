@@ -21,8 +21,16 @@ import pytest
 from conftest import run_cli
 from helpers import rpc_call
 
-from ddflow.infra.log import AppendLockTimeout, EventLog, _flock, bounded_wait, busy_if_stuck
+from ddflow.infra.log import (
+    AppendLockTimeout,
+    EventLog,
+    _flock,
+    bounded_wait,
+    busy_if_stuck,
+    busy_meta,
+)
 from ddflow.infra.log import _lock as LK
+from ddflow.infra.log._busy import current
 from ddflow.surfaces import mcp_codeskew as CS
 from ddflow.surfaces.mcp import OFFLOADED, Server
 from ddflow.surfaces.mcp import _handlers as HND
@@ -229,7 +237,7 @@ def test_a_lock_that_cannot_be_probed_is_not_called_busy(project, monkeypatch):
 
     monkeypatch.setattr(LK.fsio, "file_lock", broken)
     with bounded_wait(0.1):
-        busy_if_stuck(project / ".ddflow" / "events.lock")
+        assert busy_if_stuck(project / ".ddflow" / "events.lock") is None  # no busy raised
 
 
 def test_a_family_call_is_bounded_as_its_member(project):
@@ -337,11 +345,43 @@ def test_a_claim_handed_to_a_fresh_process_is_bounded_too(project, monkeypatch):
         t0 = time.monotonic()
         out = rpc_call(srv, "ddflow_claim", id="T1")
         took = time.monotonic() - t0
-    assert out["_meta"]["fresh_process"] and out["_meta"]["busy"] is True, out
+    meta = out["_meta"]
+    assert meta["fresh_process"] and meta["busy"] is True, out
+    assert meta["retry_in_s"] >= 1 and meta["holder"].startswith(f"pid {pid} ("), meta
     assert "busy: retry in " in _text(out) and f"pid {pid} (" in _text(out)
     assert took < CEILING_S * 2  # plus an interpreter's start
     assert _disk(project) == before
     assert rpc_call(srv, "ddflow_claim", id="T1")["_meta"]["exit"] == 0
+
+
+def test_a_fresh_process_gets_what_is_left_of_the_bound(project, monkeypatch):
+    """One holder took most of the bound and let go: the next wait must not start it over."""
+    given: list[float] = []
+
+    def spent(_path):
+        current().spend(0.3)
+
+    def fresh(*_a, busy_after_s=0.0, **_kw):
+        given.append(busy_after_s)
+        return {"content": [{"type": "text", "text": "ok"}], "_meta": {"exit": 0}}
+
+    monkeypatch.setattr(HND, "busy_if_stuck", spent)
+    monkeypatch.setattr(CS, "fresh_write", fresh)
+    rpc_call(_server(project), "ddflow_claim", id="T1")
+    assert given == [pytest.approx(BOUND_S - 0.3)]
+
+
+def test_the_answer_of_another_process_reads_back_as_the_same_fields(tmp_path):
+    """Nobody holds the lock any more when the text is built: the answer says that, names no one."""
+    with bounded_wait(5) as bound:
+        exc = LK._busy_timeout(tmp_path / "events.lock", bound)
+    assert "just released" in str(exc)
+    assert busy_meta(f"ddflow: AppendLockTimeout: {exc}") == {
+        "busy": True,
+        "retry_in_s": exc.retry_in_s,
+        "holder": exc.holder,
+    }
+    assert busy_meta("could not acquire the lock") == {}
 
 
 # -- real contention ---------------------------------------------------------------------

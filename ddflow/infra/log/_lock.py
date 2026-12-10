@@ -179,18 +179,36 @@ class AppendLockTimeout(TimeoutError):
     holder = ""
 
 
+_JUST_RELEASED = "the lock was just released"
+
+
 def _busy_timeout(path: Path, bound: _busy.Bound) -> AppendLockTimeout:
     """The short answer a bounded call gives: when to retry, who holds the lock, what it means."""
     waiting = queue_length(path)
     who = _who(path).strip()
     exc = AppendLockTimeout(
         f"busy: retry in {bound.retry_in_s(waiting)} s, "
-        + (f"lock {who[:1].lower()}{who[1:]}" if who else "the lock was just released.")
+        + (f"lock {who[:1].lower()}{who[1:]}" if who else f"{_JUST_RELEASED}.")
         + " Nothing was written: the same call is safe to repeat."
     )
     exc.busy, exc.retry_in_s = True, bound.retry_in_s(waiting)
     exc.holder = who.removeprefix("Held by ").removeprefix("Holder: ").removesuffix(".")
     return exc
+
+
+#: The text of `_busy_timeout`, read back by `busy_meta`.
+_BUSY_TEXT = re.compile(
+    r"busy: retry in (\d+) s, (?:lock held by |lock holder: )?(.*?)\.? Nothing was written", re.S
+)
+
+
+def busy_meta(text: str) -> dict[str, object]:
+    """`busy`, `retry_in_s` and `holder` from a busy answer's text, which is all another process
+    (a fresh CLI run) hands back; {} when ``text`` holds no such answer."""
+    if (m := _BUSY_TEXT.search(text)) is None:
+        return {}
+    holder = "" if m[2] == _JUST_RELEASED else m[2]
+    return {"busy": True, "retry_in_s": int(m[1]), "holder": holder}
 
 
 @contextlib.contextmanager
