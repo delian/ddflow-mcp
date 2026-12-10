@@ -520,7 +520,13 @@ def test_four_lanes_under_a_held_lock_write_each_record_exactly_once(project):
             )
             for k in range(lanes)
         ]
-        outs = [p.communicate(timeout=240) for p in procs]
+        try:
+            outs = [p.communicate(timeout=240) for p in procs]
+        finally:  # a hung lane must not outlive the test and hold the lock for the next one
+            for p in procs:
+                if p.poll() is None:
+                    p.kill()
+                    p.communicate()
     assert all(p.returncode == 0 for p in procs), outs
     stats = [json.loads(out.splitlines()[-1]) for out, _ in outs]
     assert all(s["busy"] for s in stats), stats  # every lane met the held lock
