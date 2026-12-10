@@ -19,9 +19,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from ...adapters import git as G
 from ...config import Config
 from ...core.globs import match as globs_match
-from ...infra import git as G
 from .. import testrunner as TRN
 from ..testselect import is_test_file, run_command
 from .precommit import PRE_COMMIT_CONFIG, pre_push_hook_ids
@@ -53,9 +53,9 @@ class Check:
 
 def _tracked(tree: Path) -> list[str]:
     """The tracked files of ``tree``; the files under `tests/` where git cannot list them."""
-    listed = G.run(tree, "ls-files", "-z")
-    if listed.ok:
-        return sorted(p for p in listed.out.split("\0") if p)
+    listed = G.paths(tree, "ls-files")
+    if listed is not None:
+        return sorted(listed)
     tests = Path(tree) / "tests"
     return sorted(p.relative_to(tree).as_posix() for p in tests.rglob("*") if p.is_file())
 

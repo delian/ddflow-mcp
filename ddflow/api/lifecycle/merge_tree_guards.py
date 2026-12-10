@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from ...adapters import git as GIT
 from ...core import outcome as O
 from ...infra import worktree as W
 from ...services import baseline_store as BS
@@ -75,8 +76,8 @@ def _may_have_checks(run: _Run, source: str) -> bool:
     """Whether either side of the landing holds anything the tier names; True when git cannot
     say. Asked before a scratch tree is made, so a project without a tier pays nothing."""
     for ref in (run.target, source):
-        listed = W.git(run.repo, "ls-tree", "-r", "--name-only", "-z", ref)
-        if not listed.ok or TG.declared(run.cfg, listed.out.split("\0")):
+        listed = GIT.paths(run.repo, "ls-tree", "-r", "--name-only", ref)
+        if listed is None or TG.declared(run.cfg, listed):
             return True
     return False
 
@@ -99,8 +100,7 @@ def _same_tree(repo: Path, one: str, other: str) -> bool:
     """Whether two trees differ in ddflow's own log at most; False when git cannot tell."""
     if not one or not other:
         return False
-    r = W.git(repo, "diff", "--name-only", one, other)
-    return r.ok and _only_log([n for n in r.out.splitlines() if n])
+    return _only_log(GIT.paths(repo, "diff", "--name-only", one, other))
 
 
 def _judged(cfg, rec, checks: list[TG.Check]) -> str:
