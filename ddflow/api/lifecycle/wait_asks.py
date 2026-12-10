@@ -65,8 +65,10 @@ def _next(repo: Path, row: dict[str, Any], kind: str) -> str:
 
 
 def _open_asks(repo: Path, st, cfg, me: str, which: str, now: float) -> list[dict[str, Any]]:
-    """The asks that need ``me``, oldest first: those of the lanes it started (``mine``; a lane
-    whose owner cannot be read is shown rather than lost), or of every agent (``all``)."""
+    """The asks that need ``me``, oldest first: those of the lanes it started (``mine``), or of
+    every agent (``all``). An asker whose owner is unknown (its registry entry unreadable, or
+    pruned after it ended, and no launch directive) is shown rather than lost; one whose record
+    names another session is not."""
     holders = {lz.holder for lz in st.active_leases(now, cfg.lease.grace_s).values()}
     rows = [(r, k) for r in asks_of(st).values() if (k := _kind(repo, r, holders, now))]
     rows = [(r, k) for r, k in rows if k != "expired" or not _settled(st, r)]
@@ -74,7 +76,11 @@ def _open_asks(repo: Path, st, cfg, me: str, which: str, now: float) -> list[dic
     if which == MINE and rows:
         agents = {r["requested_by"] for r, _ in rows}
         masters = NT.masters_of(repo, events_of(st) or (), agents)
-        rows = [(r, k) for r, k in rows if masters.get(r["requested_by"]) in (me, NT.UNREADABLE)]
+        rows = [
+            (r, k)
+            for r, k in rows
+            if masters.get(r["requested_by"], NT.UNREADABLE) in (me, NT.UNREADABLE)
+        ]
     return [
         {
             "id": r["id"],

@@ -83,6 +83,14 @@ def test_mine_is_the_lanes_this_session_started_and_all_is_every_agents(project)
     assert _watch(project, agent="lane-a", asks="all").data["ready"] == [], "not one's own"
 
 
+def test_a_lane_whose_entry_was_pruned_is_still_shown(project):
+    """Ended lanes' entries are pruned; their open questions must not vanish from the watch."""
+    _lane(project, "lane-a", "lead")
+    q = _ask(project, "lane-a")
+    registry.path(project, "lane-a").unlink()
+    assert _watch(project).data["ready"] == [q]
+
+
 def test_a_subagent_lane_is_routed_by_its_launch_directive(project):
     lead = EventLog(project, "lead")
     lane_directive.record(
