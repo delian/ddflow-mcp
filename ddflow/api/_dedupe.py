@@ -507,23 +507,16 @@ def _choose_ask(
     identical_refusal = _identical_text_refusal(shown, rec, cfg)
     if identical_refusal is not None:
         return Answer(), False, identical_refusal
-    refused = _ask_trigger_refusal(shown, rec, cfg)
-    if refused is not None:
-        return Answer(), False, refused
+    if found.words >= cfg.dedupe.min_words:  # a short text asks only through identity above
+        refused = _ask_trigger_refusal(shown, rec, cfg)
+        if refused is not None:
+            return Answer(), False, refused
     named = _named_cross_kind(shown, rec, cfg)
     if named.target:
         return named, True, None
-    return (
-        Answer(),
-        False,
-        O.refused(
-            rec.event_kind,
-            _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
-            id=rec.rid,
-            candidates=shown,
-            options=options(shown),
-        ),
-    )
+    # Every candidate that made this an ask is exempt (filed against, same item, related-only):
+    # nothing is a duplicate of it, so the add goes ahead.
+    return Answer(), False, None
 
 
 def _choose_answer(

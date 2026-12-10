@@ -483,5 +483,37 @@ def test_an_explicit_related_answer_does_not_link_the_named_bug_when_the_knob_is
     repo, monkeypatch
 ):
     """task_names_bug_related = false holds for an explicit answer too (B5de55f0f64)."""
-    out, links = _explicit_related_answer(repo, monkeypatch, "false")
+    _out, links = _explicit_related_answer(repo, monkeypatch, "false")
     assert not links, links
+
+
+def test_an_identical_bug_filed_on_the_records_item_does_not_refuse(repo):
+    """B5de55f0f64 (review): every asking candidate exempt -> the add proceeds, no fallback refusal."""
+    summary = "Fix sprint velocity export: drop duplicate export rows"
+    assert A.task_add(repo, "T-parent", title="Sprint velocity export", agent="seed").exit == 0
+    assert (
+        A.bug_found(
+            repo, id="B-feature", summary=summary, item="T-parent", no_task=True, agent="seed"
+        ).exit
+        == 0
+    )
+    out = A.task_add(repo, "T-feature", title=summary, parent="T-parent", agent="a")
+    assert out.exit == 0, out.reason
+    assert "B-feature" in [c["id"] for c in out.data["candidates"]], out.data["candidates"]
+
+
+def test_a_short_text_is_not_refused_on_the_score_of_another_candidate(repo):
+    """B5de55f0f64 (review): min_words holds in the ask path too."""
+    assert A.task_add(repo, "T-parent", title="Parent thing", agent="seed").exit == 0
+    assert (
+        A.task_add(repo, "T-other", title="rows export", agent="seed", answer=DD.Answer("new")).exit
+        == 0
+    )
+    assert (
+        A.bug_found(
+            repo, id="B-short", summary="export rows", item="T-parent", no_task=True, agent="seed"
+        ).exit
+        == 0
+    )
+    out = A.task_add(repo, "T-short", title="export rows", parent="T-parent", agent="a")
+    assert out.exit == 0, out.reason
