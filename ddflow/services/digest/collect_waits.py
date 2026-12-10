@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from ...core import clock
 from ...core.handlers.asks import asks_of
+from ..ask import engine as E
 from . import entry as N
 from .collect_asks import _item_of
 
@@ -16,6 +17,14 @@ _APPROVED = "approved"
 
 def _ttl(row, cfg) -> int:
     return int(row.get("use_ttl_s") or 0) or int(cfg.approvals.use_ttl_s)
+
+
+def _pending(st, owed: str, now: float) -> bool:
+    """``owed`` is ``approval <id>`` and that ask still waits for a person."""
+    if not owed.startswith("approval "):
+        return False
+    row = asks_of(st).get(owed.split(" ", 1)[1])
+    return row is not None and E.status(row, now) == "pending"
 
 
 def collect_approval_unspent(st, cfg, now, facts):
@@ -57,9 +66,11 @@ def collect_paused_owes(st, cfg, now, facts):
     out = []
     for it in st.items.values():
         p = it.paused
-        if not p or it.removed or it.terminal or it.lease is not None:
+        if not p or it.removed or it.terminal:
             continue
-        asks = [o for o in p.get("owed") or [] if str(o).startswith("approval ")]
+        if it.lease is not None and it.lease.live(now, cfg.lease.grace_s):
+            continue  # someone holds it again
+        asks = [o for o in p.get("owed") or [] if _pending(st, str(o), now)]
         if not asks:
             continue
         out.append(
