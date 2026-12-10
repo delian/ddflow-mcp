@@ -49,6 +49,14 @@ def test_a_test_file_stem_is_answered_with_the_file_and_the_node_form(repo, tmp_
     assert "tests/test_stemmed.py::<test name>" in why, why
 
 
+def test_a_parametrized_filename_node_remains_a_test_reference(repo, tmp_path):
+    """B77c339f37e: a parameter ending in .py is not a path glob."""
+    _project(repo, tmp_path)
+    (repo / "tests" / "test_real.py").write_text("def test_loads_module(path):\n    pass\n")
+    out = _triage(repo, 1, "refuted", "tests/test_real.py::test_loads_module[module.py]")
+    assert out.exit == 0, out.reason
+
+
 def test_a_pytest_glob_is_not_misread_as_a_truncated_test_name(repo, tmp_path):
     """B9a1eb6fbd8: explain the glob instead of reporting its prefix as a missing test."""
     _project(repo, tmp_path)

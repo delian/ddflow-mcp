@@ -73,8 +73,6 @@ def probe_problem(roots: list[Path], probe: str) -> str:
     test is checked: a pytest node id (`tests/x.py::test_y`, `::Class::test_y`) must name an
     existing file defining each part, and a bare `test_name` must be defined somewhere under
     `tests/`. A node that resolves nowhere was never run, so the verdict rests on nothing."""
-    if glob := _PY_GLOB.search(probe):
-        return f"probe names {glob.group(0)!r}, but a glob is not a test reference"
     nodes = [m.group(0).rstrip(".,;:)\"'") for m in _NODE.finditer(probe)]
     # The resolver `bug fixed --regression-test` uses: every worktree, bases, parametrize ids.
     missing, _unchecked = _unresolved_tests(roots[-1], ",".join(nodes)) if nodes else ([], [])
@@ -84,6 +82,8 @@ def probe_problem(roots: list[Path], probe: str) -> str:
             f"(looked in tests/ of every worktree)"
         )
     prose = _RUN_ARG.sub(" ", _PY_PATH.sub(" ", probe))  # a file's own name is not a test name
+    if glob := _PY_GLOB.search(prose):
+        return f"probe names {glob.group(0)!r}, but a glob is not a test reference"
     bare = set(_BARE_TEST.findall(prose))
     if bare:
         texts = [
