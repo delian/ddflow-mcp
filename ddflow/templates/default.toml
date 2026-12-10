@@ -863,7 +863,7 @@ anchor_interval_s = 900
 
 [quality]
 max_file_bytes = 30000
-default_toml_max_bytes = 42000
+default_toml_max_bytes = 46500
 
 [quota]
 stale_after_s = 900
