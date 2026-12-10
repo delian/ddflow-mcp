@@ -5879,6 +5879,32 @@
           recorded as unreviewed with how many parts were, and the findings of the
           parts that were are kept (bug B587e607ad9: a ~4.5k-char chunk got no answer
           in 1800 s twice).
+      review.retry_min_answered = 0.5   [default]
+          The share of the chunks one reviewer was sent that it must have answered on
+          its first pass for its chunks lost to size (TRUNCATED, DID NOT CONVERGE) to
+          be halved and retried (default 0.5; 0 = always retry). Below it the reviewer
+          has shown it cannot answer: it is dropped for the round, its lost chunks
+          stay NOT reviewed with why, and the round moves on to the next reviewer.
+          Measured on this project's logs over a week: a reviewer that answered under
+          half its chunks recovered 6-34% of them on the retry, for 20+ hours, one
+          that answered most recovered 96% (B-review-retry-exceeds-request-cut-and-
+          truncates-2026-12-09). A review of a single chunk is exempt: its chunk is
+          still halved and retried when it splits. Change it for the project (`ddflow
+          config --set review.retry_min_answered 0.25`), for this machine (add
+          --local), per run (DDFLOW_REVIEW_RETRY_MIN_ANSWERED), or over MCP with
+          `ddflow_configure`.
+      review.enough_reviews = 1   [default]
+          How many reviewers from outside the author's family must have reviewed EVERY
+          chunk before a gate's round stops calling its remaining reviewers (default
+          1, what `complete` requires; 0 = every reviewer of the gate runs, as
+          before). A reviewer that answered only part of the diff, could not answer,
+          or is of the author's own family does not count, and nothing counts when the
+          author's family is unknown. The reviewers not called are named in the output
+          and in the record's `round_stopped`. A week of this project's logs spent 240
+          of 264 reviewer-hours on reviewers called after such a review was already
+          in. Change it for the project (`ddflow config --set review.enough_reviews
+          2`), for this machine (add --local), per run (DDFLOW_REVIEW_ENOUGH_REVIEWS),
+          or over MCP with `ddflow_configure`.
       review.degraded_cooldown_s = 3600   [default]
           How many seconds a reviewer marked degraded by a quota/exhaustion wall (an
           HTTP 403/429, a vendor quota or rate limit) stays shed from its gates before
