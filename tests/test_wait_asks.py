@@ -151,3 +151,7 @@ def test_a_stopped_lanes_question_that_expires_is_reported_not_dropped(project, 
     monkeypatch.setattr(WA.CLOCK, "wall", lambda: later)
     (row,) = _watch(project, token=token).data["asks"]
     assert (row["id"], row["kind"]) == (q, "expired") and "ask the operator" in row["next"]
+    assert _watch(project).data["ready"] == [q], "a fresh watch, started late, still sees it"
+    much_later = later + Config().agent.ask_ttl_s
+    monkeypatch.setattr(WA.CLOCK, "wall", lambda: much_later)
+    assert _watch(project).data["ready"] == [], "not the past forever"

@@ -46,8 +46,9 @@ reads the answer with its wait. For a lane that has ended they print
 `ddflow spawn resume LANE --task "..."`, which the control session or the operator runs.
 
 A question stays open for `[agent].ask_ttl_s` (a day by default), then expires. A running lane is
-told so by its wait and asks again or parks; a question whose lane has stopped is reported once by
-`wait --asks` as expired, so the control session takes it up with the operator.
+told so by its wait and asks again or parks; a question whose lane has stopped is reported by `wait --asks` as
+expired (once per token; a fresh watch lists it again), so the control session takes it up with the
+operator. It stops being listed when its item is finished, or one more `ask_ttl_s` after it expired.
 No setting was added. Length and the number of open questions per agent follow
 `[lease].inbox_max_chars` and `[lease].inbox_max_pending`.
 
