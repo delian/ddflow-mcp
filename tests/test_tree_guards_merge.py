@@ -28,7 +28,7 @@ def _outside_xdist(monkeypatch):
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
 
 
-def _claimed(repo: Path, mode: str, files: dict[str, str], **ci) -> Path:
+def _claimed(repo: Path, mode: str, files: dict[str, str]) -> Path:
     """T1 claimed and committed with ``files``, under `[merge].tree_guards` = ``mode``."""
     if mode != "warn":
         code, _o, err = run_cli(repo, "config", "merge.tree_guards", mode)
@@ -163,7 +163,7 @@ def test_a_main_that_moved_during_the_run_is_not_what_was_judged(project, monkey
     real = MTG.RS.run_tree_checks
 
     def run(*args, **kw):
-        if "late.py" not in _git(project, "ls-files"):
+        if "pkg/late.py" not in _git(project, "ls-files").splitlines():
             _write(project, {"pkg/late.py": "L = 1\n"})
         return real(*args, **kw)
 
@@ -221,17 +221,42 @@ def test_a_project_that_declares_no_tier_pays_no_scratch_tree(project, monkeypat
     assert out.exit == 0 and _record(project) == {}, out.reason
 
 
-def _full_pass(tree: str) -> SimpleNamespace:
-    evidence = {"ci_scope": {"scope": "full"}, "ci_run": {"tree": tree}}
+def _ran(tree: str, scope: dict) -> SimpleNamespace:
+    evidence = {"ci_scope": scope, "ci_run": {"tree": tree}}
     return SimpleNamespace(outcome="passed", evidence=evidence)
 
 
-def test_a_whole_suite_pass_covers_the_tier_only_when_it_held_every_check():
+def test_a_whole_suite_pass_covers_only_the_checks_the_suite_holds():
     """The suite holds the guard tests and the lint hooks; a command of the project's own is in
-    neither, so a full run says nothing of it."""
-    cfg, checks = Config(), [TG.Check(TG.COMMAND, "the command", "make guards")]
-    assert MTG._judged(cfg, _full_pass("t1"), checks) == "t1"
-    cfg.ci.tree_guards_command = "make guards"
-    assert MTG._judged(cfg, _full_pass("t1"), checks) == ""
-    cfg.ci.tree_guards_command, cfg.ci.command = "auto", "make test"
-    assert MTG._judged(cfg, _full_pass("t1"), checks) == ""
+    neither unless that run says it ran it."""
+    cfg = Config()
+    held = [TG.Check(TG.COMMAND, "the command", "lint", held=True)]
+    own = [TG.Check(TG.COMMAND, "the command", "make guards")]
+    assert MTG._judged(cfg, _ran("t1", {"scope": "full"}), held) == "t1"
+    assert MTG._judged(cfg, _ran("t1", {"scope": "full"}), own) == ""
+    said = {"ran": {TG.COMMAND: True}, "tree_guards": {"digest": TG.digest(own)}}
+    assert MTG._judged(cfg, _ran("t1", {"scope": "full", **said}), own) == "t1"
+    cfg.ci.command = "make test"
+    assert MTG._judged(cfg, _ran("t1", {"scope": "full"}), held) == ""
+
+
+def test_a_run_of_other_checks_on_the_same_tree_covers_nothing():
+    """The same number of files under the same stage ids is not the same set."""
+    then = [TG.Check(TG.COMMAND, "c", "true"), TG.Check(TG.TESTS, "t", "run a", ("a",), tests=True)]
+    now = [TG.Check(TG.COMMAND, "c", "lint"), TG.Check(TG.TESTS, "t", "run b", ("b",), tests=True)]
+    scope = {
+        "scope": "selected",
+        "ran": {TG.COMMAND: True, TG.TESTS: True},
+        "tree_guards": {"files": 1, "digest": TG.digest(then)},
+    }
+    assert MTG._judged(Config(), _ran("t1", scope), then) == "t1"
+    assert MTG._judged(Config(), _ran("t1", scope), now) == ""
+
+
+def test_the_merge_queues_landing_is_checked_when_main_moved_past_its_run(project):  # noqa: F811
+    """Its suite judged main as it was when it started; the tier asks the recorded tree."""
+    _claimed(project, "refuse", {"pkg/grow.py": "# long\n" * 50})
+    _ci_passed(project)
+    _write(project, {SIZE: SIZE_GUARD.replace("> 400", "> 300")})
+    out = api.merge_item(project, "T1", agent="bot", rechecked=True)
+    assert out.exit == 3 and SIZE in out.reason, out.reason

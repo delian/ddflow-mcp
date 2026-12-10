@@ -182,12 +182,11 @@ def _guards_unran(gate: str, ev: dict[str, Any]) -> str:
     if gate != "ci":
         return ""
     scope = ev.get("ci_scope") or {}
-    if scope.get("scope") != "selected":
-        return ""  # full scope ran everything; no guards were planned to run after the selection
+    selected = scope.get("scope") == "selected"  # a whole suite holds the guards itself
     ran = scope.get("ran") or {}
-    if scope.get("always") and ran.get("always") in (None, "unavailable"):
+    if selected and scope.get("always") and ran.get("always") in (None, "unavailable"):
         return _always_unran(scope)
-    if ran.get("selected") == "unavailable":
+    if selected and ran.get("selected") == "unavailable":
         return (
             "the failing tests fail on the base too (baseline-red), but the selected tests ended "
             "without saying which of them failed, so a regression in them cannot be ruled out: the "

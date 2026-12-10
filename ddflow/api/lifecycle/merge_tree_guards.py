@@ -35,6 +35,7 @@ from ...services.gates import measured as GM
 from ...services.gates.runner import run_command_gate
 from ...services.pins import pin_files
 from ...services.testselect import fail_fast
+from .merge_landing import _patient
 from .merge_mainred import _LOG_PATHS, _proof_gate
 
 #: The gate id the outcome is recorded under: no pipeline lists it, so it settles no other gate.
@@ -105,20 +106,20 @@ def _same_tree(repo: Path, one: str, other: str) -> bool:
 
 def _judged(cfg, rec, checks: list[TG.Check]) -> str:
     """The tree on which the recorded outcome ``rec`` shows every one of ``checks`` passed, or
-    "". The whole suite holds the guard tests and the lint hooks, but no command of the project's
-    own (`[ci].command` in its place, `[ci].tree_guards_command` beside it)."""
+    "". A whole suite holds some of them itself (`Check.held`), unless the project wrote its own
+    ci command."""
     evidence = (rec.evidence or {}) if rec is not None else {}
     scope = LB.value(evidence, "ci_scope")
     run = LB.value(evidence, "ci_run")
     if not isinstance(scope, dict) or not isinstance(run, dict):
         return ""
     if scope.get("scope") == "full":
-        own = cfg.ci.tree_guards_command.strip() not in ("", TG.AUTO)
-        whole = rec.outcome == PASSED and not cfg.ci.command.strip() and not own
-        return str(run.get("tree") or "") if whole else ""
+        if rec.outcome != PASSED or cfg.ci.command.strip():
+            return ""
+        checks = [c for c in checks if not c.held]
     ran, tier = scope.get("ran") or {}, scope.get("tree_guards") or {}
-    same_set = tier.get("files") == sum(len(c.files) for c in checks)
-    passed = same_set and all(ran.get(c.id) is True for c in checks)
+    same = not checks or tier.get("digest") == TG.digest(checks)
+    passed = same and all(ran.get(c.id) is True for c in checks)
     return str(run.get("tree") or "") if passed else ""
 
 
@@ -130,7 +131,7 @@ def _covered(run: _Run, it, checks: list[TG.Check], landing: str) -> bool:
     if rec is None or rec.outcome != PASSED:
         return False
     seen = rec.evidence or {}
-    same_set = LB.value(seen, "files") == sum(len(c.files) for c in checks)
+    same_set = LB.value(seen, "digest") == TG.digest(checks)
     return same_set and _same_tree(run.repo, str(LB.value(seen, "tree") or ""), landing)
 
 
@@ -236,6 +237,7 @@ def _run_checks(run: _Run, checks, tree: Path, suite: str, landing: str, source:
         "checks": states,
         "files": sum(len(c.files) for c in checks),
         "tests": tests,
+        "digest": TG.digest(checks),
         "already_failing": found.already,
     }
     return found
@@ -261,7 +263,7 @@ def _record(log, repo: Path, cfg, it, found: Found, say) -> None:
     )
     try:
         GM.record_measured(
-            log, cfg, repo, it, GATE_ID, found.outcome,
+            _patient(log, cfg), cfg, repo, it, GATE_ID, found.outcome,
             gates=G.load_gates(repo, cfg), reason="" if found.outcome == PASSED else found.why,
             evidence={"note": note, **found.evidence},
         )  # fmt: skip
@@ -316,15 +318,12 @@ def _tree_guards(repo: Path, cfg, log, it, base: str, source: str, say) -> O.Out
     return None
 
 
-def before_landing(
-    repo: Path, cfg, log, st, it, item: str, base: str, source: str, say, rechecked: bool
-):
+def before_landing(repo: Path, cfg, log, st, it, item: str, base: str, source: str, say):
     """What must hold before git lands ``source``: the whole-tree checks on the merge result, then
-    the red-main proof (`_proof_gate`, whose ``(proof, refusal)`` this returns). ``rechecked``:
-    the merge queue ran the whole suite on this head itself."""
-    tell = say or (lambda _line: None)
-    if not rechecked:
-        refused = _tree_guards(repo, cfg, log, it, base, source, tell)
-        if refused is not None:
-            return None, refused
+    the red-main proof (`_proof_gate`, whose ``(proof, refusal)`` this returns). The merge queue's
+    own run of the suite is recorded on the item, so it covers the checks while the base stands
+    where that run found it, and only then."""
+    refused = _tree_guards(repo, cfg, log, it, base, source, say or (lambda _line: None))
+    if refused is not None:
+        return None, refused
     return _proof_gate(repo, cfg, log, st, it, item, base, source, say)

@@ -16,11 +16,13 @@ whole-tree check (the suite-backed pins) is one more entry. An entry that cannot
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
 from ...adapters import git as G
 from ...config import Config
+from ...core.digest import content_digest
 from ...core.globs import match as globs_match
 from .. import testrunner as TRN
 from ..testselect import is_test_file, run_command
@@ -47,36 +49,33 @@ class Check:
     problem: str = ""
     #: Whether a failure is a list of failing tests (what the base can be compared on).
     tests: bool = False
+    #: Whether the project's whole suite, hooks included, runs it already.
+    held: bool = False
     #: The setting the command comes from, named when it cannot run.
     source: str = "the pre-commit `tests` hook"
 
 
-def _tracked(tree: Path) -> list[str]:
-    """The tracked files of ``tree``; the files under `tests/` where git cannot list them."""
-    listed = G.paths(tree, "ls-files")
-    if listed is not None:
-        return sorted(listed)
-    tests = Path(tree) / "tests"
-    return sorted(p.relative_to(tree).as_posix() for p in tests.rglob("*") if p.is_file())
-
-
-def _matching(cfg: Config, tree: Path) -> dict[str, list[str]]:
-    """glob -> the test files of ``tree`` it names."""
+def _matching(cfg: Config, tree: Path) -> dict[str, list[str]] | None:
+    """glob -> the test files of ``tree`` it names; None when git could not list the tree, which
+    is not a tree without guards."""
     globs = list(cfg.ci.tree_guards)
     if not globs:
         return {}
-    tests = [p for p in _tracked(tree) if is_test_file(p)]
+    tracked = G.paths(tree, "ls-files")
+    if tracked is None:
+        return None
+    tests = sorted(p for p in tracked if is_test_file(p))
     return {g: [p for p in tests if globs_match(p, g)] for g in globs}
 
 
 def files(cfg: Config, tree: Path) -> list[str]:
     """The test files of ``tree`` that `[ci].tree_guards` names."""
-    return sorted({p for found in _matching(cfg, tree).values() for p in found})
+    return sorted({p for found in (_matching(cfg, tree) or {}).values() for p in found})
 
 
 def unmatched(cfg: Config, tree: Path) -> list[str]:
     """The declared globs that name no test file of ``tree`` (a guard renamed or never there)."""
-    return [g for g, found in _matching(cfg, tree).items() if not found]
+    return [g for g, found in (_matching(cfg, tree) or {}).items() if not found]
 
 
 def command_of(cfg: Config, tree: Path) -> str:
@@ -98,26 +97,42 @@ def declared(cfg: Config, paths: list[str]) -> bool:
     return any(is_test_file(p) and globs_match(p, g) for p in paths for g in cfg.ci.tree_guards)
 
 
-def checks(cfg: Config, tree: Path, suite: str = "") -> list[Check]:
+def checks(cfg: Config, tree: Path, suite: str) -> list[Check]:
     """The checks of the tier on ``tree``, [] when it declares none. ``suite`` is the project's
-    test command the guard files are narrowed from (default: the pre-commit `tests` hook's)."""
-    found: list[Check] = []
-    if command := command_of(cfg, tree):
-        found.append(
-            Check(COMMAND, "tree-guard command", command, source="[ci].tree_guards_command")
-        )
-    guards = files(cfg, tree)
-    if guards:
-        narrowed = run_command(suite, guards, tree, cfg) if suite else ""
-        why = (
-            f"the project's test command cannot be narrowed to {', '.join(guards[:3])}: run these "
-            "guards from [ci].tree_guards_command and take them out of [ci].tree_guards"
-        )
-        name = f"tree-guard tests ({len(guards)} files)"
-        found.append(
-            Check(TESTS, name, narrowed, tuple(guards), "" if narrowed else why, tests=True)
-        )
+    test command the guard files are narrowed from ("" for none)."""
+    command = command_of(cfg, tree)
+    found = [_command_check(cfg, command)] if command else []
+    if tests := _tests_check(cfg, tree, suite):
+        found.append(tests)
     return found
+
+
+def _command_check(cfg: Config, command: str) -> Check:
+    lint = cfg.ci.tree_guards_command.strip() == AUTO  # the suite's own hooks run these
+    source = "[ci].tree_guards_command"
+    return Check(COMMAND, "tree-guard command", command, held=lint, source=source)
+
+
+def _tests_check(cfg: Config, tree: Path, suite: str) -> Check | None:
+    if _matching(cfg, tree) is None:
+        why = "git could not list the files of the tree, so its guards are unknown"
+        return Check(TESTS, "tree-guard tests", problem=why, tests=True, held=True)
+    guards = files(cfg, tree)
+    if not guards:
+        return None
+    narrowed = run_command(suite, guards, tree, cfg) if suite else ""
+    why = (
+        f"the project's test command cannot be narrowed to {', '.join(guards[:3])}: run these "
+        "guards from [ci].tree_guards_command and take them out of [ci].tree_guards"
+    )
+    name, problem = f"tree-guard tests ({len(guards)} files)", "" if narrowed else why
+    return Check(TESTS, name, narrowed, tuple(guards), problem, tests=True, held=True)
+
+
+def digest(checks: list[Check]) -> str:
+    """What identifies a set of checks: a recorded pass stands for exactly the commands and the
+    files it ran, not for as many others."""
+    return content_digest(json.dumps([(c.id, c.command, c.files) for c in checks]))
 
 
 def counted(check: Check, output: str, cfg: Config, tree: Path) -> tuple[int | None, str]:

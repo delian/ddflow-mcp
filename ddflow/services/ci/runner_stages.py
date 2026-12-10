@@ -195,12 +195,16 @@ def _run_stages(  # noqa: PLR0913, PLR0917 -- one keyword per stage facet; suite
     )
     spent = p.elapsed_s  # the run's own wall time, summed across its stages (B28537b615d)
     unran: set[str] = set()  # stages whose process never started, or was killed: not a failure
-    if selected:
+    more = selected or bool(_tree_checks(scope))
+    if more:
         scope.unran = unran
+    if selected:
         scope.ok["hooks"] = p.ran and p.code == 0
         if not p.ran or _killed(p):  # killed by a signal: not a verdict (B512a5d7f35)
             unran.add("hooks")
-    if not (selected and p.ran and p.code == 0):
+    # after a whole suite that failed its own command still runs, so it has an answer too
+    go_on = p.code == 0 if selected else not _killed(p)
+    if not (more and p.ran and go_on):
         if selected:
             _say_what_ran(scope, unran)
         return p, "", spent
@@ -232,7 +236,7 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     env_extra=None,
     suite=None,
 ):
-    """Run the stages after the hooks passed (the selected tests, the always-run guards, then the
+    """Run the stages after the hooks passed, or after a whole suite whatever it said (the selected tests, the always-run guards, then the
     whole-tree checks) and fold the verdict into ``scope``. ``hooks`` is the hook stage's
     ``(run, elapsed seconds)``. A stage that ran and failed does not stop the next one; a stage
     whose process gave no answer (a timeout) does, and a check that could not be built
@@ -241,8 +245,9 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     on_tick, tick_s = tick or (None, 0)
     before = p.output
     todo = _stages(scope)
-    red = dark = None  # the first stage that failed, the first that gave no answer
-    failed, mute = 0, []  # stages that failed; those of them that did not say what failed
+    red = p if p.code else None  # the first stage that failed: a whole suite may have already
+    dark = None  # the first that gave no answer
+    failed, mute = int(red is not None), []  # how many failed; those that did not say what
     for at, stage in enumerate(todo):
         if stage.problem:
             p = CommandRun("unavailable", reason=f"{stage.name}: {stage.problem}")
@@ -357,7 +362,8 @@ def _say_what_ran(scope, unran: set[str] = frozenset()) -> None:
     that ran no test must not read as 'selected N files'. The stages after one that failed still
     run, so what they said is told beside it."""
     names = {**_STAGE_NAMES, **{c.id: f"the {c.name}" for c in _tree_checks(scope)}}
-    asked = ["hooks", *(stage.id for stage in _stages(scope))]
+    first = ["hooks"] if getattr(scope, "scope", "selected") == "selected" else []
+    asked = [*first, *(stage.id for stage in _stages(scope))]
     bad = next((st for st in asked if st in scope.ok and not scope.ok[st]), "")
     if not bad:
         return

@@ -38,7 +38,7 @@ class MergeConfig:
     )
     tree_guards: str = knob(
         "warn",
-        doc="What `ddflow merge` does with the whole-tree checks (`[ci].tree_guards`, `[ci].tree_guards_command`) on the tree that would land, the branch merged with its target as it is now. They run before any git action, unless the item's ci already passed them on that same tree; a failure the target shows too, with the same text, is named and does not count. The outcome is recorded on the item as `tree_guards`. 'warn' (default): the branch lands and the progress lines name what failed. 'refuse': a check that failed, or that could not run, refuses the merge with the next command. 'off': they do not run. A merge the merge queue re-checked itself, and one that only opens a pull request, run none.",
+        doc="What `ddflow merge` does with the whole-tree checks (`[ci].tree_guards`, `[ci].tree_guards_command`) on the tree that would land, the branch merged with its target as it is now. They run before any git action, unless the item's ci already passed them on that same tree; a failure the target shows too, with the same text, is named and does not count. The outcome is recorded on the item as `tree_guards`. 'warn' (default): the branch lands and the progress lines name what failed. 'refuse': a check that failed, or that could not run, refuses the merge with the next command. 'off': they do not run. A merge queue landing is covered by the queue's own ci run while the target stands where that run found it. A merge that only opens a pull request runs none.",
         choices=("off", "warn", "refuse"),
         strictest=("refuse", "a merge whose tree fails a whole-tree check is refused naming it"),
     )

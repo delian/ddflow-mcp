@@ -28,6 +28,7 @@ from ddflow.services.gates import baseline as BL
 from ddflow.services.gates import baseline_red as BR
 
 BIN = Path(sys.executable).parent
+SUITE = "pytest tests/ -q"
 SIZE = "tests/test_file_size_ratchet.py"
 LITERALS = "tests/test_arch_literals.py"
 
@@ -285,29 +286,58 @@ def test_a_baseline_red_selection_concludes_once_the_tree_guards_pass(project, m
 
 
 def test_the_default_command_is_the_projects_own_lint_hooks_over_every_file(project):
-    (command, tests) = TG.checks(Config(), project)
+    (command, tests) = TG.checks(Config(), project, SUITE)
     assert command.command == "SKIP= pre-commit run ruff-format --hook-stage pre-push --all-files"
     assert set(tests.files) == {SIZE, LITERALS}
 
 
 def test_a_project_without_a_lint_hook_gets_no_lint_from_the_default(project):
     _write(project, {".pre-commit-config.yaml": HOOKS.replace("ruff", "other")})
-    assert [c.id for c in TG.checks(Config(), project)] == ["tree-tests"]
+    assert [c.id for c in TG.checks(Config(), project, SUITE)] == ["tree-tests"]
 
 
 def test_a_lint_hook_of_another_stage_is_not_run_at_pre_push(project):
     manual = HOOKS.replace("types_or: [python]", "stages: [manual]")
     _write(project, {".pre-commit-config.yaml": manual})
-    assert [c.id for c in TG.checks(Config(), project)] == ["tree-tests"]
+    assert [c.id for c in TG.checks(Config(), project, SUITE)] == ["tree-tests"]
 
 
 def test_another_stack_supplies_its_own_guard_command(project):
     cfg = Config()
     cfg.ci.tree_guards, cfg.ci.tree_guards_command = [], "go vet ./... && go test ./internal/arch"
-    (only,) = TG.checks(cfg, project)
+    (only,) = TG.checks(cfg, project, SUITE)
     assert (only.id, only.command) == ("tree-command", cfg.ci.tree_guards_command)
     cfg.ci.tree_guards_command = ""
-    assert TG.checks(cfg, project) == [], "both empty: the tier is off"
+    assert TG.checks(cfg, project, SUITE) == [], "both empty: the tier is off"
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_a_command_of_the_projects_own_runs_in_a_whole_suite_run_too(project, ok):
+    """The suite holds the guard tests and the lint hooks, never this command: left out of a full
+    run it would run in no ci of a project whose every run is full."""
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    command = "true" if ok else "echo the tree is wrong; false"
+    res = _ci(project, command="echo suite", tree_guards_command=command)
+    assert res.status == ("passed" if ok else "failed"), res.output
+    assert res.scope["scope"] == "full" and res.scope["ran"] == {"tree-command": ok}
+    assert "suite" in res.output and res.scope["tree_guards"]["checks"] == ["tree-command"]
+
+
+def test_a_failed_command_behind_a_whole_suite_is_not_baseline_red(project):
+    scope = {
+        "scope": "full",
+        "ran": {"tree-command": False},
+        "tree_guards": {"checks": ["tree-command"]},
+    }
+    assert "tree-command" in GB._guards_unran("ci", {"ci_scope": scope})
+
+
+def test_a_tree_git_cannot_list_is_unavailable_not_a_tree_without_guards(project, monkeypatch):
+    monkeypatch.setattr(TG.G, "paths", lambda *a, **k: None)
+    cfg = Config()
+    cfg.ci.tree_guards_command = ""
+    (only,) = TG.checks(cfg, project, "pytest")
+    assert only.problem and not only.command
 
 
 def test_no_declared_guard_adds_no_stage_and_no_evidence(project):

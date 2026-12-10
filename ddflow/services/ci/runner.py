@@ -607,7 +607,7 @@ def _scope_evidence(scope, sha: str) -> dict:
         ev["workers"] = used
     if admission := getattr(scope, "admission", None):
         ev["admission"] = admission
-    if scope.scope == "selected":
+    if scope.scope == "selected" or getattr(scope, "tree_checks", None):
         # stage -> True (passed) | False (ran and failed) | "unavailable" (never started)
         unran = getattr(scope, "unran", set())
         ev["ran"] = {k: ("unavailable" if k in unran else v) for k, v in scope.ok.items()}

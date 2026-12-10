@@ -315,7 +315,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     # The commit above is the one that lands, so `promiscuous` runs it (and not whatever the
     # branch holds by the time the run ends) before any git action on the target.
     proof, unproved = before_landing(
-        repo, cfg, log, st, it, item, wt.base, branch_head, on_progress, rechecked
+        repo, cfg, log, st, it, item, wt.base, branch_head, on_progress
     )
     if unproved is not None:
         return unproved

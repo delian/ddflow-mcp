@@ -19,6 +19,7 @@ from pathlib import Path
 from ..config import Config
 from ..core.bookkeeping import is_state
 from ..core.globs import match as globs_match
+from .ci.tree_guards import digest
 from .testscope import limits
 from .testselect import changed_files, is_test_file, run_command, select
 
@@ -56,6 +57,7 @@ class Plan:
     always_s: float = 0.0  #: what they (and the tree guards) cost; set once they ran
     #: the whole-tree checks run after the tests (`ci.tree_guards.Check`), each its own stage
     tree_checks: list = field(default_factory=list)
+    tree_digest: str = ""  #: which commands and files they were (`ci.tree_guards.digest`)
     tree_tests: int | None = None  #: the tests they ran; None when the runner gave no count
     ok: dict[str, bool] = field(default_factory=dict)  #: stage ("selected"|"always") -> passed
     #: whether it took the suite slot and on what (`ci.admission.decide`)
@@ -85,12 +87,13 @@ class Plan:
             )
             if self.deferred:
                 ev["deferred"] = True
-            if self.tree_checks:
-                ev["tree_guards"] = {
-                    "checks": [c.id for c in self.tree_checks],
-                    "files": sum(len(c.files) for c in self.tree_checks),
-                    "tests": self.tree_tests,
-                }
+        if self.tree_checks:
+            ev["tree_guards"] = {
+                "checks": [c.id for c in self.tree_checks],
+                "files": sum(len(c.files) for c in self.tree_checks),
+                "tests": self.tree_tests,
+                "digest": self.tree_digest,
+            }
         return ev
 
 
@@ -157,6 +160,7 @@ def _with_tree_checks(scope: Plan, checks, entry: str, tree: Path) -> Plan:
         scope.always = rest
         scope.always_command = run_command(entry, rest, tree) if rest else ""
     scope.tree_checks = list(checks)
+    scope.tree_digest = digest(scope.tree_checks) if checks else ""
     if checks:
         scope.why += f", {len(checks)} whole-tree check(s)"
     return scope
@@ -241,11 +245,11 @@ def _deferred_or_full(
 def plan(cfg: Config, tree: Path, base: str, *, requested: str, tier=None, tree_checks=()) -> Plan:
     """The scope of one item's run in ``tree`` (HEAD merged with ``base``): ``requested`` is
     "selected" or "full" (the knob, or `--full`). Every refusal to select says why. A selected
-    run ends with the whole-tree ``tree_checks`` (`ci.tree_guards.checks`); the whole suite holds
-    them already."""
+    run ends with the whole-tree ``tree_checks`` (`ci.tree_guards.checks`); a whole-suite run
+    with those the suite does not hold (a command of the project's own)."""
     scope = _scoped(cfg, tree, base, requested, tier, tree_checks)
     if scope.scope != "selected":
-        return scope
+        tree_checks = [c for c in tree_checks if not c.held]
     return _with_tree_checks(scope, tree_checks, tests_entry(tree), tree)
 
 
