@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
+import ddflow.services.lanes.exit_report as XR
 import ddflow.services.lanes.foreign_ids as FI
 import ddflow.services.lanes.states as S
 
@@ -18,6 +19,7 @@ from ...core.clock import epoch
 from ...core.events import Event
 from ...core.records import Item, State
 from ...core.schedule import Plan
+from .. import pause_note as PN
 from .. import waiting as WG
 from .. import why_not_running as WNR
 from ..gates import pipeline_for, required_gates
@@ -79,6 +81,9 @@ class Lane:
     #: Why the lane's last item is not running, derived (`services.why_not_running`), for a
     #: stopped lane that left no end record: it replaces "last recorded step is ...".
     why: str = ""
+    #: The exit report of a stopped lane (`exit_report`): its own `lane.exit_reported` record, else
+    #: the derived line (last step, last event, class, what its item owes).
+    exit_report: str = ""
     worktree: str = ""
     session: str = ""
     detail: str = ""
@@ -280,6 +285,17 @@ def _item_why(st: State, cfg: Config, item: str, now: float) -> str:
     heartbeat remedies). No events are read here."""
     found = WNR.derive(st, cfg, (), item, now=now)
     return found["line"] if found and found["kind"] == "paused" else ""
+
+
+def _with_exit(lane: Lane, written, st: State, cfg: Config, now: float) -> Lane:
+    """A stopped lane with its exit report: written if it left one after its last beat, else derived."""
+    if lane.state not in S.STOPPED:
+        return lane
+    listed = cfg.lease.pause_listed_files
+    if written is not None and epoch(written[0]) >= lane.heartbeat:
+        return replace(lane, exit_report=XR.line(written[1], listed=listed))
+    owed = PN.owed(st, cfg, lane.item, now) if lane.item in st.items else []
+    return replace(lane, exit_report=XR.derived(lane, owed, listed=listed))
 
 
 def _held(st: State, name: str) -> Item | None:
@@ -547,6 +563,7 @@ def build(
     horizon = now - cfg.lanes.window_s
     mid_gates = _mid_gates(events)
     ends = ends_by_lane_item(events)
+    exits = XR.reports(events)
     lanes = []
     wait_rows: list[dict[str, Any]] | None = None
     facts = _scan(events)
@@ -577,7 +594,8 @@ def build(
             lane = replace(
                 lane, assignment=assignments.get(name), foreign_ids=foreign.get(name, ())
             )
-            lanes.append(_with_waits(_with_end(lane, end, matches), wait_rows))
+            lane = _with_waits(_with_end(lane, end, matches), wait_rows)
+            lanes.append(_with_exit(lane, exits.get(name), st, cfg, now))
     return with_no_claim(sorted(lanes, key=lambda ln: ln.name), st, cfg, probe)
 
 
