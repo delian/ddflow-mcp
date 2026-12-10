@@ -162,9 +162,13 @@ def test_a_malformed_redirect_target_is_a_status_never_an_uncaught_error(two_ser
 
 
 def test_a_redirect_to_a_non_http_scheme_is_refused(two_servers):
+    """The default opener is safe too (B-http-client-plain-follow-reaches-ftp)."""
     url, _seen = two_servers
-    # the safe opener is in use when a policy is asked for or a credential is carried
-    for mode, headers in (("same-origin", {}), ("follow", {"Authorization": "Basic SECRET"})):
+    for mode, headers in (
+        ("follow", {}),
+        ("same-origin", {}),
+        ("follow", {"Authorization": "Basic SECRET"}),
+    ):
         with pytest.raises(H.HttpStatusError) as err:
             H.UrllibHttpClient().request(
                 "GET", url + "ftp-hop", headers=headers, timeout=5, redirects=mode
