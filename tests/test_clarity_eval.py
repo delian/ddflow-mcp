@@ -13,7 +13,6 @@ import json
 
 from lanes_fixture import T0, Log, build_inputs, iso
 
-from ddflow.config import Config
 from ddflow.core import clock
 from ddflow.core.events import Event
 from ddflow.core.model import fold
@@ -103,7 +102,8 @@ def test_every_item_renders_a_reason_and_none_is_unknown():
     g, st, cfg, _plan = _inputs()
     cov = W.coverage(st, cfg, g.events, now=NOW)
     assert cov["unknown"] == 0 and cov["unknown_items"] == []
-    assert cov["explained"] >= 5
+    assert cov["explained"] == 6  # A-F: each of the six items has a reason, E included
+    assert W.derive(st, cfg, g.events, "E", now=NOW)["kind"] == "lapsed"
     kinds = {i: W.derive(st, cfg, g.events, i, now=NOW)["kind"] for i in "ABCDF"}
     assert kinds == {
         "A": "paused", "B": "released", "C": "lapsed", "D": "discarded", "F": "abandoned"
@@ -137,8 +137,8 @@ def test_every_stopped_lane_renders_an_exit_report_and_no_reason_unknown():
 
 
 def test_the_operator_view_lists_the_owed_items():
-    _g, st, _cfg, _plan = _inputs()
-    entries = DQ.build(st, Config(), NOW).entries
+    _g, st, cfg, _plan = _inputs()
+    entries = DQ.build(st, cfg, NOW).entries
     by_kind = {}
     for e in entries:
         by_kind.setdefault(e.kind, []).append(e)
@@ -151,7 +151,9 @@ def test_the_operator_view_lists_the_owed_items():
 
 def test_the_change_feed_names_each_transition_with_its_reason():
     g, _st, _cfg, _plan = _inputs()
-    feed = {e.id: e for e in CF.item_transitions(g.events, 0, exclude_agent="reader")}
+    entries = CF.item_transitions(g.events, 0, exclude_agent="reader")
+    assert len(entries) == len({e.id for e in entries})  # one line per item, however many events
+    feed = {e.id: e for e in entries}
     assert feed["A"].verb == "paused and released"
     assert feed["A"].summary == "review round owed (approval pending)"
     assert feed["F"].verb == "abandoned" and "superseded" in feed["F"].summary
@@ -166,3 +168,15 @@ def test_old_logs_without_the_new_events_still_get_a_reason_or_a_counted_unknown
     cov = W.coverage(st, cfg, g.events, now=NOW)
     assert cov["unknown"] == 0 and cov["by_kind"]["lapsed"] == 1
     assert fold(g.events, strict=False).items["O"].lease is not None
+
+
+def test_an_older_episodes_release_is_not_the_reason_a_reclaimed_item_has_no_lease():
+    g = Log()
+    g.task("R", "r.py")
+    g.claim("a", "R", T0, "r.py")
+    g.release("a", "R", T0 + 10)
+    g.claim("b", "R", T0 + 20, "r.py")  # reclaimed, then its lease record vanished from the fold
+    st, cfg, _ = build_inputs(g.events, NOW)
+    st.items["R"].lease = None  # RUNNING with no lease: b left without a release
+    w = W.derive(st, cfg, g.events, "R", now=NOW)
+    assert w["kind"] == "unknown" and w["line"] == "unknown: no event"

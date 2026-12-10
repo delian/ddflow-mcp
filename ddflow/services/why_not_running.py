@@ -176,9 +176,12 @@ def _landed(it, events, item) -> dict[str, Any]:
 
 
 def _interrupted(it, events, item) -> dict[str, Any]:
-    """RUNNING with no lease: whoever held it left; the newest of its own records says how."""
+    """RUNNING with no lease: whoever held it left; the newest of its own records since the last
+    claim says how (an older episode's release is not the reason)."""
     ev = _last(events, item, "lease.released", "lease.expired", "item.paused")
-    if ev is None:
+    claim = _last(events, item, "lease.acquired")
+    if ev is None or (claim is not None and claim.lamport > ev.lamport):  # an earlier episode's
+        ev = None
         return _hit("unknown", "unknown: no event")
     return _hit(
         "interrupted", f"running with no lease since {ev.kind} at {_at(ev)}", ev.id, by=ev.agent
