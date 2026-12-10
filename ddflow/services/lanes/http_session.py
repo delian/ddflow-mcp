@@ -67,23 +67,30 @@ def basic_auth(user: str, password: str) -> str:
     return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 
 
-def parse_sse(text: str) -> list[dict[str, Any]]:
-    """The JSON object of every ``data:`` frame; comments, keepalives and bad frames are skipped."""
+def parse_sse_counted(text: str) -> tuple[list[dict[str, Any]], int]:
+    """JSON objects from ``data:`` frames and the count of dropped non-comment frames."""
     out: list[dict[str, Any]] = []
+    dropped = 0
     # split on LF only (after CRLF): str.splitlines would cut a JSON string at U+2028
     for frame in re.split(r"\n\n", text.replace("\r\n", "\n").replace("\r", "\n")):
-        data = "\n".join(
-            line[5:].lstrip() for line in frame.split("\n") if line.startswith("data:")
-        )
-        if not data:
+        lines = frame.split("\n")
+        if not any(line.strip() and not line.startswith(":") for line in lines):
             continue
+        data = "\n".join(line[5:].lstrip() for line in lines if line.startswith("data:"))
         try:
-            obj = json.loads(data)
+            obj = json.loads(data) if data else None
         except ValueError:
-            continue
+            obj = None
         if isinstance(obj, dict):
             out.append(obj)
-    return out
+        else:
+            dropped += 1
+    return out, dropped
+
+
+def parse_sse(text: str) -> list[dict[str, Any]]:
+    """The JSON object of every ``data:`` frame; comments, keepalives and bad frames are skipped."""
+    return parse_sse_counted(text)[0]
 
 
 def _get(obj: Any, *keys: str) -> Any:

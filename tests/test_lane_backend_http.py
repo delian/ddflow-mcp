@@ -99,8 +99,11 @@ def test_basic_auth_header():
     assert got == "Basic " + base64.b64encode(b"u:p").decode()
 
 
-def test_sse_parsing_skips_comments_keepalives_and_garbage():
-    events = HS.parse_sse(SSE + "\ndata: {not json\n\n: keepalive\n\ndata: [1]\n\n")
+def test_sse_counts_dropped_frames():
+    events, dropped = HS.parse_sse_counted(
+        SSE + "\ndata: {not json\n\n: keepalive\n\ndata: [1]\n\n<html>login</html>"
+    )
+    assert dropped == 3
     assert [e["type"] for e in events][:3] == [
         "server.connected",
         "session.created",
@@ -350,6 +353,28 @@ def test_logs_with_no_events_in_the_window_say_so(repo):
     be = LBH.HttpSessionBackend(client=client, env=FakeEnv())
     got = be.logs(repo, "L1", agent="L1")
     assert got.exit == O.NOTHING and "no events" in got.reason and got.data["unavailable"]
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("", O.NOTHING),
+        (": keepalive\n\n", O.NOTHING),
+        ("<html>login</html>", O.FAIL),
+        ("data: {not json\n\n", O.FAIL),
+        ("data: [1]\n\n", O.FAIL),
+        ('data: {"properties":{"sessionID":"other"}}\n\n', O.FAIL),
+    ],
+)
+def test_logs_distinguish_invalid_bodies_from_quiet_windows(repo, body, expected):
+    """B-http-session-logs-invalid-frames-as-empty: invalid must not look quiet."""
+    _lane(repo)
+    be, client = _be()
+    client.when("GET", f"{URL}/event", body=body)
+    got = be.logs(repo, "L1", agent="L1")
+    assert got.exit == expected
+    if expected == O.FAIL:
+        assert "dropped" in got.reason
 
 
 # -- the knobs ------------------------------------------------------------------------------
