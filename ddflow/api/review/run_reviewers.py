@@ -77,7 +77,7 @@ def _round_stop(cfg, author_model: str, revs, say, evidence: dict[str, Any]):
     A week of this project's review logs spent 240 of 264 reviewer-hours on reviewers
     called after such a review was already in (B-review-retry-exceeds-request-cut-and-
     truncates-2026-12-09); the tier is `complete`'s own (`review_tier`)."""
-    need = int(getattr(cfg.review, "enough_reviews", 0) or 0)
+    need = int(cfg.review.enough_reviews or 0)
     counted: list[str] = []
 
     def enough(res, results) -> bool:
