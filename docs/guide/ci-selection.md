@@ -68,8 +68,9 @@ nothing a change touches, so no selection picks it, and it is too slow for the p
 It is declared as data, and every selected ci run takes it on the merged tree (the base plus the
 branch), after the selected tests and the guard tier:
 
-* `[ci].tree_guards`: globs of test files, narrowed through the project's test runner. The default
-  names this repository's guards; a glob that matches no file adds nothing;
+* `[ci].tree_guards`: globs of test files, narrowed through the project's test runner. `auto`
+  (default) is the set ddflow ships for a Python project, where a name that matches no file adds
+  nothing; add your own beside it, `["auto", "tests/test_my_layers.py"]`;
 * `[ci].tree_guards_command`: one command, run as written. `auto` (default) is the project's own
   lint and format hooks (pre-commit ids `ruff`, `ruff-check`, `ruff-format` at pre-push) over every
   file. A failure of the command is no test failure, so it is never accepted as baseline-red.

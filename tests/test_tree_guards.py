@@ -399,10 +399,21 @@ WHOLE_TREE = (
 )
 
 
+def test_auto_names_the_shipped_set_and_a_project_adds_to_it(project):
+    _write(project, {"tests/test_mine.py": "def test_m():\n    pass\n"})
+    cfg = Config()
+    assert cfg.ci.tree_guards == [TG.AUTO]
+    cfg.ci.tree_guards = [TG.AUTO, "tests/test_mine.py", "tests/test_gone.py"]
+    assert TG.files(cfg, project) == [LITERALS, SIZE, "tests/test_mine.py"]
+    assert TG.unmatched(cfg, project) == ["tests/test_gone.py"], "a shipped glob is no claim"
+    assert TG.declared(cfg, ["tests/test_mine.py"]) and TG.declared(Config(), [SIZE])
+
+
 def test_the_default_set_holds_every_whole_tree_guard_of_this_repository():
     found = set(TG.files(Config(), ROOT))
     assert {f"tests/test_{n}.py" for n in WHOLE_TREE} <= found
-    assert TG.unmatched(Config(), ROOT) == []
+    held = [p for p in TG._matching(Config(), ROOT).items() if not p[1]]
+    assert held == [], "a guard was renamed: fix TG.SHIPPED"
 
 
 def test_a_tree_guard_is_not_reported_as_left_out_of_the_guard_tier():
