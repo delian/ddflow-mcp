@@ -271,8 +271,10 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
         if at == len(todo) - 1 or (not p.ran and not stage.problem):
             break
         before += p.output
-    if failed > 1:  # alone, a crash fails the run by itself; beside named failures it would hide
-        unran.update(mute)
+    # Alone, a crashed test stage fails the run by itself; beside named failures it would hide.
+    # A whole-tree check is no verdict even alone: the merge compares what it printed with the
+    # base, and every failure it printed may be the base's while the rest went unseen.
+    unran.update(m for m in mute if failed > 1 or m not in _STAGE_NAMES)
     _say_what_ran(scope, unran)
     return _verdict(red, dark, p), before, spent
 

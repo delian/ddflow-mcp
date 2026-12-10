@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..adapters.env import DEFAULT as ENV
 from ..config import Config
 from ..core.bookkeeping import is_state
 from ..core.globs import match as globs_match
@@ -256,7 +257,9 @@ def plan(cfg: Config, tree: Path, base: str, *, requested: str, tier=None, tree_
         held = [c for c in tree_checks if c.held]
         # the project's own command may be anything, and a check that cannot be built is held by
         # nothing: then they all run after the suite
-        if held and not cfg.ci.command.strip() and not any(c.problem for c in held):
+        # pre-commit skips the hooks the environment's SKIP names: then the suite may hold no lint
+        skips = ENV.get("SKIP", "").strip()
+        if held and not cfg.ci.command.strip() and not skips and not any(c.problem for c in held):
             scope.holds = digest(held)
             tree_checks = [c for c in tree_checks if not c.held]
     return _with_tree_checks(scope, tree_checks, tests_entry(tree), tree)

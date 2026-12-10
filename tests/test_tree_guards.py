@@ -398,6 +398,23 @@ def test_a_check_with_no_answer_decides_over_a_later_one_that_passed(project):
     assert not last.ran and "no recipe" in last.reason
 
 
+def test_a_guard_run_that_crashed_after_a_known_failure_gave_no_answer(project):
+    """It printed one failure and stopped: what it never reached is unknown, so even alone it is
+    no verdict (at merge the one failure could be the base's, and the rest unseen)."""
+    crash = "sh -c 'echo \"FAILED tests/x.py::t - red on main\"; echo INTERNALERROR; exit 3'"
+    check = TG.Check("tree-tests", "tree-guard tests", crash, ("tests/x.py",), tests=True)
+    scope, _last, _out = RS.run_tree_checks(Config.load(project), project, [check], 60)
+    assert scope.unran == {"tree-tests"}
+
+
+def test_a_whole_suite_run_claims_no_guard_while_the_caller_skips_hooks(project, monkeypatch):
+    """pre-commit takes SKIP from the environment: the suite may have run without the lint."""
+    monkeypatch.setenv("SKIP", "ruff-format")
+    checks = TG.checks(Config(), project, CS.tests_entry(project))
+    plan = CS.plan(Config(), project, "main", requested="full", tree_checks=checks)
+    assert "holds" not in plan.evidence() and plan.tree_checks == checks
+
+
 def test_the_checks_alone_say_nothing_of_hooks_they_never_had(project):
     failing = [TG.Check("tree-command", "tree-guard command", "false")]
     scope, _last, _out = RS.run_tree_checks(Config.load(project), project, failing, 60)
