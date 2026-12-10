@@ -261,26 +261,21 @@ def test_a_lock_whose_holder_has_no_name_is_not_called_stuck(project, monkeypatc
         assert busy_if_stuck(events_lock(project)) is None  # no busy raised
 
 
-def test_a_busy_filing_keeps_a_bundle_an_older_bug_already_stored(project):
-    """Bundles are content-addressed: one that was there before this filing is another bug's."""
-    from ddflow.core import blobref
+def test_a_filing_stores_its_bundle_only_under_the_lock(project, monkeypatch):
+    """The repro bundle is content-addressed and shared; a busy filing must store none, so it
+    is put in the store only once the events lock is held, never removed after."""
     from ddflow.infra.blobstore import BlobStore
-    from ddflow.services import reprobundle as RB
 
-    store, ref = BlobStore(project), blobref.address(b"{}")
-    store.put(ref, b"{}")
-    path = store.path(ref)
-    old = path.stat().st_mtime
-    busy = LK.AppendLockTimeout("busy: retry in 1 s")
-    busy.busy = True
-    with pytest.raises(LK.AppendLockTimeout):
-        with RB.unstored_when_busy(project, {"repro": {"ref": ref}}, old + 5):
-            raise busy
-    assert path.exists()
-    with pytest.raises(LK.AppendLockTimeout):
-        with RB.unstored_when_busy(project, {"repro": {"ref": ref}}, old - 5):
-            raise busy
-    assert not path.exists()
+    puts: list[bool] = []
+    real = BlobStore.put
+
+    def put(self, ref, raw):
+        puts.append(bool(LK._HELD.get(LK._held_key(events_lock(project)))))
+        return real(self, ref, raw)
+
+    monkeypatch.setattr(BlobStore, "put", put)
+    out = rpc_call(_server(project), "ddflow_bug_found", summary="the export drops the footer")
+    assert not out.get("isError") and puts == [True], (out, puts)
 
 
 def test_a_lock_that_cannot_be_probed_is_not_called_busy(project, monkeypatch):

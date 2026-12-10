@@ -7,7 +7,6 @@ from typing import Any
 
 import ddflow.api._dedupe as DD
 
-from ...adapters.clock import DEFAULT as CLOCK
 from ...core import globspec as GS
 from ...core import ids as IDS
 from ...core import outcome as O
@@ -135,10 +134,12 @@ def bug_found(  # noqa: PLR0913 -- BACKLOG B179: a BugDraft record, as task_add'
             out = DD.extend(log, cfg, chk, "bug.found")
         offer = upstream_offer(scope or (held.scope if held else "project"), target)
         return O.ok("bug.found", **{**out.data, **({"offer": offer} if offer else {})})
-    collecting = CLOCK.wall()
+    unstored: list[
+        tuple[str, bytes]
+    ] = []  # stored once the lock is held: a busy filing leaves none
     repro = RB.attach(
         repo, cfg, st, log, bid, item=item, agent=agent, test=test, repro_cmd=repro_cmd,
-        capture=repro_capture,
+        capture=repro_capture, pending=unstored,
     )  # fmt: skip
     prior = st.bugs.get(bid)
     # The bug's own event names its fix task, and is written FIRST: the lock is no
@@ -151,7 +152,8 @@ def bug_found(  # noqa: PLR0913 -- BACKLOG B179: a BugDraft record, as task_add'
     # What the reply then SAYS about the task -- claim it now, it is queued, ask -- is the
     # `[bugs].on_found` knob's business (B-bugs-fix-now), decided from `fix_task` here.
     fix: dict[str, Any] = {"fix_task": "", "filed": False}
-    with RB.unstored_when_busy(repo, repro, collecting), log.transaction():
+    with log.transaction():
+        RB.stored_later(repo, unstored, repro)
         # Decided from the log as it is NOW, under the lock: a task another process filed
         # (or claimed) since `_load` must be seen, or it is filed twice -- a second
         # definition of a live id, over its holder.
