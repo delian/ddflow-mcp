@@ -222,6 +222,19 @@ def test_a_lock_that_changes_hands_is_not_stuck(project):
     assert took < CEILING_S
 
 
+def test_the_first_look_polls_and_does_not_spin(project, monkeypatch):
+    real, looks = LK.fsio.file_lock, []
+
+    def counted(path, timeout_s, **kw):
+        looks.append(path)
+        return real(path, timeout_s, **kw)
+
+    monkeypatch.setattr(LK.fsio, "file_lock", counted)
+    with _held(project), bounded_wait(1.0), pytest.raises(AppendLockTimeout):
+        busy_if_stuck(project / ".ddflow" / "events.lock")
+    assert 2 <= len(looks) < 1.0 / LK._STUCK_POLL_S + 60  # the rest: naming the holder rescans
+
+
 def test_the_first_look_leaves_no_trace(tmp_path):
     """No lock file yet (nothing was ever written): none is made, and there is nothing to wait for."""
     with bounded_wait(1):
