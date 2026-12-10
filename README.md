@@ -763,6 +763,11 @@ See [the spawn plan guide](docs/ddflow/spawn-plan.md).
 
 CI, Make or a human need no row: the CLI is complete on its own.
 
+`review triage` takes one `--gate` per call. The comma-joined review selector
+`--gate rubber_duck,critic` is explicitly refused with the individual-gate alternatives,
+rather than looked up as a literal gate name. For a finding shared by a combined review,
+triaging either individual gate once mirrors the verdict to the other gate automatically.
+
 To triage several recorded findings in one CLI process, pass a JSON list to
 `ddflow review triage <item> --gate <gate> --batch findings.json` (use `--batch -` for
 stdin). Each entry carries `finding` (its number or digest prefix), `verdict`
