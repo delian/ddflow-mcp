@@ -228,6 +228,9 @@ def test_a_named_bug_does_not_hide_another_high_score_bug(repo):
         agent="a",
     )
     assert out.exit == 3, out
+    rows = {c["id"]: c for c in out.data["candidates"]}
+    assert rows["B-other"]["score"] >= 0.6 and "named" not in rows["B-other"]["flags"], rows
+    assert "named" in rows["B-tracked"]["flags"], rows  # listed for information, not the cause
 
 
 def test_identical_cross_kind_text_still_asks(repo):
@@ -268,6 +271,10 @@ def test_named_bug_own_id_verbatim_text_still_asks(repo):
         agent="a",
     )
     assert out.exit == 3, out
+    assert out.data["candidates"][0]["id"] == "B-feature", out.data["candidates"]
+    assert {"relation": "related", "target": "B-feature"} in out.data["options"], out.data[
+        "options"
+    ]
 
 
 def test_named_identical_bug_against_its_task_is_related(repo):
@@ -314,6 +321,12 @@ def test_task_names_bug_related_holds_with_research_task_asks():
     assert not related_only(ident, "task", dd)
     off = SimpleNamespace(research_task_asks=True, task_names_bug_related=False)
     assert not related_only(named, "task", off)
+    # Independent of research_task_asks both ways: the exemption holds with it False too.
+    dd_false = SimpleNamespace(research_task_asks=False, task_names_bug_related=True)
+    assert related_only(named, "task", dd_false)
+    assert not related_only(
+        named, "task", SimpleNamespace(research_task_asks=False, task_names_bug_related=False)
+    )
 
 
 def test_same_item_unquoted_bug_candidate_does_not_refuse(repo):
@@ -342,6 +355,12 @@ def test_same_item_unquoted_bug_candidate_does_not_refuse(repo):
         agent="a",
     )
     assert out.exit == 0, out.reason
+    assert out.data["id"] == "T-feature"
+    assert "B-feature" in [c["id"] for c in out.data["candidates"]], out.data["candidates"]
+    assert any(
+        e.kind == "task.added" and e.subject == "T-feature"
+        for e in EventLog(repo, "seed").read_all()
+    )
 
 
 def test_a_task_sharing_only_the_bug_title_is_not_refused_as_its_duplicate(repo):
@@ -395,6 +414,12 @@ def test_warn_mode_never_refuses_an_identical_cross_kind_add(repo, monkeypatch):
     assert A.bug_found(repo, id="B-feature", summary=summary, no_task=True, agent="seed").exit == 0
     out = A.task_add(repo, "T-feature", title=summary, body=summary, agent="a")
     assert out.exit == 0, out.reason
+    assert out.data["id"] == "T-feature"
+    assert "B-feature" in [c["id"] for c in out.data["candidates"]], out.data["candidates"]
+    assert any(
+        e.kind == "task.added" and e.subject == "T-feature"
+        for e in EventLog(repo, "seed").read_all()
+    )
 
 
 def test_show_assessment_honours_related_only_before_refusing(repo):
@@ -408,3 +433,55 @@ def test_show_assessment_honours_related_only_before_refusing(repo):
     assert out.exit == 0, out.reason
     task = A.task_add(repo, "T-feature", title=text + " today", body=text + " now", agent="a")
     assert task.exit == 0, task.reason
+    assert "R-note" in [c["id"] for c in task.data["candidates"]], task.data["candidates"]
+    assert any(
+        e.kind == "task.added" and e.subject == "T-feature"
+        for e in EventLog(repo, "seed").read_all()
+    )
+
+
+def _explicit_related_answer(repo, monkeypatch, knob: str):
+    monkeypatch.setenv("DDFLOW_DEDUPE_TASK_NAMES_BUG_RELATED", knob)
+    summary = "the export drops duplicate sprint velocity rows"
+    assert A.bug_found(repo, id="B-feature", summary=summary, no_task=True, agent="seed").exit == 0
+    assert (
+        A.task_add(
+            repo,
+            "T-export",
+            title="Fix sprint velocity export",
+            body="drop duplicate sprint velocity rows in the export",
+            agent="a",
+            answer=DD.Answer("new"),
+        ).exit
+        == 0
+    )
+    out = A.task_add(
+        repo,
+        "T-near",
+        title="Fix sprint velocity export",
+        body="Fix B-feature: drop duplicate sprint velocity rows in the export",
+        agent="b",
+        answer=DD.Answer("related", "T-export"),
+    )
+    assert out.exit == 0, out.reason
+    links = [
+        e
+        for e in EventLog(repo, "seed").read_all()
+        if e.kind == "link.recorded"
+        and e.subject == "B-feature"
+        and e.data.get("target") == "T-near"
+    ]
+    return out, links
+
+
+def test_an_explicit_related_answer_links_the_named_bug_when_the_knob_is_on(repo, monkeypatch):
+    out, links = _explicit_related_answer(repo, monkeypatch, "true")
+    assert links, out.data
+
+
+def test_an_explicit_related_answer_does_not_link_the_named_bug_when_the_knob_is_off(
+    repo, monkeypatch
+):
+    """task_names_bug_related = false holds for an explicit answer too (B5de55f0f64)."""
+    out, links = _explicit_related_answer(repo, monkeypatch, "false")
+    assert not links, links

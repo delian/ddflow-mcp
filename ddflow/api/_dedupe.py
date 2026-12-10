@@ -244,7 +244,8 @@ def rows(st, matcher, cands, text: str, *, grace_s: int = 0) -> list[dict[str, A
         bg = st.bugs.get(c.id) if c.kind == "bug" else None
         if bg is not None:
             row.update({"severity": bg.severity} if bg.severity else {})
-            row["item"] = bg.item
+            if bg.item:  # only a bug filed against an item carries one
+                row["item"] = bg.item
             if bg.scope != "project":  # shown only when it is the unusual one
                 row["scope"] = bg.scope
         out.append(row)
@@ -549,6 +550,8 @@ def _apply_answer(
     score: float | None,
     found_action: str,
     grace_s: int,
+    *,
+    names_bug_related: bool = True,
 ) -> Checked:
     cands = [{"id": r["id"], "score": r["score"]} for r in shown]
     if not chosen:
@@ -569,7 +572,7 @@ def _apply_answer(
     if auto:
         note["auto"] = True
     out = _point(st, rec, chosen, note, out, grace_s)
-    if chosen.relation == "related" and rec.kind == "task":
+    if chosen.relation == "related" and rec.kind == "task" and names_bug_related:
         named = [r["id"] for r in shown if r["kind"] == "bug" and "named" in r["flags"]]
         if named:
             out.fields["related_bugs"] = named
@@ -606,7 +609,18 @@ def check_add(
     if refusal is not None:
         out.refusal = refusal
         return out
-    return _apply_answer(st, rec, chosen, auto, shown, out, score, found.action, cfg.lease.grace_s)
+    return _apply_answer(
+        st,
+        rec,
+        chosen,
+        auto,
+        shown,
+        out,
+        score,
+        found.action,
+        cfg.lease.grace_s,
+        names_bug_related=cfg.dedupe.task_names_bug_related,
+    )
 
 
 def _dry_run(repo: Path, log, cfg: Config, st, rec: Record, taken: bool) -> Checked:
