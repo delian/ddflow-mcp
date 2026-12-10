@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
-from ...core import clock
 from ...core import outcome as O
 from ...core.handlers.asks import asks_of
 from ...services import waits as WT
@@ -33,13 +32,11 @@ def _running(repo: Path, agent: str, holders: set[str], now: float) -> bool:
     return REG.live(e, now) if e is not None else agent in holders
 
 
-def _stale(st, cfg, row: dict[str, Any], now: float) -> bool:
-    """An expired question stops being reported once its item is finished, or one more
-    `[agent].ask_ttl_s` after it expired: a fresh watch must not list the past forever."""
+def _settled(st, row: dict[str, Any]) -> bool:
+    """An expired question about an item that is finished needs nobody any more. One whose item
+    is still open stays listed: no clock retires an undecided question."""
     item = st.items.get(str(Q.record_of(row).get("item") or ""))
-    if item is not None and item.terminal:
-        return True
-    return now - clock.epoch(row["expires_at"], default=0.0) > cfg.agent.ask_ttl_s
+    return item is not None and item.terminal
 
 
 def _kind(repo: Path, row: dict[str, Any], holders: set[str], now: float) -> str:
@@ -72,7 +69,7 @@ def _open_asks(repo: Path, st, cfg, me: str, which: str, now: float) -> list[dic
     whose owner cannot be read is shown rather than lost), or of every agent (``all``)."""
     holders = {lz.holder for lz in st.active_leases(now, cfg.lease.grace_s).values()}
     rows = [(r, k) for r in asks_of(st).values() if (k := _kind(repo, r, holders, now))]
-    rows = [(r, k) for r, k in rows if k != "expired" or not _stale(st, cfg, r, now)]
+    rows = [(r, k) for r, k in rows if k != "expired" or not _settled(st, r)]
     rows = [(r, k) for r, k in rows if r["requested_by"] != me]
     if which == MINE and rows:
         agents = {r["requested_by"] for r, _ in rows}

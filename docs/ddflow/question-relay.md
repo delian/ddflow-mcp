@@ -48,7 +48,7 @@ reads the answer with its wait. For a lane that has ended they print
 A question stays open for `[agent].ask_ttl_s` (a day by default), then expires. A running lane is
 told so by its wait and asks again or parks; a question whose lane has stopped is reported by `wait --asks` as
 expired (once per token; a fresh watch lists it again), so the control session takes it up with the
-operator. It stops being listed when its item is finished, or one more `ask_ttl_s` after it expired.
+operator. It stays listed until its item is finished.
 No setting was added. Length and the number of open questions per agent follow
 `[lease].inbox_max_chars` and `[lease].inbox_max_pending`.
 

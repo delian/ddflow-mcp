@@ -14,12 +14,13 @@ from typing import Any
 from ..core import clock
 from ..core import outcome as O
 from ..core.handlers.asks import asks_of
-from ..core.provenance import OPERATOR, Origin, fence
+from ..core.provenance import AGENT, OPERATOR, Origin, fence
 from ..services import actors as A
 from ..services.approvals import audit as AU
 from ..services.approvals import class_states as CS
 from ..services.approvals import gate_skip as GS
 from ..services.approvals import policy as PO
+from ..services.approvals import question as Q
 from ..services.approvals import request as R
 from ..services.approvals import state as PS
 from ..services.approvals import view as V
@@ -138,23 +139,37 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
     if row["type"] != "question":
         tail += "  (any identity may spend an answered approval of the same command)"
     tail += f"\n  status  : {_status(row, now)}  (expires {row['expires_at']})"
-    if row["type"] == "question" and row["options"]:
-        tail += f"\n  options : {' | '.join(row['options'])}"
+    question = row["type"] == "question"
+    if question and row["options"]:  # an agent's words: fenced like its question
+        options = " | ".join(row["options"])
+        tail += "\n  options : " + fence(
+            "options", ask_id, options, Origin(AGENT, row["requested_by"])
+        )
     if row["state"] == "answered":
+        outcome = "answered" if question else row["outcome"]  # a chosen option is lane text
         who = (
-            f"{row['outcome']} by {row['answered_by']} via {row['via']}, level "
+            f"{outcome} by {row['answered_by']} via {row['via']}, level "
             f"L{V.verified_level(row, cfg)}"
         )
         if row["answered_at"]:
             who += f" at {row['answered_at'][:19]}"
         tail += f"\n  answered: {who}"
-        if row["type"] == "question" and row["answer"]:  # the outcome is only the word 'answered'
-            tail += "\n  answer  : " + fence(
-                "answer", ask_id, row["answer"], Origin(OPERATOR, row["answered_by"])
-            )
+        if question:
+            tail += "\n  answer  : " + _answer_fence(row, cfg)
         if (usable := _usable_until(row)) is not None:
             tail += f"\n  usable until {clock.iso_at(usable)}"
-    return O.ok("approvals.show", approval=_row(row, now), text=row["text"] + tail)
+    head = row["text"]
+    if question:
+        head = fence("question", ask_id, head, Origin(AGENT, row["requested_by"]))
+    return O.ok("approvals.show", approval=_row(row, now), text=head + tail)
+
+
+def _answer_fence(row: dict[str, Any], cfg) -> str:
+    """A question's answer as data: the operator's only while its proof holds."""
+    why = Q.unproven(row, cfg)
+    trust = Origin(AGENT if why else OPERATOR, row["answered_by"])
+    body = Q.answer_text(row) + (f" (not proven: {why})" if why else "")
+    return fence("answer", row["id"], body, trust)
 
 
 def approvals_request(

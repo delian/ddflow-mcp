@@ -38,10 +38,10 @@ def _lane(repo: Path, lane: str, master: str, state: str = registry.ENDED) -> No
     )
 
 
-def _ask(repo: Path, lane: str, text: str = "Which port?") -> str:
+def _ask(repo: Path, lane: str, text: str = "Which port?", item: str = "") -> str:
     from ddflow.api.approvals_question import approvals_question
 
-    return approvals_question(repo, text, agent=lane).data["id"]
+    return approvals_question(repo, text, agent=lane, item=item).data["id"]
 
 
 def _watch(repo: Path, agent: str = "lead", **kw) -> O.Outcome:
@@ -145,13 +145,15 @@ def test_a_stopped_lanes_question_that_expires_is_reported_not_dropped(project, 
     from ddflow.api.lifecycle import wait_asks as WA
 
     _lane(project, "lane-a", "lead")
-    q = _ask(project, "lane-a")
+    q = _ask(project, "lane-a", item="ONE")
     token = _watch(project).data["wake"]["token"]
     later = WA.CLOCK.wall() + Config().agent.ask_ttl_s + 60
     monkeypatch.setattr(WA.CLOCK, "wall", lambda: later)
     (row,) = _watch(project, token=token).data["asks"]
     assert (row["id"], row["kind"]) == (q, "expired") and "ask the operator" in row["next"]
     assert _watch(project).data["ready"] == [q], "a fresh watch, started late, still sees it"
-    much_later = later + Config().agent.ask_ttl_s
+    much_later = later + 10 * Config().agent.ask_ttl_s
     monkeypatch.setattr(WA.CLOCK, "wall", lambda: much_later)
-    assert _watch(project).data["ready"] == [], "not the past forever"
+    assert _watch(project).data["ready"] == [q], "no clock retires an undecided question"
+    EventLog(project, "lead").append("item.abandoned", "ONE", {"reason": "dropped"})
+    assert _watch(project).data["ready"] == [], "its item is finished: nobody needs it"
