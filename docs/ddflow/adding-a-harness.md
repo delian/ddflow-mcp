@@ -105,7 +105,7 @@ What each section is for:
 | `[env]` | the environment variables that carry the agent's session id (`session_id = [...]`) and, when it has them, its process id (`pid = [...]`) and the directory of one file per live session (`sessions_dir`, files `<pid>.json` with `sessionId` and `procStart`) | session identity, attribution, lane owners |
 | `[verified]` | sources, date, probe, record | `harness show`, review |
 
-Managed-lane continuation is scoped (B15de17e5f4): a ddflow-launched agent (its `lane.launched` note) is never offered another item at a stop. A recorded blocker (`item.paused`, `item.blocked`, `lane.parked`) or ended item produces one final stop-and-report message, then nothing; user-run sessions without a launch record keep plain behaviour. All harness continuation mechanisms share `core.continuation`.
+Managed-lane continuation is scoped (B15de17e5f4): a ddflow-launched agent (its `lane.launched` note) is never offered another item at a stop. A recorded blocker (`item.paused`, `item.blocked`, `lane.parked`) produces one final stop-and-report, then nothing; an ended item stops without a final message. User-run sessions keep plain behaviour; all continuation mechanisms share `core.continuation`.
 
 Holder-less blockers latch for every writer (B-continuation-latch-authorship-unchecked): they are queue state, not authorization; hiding one would let the lane continue blocked work indefinitely. Other holders are ignored unless the lane wrote the event. The final report hands resumption to the launching controller, and an unblock/resume re-arms the latch; no controller stamp is needed.
 
