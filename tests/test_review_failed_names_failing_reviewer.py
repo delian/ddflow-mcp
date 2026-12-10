@@ -49,6 +49,8 @@ def _setup(repo: Path, tmp_path: Path) -> None:
     (repo / ".ddflow" / "config.toml").write_text(
         "[worktree]\nenabled = false\n"
         '[agent]\nfamily = "deepseek"\n'
+        # every reviewer of the panel runs (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09)
+        "[review]\nenough_reviews = 0\n"
         f'[[reviewer]]\nname = "clean"\nkind = "command"\ncommand = "{clean}"\n'
         'model = "gemini-2.5-pro"\nfamily = "google"\ngates = ["critic"]\n'
         f'[[reviewer]]\nname = "failing"\nkind = "command"\ncommand = "{failing}"\n'
@@ -105,6 +107,8 @@ def _setup_partial(repo: Path, tmp_path: Path) -> None:
     (repo / ".ddflow" / "config.toml").write_text(
         "[worktree]\nenabled = false\n"
         '[agent]\nfamily = "deepseek"\n'
+        # every reviewer of the panel runs (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09)
+        "[review]\nenough_reviews = 0\n"
         f'[[reviewer]]\nname = "clean"\nkind = "command"\ncommand = "{clean}"\n'
         'model = "gemini-2.5-pro"\nfamily = "google"\ngates = ["critic"]\nmax_chunk_chars = 100\n'
         f'[[reviewer]]\nname = "failing"\nkind = "command"\ncommand = "{failing}"\n'
@@ -177,6 +181,8 @@ def _setup_dead_partial(repo: Path, tmp_path: Path) -> None:
     (repo / ".ddflow" / "config.toml").write_text(
         "[worktree]\nenabled = false\n"
         '[agent]\nfamily = "deepseek"\n'
+        # every reviewer of the panel runs (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09)
+        "[review]\nenough_reviews = 0\n"
         f'[[reviewer]]\nname = "dead"\nkind = "command"\ncommand = "{dead}"\n'
         'model = "gemini-2.5-pro"\nfamily = "google"\ngates = ["critic"]\nmax_chunk_chars = 100\n'
         f'[[reviewer]]\nname = "failing"\nkind = "command"\ncommand = "{failing}"\n'

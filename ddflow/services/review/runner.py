@@ -18,7 +18,6 @@ from typing import Any
 
 from ...config import Config, ConfigConflict
 from ...core import blobref as B
-from ...core import unidiff
 from ...core.digest import content_digest
 from ...core.redact import mask_secrets
 from .. import prompts as PR
@@ -52,6 +51,13 @@ from .runner_race import (  # noqa: F401  (the names this module's callers and t
     _concurrency,
     _race,
     _retryable,
+)
+from .runner_retry import (  # noqa: F401  (the names this module's callers and tests still read here)
+    _answered,
+    _answered_too_few,
+    _halves,
+    _not_retried,
+    _retry_truncated,
 )
 
 
@@ -160,104 +166,6 @@ def _waves(rev: Reviewer, sent: int) -> int:
     return max(1, -(-sent // _concurrency(rev, sent))) if sent else 1
 
 
-def _halves(piece: str) -> list[str]:
-    """``piece`` in two (by file, then by hunk, as `split_diff` always does), or [] when it
-    does not split into parts that together carry every file header: halves missing a file
-    would let the chunk count as reviewed without it (split_diff no longer drops a hunkless
-    section, B779270c994; this stays as the invariant check, not as a workaround). No header at
-    all is not "every header kept": there is nothing to check the halves against (roborev)."""
-    _split_diff = sys.modules[__package__].split_diff
-
-    pieces = _split_diff(piece, max(1, (len(piece) + 1) // 2))
-    headers = unidiff.headers(piece)
-    if len(pieces) <= 1 or not headers or not all(any(h in p for p in pieces) for h in headers):
-        return []
-    return pieces
-
-
-def _retry_truncated(
-    rev: Reviewer,
-    system: str,
-    chunks: list[str],
-    results: list[tuple[str, str]],
-    render,
-    started: float,
-    *,
-    rounds: int = 1,
-    partial: dict[int, list[str]] | None = None,
-    **race_kw: Any,
-) -> list[tuple[str, str]]:
-    """Give a chunk that ran out of budget, or of time, on EVERY copy another go in halves.
-
-    A reasoning model's thinking length is random per call and grows with the input,
-    so a chunk lost to `TRUNCATED` or `DID NOT CONVERGE` is retried: in halves when it
-    splits (by file, then by hunk, as `split_diff` always does), whole -- once, and only
-    for a truncation, whose length is a fresh draw -- when it does not. A half that is lost
-    again is halved in the next of at most ``max(1, rounds)`` rounds, all inside `total_budget_s`.
-    The chunk counts as reviewed only if every part comes back on contract; the parts'
-    replies are joined into the chunk's one reply, so chunk counts and reports are
-    unchanged. A chunk some parts of which never came back is unreviewed with the reason
-    and how many parts did; the replies of the parts that did are put in ``partial[i]`` so
-    their findings are kept (bug B587e607ad9: a ~4.5k-char chunk looped for 1800 s twice).
-    """
-    lost = [i for i, (_c, err) in enumerate(results) if _retryable(err)]
-    if not lost:
-        return results
-    # per chunk: its parts as [piece, content, error]
-    parts: dict[int, list[list[str]]] = {i: [[chunks[i], *results[i]]] for i in lost}
-    tried: set[int] = set()
-    for rnd in range(max(1, rounds)):  # below 1 is read as 1: a chunk lost to size gets one more go
-        todo: list[tuple[int, int]] = []
-        grown: dict[int, list[list[str]]] = {}
-        for i in lost:
-            cur: list[list[str]] = []
-            for piece, content, err in parts[i]:
-                if not _retryable(err):
-                    cur.append([piece, content, err])
-                    continue
-                pieces = _halves(piece) or (
-                    [piece] if rnd == 0 and err.startswith(TRUNCATED) else []
-                )
-                if not pieces:
-                    cur.append([piece, content, err])
-                    continue
-                for sub in pieces:
-                    todo.append((i, len(cur)))
-                    cur.append([sub, "", err])
-            grown[i] = cur
-        if not todo:
-            break
-        parts = grown
-        tried.update(i for i, _k in todo)
-        users = [render(parts[i][k][0], i + 1) for i, k in todo]
-        _race_ = sys.modules[__package__]._race
-
-        again = _race_(rev, system, users, started, **race_kw)
-        for (i, k), (content, err) in zip(todo, again, strict=True):
-            parts[i][k][1:] = [content, err]
-    out = list(results)
-    for i in lost:
-        mine = parts[i]
-        good = [c for _p, c, e in mine if not e and c and parse(c)[1]]
-        failed = next(((c, e) for _p, c, e in mine if e or not c or not parse(c)[1]), None)
-        if failed is None:
-            out[i] = ("\n\n".join(good), "")
-            continue
-        _c, err = failed
-        # An empty or off-contract part has no error of its own: report the original failure.
-        why = err or results[i][1]
-        if i not in tried:
-            note = "not retried: the chunk does not split"
-        elif len(mine) > 1 or good:
-            note = f"retried in {len(mine)} part(s), {len(good)} reviewed; the rest is unreviewed"
-        else:
-            note = "retried, still unreviewed"
-        out[i] = ("", f"{why} ({note})")
-        if partial is not None and good:
-            partial[i] = good
-    return out
-
-
 class _Progress:
     """The lines a running review prints, and the tick it hands its caller.
 
@@ -266,9 +174,21 @@ class _Progress:
     """
 
     def __init__(
-        self, files, started, timeout_s, on_progress=None, on_tick=None, *, reviewer: str = ""
+        self,
+        files,
+        started,
+        timeout_s,
+        on_progress=None,
+        on_tick=None,
+        *,
+        reviewer: str = "",
+        total_s: float = 0,
     ) -> None:
         self.files, self.started, self.timeout_s = files, started, timeout_s
+        #: the reviewer's `total_budget_s`: what bounds a ROUND, which may hold several waves
+        #: of requests each cut at ``timeout_s`` (a retry round read as a request that outlived
+        #: its cut, B-review-retry-exceeds-request-cut-and-truncates-2026-12-09)
+        self.total_s = total_s
         self.who = f"[{reviewer}] " if reviewer else ""
         self.round_started = started
         self.on_progress, self.on_tick = on_progress, on_tick
@@ -313,6 +233,7 @@ class _Progress:
             f"({', '.join(str(i + 1) for i in waiting)}), "
             f"{time.time() - self.started:.0f}s elapsed, {time.time() - self.round_started:.0f}s "
             f"in this round; each request is cut at {self.timeout_s}s"
+            + (f", the whole review at {self.total_s:.0f}s" if self.total_s else "")
         )
 
 
@@ -376,6 +297,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     manifest: str = "",
     chunk_max_tokens: int = 0,
     split_rounds: int = 2,
+    retry_min_answered: float = 0.0,
 ) -> ReviewResult:
     """Run one reviewer over one diff. Never raises; encodes everything in the status.
 
@@ -396,6 +318,8 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     ``chunk_max_tokens`` (> 0) caps the tokens one chunk's request may spend below the
     reviewer's own ``max_tokens``; ``split_rounds`` is how many times a chunk lost to size
     (out of tokens or time) is halved and retried (``_retry_truncated``).
+    ``retry_min_answered`` (> 0) is the share of the sent chunks the first pass must have
+    answered for that retry to run at all (`_answered_too_few`).
     """
     if chunk_max_tokens > 0 and chunk_max_tokens < rev.max_tokens:
         rev = dataclasses.replace(rev, max_tokens=chunk_max_tokens)
@@ -460,7 +384,15 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
             res.status, res.reason = ERROR, f"review_user template: {exc}"
             return res
 
-        progress = _Progress(files, started, rev.timeout_s, on_progress, on_tick, reviewer=rev.name)
+        progress = _Progress(
+            files,
+            started,
+            rev.timeout_s,
+            on_progress,
+            on_tick,
+            reviewer=rev.name,
+            total_s=rev.total_budget_s,
+        )
 
         def _keep(n: int, got: tuple[str, str]) -> None:
             if on_chunk and got[0]:
@@ -487,22 +419,30 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
         retried = [wanted[k] - 1 for k, (_c, err) in enumerate(first) if _retryable(err)]
         progress.round_started = time.time()
         partial: dict[int, list[str]] = {}
-        results = _retry_truncated(
-            rev,
-            system,
-            [chunks[n - 1] for n in wanted],
-            first,
-            lambda chunk, k: render(chunk, wanted[k - 1]),
-            started,
-            on_tick=lambda _parts: progress.tick(retried, " on retry"),
-            tree=tree,
-            tick_s=tick_s,
-            rounds=split_rounds,
-            partial=partial,
-            secret_patterns=secret_patterns,
+        dropped = _answered_too_few(first, retry_min_answered)
+        results = (
+            _not_retried(first, dropped)
+            if dropped
+            else _retry_truncated(
+                rev,
+                system,
+                [chunks[n - 1] for n in wanted],
+                first,
+                lambda chunk, k: render(chunk, wanted[k - 1]),
+                started,
+                on_tick=lambda _parts: progress.tick(retried, " on retry"),
+                tree=tree,
+                tick_s=tick_s,
+                rounds=split_rounds,
+                partial=partial,
+                secret_patterns=secret_patterns,
+            )
         )
+    if dropped:
+        lost = sum(1 for _c, err in first if _retryable(err))
+        progress._say(f"  [{rev.name}] {lost} chunk(s) lost to size are {dropped}")
     for k, (before, after) in enumerate(zip(first, results, strict=True)):
-        if before != after:
+        if before != after and not dropped:
             _keep(wanted[k], after)
             progress.settled(wanted[k] - 1, after, " on retry")
 

@@ -67,6 +67,40 @@ def _note_degraded(res, r, gate: str, cooldown_s: float, extra_evidence: dict, s
     )
 
 
+def _round_stop(cfg, author_model: str, revs, say, evidence: dict[str, Any]):
+    """``enough(res, results)``: True once ``results`` hold `[review].enough_reviews` reviews
+    from outside the author's family that reviewed EVERY chunk, so the gate's remaining
+    reviewers are not called. The reviewers left out are said and recorded under
+    ``round_stopped``. 0, an unknown author, a partial review, one that could not answer
+    or one of the author's own family never stops the round: it then runs as before.
+
+    A week of this project's review logs spent 240 of 264 reviewer-hours on reviewers
+    called after such a review was already in (B-review-retry-exceeds-request-cut-and-
+    truncates-2026-12-09); the tier is `complete`'s own (`review_tier`)."""
+    need = int(getattr(cfg.review, "enough_reviews", 0) or 0)
+    counted: list[str] = []
+
+    def enough(res, results) -> bool:
+        if need <= 0 or not author_model or res.status != RV.REVIEWED or res.requested:
+            return False
+        if GD.review_tier(cfg, author_model, res.model, res.family) != "family":
+            return False
+        counted.append(res.reviewer)
+        if len(counted) < need:
+            return False
+        ran = {r.reviewer for r in results}
+        left = [r.name for r in revs if r.name not in ran]
+        if left:
+            evidence["round_stopped"] = {"after": list(counted), "not_run": left, "need": need}
+            say(
+                f"→ round complete: {', '.join(counted)} reviewed every chunk from outside the "
+                f"author's family ([review].enough_reviews = {need}); not run: {', '.join(left)}"
+            )
+        return True
+
+    return enough
+
+
 #: Dispatch rank by independence tier: a reviewer OUTSIDE the author's family first, a
 #: different model of the same family next, and one that establishes nothing (the
 #: author's own model, or a model no map recognises) last. Falls back to the tail for a
