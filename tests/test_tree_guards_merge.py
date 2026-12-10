@@ -194,3 +194,26 @@ def test_a_ci_run_of_an_older_main_is_repeated(project):  # noqa: F811
     out, _said, _before = _merge(project)
     assert out.exit == 0, out.reason
     assert _record(project)["kind"] == "gate.passed"
+
+
+# ---- what must not hide or cost anything ----------------------------------------------------
+
+
+def test_a_suite_that_stops_at_its_first_failure_hides_nothing(project):  # noqa: F811
+    """A guard main fails comes first; with `-x` the branch's own failure is never reached."""
+    _write(project, {"pkg/main_lit.py": 'WHO = "some-agent"\n'})
+    hooks = (project / ".pre-commit-config.yaml").read_text()
+    _write(project, {".pre-commit-config.yaml": hooks.replace("tests/ -q", "tests/ -x -q")})
+    _claimed(project, "refuse", BAD["size"][0])
+    out, _said, _before = _merge(project)
+    assert out.exit == 3 and "first failure" in out.reason, out.reason
+
+
+def test_a_project_that_declares_no_tier_pays_no_scratch_tree(project, monkeypatch):  # noqa: F811
+    hooks = (project / ".pre-commit-config.yaml").read_text()
+    _git(project, "rm", "-q", SIZE, "tests/test_arch_literals.py", ".pre-commit-config.yaml")
+    _write(project, {"hooks.bak": hooks})
+    _claimed(project, "refuse", {"pkg/mod.py": "A = 2\n"})
+    monkeypatch.setattr(MTG, "merge_tree", lambda *a, **k: pytest.fail("a tree was made"))
+    out, _said, _before = _merge(project)
+    assert out.exit == 0 and _record(project) == {}, out.reason

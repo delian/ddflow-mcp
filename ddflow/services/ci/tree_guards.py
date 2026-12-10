@@ -24,7 +24,7 @@ from ...core.globs import match as globs_match
 from ...infra import git as G
 from .. import testrunner as TRN
 from ..testselect import is_test_file, run_command
-from .precommit import pre_push_hook_ids
+from .precommit import PRE_COMMIT_CONFIG, pre_push_hook_ids
 
 #: The stage ids (`ci_scope` evidence ``ran``) of the two checks.
 COMMAND = "tree-command"
@@ -85,7 +85,17 @@ def command_of(cfg: Config, tree: Path) -> str:
     if said != AUTO:
         return said
     hooks = [h for h in pre_push_hook_ids(tree) if h in LINT_HOOKS]
-    return " && ".join(f"pre-commit run {h} --hook-stage pre-push --all-files" for h in hooks)
+    # SKIP emptied: pre-commit exits 0 for a hook the caller's environment skips
+    runs = (f"SKIP= pre-commit run {h} --hook-stage pre-push --all-files" for h in hooks)
+    return " && ".join(runs)
+
+
+def declared(cfg: Config, paths: list[str]) -> bool:
+    """Whether a tree of ``paths`` can have a check at all, without making that tree."""
+    command = cfg.ci.tree_guards_command.strip()
+    if command and (command != AUTO or PRE_COMMIT_CONFIG in paths):
+        return True
+    return any(is_test_file(p) and globs_match(p, g) for p in paths for g in cfg.ci.tree_guards)
 
 
 def checks(cfg: Config, tree: Path, suite: str = "") -> list[Check]:

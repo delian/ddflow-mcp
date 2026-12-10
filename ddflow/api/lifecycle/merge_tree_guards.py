@@ -33,6 +33,7 @@ from ...services.gates import baseline_red as BR
 from ...services.gates import measured as GM
 from ...services.gates.runner import run_command_gate
 from ...services.pins import pin_files
+from ...services.testselect import fail_fast
 from .merge_mainred import _LOG_PATHS, _proof_gate
 
 #: The gate id the outcome is recorded under: no pipeline lists it, so it settles no other gate.
@@ -68,6 +69,16 @@ class _Run:
     cfg: Any
     target: str  #: the base commit the branch is judged against
     tick: Any  #: ``(renew the lease, every seconds)`` or None
+
+
+def _may_have_checks(run: _Run, source: str) -> bool:
+    """Whether either side of the landing holds anything the tier names; True when git cannot
+    say. Asked before a scratch tree is made, so a project without a tier pays nothing."""
+    for ref in (run.target, source):
+        listed = W.git(run.repo, "ls-tree", "-r", "--name-only", "-z", ref)
+        if not listed.ok or TG.declared(run.cfg, listed.out.split("\0")):
+            return True
+    return False
 
 
 def _some(names: list[str]) -> str:
@@ -126,6 +137,13 @@ def _tests_failed(run: _Run, check: TG.Check, tree: Path, suite: str, output: st
     there or fails differently is the landing's own."""
     ev = failure_evidence(output, run.cfg)
     ids = list(ev.get("failed_tests") or [])
+    if fail_fast(suite, cfg=run.cfg, root=tree):
+        found.note(
+            FAILED,
+            f"{check.id}: {_some(ids)}; the test command stops at its first failure, so what "
+            "else fails is unknown",
+        )
+        return
     if not ids or ev.get("failed_tests_more"):
         found.note(FAILED, f"{check.id} failed and not every failing test could be named")
         return
@@ -275,7 +293,7 @@ def _tree_guards(repo: Path, cfg, log, it, base: str, source: str, say) -> O.Out
     every = max(1, cfg.lease.heartbeat_s)
     renew = LK.ticker(log, cfg, it, every)
     run = _Run(repo, cfg, target, (renew, every) if renew else None)
-    found = _judge(run, it, source)
+    found = _judge(run, it, source) if _may_have_checks(run, source) else None
     if found is None:
         return None
     if found.evidence.get("covered"):

@@ -70,7 +70,7 @@ def test_no_agent_literal():
 #: pre-push run (the hooks over the change's own diff) is taken as passing.
 PRE_COMMIT = f"""\
 #!/bin/sh
-echo "$*" >> "$LOG/precommit"
+echo "skip=[$SKIP] $*" >> "$LOG/precommit"
 case "$2" in
   ruff-format)
     if {BIN}/ruff format --check . >"$LOG/ruff" 2>&1; then
@@ -170,6 +170,17 @@ def test_an_unformatted_file_fails_the_tier_as_a_blocking_check(project):
     assert res.status == "failed" and res.scope["ran"]["tree-command"] is False
     assert res.scope["ran"]["tree-tests"] is True, "the next check still says what it found"
     assert not BL.only_tests_failed(res.checks), [c.id for c in res.checks]
+
+
+def test_a_skip_in_the_callers_environment_does_not_skip_the_lint(project, log, monkeypatch):
+    """pre-commit exits 0 for a hook named in SKIP: a pass over nothing."""
+    monkeypatch.setenv("SKIP", "ruff-format")
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    assert _ci(project).ok
+    seen = (log / "precommit").read_text().splitlines()
+    assert [s for s in seen if "run ruff-format" in s] == [
+        "skip=[] run ruff-format --hook-stage pre-push --all-files"
+    ]
 
 
 def test_the_merged_tree_is_judged_not_the_branch_alone(project):
@@ -275,7 +286,7 @@ def test_a_baseline_red_selection_concludes_once_the_tree_guards_pass(project, m
 
 def test_the_default_command_is_the_projects_own_lint_hooks_over_every_file(project):
     (command, tests) = TG.checks(Config(), project)
-    assert command.command == "pre-commit run ruff-format --hook-stage pre-push --all-files"
+    assert command.command == "SKIP= pre-commit run ruff-format --hook-stage pre-push --all-files"
     assert set(tests.files) == {SIZE, LITERALS}
 
 
