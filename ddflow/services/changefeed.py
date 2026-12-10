@@ -293,7 +293,11 @@ def item_transitions(
         if ev.kind == "lease.released" and item in paused_at:
             shown = paused_at[item]
             same = ev.agent == shown.agent
-            verb = "paused and released" if same else f"paused (released by {ev.agent})"
+            verb = (
+                "paused and released"
+                if same
+                else f"paused (released by {_one_line(ev.agent, clean)})"
+            )
         out.append(
             Entry(
                 kind="item",

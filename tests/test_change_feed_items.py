@@ -123,3 +123,12 @@ def test_a_release_by_another_agent_is_not_attributed_to_the_pauser():
     ]
     (e,) = _feed(ev)
     assert e.by == "alice" and e.verb == "paused (released by bob)" and e.lamport == 2
+
+
+def test_the_releasing_agents_name_is_cleaned_in_the_verb():
+    ev = [
+        _ev(1, "item.paused", "T1", "alice", note="n"),
+        _ev(2, "lease.released", "T1", "bob\x1b[2J\nforged", note="h"),
+    ]
+    (e,) = _feed(ev)
+    assert not any(ord(c) < 32 for c in e.line()) and "released by bob" in e.verb
