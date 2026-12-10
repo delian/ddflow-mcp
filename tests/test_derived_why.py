@@ -217,17 +217,25 @@ def test_a_release_after_a_lane_ended_supersedes_the_stranded_reason(repo):
 
 
 def test_the_order_is_the_log_counter_not_the_timestamp(repo):
-    """A lane.ended stamped LATER than the release it precedes in the log must not win."""
+    """A lane.ended with the NEWER counter but an OLDER timestamp than the release must win."""
+    from ddflow.core.events import Event
+
     _init(repo)
     _task(repo)
     _claim(repo)
     run_cli(repo, "--agent", AGENT, "release", "T1", "--note", "wrong item")
-    log = EventLog(repo)
-    ev = log.append("lane.ended", "lane-x", {"lane": "lane-x", "item": "T1", "class": "unfinished"})
-    events = log.read_all()
-    last = next(e for e in events if e.id == ev.id) if ev is not None else events[-1]
-    assert last.lamport > max(e.lamport for e in events if e.kind == "lease.released")
-    # the ending has the newer counter, so it explains the state now
+    events = EventLog(repo).read_all()
+    ended = Event(
+        kind="lane.ended",
+        subject="lane-x",
+        data={"lane": "lane-x", "item": "T1", "class": "unfinished"},
+        agent="lane-x",
+        lamport=max(e.lamport for e in events) + 1,
+        ts="2000-01-01T00:00:00Z",  # far older than the release's timestamp
+        id="e-forced-counter",
+    )
     st = fold(events, strict=False)
-    w = W.derive(st, Config.load(repo), events, "T1", now=4_000_000_000.0)
-    assert w["kind"] == "stranded"
+    now = 4_000_000_000.0
+    assert W.derive(st, Config.load(repo), [*events, ended], "T1", now=now)["kind"] == "stranded"
+    older = Event(**{**ended.__dict__, "lamport": 0, "ts": "2999-01-01T00:00:00Z", "id": "e-old"})
+    assert W.derive(st, Config.load(repo), [*events, older], "T1", now=now)["kind"] == "released"
