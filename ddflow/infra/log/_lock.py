@@ -190,6 +190,12 @@ class AppendLockTimeout(TimeoutError):
 
 
 _JUST_RELEASED = "the lock was just released"
+_UNNAMED = "the lock is held by a process this host cannot name"
+
+
+def _unnamed(path: Path) -> str:
+    """What to say when nothing names the holder (no /proc/locks, no note): released, or held."""
+    return _UNNAMED if _locked_by_other(path) else _JUST_RELEASED
 
 
 def _busy_timeout(path: Path, bound: Bound) -> AppendLockTimeout:
@@ -201,7 +207,7 @@ def _busy_timeout(path: Path, bound: Bound) -> AppendLockTimeout:
     line = f" {waiting} waiting in line." if waiting else ""
     exc = AppendLockTimeout(
         f"busy: retry in {bound.retry_in_s(waiting)} s, "
-        + (f"lock {who[:1].lower()}{who[1:]}" if who else f"{_JUST_RELEASED}.")
+        + (f"lock {who[:1].lower()}{who[1:]}" if who else f"{_unnamed(path)}.")
         + f"{line} Nothing was written: the same call is safe to repeat."
     )
     exc.busy, exc.retry_in_s = True, bound.retry_in_s(waiting)
@@ -222,7 +228,7 @@ def busy_meta(text: str) -> dict[str, object]:
     process (a fresh CLI run), which may wrap it in other lines; {} when it holds no such answer."""
     if (m := _BUSY_TEXT.search(text)) is None:
         return {}
-    holder = "" if m[2] == _JUST_RELEASED else m[2]
+    holder = "" if m[2] in (_JUST_RELEASED, _UNNAMED) else m[2]
     return {"busy": True, "retry_in_s": int(m[1]), "holder": holder, "text": m[0]}
 
 

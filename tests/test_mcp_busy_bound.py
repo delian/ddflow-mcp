@@ -302,6 +302,16 @@ def test_the_line_behind_a_released_lock_is_not_its_holder(tmp_path, monkeypatch
     assert exc.holder == "" and busy_meta(str(exc))["holder"] == ""
 
 
+def test_a_held_lock_nobody_can_name_is_not_called_released(project, monkeypatch):
+    """No /proc/locks (not Linux) and no holder note: the reply must not say the lock is free."""
+    monkeypatch.setattr(LK, "_holder_note", lambda _p: "")
+    monkeypatch.setattr(LK, "holder_text", lambda _p, **_kw: "")
+    with _held(project), bounded_wait(5) as bound:
+        exc = LK._busy_timeout(events_lock(project), bound)
+    assert "cannot name" in str(exc) and "released" not in str(exc), str(exc)
+    assert exc.holder == "" and busy_meta(str(exc))["holder"] == ""
+
+
 def test_a_lock_that_cannot_be_probed_is_not_called_busy(project, monkeypatch):
     """The verb meets the same trouble and names it; `busy, retry` would hide it for ever."""
 
@@ -485,6 +495,7 @@ for i in range(n):
         if not out.get("_meta", {}).get("busy"):
             break
         busy += 1
+        assert out["_meta"]["retry_in_s"] >= 1 and out["content"][0]["text"].startswith("busy: ")
         if time.monotonic() > give_up:
             sys.exit("starved")
         time.sleep(0.05)
@@ -496,9 +507,9 @@ print(json.dumps({"busy": busy, "worst": worst}))
 
 def test_four_lanes_under_a_held_lock_write_each_record_exactly_once(project):
     """Four lane processes write while a fifth holds the lock for longer than the bound: calls
-    are refused as busy, retried as told, and every record lands once, none twice, none lost."""
+    are refused as busy, retried, and every record lands once, none twice, none lost."""
     lanes, each = 4, 3
-    with _held(project, for_s=4 * BOUND_S + 4):
+    with _held(project, for_s=12):  # long enough for every lane's interpreter to start under it
         procs = [
             subprocess.Popen(
                 [sys.executable, "-c", _LANE, str(project), f"lane{k}", str(each)],
@@ -512,7 +523,7 @@ def test_four_lanes_under_a_held_lock_write_each_record_exactly_once(project):
         outs = [p.communicate(timeout=240) for p in procs]
     assert all(p.returncode == 0 for p in procs), outs
     stats = [json.loads(out.splitlines()[-1]) for out, _ in outs]
-    assert sum(s["busy"] for s in stats) >= lanes, stats  # every lane met the held lock
+    assert all(s["busy"] for s in stats), stats  # every lane met the held lock
     assert max(s["worst"] for s in stats) < CEILING_S, stats
     got = [
         e.subject
