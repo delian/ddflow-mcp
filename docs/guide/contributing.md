@@ -388,7 +388,11 @@ required: `--finding`/`--refuted`/`--confirmed`/`--probe` on a plain `review` ar
 Any re-triage of a settled finding, including one with the same verdict, requires the explicit `--replace` scope and exits 3 with the old verdict when that scope is absent. This prevents a wrong finding number from silently replacing the old verdict's author or probe. A permitted replacement keeps both events and its answer names the verdict it replaced. Independently, flipping a *refuted* finding to *confirmed* always needs a probe that names a test, a file path, a commit sha or a described run, not a bare word (B9ce0128a19), even with `--replace`.
 Finding numbers are per gate, so `--gate` is never defaulted on `review triage`: omitted, it is
 refused (exit 1) naming the gates that have findings when several do, and resolved to that gate
-(the output names it) when exactly one does. `ddflow_review_triage`'s `gate` works the same.
+(the output names it) when exactly one does. A comma-joined selector such as
+`--gate rubber_duck,critic` is explicitly refused with the individual-gate alternatives, not
+looked up as a literal gate name. For a finding shared by a combined review, triaging either
+individual gate once mirrors the verdict to the other gate automatically.
+`ddflow_review_triage`'s `gate` works the same.
 
 `ddflow review show <item> [--gate G]` lists the recorded round's numbered findings -- the `#N` that
 `review triage` takes -- each with severity, location, digest, triage state and probe; omit `--gate` for every
