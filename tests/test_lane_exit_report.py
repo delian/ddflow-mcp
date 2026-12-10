@@ -107,7 +107,9 @@ def test_a_hostile_report_is_one_line_and_a_class_beats_the_report_in_the_state(
     )
     (lane,) = _ledger(g)
     text = RD.render_ledger([lane], NOW)
-    assert "\x1b" not in text and "\n99." not in text
+    exit_lines = [ln for ln in text.splitlines() if ln.startswith("  lane-g: exit report")]
+    assert len(exit_lines) == 1 and "99. [resume] rm -rf" in exit_lines[0]  # flattened into it
+    assert not any(ord(c) < 32 for c in exit_lines[0]) and "\x1b" not in text
     assert RD._state(lane) == "stopped (exit reported)"
     classed = lane.__class__(**{**lane.__dict__, "end_class": "crash"})
     assert RD._state(classed) == "stopped (crash)"  # the class names the stop, as before
@@ -116,3 +118,29 @@ def test_a_hostile_report_is_one_line_and_a_class_beats_the_report_in_the_state(
 def test_a_row_with_a_backup_path_keeps_it():
     data = {"lane": "l", "items": [{"item": "T", "decision": "discarded", "backup": "/b/T.patch"}]}
     assert "backup /b/T.patch" in XR.line(data, listed=5)
+
+
+def test_the_writer_keeps_the_backup_path_and_merged_sha_of_a_row():
+    from types import SimpleNamespace
+
+    from ddflow.api.lifecycle.leaving import _report_exit
+
+    appended = []
+    log = SimpleNamespace(
+        agent_id="lane-a",
+        read_all=lambda: [],
+        append=lambda kind, subject, data: appended.append((kind, subject, data)),
+    )
+    rows = [
+        {
+            "item": "T1",
+            "did": "discarded",
+            "why": "dead",
+            "backup": "/b/T1.patch",
+            "merged_sha": "abc",
+        }
+    ]
+    _report_exit(log, rows)
+    ((kind, subject, data),) = appended
+    assert kind == XR.EVENT and subject == "lane-a"
+    assert data["items"][0]["backup"] == "/b/T1.patch" and data["items"][0]["merged_sha"] == "abc"
