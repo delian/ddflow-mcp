@@ -5,6 +5,7 @@ to its own size is halved and sent again, unless the reviewer has shown it canno
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from typing import Any
 
 from ...core import unidiff
@@ -153,6 +154,10 @@ def _answered_too_few(first: list[tuple[str, str]], min_share: float) -> str:
     )
 
 
-def _not_retried(first: list[tuple[str, str]], why: str) -> list[tuple[str, str]]:
-    """``first`` with ``why`` on every chunk lost to size."""
+def _not_retried(
+    first: list[tuple[str, str]], why: str, say: Callable[[str], None], who: str
+) -> list[tuple[str, str]]:
+    """``first`` with ``why`` on every chunk lost to size, said once for the reviewer."""
+    lost = sum(1 for _c, err in first if _retryable(err))
+    say(f"  [{who}] {lost} chunk(s) lost to size are {why}")
     return [(c, f"{err} ({why})" if _retryable(err) else err) for c, err in first]

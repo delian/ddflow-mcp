@@ -420,10 +420,10 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
         progress.round_started = time.time()
         partial: dict[int, list[str]] = {}
         dropped = _answered_too_few(first, retry_min_answered)
-        results = (
-            _not_retried(first, dropped)
-            if dropped
-            else _retry_truncated(
+        if dropped:
+            results = _not_retried(first, dropped, progress._say, rev.name)
+        else:
+            results = _retry_truncated(
                 rev,
                 system,
                 [chunks[n - 1] for n in wanted],
@@ -437,14 +437,7 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
                 partial=partial,
                 secret_patterns=secret_patterns,
             )
-        )
-    if dropped:
-        lost = sum(1 for _c, err in first if _retryable(err))
-        progress._say(f"  [{rev.name}] {lost} chunk(s) lost to size are {dropped}")
-    for k, (before, after) in enumerate(zip(first, results, strict=True)):
-        if before != after and not dropped:
-            _keep(wanted[k], after)
-            progress.settled(wanted[k] - 1, after, " on retry")
+            _say_retried(first, results, wanted, _keep, progress)
 
     all_raw: list[str] = []
     # Absorbed in CHUNK order whatever order they finished in, so the findings, the raw
@@ -456,6 +449,14 @@ def review(  # noqa: PLR0913 -- one reviewer run: what, how, and four callbacks
     _settle(res)
     _stamp_raised_by(res, res.findings)
     return res
+
+
+def _say_retried(first, results, wanted, keep, progress) -> None:
+    """Keep and say each chunk the truncation retry changed, as it now stands."""
+    for k, (before, after) in enumerate(zip(first, results, strict=True)):
+        if before != after:
+            keep(wanted[k], after)
+            progress.settled(wanted[k] - 1, after, " on retry")
 
 
 def _settle(res: ReviewResult) -> None:
