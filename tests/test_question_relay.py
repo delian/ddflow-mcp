@@ -141,8 +141,13 @@ def test_a_key_outlives_the_delivery_and_never_names_two_questions(project):
     assert _wait(project, "lane-a", q).exit == O.OK
     retry = _ask(project, "lane-a", "Which port?", key="port")
     assert retry.data["id"] == q and not retry.data["new"]
+    assert retry.data["next"] == f"ddflow approvals show {q}", "used once: read, not waited for"
+    assert "80" in AP.approvals_show(project, q, agent="lane-a").data["text"]
     clash = _ask(project, "lane-a", "Which host?", key="port")
-    assert clash.exit == O.REFUSED and q in clash.reason
+    assert clash.exit == O.REFUSED and q in clash.reason and "withdraw" not in clash.reason
+    pending = _ask(project, "lane-a", "Which disk?", key="disk").data["id"]
+    clash = _ask(project, "lane-a", "Which volume?", key="disk")
+    assert f"approvals withdraw {pending}" in clash.reason
 
 
 def test_without_a_key_a_delivered_answer_is_not_borrowed_for_a_new_question(project):

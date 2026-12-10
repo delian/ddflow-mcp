@@ -66,6 +66,10 @@ def approvals_question(
     except Q.AskRefused as exc:
         return O.refused(KIND, str(exc))
     word = "filed" if got.new else f"was already asked ({got.state})"
+    if got.delivered:  # used once already: read it, it is not handed over again
+        show = f"ddflow approvals show {got.id}"
+        text = f"question {got.id} was already asked and its answer handed over: `{show}` shows it"
+        return O.ok(KIND, id=got.id, new=False, item=item, next=show, text=text)
     return O.ok(
         KIND,
         id=got.id,

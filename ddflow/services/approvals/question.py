@@ -33,6 +33,8 @@ class Filed:
     #: False when the same question was already asked and is returned unchanged.
     new: bool
     state: str
+    #: True when the answer was already handed over: it is read with `approvals show` now.
+    delivered: bool = False
 
 
 def flat(text: str) -> str:
@@ -88,9 +90,13 @@ def _existing(rows, agent: str, want: dict[str, Any], cfg: Config, now: float) -
             if key or not r["used"]:
                 return r
         elif key:
+            back = (
+                f", or take that one back with `ddflow approvals withdraw {r['id']}`"
+                if status(r, now) == PENDING
+                else f" (it is answered: `ddflow approvals show {r['id']}`)"
+            )
             raise AskRefused(
-                f"key {key!r} already names {r['id']}, another question: use another key, or "
-                f"take that one back with `ddflow approvals withdraw {r['id']}`"
+                f"key {key!r} already names {r['id']}, another question: use another key{back}"
             )
     return None
 
@@ -113,7 +119,7 @@ def file(
     with log.decide_then_append(lambda: asks_of(fold(log.read_all(), strict=False))) as asks:
         at = now
         if row := _existing(asks.values(), agent, want, cfg, at):
-            return Filed(row["id"], False, status(row, at))
+            return Filed(row["id"], False, status(row, at), bool(row["used"]))
         waiting = sum(
             r["type"] == QUESTION and r["requested_by"] == agent and status(r, at) == PENDING
             for r in asks.values()
