@@ -27,6 +27,7 @@ from .findings import (
     _chunk_numbers,
     _design_point,
     _mirror_sibling_gates,
+    _resolve_gate,
     _review_gate_ids,
 )
 from .records import _item_intent, _prior_evidence
@@ -124,22 +125,6 @@ def _probe_refusal(repo: Path, it, probe: str) -> str:
         if problem
         else ""
     )
-
-
-def _resolve_gate(it, item: str, gate: str) -> tuple[str, str]:
-    """(the gate to triage, "") -- the named one, else the only gate holding numbered findings --
-    or ("", why not): finding numbers are per gate, so none is ever defaulted (Bca71987363)."""
-    if gate:
-        return gate, ""
-    withf = [g for g in _review_gate_ids(it) if _review_evidence(it, g).get("chunk_findings")]
-    if len(withf) > 1:
-        return "", (
-            f"{item} has findings on gates {', '.join(withf)} and finding numbers are "
-            "per gate: say which with --gate"
-        )
-    if not withf:
-        return "", f"{item} has no `ddflow review` with numbered findings on any gate to triage"
-    return withf[0], ""
 
 
 def _replaced_note(prior: dict[str, Any] | None, verdict: str, probe: str) -> str:
@@ -292,7 +277,8 @@ def triage(
 
     Finding numbers are per gate, so an omitted ``gate`` is never defaulted (bug
     Bca71987363): it resolves only when exactly one gate has numbered findings, else it
-    is refused naming the gates that do.
+    is refused naming the gates that do. A comma-joined review selector is refused with
+    the individual-gate alternatives (bug Bb0e4dfd294), never read as a literal gate key.
     """
 
     log, cfg, st = _load(repo, agent)
