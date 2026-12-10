@@ -47,12 +47,27 @@ def test_a_text_like_filed_records_lists_them_across_kinds(repo):
     kinds = {r["kind"] for r in rows}
     assert {"bug", "task"} <= kinds, rows  # a bug sees the task, and vice versa
     for r in rows:
-        assert set(r) == {"id", "kind", "title", "state", "score", "shared", "flags"}
+        base = {"id", "kind", "title", "state", "score", "shared", "flags"}
+        # `item` only on a bug filed against an item, and then it names that item.
+        assert set(r) == base | ({"item"} if r["kind"] == "bug" else set()), r
+        if r["kind"] == "bug":
+            assert r["item"] == "T-adopt", r
         assert 0 < r["score"] <= 1 and r["shared"]
     assert all(r["id"] != "T-other" for r in rows)
     assert {r["state"] for r in rows if r["kind"] == "task"} == {"open"}
     assert {r["state"] for r in rows if r["kind"] == "bug"} == {"open"}
     assert "worktree" in rows[0]["shared"]
+
+
+def test_a_bug_without_an_item_has_no_item_key(repo):
+    _filed(repo)
+    code, _out, err = run_cli(
+        repo, "bug", "found", "--summary", "unrelated gizmo calibration drift"
+    )
+    assert code == 0, err
+    _c, out, _e = run_cli(repo, "--json", "similar", "unrelated gizmo calibration drift")
+    bugs = [r for r in json.loads(out) if r["kind"] == "bug" and "item" not in r]
+    assert bugs and all("item" not in r for r in bugs), out
 
 
 def test_identical_text_and_a_named_id_are_flagged(repo):
