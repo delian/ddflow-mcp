@@ -370,9 +370,19 @@ def test_named_cross_kind_relates_an_identical_same_item_or_filed_against_bug():
     from types import SimpleNamespace
 
     cfg = SimpleNamespace(dedupe=SimpleNamespace(task_names_bug_related=True))
-    rec = SimpleNamespace(kind="task")
+    rec = SimpleNamespace(kind="task", item="")
     for flag in ("same_item", "filed_against"):
         shown = [{"id": "B1", "kind": "bug", "flags": ["named", "identical", flag]}]
         assert DD._named_cross_kind(shown, rec, cfg).target == "B1", flag
     plain = [{"id": "B1", "kind": "bug", "flags": ["named", "identical"]}]
     assert DD._named_cross_kind(plain, rec, cfg).target == ""
+
+
+def test_named_cross_kind_relates_an_identical_bug_filed_on_the_records_item():
+    """B5de55f0f64: `rows` strips the same_item flag, so the item itself must decide."""
+    from types import SimpleNamespace
+
+    cfg = SimpleNamespace(dedupe=SimpleNamespace(task_names_bug_related=True))
+    rec = SimpleNamespace(kind="task", item="T-parent")
+    shown = [{"id": "B1", "kind": "bug", "flags": ["named", "identical"], "item": "T-parent"}]
+    assert DD._named_cross_kind(shown, rec, cfg).target == "B1"

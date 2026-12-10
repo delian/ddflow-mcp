@@ -358,9 +358,13 @@ def _norm(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
-def _answered_by_filing(row: dict[str, Any]) -> bool:
+def _answered_by_filing(row: dict[str, Any], rec: Record) -> bool:
     """A candidate filed against, or on the same item as, the new record is already answered."""
-    return "filed_against" in row["flags"] or "same_item" in row["flags"]
+    return (
+        "filed_against" in row["flags"]
+        or "same_item" in row["flags"]
+        or bool(rec.item and row.get("item") == rec.item)
+    )
 
 
 def _named_cross_kind(shown: list[dict[str, Any]], rec: Record, cfg: Config) -> Answer:
@@ -375,7 +379,7 @@ def _named_cross_kind(shown: list[dict[str, Any]], rec: Record, cfg: Config) -> 
                 for r in shown
                 if r["kind"] == "bug"
                 and "named" in r["flags"]
-                and ("identical" not in r["flags"] or _answered_by_filing(r))
+                and ("identical" not in r["flags"] or _answered_by_filing(r, rec))
             ),
             "",
         ),
@@ -452,7 +456,7 @@ def _named_identical_refusal(
                 "identical" in r["flags"]
                 or (fields and all(f == _norm(r["title"]) for f in fields))
             )
-            and not _answered_by_filing(r)
+            and not _answered_by_filing(r, rec)
             and not (rec.item and r.get("item") == rec.item)
         ),
         None,
