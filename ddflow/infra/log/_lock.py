@@ -195,11 +195,14 @@ _JUST_RELEASED = "the lock was just released"
 def _busy_timeout(path: Path, bound: Bound) -> AppendLockTimeout:
     """The short answer a bounded call gives: when to retry, who holds the lock, what it means."""
     waiting = queue_length(path)
-    who = _who(path).strip()
+    held_by = _holder_note(path).strip()
+    note = holder_text(path, full="Held by" not in held_by)
+    who = (held_by + (f" Holder: {note}." if note else "")).strip()  # the holder, not the line
+    line = f" {waiting} waiting in line." if waiting else ""
     exc = AppendLockTimeout(
         f"busy: retry in {bound.retry_in_s(waiting)} s, "
         + (f"lock {who[:1].lower()}{who[1:]}" if who else f"{_JUST_RELEASED}.")
-        + " Nothing was written: the same call is safe to repeat."
+        + f"{line} Nothing was written: the same call is safe to repeat."
     )
     exc.busy, exc.retry_in_s = True, bound.retry_in_s(waiting)
     exc.holder = who.removeprefix("Held by ").removeprefix("Holder: ").removesuffix(".")
@@ -208,17 +211,19 @@ def _busy_timeout(path: Path, bound: Bound) -> AppendLockTimeout:
 
 #: The text of `_busy_timeout`, read back by `busy_meta`.
 _BUSY_TEXT = re.compile(
-    r"busy: retry in (\d+) s, (?:lock held by |lock holder: )?(.*?)\.? Nothing was written", re.S
+    r"busy: retry in (\d+) s, (?:lock held by |lock holder: )?(.*?)\.?(?: \d+ waiting in line\.)?"
+    r" Nothing was written: the same call is safe to repeat\.",
+    re.S,
 )
 
 
 def busy_meta(text: str) -> dict[str, object]:
-    """`busy`, `retry_in_s` and `holder` from a busy answer's text, which is all another process
-    (a fresh CLI run) hands back; {} when ``text`` holds no such answer."""
+    """`busy`, `retry_in_s`, `holder` and the answer's own `text` from the output of another
+    process (a fresh CLI run), which may wrap it in other lines; {} when it holds no such answer."""
     if (m := _BUSY_TEXT.search(text)) is None:
         return {}
     holder = "" if m[2] == _JUST_RELEASED else m[2]
-    return {"busy": True, "retry_in_s": int(m[1]), "holder": holder}
+    return {"busy": True, "retry_in_s": int(m[1]), "holder": holder, "text": m[0]}
 
 
 @contextlib.contextmanager

@@ -294,6 +294,14 @@ def test_a_second_hold_of_the_same_process_is_a_moving_lock(project, monkeypatch
         assert busy_if_stuck(events_lock(project)) is None  # no busy raised
 
 
+def test_the_line_behind_a_released_lock_is_not_its_holder(tmp_path, monkeypatch):
+    monkeypatch.setattr(LK, "queue_length", lambda _p: 2)
+    with bounded_wait(5) as bound:
+        exc = LK._busy_timeout(tmp_path / "events.lock", bound)
+    assert str(exc).startswith("busy: retry in 3 s, the lock was just released. 2 waiting in line.")
+    assert exc.holder == "" and busy_meta(str(exc))["holder"] == ""
+
+
 def test_a_lock_that_cannot_be_probed_is_not_called_busy(project, monkeypatch):
     """The verb meets the same trouble and names it; `busy, retry` would hide it for ever."""
 
@@ -419,7 +427,7 @@ def test_a_claim_handed_to_a_fresh_process_is_bounded_too(project, monkeypatch):
     meta = out["_meta"]
     assert meta["fresh_process"] and meta["busy"] is True, out
     assert meta["retry_in_s"] >= 1 and meta["holder"].startswith(f"pid {pid} ("), meta
-    assert "busy: retry in " in _text(out) and f"pid {pid} (" in _text(out)
+    assert _text(out).startswith("busy: retry in ") and f"pid {pid} (" in _text(out)
     assert took < CEILING_S * 2  # plus an interpreter's start
     assert _disk(project) == before
     assert rpc_call(srv, "ddflow_claim", id="T1")["_meta"]["exit"] == 0
@@ -447,10 +455,11 @@ def test_the_answer_of_another_process_reads_back_as_the_same_fields(tmp_path):
     with bounded_wait(5) as bound:
         exc = LK._busy_timeout(tmp_path / "events.lock", bound)
     assert "just released" in str(exc)
-    assert busy_meta(f"ddflow: AppendLockTimeout: {exc}") == {
+    assert busy_meta(f"ddflow: AppendLockTimeout: {exc}\nmore") == {
         "busy": True,
         "retry_in_s": exc.retry_in_s,
         "holder": exc.holder,
+        "text": str(exc),
     }
     assert busy_meta("could not acquire the lock") == {}
 

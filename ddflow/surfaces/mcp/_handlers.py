@@ -391,8 +391,11 @@ class _Handlers:
             busy_after_s=busy_s,
         )
         meta = (out or {}).get("_meta") or {}
-        if meta.get("exit") == NOTHING:  # a busy answer of the fresh process: the same fields
-            meta.update(_surf().busy_meta(" ".join(c.get("text", "") for c in out["content"])))
+        if meta.get("exit") == NOTHING:  # a busy answer of the fresh process: the same reply
+            busy = _surf().busy_meta("\n".join(c.get("text", "") for c in out["content"]))
+            if busy:
+                out["content"].insert(0, {"type": "text", "text": busy.pop("text")})
+                meta.update(busy)
         return out
 
     def _call_api(self, mid: Any, call: _Call) -> dict[str, Any]:
