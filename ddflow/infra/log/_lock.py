@@ -56,8 +56,7 @@ def _holder_note(path: Path) -> str:
     it) gives 'Holder unknown (...)', never silence.
     """
     try:
-        st = os.stat(path)
-        want = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+        want = _lock_id(path)
         if not Path("/proc/locks").exists():
             return ""
     except OSError:
@@ -124,6 +123,12 @@ def _locks_holder(want: str) -> int:
             if pid > 0:
                 return pid
     return 0
+
+
+def _lock_id(path: Path) -> str:
+    """`major:minor:inode` of ``path``, as /proc/locks names the file."""
+    st = os.stat(path)
+    return f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
 
 
 #: Rescans of /proc/locks when the holder is not in the first read, and the time they get.
@@ -284,11 +289,17 @@ def busy_if_stuck(path: Path) -> None:
     started = time.monotonic()
 
     def who_has_it() -> tuple[object, object] | None:
-        note = holder(path)
-        return (note.get("pid"), note.get("at")) if note else None
+        # the holder's note (pid and when it took the lock), else the kernel's pid for it
+        if note := holder(path):
+            return (note.get("pid"), note.get("at"))
+        with contextlib.suppress(OSError, ValueError):
+            if pid := _locks_holder(_lock_id(path)):
+                return (pid, None)
+        return None
 
     first = who_has_it()
-    while _locked_by_other(path) and who_has_it() == first:
+    # No name for the holder: nothing proves the lock stuck, so the verb's own wait decides.
+    while first is not None and _locked_by_other(path) and who_has_it() == first:
         if time.monotonic() - started >= bound.left:
             bound.spend(time.monotonic() - started)
             raise _busy_timeout(path, bound)

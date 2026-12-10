@@ -252,6 +252,37 @@ def test_the_first_look_leaves_no_trace(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_a_lock_whose_holder_has_no_name_is_not_called_stuck(project, monkeypatch):
+    """Without the holder's note or the kernel's pid, writers one after another look the same:
+    nothing proves the lock stuck, so the first look leaves it to the verb's own wait."""
+    monkeypatch.setattr(LK, "holder", lambda _path: None)
+    monkeypatch.setattr(LK, "_locks_holder", lambda _id: 0)
+    with _held(project), bounded_wait(0.5):
+        assert busy_if_stuck(events_lock(project)) is None  # no busy raised
+
+
+def test_a_busy_filing_keeps_a_bundle_an_older_bug_already_stored(project):
+    """Bundles are content-addressed: one that was there before this filing is another bug's."""
+    from ddflow.core import blobref
+    from ddflow.infra.blobstore import BlobStore
+    from ddflow.services import reprobundle as RB
+
+    store, ref = BlobStore(project), blobref.address(b"{}")
+    store.put(ref, b"{}")
+    path = store.path(ref)
+    old = path.stat().st_mtime
+    busy = LK.AppendLockTimeout("busy: retry in 1 s")
+    busy.busy = True
+    with pytest.raises(LK.AppendLockTimeout):
+        with RB.unstored_when_busy(project, {"repro": {"ref": ref}}, old + 5):
+            raise busy
+    assert path.exists()
+    with pytest.raises(LK.AppendLockTimeout):
+        with RB.unstored_when_busy(project, {"repro": {"ref": ref}}, old - 5):
+            raise busy
+    assert not path.exists()
+
+
 def test_a_lock_that_cannot_be_probed_is_not_called_busy(project, monkeypatch):
     """The verb meets the same trouble and names it; `busy, retry` would hide it for ever."""
 

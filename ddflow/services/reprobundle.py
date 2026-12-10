@@ -201,15 +201,21 @@ def store(repo: Path, bundle: dict[str, Any]) -> dict[str, Any]:
 
 
 @contextlib.contextmanager
-def unstored_when_busy(repo: Path, repro: dict[str, Any]) -> Iterator[None]:
-    """Around the write of the event that links ``repro`` (`attach`'s answer): a busy events lock
-    (`infra.log.bounded_wait`) wrote no event, and the repeated call collects a bundle of its own,
-    so this one's blob goes rather than staying behind with no bug that names it."""
+def unstored_when_busy(repo: Path, repro: dict[str, Any], since: float) -> Iterator[None]:
+    """Around the write of the event that links ``repro`` (`attach`'s answer, collected from wall
+    time ``since`` on): a busy events lock (`infra.log.bounded_wait`) wrote no event, and the
+    repeated call collects a bundle of its own, so this one's blob goes rather than staying behind
+    with no bug that names it. Only a blob this filing made: blobs are content-addressed, and one
+    that was already there (an older bug's identical bundle) is kept."""
     try:
         yield
     except AppendLockTimeout as exc:
-        if exc.busy and (ref := (repro.get("repro") or {}).get("ref")):
-            BlobStore(repo).remove(str(ref))
+        ref = (repro.get("repro") or {}).get("ref")
+        store = BlobStore(repo)
+        path = store.path(str(ref)) if exc.busy and ref else None
+        with contextlib.suppress(OSError):
+            if path is not None and path.stat().st_mtime >= since:
+                store.remove(str(ref))
         raise
 
 
