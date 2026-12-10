@@ -279,6 +279,11 @@ def pending(
         clean=_clean(cfg),
     )
     found.extend(lane_milestones(repo, events, cfg, reader, base))
+    found.extend(
+        CF.item_transitions(
+            events, base, exclude_agent=reader, clean=_clean(cfg), limit=cfg.changes.brief_max_lines
+        )
+    )
     return found, mark, sizes, cur
 
 

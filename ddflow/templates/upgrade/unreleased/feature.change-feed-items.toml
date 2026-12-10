@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "change-feed-items"
+why = "The since-last-look feed named record changes and lane ends but not why an item stopped: an item paused and released by another lane was invisible (SC-reasoned-change-feed)."
+effect = "The brief and `ddflow changes` list one reasoned line per item whose state another agent changed (paused and released, blocked, merged, completed, abandoned), with the reason from the pause note or event; collapsed per item and bounded by the existing feed budget. Informational, derived on read, no knob."
+impact = "additive"
