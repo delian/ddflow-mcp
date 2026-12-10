@@ -278,6 +278,22 @@ def test_a_filing_stores_its_bundle_only_under_the_lock(project, monkeypatch):
     assert not out.get("isError") and puts == [True], (out, puts)
 
 
+def test_a_holder_named_before_and_after_its_note_is_one_holder(project, monkeypatch):
+    """The note follows the lock: the kernel's pid alone, then the note, is still one hold."""
+    notes = iter([None, None])
+    monkeypatch.setattr(LK, "holder", lambda _p: next(notes, {"pid": 7, "at": 1.0}))
+    monkeypatch.setattr(LK, "_locks_holder", lambda _id: 7)
+    with _held(project), bounded_wait(0.5), pytest.raises(AppendLockTimeout):
+        busy_if_stuck(events_lock(project))
+
+
+def test_a_second_hold_of_the_same_process_is_a_moving_lock(project, monkeypatch):
+    notes = iter([{"pid": 7, "at": 1.0}, {"pid": 7, "at": 1.0}])
+    monkeypatch.setattr(LK, "holder", lambda _p: next(notes, {"pid": 7, "at": 2.0}))
+    with _held(project), bounded_wait(5):
+        assert busy_if_stuck(events_lock(project)) is None  # no busy raised
+
+
 def test_a_lock_that_cannot_be_probed_is_not_called_busy(project, monkeypatch):
     """The verb meets the same trouble and names it; `busy, retry` would hide it for ever."""
 

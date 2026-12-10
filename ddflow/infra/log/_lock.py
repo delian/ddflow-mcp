@@ -299,7 +299,13 @@ def busy_if_stuck(path: Path) -> None:
 
     first = who_has_it()
     # No name for the holder: nothing proves the lock stuck, so the verb's own wait decides.
-    while first is not None and _locked_by_other(path) and who_has_it() == first:
+    while first is not None and _locked_by_other(path):
+        now = who_has_it()
+        if now is None or now[0] != first[0] or (None not in (now[1], first[1]) and now != first):
+            break  # another holder, or another hold of the same process
+        # the note is written just after the lock is taken: a first look may have had the
+        # kernel's pid alone, and the hold is pinned by its start once the note says it
+        first = now if first[1] is None else first
         if time.monotonic() - started >= bound.left:
             bound.spend(time.monotonic() - started)
             raise _busy_timeout(path, bound)
