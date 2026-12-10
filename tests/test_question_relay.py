@@ -357,3 +357,15 @@ def test_the_texts_a_lane_reads_name_a_command_that_files_a_question():
         assert "ddflow approvals question" in text and "--approval" in text
         assert "approvals ask" not in text
         assert "pre-authorised" in text, "a lane still does not ask about its own worktree acts"
+
+
+def test_an_answer_that_no_longer_proves_itself_is_asked_again(project):
+    q = _ask(project, "lane-a", "Which port?", key="port").data["id"]
+    EventLog(project, "lead").append(
+        "ask.answered",
+        q,
+        {"id": q, "outcome": "answered", "answer": "80", "by": "op", "human": True,
+         "source": "credential", "via": "harness", "level": 2, "proof": "U9"},
+    )  # fmt: skip
+    again = _ask(project, "lane-a", "Which port?", key="port")
+    assert again.data["new"] and again.data["id"] != q

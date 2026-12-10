@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...config import Config
-from ...core import clock
 from ...core import provenance as P
 from ...core.handlers.asks import ANSWERED, APPROVED, PENDING, WITHDRAWN, asks_of, status
 from ...core.model import fold
@@ -34,10 +33,6 @@ class Filed:
     #: False when the same question was already asked and is returned unchanged.
     new: bool
     state: str
-
-
-def _now(now: float | None) -> float:
-    return clock.now_utc().timestamp() if now is None else now
 
 
 def flat(text: str) -> str:
@@ -77,14 +72,17 @@ def _checked(cfg: Config, text: str, options: list[str]) -> tuple[str, list[str]
     return text, options
 
 
-def _existing(rows, agent: str, want: dict[str, Any], now: float) -> dict[str, Any] | None:
+def _existing(rows, agent: str, want: dict[str, Any], cfg: Config, now: float) -> dict | None:
     """This agent's earlier ask of the same question, if it still stands. A key stands until its
-    ask expires or is withdrawn; without one, an answer already delivered ends it."""
+    ask expires or is withdrawn; without one, an answer already delivered ends it. An answer
+    that no longer proves to be a person's never stands: asking again must ask again."""
     for r in sorted(rows, key=lambda r: r["requested_at"], reverse=True):
         if r["type"] != QUESTION or r["requested_by"] != agent:
             continue
         rec, key = record_of(r), want["key"]
         if rec.get("key", "") != key or status(r, now) not in (PENDING, ANSWERED):
+            continue
+        if r["state"] == ANSWERED and unproven(r, cfg):
             continue
         if rec == want:
             if key or not r["used"]:
@@ -106,15 +104,15 @@ def file(
     options: list[str] | tuple[str, ...] = (),
     item: str = "",
     key: str = "",
-    now: float | None = None,
+    now: float,
 ) -> Filed:
     """Ask the operator ``text`` (one of ``options``, or free text). Asking the same thing again
     returns the first ask, so a retry never asks twice."""
     text, opts = _checked(cfg, text, list(options))
     want = {"item": item, "key": flat(key), "options": opts, "text": text}
     with log.decide_then_append(lambda: asks_of(fold(log.read_all(), strict=False))) as asks:
-        at = _now(now)
-        if row := _existing(asks.values(), agent, want, at):
+        at = now
+        if row := _existing(asks.values(), agent, want, cfg, at):
             return Filed(row["id"], False, status(row, at))
         waiting = sum(
             r["type"] == QUESTION and r["requested_by"] == agent and status(r, at) == PENDING
@@ -144,8 +142,8 @@ def file(
 #: Structured question tools demand choices and let the person type instead of choosing. These two
 #: stand in for a free-text question's missing choices; picking one is not an answer.
 NO_CHOICES = (
-    ("I will type my answer", "use the free-text field of this question"),
-    ("Not now", "leave the question open"),
+    ("(type the answer instead)", "choose the free-text field of this question and type it"),
+    ("(leave this question open)", "answer later; the question stays open"),
 )
 
 
@@ -174,9 +172,9 @@ def payload(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def waiting_on(state, agent: str, item: str = "", now: float | None = None) -> list[str]:
+def waiting_on(state, agent: str, item: str, now: float) -> list[str]:
     """Ids of ``agent``'s questions (about ``item``) that no person has answered yet."""
-    at = _now(now)
+    at = now
     return [
         r["id"]
         for r in asks_of(state).values()

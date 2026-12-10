@@ -34,17 +34,26 @@ def _running(repo: Path, agent: str, holders: set[str], now: float) -> bool:
 
 def _kind(repo: Path, row: dict[str, Any], holders: set[str], now: float) -> str:
     """Why this ask needs the control session: ``approval`` or ``question`` (a person must
-    answer), ``answered`` (its asker stopped before reading the answer), or ""."""
-    if V.status(row, now) == "pending":
+    answer), ``answered`` (its asker stopped before reading the answer), ``expired`` (a stopped
+    asker's question ran out unanswered), or ""."""
+    state = V.status(row, now)
+    if state == "pending":
         return "" if row["bot_answerable"] else row["type"]
-    if not Q.undelivered(row) or _running(repo, row["requested_by"], holders, now):
+    if _running(repo, row["requested_by"], holders, now):
         return ""
-    return "answered"
+    if Q.undelivered(row):
+        return "answered"
+    return "expired" if state == "expired" and row["type"] == Q.QUESTION else ""
 
 
 def _next(repo: Path, row: dict[str, Any], kind: str) -> str:
     if kind == "answered":
         return resume_call(repo, row)
+    if kind == "expired":
+        return (
+            f"nobody answered before it expired: ask the operator yourself (`ddflow approvals "
+            f"show {row['id']}`), then resume or reassign {row['requested_by']}'s work"
+        )
     return f"`ddflow approvals ask {row['id']}`, then `ddflow approvals attest {row['id']}`"
 
 
@@ -72,7 +81,7 @@ def _open_asks(repo: Path, st, cfg, me: str, which: str, now: float) -> list[dic
 
 
 def _line(r: dict[str, Any]) -> str:
-    what = {"approval": "approval asked", "question": "question asked"}.get(r["kind"], "answered")
+    what = {"approval": "approval asked", "question": "question asked"}.get(r["kind"], r["kind"])
     return f"{r['id']}  {what} by {r['lane']} ({r['subject']}): {r['next']}"
 
 

@@ -45,7 +45,9 @@ one of the options or the free text. Both `answer` and `attest` say who carries 
 reads the answer with its wait. For a lane that has ended they print
 `ddflow spawn resume LANE --task "..."`, which the control session or the operator runs.
 
-A question stays open for `[agent].ask_ttl_s` (a day by default), then expires; the lane asks again.
+A question stays open for `[agent].ask_ttl_s` (a day by default), then expires. A running lane is
+told so by its wait and asks again or parks; a question whose lane has stopped is reported once by
+`wait --asks` as expired, so the control session takes it up with the operator.
 No setting was added. Length and the number of open questions per agent follow
 `[lease].inbox_max_chars` and `[lease].inbox_max_pending`.
 
@@ -59,6 +61,19 @@ No setting was added. Length and the number of open questions per agent follow
 
 So the tool never reaches a person from a lane. The lane hook refuses it as well
 (`[hooks] lane_denied_tools` in the harness descriptor), and the refusal names the command above.
+
+## Ports and adapters
+
+No new port. The question is an ask on the event-log port (`ask.requested`, `ask.answered`,
+`ask.consumed`: kinds that already existed; a question carries its record in the existing `canon`
+field). The clock is the existing `adapters.clock`, read in `api/` and passed down: nothing in
+`services/approvals/question.py` reads a clock. Transcripts are read by the existing harness channel
+(`services/approvals/harness.py`, `_harness_scan.py`); the lane registry and the inbox are the
+existing `services/lanes/registry.py` and `services/inbox.py`. Layers: `services/approvals/question.py`
+holds the rules (filing, dedupe, who may read, the one delivery); `api/approvals_question.py`,
+`api/lifecycle/wait_question.py` and `api/lifecycle/wait_asks.py` are the shells; the surfaces only
+declare the command. Tests drive the CLI and the API against a real temporary repository, with a
+transcript file and a SQLite store standing in for the two transcript shapes.
 
 ## Trust
 

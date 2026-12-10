@@ -127,3 +127,27 @@ def test_an_approval_is_watched_like_a_question(project):
 )
 def test_a_watch_that_cannot_be_is_refused(project, bad):
     assert _watch(project, **{"asks": "mine", **bad}).exit == O.FAIL
+
+
+def test_a_launch_directive_still_routes_a_lane_whose_entry_cannot_be_read(project):
+    lane_directive.record(
+        EventLog(project, "lead"), Config.load(project), "s", "worker", "b", item="ONE",
+        agent_id="handle",
+    )  # fmt: skip
+    _lane(project, "worker", "lead")
+    registry.path(project, "worker").write_text("{")
+    q = _ask(project, "worker")
+    assert _watch(project).data["ready"] == [q]
+    assert _watch(project, agent="somebody-else").data["ready"] == [], "not a stranger's"
+
+
+def test_a_stopped_lanes_question_that_expires_is_reported_not_dropped(project, monkeypatch):
+    from ddflow.api.lifecycle import wait_asks as WA
+
+    _lane(project, "lane-a", "lead")
+    q = _ask(project, "lane-a")
+    token = _watch(project).data["wake"]["token"]
+    later = WA.CLOCK.wall() + Config().agent.ask_ttl_s + 60
+    monkeypatch.setattr(WA.CLOCK, "wall", lambda: later)
+    (row,) = _watch(project, token=token).data["asks"]
+    assert (row["id"], row["kind"]) == (q, "expired") and "ask the operator" in row["next"]

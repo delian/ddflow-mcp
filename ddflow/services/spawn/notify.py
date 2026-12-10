@@ -110,7 +110,8 @@ UNREADABLE = "?"
 
 def masters_of(repo: Path, events: Sequence[Event], agents: set[str]) -> dict[str, str]:
     """agent -> the session that started it: its lane registry entry's master, else the sender of
-    its newest launch directive. An agent nobody here started is absent."""
+    its newest launch directive. An agent nobody here started is absent; one whose entry cannot be
+    read and who has no directive is `UNREADABLE`."""
     out = {
         route.lane: route.master
         for e in events
@@ -120,7 +121,7 @@ def masters_of(repo: Path, events: Sequence[Event], agents: set[str]) -> dict[st
         try:
             out.update({a: r.master for a, r in _supervised_routes(repo, {agent}).items()})
         except MasterUnavailable:
-            out[agent] = UNREADABLE
+            out.setdefault(agent, UNREADABLE)  # a launch directive still names who started it
     return out
 
 

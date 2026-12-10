@@ -59,7 +59,10 @@ def approvals_question(
         return O.failed(KIND, f"no item {item}")
     item = item or _own_item(st, cfg, me)
     try:
-        got = Q.file(log, cfg, agent=me, text=text, options=options or [], item=item, key=key)
+        got = Q.file(
+            log, cfg, agent=me, text=text, options=options or [], item=item, key=key,
+            now=CLOCK.wall(),
+        )  # fmt: skip
     except Q.AskRefused as exc:
         return O.refused(KIND, str(exc))
     word = "filed" if got.new else f"was already asked ({got.state})"
