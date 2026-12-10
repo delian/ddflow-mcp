@@ -302,3 +302,12 @@ def test_a_later_lint_hook_main_never_reached_is_not_waived_as_mains(project):  
     _scope, _last, out = MTG.RS.run_tree_checks(cfg, project, [first], 60)
     MTG._command_failed(run, first, out, found)
     assert found.outcome == "failed" and not found.already
+
+
+def test_merge_narrows_the_guards_from_the_same_command_ci_does(project, monkeypatch):  # noqa: F811
+    """With no pre-commit `tests` hook, ci narrows from [ci].command; merge must too, or its
+    checks differ from the ones ci recorded."""
+    cfg = Config.load(project)
+    cfg.ci.command = "pytest tests/ -q"
+    monkeypatch.setattr(MTG.CS, "tests_entry", lambda tree: "")
+    assert MTG._suite(project, cfg, project) == "pytest tests/ -q"

@@ -156,6 +156,8 @@ def _tests_check(cfg: Config, tree: Path, suite: str) -> Check | None:
         "guards from [ci].tree_guards_command and take them out of [ci].tree_guards"
     )
     name, problem = f"tree-guard tests ({len(guards)} files)", "" if narrowed else why
+    if narrowed and any(w in NO_RUN for w in single_invocation(narrowed) or []):
+        problem = "the project's test command only collects (--collect-only): no guard would run"
     held = _collected(suite, guards, tree) and not _filtered(cfg, suite, tree)
     return Check(TESTS, name, narrowed, tuple(guards), problem, tests=True, held=held)
 
@@ -171,7 +173,9 @@ def _collected(suite: str, guards: list[str], tree: Path) -> bool:
 
 #: Options by which a test command runs fewer tests than its paths hold (a marker, a keyword, a
 #: deselected id): such a suite is not known to have run any one guard.
-SELECTORS = ("-k", "-m", "--deselect")
+SELECTORS = ("-k", "-m", "--deselect", "--collect-only", "--co")
+#: Options by which a test command runs no test at all.
+NO_RUN = ("--collect-only", "--co")
 
 
 def _filtered(cfg: Config, suite: str, tree: Path) -> bool:
@@ -207,6 +211,8 @@ def counted(check: Check, output: str, cfg: Config, tree: Path) -> tuple[int | N
         return 0, f"{check.name}: no test ran, so nothing was checked"
     counts = runner.counts(output)
     ran = sum(counts.get(k, 0) for k in ("passed", "failed", "error", "xfailed", "xpassed"))
+    if counts and not ran:  # a summary that counts only what did not run (skipped, collected)
+        return 0, f"{check.name}: no test ran, so nothing was checked"
     return (ran if counts else None), ""
 
 

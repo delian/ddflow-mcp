@@ -89,9 +89,12 @@ def _some(names: list[str]) -> str:
 
 
 def _suite(repo: Path, cfg, tree: Path) -> str:
-    """The project's test command the guard files are narrowed from."""
+    """The project's test command the guard files are narrowed from: the one ci narrows from (the
+    pre-commit `tests` hook, else `[ci].command`), so both build the same checks; the unit_tests
+    gate's command only where neither exists."""
     unit = G.load_gates(repo, cfg).get("unit_tests")
-    return CS.tests_entry(tree) or (unit.command if unit is not None else "")
+    found = CS.tests_entry(tree) or cfg.ci.command.strip()
+    return found or (unit.command if unit is not None else "")
 
 
 def _only_log(paths: list[str] | None) -> bool:

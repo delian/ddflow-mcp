@@ -229,6 +229,19 @@ def test_a_check_that_cannot_be_built_is_unavailable_and_the_others_still_run(pr
     assert res.scope["ran"]["tree-command"] is True
 
 
+def test_guards_that_only_collected_are_unavailable(project):
+    """`--collect-only` exits 0 over tests that never ran."""
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    hooks = (project / ".pre-commit-config.yaml").read_text()
+    _write(
+        project, {".pre-commit-config.yaml": hooks.replace("tests/ -q", "tests/ -q --collect-only")}
+    )
+    res = _ci(project, tree_guards=[SIZE], tree_guards_command="")
+    assert res.status == "unavailable" and res.scope["ran"]["tree-tests"] == "unavailable", (
+        res.reason
+    )
+
+
 def test_guards_that_ran_no_test_are_unavailable(project):
     """Exit 0 over nothing executed verifies nothing."""
     skipped = "import pytest\n\n\n@pytest.mark.skip\ndef test_a():\n    pass\n"
@@ -419,7 +432,11 @@ def test_a_guard_the_suite_does_not_collect_is_not_held_by_it(project):
     assert TG.checks(cfg, project, "pytest tests/ -q")[0].held
     assert not TG.checks(cfg, project, "pytest -q")[0].held, "no path named: not known"
     assert TG.checks(cfg, project, "python -m pytest tests/ -q")[0].held, "-m pytest: the launcher"
-    for filtered in ("pytest tests/ -q -k 'not file_size'", 'pytest tests/ -m "not slow" -q'):
+    for filtered in (
+        "pytest tests/ -q -k 'not file_size'",
+        'pytest tests/ -m "not slow" -q',
+        "pytest tests/ --collect-only -q",
+    ):
         assert not TG.checks(cfg, project, filtered)[0].held, f"{filtered} may deselect a guard"
 
 
