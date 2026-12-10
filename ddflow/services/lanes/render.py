@@ -26,6 +26,8 @@ def _span(seconds: float) -> str:
 def _state(ln: Lane) -> str:
     """The state; a stopped lane whose run left a `lane.ended` record names its class, not
     "reason unknown"."""
+    if ln.exit_report.startswith("exit report: ") and ln.state == S.STOPPED_UNKNOWN:
+        return "stopped (exit reported)"
     if ln.end_class and ln.state == S.STOPPED_UNKNOWN:
         return f"stopped ({ln.end_class})"
     if ln.end_class and ln.state == S.STOPPED_ENDED:
@@ -71,6 +73,8 @@ def render_ledger(lanes: Sequence[Lane], now: float, footer: str = "") -> str:
                 lines.append(f"  {safe(ln.name)}: {safe(ln.remedy)}")
             elif ln.detail:
                 lines.append(f"  {safe(ln.name)}: {safe(ln.detail)}")
+            if ln.exit_report:
+                lines.append(f"  {safe(ln.name)}: {ln.exit_report}")
         elif ln.detail and ln.state != "working":
             lines.append(f"  {safe(ln.name)}: {safe(ln.detail)}")
         if ln.claim:
