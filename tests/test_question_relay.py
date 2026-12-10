@@ -346,6 +346,17 @@ def test_an_answered_question_can_still_vouch_for_a_decision_after_its_delivery(
     assert view.answered_by_person(state, q)
 
 
+def test_an_expired_question_tells_the_lane_to_ask_again(project, monkeypatch):
+    from ddflow.api.lifecycle import wait_approval as WA
+
+    q = _ask(project, "lane-a", "Which port?").data["id"]
+    later = WA.CLOCK.wall() + Config().agent.ask_ttl_s + 60
+    monkeypatch.setattr(WA.CLOCK, "wall", lambda: later)
+    out = _wait(project, "lane-a", q)
+    assert out.exit == O.NOTHING and not out.data["waitable"]
+    assert "expired unanswered: ask again" in out.reason
+
+
 def test_a_question_waits_a_day_for_its_answer_and_then_says_ask_again(project):
     q = _ask(project, "lane-a", "Which port?").data["id"]
     from ddflow.core import clock

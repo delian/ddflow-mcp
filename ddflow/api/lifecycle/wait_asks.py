@@ -33,16 +33,16 @@ def _running(repo: Path, agent: str, holders: set[str], now: float) -> bool:
 
 
 def _settled(st, row: dict[str, Any]) -> bool:
-    """An expired question about an item that is finished needs nobody any more. One whose item
-    is still open stays listed: no clock retires an undecided question."""
-    item = st.items.get(str(Q.record_of(row).get("item") or ""))
+    """An expired ask about an item that is finished needs nobody any more. One whose item is
+    still open stays listed: no clock retires an undecided question or approval."""
+    item = st.items.get(str(Q.record_of(row).get("item") or "") or row["subject"])
     return item is not None and item.terminal
 
 
 def _kind(repo: Path, row: dict[str, Any], holders: set[str], now: float) -> str:
     """Why this ask needs the control session: ``approval`` or ``question`` (a person must
     answer), ``answered`` (its asker stopped before reading the answer), ``expired`` (a stopped
-    asker's question ran out unanswered), or ""."""
+    asker's question or approval ran out unanswered), or ""."""
     state = V.status(row, now)
     if state == "pending":
         return "" if row["bot_answerable"] else row["type"]
@@ -50,7 +50,7 @@ def _kind(repo: Path, row: dict[str, Any], holders: set[str], now: float) -> str
         return ""
     if Q.undelivered(row):
         return "answered"
-    return "expired" if state == "expired" and row["type"] == Q.QUESTION else ""
+    return "expired" if state == "expired" and not row["bot_answerable"] else ""
 
 
 def _next(repo: Path, row: dict[str, Any], kind: str) -> str:

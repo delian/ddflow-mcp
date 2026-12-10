@@ -112,6 +112,18 @@ def test_an_answer_nobody_is_left_to_read_names_who_resumes_the_lane(project):
     assert _watch(project, token=token).data["ready"] == [], "the lane read it"
 
 
+def test_a_stopped_lanes_approval_that_expires_is_reported_too(project, monkeypatch):
+    from ddflow.api.lifecycle import wait_asks as WA
+    from ddflow.services.ask import engine as E
+
+    _lane(project, "lane-a", "lead")
+    asked = E.request(EventLog(project, "lane-a"), Config(), subject="ONE", content="x", text="?")
+    later = WA.CLOCK.wall() + Config().agent.ask_ttl_s + 60
+    monkeypatch.setattr(WA.CLOCK, "wall", lambda: later)
+    (row,) = _watch(project).data["asks"]
+    assert (row["id"], row["kind"]) == (asked.id, "expired")
+
+
 def test_an_approval_is_watched_like_a_question(project):
     from ddflow.services.ask import engine as E
 

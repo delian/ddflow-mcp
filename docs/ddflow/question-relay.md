@@ -36,7 +36,9 @@ merge and complete.
   transcript the harness wrote, never from the control session's word. Transcripts of Claude Code,
   Kilo and Codex are read. Any other harness shows the operator the command below.
 - A question tool needs at least two options, so a free-text question carries two stand-ins. Picking
-  one answers nothing; the operator types the answer instead.
+  one answers nothing; the operator types the answer instead. A transcript does not tell a picked
+  option from typed text, so an answer that is exactly a stand-in's label is read as the stand-in:
+  give such an answer with `ddflow approvals answer`.
 
 ## The operator
 
@@ -59,9 +61,13 @@ No setting was added. Length and the number of open questions per agent follow
 | Kilo | denied: every `kilo run` session stores the rule `question: deny` | `kilo run` source, and the stored rules of over 9000 sessions on one machine (7.8.40) |
 | opencode | assumed the same: Kilo's runner is a fork of it | not probed |
 | Claude Code | denied or removed, depending on the permission flags; not available in subagents | its documentation; not probed on a live lane |
+| Codex, Hermes and every other harness | unknown: not probed, and no denial is declared | none |
 
-So the tool never reaches a person from a lane. The lane hook refuses it as well
-(`[hooks] lane_denied_tools` in the harness descriptor), and the refusal names the command above.
+For the three harnesses above the tool never reaches a person from a lane, and the lane hook
+refuses it as well (`[hooks] lane_denied_tools` in the harness descriptor), with a refusal that names
+the command above. For any other harness nothing refuses it yet: what a lane does instead comes from
+its instructions (the brief and the lane instruction file name `ddflow approvals question`). Declaring
+the tool in that harness's `lane_denied_tools` once its behaviour is known closes the gap.
 
 ## Ports and adapters
 
