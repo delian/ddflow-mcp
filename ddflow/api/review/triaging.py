@@ -35,6 +35,7 @@ from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _BARE_TEST,
     _FILE,
     _NODE,
+    _PY_GLOB,
     _PY_PATH,
     _RUN_ARG,
     _SHA,
@@ -80,7 +81,12 @@ def probe_problem(roots: list[Path], probe: str) -> str:
             f"probe names {', '.join(dict.fromkeys(missing))}, which no worktree defines "
             f"(looked in tests/ of every worktree)"
         )
-    prose = _RUN_ARG.sub(" ", _PY_PATH.sub(" ", probe))  # a file's own name is not a test name
+    # Bd27fc725c4: mask whole node ids (parameters may contain wildcards), but detect
+    # globs before _PY_PATH strips a concrete suffix following the wildcard.
+    prose = _RUN_ARG.sub(" ", _NODE.sub(" ", probe))
+    if glob := _PY_GLOB.search(prose):
+        return f"probe names {glob.group(0)!r}, but a glob is not a test reference"
+    prose = _PY_PATH.sub(" ", prose)  # a file's own name is not a test name
     bare = set(_BARE_TEST.findall(prose))
     if bare:
         texts = [
