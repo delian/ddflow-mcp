@@ -106,6 +106,11 @@ too, with the same text, is named and does not count; the outcome is recorded on
 | `refuse` | a failure, or a check that gave no answer, refuses the merge with the next command |
 | `off` | the checks do not run at merge |
 
+Do not enable `refuse` yet: two known gaps can still let an unchecked landing through it, and it is
+to stay off until both are fixed: B-tree-guards-pass-reused-by-tree-alone (a recorded pass that
+excused main's own failure is reused for the same tree after main changed) and
+B-tree-guards-main-moves-before-landing (main can move between the check and git's landing).
+
 What they cost here (192 cores, 2026-12-10): 13 files and 498 tests in 58 s at 13 workers, after
 14 s of lint and format hooks over every file. One after another the tests are about 3 minutes, and
 four files are most of it (`test_architecture_guards.py`, `test_repo_is_generic.py`,
@@ -113,7 +118,7 @@ four files are most of it (`test_architecture_guards.py`, `test_repo_is_generic.
 more workers do not help. Without those four files the tests take about 10 s.
 
 Prompt examples: "which checks see the whole tree?" is `ddflow ci run --list-guards`; "stop a merge
-that breaks one" is `ddflow config merge.tree_guards refuse`.
+that breaks one" is `ddflow config merge.tree_guards refuse`, once the two bugs above are fixed.
 
 ## Which change broke a test
 
