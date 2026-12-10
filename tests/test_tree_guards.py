@@ -436,6 +436,8 @@ def test_a_guard_the_suite_does_not_collect_is_not_held_by_it(project):
         "pytest tests/ -q -k 'not file_size'",
         'pytest tests/ -m "not slow" -q',
         "pytest tests/ --collect-only -q",
+        "pytest tests/ -q -k'not test_no_file_is_over_the_cap'",
+        "pytest tests/ -q -mfast",
     ):
         assert not TG.checks(cfg, project, filtered)[0].held, f"{filtered} may deselect a guard"
 

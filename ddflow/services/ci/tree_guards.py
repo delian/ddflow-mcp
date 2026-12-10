@@ -186,9 +186,15 @@ def _filtered(cfg: Config, suite: str, tree: Path) -> bool:
     words = [
         w for i, w in enumerate(words) if not (w == "-m" and words[i + 1 : i + 2] == ["pytest"])
     ]
-    picked = any(w in SELECTORS or w.startswith(tuple(f"{o}=" for o in SELECTORS)) for w in words)
+    picked = any(_selects(w) for w in words)
     runner = TRN.reader_for(suite, cfg, tree)
     return picked or runner.hides_paths(suite, {}, Path(tree))
+
+
+def _selects(word: str) -> bool:
+    """A selection option in any spelling: `-k EXPR`, `-k=EXPR`, `-kEXPR`, `--deselect=ID`."""
+    short = word[:2] in ("-k", "-m") and not word.startswith("--")
+    return word in SELECTORS or word.startswith(tuple(f"{o}=" for o in SELECTORS)) or short
 
 
 def _under(path: str, roots: list[str]) -> bool:
