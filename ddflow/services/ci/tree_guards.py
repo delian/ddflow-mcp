@@ -17,6 +17,7 @@ whole-tree check (the suite-backed pins) is one more entry. An entry that cannot
 from __future__ import annotations
 
 import json
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -178,12 +179,28 @@ def _runs_every_guard(cfg: Config, command: str, tree: Path) -> tuple[str, str]:
     if any(w in NO_RUN for w in single_invocation(command) or []):
         return "", "the project's test command only collects (--collect-only): no guard would run"
     runner = TRN.reader_for(command, cfg, tree)
-    if not runner.stops_early(command):
-        return command, ""
-    lifted = runner.lift_fail_fast(command, {})
-    if lifted is None:
-        return "", "the project's test command stops at its first failure and it cannot be lifted"
-    return lifted[0], ""
+    if runner.stops_early(command):
+        lifted = runner.lift_fail_fast(command, {})
+        if lifted is None:
+            return "", "the project's test command stops at its first failure, not liftable"
+        command = lifted[0]
+    return _unselected(runner, command), ""
+
+
+def _unselected(runner, command: str) -> str:
+    """``command`` with the suite's own selection off (`TestRunner.unfiltered`): a guard named
+    explicitly must run. pytest's keyword and deselected ids go too, beside its markers."""
+    command = runner.unfiltered(command)
+    if runner.name != "pytest":
+        return command
+    words = shlex.split(command)
+    kept = [w for i, w in enumerate(words) if not _deselecting(words, i)]
+    return f"{shlex.join(kept)} -k ''"
+
+
+def _deselecting(words: list[str], i: int) -> bool:
+    word = words[i]
+    return word.startswith("--deselect") or (i > 0 and words[i - 1] == "--deselect")
 
 
 def digest(checks: list[Check]) -> str:

@@ -246,6 +246,7 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     todo = _stages(scope)
     red = p if p.code else None  # the first stage that failed: a whole suite may have already
     dark = None  # the first that gave no answer
+    red_id = "suite" if red is not None else ""  # which stage ``red`` is
     failed, mute = int(red is not None), []  # how many failed; those that did not say what
     for at, stage in enumerate(todo):
         if stage.problem:
@@ -267,6 +268,7 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
         elif p.code != 0:
             failed += 1
             mute += [] if _finished(stage, p) else [stage.id]
+            red_id = red_id if red is not None else stage.id
             red = red or p
         if at == len(todo) - 1 or (not p.ran and not stage.problem):
             break
@@ -276,7 +278,16 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     # base, and every failure it printed may be the base's while the rest went unseen.
     unran.update(m for m in mute if failed > 1 or m not in _STAGE_NAMES)
     _say_what_ran(scope, unran)
+    if failed == 1 and red is not None and red_id in unran:  # its one failure gave no verdict
+        red, dark = (
+            None,
+            dark or replace(red, status="unavailable", reason=_no_verdict(red_id, red)),
+        )
     return _verdict(red, dark, p), before, spent
+
+
+def _no_verdict(stage: str, p) -> str:
+    return f"{stage} ended without a verdict (exit {p.code}): which guards would fail is unknown"
 
 
 def _run_stage(

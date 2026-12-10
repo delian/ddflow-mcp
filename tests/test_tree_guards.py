@@ -453,12 +453,30 @@ def test_no_whole_suite_is_taken_to_have_run_the_guard_tests(project, suite):
     assert not TG.checks(cfg, project, suite)[0].held
 
 
+def test_the_guards_run_with_the_suites_own_selection_off(project):
+    """A marker, keyword or deselected id of the suite must not leave a guard out."""
+    cfg = Config()
+    cfg.ci.tree_guards, cfg.ci.tree_guards_command = [SIZE, LITERALS], ""
+    suite = "pytest tests/ -q -k 'not literal' -m fast --deselect tests/test_arch_literals.py"
+    (tests,) = TG.checks(cfg, project, suite)
+    assert "--deselect" not in tests.command and tests.command.endswith("-m '' -k ''"), (
+        tests.command
+    )
+
+
+def test_guards_that_collected_nothing_make_the_run_unavailable(project):
+    """pytest exits 5 for an empty guard file: no verdict, so the run is no failure either."""
+    _branch(project, {"pkg/mod.py": "A = 2\n", SIZE: "# nothing here\n"})
+    res = _ci(project, tree_guards=[SIZE], tree_guards_command="")
+    assert res.status == "unavailable", (res.status, res.reason)
+
+
 def test_a_fail_fast_suite_is_lifted_for_the_guards(project):
     """With -x a guard red on main would hide every guard after it."""
     cfg = Config()
     cfg.ci.tree_guards, cfg.ci.tree_guards_command = [SIZE, LITERALS], ""
     (tests,) = TG.checks(cfg, project, "pytest tests/ -x -q")
-    assert tests.command.endswith("--maxfail=0") and not tests.problem, tests.command
+    assert "--maxfail=0" in tests.command and not tests.problem, tests.command
 
 
 def test_a_collect_only_suite_runs_no_guard(project):
