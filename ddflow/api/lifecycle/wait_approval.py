@@ -125,7 +125,7 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
     row = asks_of(st).get(ask_id)
     if row is None:
         return {**out, "status": "hopeless", "why": f"no such approval request {ask_id}"}
-    if row["type"] != APPROVAL:  # a question has its own verdict: `wait_question.judge`
+    if row["type"] != APPROVAL:  # a question has its own verdict: `wait_question._judge`
         return {**out, "status": "hopeless", "why": f"{ask_id} is not an approval request"}
     state = status(row, now)
     if state == ANSWERED:
@@ -256,14 +256,14 @@ def _wait_approval(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
     def judge(st) -> dict[str, Any]:
         now = CLOCK.wall()
         if question:
-            return WQ.judge(st, cfg, asks_of(st)[approval], me, now)
+            return WQ._judge(st, cfg, asks_of(st)[approval], me, now)
         return _judge_approval(st, approval, now)
 
     def result(v: dict[str, Any], waited: float, freed: list[str]) -> O.Outcome:
         answer, advice = None, _approval_advice(v, approval)
         if question:
-            v, answer = WQ.deliver(log, v, approval, me)
-            advice = WQ.advice(v, approval, WQ.item_of(asked), answer)
+            v, answer = WQ._deliver(log, v, approval, me)
+            advice = WQ._advice(v, approval, WQ._item_of(asked), answer)
         data = empty_v(v)
         data.update(
             waited_s=round(waited),

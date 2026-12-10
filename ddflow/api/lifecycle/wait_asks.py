@@ -76,12 +76,12 @@ def _line(r: dict[str, Any]) -> str:
     return f"{r['id']}  {what} by {r['lane']} ({r['subject']}): {r['next']}"
 
 
-def wants_asks(asks: str, token: str) -> bool:
+def _wants_asks(asks: str, token: str) -> bool:
     """Whether a wait is this watch: asked for by name, or by the token of an earlier one."""
     return bool(asks or (token and "asks" in (WK.decode_wait(token) or {})))
 
 
-def wait_asks(
+def _wait_asks(
     repo: Path,
     which: str,
     *,

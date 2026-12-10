@@ -28,7 +28,7 @@ from .wait_approval import (
     _wait_approval,
     _wait_job,
 )
-from .wait_asks import wait_asks, wants_asks
+from .wait_asks import _wait_asks, _wants_asks
 from .wait_judge import (  # noqa: F401  (the names this module's callers and tests still read here)
     _blocked_verdict,
     _finished_verdict,
@@ -296,8 +296,8 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
             "notify names how to reach you on a lease or item wait; an approval or job "
             "wait has no lease release to wake this waiter for",
         )
-    if wants_asks(asks, token):
-        return wait_asks(repo, asks, others=(item, phase, lease, globs, approval, job, notify), token=token, timeout_s=timeout_s, poll_s=poll_s, max_s=max_s, agent=agent, on_progress=on_progress)
+    if _wants_asks(asks, token):
+        return _wait_asks(repo, asks, others=(item, phase, lease, globs, approval, job, notify), token=token, timeout_s=timeout_s, poll_s=poll_s, max_s=max_s, agent=agent, on_progress=on_progress)
     if approval:
         return _wait_approval(repo, approval, item, phase, lease, globs, token, timeout_s, poll_s, max_s, agent, on_progress)
     if job:
