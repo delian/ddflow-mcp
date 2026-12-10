@@ -277,7 +277,7 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     return _verdict(red, dark, p), before, spent
 
 
-def _run_stage(  # noqa: PLR0913, PLR0917 -- the run's context, one parameter per facet
+def _run_stage(
     cfg: Config,
     tree: Path,
     stage: TG.Check,
