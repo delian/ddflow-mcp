@@ -5,8 +5,9 @@ state transitions made by other agents, one line per item whatever the number of
 `started`, `paused`, `paused and released`, `blocked`, `released`, `merged`, `completed`,
 `abandoned`, each with its reason from the event: the pause note (with `(approval pending)` when
 its owed list names an approval), the block or abandon reason, the release note, the merge sha.
-Example: `item fix-B7744f0e9b3 paused and released by triage-large-b-2: review round owed
-(approval pending)`.
+Example, fenced as `kind="item" id="fix-B7744f0e9b3"`: `paused and released by triage-large-b-2:
+review round owed (approval pending)`. When the release is by another agent the verb says so:
+`paused (released by bob)`.
 
 The newest transition of an item stands (a later start replaces an earlier pause), the order is
 the log's Lamport counter, the lines are one fenced plain line each and the block keeps its

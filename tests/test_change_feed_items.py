@@ -53,8 +53,9 @@ def test_one_line_per_item_whatever_the_number_of_transitions():
         _ev(6, "item.started", "T2", "other"),
         _ev(7, "item.blocked", "T2", "other", reason="waiting on vendor"),
     ]
-    got = {e.id: e for e in _feed(events)}
-    assert len(got) == 2
+    feed = _feed(events)
+    assert len(feed) == 2 and sorted(e.id for e in feed) == ["T2", "fix-B7744f0e9b3"]
+    got = {e.id: e for e in feed}
     assert got["fix-B7744f0e9b3"].verb == "started"  # the newest transition stands
     assert got["T2"].verb == "blocked" and "waiting on vendor" in got["T2"].summary
 
@@ -83,6 +84,7 @@ def test_the_summary_is_one_clean_line_and_the_feed_is_bounded():
     ev = [_ev(1, "item.blocked", "T1", "x", reason="a\nb\x1b[2J " + "z" * 500)]
     (e,) = _feed(ev)
     assert "\n" not in e.line() and len(e.summary) <= 160
+    assert not any(ord(c) < 32 for c in e.line())
     many = [_ev(i, "item.started", f"T{i}", "x") for i in range(1, 30)]
     assert len(_feed(many, limit=5)) == 5
 
@@ -112,3 +114,12 @@ def test_the_brief_door_lists_the_reasoned_transition_once(tmp_path):
     assert 'kind="item" id="T1"' in text
     assert "paused and released by agent-a: review round owed (approval pending)" in text
     assert HD.brief_section(tmp_path, b, cfg, st, "agent-b") == ""  # delivered once
+
+
+def test_a_release_by_another_agent_is_not_attributed_to_the_pauser():
+    ev = [
+        _ev(1, "item.paused", "T1", "alice", note="review round owed"),
+        _ev(2, "lease.released", "T1", "bob", note="handoff"),
+    ]
+    (e,) = _feed(ev)
+    assert e.by == "alice" and e.verb == "paused (released by bob)" and e.lamport == 2

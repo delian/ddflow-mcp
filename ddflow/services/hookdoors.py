@@ -279,10 +279,9 @@ def pending(
         clean=_clean(cfg),
     )
     found.extend(lane_milestones(repo, events, cfg, reader, base))
+    room = max(0, cfg.changes.brief_max_lines - len(found))  # one budget for every kind of line
     found.extend(
-        CF.item_transitions(
-            events, base, exclude_agent=reader, clean=_clean(cfg), limit=cfg.changes.brief_max_lines
-        )
+        CF.item_transitions(events, base, exclude_agent=reader, clean=_clean(cfg), limit=room)
     )
     return found, mark, sizes, cur
 

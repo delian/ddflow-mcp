@@ -15,6 +15,7 @@ redactor) and is somebody's words: a door fences it as data.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
@@ -45,6 +46,8 @@ BINDING_KINDS = frozenset({"rule", "decision"})
 _QUIET_VERBS = frozenset({"acked"})
 #: The longest summary or reason a line carries: titles and reasons are somebody's words.
 _CAP = 160
+#: Control characters (a terminal escape, a newline) never reach a line the feed prints.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
 @dataclass(frozen=True)
@@ -74,7 +77,7 @@ class Entry:
 
 
 def _one_line(text: object, clean: Callable[[str], str]) -> str:
-    out = " ".join(clean(str(text or "")).split())
+    out = " ".join(_CONTROL.sub(" ", clean(str(text or ""))).split())
     return out if len(out) <= _CAP else out[: _CAP - 1] + "…"
 
 
@@ -288,7 +291,9 @@ def item_transitions(
         verb = _ITEM_VERBS[ev.kind][0]
         shown = ev
         if ev.kind == "lease.released" and item in paused_at:
-            shown, verb = paused_at[item], "paused and released"
+            shown = paused_at[item]
+            same = ev.agent == shown.agent
+            verb = "paused and released" if same else f"paused (released by {ev.agent})"
         out.append(
             Entry(
                 kind="item",
