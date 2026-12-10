@@ -332,7 +332,7 @@ def _verdict(red, dark, last):
 
 
 def run_tree_checks(cfg: Config, tree: Path, checks: list[TG.Check], budget: int, tick=None):
-    """``(scope, output)`` of the whole-tree ``checks`` alone on ``tree``: the stages a selected ci
+    """``(scope, last run, output)`` of the whole-tree ``checks`` alone on ``tree``: the stages a selected ci
     runs, for a caller that has a tree and no selection. ``scope.ok`` and ``scope.unran`` say how
     each ended."""
     scope = CS.Plan("selected", "the whole-tree checks", tree_checks=list(checks))
@@ -341,7 +341,7 @@ def run_tree_checks(cfg: Config, tree: Path, checks: list[TG.Check], budget: int
     p, before, _spent = _run_test_stages(
         cfg, tree, scope, budget, _worker_log(scope), tick, start, scope.unran, False
     )
-    return scope, before + (p.output or p.reason)
+    return scope, p, before + p.output
 
 
 _STAGE_NAMES = {

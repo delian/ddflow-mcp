@@ -614,6 +614,22 @@ def _scope_evidence(scope, sha: str) -> dict:
     return ev
 
 
+def _stage_checks(scope) -> list[Check]:
+    """One check per stage after the hooks that gave an answer: the selected tests, the always-run
+    guards and each whole-tree check."""
+    found = [
+        Check(f"{label} tests ({count} files)", scope.ok[label])
+        for label, count in (("selected", len(scope.tests)), ("always", len(scope.always)))
+        if label in scope.ok
+    ]
+    unran = getattr(scope, "unran", set())
+    return found + [
+        Check(c.name, scope.ok[c.id])
+        for c in scope.tree_checks
+        if c.id in scope.ok and c.id not in unran
+    ]
+
+
 def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) -> Result:
     out = out_prefix + p.output  # a shell "not found" exit is the command's verdict: it ran
     # A negative exit is a signal: the process was killed from outside before it could report
@@ -624,16 +640,7 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) 
     killed = _killed(p)
     checks = parse_checks(out) if not killed else []
     if out_prefix and not killed:  # the hooks passed and the selected tests ran after them
-        for label, count in (("selected", len(scope.tests)), ("always", len(scope.always))):
-            if label in scope.ok:
-                name = f"{label} tests ({count} files)"
-                checks.append(Check(name, scope.ok[label]))
-        unran = getattr(scope, "unran", set())
-        checks += [
-            Check(c.name, scope.ok[c.id])
-            for c in scope.tree_checks
-            if c.id in scope.ok and c.id not in unran
-        ]
+        checks += _stage_checks(scope)
     if p.code != 0 and not killed and not any(not c.ok for c in checks):
         checks.append(Check("command", False, f"exit {p.code}"))
     if not killed and p.code == 0 and _full_run_ran_no_test(cmd, scope, checks):
