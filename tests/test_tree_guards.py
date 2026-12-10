@@ -372,6 +372,7 @@ def test_a_tree_git_cannot_list_is_unavailable_not_a_tree_without_guards(project
     (only,) = TG.checks(cfg, project, "pytest")
     assert only.problem and not only.command
     (said,) = TG.listing(cfg, project)
+    assert TG.summary(cfg, project)["unknown"] is True
     assert "unknown" in said and "could not list" in said and "0 test file" not in said
 
 

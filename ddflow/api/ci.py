@@ -201,15 +201,12 @@ def guards(repo: Path, *, where: Path | None = None, agent: str = "") -> O.Outco
     _log, cfg, _st = _load(repo, agent)
     tree = Path(where or repo)
     got = GD.tier(cfg, tree, repo=repo)
+    said = TG.summary(cfg, tree)
     return O.ok(
         "ci.guards",
-        lines=GD.listing(got) + TG.listing(cfg, tree),
+        lines=GD.listing(got) + TG.listing(cfg, tree, said),
         tier=[{"path": g.path, "why": g.why, "seconds": g.seconds} for g in got.guards],
         excluded=[{"path": p, "why": m} for p, m in got.left_out],
-        tree_guards={
-            "files": TG.files(cfg, tree),
-            "command": TG.command_of(cfg, tree),
-            "unmatched": TG.unmatched(cfg, tree),
-        },
+        tree_guards=said,
         **got.evidence(),
     )

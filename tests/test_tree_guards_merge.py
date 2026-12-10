@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import run_cli
 from helpers import git as _git
-from test_tree_guards import BAD, SIZE, SIZE_GUARD, _write, log, project  # noqa: F401
+from test_tree_guards import BAD, BIN, SIZE, SIZE_GUARD, _write, log, project  # noqa: F401
 
 from ddflow import api
 from ddflow.api.lifecycle import merge_tree_guards as MTG
@@ -190,12 +190,15 @@ def test_a_ci_run_of_the_same_tree_is_not_repeated(project, monkeypatch):  # noq
     assert "same tree" in said, said
 
 
-def test_a_ci_run_of_an_older_main_is_repeated(project):  # noqa: F811
+def test_a_ci_run_of_an_older_main_is_repeated(project, monkeypatch):  # noqa: F811
     _claimed(project, "refuse", {"pkg/mod.py": "A = 2\n"})
     _ci_passed(project)
     _write(project, {"pkg/late.py": "L = 1\n"})
-    out, _said, _before = _merge(project)
+    real, ran = MTG.RS.run_tree_checks, []
+    monkeypatch.setattr(MTG.RS, "run_tree_checks", lambda *a, **k: ran.append(1) or real(*a, **k))
+    out, said, _before = _merge(project)
     assert out.exit == 0, out.reason
+    assert ran and "same tree" not in said
     assert _record(project)["kind"] == "gate.passed"
 
 
@@ -287,3 +290,15 @@ def test_lint_drift_main_has_too_does_not_stop_the_item(project):  # noqa: F811
 def test_new_lint_drift_beside_mains_is_refused(project):  # noqa: F811
     out, _said, _before = _with_drift_on_main(project, {"pkg/mod.py": "A   =  2\n"})
     assert out.exit == 3 and "tree-command" in out.reason, out.reason
+
+
+def test_a_later_lint_hook_main_never_reached_is_not_waived_as_mains(project):  # noqa: F811
+    """`a && b`: main fails a, so b never ran on either side; the same output says nothing of b."""
+    _write(project, {"pkg/main_drift.py": "M   =  1\n"})
+    cfg = Config.load(project)
+    first = TG.Check(TG.COMMAND, "c", f"{BIN}/ruff format --check pkg/main_drift.py && false")
+    found = MTG.Found()
+    run = MTG._Run(project, cfg, _git(project, "rev-parse", "main"), None)
+    _scope, _last, out = MTG.RS.run_tree_checks(cfg, project, [first], 60)
+    MTG._command_failed(run, first, out, found)
+    assert found.outcome == "failed" and not found.already

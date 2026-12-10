@@ -177,13 +177,27 @@ def counted(check: Check, output: str, cfg: Config, tree: Path) -> tuple[int | N
     return (ran if counts else None), ""
 
 
-def listing(cfg: Config, tree: Path) -> list[str]:
-    """The tier's lines of `ddflow ci run --list-guards`."""
-    found, command = _matching(cfg, tree), command_of(cfg, tree)
-    said = [f"  command: {command}"] if command else []
-    if found is None:
-        return ["tree guards: unknown, git could not list the files of this tree", *said]
-    guards = _named(found)
-    head = f"tree guards: {len(guards)} test file(s) on the merged tree, in every selected ci"
-    gone = [f"  matches no file: {g}" for g in unmatched(cfg, tree)]
-    return [head, *(f"  {p}" for p in guards), *said, *gone]
+def summary(cfg: Config, tree: Path) -> dict:
+    """The tier of ``tree`` from ONE listing: its guard files, its command, the globs the project
+    wrote that match nothing, and whether git could list the tree at all (``unknown``)."""
+    found = _matching(cfg, tree)
+    gone = [g for g in cfg.ci.tree_guards if g != AUTO and found and g in found and not found[g]]
+    return {
+        "files": _named(found or {}),
+        "command": command_of(cfg, tree),
+        "unmatched": gone,
+        "unknown": found is None,
+    }
+
+
+def listing(cfg: Config, tree: Path, said: dict | None = None) -> list[str]:
+    """The tier's lines of `ddflow ci run --list-guards` (from ``said``, a `summary`)."""
+    said = said if said is not None else summary(cfg, tree)
+    command = [f"  command: {said['command']}"] if said["command"] else []
+    if said["unknown"]:
+        return ["tree guards: unknown, git could not list the files of this tree", *command]
+    head = (
+        f"tree guards: {len(said['files'])} test file(s) on the merged tree, in every selected ci"
+    )
+    gone = [f"  matches no file: {g}" for g in said["unmatched"]]
+    return [head, *(f"  {p}" for p in said["files"]), *command, *gone]

@@ -34,6 +34,7 @@ from ...services.gates import baseline_red as BR
 from ...services.gates import measured as GM
 from ...services.gates.runner import run_command_gate
 from ...services.pins import pin_files
+from ...services.testrunner.shell import single_invocation
 from ...services.testselect import fail_fast
 from .merge_landing import _patient
 from .merge_mainred import _LOG_PATHS, _proof_gate
@@ -177,7 +178,15 @@ def _tests_failed(run: _Run, check: TG.Check, tree: Path, suite: str, output: st
 
 
 def _command_failed(run: _Run, check: TG.Check, output: str, found: Found) -> None:
-    """Settle a failed command: the same output on the base alone is the base's own failure."""
+    """Settle a failed command: the same output on the base alone is the base's own failure. Only
+    for one invocation: in `a && b` a failing `a` leaves `b` unrun on both sides, so the same output
+    says nothing of what `b` would have found."""
+    if single_invocation(check.command.removeprefix("SKIP= ")) is None:
+        tail = [ln.strip() for ln in output.splitlines() if ln.strip()][-SHOWN:]
+        found.note(
+            FAILED, f"{check.id} failed (a compound command: main is not asked): {' | '.join(tail)}"
+        )
+        return
     with merge_tree(run.repo, run.target, "") as (base_tree, why):
         if base_tree is None:
             found.note(FAILED, f"{check.id} failed (the base could not be checked: {why})")
