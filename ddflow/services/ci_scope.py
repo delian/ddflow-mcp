@@ -58,6 +58,8 @@ class Plan:
     #: the whole-tree checks run after the tests (`ci.tree_guards.Check`), each its own stage
     tree_checks: list = field(default_factory=list)
     tree_digest: str = ""  #: which commands and files they were (`ci.tree_guards.digest`)
+    #: which whole-tree checks a whole-suite run holds itself (their digest), "" for none or unknown
+    holds: str = ""
     tree_tests: int | None = None  #: the tests they ran; None when the runner gave no count
     ok: dict[str, bool] = field(default_factory=dict)  #: stage ("selected"|"always") -> passed
     #: whether it took the suite slot and on what (`ci.admission.decide`)
@@ -87,6 +89,8 @@ class Plan:
             )
             if self.deferred:
                 ev["deferred"] = True
+        if self.holds:
+            ev["holds"] = self.holds
         if self.tree_checks:
             ev["tree_guards"] = {
                 "checks": [c.id for c in self.tree_checks],
@@ -249,6 +253,10 @@ def plan(cfg: Config, tree: Path, base: str, *, requested: str, tier=None, tree_
     with those the suite does not hold (a command of the project's own)."""
     scope = _scoped(cfg, tree, base, requested, tier, tree_checks)
     if scope.scope != "selected":
+        held = [c for c in tree_checks if c.held]
+        # the project's own command may be anything; a check that cannot run is held by nothing
+        if held and not cfg.ci.command.strip() and not any(c.problem for c in held):
+            scope.holds = digest(held)
         tree_checks = [c for c in tree_checks if not c.held]
     return _with_tree_checks(scope, tree_checks, tests_entry(tree), tree)
 

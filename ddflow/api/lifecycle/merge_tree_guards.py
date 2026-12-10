@@ -104,17 +104,18 @@ def _same_tree(repo: Path, one: str, other: str) -> bool:
     return _only_log(GIT.paths(repo, "diff", "--name-only", one, other))
 
 
-def _judged(cfg, rec, checks: list[TG.Check]) -> str:
+def _judged(rec, checks: list[TG.Check]) -> str:
     """The tree on which the recorded outcome ``rec`` shows every one of ``checks`` passed, or
-    "". A whole suite holds some of them itself (`Check.held`), unless the project wrote its own
-    ci command."""
+    "". A whole-suite run says which of them it held itself; nothing is read off the
+    configuration of now, which may not be the one it ran under."""
     evidence = (rec.evidence or {}) if rec is not None else {}
     scope = LB.value(evidence, "ci_scope")
     run = LB.value(evidence, "ci_run")
     if not isinstance(scope, dict) or not isinstance(run, dict):
         return ""
     if scope.get("scope") == "full":
-        if rec.outcome != PASSED or cfg.ci.command.strip():
+        held = [c for c in checks if c.held]
+        if rec.outcome != PASSED or (held and scope.get("holds") != TG.digest(held)):
             return ""
         checks = [c for c in checks if not c.held]
     ran, tier = scope.get("ran") or {}, scope.get("tree_guards") or {}
@@ -125,7 +126,7 @@ def _judged(cfg, rec, checks: list[TG.Check]) -> str:
 
 def _covered(run: _Run, it, checks: list[TG.Check], landing: str) -> bool:
     """Whether a recorded run already passed ``checks`` on the tree ``landing``."""
-    if _same_tree(run.repo, _judged(run.cfg, it.gates.get("ci"), checks), landing):
+    if _same_tree(run.repo, _judged(it.gates.get("ci"), checks), landing):
         return True
     rec = it.gates.get(GATE_ID)
     if rec is None or rec.outcome != PASSED:

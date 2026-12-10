@@ -7,6 +7,7 @@ judged that tree. A failure main has too, with the same text, does not count aga
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -226,31 +227,28 @@ def _ran(tree: str, scope: dict) -> SimpleNamespace:
     return SimpleNamespace(outcome="passed", evidence=evidence)
 
 
-def test_a_whole_suite_pass_covers_only_the_checks_the_suite_holds():
-    """The suite holds the guard tests and the lint hooks; a command of the project's own is in
-    neither unless that run says it ran it."""
-    cfg = Config()
+def test_a_whole_suite_pass_covers_only_the_checks_it_says_it_held():
+    """The record says what the suite held when it ran. Read off the configuration at merge, a full
+    run of `[ci].command = "true"` would cover the guards once the default is back."""
     held = [TG.Check(TG.COMMAND, "the command", "lint", held=True)]
     own = [TG.Check(TG.COMMAND, "the command", "make guards")]
-    assert MTG._judged(cfg, _ran("t1", {"scope": "full"}), held) == "t1"
-    assert MTG._judged(cfg, _ran("t1", {"scope": "full"}), own) == ""
+    holds = {"scope": "full", "holds": TG.digest(held)}
+    assert MTG._judged(_ran("t1", holds), held) == "t1"
+    assert MTG._judged(_ran("t1", {"scope": "full"}), held) == "", "it held nothing it can name"
+    assert MTG._judged(_ran("t1", holds), own) == ""
     said = {"ran": {TG.COMMAND: True}, "tree_guards": {"digest": TG.digest(own)}}
-    assert MTG._judged(cfg, _ran("t1", {"scope": "full", **said}), own) == "t1"
-    cfg.ci.command = "make test"
-    assert MTG._judged(cfg, _ran("t1", {"scope": "full"}), held) == ""
+    assert MTG._judged(_ran("t1", {"scope": "full", **said}), own) == "t1"
 
 
-def test_a_run_of_other_checks_on_the_same_tree_covers_nothing():
+@pytest.mark.parametrize("change", [{"command": "run b"}, {"files": ("b",)}])
+def test_a_run_of_other_checks_on_the_same_tree_covers_nothing(change):
     """The same number of files under the same stage ids is not the same set."""
-    then = [TG.Check(TG.COMMAND, "c", "true"), TG.Check(TG.TESTS, "t", "run a", ("a",), tests=True)]
-    now = [TG.Check(TG.COMMAND, "c", "lint"), TG.Check(TG.TESTS, "t", "run b", ("b",), tests=True)]
-    scope = {
-        "scope": "selected",
-        "ran": {TG.COMMAND: True, TG.TESTS: True},
-        "tree_guards": {"files": 1, "digest": TG.digest(then)},
-    }
-    assert MTG._judged(Config(), _ran("t1", scope), then) == "t1"
-    assert MTG._judged(Config(), _ran("t1", scope), now) == ""
+    then = [TG.Check(TG.TESTS, "t", "run a", ("a",), tests=True)]
+    now = [replace(then[0], **change)]
+    guards = {"files": 1, "digest": TG.digest(then)}
+    scope = {"scope": "selected", "ran": {TG.TESTS: True}, "tree_guards": guards}
+    assert MTG._judged(_ran("t1", scope), then) == "t1"
+    assert MTG._judged(_ran("t1", scope), now) == ""
 
 
 def test_the_merge_queues_landing_is_checked_when_main_moved_past_its_run(project):  # noqa: F811

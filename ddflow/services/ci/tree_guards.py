@@ -179,11 +179,11 @@ def counted(check: Check, output: str, cfg: Config, tree: Path) -> tuple[int | N
 
 def listing(cfg: Config, tree: Path) -> list[str]:
     """The tier's lines of `ddflow ci run --list-guards`."""
-    guards, command = files(cfg, tree), command_of(cfg, tree)
-    lines = [f"tree guards: {len(guards)} test file(s) on the merged tree, in every selected ci"]
-    lines += [f"  {p}" for p in guards]
-    if _matching(cfg, tree) is None:
-        lines.append("  unknown: git could not list the files of this tree")
-    lines.append(f"  command: {command or '(none)'}")
-    lines += [f"  matches no file: {g}" for g in unmatched(cfg, tree)]
-    return lines
+    found, command = _matching(cfg, tree), command_of(cfg, tree)
+    said = [f"  command: {command}"] if command else []
+    if found is None:
+        return ["tree guards: unknown, git could not list the files of this tree", *said]
+    guards = _named(found)
+    head = f"tree guards: {len(guards)} test file(s) on the merged tree, in every selected ci"
+    gone = [f"  matches no file: {g}" for g in unmatched(cfg, tree)]
+    return [head, *(f"  {p}" for p in guards), *said, *gone]

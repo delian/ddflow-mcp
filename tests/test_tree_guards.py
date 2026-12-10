@@ -21,6 +21,7 @@ from ddflow.api import cirun as A
 from ddflow.api import gate_baseline as GB
 from ddflow.config import Config
 from ddflow.services import ci as CI
+from ddflow.services import ci_scope as CS
 from ddflow.services.ci import guards as GD
 from ddflow.services.ci import runner_stages as RS
 from ddflow.services.ci import tree_guards as TG
@@ -324,6 +325,24 @@ def test_a_command_of_the_projects_own_runs_in_a_whole_suite_run_too(project, ok
     assert "suite" in res.output and res.scope["tree_guards"]["checks"] == ["tree-command"]
 
 
+def test_a_whole_suite_run_records_which_guards_it_held(project):
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    held = TG.digest(TG.checks(Config(), project, CS.tests_entry(project)))
+    assert CS.plan(
+        Config(), project, "main", requested="full",
+        tree_checks=TG.checks(Config(), project, CS.tests_entry(project)),
+    ).evidence()["holds"] == held  # fmt: skip
+    assert "holds" not in _ci(project, command="true").scope
+
+
+def test_a_suite_that_timed_out_is_unavailable_whatever_the_command_would_say(project):
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    cfg = Config.load(project)
+    cfg.ci.command, cfg.ci.tree_guards_command = "sleep 30", "true"
+    res = CI.run(project, cfg, base="main", for_item=True, timeout_s=1)
+    assert res.status == "unavailable" and res.scope["ran"] == {}
+
+
 @pytest.mark.parametrize("check", ["tree-command", "tree-pins"])
 def test_a_failed_check_that_is_no_test_is_never_baseline_red(check):
     """Its failure is in no list of failing ids, whichever check the tier gains next."""
@@ -343,7 +362,8 @@ def test_a_tree_git_cannot_list_is_unavailable_not_a_tree_without_guards(project
     cfg.ci.tree_guards_command = ""
     (only,) = TG.checks(cfg, project, "pytest")
     assert only.problem and not only.command
-    assert "could not list" in "\n".join(TG.listing(cfg, project))
+    (said,) = TG.listing(cfg, project)
+    assert "unknown" in said and "could not list" in said and "0 test file" not in said
 
 
 def test_the_tree_is_listed_once_so_a_later_failure_cannot_empty_it(project, monkeypatch):
