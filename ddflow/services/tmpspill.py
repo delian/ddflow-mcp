@@ -9,6 +9,7 @@ and the bound on the spill files (``spill_globs``, ``spill_max_bytes``)."""
 from __future__ import annotations
 
 import fnmatch
+import os
 from pathlib import Path
 
 from ..config import Config
@@ -41,20 +42,21 @@ def gap(cfg: Config, harness: str, system: bool) -> str:
 
 
 def _size(p: Path) -> int:
-    """Bytes of one entry; a file that vanishes mid-count adds nothing, the rest still counts."""
+    """Bytes of one entry, skipping files and subdirectories that vanish mid-count."""
     try:
         if p.is_symlink() or not p.is_dir():
             return p.lstat().st_size
-        files = list(p.rglob("*"))
     except OSError:
         return 0
     total = 0
-    for f in files:
-        try:
-            if not f.is_symlink() and f.is_file():
-                total += f.lstat().st_size
-        except OSError:
-            continue
+    for root, _, files in os.walk(p, onerror=lambda _: None):
+        for name in files:
+            f = Path(root) / name
+            try:
+                if not f.is_symlink() and f.is_file():
+                    total += f.lstat().st_size
+            except OSError:
+                continue
     return total
 
 
