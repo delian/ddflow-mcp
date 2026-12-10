@@ -8,10 +8,19 @@ never stored apart from the event: pure, no clock, no IO.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from .safe import safe
+from .safe import safe as _safe
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def safe(text: str) -> str:
+    """`safe`, and no control character (a terminal escape) either: one plain line."""
+    return _CONTROL.sub(" ", _safe(text))
+
 
 EVENT = "lane.exit_reported"
 

@@ -479,14 +479,10 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
 def _report_exit(log, rows: list[dict[str, Any]]) -> None:
     """Write the lane's `lane.exit_reported`: its decision per item, what each still owes and
     its last step. A lane that died before it could stop gets a derived report instead."""
-    st = fold(log.read_all(), strict=False)
+    events = log.read_all()  # one snapshot for both the state and the last step
+    st = fold(events, strict=False)
     last = next(
-        (
-            e.kind
-            for e in reversed(log.read_all())
-            if e.agent == log.agent_id and e.kind != XR.EVENT
-        ),
-        "",
+        (e.kind for e in reversed(events) if e.agent == log.agent_id and e.kind != XR.EVENT), ""
     )
     items = []
     for r in rows:
@@ -497,6 +493,7 @@ def _report_exit(log, rows: list[dict[str, Any]]) -> None:
                 "decision": r["did"],
                 "why": r.get("why", ""),
                 "owed": list(paused.get("owed") or []) if r["did"] == "paused" else [],
+                **{k: str(r[k]) for k in ("backup", "merged_sha") if r.get(k)},
             }
         )
     log.append(XR.EVENT, log.agent_id, {"lane": log.agent_id, "items": items, "last_step": last})

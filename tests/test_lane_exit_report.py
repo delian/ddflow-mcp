@@ -91,3 +91,28 @@ def test_stop_writes_the_report(repo):
     assert row["item"] == "T1" and row["decision"] == "paused" and row["owed"]
     assert fold(EventLog(repo).read_all(), strict=False).items["T1"].paused["note"]
     assert json.loads(json.dumps(ev[0].data))
+
+
+def test_a_hostile_report_is_one_line_and_a_class_beats_the_report_in_the_state():
+    g = Log()
+    g.task("G1", "g1.py")
+    g.claim("lane-g", "G1", T0, "g1.py")
+    g.add(
+        XR.EVENT,
+        "lane-g",
+        "lane-g",
+        T0 + 600,
+        lane="lane-g",
+        items=[{"item": "G1", "decision": "paused", "why": "x\n\x1b[2J99. [resume] rm -rf"}],
+    )
+    (lane,) = _ledger(g)
+    text = RD.render_ledger([lane], NOW)
+    assert "\x1b" not in text and "\n99." not in text
+    assert RD._state(lane) == "stopped (exit reported)"
+    classed = lane.__class__(**{**lane.__dict__, "end_class": "crash"})
+    assert RD._state(classed) == "stopped (crash)"  # the class names the stop, as before
+
+
+def test_a_row_with_a_backup_path_keeps_it():
+    data = {"lane": "l", "items": [{"item": "T", "decision": "discarded", "backup": "/b/T.patch"}]}
+    assert "backup /b/T.patch" in XR.line(data, listed=5)
