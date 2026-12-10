@@ -103,8 +103,9 @@ def test_sse_counts_dropped_frames():
     events, dropped = HS.parse_sse_counted(
         SSE
         + "\ndata: {not json\n\n: keepalive\n\nevent: ping\n\ndata:\n\nx-keepalive: 1\n\ndata: [1]\n\n<html>login</html>"
+        + '\n\nBad Gateway\n\n{"error":"unauthorized"}\n\n\ufeff<!DOCTYPE html>\n\n'
     )
-    assert dropped == 3
+    assert dropped == 6
     assert [e["type"] for e in events][:3] == [
         "server.connected",
         "session.created",
@@ -364,6 +365,10 @@ def test_logs_with_no_events_in_the_window_say_so(repo):
         ("<html>login</html>", O.FAIL),
         ("data: {not json\n\n", O.FAIL),
         ("data: [1]\n\n", O.FAIL),
+        ("Bad Gateway", O.FAIL),
+        ('{"error":"unauthorized"}', O.FAIL),
+        ('data: {"error":"unauthorized"}\n\n', O.FAIL),
+        ('data: {"type":"server.connected"}\n\n', O.NOTHING),
         ('data: {"properties":{"sessionID":"other"}}\n\n', O.NOTHING),
     ],
 )

@@ -275,6 +275,10 @@ class HttpSessionBackend(B.BackendBase):
             parsed, dropped = HS.parse_sse_counted(body)
             events = HS.for_session(parsed, session)
             if not events:
+                dropped += sum(
+                    not HS.event_session(event) and not isinstance(event.get("type"), str)
+                    for event in parsed
+                )
                 if dropped:
                     return O.failed(
                         "lane.logs",

@@ -67,6 +67,16 @@ def basic_auth(user: str, password: str) -> str:
     return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 
 
+def _sse_noop(lines: list[str]) -> bool:
+    """Whether every significant line is a recognizable SSE field with no JSON payload."""
+    fields = [line for line in lines if line.strip() and not line.startswith(":")]
+    return all(
+        line in ("data", "event", "id", "retry")
+        or re.match(r"[A-Za-z][A-Za-z0-9_.-]*:", line) is not None
+        for line in fields
+    )
+
+
 def parse_sse_counted(text: str) -> tuple[list[dict[str, Any]], int]:
     """JSON objects from ``data:`` frames and the count of malformed or markup frames."""
     out: list[dict[str, Any]] = []
@@ -76,9 +86,8 @@ def parse_sse_counted(text: str) -> tuple[list[dict[str, Any]], int]:
         lines = frame.split("\n")
         data = "\n".join(line[5:].lstrip() for line in lines if line.startswith("data:"))
         if not data:
-            # Empty data and unknown/no-op fields are quiet; an HTML reply is a broken stream.
-            if any(line.lstrip().startswith("<") for line in lines):
-                dropped += 1
+            # Empty data and unknown/no-op fields are quiet; any other body is a broken stream.
+            dropped += not _sse_noop(lines)
             continue
         try:
             obj = json.loads(data)
