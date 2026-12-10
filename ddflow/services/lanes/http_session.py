@@ -68,23 +68,20 @@ def basic_auth(user: str, password: str) -> str:
 
 
 def parse_sse_counted(text: str) -> tuple[list[dict[str, Any]], int]:
-    """JSON objects from ``data:`` frames and the count of dropped non-comment frames."""
+    """JSON objects from ``data:`` frames and the count of malformed or markup frames."""
     out: list[dict[str, Any]] = []
     dropped = 0
     # split on LF only (after CRLF): str.splitlines would cut a JSON string at U+2028
     for frame in re.split(r"\n\n", text.replace("\r\n", "\n").replace("\r", "\n")):
         lines = frame.split("\n")
-        if not any(line.strip() and not line.startswith(":") for line in lines):
-            continue
         data = "\n".join(line[5:].lstrip() for line in lines if line.startswith("data:"))
-        if not data and all(
-            line.startswith(("event:", "id:", "retry:"))
-            for line in lines
-            if line.strip() and not line.startswith(":")
-        ):
+        if not data:
+            # Empty data and unknown/no-op fields are quiet; an HTML reply is a broken stream.
+            if any(line.lstrip().startswith("<") for line in lines):
+                dropped += 1
             continue
         try:
-            obj = json.loads(data) if data else None
+            obj = json.loads(data)
         except ValueError:
             obj = None
         if isinstance(obj, dict):
