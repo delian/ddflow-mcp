@@ -9,7 +9,6 @@ and the bound on the spill files (``spill_globs``, ``spill_max_bytes``)."""
 from __future__ import annotations
 
 import fnmatch
-import os
 from pathlib import Path
 
 from ..config import Config
@@ -49,7 +48,7 @@ def _size(p: Path) -> int:
     except OSError:
         return 0
     total = 0
-    for root, _, files in os.walk(p, onerror=lambda _: None):
+    for root, _, files in IFS.walk(p, onerror=lambda _: None):
         for name in files:
             f = Path(root) / name
             try:
