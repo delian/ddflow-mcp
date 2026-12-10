@@ -145,6 +145,15 @@ def test_every_bounded_verb_is_tried():
     assert set(CALLS) == set(BUSY_BOUND)
 
 
+def test_a_bounded_bug_filing_runs_no_command():
+    """`bug found` runs a repro command or a test when it is given one, before its append: a busy
+    answer would then run it again on every retry. Over MCP it takes neither, so it stays bounded;
+    giving it either needs it out of `BUSY_BOUND` first."""
+    from ddflow.surfaces.tools import TOOLS
+
+    assert not {"repro_cmd", "test", "repro_capture"} & set(TOOLS["ddflow_bug_found"]["properties"])
+
+
 def test_a_long_run_is_never_bounded():
     """A finished gate, review or landing must outwait the lock: its outcome is paid for."""
     long = OFFLOADED | {"ddflow_merge", "ddflow_complete", "ddflow_pause", "ddflow_stop"}
