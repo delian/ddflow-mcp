@@ -1,8 +1,8 @@
 """The `approvals` commands, declared once (RA-cli), and their MCP face (RA-mcp, D-RA-6).
 
-The CLI carries every verb. Over MCP there is NO new tool: four actions of `ddflow_session`
-(`ask` files a request and returns its handle at once, `question` does the same for an open
-question (HYB-question-relay), `asks` lists the caller's OWN asks,
+The CLI carries every verb. Over MCP there is NO new tool: three actions of `ddflow_session`
+(`ask` files a request or, with `text`, an open question (HYB-question-relay), and returns its
+handle at once, `asks` lists the caller's OWN asks,
 `withdraw` takes back the caller's own), and the optional `approval` parameter the gated
 actions already carry (complete, gate skip, claim, review approve ...). Answering (approve,
 deny, revoke, attest) is a person's act and no tool carries it: the answer verbs are not
@@ -64,23 +64,33 @@ def _question(repo, a, agent):
     )
 
 
+def _ask(repo, a, agent):
+    """One action, two kinds of ask: a gated command (``verb``) or an open question (``text``)."""
+    if bool(a.get("verb")) == bool(a.get("text")):
+        return O.failed(
+            "approvals.request",
+            "give `verb` (a gated command to approve) or `text` (a question), one of them",
+        )
+    if a.get("text"):
+        return _question(repo, a, agent)
+    return _api().approvals_request(
+        repo,
+        a.get("verb", "") or "",
+        item=a.get("item", "") or "",
+        target=a.get("target", "") or "",
+        reason=a.get("reason", "") or "",
+        agent=agent,
+    )
+
+
 _QUESTION = Command(
     path=("approvals", "question"),
     summary="an agent asks the operator an open question; prints its id at once, and `wait --approval ID` returns the answer",
-    tool="ddflow_session_question",
-    family="ddflow_session",
-    action="question",
-    tier="all",
-    description="Ask the operator an open question: free text, or one of 2-4 `options`. Returns "
-    "its id at once; `ddflow_wait approval=<id>` then hands you the answer, once. A person "
-    "answers, never an agent. Asking the same again returns the same id. Not for acts already "
-    "authorised in your own worktree (sync, commit, gates, merge, complete).",
-    call=_question,
-    payload=("id", "new", "item", "next"),
+    tool="",
+    reason="its MCP face is `ddflow_session action=ask` with `text` (D-mcp-new-nouns: no new tool)",
     params=(
         Param(
             "text",
-            help="The question, one decision.",
             cli_help="the question: one decision, in plain words",
             required=True,
             positional=True,
@@ -90,18 +100,15 @@ _QUESTION = Command(
             repeat=True,
             flag="--option",
             metavar="TEXT",
-            help="2-4 choices; omit for a free-text answer.",
             cli_help="one choice (repeat it, 2 to 4 times); none: the person answers in free text",
         ),
         Param(
             "item",
-            help="The item it is about (default: the one you hold).",
             cli_help="the item it is about (default: the one item you hold a lease on)",
             default="",
         ),
         Param(
             "key",
-            help="Dedupe key: the same key never asks twice.",
             cli_help="dedupe key: a retry with the same key returns the first question, even after its answer was delivered",
             default="",
         ),
@@ -117,22 +124,20 @@ _MCP = (
         tier="all",
         description="File an approval request for a gated command (complete --force, gate skip, "
         "claim --force ...); returns its id at once and never waits. A person answers out of "
-        "band; then pass `approval=<id>` on that exact command. Nothing here can answer.",
-        call=lambda repo, a, agent: _api().approvals_request(
-            repo,
-            a.get("verb", "") or "",
-            item=a.get("item", "") or "",
-            target=a.get("target", "") or "",
-            reason=a.get("reason", "") or "",
-            agent=agent,
-        ),
-        payload=("id", "new", "digest"),
-        reason="MCP face of `approvals request`, folded into ddflow_session (D-RA-6)",
+        "band; then pass `approval=<id>` on that exact command. Or ask an open question with "
+        "`text` (and `options`): `ddflow_wait approval=<id>` hands you the answer, once. "
+        "Nothing here can answer.",
+        call=_ask,
+        payload=("id", "new", "digest", "item", "next"),
+        reason="MCP face of `approvals request` and `approvals question`, folded into ddflow_session (D-RA-6)",
         params=(
-            Param("verb", help="The gated verb.", required=True),
+            Param("verb", help="The gated verb (or give `text`).", default=""),
             Param("item", help="Item it acts on.", default=""),
             Param("target", help="Gate or other target.", default=""),
             Param("reason", help="Why (shown to the person as untrusted).", default=""),
+            Param("text", help="An open question for the operator, instead of verb.", default=""),
+            Param("options", repeat=True, help="With text: 2-4 choices; none = free text."),
+            Param("key", help="With text: dedupe key.", default=""),
         ),
     ),
     Command(

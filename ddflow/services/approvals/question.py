@@ -10,11 +10,11 @@ that hand them to another agent."""
 from __future__ import annotations
 
 import json
-import time
 from dataclasses import dataclass
 from typing import Any
 
 from ...config import Config
+from ...core import clock
 from ...core import provenance as P
 from ...core.handlers.asks import ANSWERED, APPROVED, PENDING, WITHDRAWN, asks_of, status
 from ...core.model import fold
@@ -34,6 +34,10 @@ class Filed:
     #: False when the same question was already asked and is returned unchanged.
     new: bool
     state: str
+
+
+def _now(now: float | None) -> float:
+    return clock.now_utc().timestamp() if now is None else now
 
 
 def flat(text: str) -> str:
@@ -109,7 +113,7 @@ def file(
     text, opts = _checked(cfg, text, list(options))
     want = {"item": item, "key": flat(key), "options": opts, "text": text}
     with log.decide_then_append(lambda: asks_of(fold(log.read_all(), strict=False))) as asks:
-        at = time.time() if now is None else now
+        at = _now(now)
         if row := _existing(asks.values(), agent, want, at):
             return Filed(row["id"], False, status(row, at))
         waiting = sum(
@@ -137,9 +141,42 @@ def file(
         return Filed(asked.id, True, PENDING)
 
 
+#: Structured question tools demand choices and let the person type instead of choosing. These two
+#: stand in for a free-text question's missing choices; picking one is not an answer.
+NO_CHOICES = (
+    ("I will type my answer", "use the free-text field of this question"),
+    ("Not now", "leave the question open"),
+)
+
+
+def not_an_answer(row: dict[str, Any], answer: str) -> bool:
+    return row["type"] == QUESTION and not row["options"] and answer in dict(NO_CHOICES)
+
+
+def surfaced(row: dict[str, Any]) -> str:
+    """The exact text put to the person. The transcript scanners filter on the ask id, and a
+    stored question does not carry its own, so it is embedded here."""
+    return f"{row['text']} [{row['id']}]"
+
+
+def payload(row: dict[str, Any]) -> dict[str, Any]:
+    """The structured question-tool input for a question: its choices, or the stand-ins."""
+    given = [(str(o), "answer the question with this option") for o in row["options"]]
+    return {
+        "questions": [
+            {
+                "question": surfaced(row),
+                "header": "Question",
+                "multiSelect": False,
+                "options": [{"label": o, "description": d} for o, d in given or NO_CHOICES],
+            }
+        ]
+    }
+
+
 def waiting_on(state, agent: str, item: str = "", now: float | None = None) -> list[str]:
     """Ids of ``agent``'s questions (about ``item``) that no person has answered yet."""
-    at = time.time() if now is None else now
+    at = _now(now)
     return [
         r["id"]
         for r in asks_of(state).values()

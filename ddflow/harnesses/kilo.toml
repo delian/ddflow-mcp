@@ -330,10 +330,8 @@ by = "lane-opencode-plugin"
 note = "the project plugin (ddflow hooks install --harness kilo) answers session.idle by calling client.session.promptAsync with the stop reply's `continue` prompt; the wiring is tested with a fake host, not observed in a live kilo session"
 
 [facts."hooks.lane_denied_tools"]
-s = "verified"
+s = "documented"
 src = "~/.local/share/kilo/kilo.db, table session, column permission (read-only query, counts only); installed kilo 7.8.40"
 d = "2026-12-10"
 ver = "7.8.40"
-probe = "SELECT permission, count(*) FROM session GROUP BY permission"
-by = "read-only probe, impl-question-relay"
 note = "every `kilo run` session stores {permission: question, pattern: *, action: deny} (over 9000 sessions on this machine; only sessions with no rule set, 43, lack it), and Kilo-Org/kilocode packages/opencode/src/cli/cmd/run.ts gives that rule to session.create unless the run is interactive. So the native question tool is denied, not auto-answered, in a headless run. The lane guard denies it as well, with the command that does reach the operator, for a lane whose session is created another way (a server or attached session)"

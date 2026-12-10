@@ -88,7 +88,7 @@ def denied_tool_verdict(payload: Any, harness: str = "") -> tuple[int, str]:
         "resume on it, so the item would be stranded. Stay in the run: wait with `ddflow wait` "
         "or short polls, and end your turn only after `ddflow complete`. A decision only the "
         'operator can make: ask it with `ddflow approvals question "..."` (MCP: `ddflow_session '
-        "action=question`), then `ddflow wait --approval ID`."
+        "action=ask text=...`), then `ddflow wait --approval ID`."
     )
 
 

@@ -34,6 +34,7 @@ from .. import harnessreg
 from ..actors import resolve_actor
 from ..ask import engine as E
 from . import policy as PO
+from . import question as Q
 from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importing these from `harness`
     KILO_TOOL,
     Attested,
@@ -178,24 +179,9 @@ def _outcome(answer: str, ask_id: str) -> str | None:
 
 
 def _surfaced_question(row: dict[str, Any]) -> str:
-    """The exact question text the payload puts in the tool input. An approval's stored text
-    already carries its id; a question's does not, so it is embedded here -- the transcript
-    scanners filter on the ask id, and a question whose surface omits it is never found."""
-    if row["type"] == E.QUESTION:
-        return f"{row['text']} [{row['id']}]"
-    return row["text"]
-
-
-#: Structured question tools demand choices and let the person type instead of choosing. These two
-#: stand in for a free-text question's missing choices; picking one is not an answer.
-NO_CHOICES = (
-    ("I will type my answer", "use the free-text field of this question"),
-    ("Not now", "leave the question open"),
-)
-
-
-def _not_an_answer(row: dict[str, Any], answer: str) -> bool:
-    return row["type"] == E.QUESTION and not row["options"] and answer in dict(NO_CHOICES)
+    """The exact question text the payload puts in the tool input; `question.surfaced` embeds the
+    id a stored approval text already carries."""
+    return Q.surfaced(row) if row["type"] == E.QUESTION else row["text"]
 
 
 def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str, Any]:
@@ -204,16 +190,7 @@ def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str,
     preset options (one is the answer) when it has them, else the two stand-ins of `NO_CHOICES`,
     because the tool refuses a question with fewer than two: the person types the answer."""
     if row["type"] == E.QUESTION:
-        choices = [
-            (str(o), "answer the question with this option") for o in row.get("options") or []
-        ]
-        q: dict[str, Any] = {
-            "question": _surfaced_question(row),
-            "header": "Question",
-            "multiSelect": False,
-            "options": [{"label": o, "description": d} for o, d in choices or NO_CHOICES],
-        }
-        return {"questions": [q]}
+        return Q.payload(row)
     yes, no = labels(row["id"])
     options = [
         {"label": yes, "description": "approve exactly this command, once"},
@@ -642,7 +619,7 @@ def attest(
             f"no answer to {ask_id} in the transcripts under {', '.join(cfg.approvals.transcript_dirs)}"
             f": put `ddflow approvals ask {ask_id}` to the person with AskUserQuestion first"
         )
-    if _not_an_answer(row, hit.answer):
+    if Q.not_an_answer(row, hit.answer):
         return False, WAITING + (
             f"the person picked {hit.answer!r}, which answers nothing: {ask_id} stays open; put "
             f"`ddflow approvals ask {ask_id}` to them again when they are ready to type it"

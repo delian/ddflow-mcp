@@ -18,6 +18,7 @@ from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services.approvals import harness as H
+from ddflow.services.approvals import question as Q
 from ddflow.services.ask import engine as E
 
 
@@ -71,7 +72,7 @@ def test_a_free_text_question_payload_is_one_a_question_tool_accepts(repo):
     qid = _question(repo)
     (q,) = H.payload(_row(repo, qid), Config())["questions"]
     assert "pick red or blue?" in q["question"] and qid in q["question"]
-    assert [o["label"] for o in q["options"]] == [label for label, _ in H.NO_CHOICES]
+    assert [o["label"] for o in q["options"]] == [label for label, _ in Q.NO_CHOICES]
     assert len(q["header"]) <= 12
 
 

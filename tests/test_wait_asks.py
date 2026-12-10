@@ -122,6 +122,8 @@ def test_an_approval_is_watched_like_a_question(project):
     assert (row["id"], row["kind"]) == (asked.id, "approval")
 
 
-@pytest.mark.parametrize("bad", [{"asks": "theirs"}, {"item": "ONE"}, {"token": "nonsense", "asks": "mine"}])
+@pytest.mark.parametrize(
+    "bad", [{"asks": "theirs"}, {"item": "ONE"}, {"token": "nonsense", "asks": "mine"}]
+)
 def test_a_watch_that_cannot_be_is_refused(project, bad):
     assert _watch(project, **{"asks": "mine", **bad}).exit == O.FAIL

@@ -12,7 +12,7 @@ like an approval, so every view that lists asks shows it. Only a person can answ
    ddflow approvals question "Which port should the service use?" --option 80 --option 8080
    ```
 
-   MCP: `ddflow_session action=question text=... options=[...]`. Without options the operator answers
+   MCP: `ddflow_session action=ask text=... options=[...]`. Without options the operator answers
    in free text; with options there are two to four. `--item` defaults to the one item the lane holds.
    Asking the same again returns the same id. `--key` makes that hold after the answer was delivered.
 2. Wait: `ddflow wait --approval ID --timeout 300` (MCP: `ddflow_wait approval=ID`). Exit 0 prints

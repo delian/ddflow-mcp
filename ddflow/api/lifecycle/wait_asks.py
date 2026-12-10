@@ -48,7 +48,7 @@ def _next(repo: Path, row: dict[str, Any], kind: str) -> str:
     return f"`ddflow approvals ask {row['id']}`, then `ddflow approvals attest {row['id']}`"
 
 
-def open_asks(repo: Path, st, cfg, me: str, which: str, now: float) -> list[dict[str, Any]]:
+def _open_asks(repo: Path, st, cfg, me: str, which: str, now: float) -> list[dict[str, Any]]:
     """The asks that need ``me``, oldest first: those of the lanes it started (``mine``; a lane
     whose owner cannot be read is shown rather than lost), or of every agent (``all``)."""
     holders = {lz.holder for lz in st.active_leases(now, cfg.lease.grace_s).values()}
@@ -76,11 +76,16 @@ def _line(r: dict[str, Any]) -> str:
     return f"{r['id']}  {what} by {r['lane']} ({r['subject']}): {r['next']}"
 
 
-def wait_asks(  # noqa: PLR0913 -- the facets `wait` forwards
+def wants_asks(asks: str, token: str) -> bool:
+    """Whether a wait is this watch: asked for by name, or by the token of an earlier one."""
+    return bool(asks or (token and "asks" in (WK.decode_wait(token) or {})))
+
+
+def wait_asks(
     repo: Path,
     which: str,
     *,
-    others: bool,
+    others: tuple[Any, ...],
     token: str,
     timeout_s: float | None,
     poll_s: float | None,
@@ -98,7 +103,7 @@ def wait_asks(  # noqa: PLR0913 -- the facets `wait` forwards
         bad = "that is not a wait token"
     elif which not in CHOICES:
         bad = f"asks is one of {', '.join(CHOICES)}, not {which!r}"
-    elif others:
+    elif any(others):
         bad = "asks is what to wait on instead of an item, phase, globs, lease, approval or job"
     elif _bounded(timeout_s, max_s)[0] < 0 or poll <= 0:
         bad = "timeout and max-s must be >= 0 and poll > 0 seconds"
@@ -109,7 +114,7 @@ def wait_asks(  # noqa: PLR0913 -- the facets `wait` forwards
     me, seen = log.agent_id, set(carried.get("seen", []))
 
     def look(st) -> tuple[list[dict[str, Any]], str]:
-        rows = open_asks(repo, st, cfg, me, which, CLOCK.wall())
+        rows = _open_asks(repo, st, cfg, me, which, CLOCK.wall())
         marks = [r["mark"] for r in rows]  # closed asks leave the token, so it stays small
         return [r for r in rows if r["mark"] not in seen], WK.encode_wait(
             {"asks": which, "seen": marks}

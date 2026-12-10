@@ -84,7 +84,7 @@ def test_a_settings_hook_is_sent_the_denied_tools(tmp_path):
 
     (tmp_path / ".ddflow").mkdir()
     home = tmp_path / "home"
-    strength = LH.Strength(harness="claude", door="settings")
+    strength = LH.Strength("claude", "prevent", "settings-arg", "documented", "")
     plan = LH._plan(strength, home, tmp_path, "lane-x", tmp_path / "wt")
     (text,) = plan.files.values()
     matcher = json.loads(text)["hooks"]["PreToolUse"][0]["matcher"]
