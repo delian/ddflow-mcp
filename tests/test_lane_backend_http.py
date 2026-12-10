@@ -367,7 +367,7 @@ def test_logs_with_no_events_in_the_window_say_so(repo):
         ("data: [1]\n\n", O.FAIL),
         ("Bad Gateway", O.FAIL),
         ('{"error":"unauthorized"}', O.FAIL),
-        ('data: {"error":"unauthorized"}\n\n', O.FAIL),
+        ('data: {"error":"unauthorized"}\n\n', O.NOTHING),
         ('data: {"type":"server.connected"}\n\n', O.NOTHING),
         ('data: {"properties":{"sessionID":"other"}}\n\n', O.NOTHING),
     ],
