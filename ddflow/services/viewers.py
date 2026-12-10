@@ -14,7 +14,7 @@ goes through the same redaction the export documents use. `owner` is an agent id
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -23,7 +23,7 @@ from ..core import clock
 from ..core import limits as L
 from ..core import progress as PR
 from ..core.model import Bug, Item, Lesson, ResearchNote, Session, State
-from ..core.schedule import inherited_deps, plan
+from ..core.schedule import inherited_deps, plan, plan_context
 from .export.query import ExportError, _cutoff
 from .export.safe import redact_text
 
@@ -316,37 +316,29 @@ def list_view(  # noqa: PLR0913 -- one reader carries every viewer filter
 
 
 def phase_view_tally(
-    st: State, cfg: Config, *, agent: str = "", now: float | None = None
+    st: State, cfg: Config, phases: Iterable[str], *, now: float, agent: str = ""
 ) -> tuple[dict[str, int], dict[str, int]]:
-    """Per-phase ready and blocked task counts from one whole-queue planner read.
+    """Ready and blocked task counts of each of ``phases``, one planner read per phase.
+
+    Each phase is planned the way ``ddflow next --phase P`` plans it (``plan(phase=P)``), so
+    the number shown IS what that command offers: a glob conflict with a task of ANOTHER
+    phase never hides ready work (operator decision 2026-12-10, replacing the whole-queue
+    read of research Rb97447414c).
 
     Ready includes ``capped``: a dependency-clean task remains ready when an offer cap
     trims it. The cap is an offer policy, not a phase property, so its configurable limit
     must not make ready work disappear from a stable progress view (Bdcce70d036). A cap-held
     item also appears in ``Plan.blocked`` and is excluded from the blocked count here.
 
-    ``overlapped`` is different: it conflicts with an item in the planner's independent
-    offer, so it stays in this view's blocked count rather than being presented as ready
-    work (unlike a merely cap-held item). This is the accepted ready/blocked view, not a
-    verbatim copy of ``Plan.summary``'s diagnostic buckets.
+    ``overlapped`` conflicts with an item of the SAME phase's independent offer, so it stays
+    in the blocked count rather than being presented as ready work.
     """
-    p = plan(st, cfg, kind="task", now=now, agent=agent)
     ready: dict[str, int] = {}
     blocked: dict[str, int] = {}
-    for it in p.ready:
-        if ph := _phase_of(st, it):
-            ready[ph] = ready.get(ph, 0) + 1
-    capped = set(p.capped)
-    for cid in capped:
-        it = st.items.get(cid)
-        ph = _phase_of(st, it) if it is not None else ""
-        if ph:
-            ready[ph] = ready.get(ph, 0) + 1
-    for b in p.blocked:
-        if b.item in capped:
-            continue
-        it = st.items.get(b.item)
-        ph = _phase_of(st, it) if it is not None else ""
-        if ph:
-            blocked[ph] = blocked.get(ph, 0) + 1
+    ctx = plan_context(st, cfg, now=now, agent=agent)  # built once, shared by every phase
+    for ph in dict.fromkeys(phases):
+        p = plan(st, cfg, kind="task", phase=ph, now=now, agent=agent, ctx=ctx)
+        capped = set(p.capped)
+        ready[ph] = len(p.ready) + len(capped)
+        blocked[ph] = sum(1 for b in p.blocked if b.item not in capped)
     return ready, blocked

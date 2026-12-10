@@ -253,6 +253,11 @@ def _plan_context(state: State, cfg: Config, agent: str, now: float, p: Plan) ->
     return PlanCtx(state, cfg, agent, now, live, {n for c in p.cycles for n in c}, p.cycles, bugs)
 
 
+def plan_context(state: State, cfg: Config, *, now: float, agent: str = "") -> PlanCtx:
+    """The cycle/lease/readiness context ``plan(ctx=...)`` reuses across many phases."""
+    return _plan_context(state, cfg, agent, now, Plan())
+
+
 def blocking_dependencies(
     state: State,
     cfg: Config,
@@ -272,7 +277,7 @@ def blocking_dependencies(
     return {phase: _blocking_dependency_items(state, cfg, phase, ctx) for phase in phases}
 
 
-def plan(
+def plan(  # noqa: PLR0913 -- each keyword is one planner facet; `ctx` reuses a shared context
     state: State,
     cfg: Config,
     *,
@@ -284,8 +289,13 @@ def plan(
     parallel: FC.Decision | None = None,
     with_deps: bool = False,
     tags: Sequence[str] = (),
+    ctx: PlanCtx | None = None,
 ) -> Plan:
     """Compute the ready set.
+
+    ``ctx`` is a context a caller built once with ``plan_context`` and reuses across phases
+    (``phase_view_tally``); it also leaves out the finished-phase audit, which a caller that
+    asks for many phases reads once itself.
 
     ``tags`` keeps only the candidates carrying EVERY one of them (NV-next-tag-filter); the
     caps are still counted across the whole queue.
@@ -302,6 +312,7 @@ def plan(
     """
     now = time.time() if now is None else now
     p = Plan()
+    shared_ctx = ctx is not None
 
     if kind == "task":
         # `state.tasks(phase)` walks DESCENDANTS, so sub-tasks nested below a task are
@@ -316,7 +327,10 @@ def plan(
             if i.kind == kind and not i.removed and (not phase or phase in (i.parent, i.id))
         ]
     candidates = with_tags(candidates, tags)
-    ctx = _plan_context(state, cfg, agent, now, p)
+    if ctx is None:
+        ctx = _plan_context(state, cfg, agent, now, p)
+    else:
+        p.cycles = ctx.cycles
     live = ctx.live
     _classify(state, cfg, ctx, candidates, p)
     if with_deps and phase:
@@ -365,10 +379,16 @@ def plan(
         line = parallel_line(cfg, parallel, limit, in_flight, len(p.ready), p.capped)
         p.parallel_line = "; ".join(filter(None, [line, p.reserved_note]))
     # Asked of `unpickable`, the one rule `doctor` reports by; offered, never acted on.
-    p.finished = [
-        u.item
-        for u in unpickable(state, cfg)
-        if u.kind == "finished_phase"
-        and (not phase or u.item == phase or any(a.id == phase for a in state.ancestors(u.item)))
-    ]
+    p.finished = (
+        []
+        if shared_ctx
+        else [
+            u.item
+            for u in unpickable(state, cfg)
+            if u.kind == "finished_phase"
+            and (
+                not phase or u.item == phase or any(a.id == phase for a in state.ancestors(u.item))
+            )
+        ]
+    )
     return p

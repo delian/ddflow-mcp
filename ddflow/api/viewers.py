@@ -109,10 +109,11 @@ def phase_progress(st: Any, phase_id: str) -> tuple[int, int]:
 
 
 def annotate_phase_rows(
-    st: Any, cfg: Any, rows: list[dict[str, Any]], *, agent: str = ""
+    st: Any, cfg: Any, rows: list[dict[str, Any]], *, agent: str = "", now: float | None = None
 ) -> list[dict[str, Any]]:
     """Add done/ready/total using one planner read in the caller's agent context."""
-    ready, _blocked = V.phase_view_tally(st, cfg, agent=agent)
+    at = CLOCK.DEFAULT.wall() if now is None else now
+    ready, _blocked = V.phase_view_tally(st, cfg, [r["id"] for r in rows], now=at, agent=agent)
     for row in rows:
         row["done"], row["total"] = phase_progress(st, row["id"])
         row["ready"] = ready.get(row["id"], 0)
@@ -155,7 +156,7 @@ def phase_status(
         return O.nothing("view.phase_status", "No phases.", phases=[], total=0)
     me = log.agent_id
     at = CLOCK.DEFAULT.wall() if now is None else now
-    ready, blocked = V.phase_view_tally(st, cfg, agent=me, now=at)
+    ready, blocked = V.phase_view_tally(st, cfg, [ph.id for ph in phases], now=at, agent=me)
     upstream = blocking_dependencies(st, cfg, [ph.id for ph in phases], agent=me, now=at)
     rows: list[dict[str, Any]] = []
     for ph in phases:

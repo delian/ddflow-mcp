@@ -370,7 +370,7 @@ def test_ready_count_uses_the_callers_agent_on_cli_and_mcp(repo: Path):
     assert listed["ready"] == status["ready"] == mcp["ready"] == 1
 
 
-def test_phase_list_uses_one_shared_planner_projection(repo: Path, monkeypatch):
+def test_phase_list_plans_each_listed_phase_once(repo: Path, monkeypatch):
     from ddflow.api import view_read
     from ddflow.services import viewers as V
 
@@ -390,4 +390,19 @@ def test_phase_list_uses_one_shared_planner_projection(repo: Path, monkeypatch):
     monkeypatch.setattr(V, "plan", counted)
     out = view_read(repo, "phase")
     assert out.exit == OK
-    assert calls == 1
+    assert calls == 2  # one `next --phase` style plan per listed phase, no more
+
+
+def test_phase_ready_agrees_with_next_phase_across_phases(repo: Path):
+    """Operator decision 2026-12-10: a glob conflict with ANOTHER phase's task does not hide
+    ready work; each phase reads as `ddflow next --phase P` plans it."""
+    run_cli(repo, "init")
+    _phase(repo, "P1", "one")
+    _phase(repo, "P2", "two")
+    _task(repo, "A", "P1", "alpha thing", "shared/*")
+    _task(repo, "B", "P2", "omega widget", "shared/*")
+
+    rows = _phase_rows(repo)
+    for pid in ("P1", "P2"):
+        offered = _json(*run_cli(repo, "next", "--phase", pid, "--json"))["ready"]
+        assert rows[pid]["ready"] == len(offered) == 1, (pid, rows[pid], offered)
