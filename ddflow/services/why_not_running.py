@@ -21,12 +21,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+import ddflow.services.lanes.ended as LE
+
 from ..config import Config
 from ..core.events import Event
 from ..core.records.gates import BLOCKED
 from ..core.schedule import plan_blocker
 from . import pause_note as PN
-from .lanes.ended import ends_by_lane_item, move_for
 
 _SHA = 12
 
@@ -90,15 +91,16 @@ def _released(events, item) -> dict[str, Any] | None:
 
 def _stranded(events, item) -> dict[str, Any] | None:
     """A lane's run ended with the item still open (`lane.ended`, any class but a clean ok)."""
+
     best: tuple[str, str, dict[str, Any]] | None = None
-    for lane, items in ends_by_lane_item(events).items():
+    for lane, items in LE.ends_by_lane_item(events).items():
         got = items.get(item)
         if got and (best is None or got[0] >= best[0]):
             best = (got[0], lane, got[1])
     if best is None or best[2].get("class") in ("ok", None):
         return None
     ts, lane, data = best
-    sentence, _cmd = move_for(str(data["class"]), lane, str(data.get("reset") or ""))
+    sentence, _cmd = LE.move_for(str(data["class"]), lane, str(data.get("reset") or ""))
     ended = next(
         (e for e in events if e.kind == "lane.ended" and e.ts == ts and e.data == data), None
     )
