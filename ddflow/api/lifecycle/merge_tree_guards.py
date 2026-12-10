@@ -105,14 +105,16 @@ def _same_tree(repo: Path, one: str, other: str) -> bool:
 
 def _judged(cfg, rec, checks: list[TG.Check]) -> str:
     """The tree on which the recorded outcome ``rec`` shows every one of ``checks`` passed, or
-    "". The whole suite holds the guards unless the project wrote its own ci command."""
+    "". The whole suite holds the guard tests and the lint hooks, but no command of the project's
+    own (`[ci].command` in its place, `[ci].tree_guards_command` beside it)."""
     evidence = (rec.evidence or {}) if rec is not None else {}
     scope = LB.value(evidence, "ci_scope")
     run = LB.value(evidence, "ci_run")
     if not isinstance(scope, dict) or not isinstance(run, dict):
         return ""
     if scope.get("scope") == "full":
-        whole = rec.outcome == PASSED and not cfg.ci.command.strip()
+        own = cfg.ci.tree_guards_command.strip() not in ("", TG.AUTO)
+        whole = rec.outcome == PASSED and not cfg.ci.command.strip() and not own
         return str(run.get("tree") or "") if whole else ""
     ran, tier = scope.get("ran") or {}, scope.get("tree_guards") or {}
     same_set = tier.get("files") == sum(len(c.files) for c in checks)

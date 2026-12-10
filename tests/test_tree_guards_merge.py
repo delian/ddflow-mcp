@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import run_cli
@@ -18,6 +19,7 @@ from ddflow import api
 from ddflow.api.lifecycle import merge_tree_guards as MTG
 from ddflow.config import Config
 from ddflow.infra.log import EventLog
+from ddflow.services.ci import tree_guards as TG
 from ddflow.services.cmdrunner import TIMEOUT, CommandRun, CommandRunner
 
 
@@ -217,3 +219,19 @@ def test_a_project_that_declares_no_tier_pays_no_scratch_tree(project, monkeypat
     monkeypatch.setattr(MTG, "merge_tree", lambda *a, **k: pytest.fail("a tree was made"))
     out, _said, _before = _merge(project)
     assert out.exit == 0 and _record(project) == {}, out.reason
+
+
+def _full_pass(tree: str) -> SimpleNamespace:
+    evidence = {"ci_scope": {"scope": "full"}, "ci_run": {"tree": tree}}
+    return SimpleNamespace(outcome="passed", evidence=evidence)
+
+
+def test_a_whole_suite_pass_covers_the_tier_only_when_it_held_every_check():
+    """The suite holds the guard tests and the lint hooks; a command of the project's own is in
+    neither, so a full run says nothing of it."""
+    cfg, checks = Config(), [TG.Check(TG.COMMAND, "the command", "make guards")]
+    assert MTG._judged(cfg, _full_pass("t1"), checks) == "t1"
+    cfg.ci.tree_guards_command = "make guards"
+    assert MTG._judged(cfg, _full_pass("t1"), checks) == ""
+    cfg.ci.tree_guards_command, cfg.ci.command = "auto", "make test"
+    assert MTG._judged(cfg, _full_pass("t1"), checks) == ""
