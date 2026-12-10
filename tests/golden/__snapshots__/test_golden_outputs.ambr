@@ -1331,7 +1331,7 @@
           Recorded in the gate evidence as `always` (count, files) and `always_s` (the
           seconds they cost); an empty closure still runs the whole suite (which holds
           them). Empty list: only the selection (and any `ALWAYS = True` file) runs.
-      ci.tree_guards = ['tests/test_arch_*.py', 'tests/test_architecture_guards.py', 'tests/test_config_layout.py', 'tests/test_event_upcasters.py', 'tests/test_evidence_reader_parity.py', 'tests/test_file_size_ratchet.py', 'tests/test_module_splits.py', 'tests/test_no_agent_literals.py', 'tests/test_numeric_knob_ratchet.py', 'tests/test_parity_gate.py', 'tests/test_ports_contract.py', 'tests/test_repo_is_generic.py']   [default]
+      ci.tree_guards = ['auto']   [default]
           Globs of the test files whose input is the WHOLE tree: no import closure
           selects them and they are held to neither `guard_test_max_s` nor
           `guard_budget_s`. Every selected `ddflow ci run` runs them on the merged
