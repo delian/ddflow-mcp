@@ -199,7 +199,10 @@ def unproven(row: dict[str, Any], cfg: Config) -> str:
     """Why an answered row cannot be shown to be a person's answer, or ""."""
     if not row["human"] or row["source"] not in E.ANSWER_SOURCES:
         return f"the answer to {row['id']} is not recorded as a person's"
-    if E.verified_level(row, cfg) < row["level"]:
+    check = E.LEVEL_VERIFIERS.get(
+        row["via"]
+    )  # a channel that can prove its answer must, at any level
+    if (check is not None and not check(row, cfg)) or E.verified_level(row, cfg) < row["level"]:
         return (
             f"the answer to {row['id']} claims the {row['via']} channel, and its record there "
             "no longer proves it: ask again"

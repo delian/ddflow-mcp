@@ -97,7 +97,7 @@ def approvals_answer(repo: Path, ask_id: str, *, text: str = "", agent: str = ""
         "approvals.answer",
         id=ask_id,
         outcome=outcome,
-        text=f"{ask_id} {outcome} by {actor.id}\n{AQ.answered(repo, cfg, row)}",
+        text=f"{ask_id} answered by {actor.id}\n{AQ.answered(repo, cfg, row)}",
     )
 
 

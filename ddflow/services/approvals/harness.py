@@ -673,7 +673,8 @@ def attest(
                 tail = f" (approved, but the standing window could not be enabled: {res.error})"
             else:
                 tail = f"; enabled the standing window for {WINDOW_CHOICE_HOURS}h (generic policy rules on)"
-    return True, f"{ask_id} {outcome} by the person who answered in {hit.file} ({hit.at}){tail}"
+    said = E.ANSWERED_WORD if row["type"] == E.QUESTION else outcome  # an option is lane text
+    return True, f"{ask_id} {said} by the person who answered in {hit.file} ({hit.at}){tail}"
 
 
 def attest_pending(
