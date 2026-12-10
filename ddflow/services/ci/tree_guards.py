@@ -166,6 +166,11 @@ def _tests_check(cfg: Config, tree: Path, suite: str) -> Check | None:
 NO_RUN = ("--collect-only", "--co")
 
 
+def every_test(cfg: Config, command: str, tree: Path) -> tuple[str, str]:
+    """`_runs_every_guard` for a caller with a test command of its own (the base's comparison)."""
+    return _runs_every_guard(cfg, command, tree)
+
+
 def _runs_every_guard(cfg: Config, command: str, tree: Path) -> tuple[str, str]:
     """``(command, problem)``: ``command`` made to run every guard it names. A fail-fast is lifted
     through the runner (a guard red on main would hide the rest); one it cannot lift, or a command

@@ -259,7 +259,10 @@ def plan(cfg: Config, tree: Path, base: str, *, requested: str, tier=None, tree_
         # nothing: then they all run after the suite
         # pre-commit skips the hooks the environment's SKIP names: then the suite may hold no lint
         skips = ENV.get("SKIP", "").strip()
-        if held and not cfg.ci.command.strip() and not skips and not any(c.problem for c in held):
+        # only a whole suite asked for runs its hooks over every file; one a selection escalated
+        # to still runs them over the diff (`runner._default_on_the_diff`)
+        whole = requested == "full" and not cfg.ci.command.strip() and not skips
+        if held and whole and not any(c.problem for c in held):
             scope.holds = digest(held)
             tree_checks = [c for c in tree_checks if not c.held]
     return _with_tree_checks(scope, tree_checks, tests_entry(tree), tree)

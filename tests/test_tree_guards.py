@@ -350,6 +350,18 @@ def test_a_whole_suite_run_records_which_guards_it_held(project):
     assert "holds" not in _ci(project, command="true").scope
 
 
+def test_a_selection_escalated_to_the_whole_suite_holds_no_lint(project, monkeypatch):
+    """Escalated from a selected run, the pre-push hooks still see only the diff, not every file."""
+    _branch(project, {"pkg/mod.py": "A = 2\n"})
+    monkeypatch.setattr(CS, "changed_files", lambda tree, base: ["pyproject.toml"])
+    cfg = Config()
+    cfg.ci.full_suite_interval_s = 0  # no deferral: the selection escalates to the whole suite
+    checks = TG.checks(cfg, project, CS.tests_entry(project))
+    plan = CS.plan(cfg, project, "main", requested="selected", tree_checks=checks)
+    assert plan.scope == "full" and "holds" not in plan.evidence()
+    assert [c.id for c in plan.tree_checks] == ["tree-command", "tree-tests"]
+
+
 def test_under_an_explicit_ci_command_the_guard_tests_run_after_it(project):
     """That command may be anything, so it holds no guard: they run after it, and fail the run."""
     _branch(project, BAD["size"][0])

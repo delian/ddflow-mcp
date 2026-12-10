@@ -212,7 +212,7 @@ def test_a_suite_that_stops_at_its_first_failure_hides_nothing(project):  # noqa
     _write(project, {".pre-commit-config.yaml": hooks.replace("tests/ -q", "tests/ -x -q")})
     _claimed(project, "refuse", BAD["size"][0])
     out, _said, _before = _merge(project)
-    assert out.exit == 3 and "first failure" in out.reason, out.reason
+    assert out.exit == 3 and SIZE in out.reason and "already" not in out.reason, out.reason
 
 
 def test_a_project_that_declares_no_tier_pays_no_scratch_tree(project, monkeypatch):  # noqa: F811
@@ -311,3 +311,13 @@ def test_merge_narrows_the_guards_from_the_same_command_ci_does(project, monkeyp
     cfg.ci.command = "pytest tests/ -q"
     monkeypatch.setattr(MTG.CS, "tests_entry", lambda tree: "")
     assert MTG._suite(project, cfg, project) == "pytest tests/ -q"
+
+
+def test_behind_a_fail_fast_suite_a_failure_main_has_too_still_lands(project):  # noqa: F811
+    """The guards run with the fail-fast lifted, so the whole list is known and is compared."""
+    _write(project, {"pkg/main_big.py": "# long\n" * 80})
+    hooks = (project / ".pre-commit-config.yaml").read_text()
+    _write(project, {".pre-commit-config.yaml": hooks.replace("tests/ -q", "tests/ -x -q")})
+    _claimed(project, "refuse", {"pkg/mod.py": "A = 2\n"})
+    out, said, _before = _merge(project)
+    assert out.exit == 0 and "already" in said, out.reason

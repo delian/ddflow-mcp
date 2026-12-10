@@ -145,11 +145,12 @@ def _tests_failed(run: _Run, check: TG.Check, tree: Path, suite: str, output: st
     there or fails differently is the landing's own."""
     ev = failure_evidence(output, run.cfg)
     ids = list(ev.get("failed_tests") or [])
-    if fail_fast(suite, cfg=run.cfg, root=tree):
+    # the guards ran with the suite's fail-fast lifted, and the base is asked the same way
+    suite, why = TG.every_test(run.cfg, suite, tree)
+    if why or fail_fast(check.command, cfg=run.cfg, root=tree):
         found.note(
             FAILED,
-            f"{check.id}: {_some(ids)}; the test command stops at its first failure, so what "
-            "else fails is unknown",
+            f"{check.id}: {_some(ids)}; {why or 'the guards stopped at their first failure'}, so what else fails is unknown",
         )
         return
     if not ids or ev.get("failed_tests_more"):
