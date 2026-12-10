@@ -120,12 +120,13 @@ def next_(
         "running": [i.id for i in p.running],
         "cycles": p.cycles,
         "interrupted": p.interrupted,
-        "why": _whys(st, cfg, log, [n.split(" ", 1)[0] for n in p.interrupted]),
         "critical_path": critical_path(st, phase, cfg),
         "finished_phases": p.finished,
         "filter": {"tag": list(tags), "phase": phase},
         "_render": {"plan": p, "own_sections": _own_sections(held, merged)},
     }
+    if why := _whys(st, cfg, log, [n.split(" ", 1)[0] for n in p.interrupted]):
+        data["why"] = why  # only when something is interrupted: the usual `next` is unchanged
     if contested := [LS.contest_row(st, cfg, i) for i in LS.contested_items(st)]:
         data["contested"] = contested
     if _actionable(p):
