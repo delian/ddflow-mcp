@@ -146,7 +146,7 @@ def _tests_check(cfg: Config, tree: Path, suite: str) -> Check | None:
     found = _matching(cfg, tree)
     if found is None:
         why = "git could not list the files of the tree, so its guards are unknown"
-        return Check(TESTS, "tree-guard tests", problem=why, tests=True, held=True)
+        return Check(TESTS, "tree-guard tests", problem=why, tests=True)
     guards = _named(found)
     if not guards:
         return None
@@ -155,50 +155,30 @@ def _tests_check(cfg: Config, tree: Path, suite: str) -> Check | None:
         f"the project's test command cannot be narrowed to {', '.join(guards[:3])}: run these "
         "guards from [ci].tree_guards_command and take them out of [ci].tree_guards"
     )
-    name, problem = f"tree-guard tests ({len(guards)} files)", "" if narrowed else why
-    if narrowed and any(w in NO_RUN for w in single_invocation(narrowed) or []):
-        problem = "the project's test command only collects (--collect-only): no guard would run"
-    held = _collected(suite, guards, tree) and not _filtered(cfg, suite, tree)
-    return Check(TESTS, name, narrowed, tuple(guards), problem, tests=True, held=held)
+    name = f"tree-guard tests ({len(guards)} files)"
+    command, problem = _runs_every_guard(cfg, narrowed, tree) if narrowed else ("", why)
+    # never held by a whole suite: its selection, fail-fast and test paths decide what it really
+    # ran, and its command line cannot prove one guard did, so the guards run as their own stage
+    return Check(TESTS, name, command, tuple(guards), problem, tests=True)
 
 
-def _collected(suite: str, guards: list[str], tree: Path) -> bool:
-    """Whether the whole ``suite`` runs every one of ``guards``: it names the paths it collects and
-    each guard is under one. A suite naming none (a runner's own config decides) is not known to."""
-    words = single_invocation(suite) or []
-    roots = [w.rstrip("/") for w in words if not w.startswith("-") and (Path(tree) / w).exists()]
-    roots = [r for r in roots if r not in ("", ".")] or (["."] if "." in words else [])
-    return bool(roots) and all(_under(g, roots) for g in guards)
-
-
-#: Options by which a test command runs fewer tests than its paths hold (a marker, a keyword, a
-#: deselected id): such a suite is not known to have run any one guard.
-SELECTORS = ("-k", "-m", "--deselect", "--collect-only", "--co")
 #: Options by which a test command runs no test at all.
 NO_RUN = ("--collect-only", "--co")
 
 
-def _filtered(cfg: Config, suite: str, tree: Path) -> bool:
-    """Whether ``suite`` may leave a test out of the paths it names: a selection option, or the
-    runner's own configuration hiding paths (`TestRunner.hides_paths`)."""
-    words = single_invocation(suite) or []
-    # `python -m pytest`: that -m names the module to run, not a marker
-    words = [
-        w for i, w in enumerate(words) if not (w == "-m" and words[i + 1 : i + 2] == ["pytest"])
-    ]
-    picked = any(_selects(w) for w in words)
-    runner = TRN.reader_for(suite, cfg, tree)
-    return picked or runner.hides_paths(suite, {}, Path(tree))
-
-
-def _selects(word: str) -> bool:
-    """A selection option in any spelling: `-k EXPR`, `-k=EXPR`, `-kEXPR`, `--deselect=ID`."""
-    short = word[:2] in ("-k", "-m") and not word.startswith("--")
-    return word in SELECTORS or word.startswith(tuple(f"{o}=" for o in SELECTORS)) or short
-
-
-def _under(path: str, roots: list[str]) -> bool:
-    return any(r in (".", path) or path.startswith(r + "/") for r in roots)
+def _runs_every_guard(cfg: Config, command: str, tree: Path) -> tuple[str, str]:
+    """``(command, problem)``: ``command`` made to run every guard it names. A fail-fast is lifted
+    through the runner (a guard red on main would hide the rest); one it cannot lift, or a command
+    that only collects, is a problem."""
+    if any(w in NO_RUN for w in single_invocation(command) or []):
+        return "", "the project's test command only collects (--collect-only): no guard would run"
+    runner = TRN.reader_for(command, cfg, tree)
+    if not runner.stops_early(command):
+        return command, ""
+    lifted = runner.lift_fail_fast(command, {})
+    if lifted is None:
+        return "", "the project's test command stops at its first failure and it cannot be lifted"
+    return lifted[0], ""
 
 
 def digest(checks: list[Check]) -> str:

@@ -84,9 +84,12 @@ tree_guards = []
 tree_guards_command = "go vet ./... && go test ./internal/arch"
 ```
 
-A whole-suite ci run (`--full`, `tests_scope = "full"`) holds the guard tests and the lint hooks
-itself and runs only a guard command of the project's own after it. An explicit `[ci].command` may be
-anything, so it holds none of them: they all run after it.
+A whole-suite ci run (`--full`, `tests_scope = "full"`) runs the lint hooks over every file itself,
+so only the guard tests and a guard command of the project's own run after it. The guard tests always
+run as their own stage: a suite's selection, fail-fast and test paths decide what it really ran, and
+its command line cannot prove a guard did. An explicit `[ci].command` may be anything, so everything
+runs after it. A fail-fast in the test command is lifted for the guards; one that cannot be lifted,
+or a command that only collects, makes the guard check unavailable.
 
 A check that cannot run, times out or runs no test makes the ci run `unavailable`, never passed.
 The evidence counts them as `tree_guards` (the checks, files and tests), outside `guard_budget_s`.

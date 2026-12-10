@@ -340,7 +340,9 @@ def test_a_command_of_the_projects_own_runs_in_a_whole_suite_run_too(project, ok
 
 def test_a_whole_suite_run_records_which_guards_it_held(project):
     _branch(project, {"pkg/mod.py": "A = 2\n"})
-    held = TG.digest(TG.checks(Config(), project, CS.tests_entry(project)))
+    checks = TG.checks(Config(), project, CS.tests_entry(project))
+    held = TG.digest([c for c in checks if c.held])
+    assert [c.id for c in checks if c.held] == ["tree-command"], "only the lint hooks are held"
     assert CS.plan(
         Config(), project, "main", requested="full",
         tree_checks=TG.checks(Config(), project, CS.tests_entry(project)),
@@ -421,25 +423,36 @@ def test_a_guard_run_that_crashed_after_a_known_failure_gave_no_answer(project):
     assert scope.unran == {"tree-tests"}
 
 
-def test_a_guard_the_suite_does_not_collect_is_not_held_by_it(project):
-    """`pytest tests/` never collects checks/test_arch.py: a whole suite holds only what it runs."""
-    _write(project, {"checks/test_arch.py": "def test_a():\n    pass\n"})
-    cfg = Config()
-    cfg.ci.tree_guards, cfg.ci.tree_guards_command = ["checks/test_*.py", SIZE], ""
-    (inside,) = TG.checks(cfg, project, "pytest tests/ -q")
-    assert not inside.held, "one guard is outside the suite's paths"
-    cfg.ci.tree_guards = [SIZE]
-    assert TG.checks(cfg, project, "pytest tests/ -q")[0].held
-    assert not TG.checks(cfg, project, "pytest -q")[0].held, "no path named: not known"
-    assert TG.checks(cfg, project, "python -m pytest tests/ -q")[0].held, "-m pytest: the launcher"
-    for filtered in (
-        "pytest tests/ -q -k 'not file_size'",
-        'pytest tests/ -m "not slow" -q',
-        "pytest tests/ --collect-only -q",
+@pytest.mark.parametrize(
+    "suite",
+    [
+        "pytest tests/ -q",
+        "python -m pytest tests/ -q",
+        "pytest tests/ -m pytest",
         "pytest tests/ -q -k'not test_no_file_is_over_the_cap'",
-        "pytest tests/ -q -mfast",
-    ):
-        assert not TG.checks(cfg, project, filtered)[0].held, f"{filtered} may deselect a guard"
+        "pytest tests/ -q --maxfail=1",
+    ],
+)
+def test_no_whole_suite_is_taken_to_have_run_the_guard_tests(project, suite):
+    """Selection, fail-fast and test paths decide what a suite really runs; its command line cannot
+    prove a guard ran, so the guard tests always run as their own stage."""
+    cfg = Config()
+    cfg.ci.tree_guards, cfg.ci.tree_guards_command = [SIZE], ""
+    assert not TG.checks(cfg, project, suite)[0].held
+
+
+def test_a_fail_fast_suite_is_lifted_for_the_guards(project):
+    """With -x a guard red on main would hide every guard after it."""
+    cfg = Config()
+    cfg.ci.tree_guards, cfg.ci.tree_guards_command = [SIZE, LITERALS], ""
+    (tests,) = TG.checks(cfg, project, "pytest tests/ -x -q")
+    assert tests.command.endswith("--maxfail=0") and not tests.problem, tests.command
+
+
+def test_a_collect_only_suite_runs_no_guard(project):
+    cfg = Config()
+    cfg.ci.tree_guards, cfg.ci.tree_guards_command = [SIZE], ""
+    assert "collect" in TG.checks(cfg, project, "pytest tests/ --collect-only -q")[0].problem
 
 
 def test_a_whole_suite_run_claims_no_guard_while_the_caller_skips_hooks(project, monkeypatch):
