@@ -68,13 +68,9 @@ def basic_auth(user: str, password: str) -> str:
 
 
 def _sse_noop(lines: list[str]) -> bool:
-    """Whether every significant line is a recognizable SSE field with no JSON payload."""
+    """Whether every significant line is a no-op field understood by this backend."""
     fields = [line for line in lines if line.strip() and not line.startswith(":")]
-    return all(
-        line in ("data", "event", "id", "retry")
-        or re.match(r"[A-Za-z][A-Za-z0-9_.-]*(?::|$)", line) is not None
-        for line in fields
-    )
+    return all(line.partition(":")[0] in ("data", "event", "id", "retry") for line in fields)
 
 
 def parse_sse(text: str) -> tuple[list[dict[str, Any]], int]:
@@ -86,7 +82,7 @@ def parse_sse(text: str) -> tuple[list[dict[str, Any]], int]:
         lines = frame.split("\n")
         data = "\n".join(line[5:].lstrip() for line in lines if line.startswith("data:"))
         if not data:
-            # Empty data and unknown/no-op fields are quiet; any other body is a broken stream.
+            # Empty data and known no-op fields are quiet; any other body is a broken stream.
             dropped += not _sse_noop(lines)
             continue
         try:
