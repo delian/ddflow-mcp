@@ -235,6 +235,31 @@ def test_unauthorised_and_unpaid_accounts_are_account_walls():
     assert classify_exhaustion("command exited 1: Authentication required") == (
         "authentication required"
     )
+    # the status shapes clients and CLIs print besides `HTTP 401` (critic, round 1)
+    assert classify_exhaustion("HTTP/2 401 Unauthorized") == "HTTP/2 401"
+    assert classify_exhaustion("command exited 1: Error code: 402 - balance") == "error code: 402"
+    assert classify_exhaustion("command exited 1: 401 Unauthorized") == "401 unauthorized"
     # a bare number in a diff or a size is not an account wall
     assert classify_exhaustion("line 401 of x.py") == ""
+    assert classify_exhaustion("402 files changed") == ""
     assert classify_exhaustion("TRUNCATED: the model consumed all 4020 tokens") == ""
+
+
+def test_a_review_body_that_talks_about_authentication_marks_nothing(monkeypatch):
+    """Only the reasons of unreviewed chunks are classified, never what a reviewer wrote."""
+    body = (
+        "FINDING HIGH x.py:1\nthe endpoint must answer HTTP 401 authentication required, "
+        "not 404\n\nSTATUS: FINDINGS 1"
+    )
+    _fake_race(monkeypatch, [lambda users: [(body, "")] * len(users)])
+    rev = Reviewer(name="r", base_url="http://127.0.0.1:9/v1", model="m", max_chunk_chars=300)
+    res = R.review(rev, _files(2), "i")
+    assert res.status == R.REVIEWED and res.degraded == "", (res.status, res.degraded)
+
+
+def test_chunks_lost_to_quota_count_as_unanswered_for_the_retry_share(monkeypatch):
+    quota = ("", "HTTP 429: rate limit exceeded")
+    calls = _fake_race(monkeypatch, [lambda users: [OK] * 2 + [TRUNC] * 4 + [quota] * 4])
+    rev = Reviewer(name="r", base_url="http://127.0.0.1:9/v1", model="m", max_chunk_chars=300)
+    R.review(rev, _files(10), "i", retry_min_answered=0.5)
+    assert calls == [10], f"2 of 10 answered is below 0.5: no retry, got {calls}"
