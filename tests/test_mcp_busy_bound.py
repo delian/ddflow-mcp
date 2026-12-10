@@ -376,7 +376,9 @@ def test_the_bound_is_for_the_call_not_for_each_wait(project):
             with pytest.raises(AppendLockTimeout) as e:
                 log.append("memory.recorded", "M", {"text": "x"}, lock_timeout_s=60)
             assert e.value.busy
-        assert time.monotonic() - t0 < CEILING_S
+        # eight fresh budgets would take 4.8 s; one shared budget is spent once (plus naming
+        # the holder each time, which the kernel answers at once for this holder)
+        assert time.monotonic() - t0 < 3.5
 
 
 def test_after_a_write_the_wait_is_the_log_own_and_never_called_busy(project):
