@@ -286,12 +286,18 @@ def test_a_busy_filing_keeps_a_bundle_an_older_bug_already_stored(project):
 def test_a_lock_that_cannot_be_probed_is_not_called_busy(project, monkeypatch):
     """The verb meets the same trouble and names it; `busy, retry` would hide it for ever."""
 
+    probes: list[object] = []
+
     def broken(*_a, **_kw):
+        probes.append(_a)
         raise PermissionError("no")
 
-    monkeypatch.setattr(LK.fsio, "file_lock", broken)
-    with bounded_wait(0.1):
-        assert busy_if_stuck(events_lock(project)) is None  # no busy raised
+    with _held(project):  # held, and its holder named: only the probe can say "not stuck"
+        monkeypatch.setattr(LK.fsio, "file_lock", broken)
+        with bounded_wait(0.5):
+            assert busy_if_stuck(events_lock(project)) is None  # no busy raised
+        monkeypatch.undo()
+    assert probes
 
 
 def test_a_family_call_is_bounded_as_its_member(project):
