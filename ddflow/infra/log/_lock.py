@@ -264,8 +264,17 @@ def busy_if_stuck(path: Path) -> None:
         note = holder(path)
         return (note.get("pid"), note.get("at")) if note else None
 
+    def taken() -> bool:
+        try:
+            with fsio.file_lock(path, 0, create=False):
+                return False
+        except fsio.LockTimeout:
+            return True
+        except OSError:  # cannot be probed: no proof that it is stuck, the verb says what is wrong
+            return False
+
     first = who_has_it()
-    while _still_locked(path) and who_has_it() == first:
+    while taken() and who_has_it() == first:
         if time.monotonic() - started >= bound.left:
             bound.spend(time.monotonic() - started)
             raise _busy_timeout(path, bound)

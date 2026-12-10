@@ -22,6 +22,7 @@ from conftest import run_cli
 from helpers import rpc_call
 
 from ddflow.infra.log import AppendLockTimeout, EventLog, _flock, bounded_wait, busy_if_stuck
+from ddflow.infra.log import _lock as LK
 from ddflow.surfaces import mcp_codeskew as CS
 from ddflow.surfaces.mcp import OFFLOADED, Server
 from ddflow.surfaces.mcp import _handlers as HND
@@ -218,6 +219,17 @@ def test_the_first_look_leaves_no_trace(tmp_path):
     with bounded_wait(1):
         busy_if_stuck(tmp_path / ".ddflow" / "events.lock")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_lock_that_cannot_be_probed_is_not_called_busy(project, monkeypatch):
+    """The verb meets the same trouble and names it; `busy, retry` would hide it for ever."""
+
+    def broken(*_a, **_kw):
+        raise PermissionError("no")
+
+    monkeypatch.setattr(LK.fsio, "file_lock", broken)
+    with bounded_wait(0.1):
+        busy_if_stuck(project / ".ddflow" / "events.lock")
 
 
 def test_a_family_call_is_bounded_as_its_member(project):
