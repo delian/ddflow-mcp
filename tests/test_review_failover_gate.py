@@ -269,6 +269,8 @@ def test_priority_default_chain_keeps_chain_order_end_to_end(repo, log, monkeypa
     git(repo, "commit", "-qm", "Change")
     monkeypatch.setenv("DDFLOW_REVIEW_PRIORITY_DEFAULT", '["slow"]')
     monkeypatch.setenv("DDFLOW_AGENT_FAMILY", "google")
+    # every reviewer runs, so the whole order shows (the round would stop after "other")
+    monkeypatch.setenv("DDFLOW_REVIEW_ENOUGH_REVIEWS", "0")
     monkeypatch.setattr(
         RV,
         "load_reviewers",
