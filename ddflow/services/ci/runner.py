@@ -25,6 +25,7 @@ from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
 from . import guards as GD
+from . import tree_guards as TG
 from .precommit import DEFAULT_COMMAND, PRE_PUSH_RUN, resolve_command, with_slow_tier
 from .runner_stages import (  # noqa: F401  (the names this module's callers and tests still read here)
     _STAGE_NAMES,
@@ -35,7 +36,6 @@ from .runner_stages import (  # noqa: F401  (the names this module's callers and
     _run_stages,
     _run_test_stages,
     _say_what_ran,
-    _selection_verdict,
     _with_workers,
     _worker_log,
     localize_hooks,
@@ -122,7 +122,14 @@ def _plan(cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_
     scope = None
     if for_item and not override:
         asked = "selected" if not full and cfg.ci.tests_scope == "selected" else "full"
-        scope = CS.plan(cfg, tree, base, requested=asked, tier=GD.tier(cfg, tree, repo=repo))
+        scope = CS.plan(
+            cfg,
+            tree,
+            base,
+            requested=asked,
+            tier=GD.tier(cfg, tree, repo=repo),
+            tree_checks=TG.checks(cfg, tree, CS.tests_entry(tree)),
+        )
         if scope.scope == "full":  # Selection itself escalated: it owns the slow tier too.
             cmd = with_slow_tier(tree, cfg, cmd)
     return cmd, scope
@@ -621,6 +628,12 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) 
             if label in scope.ok:
                 name = f"{label} tests ({count} files)"
                 checks.append(Check(name, scope.ok[label]))
+        unran = getattr(scope, "unran", set())
+        checks += [
+            Check(c.name, scope.ok[c.id])
+            for c in scope.tree_checks
+            if c.id in scope.ok and c.id not in unran
+        ]
     if p.code != 0 and not killed and not any(not c.ok for c in checks):
         checks.append(Check("command", False, f"exit {p.code}"))
     if not killed and p.code == 0 and _full_run_ran_no_test(cmd, scope, checks):

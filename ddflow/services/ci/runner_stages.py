@@ -12,13 +12,15 @@ from ...adapters.env import DEFAULT as ENV
 from ...adapters.proc import current_pid
 from ...config import Config
 from ...infra import fsio
+from .. import ci_scope as CS
 from .. import durations as DU
 from .. import suitelock as SL
 from .. import workers as WK
-from ..cmdrunner import CommandRunner, Declared
+from ..cmdrunner import CommandRun, CommandRunner, Declared
 from ..flakes import failed_tests
 from ..gateenv import child_env, own_setting_names
 from . import suite_scope as SUITE_SCOPE
+from . import tree_guards as TG
 from .owner_watchdog import watch_env
 from .precommit import PRE_COMMIT_CONFIG
 from .types import Result
@@ -230,59 +232,116 @@ def _run_test_stages(  # noqa: PLR0913, PLR0917
     env_extra=None,
     suite=None,
 ):
-    """Run the selected-then-always test stages after the hooks passed, and fold the verdict
-    into ``scope``. Extracted from `_run_stages` so the stage fan-out stays under the
-    complexity ratchet. ``hooks`` is the hook stage's ``(run, elapsed seconds)``."""
+    """Run the stages after the hooks passed (the selected tests, the always-run guards, then the
+    whole-tree checks) and fold the verdict into ``scope``. ``hooks`` is the hook stage's
+    ``(run, elapsed seconds)``. A stage that ran and failed does not stop the next one; a stage
+    whose process gave no answer (a timeout) does, and a check that could not be built
+    (``problem``) is only itself unavailable."""
     p, spent = hooks
     on_tick, tick_s = tick or (None, 0)
     before = p.output
-    stages = ((scope.command, "selected"), (scope.always_command, "always"))
-    todo = [(c, label) for c, label in stages if c]
-    red = None  # the selection, when it ran and failed: the guards still run after it
-    for at, (raw, label) in enumerate(todo):
-        cmd_ = _with_workers(raw, cfg, used, label, holding_suite=holding_suite)
-        before += f"\n$ {cmd_}\n"
-        left = max(min(budget, 60), budget - int(spent))  # what is left, 60 s at least
-        with nullcontext() if holding_suite else SL.test_activity():
-            p = CommandRunner().run(
-                Declared(cmd_, "the pre-commit `tests` hook"),
-                cwd=tree,
-                env={**stage_env(cfg), **(env_extra or {}), **watch_env(left), **DU.stage_env()},
-                timeout_s=left,
-                check_installed=True,  # a missing runner is unavailable, not a failed test
-                on_tick=on_tick,
-                tick_s=tick_s,
-                suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).next_unit(),
-            )
-        spent += p.elapsed_s
-        scope.ok[label] = p.ran and p.code == 0
+    todo = _stages(scope)
+    red = dark = None  # the first stage that failed, the first that gave no answer
+    failed, mute = 0, []  # stages that failed; those of them that did not say what failed
+    for at, stage in enumerate(todo):
+        if stage.problem:
+            p = CommandRun("unavailable", reason=f"{stage.name}: {stage.problem}")
+        else:
+            cmd_ = _with_workers(stage.command, cfg, used, stage.id, holding_suite=holding_suite)
+            before += f"\n$ {cmd_}\n"
+            left = max(min(budget, 60), budget - int(spent))  # what is left, 60 s at least
+            with nullcontext() if holding_suite else SL.test_activity():
+                p = CommandRunner().run(
+                    Declared(cmd_, stage.source),
+                    cwd=tree,
+                    env={
+                        **stage_env(cfg),
+                        **(env_extra or {}),
+                        **watch_env(left),
+                        **DU.stage_env(),
+                    },
+                    timeout_s=left,
+                    check_installed=True,  # a missing runner is unavailable, not a failed test
+                    on_tick=on_tick,
+                    tick_s=tick_s,
+                    suite_scope=(suite or SUITE_SCOPE.ScopePlan("off")).next_unit(),
+                )
+            spent += p.elapsed_s
+            p = _counted(stage, p, scope, cfg, tree)
+        scope.ok[stage.id] = p.ran and p.code == 0
         if not p.ran or _killed(p):  # killed by a signal: not a verdict (B512a5d7f35)
-            unran.add(label)
-        if label == "always":
-            scope.always_s = p.elapsed_s
-        if at == len(todo) - 1 or not p.ran:
+            unran.add(stage.id)
+        if stage.id != "selected":  # the guards' seconds, which say nothing of the selection
+            scope.always_s += p.elapsed_s
+        if not p.ran:
+            dark = dark or p
+        elif p.code != 0:
+            failed += 1
+            mute += [] if _finished(stage, p) else [stage.id]
+            red = red or p
+        if at == len(todo) - 1 or (not p.ran and not stage.problem):
             break
-        red = None if scope.ok[label] else p
         before += p.output
-    if red is not None:
-        p = _selection_verdict(red, p, unran)
+    if failed > 1:  # alone, a crash fails the run by itself; beside named failures it would hide
+        unran.update(mute)
     _say_what_ran(scope, unran)
-    return p, before, spent
+    return _verdict(red, dark, p), before, spent
 
 
-def _selection_verdict(red, guards, unran: set[str]):
-    """The run that decides a selection which failed before ``guards`` ran: the selection's own
-    exit, whatever the guards did (their pass must not read as the run's), with their output, the
-    part of the log not yet in the prefix.
+def _tree_checks(scope) -> list[TG.Check]:
+    """The whole-tree checks of ``scope`` ([] for a scope that plans none)."""
+    return list(getattr(scope, "tree_checks", ()))
 
-    `_guards_unran` reads a guard stage that ran red as one whose failures are among the failing
-    ids. That holds only for a run that went to its end and lists them; a timeout, a crash or a
-    collection error that interrupted the run gave no verdict on the guards it never reached.
-    "always" goes to ``unran`` then, so the selection alone cannot make the run baseline-red."""
-    finished = guards.code == 0 or (guards.code == TESTS_FAILED and failed_tests(guards.output))
-    if not guards.ran or not finished:
-        unran.add("always")
-    return replace(red, out=guards.output or guards.reason, err="")
+
+def _stages(scope) -> list[TG.Check]:
+    """The stages of ``scope`` that have something to run, in order."""
+    tests = (
+        TG.Check("selected", _STAGE_NAMES["selected"], scope.command, tests=True),
+        TG.Check("always", _STAGE_NAMES["always"], scope.always_command, tests=True),
+    )
+    return [s for s in (*tests, *_tree_checks(scope)) if s.command or s.problem]
+
+
+def _counted(stage: TG.Check, p, scope, cfg: Config, tree: Path):
+    """``p``, with the tests a tree guard stage ran noted on ``scope``; a clean exit over no test
+    at all becomes unavailable."""
+    if stage.id in _STAGE_NAMES or not p.ran:
+        return p
+    ran, nothing = TG.counted(stage, p.output, cfg, tree)
+    if ran is not None:
+        scope.tree_tests = (scope.tree_tests or 0) + ran
+    return replace(p, status="unavailable", reason=nothing) if nothing and p.code == 0 else p
+
+
+def _finished(stage: TG.Check, p) -> bool:
+    """Whether a failed stage gave its whole answer. Tests did when the runner ended normally and
+    lists them: a crash, a killed run or a collection error says nothing of the tests it never
+    reached. `gate_baseline` reads a stage that ran red as one whose failures are among the failing
+    ids, so a stage that lists none is marked as no verdict behind an earlier failure and cannot be
+    accepted as baseline-red. A command that is no test run answers with its exit."""
+    return not stage.tests or (p.code == TESTS_FAILED and bool(failed_tests(p.output)))
+
+
+def _verdict(red, dark, last):
+    """The run that decides: the first stage that failed, whatever the later ones did (their pass
+    must not read as the run's), with the last stage's output, the part of the log not yet in the
+    prefix; else the first that gave no answer, which is never a pass; else the last."""
+    if red is None:
+        return dark or last
+    return red if red is last else replace(red, out=last.output or last.reason, err="")
+
+
+def run_tree_checks(cfg: Config, tree: Path, checks: list[TG.Check], budget: int, tick=None):
+    """``(scope, output)`` of the whole-tree ``checks`` alone on ``tree``: the stages a selected ci
+    runs, for a caller that has a tree and no selection. ``scope.ok`` and ``scope.unran`` say how
+    each ended."""
+    scope = CS.Plan("selected", "the whole-tree checks", tree_checks=list(checks))
+    scope.unran = set()
+    start = (CommandRun("ran", code=0), 0.0)
+    p, before, _spent = _run_test_stages(
+        cfg, tree, scope, budget, _worker_log(scope), tick, start, scope.unran, False
+    )
+    return scope, before + (p.output or p.reason)
 
 
 _STAGE_NAMES = {
@@ -295,26 +354,19 @@ _STAGE_NAMES = {
 def _say_what_ran(scope, unran: set[str] = frozenset()) -> None:
     """Make the scope's ``why`` (the line the gate records) say what ran, not what was planned:
     a failed hook stage stops the test stages, failed guards end the run, and a selected scope
-    that ran no test must not read as 'selected N files'. The guards run after a selection that
-    failed, so what they said is told beside it."""
-    order = ("hooks", "selected", "always")
-    asked = [
-        "hooks",
-        *(
-            label
-            for label, cmd in (("selected", scope.command), ("always", scope.always_command))
-            if cmd
-        ),
-    ]
-    bad = next((st for st in order if st in scope.ok and not scope.ok[st]), "")
+    that ran no test must not read as 'selected N files'. The stages after one that failed still
+    run, so what they said is told beside it."""
+    names = {**_STAGE_NAMES, **{c.id: f"the {c.name}" for c in _tree_checks(scope)}}
+    asked = ["hooks", *(stage.id for stage in _stages(scope))]
+    bad = next((st for st in asked if st in scope.ok and not scope.ok[st]), "")
     if not bad:
         return
-    notrun = [_STAGE_NAMES[st] for st in asked if st not in scope.ok]
+    notrun = [names[st] for st in asked if st not in scope.ok]
     verb = "could not run" if bad in unran else "failed"
-    scope.why += f"; {_STAGE_NAMES[bad]} {verb}" + (
+    scope.why += f"; {names[bad]} {verb}" + (
         f", so {' and '.join(notrun)} did not run" if notrun else ""
     )
-    if bad == "selected" and "always" in scope.ok:
-        said = "passed" if scope.ok["always"] else "failed"
-        said = "gave no verdict" if "always" in unran else said
-        scope.why += f"; {_STAGE_NAMES['always']} {said}"
+    for later in asked[asked.index(bad) + 1 :]:
+        if later in scope.ok:
+            said = "passed" if scope.ok[later] else "failed"
+            scope.why += f"; {names[later]} {'gave no verdict' if later in unran else said}"

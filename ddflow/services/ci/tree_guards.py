@@ -1,0 +1,133 @@
+"""The tree-guards tier: the checks whose input is the WHOLE tree (MR-tree-guards-tier).
+
+A guard that scans the repository (a size cap, a layering rule, a descriptor table) imports
+nothing a change touches, so import-closure selection never picks it, and it is too slow for the
+per-test cap of the guard tier (`ci.guards`). Such a guard is declared as data instead and runs on
+the merged tree (the base plus the branch) in every selected ci and before a merge lands:
+
+* `[ci].tree_guards`: globs of test files, narrowed through the project's own test runner;
+* `[ci].tree_guards_command`: one command run as written, the whole of it for a stack whose runner
+  cannot be narrowed to files. ``auto`` is the project's own lint and format hooks over every file.
+
+`checks` is the one list both callers run, each entry a stage with its own outcome: a further
+whole-tree check (the suite-backed pins) is one more entry. An entry that cannot be built carries
+``problem`` and its outcome is unavailable. Nothing here starts a process.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from ...config import Config
+from ...core.globs import match as globs_match
+from ...infra import git as G
+from .. import testrunner as TRN
+from ..testselect import is_test_file, run_command
+from .precommit import pre_push_hook_ids
+
+#: The stage ids (`ci_scope` evidence ``ran``) of the two checks.
+COMMAND = "tree-command"
+TESTS = "tree-tests"
+#: `[ci].tree_guards_command` = this: the project's own lint and format hooks.
+AUTO = "auto"
+#: The pre-commit hook ids ``auto`` takes. A project without one of them gets no lint from it.
+LINT_HOOKS = ("ruff", "ruff-check", "ruff-format")
+
+
+@dataclass(frozen=True)
+class Check:
+    """One stage of the tier. ``command`` runs it; ``problem`` says why it cannot be run, which is
+    an unavailable outcome and never a skipped one."""
+
+    id: str
+    name: str
+    command: str = ""
+    files: tuple[str, ...] = ()
+    problem: str = ""
+    #: Whether a failure is a list of failing tests (what the base can be compared on).
+    tests: bool = False
+    #: The setting the command comes from, named when it cannot run.
+    source: str = "the pre-commit `tests` hook"
+
+
+def _tracked(tree: Path) -> list[str]:
+    """The tracked files of ``tree``; the files under `tests/` where git cannot list them."""
+    listed = G.run(tree, "ls-files", "-z")
+    if listed.ok:
+        return sorted(p for p in listed.out.split("\0") if p)
+    tests = Path(tree) / "tests"
+    return sorted(p.relative_to(tree).as_posix() for p in tests.rglob("*") if p.is_file())
+
+
+def _matching(cfg: Config, tree: Path) -> dict[str, list[str]]:
+    """glob -> the test files of ``tree`` it names."""
+    globs = list(cfg.ci.tree_guards)
+    if not globs:
+        return {}
+    tests = [p for p in _tracked(tree) if is_test_file(p)]
+    return {g: [p for p in tests if globs_match(p, g)] for g in globs}
+
+
+def files(cfg: Config, tree: Path) -> list[str]:
+    """The test files of ``tree`` that `[ci].tree_guards` names."""
+    return sorted({p for found in _matching(cfg, tree).values() for p in found})
+
+
+def unmatched(cfg: Config, tree: Path) -> list[str]:
+    """The declared globs that name no test file of ``tree`` (a guard renamed or never there)."""
+    return [g for g, found in _matching(cfg, tree).items() if not found]
+
+
+def command_of(cfg: Config, tree: Path) -> str:
+    """`[ci].tree_guards_command` as it runs in ``tree`` ("" for none)."""
+    said = cfg.ci.tree_guards_command.strip()
+    if said != AUTO:
+        return said
+    hooks = [h for h in pre_push_hook_ids(tree) if h in LINT_HOOKS]
+    return " && ".join(f"pre-commit run {h} --hook-stage pre-push --all-files" for h in hooks)
+
+
+def checks(cfg: Config, tree: Path, suite: str = "") -> list[Check]:
+    """The checks of the tier on ``tree``, [] when it declares none. ``suite`` is the project's
+    test command the guard files are narrowed from (default: the pre-commit `tests` hook's)."""
+    found: list[Check] = []
+    if command := command_of(cfg, tree):
+        found.append(
+            Check(COMMAND, "tree-guard command", command, source="[ci].tree_guards_command")
+        )
+    guards = files(cfg, tree)
+    if guards:
+        narrowed = run_command(suite, guards, tree, cfg) if suite else ""
+        why = (
+            f"the project's test command cannot be narrowed to {', '.join(guards[:3])}: run these "
+            "guards from [ci].tree_guards_command and take them out of [ci].tree_guards"
+        )
+        name = f"tree-guard tests ({len(guards)} files)"
+        found.append(
+            Check(TESTS, name, narrowed, tuple(guards), "" if narrowed else why, tests=True)
+        )
+    return found
+
+
+def counted(check: Check, output: str, cfg: Config, tree: Path) -> tuple[int | None, str]:
+    """``(tests that ran, why a clean exit is still no verdict)``: None when the runner reports no
+    count, and a run that executed no test verified nothing."""
+    if not check.tests:
+        return None, ""
+    runner = TRN.reader_for(check.command, cfg, tree)
+    if runner.ran_nothing(output):
+        return 0, f"{check.name}: no test ran, so nothing was checked"
+    counts = runner.counts(output)
+    ran = sum(counts.get(k, 0) for k in ("passed", "failed", "error", "xfailed", "xpassed"))
+    return (ran if counts else None), ""
+
+
+def listing(cfg: Config, tree: Path) -> list[str]:
+    """The tier's lines of `ddflow ci run --list-guards`."""
+    guards, command = files(cfg, tree), command_of(cfg, tree)
+    lines = [f"tree guards: {len(guards)} test file(s) on the merged tree, in every selected ci"]
+    lines += [f"  {p}" for p in guards]
+    lines.append(f"  command: {command or '(none)'}")
+    lines += [f"  matches no file: {g}" for g in unmatched(cfg, tree)]
+    return lines

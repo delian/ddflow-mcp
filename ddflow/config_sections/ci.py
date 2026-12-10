@@ -243,3 +243,24 @@ class CiConfig:
         ],
         doc="Test-file globs a selected `ddflow ci run` (see `tests_scope`) runs for EVERY item in addition to the tests its change reaches, plus any test file declaring `ALWAYS = True` at module level. They are the repo-wide guards and pins (the constants ratchet, the layering guard, golden snapshots, the setup-ops and loop transcripts, the README table pins, the tool budget, CLI/MCP parity: the ones that have broken main past a selection; measured about 30 s plus the loop transcript's one long test). Left out of the default for their cost, add them when they bite: `tests/test_architecture_guards.py` (18 s), `tests/test_compat*.py`, `tests/test_uc_surf_registry_rule_transcript.py` (37 s): their input is the whole code base, so no import closure can know a change affects them. Recorded in the gate evidence as `always` (count, files) and `always_s` (the seconds they cost); an empty closure still runs the whole suite (which holds them). Empty list: only the selection (and any `ALWAYS = True` file) runs.",
     )
+    tree_guards: list[str] = knob(
+        factory=lambda: [
+            "tests/test_arch_*.py",
+            "tests/test_architecture_guards.py",
+            "tests/test_config_layout.py",
+            "tests/test_event_upcasters.py",
+            "tests/test_evidence_reader_parity.py",
+            "tests/test_file_size_ratchet.py",
+            "tests/test_module_splits.py",
+            "tests/test_no_agent_literals.py",
+            "tests/test_numeric_knob_ratchet.py",
+            "tests/test_parity_gate.py",
+            "tests/test_ports_contract.py",
+            "tests/test_repo_is_generic.py",
+        ],
+        doc="Globs of the test files whose input is the WHOLE tree (architecture, file size, module splits, descriptor parity, ...): no import closure selects them and they are held to neither `guard_test_max_s` nor `guard_budget_s`. Every selected `ddflow ci run` runs them on the merged tree (the base plus the branch) as a stage of their own, and `[merge].tree_guards` runs them before a landing. They are narrowed through the project's test runner; a stack whose runner cannot be narrowed to files leaves this empty and names its guards in `tree_guards_command`. A check that cannot run makes the run unavailable, never passed. The ci gate evidence counts them as `tree_guards` (files, tests) and `ddflow ci run --list-guards` prints the set. Empty list: no guard tests.",
+    )
+    tree_guards_command: str = knob(
+        "auto",
+        doc="One command run on the whole merged tree beside the `tree_guards` tests, as written (e.g. `go vet ./... && go test ./internal/arch`). auto (default): the project's own lint and format hooks (pre-commit ids ruff, ruff-check, ruff-format that run at pre-push) over every file, so the version the project pins decides; nothing in a project without them. Its failure is not a test failure and is never accepted as baseline-red. Empty: no command.",
+    )

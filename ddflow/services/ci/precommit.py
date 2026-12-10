@@ -87,6 +87,23 @@ def tripwire_ids(tree: Path) -> list[str]:
     return found
 
 
+def pre_push_hook_ids(tree: Path) -> list[str]:
+    """The ids of every hook of the project's pre-commit config that runs at the pre-push stage,
+    in the config's order ([] without a readable config)."""
+    try:
+        lines = (Path(tree) / PRE_COMMIT_CONFIG).read_text("utf-8").splitlines()
+    except OSError:
+        return []
+    default_stages = _stage_list(lines, "default_stages", top=True)
+    found: list[str] = []
+    for body in _hook_blocks(lines):
+        ident = next((m["id"] for ln in body if (m := _HOOK_ID.match(ln))), "")
+        stages = _stage_list(body, "stages", top=False) or default_stages
+        if ident and ident not in found and _runs_at_pre_push(stages):
+            found.append(ident)
+    return found
+
+
 def _stage_list(lines: list[str], key: str, *, top: bool) -> list[str] | None:
     """The stages a ``key:`` line (inline list or block list) names; None when it is absent."""
     for i, line in enumerate(lines):

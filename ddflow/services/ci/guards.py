@@ -25,6 +25,7 @@ from .. import ci_scope as CS
 from .. import durations as DU
 from ..testselect import READS_CACHE, is_test_file
 from . import testscope_reads as READS
+from . import tree_guards as TG
 
 #: Repository paths whose content other files are generated from or pinned to: a test that reads
 #: one of these is a contract test (a pin, a budget, a copy that must agree).
@@ -196,7 +197,8 @@ def tier(cfg, tree: Path, *, repo: Path | None = None) -> Tier:
             )
         )
     elif budget > 0:
-        taken = {g.path for g in declared} | {p for p, _ in out}
+        # a tree guard runs in its own stage, outside this budget and the per-test cap
+        taken = {g.path for g in declared} | {p for p, _ in out} | set(TG.files(cfg, tree))
         auto, more = _automatic(cfg, tree, data, taken, budget, spent)
         out += more
     guards = [*declared, *auto]

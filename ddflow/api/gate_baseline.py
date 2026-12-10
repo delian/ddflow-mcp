@@ -14,6 +14,7 @@ from ..services import baseline_wire as BW
 from ..services import testscope as TSC
 from ..services import testselect as TS
 from ..services.bug_globs import exercised_scope
+from ..services.ci import tree_guards as TG
 from ..services.gates import baseline as BL
 from ..services.gates import baseline_red as BR
 from ..services.gates.defs import load_gates
@@ -175,15 +176,40 @@ def _guards_unran(gate: str, ev: dict[str, Any]) -> str:
     run had always-run guards planned (`[ci].always_tests`, `ALWAYS = True`) that never ran to a
     verdict -- the selection failed first, so they were skipped. Every selected failure being
     baseline-red would otherwise read as 'nothing new' while the guards, whose input is the whole
-    code base, never got to catch a regression (B47a1dbeba0)."""
+    code base, never got to catch a regression (B47a1dbeba0). The same holds for the whole-tree
+    checks (`[ci].tree_guards`), and one that is no test run and failed blocks by itself: its
+    failure is in no list of failing ids."""
     if gate != "ci":
         return ""
     scope = ev.get("ci_scope") or {}
-    if scope.get("scope") != "selected" or not scope.get("always"):
+    if scope.get("scope") != "selected":
         return ""  # full scope ran everything; no guards were planned to run after the selection
-    verdict = (scope.get("ran") or {}).get("always")
-    if verdict is not None and verdict != "unavailable":
-        return ""  # they ran to a verdict; a guard failure is among the failing ids
+    ran = scope.get("ran") or {}
+    if scope.get("always") and ran.get("always") in (None, "unavailable"):
+        return _always_unran(scope)
+    if ran.get("selected") == "unavailable":
+        return (
+            "the failing tests fail on the base too (baseline-red), but the selected tests ended "
+            "without saying which of them failed, so a regression in them cannot be ruled out: the "
+            "run is not baseline-red"
+        )
+    tree = (scope.get("tree_guards") or {}).get("checks") or ()
+    if dark := [c for c in tree if ran.get(c) in (None, "unavailable")]:
+        return (
+            "the failing tests fail on the base too (baseline-red), but the whole-tree check(s) "
+            f"{', '.join(dark)} gave no verdict, so a regression in them cannot be ruled out: the "
+            "run is not baseline-red"
+        )
+    if TG.COMMAND in tree and ran.get(TG.COMMAND) is False:
+        return (
+            f"the failing tests fail on the base too (baseline-red), but the {TG.COMMAND} check "
+            "([ci].tree_guards_command) failed, and it is no test: fix it, then run ci again"
+        )
+    return ""  # every guard ran to a verdict; a guard failure is among the failing ids
+
+
+def _always_unran(scope: dict[str, Any]) -> str:
+    """The sentence for always-run guards that were planned and gave no verdict."""
     guards = scope.get("always_tests") or ()
     names = ", ".join(str(g) for g in guards[: BR.SHOWN]) + (
         " ..." if len(guards) > BR.SHOWN else ""
