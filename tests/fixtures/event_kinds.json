@@ -687,6 +687,14 @@
    },
    "v": 1
   },
+  "lane.exit_reported": {
+   "fields": {
+    "items": ["list"],
+    "lane": ["str"],
+    "last_step": ["str"]
+   },
+   "v": 1
+  },
   "lane.foreign_id": {
    "fields": {
     "backend": ["str"],
