@@ -5340,14 +5340,17 @@
           an exempt one that grew (the exemptions are the shrink-only baseline
           tests/file_size_baseline.txt). An organisation that wants the limit held for
           every clone sets and locks it in its shared config. 0 turns the check off.
-      quality.default_toml_max_bytes = 42000   [default]
+      quality.default_toml_max_bytes = 46500   [default]
           The packaged `ddflow/templates/default.toml` may be up to this many BYTES.
           It is a generated catalog of every knob, default and doc, not a hand-held
           source file, so it does not share the r-small-files `max_file_bytes` bound;
           `tests/test_default_toml.py` fails when it grows past this and `ddflow pins
-          regenerate --only default-toml` re-emits it. At least 1: unlike
-          `max_file_bytes`, 0 has no off-meaning here (the generated file is never
-          empty, so `assert size < 0` would always fail the size test).
+          regenerate --only default-toml` re-emits it. The default leaves about 10
+          percent headroom over the generated file, so lanes adding knobs in parallel
+          do not each overflow it (B-default-toml-size-bound-lane-race); DX-default-
+          toml-slim shrinks the file itself. At least 1: unlike `max_file_bytes`, 0
+          has no off-meaning here (the generated file is never empty, so `assert size
+          < 0` would always fail the size test).
       quota.stale_after_s = 900   [default]
           Seconds after which a vendor percent reading counts as stale (default 900).
           A reading is also stale once its window's reset has passed. A stale figure
