@@ -25,3 +25,15 @@ field, the listing cap is `lease.pause_listed_files`.
 No port. `services/why_not_running.py` is pure (folded state, event list and `now` in, a dict
 out); `now` is passed by `api/reporting/records.py` (`adapters.clock`) and by the lanes ledger,
 which already receives it. Rendering is in `surfaces/commands/reporting.py`.
+
+## More kinds, and the interrupted list (SC-handoff-note-verbs)
+
+| kind | line says |
+|---|---|
+| `abandoned` | who gave the item up, when and why (`item.abandoned`) |
+| `parked` | a lane lost its lease with work attached: by whom, the cause, the kept tree and branch, and what restores it (`lane.parked`) |
+| `discarded` | a person gave parked work up: who and why (`lane.discarded`) |
+
+`ddflow next --state interrupted` prints `why: ...` under each row (JSON: `why` on the row).
+A bundle or backup path is not a separate field: the kept tree and branch of a parked lane are
+the backup, and the line names them. Release and pause notes were already carried (pause-note.md).

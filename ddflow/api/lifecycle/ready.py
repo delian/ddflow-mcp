@@ -28,6 +28,7 @@ from ...core.tier import tier_of
 from ...services import flow as FS
 from ...services import leases as LS
 from ...services import promotions as PM
+from ...services import why_not_running as WNR
 from .._base import _load
 from ..lane_chains import lane_chains
 from .planning import plan_for_offer
@@ -119,6 +120,7 @@ def next_(
         "running": [i.id for i in p.running],
         "cycles": p.cycles,
         "interrupted": p.interrupted,
+        "why": _whys(st, cfg, log, [n.split(" ", 1)[0] for n in p.interrupted]),
         "critical_path": critical_path(st, phase, cfg),
         "finished_phases": p.finished,
         "filter": {"tag": list(tags), "phase": phase},
@@ -139,6 +141,16 @@ def next_(
     return O.nothing(
         "next", f"{head} ({p.summary()}).{_held_hint(held)}{_wait_hint(p)}{p.close_note()}", **data
     )
+
+
+def _whys(st, cfg, log, ids: list[str]) -> dict[str, str]:
+    """item id -> why it is not running (`services.why_not_running`), for the listed items."""
+    if not ids:
+        return {}
+    events = log.read_all()
+    now = CLOCK.wall()
+    found = {i: WNR.derive(st, cfg, events, i, now=now) for i in ids}
+    return {i: w["line"] for i, w in found.items() if w}
 
 
 def _clean_tags(tags: Sequence[str]) -> tuple[str, ...]:
