@@ -66,7 +66,12 @@ def _interrupted_rows(data: dict) -> list:
     hold no spaces)."""
     p = data["_render"]["plan"]
     ids = {n.split(" ", 1)[0] for n in data.get("interrupted", [])}
-    return [_item_row(i) for i in p.running if i.id in ids]
+    why = data.get("why") or {}
+    return [
+        {**_item_row(i), **({"why": why[i.id]} if i.id in why else {})}
+        for i in p.running
+        if i.id in ids
+    ]
 
 
 #: state -> the list `next`'s data holds for it: a data key, or a row-builder for the
@@ -116,6 +121,8 @@ def _state_row_lines(row: dict) -> list[str]:
             parts.append(row["detail"])
         return ["  " + " — ".join(parts)]
     lines = [f"  {row['id']}  {row.get('title', '')}"]
+    if row.get("why"):
+        lines.append(f"      why: {row['why']}")
     if row.get("globs"):
         lines.append(f"      writes: {', '.join(row['globs'])}")
     if row.get("needs"):
