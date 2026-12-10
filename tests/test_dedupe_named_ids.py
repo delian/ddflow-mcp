@@ -517,3 +517,32 @@ def test_a_short_text_is_not_refused_on_the_score_of_another_candidate(repo):
     )
     out = A.task_add(repo, "T-short", title="export rows", parent="T-parent", agent="a")
     assert out.exit == 0, out.reason
+
+
+def test_the_dry_run_agrees_with_the_add_for_an_exempt_same_item_bug(repo):
+    """B5de55f0f64 (review): `--check` must not say would_ask when the add proceeds."""
+    from conftest import run_cli
+
+    summary = "Fix sprint velocity export: drop duplicate export rows"
+    assert A.task_add(repo, "T-parent", title="Sprint velocity export", agent="seed").exit == 0
+    assert (
+        A.bug_found(
+            repo, id="B-feature", summary=summary, item="T-parent", no_task=True, agent="seed"
+        ).exit
+        == 0
+    )
+    code, out, err = run_cli(
+        repo,
+        "--json",
+        "task",
+        "add",
+        "T-feature",
+        "--title",
+        summary,
+        "--parent",
+        "T-parent",
+        "--check",
+    )
+    assert code in (0, 2), err
+    assert __import__("json").loads(out)["would_ask"] is False, out
+    assert A.task_add(repo, "T-feature", title=summary, parent="T-parent", agent="a").exit == 0

@@ -514,9 +514,31 @@ def _choose_ask(
     named = _named_cross_kind(shown, rec, cfg)
     if named.target:
         return named, True, None
-    # Every candidate that made this an ask is exempt (filed against, same item, related-only):
-    # nothing is a duplicate of it, so the add goes ahead.
-    return Answer(), False, None
+    # Only a BUG exempted by its item (filed on the task's own item) may let a task through
+    # here; any other record at the threshold -- same kind, a note when the knob asks for
+    # notes -- is still a copy, whatever its item says.
+    blocking = any(
+        "filed_against" not in r["flags"]
+        and not (rec.kind == "task" and r["kind"] == "bug")
+        and (
+            "identical" in r["flags"]
+            or (r["score"] >= cfg.dedupe.ask_threshold and found.words >= cfg.dedupe.min_words)
+        )
+        for r in shown
+    )
+    if not blocking:
+        return Answer(), False, None
+    return (
+        Answer(),
+        False,
+        O.refused(
+            rec.event_kind,
+            _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+            id=rec.rid,
+            candidates=shown,
+            options=options(shown),
+        ),
+    )
 
 
 def _choose_answer(
@@ -641,9 +663,11 @@ def _dry_run(repo: Path, log, cfg: Config, st, rec: Record, taken: bool) -> Chec
     found, shown, unavailable = _assess(repo, log, cfg, st, rec)
     exact = getattr(found, "identical", None)
     merged = found.action == "ask" and exact is not None and exact.kind == rec.kind
+    # The same decision the add makes: an exempt-only ask proceeds, a non-ask refusal asks.
+    refusal = _choose_answer(Answer(), found, shown, rec, cfg)[2]
     data: dict[str, Any] = {
         **base,
-        "would_ask": found.action == "ask" and not merged,
+        "would_ask": refusal is not None and not merged,
         # An exact copy is recorded without asking: onto the record when it is open and
         # unclaimed, else as a new record linked to it (`_point`).
         "would_extend": exact.id
