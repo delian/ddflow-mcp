@@ -64,6 +64,10 @@ def main(argv: list[str]) -> int:
         new = {r["agent"]: r["score"] for r in rows}
         try:
             old = json.loads(base.read_text())["score"] if base.is_file() else {}
+            if not isinstance(old, dict) or any(
+                isinstance(v, bool) or not isinstance(v, (int, float)) for v in old.values()
+            ):
+                raise ValueError("score must be a mapping of numbers")
         except (OSError, ValueError, KeyError, TypeError) as e:
             print(f"agent-parity: the baseline {base} is unreadable: {e}", file=sys.stderr)
             return 2

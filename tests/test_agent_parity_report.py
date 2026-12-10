@@ -196,3 +196,14 @@ def test_an_unreadable_baseline_is_exit_2(tmp_path):
     base.write_text("{ not json")
     got = _write_baseline(script, base)
     assert got.returncode == 2 and "Traceback" not in got.stderr, got.stderr
+
+
+@pytest.mark.parametrize("score", [None, {"claude": "7"}], ids=["null-score", "non-numeric-score"])
+def test_a_malformed_baseline_score_is_exit_2_not_a_traceback_bb3bba530bc(tmp_path, score):
+    script = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "agent-parity"
+    base = tmp_path / "baseline.json"
+    base.write_text(json.dumps({"score": score}))
+    got = _write_baseline(script, base)
+    assert got.returncode == 2, got.stderr
+    assert "Traceback" not in got.stderr, got.stderr
+    assert "score" in got.stderr
