@@ -77,6 +77,12 @@ def parse_sse_counted(text: str) -> tuple[list[dict[str, Any]], int]:
         if not any(line.strip() and not line.startswith(":") for line in lines):
             continue
         data = "\n".join(line[5:].lstrip() for line in lines if line.startswith("data:"))
+        if not data and all(
+            line.startswith(("event:", "id:", "retry:"))
+            for line in lines
+            if line.strip() and not line.startswith(":")
+        ):
+            continue
         try:
             obj = json.loads(data) if data else None
         except ValueError:

@@ -101,7 +101,7 @@ def test_basic_auth_header():
 
 def test_sse_counts_dropped_frames():
     events, dropped = HS.parse_sse_counted(
-        SSE + "\ndata: {not json\n\n: keepalive\n\ndata: [1]\n\n<html>login</html>"
+        SSE + "\ndata: {not json\n\n: keepalive\n\nevent: ping\n\ndata: [1]\n\n<html>login</html>"
     )
     assert dropped == 3
     assert [e["type"] for e in events][:3] == [
@@ -363,11 +363,11 @@ def test_logs_with_no_events_in_the_window_say_so(repo):
         ("<html>login</html>", O.FAIL),
         ("data: {not json\n\n", O.FAIL),
         ("data: [1]\n\n", O.FAIL),
-        ('data: {"properties":{"sessionID":"other"}}\n\n', O.FAIL),
+        ('data: {"properties":{"sessionID":"other"}}\n\n', O.NOTHING),
     ],
 )
 def test_logs_distinguish_invalid_bodies_from_quiet_windows(repo, body, expected):
-    """B-http-session-logs-invalid-frames-as-empty: invalid must not look quiet."""
+    """B-http-session-logs-invalid-frames-as-empty."""
     _lane(repo)
     be, client = _be()
     client.when("GET", f"{URL}/event", body=body)
