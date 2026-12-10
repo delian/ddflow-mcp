@@ -80,7 +80,7 @@ def test_dot_segment_ids_and_u2028_in_sse_are_handled():
     for bad in (".", "..", "..."):
         with pytest.raises(ValueError):
             HS.fill("/s/{id}", bad)
-    ev = HS.parse_sse('data: {"type":"x","t":"a\u2028b"}\n\n')
+    ev, _ = HS.parse_sse('data: {"type":"x","t":"a\u2028b"}\n\n')
     assert ev and ev[0]["t"] == "a\u2028b"
 
 
@@ -100,7 +100,7 @@ def test_basic_auth_header():
 
 
 def test_sse_counts_dropped_frames():
-    events, dropped = HS.parse_sse_counted(
+    events, dropped = HS.parse_sse(
         SSE
         + "\ndata: {not json\n\n: keepalive\n\nevent: ping\n\ndata:\n\nx-keepalive: 1\n\ndata: [1]\n\n<html>login</html>"
         + '\n\nBad Gateway\n\n{"error":"unauthorized"}\n\n\ufeff<!DOCTYPE html>\n\n'
@@ -115,7 +115,7 @@ def test_sse_counts_dropped_frames():
 
 
 def test_the_event_summary_for_one_session():
-    events = HS.parse_sse(SSE)
+    events, _ = HS.parse_sse(SSE)
     s = HS.summarize(events, "ses_oc1")
     assert s["state"] == "idle" and s["text"] == "Edited src/a.py; tests pass."
     assert s["cost"] == pytest.approx(0.0043) and s["tokens"] == 2090
@@ -432,7 +432,7 @@ def test_hardening_of_events_routes_and_sse():
     assert HS.event_session({"type": None}) == ""
     _, bad = HS.routes_from(["prompt=POST /session/prompt", "status=GET /s/{id}"])
     assert len(bad) == 2
-    assert [e["n"] for e in HS.parse_sse('data: {"n":1}\r\rdata: {"n":2}\r\r')] == [1, 2]
+    assert [e["n"] for e in HS.parse_sse('data: {"n":1}\r\rdata: {"n":2}\r\r')[0]] == [1, 2]
 
 
 def test_a_timeout_is_told_by_its_kind_not_by_words_in_the_url(repo):

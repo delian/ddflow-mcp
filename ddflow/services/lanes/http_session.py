@@ -77,7 +77,7 @@ def _sse_noop(lines: list[str]) -> bool:
     )
 
 
-def parse_sse_counted(text: str) -> tuple[list[dict[str, Any]], int]:
+def parse_sse(text: str) -> tuple[list[dict[str, Any]], int]:
     """JSON objects from ``data:`` frames and the count of malformed or markup frames."""
     out: list[dict[str, Any]] = []
     dropped = 0
@@ -98,11 +98,6 @@ def parse_sse_counted(text: str) -> tuple[list[dict[str, Any]], int]:
         else:
             dropped += 1
     return out, dropped
-
-
-def parse_sse(text: str) -> list[dict[str, Any]]:
-    """The JSON object of every ``data:`` frame; comments, keepalives and bad frames are skipped."""
-    return parse_sse_counted(text)[0]
 
 
 def _get(obj: Any, *keys: str) -> Any:

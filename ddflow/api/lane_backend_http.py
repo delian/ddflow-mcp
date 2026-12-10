@@ -272,7 +272,7 @@ class HttpSessionBackend(B.BackendBase):
                     )
                 raise
             body = resp.body.decode("utf-8", "replace")
-            parsed, dropped = HS.parse_sse_counted(body)
+            parsed, dropped = HS.parse_sse(body)
             events = HS.for_session(parsed, session)
             if not events:
                 dropped += sum(
