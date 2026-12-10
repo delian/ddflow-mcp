@@ -39,3 +39,14 @@ Ports and adapters: no port; the same pure derivation, with `now` and the events
 Writer-side `next`, `owed` and `backup` fields on those events are the follow-up SC-handoff-fields.
 A bundle or backup path is not a separate field: the kept tree and branch of a parked lane are
 the backup, and the line names them. Release and pause notes were already carried (pause-note.md).
+
+## Coverage and the acceptance replay (SC-clarity-eval)
+
+`services/why_not_running.coverage(state, cfg, events, now=)` counts the items nobody is running:
+`explained` (they have a reason line), `unknown` with the ids (the line is `unknown: no event`:
+an item RUNNING with no lease and no release, expiry or pause event to say why) and the count per
+kind. `tests/test_clarity_eval.py` replays a recorded triage run (lanes killed mid-gate, a pause
+and release with an owed round behind a pending approval, an approval about to lapse, parked
+work discarded, an abandoned item, a lane that wrote its exit report) and asserts: every item
+has a reason and none is unknown, every stopped lane shows an exit report and never "reason
+unknown", the operator queue lists the owed items, and the change feed names each transition.
