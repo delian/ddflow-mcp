@@ -20,7 +20,7 @@ from ddflow.core.outcome import NOTHING, OK, REFUSED, declared_exit, exit_for
 from ...adapters import mcp as MCP
 from ...api.harness import HR
 from ...infra import harness_identity
-from ...infra.log import bounded_wait
+from ...infra.log import AppendLockTimeout, EventLog, bounded_wait, busy_if_stuck
 from .. import mcp_codeskew as _codeskew
 from .. import mcp_next as _NEXT
 from .. import mcp_protocol as protocol
@@ -397,6 +397,10 @@ class _Handlers:
         (`_core.busy_after_s`; none for a tool that is not `BUSY_BOUND`)."""
         wait_s = busy_after_s(self.repo, call.name)
         with bounded_wait(wait_s):
+            try:
+                busy_if_stuck(EventLog(self.repo, "busy-check").lock_path)
+            except AppendLockTimeout as exc:
+                return self._failed(mid, call, exc) or {}
             return self._run_api(mid, call, wait_s)
 
     def _run_api(self, mid: Any, call: _Call, wait_s: float) -> dict[str, Any]:

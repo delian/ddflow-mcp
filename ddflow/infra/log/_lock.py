@@ -13,7 +13,7 @@ from pathlib import Path
 
 from .. import fsio
 from . import _busy
-from ._ticket import fair_lock, holder_text, queue_length, queue_text
+from ._ticket import fair_lock, holder, holder_text, queue_length, queue_text
 
 #: Transaction depth per (pid, thread, lock path), NOT per EventLog instance.
 #: `fcntl.flock` is per-open-file-description, so a second `os.open` of the same file
@@ -241,3 +241,33 @@ def _flock(
         if bound is not None:
             bound.spend(time.monotonic() - started)
         yield
+
+
+#: How often `busy_if_stuck` looks again at a lock somebody holds.
+_STUCK_POLL_S = 0.05
+
+
+def busy_if_stuck(path: Path) -> None:
+    """Raise the busy `AppendLockTimeout` when ONE holder keeps the lock for the whole of the
+    running call's bound (`_busy.bounded_wait`); return at once when the lock is free, or as soon
+    as it changes hands. Nothing to do outside a bound.
+
+    Asked before a verb reads the log: on a large log that fold alone takes many seconds, and a
+    call that will meet a stuck lock should say so without paying for it first. A lock that moves
+    is no reason to refuse, however long its line: the verb takes its turn in it afterwards."""
+    bound = _busy.current()
+    if bound is None or not path.exists():
+        return
+    started = time.monotonic()
+
+    def who_has_it() -> tuple[object, object] | None:
+        note = holder(path)
+        return (note.get("pid"), note.get("at")) if note else None
+
+    first = who_has_it()
+    while _still_locked(path) and who_has_it() == first:
+        if time.monotonic() - started >= bound.left:
+            bound.spend(time.monotonic() - started)
+            raise _busy_timeout(path, bound)
+        time.sleep(_STUCK_POLL_S)
+    bound.spend(time.monotonic() - started)

@@ -9,6 +9,9 @@ retry, and that nothing was written.
 * The bound is the CALL's, not each wait's: a write that folds and tries again spends one budget.
 * It caps every wait, an explicit one too. It is therefore only for verbs whose first effect is
   their append, never for one that records finished work (a gate that ran, a landing).
+* A lock ONE holder keeps is seen before the verb reads the log (`_lock.busy_if_stuck`), so the
+  answer does not also cost a fold, which on a large log takes longer than the bound. A lock
+  taken while the verb reads is still met at the append, with what is left of the bound.
 * Once the call has written an event the bound is off: the rest must not be abandoned half way,
   and "busy, nothing was written" would be false. `answered()` puts it back for what only
   follows the answer (wave stamping, notes), which is best effort.

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,9 +21,10 @@ import pytest
 from conftest import run_cli
 from helpers import rpc_call
 
-from ddflow.infra.log import AppendLockTimeout, EventLog, bounded_wait
+from ddflow.infra.log import AppendLockTimeout, EventLog, _flock, bounded_wait, busy_if_stuck
 from ddflow.surfaces import mcp_codeskew as CS
 from ddflow.surfaces.mcp import OFFLOADED, Server
+from ddflow.surfaces.mcp import _handlers as HND
 from ddflow.surfaces.mcp._core import BUSY_BOUND
 
 #: The bound under test, far below the log's own waits (30 s and 180 s), and the most a bounded
@@ -140,7 +142,10 @@ def test_a_long_run_is_never_bounded():
 
 
 @pytest.mark.parametrize("verb", sorted(CALLS))
-def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(project, verb):
+def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(project, monkeypatch, verb):
+    """The lock is taken AFTER the call's first look at it (that look is off here), so the verb
+    runs up to its own append and must have left nothing behind by then."""
+    monkeypatch.setattr(HND, "busy_if_stuck", lambda _path: None)
     srv = _server(project)
     assert not rpc_call(srv, "ddflow_claim", id="T0").get("isError")
     if verb in ("ddflow_session_note", "ddflow_session_prompt"):
@@ -171,6 +176,48 @@ def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(project, verb):
         again
     )
     assert _disk(project) != before
+
+
+def test_a_stuck_lock_is_answered_before_the_log_is_read(project, monkeypatch):
+    """Folding a large log takes longer than the bound: a lock that stays held is said first."""
+    srv = _server(project)
+    monkeypatch.setattr(srv, "_invoke", lambda *a: pytest.fail("the verb ran"))
+    with _held(project) as pid:
+        out = rpc_call(srv, "ddflow_heartbeat", id="T0")
+    assert _text(out).startswith("busy: retry in ") and f"pid {pid}" in out["_meta"]["holder"]
+
+
+def test_a_lock_that_changes_hands_is_not_stuck(project):
+    """Busy writers one after another: the verb takes its turn, it is not refused up front."""
+    lock = project / ".ddflow" / "events.lock"
+    done = threading.Event()
+
+    def hold_on_and_off() -> None:
+        while not done.is_set():
+            with _flock(lock, 10):
+                time.sleep(0.3)
+
+    writers = [threading.Thread(target=hold_on_and_off) for _ in range(2)]
+    for w in writers:
+        w.start()
+    try:
+        time.sleep(0.1)
+        with bounded_wait(60):  # a lock wrongly taken for stuck would sit here for the minute
+            t0 = time.monotonic()
+            busy_if_stuck(lock)
+            took = time.monotonic() - t0
+    finally:
+        done.set()
+        for w in writers:
+            w.join()
+    assert took < CEILING_S
+
+
+def test_the_first_look_leaves_no_trace(tmp_path):
+    """No lock file yet (nothing was ever written): none is made, and there is nothing to wait for."""
+    with bounded_wait(1):
+        busy_if_stuck(tmp_path / ".ddflow" / "events.lock")
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_a_family_call_is_bounded_as_its_member(project):
@@ -271,6 +318,7 @@ def test_outside_a_bound_nothing_changes(project):
 def test_a_claim_handed_to_a_fresh_process_is_bounded_too(project, monkeypatch):
     """A server older than the code on disk runs the claim in a new ddflow process."""
     monkeypatch.setattr(CS, "changed", lambda: ["ddflow/x.py"])
+    monkeypatch.setattr(HND, "busy_if_stuck", lambda _path: None)  # taken after the first look
     srv = _server(project)
     before = _disk(project)
     with _held(project) as pid:
