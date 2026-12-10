@@ -25,7 +25,8 @@ import ddflow.services.lanes.ended as LE
 
 from ..config import Config
 from ..core.events import Event
-from ..core.records.gates import BLOCKED
+from ..core.handlers.parking import DISCARDED, PARKED, parked_of
+from ..core.records.gates import ABANDONED, BLOCKED
 from ..core.schedule import plan_blocker
 from . import pause_note as PN
 
@@ -114,6 +115,42 @@ def _stranded(events, item) -> dict[str, Any] | None:
     )
 
 
+def _abandoned(it, events, item) -> dict[str, Any]:
+    ev = _last(events, item, "item.abandoned")
+    if ev is None:
+        return _hit("abandoned", "abandoned: no event recorded who or why")
+    why = ev.data.get("reason") or "no reason recorded"
+    return _hit("abandoned", f"abandoned by {ev.agent} at {_at(ev)}: {why}", ev.id, by=ev.agent)
+
+
+def _parked(st, events, item) -> dict[str, Any] | None:
+    """A lane that lost its lease with work attached (`lane.parked`), until it is resumed."""
+    row = parked_of(st).get(item)
+    if not row:
+        return None
+    ev = _last(events, item, "lane.parked", "lane.discarded", "lane.resumed")
+    if row["state"] == DISCARDED:
+        who = row.get("closed_by") or (ev.agent if ev else "")
+        why = row.get("closed_why") or "no reason recorded"
+        return _hit(
+            "discarded",
+            f"parked work discarded by {who} at {row['closed_at'][:16]}: {why}",
+            ev.id if ev else "",
+            by=who,
+        )
+    if row["state"] != PARKED:
+        return None
+    restore = row["restore"]
+    wait = f"; restores when {restore['kind']} {restore['target']}" if restore.get("kind") else ""
+    kept = f"; tree {row['worktree']} on {row['branch']} kept" if row["worktree"] else ""
+    return _hit(
+        "parked",
+        f"parked by {row['by']} at {row['at'][:16]}: {row['reason'] or 'no reason'} ({row['cause'] or 'cause unrecorded'}){kept}{wait}",
+        ev.id if ev else "",
+        by=row["by"],
+    )
+
+
 def _blocked(st, cfg, it, events, item, now) -> dict[str, Any] | None:
     if it.state == BLOCKED:
         ev = _last(events, item, "item.blocked")
@@ -129,27 +166,21 @@ def _blocked(st, cfg, it, events, item, now) -> dict[str, Any] | None:
     return _hit("blocked", f"blocked by {why.detail}")
 
 
-def derive(
-    st, cfg: Config, events: Sequence[Event], item: str, *, now: float
-) -> dict[str, Any] | None:
-    """``{"kind", "line", "evidence"}`` for ``item``, None when it is running, finished, removed
-    or unknown (there is nothing to explain)."""
-    it = st.items.get(item)
-    if it is None or it.removed or it.terminal:
-        return None
-    lease = it.lease
-    if lease is not None and lease.live(now, cfg.lease.grace_s):
-        return None
-    if lease is not None:
-        return _lapsed(it, events, item)
+def _landed(it, events, item) -> dict[str, Any]:
+    ev = _last(events, item, "worktree.merged")
+    return _hit(
+        "landed",
+        f"landed as {it.merged_sha[:_SHA]}; complete is owed: `ddflow complete {item}`",
+        ev.id if ev else "",
+    )
+
+
+def _open(st, cfg, it, events, item, now) -> dict[str, Any]:
+    """An open item nobody holds: parked, landed, paused, blocked, stranded, released or ready."""
+    if (hit := _parked(st, events, item)) is not None:
+        return hit
     if it.merged_sha:
-        sha = it.merged_sha[:_SHA]
-        ev = _last(events, item, "worktree.merged")
-        return _hit(
-            "landed",
-            f"landed as {sha}; complete is owed: `ddflow complete {item}`",
-            ev.id if ev else "",
-        )
+        return _landed(it, events, item)
     if it.paused:
         return _paused(it, events, item, cfg.lease.pause_listed_files)
     if (hit := _blocked(st, cfg, it, events, item, now)) is not None:
@@ -159,3 +190,23 @@ def derive(
     ended, released = _stranded(events, item), _released(events, item)
     newest = max((h for h in (released, ended) if h), key=lambda h: h["seq"], default=None)
     return newest or _hit("ready", "open: nothing holds it and nothing blocks it")
+
+
+def derive(
+    st, cfg: Config, events: Sequence[Event], item: str, *, now: float
+) -> dict[str, Any] | None:
+    """``{"kind", "line", "evidence"}`` for ``item``, None when it is running, finished, removed
+    or unknown (there is nothing to explain)."""
+    it = st.items.get(item)
+    if it is None or it.removed:
+        return None
+    if it.state == ABANDONED:
+        return _abandoned(it, events, item)
+    if it.terminal:
+        return None
+    lease = it.lease
+    if lease is not None and lease.live(now, cfg.lease.grace_s):
+        return None
+    if lease is not None:
+        return _lapsed(it, events, item)
+    return _open(st, cfg, it, events, item, now)
