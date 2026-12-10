@@ -13,10 +13,10 @@ import re
 import sys
 from typing import Any
 
-from ...api import phase_progress, view_list
 from ...api import surf_reporting as R
+from ...api import view_list
 from ...api.knowledge import bugs as KB
-from ...api.viewers import empty_list
+from ...api.viewers import annotate_phase_rows, empty_list, phase_status
 from ..context import NOTHING, OK, REFUSED, Ctx
 from ..declared.knowledge import BY_TOOL as KNOWLEDGE_BY_TOOL
 from ..registry import Command, Param, add_commands
@@ -38,7 +38,7 @@ _HELP = {
 }
 _LISTS = {
     "task": "tasks (and sub-tasks), newest change first",
-    "phase": "phases with done/total progress",
+    "phase": "phases with done/ready/total progress",
     "bug": "bugs: the open ones unless --all or --state",
     "research": "research notes with their verdicts",
     "lesson": "lessons, newest first: the live ones unless --all or --state",
@@ -115,6 +115,15 @@ def _filter_params(kind: str) -> tuple[Param, ...]:
                 "default: newest change first",
             )
         )
+    if kind == "phase":
+        out.append(
+            Param(
+                "tasks",
+                default=None,
+                help="one phase id: expand it into its task list instead of the phase list, "
+                "each task's dependencies (needs) inline",
+            )
+        )
     return tuple(out)
 
 
@@ -136,6 +145,7 @@ def _line(kind: str, r: dict[str, Any], *, priority: bool = False) -> str:
     parts = [f"  {r['id']:<18} {r['state']:<10}"]
     if kind == "phase":
         parts.append(f" {r['done']}/{r['total']:<4}")
+        parts.append(f" ready {r['ready']:<3}")
     if priority:
         parts.append(f" {r['priority']:>8}")
     parts.append(f" {_CONTROL.sub('', r['title'])}")
@@ -235,9 +245,7 @@ def _warn_cut(out, c: Ctx) -> None:
         print(cut_notice(out.data), file=sys.stderr)
 
 
-def _print_rows(kind: str, out, defaulted: bool, *, priority: bool = False) -> None:
-    for r in out.data["rows"]:
-        print(_line(kind, r, priority=priority))
+def _print_notices(kind: str, out, defaulted: bool) -> None:
     d = out.data
     if d["clamped_from"]:
         print(f"\n(--limit {d['clamped_from']} cut to {d['limit']}, the most a list gives)")
@@ -248,8 +256,16 @@ def _print_rows(kind: str, out, defaulted: bool, *, priority: bool = False) -> N
         print(f"\n({_NARROW_TO[kind]} {kind}s only; --all includes {what})")
 
 
+def _print_rows(kind: str, out, defaulted: bool, *, priority: bool = False) -> None:
+    for r in out.data["rows"]:
+        print(_line(kind, r, priority=priority))
+    _print_notices(kind, out, defaulted)
+
+
 def cmd_list(a, c: Ctx) -> int:
     kind = a.list_kind
+    if kind == "phase" and getattr(a, "tasks", None):
+        return _print_phase_tasks(a, c)
     query, defaulted = _query(a, kind)
     out = view_list(c.repo, kind, **query)
     if kind == "bug":
@@ -264,8 +280,7 @@ def cmd_list(a, c: Ctx) -> int:
         )
     if "rows" in out.data and kind == "phase":
         st = c.store.ensure(c.log)
-        for r in out.data["rows"]:
-            r["done"], r["total"] = phase_progress(st, r["id"])
+        annotate_phase_rows(st, c.cfg, out.data["rows"], agent=c.log.agent_id)
     if c.json:
         emit_json(_json_body(out))
         if out.exit not in (OK, NOTHING):
@@ -280,6 +295,61 @@ def cmd_list(a, c: Ctx) -> int:
     return OK
 
 
+def _print_phase_tasks(a, c: Ctx) -> int:
+    """Expand one phase through the existing task view, retaining filters and paging."""
+    query, _defaulted = _query(a, "task")
+    query["phase"] = a.tasks
+    out = view_list(c.repo, "task", **query)
+    if c.json:
+        emit_json(_json_body(out))
+        if out.exit not in (OK, NOTHING):
+            print(out.reason, file=sys.stderr)
+        _warn_cut(out, c)
+        return out.exit
+    if out.exit != OK:
+        print(out.reason, file=sys.stdout if out.exit == NOTHING else sys.stderr)
+        return out.exit
+    for row in out.data["rows"]:
+        line = f"  {row['id']:<18} {row['state']:<10} {_CONTROL.sub('', row['title'])}"
+        if needs := row.get("needs") or []:
+            line += f"  needs: {', '.join(needs)}"
+        print(line)
+    _print_notices("task", out, False)
+    _warn_cut(out, c)
+    return OK
+
+
+def cmd_phase_status(a, c: Ctx) -> int:
+    out = phase_status(
+        c.repo,
+        getattr(a, "id", "") or "",
+        agent=getattr(c, "requested_agent", "") or "",
+        all_phases=bool(getattr(a, "all", False)),
+    )
+    if c.json:
+        emit_json(_json_body(out))
+        if out.exit not in (OK, NOTHING):
+            print(out.reason, file=sys.stderr)
+        return out.exit
+    if out.exit != OK:
+        print(out.reason, file=sys.stdout if out.exit == NOTHING else sys.stderr)
+        return out.exit
+    for row in out.data["phases"]:
+        line = (
+            f"  {row['id']:<18} {row['state']:<10} "
+            f"{row['done']}/{row['total']:<4} ready {row['ready']:<3} "
+            f"blocked {row['blocked']:<3}  {_CONTROL.sub('', row['name'])}"
+        )
+        if row.get("next_blocking_dep"):
+            line += f"  next {row['next_blocking_dep']}"
+        print(line)
+    return OK
+
+
+_EXPANSION_FLAG_EXEMPT = {
+    "--tasks": "MCP uses the existing task view: action=list, kind=task, phase=P; no new list schema property"
+}
+
 #: `<kind> list` for the kinds whose group another module declares: the CLI half of `ddflow_list`.
 #: `bug show`: `show`, for a bug. Over MCP the same reader is ddflow_show, which takes a bug id.
 BUG_SHOW = Command(
@@ -292,6 +362,26 @@ BUG_SHOW = Command(
 )
 
 
+PHASE_STATUS = Command(
+    path=("phase", "status"),
+    summary="one phase's name, state, done/ready/total, blocked count and next blocking dependency",
+    params=(
+        Param(
+            "id",
+            positional=True,
+            nargs="?",
+            default=None,
+            help="phase id (or --all for every phase)",
+        ),
+        Param(
+            "all", type="boolean", default=False, help="every phase (give id or --all, not both)"
+        ),
+    ),
+    handler=cmd_phase_status,
+    reason="over MCP the same reader is ddflow_view action=phase_status, not an always-listed tool",
+)
+
+
 COMMANDS = (
     *(
         Command(
@@ -301,10 +391,12 @@ COMMANDS = (
             handler=cmd_list,
             defaults={"list_kind": kind},
             via=("ddflow_list", kind),
+            flag_exempt=_EXPANSION_FLAG_EXEMPT,
         )
         for kind in ("task", "phase", "bug", "lesson")
     ),
     BUG_SHOW,
+    PHASE_STATUS,
 )
 
 
@@ -410,6 +502,7 @@ LIST_COMMAND = Command(
     ),
     handler=cmd_list_any,
     via=("ddflow_list", "task"),
+    flag_exempt=_EXPANSION_FLAG_EXEMPT,
     epilog=(
         "For kind=decision: --all includes superseded decisions; "
         "--since keeps only decisions recorded at or after an ISO date; "

@@ -1726,7 +1726,10 @@
 # ---
 # name: test_help[ddflow history]
   '''
-  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--by-agent LOG_AGENT] [--tail TAIL]
+  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--by-agent LOG_AGENT] [--tail TAIL] [ITEM]
+  
+  positional arguments:
+    ITEM                  restrict to one item (alias for --item)
   
   options:
     -h, --help            show this help message and exit
@@ -2178,7 +2181,7 @@
 # ---
 # name: test_help[ddflow list]
   '''
-  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--priority] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,decision,session,search}]
+  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--priority] [--tasks TASKS] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,decision,session,search}]
   
   positional arguments:
     {task,phase,bug,research,lesson,decision,session,search}
@@ -2200,6 +2203,8 @@
     --all                 list every row, not one page (up to the most a list gives)
     --priority            include the stored priority column in text output (JSON rows always carry
                           it; no reordering)
+    --tasks TASKS         one phase id: expand it into its task list instead of the phase list, each
+                          task's dependencies (needs) inline
     --item ITEM           only bugs filed in or against this queue item id
     --severity {low,medium,high,critical}
                           only rows of this severity (one of critical/high/medium/low)
@@ -2596,7 +2601,7 @@
 # ---
 # name: test_help[ddflow phase list]
   '''
-  usage: ddflow phase list [-h] [--state STATE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all]
+  usage: ddflow phase list [-h] [--state STATE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--tasks TASKS]
   
   options:
     -h, --help       show this help message and exit
@@ -2610,19 +2615,36 @@
                      list gives at most)
     --offset OFFSET  skip this many rows (paging)
     --all            list every row, not one page (up to the most a list gives)
+    --tasks TASKS    one phase id: expand it into its task list instead of the phase list, each
+                     task's dependencies (needs) inline
+  
+  '''
+# ---
+# name: test_help[ddflow phase status]
+  '''
+  usage: ddflow phase status [-h] [--all] [id]
+  
+  positional arguments:
+    id          phase id (or --all for every phase)
+  
+  options:
+    -h, --help  show this help message and exit
+    --all       every phase (give id or --all, not both)
   
   '''
 # ---
 # name: test_help[ddflow phase]
   '''
-  usage: ddflow phase [-h] {add,close,complete,lift,list} ...
+  usage: ddflow phase [-h] {add,close,complete,lift,list,status} ...
   
   positional arguments:
-    {add,close,complete,lift,list}
+    {add,close,complete,lift,list,status}
       close               close a phase whose every task is done or abandoned
       complete            retire a phase whose every task is done or abandoned
       lift                lift one need edge of a phase or task, audited (--undo restores it)
-      list                list phases with done/total progress
+      list                list phases with done/ready/total progress
+      status              one phase's name, state, done/ready/total, blocked count and next blocking
+                          dependency
   
   options:
     -h, --help            show this help message and exit
@@ -5267,6 +5289,7 @@
     'ddflow phase complete',
     'ddflow phase lift',
     'ddflow phase list',
+    'ddflow phase status',
     'ddflow pins',
     'ddflow plan',
     'ddflow plan apply',

@@ -4284,5 +4284,21 @@
    "additionalProperties": true
   },
   "array_schema": null
+ },
+ "ddflow_phase_status": {
+  "command": "phase_status",
+  "schema": "phase_status@1",
+  "shape": "object",
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "phase_status@1"
+    },
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
  }
 }
