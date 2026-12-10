@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
+import ddflow.services.lanes.exit_report as XR
 import ddflow.services.lanes.foreign_ids as FI
 import ddflow.services.lanes.states as S
 
@@ -22,7 +23,6 @@ from .. import pause_note as PN
 from .. import waiting as WG
 from .. import why_not_running as WNR
 from ..gates import pipeline_for, required_gates
-from . import exit_report as XR
 from .chain_records import ADVANCED, ASSIGNED, Assignment, ChainLedger
 from .chain_records import ENDED as CHAIN_ENDED
 from .ended import CLASSES, UNCHECKED, ends_by_lane_item, move_for

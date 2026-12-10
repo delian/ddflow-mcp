@@ -26,7 +26,6 @@ from ..core.events import Event
 from ..core.records.gates import BLOCKED
 from ..core.schedule import plan_blocker
 from . import pause_note as PN
-from .lanes.ended import ends_by_lane_item, move_for
 
 _SHA = 12
 
@@ -90,6 +89,11 @@ def _released(events, item) -> dict[str, Any] | None:
 
 def _stranded(events, item) -> dict[str, Any] | None:
     """A lane's run ended with the item still open (`lane.ended`, any class but a clean ok)."""
+    from .lanes.ended import (
+        ends_by_lane_item,
+        move_for,
+    )  # function-local: lanes imports this module
+
     best: tuple[str, str, dict[str, Any]] | None = None
     for lane, items in ends_by_lane_item(events).items():
         got = items.get(item)
