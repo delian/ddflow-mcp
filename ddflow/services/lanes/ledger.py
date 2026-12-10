@@ -19,6 +19,7 @@ from ...core.events import Event
 from ...core.records import Item, State
 from ...core.schedule import Plan
 from .. import waiting as WG
+from .. import why_not_running as WNR
 from ..gates import pipeline_for, required_gates
 from .chain_records import ADVANCED, ASSIGNED, Assignment, ChainLedger
 from .chain_records import ENDED as CHAIN_ENDED
@@ -75,6 +76,9 @@ class Lane:
     end_reset: str = ""
     #: The per-cause remedy for a stopped lane: what to do, and which step killed it.
     remedy: str = ""
+    #: Why the lane's last item is not running, derived (`services.why_not_running`), for a
+    #: stopped lane that left no end record: it replaces "last recorded step is ...".
+    why: str = ""
     worktree: str = ""
     session: str = ""
     detail: str = ""
@@ -256,6 +260,8 @@ def remedy_for(lane: Lane) -> str:
             f"{safe(lane.last_event_kind)}); resume with: ddflow claim {item}, then re-run "
             f"{safe(lane.mid_gate)}"
         )
+    if lane.why:
+        return f"{lane.why}; resume with: ddflow claim {item}"
     if lane.last_event_kind == "lease.renewed":
         return (
             "heartbeats only since its last work (last event lease.renewed); resume from its "
@@ -265,6 +271,15 @@ def remedy_for(lane: Lane) -> str:
         f"its last recorded step is {safe(lane.last_event_kind) or 'unreadable'}; resume with: "
         f"ddflow claim {item}, after checking its worktree"
     )
+
+
+def _item_why(st: State, cfg: Config, item: str, now: float) -> str:
+    """The derived reason line of ``item`` when an agent paused it ("" otherwise): the one
+    state that explains a stopped lane whose remedy is to claim the item again (a landed item
+    needs `complete`, a blocked one its dependency, a lapsed lease keeps its mid-gate and
+    heartbeat remedies). No events are read here."""
+    found = WNR.derive(st, cfg, (), item, now=now)
+    return found["line"] if found and found["kind"] == "paused" else ""
 
 
 def _held(st: State, name: str) -> Item | None:
@@ -426,7 +441,7 @@ def _lane(
             worktree=ls.worktree or held.worktree,
             detail=ls.note if state == S.WORKING else "",
         )
-    return _with_session(lane, f, st, cfg, held_live, mid_gates.get(lane.name, ""))
+    return _with_session(lane, f, st, cfg, held_live, mid_gates.get(lane.name, ""), now)
 
 
 def _with_end(lane: Lane, end: tuple[str, dict[str, Any]] | None, proven_end: bool) -> Lane:
@@ -449,7 +464,7 @@ def _with_end(lane: Lane, end: tuple[str, dict[str, Any]] | None, proven_end: bo
 
 
 def _with_session(
-    lane: Lane, f: _Facts, st: State, cfg: Config, held: Item | None, mid_gate: str
+    lane: Lane, f: _Facts, st: State, cfg: Config, held: Item | None, mid_gate: str, now: float
 ) -> Lane:
     worktree = lane.worktree or (st.items[f.item].worktree if f.item in st.items else "")
     lane = Lane(
@@ -462,6 +477,7 @@ def _with_session(
             "last_event_kind": f.last_kind,
             "mid_gate": mid_gate,
             "step": _step(held, f, cfg, mid_gate),
+            "why": _item_why(st, cfg, f.item, now) if lane.state == S.STOPPED_UNKNOWN else "",
         }
     )
     return replace(lane, remedy=remedy_for(lane))
