@@ -26,7 +26,7 @@ import ddflow.services.lanes.ended as LE
 from ..config import Config
 from ..core.events import Event
 from ..core.handlers.parking import DISCARDED, PARKED, parked_of
-from ..core.records.gates import ABANDONED, BLOCKED
+from ..core.records.gates import ABANDONED, BLOCKED, RUNNING
 from ..core.schedule import plan_blocker
 from . import pause_note as PN
 
@@ -175,6 +175,16 @@ def _landed(it, events, item) -> dict[str, Any]:
     )
 
 
+def _interrupted(it, events, item) -> dict[str, Any]:
+    """RUNNING with no lease: whoever held it left; the newest of its own records says how."""
+    ev = _last(events, item, "lease.released", "lease.expired", "item.paused")
+    if ev is None:
+        return _hit("unknown", "unknown: no event")
+    return _hit(
+        "interrupted", f"running with no lease since {ev.kind} at {_at(ev)}", ev.id, by=ev.agent
+    )
+
+
 def _open(st, cfg, it, events, item, now) -> dict[str, Any]:
     """An open item nobody holds: parked, landed, paused, blocked, stranded, released or ready."""
     if (hit := _parked(st, events, item)) is not None:
@@ -209,4 +219,28 @@ def derive(
         return None
     if lease is not None:
         return _lapsed(it, events, item)
+    if it.state == RUNNING and not it.paused and _parked(st, events, item) is None:
+        return _interrupted(it, events, item)
     return _open(st, cfg, it, events, item, now)
+
+
+def coverage(st, cfg: Config, events: Sequence[Event], *, now: float) -> dict[str, Any]:
+    """How well the log explains the items nobody is running: ``explained`` (a reason line),
+    ``unknown`` (the line is 'unknown: no event') with the ids, and the count per kind. Items
+    that are running, finished or removed are not counted."""
+    by_kind: dict[str, int] = {}
+    unknown: list[str] = []
+    for item in sorted(st.items):
+        found = derive(st, cfg, events, item, now=now)
+        if found is None:
+            continue
+        by_kind[found["kind"]] = by_kind.get(found["kind"], 0) + 1
+        if found["kind"] == "unknown":
+            unknown.append(item)
+    total = sum(by_kind.values())
+    return {
+        "explained": total - len(unknown),
+        "unknown": len(unknown),
+        "unknown_items": unknown,
+        "by_kind": by_kind,
+    }
