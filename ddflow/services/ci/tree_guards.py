@@ -25,6 +25,7 @@ from ...config import Config
 from ...core.digest import content_digest
 from ...core.globs import match as globs_match
 from .. import testrunner as TRN
+from ..testrunner.shell import single_invocation
 from ..testselect import is_test_file, run_command
 from .precommit import PRE_COMMIT_CONFIG, pre_push_hook_ids
 
@@ -155,7 +156,21 @@ def _tests_check(cfg: Config, tree: Path, suite: str) -> Check | None:
         "guards from [ci].tree_guards_command and take them out of [ci].tree_guards"
     )
     name, problem = f"tree-guard tests ({len(guards)} files)", "" if narrowed else why
-    return Check(TESTS, name, narrowed, tuple(guards), problem, tests=True, held=True)
+    held = _collected(suite, guards, tree)
+    return Check(TESTS, name, narrowed, tuple(guards), problem, tests=True, held=held)
+
+
+def _collected(suite: str, guards: list[str], tree: Path) -> bool:
+    """Whether the whole ``suite`` runs every one of ``guards``: it names the paths it collects and
+    each guard is under one. A suite naming none (a runner's own config decides) is not known to."""
+    words = single_invocation(suite) or []
+    roots = [w.rstrip("/") for w in words if not w.startswith("-") and (Path(tree) / w).exists()]
+    roots = [r for r in roots if r not in ("", ".")] or (["."] if "." in words else [])
+    return bool(roots) and all(_under(g, roots) for g in guards)
+
+
+def _under(path: str, roots: list[str]) -> bool:
+    return any(r in (".", path) or path.startswith(r + "/") for r in roots)
 
 
 def digest(checks: list[Check]) -> str:

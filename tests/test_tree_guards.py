@@ -408,6 +408,18 @@ def test_a_guard_run_that_crashed_after_a_known_failure_gave_no_answer(project):
     assert scope.unran == {"tree-tests"}
 
 
+def test_a_guard_the_suite_does_not_collect_is_not_held_by_it(project):
+    """`pytest tests/` never collects checks/test_arch.py: a whole suite holds only what it runs."""
+    _write(project, {"checks/test_arch.py": "def test_a():\n    pass\n"})
+    cfg = Config()
+    cfg.ci.tree_guards, cfg.ci.tree_guards_command = ["checks/test_*.py", SIZE], ""
+    (inside,) = TG.checks(cfg, project, "pytest tests/ -q")
+    assert not inside.held, "one guard is outside the suite's paths"
+    cfg.ci.tree_guards = [SIZE]
+    assert TG.checks(cfg, project, "pytest tests/ -q")[0].held
+    assert not TG.checks(cfg, project, "pytest -q")[0].held, "no path named: not known"
+
+
 def test_a_whole_suite_run_claims_no_guard_while_the_caller_skips_hooks(project, monkeypatch):
     """pre-commit takes SKIP from the environment: the suite may have run without the lint."""
     monkeypatch.setenv("SKIP", "ruff-format")
