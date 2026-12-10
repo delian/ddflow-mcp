@@ -7,6 +7,7 @@ today's scores (tests/agent_parity/baseline.json). Exit 0 always for a report; 2
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -65,9 +66,12 @@ def main(argv: list[str]) -> int:
         try:
             old = json.loads(base.read_text())["score"] if base.is_file() else {}
             if not isinstance(old, dict) or any(
-                isinstance(v, bool) or not isinstance(v, (int, float)) for v in old.values()
+                isinstance(v, bool)
+                or not isinstance(v, (int, float))
+                or (isinstance(v, float) and not math.isfinite(v))
+                for v in old.values()
             ):
-                raise ValueError("score must be a mapping of numbers")
+                raise ValueError("score must be a mapping of finite numbers")
         except (OSError, ValueError, KeyError, TypeError) as e:
             print(f"agent-parity: the baseline {base} is unreadable: {e}", file=sys.stderr)
             return 2
