@@ -321,8 +321,8 @@ def test_a_command_of_the_projects_own_runs_in_a_whole_suite_run_too(project, ok
     command = "true" if ok else "echo the tree is wrong; false"
     res = _ci(project, command="echo suite", tree_guards_command=command)
     assert res.status == ("passed" if ok else "failed"), res.output
-    assert res.scope["scope"] == "full" and res.scope["ran"] == {"tree-command": ok}
-    assert "suite" in res.output and res.scope["tree_guards"]["checks"] == ["tree-command"]
+    assert res.scope["scope"] == "full" and res.scope["ran"]["tree-command"] is ok
+    assert "suite" in res.output and "tree-command" in res.scope["tree_guards"]["checks"]
 
 
 def test_a_whole_suite_run_records_which_guards_it_held(project):
@@ -333,6 +333,14 @@ def test_a_whole_suite_run_records_which_guards_it_held(project):
         tree_checks=TG.checks(Config(), project, CS.tests_entry(project)),
     ).evidence()["holds"] == held  # fmt: skip
     assert "holds" not in _ci(project, command="true").scope
+
+
+def test_under_an_explicit_ci_command_the_guard_tests_run_after_it(project):
+    """That command may be anything, so it holds no guard: they run after it, and fail the run."""
+    _branch(project, BAD["size"][0])
+    res = _ci(project, command="echo suite")
+    assert res.scope["scope"] == "full" and res.scope["ran"]["tree-tests"] is False
+    assert res.status == "failed" and "holds" not in res.scope
 
 
 def test_a_suite_that_timed_out_is_unavailable_whatever_the_command_would_say(project):
@@ -347,7 +355,8 @@ def test_a_suite_that_timed_out_is_unavailable_whatever_the_command_would_say(pr
 def test_a_failed_check_that_is_no_test_is_never_baseline_red(check):
     """Its failure is in no list of failing ids, whichever check the tier gains next."""
     scope = {"scope": "full", "ran": {check: False}, "tree_guards": {"checks": [check]}}
-    assert check in GB._guards_unran("ci", {"ci_scope": scope})
+    said = GB._guards_unran("ci", {"ci_scope": scope})
+    assert check in said and ("tree_guards_command" in said) == (check == "tree-command")
 
 
 def test_a_stage_that_gave_no_answer_is_not_listed_as_a_failed_check(project, monkeypatch):

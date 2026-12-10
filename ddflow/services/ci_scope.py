@@ -254,10 +254,11 @@ def plan(cfg: Config, tree: Path, base: str, *, requested: str, tier=None, tree_
     scope = _scoped(cfg, tree, base, requested, tier, tree_checks)
     if scope.scope != "selected":
         held = [c for c in tree_checks if c.held]
-        # the project's own command may be anything; a check that cannot run is held by nothing
+        # the project's own command may be anything, and a check that cannot be built is held by
+        # nothing: then they all run after the suite
         if held and not cfg.ci.command.strip() and not any(c.problem for c in held):
             scope.holds = digest(held)
-        tree_checks = [c for c in tree_checks if not c.held]
+            tree_checks = [c for c in tree_checks if not c.held]
     return _with_tree_checks(scope, tree_checks, tests_entry(tree), tree)
 
 

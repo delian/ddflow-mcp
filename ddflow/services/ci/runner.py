@@ -128,7 +128,7 @@ def _plan(cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_
             base,
             requested=asked,
             tier=GD.tier(cfg, tree, repo=repo),
-            tree_checks=TG.checks(cfg, tree, CS.tests_entry(tree)),
+            tree_checks=TG.checks(cfg, tree, CS.tests_entry(tree) or cfg.ci.command),
         )
         if scope.scope == "full":  # Selection itself escalated: it owns the slow tier too.
             cmd = with_slow_tier(tree, cfg, cmd)

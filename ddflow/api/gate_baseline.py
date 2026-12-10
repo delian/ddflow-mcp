@@ -200,9 +200,11 @@ def _guards_unran(gate: str, ev: dict[str, Any]) -> str:
             "run is not baseline-red"
         )
     if red := [c for c in tree if c != TG.TESTS and ran.get(c) is False]:
+        knob = " ([ci].tree_guards_command)" if red == [TG.COMMAND] else ""
         return (
-            f"the failing tests fail on the base too (baseline-red), but {', '.join(red)} "
-            "([ci].tree_guards_command) failed, and it is no test: fix it, then run ci again"
+            f"the failing tests fail on the base too (baseline-red), but the whole-tree check(s) "
+            f"{', '.join(red)}{knob} failed, and no failing test id names them: fix them, then "
+            "run ci again"
         )
     return ""  # every guard ran to a verdict; a guard failure is among the failing ids
 
