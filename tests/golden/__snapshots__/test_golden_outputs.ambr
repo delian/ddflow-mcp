@@ -7908,6 +7908,7 @@
       T2 [task] Grammar
         state open
         needs T1
+        why open: nothing holds it and nothing blocks it
         globs src/parse.py
         planning estimate 278 changed lines (M, calibrated)
         [ ] research
