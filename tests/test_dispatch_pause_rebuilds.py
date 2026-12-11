@@ -42,6 +42,44 @@ def test_pause_failure_does_not_invent_pending_reservation(repo):
     assert "pending tick reservation" not in f"{out}\n{err}"
 
 
+def test_malformed_older_pause_flag_blocks_a_later_transition(repo):
+    from ddflow.api import dispatch as api
+
+    log = EventLog(repo, "controller")
+    log.append("dispatch.paused", "dispatch", {"paused": None})
+    log.append("dispatch.paused", "dispatch", {"paused": False})
+    flags = [event for event in log.read_all() if event.kind == "dispatch.paused"]
+
+    result = dispatch(repo, agent="controller", pause=True, briefs=False)
+
+    assert result.exit == 2 and result.data["state"] == "blocked"
+    assert [event for event in log.read_all() if event.kind == "dispatch.paused"] == flags
+    assert not (api._index_dir(repo) / "paused.json").exists()
+
+
+def test_missing_index_directory_recovers_a_durable_audit_once(repo):
+    from ddflow.api import dispatch as api
+    from ddflow.infra.fsio import rmtree_owned
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    log = EventLog(repo, "controller")
+    first = dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert first.exit == 0, first.reason
+    rmtree_owned(api._index_dir(repo))
+    assert not api._index_dir(repo).exists()
+
+    second = dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert second.exit == 0, second.reason
+    assert second.data["fingerprint"] == first.data["fingerprint"]
+    _pending, done = api._tick_paths(repo, first.data["fingerprint"])
+    assert done.exists()
+    audits = [event for event in log.read_all() if event.kind == "dispatch.acted"]
+    assert len(audits) == 1
+    assert audits[0].data["fingerprint"] == first.data["fingerprint"]
+
+
 @pytest.mark.parametrize("remove_done", [False, True], ids=["warm", "rebuild"])
 def test_failed_audit_recovers_a_concurrently_finished_tick(repo, monkeypatch, remove_done):
     from ddflow.api import dispatch as api

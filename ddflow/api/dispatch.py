@@ -711,7 +711,9 @@ def _apply_drain(read: _Read) -> None:
 
 
 def _recover_acted_tick(read: _Read, stream: dict[str, Any]) -> bool:
-    if not _index_dir(read.repo).is_dir() or _refresh_pause_projection(read, stream) is None:
+    # A missing or stale derived index is repairable from the authoritative audit.
+    # The original dereferenced path may have been removed after a successful tick.
+    if _refresh_pause_projection(read, stream) is None:
         return False
     fingerprint = stream["fingerprint"]
     if fingerprint not in ACT.acted_fingerprints(read.events):

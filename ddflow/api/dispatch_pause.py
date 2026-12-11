@@ -670,6 +670,8 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
     """Reconcile exact derived artifacts only after locked proof revalidation."""
     if log.skipped_lines:
         raise ValueError("cold rebuild cannot publish an incomplete parsed log")
+    if not ACT.valid_pause_evidence(events):
+        raise ValueError("cold rebuild cannot publish malformed pause evidence")
     if expected_fingerprint is not None and expected_fingerprint not in audits:
         if not _quarantine_stale_done(log, tools, expected_fingerprint):
             raise ValueError("stale done marker could not be quarantined")
