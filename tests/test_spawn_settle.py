@@ -121,7 +121,9 @@ def test_spawn_stop_does_not_settle_while_the_agent_still_runs(proj):
         live.wait()
 
 
-def test_settle_that_cannot_write_the_end_leaves_the_lane_unsettled_and_retryable(proj, monkeypatch):
+def test_settle_that_cannot_write_the_end_leaves_the_lane_unsettled_and_retryable(
+    proj, monkeypatch
+):
     from ddflow.api import spawn_run as SR
 
     dead = _dead_pid()
@@ -139,3 +141,20 @@ def test_settle_that_cannot_write_the_end_leaves_the_lane_unsettled_and_retryabl
     out = SR.stop(proj, "orph-3", "t")
     assert out.exit != 0 and "unsettled" in out.reason
     assert REG.read(proj, "orph-3").state == REG.RUNNING  # a later `spawn stop` can try again
+
+
+def test_two_stops_of_one_orphan_write_one_end(proj):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from ddflow.api import spawn_run as SR
+
+    dead = _dead_pid()
+    REG.write(
+        REG.Entry(
+            lane="orph-4", repo=str(proj), item="X-1", state=REG.RUNNING, supervisor_pid=dead,
+            supervisor_start="1", lane_pid=dead, started_at=1.0,
+        )
+    )  # fmt: skip
+    with ThreadPoolExecutor(2) as ex:
+        outs = list(ex.map(lambda _: SR.stop(proj, "orph-4", "t"), range(2)))
+    assert len(_ended(proj, "orph-4")) == 1, [o.reason for o in outs]

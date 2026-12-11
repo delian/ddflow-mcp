@@ -23,6 +23,7 @@ from ..adapters import proc as _proc
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import naming
 from ..core import outcome as O
+from ..infra import fsio
 from ..infra import hostinfo as H
 from ..services import hookdoors as HD
 from ..services import jobs as J
@@ -557,17 +558,30 @@ def _settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
     status = NS(state="exited", exit_code=None, session=session, events=len(events), detail=why)
     data = None
     try:
-        if lane not in EN.ended_by_lane(log.read_all()):  # never a second end for one lane
-            data = EN.record(
-                log.append, cfg, lane=lane, item=e.item, status=status, harness=e.harness,
-                route=e.route, usage=EN.usage_of(events, cfg.lanes.end_model_patterns),
-                detail=why,
-            )  # fmt: skip
-    except TimeoutError as exc:  # the log stayed busy through every retry: nothing is half-done
-        msg = f"lane {lane} stays unsettled: the end could not be written ({exc}) -- next: ddflow spawn stop {lane}"
+        # one settler at a time: the check and the append are one step under the lane's own lock
+        with fsio.file_lock(fsio.lock_path_for(REG.path(repo, lane))):
+            now = REG.read(repo, lane)
+            if now is None or now.state not in REG.LIVE_STATES:
+                return O.refused(
+                    "spawn.stop", f"ended: lane {lane} was settled by another stop",
+                    lane={}, text=f"lane {lane} was settled by another stop",
+                )  # fmt: skip
+            if lane not in EN.ended_by_lane(log.read_all()):  # never a second end for one lane
+                data = EN.record(
+                    log.append, cfg, lane=lane, item=e.item, status=status, harness=e.harness,
+                    route=e.route, usage=EN.usage_of(events, cfg.lanes.end_model_patterns),
+                    detail=why,
+                )  # fmt: skip
+            REG.clear_stop(repo, lane)
+            REG.update(
+                repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(), session=session, detail=why
+            )
+    except (TimeoutError, fsio.LockTimeout) as exc:  # busy through every retry: nothing half-done
+        msg = (
+            f"lane {lane} stays unsettled: the end could not be written ({exc}) "
+            f"-- next: ddflow spawn stop {lane}"
+        )
         return O.failed("spawn.stop", msg)
-    REG.clear_stop(repo, lane)
-    REG.update(repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(), session=session, detail=why)
     text = f"settled lane {lane}: {why}\n  next: ddflow spawn resume {lane}"
     return O.ok(
         "spawn.stop", text=text,
