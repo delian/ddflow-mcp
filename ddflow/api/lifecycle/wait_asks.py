@@ -11,7 +11,7 @@ from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
-from ...core.handlers.asks import asks_of
+from ...core.handlers.asks import WITHDRAWN, asks_of
 from ...services import waits as WT
 from ...services import watch as WK
 from ...services.approvals import question as Q
@@ -39,13 +39,18 @@ def _settled(st, row: dict[str, Any]) -> bool:
     return item is not None and item.terminal
 
 
-def _kind(repo: Path, row: dict[str, Any], holders: set[str], now: float) -> str:
+def _kind(repo: Path, row: dict[str, Any], holders: set[str], now: float, seen: set[str]) -> str:
     """Why this ask needs the control session: ``approval`` or ``question`` (a person must
-    answer), ``answered`` (its asker stopped before reading the answer), ``expired`` (a stopped
-    asker's question or approval ran out unanswered), or ""."""
+    answer: only an unanswered, unexpired ask wakes a watch), ``answered`` (its asker stopped
+    before reading the answer), ``expired`` (a stopped asker's question or approval ran out
+    unanswered), or "". The last two follow up an ask this watch already reported as open
+    (``seen``, from its token): old answered and expired asks are history, not news
+    (B22ab9de6d8)."""
     state = V.status(row, now)
     if state == "pending":
         return "" if row["bot_answerable"] else row["type"]
+    if f"{row['id']}:{row['type']}" not in seen:
+        return ""
     if _running(repo, row["requested_by"], holders, now):
         return ""
     if Q.undelivered(row):
@@ -64,13 +69,15 @@ def _next(repo: Path, row: dict[str, Any], kind: str) -> str:
     return f"`ddflow approvals ask {row['id']}`, then `ddflow approvals attest {row['id']}`"
 
 
-def _open_asks(repo: Path, st, cfg, me: str, which: str, now: float) -> list[dict[str, Any]]:
+def _open_asks(
+    repo: Path, st, cfg, me: str, which: str, now: float, seen: set[str]
+) -> list[dict[str, Any]]:
     """The asks that need ``me``, oldest first: those of the lanes it started (``mine``), or of
     every agent (``all``). An asker whose owner is unknown (its registry entry unreadable, or
     pruned after it ended, and no launch directive) is shown rather than lost; one whose record
     names another session is not."""
     holders = {lz.holder for lz in st.active_leases(now, cfg.lease.grace_s).values()}
-    rows = [(r, k) for r in asks_of(st).values() if (k := _kind(repo, r, holders, now))]
+    rows = [(r, k) for r in asks_of(st).values() if (k := _kind(repo, r, holders, now, seen))]
     rows = [(r, k) for r, k in rows if k != "expired" or not _settled(st, r)]
     rows = [(r, k) for r, k in rows if r["requested_by"] != me]
     if which == MINE and rows:
@@ -92,6 +99,21 @@ def _open_asks(repo: Path, st, cfg, me: str, which: str, now: float) -> list[dic
         }
         for r, k in sorted(rows, key=lambda x: x[0]["requested_at"])
     ]
+
+
+def _kept(st, seen: set[str]) -> set[str]:
+    """The marks of earlier reports that must outlive a pass that did not list them: an ask
+    reported open can be answered or expire while its lane still runs, and its follow-up is owed
+    when the lane stops. Marks of asks that are gone, withdrawn, read or settled leave the token,
+    so it stays small."""
+    asks = asks_of(st)
+    kept = set()
+    for mark in seen:
+        row = asks.get(mark.partition(":")[0])
+        if row is not None and not (row["state"] == WITHDRAWN or row["used"]):
+            if not _settled(st, row):
+                kept.add(mark)
+    return kept
 
 
 def _line(r: dict[str, Any]) -> str:
@@ -137,8 +159,8 @@ def _wait_asks(
     me, seen = log.agent_id, set(carried.get("seen", []))
 
     def look(st) -> tuple[list[dict[str, Any]], str]:
-        rows = _open_asks(repo, st, cfg, me, which, CLOCK.wall())
-        marks = [r["mark"] for r in rows]  # closed asks leave the token, so it stays small
+        rows = _open_asks(repo, st, cfg, me, which, CLOCK.wall(), seen)
+        marks = sorted({r["mark"] for r in rows} | _kept(st, seen))
         return [r for r in rows if r["mark"] not in seen], WK.encode_wait(
             {"asks": which, "seen": marks}
         )
