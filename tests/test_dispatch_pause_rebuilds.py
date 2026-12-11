@@ -290,6 +290,42 @@ def test_late_stop_or_disable_never_returns_launch_work(repo, monkeypatch, hard_
         )
 
 
+def test_stop_after_audit_never_returns_launch_or_a_second_audit(repo, monkeypatch):
+    from conftest import run_cli
+
+    from ddflow.api import dispatch as api
+    from ddflow.infra.log import EventLog
+    from ddflow.services.dispatch import actions as ACT
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    log = EventLog(repo, "controller")
+    real_audit_tick = api._audit_tick
+    marker = ACT.stop_path(repo)
+
+    def stop_after_audit(read, stream):
+        result = real_audit_tick(read, stream)
+        assert result is True
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("stopped after audit finalization\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(api, "_audit_tick", stop_after_audit)
+    first = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    second = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    for result in (first, second):
+        assert result.exit == 3 and result.data["state"] == "killed"
+        assert result.data["starts"] == [] and result.data["moves"] == []
+        assert result.data["chains"]["chains"] == []
+        assert not any(
+            action["verb"] in {"refill", "recover", "resume"} for action in result.data["actions"]
+        )
+    audits = [event for event in log.read_all() if event.kind == "dispatch.acted"]
+    assert len(audits) == 1
+    assert audits[0].data["fingerprint"] == first.data["fingerprint"]
+
+
 @pytest.mark.parametrize("kind, action_verb", [("NUDGE", "wait"), ("YIELD", "park")])
 def test_legacy_moves_follow_only_their_admitted_lane(repo, cfg, kind, action_verb):
     from ddflow.api import dispatch_projection as projection
