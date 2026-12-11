@@ -47,7 +47,7 @@ from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importin
     _stat_key,
     _transcript_owner,
     _under,
-    expand_root,
+    expand_roots,
     scan_kilo,
 )
 
@@ -230,14 +230,14 @@ def _dirs(cfg: Config) -> list[Path]:
     out: list[Path] = []
     seen: set[Path] = set()
     for d in roots:
-        p = expand_root(d)
-        try:
-            p = p.resolve()  # collapse a symlink alias: the same dir scanned once
-        except (OSError, RuntimeError):
-            p = p.absolute()  # an untraversable component or symlink loop: keep the spelling
-        if p not in seen:
-            seen.add(p)
-            out.append(p)
+        for place in expand_roots(d):
+            try:
+                p = place.resolve()  # collapse a symlink alias: the same dir scanned once
+            except (OSError, RuntimeError):
+                p = place.absolute()  # an untraversable component or symlink loop: keep it
+            if p not in seen:
+                seen.add(p)
+                out.append(p)
     return out
 
 
@@ -264,7 +264,7 @@ def _kilo_dbs(cfg: Config) -> list[Path]:
     SQLite database file (the configurable path) plus Kilo's default store when it exists."""
     dbs: list[Path] = []
     seen: set[Path] = set()
-    for base in [*_dirs(cfg), expand_root(KILO_DB)]:
+    for base in [*_dirs(cfg), *expand_roots(KILO_DB)]:
         if base in seen:
             continue
         seen.add(base)

@@ -268,7 +268,8 @@ def _prepare(spec: LaunchSpec, private: list[Path]):
         return identity
     env.update(identity)
     # the lane's HOME is private, so the operator's is named apart: what a `~` transcript root means
-    env[OPERATOR_HOME_ENV] = operator_home()
+    if operator := operator_home():
+        env[OPERATOR_HOME_ENV] = operator
     env["HOME"] = str(home)  # last: nothing in the spec may point the lane back at the real home
     if spec.home_env:
         env[spec.home_env] = str(home)

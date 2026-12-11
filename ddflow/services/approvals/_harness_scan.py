@@ -36,6 +36,14 @@ def expand_root(path: str | Path) -> Path:
     return Path(text).expanduser()
 
 
+def expand_roots(path: str | Path) -> list[Path]:
+    """Every place a ``~`` root can mean: the operator's home first, then the reader's own (a
+    lane's private home holds the lane's own store, which is read as well)."""
+    out = [expand_root(path)]
+    own = Path(str(path)).expanduser()
+    return out if own in out else [*out, own]
+
+
 @dataclass(frozen=True)
 class Attested:
     tool_use_id: str
@@ -120,9 +128,10 @@ def _root_depth(source: str, roots: Any) -> int:
     best = 0
     for r in roots:
         try:
-            root = expand_root(r).resolve()
-            if expand_root(source).resolve().is_relative_to(root):
-                best = max(best, len(root.parts) + 1)
+            for place in expand_roots(r):
+                root = place.resolve()
+                if any(src.resolve().is_relative_to(root) for src in expand_roots(source)):
+                    best = max(best, len(root.parts) + 1)
         except (OSError, ValueError, RuntimeError, KeyError):
             continue
     return best

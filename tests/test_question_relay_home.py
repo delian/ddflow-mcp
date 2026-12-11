@@ -5,8 +5,8 @@ from __future__ import annotations
 
 # ruff: noqa: F811 -- the fixtures are imported, then named as parameters
 import json
-import subprocess
 import sys
+import time
 
 from test_approvals_harness import (  # noqa: F401 -- fixtures of the harness tests
     _a_person,
@@ -75,6 +75,17 @@ def test_a_launched_lane_is_told_the_operator_home(monkeypatch, tmp_path):
     for _ in range(100):
         if out.exists() and out.read_text():
             break
-        subprocess.run(["sleep", "0.1"], check=False)
+        time.sleep(0.1)
     operator, lane_home = out.read_text().split("|")
     assert operator == str(tmp_path) and lane_home != operator
+
+
+def test_the_readers_own_home_is_still_read_beside_the_operators(monkeypatch, tmp_path, cfg):
+    lane_home, real = tmp_path / "lane", tmp_path / "real"
+    cfg.approvals.transcript_dirs = ["~/store"]
+    monkeypatch.setenv("HOME", str(lane_home))
+    monkeypatch.setenv(H.OPERATOR_HOME_ENV, str(real))
+    assert [str(d) for d in H._dirs(cfg) if d.name == "store"] == [
+        str(real / "store"),
+        str(lane_home / "store"),
+    ]
