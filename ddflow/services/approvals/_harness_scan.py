@@ -8,12 +8,32 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from ...adapters import env as ENV
 from ...config import Config
 from ...core import clock
 from ...infra.docindex import read_only_rows
 from .. import harnessreg
 
 KILO_TOOL = "question"
+
+#: A lane runs with a private HOME, so a root written ``~/...`` would name the lane's empty home
+#: where the control session's transcripts are not (B5b0136c1df). The launcher hands the lane the
+#: operator's home here; unset, the reader's own HOME is the operator's.
+OPERATOR_HOME_ENV = "DDFLOW_OPERATOR_HOME"
+
+
+def operator_home() -> str:
+    """The home that a leading ``~`` in a transcript root means: the operator's, whoever reads."""
+    return ENV.DEFAULT.get(OPERATOR_HOME_ENV) or ENV.DEFAULT.get("HOME") or ""
+
+
+def expand_root(path: str | Path) -> Path:
+    """``path`` with a leading ``~`` (alone or before ``/``) read as the operator's home."""
+    text = str(path)
+    home = operator_home()
+    if home and (text == "~" or text.startswith("~/")):
+        return Path(home + text[1:])
+    return Path(text).expanduser()
 
 
 @dataclass(frozen=True)
@@ -100,8 +120,8 @@ def _root_depth(source: str, roots: Any) -> int:
     best = 0
     for r in roots:
         try:
-            root = Path(r).expanduser().resolve()
-            if Path(source).expanduser().resolve().is_relative_to(root):
+            root = expand_root(r).resolve()
+            if expand_root(source).resolve().is_relative_to(root):
                 best = max(best, len(root.parts) + 1)
         except (OSError, ValueError, RuntimeError, KeyError):
             continue

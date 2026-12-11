@@ -37,6 +37,7 @@ from . import policy as PO
 from . import question as Q
 from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importing these from `harness`
     KILO_TOOL,
+    OPERATOR_HOME_ENV,
     Attested,
     _kilo_answer,
     _kilo_question_parts,
@@ -46,6 +47,7 @@ from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importin
     _stat_key,
     _transcript_owner,
     _under,
+    expand_root,
     scan_kilo,
 )
 
@@ -70,7 +72,7 @@ _TRUE = ("1", "true", "yes", "on")
 #: fact from the operator's machine; sessions/memory also live under `~/.local/share/kilo/`).
 #: A surfaced AskUserQuestion is a `part` row whose `data.tool` is `question` and whose answer
 #: is the person's selected option in `state.metadata.answers` -- the harness-written record.
-KILO_DB = Path("~/.local/share/kilo/kilo.db").expanduser()
+KILO_DB = Path("~/.local/share/kilo/kilo.db")  # `~` is the operator's home: `expand_root`
 
 
 def _forbidden(cfg: Config) -> bool:
@@ -228,7 +230,7 @@ def _dirs(cfg: Config) -> list[Path]:
     out: list[Path] = []
     seen: set[Path] = set()
     for d in roots:
-        p = Path(d).expanduser()
+        p = expand_root(d)
         try:
             p = p.resolve()  # collapse a symlink alias: the same dir scanned once
         except (OSError, RuntimeError):
@@ -262,7 +264,7 @@ def _kilo_dbs(cfg: Config) -> list[Path]:
     SQLite database file (the configurable path) plus Kilo's default store when it exists."""
     dbs: list[Path] = []
     seen: set[Path] = set()
-    for base in [*_dirs(cfg), KILO_DB]:
+    for base in [*_dirs(cfg), expand_root(KILO_DB)]:
         if base in seen:
             continue
         seen.add(base)

@@ -1,0 +1,79 @@
+"""A lane reads the answer the control session's harness wrote, though its own HOME is private
+(B5b0136c1df): transcript roots written `~/...` mean the OPERATOR's home, not the reader's."""
+
+from __future__ import annotations
+
+# ruff: noqa: F811 -- the fixtures are imported, then named as parameters
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from test_approvals_harness import (  # noqa: F401 -- fixtures of the harness tests
+    _a_person,
+    _answered,
+    _asked,
+    _question,
+    _state,
+    cfg,
+    log,
+)
+
+from ddflow.core.handlers.asks import asks_of
+from ddflow.services import lane_driver as ld
+from ddflow.services import lane_headless as lh
+from ddflow.services.approvals import harness as H
+from ddflow.services.approvals import question as Q
+
+
+def _attested_from_operator_home(monkeypatch, tmp_path, log, cfg):
+    real = tmp_path / "real-home"
+    projects = real / ".claude" / "projects" / "slug"
+    projects.mkdir(parents=True)
+    cfg.approvals.transcript_dirs = ["~/.claude/projects"]
+    monkeypatch.setenv("HOME", str(real))
+    monkeypatch.delenv(H.OPERATOR_HOME_ENV, raising=False)
+    row = _question(log, cfg, options=("alpha", "beta"))
+    rows = [_asked(row["text"] + f" [{row['id']}]"), _answered(row["text"] + f" [{row['id']}]", "alpha")]
+    (projects / "ctl.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    ok, message = H.attest(log, cfg, row["id"])
+    assert ok, message
+    return real, asks_of(_state(log))[row["id"]]
+
+
+def test_a_lane_with_a_private_home_still_verifies_the_harness_answer(
+    monkeypatch, tmp_path, log, cfg
+):
+    real, answered = _attested_from_operator_home(monkeypatch, tmp_path, log, cfg)
+    lane_home = tmp_path / "ddflow-lane-x"
+    lane_home.mkdir()
+    monkeypatch.setenv("HOME", str(lane_home))
+    monkeypatch.setenv(H.OPERATOR_HOME_ENV, str(real))
+    assert Q.unproven(answered, cfg) == ""
+
+
+def test_without_the_operator_home_the_reader_home_is_used(monkeypatch, tmp_path, log, cfg):
+    _real, answered = _attested_from_operator_home(monkeypatch, tmp_path, log, cfg)
+    assert Q.unproven(answered, cfg) == ""  # same HOME: unchanged behaviour
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    monkeypatch.setenv("HOME", str(other))
+    assert "no longer proves" in Q.unproven(answered, cfg)  # no hint: nothing found, as before
+
+
+def test_a_launched_lane_is_told_the_operator_home(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv(H.OPERATOR_HOME_ENV, raising=False)
+    out = tmp_path / "out.txt"
+    code = f"import os;open({str(out)!r},'w').write(os.environ.get('DDFLOW_OPERATOR_HOME','')+'|'+os.environ['HOME'])"
+    h = lh.ProcessHeadless().start(
+        ld.LaunchSpec(name="t", argv=(sys.executable, "-c", code), cwd=tmp_path, pass_env=("PATH",))
+    )
+    assert not isinstance(h, ld.Result), h
+    for _ in range(100):
+        if out.exists() and out.read_text():
+            break
+        subprocess.run(["sleep", "0.1"], check=False)
+    operator, lane_home = out.read_text().split("|")
+    assert operator == str(tmp_path) and lane_home != operator

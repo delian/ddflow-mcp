@@ -88,3 +88,7 @@ An agent cannot answer, whatever its identity. Question and answer are data: one
 fenced when another agent reads them. An answer that claims the chat channel is handed over only
 while the transcript still proves it. The limits are those of
 [approvals](approvals.md#limits-stated-plainly).
+
+## A lane reads the answer from its own private HOME
+
+A lane runs with a private HOME, so `~` in a transcript root (a harness descriptor's `[transcripts].root`, `[approvals].transcript_dirs`, Kilo's store) means the operator's home, not the lane's: the launcher sets `DDFLOW_OPERATOR_HOME` and `wait` re-verifies the control session's record there (B5b0136c1df). Unset, the reader's own HOME is the operator's.
