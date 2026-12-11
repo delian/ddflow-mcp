@@ -8,6 +8,13 @@ failure confirms it and it keeps blocking. A run that could not happen (unavaila
 clears nor confirms: it is reported as `unavailable`, never as a confirmation, and counts against
 its own bound of the same size, so a host too loaded to run the check does not spend the real
 tries. A red of whole-suite evidence, or a remote one, is not re-run here.
+
+Ports and layers: an api-layer orchestrator. It reuses the existing ports and adds none: the
+check runs through `api.ci.recheck_after_merge` (the same `services.ci` runner the post-merge
+check uses), git ancestry through `infra.worktree`, the state through `services.mainwatch`,
+and every record is a `ci.result` appended to the event log. The re-runs are counted from the
+log, so two merges racing on one red may each run it once more: the bound is per recorded
+re-run, not a lock (a run is cheap next to the whole-suite proof it can spare).
 """
 
 from __future__ import annotations
@@ -53,7 +60,7 @@ def reconfirm(repo: Path, *, branch: str = "", agent: str = "", item: str = "") 
     ``{"status": cleared | confirmed | unavailable | skipped, "sha", "tries", "why"}``. Never raises."""
     _log, cfg, st = _load(repo, agent)
     limit = int(cfg.merge.red_reconfirm_tries)
-    if limit <= 0:
+    if limit <= 0 or cfg.ci.on_merge == "off":
         return {}
     state = MW.current(repo, cfg, st, branch=branch, live_remote=False)
     if not (state.red and state.evidence == "check") or any(

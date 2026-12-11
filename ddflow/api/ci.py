@@ -150,8 +150,9 @@ def recheck_after_merge(repo: Path, *, sha: str, item: str = "", agent: str = ""
     moved base), recorded with scope ``reconfirm`` so the tries can be counted
     (MR-red-confirm-before-enforce). It files nothing: the red it re-checks has its bug.
     ``{}`` when no check is configured."""
-    if _load(repo, agent)[1].ci.on_merge not in CI.ON_MERGE_MODES:
-        return {}
+    mode = _load(repo, agent)[1].ci.on_merge
+    if mode == "off" or mode not in CI.ON_MERGE_MODES:
+        return {}  # the post-merge check is switched off (or unreadable): nothing to re-run
     _held, res, _kept = _run_check(repo, sha=sha, item=item, agent=agent, since="", reconfirm=True)
     if res is None:
         return {}

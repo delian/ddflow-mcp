@@ -125,6 +125,13 @@ def test_a_run_that_could_not_happen_clears_nothing_and_is_not_a_confirmation(
     assert RC.reconfirm(repo, branch="main")["status"] == RC.CLEARED
 
 
+def test_a_switched_off_post_merge_check_is_not_re_run(red) -> None:
+    repo, _failed_at, stub = red
+    run_cli(repo, "config", "ci.on_merge", "off")
+    assert RC.reconfirm(repo, branch="main") == {}
+    assert stub.calls == []
+
+
 def test_a_main_that_is_not_red_re_runs_nothing(repo: Path, monkeypatch) -> None:
     run_cli(repo, "init")
     stub = Stub(ok=True)
