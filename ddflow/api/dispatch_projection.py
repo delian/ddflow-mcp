@@ -106,6 +106,21 @@ def _launches(
     return launches
 
 
+def _eligible_verify_candidate(read: Any, ev: Any) -> Any | None:
+    """Return a completed item in scope and window, without counting a probe."""
+    if ev.kind != "item.completed":
+        return None
+    if read.scope_ids is not None and ev.subject not in read.scope_ids:
+        return None
+    item = read.st.items.get(ev.subject)
+    if item is None or item.removed or item.state != "done" or not item.is_work:
+        return None
+    first_time = read.now - read.cfg.dispatch.verify_window_s
+    if first_time <= KLOCK.epoch(ev.ts, default=read.now) <= read.now:
+        return item
+    return None
+
+
 def _verification_rows(read: Any) -> list[dict[str, Any]]:
     window = read.cfg.dispatch.verify_window_s
     limit = getattr(read.cfg.dispatch, "verify_scan_limit", 32)
@@ -119,16 +134,8 @@ def _verification_rows(read: Any) -> list[dict[str, Any]]:
     for ev in reversed(read.events):
         if attempts >= limit:
             break
-        if (
-            ev.kind != "item.completed"
-            or ev.subject in checked
-            or (read.scope_ids is not None and ev.subject not in read.scope_ids)
-        ):
-            continue
-        item = read.st.items.get(ev.subject)
-        if item is None or item.removed or item.state != "done" or not item.is_work:
-            continue
-        if not read.now - window <= KLOCK.epoch(ev.ts, default=read.now) <= read.now:
+        item = _eligible_verify_candidate(read, ev)
+        if item is None or ev.subject in checked:
             continue
         checked.add(ev.subject)
         attempts += 1
