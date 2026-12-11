@@ -109,16 +109,32 @@ def _server(repo: Path) -> Server:
 def _disk(repo: Path) -> dict[str, bytes]:
     """Everything a write could leave behind: the project's files, the log, git's refs and
     worktrees. Machine-local derived state (`.ddflow/local`) is not a record."""
+    # Judged by the path INSIDE the project: a temp root that itself sits under `.ddflow/local/`
+    # (PYTEST_DEBUG_TEMPROOT, as the lanes and the ci gate set it) must not hide every file.
+    rels = {p: p.relative_to(repo) for p in sorted(repo.rglob("*")) if p.is_file()}
     out = {
-        str(p.relative_to(repo)): p.read_bytes()
-        for p in sorted(repo.rglob("*"))
-        if p.is_file() and ".git/" not in f"{p}/" and ".ddflow/local/" not in str(p)
+        str(rel): p.read_bytes()
+        for p, rel in rels.items()
+        if ".git" not in rel.parts and rel.parts[:2] != (".ddflow", "local")
     }
     for args in (("for-each-ref",), ("worktree", "list")):
         out[" ".join(args)] = subprocess.run(
             ["git", "-C", str(repo), *args], capture_output=True, check=True
         ).stdout
     return out
+
+
+def test_disk_sees_a_project_whose_temp_root_is_under_ddflow_local(tmp_path: Path):
+    """B8619d8f9ac: the lanes and the ci gate put pytest's temp root under `.ddflow/local/`; the
+    snapshot judged the whole path, saw no file at all, and "the retry wrote something" failed."""
+    repo = tmp_path / ".ddflow" / "local" / "tmp" / "lane" / "proj"
+    (repo / ".ddflow" / "local").mkdir(parents=True)
+    (repo / ".ddflow" / "events").mkdir()
+    (repo / ".ddflow" / "events" / "lane.jsonl").write_text("{}\n")
+    (repo / ".ddflow" / "local" / "derived.json").write_text("{}")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    seen = {k for k in _disk(repo) if k.startswith(".ddflow")}
+    assert seen == {".ddflow/events/lane.jsonl"}, seen
 
 
 def _text(result: dict) -> str:
