@@ -667,6 +667,9 @@ def test_warm_done_marker_finalizes_inside_decision_transaction(repo, monkeypatc
     with log.transaction():
         dispatch_api._complete_marker(log, stream, done)
 
+    # Keep a valid warm completion for A, but exercise a genuinely new tick B:
+    # A's authoritative history is allowed to recover before the decision callback.
+    stream = {**stream, "fingerprint": "b" * 24, "tick_id": f"tick:{'b' * 24}"}
     real_decide = log.decide_then_append
     real_complete = dispatch_api._complete_marker
     outer_depth = [0]
@@ -693,7 +696,11 @@ def test_warm_done_marker_finalizes_inside_decision_transaction(repo, monkeypatc
     assert seen_depths == [1]
     assert outer_depth[0] == 0
     audits = [ev for ev in log.read_all() if ev.kind == "dispatch.acted"]
-    assert len(audits) == 1, "a warm done tick must reuse the audit, not append another"
+    assert len(audits) == 2
+    for expected in {fingerprint, stream["fingerprint"]}:
+        assert sum(ev.data["fingerprint"] == expected for ev in audits) == 1, (
+            f"expected exactly one authoritative audit for {expected}"
+        )
 
 
 def test_lost_done_marker_does_not_duplicate_durable_audit(repo):

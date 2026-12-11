@@ -443,6 +443,9 @@ def test_contended_tick_never_hashes_prefix_inside_append_transaction(repo, monk
     assert first.exit == 0
     log = EventLog(repo, "controller")
     stream = {key: first.data[key] for key in ("fingerprint", "tick_id", "state", "actions")}
+    # Recovery of the first fingerprint is intentionally ahead of this decision callback.
+    fresh = "0" * 24 if stream["fingerprint"] != "0" * 24 else "1" * 24
+    stream.update(fingerprint=fresh, tick_id=f"tick:{fresh}")
     read = SimpleNamespace(repo=repo, log=log, me="controller", cfg=Config.load(repo))
     depth = [0]
     callback_depths = []
@@ -485,7 +488,10 @@ def test_contended_tick_never_hashes_prefix_inside_append_transaction(repo, monk
     assert api._audit_tick(read, stream) is True
     assert callback_depths == [0, 1]
     assert depth[0] == 0
-    assert len([event for event in log.read_all() if event.kind == "dispatch.acted"]) == 1
+    audits = [event for event in log.read_all() if event.kind == "dispatch.acted"]
+    assert len(audits) == 2
+    for fingerprint in {first.data["fingerprint"], fresh}:
+        assert sum(event.data["fingerprint"] == fingerprint for event in audits) == 1
 
 
 def test_locked_retry_never_runs_full_audit_recovery(repo, monkeypatch):

@@ -12,6 +12,7 @@ from ..services import harnessreg as HR
 from ..services import orchestrator as ORCH
 from ..services import verify as VERIFY
 from ..services.dispatch import actions as ACT
+from ..services.dispatch.actions_common import _command_text
 from ..services.lanes import owner as OW
 from .briefing import agent_brief as _agent_brief
 from .dispatch_admission import _admitted_start_items
@@ -404,9 +405,10 @@ def _render(
         deadline = a.get("deadline_at", "-")
         budget = a.get("attempt_budget", 0)
         owner = a.get("owner", "control-session")
+        command = _command_text(a["next_call"]["cli"])
         lines.append(
             f"{a['verb']} {a.get('lane') or a['item']} [owner {owner}; deadline {deadline}; "
-            f"budget {budget}; mode {a.get('mode', 'ask')}]: {a['next_call']['cli']}"
+            f"budget {budget}; mode {a.get('mode', 'ask')}]: {command}"
         )
     if moves:
         lines.append("steer " + "; ".join(f"{m['verb']} {m['lane']}" for m in moves))

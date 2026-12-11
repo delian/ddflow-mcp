@@ -619,11 +619,9 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
     # Reject malformed durable pause evidence before any existing-done fast path replaces
     # authoritative state. Only the exact boolean forms are permitted.
     events = getattr(read, "events", None)
-    if events is not None and not events:
-        # An explicitly supplied empty projection may be stale. Legacy direct callers
-        # without that field still go through bounded preparation and reconciliation.
+    if not events:
+        # Missing and explicitly empty legacy projections require authoritative history.
         events = read.log.read_all()
-    events = [] if events is None else events
     if not _complete_pause_evidence(read.log, events):
         return None
     if stream["fingerprint"] in ACT.acted_fingerprints(events):
@@ -692,7 +690,7 @@ def _legacy_mode_projection(read: _Read, stream: dict[str, Any]) -> None:
     modes = getattr(read.cfg.dispatch, "act", {}) or {}
     if getattr(_allowed_resume_moves, "__code__", None) and getattr(
         _allowed_resume_moves.__code__, "co_argcount", 0
-    ) >= len(("move_rows", "actions", "action_modes")):
+    ) >= len(("move_rows", "actions", "action_modes", "advisory_lanes")):
         read.move_rows = _allowed_resume_moves(
             read.move_rows, stream["actions"], modes, getattr(read, "advisory_lanes", ()) or ()
         )
@@ -711,8 +709,7 @@ def _apply_drain(read: _Read) -> None:
 
 
 def _recover_acted_tick(read: _Read, stream: dict[str, Any]) -> bool:
-    # A missing or stale derived index is repairable from the authoritative audit.
-    # The original dereferenced path may have been removed after a successful tick.
+    # Missing derived markers recover from the authoritative audit.
     if _refresh_pause_projection(read, stream) is None:
         return False
     fingerprint = stream["fingerprint"]
@@ -740,7 +737,9 @@ def _retire_bound_reservation(log, pending: Path, done: Path) -> None:
     material = _pending_document(done, limit=_marker_limit(log.root))[0]
     binding = material.get("reservation_digest") if isinstance(material, dict) else None
     if isinstance(binding, str):
-        _delete_if_same(pending, binding)
+        # Use the same append transaction as peer reservation publishers.
+        with log.transaction():
+            _delete_if_same(pending, binding)
 
 
 def _tick_blocker(read: _Read, stream: dict[str, Any], since: str) -> O.Outcome | None:
@@ -795,6 +794,7 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
         stream["actions_omitted"] = stream["actions_total"]
         read.rows = []
         read.move_rows = []
+        read.lane_plan = {"chains": []}
     if (
         _requires_audit(read, stream)
         and (blocked := _tick_blocker(read, stream, since)) is not None

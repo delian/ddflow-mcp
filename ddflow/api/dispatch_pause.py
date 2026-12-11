@@ -726,7 +726,7 @@ def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerpr
 
 def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -> bool | None:
     """Compute cold markers outside the lock; None means revalidation was unavailable."""
-    published = False
+    published: bool | None = None
     for _ in range(2):
         before = _shard_mark(log)
         events, marks, digests = log.read_verified(snapshot=False)
@@ -755,7 +755,7 @@ def _rebuild_marker_index(log, tools, expected_fingerprint: str | None = None) -
                     break
                 selected = {fingerprint: audit}
                 _publish_rebuild(log, events, marks, proof, selected, tools, expected_fingerprint)
-                published = True
+                published = ACT.is_paused(events)
     # A completed publication is valid at its captured prefix even if a later append
     # prevents another marker's publication. No verified publication means unavailable.
-    return ACT.is_paused(events) if published else None
+    return published

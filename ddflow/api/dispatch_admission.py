@@ -183,5 +183,7 @@ def _admitted_start_items(actions: list[dict]) -> set[str]:
     return {
         row["item"]
         for row in actions
-        if row["state"] == "actionable" and row["verb"] in {"recover", "resume", "fill"}
+        if row["state"] == "actionable"
+        and row["verb"] in {"recover", "resume", "fill"}
+        and row.get("item") is not None
     }
