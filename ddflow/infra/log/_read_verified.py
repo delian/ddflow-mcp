@@ -11,8 +11,8 @@ from .. import fsio
 from ._memo import _READ_MEMO
 from ._parse import _Delta
 
-#: `read_all` hands its stamps over on the log object; one verified read at a time per process
-#: keeps a second caller from resetting them between the read and their pickup.
+#: `read_all` hands its stamps over on the log object. This serializes verified readers with each
+#: other; a plain `read_all` on the same object is not covered (a log object is one caller's).
 _VERIFIED_LOCK = threading.RLock()
 
 
