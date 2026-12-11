@@ -1,8 +1,8 @@
 """The `HttpClient` port: the default adapter's behaviour and the fake's.
 
-No network: the adapter's urllib calls are replaced by scripted ones (`ScriptedUrllib`), and
-the fake never opens a socket. The same conformance cases run against both: here, and generically in
-tests/test_ports_contract.py through `CONFORMANCE`.
+No network: the adapter's `OpenerDirector.open` is replaced by scripted responses
+(`ScriptedUrllib`), and the fake never opens a socket. The same conformance cases run against both:
+here, and generically in tests/test_ports_contract.py through `CONFORMANCE`.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from ddflow.adapters.http import HttpClient
 
 
 class _Resp(io.BytesIO):
-    """What `urlopen` returns: a context manager with status, headers and read(n)."""
+    """What `OpenerDirector.open` returns: status, headers, read(n), and a context manager."""
 
     def __init__(self, status: int, headers: dict, body: bytes) -> None:
         super().__init__(body)
@@ -51,13 +51,13 @@ URLLIB_FAILURES = {
 
 
 class ScriptedUrllib:
-    """The real client with `urllib.request.urlopen` scripted: same `when` as the fake."""
+    """The real client with `OpenerDirector.open` scripted: same `when` as the fake."""
 
     def __init__(self, monkeypatch) -> None:
         self.calls: list[urllib.request.Request] = []
         self._rules: list[tuple[str | None, str | None, object]] = []
         self._client = H.UrllibHttpClient()
-        monkeypatch.setattr(urllib.request, "urlopen", self._urlopen)
+        monkeypatch.setattr(urllib.request.OpenerDirector, "open", staticmethod(self._open))
 
     def when(self, method=None, url=None, *, status=200, body=b"", headers=None, raises=None):
         if isinstance(body, str):
@@ -72,7 +72,7 @@ class ScriptedUrllib:
         self._rules.append((method, url, outcome))
         return self
 
-    def _urlopen(self, req, timeout=None):
+    def _open(self, req, data=None, timeout=None):
         self.calls.append(req)
         for method, url, outcome in self._rules:
             if method in (None, req.get_method()) and url in (None, req.full_url):
@@ -149,7 +149,7 @@ def test_the_adapter_passes_the_conformance_cases(monkeypatch):
 def test_the_adapter_hands_urllib_the_method_url_headers_body_and_timeout(monkeypatch):
     seen = {}
 
-    def urlopen(req, timeout=None):
+    def opener_open(_opener, req, data=None, timeout=None):
         seen.update(
             method=req.get_method(),
             url=req.full_url,
@@ -159,7 +159,7 @@ def test_the_adapter_hands_urllib_the_method_url_headers_body_and_timeout(monkey
         )
         return _Resp(200, {}, b"")
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", opener_open)
     H.UrllibHttpClient().request(
         "POST", "https://h/p", headers={"Content-Type": "application/json"}, body=b"{}", timeout=7.5
     )
@@ -174,9 +174,9 @@ def test_the_adapter_hands_urllib_the_method_url_headers_body_and_timeout(monkey
 
 def test_a_non_http_address_is_refused_before_urllib_is_asked(monkeypatch):
     def never(*a, **k):
-        raise AssertionError("urlopen must not be called for file:")
+        raise AssertionError("OpenerDirector.open must not be called for file:")
 
-    monkeypatch.setattr(urllib.request, "urlopen", never)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", never)
     with pytest.raises(H.HttpSchemeError, match="refusing 'file'"):
         H.UrllibHttpClient().request("GET", "file:///etc/passwd", timeout=1)
 
@@ -250,7 +250,11 @@ def test_a_body_failing_mid_read_is_classified(monkeypatch):
         def read(self, n=None):
             raise http.client.IncompleteRead(b"a", 9)
 
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: Cut(200, {}, b""))
+    monkeypatch.setattr(
+        urllib.request.OpenerDirector,
+        "open",
+        lambda _opener, req, data=None, timeout=None: Cut(200, {}, b""),
+    )
     with pytest.raises(H.HttpIncompleteRead):
         H.UrllibHttpClient().request("GET", "http://a/", timeout=1)
 
@@ -264,7 +268,9 @@ def test_on_connect_uses_the_tracking_opener_and_abort_shuts_the_socket(monkeypa
 
     made = []
     monkeypatch.setattr(H, "_tracked_opener", lambda cb, *_: made.append(cb) or Opener())
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("plain path"))
+    monkeypatch.setattr(
+        urllib.request.OpenerDirector, "open", lambda *a, **k: pytest.fail("plain path")
+    )
     c = H.UrllibHttpClient()
     assert c.request("GET", "http://a/", timeout=1, on_connect=got.append).body == b"ok"
     assert len(made) == 1
@@ -371,7 +377,11 @@ def test_a_peer_that_hangs_up_mid_exchange_is_a_connection_error_not_a_protocol_
         def read(self, n=None):
             raise http.client.RemoteDisconnected("Remote end closed connection without response")
 
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: Hangup(200, {}, b""))
+    monkeypatch.setattr(
+        urllib.request.OpenerDirector,
+        "open",
+        lambda _opener, req, data=None, timeout=None: Hangup(200, {}, b""),
+    )
     with pytest.raises(H.HttpConnectionError) as exc:
         H.UrllibHttpClient().request("GET", "http://a/", timeout=1)
     assert not isinstance(exc.value, H.HttpProtocolError)
@@ -382,7 +392,9 @@ def test_an_error_status_closes_its_response(monkeypatch):
     err = _http_error(500, b"boom")
     err.close = lambda: closed.append(True)
     monkeypatch.setattr(
-        urllib.request, "urlopen", lambda req, timeout=None: (_ for _ in ()).throw(err)
+        urllib.request.OpenerDirector,
+        "open",
+        lambda _opener, req, data=None, timeout=None: (_ for _ in ()).throw(err),
     )
     with pytest.raises(H.HttpStatusError):
         H.UrllibHttpClient().request("GET", "http://a/", timeout=1)
@@ -413,7 +425,11 @@ def test_a_hangup_while_reading_the_body_is_a_connection_error_that_was_connecte
         def read(self, n=None):
             raise http.client.RemoteDisconnected("closed")
 
-    monkeypatch.setattr(urllib.request, "urlopen", lambda req, timeout=None: Hangup(200, {}, b""))
+    monkeypatch.setattr(
+        urllib.request.OpenerDirector,
+        "open",
+        lambda _opener, req, data=None, timeout=None: Hangup(200, {}, b""),
+    )
     with pytest.raises(H.HttpConnectionError) as read_phase:
         H.UrllibHttpClient().request("GET", "http://a/", timeout=1)
     assert read_phase.value.connected
@@ -456,10 +472,10 @@ def test_a_peer_that_hangs_up_before_any_response_is_connected_when_the_socket_w
 
 
 def test_a_hangup_is_connected_even_when_no_on_connect_was_asked_for(monkeypatch):
-    def hangup(req, timeout=None):
+    def hangup(_opener, req, data=None, timeout=None):
         raise urllib.error.URLError(http.client.RemoteDisconnected("closed before any response"))
 
-    monkeypatch.setattr(urllib.request, "urlopen", hangup)
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", hangup)
     with pytest.raises(H.HttpConnectionError) as exc:
         H.UrllibHttpClient().request("GET", "http://a/", timeout=1)
     assert exc.value.connected

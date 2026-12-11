@@ -539,6 +539,13 @@ tasks included; an abandoned task is settled, so it is out of the total and show
 "N abandoned" where there is room. The progress line after completing a sub-task names
 the sub-task's phase, not its parent task.
 
+**A phase's ready count is what `next --phase P` offers.** `phase list` (the `ready` column) and
+`phase status` plan each phase the way `next --phase P` does, so a glob conflict with a task of
+another phase never hides ready work; a task held back only by `[schedule].max_parallel_tasks`
+still counts as ready (it is an offer policy), and a task that overlaps another offered task of the
+same phase counts as blocked. This is the operator's decision of 2026-12-10 and supersedes the
+whole-queue read of research Rb97447414c.
+
 `next --phase`, `brief --phase` and `board --phase` refuse an id that is not an item
 and `next` names the phases that start with it; `board --phase` given a task id refuses,
 naming that task's phase. `ddflow status` over MCP is **bounded**: the counts are exact, but each

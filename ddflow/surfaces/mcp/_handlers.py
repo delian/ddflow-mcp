@@ -43,6 +43,7 @@ from ._core import (
     _default_agent,
     _modern_identify_note,
     _surf,
+    busy_after_s,
 )
 from ._instructions import _obligation_footer
 from ._reply import (
@@ -366,25 +367,54 @@ class _Handlers:
             if (stale := _codeskew.refusal(name, args, exc)) is not None:
                 return _ok(mid, stale)  # a stale server's mixed modules, not an internal error
             return None
+        if getattr(exc, "busy", False):  # nothing was written: say when to repeat the call
+            meta = {"exit": code, "busy": True, "retry_in_s": exc.retry_in_s, "holder": exc.holder}
+            return _ok(mid, _text(str(exc), meta=meta))
         failed = code not in (OK, NOTHING)  # 2 is "nothing", not an error
         body = f"{type(exc).__name__}: {exc}"  # as the CLI prints it
         return _ok(mid, _text(body, error=failed, meta={"exit": code}))
 
-    def _fresh(self, call: _Call) -> dict[str, Any] | None:
+    def _fresh(self, call: _Call, busy_s: float = 0.0) -> dict[str, Any] | None:
         """A write a stale server hands to a fresh process (`mcp_codeskew.fresh_write`), as
         the identity and from the tree this server would have used; None to run it here."""
         where = self.repo
         if call.name == "ddflow_claim" and not self._someone_else(call.per_call):
             where = self.called_from or self.repo
         who = call.agent or _default_agent(self.repo)[0]
-        return _codeskew.fresh_write(
-            self, call.name, call.args, who, where=where, allow_older=call.allow_older
+        out = _codeskew.fresh_write(
+            self,
+            call.name,
+            call.args,
+            who,
+            where=where,
+            allow_older=call.allow_older,
+            busy_after_s=busy_s,
         )
+        meta = (out or {}).get("_meta") or {}
+        if meta.get("exit") == NOTHING:  # a busy answer of the fresh process: the same reply
+            busy = _surf().busy_meta("\n".join(c.get("text", "") for c in out["content"]))
+            if busy:  # its lines carry the answer among others: the answer alone leads, once
+                rest = [c for c in out["content"] if busy["text"] not in c.get("text", "")]
+                out["content"] = [{"type": "text", "text": busy.pop("text")}, *rest]
+                meta.update(busy)
+        return out
 
     def _call_api(self, mid: Any, call: _Call) -> dict[str, Any]:
+        """Run the call, its footers included, inside its bound on the events lock
+        (`_core.busy_after_s`; none for a tool that is not `BUSY_BOUND`)."""
+        surf = _surf()  # the events lock's bound, through the api layer
+        with surf.bounded_wait(busy_after_s(self.repo, call.name)) as bound:
+            try:
+                surf.busy_if_stuck(surf.events_lock(self.repo))
+            except surf.AppendLockTimeout as exc:
+                return self._failed(mid, call, exc) or {}
+            # a fresh process gets what is left, not a bound of its own (0 would mean "none")
+            return self._run_api(mid, call, max(bound.left, 0.1) if bound else 0.0)
+
+    def _run_api(self, mid: Any, call: _Call, wait_s: float) -> dict[str, Any]:
         """Run a tool's typed `api` and shape its reply, footers last."""
         name, spec, args, agent = call.name, call.spec, call.args, call.agent
-        if name in _codeskew.FRESH_WRITES and (fresh := self._fresh(call)):
+        if name in _codeskew.FRESH_WRITES and (fresh := self._fresh(call, wait_s)):
             return _ok(mid, fresh)
         try:
             if call.allow_older is not None:

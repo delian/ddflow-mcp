@@ -184,17 +184,35 @@ def _cap(bundle: dict[str, Any], limit: int) -> dict[str, Any]:
     return bundle
 
 
-def store(repo: Path, bundle: dict[str, Any]) -> dict[str, Any]:
-    """Put ``bundle`` in the blob store; the link the bug's event carries."""
+def store(
+    repo: Path, bundle: dict[str, Any], pending: list[tuple[str, bytes]] | None = None
+) -> dict[str, Any]:
+    """Put ``bundle`` in the blob store (or, given ``pending``, hold it there for
+    `stored_later`); the link the bug's event carries."""
     raw = B.body(bundle)
     ref = B.address(raw)
-    BlobStore(repo).put(ref, raw)
+    if pending is None:
+        BlobStore(repo).put(ref, raw)
+    else:
+        pending.append((ref, raw))
     return {
         "ref": ref,
         "bytes": len(raw),
         "mode": bundle.get("mode", ""),
         "truncated": bool(bundle.get("truncated")),
     }
+
+
+def stored_later(repo: Path, pending: list[tuple[str, bytes]], fields: dict[str, Any]) -> None:
+    """Put the bundle `attach` held back (``pending``) in the blob store, once the caller holds
+    the events lock: a filing answered busy before that (`infra.log.bounded_wait`) has then left
+    no blob behind. A bundle that cannot be stored is linked as unavailable in ``fields``."""
+    for ref, raw in pending:
+        try:
+            BlobStore(repo).put(ref, raw)
+        except (OSError, ValueError) as exc:  # evidence is a courtesy; the bug is the point
+            fields["repro"] = {"unavailable": f"{type(exc).__name__}: {exc}"[:300]}
+    pending.clear()
 
 
 def read(repo: Path, link: dict[str, Any] | None) -> Any:
@@ -328,14 +346,24 @@ def sighting(run: Any) -> dict[str, Any]:
     return {"reproduced": run.get("reproduced"), "runs": runs, "failures": failures}
 
 
-def attach(repo: Path, cfg: Config, st: State, log: Any, bid: str, **given: Any) -> dict[str, Any]:
+def attach(
+    repo: Path,
+    cfg: Config,
+    st: State,
+    log: Any,
+    bid: str,
+    *,
+    pending: list[tuple[str, bytes]] | None = None,
+    **given: Any,
+) -> dict[str, Any]:
     """The `bug.found` fields linking the bundle and the sighting: ``{"repro": link,
     "sighted": verdict}`` -- the sighting only when a run reached an exit code -- or
     ``{}`` + the sighting when capture is off (the run still happened; dropping its
     verdict would run the command and lose what it said). Filing a bug must never fail
     for want of evidence: a bundle that cannot be built or stored is linked as
     ``{"unavailable": why}``, which `show` prints, and the verdict still rides along.
-    ``given``: item, agent, test, repro_cmd, capture."""
+    ``given``: item, agent, test, repro_cmd, capture. With ``pending`` the bundle is not stored
+    yet but held there for `stored_later`."""
     events = None
     machine = None
     try:
@@ -395,7 +423,7 @@ def attach(repo: Path, cfg: Config, st: State, log: Any, bid: str, **given: Any)
                 machine=machine,
                 mode=given.get("capture", ""),
             )
-            linked = {"repro": store(repo, bundle)} if bundle is not None else {}
+            linked = {"repro": store(repo, bundle, pending)} if bundle is not None else {}
         except Exception as exc:  # evidence is a courtesy; the bug is the point
             linked = {"repro": {"unavailable": f"{type(exc).__name__}: {exc}"[:300]}}
         return {**linked, **({"sighted": sig} if sig else {})}

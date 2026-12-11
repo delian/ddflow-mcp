@@ -45,6 +45,8 @@ def _config(slow: Path, exhausted: Path, fast: Path) -> str:
     return (
         "[worktree]\nenabled = false\n"
         '[agent]\nfamily = "deepseek"\n'
+        # every reviewer of the panel runs (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09)
+        "[review]\nenough_reviews = 0\n"
         f'[[reviewer]]\nname = "slow"\nkind = "command"\ncommand = "{slow}"\n'
         'model = "lan-deepseek-v4-pro"\nfamily = "deepseek"\nhedge = 1\n'
         'gates = ["critic", "rubber_duck"]\n'

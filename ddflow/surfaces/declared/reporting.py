@@ -445,6 +445,15 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="restrict to one item",
             ),
             Param(
+                "positional_item",
+                positional=True,
+                nargs="?",
+                default="",
+                metavar="ITEM",
+                cli_only=True,
+                cli_help="restrict to one item (alias for --item)",
+            ),
+            Param(
                 "kind",
                 help="Comma-separated event kinds or families: 'gate', 'lease.acquired', 'decision,bug'.",
                 default="",

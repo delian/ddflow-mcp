@@ -11,7 +11,9 @@ the writing version and format level, so it keeps `ddflow`'s version constants a
 from __future__ import annotations
 
 import json
+import os
 import re
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -27,6 +29,13 @@ read_regular_file_nofollow = _fs.read_regular_file_nofollow
 digest_regular_file_nofollow = _fs.digest_regular_file_nofollow
 regular_file_token_nofollow = _fs.regular_file_token_nofollow
 encode_json_bounded = _fs.encode_json_bounded
+
+
+def walk(
+    top: Path | str, *, onerror: Callable[[OSError], object] | None = None
+) -> Iterator[tuple[str, list[str], list[str]]]:
+    """Stream directory entries like ``os.walk`` without materializing the whole tree."""
+    yield from os.walk(top, onerror=onerror)
 
 
 def repo_rel(

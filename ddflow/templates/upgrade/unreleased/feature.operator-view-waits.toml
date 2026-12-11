@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "operator-view-waits"
+why = "`ddflow digest` did not list an approval a person had given that nobody had spent, nor a paused item owing a person an approval (SC-operator-view)."
+effect = "Two kinds join the operator queue: `approval_unspent` (with the seconds until it lapses and its lane) and `paused_owes` (from the pause note's owed list). Derived on read; no knob."
+impact = "additive"

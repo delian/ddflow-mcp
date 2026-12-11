@@ -345,10 +345,7 @@ def _tracked_opener(
 
 
 def _open(req: urllib.request.Request, timeout: float, on_connect, follow: str = "follow"):
-    carries_credentials = any(n.lower() in _CREDENTIAL_HEADERS for n, _ in req.header_items())
-    if on_connect is None and follow == "follow" and not carries_credentials:
-        # nothing to protect and no policy to apply: urlopen's own opener, as before
-        return urllib.request.urlopen(req, timeout=timeout)  # nosec B310 -- scheme checked
+    # Every request needs _SafeRedirect, including one without credentials or a redirect policy.
     return _tracked_opener(on_connect, follow).open(req, timeout=timeout)  # nosec B310 -- scheme checked
 
 

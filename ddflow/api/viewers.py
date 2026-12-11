@@ -5,11 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..adapters import clock as CLOCK
 from ..core import limits as LIM
 from ..core import outcome as O
 from ..core import progress as PR
 from ..core.complexity import configured_model, estimate
 from ..core.plain import plain
+from ..core.schedule import blocking_dependencies
 from ..services import search as S
 from ..services import session_view as SV
 from ..services import viewers as V
@@ -48,9 +50,11 @@ def view_list(  # noqa: PLR0913 -- one reader carries every viewer filter
     match: str = "",
     limit: int = V.DEFAULT_LIMIT,
     offset: int = 0,
+    requested_agent: str = "",
+    _loaded: tuple[Any, Any, Any] | None = None,
 ) -> O.Outcome:
     """Filtered, bounded rows of `kind` (task|phase|bug|research|lesson|session)."""
-    _log, cfg, st = _load(repo)
+    _log, cfg, st = _loaded if _loaded is not None else _load(repo, requested_agent)
     try:
         view = V.list_view(
             st,
@@ -104,6 +108,76 @@ def phase_progress(st: Any, phase_id: str) -> tuple[int, int]:
     return n.done, n.live
 
 
+def annotate_phase_rows(
+    st: Any, cfg: Any, rows: list[dict[str, Any]], *, agent: str = "", now: float | None = None
+) -> list[dict[str, Any]]:
+    """Add done/ready/total using one planner read in the caller's agent context."""
+    at = CLOCK.DEFAULT.wall() if now is None else now
+    ready, _blocked = V.phase_view_tally(st, cfg, [r["id"] for r in rows], now=at, agent=agent)
+    for row in rows:
+        row["done"], row["total"] = phase_progress(st, row["id"])
+        row["ready"] = ready.get(row["id"], 0)
+    return rows
+
+
+def phase_status(
+    repo: Path,
+    phase_id: str = "",
+    *,
+    agent: str = "",
+    all_phases: bool = False,
+    now: float | None = None,
+) -> O.Outcome:
+    """Name, state, done/ready/total, blocked count, and next ready blocking dependency."""
+    log, cfg, st = _load(repo, agent)
+    if phase_id and all_phases:
+        return O.refused(
+            "view.phase_status",
+            "--all lists every phase: give either --all or one id, not both",
+            phases=[],
+            total=0,
+        )
+    if phase_id:
+        it = st.items.get(phase_id)
+        if it is None or it.removed or it.kind != "phase":
+            return O.refused("view.phase_status", f"no phase {phase_id!r}", phases=[], total=0)
+        phases = [it]
+    elif not all_phases:
+        return O.refused(
+            "view.phase_status",
+            "give a phase id, or --all for every phase",
+            phases=[],
+            total=0,
+        )
+    else:
+        phases = list(st.phases())
+
+    if not phases:
+        return O.nothing("view.phase_status", "No phases.", phases=[], total=0)
+    me = log.agent_id
+    at = CLOCK.DEFAULT.wall() if now is None else now
+    ready, blocked = V.phase_view_tally(st, cfg, [ph.id for ph in phases], now=at, agent=me)
+    upstream = blocking_dependencies(st, cfg, [ph.id for ph in phases], agent=me, now=at)
+    rows: list[dict[str, Any]] = []
+    for ph in phases:
+        done, total = phase_progress(st, ph.id)
+        blocked_count = blocked.get(ph.id, 0)
+        next_deps = upstream.get(ph.id, [])
+        rows.append(
+            {
+                "id": ph.id,
+                "name": V._item_row(st, ph, cfg)["title"],
+                "state": ph.state,
+                "done": done,
+                "ready": ready.get(ph.id, 0),
+                "total": total,
+                "blocked": blocked_count,
+                "next_blocking_dep": next_deps[0].id if next_deps else "",
+            }
+        )
+    return O.ok("view.phase_status", phases=rows, total=len(rows))
+
+
 #: The selector arguments each kind takes, beyond the state/owner/since filters, which the
 #: engines check themselves; any other one that is set is refused.
 _TAKES: dict[str, frozenset[str]] = {
@@ -120,6 +194,17 @@ _TAKES: dict[str, frozenset[str]] = {
 #: `V.KINDS[:4]` is task/phase/bug/research; lesson was inserted after research, so it is
 #: named explicitly rather than sliding the slice.
 READ_KINDS = ("task", "phase", "bug", "research", "lesson", "session", "search")
+
+
+def _finish_list_read(out: O.Outcome, kind: str, loaded: tuple[Any, Any, Any] | None) -> O.Outcome:
+    if "filters" in out.data:
+        out.data["filters"] = _filters(out.data["filters"])
+    if kind != "phase" or "rows" not in out.data:
+        return out
+    assert loaded is not None  # kind=phase loaded above; one snapshot for rows and tally.
+    log, cfg, st = loaded
+    annotate_phase_rows(st, cfg, out.data["rows"], agent=log.agent_id)
+    return out
 
 
 def view_read(  # noqa: PLR0913 -- one tool carries every viewer filter
@@ -141,6 +226,7 @@ def view_read(  # noqa: PLR0913 -- one tool carries every viewer filter
     sources: str = "",
     source: str = "",
     offset: int = 0,
+    requested_agent: str = "",
 ) -> O.Outcome:
     """The one read over every viewer (task|phase|bug|research|session|search): the same
     rows and shape as the CLI's `list` / `session list|show` / `search` with `--json`.
@@ -183,6 +269,7 @@ def view_read(  # noqa: PLR0913 -- one tool carries every viewer filter
         # Live lessons unless `all`: a superseded one is kept, not current, exactly as a
         # fixed bug is. The same default the CLI applies, so both surfaces agree.
         state = "live"
+    loaded = _load(repo, requested_agent) if kind == "phase" else None
     out = view_list(
         repo,
         kind,
@@ -195,14 +282,10 @@ def view_read(  # noqa: PLR0913 -- one tool carries every viewer filter
         match=match,
         limit=limit,
         offset=offset,
+        requested_agent=requested_agent,
+        _loaded=loaded,
     )
-    if "filters" in out.data:
-        out.data["filters"] = _filters(out.data["filters"])
-    if kind == "phase" and "rows" in out.data:
-        _log, _cfg, st = _load(repo)
-        for r in out.data["rows"]:
-            r["done"], r["total"] = phase_progress(st, r["id"])
-    return out
+    return _finish_list_read(out, kind, loaded)
 
 
 def _filters(given: dict[str, str]) -> dict[str, str]:

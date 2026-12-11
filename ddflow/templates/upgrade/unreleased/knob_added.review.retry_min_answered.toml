@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "review.retry_min_answered"
+new = "0.5"
+why = "A reviewer that answered less than this share of its chunks on the first pass is not retried: it is dropped for the round and its lost chunks stay NOT reviewed."
+effect = "A reviewer that spends its whole output budget reasoning on most chunks used to be retried in halves for up to its total budget; it is now dropped after one pass. 0 restores the old retry."
+impact = "additive"

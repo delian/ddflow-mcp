@@ -170,3 +170,9 @@ def test_a_printed_line_wins_when_the_test_cap_is_one(tmp_path):
     printed = CM.details_line({"t.py::test_n2": ["head", "x", "y"]})
     got = F.failure_evidence(out + printed + "\n", _cfg(tmp_path, detail_tests=1))
     assert list(got["failed_details"]) == ["t.py::test_n2"]
+
+
+def test_gate_output_tail_uses_ci_tail_chars_Bb781ce5207(tmp_path):
+    """A gate's evidence tail follows the same configurable output bound as a ci run."""
+    text = "begin" + "x" * 145 + "end"
+    assert GR.output_evidence(text, _cfg(tmp_path, tail_chars=100))["tail"] == text[-100:]

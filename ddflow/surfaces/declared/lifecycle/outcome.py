@@ -50,7 +50,7 @@ COMMANDS: tuple[Command, ...] = (
             approval=a.get("approval", "") or "",
             check=bool(a.get("check")),
         ),
-        payload=L.complete_mcp_payload,
+        payload=L.COMPLETE_MCP_PAYLOAD,
         cli=CliPolicy(
             shown=(OK,),
             notes=L.complete_notes,

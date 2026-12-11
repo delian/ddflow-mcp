@@ -17,6 +17,7 @@ def h_lane_record(st: State, ev: Event) -> None:
 
 LANE_HANDLERS = {
     "lane.ended": h_lane_record,
+    "lane.exit_reported": h_lane_record,
     "lane.budget_warned": h_lane_record,
     "lane.budget_stopped": h_lane_record,
     "lane.cap_unenforced": h_lane_record,

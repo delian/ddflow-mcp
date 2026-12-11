@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1151 knobs across 104 sections, every one documented in place and listed, with its default
+1157 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -112,6 +112,9 @@ prints, 200000); 0 keeps none. The failed ids and tails a gate lists have their 
 `.ddflow/config.toml` (or `.ddflow/local/config.toml` for this machine), with `ddflow config --set
 ci.detail_lines 200`, or over MCP with `ddflow_configure`.
 
+The same `[ci].tail_chars` also bounds the ordinary `tail` kept in every command gate's evidence
+(Bb781ce5207), so the gate and `ci run` keep the same amount of trailing output.
+
 - the file: `[ci]` `keep_log = "always"`, `log_max_bytes = 2000000`, `tail_chars = 8000` in `.ddflow/config.toml` (or `.ddflow/local/config.toml` for this machine);
 - the CLI: `ddflow config --set ci.keep_log always`; per run, `DDFLOW_CI_KEEP_LOG=always`; read it back with `ddflow ci log <item>`;
 - MCP: `ddflow_configure` with `toml: '[ci]\nkeep_log = "always"'` and `ddflow_ci` with `action: "log"` (existing tools, no new one);
@@ -159,8 +162,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=08464cae90cd -->
-<details><summary>All 1151 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=d4bd2675fc1b -->
+<details><summary>All 1157 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -298,6 +301,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `continuation.user_mode` | `"inherit"` | `inherit` \| `auto` \| `ask` \| `off` |
 | `continuation.max_consecutive` | `10` |  |
 | `continuation.max_reoffers` | `2` |  |
+| `continuation.max_waits` | `10` |  |
 | `continuation.loop_guard` | `"honor"` | `honor` \| `count` |
 | `continuation.session_off_phrase` | `"continue off"` |  |
 | `continuation.session_on_phrase` | `"continue on"` |  |
@@ -312,6 +316,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `dedupe.max_candidates` | `3` |  |
 | `dedupe.min_words` | `8` |  |
 | `dedupe.research_task_asks` | `false` |  |
+| `dedupe.task_names_bug_related` | `true` |  |
 | `dedupe.kinds` | (long: see `ddflow config --explain`) |  |
 | `digest.escalate_after` | `"1h, 24h"` |  |
 | `digest.escalate_after_red_main` | `"6h"` |  |
@@ -725,7 +730,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `mcp.task_max` | `4` |  |
 | `mcp.on_upgrade` | `"notify"` | `notify` \| `reexec` \| `off` |
 | `mcp.stale_check_every_s` | `60.0` |  |
+| `mcp.busy_after_s` | `10.0` |  |
 | `mcp.progress_s` | `20.0` |  |
+| `mcp.progress_queue_max` | `1` |  |
 | `mcp.progress_max_message_chars` | `500` |  |
 | `mcp.read_ahead_max` | `64` |  |
 | `mcp.init_snapshot_max_age_s` | `300.0` |  |
@@ -976,6 +983,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `review.exclude_pin_files` | `true` |  |
 | `review.chunk_max_tokens` | `0` |  |
 | `review.split_rounds` | `2` |  |
+| `review.retry_min_answered` | `0.5` |  |
+| `review.enough_reviews` | `1` |  |
 | `review.degraded_cooldown_s` | `3600` |  |
 | `review.priority_default` | `[]` |  |
 | `review.gate_order` | `[]` |  |

@@ -47,7 +47,7 @@ _LEGACY_STANDARD = frozenset(
         "abandon block unblock release board progress doctor recover configure "
         "decision_applicable decision_list decision_show decision_supersede lesson_search "
         "flow_show pr_status pr_threads reviewers_list version_show research_add phase_add split resolve "
-        "remove tests review_triage memory_add memory_list history cleanup render list "
+        "remove tests review_triage memory_add memory_list history cleanup render list phase_status "
         "rule_add rule_list rule_edit rule_remove rule_sync workflow_state verify ci onboard "
         "dupes link gate_list queue"
     ).split()

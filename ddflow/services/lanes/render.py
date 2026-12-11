@@ -30,6 +30,12 @@ def _state(ln: Lane) -> str:
         return f"stopped ({ln.end_class})"
     if ln.end_class and ln.state == S.STOPPED_ENDED:
         return f"stopped ({ln.end_class}, item unfinished)"
+    if ln.exit_report and ln.state == S.STOPPED_UNKNOWN:
+        return (
+            "stopped (exit reported)"
+            if ln.exit_report.startswith("exit report: ")
+            else "stopped (exit derived)"
+        )
     return ln.state
 
 
@@ -71,6 +77,8 @@ def render_ledger(lanes: Sequence[Lane], now: float, footer: str = "") -> str:
                 lines.append(f"  {safe(ln.name)}: {safe(ln.remedy)}")
             elif ln.detail:
                 lines.append(f"  {safe(ln.name)}: {safe(ln.detail)}")
+            if ln.exit_report:
+                lines.append(f"  {safe(ln.name)}: {ln.exit_report}")
         elif ln.detail and ln.state != "working":
             lines.append(f"  {safe(ln.name)}: {safe(ln.detail)}")
         if ln.claim:

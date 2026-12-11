@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+from ..config import Config
 from ..core import outcome as O
 from ..services import ci as CI
 from ..services import leasekeep as LK
@@ -53,13 +54,14 @@ def file_failures(
     stage: str,
     agent: str = "",
     owner: tuple[str, str] = ("", ""),
+    branch: str = "",
 ) -> tuple[list[str], dict[str, str]]:
     """A bug and its fix task per failing check and branch, once while the bug is open.
     Returns the bug ids this call filed, and the fix task of each that got one.
     ``owner`` is ``(item, landed sha)``: the item whose landing broke the base, carried by each bug
     with a bounded tail of the failing check (CL-run-events)."""
     _log, cfg, st = _load(repo, agent)
-    branch = MW.base_branch(repo, cfg, getattr(st.items.get(owner[0]), "base", ""))
+    branch = MW.base_branch(repo, cfg, branch or getattr(st.items.get(owner[0]), "base", ""))
     scope = MW.bug_scope(repo, branch)
     filed: list[str] = []
     fixes: dict[str, str] = {}
@@ -96,6 +98,12 @@ def _owner_evidence(owner: tuple[str, str], check: CI.Check) -> str:
     return f"{who}failing check {check.id!r}: {OW.tail(check.detail)}"
 
 
+def _canary_run(mode: str, cfg: Config, command: str) -> tuple[str, bool]:
+    """Whether CI.run must re-resolve a default full command in its scratch tested tree."""
+    scratch = mode == "full" and not cfg.ci.command.strip()
+    return ("" if scratch else command), scratch
+
+
 def check_after_merge(
     repo: Path, *, sha: str = "", item: str = "", agent: str = "", since: str = ""
 ) -> dict:
@@ -116,8 +124,12 @@ def check_after_merge(
     cmd, _why = CI.main_command(repo, cfg)
     if not cmd:
         return {}  # no CI command in this project: nothing to check, nothing to claim
+    run_command, default_full = _canary_run(mode, cfg, cmd)
     res = CI.run(
-        repo, cfg, ref=sha or "HEAD", command=cmd, changed_from=since,
+        repo, cfg, ref=sha or "HEAD",
+        # Re-resolve a default full command against the scratch tree CI.run actually tests;
+        # main_command's checkout-specific composition belongs to status/pre-push only.
+        command=run_command, changed_from=since, full=default_full,
         tick=lease_tick(log, cfg, st, item),
     )  # fmt: skip
     kept = (

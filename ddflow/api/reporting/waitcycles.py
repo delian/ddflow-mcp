@@ -196,7 +196,15 @@ def wait_order(log, st, cfg, cycles: list[LW.Cycle], notes: list[str], repo=None
 
 
 def health_lines(
-    log, st, cfg, repo, cycles, now: float | None = None, activity=None, recoveries=None
+    log,
+    st,
+    cfg,
+    repo,
+    cycles,
+    now: float | None = None,
+    activity=None,
+    recoveries=None,
+    events=None,
 ) -> list[str]:
     """Finding lines not already shown elsewhere, at most `[health].shown` in full."""
     if not HW.enabled(HW.modes(cfg)):
@@ -206,7 +214,7 @@ def health_lines(
     found = [
         f
         for f in HW.inspect(
-            log, st, cfg, repo, at, cycles, activity=activity, recoveries=recoveries
+            log, st, cfg, repo, at, cycles, events=events, activity=activity, recoveries=recoveries
         )
         # a lapsed lease is shown by `recover`'s notes; a live lease whose process is gone is not
         if by_kind[f.kind] != "off"

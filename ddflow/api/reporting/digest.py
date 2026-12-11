@@ -93,7 +93,8 @@ def _render(queue: DQ.Queue, ask: str) -> tuple[str, list[dict]]:
 def digest_queue(repo: Path, *, ask: str = "", agent: str = "") -> O.Outcome:
     """The operator queue, or (``ask``) the one entry to put to the person."""
     _log, cfg, st = _load(repo, agent)
-    queue = DQ.build(st, cfg, time.time(), Facts(main=MW.current(repo, cfg, st)))
+    local_main = MW.current(repo, cfg, st, live_remote=False)
+    queue = DQ.build(st, cfg, time.time(), Facts(main=local_main))
     text, rows = _render(queue, ask if ask else "")
     if ask and not rows:
         msg = f"no queue entry {ask!r}"

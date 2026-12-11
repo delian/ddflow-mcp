@@ -42,8 +42,17 @@ def clones(repo: Path, tmp_path: Path):
     return repo, other, bare
 
 
+def _bare_git(bare: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "--git-dir", str(bare), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
 def _refs(bare):
-    return _git(bare, "for-each-ref", "refs/ddflow/claims/").splitlines()
+    return _bare_git(bare, "for-each-ref", "refs/ddflow/claims/").splitlines()
 
 
 def test_the_second_clone_is_refused_and_told_who_holds_it(clones):
@@ -148,7 +157,18 @@ def test_ref_name_accepts_any_string_including_lone_surrogates():
 def test_reasserting_a_live_claim_whose_remote_ref_vanished_retakes_it(clones):
     a, _b, bare = clones
     assert A.claim(a, "T1", no_worktree=True, agent="agent-a").ok
-    _git(bare, "update-ref", "-d", CR.ref_name("T1"))  # lapsed during an outage
+    _bare_git(bare, "update-ref", "-d", CR.ref_name("T1"))  # lapsed during an outage
     assert _refs(bare) == []
     assert A.claim(a, "T1", no_worktree=True, agent="agent-a").ok
     assert len(_refs(bare)) == 1
+
+
+def test_bare_repo_helpers_work_under_safe_bare_repository_explicit(clones, monkeypatch):
+    a, _b, bare = clones
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "safe.bareRepository")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "explicit")
+    assert A.claim(a, "T1", no_worktree=True, agent="agent-a").ok
+    assert len(_refs(bare)) == 1
+    _bare_git(bare, "update-ref", "-d", CR.ref_name("T1"))
+    assert _refs(bare) == []

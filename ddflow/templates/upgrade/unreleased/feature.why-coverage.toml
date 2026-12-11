@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "why-coverage"
+why = "Nothing measured whether every item nobody runs has a reason in the log (SC-clarity-eval)."
+effect = "A RUNNING item with no lease now reads `interrupted` (or `unknown: no event`) in `ddflow show`; `services/why_not_running.coverage` counts explained and unknown items, and a replay test of the triage run asserts zero unknown. Derived, no knob."
+impact = "additive"

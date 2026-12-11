@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,6 +34,30 @@ def test_path_creates_the_directory_privately_under_the_local_layer(tmp_path):
     assert got.path.stat().st_mode & 0o777 == 0o700
     again = WD.ensure(tmp_path, _cfg(), "rs-l0")
     assert again.ok and not again.created and again.path == got.path
+
+
+def test_concurrent_ensure_tolerates_another_creator(tmp_path, monkeypatch):
+    """B-workdir-ensure-mkdir-race: both callers succeed when their mkdir calls race."""
+    cfg = _cfg()
+    base, _ = WD.root(tmp_path, cfg)
+    base.mkdir(parents=True)
+    target = base / "shared"
+    original_mkdir = Path.mkdir
+    both_creating = threading.Barrier(2, timeout=10)
+
+    def synchronized_mkdir(path, *args, **kwargs):
+        if path == target:
+            both_creating.wait()
+        return original_mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", synchronized_mkdir)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [pool.submit(WD.ensure, tmp_path, cfg, "shared") for _ in range(2)]
+        results = [call.result(timeout=15) for call in calls]
+
+    assert all(got.ok for got in results), [(got.ok, got.reason) for got in results]
+    assert sum(got.created for got in results) == 1
+    assert target.is_dir()
 
 
 def test_the_directory_is_a_knob(tmp_path):

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "pause-handoff-note"
+why = "A pause said only its free-text note: no next step, no owed gates or approvals, and `ddflow show` printed none of it (SC-handoff-note)."
+effect = "`item.paused` carries `next` and `owed` (pending approval ids first, then unsettled gates); `ddflow pause --next` (MCP ddflow_lease action=pause, param next) sets the step, else one is generated from the gate state. `ddflow show` and its JSON (`handoff`) and the brief print 'paused by <agent> at <time>: <reason>; next: <step>; owed: <gates>'. A log without the new fields renders as before; nothing to migrate."
+impact = "additive"

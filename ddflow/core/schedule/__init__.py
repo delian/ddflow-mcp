@@ -78,7 +78,9 @@ from ._pipeline import Link as Link
 from ._pipeline import chain_scope as chain_scope
 from ._pipeline import chains as chains
 from ._plan import _cut_ready as _cut_ready
+from ._plan import blocking_dependencies as blocking_dependencies
 from ._plan import plan as plan
+from ._plan import plan_context as plan_context
 from ._plan import with_tags as with_tags
 from ._readiness import Blocked as Blocked
 from ._readiness import Plan as Plan

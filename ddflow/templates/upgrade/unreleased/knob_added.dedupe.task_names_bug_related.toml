@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dedupe.task_names_bug_related"
+new = 'true'
+why = "Whether a task that names a bug record in its text is automatically related to that bug rather than asked for a duplicate answer; a task tracks a bug, so naming it is a citation."
+impact = "additive"

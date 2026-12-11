@@ -16,6 +16,21 @@ check still has an open bug. A passed post-merge check proves **green** only whe
 tests (`on_merge = "full"`); with no record that speaks for the head the answer is **unknown**,
 which is a different answer from green.
 
+When the repository has a GitHub remote and the authenticated `gh` CLI is available, the check
+also reads the newest completed GitHub push workflow run per workflow for the exact main head.
+A failed run makes main **red** even when the local evidence is green or unknown, and a bug of
+the same workflow closed earlier does not clear it. `ddflow merge` (and `ddflow main --file`)
+files one bug and fix task per failed workflow before the hold, so the repair can land; the
+views that only read file nothing. Workflows are told apart by their id, not their name.
+A completed remote success
+proves nothing about the tests (the workflows may only lint or package): it neither turns main
+green nor ends a failed local check. The read is read-only and bounded by `watch.timeout_s`.
+An offline/unavailable answer, an unfinished run, or a non-GitHub repository adds no evidence,
+so local development and other forges keep their existing behavior. This fresh lookup runs when
+local evidence is not already red for `ddflow main` and merge decisions; generic `status`, `brief`
+and the operator-queue digest deliberately use local evidence only, keeping those read-only views
+offline and bounded. Results are deliberately not cached while remote runs can change state.
+
 `ddflow main` names the last verified sha, the failing tests, the owner item (the one merged
 between the two records when exactly one was, else a short suspect list) and the fix task of
 the bug filed for the red. `ddflow status` always shows the line, the brief opens with it when

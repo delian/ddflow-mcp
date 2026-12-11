@@ -375,9 +375,14 @@ def capture_prompt(
     return "recorded"
 
 
-def note(log: EventLog, cfg: Config, session_id: str, text: str, *, item: str = "") -> None:
+def note(
+    log: EventLog, cfg: Config, session_id: str, text: str, *, item: str = "", source: str = ""
+) -> None:
     clean, _ = redact(text, cfg)
-    log.append("session.note", session_id, {"text": clean, "item": item})
+    data = {"text": clean, "item": item}
+    if source:  # a note a reader folds as a record (the continuation decline), not only prose
+        data["source"] = source
+    log.append("session.note", session_id, data)
 
 
 def end(log: EventLog, session_id: str, *, summary: str = "") -> None:

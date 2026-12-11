@@ -657,7 +657,7 @@ def test_only_reds_of_the_remote_tip_are_tolerated_for_a_forge_merge(
             MW.RED, head="a" * 40, branch="main", new=(RED_ID,), failing=(RED_ID,)
         ),
     }
-    monkeypatch.setattr(RP.MW, "current", lambda repo, cfg, st, branch="": states[branch])
+    monkeypatch.setattr(RP.MW, "current", lambda repo, cfg, st, branch="", **_k: states[branch])
     asked: list = []
 
     def prove(repo, cfg, **kwargs):

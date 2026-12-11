@@ -1712,7 +1712,10 @@
 # ---
 # name: test_help[ddflow history]
   '''
-  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--by-agent LOG_AGENT] [--tail TAIL]
+  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--by-agent LOG_AGENT] [--tail TAIL] [ITEM]
+  
+  positional arguments:
+    ITEM                  restrict to one item (alias for --item)
   
   options:
     -h, --help            show this help message and exit
@@ -2164,7 +2167,7 @@
 # ---
 # name: test_help[ddflow list]
   '''
-  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--priority] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,decision,session,search}]
+  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--priority] [--tasks TASKS] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,decision,session,search}]
   
   positional arguments:
     {task,phase,bug,research,lesson,decision,session,search}
@@ -2186,6 +2189,8 @@
     --all                 list every row, not one page (up to the most a list gives)
     --priority            include the stored priority column in text output (JSON rows always carry
                           it; no reordering)
+    --tasks TASKS         one phase id: expand it into its task list instead of the phase list, each
+                          task's dependencies (needs) inline
     --item ITEM           only bugs filed in or against this queue item id
     --severity {low,medium,high,critical}
                           only rows of this severity (one of critical/high/medium/low)
@@ -2467,7 +2472,7 @@
 # ---
 # name: test_help[ddflow pause]
   '''
-  usage: ddflow pause [-h] [--note NOTE] id
+  usage: ddflow pause [-h] [--note NOTE] [--next NEXT] id
   
   positional arguments:
     id
@@ -2475,6 +2480,7 @@
   options:
     -h, --help   show this help message and exit
     --note NOTE  where you stopped and the next step (required)
+    --next NEXT  the next step for whoever resumes (default: generated from the gates)
   
   '''
 # ---
@@ -2581,7 +2587,7 @@
 # ---
 # name: test_help[ddflow phase list]
   '''
-  usage: ddflow phase list [-h] [--state STATE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all]
+  usage: ddflow phase list [-h] [--state STATE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--tasks TASKS]
   
   options:
     -h, --help       show this help message and exit
@@ -2595,19 +2601,36 @@
                      list gives at most)
     --offset OFFSET  skip this many rows (paging)
     --all            list every row, not one page (up to the most a list gives)
+    --tasks TASKS    one phase id: expand it into its task list instead of the phase list, each
+                     task's dependencies (needs) inline
+  
+  '''
+# ---
+# name: test_help[ddflow phase status]
+  '''
+  usage: ddflow phase status [-h] [--all] [id]
+  
+  positional arguments:
+    id          phase id (or --all for every phase)
+  
+  options:
+    -h, --help  show this help message and exit
+    --all       every phase (give id or --all, not both)
   
   '''
 # ---
 # name: test_help[ddflow phase]
   '''
-  usage: ddflow phase [-h] {add,close,complete,lift,list} ...
+  usage: ddflow phase [-h] {add,close,complete,lift,list,status} ...
   
   positional arguments:
-    {add,close,complete,lift,list}
+    {add,close,complete,lift,list,status}
       close               close a phase whose every task is done or abandoned
       complete            retire a phase whose every task is done or abandoned
       lift                lift one need edge of a phase or task, audited (--undo restores it)
-      list                list phases with done/total progress
+      list                list phases with done/ready/total progress
+      status              one phase's name, state, done/ready/total, blocked count and next blocking
+                          dependency
   
   options:
     -h, --help            show this help message and exit
@@ -3940,6 +3963,19 @@
   
   '''
 # ---
+# name: test_help[ddflow session decline]
+  '''
+  usage: ddflow session decline [-h] [--session SESSION] text
+  
+  positional arguments:
+    text               why you must not continue (e.g. the operator said not to implement)
+  
+  options:
+    -h, --help         show this help message and exit
+    --session SESSION  Session ID (default: latest open).
+  
+  '''
+# ---
 # name: test_help[ddflow session end]
   '''
   usage: ddflow session end [-h] [--summary SUMMARY] session
@@ -4071,16 +4107,18 @@
 # ---
 # name: test_help[ddflow session]
   '''
-  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,assign,adopt-orphans,end,list,show} ...
+  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,assign,decline,adopt-orphans,end,list,show} ...
   
   positional arguments:
-    {start,prompt,message,inbox,receipt,ack,note,assign,adopt-orphans,end,list,show}
+    {start,prompt,message,inbox,receipt,ack,note,assign,decline,adopt-orphans,end,list,show}
       message             queue a pending message for another lane (delivery is not acknowledged)
       inbox               pick up instance messages or read retained agent messages
       receipt             Look up the state of a local message as its sender or verified recipient.
       ack                 Acknowledge a local message after pickup as its current verified
                           recipient.
       assign              record the lane's ordered item chain
+      decline             decline to continue, with a reason: the Stop hook stops offering new work
+                          until the operator speaks or you claim an item
       adopt-orphans       attach prompts/notes recorded with no session id to a session
       list                sessions, newest first: agent, span, items, prompts, state
       show                one session: every prompt and note in order, redacted
@@ -5232,6 +5270,7 @@
     'ddflow phase complete',
     'ddflow phase lift',
     'ddflow phase list',
+    'ddflow phase status',
     'ddflow pins',
     'ddflow plan',
     'ddflow plan apply',
@@ -5317,6 +5356,7 @@
     'ddflow session ack',
     'ddflow session adopt-orphans',
     'ddflow session assign',
+    'ddflow session decline',
     'ddflow session end',
     'ddflow session inbox',
     'ddflow session list',

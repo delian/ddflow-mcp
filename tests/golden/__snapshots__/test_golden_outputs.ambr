@@ -1104,8 +1104,10 @@
           more often than in the middle. The text is redacted before it is cut.
       ci.tail_chars = 4000   [default]
           How many characters of the END of a ci run's output are printed after a
-          failure and recorded as its `output_tail` (default 4000, from 100 to
-          200000). The whole output is in the `keep_log` file.
+          failure and recorded as its `output_tail`, and how many of a command gate's
+          output characters its evidence keeps as `tail` (default 4000, from 100 to
+          200000; output_evidence without a config keeps its legacy 2000-character
+          default). The whole output is in the `keep_log` file.
       ci.detail_lines = 100   [default]
           The most message lines of one failing test's failure section a gate keeps as
           `failed_details` (default 100, from 0 to 10000; 0 keeps none). A longer
@@ -1412,6 +1414,12 @@
           removed or finished, when this agent holds it, or when the operator says
           `session_on_phrase`. Only offers ddflow forces count (`ask` mode only
           suggests). 0 never parks.
+      continuation.max_waits = 10   [default]
+          Most stops a session spends waiting on background subagents its harness
+          reports running (the descriptor's `[continuation] background_field`) before
+          ddflow goes on and offers the ready work again; the count resets when the
+          operator speaks and when none is reported. Bounds the wait so a hung
+          subagent never silences the queue.
       continuation.loop_guard = 'honor'   [default]
           How the harness's own loop flag (the descriptor's `[continuation]
           loop_guard`, a flag in the stop event's payload) is read: `honor` stops when
@@ -1493,6 +1501,11 @@
           duplicate-vs-own-task). Identical text still asks. Notes against notes,
           decisions against decisions, and tasks against tasks, always use
           ask_threshold.
+      dedupe.task_names_bug_related = True   [default]
+          Whether a task that names a bug record in its text is automatically related
+          to that bug rather than asked for a duplicate answer. Default true: a task
+          tracks a bug, so naming it is a citation and the add proceeds with a related
+          link. False restores strict score-based duplicate handling for that pair.
       dedupe.kinds = ['bug', 'task', 'phase', 'lesson', 'decision', 'research', 'memory', 'rule']   [default]
           Record kinds checked on add, and offered as candidates -- across kinds, so a
           new bug is shown the open task that fixes it. Default: bug, task, phase,
@@ -4157,9 +4170,11 @@
           item before it is reported as flapping. A gate that cannot decide is flaky
           or measuring a moving target; re-running it will not converge.
       loops.max_reopens = 2   [default]
-          How many times an item may be COMPLETED before that is reported as work that
-          will not stay done — usually a sign the acceptance criteria are not written
-          in the item, so each pass finishes something different.
+          How many times a completed item may be REOPENED (DONE -> OPEN via
+          `item.reopened`, excluding abandoned-item rollbacks and repeated `complete`
+          calls) before it is reported as work that will not stay done — usually a
+          sign the acceptance criteria are not written in the item, so each pass
+          finishes something different.
       loops.max_repeated_failures = 3   [default]
           How many CONSECUTIVE failed runs of one gate with the SAME output digest on
           one item are reported as `repeated_failure` (default 3; 0 turns the detector
@@ -4370,6 +4385,21 @@
           the project log's version stamps (`on_upgrade`), on the calls that succeed:
           each look reads the installed version from disk and folds the log, so it is
           bounded, not per call. A skew refusal always looks at once. 0 looks on every
+          call.
+      mcp.busy_after_s = 10.0   [default]
+          The most seconds one MCP call to an everyday verb (claim, heartbeat,
+          release, gate record and skip, task add, update, bug found, and the
+          decision, lesson, memory, research and session records) waits for the event
+          log's lock, all its waits together, while another process holds it. Past it
+          the call answers `busy: retry in S s, lock held by pid N (command)` with
+          `busy`, `retry_in_s` and `holder` in the result's `_meta` (exit 2) instead
+          of outliving the client's timeout (-32001). A busy answer means nothing was
+          written, so the same call is safe to repeat. The bound is on waiting for the
+          lock, not on reading the log; a lock one process keeps is answered before
+          the log is read. Once a call has written, the rest of it waits as long as
+          `[lease].acquire_timeout_s` allows. It only shortens a wait; long runs (gate
+          run, review, merge, complete) and the CLI are not affected, and reads take
+          no lock. Keep it below your client's tool timeout. 0 turns it off. Read per
           call.
       mcp.progress_s = 20.0   [default]
           Seconds between periodic `notifications/progress` for every `tools/call`
@@ -5868,6 +5898,32 @@
           recorded as unreviewed with how many parts were, and the findings of the
           parts that were are kept (bug B587e607ad9: a ~4.5k-char chunk got no answer
           in 1800 s twice).
+      review.retry_min_answered = 0.5   [default]
+          The share of the chunks one reviewer was sent that it must have answered on
+          its first pass for its chunks lost to size (TRUNCATED, DID NOT CONVERGE) to
+          be halved and retried (default 0.5; 0 = always retry). Below it the reviewer
+          has shown it cannot answer: it is dropped for the round, its lost chunks
+          stay NOT reviewed with why, and the round moves on to the next reviewer.
+          Measured on this project's logs over a week: a reviewer that answered under
+          half its chunks recovered 6-34% of them on the retry, for 20+ hours, one
+          that answered most recovered 96% (B-review-retry-exceeds-request-cut-and-
+          truncates-2026-12-09). A review of a single chunk is exempt: its chunk is
+          still halved and retried when it splits. Change it for the project (`ddflow
+          config --set review.retry_min_answered 0.25`), for this machine (add
+          --local), per run (DDFLOW_REVIEW_RETRY_MIN_ANSWERED), or over MCP with
+          `ddflow_configure`.
+      review.enough_reviews = 1   [default]
+          How many reviewers from outside the author's family must have reviewed EVERY
+          chunk before a gate's round stops calling its remaining reviewers (default
+          1, what `complete` requires; 0 = every reviewer of the gate runs, as
+          before). A reviewer that answered only part of the diff, could not answer,
+          or is of the author's own family does not count, and nothing counts when the
+          author's family is unknown. The reviewers not called are named in the output
+          and in the record's `round_stopped`. A week of this project's logs spent 240
+          of 264 reviewer-hours on reviewers called after such a review was already
+          in. Change it for the project (`ddflow config --set review.enough_reviews
+          2`), for this machine (add --local), per run (DDFLOW_REVIEW_ENOUGH_REVIEWS),
+          or over MCP with `ddflow_configure`.
       review.degraded_cooldown_s = 3600   [default]
           How many seconds a reviewer marked degraded by a quota/exhaustion wall (an
           HTTP 403/429, a vendor quota or rate limit) stays shed from its gates before
@@ -7942,6 +7998,7 @@
       T2 [task] Grammar
         state open
         needs T1
+        why open: nothing holds it and nothing blocks it
         globs src/parse.py
         planning estimate 278 changed lines (M, calibrated)
         [ ] research

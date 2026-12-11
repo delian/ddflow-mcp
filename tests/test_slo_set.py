@@ -28,8 +28,8 @@ from ddflow.services.metrics.summary import outcome_table
 H = 3600.0
 
 
-def _ctx(log: Log, now: float) -> Context:
-    cfg = Config()
+def _ctx(log: Log, now: float, cfg: Config | None = None) -> Context:
+    cfg = cfg or Config()
     events = list(log.events)
     state = fold(events, strict=False)
     return Context(collect(events, state, now, cfg), cfg, now, None, "")
@@ -94,9 +94,10 @@ def _bad_week() -> Log:
     for tid in ("B00", "B01", "B02"):
         # a red-main bug within a day of the merge: CI false-red
         log.add("bug.found", tid, "a1", T0 + 3021, item=tid)
-    for n in range(3):  # three never-released leases: stuck lanes over the 2 target
-        log.claim("stuck", f"ST{n}", T0 + 30 * H, f"st{n}.py")
-        log.add("task.added", f"ST{n}", "lead", T0 + 30 * H - 5, title="s", body="x", globs=[])
+    began = T0 + 40 * H - Config().lanes.idle_s
+    for n in range(3):  # three live, quiet holders exceed the stuck-lane target
+        log.add("task.added", f"ST{n}", "lead", began - 5, title="s", body="x", globs=[])
+        log.claim(f"stuck{n}", f"ST{n}", began, f"st{n}.py")
     return log
 
 
@@ -115,6 +116,7 @@ def test_the_slis_discriminate_a_good_week_from_a_bad_week():
     bad_queue = next(r for r in bad["sli"] if r["name"] == "queue_age")
     assert bad_queue["breached"] is True  # ~2000s in queue over the 600s target
     assert "gate_p90" in bad["breached"]
+    assert "stuck_lanes" in bad["breached"]
 
 
 def test_only_queue_age_and_ci_false_red_get_a_burn_rate_view():
@@ -167,6 +169,36 @@ def test_the_targets_read_the_slo_knobs():
     assert by_name["ci_false_red_rate"] == cfg.slo.target_ci_false_red_rate
 
 
+def test_stuck_lanes_counts_only_quiet_holders_of_live_leases():
+    cfg = Config()
+    cfg.lanes.idle_s = 300
+    now = T0 + 2400
+    log = Log()
+    for item, holder, age in (
+        ("idle", "quiet", 300),
+        ("also-idle", "quiet", 400),
+        ("fresh", "new", 299),
+        ("renewed", "heartbeat", 500),
+        ("writing", "active", 500),
+        ("expired", "expired", 2400),
+        ("released", "released", 500),
+    ):
+        log.task(item)
+        log.claim(holder, item, now - age)
+    log.beat("heartbeat", "renewed", now - 1)
+    log.add("gate.started", "writing", "active", now - 1, gate="ci")
+    log.release("released", "released", now - 480)
+    ctx = _ctx(log, now, cfg)
+
+    row = next(row for row in assess(ctx)["sli"] if row["name"] == "stuck_lanes")
+    assert row["value"] == 1
+
+    cfg.lanes.idle_s = 0  # documented as "flags none": no data for the SLI, never a false zero
+    row = next(row for row in assess(ctx)["sli"] if row["name"] == "stuck_lanes")
+    assert row["value"] is None
+    assert not row["breached"]
+
+
 def test_command_latency_note_does_not_name_done_pm_sampler():
     data = assess(_ctx(_good_week(), T0 + 13 * H))
     row = next(r for r in data["sli"] if r["name"] == "command_latency_p95")
@@ -194,7 +226,7 @@ def test_worst_unavailable_ignores_non_pipeline_gate_ids():
     data = assess(_ctx(log, T0 + 13 * H))
     row = next(r for r in data["sli"] if r["name"] == "gate_unavailable_rate")
     assert row["value"] == pytest.approx(0.0)
-    assert row["breached"] is False
+    assert not row["breached"]
 
 
 def test_unavailable_rate_excludes_skipped_verdicts_from_denominator():
@@ -229,3 +261,32 @@ def test_unavailable_rate_excludes_skipped_verdicts_from_denominator():
         t2 += H
     thin_ci = next(r for r in outcome_table(_ctx(thin, t2), "gate") if r["group"] == "ci")
     assert thin_ci["unavailable_rate"] is None
+
+
+def test_stuck_lanes_uses_the_latest_event_time_whatever_the_order():
+    cfg = Config()
+    cfg.lanes.idle_s = 300
+    now = T0 + 2400
+    log = Log()
+    log.task("busy")
+    log.claim("busy-holder", "busy", now - 500)
+    log.add("gate.started", "busy", "busy-holder", now - 1, gate="ci")
+    ctx = _ctx(log, now, cfg)
+    ctx.facts.agents["busy-holder"] = [now - 1, now - 400]  # the newest event logged first
+
+    row = next(row for row in assess(ctx)["sli"] if row["name"] == "stuck_lanes")
+    assert row["value"] == 0
+
+
+def test_a_live_holder_with_no_agent_events_is_measured_from_its_lease():
+    cfg = Config()
+    cfg.lanes.idle_s = 300
+    now = T0 + 2400
+    log = Log()
+    log.task("lonely")
+    log.claim("lonely-holder", "lonely", now - 500)
+    ctx = _ctx(log, now, cfg)
+    ctx.facts.agents.pop("lonely-holder", None)
+
+    row = next(row for row in assess(ctx)["sli"] if row["name"] == "stuck_lanes")
+    assert row["value"] == 1

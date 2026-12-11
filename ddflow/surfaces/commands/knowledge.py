@@ -630,9 +630,17 @@ def cmd_history(a, c: Ctx) -> int:
     here", and an operator asking that question had to know which to run. This is the
     plain answer: the log, newest first, filterable.
     """
+    positional_item = getattr(a, "positional_item", "") or ""
+    if a.item and positional_item and a.item != positional_item:
+        print(
+            f"history got two different item ids: positional {positional_item!r} "
+            f"and --item {a.item!r}",
+            file=sys.stderr,
+        )
+        return FAIL
     out = A.history(
         c.repo,
-        item=a.item or "",
+        item=a.item or positional_item,
         kind=a.kind or "",
         since=a.since or "",
         limit=a.limit,

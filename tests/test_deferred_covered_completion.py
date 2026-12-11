@@ -88,9 +88,12 @@ def test_the_complete_projection_carries_the_class():
 
 def test_the_mcp_payload_keeps_the_class_only_when_present():
     from ddflow.surfaces.declared import lifecycle_cli as L
+    from ddflow.surfaces.mcp._core import _optional_keys_for
 
-    assert "deferred_covered" in L.complete_mcp_payload({"deferred_covered": ["unit_tests"]})
-    assert "deferred_covered" not in L.complete_mcp_payload({})
+    # static payload (schema stays an object), the class advertised only as an optional key
+    assert "deferred_covered" in _optional_keys_for("complete")
+    assert "deferred_covered" not in L.COMPLETE_MCP_PAYLOAD
+    assert "deferred_covered" not in _optional_keys_for("claim")
 
 
 def test_the_real_writer_of_the_deferral_record_yields_the_class(repo):

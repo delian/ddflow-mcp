@@ -15,6 +15,11 @@ _NODE = re.compile(r"[\w./-]+\.py::[^\s`]+")
 _PY_PATH = re.compile(r"[\w./-]+\.py\b(?:::[\w:.\[\]-]+)?")
 
 
+# B9a1eb6fbd8: a wildcard path is not stripped with _PY_PATH, so recognize it before
+# _BARE_TEST mistakes its final test_-prefixed segment for a defined test name.
+_PY_GLOB = re.compile(r"(?<![\w./-])[\w./?*\[\]-]*[*?\[][\w./?*\[\]-]*\.py\b")
+
+
 _RUN_ARG = re.compile(r"(?:-k\s+|\./|make\s+)\S+")  # an expression or script run, not a test name
 
 

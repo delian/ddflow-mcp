@@ -13,6 +13,7 @@ import time
 
 from ...api import reporting as A
 from ...api import surf_reporting as R
+from ...core import provenance as PV
 from ...views import output_caps as OC
 from ...views.markdown import (
     addenda_lines,
@@ -314,6 +315,22 @@ def cmd_research_show(a, c: Ctx) -> int:
     return _show(a, c, only="research")
 
 
+def _show_handoff(it, item_data: dict) -> None:
+    """Why the item is not running, one derived line (the pause note of an item an agent stepped
+    away from: who, when, why, next, owed). Fenced: a pause note is another agent's words."""
+    if why := item_data.get("why"):
+        line = why["line"]
+        if why["kind"] in (
+            "paused",
+            "released",
+            "blocked",
+            "lapsed",
+            "stranded",
+        ):  # holds another agent's words
+            line = PV.fence("note", it.id, line, PV.Origin(PV.AGENT, why.get("by", "")))
+        print(f"  why {line}")
+
+
 def _show_worktree_and_estimate(c: Ctx, it, item_data: dict) -> None:
     if it.worktree:
         wt = R.worktree_path(c.repo, it.worktree)
@@ -351,6 +368,7 @@ def _show(a, c: Ctx, only: str = "") -> int:  # noqa: C901 -- print dispatch, on
     print(f"{it.id} [{it.kind}] {it.title}\n  state {it.state}")
     if it.needs:
         print(f"  needs {', '.join(it.needs)}")
+    _show_handoff(it, out.data["item"])
     blocker = out.data["item"].get("blocker")
     if blocker:
         # Who works the unmet dep, not only the dep's state (Bc19d52bc58): `next` says why

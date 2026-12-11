@@ -112,18 +112,22 @@ _STDLIB_DROPS_SUBCOMMAND_DASHDASH = _stdlib_drops_subcommand_dashdash()
 
 
 class SuggestingParser(argparse.ArgumentParser):
-    """The root parser: an unknown command gets a 'did you mean'. Its subparsers inherit it,
-    and every level records the command word taken (`_WordsRecorder`)."""
+    """The root parser and subparsers give short hints for command and option typos."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.register("action", "parsers", _WordsRecorder)
         self._argv: list[str] = []
+        self._flag_typo: tuple[str, str] | None = None
 
     def parse_known_args(self, args=None, namespace=None):
         # Kept for `error`: it reads the words that were really parsed, not `sys.argv`.
         self._argv = list(sys.argv[1:] if args is None else args)
-        return super().parse_known_args(None if args is None else self._argv, namespace)
+        self._flag_typo = None
+        parsed, unparsed = super().parse_known_args(None if args is None else self._argv, namespace)
+        if unparsed:
+            self._flag_typo = self._dashed_flag_typo(unparsed, parsed_path(parsed))
+        return parsed, unparsed
 
     def _get_values(self, action: argparse.Action, arg_strings: list[str]) -> Any:
         # Before Python 3.13 argparse strips a `--` only for ordinary positionals: the
@@ -151,7 +155,31 @@ class SuggestingParser(argparse.ArgumentParser):
                 # with the hint buried at the end (UX-typo-first). Say the hint first and
                 # point at --help, one line, instead of that dump.
                 self.exit(2, _short_invalid_command(self, m.group(1), list(a.choices)))
+        if message.startswith("unrecognized arguments:") and self._flag_typo:
+            flag, suggestion = self._flag_typo
+            self.exit(
+                2, f"{self.prog}: unrecognized option {flag!r}. Did you mean {suggestion!r}?\n"
+            )
         super().error(glob_list_hint(message, self._argv))
+
+    def _dashed_flag_typo(
+        self, unparsed: list[str], command_path: tuple[str, ...]
+    ) -> tuple[str, str] | None:
+        # argparse can strip the end-of-options marker from the unparsed tokens.
+        option_args = self._argv[: self._argv.index("--")] if "--" in self._argv else self._argv
+        for arg in unparsed:
+            flag = arg.partition("=")[0]
+            if arg in option_args and flag.startswith("--") and "_" in flag:
+                dashed = flag.replace("_", "-")
+                if dashed in self._option_string_actions:
+                    return flag, dashed
+        if command_path:
+            for action in self._actions:
+                if isinstance(action, argparse._SubParsersAction):
+                    parser = action.choices.get(command_path[0])
+                    if isinstance(parser, SuggestingParser):
+                        return parser._flag_typo
+        return None
 
 
 def _short_invalid_command(parser: SuggestingParser, word: str, candidates: list[str]) -> str:

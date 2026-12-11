@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "why-abandoned-parked"
+why = "An abandoned item, parked lane work or a discarded park showed no reason in `ddflow show`, and `ddflow next --state interrupted` listed items without why (SC-handoff-note-verbs)."
+effect = "`ddflow show` derives abandoned, parked and discarded why lines; `next --state interrupted` carries each row's why (JSON `why`). Derived on read, no new event, knob or tool."
+impact = "additive"

@@ -17,6 +17,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +59,15 @@ class SessionState:
     #: is then released from it (HYB-co-hook-scope); a lane never reads it, and the mode itself
     #: stays unpinned so a later project change still reaches the session
     pinned: bool = False
+    #: when the operator last spoke in this session (the committed log's own timestamp format): a
+    #: decline recorded before it is spent. "" = no prompt seen since the state began.
+    prompted_at: str = ""
+    waited: int = 0  #: stops spent waiting on background subagents since the operator last spoke
+
+
+def _stamp() -> str:
+    """Now in the committed log's own timestamp format, so it orders against an event's `ts`."""
+    return datetime.fromtimestamp(CLOCK.wall(), UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def _path(repo: Path, sid: str) -> Path:
@@ -89,6 +99,8 @@ def load_state(repo: Path, sid: str) -> SessionState:
         # a lane that had resumed once (a swallowed second blocker would be the worse error)
         final_gen=got["final_gen"] if isinstance(got.get("final_gen"), str) else "",
         pinned=got.get("pinned") is True,
+        prompted_at=got["prompted_at"] if isinstance(got.get("prompted_at"), str) else "",
+        waited=got["waited"] if isinstance(got.get("waited"), int) and got["waited"] > 0 else 0,
     )
 
 
@@ -105,6 +117,8 @@ def save_state(repo: Path, sid: str, st: SessionState) -> None:
                 "final": st.final,
                 "final_gen": st.final_gen,
                 "pinned": st.pinned,
+                "prompted_at": st.prompted_at,
+                "waited": st.waited,
             }
         )
         + "\n",
@@ -170,28 +184,22 @@ def on_prompt(repo: Path, cfg: Config, sid: str, prompt: str, harness: str = "")
     pinned = _pinned_after(
         st, off=said == off_p, release=on_only, user_mode=cfg.continuation.user_mode
     )
-    changed = (st.count, mode, st.broken, offers, final, pinned) != (
-        0,
-        st.mode,
-        False,
-        st.offers,
-        st.final,
-        st.pinned,
+    # the operator spoke: a decline recorded so far is spent (always saved, a decline is a record)
+    save_state(
+        repo,
+        sid,
+        replace(
+            st,
+            count=0,
+            mode=mode,
+            broken=False,
+            offers=offers,
+            final=final,
+            pinned=pinned,
+            prompted_at=_stamp(),
+            waited=0,
+        ),
     )
-    if changed:
-        save_state(
-            repo,
-            sid,
-            replace(
-                st,
-                count=0,
-                mode=mode,
-                broken=False,
-                offers=offers,
-                final=final,
-                pinned=pinned,
-            ),
-        )
     return note
 
 
@@ -333,6 +341,35 @@ def _ready(st: Any, cfg: Config, agent: str) -> tuple[str, ...]:
     return tuple(it.id for it in p.ready)
 
 
+DECLINE_SOURCE = "continuation-decline"
+_DECLINE_PREFIX = "continuation.declined "
+
+
+def decline_text(reason: str) -> str:
+    return _DECLINE_PREFIX + reason.strip()
+
+
+def declined(events: Sequence[Event], agent: str, since: str = "") -> str:
+    """The reason of ``agent``'s decline in force, "" when none. A decline (`session decline`, a
+    `session.note` of source `continuation-decline`) holds from its record until the operator's
+    next prompt (``since``: the session's `prompted_at`) or until the agent takes an item (its
+    next lease): both end it, so it never outlives a change of situation or becomes a standing
+    switch."""
+    if not agent:
+        return ""
+    reason = ""
+    for ev in events:
+        if ev.agent != agent:
+            continue
+        if ev.kind == "lease.acquired":
+            reason = ""
+        elif ev.kind == "session.note" and ev.data.get("source") == DECLINE_SOURCE:
+            text = str(ev.data.get("text") or "")
+            if text.startswith(_DECLINE_PREFIX) and (not since or ev.ts > since):
+                reason = text[len(_DECLINE_PREFIX) :].strip() or "no reason given"
+    return reason
+
+
 def _waiting(st: Any, agent: str) -> tuple[str, ...]:
     return tuple(r["id"] for r in AV.waiting_for_a_person(st) if r.get("requested_by") == agent)
 
@@ -371,6 +408,16 @@ def quota_pause(cfg: Config, harness: str) -> str:
     return ""
 
 
+def _renewed(repo: Path, sid: str, session: SessionState, background: int) -> SessionState:
+    """``session`` with its wait count renewed (and saved) once the harness reports no running
+    background subagent: the next episode starts a fresh budget."""
+    if background > 0 or not session.waited or not sid:
+        return session
+    fresh = replace(session, waited=0)
+    save_state(repo, sid, fresh)
+    return fresh
+
+
 def gather(
     repo: Path,
     cfg: Config,
@@ -382,6 +429,7 @@ def gather(
     loop_guard_active: bool,
     events: Sequence[Event] = (),
     lane: str = "",
+    background: int = 0,
 ) -> tuple[C.Inputs, SessionState]:
     session = load_state(repo, sid)
     held = () if _shared_identity(st, agent, sid) else _held(st, cfg, agent)
@@ -392,6 +440,7 @@ def gather(
     # kept while the item is still open work this session has not taken: a park outlives a spell
     # of not being ready (a peer's lease, an unmerged parent), or the budget would renew at every
     # flip; dropped once the item is gone, finished, or held by this agent (it took the offer)
+    session = _renewed(repo, sid, session, background)
     session = replace(
         session,
         offers={
@@ -421,6 +470,7 @@ def gather(
         waiting=_waiting(st, agent),
         consecutive=session.count,
         max_consecutive=cfg.continuation.max_consecutive,
+        max_waits=cfg.continuation.max_waits,
         loop_guard_active=loop_guard_active,
         loop_guard=cfg.continuation.loop_guard,
         off_phrase=cfg.continuation.session_off_phrase,
@@ -430,6 +480,9 @@ def gather(
         blocked=blocked,
         final_sent=session.final,
         lane=lane,
+        declined=declined(events, agent, session.prompted_at),
+        background=max(0, background),
+        waited=session.waited,
     )
     return inp, session
 
@@ -455,8 +508,9 @@ def _unlatch(
 
 
 def record(repo: Path, sid: str, session: SessionState, decision: C.Decision) -> None:
-    """A forced continuation counts one, and the ready item it offered counts one offer; any other
-    answer leaves the counts as they are (the offers already pruned to the ready set are saved)."""
+    """A forced continuation counts one, and the ready item it offered counts one offer; a STOP that
+    waits on background subagents counts one waited stop (`waited`, bounded by `max_waits`); any
+    other answer leaves the counts as they are (the offers already pruned are saved)."""
     if not sid:
         return
     offers = dict(session.offers)
@@ -464,8 +518,16 @@ def record(repo: Path, sid: str, session: SessionState, decision: C.Decision) ->
         offers[decision.item] = offers.get(decision.item, 0) + 1
     count = session.count + 1 if decision.forced else session.count
     final = session.final or decision.final
-    if decision.forced or final != session.final or offers != load_state(repo, sid).offers:
-        save_state(repo, sid, replace(session, count=count, offers=offers, final=final))
+    waited = session.waited + 1 if decision.waiting else session.waited
+    if (
+        decision.forced
+        or decision.waiting
+        or final != session.final
+        or offers != load_state(repo, sid).offers
+    ):
+        save_state(
+            repo, sid, replace(session, count=count, offers=offers, final=final, waited=waited)
+        )
 
 
 #: The stdout each `[continuation].mechanism` takes to keep the agent going (None: ddflow has no

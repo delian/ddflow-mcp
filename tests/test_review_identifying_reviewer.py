@@ -40,6 +40,8 @@ def _setup(repo: Path, tmp_path: Path) -> None:
     (repo / ".ddflow" / "config.toml").write_text(
         "[worktree]\nenabled = false\n"
         '[agent]\nfamily = "deepseek"\n'
+        # every reviewer of the panel runs (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09)
+        "[review]\nenough_reviews = 0\n"
         f'[[reviewer]]\nname = "same"\nkind = "command"\ncommand = "{same}"\n'
         'model = "deepseek-chat"\nfamily = "deepseek"\ngates = ["critic"]\n'
         f'[[reviewer]]\nname = "cross"\nkind = "command"\ncommand = "{cross}"\n'
@@ -216,6 +218,8 @@ def _setup_same_family_finding_cross_family_clean(repo: Path, tmp_path: Path) ->
     (repo / ".ddflow" / "config.toml").write_text(
         "[worktree]\nenabled = false\n"
         '[agent]\nfamily = "deepseek"\n'
+        # every reviewer of the panel runs (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09)
+        "[review]\nenough_reviews = 0\n"
         f'[[reviewer]]\nname = "same"\nkind = "command"\ncommand = "{same}"\n'
         'model = "deepseek-chat"\nfamily = "deepseek"\ngates = ["critic"]\n'
         f'[[reviewer]]\nname = "grok"\nkind = "command"\ncommand = "{xai}"\n'
@@ -279,6 +283,8 @@ def _setup_panel_high_finding_cross_family_clean(repo: Path, tmp_path: Path) -> 
     (repo / ".ddflow" / "config.toml").write_text(
         "[worktree]\nenabled = false\n"
         '[agent]\nfamily = "deepseek"\n'
+        # every reviewer of the panel runs (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09)
+        "[review]\nenough_reviews = 0\n"
         f'[[reviewer]]\nname = "same"\nkind = "command"\ncommand = "{same}"\n'
         'model = "deepseek-chat"\nfamily = "deepseek"\ngates = ["critic"]\n'
         f'[[reviewer]]\nname = "kimi"\nkind = "command"\ncommand = "{kimi}"\n'

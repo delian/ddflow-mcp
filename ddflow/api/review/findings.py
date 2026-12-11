@@ -20,6 +20,31 @@ def _review_gate_ids(it) -> list[str]:
     return sorted({*it.gates, *(run.gate for run in getattr(it, "gate_history", ()))})
 
 
+def _resolve_gate(it, item: str, gate: str) -> tuple[str, str]:
+    """(the gate to triage, "") -- the named one, else the only gate holding numbered findings --
+    or ("", why not): finding numbers are per gate, so none is ever defaulted (Bca71987363)
+    and a comma-joined review selector cannot identify one finding's gate (Bb0e4dfd294)."""
+    if "," in gate:
+        # Bb0e4dfd294: this string is several gates to `review`, not one literal triage key.
+        choices = " or ".join(f"--gate {part.strip()}" for part in gate.split(",") if part.strip())
+        return "", (
+            f"{item}: review triage takes one --gate at a time, not {gate!r}: "
+            f"re-run with {choices or '--gate <one gate>'}. A combined review's shared finding "
+            "is mirrored to the other gate automatically."
+        )
+    if gate:
+        return gate, ""
+    withf = [g for g in _review_gate_ids(it) if _review_evidence(it, g).get("chunk_findings")]
+    if len(withf) > 1:
+        return "", (
+            f"{item} has findings on gates {', '.join(withf)} and finding numbers are "
+            "per gate: say which with --gate"
+        )
+    if not withf:
+        return "", f"{item} has no `ddflow review` with numbered findings on any gate to triage"
+    return withf[0], ""
+
+
 def _finding_listing(it, gate: str) -> str:
     """The numbered findings a triage can address, one per line with their verdict, for the
     refusal that asks which verdict (bug B29667ba4b4); "" when none can be read."""

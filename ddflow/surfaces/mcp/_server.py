@@ -18,7 +18,7 @@ from ...api.harness import HR
 from ...config import Config
 from ...core import outcome as O
 from ...infra import harness_identity
-from ...infra.log import EventLog
+from ...infra.log import EventLog, answered
 from .. import mcp_lifecycle as _lifecycle
 from .. import mcp_next as _NEXT
 from .. import mcp_protocol as protocol
@@ -211,6 +211,7 @@ class Server(_Handlers):
     def _invoke(self, spec, args, agent, per_call, params):
         with _identity().via_mcp(), self._stamped(agent), self._tmp(agent):
             result = self._invoke_marked(spec, args, agent, per_call, params)
+            answered()  # what the scopes do on exit (wave stamping) must not hold the answer back
         if spec.get("lifecycle"):
             _lifecycle.arm(self, spec["lifecycle"])
         return result

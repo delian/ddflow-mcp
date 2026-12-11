@@ -50,8 +50,9 @@ def _append_outcome(
                 return log.append(kind, item_id, payload)
             remaining = deadline - CLOCK.monotonic()
             return log.append(kind, item_id, payload, lock_timeout_s=max(0.0, remaining))
-        except AppendLockTimeout:
-            if wait_s <= 0 or deadline - CLOCK.monotonic() <= 0:
+        except AppendLockTimeout as exc:
+            # busy: the calling verb's own bound is spent (`infra.log.bounded_wait`)
+            if exc.busy or wait_s <= 0 or deadline - CLOCK.monotonic() <= 0:
                 raise
 
 

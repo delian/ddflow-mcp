@@ -426,7 +426,13 @@ def test_stop_pushes_nothing(repo, tmp_path):
     _git(repo, "remote", "add", "origin", str(bare))
     _ready_to_land(repo)
     assert _stop(repo)[0] == 0
-    assert _git(bare, "for-each-ref") == ""
+    out = subprocess.run(
+        ["git", "--git-dir", str(bare), "for-each-ref"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    assert out == ""
 
 
 def test_stop_commits_the_event_log(repo):

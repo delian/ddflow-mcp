@@ -96,6 +96,8 @@ def _config(a: Path, b: Path) -> str:
     return (
         "[worktree]\nenabled = false\n"
         '[agent]\nfamily = "deepseek"\n'
+        # every reviewer of the panel runs (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09)
+        "[review]\nenough_reviews = 0\n"
         f'[[reviewer]]\nname = "slow-cross"\nkind = "command"\ncommand = "{a}"\n'
         'model = "grok-4.7"\nfamily = "xai"\nhedge = 1\npriority = 90\n'
         'gates = ["critic", "rubber_duck"]\n'

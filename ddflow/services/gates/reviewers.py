@@ -120,6 +120,18 @@ def _configured_reviewer_family(model: str, configured: Mapping[str, str]) -> st
     return str(configured.get(model, "")).strip().lower()
 
 
+def _verified_roborev_family(evidence: dict[str, Any], cfg: Config) -> str:
+    """A family the record writer obtained from the VERIFIED receipt, before redaction.
+
+    Validate it as a bare family name from the loaded project map: a masked display
+    model, or an unverified/unknown agent, is not family evidence of its own."""
+    receipt = evidence.get("roborev")
+    if not isinstance(receipt, dict) or receipt.get("verified") is not True:
+        return ""
+    family = family_name_of(str(receipt.get("family") or ""), cfg.agent.families)
+    return "" if family == "unknown" else family
+
+
 def _reviewer_fams(
     state: State,
     it,
@@ -154,6 +166,7 @@ def _reviewer_fams(
             fam = _declared_family(rec.evidence) or bare_family or family_of(model, cfg)
             fam = fam or _configured_reviewer_family(model, named_families or {})
             fam = fam.strip().lower()
+        fam = fam or _verified_roborev_family(rec.evidence, cfg)
         # An UNIDENTIFIED identifying reviewer stays anonymous, but does not erase the
         # actual panel families the review recorded (bug B2110668745).
         if not fam:

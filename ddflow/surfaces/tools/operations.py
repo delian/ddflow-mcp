@@ -68,6 +68,21 @@ TOOLS: dict[str, dict[str, Any]] = {
             mode=a.get("mode", "") or "ranked",
             sources=a.get("sources", "") or "",
             source=a.get("source", "") or "",
+            requested_agent=agent,
+        ),
+        "payload": "",
+    },
+    "ddflow_phase_status": {
+        "description": (
+            "Phase name, state, done/ready/total, blocked count, and the first ready upstream "
+            "dependency that would unblock it. Give one `id`, or `all=true` for every phase."
+        ),
+        "properties": {
+            "id": ("string", "A phase id (or set all=true).", False),
+            "all": ("boolean", "Every phase (give id or all, not both).", False),
+        },
+        "api": lambda repo, a, agent: _api().viewers.phase_status(
+            repo, a.get("id", "") or "", agent=agent, all_phases=bool(a.get("all"))
         ),
         "payload": "",
     },

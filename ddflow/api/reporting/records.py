@@ -17,10 +17,12 @@ from ...core.schedule import plan_blocker
 from ...infra.worktree import absolutise
 from ...services import gates as G
 from ...services import ledger as LG
+from ...services import pause_note as HO
 from ...services import reprobundle as RB
+from ...services import why_not_running as WNR
 from ...services.completion import changed_paths, fix_task_for
 from ...services.viewers import inherited_need_ids
-from .._base import _load, missing_item_hint
+from .._base import _load, events_or_read, missing_item_hint
 from ..rules.read import rule_get
 
 #: How much of one record's text a rendering carries. The record is whole in the log and
@@ -174,7 +176,7 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
     def diff():
         return changed_paths(repo, it)
 
-    led = LG.build(_log.read_all(), item) if it.state == "done" else None
+    led = LG.build(events_or_read(_log, st), item) if it.state == "done" else None
     shown = absolutise(repo, plain(it))
     if it.is_work:
         shown["complexity_estimate"] = plain(
@@ -189,6 +191,13 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
     now = CLOCK.wall()
     blocker = plan_blocker(st, cfg, it, now=now, live=st.active_leases(now, cfg.lease.grace_s))
     shown["blocker"] = plain(blocker) if blocker else None
+    if it.paused:
+        shown["handoff"] = {
+            **HO.view(it.paused),
+            "line": HO.line(it.paused, listed=cfg.lease.pause_listed_files),
+        }
+    if (why := WNR.derive(st, cfg, events_or_read(_log, st), item, now=now)) is not None:
+        shown["why"] = why
     fixed = _corrected(st, "phase" if it.kind == "phase" else "task", item)
     return O.ok(
         "show",

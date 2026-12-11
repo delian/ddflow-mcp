@@ -62,6 +62,7 @@ from .self_assessment import auto_file  # noqa: F401
 from .sessions import (  # noqa: F401
     history,
     session_adopt_orphans,
+    session_decline,
     session_end,
     session_inbox,
     session_known,

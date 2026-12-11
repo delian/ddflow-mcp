@@ -41,6 +41,8 @@ from ...infra import worktree as W
 from ...services import completion as CM
 from ...services import leases as L
 from ...services import orchestrator as ORCH
+from ...services import pause_note as HO
+from ...services.lanes import exit_report as XR
 from .._base import _load_fresh
 from ._common import _require
 from .author import _author_model
@@ -133,7 +135,13 @@ def _save(repo: Path, cfg, it) -> Saved:
 
 
 def _record(
-    repo: Path, log, cfg, it, note: str, keep: Callable[[], dict[str, Any] | None] | None = None
+    repo: Path,
+    log,
+    cfg,
+    it,
+    note: str,
+    keep: Callable[[], dict[str, Any] | None] | None = None,
+    next_step: str = "",
 ) -> dict[str, Any]:
     """Save the work, record the pause and give the lease back: the item is OPEN after this.
 
@@ -145,6 +153,8 @@ def _record(
     nothing and comes back as ``{"stopped": row}``."""
     saved = _save(repo, cfg, it)
     waiting = _waiters(repo, it.id)  # before the release: see `release`
+    owing = HO.owed(fold(log.read_all(), strict=False), cfg, it.id, CLOCK.wall())
+    step = next_step.strip() or HO.default_next(it.id, owing)
     lease = it.lease
     with log.transaction():
         if keep is not None and (row := keep()) is not None:
@@ -154,6 +164,8 @@ def _record(
             it.id,
             {
                 "note": note,
+                "next": step,
+                "owed": owing,
                 "holder": lease.holder if lease else log.agent_id,
                 "sha": saved.head,
                 "branch": it.branch,
@@ -179,6 +191,8 @@ def _record(
         "committed_count": len(saved.committed),
         "uncommitted_count": len(saved.left),
         "not_committed": saved.why,
+        "next": step,
+        "owed": owing,
         "woke": waiting,
     }
     events = log.read_all()
@@ -230,7 +244,13 @@ def _record(
 
 
 def pause(
-    repo: Path, item: str, *, note: str, agent: str = "", called_from: Path | None = None
+    repo: Path,
+    item: str,
+    *,
+    note: str,
+    agent: str = "",
+    called_from: Path | None = None,
+    next_step: str = "",
 ) -> O.Outcome:
     """Step away from an item you hold: WIP committed, note recorded, lease released."""
     empty = {
@@ -270,7 +290,13 @@ def pause(
             **empty,
         )
     done = _record(
-        repo, log, cfg, it, note.strip(), lambda: _taken_meanwhile(repo, agent, item, here)
+        repo,
+        log,
+        cfg,
+        it,
+        note.strip(),
+        lambda: _taken_meanwhile(repo, agent, item, here),
+        next_step,
     )
     if (lost := done.get("stopped")) is not None:
         return O.refused(EVENT, lost["why"], **empty)
@@ -450,6 +476,29 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
     return {"item": item, "did": "completed", "why": ""}
 
 
+def _report_exit(log, rows: list[dict[str, Any]]) -> None:
+    """Write the lane's `lane.exit_reported`: its decision per item, what each still owes and
+    its last step. A lane that died before it could stop gets a derived report instead."""
+    events = log.read_all()  # one snapshot for both the state and the last step
+    st = fold(events, strict=False)
+    last = next(
+        (e.kind for e in reversed(events) if e.agent == log.agent_id and e.kind != XR.EVENT), ""
+    )
+    items = []
+    for r in rows:
+        paused = st.items[r["item"]].paused if r["item"] in st.items else {}
+        items.append(
+            {
+                "item": r["item"],
+                "decision": r["did"],
+                "why": r.get("why", ""),
+                "owed": list(paused.get("owed") or []) if r["did"] == "paused" else [],
+                **{k: str(r[k]) for k in ("backup", "merged_sha") if r.get(k)},
+            }
+        )
+    log.append(XR.EVENT, log.agent_id, {"lane": log.agent_id, "items": items, "last_step": last})
+
+
 def stop(
     repo: Path,
     *,
@@ -485,6 +534,7 @@ def stop(
     def did(what: str) -> list[str]:
         return [r["item"] for r in rows if r["did"] == what]
 
+    _report_exit(log, rows)
     body = {
         "actions": rows,
         "completed": did("completed"),

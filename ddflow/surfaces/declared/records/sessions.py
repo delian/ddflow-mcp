@@ -73,9 +73,15 @@ def _assign(repo, a, agent):
     )
 
 
+def _decline(repo, a, agent):
+    return _api().session_decline(repo, a.get("session") or "", a.get("text") or "", agent=agent)
+
+
 def _note(repo, a, agent):
     if a.get("assign"):
         return _assign(repo, a, agent)
+    if a.get("decline"):
+        return _decline(repo, a, agent)
     return _api().session_note(
         repo,
         a.get("session") or "",
@@ -238,7 +244,7 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_session_note",
         description="Record a session note. Assign mode records a lane's ordered work items.",
         call=_note,
-        payload=("session", "how", "item", *_ASSIGN_KEYS),
+        payload=("session", "how", "item", "declined", *_ASSIGN_KEYS),
         flag_exempt={"--items": "session assign passes its ordered item IDs as MCP `text`"},
         params=(
             Param(
@@ -263,6 +269,13 @@ COMMANDS: tuple[Command, ...] = (
                 mcp_only=True,
                 listed_in_family=False,
             ),
+            Param(
+                "decline",
+                type="boolean",
+                help="Record a decline: `text` is the reason. The Stop hook then stops offering new work until the operator's next prompt or the agent's next claim.",
+                mcp_only=True,
+                listed_in_family=False,
+            ),
             Param("lane", help="Lane to assign.", mcp_only=True),
             Param("handle", help="Native handle, if known.", mcp_only=True),
         ),
@@ -280,6 +293,25 @@ COMMANDS: tuple[Command, ...] = (
                 "text", flag="--items", required=True, cli_help="ordered item ids, comma-separated"
             ),
             Param("handle", cli_help="native harness handle, if known"),
+        ),
+    ),
+    Command(
+        path=("session", "decline"),
+        via=("ddflow_session_note", "decline"),
+        summary="decline to continue, with a reason: the Stop hook stops offering new work until the operator speaks or you claim an item",
+        call=_decline,
+        payload=("session", "how", "declined"),
+        render=lambda out, _args: (
+            f"declined: {out.data['declined']} (until the operator's next prompt or your next claim)"
+        ),
+        params=(
+            Param(
+                "text",
+                positional=True,
+                required=True,
+                cli_help="why you must not continue (e.g. the operator said not to implement)",
+            ),
+            Param("session", help="Session ID (default: latest open).", default=""),
         ),
     ),
     Command(

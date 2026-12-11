@@ -340,7 +340,7 @@ def path_for(repo: Path, hooks_file: str) -> Path:
 def _ours(path: Path) -> bool:
     try:
         return path.read_text(encoding="utf-8").splitlines()[0].startswith(MARKER)
-    except (OSError, IndexError, UnicodeDecodeError):
+    except (FileNotFoundError, IndexError, UnicodeDecodeError):
         return False
 
 

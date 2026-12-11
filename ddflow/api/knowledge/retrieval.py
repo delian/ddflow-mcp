@@ -43,6 +43,15 @@ def _origin(st, table: str, ident):
 #: The old name of the sources search, which moved to the search core.
 _search_sources = SC.search_sources
 
+#: The source names and labels the folded-state item retrieval can provide.
+_ITEM_SOURCE_KINDS = {
+    "decisions": "decision",
+    "rules": "rule",
+    "lessons": "lesson",
+    "memories": "memory",
+    "research": "research",
+}
+
 
 def recall(
     repo: Path,
@@ -67,7 +76,7 @@ def recall(
     """
     log, cfg, _st = _load(repo, agent)
     if item:
-        return _recall_item(cfg, _st, item, query, max_chars)
+        return _recall_item(cfg, _st, item, query, max_chars, sources=sources)
     sources_now = recall_sources()
     results = SC.search_sources(_store(repo, log, cfg), query, sources, limit)
     labels = {table: label for table, label, _ in sources_now}
@@ -138,13 +147,19 @@ def _attach_origins(st, results: dict) -> None:
                 r["provenance"] = {"trust": o.trust, "by": o.by, "source": o.source}
 
 
-def _recall_item(cfg, st, item: str, query: str, max_chars: int) -> O.Outcome:
+def _recall_item(cfg, st, item: str, query: str, max_chars: int, *, sources: str) -> O.Outcome:
     """`recall --item`: ONE budgeted retrieval for a task (`services/guidance/retrieve.py`),
     the same call the claim and gate-status doors make: its files, tags and text, ranked, cut
     to ``max_chars``, with a `left out:` line. ``query`` adds words to the item's own text."""
     it = st.items.get(item)
     if it is None or it.removed:
         return O.failed("recall", f"no such item {item!r}", results={}, query=query)
+    want = {source.lower() for source in csv_list(sources)}
+    kinds = None
+    if want:
+        kinds = frozenset(
+            kind for table, kind in _ITEM_SOURCE_KINDS.items() if table in want or kind in want
+        )
     got = RT.retrieve(
         cfg,
         st,
@@ -153,6 +168,7 @@ def _recall_item(cfg, st, item: str, query: str, max_chars: int) -> O.Outcome:
         text=f"{it.title} {it.body} {query}",
         budget=Budget(max_chars, "chars"),
         heading=f"## What bears on {item}",
+        kinds=kinds,
     )
     data = {"results": got.as_data(), "query": query, "item": item, "max_chars": max_chars}
     if not got.text:

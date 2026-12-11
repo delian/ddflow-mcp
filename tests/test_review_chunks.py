@@ -192,8 +192,15 @@ def test_a_retry_names_the_chunks_it_retries_not_its_part_numbers(monkeypatch):
 
     monkeypatch.setattr(R, "_race", race)
     lines: list[str] = []
-    rev = Reviewer(name="r", base_url="http://127.0.0.1:9/v1", model="m", max_chunk_chars=150)
-    R.review(rev, _three_files(bad=()), "i", on_progress=lines.append)
+    # each file is one chunk that halves (two lines): a chunk that does not split is not
+    # retried at all (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09)
+    two_lines = "".join(
+        f"diff --git a/f{n}.py b/f{n}.py\n--- a/f{n}.py\n+++ b/f{n}.py\n@@ -0,0 +1,2 @@\n"
+        f"+a = {n}  # {'p' * 60}\n+b = {n}  # {'q' * 60}\n"
+        for n in range(1, 4)
+    )
+    rev = Reviewer(name="r", base_url="http://127.0.0.1:9/v1", model="m", max_chunk_chars=300)
+    R.review(rev, two_lines, "i", on_progress=lines.append)
     waiting = [line for line in lines if "waiting" in line]
     assert waiting and "on retry (3)" in waiting[0], lines
     retried = [line for line in lines if "on retry," in line]

@@ -95,23 +95,26 @@ def ensure(repo: Path, cfg: Config, name: str) -> Result:
         return _refuse(f"{path} is a symlink: a work directory is never followed out of {base}")
     existed = path.is_dir()
     cap = int(cfg.work.max_bytes)
-    if existed:
-        size = measure(path, int(cfg.work.scan_max_files))
-        if size.bytes > cap:
-            return _refuse(
-                f"{path} holds {size.bytes} bytes, past [work] max_bytes {cap}: prune it or raise "
-                "the knob",
-                path=path, bytes=size.bytes, cap=cap, over=True,
-            )  # fmt: skip
-    else:
+    if not existed:
         try:
             base.mkdir(parents=True, exist_ok=True)
             base.chmod(0o700)
             path.mkdir(mode=0o700)
             path.chmod(0o700)
+        except FileExistsError as exc:
+            # B-workdir-ensure-mkdir-race: a peer may win mkdir after our is_dir check.
+            if path.is_symlink() or not path.is_dir():
+                return _refuse(f"cannot create {path}: {exc.strerror or exc}")
+            existed = True
         except OSError as exc:
             return _refuse(f"cannot create {path}: {exc.strerror or exc}")
     held = measure(path, int(cfg.work.scan_max_files)).bytes if existed else 0
+    if held > cap:
+        return _refuse(
+            f"{path} holds {held} bytes, past [work] max_bytes {cap}: prune it or raise "
+            "the knob",
+            path=path, bytes=held, cap=cap, over=True,
+        )  # fmt: skip
     return Result(ok=True, path=path, created=not existed, bytes=held, cap=cap)
 
 

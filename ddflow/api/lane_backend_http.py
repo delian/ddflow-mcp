@@ -271,8 +271,20 @@ class HttpSessionBackend(B.BackendBase):
                         f"no events from {H.server_label(lc.http_url)} within {lc.http_timeout_s}s",
                     )
                 raise
-            events = HS.for_session(HS.parse_sse(resp.body.decode("utf-8", "replace")), session)
+            body = resp.body.decode("utf-8", "replace")
+            parsed, dropped = HS.parse_sse(body)
+            events = HS.for_session(parsed, session)
             if not events:
+                if dropped:
+                    return O.failed(
+                        "lane.logs",
+                        f"the events body yielded no events for {session} "
+                        f"({dropped} dropped frame(s))",
+                        lane=lane,
+                        session=session,
+                        parsed_frames=len(parsed),
+                        dropped_frames=dropped,
+                    )
                 return O.nothing("lane.logs", f"no events for {session} in the window")
             s = HS.summarize(events, session)
             return O.ok("lane.logs", lane=lane, session=session, events=events, state=s["state"],

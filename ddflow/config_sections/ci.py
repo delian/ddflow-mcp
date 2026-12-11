@@ -72,7 +72,7 @@ class CiConfig:
     )
     tail_chars: int = knob(
         4000,
-        doc="How many characters of the END of a ci run's output are printed after a failure and recorded as its `output_tail` (default 4000, from 100 to 200000). The whole output is in the `keep_log` file.",
+        doc="How many characters of the END of a ci run's output are printed after a failure and recorded as its `output_tail`, and how many of a command gate's output characters its evidence keeps as `tail` (default 4000, from 100 to 200000; output_evidence without a config keeps its legacy 2000-character default). The whole output is in the `keep_log` file.",
         check=int_between(*CI_TAIL_CHARS_RANGE),
     )
     detail_lines: int = knob(

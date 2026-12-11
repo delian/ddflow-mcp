@@ -12,9 +12,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from ..config import Config
 from ..core.outcome import FAIL, OK
 from ..infra import worktree as W
 from ..services import install_info as I
+from ..services.tmproot import shared_root
 
 
 def _deliberate_outside_launch(foreign: I.ForeignLaunch) -> bool:
@@ -29,8 +31,10 @@ def _deliberate_outside_launch(foreign: I.ForeignLaunch) -> bool:
     """
     try:
         named = I.named_on_pythonpath(foreign.worktree) or I.named_launch_root(foreign.worktree)
-        return named and not I.in_checkout_family(Path.cwd(), foreign.primary)
-    except OSError:
+        cfg = Config.load(foreign.primary)
+        tmp_root = shared_root(foreign.primary, cfg)
+        return named and not I.in_checkout_family(Path.cwd(), foreign.primary, tmp_root)
+    except (OSError, ValueError):  # an unreadable or malformed config is no deliberate launch
         return False
 
 

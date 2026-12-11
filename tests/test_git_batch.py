@@ -149,6 +149,17 @@ def test_sweep_interval_zero_sweeps_on_every_brief(repo, monkeypatch):
     assert len(calls) == 2
 
 
+def test_b0c66ec5879_brief_stays_offline_for_remote_main_evidence(repo, monkeypatch):
+    run_cli(repo, "init")
+    from ddflow.services import mainwatch as MW
+
+    def forbidden_remote(*_args, **_kwargs):
+        raise AssertionError("brief must not fetch live remote evidence")
+
+    monkeypatch.setattr(MW.CI, "remote_result", forbidden_remote, raising=False)
+    assert LC.brief(repo, agent="reader").exit == 0
+
+
 def test_recover_still_measures_every_tree(repo):
     """The cap is for read-only views; `recover` weighs all of them."""
     from ddflow.config import Config

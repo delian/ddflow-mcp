@@ -10,7 +10,7 @@ import pytest
 from conftest import run_cli
 
 from ddflow.surfaces import registry as R
-from ddflow.surfaces.mcp import _OPTIONAL_KEYS, TOOLS, Server
+from ddflow.surfaces.mcp import _OPTIONAL_KEYS, _OPTIONAL_KEYS_BY_COMMAND, TOOLS, Server
 
 MODERN_META = {
     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -54,7 +54,7 @@ def test_off_by_default_nothing_is_declared(repo):
 
 def test_each_object_tool_declares_the_schema_the_registry_generates(on):
     tools = _tools(_server(on, "2025-11-25"))
-    expected = R.result_schemas(TOOLS, _OPTIONAL_KEYS)
+    expected = R.result_schemas(TOOLS, _OPTIONAL_KEYS, _OPTIONAL_KEYS_BY_COMMAND)
     declared = 0
     for name, tool in tools.items():
         row = expected[name]

@@ -106,3 +106,43 @@ def _stage_list(lines: list[str], key: str, *, top: bool) -> list[str] | None:
             out.append(item["v"])
         return out
     return None
+
+
+def _manual_hook_ids(tree: Path) -> list[str]:
+    """Ids explicitly assigned to the slow manual stage, never stage-agnostic hooks.
+
+    Selecting ids is essential: pre-commit otherwise runs every stage-agnostic hook again,
+    and a default_stages list containing manual would re-run the whole ordinary tier too.
+    """
+    try:
+        lines = (Path(tree) / PRE_COMMIT_CONFIG).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    default = _stage_list(lines, "default_stages", top=True) or []
+    found: list[str] = []
+    for body in _hook_blocks(lines):
+        own = _stage_list(body, "stages", top=False)
+        stages = default if own is None else own
+        ident = next((m["id"] for ln in body if (m := _HOOK_ID.match(ln))), "")
+        if ident and "manual" in stages and not any(s in _PUSH_STAGES for s in stages):
+            found.append(ident)
+    return found
+
+
+def with_slow_tier(repo: Path, cfg: Config, command: str) -> str:
+    """Append only the explicitly manual hook ids to a default whole-suite command once.
+
+    A custom CI command is the operator's complete decision, and a selected/fast run stays
+    cheap: only the caller that resolved a default full command applies this composition.
+    """
+    slow = _manual_hook_ids(repo) if command else []
+    if (
+        not command
+        or "--hook-stage manual" in command
+        or PRE_PUSH_RUN not in command
+        or cfg.ci.command.strip()
+        or not slow
+    ):
+        return command
+    runs = " && ".join(f"pre-commit run {hook} --hook-stage manual --all-files" for hook in slow)
+    return f"{command} && {runs}"
