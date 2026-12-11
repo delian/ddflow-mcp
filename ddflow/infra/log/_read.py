@@ -468,7 +468,7 @@ class _ReadMixin:
                 continue
             deltas.append((p, d))
             self.skipped_lines += d.skipped
-        hand_over(_verified_stamps(deltas))
+        hand_over(self, _verified_stamps(deltas))
         torn = [e for _, d in deltas for e in d.torn]
         if not self.log_cfg.reuse_parsed or any(d.parsed is None for _, d in deltas):
             if self.log_cfg.reuse_parsed:

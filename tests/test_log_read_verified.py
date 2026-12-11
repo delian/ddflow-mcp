@@ -70,3 +70,14 @@ def test_encode_json_bounded_counts_encoded_bytes_and_refuses_over_budget():
     assert full is not None and full.isascii() and len(full.encode()) <= 1000
     assert fs.encode_json_bounded(value, limit=len(full) - 1) is None
     assert fs.encode_json_bounded(value, limit=len(full), sort_keys=True) == full
+
+
+def test_another_logs_read_cannot_replace_this_logs_marks(tmp_path):
+    a, b = _log(tmp_path / "a"), _log(tmp_path / "b")
+    b.append("task.added", "T9", {"title": "extra", "kind": "task"})
+    _a_events, a_marks, _ = a.read_verified()
+    b.read_all()
+    a.read_all()
+    b.read_all()
+    again_events, again_marks, _ = a.read_verified()
+    assert again_marks == a_marks and len(again_events) == 3
