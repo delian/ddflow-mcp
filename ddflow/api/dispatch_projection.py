@@ -249,7 +249,7 @@ def _with_legacy_view(stream, *, mode: str = "plan", render) -> dict[str, Any]:
     }
 
 
-def _hard_stop(repo: Path, cfg, controller: str, mode: str, view) -> O.Outcome:
+def _hard_stop(repo: Path, cfg, controller: str | None, mode: str, view) -> O.Outcome:
     """Return the initial guard's exact bounded hard-stop contract at any late transition."""
     stream = ACT.contract(
         cfg,
@@ -262,6 +262,19 @@ def _hard_stop(repo: Path, cfg, controller: str, mode: str, view) -> O.Outcome:
         "dispatch",
         f"dispatch is stopped by {ACT.stop_path(repo)}; inspect it before resuming",
         **view(stream, mode=mode),
+    )
+
+
+def _stop_if_requested(read, view) -> O.Outcome | None:
+    """Recheck a stop without fabricating a success outcome when it is absent."""
+    if not ACT.stop_path(read.repo).exists():
+        return None
+    return _hard_stop(
+        read.repo,
+        read.cfg,
+        getattr(read, "me", None),
+        getattr(read, "mode", "plan"),
+        view,
     )
 
 
@@ -318,14 +331,36 @@ def _allowed_resume_moves(move_rows, actions, action_modes=None):
                 for row in actions
             ):
                 return False
-            if move_kind == "NUDGE":
-                wait_rows = [row for row in actions if row.get("verb") == "wait"]
-                if any(row.get("mode") == "auto" for row in wait_rows):
-                    return True
-                # An explicit ask-mode person route may suppress passive waits without
-                # removing the stall hint. Autonomous work filling the cap cannot reuse it.
-                return any(row.get("mode") == "ask" for row in actions if row.get("verb") != "wait")
-            return True
+            if not actions:
+                # Adoptable lanes retain advisory-only overload/stall hints even when
+                # there is no executable automatic park/wait for them.
+                return True
+            if any(
+                row.get("verb") == "wait"
+                and row.get("mode") == "auto"
+                and not row.get("lane")
+                and not row.get("item")
+                for row in actions
+            ):
+                # The generic non-admitted-work fallback wait is advisory, not a
+                # lane-closing automatic action that should erase adoptable hints.
+                return True
+            if move_kind == "YIELD":
+                return any(
+                    row.get("verb") == "park"
+                    and row.get("mode") != "off"
+                    and row.get("lane") == move.get("lane")
+                    for row in actions
+                )
+            wait_rows = [row for row in actions if row.get("verb") == "wait"]
+            if any(
+                row.get("mode") == "auto" and row.get("lane") == move.get("lane")
+                for row in wait_rows
+            ):
+                return True
+            # An explicit ask-mode person route may suppress passive waits without
+            # removing the stall hint. Autonomous work filling the cap cannot reuse it.
+            return any(row.get("mode") == "ask" for row in actions if row.get("verb") != "wait")
         required = verbs.get(str(move.get("verb") or "").upper(), {"wait"})
         return any(
             verb in required

@@ -207,7 +207,14 @@ def _configured_wait(cfg, controller, action, *, kind: str, why: str, instructio
     return bounded
 
 
-def _pending_wait_action(read, stream: dict[str, Any], tools) -> dict[str, Any] | None:
+def _pending_wait_action(
+    read, stream: dict[str, Any], tools: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
+    tools = {
+        "tick_paths": _tick_paths,
+        "pending_document": _pending_document,
+        **(tools or {}),
+    }
     fingerprint = stream["fingerprint"]
     pending, _done = tools["tick_paths"](read.repo, fingerprint)
     marker = tools["pending_document"](pending)[0]

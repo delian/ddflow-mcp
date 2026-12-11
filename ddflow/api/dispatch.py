@@ -81,16 +81,17 @@ from .dispatch_projection import (
     _bounded_result_view,
     _brief_text,
     _fact_harness,
+    _hard_stop,
     _launch_allowed,
     _owners,
     _render,
     _requires_audit,
     _valid_cursor,
 )
-from .dispatch_projection import (
-    _hard_stop as _stop_result,
-)
 from .dispatch_projection import _launches as _projection_launches
+from .dispatch_projection import (
+    _stop_if_requested as _stop_result,
+)
 from .dispatch_projection import _stream as _projection_stream
 from .dispatch_projection import (
     _with_legacy_view as _projection_view,
@@ -111,13 +112,13 @@ from .dispatch_reservation import (
     _pending_absent,
     _pending_blocked_view,
     _pending_document,
+    _pending_wait_action,
     _proof_wait_stream,
     _reservation_for_completion,
     _resident,
     _tick_paths,
 )
 from .dispatch_reservation import _pending_process as _classify_pending
-from .dispatch_reservation import _pending_wait_action as _reservation_wait_action
 from .lane_chains import lane_chains
 from .lifecycle.planning import plan_for
 from .lifecycle.pull import _source as _lane_source
@@ -444,7 +445,7 @@ def dispatch(
     now = CLOCK.wall() if now is None else now
     me = cfg.agent.id or log.agent_id
     if ACT.stop_path(repo).exists():
-        return _stop_result(repo, cfg, me, mode, _with_legacy_view)
+        return _hard_stop(repo, cfg, me, mode, _with_legacy_view)
     try:
         checkpoint_error = _set_pause(log, cfg, st, me, pause)
     except _ColdProofUnavailable as exc:
@@ -685,14 +686,6 @@ def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
     return False
 
 
-def _pending_wait_action(read: _Read, stream: dict[str, Any]) -> dict[str, Any] | None:
-    return _reservation_wait_action(
-        read,
-        stream,
-        {"tick_paths": _tick_paths, "pending_document": _pending_document},
-    )
-
-
 def _legacy_mode_projection(read: _Read, stream: dict[str, Any]) -> None:
     """Use configured off modes while retaining existing two-argument helper seams."""
     modes = getattr(read.cfg.dispatch, "act", {}) or {}
@@ -771,10 +764,10 @@ def _tick_blocker(read: _Read, stream: dict[str, Any], since: str) -> O.Outcome 
 
 def _dispatch_result(read: _Read, since: str) -> O.Outcome:
     if ACT.stop_path(read.repo).exists():
-        return _stop_result(read.repo, read.cfg, read.me, read.mode, _with_legacy_view)
+        return _stop_result(read, _with_legacy_view)
     stream = _stream(read)
     if ACT.stop_path(read.repo).exists():
-        return _stop_result(read.repo, read.cfg, read.me, read.mode, _with_legacy_view)
+        return _stop_result(read, _with_legacy_view)
     try:
         if not enabled(read.repo):
             read.cfg = Config.load(read.repo)
@@ -802,6 +795,9 @@ def _dispatch_result(read: _Read, since: str) -> O.Outcome:
         and (blocked := _tick_blocker(read, stream, since)) is not None
     ):
         return blocked
+    late_stop = _stop_result(read, _with_legacy_view)
+    if late_stop is not None:
+        return late_stop
     data = _bounded_result_view(read, stream)
     if read.monitor_dirty:
         return O.nothing("dispatch", "tick disabled; reconciliation only", **data)

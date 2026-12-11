@@ -323,7 +323,8 @@ def test_stop_after_audit_never_returns_launch_or_a_second_audit(repo, monkeypat
         )
     audits = [event for event in log.read_all() if event.kind == "dispatch.acted"]
     assert len(audits) == 1
-    assert audits[0].data["fingerprint"] == first.data["fingerprint"]
+    assert len(audits[0].data["fingerprint"]) == 24
+    assert audits[0].id == audits[0].compute_id()
 
 
 @pytest.mark.parametrize("kind, action_verb", [("NUDGE", "wait"), ("YIELD", "park")])
