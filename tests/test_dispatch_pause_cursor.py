@@ -564,7 +564,7 @@ def test_capacity_blocked_refill_retains_dispatch_recheck(repo, cfg):
             ORCH.Act("fill", "READY", "ready"),
             owner="controller",
             now=100,
-            repo=repo,
+            repo=str(repo),
             capacity_blocked=capacity_blocked,
         )
         action = ACT.contract(cfg, [source], controller="controller", repo=repo)["actions"][0]
