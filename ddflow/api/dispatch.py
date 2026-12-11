@@ -119,6 +119,9 @@ from .dispatch_reservation import (
     _tick_paths,
 )
 from .dispatch_reservation import _pending_process as _classify_pending
+from .dispatch_reservation import (
+    _verified_pause_checkpoint as _verified_reservation_checkpoint,
+)
 from .lane_chains import lane_chains
 from .lifecycle.planning import plan_for
 from .lifecycle.pull import _source as _lane_source
@@ -175,7 +178,7 @@ def _state_ports(log):
         "begin_locked": _begin_tick_locked,
         "newer_pause": _newer_pause_flag,
         "tick_paths": _tick_paths,
-        "verified_pause": _verified_pause_checkpoint,
+        "verified_pause": _verified_reservation_checkpoint,
         "write_pause": _write_pause,
     }
 

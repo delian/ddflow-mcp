@@ -381,3 +381,125 @@ def test_disabled_resume_has_no_instruction_but_auto_resume_off_keeps_ask():
     assert "`lanes.auto_resume=off`" in text
     assert "ask-mode resumption" in text
     assert "`resume` verb keeps its non-executing operator instruction" not in text
+
+
+def test_expired_handoff_reemits_once_then_deduplicates(repo, monkeypatch):
+    from test_dispatch_lifecycle import _steering_fixture
+
+    from ddflow.api import dispatch as api
+
+    _steering_fixture(repo, monkeypatch, "mine", "auto")
+    monkeypatch.setattr(api.ORCH, "remaining_resume_attempts", lambda *_: {"PAUSED": 1})
+    monitored = api.ORCH.action_row(
+        api._load(repo)[1],
+        api.ORCH.Act("resume", "own-lane", "stalled resume"),
+        owner="controller",
+        now=0,
+        repo=str(repo),
+    )
+
+    def projection_contract(_cfg, rows, **kwargs):
+        return {
+            "schema": "dispatch_action@1",
+            "state": "work",
+            "actions": [{**monitored, "lane": "own-lane", "item": "own-lane"}],
+            "peers": [],
+            "caps": {},
+            "fingerprint": api.ACT.fingerprint(rows, [], "work", {}),
+            "tick_id": "tick:deadline",
+            "unchanged": False,
+            "actions_total": len(rows),
+            "actions_omitted": 0,
+        }
+
+    monkeypatch.setattr(api.ACT, "contract", projection_contract)
+    first = api.dispatch(repo, agent="controller", mode="tick", briefs=False, now=0)
+    assert first.exit == 0 and first.data["unchanged"] is False
+    assert first.data["actions"]
+    fp = first.data["fingerprint"]
+    deadline = first.data["actions"][0]["deadline_at"]
+
+    before = api.dispatch(
+        repo,
+        agent="controller",
+        mode="tick",
+        briefs=False,
+        now=deadline - 1,
+        since=fp,
+    )
+    assert before.data["unchanged"] is True
+    assert not before.data["actions"]
+
+    after = api.dispatch(
+        repo, agent="controller", mode="tick", briefs=False, now=deadline, since=fp
+    )
+    assert after.data["unchanged"] is False
+    assert after.data["fingerprint"] != fp
+    assert any(action["verb"] == "resume" for action in after.data["actions"])
+    newer = after.data["fingerprint"]
+
+    same_epoch = api.dispatch(
+        repo,
+        agent="controller",
+        mode="tick",
+        briefs=False,
+        now=deadline + 1,
+        since=newer,
+    )
+    assert same_epoch.data["unchanged"] is True
+    assert not same_epoch.data["actions"]
+    log = EventLog(repo, "controller")
+    audits = [event for event in log.read_all() if event.kind == "dispatch.acted"]
+    for fingerprint in (fp, newer):
+        assert (
+            sum(
+                event.kind == "dispatch.acted" and event.data.get("fingerprint") == fingerprint
+                for event in audits
+            )
+            == 1
+        )
+
+
+def test_completed_tick_retains_pending_when_pause_not_proven(repo, monkeypatch):
+    from ddflow.api import dispatch as api
+
+    fp = "b" * 24
+    log = EventLog(repo, "controller")
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    stream = {"fingerprint": fp, "tick_id": f"tick:{fp}", "state": "work", "actions": []}
+    assert api._begin_tick(log, stream) == "reserve"
+    pending, done = api._tick_paths(repo, fp)
+    with log.transaction():
+        log.append(
+            "dispatch.acted",
+            "dispatch",
+            {
+                "fingerprint": fp,
+                "tick_id": stream["tick_id"],
+                "controller": "controller",
+                "state": "work",
+                "actions": 0,
+            },
+        )
+    checkpoint = api._verified_pause_checkpoint(log, lambda: api._rebuild_index(log))
+    original_verify = api._verified_pause_checkpoint
+    original_write = api._write_pause
+
+    monkeypatch.setattr(api, "_verified_pause_checkpoint", lambda *_, **__: {"paused": True})
+    monkeypatch.setattr(api, "_write_pause", lambda *args, **kwargs: False)
+    result = api._complete_marker_locked(log, stream, done, pending, checkpoint)
+
+    assert result is False
+    assert pending.exists() and done.exists()
+    monkeypatch.setattr(api, "_write_pause", original_write)
+    restored = original_verify(log, lambda: None)
+    monkeypatch.setattr(api, "_verified_pause_checkpoint", original_verify)
+    assert api._complete_marker_locked(log, stream, done, pending, restored) is True
+    assert not pending.exists()
+    audits = [
+        event
+        for event in log.read_all()
+        if event.kind == "dispatch.acted" and event.data.get("fingerprint") == fp
+    ]
+    assert len(audits) == 1

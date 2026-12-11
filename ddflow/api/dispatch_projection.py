@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..core import clock as KLOCK
 from ..core import outcome as O
 from ..infra.log._read_verified import _unterminated_shards
@@ -263,7 +264,7 @@ def _stream(read: Any, *, brief_text=None) -> dict[str, Any]:
         )
         and not ACT._self_control(read.me, owner, lane)
     }
-    return ACT.contract(
+    out = ACT.contract(
         read.cfg,
         [*read.monitored_rows, *_verification_rows(read)],
         rest=ACT.Rest(
@@ -281,6 +282,18 @@ def _stream(read: Any, *, brief_text=None) -> dict[str, Any]:
         controller=read.me,
         repo=read.repo,
     )
+    if any(action.get("deadline_at") is not None for action in out["actions"]):
+        now = getattr(read, "now", None)
+        if now is None:
+            now = CLOCK.wall()
+        epoch = int(now // max(1, read.cfg.lease.ttl_s))
+        stable_caps = {**out["caps"]}
+        stable_caps.pop("launches_remaining", None)
+        out["fingerprint"] = ACT.fingerprint(
+            out["actions"], out["peers"], out["state"], stable_caps, epoch=epoch
+        )
+        out["tick_id"] = f"tick:{out['fingerprint']}"
+    return out
 
 
 def _with_legacy_view(stream, *, mode: str = "plan", render) -> dict[str, Any]:

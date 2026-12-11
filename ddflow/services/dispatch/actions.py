@@ -409,11 +409,17 @@ def _stable(value: Any) -> Any:
 
 
 def fingerprint(
-    actions: list[dict[str, Any]], peers: list[dict[str, Any]], state: str, caps: dict[str, int]
+    actions: list[dict[str, Any]],
+    peers: list[dict[str, Any]],
+    state: str,
+    caps: dict[str, int],
+    *,
+    epoch: int | None = None,
 ) -> str:
-    return DG.of_obj(
-        _stable({"actions": actions, "peers": peers, "state": state, "caps": caps}), length=24
-    )
+    value = _stable({"actions": actions, "peers": peers, "state": state, "caps": caps})
+    if epoch is not None:
+        value["lease_epoch"] = epoch
+    return DG.of_obj(value, length=24)
 
 
 def _contract_verb(source: str) -> str:

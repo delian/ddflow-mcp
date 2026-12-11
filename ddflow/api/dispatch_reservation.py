@@ -18,6 +18,9 @@ from .dispatch_pause import (
     _pending_document,
     _shard_mark,
 )
+from .dispatch_pause import (
+    _verified_pause_checkpoint as _verified_preflight_pause_checkpoint,
+)
 
 _FINGERPRINT_LENGTH = 24
 _FINGERPRINT_CHARS = frozenset("0123456789abcdef")
@@ -116,6 +119,30 @@ def _reservation_for_completion(
     return binding, isinstance(binding, str) and binding == actual
 
 
+def _verified_pause_checkpoint(log, rebuild, checkpoint=None):
+    """Recheck only the bounded publication against its verified preflight checkpoint."""
+    if checkpoint is None:
+        return _verified_preflight_pause_checkpoint(log, rebuild)
+    if type(checkpoint.get("paused")) is not bool:
+        return None
+    try:
+        mark = _shard_mark(log)
+        marker = _pending_document(
+            _index_dir(log.root) / "paused.json", limit=_marker_limit(log.root)
+        )[0]
+    except (OSError, ValueError, TypeError):
+        return None
+    if mark != checkpoint.get("current_mark"):
+        return None
+    if not isinstance(marker, dict) or marker.get("controller") != log.agent_id:
+        return None
+    if any(
+        marker.get(key) != checkpoint.get(key) for key in ("paused", "mark", "proof", "transition")
+    ):
+        return None
+    return {**checkpoint, "current_mark": mark}
+
+
 def _complete_marker_locked(log, stream, done, pending, checkpoint, tools) -> bool:
     """Complete a reservation-proof marker using the caller's established proof ports."""
     material = _pending_document(done, limit=_marker_limit(log.root))[0]
@@ -152,7 +179,13 @@ def _complete_marker_locked(log, stream, done, pending, checkpoint, tools) -> bo
         paused = _pause_with_transition(log, checkpoint, tools["newer_pause"])
     if paused is None:
         return False
-    tools["write_pause"](log.root, log, paused, log.agent_id, checkpoint=checkpoint)
+    checkpoint = {**checkpoint, "current_mark": mark}
+    written = tools["write_pause"](log.root, log, paused, log.agent_id, checkpoint=checkpoint)
+    if written is False:
+        return False
+    proof = tools["verified_pause"](log, lambda: None, checkpoint=checkpoint)
+    if not isinstance(proof, dict) or proof.get("paused") is not paused:
+        return False
     if pending is not None:
         tools["delete_if_same"](pending, reservation_fingerprint)
     return True
