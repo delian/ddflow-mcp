@@ -257,3 +257,66 @@ def bounded_send(text: str, *, event: Any = None, max_chars: int = 4000) -> dict
         "truncated": truncated or not bounded,
         **({"source": {"id": ident, "by": by}} if not full else {}),
     }
+
+
+def _launch_budget_row(action: dict[str, Any], remaining: int | None) -> dict[str, Any]:
+    blocked = (action.get("blocker") or {}).get("kind") == "launch_budget"
+    if (
+        action["verb"] != "refill"
+        or remaining != 0
+        or (action.get("state") != "actionable" and not blocked)
+        or (action.get("state") == "actionable" and action.get("mode") == "off")
+    ):
+        return action
+    detail = "dispatch.launches_per_h allowance is exhausted; no automatic refill may launch"
+    bounded = {
+        **action,
+        "mode": "ask",
+        "state": "waiting_operator",
+        "owner": "operator",
+        "attempt_budget": 0,
+        "blocker": {"kind": "launch_budget", "detail": detail},
+        "question": f"{detail}. To start it explicitly: {_command_text(action['next_call']['cli'])}",
+    }
+    bounded.pop("agent_action", None)
+    return bounded
+
+
+def _zero_cap(selected: dict[str, Any]) -> dict[str, Any]:
+    result = {
+        **selected,
+        "mode": "ask",
+        "state": "operator_unavailable",
+        "owner": "operator",
+        "blocker": {
+            "kind": "action_budget",
+            "detail": "dispatch.actions_max is zero; no automatic retry is running",
+        },
+        "question": (
+            f"{selected['verb'].capitalize()} {selected['item']} manually: "
+            f"{_command_text(selected['next_call']['cli'])}. dispatch.actions_max is zero."
+        ),
+    }
+    # Preserve the exact question and tool-call, but never copy executable delegation.
+    result.pop("agent_action", None)
+    return result
+
+
+def _wait_budget(relays: list[Any], explicit: list[Any], passive_budget: int) -> int:
+    return 0 if relays or explicit else passive_budget
+
+
+def _auto_select(
+    cfg: Any, available: list[dict[str, Any]], cap: int, remaining: int | None
+) -> list[dict[str, Any]]:
+    selected: list[dict[str, Any]] = []
+    budget = cfg.dispatch.launches_per_h if remaining is None else remaining
+    for action in available:
+        if len(selected) >= cap:
+            break
+        if action["verb"] == "refill":
+            if budget <= 0:
+                continue
+            budget -= 1
+        selected.append(action)
+    return selected

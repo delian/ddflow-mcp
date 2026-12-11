@@ -206,6 +206,49 @@ def test_rejected_pause_change_leaves_checkpoint_consistent(repo):
     assert checkpoint["paused"] is False
 
 
+def test_audit_proof_helpers_match_facade_contract(repo):
+    from ddflow.api import dispatch as api
+    from ddflow.api import dispatch_proof
+
+    fingerprint = "c" * 24
+    log = EventLog(repo, "controller")
+    log.append(
+        "dispatch.acted",
+        "dispatch",
+        {
+            "fingerprint": fingerprint,
+            "tick_id": f"tick:{fingerprint}",
+            "controller": "fixture",
+            "state": "work",
+            "actions": 1,
+        },
+    )
+    facade = api._audit_locations(log)
+    assert dispatch_proof._audit_locations(log, api._audit_locator) == facade
+    locator = facade[fingerprint]
+    assert set(locator) == {"id", "shard", "offset", "bytes", "digest"}
+    assert api._audit_is_proven(log, fingerprint, locator)
+    window = api._audit_window(log, locator)
+    assert dispatch_proof._read_audit_window(log, window) == api._read_audit_window(log, window)
+
+
+def test_verified_reader_helper_preserves_event_log_contract(repo):
+    from ddflow.infra.log._read_verified import read_verified
+
+    log = EventLog(repo, "controller")
+    log.append("session.note", "fixture", {"detail": "one"})
+    log.append("session.note", "fixture", {"detail": "two"})
+    expected = log.read_verified()
+
+    assert read_verified(log) == expected
+    assert [event.data["detail"] for event in expected[0] if event.subject == "fixture"] == [
+        "one",
+        "two",
+    ]
+    assert expected[1][0][0] == "controller.jsonl"
+    assert log.skipped_lines == 0
+
+
 def test_malformed_pause_update_returns_bounded_unavailability(repo):
     from ddflow.api import dispatch as api
     from ddflow.api import dispatch_pause as pause_api

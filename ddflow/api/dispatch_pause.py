@@ -15,6 +15,7 @@ from ..core.events import Event
 from ..infra import fsio as FS
 from ..services import lane_iolog_chain as TAIL
 from ..services.dispatch import actions as ACT
+from .dispatch_proof import _audit_locations as _collect_audit_locations
 
 _PAUSE_PROOF = "sha256-prefix-v1"
 _PENDING_MAX_BYTES = 4096
@@ -150,36 +151,8 @@ def _audit_window(log, locator: Any) -> tuple[Path, int, int, int] | None:
 
 
 def _audit_locations(log) -> dict[str, dict[str, Any]]:
-    """One cold authoritative pass which also retains exact byte locations."""
-    locations = {}
-    for path in log.shards():
-        raw = FS.read_regular_file_nofollow(path)
-        if raw is None:
-            raise OSError("authoritative audit shard could not be read")
-        offset = 0
-        chunks = raw.split(b"\n")
-        for index, chunk in enumerate(chunks):
-            if index == len(chunks) - 1 and not raw.endswith(b"\n"):
-                # Keep earlier completed records; an unterminated tail is not authoritative.
-                break
-            terminated = chunk + b"\n"  # Preserve old LF line lengths/digest offsets.
-            record = terminated[:-1] if terminated.endswith(b"\n") else terminated
-            if not record.strip():
-                offset += len(terminated)
-                continue
-            try:
-                event = Event.from_json(record.decode("utf-8"))
-            except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError) as error:
-                offset += len(terminated)
-                raise ValueError("authoritative shard contains an unparseable record") from error
-            if event.kind == "dispatch.acted" and event.id and event.id != event.compute_id():
-                offset += len(terminated)
-                raise ValueError("dispatch audit id does not match its content")
-            fingerprint = event.data.get("fingerprint")
-            if isinstance(fingerprint, str) and fingerprint in ACT.acted_fingerprints([event]):
-                locations.setdefault(fingerprint, _audit_locator(path, event, offset, record))
-            offset += len(terminated)
-    return locations
+    """Use the shared terminated-record reader with this facade's established locator."""
+    return _collect_audit_locations(log, _audit_locator)
 
 
 def _complete_pause_evidence(log, events: Any) -> bool:
@@ -380,16 +353,9 @@ def _oversized_unknown_shard(
     return name not in previous and size - offset > limit
 
 
-def _newer_pause_flag(
-    log, before: Any, default: bool, saved_transition: Any = None, checkpoint=None
-) -> bool | None:
-    """Read appended flags which cannot predate the saved authoritative transition."""
-    known = _saved_transition(saved_transition)
-    try:
-        previous = {name: (size, high) for name, size, high in before}
-        marks = _shard_mark(log)
-    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
-        return None
+def _newer_pause_candidates(log, before, previous, known):
+    """Return only validated new candidates; unavailable input never produces a default."""
+    marks = _shard_mark(log)
     if not _prefix_is_forward(log, before):
         return None
     changed = [name for name, size, high in marks if previous.get(name) != (size, high)]
@@ -403,18 +369,31 @@ def _newer_pause_flag(
         offset, high = previous.get(name, (0, 0))
         if type(high) is not int or high < 0:
             return None
-        # A first oversized shard has no bounded, previously ordered read to
-        # advance safely. Its cold reconstruction is not performed in this lock.
         if _oversized_unknown_shard(name, previous, offset, dimensions[name]):
             return None
         events = _appended_events(path, offset, dimensions[name], limit=_audit_limit(log))
         if events is None:
             return None
-        for ev in events:
-            candidate = _pause_event_candidate(ev, name, previous, known)
+        for event in events:
+            candidate = _pause_event_candidate(event, name, previous, known)
             if candidate is None:
                 return None
             candidates.extend(candidate)
+    return candidates
+
+
+def _newer_pause_flag(
+    log, before: Any, default: bool, saved_transition: Any = None, checkpoint=None
+) -> bool | None:
+    """Read appended flags which cannot predate the saved authoritative transition."""
+    known = _saved_transition(saved_transition)
+    try:
+        previous = {name: (size, high) for name, size, high in before}
+        candidates = _newer_pause_candidates(log, before, previous, known)
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return None
+    if candidates is None:
+        return None
     if not candidates:
         return default
     latest = max(candidates, key=_pause_ticket)

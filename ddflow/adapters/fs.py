@@ -19,7 +19,22 @@ from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from . import proc as P
-from .fsio_beneath import _EXEC_DIR_FLAGS, _walk_beneath
+from .fsio_beneath import (
+    _EXEC_DIR_FLAGS,
+    _walk_beneath,
+)
+from .fsio_beneath import (
+    digest_regular_file_nofollow as digest_bounded,
+)
+from .fsio_beneath import (
+    encode_json_bounded as encode_bounded,
+)
+from .fsio_beneath import (
+    read_regular_file_nofollow as read_bounded,
+)
+from .fsio_beneath import (
+    regular_file_token_nofollow as regular_token,
+)
 from .ports import port
 
 #: Re-exported so `FakeFs` raises the exact exceptions `LocalFs` raises (via `shutil`)
@@ -432,30 +447,22 @@ def scan_files(root: Path | str, suffix: str, limit: int) -> dict[str, tuple[int
 
 
 def read_regular_file_nofollow(path: Path | str, *, limit: int | None = None) -> bytes | None:
-    """Read a bounded regular file through the deferred-lower-layer adapter."""
-    from .fs_structures import read_regular_file_nofollow as read_bounded
-
-    return read_bounded(path, limit=limit)
+    """Read a bounded regular file through the descriptor-safe lower port."""
+    return read_bounded(path, (_safe_parent, _verify_parent), limit=limit)
 
 
 def digest_regular_file_nofollow(path: Path | str, *, upto: int) -> str | None:
-    """Stream a regular-file prefix digest through the deferred-lower-layer adapter."""
-    from .fs_structures import digest_regular_file_nofollow as digest_bounded
-
-    return digest_bounded(path, upto=upto)
+    """Stream a regular-file prefix digest through the descriptor-safe lower port."""
+    return digest_bounded(path, (_safe_parent, _verify_parent), upto=upto)
 
 
 def regular_file_token_nofollow(
     path: Path | str, *, upto: int | None = None
 ) -> tuple[int | str, ...] | None:
-    """Return a regular-file revalidation token without eagerly importing its adapter."""
-    from .fs_structures import regular_file_token_nofollow as regular_token
-
-    return regular_token(path, upto=upto)
+    """Return a regular-file revalidation token through the descriptor-safe lower port."""
+    return regular_token(path, (_safe_parent, _verify_parent), upto=upto)
 
 
 def encode_json_bounded(value: Any, *, limit: int, sort_keys: bool = False) -> str | None:
-    """Encode JSON incrementally through the deferred-lower-layer adapter."""
-    from .fs_structures import encode_json_bounded as encode_bounded
-
+    """Encode JSON incrementally through the descriptor-safe lower port."""
     return encode_bounded(value, limit=limit, sort_keys=sort_keys)

@@ -54,19 +54,8 @@ from ._parse import (
     _snapshot_objects,
     _sorted_unique,
 )
+from ._read_verified import _verified_stamps, read_verified
 from ._skew import running_version
-
-
-def _verified_stamps(deltas: list[tuple[Path, _Delta]]) -> dict[str, tuple[int, str, int]]:
-    return {
-        p.name: (
-            d.stamp[0],
-            d.stamp[1],
-            d.whole[-1].lamport if d.whole else 0,
-        )
-        for p, d in deltas
-        if d.stamp is not None
-    }
 
 
 class _ReadMixin:
@@ -433,34 +422,7 @@ class _ReadMixin:
     def read_verified(
         self, *, snapshot: bool = False
     ) -> tuple[list[Event], list[list], dict[str, str]]:
-        """Read events and their exact consumed-prefix marks/digests from one uncached pass.
-
-        A metadata-only mark cannot show that the parsed bytes are still current. Returning
-        both from the same deltas lets a transactional publisher revalidate that exact read
-        without a second history parse. Torn/suspect shards are omitted as in ``read_all``.
-        """
-        self.skipped_lines = 0
-        self._discard_disabled_snapshots()
-        live = self.shards()
-        self._verified_stamps: dict[str, tuple[int, str, int]] = {}
-        memo = _READ_MEMO.get()
-        if memo is not None:
-            memo.pop((self.dir, snapshot), None)
-        with paused():
-            events = self.read_all(snapshot=snapshot)
-        # Proof consumers must not mistake a complete JSON fragment for a committed
-        # JSONL record. Only the final byte is read for every live shard, outside locks.
-        for path in live:
-            try:
-                tail, size = fsio.read_tail_nofollow(path, 1)
-                if size and tail != b"\n":
-                    self.skipped_lines += 1
-            except (OSError, ValueError):
-                # An unread shard must not hide a later shard's missing terminator.
-                self.skipped_lines += 1
-        stamps = self._verified_stamps
-        marks: list[list] = [[name, size, high] for name, (size, _digest, high) in stamps.items()]
-        return events, marks, {name: value[1] for name, value in stamps.items()}
+        return read_verified(self, snapshot=snapshot)
 
     def read_signature(self) -> tuple | None:
         """The live shards' stat signature for request-scoped read validation (no file read)."""

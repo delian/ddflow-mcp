@@ -23,7 +23,6 @@ from ..adapters import digest as DG
 from ..adapters import entropy as ENTROPY
 from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.fsio_beneath import _read_nofollow as read_range_nofollow
-from ..adapters.proc import current_pid
 from ..config import Config
 from ..core import outcome as O
 from ..core.events import Event
@@ -67,7 +66,6 @@ from .dispatch_pause import (
     _newer_pause_flag,
     _pause_state,
     _pause_transition,
-    _pause_with_transition,
     _prepare_tick_state,
     _rebuild_marker_index,
     _recent_audit_locator,
@@ -77,9 +75,6 @@ from .dispatch_pause import (
     _unreserved_audit,
     _verified_pause_checkpoint,
     _within_marker_budget,
-)
-from .dispatch_pause import (
-    _read_audit_window as _read_audit_bytes,
 )
 from .dispatch_projection import (
     _allowed_resume_moves,
@@ -94,6 +89,15 @@ from .dispatch_projection import (
 )
 from .dispatch_projection import _launches as _projection_launches
 from .dispatch_projection import _stream as _projection_stream
+from .dispatch_proof import (
+    _audit_is_proven as _audit_is_proven_impl,
+)
+from .dispatch_proof import (
+    _read_audit_window as _read_audit_bytes,
+)
+from .dispatch_reservation import (
+    _complete_marker_locked as _complete_reservation_marker,
+)
 from .dispatch_reservation import _delete_done_if_same as _reservation_delete_done
 from .dispatch_reservation import (
     _done_tick,
@@ -103,6 +107,7 @@ from .dispatch_reservation import (
     _pending_document,
     _proof_wait_stream,
     _reservation_for_completion,
+    _resident,
 )
 from .dispatch_reservation import _pending_process as _classify_pending
 from .dispatch_reservation import _pending_wait_action as _reservation_wait_action
@@ -120,6 +125,7 @@ _TICK_MUTEX = threading.RLock()
 
 __all__ = [
     "OW",
+    "PO",
     "TAIL",
     "_PENDING_MAX_BYTES",
     "Event",
@@ -161,18 +167,6 @@ def _with_legacy_view(stream: dict[str, Any], *, mode: str = "plan") -> dict[str
         **stream,
         "text": _render([], [], [], stream.get("actions") or []),
     }
-
-
-def _resident(log) -> PO.Instance:
-    pid = current_pid()
-    return PO.Instance(
-        session=log.agent_id,
-        boot_id=PO.boot_id(),
-        pidns=PO.pid_namespace(),
-        host=PO.hostname(),
-        pid=pid,
-        start=PO.proc_start(pid),
-    )
 
 
 def _tick_paths(repo: Path, fingerprint: str) -> tuple[Path, Path]:
@@ -218,47 +212,12 @@ def _complete_marker_locked(
     pending: Path | None = None,
     checkpoint: dict | None = None,
 ) -> bool:
-    material = _pending_document(done, limit=_marker_limit(log.root))[0]
-    if not isinstance(material, dict):
-        material = {}
-    audit = material.get("audit")
-    if audit is None:
-        audit = stream.get("_audit_locator") or _recent_audit_locator(log, stream["fingerprint"])
-    if not _audit_is_proven(log, stream["fingerprint"], audit):
-        # Cold repair belongs to _prepare_tick_state, before this transaction.
-        return False
-    mark = _shard_mark(log)
-    reservation_fingerprint, matches = _reservation_for_completion(material, stream, pending)
-    if not matches:
-        return False
-    # Publish the binding before retiring the exact pending version, so a crash in that
-    # window remains recoverable without deleting a differently-versioned reservation.
-    material.update(
-        {
-            "fingerprint": stream["fingerprint"],
-            "tick_id": stream["tick_id"],
-            "audit": audit,
-            "mark": mark,
-            "reservation_digest": reservation_fingerprint,
-        }
-    )
-    if checkpoint is None:
-        checkpoint = {}
-    paused = checkpoint.get("paused")
-    if type(paused) is not bool:
-        return False
-    FS.atomic_write(done, _encode_marker(log, material))
-    FS.fsync_dir(done.parent)
-    # Reuse the decision's verified checkpoint. Only the bounded appended window
-    # may need revalidation while this transaction is held.
-    if checkpoint.get("current_mark") != mark:
-        paused = _pause_with_transition(log, checkpoint, _newer_pause_flag)
-    if paused is None:
-        return False
-    _write_pause(log.root, log, paused, log.agent_id, checkpoint=checkpoint)
-    if pending is not None:
-        _delete_if_same(pending, reservation_fingerprint)
-    return True
+    tools = {
+        **_state_ports(log),
+        "encode_marker": _encode_marker,
+        "delete_if_same": _delete_if_same,
+    }
+    return _complete_reservation_marker(log, stream, done, pending, checkpoint, tools)
 
 
 def _delete_if_same(
@@ -433,24 +392,8 @@ def _read_audit_window(log, window: tuple[Path, int, int, int]) -> bytes | None:
 
 
 def _audit_is_proven(log, fingerprint: str, locator: Any) -> bool:
-    """Verify the exact event line named by its byte offset and digest."""
-    try:
-        window = _audit_window(log, locator)
-        if window is None:
-            return False
-        record = _read_audit_window(log, window)
-        if record is None or DG.content_digest(record) != locator.get("digest"):
-            return False
-        event = Event.from_json(record.decode("utf-8"))
-    except (KeyError, TypeError, ValueError, UnicodeDecodeError, AttributeError):
-        return False
-    return (
-        event.kind == "dispatch.acted"
-        and (not event.id or event.id == event.compute_id())
-        and event.data.get("fingerprint") == fingerprint
-        and isinstance(locator.get("id"), str)
-        and (event.id or event.compute_id()) == locator["id"]
-    )
+    """Verify the exact event line named by its byte offset and digest through the shared proof reader."""
+    return _audit_is_proven_impl(log, fingerprint, locator, _audit_window, _read_audit_window)
 
 
 def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> str:

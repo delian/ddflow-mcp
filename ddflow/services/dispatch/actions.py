@@ -21,19 +21,26 @@ from .actions_common import (
     Rest,
     _action_id,
     _adoptable,
+    _auto_select,
     _call,
-    _command_text,
     _has_approval_identity,
     _incomplete_approval,
     _lane_facts,
+    _launch_budget_row,
     _needs_adoption,
     _resume_policy,
     _self_control,
     _target,
+    _wait_budget,
+    _zero_cap,
     bounded_send,
     harness_capabilities,
     stop_path,
 )
+from .actions_common import _command_text as _COMMON_command_text
+
+# Preserve the facade alias for existing callers as budget helpers move to actions_common.
+_command_text = _COMMON_command_text
 
 SCHEMA = "dispatch@2"
 AUTO = frozenset({"recover", "complete", "resume", "verify", "refill", "wait"})
@@ -217,29 +224,6 @@ def _monitor_evidence(row: dict[str, Any], why: str) -> list[dict[str, Any]]:
     if approval:
         evidence.append({"kind": "approval", **_approval_identity(approval)})
     return evidence
-
-
-def _launch_budget_row(action: dict[str, Any], remaining: int | None) -> dict[str, Any]:
-    blocked = (action.get("blocker") or {}).get("kind") == "launch_budget"
-    if (
-        action["verb"] != "refill"
-        or remaining != 0
-        or (action.get("state") != "actionable" and not blocked)
-        or (action.get("state") == "actionable" and action.get("mode") == "off")
-    ):
-        return action
-    detail = "dispatch.launches_per_h allowance is exhausted; no automatic refill may launch"
-    bounded = {
-        **action,
-        "mode": "ask",
-        "state": "waiting_operator",
-        "owner": "operator",
-        "attempt_budget": 0,
-        "blocker": {"kind": "launch_budget", "detail": detail},
-        "question": f"{detail}. To start it explicitly: {_command_text(action['next_call']['cli'])}",
-    }
-    bounded.pop("agent_action", None)
-    return bounded
 
 
 def _blocked_launch(
@@ -610,30 +594,6 @@ def _steered(
     return actions, peers, omitted
 
 
-def _zero_cap(selected: dict[str, Any]) -> dict[str, Any]:
-    result = {
-        **selected,
-        "mode": "ask",
-        "state": "operator_unavailable",
-        "owner": "operator",
-        "blocker": {
-            "kind": "action_budget",
-            "detail": "dispatch.actions_max is zero; no automatic retry is running",
-        },
-        "question": (
-            f"{selected['verb'].capitalize()} {selected['item']} manually: "
-            f"{_command_text(selected['next_call']['cli'])}. dispatch.actions_max is zero."
-        ),
-    }
-    # Preserve the exact question and tool-call, but never copy executable delegation.
-    result.pop("agent_action", None)
-    return result
-
-
-def _wait_budget(relays: list[Any], explicit: list[Any], passive_budget: int) -> int:
-    return 0 if relays or explicit else passive_budget
-
-
 def _passive_zero_fallback(work: list[dict[str, Any]], explicit: list[dict[str, Any]]):
     """Keep one passive zero-budget route without duplicating the person-specific asks."""
     explicit_ids = {id(action) for action in explicit}
@@ -643,22 +603,6 @@ def _passive_zero_fallback(work: list[dict[str, Any]], explicit: list[dict[str, 
         remaining_work[0] if remaining_work else None,
     )
     return _zero_cap(selected) if selected is not None else None
-
-
-def _auto_select(
-    cfg: Any, available: list[dict[str, Any]], cap: int, remaining: int | None
-) -> list[dict[str, Any]]:
-    selected: list[dict[str, Any]] = []
-    budget = cfg.dispatch.launches_per_h if remaining is None else remaining
-    for action in available:
-        if len(selected) >= cap:
-            break
-        if action["verb"] == "refill":
-            if budget <= 0:
-                continue
-            budget -= 1
-        selected.append(action)
-    return selected
 
 
 def _manual_groups(cfg: Any, work: list[dict[str, Any]]):

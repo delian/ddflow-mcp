@@ -6,9 +6,29 @@ import inspect
 from pathlib import Path
 from typing import Any
 
+from ..adapters.proc import current_pid
+from ..infra import fsio as FS
 from ..infra import procowner as PO
 from ..services.dispatch import actions as ACT
-from .dispatch_pause import _cold_error, _marker_limit, _pending_document
+from .dispatch_pause import (
+    _cold_error,
+    _marker_limit,
+    _pause_with_transition,
+    _pending_document,
+    _shard_mark,
+)
+
+
+def _resident(log) -> PO.Instance:
+    pid = current_pid()
+    return PO.Instance(
+        session=log.agent_id,
+        boot_id=PO.boot_id(),
+        pidns=PO.pid_namespace(),
+        host=PO.hostname(),
+        pid=pid,
+        start=PO.proc_start(pid),
+    )
 
 
 def _observable_reservation(reservation: Any) -> bool:
@@ -83,6 +103,48 @@ def _reservation_for_completion(
         ):
             binding = actual
     return binding, isinstance(binding, str) and binding == actual
+
+
+def _complete_marker_locked(log, stream, done, pending, checkpoint, tools) -> bool:
+    """Complete a reservation-proof marker using the caller's established proof ports."""
+    material = _pending_document(done, limit=_marker_limit(log.root))[0]
+    if not isinstance(material, dict):
+        material = {}
+    audit = material.get("audit")
+    if audit is None:
+        audit = stream.get("_audit_locator") or tools["locate_recent"](log, stream["fingerprint"])
+    if not tools["audit_is_proven"](log, stream["fingerprint"], audit):
+        # Cold repair belongs to preparation, before this transaction.
+        return False
+    mark = _shard_mark(log)
+    reservation_fingerprint, matches = _reservation_for_completion(material, stream, pending)
+    if not matches:
+        return False
+    # Publish the binding before retiring the exact pending version.
+    material.update(
+        {
+            "fingerprint": stream["fingerprint"],
+            "tick_id": stream["tick_id"],
+            "audit": audit,
+            "mark": mark,
+            "reservation_digest": reservation_fingerprint,
+        }
+    )
+    if checkpoint is None:
+        checkpoint = {}
+    paused = checkpoint.get("paused")
+    if type(paused) is not bool:
+        return False
+    FS.atomic_write(done, tools["encode_marker"](log, material))
+    FS.fsync_dir(done.parent)
+    if checkpoint.get("current_mark") != mark:
+        paused = _pause_with_transition(log, checkpoint, tools["newer_pause"])
+    if paused is None:
+        return False
+    tools["write_pause"](log.root, log, paused, log.agent_id, checkpoint=checkpoint)
+    if pending is not None:
+        tools["delete_if_same"](pending, reservation_fingerprint)
+    return True
 
 
 def _delete_done_if_same(log, pending: Path, fingerprint, delete_if_same, marker_limit) -> bool:
