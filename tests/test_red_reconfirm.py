@@ -79,7 +79,7 @@ def test_a_red_that_does_not_reproduce_is_cleared_and_says_why(red) -> None:
 
 
 def test_a_red_that_reproduces_stays_red_and_is_not_re_run_past_the_limit(red) -> None:
-    repo, failed_at, stub = red
+    repo, _failed_at, stub = red
     got = RC.reconfirm(repo, branch="main")
     assert got["status"] == RC.CONFIRMED and got["tries"] == 1
     assert _is_red(repo)
@@ -100,12 +100,22 @@ def test_the_tries_are_a_knob_and_zero_turns_it_off(red) -> None:
     assert len(stub.calls) == 2
 
 
-def test_a_run_that_could_not_happen_clears_nothing(red, monkeypatch) -> None:
-    repo, *_ = red
+def test_a_run_that_could_not_happen_clears_nothing_and_is_not_a_confirmation(
+    red, monkeypatch
+) -> None:
+    repo, _failed_at, stub = red
     monkeypatch.setattr(CI, "run", lambda *_a, **_k: CI.Result("unavailable", reason="no tool"))
     got = RC.reconfirm(repo, branch="main")
-    assert got["status"] == RC.CONFIRMED and "no tool" in got["why"]
+    assert got["status"] == RC.UNAVAILABLE and "no tool" in got["why"] and got["tries"] == 0
     assert _is_red(repo)
+    # its own bound: the second attempt is not run, and says the red stands unverified
+    again = RC.reconfirm(repo, branch="main")
+    assert again["status"] == RC.UNAVAILABLE and "unverified" in again["why"]
+    # the real tries were not spent: once the host can run it, it is re-run and clears
+    stub.ok = True
+    monkeypatch.setattr(CI, "run", stub.run)
+    run_cli(repo, "config", "merge.red_reconfirm_tries", "2")
+    assert RC.reconfirm(repo, branch="main")["status"] == RC.CLEARED
 
 
 def test_a_main_that_is_not_red_re_runs_nothing(repo: Path, monkeypatch) -> None:
@@ -120,7 +130,7 @@ def test_a_main_that_is_not_red_re_runs_nothing(repo: Path, monkeypatch) -> None
 
 
 def test_the_merge_gate_re_reads_state_after_a_cleared_red(red) -> None:
-    repo, failed_at, stub = red
+    repo, _failed_at, stub = red
     stub.ok = True
     lines: list[str] = []
     cfg = Config.load(repo)

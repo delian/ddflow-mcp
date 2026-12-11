@@ -104,7 +104,9 @@ moved target, at most the knob's number of times per failing commit (a count of 
 never the clock). A pass is recorded as a `ci.result` of scope `reconfirm` newer than the failure:
 the red ends, the merge line reads "red not reproduced", and the normal rules apply. A repeat
 failure confirms the red and it blocks as before; a run that could not happen (tool missing,
-timeout) clears nothing and counts as a try. `0` turns re-running off. It applies on any stack and
+timeout, host busy) clears nothing and is reported as `unavailable`, never as a confirmation. It
+has its own bound of the same size, so it does not spend the real tries; once that is used the red
+stands, named unverified, with the command to run it by hand. `0` turns re-running off. It applies on any stack and
 for any agent, since it re-runs the project's own post-merge command.
 
 The merge is also held when a test of the change fails, when a changed code file has no covering
