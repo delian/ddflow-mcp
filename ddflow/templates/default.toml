@@ -680,6 +680,7 @@ stale_gate_evidence = "refuse"
 fresh_gates = ["ci", "unit_tests"]
 stale_pins = "warn"
 tree_guards = "warn"
+fix_known_red = "tolerate"
 when_main_red = "promiscuous"
 
 [merge_queue]

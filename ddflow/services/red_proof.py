@@ -504,6 +504,22 @@ def _closed(
     return said
 
 
+def _targets(tree: Path, globs: Sequence[str]) -> tuple[str, ...]:
+    """The test files of ``tree`` that ``globs`` name: what a fix declares it makes pass."""
+    listed = TS._listed(tree) or []
+    return tuple(f for f in listed if TS.is_test_file(f) and any(globs_match(f, g) for g in globs))
+
+
+def _held_files(chosen: _Chosen, run: dict[str, Any]) -> tuple[str, ...]:
+    """The test files a known red holds the change by: those it owns and reaches; for a bug-fix
+    item (``run["targets"]`` set) only those it owns and declares, so that the other reds it
+    reaches do not block the fix of one of them (Bb5f5792407)."""
+    targets = run.get("targets")
+    if targets is None:
+        return (*chosen.own, *chosen.reach)
+    return (*chosen.own, *targets)
+
+
 def _run(
     tree: Path, gdef: GateDef, chosen: _Chosen, red: set[str], run: dict[str, Any]
 ) -> dict[str, Any]:
@@ -515,12 +531,12 @@ def _run(
     steps = [
         lambda: _run_named(tree, gdef, chosen.own, red, run) if chosen.own else None,
         lambda: (
-            _run_named(tree, gdef, chosen.covering, red, run, (*chosen.own, *chosen.reach))
+            _run_named(tree, gdef, chosen.covering, red, run, _held_files(chosen, run))
             if chosen.covering
             else None
         ),
         lambda: (
-            _run_suite(tree, gdef, (*chosen.own, *chosen.reach), red, run)
+            _run_suite(tree, gdef, _held_files(chosen, run), red, run)
             if chosen.unnarrowed and not deferral
             else None
         ),
@@ -556,8 +572,11 @@ def prove(
     keep_output: Callable[[str], str] | None = None,
     tick: Callable[[], None] | None = None,
     tick_s: float = 0,
+    declared: Sequence[str] | None = None,
 ) -> Proof:
-    """Run the change's tests on ``source_sha`` merged with ``target_sha``."""
+    """Run the change's tests on ``source_sha`` merged with ``target_sha``. ``declared``: the
+    globs of a bug-fix item (None for any other item), whose test files are its targets: they
+    must pass, and no other known red holds it (`_held_files`)."""
     base = Proof(source_sha, target_sha, UNAVAILABLE)
     gdef = load_gates(repo, cfg).get(MW.UNIT_TESTS)
     try:
@@ -591,7 +610,11 @@ def prove(
                 "tick": tick,
                 "tick_s": tick_s,
                 "red_digests": dict(red_digests or {}),
+                "targets": None if declared is None else _targets(tree, declared),
             }
+            if run["targets"]:  # a declared target runs, whether or not the selector found it
+                more = set(run["targets"]) - set(chosen.own)
+                chosen = replace(chosen, covering=tuple(sorted({*chosen.covering, *more})))
             said = _run(tree, gdef, chosen, set(red_ids), run)
     # A run that broke is a run that did not happen: hold, and say why.
     except (OSError, ValueError, RuntimeError, P.TimeoutExpired) as exc:
@@ -608,6 +631,15 @@ class Judgement:
 
 def _needs_proof(cfg: Config, state: MW.MainState, item: str) -> bool:
     return cfg.merge.when_main_red == "promiscuous" and state.red and not MW.fixes_main(state, item)
+
+
+def _declared(cfg: Config, st: Any, item: str) -> tuple[str, ...] | None:
+    """The globs of ``item`` when it fixes a bug and `[merge].fix_known_red` tolerates the other
+    known reds; None for any other item."""
+    it = getattr(st, "items", {}).get(item)
+    if cfg.merge.fix_known_red != "tolerate" or it is None or not getattr(it, "fixes", None):
+        return None
+    return tuple(getattr(it, "globs", None) or ())
 
 
 def judge(
@@ -632,6 +664,7 @@ def judge(
             target_sha=state.head,
             red_ids=state.failing,
             red_digests=MW.red_digests(repo, cfg, state),
+            declared=_declared(cfg, st, item),
             **run,
         )
     refusal, evidence = MW.merge_verdict(cfg, state, item, proof=proof)
