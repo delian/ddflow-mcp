@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -321,6 +322,37 @@ def build(
     }
 
 
+#: Most tries of the ONE end-record append, and the first pause between them (it doubles, capped):
+#: a lane end must not be lost to a busy event-log lock (B9026090c5d). Each try already waits the
+#: lock's own bound, so the total is bounded by ``END_APPEND_ATTEMPTS`` of those waits.
+END_APPEND_ATTEMPTS = 5
+END_APPEND_BACKOFF_S = 1.0
+END_APPEND_BACKOFF_MAX_S = 8.0
+
+
+def append_retrying(
+    append: Callable[[str, str, dict[str, Any]], Any],
+    kind: str,
+    subject: str,
+    data: dict[str, Any],
+    *,
+    attempts: int = END_APPEND_ATTEMPTS,
+    sleep: Callable[[float], Any] = time.sleep,
+) -> None:
+    """``append(kind, subject, data)``, tried again after a lock timeout (``TimeoutError``, which
+    the log's ``AppendLockTimeout`` is) with a doubling pause; the last timeout is raised."""
+    pause = END_APPEND_BACKOFF_S
+    for n in range(1, max(1, attempts) + 1):
+        try:
+            append(kind, subject, data)
+            return
+        except TimeoutError:
+            if n >= max(1, attempts):
+                raise
+            sleep(pause)
+            pause = min(pause * 2, END_APPEND_BACKOFF_MAX_S)
+
+
 def record(
     append: Callable[[str, str, dict[str, Any]], Any],
     cfg: Any,
@@ -328,6 +360,7 @@ def record(
     lane: str,
     item: str,
     status: Any,
+    sleep: Callable[[float], Any] = time.sleep,
     **kw: Any,
 ) -> dict[str, Any] | None:
     """Write the ONE ``lane.ended`` event of a run through ``append(kind, subject, data)`` (the
@@ -342,7 +375,7 @@ def record(
         transient_code=int(cfg.lanes.transient_exit_code),
         **kw,
     )
-    append(EVENT, item, data)
+    append_retrying(append, EVENT, item, data, sleep=sleep)
     return data
 
 

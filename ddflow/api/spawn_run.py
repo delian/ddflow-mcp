@@ -16,6 +16,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace as NS
 from typing import Any
 
 from ..adapters import proc as _proc
@@ -24,6 +25,7 @@ from ..core import naming
 from ..core import outcome as O
 from ..infra import hostinfo as H
 from ..services import hookdoors as HD
+from ..services import jobs as J
 from ..services import modelreg
 from ..services import workdir as WD
 from ..services.lanes import capacity as CAP
@@ -525,6 +527,45 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     return O.ok("spawn.status", text="\n".join(lines), lane=data)
 
 
+def _settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
+    """Settle a lane whose supervisor AND agent are both gone (B9026090c5d): write its one
+    ``lane.ended`` from the stream the supervisor kept (its session, usage and whether the agent
+    settled; the exit code died with the supervisor, so the class is read as unchecked), record the
+    session for a resume and mark the registry entry ended. Nothing is signalled."""
+    lane = e.lane
+    log, cfg, _st = _load(repo, agent)
+    rows, _whole = REG.read_events_checked(repo, lane)
+    events = [
+        NS(event=str(r.get("event", "")), fields=r.get("fields") or {}, seq=r.get("seq", 0))
+        for r in rows
+    ]
+    session = e.session
+    for ev in events:
+        sid = ev.fields.get("session") if ev.event == "started" else None
+        if isinstance(sid, str) and sid:
+            session = sid
+    settled = any(ev.event == "settled" for ev in events)
+    why = (
+        f"settled by spawn stop: supervisor and agent are gone; the stream "
+        f"{'settled' if settled else 'did not settle'} ({len(events)} event(s)); exit code unread"
+    )
+    status = NS(state="exited", exit_code=None, session=session, events=len(events), detail=why)
+    data = None
+    if lane not in EN.ended_by_lane(log.read_all()):  # never a second end for one lane
+        data = EN.record(
+            log.append, cfg, lane=lane, item=e.item, status=status, harness=e.harness,
+            route=e.route, usage=EN.usage_of(events, cfg.lanes.end_model_patterns),
+            detail=why,
+        )  # fmt: skip
+    REG.clear_stop(repo, lane)
+    REG.update(repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(), session=session, detail=why)
+    text = f"settled lane {lane}: {why}\n  next: ddflow spawn resume {lane}"
+    return O.ok(
+        "spawn.stop", text=text,
+        lane={"id": lane, "settled": True, "class": (data or {}).get("class", "")},
+    )  # fmt: skip
+
+
 def stop(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     """Ask the lane's supervisor to stop its agent: the interrupt first, then a stop after
     ``lanes.stop_grace_s`` (the supervisor's SIGTERM handler). The only process signalled is the
@@ -536,12 +577,15 @@ def stop(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     v = ST.judge(
         lane, e, supervisor_alive=e is not None and REG.supervisor_alive(e), known=known,
         starting=e is not None and REG.live(e, CLOCK.wall()),
+        agent_alive=e is None or not e.lane_pid or J.alive(e.lane_pid),
     )  # fmt: skip
     if not v.ok:
         why = f"{v.code}: {v.reason} -- next: {v.next}"
         return O.refused(
             "spawn.stop", why, lane={}, text=f"spawn stop refused, nothing signalled:\n  {why}"
         )
+    if v.settle and e is not None:
+        return _settle(repo, e, agent)
     pid = v.pid
     if v.queued:  # still starting: the marker is read once its handler is in place
         if not REG.request_stop(repo, lane):
