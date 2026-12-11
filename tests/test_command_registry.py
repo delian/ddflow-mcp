@@ -183,7 +183,16 @@ WAIT = Command(
             "approval",
             default="",
             help="wait for an operator-approval request id until it is answered; ready then means "
-            "re-run the gated command with --approval ID",
+            "re-run the gated command with --approval ID. With a question's id: until a person "
+            "answered it, then print the answer (handed over once)",
+        ),
+        Param(
+            "asks",
+            default="",
+            choices=("mine", "all"),
+            help="a control session's watch: return when a lane you started (mine) or any agent "
+            "(all) has a new question or approval for the operator; run it in the background, "
+            "its exit is the wake",
         ),
         Param(
             "job",

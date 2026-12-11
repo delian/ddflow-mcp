@@ -42,7 +42,8 @@ def answered_by_person(
         and row["human"]
         and not row["policy"]
         and row["source"] in E.ANSWER_SOURCES
-        and not row["used"]
+        # a question's one use is the hand-over to its asker, which vouches for nothing
+        and (row["type"] == E.QUESTION or not row["used"])
         and ask_id not in spent_on
     ):
         return False
@@ -67,10 +68,13 @@ def waiting_for_a_person(state, now: float | None = None) -> list[dict[str, Any]
 
 
 def answer_form(r: dict[str, Any]) -> str:
-    """The command a person channel answers ``r`` with: by id for an approval, in chat for a
-    question (`ask` surfaces it, `attest` records the free text)."""
+    """The command a person channel answers ``r`` with: by id for an approval; a question in chat
+    (`ask` surfaces it, `attest` records the answer) or at the person's own terminal."""
     if r["type"] == E.QUESTION:
-        return f"ddflow approvals ask {r['id']} (then `ddflow approvals attest {r['id']}`)"
+        return (
+            f"ddflow approvals ask {r['id']} (then `ddflow approvals attest {r['id']}`), or a "
+            f"person runs `ddflow approvals answer {r['id']} --text ANSWER`"
+        )
     return f"ddflow approvals approve {r['id']}"
 
 

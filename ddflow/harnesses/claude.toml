@@ -28,6 +28,7 @@ emitter = "plain"
 block = "exit2"
 session_id = "session_id"
 inject = ["session_start", "prompt"]
+lane_denied_tools = ["AskUserQuestion"]
 
 [hooks.events]
 session_start = "SessionStart"
@@ -355,3 +356,9 @@ ver = "2.1.323"
 probe = "claude --help"
 by = "docs read, lane-spawn-facts"
 note = "the help names stop as taking the background id; stop was not run"
+
+[facts."hooks.lane_denied_tools"]
+s = "documented"
+src = "https://code.claude.com/docs/en/headless and /agent-sdk/user-input, read 2026-12-10"
+d = "2026-12-10"
+note = "AskUserQuestion needs a person or a permission host: a -p run denies it in dontAsk mode, removes it with --permission-prompts none, and it is not available in subagents. Not probed on a live lane. The lane guard denies it with the command that does reach the operator"

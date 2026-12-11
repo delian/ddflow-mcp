@@ -17,9 +17,10 @@ ANSWER = (
     "Proceed: this run is headless, nobody can answer, and every mutation in your own worktree "
     "for your claimed item (ddflow sync, commit, gates, merge, complete) is pre-authorised. "
     "Never end your turn to ask. Anything outside that (a push, another repo, a destructive "
-    "act, a choice only a person can make) is not authorised: ask with ddflow approvals ask, "
-    "then ddflow wait --timeout 300 at most three times (the one place a long wait is allowed); only if "
-    "still unanswered after that, record the exact pending decision (ddflow session note) and end: "
+    "act, a choice only a person can make) is not authorised: ask with ddflow approvals question "
+    '"<the decision>" (--option A --option B for a choice), then ddflow wait --approval ID '
+    "--timeout 300 at most three times (the one place a long wait is allowed); only if still "
+    "unanswered after that, park with the ddflow pause command the question printed and end: "
     "that is the one exception to never ending. Continue the item now."
 )
 

@@ -40,6 +40,9 @@ person is filed; that refusal now says so and names the fix (`export DDFLOW_AGEN
 holding your item's lease>`, or `ddflow identify`; `ddflow lanes` shows who holds what). Request
 dedupe and `approvals withdraw` are per requester too.
 
+A lane's open question (not a gated command) takes the same channels: `ddflow approvals question`
+files it, and `ddflow wait --approval ID` returns the answer. See [question-relay.md](question-relay.md).
+
 **No agent can approve for you.** `approve`, `deny`, `answer` and `revoke` are refused under any agent
 identity, there is no MCP tool for them, and an agent that appends an answer to the event log by hand
 approves nothing beyond what the Limits section says.

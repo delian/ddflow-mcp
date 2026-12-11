@@ -2769,7 +2769,9 @@
   "payload": [
    "id",
    "new",
-   "digest"
+   "digest",
+   "item",
+   "next"
   ],
   "output_schema": {
    "type": "object",
@@ -2780,6 +2782,8 @@
     "id": {},
     "new": {},
     "digest": {},
+    "item": {},
+    "next": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

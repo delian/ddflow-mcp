@@ -86,7 +86,9 @@ def denied_tool_verdict(payload: Any, harness: str = "") -> tuple[int, str]:
     return REFUSE, (
         f"ddflow lane: the {tool} tool is not available to a lane: a headless run does not "
         "resume on it, so the item would be stranded. Stay in the run: wait with `ddflow wait` "
-        "or short polls, and end your turn only after `ddflow complete`."
+        "or short polls, and end your turn only after `ddflow complete`. A decision only the "
+        'operator can make: ask it with `ddflow approvals question "..."` (MCP: `ddflow_session '
+        "action=ask text=...`), then `ddflow wait --approval ID`."
     )
 
 

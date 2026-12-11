@@ -78,7 +78,16 @@ def encode_wait(args: dict[str, Any]) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
-_WAIT_ARGS = {"item": str, "phase": str, "kind": str, "lease": str, "globs": list, "notify": str}
+_WAIT_ARGS = {
+    "item": str,
+    "phase": str,
+    "kind": str,
+    "lease": str,
+    "globs": list,
+    "notify": str,
+    "asks": str,  # `wait --asks`: whose asks, and the ones already reported
+    "seen": list,
+}
 
 
 def decode_wait(token: str) -> dict[str, Any] | None:
@@ -90,7 +99,7 @@ def decode_wait(token: str) -> dict[str, Any] | None:
             return None
         out = {k: v for k, v in d.items() if k in _WAIT_ARGS and v is not None}
         typed = all(isinstance(v, _WAIT_ARGS[k]) for k, v in out.items())
-        strs = all(isinstance(g, str) for g in out.get("globs", []))
+        strs = all(isinstance(g, str) for k in ("globs", "seen") for g in out.get(k, []))
         return out if typed and strs else None
     except (ValueError, TypeError, AttributeError):
         return None

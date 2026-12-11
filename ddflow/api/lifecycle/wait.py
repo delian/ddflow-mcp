@@ -28,6 +28,7 @@ from .wait_approval import (
     _wait_approval,
     _wait_job,
 )
+from .wait_asks import _wait_asks, _wants_asks
 from .wait_judge import (  # noqa: F401  (the names this module's callers and tests still read here)
     _blocked_verdict,
     _finished_verdict,
@@ -244,10 +245,15 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
     approval: str = "",
     job: str = "",
     notify: str = "",
+    asks: str = "",
 ) -> O.Outcome:
     """Block until ``item`` (or, without one, anything) can be started. Exit 0 on wake.
 
-    ``approval`` (instead of ``item``/``lease``) waits until the operator answers the approval.
+    ``approval`` (instead of ``item``/``lease``) waits until the operator answers the approval,
+    or the question: the answer of a question is handed over in ``answer``, once.
+
+    ``asks`` (``mine`` or ``all``, instead of everything else) is the control session's watch: it
+    returns when a lane's approval or question needs a person (`wait_asks`).
 
     ``job`` (instead of ``item``/``lease``/``approval``) waits for a JOB: the run handle a
     detached review (`ddflow review --detach`) returns. Ready when the job's process is over
@@ -290,6 +296,8 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
             "notify names how to reach you on a lease or item wait; an approval or job "
             "wait has no lease release to wake this waiter for",
         )
+    if _wants_asks(asks, token):
+        return _wait_asks(repo, asks, others=(item, phase, lease, globs, approval, job, notify), token=token, timeout_s=timeout_s, poll_s=poll_s, max_s=max_s, agent=agent, on_progress=on_progress)
     if approval:
         return _wait_approval(repo, approval, item, phase, lease, globs, token, timeout_s, poll_s, max_s, agent, on_progress)
     if job:

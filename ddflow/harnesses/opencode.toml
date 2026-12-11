@@ -26,6 +26,7 @@ deny = "exit2"
 block = "throw"
 session_id = "sessionID"
 inject = ["session_start", "prompt"]
+lane_denied_tools = ["question"]
 
 [hooks.events]
 session_start = "session.created"
@@ -266,3 +267,9 @@ src = "https://opencode.ai/docs/plugins/ (plugin client SDK) and the spawn facts
 d = "2026-12-05"
 by = "lane-opencode-plugin"
 note = "the project plugin (ddflow hooks install --harness opencode) answers session.idle by calling client.session.promptAsync with the stop reply's `continue` prompt; the wiring is tested with a fake host, not observed in a live opencode session"
+
+[facts."hooks.lane_denied_tools"]
+s = "unverified"
+src = "Kilo-Org/kilocode packages/opencode/src/cli/cmd/run.ts (an opencode fork), read 2026-12-10"
+d = "2026-12-10"
+note = "opencode is not installed here. Its fork denies the question permission in every non-interactive run; assumed the same here, and the lane guard denies it either way"
