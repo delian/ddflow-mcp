@@ -61,11 +61,12 @@ RESERVE_STAGE = "reconfirm"
 _RESERVED, _RELEASED, _WAITED = "reserved", "released", "waited"
 
 
-def _counts(st: Any, sha: str) -> tuple[int, int, int, list[str], int]:
+def _counts(st: Any, sha: str) -> tuple[int, int, int, list[str], dict[str, int]]:
     """``(verdict-bound, could not run, still running, their nonces, waits)`` recorded for
     ``sha``: a verdict-bound attempt is one that finished with a verdict or has not released yet;
-    a wait is a claim refused because a re-run was still running."""
-    waits = 0
+    a wait is a claim refused while that re-run was still running; waits are counted per
+    pending re-run, so writing one off never ages the next."""
+    waits: dict[str, int] = {}
     abandoned: set[str] = set()
     reserved: set[str] = set()
     unavailable: set[str] = set()
@@ -75,7 +76,8 @@ def _counts(st: Any, sha: str) -> tuple[int, int, int, list[str], int]:
             continue
         ids = {str(c.get("id")) for c in r.get("checks") or () if isinstance(c, dict)}
         if r.get("status") == _WAITED:
-            waits += 1
+            for one in ids:
+                waits[one] = waits.get(one, 0) + 1
         elif r.get("status") == _RESERVED:
             reserved |= ids
         elif r.get("status") == _RELEASED:
@@ -104,7 +106,10 @@ def _record(log: Any, sha: str, status: str, nonce: str, scope: str) -> None:
             "ok": False,
             "sha": sha,
             "scope": scope,
-            "checks": [{"id": nonce, "ok": False, "detail": f"a re-run was {status}"}],
+            "checks": [
+                {"id": one, "ok": False, "detail": f"a re-run was {status}"}
+                for one in nonce.split(",")
+            ],
         },
     )
 
@@ -120,13 +125,14 @@ def _claim(repo: Path, agent: str, sha: str, limit: int) -> tuple[str, int, int,
     with log.transaction():
         st = _load_fresh(repo, agent)[2]  # read INSIDE the lock: every claim so far is in it
         bound, could_not, running, pending, waits = _counts(st, sha)
-        if running and waits >= 2 * limit + 1:
-            for stale in pending:
+        stale_ones = [n for n in pending if waits.get(n, 0) >= 2 * limit + 1]
+        if stale_ones:
+            for stale in stale_ones:
                 _record(log, sha, _RELEASED, stale, "reconfirm-abandoned")
             bound, could_not, running, pending, waits = _counts(_load_fresh(repo, agent)[2], sha)
         if bound >= limit or could_not >= limit:
             if running:
-                _record(log, sha, _WAITED, "wait", "reconfirm-wait")
+                _record(log, sha, _WAITED, ",".join(pending), "reconfirm-wait")
             return "", bound, could_not, running
         nonce = ENTROPY.token_hex(16)
         _record(log, sha, _RESERVED, nonce, RECONFIRM_SCOPE + "-reserve")
@@ -167,9 +173,9 @@ def reconfirm(repo: Path, *, branch: str = "", agent: str = "", item: str = "") 
                 "(tool missing, timeout or host busy): the red stands unverified; run "
                 "`ddflow ci run` on it or raise [merge].red_reconfirm_tries"
             )
-            return _said(UNAVAILABLE, sha, bound, why, could_not)
+            return _said(UNAVAILABLE, sha, bound - running, why, could_not)
         why = f"re-run(s) of {sha[:12]} used or running ({bound} of {limit}); the red stands"
-        return _said(SKIPPED if running else CONFIRMED, sha, bound, why, could_not)
+        return _said(SKIPPED if running else CONFIRMED, sha, bound - running, why, could_not)
     ran = recheck_after_merge(repo, sha=sha, item=item, agent=agent)
     status = (ran or {}).get("status")
     scope = "reconfirm-unavailable" if (not ran or status == "unavailable") else "reconfirm-done"

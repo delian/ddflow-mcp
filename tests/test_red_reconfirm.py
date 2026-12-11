@@ -171,6 +171,18 @@ def test_a_claim_that_never_finishes_is_written_off_after_later_claims_waited(re
     assert got["could_not"] == 0
 
 
+def test_waits_age_only_the_claim_they_waited_on(red) -> None:
+    repo, failed_at, stub = red
+    assert RC._claim(repo, "", failed_at, 1)[0]  # claim A, never released
+    for _ in range(3):
+        assert RC.reconfirm(repo, branch="main")["status"] == RC.SKIPPED  # 3 waits on A
+    assert RC._claim(repo, "", failed_at, 1)[0]  # the next claim writes A off and holds B
+    # B is live; the three waits belong to A and must not age B
+    got = RC.reconfirm(repo, branch="main")
+    assert got["status"] == RC.SKIPPED and got["tries"] == 0
+    assert stub.calls == []
+
+
 def test_a_merge_that_waited_while_another_cleared_the_red_enforces_nothing(red) -> None:
     repo, _failed_at, stub = red
     stub.ok = True
