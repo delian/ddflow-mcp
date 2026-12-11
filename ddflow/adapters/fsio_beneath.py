@@ -362,8 +362,9 @@ def read_regular_file_nofollow(
             dfd, fd, name, identity, observation, verify_parent = opened
             chunks = []
             # No cap given: read to EOF as the unbounded read always did, but never more than the
-            # observed size or this ceiling, so a never-ending file (procfs, st_size 0) ends.
-            remaining = max(observation.st_size, _UNSIZED_READ_CEILING) if limit is None else limit
+            # observed size plus this slack, so a never-ending file (procfs, st_size 0) ends; a file
+            # that still has bytes at that point is not a whole-file read: no match.
+            remaining = observation.st_size + _UNSIZED_READ_CEILING if limit is None else limit
             while remaining is None or remaining > 0:
                 maximum = 1 << 20 if remaining is None else min(1 << 20, remaining)
                 chunk = os.read(fd, maximum)
@@ -372,6 +373,8 @@ def read_regular_file_nofollow(
                 chunks.append(chunk)
                 if remaining is not None:
                     remaining -= len(chunk)
+            if limit is None and remaining == 0 and os.read(fd, 1):
+                return None
             current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
             if (current.st_dev, current.st_ino) != (
                 observation.st_dev,
