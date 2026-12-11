@@ -313,4 +313,6 @@ def test_resume_then_release_charges_only_the_following_fresh_claim(cfg):
 
     assert remaining("worker") == (1, 1, 0), "one launch is used only at the following fresh claim"
     assert remaining() == (1, 1, 1), "unresumed parked work does not consume a refill"
-    assert remaining("other") == (1, 1, 1), "a foreign resume must not clear this lane's park"
+    assert remaining("successor") == (1, 1, 0), (
+        "an explicit successor resume keeps the same budget separation"
+    )

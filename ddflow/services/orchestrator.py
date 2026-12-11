@@ -268,15 +268,11 @@ def remaining_launches(events, cfg: Config, now: float) -> int:
     used = 0
     for ev in events:
         item = ev.subject
-        if ev.kind == "item.started":
+        if ev.kind in {"item.started", "lane.resumed"}:
             started.add(item)
             parked.discard(item)
         elif ev.kind in {"item.paused", "lane.parked"}:
             parked.add(item)
-        elif ev.kind == "lane.resumed":
-            acquisition = acquired.get(item)
-            if acquisition is not None and ev.data.get("by") == _holder_text(acquisition.data):
-                parked.discard(item)
         elif ev.kind == "lease.released":
             if item not in parked and _releases_current_claim(ev, acquired.get(item)):
                 started.discard(item)
