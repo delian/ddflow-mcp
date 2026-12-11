@@ -161,6 +161,23 @@ def test_a_run_that_dies_before_it_finishes_keeps_its_claim(red) -> None:
     assert got["status"] == RC.SKIPPED and stub.calls == []
 
 
+def test_a_claim_that_never_finishes_is_written_off_after_later_claims_waited(red) -> None:
+    repo, failed_at, stub = red
+    assert RC._claim(repo, "", failed_at, 1)[0]  # claimed, its process died
+    seen = [RC.reconfirm(repo, branch="main")["status"] for _ in range(3)]
+    assert seen == [RC.SKIPPED] * 3 and stub.calls == []  # 2 * 1 + 1 waits are owed first
+    got = RC.reconfirm(repo, branch="main")  # the 4th writes it off and runs
+    assert got["status"] == RC.CONFIRMED and len(stub.calls) == 1
+    assert got["could_not"] == 0
+
+
+def test_a_merge_that_waited_while_another_cleared_the_red_enforces_nothing(red) -> None:
+    repo, _failed_at, stub = red
+    stub.ok = True
+    assert RC.reconfirm(repo, branch="main")["status"] == RC.CLEARED
+    assert RC.reconfirm(repo, branch="main") == {}  # nothing owed any more
+
+
 def test_a_switched_off_post_merge_check_is_not_re_run(red) -> None:
     repo, _failed_at, stub = red
     run_cli(repo, "config", "ci.on_merge", "off")

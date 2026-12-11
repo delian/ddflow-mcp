@@ -108,7 +108,8 @@ timeout, host busy) clears nothing and is reported as `unavailable`, never as a 
 has its own bound of the same size, so it does not spend the real tries; once that is used the red
 stands, named unverified, with the command to run it by hand. Merges racing on one red never run more than the knob's number of confirming re-runs: each claims
 its attempt atomically under the events lock before it runs. A re-run that dies before finishing
-keeps its claim, so the red stands, unverified, until the knob is raised. `0` turns re-running off. It applies on any stack and
+keeps its claim until `2 * knob + 1` later merges have waited on it, then it is written off as
+abandoned (recorded) and the next merge re-runs. `0` turns re-running off. It applies on any stack and
 for any agent, since it re-runs the project's own post-merge command.
 
 The merge is also held when a test of the change fails, when a changed code file has no covering

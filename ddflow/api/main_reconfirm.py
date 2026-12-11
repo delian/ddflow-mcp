@@ -16,7 +16,8 @@ status `reserved`, with a nonce), appends its own only when verdict-bound reserv
 with a verdict, or still running) are below `limit`, then runs outside the lock and appends a
 `released` record naming how it ended. Two merges racing on one red can therefore never run more
 than `limit` verdict-bound re-runs; the loser reports `skipped`. A re-run that dies before
-releasing stays counted as running: the red stands, unverified, until the knob is raised.
+releasing stays counted as running until `2 * limit + 1` later claims have waited on it; it is
+then written off as abandoned (recorded, in neither bound) and the next claim runs.
 
 Ports and layers: an api-layer orchestrator. It reuses the existing ports and adds none: the
 check runs through `api.ci.recheck_after_merge` (the same `services.ci` runner the post-merge
@@ -57,12 +58,15 @@ def _failed_record(repo: Path, st: Any, head: str) -> dict[str, Any] | None:
 
 
 RESERVE_STAGE = "reconfirm"
-_RESERVED, _RELEASED = "reserved", "released"
+_RESERVED, _RELEASED, _WAITED = "reserved", "released", "waited"
 
 
-def _counts(st: Any, sha: str) -> tuple[int, int, int]:
-    """``(verdict-bound, could not run, still running)`` re-run attempts recorded for ``sha``: a
-    verdict-bound attempt is one that finished with a verdict or has not released yet."""
+def _counts(st: Any, sha: str) -> tuple[int, int, int, list[str], int]:
+    """``(verdict-bound, could not run, still running, their nonces, waits)`` recorded for
+    ``sha``: a verdict-bound attempt is one that finished with a verdict or has not released yet;
+    a wait is a claim refused because a re-run was still running."""
+    waits = 0
+    abandoned: set[str] = set()
     reserved: set[str] = set()
     unavailable: set[str] = set()
     released: set[str] = set()
@@ -70,13 +74,24 @@ def _counts(st: Any, sha: str) -> tuple[int, int, int]:
         if r.get("stage") != RESERVE_STAGE or r.get("sha") != sha:
             continue
         ids = {str(c.get("id")) for c in r.get("checks") or () if isinstance(c, dict)}
-        if r.get("status") == _RESERVED:
+        if r.get("status") == _WAITED:
+            waits += 1
+        elif r.get("status") == _RESERVED:
             reserved |= ids
         elif r.get("status") == _RELEASED:
             released |= ids
             if r.get("scope") == "reconfirm-unavailable":
                 unavailable |= ids
-    return len(reserved - unavailable), len(unavailable & reserved), len(reserved - released)
+            elif r.get("scope") == "reconfirm-abandoned":
+                abandoned |= ids
+    pending = sorted(reserved - released)
+    return (
+        len(reserved - unavailable - abandoned),
+        len(unavailable & reserved),
+        len(pending),
+        pending,
+        waits,
+    )
 
 
 def _record(log: Any, sha: str, status: str, nonce: str, scope: str) -> None:
@@ -96,12 +111,22 @@ def _record(log: Any, sha: str, status: str, nonce: str, scope: str) -> None:
 
 def _claim(repo: Path, agent: str, sha: str, limit: int) -> tuple[str, int, int, int]:
     """Claim one attempt on ``sha`` under the events lock: ``(nonce, verdict-bound, could-not,
-    running)`` with an empty nonce when the budget is used (the counts are then what was found)."""
+    running)`` with an empty nonce when the budget is used (the counts are then what was found).
+
+    A re-run that never released (its process died) would hold the budget forever, so it is
+    written off (counted in neither bound, recorded as abandoned) once `2 * limit + 1` later claims have
+    waited on it: a count, not a clock, and recorded."""
     log, _cfg, _st = _load(repo, agent)
     with log.transaction():
         st = _load_fresh(repo, agent)[2]  # read INSIDE the lock: every claim so far is in it
-        bound, could_not, running = _counts(st, sha)
+        bound, could_not, running, pending, waits = _counts(st, sha)
+        if running and waits >= 2 * limit + 1:
+            for stale in pending:
+                _record(log, sha, _RELEASED, stale, "reconfirm-abandoned")
+            bound, could_not, running, pending, waits = _counts(_load_fresh(repo, agent)[2], sha)
         if bound >= limit or could_not >= limit:
+            if running:
+                _record(log, sha, _WAITED, "wait", "reconfirm-wait")
             return "", bound, could_not, running
         nonce = ENTROPY.token_hex(16)
         _record(log, sha, _RESERVED, nonce, RECONFIRM_SCOPE + "-reserve")
@@ -127,6 +152,14 @@ def reconfirm(repo: Path, *, branch: str = "", agent: str = "", item: str = "") 
         return {}
     sha = str(rec["sha"])
     nonce, bound, could_not, running = _claim(repo, agent, sha, limit)
+    if (
+        not nonce
+        and not running
+        and not MW.current(
+            repo, cfg, _load_fresh(repo, agent)[2], branch=branch, live_remote=False
+        ).red
+    ):
+        return {}  # a racing merge's re-run cleared it while this one waited its turn
     if not nonce:
         if could_not >= limit:
             why = (
@@ -141,7 +174,7 @@ def reconfirm(repo: Path, *, branch: str = "", agent: str = "", item: str = "") 
     status = (ran or {}).get("status")
     scope = "reconfirm-unavailable" if (not ran or status == "unavailable") else "reconfirm-done"
     _record(log, sha, _RELEASED, nonce, scope)
-    return _verdict(ran, state.checks, sha, bound, could_not)
+    return _verdict(ran, state.checks, sha, bound - running, could_not)
 
 
 def _verdict(
@@ -149,7 +182,7 @@ def _verdict(
 ) -> dict[str, Any]:
     """What one finished re-run (``ran``: `recheck_after_merge`'s answer) says."""
     if not ran:
-        return _said(SKIPPED, sha, bound, "no post-merge check to re-run", could_not)
+        return _said(SKIPPED, sha, bound, "no post-merge check to re-run", could_not + 1)
     status = ran.get("status")
     why = f": {ran['why']}" if ran.get("why") else ""
     if status == "passed":
