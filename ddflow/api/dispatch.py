@@ -87,8 +87,14 @@ from .dispatch_projection import (
     _requires_audit,
     _valid_cursor,
 )
+from .dispatch_projection import (
+    _hard_stop as _stop_result,
+)
 from .dispatch_projection import _launches as _projection_launches
 from .dispatch_projection import _stream as _projection_stream
+from .dispatch_projection import (
+    _with_legacy_view as _projection_view,
+)
 from .dispatch_proof import (
     _audit_is_proven as _audit_is_proven_impl,
 )
@@ -108,6 +114,7 @@ from .dispatch_reservation import (
     _proof_wait_stream,
     _reservation_for_completion,
     _resident,
+    _tick_paths,
 )
 from .dispatch_reservation import _pending_process as _classify_pending
 from .dispatch_reservation import _pending_wait_action as _reservation_wait_action
@@ -117,8 +124,6 @@ from .lifecycle.pull import _source as _lane_source
 from .lifecycle.pull import _world_and_items
 from .lifecycle.reservations import _reservation_hold
 
-_FINGERPRINT_LENGTH = 24
-_FINGERPRINT_CHARS = frozenset("0123456789abcdef")
 #: The two modes; `--tick` is `--plan` plus one lock-collapsed `dispatch.acted` event.
 MODES = ("plan", "tick")
 _TICK_MUTEX = threading.RLock()
@@ -157,23 +162,7 @@ def enabled(repo: Path) -> bool:
 
 def _with_legacy_view(stream: dict[str, Any], *, mode: str = "plan") -> dict[str, Any]:
     """Keep the pre-existing JSON read fields beside the versioned action stream."""
-    return {
-        "mode": mode,
-        "free": 0,
-        "limit": 0,
-        "starts": [],
-        "moves": [],
-        "chains": {"chains": []},
-        **stream,
-        "text": _render([], [], [], stream.get("actions") or []),
-    }
-
-
-def _tick_paths(repo: Path, fingerprint: str) -> tuple[Path, Path]:
-    if len(fingerprint) != _FINGERPRINT_LENGTH or not set(fingerprint) <= _FINGERPRINT_CHARS:
-        raise ValueError(f"invalid dispatch fingerprint in index: {fingerprint[:40]!r}")
-    parent = _index_dir(repo) / fingerprint[:2]
-    return parent / f"{fingerprint}.pending", parent / f"{fingerprint}.json"
+    return _projection_view(stream, mode=mode, render=_render)
 
 
 def _state_ports(log):
@@ -455,18 +444,7 @@ def dispatch(
     now = CLOCK.wall() if now is None else now
     me = cfg.agent.id or log.agent_id
     if ACT.stop_path(repo).exists():
-        stream = ACT.contract(
-            cfg,
-            [],
-            rest=ACT.Rest(killed=True, next_in_s=cfg.dispatch.next_check_s),
-            controller=me,
-            repo=repo,
-        )
-        return O.refused(
-            "dispatch",
-            f"dispatch is stopped by {ACT.stop_path(repo)}; inspect it before resuming",
-            **_with_legacy_view(stream, mode=mode),
-        )
+        return _stop_result(repo, cfg, me, mode, _with_legacy_view)
     try:
         checkpoint_error = _set_pause(log, cfg, st, me, pause)
     except _ColdProofUnavailable as exc:
@@ -792,7 +770,23 @@ def _tick_blocker(read: _Read, stream: dict[str, Any], since: str) -> O.Outcome 
 
 
 def _dispatch_result(read: _Read, since: str) -> O.Outcome:
+    if ACT.stop_path(read.repo).exists():
+        return _stop_result(read.repo, read.cfg, read.me, read.mode, _with_legacy_view)
     stream = _stream(read)
+    if ACT.stop_path(read.repo).exists():
+        return _stop_result(read.repo, read.cfg, read.me, read.mode, _with_legacy_view)
+    try:
+        if not enabled(read.repo):
+            read.cfg = Config.load(read.repo)
+            read.monitor_dirty = read.mode == "tick"
+            read.rows, read.move_rows, read.lane_plan = [], [], {"chains": []}
+            stream = _stream(read)
+    except (OSError, ValueError):
+        read.monitor_dirty = True
+        proof = _proof_wait_stream(read.cfg, read.me, read.repo, since=since)
+        return O.nothing(
+            "dispatch", str(_cold_error(read.cfg)), **_with_legacy_view(proof, mode=read.mode)
+        )
     foreign = {row["lane"] for row in stream.get("peers") or []}
     read.move_rows = [row for row in read.move_rows if row.get("lane") not in foreign]
     _legacy_mode_projection(read, stream)

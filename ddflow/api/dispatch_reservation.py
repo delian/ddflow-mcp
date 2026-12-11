@@ -12,11 +12,22 @@ from ..infra import procowner as PO
 from ..services.dispatch import actions as ACT
 from .dispatch_pause import (
     _cold_error,
+    _index_dir,
     _marker_limit,
     _pause_with_transition,
     _pending_document,
     _shard_mark,
 )
+
+_FINGERPRINT_LENGTH = 24
+_FINGERPRINT_CHARS = frozenset("0123456789abcdef")
+
+
+def _tick_paths(repo: Path, fingerprint: str) -> tuple[Path, Path]:
+    if len(fingerprint) != _FINGERPRINT_LENGTH or not set(fingerprint) <= _FINGERPRINT_CHARS:
+        raise ValueError(f"invalid dispatch fingerprint in index: {fingerprint[:40]!r}")
+    parent = _index_dir(repo) / fingerprint[:2]
+    return parent / f"{fingerprint}.pending", parent / f"{fingerprint}.json"
 
 
 def _resident(log) -> PO.Instance:

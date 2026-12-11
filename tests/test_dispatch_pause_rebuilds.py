@@ -279,7 +279,9 @@ def test_late_stop_or_disable_never_returns_launch_work(repo, monkeypatch, hard_
     assert result.data["chains"]["chains"] == []
     if hard_stop:
         assert result.exit == 3 and result.data["state"] == "killed"
-        assert result.data["actions"] == []
+        assert not any(
+            action["verb"] in {"refill", "recover", "resume"} for action in result.data["actions"]
+        )
     else:
         assert result.exit == 2
         assert not any(

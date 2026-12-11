@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core import clock as KLOCK
+from ..core import outcome as O
 from ..services import dispatch as PLAN
 from ..services import harnessreg as HR
 from ..services import orchestrator as ORCH
@@ -231,6 +232,36 @@ def _stream(read: Any, *, brief_text=None) -> dict[str, Any]:
         ),
         controller=read.me,
         repo=read.repo,
+    )
+
+
+def _with_legacy_view(stream, *, mode: str = "plan", render) -> dict[str, Any]:
+    """Build the caller's familiar legacy fields from this projection's action stream."""
+    return {
+        "mode": mode,
+        "free": 0,
+        "limit": 0,
+        "starts": [],
+        "moves": [],
+        "chains": {"chains": []},
+        **stream,
+        "text": render([], [], [], stream.get("actions") or []),
+    }
+
+
+def _hard_stop(repo: Path, cfg, controller: str, mode: str, view) -> O.Outcome:
+    """Return the initial guard's exact bounded hard-stop contract at any late transition."""
+    stream = ACT.contract(
+        cfg,
+        [],
+        rest=ACT.Rest(killed=True, next_in_s=cfg.dispatch.next_check_s),
+        controller=controller,
+        repo=repo,
+    )
+    return O.refused(
+        "dispatch",
+        f"dispatch is stopped by {ACT.stop_path(repo)}; inspect it before resuming",
+        **view(stream, mode=mode),
     )
 
 
