@@ -158,3 +158,12 @@ def test_two_stops_of_one_orphan_write_one_end(proj):
     with ThreadPoolExecutor(2) as ex:
         outs = list(ex.map(lambda _: SR.stop(proj, "orph-4", "t"), range(2)))
     assert len(_ended(proj, "orph-4")) == 1, [o.reason for o in outs]
+
+
+def test_a_starting_lane_with_no_recorded_supervisor_is_queued_never_settled():
+    e = REG.Entry(lane="l-2", repo="/r", state=REG.STARTING, supervisor_pid=0, lane_pid=0)
+    v = ST.judge("l-2", e, supervisor_alive=False, starting=True, agent_alive=False)
+    assert v.queued and not v.settle
+    e = REG.Entry(lane="l-3", repo="/r", state=REG.RUNNING, supervisor_pid=7, supervisor_start="9")
+    v = ST.judge("l-3", e, supervisor_alive=False, agent_alive=SR._agent_alive(e))
+    assert not v.settle  # no agent pid recorded: counts as alive, nothing settled blindly
