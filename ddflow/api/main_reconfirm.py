@@ -2,19 +2,21 @@
 
 A red that rests on one failed post-merge check (`ddflow main`, evidence "check") is only
 believed once the check fails again on the same commit: it is re-run there, at most
-`[merge].red_reconfirm_tries` times for that commit (a count of recorded re-runs, not a clock).
+`[merge].red_reconfirm_tries` times for that commit (a count of recorded attempts, not a clock).
 A pass is recorded as a `ci.result` newer than the failure, so the red ends and says why; a
 failure confirms it and it keeps blocking. A run that could not happen (unavailable) neither
 clears nor confirms: it is reported as `unavailable`, never as a confirmation, and counts against
 its own bound of the same size, so a host too loaded to run the check does not spend the real
 tries. A red of whole-suite evidence, or a remote one, is not re-run here.
 
-Budget: at most `limit` conclusive re-runs and `limit` that could not happen per failing commit,
-so at most `2*limit - 1` runs in a row; and, whatever the concurrency, at most `2*limit`
-attempts in all: an attempt first appends a reservation (`ci.result`, stage `reconfirm`, status
-`reserved`, with a nonce), re-reads the log, and runs only when its reservation ranks inside the
-cap among that commit's reservations in log order. Two merges racing on one red therefore cannot
-exceed the cap; the loser reports `skipped`.
+Budget: at most `limit` re-runs that reach a verdict (pass or fail) and, apart from them, at
+most `limit` that could not happen, per failing commit. An attempt is claimed atomically: under
+the events lock it counts that commit's recorded reservations (`ci.result`, stage `reconfirm`,
+status `reserved`, with a nonce), appends its own only when verdict-bound reservations (finished
+with a verdict, or still running) are below `limit`, then runs outside the lock and appends a
+`released` record naming how it ended. Two merges racing on one red can therefore never run more
+than `limit` verdict-bound re-runs; the loser reports `skipped`. A re-run that dies before
+releasing stays counted as running: the red stands, unverified, until the knob is raised.
 
 Ports and layers: an api-layer orchestrator. It reuses the existing ports and adds none: the
 check runs through `api.ci.recheck_after_merge` (the same `services.ci` runner the post-merge
@@ -31,7 +33,7 @@ from ..adapters.entropy import DEFAULT as ENTROPY
 from ..infra import worktree as W
 from ..services import ci as CI
 from ..services import mainwatch as MW
-from ._base import _load
+from ._base import _load, _load_fresh
 from .ci import RECONFIRM_SCOPE, recheck_after_merge
 
 SKIPPED = "skipped"
@@ -54,50 +56,64 @@ def _failed_record(repo: Path, st: Any, head: str) -> dict[str, Any] | None:
     return None
 
 
-def _tries(st: Any, sha: str) -> tuple[int, int]:
-    """``(conclusive re-runs, re-runs that could not happen)`` recorded for ``sha``."""
-    mine = [r for r in st.ci_results if r.get("scope") == RECONFIRM_SCOPE and r.get("sha") == sha]
-    could_not = sum(1 for r in mine if r.get("status") == "unavailable")
-    return len(mine) - could_not, could_not
-
-
 RESERVE_STAGE = "reconfirm"
+_RESERVED, _RELEASED = "reserved", "released"
 
 
-def _reserved(repo: Path, agent: str, sha: str, cap: int) -> bool:
-    """Append a reservation for one more attempt on ``sha`` and say whether it ranks inside
-    ``cap`` among the reservations of that commit, in log order (see the module's Budget)."""
-    log, _cfg, _st = _load(repo, agent)
-    nonce = ENTROPY.token_hex(16)
+def _counts(st: Any, sha: str) -> tuple[int, int, int]:
+    """``(verdict-bound, could not run, still running)`` re-run attempts recorded for ``sha``: a
+    verdict-bound attempt is one that finished with a verdict or has not released yet."""
+    reserved: set[str] = set()
+    unavailable: set[str] = set()
+    released: set[str] = set()
+    for r in st.ci_results:
+        if r.get("stage") != RESERVE_STAGE or r.get("sha") != sha:
+            continue
+        ids = {str(c.get("id")) for c in r.get("checks") or () if isinstance(c, dict)}
+        if r.get("status") == _RESERVED:
+            reserved |= ids
+        elif r.get("status") == _RELEASED:
+            released |= ids
+            if r.get("scope") == "reconfirm-unavailable":
+                unavailable |= ids
+    return len(reserved - unavailable), len(unavailable & reserved), len(reserved - released)
+
+
+def _record(log: Any, sha: str, status: str, nonce: str, scope: str) -> None:
     log.append(
         "ci.result",
         "ci",
         {
             "stage": RESERVE_STAGE,
-            "status": "reserved",
+            "status": status,
             "ok": False,
             "sha": sha,
-            "scope": RECONFIRM_SCOPE + "-reserve",
-            "checks": [{"id": nonce, "ok": False, "detail": "a re-run is about to start"}],
+            "scope": scope,
+            "checks": [{"id": nonce, "ok": False, "detail": f"a re-run was {status}"}],
         },
     )
-    held = [
-        r
-        for r in _load(repo, agent)[2].ci_results
-        if r.get("stage") == RESERVE_STAGE and r.get("sha") == sha
-    ]
-    mine = next(
-        (i for i, r in enumerate(held) if any(c.get("id") == nonce for c in r.get("checks") or ())),
-        len(held),
-    )
-    return mine < cap
+
+
+def _claim(repo: Path, agent: str, sha: str, limit: int) -> tuple[str, int, int, int]:
+    """Claim one attempt on ``sha`` under the events lock: ``(nonce, verdict-bound, could-not,
+    running)`` with an empty nonce when the budget is used (the counts are then what was found)."""
+    log, _cfg, _st = _load(repo, agent)
+    with log.transaction():
+        st = _load_fresh(repo, agent)[2]  # read INSIDE the lock: every claim so far is in it
+        bound, could_not, running = _counts(st, sha)
+        if bound >= limit or could_not >= limit:
+            return "", bound, could_not, running
+        nonce = ENTROPY.token_hex(16)
+        _record(log, sha, _RESERVED, nonce, RECONFIRM_SCOPE + "-reserve")
+        return nonce, bound, could_not, running
 
 
 def reconfirm(repo: Path, *, branch: str = "", agent: str = "", item: str = "") -> dict[str, Any]:
     """Re-run the failed check of a check-evidence red; ``{}`` when nothing is owed, else
-    ``{"status": cleared | confirmed | unavailable | skipped, "sha", "tries" (conclusive
-    re-runs), "could_not" (those that could not happen), "why"}``. Never raises."""
-    _log, cfg, st = _load(repo, agent)
+    ``{"status": cleared | confirmed | unavailable | skipped, "sha", "tries" (re-runs that reached
+    a verdict, including this one), "could_not" (those that could not happen), "why"}``.
+    Never raises."""
+    log, cfg, st = _load(repo, agent)
     limit = int(cfg.merge.red_reconfirm_tries)
     if limit <= 0 or cfg.ci.on_merge == "off":
         return {}
@@ -110,43 +126,36 @@ def reconfirm(repo: Path, *, branch: str = "", agent: str = "", item: str = "") 
     if rec is None:
         return {}
     sha = str(rec["sha"])
-    tries, could_not = _tries(st, sha)
-    if tries >= limit:
-        return _said(
-            CONFIRMED,
-            sha,
-            tries,
-            f"failed again in {tries} re-run(s) of {sha[:12]}; the red stands",
-        )
-    if could_not >= limit:
-        return _said(
-            UNAVAILABLE, sha, tries,
-            f"the check could not be re-run at {sha[:12]} {could_not} time(s) "
-            "(tool missing, timeout or host busy): the red stands unverified; run "
-            "`ddflow ci run` on it or raise [merge].red_reconfirm_tries",
-            could_not,
-        )  # fmt: skip
-    if not _reserved(repo, agent, sha, 2 * limit):
-        return _said(SKIPPED, sha, tries, f"another merge is already re-running {sha[:12]}")
+    nonce, bound, could_not, running = _claim(repo, agent, sha, limit)
+    if not nonce:
+        if could_not >= limit:
+            why = (
+                f"the check could not be re-run at {sha[:12]} {could_not} time(s) "
+                "(tool missing, timeout or host busy): the red stands unverified; run "
+                "`ddflow ci run` on it or raise [merge].red_reconfirm_tries"
+            )
+            return _said(UNAVAILABLE, sha, bound, why, could_not)
+        why = f"re-run(s) of {sha[:12]} used or running ({bound} of {limit}); the red stands"
+        return _said(SKIPPED if running else CONFIRMED, sha, bound, why, could_not)
     ran = recheck_after_merge(repo, sha=sha, item=item, agent=agent)
+    status = (ran or {}).get("status")
+    scope = "reconfirm-unavailable" if (not ran or status == "unavailable") else "reconfirm-done"
+    _record(log, sha, _RELEASED, nonce, scope)
     if not ran:
-        return _said(SKIPPED, sha, tries, "no post-merge check to re-run")
-    status = ran.get("status")
+        return _said(SKIPPED, sha, bound, "no post-merge check to re-run", could_not)
     why = f": {ran['why']}" if ran.get("why") else ""
     if status == "passed":
         names = ", ".join(state.checks) or "the check"
         return _said(
-            CLEARED, sha, tries + 1, f"red not reproduced: {names} passed on re-run at {sha[:12]}"
-        )
+            CLEARED, sha, bound + 1, f"red not reproduced: {names} passed on re-run at {sha[:12]}",
+            could_not,
+        )  # fmt: skip
     if status == "unavailable":
         return _said(
-            UNAVAILABLE,
-            sha,
-            tries,
-            f"re-run at {sha[:12]} could not run{why}; the red stands unverified",
-            could_not + 1,
-        )
-    return _said(CONFIRMED, sha, tries + 1, f"re-run at {sha[:12]} {status}{why}")
+            UNAVAILABLE, sha, bound,
+            f"re-run at {sha[:12]} could not run{why}; the red stands unverified", could_not + 1,
+        )  # fmt: skip
+    return _said(CONFIRMED, sha, bound + 1, f"re-run at {sha[:12]} {status}{why}", could_not)
 
 
 def _said(status: str, sha: str, tries: int, why: str, could_not: int = 0) -> dict[str, Any]:
