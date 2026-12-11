@@ -24,10 +24,10 @@ and every record is a `ci.result` appended to the event log.
 
 from __future__ import annotations
 
-import uuid
 from pathlib import Path
 from typing import Any
 
+from ..adapters.entropy import DEFAULT as ENTROPY
 from ..infra import worktree as W
 from ..services import ci as CI
 from ..services import mainwatch as MW
@@ -68,7 +68,7 @@ def _reserved(repo: Path, agent: str, sha: str, cap: int) -> bool:
     """Append a reservation for one more attempt on ``sha`` and say whether it ranks inside
     ``cap`` among the reservations of that commit, in log order (see the module's Budget)."""
     log, _cfg, _st = _load(repo, agent)
-    nonce = uuid.uuid4().hex
+    nonce = ENTROPY.token_hex(16)
     log.append(
         "ci.result",
         "ci",
