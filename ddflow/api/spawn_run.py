@@ -490,6 +490,11 @@ def _listing(repo: Path, cap: int) -> O.Outcome:
     ]  # fmt: skip
     more = len(every) - len(rows)
     lines = [f"{r['id']}: {r['state']} (item {r['item']}, template {r['template']})" for r in rows]
+    lines += [
+        f"  {r['id']} is unsettled: `ddflow spawn stop {r['id']}` settles it"
+        for r in rows
+        if r["state"] == "gone"
+    ]
     if more > 0:
         lines.append(f"+{more} older lane(s)")
     text = "\n".join(lines) or "no spawned lanes"
@@ -524,6 +529,12 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     ]
     if e.detail:
         lines.append(f"  {e.detail}")
+    if state == "gone":
+        data["next"] = f"ddflow spawn stop {e.lane}"
+        lines.append(
+            f"  unsettled: supervisor gone without an end record; settle it with `{data['next']}` "
+            f"(refused while the agent pid still runs), then `ddflow spawn resume {e.lane}`"
+        )
     lines += [f"  event {r.get('event')}: {r.get('fields')}" for r in events[-5:]]
     return O.ok("spawn.status", text="\n".join(lines), lane=data)
 
@@ -540,7 +551,7 @@ def _settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
     session for a resume and mark the registry entry ended. Nothing is signalled."""
     lane = e.lane
     log, cfg, _st = _load(repo, agent)
-    rows, _whole = REG.read_events_checked(repo, lane)
+    rows, whole = REG.read_events_checked(repo, lane)
     events = [
         NS(event=str(r.get("event", "")), fields=r.get("fields") or {}, seq=r.get("seq", 0))
         for r in rows
@@ -554,6 +565,7 @@ def _settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
     why = (
         f"settled by spawn stop: supervisor and agent are gone; the stream "
         f"{'settled' if settled else 'did not settle'} ({len(events)} event(s)); exit code unread"
+        + ("" if whole else "; the stream file was only partly readable")
     )
     status = NS(state="exited", exit_code=None, session=session, events=len(events), detail=why)
     data = None

@@ -4,7 +4,6 @@ agent are both dead is settled by `spawn stop` from its stream. Fake processes o
 # ruff: noqa: F811  (the `proj` fixture is imported from the run tests, then requested)
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -12,9 +11,10 @@ from types import SimpleNamespace as NS
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_spawn_run import _cfg, _clean_env, proj, spawn  # noqa: F401
+from test_spawn_run import _cfg, _clean_env, proj  # noqa: F401
 from test_spawn_stop import _ended
 
+from ddflow.api import spawn_run as SR
 from ddflow.config import Config
 from ddflow.services import jobs as J
 from ddflow.services.lanes import ended as EN
@@ -66,10 +66,17 @@ def test_judge_settles_a_lane_whose_supervisor_and_agent_are_both_gone():
     assert not v.ok and v.code == "gone"
 
 
+DEAD, LIVE = 900_001, 900_002  # fake pids: only LIVE answers the liveness probe
+
+
+@pytest.fixture(autouse=True)
+def _fake_liveness(monkeypatch):
+    """No real process: the liveness probe every registry and stop check shares is a fake."""
+    monkeypatch.setattr(J, "alive", lambda pid: pid == LIVE)
+
+
 def _dead_pid() -> int:
-    p = subprocess.Popen([sys.executable, "-c", "pass"])
-    p.wait()
-    return p.pid
+    return DEAD
 
 
 def test_spawn_stop_settles_an_orphaned_lane_from_its_stream(proj):
@@ -89,8 +96,10 @@ def test_spawn_stop_settles_an_orphaned_lane_from_its_stream(proj):
             proj, "orph-1", {"seq": seq, "event": ev, "fields": fields}, max_bytes=10**6
         )
     assert not J.alive(dead)
-    code, _g, raw = spawn(proj, "stop", "orph-1")
-    assert code == 0, raw
+    st = SR.status(proj, "orph-1", "t")
+    assert "ddflow spawn stop orph-1" in st.data["lane"]["next"]  # surfaced where an operator reads
+    out = SR.stop(proj, "orph-1", "t")
+    assert out.exit == 0, out.reason
     e = REG.read(proj, "orph-1")
     assert e.state == REG.ENDED and e.session == "ses-9" and e.ended_at > 0
     ended = _ended(proj, "orph-1")
@@ -100,32 +109,25 @@ def test_spawn_stop_settles_an_orphaned_lane_from_its_stream(proj):
         worktree_exists=True, harness_now="kilo",
     )  # fmt: skip
     assert refs == []
-    code, _g, raw = spawn(proj, "stop", "orph-1")  # idempotent: now an ended lane
-    assert code == 3 and len(_ended(proj, "orph-1")) == 1
+    out = SR.stop(proj, "orph-1", "t")  # idempotent: now an ended lane
+    assert out.exit == 3 and len(_ended(proj, "orph-1")) == 1
 
 
 def test_spawn_stop_does_not_settle_while_the_agent_still_runs(proj):
-    live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    try:
-        REG.write(
-            REG.Entry(
-                lane="orph-2", repo=str(proj), item="X-1", state=REG.RUNNING,
-                supervisor_pid=_dead_pid(), supervisor_start="1", lane_pid=live.pid, started_at=1.0,
-            )
-        )  # fmt: skip
-        code, _g, raw = spawn(proj, "stop", "orph-2")
-        assert code == 3, raw
-        assert REG.read(proj, "orph-2").state == REG.RUNNING and not _ended(proj, "orph-2")
-    finally:
-        live.kill()
-        live.wait()
+    REG.write(
+        REG.Entry(
+            lane="orph-2", repo=str(proj), item="X-1", state=REG.RUNNING,
+            supervisor_pid=DEAD, supervisor_start="1", lane_pid=LIVE, started_at=1.0,
+        )
+    )  # fmt: skip
+    out = SR.stop(proj, "orph-2", "t")
+    assert out.exit == 3
+    assert REG.read(proj, "orph-2").state == REG.RUNNING and not _ended(proj, "orph-2")
 
 
 def test_settle_that_cannot_write_the_end_leaves_the_lane_unsettled_and_retryable(
     proj, monkeypatch
 ):
-    from ddflow.api import spawn_run as SR
-
     dead = _dead_pid()
     REG.write(
         REG.Entry(
@@ -145,8 +147,6 @@ def test_settle_that_cannot_write_the_end_leaves_the_lane_unsettled_and_retryabl
 
 def test_two_stops_of_one_orphan_write_one_end(proj):
     from concurrent.futures import ThreadPoolExecutor
-
-    from ddflow.api import spawn_run as SR
 
     dead = _dead_pid()
     REG.write(
