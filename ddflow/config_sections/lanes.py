@@ -85,6 +85,16 @@ class LanesConfig:
         doc="Whether a lane supervisor writes one `lane.ended` event when a launched lane's run ends: its class (ok, launch_failed, auth, quota_limit, model_unavailable, crash, idle_timeout, lease_lost, budget_stopped, permission_stall, operator_stopped, no_result, refused, unchecked), exit meaning, limit and reset text, session id, token and cost totals (null when the lane reported none, never 0) and the event counters. `ddflow lanes` then shows the class instead of 'reason unknown' and `ddflow lanes advise` maps it to the move. When off, no end record is written and a stopped lane reads as before.",
         check=lambda v: "" if isinstance(v, bool) else "must be true or false",
     )
+    end_append_attempts: int = knob(
+        5,
+        doc="Most tries of the one `lane.ended` append when the event-log lock is busy (each try already waits the lock's own bound); the pause between tries doubles from `end_append_backoff_s`. When every try times out the supervisor leaves the lane unsettled and `ddflow spawn stop <lane>` settles it from its kept stream. 1 means no retry.",
+        check=_positive,
+    )
+    end_append_backoff_s: int = knob(
+        1,
+        doc="Seconds of the first pause between tries of the `lane.ended` append (see `end_append_attempts`); it doubles per try. 0 retries at once.",
+        check=_whole,
+    )
     transient_exit_code: int = knob(
         75,
         doc="An exit code that ends a lane as `transient` (`lane.ended` class `transient`) instead of a crash: 75, sysexits EX_TEMPFAIL, the convention Hermes uses for 'requeue me, this was not a failure'. A transient end releases the lane's lease so the item is ready again, and the claim does not count toward the `[loops].max_claims_per_item` thrashing threshold (a loop of them is still bounded by `[loops].max_transient_per_item`). A descriptor can name more codes with `transient` in its `[headless].exit_codes`. 0 turns the code off; an exit of 0 is never transient.",
