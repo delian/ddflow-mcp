@@ -558,6 +558,8 @@ def test_capacity_blocked_refill_retains_dispatch_recheck(repo, cfg):
     from ddflow.services import orchestrator as ORCH
     from ddflow.services.dispatch import actions as ACT
 
+    cfg.dispatch.act = {**cfg.dispatch.act, "refill": "ask"}
+
     def render(capacity_blocked):
         source = ORCH.action_row(
             cfg,
