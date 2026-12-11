@@ -103,14 +103,21 @@ def test_the_tries_are_a_knob_and_zero_turns_it_off(red) -> None:
 def test_a_run_that_could_not_happen_clears_nothing_and_is_not_a_confirmation(
     red, monkeypatch
 ) -> None:
-    repo, _failed_at, stub = red
-    monkeypatch.setattr(CI, "run", lambda *_a, **_k: CI.Result("unavailable", reason="no tool"))
+    repo, failed_at, stub = red
+    asked: list[str] = []
+
+    def cannot(*_a, ref: str, **_k) -> CI.Result:
+        asked.append(ref)
+        return CI.Result("unavailable", reason="no tool")  # a result that names no commit
+
+    monkeypatch.setattr(CI, "run", cannot)
     got = RC.reconfirm(repo, branch="main")
     assert got["status"] == RC.UNAVAILABLE and "no tool" in got["why"] and got["tries"] == 0
     assert _is_red(repo)
     # its own bound: the second attempt is not run, and says the red stands unverified
     again = RC.reconfirm(repo, branch="main")
     assert again["status"] == RC.UNAVAILABLE and "unverified" in again["why"]
+    assert asked == [failed_at]  # the bound held: one attempt, not one per merge
     # the real tries were not spent: once the host can run it, it is re-run and clears
     stub.ok = True
     monkeypatch.setattr(CI, "run", stub.run)

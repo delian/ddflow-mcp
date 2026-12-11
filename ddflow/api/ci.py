@@ -130,6 +130,8 @@ def _run_check(
         command=run_command, changed_from=since, full=default_full,
         tick=lease_tick(log, cfg, st, item), base=sha if reconfirm else "",
     )  # fmt: skip
+    if reconfirm and not res.sha:
+        res.sha = sha  # a run that could not start is still a try ON this commit
     kept = (
         OL.keep(repo, cfg, res.output, subject=item, kind=OL.MERGE_KIND)
         if OL.wanted(cfg, res.ok, res.output)
