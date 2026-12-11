@@ -101,6 +101,11 @@ def test_a_reader_with_no_home_still_reads_the_operators(monkeypatch, tmp_path, 
     monkeypatch.delenv("HOME", raising=False)
     monkeypatch.setenv(H.OPERATOR_HOME_ENV, str(tmp_path / "op"))
     monkeypatch.setattr(pathlib.Path, "home", staticmethod(no_home))
+
+    def no_entry(*_a, **_k):
+        raise KeyError("getpwuid(): uid not found")
+
+    monkeypatch.setattr("pwd.getpwuid", no_entry)
     monkeypatch.setattr(pathlib.Path, "expanduser", no_home)
     cfg.approvals.transcript_dirs = ["~/store"]
     assert [d.name for d in H._dirs(cfg) if d.name == "store"] == ["store"]

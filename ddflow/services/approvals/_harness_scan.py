@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -23,10 +24,13 @@ OPERATOR_HOME_ENV = "DDFLOW_OPERATOR_HOME"
 
 
 def _account_home() -> str:
-    """The account database's home for this user, "" when it cannot be told (no passwd entry)."""
+    """The account database's home for this user (never the HOME variable: that is read through
+    the env port), "" when it cannot be told (no passwd entry, or no passwd database)."""
     try:
-        return str(Path.home())
-    except (RuntimeError, KeyError, OSError):
+        import pwd
+
+        return pwd.getpwuid(os.getuid()).pw_dir
+    except (ImportError, KeyError, OSError):
         return ""
 
 
