@@ -15,7 +15,12 @@ from ..core.events import Event
 from ..infra import fsio as FS
 from ..services import lane_iolog_chain as TAIL
 from ..services.dispatch import actions as ACT
-from .dispatch_proof import _audit_locations as _collect_audit_locations
+from .dispatch_proof import (
+    _audit_locations as _collect_audit_locations,
+)
+from .dispatch_proof import (
+    _read_audit_window as _proof_window,
+)
 
 _PAUSE_PROOF = "sha256-prefix-v1"
 _PENDING_MAX_BYTES = 4096
@@ -654,23 +659,8 @@ def _quarantine_stale_done(log, tools, fingerprint: str) -> bool:
 
 
 def _read_audit_window(log, window: tuple[Path, int, int, int], reader=None) -> bytes | None:
-    """Read one validated window, with the preceding newline when it has one."""
-    path, offset, size, file_size = window
-    if reader is None:
-        reader = read_range_nofollow
-    try:
-        if offset:
-            data, actual = reader(path, offset - 1, size + 1)
-            if actual != file_size or not data.startswith(b"\n"):
-                return None
-            data = data[1:]
-        else:
-            data, actual = reader(path, 0, size)
-        if actual != file_size or len(data) < size:
-            return None
-    except OSError:
-        return None
-    return data[:size]
+    """Read one validated window through the shared proof reader and its byte checks."""
+    return _proof_window(log, window, reader=reader)
 
 
 def _publish_rebuild(log, events, marks, proof, audits, tools, expected_fingerprint=None) -> bool:
