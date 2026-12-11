@@ -343,7 +343,7 @@ def append_retrying(
             if n >= max(1, attempts):
                 raise
             sleep(pause)
-            pause *= 2  # bounded by the number of tries
+            pause = min(pause * 2, backoff_s * 8)  # doubles, never past eight first pauses
 
 
 def record(

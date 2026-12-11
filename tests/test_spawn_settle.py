@@ -194,3 +194,11 @@ def test_the_listing_gives_an_unsettled_lane_its_recovery_call(proj):
     )  # fmt: skip
     rows = SR.status(proj, "", "t").data["lane"]["lanes"]
     assert [r["next"] for r in rows if r["id"] == "orph-6"] == ["ddflow spawn stop orph-6"]
+
+
+def test_the_retry_pause_is_capped_whatever_the_attempt_knob():
+    append, _calls = _flaky(10_000)
+    sleeps: list[float] = []
+    with pytest.raises(TimeoutError):
+        EN.append_retrying(append, "k", "s", {}, attempts=20, backoff_s=1.0, sleep=sleeps.append)
+    assert len(sleeps) == 19 and max(sleeps) == 8.0
