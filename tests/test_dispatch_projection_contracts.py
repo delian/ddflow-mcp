@@ -276,3 +276,41 @@ def test_checkpoint_budget_false_is_reported_for_pause_and_resume(repo, pause):
     flags = [event for event in log.read_all() if event.kind == "dispatch.paused"]
     assert len(flags) == 2
     assert flags[-1].data["paused"] is pause
+
+
+def test_resume_then_release_charges_only_the_following_fresh_claim(cfg):
+    from datetime import UTC, datetime
+
+    from ddflow.core.events import Event
+    from ddflow.services.orchestrator import remaining_launches
+
+    now = 10_000
+    cfg.dispatch.launches_per_h = 2
+
+    def event(kind, at, data=None):
+        return Event(
+            kind=kind,
+            subject="WORK",
+            agent="worker",
+            ts=datetime.fromtimestamp(at, UTC).isoformat(),
+            data=data or {},
+        )
+
+    def remaining(resumer=""):
+        owner = "worker"
+        events = [
+            event("lease.acquired", now - 200, {"holder": owner, "ttl_s": 600}),
+            event("item.started", now - 199),
+            event("lane.parked", now - 180, {"holder": owner}),
+        ]
+        resumed = events + ([event("lane.resumed", now - 170, {"by": resumer})] if resumer else [])
+        released = [*resumed, event("lease.released", now - 160, {"holder": owner})]
+        refilled = [
+            *released,
+            event("lease.acquired", now - 1, {"holder": owner, "ttl_s": 600}),
+        ]
+        return tuple(remaining_launches(part, cfg, now) for part in (resumed, released, refilled))
+
+    assert remaining("worker") == (1, 1, 0), "one launch is used only at the following fresh claim"
+    assert remaining() == (1, 1, 1), "unresumed parked work does not consume a refill"
+    assert remaining("other") == (1, 1, 1), "a foreign resume must not clear this lane's park"
