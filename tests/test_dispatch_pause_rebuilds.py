@@ -149,6 +149,41 @@ def test_warm_done_marker_proves_its_durable_audit_once(repo):
     assert checked == [(fingerprint, durable.id)]
 
 
+def test_audit_proof_requires_lf_and_preserves_earlier_locators(repo):
+    from ddflow.api import dispatch as api
+
+    log = EventLog(repo, "controller")
+    valid_fingerprint, partial_fingerprint = "a" * 24, "b" * 24
+    for fingerprint in (valid_fingerprint, partial_fingerprint):
+        log.append(
+            "dispatch.acted",
+            "dispatch",
+            {
+                "fingerprint": fingerprint,
+                "tick_id": f"tick:{fingerprint}",
+                "controller": "fixture",
+                "state": "work",
+                "actions": 1,
+            },
+        )
+    locators = api._audit_locations(log)
+    original = log.shard.read_bytes()
+    assert original.endswith(b"\n")
+    assert all(
+        api._audit_is_proven(log, fingerprint, locators[fingerprint])
+        for fingerprint in (valid_fingerprint, partial_fingerprint)
+    )
+
+    log.shard.write_bytes(original[:-1])
+    remaining = api._audit_locations(log)
+    assert valid_fingerprint in remaining and partial_fingerprint not in remaining
+    assert api._audit_is_proven(log, valid_fingerprint, remaining[valid_fingerprint])
+    assert not api._audit_is_proven(log, partial_fingerprint, locators[partial_fingerprint])
+
+    log.shard.write_bytes(original)
+    assert api._audit_is_proven(log, partial_fingerprint, locators[partial_fingerprint])
+
+
 def test_rejected_pause_change_leaves_checkpoint_consistent(repo):
     import ddflow.api.dispatch_pause as pause_api
     from ddflow.api import dispatch as api
@@ -169,6 +204,35 @@ def test_rejected_pause_change_leaves_checkpoint_consistent(repo):
     assert result is None
     assert stream["_pause_checkpoint"] is checkpoint
     assert checkpoint["paused"] is False
+
+
+def test_malformed_pause_update_returns_bounded_unavailability(repo):
+    from ddflow.api import dispatch as api
+    from ddflow.api import dispatch_pause as pause_api
+
+    log = EventLog(repo, "controller")
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "fixture"})
+    checkpoint = api._verified_pause_checkpoint(log, lambda: api._rebuild_index(log))
+    assert checkpoint is not None and checkpoint["paused"] is False
+    log.append("dispatch.paused", "dispatch", {"paused": "not-a-boolean"})
+
+    def rejected_begin(*_args):
+        raise AssertionError("malformed pause evidence reached reservation")
+
+    tools = {
+        "newer_pause": pause_api._newer_pause_flag,
+        "begin_locked": rejected_begin,
+    }
+    result = pause_api._bounded_tick_attempt(
+        SimpleNamespace(repo=repo, log=log),
+        {"_pause_checkpoint": checkpoint},
+        False,
+        "reserve",
+        tools,
+    )
+
+    assert result is None
+    assert api._pause_state(log) is None
 
 
 def test_cold_rebuild_preserves_unbound_done_when_pending_is_restored(repo):
