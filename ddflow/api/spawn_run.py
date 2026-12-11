@@ -486,6 +486,9 @@ def _listing(repo: Path, cap: int) -> O.Outcome:
         }
         for e in every[: max(0, cap)]
     ]  # fmt: skip
+    for r in rows:
+        if r["state"] == "gone":
+            r["next"] = f"ddflow spawn stop {r['id']}"  # the recovery call, structured
     more = len(every) - len(rows)
     lines = [f"{r['id']}: {r['state']} (item {r['item']}, template {r['template']})" for r in rows]
     lines += [

@@ -181,5 +181,16 @@ def test_a_resume_between_the_judgement_and_the_lock_is_not_settled(proj, monkey
     stale = REG.read(proj, "orph-5")
     REG.update(proj, "orph-5", supervisor_pid=LIVE, lane_pid=LIVE)  # a new run took over
     out = SET.settle(proj, stale, "t")
-    assert out.exit == 3 and not _ended(proj, "orph-5")
+    assert out.exit == 3 and out.reason.startswith("changed:") and not _ended(proj, "orph-5")
     assert REG.read(proj, "orph-5").state == REG.RUNNING
+
+
+def test_the_listing_gives_an_unsettled_lane_its_recovery_call(proj):
+    REG.write(
+        REG.Entry(
+            lane="orph-6", repo=str(proj), item="X-1", state=REG.RUNNING,
+            supervisor_pid=DEAD, supervisor_start="1", lane_pid=DEAD, started_at=1.0,
+        )
+    )  # fmt: skip
+    rows = SR.status(proj, "", "t").data["lane"]["lanes"]
+    assert [r["next"] for r in rows if r["id"] == "orph-6"] == ["ddflow spawn stop orph-6"]

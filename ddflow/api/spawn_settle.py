@@ -23,6 +23,12 @@ def agent_dead(e: REG.Entry) -> bool:
     return bool(e.lane_pid) and not J.alive(e.lane_pid)
 
 
+def _changed(now: REG.Entry, judged: REG.Entry) -> bool:
+    """The lane is not the dead run that was judged: another identity, or something alive."""
+    key = lambda x: (x.supervisor_pid, x.supervisor_start, x.lane_pid, x.started_at)  # noqa: E731
+    return key(now) != key(judged) or REG.supervisor_alive(now) or not agent_dead(now)
+
+
 def settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
     """Settle a lane whose supervisor AND agent are both gone (B9026090c5d): write its one
     ``lane.ended`` from the stream the supervisor kept (its session, usage and whether the agent
@@ -52,18 +58,15 @@ def settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
         # one settler at a time: the check and the append are one step under the lane's own lock
         with REG.locked(repo, lane):
             now = REG.read(repo, lane)
-            if (
-                now is None
-                or now.state not in REG.LIVE_STATES
-                or (now.supervisor_pid, now.supervisor_start, now.lane_pid, now.started_at)
-                != (e.supervisor_pid, e.supervisor_start, e.lane_pid, e.started_at)
-                or REG.supervisor_alive(now)
-                or not agent_dead(now)
-            ):  # settled by another stop, or a resume started a new run since the judgement
-                return O.refused(
-                    "spawn.stop", f"ended: lane {lane} was settled by another stop",
-                    lane={}, text=f"lane {lane} was settled by another stop",
-                )  # fmt: skip
+            if now is None or now.state not in REG.LIVE_STATES:
+                why = f"ended: lane {lane} was settled by another stop"
+                return O.refused("spawn.stop", why, lane={}, text=why)
+            if _changed(now, e):
+                why = (
+                    f"changed: lane {lane} is running again (a resume started a new run since "
+                    f"this stop judged it) -- next: ddflow spawn status {lane}"
+                )
+                return O.refused("spawn.stop", why, lane={}, text=why)
             if lane not in EN.ended_by_lane(log.read_all()):  # never a second end for one lane
                 data = EN.record(
                     log.append, cfg, lane=lane, item=e.item, status=status, harness=e.harness,
