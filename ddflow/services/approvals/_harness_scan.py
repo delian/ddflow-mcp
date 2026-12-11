@@ -22,26 +22,43 @@ KILO_TOOL = "question"
 OPERATOR_HOME_ENV = "DDFLOW_OPERATOR_HOME"
 
 
+def _account_home() -> str:
+    """The account database's home for this user, "" when it cannot be told (no passwd entry)."""
+    try:
+        return str(Path.home())
+    except (RuntimeError, KeyError, OSError):
+        return ""
+
+
 def operator_home() -> str:
     """The home that a leading ``~`` in a transcript root means: the operator's, whoever reads."""
-    return ENV.DEFAULT.get(OPERATOR_HOME_ENV) or ENV.DEFAULT.get("HOME") or ""
+    return ENV.DEFAULT.get(OPERATOR_HOME_ENV) or ENV.DEFAULT.get("HOME") or _account_home()
+
+
+def _under_home(path: str | Path, home: str) -> Path | None:
+    """``path`` with a leading ``~`` (alone or before ``/``) read as ``home``; the path itself
+    when it has none; None when it has one and no home is known."""
+    text = str(path)
+    if text == "~" or text.startswith("~/"):
+        return Path(home + text[1:]) if home else None
+    try:
+        return Path(text).expanduser()  # `~user` forms and plain paths
+    except (RuntimeError, KeyError, OSError):
+        return Path(text)
 
 
 def expand_root(path: str | Path) -> Path:
-    """``path`` with a leading ``~`` (alone or before ``/``) read as the operator's home."""
-    text = str(path)
-    home = operator_home()
-    if home and (text == "~" or text.startswith("~/")):
-        return Path(home + text[1:])
-    return Path(text).expanduser()
+    """``path`` with a leading ``~`` read as the operator's home."""
+    return _under_home(path, operator_home()) or Path(str(path))
 
 
 def expand_roots(path: str | Path) -> list[Path]:
     """Every place a ``~`` root can mean: the operator's home first, then the reader's own (a
-    lane's private home holds the lane's own store, which is read as well)."""
+    lane's private home holds the lane's own store, which is read as well). A home that cannot
+    be told is skipped, never fatal."""
     out = [expand_root(path)]
-    own = Path(str(path)).expanduser()
-    return out if own in out else [*out, own]
+    own = _under_home(path, ENV.DEFAULT.get("HOME") or _account_home())
+    return out if own is None or own in out else [*out, own]
 
 
 @dataclass(frozen=True)
