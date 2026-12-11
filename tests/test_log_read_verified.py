@@ -42,16 +42,24 @@ def test_an_unterminated_shard_is_counted_skipped(tmp_path):
 
 def test_concurrent_verified_reads_each_get_their_own_marks(tmp_path):
     log = _log(tmp_path)
+    errors: list[BaseException] = []
     out: list[tuple] = []
 
-    def go() -> None:
-        for _ in range(20):
-            out.append(log.read_verified())
+    def reader() -> None:
+        try:
+            for _ in range(20):
+                out.append(log.read_verified())
+                log.read_all()  # a plain read on the same object must not clobber the hand-over
+        except BaseException as exc:
+            errors.append(exc)
 
-    threads = [threading.Thread(target=go) for _ in range(4)]
+    threads = [threading.Thread(target=reader) for _ in range(4)]
     [t.start() for t in threads]
     [t.join() for t in threads]
-    assert out and all(len(events) == 3 and marks and digests for events, marks, digests in out)
+    assert not errors and len(out) == 80
+    for events, marks, digests in out:
+        assert len(events) == 3 and [m[0] for m in marks] == list(digests)
+        assert max(e.lamport for e in events) == max(m[2] for m in marks)
 
 
 def test_encode_json_bounded_counts_encoded_bytes_and_refuses_over_budget():
@@ -61,4 +69,4 @@ def test_encode_json_bounded_counts_encoded_bytes_and_refuses_over_budget():
     full = fs.encode_json_bounded(value, limit=1000, sort_keys=True)
     assert full is not None and full.isascii() and len(full.encode()) <= 1000
     assert fs.encode_json_bounded(value, limit=len(full) - 1) is None
-    assert fs.encode_json_bounded(value, limit=len(full)) == full
+    assert fs.encode_json_bounded(value, limit=len(full), sort_keys=True) == full

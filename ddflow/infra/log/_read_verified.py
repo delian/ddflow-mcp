@@ -11,9 +11,14 @@ from .. import fsio
 from ._memo import _READ_MEMO
 from ._parse import _Delta
 
-#: `read_all` hands its stamps over on the log object. This serializes verified readers with each
-#: other; a plain `read_all` on the same object is not covered (a log object is one caller's).
-_VERIFIED_LOCK = threading.RLock()
+#: `read_all` hands its stamps to a verified read on the same thread: a thread-local, so another
+#: thread's read of the same log object can neither reset nor overwrite them.
+_HANDOFF = threading.local()
+
+
+def hand_over(stamps: dict[str, tuple[int, str, int]]) -> None:
+    """Record the stamps of the read this thread just finished (called by `read_all`)."""
+    _HANDOFF.stamps = stamps
 
 
 def _verified_stamps(deltas: list[tuple[Path, _Delta]]) -> dict[str, tuple[int, str, int]]:
@@ -49,19 +54,18 @@ def read_verified(log, *, snapshot: bool = False) -> tuple[list[Event], list[lis
     both from the same deltas lets a transactional publisher revalidate that exact read
     without a second history parse. Torn/suspect shards are omitted as in ``read_all``.
     """
-    with _VERIFIED_LOCK:
-        log.skipped_lines = 0
-        log._discard_disabled_snapshots()
-        live = log.shards()
-        log._verified_stamps: dict[str, tuple[int, str, int]] = {}
-        memo = _READ_MEMO.get()
-        if memo is not None:
-            memo.pop((log.dir, snapshot), None)
-        with paused():
-            events = log.read_all(snapshot=snapshot)
-        # Proof consumers must not mistake a complete JSON fragment for a committed
-        # JSONL record. Only the final byte is read for every live shard, outside locks.
-        log.skipped_lines += _unterminated_shards(log, live)
-        stamps = log._verified_stamps
-        marks: list[list] = [[name, size, high] for name, (size, _digest, high) in stamps.items()]
-        return events, marks, {name: value[1] for name, value in stamps.items()}
+    log.skipped_lines = 0
+    log._discard_disabled_snapshots()
+    live = log.shards()
+    _HANDOFF.stamps = {}
+    memo = _READ_MEMO.get()
+    if memo is not None:
+        memo.pop((log.dir, snapshot), None)
+    with paused():
+        events = log.read_all(snapshot=snapshot)
+    # Proof consumers must not mistake a complete JSON fragment for a committed
+    # JSONL record. Only the final byte is read for every live shard, outside locks.
+    log.skipped_lines += _unterminated_shards(log, live)
+    stamps = _HANDOFF.stamps
+    marks: list[list] = [[name, size, high] for name, (size, _digest, high) in stamps.items()]
+    return events, marks, {name: value[1] for name, value in stamps.items()}

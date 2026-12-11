@@ -17,6 +17,8 @@ from typing import Any
 
 from .digest import hasher
 
+#: Bytes a whole-file read takes from a file that reports a smaller size and never reaches EOF.
+_UNSIZED_READ_CEILING = 16 << 20
 _RENAME_NOREPLACE = 1
 _LIBC: Any = None
 try:
@@ -359,7 +361,9 @@ def read_regular_file_nofollow(
                 return None
             dfd, fd, name, identity, observation, verify_parent = opened
             chunks = []
-            remaining = limit  # None: read to EOF, as the unbounded read always did
+            # No cap given: read to EOF as the unbounded read always did, but never more than the
+            # observed size or this ceiling, so a never-ending file (procfs, st_size 0) ends.
+            remaining = max(observation.st_size, _UNSIZED_READ_CEILING) if limit is None else limit
             while remaining is None or remaining > 0:
                 maximum = 1 << 20 if remaining is None else min(1 << 20, remaining)
                 chunk = os.read(fd, maximum)

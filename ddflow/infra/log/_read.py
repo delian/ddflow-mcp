@@ -54,7 +54,7 @@ from ._parse import (
     _snapshot_objects,
     _sorted_unique,
 )
-from ._read_verified import _verified_stamps, read_verified
+from ._read_verified import _verified_stamps, hand_over, read_verified
 from ._skew import running_version
 
 
@@ -468,7 +468,7 @@ class _ReadMixin:
                 continue
             deltas.append((p, d))
             self.skipped_lines += d.skipped
-        self._verified_stamps = _verified_stamps(deltas)
+        hand_over(_verified_stamps(deltas))
         torn = [e for _, d in deltas for e in d.torn]
         if not self.log_cfg.reuse_parsed or any(d.parsed is None for _, d in deltas):
             if self.log_cfg.reuse_parsed:

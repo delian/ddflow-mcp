@@ -380,3 +380,12 @@ def test_unbounded_read_goes_to_eof_not_to_the_observed_size():
     if not proc.exists():
         pytest.skip("no procfs")
     assert F.read_regular_file_nofollow(proc)
+
+
+def test_unbounded_read_of_a_never_ending_file_stops_at_the_ceiling(monkeypatch):
+    endless = Path("/proc/sys/kernel/random/uuid")
+    if not endless.exists():
+        pytest.skip("no procfs")
+    monkeypatch.setattr("ddflow.adapters.fsio_beneath._UNSIZED_READ_CEILING", 100)
+    data = F.read_regular_file_nofollow(endless)
+    assert data is not None and 0 < len(data) <= 100 + (1 << 20)
