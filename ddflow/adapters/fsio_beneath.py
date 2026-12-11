@@ -359,7 +359,7 @@ def read_regular_file_nofollow(
                 return None
             dfd, fd, name, identity, observation, verify_parent = opened
             chunks = []
-            remaining = observation.st_size if limit is None else limit
+            remaining = limit  # None: read to EOF, as the unbounded read always did
             while remaining is None or remaining > 0:
                 maximum = 1 << 20 if remaining is None else min(1 << 20, remaining)
                 chunk = os.read(fd, maximum)
@@ -457,4 +457,3 @@ def encode_json_bounded(value: Any, *, limit: int, sort_keys: bool = False) -> s
     except (TypeError, ValueError, RecursionError) as exc:
         raise ValueError("value is not JSON-serializable") from exc
     return "".join(chunks)
-

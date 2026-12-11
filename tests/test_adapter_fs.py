@@ -372,3 +372,11 @@ def test_scan_files_stops_at_its_limit_and_tolerates_a_missing_root(tmp_path):
         (tmp_path / f"f{n}.py").write_text("", encoding="utf-8")
     assert len(F.scan_files(tmp_path, ".py", 3)) == 3
     assert F.scan_files(tmp_path / "gone", ".py", 3) == {}
+
+
+def test_unbounded_read_goes_to_eof_not_to_the_observed_size():
+    """A file whose `st_size` is 0 yet has content (procfs) reads whole when no cap is given."""
+    proc = Path("/proc/version")
+    if not proc.exists():
+        pytest.skip("no procfs")
+    assert F.read_regular_file_nofollow(proc)
