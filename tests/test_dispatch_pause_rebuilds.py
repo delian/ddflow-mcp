@@ -249,6 +249,45 @@ def test_verified_reader_helper_preserves_event_log_contract(repo):
     assert log.skipped_lines == 0
 
 
+@pytest.mark.parametrize("hard_stop", [False, True])
+def test_late_stop_or_disable_never_returns_launch_work(repo, monkeypatch, hard_stop):
+    from conftest import run_cli
+
+    from ddflow.api import dispatch as api
+    from ddflow.services.dispatch import actions as ACT
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready")
+    original_stream = api._stream
+    transitions = []
+
+    def late_stream(read):
+        transitions.append("stop" if hard_stop else "disable")
+        if hard_stop:
+            marker = ACT.stop_path(repo)
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text("operator stopped\n", encoding="utf-8")
+        else:
+            assert run_cli(repo, "config", "dispatch.enabled", "false")[0] == 0
+        return original_stream(read)
+
+    monkeypatch.setattr(api, "_stream", late_stream)
+    result = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+
+    assert transitions
+    assert result.data["starts"] == [] and result.data["moves"] == []
+    assert result.data["chains"]["chains"] == []
+    if hard_stop:
+        assert result.exit == 3 and result.data["state"] == "killed"
+        assert result.data["actions"] == []
+    else:
+        assert result.exit == 2
+        assert not any(
+            action.get("mode") == "auto" and action.get("state") == "actionable"
+            for action in result.data["actions"]
+        )
+
+
 def test_malformed_pause_update_returns_bounded_unavailability(repo):
     from ddflow.api import dispatch as api
     from ddflow.api import dispatch_pause as pause_api
