@@ -48,16 +48,17 @@ def _under_home(path: str | Path, home: str) -> Path | None:
         return Path(text)
 
 
-def expand_root(path: str | Path) -> Path:
-    """``path`` with a leading ``~`` read as the operator's home."""
-    return _under_home(path, operator_home()) or Path(str(path))
+def expand_root(path: str | Path) -> Path | None:
+    """``path`` with a leading ``~`` read as the operator's home; None when it has one and no
+    home is known (a ``~`` never silently means the working directory)."""
+    return _under_home(path, operator_home())
 
 
 def expand_roots(path: str | Path) -> list[Path]:
     """Every place a ``~`` root can mean: the operator's home first, then the reader's own (a
     lane's private home holds the lane's own store, which is read as well). A home that cannot
     be told is skipped, never fatal."""
-    out = [expand_root(path)]
+    out = [p for p in (expand_root(path),) if p is not None]
     own = _under_home(path, ENV.DEFAULT.get("HOME") or _account_home())
     return out if own is None or own in out else [*out, own]
 
@@ -145,13 +146,13 @@ def _root_depth(source: str, roots: Any) -> int:
     One unresolvable root is skipped, never the rest."""
     best = 0
     for r in roots:
-        try:
-            for place in expand_roots(r):
+        for place in expand_roots(r):
+            try:
                 root = place.resolve()
                 if any(src.resolve().is_relative_to(root) for src in expand_roots(source)):
                     best = max(best, len(root.parts) + 1)
-        except (OSError, ValueError, RuntimeError, KeyError):
-            continue
+            except (OSError, ValueError, RuntimeError, KeyError):
+                continue  # one unresolvable place is skipped, never the other home's
     return best
 
 

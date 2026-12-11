@@ -105,3 +105,31 @@ def test_a_reader_with_no_home_still_reads_the_operators(monkeypatch, tmp_path, 
     cfg.approvals.transcript_dirs = ["~/store"]
     assert [d.name for d in H._dirs(cfg) if d.name == "store"] == ["store"]
     assert H._dirs(cfg)[0] == tmp_path / "op" / "store"
+
+
+def test_a_home_relative_root_with_no_home_is_skipped_not_the_working_directory(
+    monkeypatch, tmp_path
+):
+    from ddflow.adapters import platform as PLATFORM
+    from ddflow.services.approvals import _harness_scan as HS
+
+    class NoHome:
+        def home_dir(self):
+            raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.delenv("HOME", raising=False)
+    monkeypatch.delenv(H.OPERATOR_HOME_ENV, raising=False)
+    monkeypatch.setattr(PLATFORM, "DEFAULT", NoHome())
+    assert HS.expand_roots("~/store") == []
+
+
+def test_an_unresolvable_operator_place_does_not_hide_the_readers(monkeypatch, tmp_path):
+    from ddflow.services.approvals import _harness_scan as HS
+
+    op, lane = tmp_path / "op", tmp_path / "lane"
+    op.mkdir()
+    (lane / "store").mkdir(parents=True)
+    (op / "store").symlink_to(op / "store")  # a loop: resolve() fails
+    monkeypatch.setenv("HOME", str(lane))
+    monkeypatch.setenv(H.OPERATOR_HOME_ENV, str(op))
+    assert HS._root_depth(str(lane / "store" / "t.jsonl"), ["~/store"]) > 0
