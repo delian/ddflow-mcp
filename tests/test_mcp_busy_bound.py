@@ -204,7 +204,7 @@ def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(
     assert meta["retry_in_s"] >= 1 and f"pid {pid}" in meta["holder"]
     assert not busy.get("isError")
     # bounded by what it asked the lock for, not by the wall time a loaded host took to get there
-    assert lock_waits and max(lock_waits) <= BOUND_S, lock_waits
+    assert lock_waits and sum(lock_waits) <= BOUND_S + 0.05, lock_waits  # the call's whole budget
     assert _disk(project) == before
 
     again = rpc_call(srv, verb, **args)  # the very same call, once the lock is free
