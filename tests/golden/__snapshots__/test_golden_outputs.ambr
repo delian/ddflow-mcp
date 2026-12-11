@@ -4589,6 +4589,19 @@
           fix reaches holds it, declared target or not); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      merge.red_reconfirm_tries = 1   [default]
+          How many times `ddflow merge` re-runs a failed post-merge check on the
+          commit it failed at before that failure keeps a merge out (MR-red-confirm-
+          before-enforce; Bb5f5792407 catch-22). Counted per failing commit from the
+          recorded re-runs (`ci.result` of scope reconfirm), never by the clock. The
+          re-run is the same check on exactly that commit, detached from the moved
+          target; if it passes the red is not reproduced, ends, and the merge goes on
+          with the pass recorded; if it fails the red is confirmed and blocks as
+          before; a run that could not happen counts as a try and clears nothing. Only
+          a red resting on a failed local post-merge check is re-run (not a whole-
+          suite record, not a remote workflow). 0 turns re-running off. At least 0.
+          Setting it to 0 is the strict side; an agent's edit of this knob is a
+          `config.set`, which needs a person's approval.
       merge.when_main_red = 'promiscuous'   [default]
           What `ddflow merge` does while its target branch is RED (DX-main-red-state;
           `ddflow main` says why): a NEW failing test in the newest whole-suite record
