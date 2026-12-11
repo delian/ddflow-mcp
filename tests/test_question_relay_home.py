@@ -5,10 +5,8 @@ from __future__ import annotations
 
 # ruff: noqa: F811 -- the fixtures are imported, then named as parameters
 import json
-import os
 import subprocess
 import sys
-from pathlib import Path
 
 from test_approvals_harness import (  # noqa: F401 -- fixtures of the harness tests
     _a_person,
@@ -35,7 +33,10 @@ def _attested_from_operator_home(monkeypatch, tmp_path, log, cfg):
     monkeypatch.setenv("HOME", str(real))
     monkeypatch.delenv(H.OPERATOR_HOME_ENV, raising=False)
     row = _question(log, cfg, options=("alpha", "beta"))
-    rows = [_asked(row["text"] + f" [{row['id']}]"), _answered(row["text"] + f" [{row['id']}]", "alpha")]
+    rows = [
+        _asked(row["text"] + f" [{row['id']}]"),
+        _answered(row["text"] + f" [{row['id']}]", "alpha"),
+    ]
     (projects / "ctl.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     ok, message = H.attest(log, cfg, row["id"])
     assert ok, message
