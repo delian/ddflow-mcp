@@ -1,0 +1,1 @@
+{"ids":["tests/test_file_size_ratchet.py::test_no_new_oversized_file_and_no_baselined_file_grew","tests/test_architecture_guards.py::test_ratchet[complexity_d_or_worse]","tests/test_architecture_guards.py::test_ratchet[deferred_imports]","tests/test_arch_deps.py::test_ratchet_violations_match_baseline"],"sha":"f76ca34ef3f2f9e6cf764c6d981d3481adb11d57"}
