@@ -556,12 +556,16 @@ def _settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
     )
     status = NS(state="exited", exit_code=None, session=session, events=len(events), detail=why)
     data = None
-    if lane not in EN.ended_by_lane(log.read_all()):  # never a second end for one lane
-        data = EN.record(
-            log.append, cfg, lane=lane, item=e.item, status=status, harness=e.harness,
-            route=e.route, usage=EN.usage_of(events, cfg.lanes.end_model_patterns),
-            detail=why,
-        )  # fmt: skip
+    try:
+        if lane not in EN.ended_by_lane(log.read_all()):  # never a second end for one lane
+            data = EN.record(
+                log.append, cfg, lane=lane, item=e.item, status=status, harness=e.harness,
+                route=e.route, usage=EN.usage_of(events, cfg.lanes.end_model_patterns),
+                detail=why,
+            )  # fmt: skip
+    except TimeoutError as exc:  # the log stayed busy through every retry: nothing is half-done
+        msg = f"lane {lane} stays unsettled: the end could not be written ({exc}) -- next: ddflow spawn stop {lane}"
+        return O.failed("spawn.stop", msg)
     REG.clear_stop(repo, lane)
     REG.update(repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(), session=session, detail=why)
     text = f"settled lane {lane}: {why}\n  next: ddflow spawn resume {lane}"

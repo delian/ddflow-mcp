@@ -52,7 +52,7 @@ def test_the_end_record_retry_is_bounded_then_raises():
     append, calls = _flaky(10_000)
     with pytest.raises(TimeoutError):
         _rec(append, sleep=lambda s: None)
-    assert 1 < len(calls) <= EN.END_APPEND_ATTEMPTS
+    assert 1 < len(calls) <= Config().lanes.end_append_attempts
 
 
 def test_judge_settles_a_lane_whose_supervisor_and_agent_are_both_gone():
@@ -119,3 +119,23 @@ def test_spawn_stop_does_not_settle_while_the_agent_still_runs(proj):
     finally:
         live.kill()
         live.wait()
+
+
+def test_settle_that_cannot_write_the_end_leaves_the_lane_unsettled_and_retryable(proj, monkeypatch):
+    from ddflow.api import spawn_run as SR
+
+    dead = _dead_pid()
+    REG.write(
+        REG.Entry(
+            lane="orph-3", repo=str(proj), item="X-1", state=REG.RUNNING, supervisor_pid=dead,
+            supervisor_start="1", lane_pid=dead, started_at=1.0,
+        )
+    )  # fmt: skip
+
+    def busy(*a, **k):
+        raise TimeoutError("events.lock busy")
+
+    monkeypatch.setattr(SR.EN, "record", busy)
+    out = SR.stop(proj, "orph-3", "t")
+    assert out.exit != 0 and "unsettled" in out.reason
+    assert REG.read(proj, "orph-3").state == REG.RUNNING  # a later `spawn stop` can try again
