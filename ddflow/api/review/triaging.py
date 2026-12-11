@@ -66,12 +66,17 @@ def _defined_anywhere(text: str, name: str) -> bool:
     )
 
 
-_EMPHASIZED = re.compile(r"\*{1,3}\w[\w./-]*\.py")
+_EMPHASIZED = re.compile(r"(\*{1,3})\w[\w./-]*\.py")
 
 
-def _emphasized_name(text: str) -> bool:
-    """A file name with markdown emphasis stars glued on (`**d1.py`), not a wildcard path."""
-    return _EMPHASIZED.fullmatch(text) is not None
+def _emphasized_name(prose: str, glob: re.Match[str]) -> bool:
+    """A file name wrapped in markdown emphasis (`**d1.py**`, `*d1.py:12*`), not a wildcard path:
+    the opening stars are closed by the same run right after the name (and a line number)."""
+    opening = _EMPHASIZED.fullmatch(glob.group(0))
+    if opening is None:
+        return False
+    closing = rf"(?::[0-9]+(?:[:-][0-9]+)*)?{re.escape(opening.group(1))}(?![\w*])"
+    return re.match(closing, prose[glob.end() :]) is not None
 
 
 def probe_problem(roots: list[Path], probe: str) -> str:
@@ -92,9 +97,7 @@ def probe_problem(roots: list[Path], probe: str) -> str:
     # Bd27fc725c4: mask whole node ids (parameters may contain wildcards), but detect
     # globs before _PY_PATH strips a concrete suffix following the wildcard.
     prose = _RUN_ARG.sub(" ", _NODE.sub(" ", probe))
-    if glob := next(
-        (g for g in _PY_GLOB.finditer(prose) if not _emphasized_name(g.group(0))), None
-    ):
+    if glob := next((g for g in _PY_GLOB.finditer(prose) if not _emphasized_name(prose, g)), None):
         return f"probe names {glob.group(0)!r}, but a glob is not a test reference"
     prose = _PY_PATH.sub(" ", prose)  # a file's own name is not a test name
     bare = set(_BARE_TEST.findall(prose))
