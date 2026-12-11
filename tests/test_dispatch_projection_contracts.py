@@ -316,3 +316,68 @@ def test_resume_then_release_charges_only_the_following_fresh_claim(cfg):
     assert remaining("successor") == (1, 1, 0), (
         "an explicit successor resume keeps the same budget separation"
     )
+
+
+@pytest.mark.parametrize(
+    ("scan_limit", "calls_expected", "completed_expected"),
+    [(2, ["X", "C"], []), (3, ["X", "C", "B"], ["B"]), (0, [], [])],
+)
+def test_verification_candidate_scan_is_bounded_but_tolerates_stale_reports(
+    repo, cfg, monkeypatch, scan_limit, calls_expected, completed_expected
+):
+    from datetime import UTC, datetime
+
+    from ddflow.api import dispatch_projection as projection
+    from ddflow.core.events import Event
+    from ddflow.core.model import Item, State
+
+    cfg.dispatch.actions_max = 1
+    cfg.dispatch.verify_window_s = 900
+    cfg.dispatch.verify_scan_limit = scan_limit
+
+    def event(subject, at):
+        return Event(
+            kind="item.completed",
+            subject=subject,
+            ts=datetime.fromtimestamp(at, UTC).isoformat(),
+        )
+
+    read = SimpleNamespace(
+        repo=repo,
+        cfg=cfg,
+        events=[event("A", 98), event("B", 99), event("C", 100), event("X", 101)],
+        st=State(items={name: Item(name, "task", state="done") for name in "ABCX"}),
+        scope_ids=None,
+        now=102,
+        me="controller",
+    )
+    calls = []
+
+    def check(_repo, _cfg, _st, _events, subject, *_args, **_kwargs):
+        calls.append(subject)
+        return SimpleNamespace(
+            completed=subject == "B", verdict="verified", as_data=lambda: {"ok": True}
+        )
+
+    monkeypatch.setattr(projection.VERIFY, "check", check)
+
+    rows = projection._verification_rows(read)
+
+    assert calls == calls_expected
+    assert [row["item"] for row in rows] == completed_expected
+
+
+def test_verification_scan_limit_has_a_safe_default(cfg):
+    assert cfg.dispatch.verify_scan_limit == 32
+
+
+def test_disabled_resume_has_no_instruction_but_auto_resume_off_keeps_ask():
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "docs/ddflow/dispatch-actions.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`dispatch.act.resume=off` omits and counts the resume action" in text
+    assert "`lanes.auto_resume=off`" in text
+    assert "ask-mode resumption" in text
+    assert "`resume` verb keeps its non-executing operator instruction" not in text

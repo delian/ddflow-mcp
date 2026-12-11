@@ -108,11 +108,17 @@ def _launches(
 
 def _verification_rows(read: Any) -> list[dict[str, Any]]:
     window = read.cfg.dispatch.verify_window_s
-    if window <= 0 or read.cfg.dispatch.actions_max <= 0 or ACT._disabled(read.cfg, "verify"):
+    limit = getattr(read.cfg.dispatch, "verify_scan_limit", 32)
+    if window <= 0 or read.cfg.dispatch.actions_max <= 0 or limit <= 0:
+        return []
+    if ACT._disabled(read.cfg, "verify"):
         return []
     rows: list[dict[str, Any]] = []
     checked: set[str] = set()
+    attempts = 0
     for ev in reversed(read.events):
+        if attempts >= limit:
+            break
         if (
             ev.kind != "item.completed"
             or ev.subject in checked
@@ -125,6 +131,7 @@ def _verification_rows(read: Any) -> list[dict[str, Any]]:
         if not read.now - window <= KLOCK.epoch(ev.ts, default=read.now) <= read.now:
             continue
         checked.add(ev.subject)
+        attempts += 1
         report = VERIFY.check(read.repo, read.cfg, read.st, read.events, item.id)
         if not report.completed:
             continue

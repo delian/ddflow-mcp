@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1160 knobs across 104 sections, every one documented in place and listed, with its default
+1162 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -162,8 +162,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=58713bf4b5bb -->
-<details><summary>All 1160 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=6d4f32bdb002 -->
+<details><summary>All 1162 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -330,6 +330,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `dispatch.nudge_max_chars` | `400` |  |
 | `dispatch.nudge_max_items` | `5` |  |
 | `dispatch.verify_window_s` | `3600` |  |
+| `dispatch.verify_scan_limit` | `32` |  |
 | `dispatch.actions_max` | `8` |  |
 | `dispatch.resume_per_lane_h` | `2` |  |
 | `dispatch.tick_attempts` | `2` |  |
@@ -756,6 +757,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `merge.fresh_gates` | `["ci", "unit_tests"]` |  |
 | `merge.stale_pins` | `"warn"` | `warn` \| `refuse` |
 | `merge.tree_guards` | `"warn"` | `off` \| `warn` \| `refuse` |
+| `merge.fix_known_red` | `"tolerate"` | `hold` \| `tolerate` |
 | `merge.when_main_red` | `"promiscuous"` | `hold` \| `warn` \| `allow` \| `promiscuous` |
 | `merge_queue.max_batch` | `5` |  |
 | `merge_queue.run_unit_tests` | `false` |  |

@@ -110,7 +110,12 @@ class DispatchConfig:
     )
     verify_window_s: int = knob(
         3600,
-        doc="Age of completed work eligible for a dispatch verify action (default 3600, one hour). 0 disables the producer, not `ddflow verify` itself. Only scope-matching item.completed events in this window are bound and re-derived through the existing verifier; their FAILED, unavailable and cannot-tell results are never treated as passes. 0 event age defaults to a fresh window, conservatively bounding the calls inside actions_max.",
+        doc="Age of completed work eligible for a dispatch verify action (default 3600, one hour). 0 disables the producer, not `ddflow verify` itself. Only scope-matching item.completed events in this window are bound and re-derived through the existing verifier; their FAILED, unavailable and cannot-tell results are never treated as passes. 0 event age defaults to a fresh window, with separately bounded candidate scans.",
+        check=_whole,
+    )
+    verify_scan_limit: int = knob(
+        32,
+        doc="Most distinct completed candidates VERIFY.check inspects per dispatch pass (default 32). A non-completing probe does not consume a completed verify action, whose count remains bounded separately by actions_max. 0 disables candidate probing, not `ddflow verify` itself. Keep sufficient headroom for stale completions ahead of a valid windowed completion, and raise it only when a larger backlog intentionally needs scanning.",
         check=_whole,
     )
     actions_max: int = knob(

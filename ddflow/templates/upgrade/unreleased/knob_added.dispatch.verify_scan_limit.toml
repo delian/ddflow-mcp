@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.verify_scan_limit"
+new = '32'
+why = "Verification probes have a bounded candidate budget independent of actions_max. A stale completion can consume a probe without consuming a completed action row, and later valid completions remain inspectable within the chosen bound."
+impact = "additive"

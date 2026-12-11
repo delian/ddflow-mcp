@@ -100,14 +100,15 @@ resume actions. Both evidence records remain attached.
 
 - `recover`, `complete`, `resume`, `verify`, `refill`, and the non-mutating `wait` default to `auto`.
 - `approve-relay`, `park`, and `stop` default to `ask`.
-- `off` omits cost-bearing automatic/ask work and counts it under `actions_omitted`. `approve-relay` and `wait` keep a non-executing `mode=off` visibility row instead. A malformed approval remains `operator_unavailable` with a digest/next-call route rather than disappearing; a valid approval keeps its exact relay call. The disabled `resume` verb keeps its non-executing operator instruction instead of losing its owner.
+- `off` omits cost-bearing automatic/ask work and counts it under `actions_omitted`. `approve-relay` and `wait` keep a non-executing `mode=off` visibility row instead. A malformed approval remains `operator_unavailable` with a digest/next-call route rather than disappearing; a valid approval keeps its exact relay call. `dispatch.act.resume=off` omits and counts the resume action rather than inventing a manual instruction. Separately, `lanes.auto_resume=off` retains an ask-mode resumption for a person to perform rather than resuming automatically.
 
 The caps are set by config file, `ddflow config`, or the existing configuration MCP route:
 
 | Knob | Default | Effect |
 |---|---:|---|
 | `dispatch.enabled` | `true` | false drains new recover/resume/refill advice and refuses planned launching without killing running work; the independent stop and launch kill files retain their separate routes |
-| `dispatch.verify_window_s` | `3600` | Completed items inside this window, in scope and still done, get an executable verify action through `services.verify.check` (at most `actions_max` candidates); 0 disables this producer. Failures, unknown evidence and unavailable git remain honest |
+| `dispatch.verify_window_s` | `3600` | Completed items inside this window, in scope and still done, get an executable verify action through `services.verify.check` (at most `actions_max` completed rows and `verify_scan_limit` candidate probes); 0 disables this producer. Failures, unknown evidence and unavailable git remain honest |
+| `dispatch.verify_scan_limit` | `32` | Distinct completed candidates inspected by `services.verify.check` per pass, independently of rows counted by `dispatch.actions_max`; 0 suppresses those checks only, not non-verify actions. Stale candidates still let a valid later completion appear within the configured budget |
 | `dispatch.actions_max` | `8` | Automatic work *and waits* per pass (automatic work fills the cap first). Pending approvals and explicit person-only recovery/adoption questions stay exact and visible; passive zero-cap fallback preserves the established single manual route |
 | `dispatch.resume_per_lane_h` | `2` | Durable per-item/lane recovery and resume attempt circuit |
 | `dispatch.launches_per_h` | `4` | Global fresh-refill allowance in the last hour, measured from first acquisitions and fresh refills after a deliberate release. Recovery and resume use their own circuit. Legacy `starts` uses the same final allowance, cap and permissions |
