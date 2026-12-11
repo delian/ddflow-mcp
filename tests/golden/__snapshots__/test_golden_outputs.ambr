@@ -1331,6 +1331,27 @@
           Recorded in the gate evidence as `always` (count, files) and `always_s` (the
           seconds they cost); an empty closure still runs the whole suite (which holds
           them). Empty list: only the selection (and any `ALWAYS = True` file) runs.
+      ci.tree_guards = ['auto']   [default]
+          Globs of the test files whose input is the WHOLE tree: no import closure
+          selects them and they are held to neither `guard_test_max_s` nor
+          `guard_budget_s`. Every selected `ddflow ci run` runs them on the merged
+          tree (the base plus the branch) as a stage of their own, and
+          `[merge].tree_guards` runs them before a landing. They are narrowed through
+          the project's test runner; a stack whose runner cannot be narrowed to files
+          leaves this empty and names its guards in `tree_guards_command`. A check
+          that cannot run makes the run unavailable, never passed. The ci gate
+          evidence counts them as `tree_guards` (files, tests) and `ddflow ci run
+          --list-guards` prints the set. `auto` (default) is the set ddflow ships for
+          a Python project (architecture, file size, module splits, descriptor parity,
+          ...; a name that matches no file adds nothing); add globs beside it, or
+          leave it out to replace it. Empty list: no guard tests.
+      ci.tree_guards_command = 'auto'   [default]
+          One command run on the whole merged tree beside the `tree_guards` tests, as
+          written (e.g. `go vet ./... && go test ./internal/arch`). auto (default):
+          the project's own lint and format hooks (pre-commit ids ruff, ruff-check,
+          ruff-format that run at pre-push) over every file, so the version the
+          project pins decides; nothing in a project without them. Its failure is not
+          a test failure and is never accepted as baseline-red. Empty: no command.
       companions.probe_cache_ttl_s = 300   [default]
           How long a companion detection result stays good, in seconds. Each probe
           shells out and an npx-based one takes seconds on a cold cache, so a session-
@@ -3296,6 +3317,15 @@
           shows the class instead of 'reason unknown' and `ddflow lanes advise` maps
           it to the move. When off, no end record is written and a stopped lane reads
           as before.
+      lanes.end_append_attempts = 5   [default]
+          Most tries of the one `lane.ended` append when the event-log lock is busy
+          (each try already waits the lock's own bound); the pause between tries
+          doubles from `end_append_backoff_s`. When every try times out the supervisor
+          leaves the lane unsettled and `ddflow spawn stop <lane>` settles it from its
+          kept stream. 1 means no retry.
+      lanes.end_append_backoff_s = 1   [default]
+          Seconds of the first pause between tries of the `lane.ended` append (see
+          `end_append_attempts`); it doubles per try. 0 retries at once.
       lanes.transient_exit_code = 75   [default]
           An exit code that ends a lane as `transient` (`lane.ended` class
           `transient`) instead of a crash: 75, sysexits EX_TEMPFAIL, the convention
@@ -4535,6 +4565,55 @@
           refused naming it); `config --set`, `ddflow_configure` and the environment
           refuse it, and so does loading ddflow's own source tree, where the file and
           the code are one commit.
+      merge.tree_guards = 'warn'   [default]
+          What `ddflow merge` does with the whole-tree checks (`[ci].tree_guards`,
+          `[ci].tree_guards_command`) on the tree that would land, the branch merged
+          with its target as it is now. They run before any git action, unless the
+          item's ci already passed them on that same tree; a failure the target shows
+          too, with the same text, is named and does not count. The outcome is
+          recorded on the item as `tree_guards`. 'warn' (default): the branch lands
+          and the progress lines name what failed. 'refuse': a check that failed, or
+          that could not run, refuses the merge with the next command. 'off': they do
+          not run. A merge queue landing is covered by the queue's own ci run while
+          the target stands where that run found it. A merge that only opens a pull
+          request runs none. An unrecognised value in a config file is warned about,
+          reported by `doctor` and falls back to 'refuse', the strictest (a merge
+          whose tree fails a whole-tree check is refused naming it); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
+      merge.fix_known_red = 'tolerate'   [default]
+          What the standalone run of `[merge].when_main_red = promiscuous` does with
+          another known red, one already red on the target with the same failure text,
+          that a bug-fix item's change reaches (Bb5f5792407: a fix for a red ratchet
+          could not land while another red covered the file it edits, so reds blocked
+          each other). 'tolerate' (default): for an item that fixes a bug the failing
+          set after the change must be a subset of the known reds: the tests it
+          declares as targets (its own test files and the test files its `globs` name)
+          must pass, a failure that is not a known red with the same text holds, and a
+          known red outside those targets is named and does not hold. 'hold': every
+          known red the change reaches holds, as for any other item. Strictest first:
+          hold, tolerate. An agent's edit of this knob is a `config.set`, which needs
+          a person's approval. An unrecognised value in a config file is warned about,
+          reported by `doctor` and falls back to 'hold', the strictest (a known red a
+          fix reaches holds it, declared target or not); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
+      merge.red_reconfirm_tries = 1   [default]
+          How many times `ddflow merge` re-runs a failed post-merge check on the
+          commit it failed at before that failure keeps a merge out (MR-red-confirm-
+          before-enforce; Bb5f5792407 catch-22). Counted per failing commit from the
+          recorded re-runs (`ci.result` of scope reconfirm), never by the clock: at
+          most this many re-runs that reach a verdict (exactly one with the default,
+          even when merges race: each claims its attempt atomically under the events
+          lock) and, apart from them, at most this many that could not happen. The re-
+          run is the same check on exactly that commit, detached from the moved
+          target; if it passes the red is not reproduced, ends, and the merge goes on
+          with the pass recorded; if it fails the red is confirmed and blocks as
+          before; a run that could not happen counts as a try and clears nothing. Only
+          a red resting on a failed local post-merge check is re-run (not a whole-
+          suite record, not a remote workflow). 0 turns re-running off. At least 0.
+          Setting it to 0 is the strict side; an agent's edit of this knob is a
+          `config.set`, which needs a person's approval.
       merge.when_main_red = 'promiscuous'   [default]
           What `ddflow merge` does while its target branch is RED (DX-main-red-state;
           `ddflow main` says why): a NEW failing test in the newest whole-suite record
@@ -5318,14 +5397,17 @@
           an exempt one that grew (the exemptions are the shrink-only baseline
           tests/file_size_baseline.txt). An organisation that wants the limit held for
           every clone sets and locks it in its shared config. 0 turns the check off.
-      quality.default_toml_max_bytes = 42000   [default]
+      quality.default_toml_max_bytes = 46500   [default]
           The packaged `ddflow/templates/default.toml` may be up to this many BYTES.
           It is a generated catalog of every knob, default and doc, not a hand-held
           source file, so it does not share the r-small-files `max_file_bytes` bound;
           `tests/test_default_toml.py` fails when it grows past this and `ddflow pins
-          regenerate --only default-toml` re-emits it. At least 1: unlike
-          `max_file_bytes`, 0 has no off-meaning here (the generated file is never
-          empty, so `assert size < 0` would always fail the size test).
+          regenerate --only default-toml` re-emits it. The default leaves about 10
+          percent headroom over the generated file, so lanes adding knobs in parallel
+          do not each overflow it (B-default-toml-size-bound-lane-race); DX-default-
+          toml-slim shrinks the file itself. At least 1: unlike `max_file_bytes`, 0
+          has no off-meaning here (the generated file is never empty, so `assert size
+          < 0` would always fail the size test).
       quota.stale_after_s = 900   [default]
           Seconds after which a vendor percent reading counts as stale (default 900).
           A reading is also stale once its window's reset has passed. A stale figure

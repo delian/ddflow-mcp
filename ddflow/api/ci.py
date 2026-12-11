@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from ..config import Config
 from ..core import outcome as O
@@ -13,15 +14,20 @@ from ..services import mainwatch as MW
 from ..services.ci import guards as GD
 from ..services.ci import outlog as OL
 from ..services.ci import owner as OW
+from ..services.ci import tree_guards as TG
 from ._base import _load
 from ._dedupe import Answer
 from .knowledge import bug_found
 
 #: The run record's keys `ci.result` carries (additive fields; old events have none).
 RUN_FIELDS = ("base_sha", "tested_sha", "tree", "scope")
+#: The `scope` a re-run of a failed post-merge check is recorded with (counted per failing sha).
+RECONFIRM_SCOPE = "reconfirm"
 
 
-def _record(log, stage: str, res: CI.Result, subject: str = "ci", output_log: str = "") -> None:
+def _record(
+    log, stage: str, res: CI.Result, subject: str = "ci", output_log: str = "", scope: str = ""
+) -> None:
     log.append(
         "ci.result",
         subject,
@@ -35,6 +41,7 @@ def _record(log, stage: str, res: CI.Result, subject: str = "ci", output_log: st
             # What the run tested and where it started (CL-run-events); absent for a result
             # that recorded no run (a hook's `ci record`), and for events older than the field.
             **{k: v for k, v in res.run.items() if k in RUN_FIELDS},
+            **({"scope": scope} if scope else {}),
         },
     )
 
@@ -104,6 +111,58 @@ def _canary_run(mode: str, cfg: Config, command: str) -> tuple[str, bool]:
     return ("" if scratch else command), scratch
 
 
+def _run_check(
+    repo: Path, *, sha: str, item: str, agent: str, since: str, reconfirm: bool
+) -> tuple[Any, CI.Result | None, str]:
+    """Run the post-merge check on ``sha`` and record it: ``(log and state, result)``; the
+    result is None when nothing was to run; the last is the kept output log. ``reconfirm``: exactly ``sha``, scope `reconfirm`."""
+    log, cfg, st = _load(repo, agent)
+    since = since or (f"{sha}^" if sha else "")
+    mode = cfg.ci.on_merge
+    cmd, _why = CI.main_command(repo, cfg)
+    if not cmd:
+        return (
+            (log, st),
+            None,
+            "",
+        )  # no CI command in this project: nothing to check, nothing to claim
+    run_command, default_full = _canary_run(mode, cfg, cmd)
+    res = CI.run(
+        repo, cfg, ref=sha or "HEAD",
+        # Re-resolve a default full command against the scratch tree CI.run actually tests;
+        # main_command's checkout-specific composition belongs to status/pre-push only.
+        command=run_command, changed_from=since, full=default_full,
+        tick=lease_tick(log, cfg, st, item), base=sha if reconfirm else "",
+    )  # fmt: skip
+    if reconfirm and not res.sha:
+        res.sha = sha  # a run that could not start is still a try ON this commit
+    kept = (
+        OL.keep(repo, cfg, res.output, subject=item, kind=OL.MERGE_KIND)
+        if OL.wanted(cfg, res.ok, res.output)
+        else ""
+    )
+    _record(log, "merge", res, item or "ci", kept, RECONFIRM_SCOPE if reconfirm else "")
+    return (log, st), res, kept
+
+
+def recheck_after_merge(repo: Path, *, sha: str, item: str = "", agent: str = "") -> dict:
+    """Re-run the failed post-merge check on exactly ``sha`` (merged with itself, not with the
+    moved base), recorded with scope ``reconfirm`` so the tries can be counted
+    (MR-red-confirm-before-enforce). It files nothing: the red it re-checks has its bug.
+    ``{}`` when no check is configured."""
+    mode = _load(repo, agent)[1].ci.on_merge
+    if mode == "off" or mode not in CI.ON_MERGE_MODES:
+        return {}  # the post-merge check is switched off (or unreadable): nothing to re-run
+    _held, res, _kept = _run_check(repo, sha=sha, item=item, agent=agent, since="", reconfirm=True)
+    if res is None:
+        return {}
+    return {
+        "status": res.status,
+        "failed": [c.id for c in res.checks if not c.ok],
+        **({"why": res.reason} if res.status != "passed" else {}),
+    }
+
+
 def check_after_merge(
     repo: Path, *, sha: str = "", item: str = "", agent: str = "", since: str = ""
 ) -> dict:
@@ -113,31 +172,17 @@ def check_after_merge(
     from: the tripwire hooks run on that range, not over every file. Without it the range is the
     merge commit's first parent up to it: a caller that does not know where the merge began still
     gives the hooks a range, never every commit not yet on origin (B-ci-gitleaks-pushed-range)."""
-    log, cfg, st = _load(repo, agent)
-    since = since or (f"{sha}^" if sha else "")
-    mode = cfg.ci.on_merge
+    mode = _load(repo, agent)[1].ci.on_merge
     if mode == "off":
         return {}
     if mode not in CI.ON_MERGE_MODES:
         modes = " | ".join(CI.ON_MERGE_MODES)
         return {"status": "unavailable", "why": f"[ci].on_merge={mode!r}: {modes}"}
-    cmd, _why = CI.main_command(repo, cfg)
-    if not cmd:
-        return {}  # no CI command in this project: nothing to check, nothing to claim
-    run_command, default_full = _canary_run(mode, cfg, cmd)
-    res = CI.run(
-        repo, cfg, ref=sha or "HEAD",
-        # Re-resolve a default full command against the scratch tree CI.run actually tests;
-        # main_command's checkout-specific composition belongs to status/pre-push only.
-        command=run_command, changed_from=since, full=default_full,
-        tick=lease_tick(log, cfg, st, item),
-    )  # fmt: skip
-    kept = (
-        OL.keep(repo, cfg, res.output, subject=item, kind=OL.MERGE_KIND)
-        if OL.wanted(cfg, res.ok, res.output)
-        else ""
+    (log, st), res, kept = _run_check(
+        repo, sha=sha, item=item, agent=agent, since=since, reconfirm=False
     )
-    _record(log, "merge", res, item or "ci", kept)
+    if res is None:
+        return {}
     owner = OW.owner_of(repo, log.read_all(), sha) if res.status == "failed" else ("", "")
     if not owner[0] and item in st.items:  # the caller says whose merge this is
         owner = (item, sha)
@@ -198,11 +243,14 @@ def guards(repo: Path, *, where: Path | None = None, agent: str = "") -> O.Outco
     """`ddflow ci run --list-guards`: the guard tier of ``where`` (default ``repo``), what each
     test file cost (the durations of ``repo``), why it is in and what the budget left out."""
     _log, cfg, _st = _load(repo, agent)
-    got = GD.tier(cfg, Path(where or repo), repo=repo)
+    tree = Path(where or repo)
+    said = TG.summary(cfg, tree)
+    got = GD.tier(cfg, tree, repo=repo, tree_files=said["files"])
     return O.ok(
         "ci.guards",
-        lines=GD.listing(got),
+        lines=GD.listing(got) + TG.listing(cfg, tree, said),
         tier=[{"path": g.path, "why": g.why, "seconds": g.seconds} for g in got.guards],
         excluded=[{"path": p, "why": m} for p, m in got.left_out],
+        tree_guards=said,
         **got.evidence(),
     )

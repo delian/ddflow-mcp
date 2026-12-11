@@ -13,7 +13,9 @@ a torn file) and private (0600). Every read is bounded.
 
 from __future__ import annotations
 
+import contextlib
 import json
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
@@ -323,6 +325,18 @@ def update(repo: Path | str, lane: str, **changes: Any) -> Entry | None:
             setattr(e, k, v)
     write(e)
     return e
+
+
+#: Raised by ``locked`` (and the registry's other locked steps) when the lock stays busy.
+LockTimeout = fsio.LockTimeout
+
+
+@contextlib.contextmanager
+def locked(repo: Path | str, lane: str) -> Iterator[None]:
+    """Hold the lane's own registry lock (the one ``update_if_current`` takes); ``fsio.LockTimeout``
+    when it stays busy."""
+    with fsio.file_lock(fsio.lock_path_for(path(repo, lane))):
+        yield
 
 
 def update_if_current(repo: Path | str, lane: str, expected: Entry, **changes: Any) -> Entry | None:

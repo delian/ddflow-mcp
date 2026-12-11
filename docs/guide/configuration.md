@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1150 knobs across 104 sections, every one documented in place and listed, with its default
+1157 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -162,8 +162,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=3e7c720f6291 -->
-<details><summary>All 1150 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=de797d2f5deb -->
+<details><summary>All 1157 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -289,6 +289,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.guard_budget_s` | `1200` |  |
 | `ci.guard_test_max_s` | `1.0` |  |
 | `ci.always_tests` | (long: see `ddflow config --explain`) |  |
+| `ci.tree_guards` | `["auto"]` |  |
+| `ci.tree_guards_command` | `"auto"` |  |
 | `companions.probe_cache_ttl_s` | `300` |  |
 | `companions.tool_probe_timeout_s` | `20.0` |  |
 | `companions.tool_run_timeout_s` | `300.0` |  |
@@ -571,6 +573,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.fleet_failed_patterns` | (long: see `ddflow config --explain`) |  |
 | `lanes.fleet_reason_chars` | `120` |  |
 | `lanes.end_record` | `true` |  |
+| `lanes.end_append_attempts` | `5` |  |
+| `lanes.end_append_backoff_s` | `1` |  |
 | `lanes.transient_exit_code` | `75` |  |
 | `lanes.run_idle_s` | `900` |  |
 | `lanes.run_wall_s` | `0` |  |
@@ -746,6 +750,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `merge.stale_gate_evidence` | `"refuse"` | `refuse` \| `off` |
 | `merge.fresh_gates` | `["ci", "unit_tests"]` |  |
 | `merge.stale_pins` | `"warn"` | `warn` \| `refuse` |
+| `merge.tree_guards` | `"warn"` | `off` \| `warn` \| `refuse` |
+| `merge.fix_known_red` | `"tolerate"` | `hold` \| `tolerate` |
+| `merge.red_reconfirm_tries` | `1` |  |
 | `merge.when_main_red` | `"promiscuous"` | `hold` \| `warn` \| `allow` \| `promiscuous` |
 | `merge_queue.max_batch` | `5` |  |
 | `merge_queue.run_unit_tests` | `false` |  |
@@ -900,7 +907,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `pty_sup.call_timeout_s` | `5.0` |  |
 | `pty_sup.anchor_interval_s` | `900` |  |
 | `quality.max_file_bytes` | `30000` |  |
-| `quality.default_toml_max_bytes` | `42000` |  |
+| `quality.default_toml_max_bytes` | `46500` |  |
 | `quota.stale_after_s` | `900` |  |
 | `quota.claude_state` | `""` |  |
 | `quota.claude_projects` | `""` |  |
