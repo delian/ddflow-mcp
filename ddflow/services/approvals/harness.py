@@ -34,6 +34,7 @@ from .. import harnessreg
 from ..actors import resolve_actor
 from ..ask import engine as E
 from . import policy as PO
+from . import question as Q
 from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importing these from `harness`
     KILO_TOOL,
     Attested,
@@ -178,32 +179,18 @@ def _outcome(answer: str, ask_id: str) -> str | None:
 
 
 def _surfaced_question(row: dict[str, Any]) -> str:
-    """The exact question text the payload puts in the tool input. An approval's stored text
-    already carries its id; a question's does not, so it is embedded here -- the transcript
-    scanners filter on the ask id, and a question whose surface omits it is never found."""
-    if row["type"] == E.QUESTION:
-        return f"{row['text']} [{row['id']}]"
-    return row["text"]
+    """The exact question text the payload puts in the tool input; `question.surfaced` embeds the
+    id a stored approval text already carries."""
+    return Q.surfaced(row) if row["type"] == E.QUESTION else row["text"]
 
 
 def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str, Any]:
     """The AskUserQuestion input the agent must send, unaltered. An approval offers
     approve/deny (a generic request also the standing-window choice); a question offers its
-    preset options (one is the answer) when it has them, else a free-text answer for exactly
-    its text (no `options` key: the person types the answer)."""
+    preset options (one is the answer) when it has them, else the two stand-ins of `NO_CHOICES`,
+    because the tool refuses a question with fewer than two: the person types the answer."""
     if row["type"] == E.QUESTION:
-        q: dict[str, Any] = {
-            "question": _surfaced_question(row),
-            "header": "Question",
-            "multiSelect": False,
-        }
-        opts = row.get("options") or []
-        if opts:
-            q["options"] = [
-                {"label": str(o), "description": "answer the question with this option"}
-                for o in opts
-            ]
-        return {"questions": [q]}
+        return Q.payload(row)
     yes, no = labels(row["id"])
     options = [
         {"label": yes, "description": "approve exactly this command, once"},
@@ -632,6 +619,11 @@ def attest(
             f"no answer to {ask_id} in the transcripts under {', '.join(cfg.approvals.transcript_dirs)}"
             f": put `ddflow approvals ask {ask_id}` to the person with AskUserQuestion first"
         )
+    if Q.not_an_answer(row, hit.answer):
+        return False, WAITING + (
+            f"the person picked {hit.answer!r}, which answers nothing: {ask_id} stays open; put "
+            f"`ddflow approvals ask {ask_id}` to them again when they are ready to type it"
+        )
     if row["type"] == E.QUESTION:
         if row.get("options"):
             outcome = hit.answer  # a multiple-choice question: the selected option IS the outcome
@@ -681,7 +673,8 @@ def attest(
                 tail = f" (approved, but the standing window could not be enabled: {res.error})"
             else:
                 tail = f"; enabled the standing window for {WINDOW_CHOICE_HOURS}h (generic policy rules on)"
-    return True, f"{ask_id} {outcome} by the person who answered in {hit.file} ({hit.at}){tail}"
+    said = E.ANSWERED_WORD if row["type"] == E.QUESTION else outcome  # an option is lane text
+    return True, f"{ask_id} {said} by the person who answered in {hit.file} ({hit.at}){tail}"
 
 
 def attest_pending(

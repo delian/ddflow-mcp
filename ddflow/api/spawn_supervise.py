@@ -28,6 +28,7 @@ from ..core import outcome as O
 from ..core.schedule import dep_status
 from ..services import jobs as J
 from ..services import modelreg
+from ..services.approvals import question as Q
 from ..services.lane_driver import Result
 from ..services.lanes import budgetstop as BS
 from ..services.lanes import ended as EN
@@ -169,9 +170,24 @@ def _unfinished_signal(repo: Path, item: str, agent: str) -> tuple[str, ...]:
     return (EN.UNFINISHED_SIGNAL,) if _item_open(repo, item, agent) else ()
 
 
+def _questions(repo: Path, e: Any, lane: str) -> list[str]:
+    """The lane's questions about its item that no person has answered yet."""
+    _log, _cfg, st = _load(repo, "")
+    return Q.waiting_on(st, e.holder or lane, getattr(e, "item", ""), CLOCK.wall())
+
+
 def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) -> None:
     """A lane that ended its turn asking the absent user to confirm is answered and resumed
-    (the ``spawn resume`` route), at most ``cap`` times; any refusal leaves it `unfinished`."""
+    (the ``spawn resume`` route), at most ``cap`` times; any refusal leaves it `unfinished`.
+    A lane whose question already waits for the operator is left parked: only they can answer."""
+    if (data or {}).get("class") == EN.UNFINISHED and (asked := _questions(repo, e, lane)):
+        REG.update(
+            repo,
+            lane,
+            detail=f"unfinished: waits for the operator's answer to {', '.join(asked)}; once "
+            f"answered: ddflow spawn resume {lane}",
+        )
+        return
     if not RO.should_reoffer(data, events, resumes=e.resumes, cap=cap):
         if (data or {}).get("class") == EN.UNFINISHED and RO.asks_confirmation(
             RO.last_text(events)
