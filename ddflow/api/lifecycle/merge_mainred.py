@@ -36,7 +36,9 @@ def _reconfirmed(repo: Path, cfg, st, agent: str, say, *, branch: str, item: str
     if not got:
         return None
     if say:
-        say(f"red re-check at {got['sha'][:12]} ({got['status']}, try {got['tries']}): {got['why']}")
+        say(
+            f"red re-check at {got['sha'][:12]} ({got['status']}, try {got['tries']}): {got['why']}"
+        )
     return _load(repo, agent)
 
 

@@ -121,7 +121,11 @@ def _run_check(
     mode = cfg.ci.on_merge
     cmd, _why = CI.main_command(repo, cfg)
     if not cmd:
-        return (log, st), None, ""  # no CI command in this project: nothing to check, nothing to claim
+        return (
+            (log, st),
+            None,
+            "",
+        )  # no CI command in this project: nothing to check, nothing to claim
     run_command, default_full = _canary_run(mode, cfg, cmd)
     res = CI.run(
         repo, cfg, ref=sha or "HEAD",
