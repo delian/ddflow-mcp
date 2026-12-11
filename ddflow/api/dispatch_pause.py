@@ -140,7 +140,11 @@ def _audit_window(log, locator: Any) -> tuple[Path, int, int, int] | None:
         file_size = sizes.get(shard)
         if file_size is None or offset > file_size or size_bound > file_size - offset:
             return None
-        return _shard_file(log, shard), offset, size_bound, file_size
+        path = _shard_file(log, shard)
+        framing, observed_size = read_range_nofollow(path, offset + size_bound, 1)
+        if observed_size != file_size or framing != b"\n":
+            return None
+        return path, offset, size_bound, file_size
     except (OSError, TypeError, ValueError, IndexError, AttributeError):
         return None
 
@@ -444,19 +448,22 @@ def _bounded_tick_attempt(read, stream, projection_paused: bool, expected_decisi
     if not (_index_dir(read.repo) / "ready.json").exists():
         return None
     checkpoint = dict(stream["_pause_checkpoint"])
-    paused = _pause_with_transition(read.log, checkpoint, tools["newer_pause"])
-    if paused is None:
-        return None
-    if paused != projection_paused:
-        return None
-    checkpoint["paused"] = paused
-    stream["_pause_checkpoint"] = checkpoint
-    bounded = tools["begin_locked"](read.log, stream, {"audit": stream.get("_audit_locator")})
-    if bounded == "done":
-        kind = "done"
-    elif expected_decision == bounded and bounded in {"reserve", "unreserved"}:
-        kind = "reserve"
-    else:
+    try:
+        paused = _pause_with_transition(read.log, checkpoint, tools["newer_pause"])
+        if paused is None:
+            return None
+        if paused != projection_paused:
+            return None
+        checkpoint["paused"] = paused
+        stream["_pause_checkpoint"] = checkpoint
+        bounded = tools["begin_locked"](read.log, stream, {"audit": stream.get("_audit_locator")})
+        if bounded == "done":
+            kind = "done"
+        elif expected_decision == bounded and bounded in {"reserve", "unreserved"}:
+            kind = "reserve"
+        else:
+            return None
+    except ValueError:
         return None
     pending, done = tools["tick_paths"](read.repo, stream["fingerprint"])
     return {
