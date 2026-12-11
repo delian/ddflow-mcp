@@ -34,8 +34,10 @@ def test_an_unterminated_shard_is_counted_skipped(tmp_path):
     shard = log.shards()[0]
     with shard.open("ab") as fh:
         fh.write(b'{"torn":')
-    log.read_verified()
+    _events, marks, _digests = log.read_verified()
     assert log.skipped_lines >= 1
+    # the consumed prefix stops before the torn fragment, so a revalidation never covers it
+    assert marks[0][1] < shard.stat().st_size
 
 
 def test_concurrent_verified_reads_each_get_their_own_marks(tmp_path):
@@ -50,3 +52,13 @@ def test_concurrent_verified_reads_each_get_their_own_marks(tmp_path):
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert out and all(len(events) == 3 and marks and digests for events, marks, digests in out)
+
+
+def test_encode_json_bounded_counts_encoded_bytes_and_refuses_over_budget():
+    from ddflow.adapters import fs
+
+    value = {"k": 'quote " \N{ROCKET}'}
+    full = fs.encode_json_bounded(value, limit=1000, sort_keys=True)
+    assert full is not None and full.isascii() and len(full.encode()) <= 1000
+    assert fs.encode_json_bounded(value, limit=len(full) - 1) is None
+    assert fs.encode_json_bounded(value, limit=len(full)) == full
