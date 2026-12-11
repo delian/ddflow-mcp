@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ._docs import declare, knob
+from ._docs import declare, int_at_least, knob
 
 
 @declare("merge")
@@ -47,6 +47,11 @@ class MergeConfig:
         doc="What the standalone run of `[merge].when_main_red = promiscuous` does with another known red, one already red on the target with the same failure text, that a bug-fix item's change reaches (Bb5f5792407: a fix for a red ratchet could not land while another red covered the file it edits, so reds blocked each other). 'tolerate' (default): for an item that fixes a bug the failing set after the change must be a subset of the known reds: the tests it declares as targets (its own test files and the test files its `globs` name) must pass, a failure that is not a known red with the same text holds, and a known red outside those targets is named and does not hold. 'hold': every known red the change reaches holds, as for any other item. Strictest first: hold, tolerate. An agent's edit of this knob is a `config.set`, which needs a person's approval.",
         choices=("hold", "tolerate"),
         strictest=("hold", "a known red a fix reaches holds it, declared target or not"),
+    )
+    red_reconfirm_tries: int = knob(
+        1,
+        doc="How many times `ddflow merge` re-runs a failed post-merge check on the commit it failed at before that failure keeps a merge out (MR-red-confirm-before-enforce; Bb5f5792407 catch-22). Counted per failing commit from the recorded re-runs (`ci.result` of scope reconfirm), never by the clock: at most this many re-runs that reach a verdict (exactly one with the default, even when merges race: each claims its attempt atomically under the events lock) and, apart from them, at most this many that could not happen. The re-run is the same check on exactly that commit, detached from the moved target; if it passes the red is not reproduced, ends, and the merge goes on with the pass recorded; if it fails the red is confirmed and blocks as before; a run that could not happen counts as a try and clears nothing. Only a red resting on a failed local post-merge check is re-run (not a whole-suite record, not a remote workflow). 0 turns re-running off. At least 0. Setting it to 0 is the strict side; an agent's edit of this knob is a `config.set`, which needs a person's approval.",
+        check=int_at_least(0),
     )
     when_main_red: str = knob(
         "promiscuous",

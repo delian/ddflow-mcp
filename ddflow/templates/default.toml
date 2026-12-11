@@ -683,6 +683,7 @@ fresh_gates = ["ci", "unit_tests"]
 stale_pins = "warn"
 tree_guards = "warn"
 fix_known_red = "tolerate"
+red_reconfirm_tries = 1
 when_main_red = "promiscuous"
 
 [merge_queue]
