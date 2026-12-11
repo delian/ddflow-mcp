@@ -66,6 +66,14 @@ def _defined_anywhere(text: str, name: str) -> bool:
     )
 
 
+_EMPHASIZED = re.compile(r"\*{1,3}\w[\w./-]*\.py")
+
+
+def _emphasized_name(text: str) -> bool:
+    """A file name with markdown emphasis stars glued on (`**d1.py`), not a wildcard path."""
+    return _EMPHASIZED.fullmatch(text) is not None
+
+
 def probe_problem(roots: list[Path], probe: str) -> str:
     """Why a triage probe names a test that does not exist, or "" (bug Bb049f0ae06).
 
@@ -84,7 +92,9 @@ def probe_problem(roots: list[Path], probe: str) -> str:
     # Bd27fc725c4: mask whole node ids (parameters may contain wildcards), but detect
     # globs before _PY_PATH strips a concrete suffix following the wildcard.
     prose = _RUN_ARG.sub(" ", _NODE.sub(" ", probe))
-    if glob := _PY_GLOB.search(prose):
+    if glob := next(
+        (g for g in _PY_GLOB.finditer(prose) if not _emphasized_name(g.group(0))), None
+    ):
         return f"probe names {glob.group(0)!r}, but a glob is not a test reference"
     prose = _PY_PATH.sub(" ", prose)  # a file's own name is not a test name
     bare = set(_BARE_TEST.findall(prose))
