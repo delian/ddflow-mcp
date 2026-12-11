@@ -9,16 +9,22 @@ clears nor confirms: it is reported as `unavailable`, never as a confirmation, a
 its own bound of the same size, so a host too loaded to run the check does not spend the real
 tries. A red of whole-suite evidence, or a remote one, is not re-run here.
 
+Budget: at most `limit` conclusive re-runs and `limit` that could not happen per failing commit,
+so at most `2*limit - 1` runs in a row; and, whatever the concurrency, at most `2*limit`
+attempts in all: an attempt first appends a reservation (`ci.result`, stage `reconfirm`, status
+`reserved`, with a nonce), re-reads the log, and runs only when its reservation ranks inside the
+cap among that commit's reservations in log order. Two merges racing on one red therefore cannot
+exceed the cap; the loser reports `skipped`.
+
 Ports and layers: an api-layer orchestrator. It reuses the existing ports and adds none: the
 check runs through `api.ci.recheck_after_merge` (the same `services.ci` runner the post-merge
 check uses), git ancestry through `infra.worktree`, the state through `services.mainwatch`,
-and every record is a `ci.result` appended to the event log. The re-runs are counted from the
-log, so two merges racing on one red may each run it once more: the bound is per recorded
-re-run, not a lock (a run is cheap next to the whole-suite proof it can spare).
+and every record is a `ci.result` appended to the event log.
 """
 
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -55,9 +61,42 @@ def _tries(st: Any, sha: str) -> tuple[int, int]:
     return len(mine) - could_not, could_not
 
 
+RESERVE_STAGE = "reconfirm"
+
+
+def _reserved(repo: Path, agent: str, sha: str, cap: int) -> bool:
+    """Append a reservation for one more attempt on ``sha`` and say whether it ranks inside
+    ``cap`` among the reservations of that commit, in log order (see the module's Budget)."""
+    log, _cfg, _st = _load(repo, agent)
+    nonce = uuid.uuid4().hex
+    log.append(
+        "ci.result",
+        "ci",
+        {
+            "stage": RESERVE_STAGE,
+            "status": "reserved",
+            "ok": False,
+            "sha": sha,
+            "scope": RECONFIRM_SCOPE + "-reserve",
+            "checks": [{"id": nonce, "ok": False, "detail": "a re-run is about to start"}],
+        },
+    )
+    held = [
+        r
+        for r in _load(repo, agent)[2].ci_results
+        if r.get("stage") == RESERVE_STAGE and r.get("sha") == sha
+    ]
+    mine = next(
+        (i for i, r in enumerate(held) if any(c.get("id") == nonce for c in r.get("checks") or ())),
+        len(held),
+    )
+    return mine < cap
+
+
 def reconfirm(repo: Path, *, branch: str = "", agent: str = "", item: str = "") -> dict[str, Any]:
     """Re-run the failed check of a check-evidence red; ``{}`` when nothing is owed, else
-    ``{"status": cleared | confirmed | unavailable | skipped, "sha", "tries", "why"}``. Never raises."""
+    ``{"status": cleared | confirmed | unavailable | skipped, "sha", "tries" (conclusive
+    re-runs), "could_not" (those that could not happen), "why"}``. Never raises."""
     _log, cfg, st = _load(repo, agent)
     limit = int(cfg.merge.red_reconfirm_tries)
     if limit <= 0 or cfg.ci.on_merge == "off":
@@ -85,7 +124,10 @@ def reconfirm(repo: Path, *, branch: str = "", agent: str = "", item: str = "") 
             f"the check could not be re-run at {sha[:12]} {could_not} time(s) "
             "(tool missing, timeout or host busy): the red stands unverified; run "
             "`ddflow ci run` on it or raise [merge].red_reconfirm_tries",
+            could_not,
         )  # fmt: skip
+    if not _reserved(repo, agent, sha, 2 * limit):
+        return _said(SKIPPED, sha, tries, f"another merge is already re-running {sha[:12]}")
     ran = recheck_after_merge(repo, sha=sha, item=item, agent=agent)
     if not ran:
         return _said(SKIPPED, sha, tries, "no post-merge check to re-run")
@@ -102,9 +144,10 @@ def reconfirm(repo: Path, *, branch: str = "", agent: str = "", item: str = "") 
             sha,
             tries,
             f"re-run at {sha[:12]} could not run{why}; the red stands unverified",
+            could_not + 1,
         )
     return _said(CONFIRMED, sha, tries + 1, f"re-run at {sha[:12]} {status}{why}")
 
 
-def _said(status: str, sha: str, tries: int, why: str) -> dict[str, Any]:
-    return {"status": status, "sha": sha, "tries": tries, "why": why}
+def _said(status: str, sha: str, tries: int, why: str, could_not: int = 0) -> dict[str, Any]:
+    return {"status": status, "sha": sha, "tries": tries, "could_not": could_not, "why": why}

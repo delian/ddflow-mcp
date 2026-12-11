@@ -106,7 +106,8 @@ the red ends, the merge line reads "red not reproduced", and the normal rules ap
 failure confirms the red and it blocks as before; a run that could not happen (tool missing,
 timeout, host busy) clears nothing and is reported as `unavailable`, never as a confirmation. It
 has its own bound of the same size, so it does not spend the real tries; once that is used the red
-stands, named unverified, with the command to run it by hand. `0` turns re-running off. It applies on any stack and
+stands, named unverified, with the command to run it by hand. Merges racing on one red cannot
+exceed twice the knob's attempts in all: each reserves its attempt in the log before it runs. `0` turns re-running off. It applies on any stack and
 for any agent, since it re-runs the project's own post-merge command.
 
 The merge is also held when a test of the change fails, when a changed code file has no covering

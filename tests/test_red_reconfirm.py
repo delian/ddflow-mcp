@@ -18,6 +18,7 @@ from helpers import state as _state
 from ddflow.api import ci as CA
 from ddflow.api import main_reconfirm as RC
 from ddflow.config import Config
+from ddflow.infra.log import EventLog
 from ddflow.services import ci as CI
 from ddflow.services import mainwatch as MW
 
@@ -123,6 +124,23 @@ def test_a_run_that_could_not_happen_clears_nothing_and_is_not_a_confirmation(
     monkeypatch.setattr(CI, "run", stub.run)
     run_cli(repo, "config", "merge.red_reconfirm_tries", "2")
     assert RC.reconfirm(repo, branch="main")["status"] == RC.CLEARED
+
+
+def test_racing_merges_cannot_exceed_the_attempt_cap(red) -> None:
+    repo, failed_at, stub = red
+    # a rival merge has already reserved both attempts the cap (2 * tries) allows
+    for _ in range(2):
+        EventLog(repo).append(
+            "ci.result",
+            "ci",
+            {
+                "stage": "reconfirm", "status": "reserved", "ok": False, "sha": failed_at,
+                "scope": "reconfirm-reserve", "checks": [{"id": "rival", "ok": False}],
+            },
+        )  # fmt: skip
+    got = RC.reconfirm(repo, branch="main")
+    assert got["status"] == RC.SKIPPED and "already re-running" in got["why"]
+    assert stub.calls == [] and _is_red(repo)
 
 
 def test_a_switched_off_post_merge_check_is_not_re_run(red) -> None:
