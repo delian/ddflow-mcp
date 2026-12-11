@@ -141,11 +141,19 @@ def reconfirm(repo: Path, *, branch: str = "", agent: str = "", item: str = "") 
     status = (ran or {}).get("status")
     scope = "reconfirm-unavailable" if (not ran or status == "unavailable") else "reconfirm-done"
     _record(log, sha, _RELEASED, nonce, scope)
+    return _verdict(ran, state.checks, sha, bound, could_not)
+
+
+def _verdict(
+    ran: dict[str, Any], checks: Any, sha: str, bound: int, could_not: int
+) -> dict[str, Any]:
+    """What one finished re-run (``ran``: `recheck_after_merge`'s answer) says."""
     if not ran:
         return _said(SKIPPED, sha, bound, "no post-merge check to re-run", could_not)
+    status = ran.get("status")
     why = f": {ran['why']}" if ran.get("why") else ""
     if status == "passed":
-        names = ", ".join(state.checks) or "the check"
+        names = ", ".join(checks) or "the check"
         return _said(
             CLEARED, sha, bound + 1, f"red not reproduced: {names} passed on re-run at {sha[:12]}",
             could_not,
