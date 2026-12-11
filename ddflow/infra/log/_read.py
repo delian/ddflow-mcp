@@ -461,6 +461,7 @@ class _ReadMixin:
         stamps = self._verified_stamps
         marks: list[list] = [[name, size, high] for name, (size, _digest, high) in stamps.items()]
         return events, marks, {name: value[1] for name, value in stamps.items()}
+
     def read_signature(self) -> tuple | None:
         """The live shards' stat signature for request-scoped read validation (no file read)."""
         return _signature(self.shards())
