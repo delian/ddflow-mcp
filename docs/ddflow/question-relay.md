@@ -28,7 +28,9 @@ merge and complete.
 
 - **Learn of it at once:** run `ddflow wait --asks mine --max-s 3600` in the background. It exits when
   a lane this session started has a new question or approval, and prints the next command for each. It
-  also reports a question answered after its lane ended. Run it again with the `--token` it printed.
+  also reports, for a question or approval it had already told you was open, that it was answered
+  after its lane ended or expired unanswered. Asks that were already answered or expired when the
+  watch began are history and never wake it (B22ab9de6d8). Run it again with the `--token` it printed.
   `--asks all` covers every agent. There is no daemon. The next ddflow hook still carries the notice
   as before, for a session that is not watching.
 - **Put it to the operator:** `ddflow approvals ask ID` prints the question for the harness's own
@@ -49,8 +51,8 @@ reads the answer with its wait. For a lane that has ended they print
 
 A question stays open for `[agent].ask_ttl_s` (a day by default), then expires. A running lane is
 told so by its wait and asks again or parks; a question whose lane has stopped is reported by `wait --asks` as
-expired (once per token; a fresh watch lists it again), so the control session takes it up with the
-operator. It stays listed until its item is finished.
+expired to a watch that had reported it open (once per token; a fresh watch does not list it), so the
+control session takes it up with the operator.
 No setting was added. Length and the number of open questions per agent follow
 `[lease].inbox_max_chars` and `[lease].inbox_max_pending`.
 

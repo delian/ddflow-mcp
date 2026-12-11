@@ -38,6 +38,7 @@ from ..services.spawn import resume as RSM
 from ..services.spawn import run as R
 from ..services.spawn import stop as ST
 from ..services.swarm import lanehooks as LH
+from . import spawn_settle as SET
 from ._base import _load
 from .briefing import agent_brief
 from .jobs import job_detach
@@ -485,8 +486,16 @@ def _listing(repo: Path, cap: int) -> O.Outcome:
         }
         for e in every[: max(0, cap)]
     ]  # fmt: skip
+    for r in rows:
+        if r["state"] == "gone":
+            r["next"] = f"ddflow spawn stop {r['id']}"  # the recovery call, structured
     more = len(every) - len(rows)
     lines = [f"{r['id']}: {r['state']} (item {r['item']}, template {r['template']})" for r in rows]
+    lines += [
+        f"  {r['id']} is unsettled: `ddflow spawn stop {r['id']}` settles it"
+        for r in rows
+        if r["state"] == "gone"
+    ]
     if more > 0:
         lines.append(f"+{more} older lane(s)")
     text = "\n".join(lines) or "no spawned lanes"
@@ -521,6 +530,12 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     ]
     if e.detail:
         lines.append(f"  {e.detail}")
+    if state == "gone":
+        data["next"] = f"ddflow spawn stop {e.lane}"
+        lines.append(
+            f"  unsettled: supervisor gone without an end record; settle it with `{data['next']}` "
+            f"(refused while the agent pid still runs), then `ddflow spawn resume {e.lane}`"
+        )
     lines += [f"  event {r.get('event')}: {r.get('fields')}" for r in events[-5:]]
     return O.ok("spawn.status", text="\n".join(lines), lane=data)
 
@@ -536,12 +551,15 @@ def stop(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     v = ST.judge(
         lane, e, supervisor_alive=e is not None and REG.supervisor_alive(e), known=known,
         starting=e is not None and REG.live(e, CLOCK.wall()),
+        agent_alive=SET.agent_alive(e),
     )  # fmt: skip
     if not v.ok:
         why = f"{v.code}: {v.reason} -- next: {v.next}"
         return O.refused(
             "spawn.stop", why, lane={}, text=f"spawn stop refused, nothing signalled:\n  {why}"
         )
+    if v.settle:
+        return SET.settle(repo, e, agent)  # type: ignore[arg-type]  # settle implies an entry
     pid = v.pid
     if v.queued:  # still starting: the marker is read once its handler is in place
         if not REG.request_stop(repo, lane):

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.end_append_attempts"
+new = "5"
+why = "Most tries of the lane.ended append under a busy event-log lock (B9026090c5d)."
+impact = "additive"
