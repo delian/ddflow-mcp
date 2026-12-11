@@ -120,16 +120,33 @@ def test_an_answer_nobody_is_left_to_read_names_who_resumes_the_lane(project):
     assert _watch(project, token=token).data["ready"] == [], "the lane read it"
 
 
-def test_a_stopped_lanes_approval_that_expires_is_reported_too(project, monkeypatch):
+def test_a_stopped_lanes_approval_that_expires_is_reported_to_a_watch_that_knew_it(
+    project, monkeypatch
+):
     from ddflow.api.lifecycle import wait_asks as WA
     from ddflow.services.ask import engine as E
 
     _lane(project, "lane-a", "lead")
     asked = E.request(EventLog(project, "lane-a"), Config(), subject="ONE", content="x", text="?")
+    token = _watch(project).data["wake"]["token"]
     later = WA.CLOCK.wall() + Config().agent.ask_ttl_s + 60
     monkeypatch.setattr(WA.CLOCK, "wall", lambda: later)
-    (row,) = _watch(project).data["asks"]
+    (row,) = _watch(project, token=token).data["asks"]
     assert (row["id"], row["kind"]) == (asked.id, "expired")
+
+
+def test_a_fresh_watch_ignores_old_expired_and_answered_asks(project, monkeypatch):
+    """B22ab9de6d8: only an unanswered, unexpired ask wakes a watch that never heard of it."""
+    from ddflow.api.lifecycle import wait_asks as WA
+    from ddflow.services.ask import engine as E
+
+    _lane(project, "lane-a", "lead")
+    E.request(EventLog(project, "lane-a"), Config(), subject="ONE", content="x", text="?")
+    answered = _ask(project, "lane-a", text="Old question?")
+    AA.approvals_answer(project, answered, text="yes")
+    later = WA.CLOCK.wall() + Config().agent.ask_ttl_s + 60
+    monkeypatch.setattr(WA.CLOCK, "wall", lambda: later)
+    assert _watch(project).data["ready"] == [], "an expired approval and an answered question"
 
 
 def test_an_approval_is_watched_like_a_question(project):
@@ -171,9 +188,8 @@ def test_a_stopped_lanes_question_that_expires_is_reported_not_dropped(project, 
     monkeypatch.setattr(WA.CLOCK, "wall", lambda: later)
     (row,) = _watch(project, token=token).data["asks"]
     assert (row["id"], row["kind"]) == (q, "expired") and "ask the operator" in row["next"]
-    assert _watch(project).data["ready"] == [q], "a fresh watch, started late, still sees it"
     much_later = later + 10 * Config().agent.ask_ttl_s
     monkeypatch.setattr(WA.CLOCK, "wall", lambda: much_later)
-    assert _watch(project).data["ready"] == [q], "no clock retires an undecided question"
+    assert _watch(project, token=token).data["ready"] == [q], "no clock retires it for that watch"
     EventLog(project, "lead").append("item.abandoned", "ONE", {"reason": "dropped"})
-    assert _watch(project).data["ready"] == [], "its item is finished: nobody needs it"
+    assert _watch(project, token=token).data["ready"] == [], "its item is finished"
