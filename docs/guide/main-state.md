@@ -97,6 +97,16 @@ is not a known red with the same failure text holds, and any other known red is 
 and does not hold, even where the change reaches it. A fix for a red ratchet therefore lands while
 other reds are open; a change that adds a failure is still held. `hold` restores the rule above.
 
+**A red is re-run before it blocks** (MR-red-confirm-before-enforce, `[merge].red_reconfirm_tries = 1`).
+When main is red only because a post-merge check failed (not a whole-suite record, not a remote
+workflow), `merge` first re-runs that check on exactly the commit it failed at, detached from the
+moved target, at most the knob's number of times per failing commit (a count of recorded re-runs,
+never the clock). A pass is recorded as a `ci.result` of scope `reconfirm` newer than the failure:
+the red ends, the merge line reads "red not reproduced", and the normal rules apply. A repeat
+failure confirms the red and it blocks as before; a run that could not happen (tool missing,
+timeout) clears nothing and counts as a try. `0` turns re-running off. It applies on any stack and
+for any agent, since it re-runs the project's own post-merge command.
+
 The merge is also held when a test of the change fails, when a changed code file has no covering
 test, when the command is unset or does not run pytest, and when a run is unavailable, times out, is
 partial or no test passed. A change of documents only (`[gates].doc_globs`; a `.py` file is never a
