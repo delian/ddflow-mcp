@@ -90,3 +90,7 @@ An agent cannot answer, whatever its identity. Question and answer are data: one
 fenced when another agent reads them. An answer that claims the chat channel is handed over only
 while the transcript still proves it. The limits are those of
 [approvals](approvals.md#limits-stated-plainly).
+
+## A lane reads the control session's record with a private HOME
+
+A lane runs with a private HOME, so `~` in a transcript root (a harness descriptor's `[transcripts].root`, `[approvals].transcript_dirs`, Kilo's store) means the operator's home first, then the reader's own: the launcher sets `DDFLOW_OPERATOR_HOME` and `wait` re-verifies the control session's record there (B5b0136c1df). With neither the variable nor `HOME` set, the platform port's account home is used; when no home can be told, a `~` root is skipped. A lane started before this change lacks the variable and must be restarted. Native Windows is unsupported (`ddflow/adapters/platform.py`).
