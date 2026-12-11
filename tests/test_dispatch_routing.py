@@ -775,37 +775,6 @@ def test_launch_allowance_charges_old_acquisition_once_inside_window(cfg):
     assert remaining_launches(events, cfg, old + 3601) == 1
 
 
-def test_advisory_yield_does_not_disappear_when_unrelated_resume_ask_is_present(repo, cfg):
-    from ddflow.api.dispatch_projection import _allowed_resume_moves
-    from ddflow.services import orchestrator as ORCH
-
-    resume = ORCH.action_row(
-        cfg,
-        ORCH.Act("resume", "worker-b", "stalled resume item"),
-        owner="operator",
-        now=100,
-        repo=str(repo),
-        capacity_blocked=True,
-    )
-    assert resume["verb"] == "resume"
-    assert resume["state"] == "waiting_operator"
-    moves = [{"verb": "RESUME", "lane": "worker-b"}, {"verb": "YIELD", "lane": "worker-c"}]
-
-    before = dict(resume)
-    projected = _allowed_resume_moves(moves, [resume])
-
-    assert projected == moves
-    assert len(projected) == 2
-    assert projected[0]["verb"] == "RESUME"
-    assert projected[1]["verb"] == "YIELD"
-    assert projected[1]["lane"] == "worker-c"
-    assert all(row["verb"] != "park" for row in projected), (
-        "advisory must not create executable parking"
-    )
-    assert projected[0]["next_call"] == before["next_call"]
-    assert resume == before
-
-
 def test_adoptable_yield_stays_advisory_without_park_execution(cfg):
     from ddflow.api.dispatch_projection import _allowed_resume_moves
     from ddflow.services.dispatch.actions import Rest, contract

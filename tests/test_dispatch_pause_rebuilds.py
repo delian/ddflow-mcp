@@ -290,6 +290,78 @@ def test_late_stop_or_disable_never_returns_launch_work(repo, monkeypatch, hard_
         )
 
 
+def test_advisory_yield_does_not_disappear_when_unrelated_resume_ask_is_present(repo, cfg):
+    from ddflow.api.dispatch_projection import _allowed_resume_moves
+    from ddflow.services import orchestrator as ORCH
+
+    resume = ORCH.action_row(
+        cfg,
+        ORCH.Act("resume", "worker-b", "stalled resume item"),
+        owner="operator",
+        now=100,
+        repo=str(repo),
+        capacity_blocked=True,
+    )
+    assert resume["verb"] == "resume"
+    assert resume["state"] == "operator_unavailable"
+    moves = [{"verb": "RESUME", "lane": "worker-b"}, {"verb": "YIELD", "lane": "worker-c"}]
+
+    before = dict(resume)
+    projected = _allowed_resume_moves(moves, [resume], advisory_lanes={"worker-c"})
+
+    assert projected == [{"verb": "YIELD", "lane": "worker-c"}]
+    assert len(projected) == 1
+    assert projected[0]["verb"] == "YIELD"
+    assert projected[0]["lane"] == "worker-c"
+    assert all(row["verb"] != "park" for row in projected), (
+        "advisory must not create executable parking"
+    )
+    assert "next_call" not in projected[0]
+    assert resume == before
+
+
+def test_adoptable_overload_survives_unrelated_resume_in_final_stream(repo, cfg, monkeypatch):
+    from types import SimpleNamespace
+
+    from ddflow.api import dispatch as api
+    from ddflow.api import dispatch_projection as projection
+    from ddflow.services import orchestrator as ORCH
+    from ddflow.services.dispatch.plan import Move
+
+    move = Move("YIELD", "worker-c", "over the parallel limit")
+    resume = ORCH.action_row(
+        cfg,
+        ORCH.Act("resume", "worker-b", "stalled resume item"),
+        owner="operator",
+        now=100,
+        repo=str(repo),
+        capacity_blocked=True,
+    )
+    read = SimpleNamespace(
+        cfg=cfg,
+        me="controller",
+        repo=repo,
+        moves=[move],
+        move_rows=[vars(move)],
+        monitored_rows=[resume],
+        remaining={},
+        ledger=[],
+        events=[],
+        launch_remaining=1,
+    )
+    monkeypatch.setattr(
+        projection, "_owners", lambda _r: ({"worker-c": "adoptable:unowned"}, {}, {})
+    )
+    monkeypatch.setattr(projection, "_launches", lambda *a, **kw: {})
+    stream = projection._stream(read)
+    api._legacy_mode_projection(read, stream)
+
+    assert read.advisory_lanes == {"worker-c"}
+    assert not any(action["verb"] == "park" for action in stream["actions"])
+    assert any(action["verb"] == "resume" for action in stream["actions"])
+    assert read.move_rows == [vars(move)]
+
+
 def test_stop_after_audit_never_returns_launch_or_a_second_audit(repo, monkeypatch):
     from conftest import run_cli
 

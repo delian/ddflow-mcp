@@ -132,7 +132,10 @@ The fallback preserves the exact CLI/MCP call and question for a person but neve
 original `agent_action` delegation.
 At positive budgets all explicit adoption questions remain; the cap never starves a later person's
 exact `ddflow lanes adopt` route. Automatic wait rows are admitted only in remaining automatic
-capacity, with real over-cap rows counted by `actions_omitted`. A pending approval never hides: `act.approve-relay=off` keeps a non-executing `mode=off` row with its exact identity and read-only route. Explicit `off` suppresses other defaulted work, not the operator's waiting evidence. Other controllers' lanes are listed only
+capacity, with real over-cap rows counted by `actions_omitted`. Adoptable lanes' YIELD/NUDGE
+observations remain non-executing legacy advice even when an unrelated person-only resume is visible;
+they do not create wait/park actions or consume the cap that bounds admitted work and waits. A pending
+approval never hides: `act.approve-relay=off` keeps a non-executing `mode=off` row with its exact identity and read-only route. Explicit `off` suppresses other defaulted work, not the operator's waiting evidence. Other controllers' lanes are listed only
 under `peers`, never steered or counted as free capacity. The retained legacy `moves` projection
 mirrors the final actions: `resume=off`, a required person-only resume/adoption, or a blocked owner
 has no executable legacy RESUME row or rendered instruction. Allowed auto recover/refill/resume and

@@ -215,6 +215,17 @@ def _stream(read: Any, *, brief_text=None) -> dict[str, Any]:
             if item and lane not in lane_facts
         }
     )
+    read.advisory_lanes = {
+        lane
+        for lane in moved
+        if ACT._adoptable(
+            owner := owners.get(lane)
+            or ACT._lane_facts(lane_facts, lane).get("owner")
+            or ACT._lane_facts(lane_facts, lane).get("controller")
+            or ""
+        )
+        and not ACT._self_control(read.me, owner, lane)
+    }
     return ACT.contract(
         read.cfg,
         [*read.monitored_rows, *_verification_rows(read)],
@@ -300,10 +311,10 @@ def _bounded_result_view(read, stream):
     }
 
 
-def _allowed_resume_moves(move_rows, actions, action_modes=None):
-    """Project legacy steering only from the actions admitted by mode, off and the cap."""
+def _allowed_resume_moves(move_rows, actions, action_modes=None, advisory_lanes=None):
+    """Project admitted legacy steering, retaining adoptable-lane advisory-only hints."""
     # A legacy NUDGE follows an automatic wait. An exact ask/auto park row also supplies
-    # admitted work; the separate advisory-only YIELD case is handled in keep below.
+    # admitted work; adoptable NUDGE/YIELD advice is handled separately in keep below.
     admitted = {
         (row.get("lane"), row.get("item"), row.get("verb"))
         for row in actions
@@ -344,6 +355,10 @@ def _allowed_resume_moves(move_rows, actions, action_modes=None):
             ):
                 # The generic non-admitted-work fallback wait is advisory, not a
                 # lane-closing automatic action that should erase adoptable hints.
+                return True
+            if move.get("lane") in (advisory_lanes or ()):
+                # Adoptable-lane observations stay advisory without creating a
+                # corresponding executable wait/park action. Matching/off checks ran first.
                 return True
             if move_kind == "YIELD":
                 return any(

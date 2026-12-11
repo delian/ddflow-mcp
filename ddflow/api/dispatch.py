@@ -423,6 +423,7 @@ class _Read:
     reserved: int = 0
     live: dict[str, Any] | None = None
     monitor_dirty: bool = False
+    advisory_lanes: set[str] | None = None
 
 
 def dispatch(
@@ -692,7 +693,9 @@ def _legacy_mode_projection(read: _Read, stream: dict[str, Any]) -> None:
     if getattr(_allowed_resume_moves, "__code__", None) and getattr(
         _allowed_resume_moves.__code__, "co_argcount", 0
     ) >= len(("move_rows", "actions", "action_modes")):
-        read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"], modes)
+        read.move_rows = _allowed_resume_moves(
+            read.move_rows, stream["actions"], modes, getattr(read, "advisory_lanes", ()) or ()
+        )
     else:
         read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"])
 
