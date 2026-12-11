@@ -803,7 +803,15 @@ def test_adoptable_yield_stays_advisory_without_park_execution(cfg):
     assert (
         _allowed_resume_moves(
             [vars(move), vars(nudge)],
-            [{"verb": "wait", "mode": "off"}, {"verb": "park", "mode": "off"}],
+            [
+                {"verb": "wait", "mode": "off", "lane": nudge.lane},
+                {"verb": "park", "mode": "off", "lane": move.lane},
+            ],
         )
         == []
     )
+    for non_off_mode in ("auto", "ask"):
+        allowed = _allowed_resume_moves(
+            [vars(move)], [{"verb": "park", "mode": non_off_mode, "lane": move.lane}]
+        )
+        assert allowed == [vars(move)], non_off_mode
