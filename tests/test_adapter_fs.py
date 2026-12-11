@@ -387,7 +387,9 @@ def test_whole_file_read_is_complete_or_nothing_at_the_slack_ceiling(tmp_path, m
     f.write_bytes(b"x" * 50)
     monkeypatch.setattr("ddflow.adapters.fsio_beneath._UNSIZED_READ_CEILING", 0)
     assert F.read_regular_file_nofollow(f) == b"x" * 50  # exactly st_size: EOF reached, complete
-    real_read = __import__("os").read
+    from ddflow.adapters import fsio_beneath as FB
+
+    real_read = FB.os.read
     grown = {"done": False}
 
     def read_then_grow(fd, n):
@@ -400,3 +402,19 @@ def test_whole_file_read_is_complete_or_nothing_at_the_slack_ceiling(tmp_path, m
 
     monkeypatch.setattr("ddflow.adapters.fsio_beneath.os.read", read_then_grow)
     assert F.read_regular_file_nofollow(f) is None  # more bytes than the budget: not a whole read
+
+
+def test_whole_file_read_shrunk_while_read_is_no_match(tmp_path, monkeypatch):
+    from ddflow.adapters import fsio_beneath as FB
+
+    f = tmp_path / "f"
+    f.write_bytes(b"x" * 100)
+    real_read = FB.os.read
+
+    def truncate_first(fd, n):
+        FB.os.truncate(fd, 40)  # the file is rewritten shorter after it was sized
+        monkeypatch.setattr(FB.os, "read", real_read)
+        return real_read(fd, n)
+
+    monkeypatch.setattr(FB.os, "read", truncate_first)
+    assert F.read_regular_file_nofollow(f) is None

@@ -11,27 +11,35 @@ from .. import fsio
 from ._memo import _READ_MEMO
 from ._parse import _Delta
 
-#: `read_all` hands its stamps to a verified read of the SAME log on the same thread: a
-#: thread-local keyed by the log's directory, so neither another thread nor another log in the
-#: process can reset or overwrite them.
+#: `read_all` hands its stamps to a verified read on the same thread through this single slot
+#: (the log directory they belong to, and the stamps): one slot is overwritten by the next read,
+#: so nothing accumulates, and `read_verified` resets it before its own `read_all`, so no other
+#: thread's or log's read can stand in for it.
 _HANDOFF = threading.local()
 
-#: One lock per log directory serializes verified reads of one log, whose `skipped_lines` and
-#: snapshot bookkeeping live on the shared object; verified reads of different logs run freely.
-_LOCKS: dict[Path, threading.RLock] = {}
+#: Guards creating a log object's verified-read lock.
 _LOCKS_GUARD = threading.Lock()
 
 
 def _lock_for(log) -> threading.RLock:
+    """The lock of this log object: its `skipped_lines` and snapshot bookkeeping are the shared
+    state it serializes, so it lives and dies with the object."""
     with _LOCKS_GUARD:
-        return _LOCKS.setdefault(Path(log.dir), threading.RLock())
+        lock = log.__dict__.get("_verified_lock")
+        if lock is None:
+            lock = log.__dict__["_verified_lock"] = threading.RLock()
+        return lock
 
 
 def hand_over(log, stamps: dict[str, tuple[int, str, int]]) -> None:
     """Record the stamps of the read this thread just finished (called by `read_all`)."""
-    if not hasattr(_HANDOFF, "by_log"):
-        _HANDOFF.by_log = {}
-    _HANDOFF.by_log[Path(log.dir)] = stamps
+    _HANDOFF.slot = (Path(log.dir), stamps)
+
+
+def _take(log) -> dict[str, tuple[int, str, int]]:
+    slot = getattr(_HANDOFF, "slot", None)
+    _HANDOFF.slot = None
+    return slot[1] if slot is not None and slot[0] == Path(log.dir) else {}
 
 
 def _verified_stamps(deltas: list[tuple[Path, _Delta]]) -> dict[str, tuple[int, str, int]]:
@@ -71,8 +79,7 @@ def read_verified(log, *, snapshot: bool = False) -> tuple[list[Event], list[lis
         log.skipped_lines = 0
         log._discard_disabled_snapshots()
         live = log.shards()
-        _HANDOFF.by_log = getattr(_HANDOFF, "by_log", {})
-        _HANDOFF.by_log[Path(log.dir)] = {}
+        _HANDOFF.slot = None
         memo = _READ_MEMO.get()
         if memo is not None:
             memo.pop((log.dir, snapshot), None)
@@ -81,6 +88,6 @@ def read_verified(log, *, snapshot: bool = False) -> tuple[list[Event], list[lis
         # Proof consumers must not mistake a complete JSON fragment for a committed
         # JSONL record. Only the final byte is read for every live shard, outside locks.
         log.skipped_lines += _unterminated_shards(log, live)
-        stamps = _HANDOFF.by_log.pop(Path(log.dir), {})
+        stamps = _take(log)
         marks: list[list] = [[name, size, high] for name, (size, _digest, high) in stamps.items()]
         return events, marks, {name: value[1] for name, value in stamps.items()}

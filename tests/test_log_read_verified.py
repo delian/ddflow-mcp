@@ -74,10 +74,18 @@ def test_encode_json_bounded_counts_encoded_bytes_and_refuses_over_budget():
 
 def test_another_logs_read_cannot_replace_this_logs_marks(tmp_path):
     a, b = _log(tmp_path / "a"), _log(tmp_path / "b")
-    b.append("task.added", "T9", {"title": "extra", "kind": "task"})
-    _a_events, a_marks, _ = a.read_verified()
+    for i in range(5):
+        b.append("task.added", f"X{i}", {"title": "extra" * 20, "kind": "task"})
     b.read_all()
-    a.read_all()
-    b.read_all()
-    again_events, again_marks, _ = a.read_verified()
-    assert again_marks == a_marks and len(again_events) == 3
+    events, marks, _digests = a.read_verified()
+    sizes = {p.name: p.stat().st_size for p in a.shards()}
+    assert len(events) == 3 and {m[0]: m[1] for m in marks} == sizes
+    assert sizes != {p.name: p.stat().st_size for p in b.shards()}
+
+
+def test_the_handover_slot_does_not_grow_with_plain_reads(tmp_path):
+    from ddflow.infra.log import _read_verified as RV
+
+    logs = [_log(tmp_path / f"l{i}") for i in range(5)]
+    [log.read_all() for log in logs]
+    assert isinstance(RV._HANDOFF.slot, tuple) and not hasattr(RV._HANDOFF, "by_log")
