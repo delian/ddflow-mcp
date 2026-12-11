@@ -445,3 +445,31 @@ def test_b92_zero_action_budget_preserves_a_live_exact_question(cfg):
 
     assert row["state"] == "waiting_operator" and row["approval"]["id"] == "Qexact"
     assert row["question"].startswith("Approve exactly this state?")
+
+
+def test_lane_resume_consumes_then_exhausts_the_advisor_resume_budget(log, cfg, repo, monkeypatch):
+    from test_dispatch_lifecycle import _steering_fixture
+
+    from ddflow.services import parking
+
+    _steering_fixture(repo, monkeypatch, "mine", "auto")
+    cfg.dispatch.resume_per_lane_h = 2
+    st = SimpleNamespace(parked={"PAUSED": {"state": "parked"}})
+    log.append("lane.parked", "PAUSED", {"holder": "controller"})
+
+    parking.resume(log, st, "PAUSED", by="controller")
+    assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall())["PAUSED"] == 1
+
+    cfg.dispatch.resume_per_lane_h = 1
+    log.append("lane.parked", "PAUSED", {"holder": "controller"})
+    parking.resume(log, st, "PAUSED", by="controller")
+    assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall())["PAUSED"] == 0
+
+    result = dispatch(repo, agent="controller", briefs=False)
+    action = next(a for a in result.data["actions"] if a["verb"] == "resume")
+    assert action["mode"] == "ask"
+    assert action["state"] == "waiting_operator"
+    assert action["attempt_budget"] == 0
+    assert action["blocker"]["kind"] == "resume_budget"
+    assert "ddflow lanes resume own-lane" in action["next_call"]["cli"]
+    assert result.data["moves"] == []

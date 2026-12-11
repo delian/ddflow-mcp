@@ -204,10 +204,10 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
     """Remaining item resumes from the actual pause/expiry-to-acquire event history.
 
     ``dispatch`` stays read-only: it never claims an item or invents an attempt. A real
-    re-claim after ``item.paused``, ``lease.expired``, or a preceding lease generation's
-    recorded TTL lapsing is already the durable attempt record. Only acquisitions inside
-    ``recovery.window_s`` spend this window's budget; a bare release of still-running
-    work also marks it awaitable, so repeated cycles exhaust predictably.
+    re-claim or explicit ``lane.resumed`` after ``item.paused``, ``lane.parked``, a preceding
+    lease's TTL lapsing or ``lease.expired`` is a durable attempt record inside
+    ``recovery.window_s``; a bare release of still-running work also marks it awaitable,
+    so repeated cycles exhaust predictably.
     """
     awaiting: set[str] = set()
     activity: dict[str, tuple[float, int, str]] = {}
@@ -218,7 +218,7 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
         when = _epoch(ev.ts, default=now)
         if ev.kind == "item.started":
             running.add(item)
-        if ev.kind in {"item.paused", "lease.expired"}:
+        if ev.kind in {"item.paused", "lane.parked", "lease.expired"}:
             awaiting.add(item)
         elif ev.kind == "lease.released" and item in running:
             awaiting.add(item)
@@ -238,6 +238,12 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
                 int(ev.data.get("ttl_s", cfg.lease.ttl_s)),
                 _holder_text(ev.data),
             )
+        elif ev.kind == "lane.resumed":
+            previous = activity.get(item)
+            lapsed = previous is not None and when - previous[0] > (previous[1] + cfg.lease.grace_s)
+            if (item in awaiting or lapsed) and now - cfg.recovery.window_s <= when <= now:
+                used[item] = used.get(item, 0) + 1
+            awaiting.discard(item)
         elif ev.kind in {"item.completed", "item.abandoned", "item.reworked"}:
             awaiting.discard(item)
             activity.pop(item, None)
