@@ -90,6 +90,13 @@ or modifies nor one that reaches the change: a changed, declared or directly or 
 test. An always-run guard and a pick by a shared string are named, but they do not reach the
 change, so such a guard red on main with the same failure no longer blocks every merge.
 
+**A fix does not wait for the other reds** (Bb5f5792407, `[merge].fix_known_red = tolerate`). For an
+item that fixes a bug, the standalone run compares failing sets: the tests it declares as targets
+(the test files it adds or modifies, and the test files its `globs` name) must pass, a failure that
+is not a known red with the same failure text holds, and any other known red is named as `tolerated`
+and does not hold, even where the change reaches it. A fix for a red ratchet therefore lands while
+other reds are open; a change that adds a failure is still held. `hold` restores the rule above.
+
 The merge is also held when a test of the change fails, when a changed code file has no covering
 test, when the command is unset or does not run pytest, and when a run is unavailable, times out, is
 partial or no test passed. A change of documents only (`[gates].doc_globs`; a `.py` file is never a
