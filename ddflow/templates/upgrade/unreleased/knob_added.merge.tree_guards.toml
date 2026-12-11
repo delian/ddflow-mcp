@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "merge.tree_guards"
+new = '"warn"'
+why = "A branch's ci judged an older main, so a whole-tree guard could be green on both sides and red on the merge."
+effect = "warn (default): merge runs the whole-tree checks on the tree that would land, unless the item's ci passed them on that tree, and says what failed; the branch lands as before. refuse: a failure the target does not show too, or a check that could not run, refuses the merge. off: not run."
+impact = "additive"

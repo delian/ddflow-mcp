@@ -144,6 +144,8 @@ covering_run_max = 20
 guard_budget_s = 1200
 guard_test_max_s = 1.0
 always_tests = ["tests/test_constants_ratchet.py", "tests/test_layering*.py", "tests/golden/**", "tests/test_uc_surf_setup_ops_transcript.py", "tests/test_uc_surf_loop_transcript.py", "tests/test_readme_*.py", "tests/test_mcp_tool_budget.py", "tests/test_mcp_parity.py"]
+tree_guards = ["auto"]
+tree_guards_command = "auto"
 
 [companions]
 probe_cache_ttl_s = 300
@@ -677,6 +679,7 @@ require_gates = "warn"
 stale_gate_evidence = "refuse"
 fresh_gates = ["ci", "unit_tests"]
 stale_pins = "warn"
+tree_guards = "warn"
 when_main_red = "promiscuous"
 
 [merge_queue]
@@ -861,7 +864,7 @@ anchor_interval_s = 900
 
 [quality]
 max_file_bytes = 30000
-default_toml_max_bytes = 42000
+default_toml_max_bytes = 46500
 
 [quota]
 stale_after_s = 900

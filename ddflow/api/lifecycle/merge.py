@@ -71,6 +71,7 @@ from .merge_target import (  # noqa: F401  (the names this module's callers and 
     _outside_globs,
     _what_to_land,
 )
+from .merge_tree_guards import _before_landing
 
 
 def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, agent: str):
@@ -313,7 +314,9 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     refreshed, branch_head = _refreshed_and_head(repo, cfg, wt, borrowed)
     # The commit above is the one that lands, so `promiscuous` runs it (and not whatever the
     # branch holds by the time the run ends) before any git action on the target.
-    proof, unproved = _proof_gate(repo, cfg, log, st, it, item, wt.base, branch_head, on_progress)
+    proof, unproved = _before_landing(
+        repo, cfg, log, st, it, item, wt.base, branch_head, on_progress
+    )
     if unproved is not None:
         return unproved
     # The primary keeps its event shards uncommitted between doors; a branch that also

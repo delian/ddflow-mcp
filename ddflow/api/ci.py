@@ -13,6 +13,7 @@ from ..services import mainwatch as MW
 from ..services.ci import guards as GD
 from ..services.ci import outlog as OL
 from ..services.ci import owner as OW
+from ..services.ci import tree_guards as TG
 from ._base import _load
 from ._dedupe import Answer
 from .knowledge import bug_found
@@ -198,11 +199,14 @@ def guards(repo: Path, *, where: Path | None = None, agent: str = "") -> O.Outco
     """`ddflow ci run --list-guards`: the guard tier of ``where`` (default ``repo``), what each
     test file cost (the durations of ``repo``), why it is in and what the budget left out."""
     _log, cfg, _st = _load(repo, agent)
-    got = GD.tier(cfg, Path(where or repo), repo=repo)
+    tree = Path(where or repo)
+    said = TG.summary(cfg, tree)
+    got = GD.tier(cfg, tree, repo=repo, tree_files=said["files"])
     return O.ok(
         "ci.guards",
-        lines=GD.listing(got),
+        lines=GD.listing(got) + TG.listing(cfg, tree, said),
         tier=[{"path": g.path, "why": g.why, "seconds": g.seconds} for g in got.guards],
         excluded=[{"path": p, "why": m} for p, m in got.left_out],
+        tree_guards=said,
         **got.evidence(),
     )
