@@ -33,13 +33,11 @@ def _reconfirmed(repo: Path, cfg, st, agent: str, say, *, branch: str, item: str
     if cfg.merge.when_main_red == "allow" or cfg.merge.red_reconfirm_tries <= 0:
         return None
     got = reconfirm(repo, branch=branch, agent=agent, item=item)
-    if not got:
-        return None
-    if say:
+    if got and say:
         say(
             f"red re-check at {got['sha'][:12]} ({got['status']}, try {got['tries']}): {got['why']}"
         )
-    return _load(repo, agent)
+    return _load(repo, agent)  # fresh either way: a racing merge may have cleared the red
 
 
 def _main_red_gate(
