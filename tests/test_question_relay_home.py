@@ -93,20 +93,15 @@ def test_the_readers_own_home_is_still_read_beside_the_operators(monkeypatch, tm
 
 def test_a_reader_with_no_home_still_reads_the_operators(monkeypatch, tmp_path, cfg):
     """A minimal container: no HOME and no account entry must not make the scan fail."""
-    import pathlib
+    from ddflow.adapters import platform as PLATFORM
 
-    def no_home(*_a, **_k):
-        raise RuntimeError("Could not determine home directory.")
+    class NoHome:
+        def home_dir(self):
+            raise RuntimeError("Could not determine home directory.")
 
     monkeypatch.delenv("HOME", raising=False)
     monkeypatch.setenv(H.OPERATOR_HOME_ENV, str(tmp_path / "op"))
-    monkeypatch.setattr(pathlib.Path, "home", staticmethod(no_home))
-
-    def no_entry(*_a, **_k):
-        raise KeyError("getpwuid(): uid not found")
-
-    monkeypatch.setattr("pwd.getpwuid", no_entry)
-    monkeypatch.setattr(pathlib.Path, "expanduser", no_home)
+    monkeypatch.setattr(PLATFORM, "DEFAULT", NoHome())
     cfg.approvals.transcript_dirs = ["~/store"]
     assert [d.name for d in H._dirs(cfg) if d.name == "store"] == ["store"]
     assert H._dirs(cfg)[0] == tmp_path / "op" / "store"
