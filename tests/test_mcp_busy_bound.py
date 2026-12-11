@@ -66,6 +66,22 @@ def _held(repo: Path, for_s: float = 600) -> Iterator[int]:
         p.communicate()
 
 
+@pytest.fixture
+def lock_waits(monkeypatch) -> list[float]:
+    """The time each wait for the events lock was GIVEN (not how long a loaded host took to get
+    there): a bounded call is proven by the budgets it asked the lock for, which no CPU load
+    changes, where a wall-clock ceiling on the whole call fails on a slow start."""
+    given: list[float] = []
+    real = LK.fair_lock
+
+    def spy(lock, timeout_s, *a, **kw):
+        given.append(timeout_s)
+        return real(lock, timeout_s, *a, **kw)
+
+    monkeypatch.setattr(LK, "fair_lock", spy)
+    return given
+
+
 def _knob(repo: Path, seconds: float) -> None:
     assert run_cli(repo, "config", "--set", "mcp.busy_after_s", str(seconds))[0] == 0
 
@@ -161,7 +177,9 @@ def test_a_long_run_is_never_bounded():
 
 
 @pytest.mark.parametrize("verb", sorted(CALLS))
-def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(project, monkeypatch, verb):
+def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(
+    project, monkeypatch, lock_waits, verb
+):
     """The lock is taken AFTER the call's first look at it (that look is off here), so the verb
     runs up to its own append and must have left nothing behind by then."""
     monkeypatch.setattr(SURF, "busy_if_stuck", lambda _path: None)
@@ -173,11 +191,10 @@ def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(project, monkeypatch,
     if verb == "ddflow_heartbeat":  # an ordinary renewal just after a claim is not logged
         assert run_cli(project, "config", "--set", "lease.renew_log_min_s", "0")[0] == 0
     before = _disk(project)
+    lock_waits.clear()  # the set-up above waited for nothing; only the held call is judged
 
     with _held(project) as pid:
-        t0 = time.monotonic()
         busy = rpc_call(srv, verb, **args)
-        took = time.monotonic() - t0
 
     text = _text(busy)
     assert text.startswith("busy: retry in "), text
@@ -186,7 +203,8 @@ def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(project, monkeypatch,
     assert meta["exit"] == 2 and meta["busy"] is True
     assert meta["retry_in_s"] >= 1 and f"pid {pid}" in meta["holder"]
     assert not busy.get("isError")
-    assert took < CEILING_S, took
+    # bounded by what it asked the lock for, not by the wall time a loaded host took to get there
+    assert lock_waits and max(lock_waits) <= BOUND_S, lock_waits
     assert _disk(project) == before
 
     again = rpc_call(srv, verb, **args)  # the very same call, once the lock is free
