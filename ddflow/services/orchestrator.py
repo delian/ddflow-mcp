@@ -200,6 +200,14 @@ def _renew_activity(activity: dict[str, tuple[float, int, str]], ev, item: str) 
         activity[item] = (renewed_at, old[1], old[2])
 
 
+def _recovery_eligible(item, when, awaiting, activity, cfg, now):
+    previous = activity.get(item)
+    lapsed = previous is not None and when - previous[0] > (previous[1] + cfg.lease.grace_s)
+    if not now - cfg.recovery.window_s <= when <= now:
+        return False
+    return item in awaiting or lapsed
+
+
 def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]:
     """Remaining item resumes from the actual pause/expiry-to-acquire event history.
 
@@ -224,26 +232,17 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
             awaiting.add(item)
         elif ev.kind == "lease.renewed":
             _renew_activity(activity, ev, item)
-        elif ev.kind == "lease.acquired":
-            acquired_at = float(ev.data.get("at", when))
-            previous = activity.get(item)
-            lapsed = previous is not None and acquired_at - previous[0] > (
-                previous[1] + cfg.lease.grace_s
-            )
-            if (item in awaiting or lapsed) and now - cfg.recovery.window_s <= when <= now:
+        elif ev.kind in {"lease.acquired", "lane.resumed"}:
+            attempt_at = float(ev.data.get("at", when))
+            if _recovery_eligible(item, attempt_at, awaiting, activity, cfg, now):
                 used[item] = used.get(item, 0) + 1
             awaiting.discard(item)
-            activity[item] = (
-                acquired_at,
-                int(ev.data.get("ttl_s", cfg.lease.ttl_s)),
-                _holder_text(ev.data),
-            )
-        elif ev.kind == "lane.resumed":
-            previous = activity.get(item)
-            lapsed = previous is not None and when - previous[0] > (previous[1] + cfg.lease.grace_s)
-            if (item in awaiting or lapsed) and now - cfg.recovery.window_s <= when <= now:
-                used[item] = used.get(item, 0) + 1
-            awaiting.discard(item)
+            if ev.kind == "lease.acquired":
+                activity[item] = (
+                    attempt_at,
+                    int(ev.data.get("ttl_s", cfg.lease.ttl_s)),
+                    _holder_text(ev.data),
+                )
         elif ev.kind in {"item.completed", "item.abandoned", "item.reworked"}:
             awaiting.discard(item)
             activity.pop(item, None)
