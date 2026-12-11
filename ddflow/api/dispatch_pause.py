@@ -360,7 +360,10 @@ def _oversized_unknown_shard(
 
 def _newer_pause_candidates(log, before, previous, known):
     """Return only validated new candidates; unavailable input never produces a default."""
-    marks = _shard_mark(log)
+    try:
+        marks = _shard_mark(log)
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return None
     if not _prefix_is_forward(log, before):
         return None
     changed = [name for name, size, high in marks if previous.get(name) != (size, high)]
@@ -394,9 +397,9 @@ def _newer_pause_flag(
     known = _saved_transition(saved_transition)
     try:
         previous = {name: (size, high) for name, size, high in before}
-        candidates = _newer_pause_candidates(log, before, previous, known)
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
         return None
+    candidates = _newer_pause_candidates(log, before, previous, known)
     if candidates is None:
         return None
     if not candidates:

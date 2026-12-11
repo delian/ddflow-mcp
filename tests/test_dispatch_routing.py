@@ -23,9 +23,19 @@ def test_unchanged_cursor_accounts_for_all_omitted_actions(repo, cfg, monkeypatc
     monkeypatch.setattr(api, "_bounded_result_view", lambda _read, data: data)
     monkeypatch.setattr(api, "_requires_audit", lambda *_: False)
     from ddflow.api import dispatch_projection
+    from ddflow.infra.log import EventLog
 
     monkeypatch.setattr(dispatch_projection, "_complete_pause_evidence", lambda *_: True)
-    read = SimpleNamespace(move_rows=[], monitor_dirty=False, events=[], cfg=cfg, log=None)
+    read = SimpleNamespace(
+        repo=repo,
+        log=EventLog(repo, "controller"),
+        mode="plan",
+        me="controller",
+        move_rows=[],
+        monitor_dirty=False,
+        events=[],
+        cfg=cfg,
+    )
 
     result = api._dispatch_result(read, stream["fingerprint"])
 
