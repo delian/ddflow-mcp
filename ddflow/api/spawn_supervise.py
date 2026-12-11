@@ -339,17 +339,22 @@ def supervise(repo: Path, lane: str) -> int:
     if escalate is not None:
         escalate.cancel()
     status = _wait_exit(driver, handle, cfg.lanes.stop_grace_s)
-    data = r.end_record(
-        log.append,
-        cfg,
-        lane=lane,
-        item=e.item,
-        events=tee.seen,
-        signals=tuple(
-            dict.fromkeys([*signals, *_unfinished_signal(repo, e.item, e.holder or lane)])
-        ),
-        detail=details[0] if details else "",
-    )
+    end_failed = ""
+    try:
+        data = r.end_record(
+            log.append,
+            cfg,
+            lane=lane,
+            item=e.item,
+            events=tee.seen,
+            signals=tuple(
+                dict.fromkeys([*signals, *_unfinished_signal(repo, e.item, e.holder or lane)])
+            ),
+            detail=details[0] if details else "",
+        )
+    except TimeoutError as exc:  # the log lock stayed busy through every retry (B9026090c5d)
+        data, end_failed = None, f"end record not written: {exc}"[:300]
+        sys.stderr.write(f"spawn: {end_failed}; `ddflow spawn stop {lane}` settles it\n")
     _release_if_transient(repo, e, lane, data)
     driver.stop(handle)  # reaps and removes the private files
     ext = PR.resolve(t.harness, repo)
@@ -357,9 +362,13 @@ def supervise(repo: Path, lane: str) -> int:
         ext.cleanup(Path(e.home))
     r.release()
     REG.clear_stop(repo, lane)
+    if end_failed:  # stays unsettled on purpose: `spawn stop` settles it from the stream
+        REG.update(repo, lane, detail=end_failed)
+        return O.FAIL
     REG.update(
         repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(),
-        detail=f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept",
+        detail=end_failed
+        or f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept",
     )  # fmt: skip
     _reoffer(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
     return O.OK

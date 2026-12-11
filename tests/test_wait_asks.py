@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -33,7 +34,13 @@ def project(repo) -> Path:
 def _lane(repo: Path, lane: str, master: str, state: str = registry.ENDED) -> None:
     registry.write(
         registry.Entry(
-            lane=lane, repo=str(repo), master=master, holder=lane, item="ONE", state=state
+            lane=lane,
+            repo=str(repo),
+            master=master,
+            holder=lane,
+            item="ONE",
+            state=state,
+            started_at=time.time(),
         )
     )
 
@@ -120,16 +127,33 @@ def test_an_answer_nobody_is_left_to_read_names_who_resumes_the_lane(project):
     assert _watch(project, token=token).data["ready"] == [], "the lane read it"
 
 
-def test_a_stopped_lanes_approval_that_expires_is_reported_too(project, monkeypatch):
+def test_a_stopped_lanes_approval_that_expires_is_reported_to_a_watch_that_knew_it(
+    project, monkeypatch
+):
     from ddflow.api.lifecycle import wait_asks as WA
     from ddflow.services.ask import engine as E
 
     _lane(project, "lane-a", "lead")
     asked = E.request(EventLog(project, "lane-a"), Config(), subject="ONE", content="x", text="?")
+    token = _watch(project).data["wake"]["token"]
     later = WA.CLOCK.wall() + Config().agent.ask_ttl_s + 60
     monkeypatch.setattr(WA.CLOCK, "wall", lambda: later)
-    (row,) = _watch(project).data["asks"]
+    (row,) = _watch(project, token=token).data["asks"]
     assert (row["id"], row["kind"]) == (asked.id, "expired")
+
+
+def test_a_fresh_watch_ignores_old_expired_and_answered_asks(project, monkeypatch):
+    """B22ab9de6d8: only an unanswered, unexpired ask wakes a watch that never heard of it."""
+    from ddflow.api.lifecycle import wait_asks as WA
+    from ddflow.services.ask import engine as E
+
+    _lane(project, "lane-a", "lead")
+    E.request(EventLog(project, "lane-a"), Config(), subject="ONE", content="x", text="?")
+    answered = _ask(project, "lane-a", text="Old question?")
+    AA.approvals_answer(project, answered, text="yes")
+    later = WA.CLOCK.wall() + Config().agent.ask_ttl_s + 60
+    monkeypatch.setattr(WA.CLOCK, "wall", lambda: later)
+    assert _watch(project).data["ready"] == [], "an expired approval and an answered question"
 
 
 def test_an_approval_is_watched_like_a_question(project):
@@ -171,9 +195,31 @@ def test_a_stopped_lanes_question_that_expires_is_reported_not_dropped(project, 
     monkeypatch.setattr(WA.CLOCK, "wall", lambda: later)
     (row,) = _watch(project, token=token).data["asks"]
     assert (row["id"], row["kind"]) == (q, "expired") and "ask the operator" in row["next"]
-    assert _watch(project).data["ready"] == [q], "a fresh watch, started late, still sees it"
     much_later = later + 10 * Config().agent.ask_ttl_s
     monkeypatch.setattr(WA.CLOCK, "wall", lambda: much_later)
-    assert _watch(project).data["ready"] == [q], "no clock retires an undecided question"
+    assert _watch(project, token=token).data["ready"] == [q], "no clock retires it for that watch"
     EventLog(project, "lead").append("item.abandoned", "ONE", {"reason": "dropped"})
-    assert _watch(project).data["ready"] == [], "its item is finished: nobody needs it"
+    assert _watch(project, token=token).data["ready"] == [], "its item is finished"
+
+
+def test_an_answered_ask_alone_does_not_wake_a_fresh_watch(project):
+    """No clock jump: the answered question is the only reason it could have listed."""
+    _lane(project, "lane-a", "lead")
+    answered = _ask(project, "lane-a", text="Old question?")
+    AA.approvals_answer(project, answered, text="yes")
+    assert _watch(project).data["ready"] == []
+
+
+def test_a_report_survives_a_pass_that_did_not_list_it(project, monkeypatch):
+    """The follow-up of an ask the watch reported open is owed even when the ask was answered
+    while its lane still ran and a later pass (for another ask) did not list it."""
+    _lane(project, "lane-a", "lead", state=registry.RUNNING)
+    q = _ask(project, "lane-a", text="Which port?")
+    token = _watch(project).data["wake"]["token"]
+    AA.approvals_answer(project, q, text="80")  # answered while lane-a runs: no follow-up yet
+    r = _ask(project, "lane-a", text="Which host?")
+    second = _watch(project, token=token)
+    assert second.data["ready"] == [r]
+    _lane(project, "lane-a", "lead")  # the lane stops without reading the answer
+    (row,) = _watch(project, token=second.data["wake"]["token"]).data["asks"]
+    assert (row["id"], row["kind"]) == (q, "answered")
