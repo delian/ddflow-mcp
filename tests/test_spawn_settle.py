@@ -167,3 +167,18 @@ def test_a_starting_lane_with_no_recorded_supervisor_is_queued_never_settled():
     e = REG.Entry(lane="l-3", repo="/r", state=REG.RUNNING, supervisor_pid=7, supervisor_start="9")
     v = ST.judge("l-3", e, supervisor_alive=False, agent_alive=SR._agent_alive(e))
     assert not v.settle  # no agent pid recorded: counts as alive, nothing settled blindly
+
+
+def test_a_resume_between_the_judgement_and_the_lock_is_not_settled(proj, monkeypatch):
+    """The entry changes (a replacement run) after the stop judged it dead: no end is written."""
+    REG.write(
+        REG.Entry(
+            lane="orph-5", repo=str(proj), item="X-1", state=REG.RUNNING,
+            supervisor_pid=DEAD, supervisor_start="1", lane_pid=DEAD, started_at=1.0,
+        )
+    )  # fmt: skip
+    stale = REG.read(proj, "orph-5")
+    REG.update(proj, "orph-5", supervisor_pid=LIVE, lane_pid=LIVE)  # a new run took over
+    out = SR._settle(proj, stale, "t")
+    assert out.exit == 3 and not _ended(proj, "orph-5")
+    assert REG.read(proj, "orph-5").state == REG.RUNNING
