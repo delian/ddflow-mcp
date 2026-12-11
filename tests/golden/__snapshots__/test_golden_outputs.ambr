@@ -3320,13 +3320,12 @@
       lanes.end_append_attempts = 5   [default]
           Most tries of the one `lane.ended` append when the event-log lock is busy
           (each try already waits the lock's own bound); the pause between tries
-          doubles from `end_append_backoff_s`, capped at eight times it. When every
-          try times out the supervisor leaves the lane unsettled and `ddflow spawn
-          stop <lane>` settles it from its kept stream. 1 means no retry.
+          doubles from `end_append_backoff_s`. When every try times out the supervisor
+          leaves the lane unsettled and `ddflow spawn stop <lane>` settles it from its
+          kept stream. 1 means no retry.
       lanes.end_append_backoff_s = 1   [default]
           Seconds of the first pause between tries of the `lane.ended` append (see
-          `end_append_attempts`); it doubles per try, capped at eight times this. 0
-          retries at once.
+          `end_append_attempts`); it doubles per try. 0 retries at once.
       lanes.transient_exit_code = 75   [default]
           An exit code that ends a lane as `transient` (`lane.ended` class
           `transient`) instead of a crash: 75, sysexits EX_TEMPFAIL, the convention
