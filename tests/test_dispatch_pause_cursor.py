@@ -554,6 +554,34 @@ def test_stale_audit_id_cannot_dedupe_or_recover_tick(repo, cold):
     assert len(events) == 1 and events[0].data["fingerprint"] == fingerprint
 
 
+def test_capacity_blocked_refill_retains_dispatch_recheck(repo, cfg):
+    from ddflow.services import orchestrator as ORCH
+    from ddflow.services.dispatch import actions as ACT
+
+    def render(capacity_blocked):
+        source = ORCH.action_row(
+            cfg,
+            ORCH.Act("fill", "READY", "ready"),
+            owner="controller",
+            now=100,
+            repo=repo,
+            capacity_blocked=capacity_blocked,
+        )
+        action = ACT.contract(cfg, [source], controller="controller", repo=repo)["actions"][0]
+        return source, action
+
+    blocked_source, blocked = render(True)
+    assert blocked_source["state"] == "operator_unavailable"
+    assert blocked["next_call"] == blocked_source["next_call"]
+    assert blocked["question"] == blocked_source["question"]
+    assert blocked["next_call"]["mcp"]["tool"] == "ddflow_dispatch"
+
+    available, refill = render(False)
+    assert available["state"] == "actionable"
+    assert refill["next_call"]["mcp"]["tool"] == "ddflow_claim"
+    assert "ddflow claim" in refill["next_call"]["cli"]
+
+
 def test_pause_between_projection_and_audit_never_emits_stale_refill(repo, monkeypatch):
     from ddflow.api import dispatch as api
 
