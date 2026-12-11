@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -33,7 +34,13 @@ def project(repo) -> Path:
 def _lane(repo: Path, lane: str, master: str, state: str = registry.ENDED) -> None:
     registry.write(
         registry.Entry(
-            lane=lane, repo=str(repo), master=master, holder=lane, item="ONE", state=state
+            lane=lane,
+            repo=str(repo),
+            master=master,
+            holder=lane,
+            item="ONE",
+            state=state,
+            started_at=time.time(),
         )
     )
 
@@ -193,3 +200,26 @@ def test_a_stopped_lanes_question_that_expires_is_reported_not_dropped(project, 
     assert _watch(project, token=token).data["ready"] == [q], "no clock retires it for that watch"
     EventLog(project, "lead").append("item.abandoned", "ONE", {"reason": "dropped"})
     assert _watch(project, token=token).data["ready"] == [], "its item is finished"
+
+
+def test_an_answered_ask_alone_does_not_wake_a_fresh_watch(project):
+    """No clock jump: the answered question is the only reason it could have listed."""
+    _lane(project, "lane-a", "lead")
+    answered = _ask(project, "lane-a", text="Old question?")
+    AA.approvals_answer(project, answered, text="yes")
+    assert _watch(project).data["ready"] == []
+
+
+def test_a_report_survives_a_pass_that_did_not_list_it(project, monkeypatch):
+    """The follow-up of an ask the watch reported open is owed even when the ask was answered
+    while its lane still ran and a later pass (for another ask) did not list it."""
+    _lane(project, "lane-a", "lead", state=registry.RUNNING)
+    q = _ask(project, "lane-a", text="Which port?")
+    token = _watch(project).data["wake"]["token"]
+    AA.approvals_answer(project, q, text="80")  # answered while lane-a runs: no follow-up yet
+    r = _ask(project, "lane-a", text="Which host?")
+    second = _watch(project, token=token)
+    assert second.data["ready"] == [r]
+    _lane(project, "lane-a", "lead")  # the lane stops without reading the answer
+    (row,) = _watch(project, token=second.data["wake"]["token"]).data["asks"]
+    assert (row["id"], row["kind"]) == (q, "answered")

@@ -11,7 +11,7 @@ from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
-from ...core.handlers.asks import asks_of
+from ...core.handlers.asks import WITHDRAWN, asks_of
 from ...services import waits as WT
 from ...services import watch as WK
 from ...services.approvals import question as Q
@@ -101,6 +101,21 @@ def _open_asks(
     ]
 
 
+def _kept(st, seen: set[str]) -> set[str]:
+    """The marks of earlier reports that must outlive a pass that did not list them: an ask
+    reported open can be answered or expire while its lane still runs, and its follow-up is owed
+    when the lane stops. Marks of asks that are gone, withdrawn, read or settled leave the token,
+    so it stays small."""
+    asks = asks_of(st)
+    kept = set()
+    for mark in seen:
+        row = asks.get(mark.partition(":")[0])
+        if row is not None and not (row["state"] == WITHDRAWN or row["used"]):
+            if not _settled(st, row):
+                kept.add(mark)
+    return kept
+
+
 def _line(r: dict[str, Any]) -> str:
     what = {"approval": "approval asked", "question": "question asked"}.get(r["kind"], r["kind"])
     return f"{r['id']}  {what} by {r['lane']} ({r['subject']}): {r['next']}"
@@ -145,7 +160,7 @@ def _wait_asks(
 
     def look(st) -> tuple[list[dict[str, Any]], str]:
         rows = _open_asks(repo, st, cfg, me, which, CLOCK.wall(), seen)
-        marks = [r["mark"] for r in rows]  # closed asks leave the token, so it stays small
+        marks = sorted({r["mark"] for r in rows} | _kept(st, seen))
         return [r for r in rows if r["mark"] not in seen], WK.encode_wait(
             {"asks": which, "seen": marks}
         )
