@@ -4572,6 +4572,23 @@
           whose tree fails a whole-tree check is refused naming it); `config --set`,
           `ddflow_configure` and the environment refuse it, and so does loading
           ddflow's own source tree, where the file and the code are one commit.
+      merge.fix_known_red = 'tolerate'   [default]
+          What the standalone run of `[merge].when_main_red = promiscuous` does with
+          another known red, one already red on the target with the same failure text,
+          that a bug-fix item's change reaches (Bb5f5792407: a fix for a red ratchet
+          could not land while another red covered the file it edits, so reds blocked
+          each other). 'tolerate' (default): for an item that fixes a bug the failing
+          set after the change must be a subset of the known reds: the tests it
+          declares as targets (its own test files and the test files its `globs` name)
+          must pass, a failure that is not a known red with the same text holds, and a
+          known red outside those targets is named and does not hold. 'hold': every
+          known red the change reaches holds, as for any other item. Strictest first:
+          hold, tolerate. An agent's edit of this knob is a `config.set`, which needs
+          a person's approval. An unrecognised value in a config file is warned about,
+          reported by `doctor` and falls back to 'hold', the strictest (a known red a
+          fix reaches holds it, declared target or not); `config --set`,
+          `ddflow_configure` and the environment refuse it, and so does loading
+          ddflow's own source tree, where the file and the code are one commit.
       merge.when_main_red = 'promiscuous'   [default]
           What `ddflow merge` does while its target branch is RED (DX-main-red-state;
           `ddflow main` says why): a NEW failing test in the newest whole-suite record
