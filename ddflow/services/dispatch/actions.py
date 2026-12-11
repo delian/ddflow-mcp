@@ -176,9 +176,9 @@ def _monitor_call(
             approval=row.get("approval"),
             queue_kind=row.get("queue_kind", "approval"),
         )["next_call"]
-    if verb == "refill":
-        # A launch-template lane is advice, not a provider/model assumption. Its stable
-        # identity receives the same generic claim and launch brief as a self lane.
+    if verb == "refill" and row.get("state") == "actionable":
+        # Only an admitted refill gets a claim; a launch-template lane's stable identity
+        # receives the same generic claim and launch brief as a self lane.
         lane = lane or controller
         args = {"id": item, "as_agent": lane}
         cli = _target(f"ddflow claim {shlex.quote(item)}", args, lane, repo)
