@@ -54,6 +54,7 @@ from ._parse import (
     _snapshot_objects,
     _sorted_unique,
 )
+from ._read_verified import _verified_stamps, read_verified
 from ._skew import running_version
 
 
@@ -147,7 +148,7 @@ class _ReadMixin:
             # 3.1: not HELD does not mean not PERSISTED; the (consumed, digest, skipped)
             # is exactly what the held branch stores. Persisting and holding are
             # different decisions, and `_maybe_write_snapshot` streams an unheld shard.
-            stamp = (start + cut, digest, skipped) if self.log_cfg.reuse_parsed else None
+            stamp = (start + cut, digest, skipped)
         torn, torn_skipped = _parse_lines(fragment)
         return _Delta(parsed, events, torn, skipped + torn_skipped, stamp)
 
@@ -418,6 +419,11 @@ class _ReadMixin:
         if order is not None:
             yield marshal.dumps(("\0order", order))
 
+    def read_verified(
+        self, *, snapshot: bool = False
+    ) -> tuple[list[Event], list[list], dict[str, str]]:
+        return read_verified(self, snapshot=snapshot)
+
     def read_signature(self) -> tuple | None:
         """The live shards' stat signature for request-scoped read validation (no file read)."""
         return _signature(self.shards())
@@ -462,6 +468,7 @@ class _ReadMixin:
                 continue
             deltas.append((p, d))
             self.skipped_lines += d.skipped
+        self._verified_stamps = _verified_stamps(deltas)
         torn = [e for _, d in deltas for e in d.torn]
         if not self.log_cfg.reuse_parsed or any(d.parsed is None for _, d in deltas):
             if self.log_cfg.reuse_parsed:

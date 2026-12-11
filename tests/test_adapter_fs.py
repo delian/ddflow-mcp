@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from ddflow.adapters import fs as F
+from ddflow.adapters import proc as PROC
 from ddflow.adapters.fakes import FAKES
 from ddflow.adapters.fakes.fs import FakeFs
 from ddflow.adapters.fs import Fs
@@ -118,6 +119,70 @@ def test_real_adapter_conforms(tmp_path):
 
 def test_fake_conforms():
     fs_conformance(_Mem())
+
+
+def test_regular_file_read_honors_cap_without_changing_default(tmp_path):
+    target = tmp_path / "marker.json"
+    target.write_bytes(b"a" * 5000)
+
+    assert F.read_regular_file_nofollow(target, limit=4097) == b"a" * 4097
+    assert F.read_regular_file_nofollow(target) == b"a" * 5000
+    assert F.read_regular_file_nofollow(target, limit=0) == b""
+    with pytest.raises(ValueError, match="non-negative"):
+        F.read_regular_file_nofollow(target, limit=-1)
+
+
+def test_prefix_digest_is_bounded_nofollow_and_rejects_short_reads(tmp_path):
+    from ddflow.adapters.digest import hasher
+
+    target = tmp_path / "shard.jsonl"
+    target.write_bytes(b"a" * 5000 + b"tail")
+    assert F.digest_regular_file_nofollow(target, upto=4097) == hasher(b"a" * 4097).hexdigest()
+    assert (
+        F.digest_regular_file_nofollow(target, upto=5004) == hasher(target.read_bytes()).hexdigest()
+    )
+    assert F.digest_regular_file_nofollow(target, upto=5005) is None
+    assert fsio.digest_regular_file_nofollow(target, upto=4) == hasher(b"aaaa").hexdigest()
+    with pytest.raises(ValueError, match="non-negative"):
+        F.digest_regular_file_nofollow(target, upto=-1)
+    link = tmp_path / "substituted.jsonl"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("cannot create symlinks on this platform")
+    assert F.digest_regular_file_nofollow(link, upto=4) is None
+
+
+def test_regular_file_token_rejects_special_files_and_observes_rewrites(tmp_path):
+    target = tmp_path / 'quote "-\N{ROCKET}.jsonl'
+    target.write_bytes(b"false")
+    before = F.regular_file_token_nofollow(target, upto=64)
+    assert before is not None
+    assert F.regular_file_token_nofollow(target, upto=64) == before
+    assert fsio.regular_file_token_nofollow(target, upto=64) == before
+    target.write_bytes(b"true ")
+    assert F.regular_file_token_nofollow(target, upto=64) != before
+    assert F.regular_file_token_nofollow(tmp_path / "missing") is None
+    assert F.regular_file_token_nofollow(tmp_path) is None
+
+    link = tmp_path / "substituted"
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("cannot create symlinks on this platform")
+    assert F.regular_file_token_nofollow(link) is None
+    fifo = tmp_path / "events.fifo"
+    try:
+        PROC.run(["mkfifo", str(fifo)], check=True)
+    except OSError:
+        pytest.skip("FIFO creation is not supported by this process port")
+    except Exception as error:
+        if type(error).__name__ != "CalledProcessError":
+            raise
+        pytest.skip("FIFO creation exited unsuccessfully on this platform")
+    if not fifo.exists():
+        pytest.skip("FIFO is unsupported on this process port")
+    assert F.regular_file_token_nofollow(fifo) is None
 
 
 def test_fake_records_calls_and_moves_directories():
