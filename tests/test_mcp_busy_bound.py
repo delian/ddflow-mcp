@@ -177,9 +177,7 @@ def test_a_long_run_is_never_bounded():
 
 
 @pytest.mark.parametrize("verb", sorted(CALLS))
-def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(
-    project, monkeypatch, lock_waits, verb
-):
+def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(project, monkeypatch, lock_waits, verb):
     """The lock is taken AFTER the call's first look at it (that look is off here), so the verb
     runs up to its own append and must have left nothing behind by then."""
     monkeypatch.setattr(SURF, "busy_if_stuck", lambda _path: None)
