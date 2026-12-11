@@ -23,6 +23,7 @@ from ..adapters.lanes import NO_RESULT_DETAIL
 from ..infra import fsio, proc
 from ..infra import git as G
 from . import lane_iolog as IO
+from .approvals._harness_scan import OPERATOR_HOME_ENV, operator_home
 from .ci.suite_scope import NO_EXPAND, systemd_available
 from .engines import limit_detect, render_argv, stream_map
 from .engines.safety import DEFAULT, EngineError
@@ -267,9 +268,7 @@ def _prepare(spec: LaunchSpec, private: list[Path]):
         return identity
     env.update(identity)
     # the lane's HOME is private, so the operator's is named apart: what a `~` transcript root means
-    env["DDFLOW_OPERATOR_HOME"] = (
-        os.environ.get("DDFLOW_OPERATOR_HOME") or os.environ.get("HOME") or ""
-    )
+    env[OPERATOR_HOME_ENV] = operator_home()
     env["HOME"] = str(home)  # last: nothing in the spec may point the lane back at the real home
     if spec.home_env:
         env[spec.home_env] = str(home)
