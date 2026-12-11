@@ -527,6 +527,11 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     return O.ok("spawn.status", text="\n".join(lines), lane=data)
 
 
+def _agent_alive(e: REG.Entry | None) -> bool:
+    """The lane's own pid still runs (unknown pid counts as alive: nothing is settled blindly)."""
+    return e is None or not e.lane_pid or J.alive(e.lane_pid)
+
+
 def _settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
     """Settle a lane whose supervisor AND agent are both gone (B9026090c5d): write its one
     ``lane.ended`` from the stream the supervisor kept (its session, usage and whether the agent
@@ -577,15 +582,15 @@ def stop(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     v = ST.judge(
         lane, e, supervisor_alive=e is not None and REG.supervisor_alive(e), known=known,
         starting=e is not None and REG.live(e, CLOCK.wall()),
-        agent_alive=e is None or not e.lane_pid or J.alive(e.lane_pid),
+        agent_alive=_agent_alive(e),
     )  # fmt: skip
     if not v.ok:
         why = f"{v.code}: {v.reason} -- next: {v.next}"
         return O.refused(
             "spawn.stop", why, lane={}, text=f"spawn stop refused, nothing signalled:\n  {why}"
         )
-    if v.settle and e is not None:
-        return _settle(repo, e, agent)
+    if v.settle:
+        return _settle(repo, e, agent)  # type: ignore[arg-type]  # settle implies an entry
     pid = v.pid
     if v.queued:  # still starting: the marker is read once its handler is in place
         if not REG.request_stop(repo, lane):
