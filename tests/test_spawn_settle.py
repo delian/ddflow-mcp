@@ -15,6 +15,7 @@ from test_spawn_run import _cfg, _clean_env, proj  # noqa: F401
 from test_spawn_stop import _ended
 
 from ddflow.api import spawn_run as SR
+from ddflow.api import spawn_settle as SET
 from ddflow.config import Config
 from ddflow.services import jobs as J
 from ddflow.services.lanes import ended as EN
@@ -139,7 +140,7 @@ def test_settle_that_cannot_write_the_end_leaves_the_lane_unsettled_and_retryabl
     def busy(*a, **k):
         raise TimeoutError("events.lock busy")
 
-    monkeypatch.setattr(SR.EN, "record", busy)
+    monkeypatch.setattr(EN, "record", busy)
     out = SR.stop(proj, "orph-3", "t")
     assert out.exit != 0 and "unsettled" in out.reason
     assert REG.read(proj, "orph-3").state == REG.RUNNING  # a later `spawn stop` can try again
@@ -165,7 +166,7 @@ def test_a_starting_lane_with_no_recorded_supervisor_is_queued_never_settled():
     v = ST.judge("l-2", e, supervisor_alive=False, starting=True, agent_alive=False)
     assert v.queued and not v.settle
     e = REG.Entry(lane="l-3", repo="/r", state=REG.RUNNING, supervisor_pid=7, supervisor_start="9")
-    v = ST.judge("l-3", e, supervisor_alive=False, agent_alive=SR._agent_alive(e))
+    v = ST.judge("l-3", e, supervisor_alive=False, agent_alive=SET.agent_alive(e))
     assert not v.settle  # no agent pid recorded: counts as alive, nothing settled blindly
 
 
@@ -179,6 +180,6 @@ def test_a_resume_between_the_judgement_and_the_lock_is_not_settled(proj, monkey
     )  # fmt: skip
     stale = REG.read(proj, "orph-5")
     REG.update(proj, "orph-5", supervisor_pid=LIVE, lane_pid=LIVE)  # a new run took over
-    out = SR._settle(proj, stale, "t")
+    out = SET.settle(proj, stale, "t")
     assert out.exit == 3 and not _ended(proj, "orph-5")
     assert REG.read(proj, "orph-5").state == REG.RUNNING

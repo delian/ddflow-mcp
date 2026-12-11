@@ -87,12 +87,12 @@ class LanesConfig:
     )
     end_append_attempts: int = knob(
         5,
-        doc="Most tries of the one `lane.ended` append when the event-log lock is busy (each try already waits the lock's own bound); the pause between tries doubles from `end_append_backoff_s`, capped at eight times it. When every try times out the supervisor leaves the lane unsettled and `ddflow spawn stop <lane>` settles it from its kept stream. 1 means no retry.",
+        doc="Most tries of the one `lane.ended` append when the event-log lock is busy (each try already waits the lock's own bound); the pause between tries doubles from `end_append_backoff_s`. When every try times out the supervisor leaves the lane unsettled and `ddflow spawn stop <lane>` settles it from its kept stream. 1 means no retry.",
         check=_positive,
     )
     end_append_backoff_s: int = knob(
         1,
-        doc="Seconds of the first pause between tries of the `lane.ended` append (see `end_append_attempts`); it doubles per try, capped at eight times this. 0 retries at once.",
+        doc="Seconds of the first pause between tries of the `lane.ended` append (see `end_append_attempts`); it doubles per try. 0 retries at once.",
         check=_whole,
     )
     transient_exit_code: int = knob(

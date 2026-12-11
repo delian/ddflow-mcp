@@ -322,12 +322,6 @@ def build(
     }
 
 
-#: The pause between tries doubles up to this many times the first one. The tries and the first
-#: pause are the knobs ``[lanes] end_append_attempts`` / ``end_append_backoff_s``: a lane end must
-#: not be lost to a busy event-log lock (B9026090c5d).
-BACKOFF_CAP_FACTOR = 8
-
-
 def append_retrying(
     append: Callable[[str, str, dict[str, Any]], Any],
     kind: str,
@@ -349,7 +343,7 @@ def append_retrying(
             if n >= max(1, attempts):
                 raise
             sleep(pause)
-            pause = min(pause * 2, backoff_s * BACKOFF_CAP_FACTOR)
+            pause *= 2  # bounded by the number of tries
 
 
 def record(

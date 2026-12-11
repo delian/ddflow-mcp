@@ -16,17 +16,14 @@ import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace as NS
 from typing import Any
 
 from ..adapters import proc as _proc
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import naming
 from ..core import outcome as O
-from ..infra import fsio
 from ..infra import hostinfo as H
 from ..services import hookdoors as HD
-from ..services import jobs as J
 from ..services import modelreg
 from ..services import workdir as WD
 from ..services.lanes import capacity as CAP
@@ -41,6 +38,7 @@ from ..services.spawn import resume as RSM
 from ..services.spawn import run as R
 from ..services.spawn import stop as ST
 from ..services.swarm import lanehooks as LH
+from . import spawn_settle as SET
 from ._base import _load
 from .briefing import agent_brief
 from .jobs import job_detach
@@ -539,80 +537,6 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     return O.ok("spawn.status", text="\n".join(lines), lane=data)
 
 
-def _agent_alive(e: REG.Entry | None) -> bool:
-    """The lane's own pid still runs (unknown pid counts as alive: nothing is settled blindly)."""
-    return e is None or not e.lane_pid or J.alive(e.lane_pid)
-
-
-def _agent_dead(e: REG.Entry) -> bool:
-    """The lane's agent pid is recorded and no longer running (an unknown pid is not dead)."""
-    return bool(e.lane_pid) and not J.alive(e.lane_pid)
-
-
-def _settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
-    """Settle a lane whose supervisor AND agent are both gone (B9026090c5d): write its one
-    ``lane.ended`` from the stream the supervisor kept (its session, usage and whether the agent
-    settled; the exit code died with the supervisor, so the class is read as unchecked), record the
-    session for a resume and mark the registry entry ended. Nothing is signalled."""
-    lane = e.lane
-    log, cfg, _st = _load(repo, agent)
-    rows, whole = REG.read_events_checked(repo, lane)
-    events = [
-        NS(event=str(r.get("event", "")), fields=r.get("fields") or {}, seq=r.get("seq", 0))
-        for r in rows
-    ]
-    session = e.session
-    for ev in events:
-        sid = ev.fields.get("session") if ev.event == "started" else None
-        if isinstance(sid, str) and sid:
-            session = sid
-    settled = any(ev.event == "settled" for ev in events)
-    why = (
-        f"settled by spawn stop: supervisor and agent are gone; the stream "
-        f"{'settled' if settled else 'did not settle'} ({len(events)} event(s)); exit code unread"
-        + ("" if whole else "; the stream file was only partly readable")
-    )
-    status = NS(state="exited", exit_code=None, session=session, events=len(events), detail=why)
-    data = None
-    try:
-        # one settler at a time: the check and the append are one step under the lane's own lock
-        with fsio.file_lock(fsio.lock_path_for(REG.path(repo, lane))):
-            now = REG.read(repo, lane)
-            if (
-                now is None
-                or now.state not in REG.LIVE_STATES
-                or (now.supervisor_pid, now.supervisor_start, now.lane_pid, now.started_at)
-                != (e.supervisor_pid, e.supervisor_start, e.lane_pid, e.started_at)
-                or REG.supervisor_alive(now)
-                or not _agent_dead(now)
-            ):  # settled by another stop, or a resume started a new run since the judgement
-                return O.refused(
-                    "spawn.stop", f"ended: lane {lane} was settled by another stop",
-                    lane={}, text=f"lane {lane} was settled by another stop",
-                )  # fmt: skip
-            if lane not in EN.ended_by_lane(log.read_all()):  # never a second end for one lane
-                data = EN.record(
-                    log.append, cfg, lane=lane, item=e.item, status=status, harness=e.harness,
-                    route=e.route, usage=EN.usage_of(events, cfg.lanes.end_model_patterns),
-                    detail=why,
-                )  # fmt: skip
-            REG.clear_stop(repo, lane)
-            REG.update(
-                repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(), session=session, detail=why
-            )
-    except (TimeoutError, fsio.LockTimeout) as exc:  # busy through every retry: nothing half-done
-        msg = (
-            f"lane {lane} stays unsettled: the end could not be written ({exc}) "
-            f"-- next: ddflow spawn stop {lane}"
-        )
-        return O.failed("spawn.stop", msg)
-    text = f"settled lane {lane}: {why}\n  next: ddflow spawn resume {lane}"
-    return O.ok(
-        "spawn.stop", text=text,
-        lane={"id": lane, "settled": True, "class": (data or {}).get("class", "")},
-    )  # fmt: skip
-
-
 def stop(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     """Ask the lane's supervisor to stop its agent: the interrupt first, then a stop after
     ``lanes.stop_grace_s`` (the supervisor's SIGTERM handler). The only process signalled is the
@@ -624,7 +548,7 @@ def stop(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     v = ST.judge(
         lane, e, supervisor_alive=e is not None and REG.supervisor_alive(e), known=known,
         starting=e is not None and REG.live(e, CLOCK.wall()),
-        agent_alive=_agent_alive(e),
+        agent_alive=SET.agent_alive(e),
     )  # fmt: skip
     if not v.ok:
         why = f"{v.code}: {v.reason} -- next: {v.next}"
@@ -632,7 +556,7 @@ def stop(repo: Path, lane: str, agent: str = "") -> O.Outcome:
             "spawn.stop", why, lane={}, text=f"spawn stop refused, nothing signalled:\n  {why}"
         )
     if v.settle:
-        return _settle(repo, e, agent)  # type: ignore[arg-type]  # settle implies an entry
+        return SET.settle(repo, e, agent)  # type: ignore[arg-type]  # settle implies an entry
     pid = v.pid
     if v.queued:  # still starting: the marker is read once its handler is in place
         if not REG.request_stop(repo, lane):
