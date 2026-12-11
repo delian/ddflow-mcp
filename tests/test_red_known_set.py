@@ -57,7 +57,12 @@ def _known_red(repo: Path) -> tuple[str, dict[str, str]]:
     return head, failing
 
 
-def _prove(repo: Path, known: tuple[str, dict[str, str]], files: dict[str, str], declared: tuple[str, ...] | None) -> RP.Proof:
+def _prove(
+    repo: Path,
+    known: tuple[str, dict[str, str]],
+    files: dict[str, str],
+    declared: tuple[str, ...] | None,
+) -> RP.Proof:
     cfg = Config.load(repo)
     head, red = known
     _git(repo, "checkout", "-q", "-b", "fixbranch")
