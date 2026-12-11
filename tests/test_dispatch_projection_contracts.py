@@ -11,6 +11,8 @@ import threading
 from contextlib import nullcontext
 from types import SimpleNamespace
 
+import pytest
+
 from ddflow.adapters import digest as DG
 from ddflow.api import dispatch as api
 from ddflow.api import dispatch_pause as pause_api
@@ -213,3 +215,64 @@ def test_retiring_reservation_cannot_delete_peers_newer_document(repo, monkeypat
 
     assert not writer.is_alive() and not errors
     assert json.loads(pending.read_text())["reservation_id"] == "fresh"
+
+
+def test_plan_fails_closed_on_unterminated_resume_then_recovers(repo):
+    from _cli_helpers import run_cli
+
+    from ddflow.infra.log import EventLog
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "READY", "--title", "ready work")
+    log = EventLog(repo, "controller")
+    log.append("dispatch.paused", "dispatch", {"paused": True, "controller": "controller"})
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    healthy_bytes = log.shard.read_bytes()
+    assert healthy_bytes.endswith(b"\n")
+
+    healthy = api.dispatch(repo, agent="controller", mode="plan", briefs=False)
+    work_verbs = {"refill", "recover", "resume"}
+    assert healthy.exit == 0, healthy.reason
+    assert any(action["verb"] in work_verbs for action in healthy.data["actions"])
+
+    log.shard.write_bytes(healthy_bytes[:-1])
+    torn = api.dispatch(repo, agent="controller", mode="plan", briefs=False)
+    assert torn.exit == 2 and torn.data["state"] == "blocked"
+    assert not any(action["verb"] in work_verbs for action in torn.data["actions"])
+    assert not torn.data["starts"]
+
+    log.shard.write_bytes(healthy_bytes)
+    restored = api.dispatch(repo, agent="controller", mode="plan", briefs=False)
+    assert restored.exit == 0, restored.reason
+    assert [a["verb"] for a in restored.data["actions"]] == [
+        a["verb"] for a in healthy.data["actions"]
+    ]
+
+
+@pytest.mark.parametrize("pause", [True, False])
+def test_checkpoint_budget_false_is_reported_for_pause_and_resume(repo, pause):
+    from ddflow.config import Config
+
+    log = EventLog(repo, "controller")
+    log.append("dispatch.paused", "dispatch", {"paused": not pause})
+    tools = dict(api._state_ports(log))
+    initial_proof = tools["verified_pause"]
+    proofs = 0
+
+    def keep_previous_checkpoint(log_, rebuild):
+        nonlocal proofs
+        proofs += 1
+        if proofs == 1:
+            return initial_proof(log_, rebuild)
+        # A bounded writer veto cannot prove the new requested state.
+        return {"paused": not pause}
+
+    tools["verified_pause"] = keep_previous_checkpoint
+    tools["write_pause"] = lambda *args, **kwargs: False
+
+    error = api._record_pause_flag(log, Config.load(repo), "controller", pause, tools)
+
+    assert error == pause_api._BUDGET_ERROR, (pause, error)
+    flags = [event for event in log.read_all() if event.kind == "dispatch.paused"]
+    assert len(flags) == 2
+    assert flags[-1].data["paused"] is pause

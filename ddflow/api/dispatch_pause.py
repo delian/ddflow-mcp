@@ -33,7 +33,7 @@ def _marker_limit(repo) -> int:
 
 
 def _encode_marker(log, value, *, sort_keys=False) -> str:
-    """Encode a marker within its hard budget, never publishing an oversized document."""
+    """Encode valid bounded JSON; oversized markers are never published."""
     text = FS.encode_json_bounded(value, limit=_marker_limit(log.root), sort_keys=sort_keys)
     if text is None:
         raise ValueError(f"{_BUDGET_ERROR}; retry only with a higher finite configured budget")
@@ -41,7 +41,7 @@ def _encode_marker(log, value, *, sort_keys=False) -> str:
 
 
 def _within_marker_budget(writer):
-    """Translate only derived-marker budget overflow into an unavailable result."""
+    """Return unavailable on budget overflow."""
 
     @wraps(writer)
     def guarded(*args, **kwargs):
@@ -58,7 +58,7 @@ def _within_marker_budget(writer):
 def _pending_document(
     path: Path, *, limit: int = _PENDING_MAX_BYTES
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Read a validated no-follow marker, using a caller-scoped byte budget."""
+    """Read a no-follow marker within its byte limit."""
     if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
         raise ValueError("marker limit must be a non-negative integer")
     raw = FS.read_regular_file_nofollow(path, limit=limit + 1)
@@ -515,7 +515,7 @@ def _verified_pause_checkpoint(log, rebuild) -> dict | None:
 
 
 def _record_pause_flag(log, cfg, controller: str, pause: bool, tools) -> str:
-    """Record a changed flag and report any derived checkpoint failure after it lands."""
+    """Record flags; report bounded-checkpoint failures after appends land."""
     checkpoint = tools["verified_pause"](log, tools["rebuild"])
     if checkpoint is None:
         raise _cold_error(cfg)
@@ -537,7 +537,7 @@ def _record_pause_flag(log, cfg, controller: str, pause: bool, tools) -> str:
             "dispatch.paused", "dispatch", {"paused": pause, "controller": controller}
         )
         try:
-            tools["write_pause"](
+            written = tools["write_pause"](
                 log.root,
                 log,
                 pause,
@@ -548,6 +548,12 @@ def _record_pause_flag(log, cfg, controller: str, pause: bool, tools) -> str:
         except (OSError, ValueError) as exc:
             # Readers can reconstruct the flag from the authoritative log.
             return str(exc) or type(exc).__name__
+        if written is False:
+            if pause:
+                return _BUDGET_ERROR
+            proof = tools["verified_pause"](log, tools["rebuild"])
+            if proof is None or proof.get("paused") is not False:
+                return _BUDGET_ERROR
     return ""
 
 

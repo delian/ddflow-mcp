@@ -7,6 +7,7 @@ from typing import Any
 
 from ..core import clock as KLOCK
 from ..core import outcome as O
+from ..infra.log._read_verified import _unterminated_shards
 from ..services import dispatch as PLAN
 from ..services import harnessreg as HR
 from ..services import orchestrator as ORCH
@@ -166,6 +167,19 @@ def _owners(read: Any) -> tuple[dict[str, str], dict[str, str], dict[str, int]]:
     return owners, items, epochs
 
 
+def _frame_evidence_complete(log: Any) -> bool:
+    """Reject unreadable or unterminated shards without replaying history."""
+    if getattr(log, "skipped_lines", 0):
+        return False
+    try:
+        return not _unterminated_shards(log, log.shards())
+    except AttributeError:
+        # Injected in-memory histories have no file tail to verify.
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def _valid_cursor(read: Any, since: str, fingerprint: str) -> bool:
     if not since:
         return False
@@ -176,6 +190,7 @@ def _valid_cursor(read: Any, since: str, fingerprint: str) -> bool:
         not read.monitor_dirty
         and since == fingerprint
         and _complete_pause_evidence(read.log, events)
+        and _frame_evidence_complete(read.log)
     )
 
 
@@ -184,6 +199,13 @@ def _requires_audit(read: Any, stream: dict[str, Any]) -> bool:
     events = getattr(read, "events", None)
     if events is None:
         events = read.log.read_all()
+    if (
+        not ACT.is_paused(events)
+        and not stream["unchanged"]
+        and not read.monitor_dirty
+        and not _frame_evidence_complete(read.log)
+    ):
+        return True
     return (
         (read.mode == "tick" or not _complete_pause_evidence(read.log, events))
         and not stream["unchanged"]

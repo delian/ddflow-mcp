@@ -23,6 +23,20 @@ def _verified_stamps(deltas: list[tuple[Path, _Delta]]) -> dict[str, tuple[int, 
     }
 
 
+def _unterminated_shards(log, live: list[Path]) -> int:
+    """Count unreadable or unterminated shards without replaying their histories."""
+    skipped = 0
+    for path in live:
+        try:
+            tail, size = fsio.read_tail_nofollow(path, 1)
+            if size and tail != b"\n":
+                skipped += 1
+        except (OSError, ValueError):
+            # An unread shard must not hide a later shard's missing terminator.
+            skipped += 1
+    return skipped
+
+
 def read_verified(log, *, snapshot: bool = False) -> tuple[list[Event], list[list], dict[str, str]]:
     """Read events and their exact consumed-prefix marks/digests from one uncached pass.
 
@@ -41,14 +55,7 @@ def read_verified(log, *, snapshot: bool = False) -> tuple[list[Event], list[lis
         events = log.read_all(snapshot=snapshot)
     # Proof consumers must not mistake a complete JSON fragment for a committed
     # JSONL record. Only the final byte is read for every live shard, outside locks.
-    for path in live:
-        try:
-            tail, size = fsio.read_tail_nofollow(path, 1)
-            if size and tail != b"\n":
-                log.skipped_lines += 1
-        except (OSError, ValueError):
-            # An unread shard must not hide a later shard's missing terminator.
-            log.skipped_lines += 1
+    log.skipped_lines += _unterminated_shards(log, live)
     stamps = log._verified_stamps
     marks: list[list] = [[name, size, high] for name, (size, _digest, high) in stamps.items()]
     return events, marks, {name: value[1] for name, value in stamps.items()}
