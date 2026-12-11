@@ -290,6 +290,33 @@ def test_late_stop_or_disable_never_returns_launch_work(repo, monkeypatch, hard_
         )
 
 
+@pytest.mark.parametrize("kind, action_verb", [("NUDGE", "wait"), ("YIELD", "park")])
+def test_legacy_moves_follow_only_their_admitted_lane(repo, cfg, kind, action_verb):
+    from ddflow.api import dispatch_projection as projection
+    from ddflow.services.dispatch.actions import Rest, contract
+    from ddflow.services.dispatch.plan import Move
+
+    cfg.dispatch.actions_max = 1
+    cfg.dispatch.act = {**cfg.dispatch.act, "wait": "auto", "park": "auto"}
+    lanes = ("lane-a", "lane-b")
+    rows = [Move(kind, lane) for lane in lanes]
+    legacy = [vars(row) for row in rows]
+    actions = contract(
+        cfg,
+        [],
+        rest=Rest(
+            moves=rows,
+            lanes={lane: {"item": lane.upper(), "owner": "controller"} for lane in lanes},
+            owners=dict.fromkeys(lanes, "controller"),
+        ),
+        controller="controller",
+    )["actions"]
+
+    assert len(actions) == 1 and actions[0]["verb"] == action_verb
+    assert actions[0]["mode"] == "auto"
+    assert projection._allowed_resume_moves(legacy, actions, cfg.dispatch.act) == [legacy[0]]
+
+
 def test_malformed_pause_update_returns_bounded_unavailability(repo):
     from ddflow.api import dispatch as api
     from ddflow.api import dispatch_pause as pause_api
