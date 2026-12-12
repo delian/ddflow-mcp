@@ -66,7 +66,8 @@ DIRECTIVE = re.compile(
     r"noqa|output:|test(?:setup|cleanup|output)|(?:/\*|//)\s*(?:globals?|exported)\b|@vitest|@jest|@jsx|<reference|<amd-|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
     r"|nolint|eslint|prettier|clang-|cppcheck|rustfmt|clippy|go:|\+build|@ts-|@flow|jshint"
     r"|istanbul|lcov_excl|gcovr_excl|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|scalastyle|noinspection|@formatter|v8 ignore|nosonar|coverage|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b|/\*:|fall(?:s|ing)?[\s_-]*thr(?:ough|u)|@\w+\s*\{|\$Flow\w+|rubocop|-\*-|typed:"  # `@x {`: JSDoc types
-    r"|#\s*[a-z]+(?:_[a-z]+)+:\s*\S+\s*$",  # a magic comment the interpreter reads
+    r"|#\s*[a-z]+(?:_[a-z]+)+:\s*\S+\s*$"  # a magic comment the interpreter reads
+    r"|^\s*#!",  # a shebang: the interpreter and its switches
     re.IGNORECASE,
 )
 
@@ -91,11 +92,19 @@ def _splices(text: str) -> bool:
     return "??/" in text or any(line.rstrip().endswith("\\") for line in text.splitlines())
 
 
+#: Strings of a project's own language with no fixed opener: SQL dollar quoting, a Lua long
+#: bracket.
+_USER_STRING_PATTERN = re.compile(r"\$(?:[A-Za-z_]\w*)?\$|\[=*\[")
+
+
 def _may_hold_multiline_string(text: str, syn: Syntax) -> bool:
     """Whether a comment-looking line of ``text`` could sit inside a string: a marker that opens
     a multi-line string, or an odd number of double quotes on a line (an open string, or a
     quote character literal)."""
     if any(m in text for m in syn.string_markers):
+        return True
+    # `single_quotes` marks a project's descriptor: its string syntax is not known
+    if syn.single_quotes and _USER_STRING_PATTERN.search(text):
         return True
     if syn.single_quotes and any(_single_quotes(line) % 2 for line in text.splitlines()):
         return True

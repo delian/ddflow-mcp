@@ -598,21 +598,24 @@ def _with_readers(
     item: Item, cfg: Config, repo, paths: list[str], doc_pipeline: list[str]
 ) -> list[str]:
     """``doc_pipeline``, plus `unit_tests` (before `merge`) when a test READS a changed document
-    (L0fcf86afa6: a docs edit broke main through a test that reads it). An item already merged
-    keeps the pipeline it ran."""
-    if "unit_tests" in doc_pipeline or item.landed_after:
+    (L0fcf86afa6: a docs edit broke main through a test that reads it), plus `ci` when only that
+    reaches a reader, whether or not the pipeline already tests. When the item's tree cannot be
+    read nothing rules a reader out: both are owed. An item already merged keeps the pipeline it
+    ran, and without a ``repo`` this is a judgement of the path list alone (every caller that
+    reports or enforces a pipeline passes it)."""
+    if item.landed_after or repo is None:
         return doc_pipeline
+    stages = ["unit_tests", "ci"]
     tree = _item_tree(item, repo)
-    if tree is None:
-        return doc_pipeline
-    picked, cut = tests_reading(cfg, tree, paths)
-    if not (picked or cut):
-        return doc_pipeline
+    if tree is not None:
+        picked, cut = tests_reading(cfg, tree, paths)
+        if not (picked or cut):
+            return doc_pipeline
+        if not _needs_ci(cfg, tree, picked, cut):
+            stages = ["unit_tests"]
     at = doc_pipeline.index("merge") if "merge" in doc_pipeline else len(doc_pipeline)
-    stages = ["unit_tests"]
-    if _needs_ci(cfg, tree, picked, cut) and "ci" not in doc_pipeline:
-        stages.append("ci")
-    return [*doc_pipeline[:at], *stages, *doc_pipeline[at:]]
+    missing = [g for g in stages if g not in doc_pipeline]
+    return [*doc_pipeline[:at], *missing, *doc_pipeline[at:]]
 
 
 def pipeline_by_diff(
