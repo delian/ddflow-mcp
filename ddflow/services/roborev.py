@@ -139,6 +139,10 @@ def _no_review_note(jobs: list, sha: str) -> str:
     return f"roborev holds no finished review of {sha[:10]} {where_}; the reviewer is unchecked"
 
 
+class _CutOff(str):
+    """Why a list read failed, when its own time cap is what ended it."""
+
+
 def _read_list(exe: str, where: Path, timeout: float = _TIMEOUT_S) -> tuple[list, str]:
     """(the jobs, why it FAILED to read them): `roborev list --json` from ``where`` (the one
     source that carries a job's REAL status -- `show`/`wait` say 'no review found' for a job
@@ -147,9 +151,9 @@ def _read_list(exe: str, where: Path, timeout: float = _TIMEOUT_S) -> tuple[list
     a poll with a near caller's bound cannot overshoot it by a whole read."""
     p = proc.capture([exe, "list", "--json", "--limit", str(_LIMIT)], cwd=where, timeout=timeout)
     if p.error is not None:
-        return [], str(
-            p.error
-        ) or "an unspeakable error"  # truthy either way: `failed` doubles as the returned note
+        # truthy either way: `failed` doubles as the returned note
+        why = str(p.error) or "an unspeakable error"
+        return [], _CutOff(why) if p.timed_out else why
     if p.returncode != 0:
         why = (p.stderr or p.stdout).strip().splitlines()[-1:] or [f"exit {p.returncode}"]
         return [], why[0][:160]
@@ -282,12 +286,10 @@ def wait_job(
         cap = _TIMEOUT_S if wait_s <= 0 else max(_FLOOR_S, min(_TIMEOUT_S, deadline - monotonic()))
         jobs, failed = _read_list(exe, where, cap)
         if failed:
-            if read_live and 0 < wait_s and monotonic() >= deadline:
+            if read_live and cap < _TIMEOUT_S and isinstance(failed, _CutOff):
                 # the last ask was given only what was left of the bound and the bound cut
                 # it: the job was read live just before, so it is still that (B6d9614c705)
-                return WaitResult(
-                    live=True, note=_live(job, live_state, monotonic() - started, where)
-                )
+                return WaitResult(live=True, note=_live(job, live_state, wait_s, where))
             return WaitResult(
                 note=f"roborev's job list could not be read ({failed}): job {job} is unchecked"
             )

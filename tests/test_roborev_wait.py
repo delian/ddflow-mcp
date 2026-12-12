@@ -237,7 +237,7 @@ def test_a_last_read_cut_by_the_bound_reports_the_job_live_not_unchecked(tmp_pat
         if len(asked) == 1:
             return real(exe, where)
         now[0] += timeout  # the ask runs into its cap, as a real slow one does
-        return [], f"timed out after {timeout} seconds"
+        return [], RR._CutOff(f"timed out after {timeout} seconds")
 
     monkeypatch.setattr(RR, "_read_list", read)
     monkeypatch.setattr(RR, "monotonic", lambda: now[0])
@@ -248,20 +248,42 @@ def test_a_last_read_cut_by_the_bound_reports_the_job_live_not_unchecked(tmp_pat
     assert "still queued" in out.note and "could not be read" not in out.note
 
 
-def test_a_list_that_fails_inside_the_bound_is_still_unchecked(tmp_path, monkeypatch):
-    """Only the bound's own cut reads as live: a list that fails with time left says so."""
+@pytest.mark.parametrize("past_deadline", [False, True], ids=["inside-bound", "after-it"])
+def test_a_list_that_fails_for_its_own_reason_is_still_unchecked(
+    tmp_path, monkeypatch, past_deadline
+):
+    """Only the bound's own cut reads as live: any other failure says so, even one that comes
+    back after the deadline."""
     repo, _ = _setup(tmp_path, monkeypatch)
-    asked = []
+    now, asked = [0.0], []
     real = RR._read_list
 
     def read(exe, where, timeout):
         asked.append(timeout)
-        return real(exe, where) if len(asked) == 1 else ([], "the daemon went away")
+        if len(asked) == 1:
+            return real(exe, where)
+        now[0] += 1000 if past_deadline else 0
+        return [], "the daemon went away"
 
     monkeypatch.setattr(RR, "_read_list", read)
-    _fake_clock(monkeypatch, step=1.0)
-    out = RR.wait_job(repo, 7, 600)
+    monkeypatch.setattr(RR, "monotonic", lambda: now[0])
+    monkeypatch.setattr(RR, "sleep", lambda s: None)
+    out = RR.wait_job(repo, 7, 3)
     assert out.live is False and "the daemon went away" in out.note
+
+
+def test_a_real_list_that_outlasts_its_cap_is_the_bounds_own_cut(tmp_path, monkeypatch):
+    """The same, through a real `roborev list` subprocess: the first answers, the next never
+    does within the cap. A stopped clock makes the cap the whole bound, ample for the first."""
+    repo, _ = _setup(tmp_path, monkeypatch)
+    asked = tmp_path / "asked"
+    (tmp_path / "bin" / "roborev").write_text(
+        FAKE.replace("list) ", f'list) [ -e "{asked}" ] && exec sleep 60; : > "{asked}"; ', 1)
+    )
+    monkeypatch.setattr(RR, "monotonic", lambda: 0.0)
+    monkeypatch.setattr(RR, "sleep", lambda s: None)
+    out = RR.wait_job(repo, 7, 10)
+    assert out.live is True and "still queued" in out.note
 
 
 @pytest.mark.parametrize(
