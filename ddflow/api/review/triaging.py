@@ -43,6 +43,7 @@ from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _checkable,
     _probe_mentions_location,
     _refutable,
+    _wildcard_path,
 )
 from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
     _confirmed_files,
@@ -84,7 +85,7 @@ def probe_problem(roots: list[Path], probe: str) -> str:
     # Bd27fc725c4: mask whole node ids (parameters may contain wildcards), but detect
     # globs before _PY_PATH strips a concrete suffix following the wildcard.
     prose = _RUN_ARG.sub(" ", _NODE.sub(" ", probe))
-    if glob := _PY_GLOB.search(prose):
+    if glob := _wildcard_path(prose):
         return f"probe names {glob.group(0)!r}, but a glob is not a test reference"
     prose = _PY_PATH.sub(" ", prose)  # a file's own name is not a test name
     bare = set(_BARE_TEST.findall(prose))
