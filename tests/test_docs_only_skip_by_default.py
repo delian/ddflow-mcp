@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
 from conftest import run_cli
 from test_trivial_tier import _commit, _state, _with_ci, _worktree_change
 
@@ -17,6 +18,12 @@ from ddflow.services import completion as CO
 from ddflow.services import gates as G
 from ddflow.services import testscope as TSC
 from ddflow.services.docsonly import diff_is_docs_only, diff_is_trivial
+
+
+@pytest.fixture(autouse=True)
+def _opted_in(monkeypatch):
+    """The inert tier is opt-in; these tests are about the tier."""
+    monkeypatch.setenv("DDFLOW_GATES_INERT_CHANGE_TIER", "on")
 
 
 def _paths(repo, it):

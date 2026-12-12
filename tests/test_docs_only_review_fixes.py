@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from conftest import run_cli
 from test_docs_only_skip_by_default import CSX, _add_commit, _kind, _status, _tree
 from test_trivial_tier import _commit, _with_ci
@@ -11,6 +12,12 @@ from ddflow.services import docsonly as DO
 from ddflow.services.docsonly import _py_ast_equal, _walks
 
 READS_GUIDE = 'from pathlib import Path\n\n\ndef test_g():\n    Path("docs/guide.md").read_text()\n'
+
+
+@pytest.fixture(autouse=True)
+def _opted_in(monkeypatch):
+    """The inert tier is opt-in; these tests are about the tier."""
+    monkeypatch.setenv("DDFLOW_GATES_INERT_CHANGE_TIER", "on")
 
 
 def _cfg(repo, **gates):

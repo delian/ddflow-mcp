@@ -16,6 +16,12 @@ from ddflow.services import docsonly as DO
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _opted_in(monkeypatch):
+    """The inert tier is opt-in; these tests are about the tier."""
+    monkeypatch.setenv("DDFLOW_GATES_INERT_CHANGE_TIER", "on")
+
+
 def _unchanged(path: str, text: str, old: str, new: str) -> str:
     assert old in text
     return _kind(path, text, text.replace(old, new))

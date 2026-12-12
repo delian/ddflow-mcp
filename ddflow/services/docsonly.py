@@ -400,8 +400,12 @@ def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None) -> bool:
         return False
     if item.promote_to or not paths or not cfg.gates.doc_globs:
         return False
-    # ddflow's own log layer (event shards, blobs) is no code either; its config is a deliverable
-    return all(is_log_layer(p) or any(inside(p, d) for d in cfg.gates.doc_globs) for p in paths)
+    # ddflow's own log layer (event shards, blobs) is no code either, once the project opts in to
+    # the inert tier; its config is a deliverable
+    log = CS.settings(cfg).tier != "off"
+    return all(
+        (log and is_log_layer(p)) or any(inside(p, d) for d in cfg.gates.doc_globs) for p in paths
+    )
 
 
 _TEST_DIRS = frozenset({"test", "tests", "__tests__", "spec", "specs", "t"})

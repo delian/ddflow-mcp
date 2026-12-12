@@ -379,9 +379,10 @@ flowchart LR
     class g3,g7,g10 req
 ```
 
-**Changes that cannot alter behaviour skip the heavy gates.** Documents, comments, docstrings,
-Python formatting and ddflow's own event log run no whole-suite `ci`, no cross-family review and no
-test run, by default, judged from the actual diff. A test that reads a changed file (a doc, a
+**Changes that cannot alter behaviour can skip the heavy gates.** Off by default
+(`[gates].inert_change_tier = "on"` turns it on): comments, docstrings, Python formatting and
+ddflow's own event log then run no whole-suite `ci`, no cross-family review and no test run,
+judged from the actual diff. A documents-only task runs the shorter documents pipeline either way. A test that reads a changed file (a doc, a
 template, the README) is not skipped: the tests that read it run
 ([details](docs/guide/workflow.md#changes-that-cannot-alter-behaviour-skip-ci-review-and-unneeded-tests)).
 

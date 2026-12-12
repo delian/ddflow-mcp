@@ -19,6 +19,12 @@ ROOT = Path(__file__).resolve().parents[1]
 GO_READER = 'package t\n\nfunc TestDoc(t *testing.T) { os.ReadFile("docs/guide.md") }\n'
 
 
+@pytest.fixture(autouse=True)
+def _opted_in(monkeypatch):
+    """The inert tier is opt-in; these tests are about the tier."""
+    monkeypatch.setenv("DDFLOW_GATES_INERT_CHANGE_TIER", "on")
+
+
 def _docs_task(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "docs/**")

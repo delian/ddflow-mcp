@@ -839,15 +839,18 @@ task still needs `merge`.
 
 ### Changes that cannot alter behaviour skip ci, review and unneeded tests
 
-On by default and derived from the ACTUAL diff (never the declared globs): a task whose change
+Off by default: it is opt-in (`ddflow config gates.inert_change_tier on`) until the known gaps in
+the comment and reader rules are closed. A documents-only task runs `doc_pipeline` either way (the
+first bullet below, ddflow's log layer aside). Turned on, it is derived from the ACTUAL diff (never the declared globs): a task whose change
 cannot alter behaviour does not start the whole-suite `ci`, the cross-family review (the trivial
 tier of fix-Bbd88c54354, unchanged) or a test run no changed file calls for (a test that reads
 what changed still runs, below, and where only `ci` can run that test, `ci` does). These knobs change it, each through the file,
 `ddflow config`, `--local`, `DDFLOW_GATES_*` and MCP `ddflow_configure`:
 
-* `[gates].inert_change_tier`: `on` (default) as described below; `docs` keeps only the documents
-  half (every source edit, a comment included, is code); `off` has no inert tier (the project's
-  own pipeline runs; `doc_globs` still selects a documents task). Anything else reads as `off`.
+* `[gates].inert_change_tier`: `on` as described below; `docs` keeps only the documents
+  half (every source edit, a comment included, is code); `off` (default) has no inert tier (the
+  project's own pipeline runs; `doc_globs` still selects a documents task). Anything else reads as
+  `off`.
 * `[gates].inert_languages`: your own languages, `NAME;SUFFIXES;LINE;BLOCK;DOC` (for example
   `ruby;.rb,.rake;#;=begin|=end`); `NAME;` withdraws a built-in language.
 * `[gates].inert_directives`: extra regexes for comments a tool of yours reads.

@@ -91,12 +91,13 @@ def _commit(tree, msg):
     subprocess.run(["git", "-C", str(tree), "commit", "-qm", msg], check=True)
 
 
-def test_a_trivial_change_runs_the_scoped_tests_not_the_whole_suite(repo):
+def test_a_trivial_change_runs_the_scoped_tests_not_the_whole_suite(repo, monkeypatch):
     """Bfcb327570c: a trivial (format/docs/comment) change must owe a SCOPED `unit_tests`
     run, never the whole suite. `_ci_not_passed_here` returned 'no ci gate in this item's
     pipeline runs the whole suite' first, because a trivial change excuses `ci`
     (TRIVIAL_EXCUSED_GATES), so the pipeline holds no ci gate and the whole-suite branch
     fired before `_selectable`'s 'a trivial change' branch was reached."""
+    monkeypatch.setenv("DDFLOW_GATES_INERT_CHANGE_TIER", "on")  # the tier is opt-in
     from ddflow.api._base import _load
     from ddflow.services import testscope as TS
 

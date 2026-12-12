@@ -3,6 +3,7 @@ tests/test_docs_only_skip_by_default.py for the file-size ratchet)."""
 
 from __future__ import annotations
 
+import pytest
 from conftest import run_cli
 from test_docs_only_skip_by_default import (
     CSX,
@@ -21,6 +22,12 @@ from ddflow.services import testscope as TSC
 from ddflow.services.docsonly import diff_is_trivial
 
 # -- the config knobs: [gates].inert_change_tier / inert_languages / inert_directives -----------
+
+
+@pytest.fixture(autouse=True)
+def _opted_in(monkeypatch):
+    """The inert tier is opt-in; these tests are about the tier."""
+    monkeypatch.setenv("DDFLOW_GATES_INERT_CHANGE_TIER", "on")
 
 
 def _cfg_with(repo, **gates):

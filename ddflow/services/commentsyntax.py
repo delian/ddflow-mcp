@@ -295,7 +295,7 @@ class Settings:
     """The trivial tier as a project configured it: which tier applies, the languages it can read
     and the comments a tool reads."""
 
-    tier: str = "on"
+    tier: str = "off"
     syntaxes: tuple[Syntax, ...] = SYNTAXES
     directive: re.Pattern[str] = DIRECTIVE
     test_paths: tuple[str, ...] = ()  #: `inert_test_paths`: globs that are (`!`: are not) tests
