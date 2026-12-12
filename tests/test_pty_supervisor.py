@@ -47,7 +47,8 @@ def child(tmp_path: Path, body: str) -> list[str]:
     return [sys.executable, "-u", str(script)]
 
 
-def until(pred, what: str, timeout: float = 20.0):
+# liveness only: a stop took 17 s at load 120
+def until(pred, what: str, timeout: float = 60.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         got = pred()
@@ -100,6 +101,12 @@ def reap(request, tmp_path):
     seen: list[Path] = []
     request.node.work_dirs = seen
     yield
+    removed = stop_supervisors(seen)
+    assert not removed, f"reap ran after {removed} was removed: supervisor not stopped"
+
+
+def stop_supervisors(seen: list[Path]) -> list[str]:
+    """SIGTERM every live supervisor under ``seen``; return the work dirs already removed."""
     removed = []  # reported after the loop: one missing directory must not leave the rest running
     for work in seen:
         if not work.exists():
@@ -112,8 +119,8 @@ def reap(request, tmp_path):
                 os.kill(pid, signal.SIGTERM)
             except OSError:
                 continue
-            until(lambda p=pid: not alive(p), "supervisor to end", 15)
-    assert not removed, f"reap ran after {removed} was removed: a supervisor there was not stopped"
+            until(lambda p=pid: not alive(p), "supervisor to end")
+    return removed
 
 
 @pytest.fixture
