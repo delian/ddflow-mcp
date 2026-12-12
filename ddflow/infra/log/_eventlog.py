@@ -31,6 +31,7 @@ from ._guard import _GuardMixin
 from ._lock import _HELD, _flock, _held_key, events_lock
 from ._read import _last_line, _ReadMixin
 from ._skew import LogMark
+from ._tail import _line_clock
 
 #: Kinds an append writes WITHOUT the stamp-and-guard step: the stamp itself, and the
 #: override that exists to be written while the guard would refuse everything else.
@@ -172,10 +173,7 @@ class EventLog(_GuardMixin, _ReadMixin):
             # Any other OSError (a shard that cannot be READ) propagates: the callers
             # that ask for the clock turn it into "could not run", never into "unchanged".
             if tail:
-                try:
-                    high = int(json.loads(tail).get("lamport", 0))
-                except (ValueError, TypeError, AttributeError):
-                    high = 0
+                high = _line_clock(tail)
             out.append((p.name, size, high))
         return LogMark(tuple(out))
 
