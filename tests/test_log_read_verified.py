@@ -321,3 +321,22 @@ def test_the_verified_mark_is_of_the_committed_prefix_not_of_a_torn_tail(tmp_pat
         fh.write(b'{"lamport": 9}')  # no newline: not committed
     _events, marks, _digests = log.read_verified()
     assert [tuple(m) for m in marks] == [committed]
+
+
+def test_an_append_between_the_parse_and_the_evidence_does_not_reach_the_mark(
+    tmp_path, monkeypatch
+):
+    from ddflow.infra.log import _read_verified as RV
+
+    log = _log(tmp_path)
+    before = log.mark(clock=True).shards[0]
+    real = RV._verified_stamps
+
+    def append_then_stamp(deltas):
+        log.append("task.added", "T3", {"title": "t3", "kind": "task"})
+        return real(deltas)
+
+    monkeypatch.setattr(RV, "_verified_stamps", append_then_stamp)
+    events, marks, _digests = log.read_verified()
+    assert [e.subject for e in events] == ["T0", "T1", "T2"]
+    assert [tuple(m) for m in marks] == [before] != list(log.mark(clock=True).shards)
