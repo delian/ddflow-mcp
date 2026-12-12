@@ -336,8 +336,7 @@ def _shell_group(
     before = R.children_snapshot()
     spawn = _spawn(command, scope, timeout)
     try:
-        kwargs.setdefault("stdin", subprocess.DEVNULL)
-        p = _proc._popen_shell(spawn, cls=_proc.MeteredPopen, **_proc.inherit_unblocked(kwargs))
+        p = _proc._popen_shell(spawn, cls=_proc.MeteredPopen, **kwargs)
     except BaseException:
         _arm_watcher(watcher, None)
         raise
