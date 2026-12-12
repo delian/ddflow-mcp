@@ -8,12 +8,59 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from ...adapters import env as ENV
+from ...adapters import platform as PLATFORM
 from ...config import Config
 from ...core import clock
 from ...infra.docindex import read_only_rows
 from .. import harnessreg
 
 KILO_TOOL = "question"
+
+#: A lane runs with a private HOME, so a root written ``~/...`` would name the lane's empty home
+#: where the control session's transcripts are not (B5b0136c1df). The launcher hands the lane the
+#: operator's home here; unset, the reader's own HOME is the operator's.
+OPERATOR_HOME_ENV = "DDFLOW_OPERATOR_HOME"
+
+
+def _account_home() -> str:
+    """The user's home from the platform port, "" when it cannot be told (no passwd entry)."""
+    try:
+        return str(PLATFORM.DEFAULT.home_dir())
+    except (RuntimeError, KeyError, OSError, NotImplementedError):
+        return ""
+
+
+def operator_home() -> str:
+    """The home that a leading ``~`` in a transcript root means: the operator's, whoever reads."""
+    return ENV.DEFAULT.get(OPERATOR_HOME_ENV) or ENV.DEFAULT.get("HOME") or _account_home()
+
+
+def _under_home(path: str | Path, home: str) -> Path | None:
+    """``path`` with a leading ``~`` (alone or before ``/``) read as ``home``; the path itself
+    when it has none; None when it has one and no home is known."""
+    text = str(path)
+    if text == "~" or text.startswith("~/"):
+        return Path(home + text[1:]) if home else None
+    try:
+        return Path(text).expanduser()  # `~user` forms and plain paths
+    except (RuntimeError, KeyError, OSError):
+        return Path(text)
+
+
+def expand_root(path: str | Path) -> Path | None:
+    """``path`` with a leading ``~`` read as the operator's home; None when it has one and no
+    home is known (a ``~`` never silently means the working directory)."""
+    return _under_home(path, operator_home())
+
+
+def expand_roots(path: str | Path) -> list[Path]:
+    """Every place a ``~`` root can mean: the operator's home first, then the reader's own (a
+    lane's private home holds the lane's own store, which is read as well). A home that cannot
+    be told is skipped, never fatal."""
+    out = [p for p in (expand_root(path),) if p is not None]
+    own = _under_home(path, ENV.DEFAULT.get("HOME") or _account_home())
+    return out if own is None or own in out else [*out, own]
 
 
 @dataclass(frozen=True)
@@ -99,12 +146,13 @@ def _root_depth(source: str, roots: Any) -> int:
     One unresolvable root is skipped, never the rest."""
     best = 0
     for r in roots:
-        try:
-            root = Path(r).expanduser().resolve()
-            if Path(source).expanduser().resolve().is_relative_to(root):
-                best = max(best, len(root.parts) + 1)
-        except (OSError, ValueError, RuntimeError, KeyError):
-            continue
+        for place in expand_roots(r):
+            try:
+                root = place.resolve()
+                if any(src.resolve().is_relative_to(root) for src in expand_roots(source)):
+                    best = max(best, len(root.parts) + 1)
+            except (OSError, ValueError, RuntimeError, KeyError):
+                continue  # one unresolvable place is skipped, never the other home's
     return best
 
 

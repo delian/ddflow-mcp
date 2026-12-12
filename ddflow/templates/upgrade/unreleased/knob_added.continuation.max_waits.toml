@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "continuation.max_waits"
+new = "10"
+why = "A wait on the background subagents a harness reports running must be bounded and changeable, never a hard-coded floor."
+effect = "how many stops a session spends waiting on running background subagents before the ready work is offered again; it resets when the operator speaks or none is reported."
+impact = "additive"

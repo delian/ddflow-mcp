@@ -80,7 +80,7 @@ def test_dot_segment_ids_and_u2028_in_sse_are_handled():
     for bad in (".", "..", "..."):
         with pytest.raises(ValueError):
             HS.fill("/s/{id}", bad)
-    ev = HS.parse_sse('data: {"type":"x","t":"a\u2028b"}\n\n')
+    ev, _ = HS.parse_sse('data: {"type":"x","t":"a\u2028b"}\n\n')
     assert ev and ev[0]["t"] == "a\u2028b"
 
 
@@ -99,8 +99,13 @@ def test_basic_auth_header():
     assert got == "Basic " + base64.b64encode(b"u:p").decode()
 
 
-def test_sse_parsing_skips_comments_keepalives_and_garbage():
-    events = HS.parse_sse(SSE + "\ndata: {not json\n\n: keepalive\n\ndata: [1]\n\n")
+def test_sse_counts_dropped_frames():
+    events, dropped = HS.parse_sse(
+        SSE
+        + "\ndata: {not json\n\n: keepalive\n\nevent: ping\n\ndata:\n\nx-keepalive: 1\n\nx-keepalive\n\ndata: [1]\n\n<html>login</html>"
+        + '\n\nBad Gateway\n\n{"error":"unauthorized"}\n\n\ufeff<!DOCTYPE html>\n\n'
+    )
+    assert dropped == 8
     assert [e["type"] for e in events][:3] == [
         "server.connected",
         "session.created",
@@ -110,7 +115,7 @@ def test_sse_parsing_skips_comments_keepalives_and_garbage():
 
 
 def test_the_event_summary_for_one_session():
-    events = HS.parse_sse(SSE)
+    events, _ = HS.parse_sse(SSE)
     s = HS.summarize(events, "ses_oc1")
     assert s["state"] == "idle" and s["text"] == "Edited src/a.py; tests pass."
     assert s["cost"] == pytest.approx(0.0043) and s["tokens"] == 2090
@@ -352,6 +357,38 @@ def test_logs_with_no_events_in_the_window_say_so(repo):
     assert got.exit == O.NOTHING and "no events" in got.reason and got.data["unavailable"]
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("", O.NOTHING),
+        (": keepalive\n\n", O.NOTHING),
+        ("<html>login</html>", O.FAIL),
+        ("data: {not json\n\n", O.FAIL),
+        ("data: [1]\n\n", O.FAIL),
+        ("Bad Gateway", O.FAIL),
+        ("Unauthorized", O.FAIL),
+        ("error: upstream connect timeout", O.FAIL),
+        ('{"error":"unauthorized"}', O.FAIL),
+        ('data: {"error":"unauthorized"}\n\n', O.FAIL),
+        ('event: error\ndata: {"detail":"Not authenticated"}\n\n', O.FAIL),
+        ('data: {"type":"error","error":"unauthorized"}\n\n', O.FAIL),
+        ('data: {"detail":"Not authenticated"}\n\n', O.FAIL),
+        ('data: {"ready":true}\n\n', O.NOTHING),
+        ('data: {"type":"server.connected"}\n\n', O.NOTHING),
+        ('data: {"properties":{"sessionID":"other"}}\n\n', O.NOTHING),
+    ],
+)
+def test_logs_bad_bodies_fail(repo, body, expected):
+    """B-http-session-logs-invalid-frames-as-empty."""
+    _lane(repo)
+    be, client = _be()
+    client.when("GET", f"{URL}/event", body=body)
+    got = be.logs(repo, "L1", agent="L1")
+    assert got.exit == expected
+    if expected == O.FAIL:
+        assert "dropped" in got.reason
+
+
 # -- the knobs ------------------------------------------------------------------------------
 def test_the_knobs_exist_and_the_default_is_loopback_without_a_remote_pass():
     lanes = Config().lanes
@@ -401,7 +438,7 @@ def test_hardening_of_events_routes_and_sse():
     assert HS.event_session({"type": None}) == ""
     _, bad = HS.routes_from(["prompt=POST /session/prompt", "status=GET /s/{id}"])
     assert len(bad) == 2
-    assert [e["n"] for e in HS.parse_sse('data: {"n":1}\r\rdata: {"n":2}\r\r')] == [1, 2]
+    assert [e["n"] for e in HS.parse_sse('data: {"n":1}\r\rdata: {"n":2}\r\r')[0]] == [1, 2]
 
 
 def test_a_timeout_is_told_by_its_kind_not_by_words_in_the_url(repo):

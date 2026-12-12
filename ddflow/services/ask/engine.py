@@ -39,12 +39,20 @@ from typing import Any
 from ...config import Config
 from ...core import clock
 from ...core.digest import content_digest
-from ...core.handlers.asks import ANSWERED, APPROVAL, APPROVED, EXPIRED, PENDING, asks_of, status
+from ...core.handlers.asks import (
+    ANSWERED,
+    APPROVAL,
+    APPROVED,
+    EXPIRED,
+    PENDING,
+    QUESTION,
+    asks_of,
+    status,
+)
 from ...core.model import fold
 from ..actors import Actor, require
 from ..approval import Verdict, token_hash
 
-QUESTION = "question"
 DENIED = "denied"
 ANSWERED_WORD = ANSWERED  #: the outcome of a free-text answer; the text itself is `text`
 #: Where an answer may come from: a person at a shell, a credential a caller proved, or an id a credential proved that
@@ -144,8 +152,10 @@ def request(  # noqa: PLR0913 -- one keyword per facet of an ask; all keyword-on
     now: float | None = None,
     command: Command | None = None,
     ask_id: str = "",
+    canon: str = "",
 ) -> Requested:
-    """Put an ask. Anyone may ask; ``bot_answerable`` needs ``actor`` to hold ``approve``."""
+    """Put an ask. Anyone may ask; ``bot_answerable`` needs ``actor`` to hold ``approve``.
+    ``canon`` is a question's own canonical record (an approval's comes with ``command``)."""
     digest = _check_request(kind, subject, text, digest, content, bot_answerable, actor)
     ttl = cfg.agent.ask_ttl_s if ttl_s is None else ttl_s
     if ttl <= 0:
@@ -164,6 +174,8 @@ def request(  # noqa: PLR0913 -- one keyword per facet of an ask; all keyword-on
     }
     if code:
         data["code_hash"] = token_hash(code)
+    if canon:
+        data["canon"] = canon
     if command is not None:
         data.update(_command_fields(command, kind))
     log.append("ask.requested", ask_id, data)

@@ -211,9 +211,19 @@ class Finding:
 #: "exceeded your quota" match but "quotation" does not), and a `rate`/`usage`/`request`/
 #: `concurrency` limit (space/tab/hyphen/underscore separator, the endpoint's account). A
 #: BARE "limit exceeded" is NOT a signal: a `max_tokens`/context limit is the chunk's own
-#: shape, not the endpoint.
+#: shape, not the endpoint. An account that is not let in -- HTTP 401 (a refused key),
+#: HTTP 402 (unpaid credits) or a CLI's "authentication required" -- is the same wall: no
+#: chunk can get past it, and it used to be called afresh for every chunk of every round
+#: (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09). Those codes count only
+#: in a status shape -- after `HTTP` (`HTTP 401`, `HTTP/2 401`), after `error code`
+#: (`Error code: 402 - ...`, an SDK's wording) or before their reason phrase
+#: (`401 Unauthorized`, `402 Payment Required`) -- so a bare 401 (a line number, a size)
+#: is no signal. Only error text is classified, never a review's body (`_settle` reads the
+#: unreviewed chunks' reasons).
 _EXHAUSTION_RE = re.compile(
-    r"HTTP(?:/\d\.\d)?\s*(?:403|429)\b|\b(?:403|429)\b|"
+    r"HTTP(?:/\d(?:\.\d)?)?\s*(?:401|402|403|429)\b|\b(?:403|429)\b|"
+    r"\berror[ \t_-]?code:?\s*(?:401|402)\b|\b(?:401\s+unauthori[sz]ed|402\s+payment[ \t_-]required)\b|"
+    r"\b(?:authentication|payment)[ \t_-]required\b|"
     r"(?<![A-Za-z])quota(?![A-Za-z])|\b(?:rate|usage|request|concurrency)[ \t_-]?limits?(?![A-Za-z])",
     re.IGNORECASE,
 )

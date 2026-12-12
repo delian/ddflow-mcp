@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.end_append_backoff_s"
+new = "1"
+why = "First pause between those tries, doubling (B9026090c5d)."
+impact = "additive"

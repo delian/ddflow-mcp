@@ -67,23 +67,48 @@ def basic_auth(user: str, password: str) -> str:
     return "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 
 
-def parse_sse(text: str) -> list[dict[str, Any]]:
-    """The JSON object of every ``data:`` frame; comments, keepalives and bad frames are skipped."""
+def _sse_noop(lines: list[str]) -> bool:
+    """Whether every significant line is a no-op field understood by this backend."""
+    fields = [line for line in lines if line.strip() and not line.startswith(":")]
+    return all(line.partition(":")[0] in ("data", "event", "id", "retry") for line in fields)
+
+
+def parse_sse(text: str) -> tuple[list[dict[str, Any]], int]:
+    """JSON objects from ``data:`` frames and the count of malformed or markup frames."""
     out: list[dict[str, Any]] = []
+    dropped = 0
     # split on LF only (after CRLF): str.splitlines would cut a JSON string at U+2028
     for frame in re.split(r"\n\n", text.replace("\r\n", "\n").replace("\r", "\n")):
-        data = "\n".join(
-            line[5:].lstrip() for line in frame.split("\n") if line.startswith("data:")
-        )
+        lines = frame.split("\n")
+        data = "\n".join(line[5:].lstrip() for line in lines if line.startswith("data:"))
         if not data:
+            # Empty data and known no-op fields are quiet; any other body is a broken stream.
+            dropped += not _sse_noop(lines)
             continue
         try:
             obj = json.loads(data)
         except ValueError:
-            continue
+            obj = None
         if isinstance(obj, dict):
-            out.append(obj)
-    return out
+            event_error = any(
+                line.startswith("event:") and line[6:].strip() == "error" for line in lines
+            )
+            kind = obj.get("type")
+            is_error = (
+                event_error
+                or kind in ("error", "session.error")
+                or (
+                    not isinstance(kind, str)
+                    and any(key in obj for key in ("error", "message", "detail", "code"))
+                )
+            )
+            if is_error and not event_session(obj):
+                dropped += 1
+            else:
+                out.append(obj)
+        else:
+            dropped += 1
+    return out, dropped
 
 
 def _get(obj: Any, *keys: str) -> Any:

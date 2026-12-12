@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from . import collect_asks as _asks
+from . import collect_waits as _waits
 from . import collect_work as _work
 from .entry import Entry, Facts, rank
 from .sources import OPERATOR, SOURCES
@@ -37,6 +38,8 @@ collect_credential = _work.collect_credential
 collect_red_main = _work.collect_red_main
 collect_lease = _work.collect_lease
 collect_agent_failed = _work.collect_agent_failed
+collect_approval_unspent = _waits.collect_approval_unspent
+collect_paused_owes = _waits.collect_paused_owes
 
 #: kind -> why it cannot be detected from the folded state today.
 UNCOLLECTED: dict[str, str] = {

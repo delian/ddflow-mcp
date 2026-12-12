@@ -17,6 +17,7 @@ from ..events import Event
 from ..records import State
 
 APPROVAL = "approval"  #: the ask type whose answer a gated command spends
+QUESTION = "question"  #: the ask type whose answer is handed back to the asker
 APPROVED = "approved"  #: the outcome that grants it
 PENDING = "pending"
 ANSWERED = "answered"
@@ -68,7 +69,8 @@ def h_requested(st: State, ev: Event) -> None:
         "verb": str(d.get("verb", "")),
         "tier": str(d.get("tier", "")),
         "min_level": _int(d.get("min_level")),
-        "uses": _int(d.get("uses")) or (1 if d.get("verb") else 0),
+        # an approval is spent once; a question's answer is handed to its asker once
+        "uses": _int(d.get("uses")) or (1 if d.get("verb") or d.get("type") == QUESTION else 0),
         "use_ttl_s": _int(d.get("use_ttl_s")),
         "canon": str(d.get("canon", "")),
         "used": 0,
