@@ -135,7 +135,7 @@ def _action_files(root: Path = ROOT) -> list[Path]:
 
 _PINNED_ACTION = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+@[0-9a-f]{40}")
 _PINNED_IMAGE = re.compile(r"docker://\S+@sha256:[0-9a-f]{64}")
-_VERSION_COMMENT = re.compile(r"\s#\s*v\d+(\.\d+)*\b")
+_VERSION_COMMENT = re.compile(r"#\s*v\d+(\.\d+)*\b")
 
 
 def _uses_entries(node: yaml.Node | None, seen: set[int]) -> Iterator[tuple[yaml.Node, yaml.Node]]:
@@ -153,6 +153,18 @@ def _uses_entries(node: yaml.Node | None, seen: set[int]) -> Iterator[tuple[yaml
             yield from _uses_entries(child, seen)
 
 
+def _comment_after(text: str, at: int, scalars: list[tuple[int, int]]) -> str:
+    """The YAML comment on the line of offset `at`: the first ` #` from there that is not
+    inside a scalar, so a quoted value can never stand in for the version comment."""
+    eol = text.find("\n", at)
+    eol = len(text) if eol < 0 else eol
+    for found in re.finditer(r"\s#", text[at:eol]):
+        hash_at = at + found.end() - 1
+        if not any(start <= hash_at < stop for start, stop in scalars):
+            return text[hash_at:eol]
+    return ""
+
+
 def _unpinned_uses(path: Path) -> list[str]:
     """`uses:` refs of one file that can float, each as `file:line: why`.
 
@@ -160,13 +172,18 @@ def _unpinned_uses(path: Path) -> list[str]:
     `./.github/` path (the same commit, and itself scanned). The file is read by a YAML
     parser, so the ref checked is the one GitHub sees; an unreadable file is refused.
     """
-    text = path.read_text(encoding="utf-8")
     try:
+        text = path.read_text(encoding="utf-8")
         documents = list(yaml.compose_all(text, Loader=yaml.SafeLoader))
-    except yaml.MarkedYAMLError as e:
-        line = e.problem_mark.line + 1 if e.problem_mark else 1
-        return [f"{path.name}:{line}: not readable YAML: {e.problem}"]
-    lines = text.splitlines()
+        scalars = [
+            (t.start_mark.index, t.end_mark.index)
+            for t in yaml.scan(text, Loader=yaml.SafeLoader)
+            if isinstance(t, yaml.ScalarToken)
+        ]
+    except (UnicodeDecodeError, yaml.YAMLError) as e:
+        mark = getattr(e, "problem_mark", None)
+        line = mark.line + 1 if mark else 1
+        return [f"{path.name}:{line}: not readable YAML: {getattr(e, 'problem', None) or e}"]
     bad = []
     seen: set[int] = set()
     for document in documents:
@@ -178,7 +195,7 @@ def _unpinned_uses(path: Path) -> list[str]:
             end = value.end_mark
             if not _PINNED_ACTION.fullmatch(ref):
                 bad.append(f"{where}: {ref or 'an empty uses'} is not pinned to a 40-hex sha")
-            elif not _VERSION_COMMENT.search(lines[end.line][end.column :]):
+            elif not _VERSION_COMMENT.match(_comment_after(text, end.index, scalars)):
                 bad.append(f"{where}: {ref} has no `# vX.Y.Z` version comment")
     return bad
 
@@ -287,6 +304,9 @@ def test_a_flow_continuation_line_may_go_on_after_the_ref(tmp_path: Path) -> Non
         f"steps:\n- name: x,\n  uses: a/b@{_SHA}, # v4\n",
         'steps: [{name: "a \\" # b", uses: actions/checkout@v5}]\n',
         "steps: [unclosed\n",
+        "steps: \x00\n",
+        f'steps:\n- {{uses: a/b@{_SHA}, name: "cache # v5"}}\n',
+        f"steps: [{{uses: a/b@{_SHA}, with: {{note: ' # v5'}}}}]\n",
     ],
 )
 def test_neighbouring_text_never_hides_a_floating_ref(tmp_path: Path, text: str) -> None:
