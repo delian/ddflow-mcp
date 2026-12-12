@@ -102,7 +102,8 @@ def test_a_mismatch_still_retargets_the_lease_and_rereads_under_the_lock(repo, m
     seen = _watch_catch_up(monkeypatch)
     out = HB.heartbeat(repo, "T1", agent="alpha")
     assert out.exit == OK, out
-    assert seen["locked_reads"] >= 1  # the mismatch re-reads inside the lock
+    assert seen["locks"] >= 1  # the mismatch decides inside the lock ...
+    assert seen["locked_reads"] == 0  # ... on the appended tail, never a whole replay
     lease = fold(EventLog(repo, "alpha").read_all(), strict=False).items["T1"].lease
     assert sorted(lease.globs) == ["i/*", "j/*"]
 

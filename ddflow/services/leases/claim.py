@@ -24,6 +24,7 @@ from .. import leasebreak as LB
 from .. import leases as _leases
 from .. import parking as PK
 from ..lanes import owner as OW
+from ..logview import log_view, view_events
 from .common import _clone_field, _fold, clash_report, glob_clash, glob_clashes, optimistic_clashes
 from .model import LeaseError, Offer
 from .remote import _remote_drop, _remote_renew, _remote_take
@@ -163,7 +164,9 @@ def acquire(
         else:
             took = _remote_take(log, cfg, item_id, holder, _leases.time.time())
     try:
-        return _acquire_locked(log, cfg, item_id, holder=holder, **kwargs)
+        # one fold, outside the append lock; what lands meanwhile is applied under it
+        with log_view():
+            return _acquire_locked(log, cfg, item_id, holder=holder, **kwargs)
     except Exception:
         if took == "fresh":  # an own, already-live claim is not ours to give back here
             _remote_drop(log, item_id, holder)
@@ -548,7 +551,7 @@ def _prejudge(
         clash = glob_clash(state, cfg, it, holder, mine, now)
     if not pre.seen:
         return None
-    pre.events = log.read_all()
+    pre.events = view_events(log)
     return pre
 
 
@@ -578,7 +581,7 @@ def _break_idle(  # noqa: PLR0913, PLR0917 -- the claim's own view of the clash
     # moved (else re-read: a fold, no git); the worktree watermarks while they are young.
     if pre is not None and pre.fresh(_leases.time.time()):
         act = pre.activity(act)
-    events = pre.events if pre and pre.mark == log.mark(clock=False) else log.read_all()
+    events = pre.events if pre and pre.mark == log.mark(clock=False) else view_events(log)
     plan: list[tuple[str, Lease, tuple[str, str], LB.Verdict]] = []
     stamp = clock.iso_at(now)
     try:
