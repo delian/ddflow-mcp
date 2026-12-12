@@ -8,12 +8,17 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import errno
+import json
 import os
 import secrets
 import stat
 from pathlib import Path
 from typing import Any
 
+from .digest import hasher
+
+#: Bytes a whole-file read takes from a file that reports a smaller size and never reaches EOF.
+_UNSIZED_READ_CEILING = 16 << 20
 _RENAME_NOREPLACE = 1
 _LIBC: Any = None
 try:
@@ -305,3 +310,164 @@ def close_fd(fd: int) -> None:
     """Close ``fd``, ignoring one already closed."""
     with contextlib.suppress(OSError):
         os.close(fd)
+
+
+@contextlib.contextmanager
+def _opened_regular(path: Path | str, parents):
+    """Open one regular file with caller-supplied verified-parent operations."""
+    safe_parent, verify_parent = parents
+    dfd, name, identity = safe_parent(path, make=False)
+    fd = None
+    try:
+        verify_parent(path, identity)
+        fd = os.open(
+            name,
+            os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
+            dir_fd=dfd,
+        )
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode):
+            yield None
+            return
+        yield dfd, fd, name, identity, opened, verify_parent
+    finally:
+        if fd is not None:
+            os.close(fd)
+        os.close(dfd)
+
+
+def _digest_open_fd(fd: int, upto: int) -> str | None:
+    """Hash exactly ``upto`` bytes from the already verified regular-file descriptor."""
+    digest = hasher()
+    remaining = upto
+    while remaining:
+        chunk = os.read(fd, min(1 << 20, remaining))
+        if not chunk:
+            return None
+        digest.update(chunk)
+        remaining -= len(chunk)
+    return digest.hexdigest()
+
+
+def _digest_to_eof(fd: int, budget: int) -> tuple[str, int] | None:
+    """(SHA-256, byte count) of what the descriptor really holds, read to EOF; None past ``budget``.
+
+    ``st_size`` is no guide to the content: procfs reports 0 and sysfs 4096."""
+    digest = hasher()
+    total = 0
+    while True:
+        chunk = os.read(fd, min(1 << 20, budget + 1 - total))
+        if not chunk:
+            return digest.hexdigest(), total
+        total += len(chunk)
+        if total > budget:
+            return None
+        digest.update(chunk)
+
+
+def read_regular_file_nofollow(
+    path: Path | str, parents, *, limit: int | None = None
+) -> bytes | None:
+    """Read a regular file beneath a caller-verified parent, with an optional byte cap."""
+    if limit is not None and limit < 0:
+        raise ValueError("read limit must be non-negative")
+    try:
+        with _opened_regular(path, parents) as opened:
+            if opened is None:
+                return None
+            dfd, fd, name, identity, observation, verify_parent = opened
+            chunks = []
+            # No cap given: read to EOF as the unbounded read always did, but never more than the
+            # observed size plus this slack, so a never-ending file (procfs, st_size 0) ends; a file
+            # that still has bytes at that point is not a whole-file read: no match.
+            remaining = observation.st_size + _UNSIZED_READ_CEILING if limit is None else limit
+            while remaining is None or remaining > 0:
+                maximum = 1 << 20 if remaining is None else min(1 << 20, remaining)
+                chunk = os.read(fd, maximum)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                if remaining is not None:
+                    remaining -= len(chunk)
+            if limit is None and remaining == 0 and os.read(fd, 1):
+                return None  # more bytes than the budget: not a whole-file read
+            current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+            if (current.st_dev, current.st_ino) != (
+                observation.st_dev,
+                observation.st_ino,
+            ):
+                return None
+            verify_parent(path, identity)
+            return b"".join(chunks)
+    except OSError:
+        return None
+
+
+def digest_regular_file_nofollow(path: Path | str, parents, *, upto: int) -> str | None:
+    """SHA-256 of a bounded prefix of one regular file beneath a verified parent."""
+    if upto < 0:
+        raise ValueError("digest prefix must be non-negative")
+    try:
+        with _opened_regular(path, parents) as opened:
+            if opened is None:
+                return None
+            dfd, fd, name, identity, observation, verify_parent = opened
+            digest_value = _digest_open_fd(fd, upto)
+            current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+            if (current.st_dev, current.st_ino) != (
+                observation.st_dev,
+                observation.st_ino,
+            ):
+                return None
+            verify_parent(path, identity)
+            return digest_value
+    except OSError:
+        return None
+
+
+def regular_file_token_nofollow(path: Path | str, parents, *, upto: int | None = None):
+    """Return regular-file identity, with bounded exact hashing when requested."""
+    if upto is not None and (type(upto) is not int or upto < 0):
+        return None
+    try:
+        with _opened_regular(path, parents) as opened:
+            if opened is None:
+                return None
+            dfd, fd, name, identity, observation, verify_parent = opened
+            exact = upto is not None and observation.st_size <= upto
+            content = _digest_to_eof(fd, upto) if exact else None
+            if exact and content is None:
+                return None
+            # Checked after the hash: a path replaced, or a file rewritten, meanwhile is no match.
+            current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+            verify_parent(path, identity)
+            if any(
+                getattr(current, field) != getattr(observation, field)
+                for field in ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+            ):
+                return None
+            kind = (observation.st_dev, observation.st_ino, observation.st_mode)
+            if content is not None:
+                digest, size = content
+                return (*kind, size, digest)
+            return (*kind, observation.st_size, observation.st_mtime_ns, observation.st_ctime_ns)
+    except OSError:
+        return None
+
+
+def encode_json_bounded(value: Any, *, limit: int, sort_keys: bool = False) -> str | None:
+    """Encode JSON incrementally, or return None before exceeding a finite byte budget."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        raise ValueError("JSON byte limit must be a non-negative integer")
+    chunks: list[str] = []
+    size = 0
+    try:
+        encoder = json.JSONEncoder(ensure_ascii=True, sort_keys=sort_keys)
+        for chunk in encoder.iterencode(value):
+            size += len(chunk.encode("utf-8"))
+            if size > limit:
+                return None
+            chunks.append(chunk)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise ValueError("value is not JSON-serializable") from exc
+    return "".join(chunks)
