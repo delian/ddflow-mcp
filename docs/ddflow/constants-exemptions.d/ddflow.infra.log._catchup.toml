@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/infra/log/_catchup.py:ANCHOR_BYTES" = 'how many bytes before a consumed end are compared to prove an append; structural to the check, not a workload setting'

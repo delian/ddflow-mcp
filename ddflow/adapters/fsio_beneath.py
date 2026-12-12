@@ -17,6 +17,8 @@ from typing import Any
 
 from .digest import hasher
 
+#: Bytes a whole-file read takes from a file that reports a smaller size and never reaches EOF.
+_UNSIZED_READ_CEILING = 16 << 20
 _RENAME_NOREPLACE = 1
 _LIBC: Any = None
 try:
@@ -347,6 +349,22 @@ def _digest_open_fd(fd: int, upto: int) -> str | None:
     return digest.hexdigest()
 
 
+def _digest_to_eof(fd: int, budget: int) -> tuple[str, int] | None:
+    """(SHA-256, byte count) of what the descriptor really holds, read to EOF; None past ``budget``.
+
+    ``st_size`` is no guide to the content: procfs reports 0 and sysfs 4096."""
+    digest = hasher()
+    total = 0
+    while True:
+        chunk = os.read(fd, min(1 << 20, budget + 1 - total))
+        if not chunk:
+            return digest.hexdigest(), total
+        total += len(chunk)
+        if total > budget:
+            return None
+        digest.update(chunk)
+
+
 def read_regular_file_nofollow(
     path: Path | str, parents, *, limit: int | None = None
 ) -> bytes | None:
@@ -359,7 +377,10 @@ def read_regular_file_nofollow(
                 return None
             dfd, fd, name, identity, observation, verify_parent = opened
             chunks = []
-            remaining = observation.st_size if limit is None else limit
+            # No cap given: read to EOF as the unbounded read always did, but never more than the
+            # observed size plus this slack, so a never-ending file (procfs, st_size 0) ends; a file
+            # that still has bytes at that point is not a whole-file read: no match.
+            remaining = observation.st_size + _UNSIZED_READ_CEILING if limit is None else limit
             while remaining is None or remaining > 0:
                 maximum = 1 << 20 if remaining is None else min(1 << 20, remaining)
                 chunk = os.read(fd, maximum)
@@ -368,6 +389,8 @@ def read_regular_file_nofollow(
                 chunks.append(chunk)
                 if remaining is not None:
                     remaining -= len(chunk)
+            if limit is None and remaining == 0 and os.read(fd, 1):
+                return None  # more bytes than the budget: not a whole-file read
             current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
             if (current.st_dev, current.st_ino) != (
                 observation.st_dev,
@@ -411,32 +434,23 @@ def regular_file_token_nofollow(path: Path | str, parents, *, upto: int | None =
             if opened is None:
                 return None
             dfd, fd, name, identity, observation, verify_parent = opened
+            exact = upto is not None and observation.st_size <= upto
+            content = _digest_to_eof(fd, upto) if exact else None
+            if exact and content is None:
+                return None
+            # Checked after the hash: a path replaced, or a file rewritten, meanwhile is no match.
             current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
             verify_parent(path, identity)
-            if (current.st_dev, current.st_ino) != (
-                observation.st_dev,
-                observation.st_ino,
+            if any(
+                getattr(current, field) != getattr(observation, field)
+                for field in ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
             ):
                 return None
-            if upto is not None and observation.st_size <= upto:
-                digest = _digest_open_fd(fd, observation.st_size)
-                if digest is None:
-                    return None
-                return (
-                    observation.st_dev,
-                    observation.st_ino,
-                    observation.st_mode,
-                    observation.st_size,
-                    digest,
-                )
-            return (
-                observation.st_dev,
-                observation.st_ino,
-                observation.st_mode,
-                observation.st_size,
-                observation.st_mtime_ns,
-                observation.st_ctime_ns,
-            )
+            kind = (observation.st_dev, observation.st_ino, observation.st_mode)
+            if content is not None:
+                digest, size = content
+                return (*kind, size, digest)
+            return (*kind, observation.st_size, observation.st_mtime_ns, observation.st_ctime_ns)
     except OSError:
         return None
 
@@ -457,8 +471,3 @@ def encode_json_bounded(value: Any, *, limit: int, sort_keys: bool = False) -> s
     except (TypeError, ValueError, RecursionError) as exc:
         raise ValueError("value is not JSON-serializable") from exc
     return "".join(chunks)
-
-
-def walk(top: Path | str, *, onerror=None):
-    """Yield directory walks through this descriptor I/O port, without importing os in callers."""
-    yield from os.walk(top, onerror=onerror)

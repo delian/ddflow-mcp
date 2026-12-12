@@ -24,8 +24,10 @@ from ...core.handlers.asks import (
     APPROVED,
     EXPIRED,
     QUESTION,
+    SUPERSEDED,
     WITHDRAWN,
     asks_of,
+    same_command_request,
     status,
 )
 from ...services import jobs as J
@@ -118,8 +120,9 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
     """`wait --approval`'s verdict: the one thing another agent's progress CAN end.
 
     Pending means waiting can help (the person may answer): blocked. Answered and approved
-    means resume the gated command: ready. Denied, withdrawn, expired or unknown, is what no further waiting ends --
-    refused up front with the move that WOULD help.
+    means resume the gated command: ready. Denied, withdrawn, expired or unknown, is what no
+    further waiting ends -- refused up front with the move that WOULD help. A superseded
+    request leads to the answer that closed it and can never itself be spent.
     """
     out: dict[str, Any] = {"why": "", "waiting_on": [], "ready": [], "blocked": []}
     row = asks_of(st).get(ask_id)
@@ -128,6 +131,21 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
     if row["type"] != APPROVAL:  # a question has its own verdict: `wait_question._judge`
         return {**out, "status": "hopeless", "why": f"{ask_id} is not an approval request"}
     state = status(row, now)
+    if state == SUPERSEDED:
+        winner_id = row["superseded_by"]
+        winner = asks_of(st).get(winner_id)
+        if (
+            winner is None
+            or winner["state"] not in (ANSWERED, WITHDRAWN)
+            or not same_command_request(row, winner)
+        ):
+            return {
+                **out,
+                "status": "hopeless",
+                "why": f"{ask_id} was superseded by {winner_id}: no usable answer was recorded",
+            }
+        row, ask_id = winner, winner_id
+        state = status(row, now)
     if state == ANSWERED:
         if row["outcome"] != APPROVED:
             return {
@@ -151,6 +169,13 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
                     "request a new approval"
                 ),
             }
+        if row["policy"]:
+            return {
+                **out,
+                "status": "hopeless",
+                "why": f"{ask_id} was approved by policy: there is no operator approval to spend; "
+                "re-run the gated command without --approval",
+            }
         return {
             **out,
             "status": "ready",
@@ -173,6 +198,9 @@ def _approval_advice(v: dict[str, Any], ask_id: str) -> str:
     """What to do on an approval wait's end: resume the gated command, or stop. Nothing to
     claim -- the lane already holds its item and only needs the answer it asked for."""
     if v["status"] == "ready":
+        winner = v["ready"][0]
+        if winner != ask_id:
+            return f"{ask_id} superseded by {winner}: re-run the gated command with --approval {winner}"
         return f"{ask_id} answered: re-run the gated command with --approval {ask_id}"
     if v["status"] == "hopeless":
         return f"not waiting: {v['why']}"

@@ -22,6 +22,7 @@ from .. import parking as PK
 from .. import waiting as WG
 from ..leaseclock import foreign
 from ..logcoalesce import local_window, quiet_renewal, renew_window  # noqa: F401  (re-exported)
+from ..logview import log_view
 from .common import _assert_scope, _clash_text, _clone_field, _fold, glob_clash
 from .model import LeaseError
 from .remote import _remote_drop, _remote_renew, _remote_take
@@ -62,7 +63,7 @@ def _transition(
         if verified_state is not None
         else log.decide_then_append(lambda: _fold(log))
     )
-    with deciding as decided:
+    with log_view(), deciding as decided:
         # Only a caller already holding a verified transaction may supply this snapshot;
         # it must not smuggle an older read into a write decision.
         state = verified_state if verified_state is not None else decided

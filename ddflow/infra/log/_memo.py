@@ -5,10 +5,16 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
 from ._parse import _MERGED, _PARSE_CACHE
+
+#: The one re-entrant lock of every read and write of the process-wide parse and merge caches
+#: (`read_all`, `_read_shard`, `read_verified`, the eviction below): two log objects of one
+#: directory share those caches, and there is no per-directory registry to grow.
+READ_LOCK = threading.RLock()
 
 #: The merged answer of one `read_all`, valid only inside `read_memo()`: (dir, snapshot flag)
 #: -> (signature of every live shard, events, skipped lines). None outside any scope.
@@ -53,10 +59,11 @@ def _evict_over_ceiling(over: _Over) -> None:
     """Drop what a scope kept past the ceiling: the parsed shards and the merged order of
     their directories (which holds every event too). The scope is closed first: nothing
     that still holds a copy of its context can add to it afterwards."""
-    over.is_open = False
-    for path in over.paths:
-        _PARSE_CACHE.pop(path, None)
-        _MERGED.pop(path.parent, None)
+    with READ_LOCK:
+        over.is_open = False
+        for path in over.paths:
+            _PARSE_CACHE.pop(path, None)
+            _MERGED.pop(path.parent, None)
 
 
 @contextlib.contextmanager

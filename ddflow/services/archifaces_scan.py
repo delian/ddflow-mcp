@@ -173,6 +173,14 @@ _URL = re.compile(r"^https?://(?:[^/@?#\s]*@)?(\[[0-9a-f:.]+\]|[^/:?#\s{}\[\]]+)
 _SCHEMA_NS_PREFIXES = ("http://adaptivecards.io/schemas/", "https://adaptivecards.io/schemas/")
 
 
+def _runs_a_shell(node: ast.Call) -> bool:
+    """A literal `shell=True` starts a shell whatever the callee is called."""
+    return any(
+        k.arg == "shell" and isinstance(k.value, ast.Constant) and k.value.value is True
+        for k in node.keywords
+    )
+
+
 @dataclass(frozen=True)
 class Site:
     """One call site: where it is and what it names (``detail`` is a name, never a value)."""
@@ -376,7 +384,11 @@ class _Scan:
         arg = node.args[at] if len(node.args) > at else _keyword_arg(node)
         if name in _GIT:
             self.add("program", "git", node)
-        elif name in _SUBPROCESS | _PROC | _EXEC | _SHELL or name.endswith(_LOOP_SPAWN):
+        elif (
+            name in _SUBPROCESS | _PROC | _EXEC | _SHELL
+            or name.endswith(_LOOP_SPAWN)
+            or _runs_a_shell(node)  # a class passed in, `cls(line, shell=True)` (Bae64d4dc6b)
+        ):
             self._process(node, name, arg)
         elif name in ("shutil.which", "ddflow.infra.fsio.which"):
             lit = arg.value if isinstance(arg, ast.Constant) else None

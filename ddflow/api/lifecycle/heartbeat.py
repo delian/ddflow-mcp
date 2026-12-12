@@ -24,6 +24,7 @@ from ...services import waits as WT
 from ...services.cleanup import stranded_text
 from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
+from ...services.logview import transaction_state
 from .._base import _load, events_of
 from ..report import item_report
 from .claim import _in_leased_tree, _new_report_count, _tree_of
@@ -307,8 +308,8 @@ def _catch_up_globs(log, cfg, item: str, now: float, holder: str, loaded=None) -
     for field in ("globs", "resources"):
         if _matches(loaded, item, holder, field, now, cfg.lease.grace_s):
             continue
-        with log.transaction():
-            it = localize(fold(log.read_all(), strict=False), log, now).items.get(item)
+        with transaction_state(log) as st:
+            it = localize(st, log, now).items.get(item)
             lease = it.lease if it else None
             # Cleared to none is caught up too: a revived lease left on the old values
             # would keep holding them against every other agent.

@@ -12,15 +12,14 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from ddflow import FORMAT_LEVEL, __version__
 from ddflow.adapters import fs as _fs
+from ddflow.adapters.fs import walk  # noqa: F401  # streamed directory walk, kept at this import path
 from ddflow.adapters.fsio import *  # noqa: F403  # the Fsio port's names, re-exported
-from ddflow.adapters.fsio_beneath import walk as walk_path
 from ddflow.core.digest import content_digest
 from ddflow.core.events import is_older
 
@@ -29,13 +28,6 @@ read_regular_file_nofollow = _fs.read_regular_file_nofollow
 digest_regular_file_nofollow = _fs.digest_regular_file_nofollow
 regular_file_token_nofollow = _fs.regular_file_token_nofollow
 encode_json_bounded = _fs.encode_json_bounded
-
-
-def walk(
-    top: Path | str, *, onerror: Callable[[OSError], object] | None = None
-) -> Iterator[tuple[str, list[str], list[str]]]:
-    """Stream directory entries like ``os.walk`` without materializing the whole tree."""
-    yield from walk_path(top, onerror=onerror)
 
 
 def repo_rel(

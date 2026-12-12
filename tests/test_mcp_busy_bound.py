@@ -16,6 +16,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import run_cli
@@ -66,6 +67,22 @@ def _held(repo: Path, for_s: float = 600) -> Iterator[int]:
         p.communicate()
 
 
+@pytest.fixture
+def lock_waits(monkeypatch) -> list[float]:
+    """The time each wait for the events lock was GIVEN (not how long a loaded host took to get
+    there): a bounded call is proven by the budgets it asked the lock for, which no CPU load
+    changes, where a wall-clock ceiling on the whole call fails on a slow start."""
+    given: list[float] = []
+    real = LK.fair_lock
+
+    def spy(lock, timeout_s, *a, **kw):
+        given.append(timeout_s)
+        return real(lock, timeout_s, *a, **kw)
+
+    monkeypatch.setattr(LK, "fair_lock", spy)
+    return given
+
+
 def _knob(repo: Path, seconds: float) -> None:
     assert run_cli(repo, "config", "--set", "mcp.busy_after_s", str(seconds))[0] == 0
 
@@ -93,16 +110,32 @@ def _server(repo: Path) -> Server:
 def _disk(repo: Path) -> dict[str, bytes]:
     """Everything a write could leave behind: the project's files, the log, git's refs and
     worktrees. Machine-local derived state (`.ddflow/local`) is not a record."""
+    # Judged by the path INSIDE the project: a temp root that itself sits under `.ddflow/local/`
+    # (PYTEST_DEBUG_TEMPROOT, as the lanes and the ci gate set it) must not hide every file.
+    rels = {p: p.relative_to(repo) for p in sorted(repo.rglob("*")) if p.is_file()}
     out = {
-        str(p.relative_to(repo)): p.read_bytes()
-        for p in sorted(repo.rglob("*"))
-        if p.is_file() and ".git/" not in f"{p}/" and ".ddflow/local/" not in str(p)
+        str(rel): p.read_bytes()
+        for p, rel in rels.items()
+        if ".git" not in rel.parts and rel.parts[:2] != (".ddflow", "local")
     }
     for args in (("for-each-ref",), ("worktree", "list")):
         out[" ".join(args)] = subprocess.run(
             ["git", "-C", str(repo), *args], capture_output=True, check=True
         ).stdout
     return out
+
+
+def test_disk_sees_a_project_whose_temp_root_is_under_ddflow_local(tmp_path: Path):
+    """B8619d8f9ac: the lanes and the ci gate put pytest's temp root under `.ddflow/local/`; the
+    snapshot judged the whole path, saw no file at all, and "the retry wrote something" failed."""
+    repo = tmp_path / ".ddflow" / "local" / "tmp" / "lane" / "proj"
+    (repo / ".ddflow" / "local").mkdir(parents=True)
+    (repo / ".ddflow" / "events").mkdir()
+    (repo / ".ddflow" / "events" / "lane.jsonl").write_text("{}\n")
+    (repo / ".ddflow" / "local" / "derived.json").write_text("{}")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    seen = {k for k in _disk(repo) if k.startswith(".ddflow")}
+    assert seen == {".ddflow/events/lane.jsonl"}, seen
 
 
 def _text(result: dict) -> str:
@@ -161,7 +194,7 @@ def test_a_long_run_is_never_bounded():
 
 
 @pytest.mark.parametrize("verb", sorted(CALLS))
-def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(project, monkeypatch, verb):
+def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(project, monkeypatch, lock_waits, verb):
     """The lock is taken AFTER the call's first look at it (that look is off here), so the verb
     runs up to its own append and must have left nothing behind by then."""
     monkeypatch.setattr(SURF, "busy_if_stuck", lambda _path: None)
@@ -173,11 +206,10 @@ def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(project, monkeypatch,
     if verb == "ddflow_heartbeat":  # an ordinary renewal just after a claim is not logged
         assert run_cli(project, "config", "--set", "lease.renew_log_min_s", "0")[0] == 0
     before = _disk(project)
+    lock_waits.clear()  # the set-up above waited for nothing; only the held call is judged
 
     with _held(project) as pid:
-        t0 = time.monotonic()
         busy = rpc_call(srv, verb, **args)
-        took = time.monotonic() - t0
 
     text = _text(busy)
     assert text.startswith("busy: retry in "), text
@@ -186,7 +218,8 @@ def test_a_busy_verb_writes_nothing_and_its_retry_succeeds(project, monkeypatch,
     assert meta["exit"] == 2 and meta["busy"] is True
     assert meta["retry_in_s"] >= 1 and f"pid {pid}" in meta["holder"]
     assert not busy.get("isError")
-    assert took < CEILING_S, took
+    # bounded by what it asked the lock for, not by the wall time a loaded host took to get there
+    assert lock_waits and sum(lock_waits) <= BOUND_S + 0.05, lock_waits  # the call's whole budget
     assert _disk(project) == before
 
     again = rpc_call(srv, verb, **args)  # the very same call, once the lock is free
@@ -240,6 +273,19 @@ def test_the_first_look_polls_and_does_not_spin(project, monkeypatch):
         return real(path, timeout_s, **kw)
 
     monkeypatch.setattr(LK.fsio, "file_lock", counted)
+    # The polling loop on its own clock: on a loaded host one look outlasted the whole 1 s bound,
+    # so there was no second look to count (Bf89485b4bc). Sleeping moves the clock; reading it
+    # moves it a little, so a loop that never sleeps still ends, after thousands of looks.
+    now = [0.0]
+
+    def monotonic() -> float:
+        now[0] += 0.0001
+        return now[0]
+
+    def sleep(s: float) -> None:
+        now[0] += s
+
+    monkeypatch.setattr(LK, "time", SimpleNamespace(monotonic=monotonic, sleep=sleep))
     with _held(project), bounded_wait(1.0), pytest.raises(AppendLockTimeout):
         busy_if_stuck(events_lock(project))
     assert 2 <= len(looks) < 1.0 / LK._STUCK_POLL_S + 60  # the rest: naming the holder rescans
@@ -368,17 +414,24 @@ def test_an_unbounded_verb_keeps_the_log_own_wait(project):
 # -- the bound itself --------------------------------------------------------------------
 
 
-def test_the_bound_is_for_the_call_not_for_each_wait(project):
+def test_the_bound_is_for_the_call_not_for_each_wait(project, monkeypatch):
     log = EventLog(project, "lane")
+    real, given = LK.fair_lock, []
+
+    def timed(path, timeout_s, **kw):
+        given.append(timeout_s)
+        return real(path, timeout_s, **kw)
+
     with _held(project), bounded_wait(0.6):
-        t0 = time.monotonic()
+        # What each wait is allowed, not the wall time around all eight: on a loaded host the
+        # eight refusals took over 3.5 s with a single shared budget (Bf89485b4bc).
+        monkeypatch.setattr(LK, "fair_lock", timed)
         for _ in range(8):
             with pytest.raises(AppendLockTimeout) as e:
                 log.append("memory.recorded", "M", {"text": "x"}, lock_timeout_s=60)
             assert e.value.busy
-        # eight fresh budgets would take 4.8 s; one shared budget is spent once (plus naming
-        # the holder each time, which the kernel answers at once for this holder)
-        assert time.monotonic() - t0 < 3.5
+    # one shared budget is spent by the first wait; eight fresh ones would each get 0.6 s
+    assert given == [0.6] + [0.0] * 7
 
 
 def test_after_a_write_the_wait_is_the_log_own_and_never_called_busy(project):

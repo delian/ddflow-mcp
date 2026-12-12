@@ -3,9 +3,9 @@
 [[kind]]
 name = "ask.answered"
 doc = "A question put to a person was answered."
-fields = { "answer" = ["str"], "by" = ["str"], "code_presented" = ["str"], "coded" = ["bool"], "digest" = ["str"], "human" = ["bool"], "id" = ["str"], "level" = ["int"], "outcome" = ["str"], "policy" = ["bool"], "proof" = ["str"], "role" = ["str"], "source" = ["str"], "via" = ["str"] }
+fields = { "answer" = ["str"], "by" = ["str"], "code_presented" = ["str"], "coded" = ["bool"], "digest" = ["str"], "human" = ["bool"], "id" = ["str"], "level" = ["int"], "outcome" = ["str"], "policy" = ["bool"], "proof" = ["str"], "role" = ["str"], "source" = ["str"], "supersedes" = ["list"], "via" = ["str"] }
 text = ["answer"]
-lookup = { "by" = "an actor id, the audit trail's who", "code_presented" = "the raw, already-spent one-time code (re-hashed by verdict to compare)", "level" = "a number", "outcome" = "the word or choice an answer is compared with", "policy" = "a flag: a standing rule answered, not a person", "proof" = "a channel's own evidence id, compared with the record it names", "role" = "a role name", "source" = "an actor source word", "via" = "a channel word" }
+lookup = { "by" = "an actor id, the audit trail's who", "code_presented" = "the raw, already-spent one-time code (re-hashed by verdict to compare)", "level" = "a number", "outcome" = "the word or choice an answer is compared with", "policy" = "a flag: a standing rule answered, not a person", "proof" = "a channel's own evidence id, compared with the record it names", "role" = "a role name", "source" = "an actor source word", "supersedes" = "the IDs of equivalent pending requests closed by this answer", "via" = "a channel word" }
 exempt = "a question or approval put to a person and its outcome: the asker's text is compared by the asker, not here (services.ask)"
 
 [[kind]]

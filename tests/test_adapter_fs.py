@@ -372,3 +372,136 @@ def test_scan_files_stops_at_its_limit_and_tolerates_a_missing_root(tmp_path):
         (tmp_path / f"f{n}.py").write_text("", encoding="utf-8")
     assert len(F.scan_files(tmp_path, ".py", 3)) == 3
     assert F.scan_files(tmp_path / "gone", ".py", 3) == {}
+
+
+def test_unbounded_read_goes_to_eof_not_to_the_observed_size():
+    """A file whose `st_size` is 0 yet has content (procfs) reads whole when no cap is given."""
+    proc = Path("/proc/version")
+    if not proc.exists():
+        pytest.skip("no procfs")
+    assert F.read_regular_file_nofollow(proc) == proc.read_bytes()
+
+
+def test_whole_file_read_is_complete_or_nothing_at_the_slack_ceiling(tmp_path, monkeypatch):
+    f = tmp_path / "f"
+    f.write_bytes(b"x" * 50)
+    monkeypatch.setattr("ddflow.adapters.fsio_beneath._UNSIZED_READ_CEILING", 0)
+    assert F.read_regular_file_nofollow(f) == b"x" * 50  # exactly st_size: EOF reached, complete
+    from ddflow.adapters import fsio_beneath as FB
+
+    real_read = FB.os.read
+    grown = {"done": False}
+
+    def read_then_grow(fd, n):
+        out = real_read(fd, n)
+        if out and not grown["done"]:
+            grown["done"] = True
+            with f.open("ab") as fh:  # the file grows after it was sized
+                fh.write(b"more")
+        return out
+
+    monkeypatch.setattr("ddflow.adapters.fsio_beneath.os.read", read_then_grow)
+    assert F.read_regular_file_nofollow(f) is None  # more bytes than the budget: not a whole read
+
+
+def test_whole_file_read_of_a_file_smaller_than_its_reported_size(monkeypatch):
+    """sysfs files report st_size 4096 and hold a few bytes: the read is whole, not no-match."""
+    sysfs = Path("/sys/devices/system/cpu/online")
+    if not sysfs.exists():
+        pytest.skip("no sysfs")
+    assert F.read_regular_file_nofollow(sysfs) == sysfs.read_bytes()
+
+
+def _report_size(monkeypatch, target: Path, size: int) -> None:
+    """Make stat report ``size`` for ``target`` alone, as procfs (0) and sysfs (4096) do."""
+    from types import SimpleNamespace
+
+    from ddflow.adapters import fsio_beneath as FB
+
+    real_fstat, real_stat = FB.os.fstat, FB.os.stat
+    inode = real_stat(target).st_ino
+
+    def reported(st):
+        if st.st_ino != inode:
+            return st
+        fields = {name: getattr(st, name) for name in dir(st) if name.startswith("st_")}
+        return SimpleNamespace(**{**fields, "st_size": size})
+
+    monkeypatch.setattr(FB.os, "fstat", lambda fd: reported(real_fstat(fd)))
+    monkeypatch.setattr(FB.os, "stat", lambda *a, **kw: reported(real_stat(*a, **kw)))
+
+
+def test_exact_token_of_a_zero_sized_file_covers_its_readable_content(tmp_path, monkeypatch):
+    target = tmp_path / "f"
+    target.write_bytes(b"first")
+    _report_size(monkeypatch, target, 0)
+    before = F.regular_file_token_nofollow(target, upto=64)
+    assert before is not None and before[3] == 5
+    assert before[4] == F.digest_regular_file_nofollow(target, upto=5)
+    target.write_bytes(b"other")
+    assert F.regular_file_token_nofollow(target, upto=64) != before
+    assert F.regular_file_token_nofollow(target, upto=5) is not None
+    assert F.regular_file_token_nofollow(target, upto=4) is None  # content over the budget
+
+
+def test_exact_token_of_a_file_shorter_than_its_reported_size(tmp_path, monkeypatch):
+    target = tmp_path / "f"
+    target.write_bytes(b"short")
+    _report_size(monkeypatch, target, 4096)
+    token = F.regular_file_token_nofollow(target, upto=8192)
+    assert token is not None and token[3] == 5
+    assert token[4] == F.digest_regular_file_nofollow(target, upto=5)
+
+
+def test_exact_token_is_no_match_when_the_read_fails(tmp_path, monkeypatch):
+    target = tmp_path / "f"
+    target.write_bytes(b"x")
+
+    def fail(fd, n):
+        raise OSError("read failed")
+
+    monkeypatch.setattr("ddflow.adapters.fsio_beneath.os.read", fail)
+    assert F.regular_file_token_nofollow(target, upto=8) is None
+
+
+def test_fs_structures_is_the_adapters_own_facades_not_a_second_set():
+    from ddflow.adapters import fs_structures
+
+    for name in fs_structures.__all__:
+        assert getattr(fs_structures, name) is getattr(F, name)
+
+
+def test_token_is_no_match_when_the_path_is_replaced_while_hashing(tmp_path, monkeypatch):
+    from ddflow.adapters import fsio_beneath as FB
+
+    target, other = tmp_path / "f", tmp_path / "g"
+    target.write_bytes(b"old")
+    other.write_bytes(b"new")
+    real_read = FB.os.read
+
+    def replace_then_read(fd, n):
+        if other.exists():
+            other.replace(target)
+        return real_read(fd, n)
+
+    monkeypatch.setattr(FB.os, "read", replace_then_read)
+    assert F.regular_file_token_nofollow(target, upto=64) is None
+
+
+@pytest.mark.parametrize("upto", [64, 2])  # the hashed token, and the metadata-only one
+def test_token_is_no_match_when_the_file_is_rewritten_in_place_meanwhile(
+    tmp_path, monkeypatch, upto
+):
+    from ddflow.adapters import fsio_beneath as FB
+
+    target = tmp_path / "f"
+    target.write_bytes(b"old")
+    real_stat = FB.os.stat
+
+    def rewrite_then_stat(path, *args, **kwargs):
+        if path == "f":  # the closing identity check, after the fstat and any hashing
+            target.write_bytes(b"rewritten")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(FB.os, "stat", rewrite_then_stat)
+    assert F.regular_file_token_nofollow(target, upto=upto) is None

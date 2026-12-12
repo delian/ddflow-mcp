@@ -149,6 +149,9 @@ class Instructions:
 #: A ``[hooks.fields]`` table maps each of these fact names to a list of dotted stdin paths.
 HOOK_FIELDS = frozenset({"session", "prompt", "source", "model", "cwd", "tool", "args", "command"})
 
+#: Units a harness accepts for a hook timeout, and the conversion from seconds.
+HOOK_TIMEOUT_FACTORS = {"s": 1, "ms": 1000}
+
 
 @dataclass(frozen=True)
 class Hooks:
@@ -175,6 +178,8 @@ class Hooks:
     lane_denied_tools: tuple[str, ...] = ()
     session_id: str = ""  #: stdin field that carries the session id
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> native name
+    #: Harness unit for a hook timeout (rows' values stay in seconds until emission).
+    timeout_unit: str = "s"
 
 
 @dataclass(frozen=True)

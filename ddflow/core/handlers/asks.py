@@ -23,10 +23,36 @@ PENDING = "pending"
 ANSWERED = "answered"
 WITHDRAWN = "withdrawn"
 EXPIRED = "expired"
+SUPERSEDED = "superseded"
+
+_SCOPE_FIELDS = (
+    "verb",
+    "subject",
+    "digest",
+    "tier",
+    "uses",
+    "use_ttl_s",
+    "bot_answerable",
+)
+
+
+def same_command_request(candidate: dict[str, Any], winner: dict[str, Any]) -> bool:
+    """Whether the winning request covers a pending request's scope and assurance.
+
+    A command digest binds the action. Equivalent requests can come from different agents.
+    A request requiring a one-time challenge needs a winner that required one as well.
+    """
+    return (
+        candidate["type"] == winner["type"] == APPROVAL
+        and bool(winner["verb"])
+        and all(candidate[field] == winner[field] for field in _SCOPE_FIELDS)
+        and (not candidate["code_hash"] or bool(winner["code_hash"]))
+        and candidate["min_level"] <= winner["min_level"]
+    )
 
 
 def status(row: dict[str, Any], now: float | None = None) -> str:
-    """pending | answered | withdrawn | expired. A pending ask past ``expires_at`` is expired.
+    """Return the ask's state. A pending ask past ``expires_at`` is expired.
     Read-only: it records nothing, so a reader (a wait loop, a view) may import it without
     importing the engine that writes answers."""
     if row["state"] != PENDING:
@@ -99,7 +125,8 @@ def h_requested(st: State, ev: Event) -> None:
 
 
 def h_answered(st: State, ev: Event) -> None:
-    row = asks_of(st).get(_id(ev))
+    rows = asks_of(st)
+    row = rows.get(_id(ev))
     if row is None or row["state"] != PENDING:
         return  # an answer to nothing, or a second answer: the first one stands
     d = ev.data
@@ -122,6 +149,22 @@ def h_answered(st: State, ev: Event) -> None:
         opened_window=d.get("opened_window") is True,
         answered_at=ev.ts,
     )
+    supersedes = d.get("supersedes")
+    if (
+        row["outcome"] != APPROVED
+        or row["answered_digest"] != row["digest"]
+        or not isinstance(supersedes, list)
+    ):
+        return
+    answered_at = clock.epoch(ev.ts, default=0.0)
+    for ask_id in supersedes:
+        sibling = rows.get(ask_id) if isinstance(ask_id, str) else None
+        if (
+            sibling
+            and status(sibling, answered_at) == PENDING
+            and same_command_request(sibling, row)
+        ):
+            sibling.update(state=SUPERSEDED, superseded_by=row["id"])
 
 
 def h_consumed(st: State, ev: Event) -> None:

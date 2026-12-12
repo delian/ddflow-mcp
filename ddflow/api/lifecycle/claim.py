@@ -34,6 +34,7 @@ from ...services.guidance import inject as GI
 from ...services.guidance import retrieve as RT
 from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
+from ...services.logview import transaction_state
 from .._base import _load
 from ..reporting import new_reports
 from ._claim_helpers import _apply_port, _Bound
@@ -551,9 +552,9 @@ def _acquire(  # noqa: PLR0913, PLR0917 -- the claim's own fields
 def _record_waiting(log, cfg, item: str, want, queue: bool) -> str:
     """A claim refused for a live lease, or queued behind a waiter, is recorded as waiting (`services.waiting`): it
     returns at once, holding nothing. The sentence it adds to the refusal."""
-    with log.transaction():
+    with transaction_state(log) as state:
         now = time.time()
-        st = localize(fold(log.read_all(), strict=False), log, now)
+        st = localize(state, log, now)
         it = st.items.get(item)
         if it is None:
             return ""

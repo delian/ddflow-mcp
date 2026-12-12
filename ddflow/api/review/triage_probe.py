@@ -20,6 +20,23 @@ _PY_PATH = re.compile(r"[\w./-]+\.py\b(?:::[\w:.\[\]-]+)?")
 _PY_GLOB = re.compile(r"(?<![\w./-])[\w./?*\[\]-]*[*?\[][\w./?*\[\]-]*\.py\b")
 
 
+_EMPHASIZED = re.compile(r"(\*{1,3})\w[\w./-]*\.py")
+
+
+def _wildcard_path(prose: str) -> re.Match[str] | None:
+    """The first wildcard `.py` path in ``prose``, or None. A name wrapped in markdown emphasis
+    (`**d1.py**`, `*d1.py:12*`) is not one: its opening stars are closed by the same run right
+    after the name (and a line number); `*test.py` alone stays a glob."""
+    for glob in _PY_GLOB.finditer(prose):
+        opening = _EMPHASIZED.fullmatch(glob.group(0))
+        closing = (
+            rf"(?::[0-9]+(?:[:-][0-9]+)*)?{re.escape(opening.group(1))}(?![\w*])" if opening else ""
+        )
+        if not (closing and re.match(closing, prose[glob.end() :])):
+            return glob
+    return None
+
+
 _RUN_ARG = re.compile(r"(?:-k\s+|\./|make\s+)\S+")  # an expression or script run, not a test name
 
 

@@ -59,14 +59,14 @@ def _cleanup_finished(
     if not apply:
         return O.refused("cleanup", "Single-item cleanup requires --apply.", **data)
     log, cfg, _ = _load(repo, agent)
-    # The item could have reopened after the worker exited.
-    with log.transaction():
-        current = fold(log.read_all(), strict=False).items.get(item)
-        if current is None:
-            return O.refused("cleanup", f"Unknown item {item}.", **data)
-        if current.lease or not (current.terminal or current.removed):
-            return O.refused("cleanup", f"{item} must be finished and released.", **data)
-        disposed = CL.dispose_finished(repo, cfg, log, current, callers=(called_from, Path.cwd()))
+    # No lock here: removing a tree takes minutes. The item could have reopened after the
+    # worker exited, so `dispose_finished` re-reads it under the lock before it removes.
+    current = fold(log.read_all(), strict=False).items.get(item)
+    if current is None:
+        return O.refused("cleanup", f"Unknown item {item}.", **data)
+    if current.lease or not (current.terminal or current.removed):
+        return O.refused("cleanup", f"{item} must be finished and released.", **data)
+    disposed = CL.dispose_finished(repo, cfg, log, current, callers=(called_from, Path.cwd()))
     if not disposed.removed:
         reason = disposed.reason or f"No eligible finished worktree remains for {item}."
         return O.nothing("cleanup", reason, **data)

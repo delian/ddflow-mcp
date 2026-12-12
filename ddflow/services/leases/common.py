@@ -22,7 +22,7 @@ from ...core.clock import iso_at
 from ...core.events import RECOVERY_RESUMED_KIND
 from ...core.flow import branch_name, line_key
 from ...core.handlers.recovery import attempts_of
-from ...core.model import HANDLERS, Item, Lease, State, fold, upcast
+from ...core.model import HANDLERS, Item, Lease, State, upcast
 from ...infra import worktree as W
 from ...infra.log import EventLog, bare_agent_id
 from ...infra.log._lock import _HELD, _held_key
@@ -30,6 +30,7 @@ from .. import changes as CH
 from .. import leases as _leases
 from .. import probe as PR
 from ..leaseclock import localize
+from ..logview import view_state
 from .model import LeaseError
 
 
@@ -76,7 +77,7 @@ def _fold(log: EventLog, *, clock: Clock | None = None) -> State:
     pinned = _PINNED.get()
     if pinned is not None and pinned[0] == Path(log.root):
         return localize(pinned[1], log, now)  # the pinned fold, timed as of now
-    return localize(fold(log.read_all(), strict=False), log, now)
+    return localize(view_state(log), log, now)
 
 
 def record_resume(

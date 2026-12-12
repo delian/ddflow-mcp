@@ -99,6 +99,23 @@ def test_a_typed_answer_approves_a_t3_act_and_is_graded(log, cfg):
     assert not any("stay terminal-only" in n and "command reviewers" in n for n in notes)
 
 
+def test_a_verified_typed_answer_supersedes_an_equivalent_request(log, cfg):
+    sibling = _file(log, cfg)
+    filed = R.file(log, cfg, _state(log), _canon(), reason="r", dedupe=False)
+    winner = asks_of(_state(log))[filed.id]
+    _write(cfg, [_typed(winner)])
+
+    ok, message = H.attest(log, cfg, winner["id"])
+    assert ok, message
+    rows = asks_of(_state(log))
+    assert H.verify(rows[winner["id"]], cfg)
+    assert H.typed_t3(rows[winner["id"]], cfg, H.LEVEL)
+    closed = rows[sibling["id"]]
+    assert closed["state"] == "superseded"
+    assert closed["superseded_by"] == winner["id"]
+    assert closed["outcome"] == ""
+
+
 def test_without_the_opt_in_nothing_is_accepted(log, tmp_path):
     cfg = _cfg(tmp_path, on=False)
     row = _file(log, cfg)

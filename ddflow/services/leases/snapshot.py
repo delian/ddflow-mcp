@@ -29,6 +29,7 @@ from ...core.admission import new_file_globs, shared_globs
 from ...core.model import DEFAULT_LEASE_TTL_S, fold
 from ...infra.localstore import LocalStore, StoreUnreadable
 from ...infra.log import APPEND_HOOKS
+from ...infra.log._catchup import since
 
 #: Event kinds that can change who holds what.
 WATCHED = frozenset(
@@ -164,10 +165,35 @@ def _continues(
     sizes = _sizes(log)
     if sizes is None or sizes.get(name0) != after:
         return False  # the shard is not exactly where this event left it: others wrote too
+    if not marks.keys() <= sizes.keys():
+        return False  # a shard it was built from is gone: its events may be gone with it
     return all(
         (marks.get(name, 0) == before) if name == name0 else (size == marks.get(name, 0))
         for name, size in sizes.items()
     )
+
+
+def _follow(cur: Any, log: Any, own: str, before: int) -> Any:
+    """``cur`` with what was appended since its marks projected into it, so that lines this
+    hook never saw (other writers', and this writer's unwatched ones) do not cost a fold of the
+    whole log under the append lock (Block-replay-under-events-lock). ``own`` is the shard of
+    the event being applied, ``before`` its size before it: that event is projected twice,
+    which changes nothing. Unchanged when it cannot be told: `_continues` then refuses it and
+    it is rebuilt."""
+    try:
+        marks, sizes = cur["marks"], _sizes(log)
+        expected = {n: before if n == own else size for n, size in sizes.items()}
+        grown = {n: int(marks.get(n, 0)) for n, at in expected.items() if marks.get(n, 0) != at}
+        tail = since(log.dir, grown) if grown else None
+        if tail is None:
+            return cur
+        leases = {k: dict(v) for k, v in cur["leases"].items()}
+        for e in tail:
+            if e.kind in WATCHED:
+                project(leases, e.kind, e.subject, e.data, e.agent)
+        return {**cur, "leases": leases, "marks": {**marks, **{n: expected[n] for n in grown}}}
+    except (KeyError, TypeError, ValueError, AttributeError, OSError):
+        return cur
 
 
 def _agents(leases: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
@@ -212,6 +238,8 @@ def apply(
 
     def step(cur: Any) -> dict[str, Any]:
         now = H.CLOCK.wall()
+        if before is not None:
+            cur = _follow(cur, log, shard, before)
         if (
             before is not None
             and after is not None

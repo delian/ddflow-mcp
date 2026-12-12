@@ -44,17 +44,28 @@ def _pruned_scratch(log: EventLog, root: Path, t: TreeState, done: list[str]) ->
     """Free one leftover scratch tree whose owner is gone (B43593d1f3c): the owner marker
     re-read under the log's lock (the owner could have re-started since the survey), and a
     half-removal reported as such -- a prune that could not free the directory or its
-    registration said it pruned is a leftover the next survey would find again."""
-    with log.transaction():
-        verified = _owner_alive(Path(t.path))
-        if verified is True:
-            t.action, t.done = "", "kept: its owner process is alive since the survey"
-            done.append(f"kept {t.name}: its owner process is alive since the survey")
-            return False
-        if verified is None and CI.owner_marker(Path(t.path)).exists():
-            t.action, t.done = "", "kept: its owner process cannot be checked since the survey"
-            done.append(f"kept {t.name}: its owner could not be checked since the survey")
-            return False
+    registration said it pruned is a leftover the next survey would find again.
+
+    The log's lock covers only the re-check and the tree's reservation: deleting the tree
+    (a `.venv`, minutes) and pruning run under the reservation alone, so no other writer
+    queues behind them (Block-rmtree-under-events-lock). Nothing is appended."""
+    with contextlib.ExitStack() as reservation:
+        with log.transaction():
+            verified = _owner_alive(Path(t.path))
+            if verified is True:
+                t.action, t.done = "", "kept: its owner process is alive since the survey"
+                done.append(f"kept {t.name}: its owner process is alive since the survey")
+                return False
+            if verified is None and CI.owner_marker(Path(t.path)).exists():
+                t.action, t.done = "", "kept: its owner process cannot be checked since the survey"
+                done.append(f"kept {t.name}: its owner could not be checked since the survey")
+                return False
+            try:
+                reservation.enter_context(W.reserve(root, Path(t.path), 0))
+            except fsio.LockTimeout:
+                t.action, t.done = "", "kept: it is already being removed"
+                done.append(f"kept {t.name}: it is already being removed")
+                return False
         # The directory BEFORE the prune: a prune only drops a registration whose tree is
         # already gone, so a half-freed directory would keep its entry to find again.
         fsio.rmtree_owned(t.path)

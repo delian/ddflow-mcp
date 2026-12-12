@@ -112,7 +112,7 @@ def _expected_files() -> dict[str, dict]:
                 "BeforeTool": [
                     {"matcher": CH.GEMINI_PRETOOL_MATCHER, "hooks": [cmd(old["pre-tool-gemini"])]}
                 ],
-                "SessionEnd": [{"hooks": [{**cmd(old["session-end-gemini"]), "timeout": 30}]}],
+                "SessionEnd": [{"hooks": [{**cmd(old["session-end-gemini"]), "timeout": 30_000}]}],
             }
         },
     }
@@ -318,6 +318,11 @@ def test_the_table_names_every_harness_hook_once() -> None:
     assert CH.PRECOMPACT_MARKER == CH.spec("claude", "pre-compact").marker
     assert CH.PROMPT_MARKER == CH.spec("claude", "prompt").marker
     assert CH.GEMINI_SETTINGS == CH.spec("gemini", "prompt").file
+
+
+def test_an_unknown_hook_timeout_unit_is_rejected() -> None:
+    with pytest.raises(HR.DescriptorError, match="timeout_unit"):
+        HR._validate_hooks(HR.Hooks("gemini", timeout_unit="minutes"), "test")
 
 
 @pytest.mark.parametrize("h", CH.HOOKS, ids=lambda h: f"{h.agent}-{h.name}")
