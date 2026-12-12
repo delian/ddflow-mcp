@@ -60,5 +60,7 @@ def test_the_scan_sees_a_bare_open_store_and_a_table_given_by_keyword(tmp_path):
     positional argument. The plain ``store.search`` and ``m.open_store`` forms are held too."""
     table = sorted(TABLES)[0]
     probe = tmp_path / "dup.py"
-    probe.write_text(f'open_store(p)\nindex.search("needle", table="{table}")\nx.search("n")\nstore.search("n")\nm.open_store(p)\n')
+    probe.write_text(
+        f'open_store(p)\nindex.search("needle", table="{table}")\nx.search("n")\nstore.search("n")\nm.open_store(p)\n'
+    )
     assert _searching_calls(probe) == [1, 2, 4, 5]
