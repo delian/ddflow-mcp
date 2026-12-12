@@ -210,9 +210,7 @@ def _record_answer(log, cfg: Config, state, row, data: dict[str, Any], *, now: f
             and status(sibling, now) == PENDING
             and same_command_request(sibling, row)
         ]
-        if sibling_ids and (
-            row["min_level"] <= 1 or verified_level({**row, **data}, cfg) >= row["min_level"]
-        ):
+        if sibling_ids and _covers_min_level({**row, **data}, cfg):
             data["supersedes"] = sibling_ids
     log.append("ask.answered", row["id"], data)
 
@@ -433,6 +431,8 @@ def verdict(state, subject: str, digest: str, now: float | None = None) -> Verdi
 #: when its channel registered one and it says yes: an answer line written by hand claims any
 #: level it likes.
 LEVEL_VERIFIERS: dict[str, Callable[[dict[str, Any], Config], bool]] = {}
+#: An existing channel-specific assurance exception, consulted only for sibling status.
+ASSURANCE_EXCEPTIONS: dict[str, Callable[[dict[str, Any], Config, int], bool]] = {}
 
 
 def verified_level(row: dict[str, Any], cfg: Config | None = None) -> int:
@@ -442,6 +442,14 @@ def verified_level(row: dict[str, Any], cfg: Config | None = None) -> int:
     check = LEVEL_VERIFIERS.get(row.get("via", ""))
     believed = claimed > 1 and check is not None and check(row, cfg or Config())
     return claimed if believed else 1  # an answered row is at least a terminal's word
+
+
+def _covers_min_level(row: dict[str, Any], cfg: Config) -> bool:
+    if row["min_level"] <= 1:
+        return True
+    level = verified_level(row, cfg)
+    exception = ASSURANCE_EXCEPTIONS.get(row["via"])
+    return level >= row["min_level"] or (exception is not None and exception(row, cfg, level))
 
 
 def judge(last: dict[str, Any], digest: str) -> Verdict:
