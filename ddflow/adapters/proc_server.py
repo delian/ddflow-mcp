@@ -336,7 +336,7 @@ def _shell_group(
     before = R.children_snapshot()
     spawn = _spawn(command, scope, timeout)
     try:
-        p = _proc.popen(spawn, cls=_proc.MeteredPopen, shell=True, **kwargs)  # nosec B604 - the operator's line
+        p = _proc._popen_shell(spawn, cls=_proc.MeteredPopen, **kwargs)
     except BaseException:
         _arm_watcher(watcher, None)
         raise
