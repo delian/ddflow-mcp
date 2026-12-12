@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from ...config import Config
 from ..events import Event
 from ..graph import closure, find_cycles
-from ..model import ABANDONED, DONE, State
+from ..model import ABANDONED, DONE, OPEN, State
 from ..schedule import inherited_deps
 from .models import BOOKKEEPING_KINDS, PROGRESS_KINDS, REVIEW_GATES, ItemWork, LoopFinding
 from .tracking import work
@@ -38,10 +38,10 @@ def detect(events: list[Event], state: State, cfg: Config) -> list[LoopFinding]:
     sev = "block" if lc.on_detect == "block" else "warn"
 
     found += _static_cycles(state, sev)
-    found += _repeat_claims(tracked, lc, sev)
+    found += _repeat_claims(tracked, lc, sev, state)
     found += _gate_flapping(tracked, lc, sev)
     found += _repeated_failures(tracked, lc, sev)
-    found += _reopened(tracked, lc, sev)
+    found += _reopened(tracked, events, lc, sev)
     found += _duplicate_work(state, lc, sev, cfg)
     found += _no_progress(events, lc, sev)
     return found
@@ -68,7 +68,7 @@ def _static_cycles(state: State, sev: str) -> list[LoopFinding]:
     return out
 
 
-def _repeat_claims(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopFinding]:
+def _repeat_claims(tracked: dict[str, ItemWork], lc, sev: str, state: State) -> list[LoopFinding]:
     """The commonest runtime loop: claim, fail, release, claim again, forever."""
     out = []
     for r in tracked.values():
@@ -89,6 +89,23 @@ def _repeat_claims(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopFindi
         if len(deliberate) < lc.max_claims_per_item:
             continue
         holders = Counter(a.holder for a in deliberate)
+        it = state.items.get(r.item)
+        if it is not None and it.merged_sha:
+            detail = (
+                f"claimed and given up {len(deliberate)} times; it is already merged but never completed "
+                f"(holders: {', '.join(f'{h}x{n}' for h, n in holders.most_common())}; "
+                f"{r.gate_runs} gate runs, {len(r.commits)} commits). "
+                f"`ddflow complete {r.item} --model <model>` finishes the merged item, "
+                f"or run `ddflow gate run {r.item} unit_tests`."
+            )
+        else:
+            detail = (
+                f"claimed and given up {len(deliberate)} times without completing "
+                f"(holders: {', '.join(f'{h}x{n}' for h, n in holders.most_common())}; "
+                f"{r.gate_runs} gate runs, {len(r.commits)} commits). Either the "
+                f"task is underspecified, or a gate it cannot pass is blocking it. "
+                f"Split it, or `ddflow abandon {r.item} --reason ...`."
+            )
         out.append(
             LoopFinding(
                 kind="repeat_claims",
@@ -96,13 +113,7 @@ def _repeat_claims(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopFindi
                 count=len(deliberate),
                 threshold=lc.max_claims_per_item,
                 severity=sev,
-                detail=(
-                    f"claimed and given up {len(deliberate)} times without completing "
-                    f"(holders: {', '.join(f'{h}x{n}' for h, n in holders.most_common())}; "
-                    f"{r.gate_runs} gate runs, {len(r.commits)} commits). Either the "
-                    f"task is underspecified, or a gate it cannot pass is blocking it. "
-                    f"Split it, or `ddflow abandon {r.item} --reason ...`."
-                ),
+                detail=detail,
             )
         )
     return out
@@ -199,24 +210,41 @@ def _repeated_failures(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopF
     return out
 
 
-def _reopened(tracked: dict[str, ItemWork], lc, sev: str) -> list[LoopFinding]:
-    """Completed, then picked up again, more than once. Work that will not stay done."""
+def _reopened(tracked: dict[str, ItemWork], events: list[Event], lc, sev: str) -> list[LoopFinding]:
+    """Completed, then reopened, more than once. Work that will not stay done."""
+    if lc.max_reopens <= 0:
+        return []
+    reopens: Counter[str] = Counter()
+    item_state: dict[str, str] = {}
+    for ev in events:
+        if ev.kind in ("item.completed", "phase.completed"):
+            item_state[ev.subject] = DONE
+        elif ev.kind == "item.abandoned":
+            item_state[ev.subject] = ABANDONED
+        elif ev.kind in ("item.started", "item.blocked", "item.unblocked"):
+            item_state[ev.subject] = OPEN
+        elif ev.kind == "item.reopened":
+            if item_state.get(ev.subject) == DONE:
+                reopens[ev.subject] += 1
+            if item_state.get(ev.subject) in {DONE, ABANDONED}:
+                item_state[ev.subject] = OPEN
     out = []
     for r in tracked.values():
-        if r.completed_times < lc.max_reopens:
+        count = reopens.get(r.item, 0)
+        if count < lc.max_reopens:
             continue
         out.append(
             LoopFinding(
                 kind="reopened",
                 item=r.item,
-                count=r.completed_times,
+                count=count,
                 threshold=lc.max_reopens,
                 severity=sev,
                 detail=(
-                    f"completed {r.completed_times} times. Work that will not stay done "
-                    f"usually means the acceptance criteria are not in the item, so "
-                    f"each pass 'finishes' something different. Put them in the body "
-                    f"(`ddflow update {r.item} --body ...`) before the next attempt."
+                    f"reopened {count} times (completed {r.completed_times} times). Work "
+                    f"that will not stay done usually means the acceptance criteria are not "
+                    f"in the item, so each pass 'finishes' something different. Put them in "
+                    f"the body (`ddflow update {r.item} --body ...`) before the next attempt."
                 ),
             )
         )

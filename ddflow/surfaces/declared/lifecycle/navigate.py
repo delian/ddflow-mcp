@@ -509,6 +509,7 @@ COMMANDS: tuple[Command, ...] = (
             token=a.get("token", "") or "",
             approval=a.get("approval", "") or "",
             job=a.get("job", "") or "",
+            asks=a.get("asks", "") or "",
             notify=a.get("notify", "") or "",
             timeout_s=_wait_timeout(a, repo),
             poll_s=a.get("poll"),
@@ -564,10 +565,20 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "approval",
-                help="Wait for an APPROVAL instead of an item or lease: an operator-approval request id, until the person answers it. Ready then means re-run the gated command with --approval ID.",
+                help="Wait for an APPROVAL or a QUESTION instead of an item or lease: its id, until the person answers. Ready then means re-run the gated command with --approval ID; a question's answer is in `answer`, handed over once.",
                 cli_help="wait for an operator-approval request id until it is answered; ready then means "
-                "re-run the gated command with --approval ID",
+                "re-run the gated command with --approval ID. With a question's id: until a person "
+                "answered it, then print the answer (handed over once)",
                 default="",
+            ),
+            Param(
+                "asks",
+                help="Control session: return when a lane you started (`mine`) or any agent (`all`) has a new question or approval for the operator. Resume with the token it returns.",
+                cli_help="a control session's watch: return when a lane you started (mine) or any agent "
+                "(all) has a new question or approval for the operator; run it in the background, "
+                "its exit is the wake",
+                default="",
+                choices=("mine", "all"),
             ),
             Param(
                 "job",

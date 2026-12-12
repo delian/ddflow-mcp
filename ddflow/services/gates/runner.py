@@ -20,6 +20,7 @@ from ...infra import fsio
 from ...infra import worktree as W
 from .. import cmdrunner
 from .. import inflight as INF
+from .. import logblobs as LB
 from .. import resultcache as RC
 from .. import suitelock as SL
 from .. import tree_bin as TB
@@ -125,7 +126,7 @@ def _wait_evidence(
     return {"waited_s": round((w or 0.0) + (lock_wait or 0.0), 6)}
 
 
-#: How much of the end of a command's output the log keeps as evidence.
+#: The no-config default for a command's output tail kept as evidence.
 OUTPUT_TAIL_CHARS = 2000
 
 
@@ -134,12 +135,14 @@ def output_evidence(text: str, cfg: Any = None) -> dict[str, Any]:
     output can be checked against a kept copy), its size, the tail, and the suite's own
     verdict lines from ALL of it -- a gate that reruns its failures ends on the rerun's
     "112 passed", and the tail alone hid the first pass's "115 failed" (bug Bac392907b1).
+    The tail follows `[ci].tail_chars`; the old fixed size is retained without a config.
     One builder for a command ddflow ran and for output an agent recorded
     (`record --output-file`): they used to be two copies."""
+    tail_chars = cfg.ci.tail_chars if cfg is not None else OUTPUT_TAIL_CHARS
     return {
         "output_digest": digest(text),
         "output_bytes": len(text),
-        "tail": text[-OUTPUT_TAIL_CHARS:],
+        "tail": text[-tail_chars:],
         "summary": summary_lines(text),
         # WHICH tests failed and the end of each failure -- the summary line alone says
         # "3 failed" and nobody can tell which three (B-uc-gate-failure-evidence).
@@ -448,7 +451,7 @@ def _run_command_gate_uncached(
     _keep_output_log(ev, out, keep_output, log_host)
     outcome, why = verdict or classify_exit(gdef, p.code, out)
     if gdef.id == "ci":  # a deferred run's pass awaits the scheduled whole-suite run
-        outcome, deferred_why = settle_deferred(str(outcome), ev.get("ci_scope"))
+        outcome, deferred_why = settle_deferred(str(outcome), LB.value(ev, "ci_scope"))
         why = deferred_why or why
     if why:
         ev["reason"] = why

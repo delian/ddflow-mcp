@@ -10,6 +10,10 @@ shape = "mcpServers"
 approve_file = ".claude/settings.json"
 approve_key = "enabledMcpjsonServers"
 deny_key = "disabledMcpjsonServers"
+tool_timeout_env = "MCP_TOOL_TIMEOUT"
+tool_timeout_unit = "ms"
+tool_timeout_s = 900
+tool_timeout_note = "MCP_TOOL_TIMEOUT (ms) is Claude Code's wall-clock tool limit: VERIFIED by probe, docs/ddflow/research/mcp-long-ops.md (C: 15000 timed out a 40 s call even with progress). A per-server `timeout` in the MCP settings is named by Claude Code's own error text but not probed, so only the variable is set."
 
 [instructions]
 reads = ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", ".claude/rules/*.md", "AGENTS.md"]
@@ -24,6 +28,7 @@ emitter = "plain"
 block = "exit2"
 session_id = "session_id"
 inject = ["session_start", "prompt"]
+lane_denied_tools = ["AskUserQuestion"]
 
 [hooks.events]
 session_start = "SessionStart"
@@ -351,3 +356,9 @@ ver = "2.1.323"
 probe = "claude --help"
 by = "docs read, lane-spawn-facts"
 note = "the help names stop as taking the background id; stop was not run"
+
+[facts."hooks.lane_denied_tools"]
+s = "documented"
+src = "https://code.claude.com/docs/en/headless and /agent-sdk/user-input, read 2026-12-10"
+d = "2026-12-10"
+note = "AskUserQuestion needs a person or a permission host: a -p run denies it in dontAsk mode, removes it with --permission-prompts none, and it is not available in subagents. Not probed on a live lane. The lane guard denies it with the command that does reach the operator"

@@ -57,6 +57,10 @@ CLAUDE_SETTINGS = ".claude/settings.json"
 #: ``Bash`` matcher keeps refusing the forbidden commands (LK-write-hook-wire).
 WRITE_MATCHER = "Edit|Write|MultiEdit|NotebookEdit"
 PRETOOL_MATCHER = f"Bash|{WRITE_MATCHER}"
+#: Gemini CLI's built-in shell and file-writing tools (docs: reference/tools.md). Its BeforeTool
+#: matcher is a regex on the tool name (docs: hooks/reference.md). Not observed against a live
+#: Gemini: the install is documented, not verified to block.
+GEMINI_PRETOOL_MATCHER = "run_shell_command|write_file|replace"
 
 
 @dataclass(frozen=True)
@@ -80,6 +84,9 @@ class HookSpec:
     #: D-compat): the hook's IDENTITY stays `name`, so a hook installed under the old
     #: command is refreshed in place, never orphaned beside a second one.
     run: str = ""
+    #: The shared handler event (`pre_tool`): the line is then `hooks run <event_id> --harness
+    #: <agent>`, built from the row's own agent, so the row names no harness id in a string.
+    event_id: str = ""
     #: Seconds the harness lets the hook run (0 = its default). Table rows stay in seconds;
     #: hookwriters converts them to the descriptor's timeout_unit when emitting settings.
     #: SessionEnd has 1.5 s by default, which a log fold cannot fit.
@@ -93,6 +100,8 @@ class HookSpec:
     @property
     def subcommand(self) -> str:
         """The `ddflow` arguments the hook line runs."""
+        if self.event_id:
+            return f"hooks run {self.event_id} --harness {self.agent}"
         return f"hooks {self.run or self.name}"
 
     @property
@@ -188,6 +197,16 @@ HOOKS: tuple[HookSpec, ...] = (
         None,
         "the session's state is recorded before every compaction",
         run="run pre_compact --harness gemini",
+    ),
+    _gemini(
+        "pre-tool",
+        "BeforeTool",
+        GEMINI_SETTINGS,
+        GEMINI_PRETOOL_MATCHER,
+        "commands an agent is told never to run (pkill, git stash, git push, force flags) are "
+        "refused before they run, and a file write outside its lease ([hooks].forbidden_commands "
+        "and [locks].mode)",
+        event_id="pre_tool",
     ),
     _gemini(
         "session-end",

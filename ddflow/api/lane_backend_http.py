@@ -197,7 +197,12 @@ class HttpSessionBackend(B.BackendBase):
         failed: dict[str, str] = {}
         for sid in ids:
             try:
-                self._send(lc, routes, headers, "abort", sid, verb)
+                resp = self._send(lc, routes, headers, "abort", sid, verb)
+                confirmed = self._expect(resp, bool, "abort", verb)
+                if not confirmed:
+                    raise _Stop(
+                        O.failed(f"lane.{verb}", f"the server's abort reply for {sid} is false")
+                    )
                 done.append(sid)
             except _Stop as stop:
                 failed[sid] = stop.out.reason
@@ -216,6 +221,8 @@ class HttpSessionBackend(B.BackendBase):
             if cut:
                 why = f"child list cut at lanes.http_max_children ({lc.http_max_children}); more remain"
                 return O.failed(f"lane.{verb}", why, **data)
+            if not done:
+                return O.nothing(f"lane.{verb}", f"nothing to abort for {lane}.", **data)
             return O.ok(f"lane.{verb}", text=f"Aborted {len(done)} session(s) of {lane}.", **data)
 
         return self._run(repo, lane, verb, agent, go)
@@ -264,8 +271,20 @@ class HttpSessionBackend(B.BackendBase):
                         f"no events from {H.server_label(lc.http_url)} within {lc.http_timeout_s}s",
                     )
                 raise
-            events = HS.for_session(HS.parse_sse(resp.body.decode("utf-8", "replace")), session)
+            body = resp.body.decode("utf-8", "replace")
+            parsed, dropped = HS.parse_sse(body)
+            events = HS.for_session(parsed, session)
             if not events:
+                if dropped:
+                    return O.failed(
+                        "lane.logs",
+                        f"the events body yielded no events for {session} "
+                        f"({dropped} dropped frame(s))",
+                        lane=lane,
+                        session=session,
+                        parsed_frames=len(parsed),
+                        dropped_frames=dropped,
+                    )
                 return O.nothing("lane.logs", f"no events for {session} in the window")
             s = HS.summarize(events, session)
             return O.ok("lane.logs", lane=lane, session=session, events=events, state=s["state"],

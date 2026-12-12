@@ -69,7 +69,7 @@ def unsupported(h: Harness) -> str:
 
 def _seconds_to_unit(rows: tuple[CH.HookSpec, ...], hk: HR.Hooks) -> tuple[CH.HookSpec, ...]:
     """Emit the harness's unit, keeping the table and defaults in seconds (Bac45a9a5d9)."""
-    factor = HR.TIMEOUT_UNITS[hk.timeout_unit]
+    factor = HR.HOOK_TIMEOUT_FACTORS[hk.timeout_unit]
     return tuple(replace(s, timeout=s.timeout * factor) for s in rows)
 
 

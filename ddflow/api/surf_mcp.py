@@ -34,7 +34,14 @@ from ..config import Config
 from ..core import progress as PR
 from ..core.model import State, fold
 from ..infra import fsio
-from ..infra.log import EventLog
+from ..infra.log import (  # noqa: F401 -- the MCP surface's way to the events lock's bound
+    AppendLockTimeout,
+    EventLog,
+    bounded_wait,
+    busy_if_stuck,
+    busy_meta,
+    events_lock,
+)
 from ..services import adopt as AD
 from ..services import agentdetect as AG
 from ..services import companions as CO

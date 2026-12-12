@@ -28,10 +28,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
+from ...adapters.env import DEFAULT as ENV
 from ...config import Config
 from ...core import leasesnap as hooksnap
 from ...core.bookkeeping import SELF_MANAGED
 from ...core.globs import inside
+from ...infra import worktree as W
 from ...infra.log import EventLog
 from ...services import forbidden as FB
 from ...services import harnessreg
@@ -63,6 +65,30 @@ def known_read_tools(extra: Collection[str] = ()) -> frozenset[str]:
             *(t.lower() for t in extra),
             *(t.lower() for h in harnessreg.load() if h.hooks for t in h.hooks.read_tools),
         )
+    )
+
+
+def lane_denied_tools(harness: str = "") -> frozenset[str]:
+    """The tool names a lane of ``harness`` may not call, lower-cased: that descriptor's
+    `[hooks] lane_denied_tools` (data, never a name in this code). A lane whose harness is not
+    known has none: a tool name means different things to different harnesses."""
+    d = harnessreg.get(harness) if harness else None
+    return frozenset(t.lower() for t in d.hooks.lane_denied_tools) if d and d.hooks else frozenset()
+
+
+def denied_tool_verdict(payload: Any, harness: str = "") -> tuple[int, str]:
+    """(REFUSE, reason) when the call names a tool a lane of ``harness`` may not use, else (0, "")."""
+    if not isinstance(payload, dict):
+        return 0, ""
+    tool = str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
+    if not tool or tool.lower() not in lane_denied_tools(harness):
+        return 0, ""
+    return REFUSE, (
+        f"ddflow lane: the {tool} tool is not available to a lane: a headless run does not "
+        "resume on it, so the item would be stranded. Stay in the run: wait with `ddflow wait` "
+        "or short polls, and end your turn only after `ddflow complete`. A decision only the "
+        'operator can make: ask it with `ddflow approvals question "..."` (MCP: `ddflow_session '
+        "action=ask text=...`), then `ddflow wait --approval ID`."
     )
 
 
@@ -306,16 +332,72 @@ def _lazy_verdict(
     return _acquire(repo, agent, item_id, held, take)
 
 
+def _identity_for_tree(
+    repo: Path, agent: str, cwd: Path, *, derived_identity: bool = False
+) -> tuple[str, Path | None, str]:
+    """Return (identity, live lease root, cross-tree refusal) for one tool call.
+
+    Explicit and ambient names stay authoritative, but a live worktree-bound lease may not write
+    from another tree. Missing/default identities recover only one unambiguous live holder whose
+    recorded tree contains the payload cwd. No-tree leases and unusable snapshots keep their old
+    path through ``verdict``. It reuses the environment (ENV), clock (CLOCK) and worktree layout
+    (W) ports with the validated lease snapshot; no new external dependency is introduced.
+    """
+    ambient = ENV.get("DDFLOW_AGENT", "")
+    named = agent or ambient
+    snap = hooksnap.read(repo)
+    if snap.status != hooksnap.OK:
+        return named, None, ""
+    now, here = CLOCK.wall(), cwd.resolve()
+    live = [
+        lz
+        for lz in snap.leases.values()
+        if lz.get("worktree")
+        and now - float(lz.get("renewed_at", 0)) <= int(lz.get("ttl_s", 0)) + snap.grace_s
+    ]
+
+    def contained(lz: dict) -> bool:
+        root = W.load_path(repo, lz["worktree"]).resolve()
+        return root == here or root in here.parents
+
+    matches = [lz for lz in live if contained(lz)]
+    if named and not derived_identity:
+        own = [lz for lz in live if lz.get("holder") == named]
+        own_matches = [lz for lz in matches if lz.get("holder") == named]
+        if own and not own_matches:
+            bound = W.load_path(repo, own[0]["worktree"]).resolve()
+            return named, None, f"lane {named}: {here} is outside the lane worktree ({bound})"
+        if own_matches:
+            return named, W.load_path(repo, own_matches[0]["worktree"]).resolve(), ""
+        return named, None, ""
+    holders = {lz["holder"] for lz in matches}
+    if len(holders) == 1:
+        return holders.pop(), W.load_path(repo, matches[0]["worktree"]).resolve(), ""
+    return named, None, ""
+
+
 def verdict(
-    repo: Path, agent: str, paths: list[str], cwd: Path, root: Path | None = None
+    repo: Path,
+    agent: str,
+    paths: list[str],
+    cwd: Path,
+    root: Path | None = None,
+    *,
+    derived_identity: bool = False,
 ) -> tuple[int, str]:
     """(0, "") to allow; (REFUSE, reason) to refuse. Raises only on what fail-open covers."""
+    if not paths:
+        return 0, ""
+    agent, leased_root, outside = _identity_for_tree(
+        repo, agent, cwd, derived_identity=derived_identity
+    )
+    if outside:
+        return REFUSE, outside
+    root = leased_root or root
     rels = [(p, _relative(p, cwd, root)) for p in paths]
     for raw, rel in rels:
         if rel is not None and (rel == PROBE_DIR or rel.startswith(PROBE_DIR + "/")):
             return REFUSE, f"ddflow lane hook probe: {raw} is refused on purpose (the hook fired)"
-    if not rels:
-        return 0, ""
     try:
         lazy = _lazy(repo, agent)
         mine, shared = _mine(repo, agent) if lazy is None else (lazy[1], lazy[2])
@@ -371,6 +453,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", required=True)
     ap.add_argument("--worktree", default="", help="the lane worktree (default: the call's cwd)")
     ap.add_argument("--agent", required=True)
+    ap.add_argument("--harness", default="", help="the lane's harness (its lane_denied_tools)")
     a = ap.parse_args(argv)
     try:
         raw = sys.stdin.read()
@@ -379,7 +462,9 @@ def main(argv: list[str] | None = None) -> int:
         repo = Path(a.repo)
         cfg = Config.load(repo)
         paths = paths_of(payload, cfg.locks.write_tools)
-        code, msg = verdict(repo, a.agent, paths, cwd, Path(a.worktree) if a.worktree else None)
+        code, msg = denied_tool_verdict(payload, a.harness)
+        if code == 0:
+            code, msg = verdict(repo, a.agent, paths, cwd, Path(a.worktree) if a.worktree else None)
         if code == 0:  # a refused path needs no second reason; a note (allowed) stays beside it
             ccode, cmsg = command_verdict(
                 payload,

@@ -264,14 +264,18 @@ def _need_consent(harness: str, state: Any) -> Consent | None:
     return missing_consent(harness, state)
 
 
-def check_argv(repo: Path, agent: str, worktree: Path | None = None) -> list[str]:
-    """The command every lane hook runs: the lane's own identity and the project root."""
+def check_argv(
+    repo: Path, agent: str, worktree: Path | None = None, harness: str = ""
+) -> list[str]:
+    """The command every lane hook runs: the lane's own identity, the project root and, when the
+    lane's harness is known, which descriptor's `lane_denied_tools` apply to it."""
     return [sys.executable, "-m", "ddflow.services.swarm.lanehooks_check", "--repo", str(repo),
-            f"--agent={agent}", *(["--worktree", str(worktree)] if worktree else [])]  # fmt: skip
+            f"--agent={agent}", *(["--worktree", str(worktree)] if worktree else []),
+            *([f"--harness={harness}"] if harness else [])]  # fmt: skip
 
 
 def _plan(s: Strength, home: Path, repo: Path, agent: str, worktree: Path) -> _Plan:
-    argv = check_argv(repo, agent, worktree)
+    argv = check_argv(repo, agent, worktree, s.harness)
     if s.door == "plugin-home":
         hk = harnessreg.get(s.harness).hooks  # type: ignore[union-attr]
         sub = Path(hk.file).name or "plugin"
@@ -279,7 +283,11 @@ def _plan(s: Strength, home: Path, repo: Path, agent: str, worktree: Path) -> _P
         return _Plan({target: PL.render(argv, agent)}, (), argv)
     settings = home / DIR_NAME / "claude-settings.json"
     hook = {"type": "command", "command": shlex.join(argv)}
-    matcher = write_tool_matcher(CLAUDE_WRITE_MATCHER, Config.load(repo).locks.write_tools)
+    hooks = getattr(harnessreg.get(s.harness), "hooks", None)
+    denied = hooks.lane_denied_tools if hooks else ()  # the guard must see a call to refuse it
+    matcher = write_tool_matcher(
+        CLAUDE_WRITE_MATCHER, (*Config.load(repo).locks.write_tools, *denied)
+    )
     doc = {"hooks": {"PreToolUse": [{"matcher": matcher, "hooks": [hook]}]}}
     return _Plan({settings: json.dumps(doc, indent=2) + "\n"}, ("--settings", str(settings)), argv)
 

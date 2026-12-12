@@ -26,12 +26,14 @@ from __future__ import annotations
 
 import difflib
 import json
-import os
 import re
 import stat
 from pathlib import Path
 from typing import Any
 
+from ...adapters import entropy as ENT
+from ...adapters import fs as FS
+from ...adapters import proc as PROC
 from ...config_sections.hooks import HooksConfig
 from ...core.digest import content_digest
 from ...infra.fsio import atomic_write, replace_path
@@ -338,7 +340,7 @@ def path_for(repo: Path, hooks_file: str) -> Path:
 def _ours(path: Path) -> bool:
     try:
         return path.read_text(encoding="utf-8").splitlines()[0].startswith(MARKER)
-    except (OSError, IndexError, UnicodeDecodeError):
+    except (FileNotFoundError, IndexError, UnicodeDecodeError):
         return False
 
 
@@ -391,7 +393,7 @@ def _claim(path: Path) -> Path | None:
     """Take the file by an atomic rename to a name of our own: whatever sits at ``path`` at that
     instant is now ours to judge, and no other writer can swap it between the check and the act.
     None when nothing was there."""
-    side = path.with_name(f".{path.name}.claim-{os.getpid()}-{os.urandom(4).hex()}")
+    side = path.with_name(f".{path.name}.claim-{PROC.current_pid()}-{ENT.DEFAULT.token_hex(4)}")
     try:
         replace_path(path, side)
     except FileNotFoundError:
@@ -429,7 +431,7 @@ def _put_back(side: Path, path: Path) -> None:
     """Give a claimed foreign file its name back, never replacing a newcomer: a hard link fails
     when the name is taken, and then the file is kept under its claim name and named."""
     try:
-        os.link(side, path, follow_symlinks=False)
+        FS.link_path(side, path)
     except FileExistsError:
         raise FileExistsError(
             f"{path} is taken again; the file that was there is kept at {side}"

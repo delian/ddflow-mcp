@@ -296,11 +296,15 @@ def for_work(
     verify: bool = False,
     heading: str = "## Guidance that governs this work",
     reserve_rules: int | None = None,
+    kinds: frozenset[str] | None = None,
 ) -> Injection:
     """`inject` over everything the log holds and the project's document types say, for work
     on ``globs`` (tagged ``tags``)."""
+    records = [*collect(state), *_document_types(cfg)]
+    if kinds is not None:
+        records = [record for record in records if record.kind in kinds]
     return inject(
-        [*collect(state), *_document_types(cfg)],
+        records,
         globs=list(globs),
         gate=gate,
         categories=list(tags),

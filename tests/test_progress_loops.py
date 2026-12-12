@@ -183,6 +183,19 @@ def test_a_completed_item_is_never_reported_as_thrashing():
     assert "repeat_claims" not in kinds(detect(evs))
 
 
+def test_a_merged_but_uncompleted_item_is_advised_to_complete_not_split_or_abandon():
+    cfg = Config()
+    evs = _thrash(cfg.loops.max_claims_per_item)
+    evs.append(ev(99, "worktree.merged", "T", {"sha": "abc"}))
+    finding = next(f for f in detect(evs, cfg) if f.kind == "repeat_claims")
+    assert "already merged but never completed" in finding.detail
+    assert "after it was merged" not in finding.detail
+    assert "complete T" in finding.detail
+    assert "unit_tests" in finding.detail
+    assert "split" not in finding.detail
+    assert "abandon" not in finding.detail
+
+
 # -- gate flapping ------------------------------------------------------------------------
 
 
@@ -242,15 +255,84 @@ def test_work_that_will_not_stay_done_is_detected():
     evs = [ev(1, "task.added", "T", {"parent": "P"})]
     for i in range(3):
         evs += [
-            ev(2 + i * 2, "lease.acquired", "T", {"holder": "a", "at": 1.0 + i}),
-            ev(3 + i * 2, "item.completed", "T", {"sha": f"s{i}"}),
+            ev(2 + i * 3, "lease.acquired", "T", {"holder": "a", "at": 1.0 + i}),
+            ev(3 + i * 3, "item.completed", "T", {"sha": f"s{i}"}),
+            ev(4 + i * 3, "item.reopened", "T", {"reason": f"failed check {i}"}),
         ]
     found = [f for f in detect(evs) if f.kind == "reopened"]
     assert found and found[0].count == 3
+    assert "reopened 3 times" in found[0].detail
+
+
+def test_reopened_just_under_threshold_is_not_reported():
+    evs = [
+        ev(1, "task.added", "T", {"parent": "P"}),
+        ev(2, "item.completed", "T", {"sha": "s1"}),
+        ev(3, "item.reopened", "T", {"reason": "failed check"}),
+        ev(4, "item.completed", "T", {"sha": "s2"}),
+    ]
+    assert "reopened" not in kinds(detect(evs))
+
+
+def test_abandoned_then_reopened_is_not_counted_as_completion_reopen():
+    """ABANDONED -> OPEN via `item.reopened` (e.g. roadmap rollback) is not a
+    completion that failed verification and must not trigger `reopened`."""
+    evs = [
+        ev(1, "task.added", "T", {"parent": "P"}),
+        ev(2, "item.abandoned", "T", {"reason": "dup"}),
+        ev(3, "item.reopened", "T", {"reason": "undo rollback 1"}),
+        ev(4, "item.abandoned", "T", {"reason": "dup"}),
+        ev(5, "item.reopened", "T", {"reason": "undo rollback 2"}),
+    ]
+    assert "reopened" not in kinds(detect(evs))
+
+
+def test_nonterminal_item_reopened_event_is_ignored():
+    """If an item transitioned to non-terminal (e.g. `item.started`) before
+    `item.reopened`, the fold treats `item.reopened` as a no-op and `_reopened`
+    must not count it."""
+    cfg = Config()
+    cfg.loops.max_reopens = 2
+    evs = [
+        ev(1, "task.added", "T", {"parent": "P"}),
+        ev(2, "item.completed", "T", {"sha": "s1"}),
+        ev(3, "item.started", "T", {}),
+        ev(4, "item.reopened", "T", {"reason": "noop"}),
+        ev(5, "item.completed", "T", {"sha": "s2"}),
+        ev(6, "item.reopened", "T", {"reason": "real"}),
+    ]
+    # one real reopen (DONE -> OPEN) is below max_reopens=2; counting the no-op too would reach it
+    assert "reopened" not in kinds(detect(evs, cfg))
+
+
+def test_reopened_disabled_when_max_reopens_is_zero():
+    cfg = Config()
+    cfg.loops.max_reopens = 0
+    evs = [ev(1, "task.added", "T", {"parent": "P"})]
+    for i in range(3):
+        evs += [
+            ev(2 + i * 2, "item.completed", "T", {"sha": f"s{i}"}),
+            ev(3 + i * 2, "item.reopened", "T", {"reason": f"r{i}"}),
+        ]
+    assert "reopened" not in kinds(detect(evs, cfg))
 
 
 def test_completing_once_is_not_reopening():
     evs = [ev(1, "task.added", "T", {"parent": "P"}), ev(2, "item.completed", "T", {"sha": "x"})]
+    assert "reopened" not in kinds(detect(evs))
+
+
+def test_repeated_complete_without_reopen_is_not_reopened():
+    """Bc47b31c081: repeated `complete` calls on an already-DONE item emit multiple
+    `item.completed` events with zero `item.reopened` events and must not be reported
+    as `reopened`."""
+    evs = [
+        ev(1, "task.added", "T", {"parent": "P"}),
+        ev(2, "lease.acquired", "T", {"holder": "a", "at": 1.0}),
+        ev(3, "item.completed", "T", {"sha": "s1"}),
+        ev(4, "item.completed", "T", {"sha": "s1"}),
+        ev(5, "item.completed", "T", {"sha": "s1"}),
+    ]
     assert "reopened" not in kinds(detect(evs))
 
 

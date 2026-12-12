@@ -30,7 +30,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          }
         },
         "additionalProperties": false
@@ -113,7 +113,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          },
          "reason": {
           "type": "string",
@@ -161,7 +161,7 @@
          },
          "relation": {
           "type": "string",
-          "description": "Answer to a 'possible duplicate' refusal: new | extends:ID | duplicate_of:ID | related:ID | merge_into:ID. ..."
+          "description": "Duplicate-refusal answer: new|extends:ID|duplicate_of:ID|related:ID|merge_into:ID."
          },
          "check_only": {
           "type": "boolean",
@@ -209,7 +209,7 @@
            "reopen",
            "tag"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,
@@ -264,7 +264,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          }
         },
         "required": [
@@ -287,7 +287,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          }
         },
         "additionalProperties": false
@@ -343,7 +343,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          }
         },
         "required": [
@@ -366,7 +366,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          },
          "refuted": {
           "type": "boolean",
@@ -460,7 +460,7 @@
            "ci",
            "tests"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,
@@ -483,7 +483,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          }
         },
         "additionalProperties": false
@@ -503,7 +503,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          }
         },
         "additionalProperties": false
@@ -535,7 +535,7 @@
         "properties": {
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          },
          "id": {
           "type": "string",
@@ -583,7 +583,7 @@
          },
          "relation": {
           "type": "string",
-          "description": "Answer to a 'possible duplicate' refusal: new | extends:ID | duplicate_of:ID | related:ID | merge_into:ID. ..."
+          "description": "Duplicate-refusal answer: new|extends:ID|duplicate_of:ID|related:ID|merge_into:ID."
          },
          "check_only": {
           "type": "boolean",
@@ -656,7 +656,7 @@
            "forget",
            "lesson_show"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,
@@ -715,7 +715,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          }
         },
         "required": [
@@ -797,7 +797,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          }
         },
         "additionalProperties": false
@@ -865,7 +865,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          },
          "tag": {
           "type": "string",
@@ -906,7 +906,7 @@
            "sync",
            "show"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,
@@ -919,7 +919,7 @@
     'ddflow_session': '''
       {
        "name": "ddflow_session",
-       "description": "The session log. Set `action`; required arguments in brackets: note(text), end(session), prompt(text), start, ask(verb), asks, withdraw(id), message(to,text), inbox, work, assign(text).",
+       "description": "The session log. Set `action`; required arguments in brackets: note(text), end(session), prompt(text), start, ask, asks, withdraw(id), message(to,text), inbox, work, assign(text).",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -929,7 +929,7 @@
          },
          "text": {
           "type": "string",
-          "description": "Note or ordered item IDs."
+          "description": "An open question for the operator, instead of verb."
          },
          "item": {
           "type": "string",
@@ -945,7 +945,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          },
          "summary": {
           "type": "string",
@@ -969,7 +969,7 @@
          },
          "verb": {
           "type": "string",
-          "description": "The gated verb."
+          "description": "The gated verb (or give `text`)."
          },
          "target": {
           "type": "string",
@@ -984,6 +984,17 @@
            "ready",
            "yield"
           ]
+         },
+         "options": {
+          "type": "array",
+          "description": "With text: 2-4 choices; none = free text.",
+          "items": {
+           "type": "string"
+          }
+         },
+         "key": {
+          "type": "string",
+          "description": "With text: dedupe key."
          },
          "all": {
           "type": "boolean",
@@ -1032,7 +1043,7 @@
            "work",
            "assign"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,
@@ -1063,7 +1074,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          }
         },
         "required": [
@@ -1076,7 +1087,7 @@
     'ddflow_task': '''
       {
        "name": "ddflow_task",
-       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(field,text,reason), schedule.",
+       "description": "Tasks, phases and research notes. Set `action`; required arguments in brackets: phase_add(id), split(id,into), add(id), research_add(question,verdict), cleanup, update(id), remove(id), resolve(id,keep), phase_close(id), batch, fold(dup,keep), rename(old,new), phase_complete(id), phase_lift(id), correct(field,text,reason), schedule.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1126,7 +1137,7 @@
          },
          "relation": {
           "type": "string",
-          "description": "Answer to a 'possible duplicate' refusal: new | extends:ID | duplicate_of:ID | related:ID | merge_into:ID. ..."
+          "description": "Duplicate-refusal answer: new|extends:ID|duplicate_of:ID|related:ID|merge_into:ID."
          },
          "check_only": {
           "type": "boolean",
@@ -1134,7 +1145,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          },
          "into": {
           "type": "string",
@@ -1206,7 +1217,11 @@
          },
          "item": {
           "type": "string",
-          "description": "The task this research is for."
+          "description": "With apply, dispose only this finished item's worktree and branch."
+         },
+         "apply": {
+          "type": "boolean",
+          "description": "Perform the safe actions."
          },
          "append_body": {
           "type": "string",
@@ -1309,6 +1324,7 @@
            "split",
            "add",
            "research_add",
+           "cleanup",
            "update",
            "remove",
            "resolve",
@@ -1321,7 +1337,7 @@
            "correct",
            "schedule"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,
@@ -1334,7 +1350,7 @@
     'ddflow_view': '''
       {
        "name": "ddflow_view",
-       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, changes, dispatch, handoff, vigil, paths, perf, digest, roadmap, rules_inventory, scan, stacks, submodules, tree, waves.",
+       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, changes, dispatch, handoff, vigil, paths, perf, digest, roadmap, rules_inventory, scan, stacks, submodules, tree, waves, phase_status.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1364,7 +1380,7 @@
          },
          "as_agent": {
           "type": "string",
-          "description": "Subagent name, this call only."
+          "description": "Subagent name"
          },
          "phase": {
           "type": "string",
@@ -1619,9 +1635,10 @@
            "stacks",
            "submodules",
            "tree",
-           "waves"
+           "waves",
+           "phase_status"
           ],
-          "description": "What to do; see the tool description for each action's arguments."
+          "description": "See the tool description."
          }
         },
         "additionalProperties": false,

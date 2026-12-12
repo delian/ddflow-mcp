@@ -281,7 +281,7 @@ def _note_vs_work(a: str, b: str) -> bool:
     return (a in _ABOUT_WORK and b in _WORK) or (b in _ABOUT_WORK and a in _WORK)
 
 
-def _related_only(c: Candidate, kind: str, dd) -> bool:
+def related_only(c: Candidate, kind: str, dd) -> bool:
     """A non-identical note beside the work it describes: listed as related, never asked.
 
     A research note or decision beside the task or phase it governs (either way round)
@@ -289,7 +289,16 @@ def _related_only(c: Candidate, kind: str, dd) -> bool:
     (B50cd07e49a): both describe that work. ``[dedupe].research_task_asks`` restores the
     ask for all of these; identical text still asks.
     """
-    if dd.research_task_asks or "identical" in c.flags:
+    if "identical" in c.flags:
+        return False
+    if (
+        getattr(dd, "task_names_bug_related", True)
+        and kind == "task"
+        and c.kind == "bug"
+        and "named" in c.flags
+    ):
+        return True
+    if dd.research_task_asks:
         return False
     if _note_vs_work(kind, c.kind):
         return True
@@ -307,7 +316,7 @@ def _asks(c: Candidate, kind: str, words: int, dd) -> bool:
         return True
     if "filed_against" in c.flags:
         return False
-    if _related_only(c, kind, dd):
+    if related_only(c, kind, dd):
         return False
     return "identical" in c.flags or (c.score >= dd.ask_threshold and words >= dd.min_words)
 
@@ -377,7 +386,7 @@ def is_duplicate(candidate: Candidate, assessment: Assessment, cfg: Config, kind
     words (`[dedupe]`). ONE implementation, shared by the import path and the add check,
     so a threshold change cannot land in one and miss the other (dedupe on 5c9fc38)."""
     dd = cfg.dedupe
-    if _related_only(candidate, kind, dd):
+    if related_only(candidate, kind, dd):
         return False
     return "identical" in candidate.flags or (
         candidate.score >= dd.ask_threshold and assessment.words >= dd.min_words

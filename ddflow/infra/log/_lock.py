@@ -5,12 +5,15 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import sys
 import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
 
 from .. import fsio
+from ._busy import Bound, current
+from ._ticket import _locked_by_other, fair_lock, holder, holder_text, queue_length, queue_text
 
 #: Transaction depth per (pid, thread, lock path), NOT per EventLog instance.
 #: `fcntl.flock` is per-open-file-description, so a second `os.open` of the same file
@@ -20,6 +23,11 @@ from .. import fsio
 #: thread: re-entry on the same thread is the deadlock case; a DIFFERENT thread is a
 #: different writer and must park on the flock like another process (Bf7f6540615).
 _HELD: dict[tuple[int, int, str], int] = {}
+
+
+def events_lock(root: Path | str) -> Path:
+    """The append lock of the log of the project at ``root``."""
+    return Path(root) / ".ddflow" / "events.lock"
 
 
 def _held_key(path: Path) -> tuple[int, int, str]:
@@ -48,8 +56,7 @@ def _holder_note(path: Path) -> str:
     it) gives 'Holder unknown (...)', never silence.
     """
     try:
-        st = os.stat(path)
-        want = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
+        want = _lock_id(path)
         if not Path("/proc/locks").exists():
             return ""
     except OSError:
@@ -80,6 +87,19 @@ def _holder_note(path: Path) -> str:
         time.sleep(0.01)
 
 
+def _ticket_note(path: Path, held_by: str = "") -> str:
+    """` Holder: agent X, held 12s. N waiting in line.` from the holder's own note and the queue;
+    the note's pid and command are added when the kernel (`held_by`) did not name the holder."""
+    who = holder_text(path, full="Held by" not in held_by)
+    return (f" Holder: {who}." if who else "") + queue_text(path)
+
+
+def _who(path: Path) -> str:
+    """The holder sentence(s) for a wait notice or a timeout: the kernel's, then the holder's own."""
+    held_by = _holder_note(path)
+    return held_by + _ticket_note(path, held_by)
+
+
 def _still_locked(path: Path) -> bool:
     """Is the flock on `path` held by someone right now? (a non-blocking probe)"""
     try:
@@ -103,6 +123,12 @@ def _locks_holder(want: str) -> int:
             if pid > 0:
                 return pid
     return 0
+
+
+def _lock_id(path: Path) -> str:
+    """`major:minor:inode` of ``path``, as /proc/locks names the file."""
+    st = os.stat(path)
+    return f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
 
 
 #: Rescans of /proc/locks when the holder is not in the first read, and the time they get.
@@ -156,10 +182,60 @@ class AppendLockTimeout(TimeoutError):
     """
 
     exit_code = 2  # NOTHING (`core.outcome.exit_for`)
+    #: The wait was cut by the call's own bound (`_busy.bounded_wait`) before the call wrote
+    #: anything: the same call is safe to repeat, in ``retry_in_s`` seconds.
+    busy = False
+    retry_in_s = 0
+    holder = ""
+
+
+_JUST_RELEASED = "the lock was just released"
+_UNNAMED = "the lock is held by a process this host cannot name"
+
+
+def _unnamed(path: Path) -> str:
+    """What to say when nothing names the holder (no /proc/locks, no note): released, or held."""
+    return _UNNAMED if _locked_by_other(path) else _JUST_RELEASED
+
+
+def _busy_timeout(path: Path, bound: Bound) -> AppendLockTimeout:
+    """The short answer a bounded call gives: when to retry, who holds the lock, what it means."""
+    waiting = queue_length(path)
+    held_by = _holder_note(path).strip()
+    note = holder_text(path, full="Held by" not in held_by)
+    who = (held_by + (f" Holder: {note}." if note else "")).strip()  # the holder, not the line
+    line = f" {waiting} waiting in line." if waiting else ""
+    exc = AppendLockTimeout(
+        f"busy: retry in {bound.retry_in_s(waiting)} s, "
+        + (f"lock {who[:1].lower()}{who[1:]}" if who else f"{_unnamed(path)}.")
+        + f"{line} Nothing was written: the same call is safe to repeat."
+    )
+    exc.busy, exc.retry_in_s = True, bound.retry_in_s(waiting)
+    exc.holder = who.removeprefix("Held by ").removeprefix("Holder: ").removesuffix(".")
+    return exc
+
+
+#: The text of `_busy_timeout`, read back by `busy_meta`.
+_BUSY_TEXT = re.compile(
+    r"busy: retry in (\d+) s, (?:lock held by |lock holder: )?(.*?)\.?(?: \d+ waiting in line\.)?"
+    r" Nothing was written: the same call is safe to repeat\.",
+    re.S,
+)
+
+
+def busy_meta(text: str) -> dict[str, object]:
+    """`busy`, `retry_in_s`, `holder` and the answer's own `text` from the output of another
+    process (a fresh CLI run), which may wrap it in other lines; {} when it holds no such answer."""
+    if (m := _BUSY_TEXT.search(text)) is None:
+        return {}
+    holder = "" if m[2] in (_JUST_RELEASED, _UNNAMED) else m[2]
+    return {"busy": True, "retry_in_s": int(m[1]), "holder": holder, "text": m[0]}
 
 
 @contextlib.contextmanager
-def _flock(path: Path, timeout_s: float) -> Iterator[None]:
+def _flock(
+    path: Path, timeout_s: float, notice_s: float = 5.0, *, bound: Bound | None = None
+) -> Iterator[None]:
     """Exclusive advisory lock, with a bounded wait and a real error on timeout.
 
     The lock file is created once and NEVER atomically replaced: renaming over a lock
@@ -169,16 +245,80 @@ def _flock(path: Path, timeout_s: float) -> Iterator[None]:
 
     A timeout says how long this process waited and, on Linux, who holds the lock (B184:
     a timeout under machine load was suspected and could not be told from a wedged agent).
+    A wait that outlasts ``notice_s`` (``[log].lock_wait_notice_s``) says so on stderr, once,
+    naming the holder, instead of leaving a silent pause (B-update-add-globs-slow).
+    ``bound`` is the calling verb's (`_busy`): it can only shorten the wait, and a wait it cut
+    before the call wrote anything fails as busy.
     """
     started = time.monotonic()
+    if bound is not None:
+        timeout_s = bound.cap(timeout_s)
+
+    def say(waited: float) -> None:
+        sys.stderr.write(
+            f"ddflow: waiting for the events lock ({waited:.0f}s so far, gives up after "
+            f"{timeout_s:.0f}s).{_who(path)}\n"
+        )
+        sys.stderr.flush()
+
     with contextlib.ExitStack() as held:
         try:  # only the acquisition: a timeout raised inside the block is not ours
-            held.enter_context(fsio.file_lock(path, timeout_s, poll_s=0.02))
+            held.enter_context(
+                fair_lock(path, timeout_s, poll_s=0.02, on_wait=say, notice_s=notice_s)
+            )
         except fsio.LockTimeout:
+            if bound is not None:
+                bound.spend(time.monotonic() - started)
+                if bound.busy:
+                    raise _busy_timeout(path, bound) from None
             raise AppendLockTimeout(
                 f"could not acquire {path} within {timeout_s}s "
                 f"(waited {time.monotonic() - started:.1f}s, this is pid {os.getpid()})."
-                f"{_holder_note(path)} Another agent may be wedged, or the machine is "
+                f"{_who(path)} Another agent may be wedged, or the machine is "
                 f"overloaded -- check `ddflow doctor`"
             ) from None
+        if bound is not None:
+            bound.spend(time.monotonic() - started)
         yield
+
+
+#: How often `busy_if_stuck` looks again at a lock somebody holds.
+_STUCK_POLL_S = 0.05
+
+
+def busy_if_stuck(path: Path) -> None:
+    """Raise the busy `AppendLockTimeout` when ONE holder keeps the lock for the whole of the
+    running call's bound (`_busy.bounded_wait`); return at once when the lock is free, or as soon
+    as it changes hands. Nothing to do outside a bound.
+
+    Asked before a verb reads the log: on a large log that fold alone takes many seconds, and a
+    call that will meet a stuck lock should say so without paying for it first. A lock that moves
+    is no reason to refuse, however long its line: the verb takes its turn in it afterwards."""
+    bound = current()
+    if bound is None or not path.exists():
+        return
+    started = time.monotonic()
+
+    def who_has_it() -> tuple[object, object] | None:
+        # the holder's note (pid and when it took the lock), else the kernel's pid for it
+        if note := holder(path):
+            return (note.get("pid"), note.get("at"))
+        with contextlib.suppress(OSError, ValueError):
+            if pid := _locks_holder(_lock_id(path)):
+                return (pid, None)
+        return None
+
+    first = who_has_it()
+    # No name for the holder: nothing proves the lock stuck, so the verb's own wait decides.
+    while first is not None and _locked_by_other(path):
+        now = who_has_it()
+        if now is None or now[0] != first[0] or (None not in (now[1], first[1]) and now != first):
+            break  # another holder, or another hold of the same process
+        # the note is written just after the lock is taken: a first look may have had the
+        # kernel's pid alone, and the hold is pinned by its start once the note says it
+        first = now if first[1] is None else first
+        if time.monotonic() - started >= bound.left:
+            bound.spend(time.monotonic() - started)
+            raise _busy_timeout(path, bound)
+        time.sleep(_STUCK_POLL_S)
+    bound.spend(time.monotonic() - started)

@@ -15,6 +15,7 @@ import secrets
 import shutil
 import stat
 import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -250,6 +251,15 @@ def link_file_exclusive(src: Path | str, dst: Path | str) -> None:
     # Unsupported hard links are surfaced: the caller keeps exact recovery, never a copy.
 
 
+def link_path(src: Path | str, dst: Path | str) -> None:
+    """Hard-link ``src`` as ``dst``, never replacing ``dst`` and never following a symlink at
+    ``src``: ``FileExistsError`` when ``dst`` is taken (``os.link(follow_symlinks=False)``).
+
+    Unlike `link_file_exclusive`, the parents are resolved the way the OS does, so a path a prior
+    rename accepted through a symlinked parent can be put back through it."""
+    os.link(src, dst, follow_symlinks=False)
+
+
 def new_file_mode(path: Path | str, executable: bool) -> int:
     """Native mode for a new file beneath the destination's own ACL/mount defaults."""
     dfd, _, identity = _safe_parent(path, make=True)
@@ -337,6 +347,8 @@ def _mkdir_isolated(path: Path, mode: int) -> tuple[int, int]:
         made = P.run(
             [
                 sys.executable,
+                "-I",
+                "-S",
                 "-c",
                 "import os,sys; os.umask(0)\n"
                 "try: os.mkdir(sys.argv[1], int(sys.argv[2], 8))\n"
@@ -358,18 +370,20 @@ def _mkdir_isolated(path: Path, mode: int) -> tuple[int, int]:
             raise FileExistsError(errno.EEXIST, "File exists", str(path))
         raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
     try:
-        fields = tuple(int(field) for field in made.stdout.split())
+        fields = tuple(int(field) for field in made.stdout.strip().splitlines()[-1].split())
         reported_dev, reported_ino = fields
-    except ValueError as exc:
+    except (ValueError, IndexError) as exc:
         raise OSError("isolated capture directory creation reported invalid identity") from exc
     return reported_dev, reported_ino
 
 
 def new_private_dir(path: Path | str, mode: int) -> None:
-    """Create one fresh directory of mode without reusing a peer's path.
+    """Create one fresh directory with mode's access bits, never reusing a peer's path.
 
-    Capture metadata is private implementation state, not a restored worktree file: an umask
-    that removes owner read must not make crash recovery or temp-tree measurement impossible.
+    The no-descriptor fallback validates ordinary access bits while tolerating special bits
+    inherited from the parent. Capture metadata is private implementation state, not a restored
+    worktree file: an umask that removes owner read must not make crash recovery or temp-tree
+    measurement impossible.
     ``mkdir`` without ``exist_ok`` is the ownership boundary. Permissioning uses a no-follow
     descriptor and verifies its identity, never a pathname chmod through a replacement link.
     Failed setup stays in place: a later pathname removal could delete a peer's replacement.
@@ -392,7 +406,8 @@ def new_private_dir(path: Path | str, mode: int) -> None:
     if execute_only is None:
         if (created.st_dev, created.st_ino) != created_identity:
             raise OSError(f"new capture directory was replaced during permission setup: {path}")
-        if stat.S_IMODE(created.st_mode) != mode:
+        # mkdir can inherit a parent's set-group-ID bit; it does not change owner access.
+        if (stat.S_IMODE(created.st_mode) & 0o777) != (mode & 0o777):
             raise OSError(f"could not make new capture directory owner-readable: {path}")
         return
     flags = execute_only | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -422,6 +437,13 @@ def new_private_dir(path: Path | str, mode: int) -> None:
     except OSError as exc:
         exc.add_note(f"automatic removal would be unsafe; fresh capture path left at {path}")
         raise
+
+
+def walk(
+    top: Path | str, *, onerror: Callable[[OSError], object] | None = None
+) -> Iterator[tuple[str, list[str], list[str]]]:
+    """Stream directory entries like ``os.walk`` without materializing the whole tree."""
+    yield from os.walk(top, onerror=onerror)
 
 
 def scan_files(root: Path | str, suffix: str, limit: int) -> dict[str, tuple[int, int]]:

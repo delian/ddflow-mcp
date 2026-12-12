@@ -7,7 +7,6 @@ handlers live in `_handlers._Handlers`, mixed in here.
 from __future__ import annotations
 
 import os
-import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -19,13 +18,14 @@ from ...api.harness import HR
 from ...config import Config
 from ...core import outcome as O
 from ...infra import harness_identity
-from ...infra.log import EventLog
+from ...infra.log import EventLog, answered
 from .. import mcp_lifecycle as _lifecycle
 from .. import mcp_next as _NEXT
 from .. import mcp_protocol as protocol
 from .. import mcp_tasks as _TASKS
 from .. import projectkinds as PK
 from .. import registry as _REGISTRY
+from ..mcp_heartbeat import ProgressCalls, ProgressSender
 from ..mcp_protocol import SUPPORTED_PROTOCOLS
 from ..mcp_protocol import err as _err
 from ..mcp_protocol import modern_check as _modern_check
@@ -138,49 +138,35 @@ class Server(_Handlers):
         #: Writes one JSON-RPC frame to the client; `serve` sets it. Without it (a bare
         #: `handle` call) a long tool simply sends no progress.
         self.notify: Callable[[dict[str, Any]], None] | None = None
-        #: The progress sender of each call in flight, by its token (`_progress`). `handle` runs
-        #: one request at a time on a Server (a worker has its own), so the dict needs no lock.
-        self._says: dict[Any, Callable[[str], None]] = {}
+        #: One sender and one lifecycle per REQUEST on this connection. The input reader
+        #: marks calls queued while `handle` runs another; nothing is process-global.
+        self._progress_calls = ProgressCalls(self.repo, _progress_token, lambda: self.notify)
+        #: Kept as the public-in-package dict the tool-progress path and legacy tests use.
+        self._says: dict[Any, ProgressSender] = self._progress_calls.says
 
     def _structured(self, modern: bool) -> bool:
         """Whether this request is served with `outputSchema` / `structuredContent`: the knob
         is on and the client's revision has them (every modern revision does)."""
         return self.output_schemas and (modern or self.protocol >= _STRUCTURED_SINCE)
 
-    def _progress(self, params: dict[str, Any]) -> Callable[[str], None] | None:
-        """A per-line `notifications/progress` sender for this call, or None.
+    def _progress(self, params: dict[str, Any]) -> ProgressSender | None:
+        """The call's token-associated progress sender; None for legacy/no-token/bare calls."""
+        return self._progress_calls.sender(params)
 
-        A client that sent `_meta.progressToken` resets its idle timer on each one; a
-        review of 2055 s was aborted at 1800 s with none (bug B206)."""
-        token = _progress_token(params)
-        send = self.notify
-        if token is None or send is None:
-            return None
-        if (known := self._says.get(token)) is not None:
-            return known  # one counter per call: progress must only ever increase
-        count = [0]
-        lock = threading.Lock()  # a heartbeat thread and the tool's own lines share this counter
+    def _progress_observe(self, msg: dict[str, Any]) -> None:
+        self._progress_calls.observe(msg)
 
-        def say(line: str) -> None:
-            with lock:  # count and send together: progress must reach the client in order
-                count[0] += 1
-                try:
-                    send(
-                        {
-                            "jsonrpc": "2.0",
-                            "method": "notifications/progress",
-                            "params": {
-                                "progressToken": token,
-                                "progress": count[0],
-                                "message": line.strip()[:500],
-                            },
-                        }
-                    )
-                except Exception:  # a closed pipe must not fail the review
-                    pass
+    def _progress_offloading(self, msg: dict[str, Any]) -> None:
+        self._progress_calls.offloading(msg)
 
-        self._says[token] = say
-        return say
+    def _progress_offloaded(self, msg: dict[str, Any]) -> None:
+        self._progress_calls.offloaded(msg)
+
+    def _progress_relay(self, msg: dict[str, Any], frame: dict[str, Any]) -> dict[str, Any] | None:
+        return self._progress_calls.relay(msg, frame)
+
+    def _progress_close(self) -> None:
+        self._progress_calls.close()
 
     def _someone_else(self, per_call: str) -> bool:
         """Does a per-call name -- `as_agent`, or a stateless request's `_meta` agent --
@@ -225,6 +211,7 @@ class Server(_Handlers):
     def _invoke(self, spec, args, agent, per_call, params):
         with _identity().via_mcp(), self._stamped(agent), self._tmp(agent):
             result = self._invoke_marked(spec, args, agent, per_call, params)
+            answered()  # what the scopes do on exit (wave stamping) must not hold the answer back
         if spec.get("lifecycle"):
             _lifecycle.arm(self, spec["lifecycle"])
         return result
@@ -290,6 +277,27 @@ class Server(_Handlers):
         log.override_skew(reason)
 
     def handle(self, msg: dict[str, Any]) -> dict[str, Any] | None:
+        """Serve one message, with progress over the complete tools/call lifecycle.
+
+        Cancellation of something still queued prevents it from starting. Work already in
+        progress is not forcibly killed (offloaded runs still record), but a cancelled
+        request sends no further notification or late answer.
+        """
+        if not self._progress_calls.begin(msg, running=True):
+            self._progress_calls.end(msg)
+            return None
+        try:
+            reply = self._handle(msg)
+        except Exception:
+            if self._progress_calls.end(msg):  # cancelled: no late answer, not even an error
+                return None
+            raise
+        except BaseException:
+            self._progress_calls.end(msg)
+            raise
+        return None if self._progress_calls.end(msg) else reply
+
+    def _handle(self, msg: dict[str, Any]) -> dict[str, Any] | None:
         """One JSON-RPC message, in whichever era the message itself declares.
 
         A request carrying the modern `_meta` is checked and answered by the `2026-07-28`

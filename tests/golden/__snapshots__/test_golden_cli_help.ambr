@@ -147,6 +147,22 @@
   
   '''
 # ---
+# name: test_help[ddflow approvals question]
+  '''
+  usage: ddflow approvals question [-h] [--option TEXT] [--item ITEM] [--key KEY] text
+  
+  positional arguments:
+    text           the question: one decision, in plain words
+  
+  options:
+    -h, --help     show this help message and exit
+    --option TEXT  one choice (repeat it, 2 to 4 times); none: the person answers in free text
+    --item ITEM    the item it is about (default: the one item you hold a lease on)
+    --key KEY      dedupe key: a retry with the same key returns the first question, even after its
+                   answer was delivered
+  
+  '''
+# ---
 # name: test_help[ddflow approvals request]
   '''
   usage: ddflow approvals request [-h] [--item ITEM] [--target TARGET] [--reason REASON] verb
@@ -212,10 +228,12 @@
 # ---
 # name: test_help[ddflow approvals]
   '''
-  usage: ddflow approvals [-h] {list,pending,log,show,why,request,ask,attest,approve,deny,answer,revoke,withdraw} ...
+  usage: ddflow approvals [-h] {question,list,pending,log,show,why,request,ask,attest,approve,deny,answer,revoke,withdraw} ...
   
   positional arguments:
-    {list,pending,log,show,why,request,ask,attest,approve,deny,answer,revoke,withdraw}
+    {question,list,pending,log,show,why,request,ask,attest,approve,deny,answer,revoke,withdraw}
+      question            an agent asks the operator an open question; prints its id at once, and
+                          `wait --approval ID` returns the answer
       list                the approval requests waiting for a person, and the approved ones not yet
                           spent
       pending             the requests still waiting for a person, each with its digest and its
@@ -1708,7 +1726,10 @@
 # ---
 # name: test_help[ddflow history]
   '''
-  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--by-agent LOG_AGENT] [--tail TAIL]
+  usage: ddflow history [-h] [--item ITEM] [--kind KIND] [--since SINCE] [--limit LIMIT] [--by-agent LOG_AGENT] [--tail TAIL] [ITEM]
+  
+  positional arguments:
+    ITEM                  restrict to one item (alias for --item)
   
   options:
     -h, --help            show this help message and exit
@@ -2160,7 +2181,7 @@
 # ---
 # name: test_help[ddflow list]
   '''
-  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--priority] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,decision,session,search}]
+  usage: ddflow list [-h] [--query QUERY] [--state STATE] [--phase PHASE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--priority] [--tasks TASKS] [--item ITEM] [--severity {low,medium,high,critical}] [--sort {severity}] [{task,phase,bug,research,lesson,decision,session,search}]
   
   positional arguments:
     {task,phase,bug,research,lesson,decision,session,search}
@@ -2182,6 +2203,8 @@
     --all                 list every row, not one page (up to the most a list gives)
     --priority            include the stored priority column in text output (JSON rows always carry
                           it; no reordering)
+    --tasks TASKS         one phase id: expand it into its task list instead of the phase list, each
+                          task's dependencies (needs) inline
     --item ITEM           only bugs filed in or against this queue item id
     --severity {low,medium,high,critical}
                           only rows of this severity (one of critical/high/medium/low)
@@ -2463,7 +2486,7 @@
 # ---
 # name: test_help[ddflow pause]
   '''
-  usage: ddflow pause [-h] [--note NOTE] id
+  usage: ddflow pause [-h] [--note NOTE] [--next NEXT] id
   
   positional arguments:
     id
@@ -2471,6 +2494,7 @@
   options:
     -h, --help   show this help message and exit
     --note NOTE  where you stopped and the next step (required)
+    --next NEXT  the next step for whoever resumes (default: generated from the gates)
   
   '''
 # ---
@@ -2577,7 +2601,7 @@
 # ---
 # name: test_help[ddflow phase list]
   '''
-  usage: ddflow phase list [-h] [--state STATE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all]
+  usage: ddflow phase list [-h] [--state STATE] [--tag TAG] [--owner OWNER] [--since SINCE] [--match MATCH] [--limit LIMIT] [--offset OFFSET] [--all] [--tasks TASKS]
   
   options:
     -h, --help       show this help message and exit
@@ -2591,19 +2615,36 @@
                      list gives at most)
     --offset OFFSET  skip this many rows (paging)
     --all            list every row, not one page (up to the most a list gives)
+    --tasks TASKS    one phase id: expand it into its task list instead of the phase list, each
+                     task's dependencies (needs) inline
+  
+  '''
+# ---
+# name: test_help[ddflow phase status]
+  '''
+  usage: ddflow phase status [-h] [--all] [id]
+  
+  positional arguments:
+    id          phase id (or --all for every phase)
+  
+  options:
+    -h, --help  show this help message and exit
+    --all       every phase (give id or --all, not both)
   
   '''
 # ---
 # name: test_help[ddflow phase]
   '''
-  usage: ddflow phase [-h] {add,close,complete,lift,list} ...
+  usage: ddflow phase [-h] {add,close,complete,lift,list,status} ...
   
   positional arguments:
-    {add,close,complete,lift,list}
+    {add,close,complete,lift,list,status}
       close               close a phase whose every task is done or abandoned
       complete            retire a phase whose every task is done or abandoned
       lift                lift one need edge of a phase or task, audited (--undo restores it)
-      list                list phases with done/total progress
+      list                list phases with done/ready/total progress
+      status              one phase's name, state, done/ready/total, blocked count and next blocking
+                          dependency
   
   options:
     -h, --help            show this help message and exit
@@ -3179,48 +3220,52 @@
 # ---
 # name: test_help[ddflow review]
   '''
-  usage: ddflow review [-h] [--gate GATE] [--intent INTENT] [--context CONTEXT] [--base BASE] [--commit COMMIT] [--branch BRANCH] [--chunk CHUNK] [--delta] [--full] [--detach] [--exclude EXCLUDE] [--include-pinned] [--force] [--reason REASON] [--approval APPROVAL] [--finding FINDING] [--refuted] [--confirmed] [--probe PROBE] [--replace] [id ...]
+  usage: ddflow review [-h] [--gate GATE] [--intent INTENT] [--context CONTEXT] [--base BASE] [--commit COMMIT] [--branch BRANCH] [--chunk CHUNK] [--delta] [--full] [--detach] [--exclude EXCLUDE] [--include-pinned] [--force] [--reason REASON] [--approval APPROVAL] [--finding FINDING] [--refuted] [--confirmed] [--probe PROBE] [--batch-limit BATCH_LIMIT] [--batch BATCH] [--replace] [id ...]
   
   positional arguments:
-    id                   the item; or `triage <item>`
+    id                    the item; or `triage <item>`
   
   options:
-    -h, --help           show this help message and exit
-    --gate GATE          gate to review (default critic); rubber_duck,critic reviews both -- one
-                         combined review under [review].combined_under_lines changed lines
-    --intent INTENT      what the change is meant to do (defaults to the item's title/body)
+    -h, --help            show this help message and exit
+    --gate GATE           gate to review (default critic); rubber_duck,critic reviews both -- one
+                          combined review under [review].combined_under_lines changed lines
+    --intent INTENT       what the change is meant to do (defaults to the item's title/body)
     --context CONTEXT
     --base BASE
-    --commit COMMIT      review this one landed commit (vs its first parent) instead of the item's
-                         branch
-    --branch BRANCH      review this branch against base -- for an item claimed without a worktree
-                         (default: the branch checked out in the worktree you are standing in)
-    --chunk CHUNK        re-review only chunk N (as the recorded review numbered it; repeatable, or
-                         '2,5') and merge it into that record -- same diff, chunk size and reviewer
-    --delta              recheck ONLY what changed since the head the gate's last review covered,
-                         for a diff too large to send twice: not a full round, but counted against
-                         [review].max_rounds. A plain re-review is a full round with the previous
-                         findings; [review].delta_default = true makes it a delta instead
-    --full               review the item's WHOLE diff even when [review].delta_default would make it
-                         a delta: a full round, counted against [review].max_rounds
-    --detach             review in its own session and stream to a durable log instead of this
-                         command: a harness that cuts the foreground command at its time limit kills
-                         only the launcher, and the review outlives it
-    --exclude EXCLUDE    globs left out of this review instead of [review].exclude_globs and the
-                         item's `review-exclude:<glob>` tags (comma-separated; 'none' = leave
-                         nothing out)
-    --include-pinned     send the files pins.toml owns too, for this review
-    --force              run a round past [review].max_rounds (a delta with --delta); needs
-                         --reason, recorded in the evidence; an approved multi-gate force stays
-                         combined, while a force without an approval runs gate by gate
-    --reason REASON      why --force
-    --approval APPROVAL  an agent: 'request' files an operator approval for lifting the review-round
-                         budget (the operator answers in chat), then the approval id
-    --finding FINDING    triage: the finding's number (#N) or a unique digest prefix (6+ hex)
-    --refuted            triage: --probe shows the finding is false
-    --confirmed          triage: --probe is the fix/test that answers it
-    --probe PROBE        triage: the evidence for the verdict
-    --replace            triage: required to re-triage a settled finding
+    --commit COMMIT       review this one landed commit (vs its first parent) instead of the item's
+                          branch
+    --branch BRANCH       review this branch against base -- for an item claimed without a worktree
+                          (default: the branch checked out in the worktree you are standing in)
+    --chunk CHUNK         re-review only chunk N (as the recorded review numbered it; repeatable, or
+                          '2,5') and merge it into that record -- same diff, chunk size and reviewer
+    --delta               recheck ONLY what changed since the head the gate's last review covered,
+                          for a diff too large to send twice: not a full round, but counted against
+                          [review].max_rounds. A plain re-review is a full round with the previous
+                          findings; [review].delta_default = true makes it a delta instead
+    --full                review the item's WHOLE diff even when [review].delta_default would make
+                          it a delta: a full round, counted against [review].max_rounds
+    --detach              review in its own session and stream to a durable log instead of this
+                          command: a harness that cuts the foreground command at its time limit
+                          kills only the launcher, and the review outlives it
+    --exclude EXCLUDE     globs left out of this review instead of [review].exclude_globs and the
+                          item's `review-exclude:<glob>` tags (comma-separated; 'none' = leave
+                          nothing out)
+    --include-pinned      send the files pins.toml owns too, for this review
+    --force               run a round past [review].max_rounds (a delta with --delta); needs
+                          --reason, recorded in the evidence; an approved multi-gate force stays
+                          combined, while a force without an approval runs gate by gate
+    --reason REASON       why --force
+    --approval APPROVAL   an agent: 'request' files an operator approval for lifting the review-
+                          round budget (the operator answers in chat), then the approval id
+    --finding FINDING     triage: the finding's number (#N) or a unique digest prefix (6+ hex)
+    --refuted             triage: --probe shows the finding is false
+    --confirmed           triage: --probe is the fix/test that answers it
+    --probe PROBE         triage: the evidence for the verdict
+    --batch-limit BATCH_LIMIT
+                          triage: the most entries one --batch call takes (default 100)
+    --batch BATCH         triage: a JSON file ('-' for stdin) of [{finding, verdict, probe}, ...]:
+                          many verdicts in one process (each still folds the log once)
+    --replace             triage: required to re-triage a settled finding
   
   two commands share this parser:
     ddflow review <id> [G | --gate G] [--chunk N | --delta]   run the reviewer(s) (slow, shared);
@@ -3228,6 +3273,8 @@
     ddflow review triage <id> --gate G --finding N --refuted|--confirmed --probe ...
                                               record what became of one finding
     ddflow review show <id> [--gate G]        list the recorded round's numbered findings
+    ddflow review status <id>                 each reviewer's chunk states from the item's latest
+                                              detached review log (waiting, reviewed, truncated, quota, timeout)
   --finding/--refuted/--confirmed/--probe/--replace belong to the second form only. It REQUIRES the
   `triage` verb: without it they are refused, never run as a review.
   --agent AGENT names who this review is recorded under (a global option, accepted before or
@@ -3930,6 +3977,19 @@
   
   '''
 # ---
+# name: test_help[ddflow session decline]
+  '''
+  usage: ddflow session decline [-h] [--session SESSION] text
+  
+  positional arguments:
+    text               why you must not continue (e.g. the operator said not to implement)
+  
+  options:
+    -h, --help         show this help message and exit
+    --session SESSION  Session ID (default: latest open).
+  
+  '''
+# ---
 # name: test_help[ddflow session end]
   '''
   usage: ddflow session end [-h] [--summary SUMMARY] session
@@ -4061,16 +4121,18 @@
 # ---
 # name: test_help[ddflow session]
   '''
-  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,assign,adopt-orphans,end,list,show} ...
+  usage: ddflow session [-h] {start,prompt,message,inbox,receipt,ack,note,assign,decline,adopt-orphans,end,list,show} ...
   
   positional arguments:
-    {start,prompt,message,inbox,receipt,ack,note,assign,adopt-orphans,end,list,show}
+    {start,prompt,message,inbox,receipt,ack,note,assign,decline,adopt-orphans,end,list,show}
       message             queue a pending message for another lane (delivery is not acknowledged)
       inbox               pick up instance messages or read retained agent messages
       receipt             Look up the state of a local message as its sender or verified recipient.
       ack                 Acknowledge a local message after pickup as its current verified
                           recipient.
       assign              record the lane's ordered item chain
+      decline             decline to continue, with a reason: the Stop hook stops offering new work
+                          until the operator speaks or you claim an item
       adopt-orphans       attach prompts/notes recorded with no session id to a session
       list                sessions, newest first: agent, span, items, prompts, state
       show                one session: every prompt and note in order, redacted
@@ -4672,7 +4734,7 @@
 # ---
 # name: test_help[ddflow wait]
   '''
-  usage: ddflow wait [-h] [--item ITEM] [--phase PHASE] [--kind {task,phase}] [--globs GLOBS] [--lease LEASE] [--approval APPROVAL] [--job JOB] [--token TOKEN] [--notify NOTIFY] [--timeout TIMEOUT] [--poll POLL] [--max-s MAX_S]
+  usage: ddflow wait [-h] [--item ITEM] [--phase PHASE] [--kind {task,phase}] [--globs GLOBS] [--lease LEASE] [--approval APPROVAL] [--asks {mine,all}] [--job JOB] [--token TOKEN] [--notify NOTIFY] [--timeout TIMEOUT] [--poll POLL] [--max-s MAX_S]
   
   options:
     -h, --help           show this help message and exit
@@ -4693,7 +4755,11 @@
                          wait, which waits until the item can be claimed. A bare wait returns the
                          first ready item at once
     --approval APPROVAL  wait for an operator-approval request id until it is answered; ready then
-                         means re-run the gated command with --approval ID
+                         means re-run the gated command with --approval ID. With a question's id:
+                         until a person answered it, then print the answer (handed over once)
+    --asks {mine,all}    a control session's watch: return when a lane you started (mine) or any
+                         agent (all) has a new question or approval for the operator; run it in the
+                         background, its exit is the wake
     --job JOB            wait for a job (a detached review's run handle) instead of an item, lease
                          or approval: until its process is over and its round is recorded
     --token TOKEN        resume token from an earlier wait
@@ -5079,6 +5145,7 @@
     'ddflow approvals list',
     'ddflow approvals log',
     'ddflow approvals pending',
+    'ddflow approvals question',
     'ddflow approvals request',
     'ddflow approvals revoke',
     'ddflow approvals show',
@@ -5222,6 +5289,7 @@
     'ddflow phase complete',
     'ddflow phase lift',
     'ddflow phase list',
+    'ddflow phase status',
     'ddflow pins',
     'ddflow plan',
     'ddflow plan apply',
@@ -5307,6 +5375,7 @@
     'ddflow session ack',
     'ddflow session adopt-orphans',
     'ddflow session assign',
+    'ddflow session decline',
     'ddflow session end',
     'ddflow session inbox',
     'ddflow session list',

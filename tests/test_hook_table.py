@@ -71,6 +71,10 @@ def _old_lines() -> dict[str, str]:
             "hooks run session_end --harness gemini", refresh="ddflow hooks install --gemini"
         )
         + " || true",
+        "pre-tool-gemini": E.command_line(
+            "hooks run pre_tool --harness gemini", refresh="ddflow hooks install --gemini"
+        )
+        + " || true",
         "prompt-gemini": E.command_line(
             "hooks run prompt --harness gemini", refresh="ddflow hooks install --gemini"
         )
@@ -105,6 +109,9 @@ def _expected_files() -> dict[str, dict]:
             "hooks": {
                 "BeforeAgent": [{"hooks": [cmd(old["prompt-gemini"])]}],
                 "PreCompress": [{"hooks": [cmd(old["pre-compact-gemini"])]}],
+                "BeforeTool": [
+                    {"matcher": CH.GEMINI_PRETOOL_MATCHER, "hooks": [cmd(old["pre-tool-gemini"])]}
+                ],
                 "SessionEnd": [{"hooks": [{**cmd(old["session-end-gemini"]), "timeout": 30_000}]}],
             }
         },
@@ -152,6 +159,7 @@ def test_install_and_uninstall_messages_are_pinned(repo: Path) -> None:
         f"added a PreToolUse hook to {c}: {GUARD}",
         f"added a BeforeAgent hook to {g}: every operator prompt is recorded",
         f"added a PreCompress hook to {g}: the session's state is recorded before every compaction",
+        f"added a BeforeTool hook to {g}: {GUARD}",
         f"added a SessionEnd hook to {g}: the session's end is recorded with what it was doing",
     ]
     assert API.hooks(repo, action="install", claude=True, gemini=True).data["message"] == "\n".join(
@@ -167,6 +175,7 @@ def test_install_and_uninstall_messages_are_pinned(repo: Path) -> None:
         f"the ddflow PreToolUse hook is already in {c}",
         f"the ddflow BeforeAgent hook is already in {g}",
         f"the ddflow PreCompress hook is already in {g}",
+        f"the ddflow BeforeTool hook is already in {g}",
         f"the ddflow SessionEnd hook is already in {g}",
     ]
     assert API.hooks(repo, action="install", claude=True, gemini=True).data["message"] == "\n".join(
@@ -181,6 +190,7 @@ def test_install_and_uninstall_messages_are_pinned(repo: Path) -> None:
         f"removed the ddflow PreToolUse hook from {c}",
         f"removed the ddflow BeforeAgent hook from {g}",
         f"removed the ddflow PreCompress hook from {g}",
+        f"removed the ddflow BeforeTool hook from {g}",
         f"removed the ddflow SessionEnd hook from {g}",
     ]
     assert API.hooks(repo, action="uninstall", claude=True, gemini=True).data[
@@ -196,6 +206,7 @@ def test_install_and_uninstall_messages_are_pinned(repo: Path) -> None:
         f"no ddflow PreToolUse hook in {c}",
         f"no ddflow BeforeAgent hook in {g}",
         f"no ddflow PreCompress hook in {g}",
+        f"no ddflow BeforeTool hook in {g}",
         f"no ddflow SessionEnd hook in {g}",
     ]
     assert API.hooks(repo, action="uninstall", claude=True, gemini=True).data[
@@ -295,6 +306,7 @@ def test_the_table_names_every_harness_hook_once() -> None:
         ("claude", "pre-tool"),
         ("gemini", "prompt"),
         ("gemini", "pre-compact"),
+        ("gemini", "pre-tool"),
         ("gemini", "session-end"),
     ]
     assert len({(h.file, h.event) for h in CH.HOOKS}) == len(CH.HOOKS)
@@ -323,3 +335,53 @@ def test_launchers_recognise_every_table_hook_with_a_dead_launcher(repo: Path, h
     found = LA.check_settings(repo)
     assert len(found) == 1, found
     assert h.file in found[0].where
+
+
+def test_gemini_before_tool_matcher_is_the_documented_tool_names(repo: Path) -> None:
+    """Gemini's built-in shell and file-writing tools (tools reference); its BeforeTool matcher
+    is a regex on the tool name (hooks reference). A literal, not the constant under test."""
+    API.hooks(repo, action="install", gemini=True)
+    groups = _read(repo, GEMINI)["hooks"]["BeforeTool"]
+    assert [g["matcher"] for g in groups] == ["run_shell_command|write_file|replace"]
+    assert "timeout" not in groups[0]["hooks"][0]  # Gemini's default (60000 ms) applies
+    assert "hooks run pre_tool --harness gemini" in groups[0]["hooks"][0]["command"]
+
+
+def _gemini_pre_tool(repo: Path, tool: str, tool_input: dict) -> tuple[int, dict]:
+    import os
+    import subprocess
+    import sys
+
+    root = str(Path(__file__).resolve().parents[1])
+    p = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ddflow",
+            "--repo",
+            str(repo),
+            "hooks",
+            "run",
+            "pre_tool",
+            "--harness",
+            "gemini",
+        ],
+        input=json.dumps({"session_id": "s", "tool_name": tool, "tool_input": tool_input}),
+        capture_output=True,
+        text=True,
+        cwd=repo,
+        timeout=120,
+        env={**os.environ, "PYTHONPATH": root, "DDFLOW_HOOKS_ALLOW": ""},
+    )
+    return p.returncode, json.loads(p.stdout.strip().splitlines()[-1])
+
+
+def test_gemini_pre_tool_hook_denies_a_forbidden_shell_command_in_geminis_reply_shape(
+    repo: Path,
+) -> None:
+    """The installed BeforeTool hook runs this handler; a deny is exit 0 plus the documented
+    {"decision": "deny", "reason"} on stdout, so the hook line's `|| true` cannot swallow it.
+    Handler behaviour only: a real Gemini honouring it was NOT observed."""
+    code, reply = _gemini_pre_tool(repo, "run_shell_command", {"command": "git stash"})
+    assert code == 0
+    assert reply["decision"] == "deny" and "git stash" in reply["reason"]

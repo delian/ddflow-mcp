@@ -66,6 +66,7 @@ def test_the_decision(kw, action, why):
 def test_every_prompt_names_the_one_step_off_switches():
     d = C.decide(_inp(off_phrase="stop pushing"))
     assert "say `stop pushing`" in d.prompt and "continuation.mode off" in d.prompt
+    assert "session decline" in d.prompt
     assert "ddflow claim X-1" in d.prompt
 
 
@@ -132,7 +133,7 @@ def proj(repo, monkeypatch, tmp_path):
 def test_a_stop_with_ready_work_blocks_with_the_next_step_and_the_off_switch(proj):
     got = _stop(proj)
     assert got.get("decision") == "block", got
-    assert "ddflow claim X-1" in got["reason"] and "continue off" in got["reason"]
+    assert "ddflow --agent lane-c claim X-1" in got["reason"] and "continue off" in got["reason"]
 
 
 def test_a_held_item_is_named_first(proj):
@@ -421,3 +422,212 @@ def test_a_follow_up_of_an_unmerged_item_is_not_offered(proj):
     )
     assert code == 0, out + err
     assert _stop(proj) == {}
+
+
+def test_a_ready_offer_keeps_the_calling_lanes_identity(proj):
+    """B-subagent-lane-uses-control-identity: a resumed lane is not renamed to the control tree."""
+    assert "ddflow --agent lane-c claim X-1" in _stop(proj)["reason"]
+
+
+def test_an_unnamed_stop_offers_the_plain_claim_without_a_lane_name(proj):
+    """The hook default (tree-derived) identity is no lane's own name: the offer must not repeat it."""
+    p = subprocess.run(
+        [sys.executable, "-m", "ddflow", "--repo", str(proj), "hooks", "run", "stop",
+         "--harness", "claude"],
+        input=json.dumps({"session_id": "s-u", "stop_hook_active": False}),
+        capture_output=True, text=True, cwd=proj, timeout=300,
+        env={**{k: v for k, v in os.environ.items() if k != "DDFLOW_AGENT"},
+             "PYTHONPATH": str(Path(__file__).resolve().parents[1])},
+    )  # fmt: skip
+    assert p.returncode == 0, p.stderr
+    reason = json.loads(p.stdout)["reason"]
+    assert "`ddflow claim X-1`" in reason and "--agent" not in reason, reason
+
+
+# --- Bbaff62ba06: a recorded decline, and harness-reported background subagents -----------------
+
+
+def test_a_recorded_decline_stops_the_ready_offer_and_names_who_lifts_it():
+    d = C.decide(_inp(declined="research only"))
+    assert d.action == C.STOP and "declined" in d.reason and "research only" in d.reason
+    # both resumers are named: the operator's next prompt and the agent's own next claim
+    assert "operator's next prompt" in d.reason and "next claim" in d.reason
+
+
+def test_a_decline_never_stops_work_the_agent_already_holds_nor_a_lane():
+    assert C.decide(_inp(declined="x", held=("H-1",))).action == C.CONTINUE
+    assert C.decide(_inp(declined="x", scope="L-1", held=("L-1",))).action == C.CONTINUE
+    # a lane that holds nothing is stopped by its own rule, not by the decline
+    lane = C.decide(_inp(declined="x", scope="L-1"))
+    assert lane.action == C.STOP and "declined" not in lane.reason
+
+
+def test_the_background_wait_is_bounded_and_yields_to_the_parked_reason():
+    assert C.decide(_inp(background=1, waited=9, max_waits=10)).action == C.STOP
+    assert C.decide(_inp(background=1, waited=10, max_waits=10)).action == C.CONTINUE
+    # the bound is its own knob, independent of max_consecutive (even 0)
+    assert C.decide(_inp(background=1, waited=2, max_waits=3, max_consecutive=0)).waiting
+    assert C.decide(_inp(background=1, waited=3, max_waits=3, max_consecutive=0)).forced
+    d = C.decide(_inp(background=1, ready=(), parked=("X-1",)))
+    assert "parked" in d.reason and not d.waiting
+    assert C.decide(_inp(background=2)).waiting
+
+
+def test_a_decline_ends_at_a_later_prompt_or_a_later_lease():
+    from ddflow.core.events import Event
+    from ddflow.services import continuation as CS
+
+    def note(ts, who="a"):
+        return Event(
+            "session.note",
+            "s",
+            {"text": CS.decline_text("why"), "source": CS.DECLINE_SOURCE},
+            who,
+            ts=ts,
+        )
+
+    old, new = "2026-12-09T10:00:00.000000Z", "2026-12-09T11:00:00.000000Z"
+    assert CS.declined([note(new)], "a", old) == "why"
+    assert CS.declined([note(old)], "a", new) == ""  # the operator spoke after it
+    assert CS.declined([note(new, "b")], "a") == ""  # another agent's
+    lease = Event("lease.acquired", "X-1", {}, "a", ts=new)
+    assert CS.declined([note(old), lease], "a") == ""  # the agent took an item since
+    assert CS.declined([lease, note(new)], "a") == "why"  # a decline after the claim holds
+
+
+def test_running_background_subagents_make_an_unscoped_idle_session_wait():
+    d = C.decide(_inp(background=3))
+    assert d.action == C.STOP and d.waiting and "3 background" in d.reason
+    assert C.decide(_inp(background=3, held=("H-1",))).action == C.CONTINUE
+    assert C.decide(_inp(background=0)).action == C.CONTINUE  # undeclared or none running
+    lane = C.decide(_inp(background=3, scope="L-1", held=("L-1",)))
+    assert lane.action == C.CONTINUE and not lane.waiting  # a lane keeps its own latch
+    idle_lane = C.decide(_inp(background=3, scope="L-1"))  # a lane holding nothing: not a wait
+    assert not idle_lane.waiting and "not held by this lane" in idle_lane.reason
+
+
+def test_the_off_hint_names_only_commands_that_exist():
+    prompt = C.decide(_inp()).prompt
+    assert 'ddflow session decline "<why>"' in prompt
+    assert "approvals request" not in prompt
+
+
+def test_the_background_count_reads_a_count_a_list_or_nothing():
+    from ddflow.api.setup import hooks_continuation as HC
+
+    assert HC.background_count({"bg": 2}, "bg") == 2
+    assert HC.background_count({"bg": 2.0}, "bg") == 2  # a count a serializer wrote as a float
+    assert HC.background_count({"bg": ["a", "b", "c"]}, "bg") == 3
+    assert HC.background_count({"bg": {"a": 1}}, "bg") == 1
+    assert HC.background_count({"bg": True}, "bg") == 1
+    assert HC.background_count({"bg": "many"}, "bg") == 0
+    assert HC.background_count({"bg": -4}, "bg") == 0
+    assert HC.background_count({"bg": 2}, "") == 0  # a harness that declares none is unaffected
+    assert HC.background_count({}, "bg") == 0
+
+
+def test_a_decline_with_a_reason_silences_the_stop_hook_until_the_operator_speaks(proj):
+    assert "claim X-1" in _stop(proj)["reason"]
+    code, out, err = run_cli(
+        proj, "session", "decline", "operator asked for research only", agent=AGENT
+    )
+    assert code == 0, out + err
+    assert _stop(proj) == {}
+    assert _stop(proj) == {}  # held for every later stop, not once
+    _prompt(proj, "ok, go ahead")  # the operator speaks: the decline is spent
+    assert "claim X-1" in _stop(proj)["reason"]
+
+
+def test_a_decline_needs_a_reason(proj):
+    code, _out, _err = run_cli(proj, "session", "decline", "  ", agent=AGENT)
+    assert code != 0
+    assert "claim X-1" in _stop(proj)["reason"]
+
+
+def test_another_agents_decline_is_not_this_ones(proj):
+    code, out, err = run_cli(proj, "session", "decline", "no", agent="someone-else")
+    assert code == 0, out + err
+    assert "claim X-1" in _stop(proj)["reason"]
+
+
+def test_taking_an_item_after_a_decline_lifts_it(proj):
+    _prompt(proj, "research only")  # the operator's prompt opens the session the decline joins
+    run_cli(proj, "session", "decline", "no", agent=AGENT)
+    assert _stop(proj) == {}
+    code, out, err = run_cli(proj, "claim", "X-1", agent=AGENT)
+    assert code == 0, out + err
+    assert "Continue X-1" in _stop(proj)["reason"]
+    # give the item back with no operator prompt in between: the claim ended the decline, so the
+    # ready offer resumes (a decline that only an operator prompt lifted would still hold)
+    code, out, err = run_cli(proj, "pause", "X-1", "--note", "back", agent=AGENT)
+    assert code == 0, out + err
+    assert "ddflow --agent lane-c claim X-1" in _stop(proj).get("reason", "")
+
+
+def test_the_descriptor_background_field_needs_a_mechanism_and_defaults_to_none():
+    from ddflow.services import harnessv2 as H2
+
+    assert H2.Continuation().background_field == ""  # a harness that declares none is unaffected
+    with pytest.raises(H2.DescriptorError, match="background_field"):
+        H2._validate_continuation(H2.Continuation(background_field="bg"), "t.toml")
+    H2._validate_continuation(
+        H2.Continuation(mechanism="stop-hook-block", background_field="bg"), "t.toml"
+    )
+
+
+def test_the_wait_budget_is_per_episode_it_renews_once_no_subagent_runs(tmp_path):
+    from ddflow.core.model import State
+    from ddflow.services import continuation as CS
+
+    repo, cfg = tmp_path, Config.load(tmp_path)
+    CS.save_state(repo, "s", CS.SessionState(waited=7))
+    kw = {"agent": "a", "sid": "s", "harness": "claude", "loop_guard_active": False}
+    inp, _ = CS.gather(repo, cfg, State(), background=2, **kw)
+    assert inp.waited == 7  # still the same episode: the count carries
+    inp, _ = CS.gather(repo, cfg, State(), background=0, **kw)
+    assert inp.waited == 0 and CS.load_state(repo, "s").waited == 0
+
+
+def test_the_decline_is_an_mcp_route_of_the_note_tool_and_records_the_same_decline(proj):
+    from ddflow.services import continuation as CS
+    from ddflow.services import identity as ID
+    from ddflow.surfaces.mcp import Server
+
+    srv = Server(proj)
+
+    def call(name: str, args: dict) -> dict:
+        msg = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": {**args, "as_agent": AGENT}},
+        }
+        return srv.handle(msg)["result"]
+
+    log0, _who0 = ID.open_log(proj, Config.load(proj), AGENT)
+    before = len(log0.read_all())
+    blank = call("ddflow_session_note", {"decline": True, "text": "  "})
+    assert blank.get("isError"), blank  # a reason is required over MCP too
+    after = len(ID.open_log(proj, Config.load(proj), AGENT)[0].read_all())
+    assert after == before, "a rejected decline appended an event"
+    assert _stop(proj)["decision"] == "block"  # nothing was recorded
+    for name, args in (
+        ("ddflow_session_note", {"decline": True, "text": "via the note tool"}),
+        ("ddflow_session", {"action": "note", "decline": True, "text": "via the family tool"}),
+    ):
+        assert not call(name, args).get("isError")
+        log, _who = ID.open_log(proj, Config.load(proj), AGENT)
+        reasons = [CS.declined([e], AGENT) for e in log.read_all() if e.agent == AGENT]
+        assert [r for r in reasons if r][-1] == args["text"], (name, reasons)
+        assert _stop(proj) == {}  # the Stop hook reads it as the CLI route's decline
+
+
+def test_max_waits_is_a_validated_positive_knob_with_default_ten(proj):
+    from ddflow.config_sections.continuation import ContinuationConfig as CC
+
+    assert CC().max_waits == 10
+    for bad in ("0", "-1", "many"):
+        code, out, err = run_cli(proj, "config", "continuation.max_waits", bad, "--local")
+        assert code != 0, (bad, out + err)  # a non-positive or non-integer bound is refused
+    _set(proj, "continuation.max_waits", "3")
+    assert Config.load(proj).continuation.max_waits == 3  # an operator value is read

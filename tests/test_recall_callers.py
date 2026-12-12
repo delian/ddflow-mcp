@@ -8,6 +8,7 @@ not take the others down, and no API function asks a `Store` to search on its ow
 from __future__ import annotations
 
 import ast
+import json
 import sys
 from pathlib import Path
 
@@ -70,6 +71,29 @@ def test_a_source_named_in_any_case_is_selected(proj):
     for spelled in ("lessons", "LESSONS", "Lessons", "lesson", "LESSON"):
         assert list(SC.search_sources(store, "retry", spelled, 3)) == ["lessons"], spelled
     assert SC.search_table(store, "lessons", "retry", 3) == store.search("lessons", "retry", 3)
+
+
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        pytest.param("LESSONS", ["lesson:L-1"], id="lessons"),
+        pytest.param("DECISION", ["decision:D-1"], id="decision-label"),
+        pytest.param("lesson, decisions", ["decision:D-1", "lesson:L-1"], id="mixed"),
+        pytest.param("", ["decision:D-1", "lesson:L-1"], id="all"),
+        pytest.param("bugs", [], id="unavailable-kind"),
+    ],
+)
+def test_item_recall_honors_selected_sources(proj, sources, expected):
+    code, out, err = run_cli(
+        proj, "--json", "recall", "retry", "--item", "T-1", "--sources", sources
+    )
+    assert code == (0 if expected else 2), err
+    results = json.loads(out)
+    assert results["shown"] == expected
+    assert not results["left_out"]
+    for cite in ("decision:D-1", "lesson:L-1"):
+        kind, ident = cite.split(":", 1)
+        assert (f'kind="{kind}" id="{ident}"' in results["text"]) == (cite in expected)
 
 
 def test_a_source_that_cannot_be_read_does_not_withhold_the_others(proj, monkeypatch):

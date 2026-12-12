@@ -8,7 +8,9 @@ from types import SimpleNamespace
 from ddflow.config import Config
 from ddflow.services import red_proof as RP
 from ddflow.services.flow import _sync as S
+from ddflow.services.flow import _sync_held as H  # the held-back checks live there
 from ddflow.services.flow._report import SyncReport
+from ddflow.services.gates import runner as GL
 
 PROVED = "a" * 40
 MOVED = "b" * 40
@@ -18,17 +20,17 @@ def _call(monkeypatch, tip_now: str, proof_target: str = PROVED):
     cfg = Config()
     cfg.merge.when_main_red = "promiscuous"
     proof = RP.Proof("c" * 40, proof_target, RP.PASSED)
-    monkeypatch.setattr(S.W, "fetch", lambda *a, **k: None)
-    monkeypatch.setattr(S, "_state", lambda log: None)
-    monkeypatch.setattr(S.GL, "run_log_writer", lambda *a, **k: None)
+    monkeypatch.setattr(H.W, "fetch", lambda *a, **k: None)
+    monkeypatch.setattr(H, "_state", lambda log: None)
+    monkeypatch.setattr(GL, "run_log_writer", lambda *a, **k: None)
     monkeypatch.setattr(RP, "forge_merge_hold", lambda *a, **k: ("", proof))
-    monkeypatch.setattr(S, "_remote_tip", lambda *a: tip_now)
-    monkeypatch.setattr(S, "_waiting", lambda item, info: {"item": item})
+    monkeypatch.setattr(H, "_remote_tip", lambda *a: tip_now)
+    monkeypatch.setattr(H, "_waiting", lambda item, info: {"item": item})
     info = SimpleNamespace(base="main", head_sha="c" * 40, url="u")
     it = SimpleNamespace(id="T1", branch="b")
     rep = SyncReport()
     forge = SimpleNamespace(base_queued=lambda base: False)
-    held = S._held_for_red(None, cfg, None, forge, it, info, rep)
+    held = H._held_for_red(None, cfg, None, forge, it, info, rep)
     return held, rep
 
 
@@ -56,10 +58,10 @@ def test_a_landing_on_another_base_than_the_proved_one_is_reported(monkeypatch) 
 
 
 def _off(monkeypatch, proved: dict, base_before: str):
-    monkeypatch.setattr(S, "_waiting", lambda item, info: {"item": item})
+    monkeypatch.setattr(H, "_waiting", lambda item, info: {"item": item})
     info = SimpleNamespace(base="main", head_sha="c" * 40)
     rep = SyncReport()
-    return S._base_off_proof(SimpleNamespace(id="T1"), info, proved, base_before, rep), rep
+    return H._base_off_proof(SimpleNamespace(id="T1"), info, proved, base_before, rep), rep
 
 
 def test_the_last_read_before_the_forge_call_holds_a_base_off_the_proof(monkeypatch) -> None:

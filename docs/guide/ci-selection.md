@@ -25,7 +25,7 @@ every test source and without running anything, the repository paths it reads:
 
 A change selects the tests whose read is that exact path, a directory above it, or a pattern
 that matches it, each with the reason `reads <path>`. Left out on purpose: a bare top directory a
-scanner walks (`ddflow`, `tests`, `ddflow/**/*.py`), which belongs to the always-run guards, and a
+scanner walks (`ddflow`, `tests`, `ddflow/**/*.py`), which belongs to the tree guards below, and a
 path built entirely at run time. A path read by more tests than `[gates].unit_tests_max_files`
 keeps the ones that name it most exactly and the rest are reported as cut, never dropped silently.
 
@@ -60,6 +60,65 @@ and the whole-suite runs take them).
 
 Prompt example: "how much does the always-run tier cost?" is `ddflow ci run --list-guards`;
 "cap the tier at ten minutes" is `ddflow config ci.guard_budget_s 600`.
+
+## The tree guards: checks of the whole merged tree
+
+A guard that scans the repository (layering, file size, module splits, descriptor parity) imports
+nothing a change touches, so no selection picks it, and it is too slow for the per-test cap above.
+It is declared as data, and every selected ci run takes it on the merged tree (the base plus the
+branch), after the selected tests and the guard tier:
+
+* `[ci].tree_guards`: globs of test files, narrowed through the project's test runner. `auto`
+  (default) is the set ddflow ships for a Python project, where a name that matches no file adds
+  nothing; add your own beside it, `["auto", "tests/test_my_layers.py"]`;
+* `[ci].tree_guards_command`: one command, run as written. `auto` (default) is the project's own
+  lint and format hooks (pre-commit ids `ruff`, `ruff-check`, `ruff-format` at pre-push) over every
+  file. A failure of the command is no test failure, so it is never accepted as baseline-red.
+
+Both empty: no tree guards. A stack whose runner cannot be narrowed to files names its guards in
+the command:
+
+```toml
+[ci]
+tree_guards = []
+tree_guards_command = "go vet ./... && go test ./internal/arch"
+```
+
+A whole-suite ci run (`--full`, `tests_scope = "full"`) runs the lint hooks over every file itself,
+so only the guard tests and a guard command of the project's own run after it. The guard tests always
+run as their own stage: a suite's selection, fail-fast and test paths decide what it really ran, and
+its command line cannot prove a guard did. An explicit `[ci].command` may be anything, so everything
+runs after it. A fail-fast in the test command is lifted for the guards; one that cannot be lifted,
+or a command that only collects, makes the guard check unavailable.
+
+A check that cannot run, times out or runs no test makes the ci run `unavailable`, never passed.
+The evidence counts them as `tree_guards` (the checks, files and tests), outside `guard_budget_s`.
+
+`ddflow merge` runs the same checks on the tree that would land, because main may have moved since
+the item's ci (or the merge queue's run). It skips them when a recorded run passed the same checks
+on that same tree. A failure main shows
+too, with the same text, is named and does not count; the outcome is recorded on the item as
+`tree_guards`. `[merge].tree_guards` says what a failure does:
+
+| value | effect |
+|---|---|
+| `warn` (default) | the branch lands and the progress lines name what failed |
+| `refuse` | a failure, or a check that gave no answer, refuses the merge with the next command |
+| `off` | the checks do not run at merge |
+
+Do not enable `refuse` yet: two known gaps can still let an unchecked landing through it, and it is
+to stay off until both are fixed: B-tree-guards-pass-reused-by-tree-alone (a recorded pass that
+excused main's own failure is reused for the same tree after main changed) and
+B-tree-guards-main-moves-before-landing (main can move between the check and git's landing).
+
+What they cost here (192 cores, 2026-12-10): 13 files and 498 tests in 58 s at 13 workers, after
+14 s of lint and format hooks over every file. One after another the tests are about 3 minutes, and
+four files are most of it (`test_architecture_guards.py`, `test_repo_is_generic.py`,
+`test_arch_interfaces.py`, `test_arch_deps.py`); two single tests of about 40 s set the floor, so
+more workers do not help. Without those four files the tests take about 10 s.
+
+Prompt examples: "which checks see the whole tree?" is `ddflow ci run --list-guards`; "stop a merge
+that breaks one" is `ddflow config merge.tree_guards refuse`, once the two bugs above are fixed.
 
 ## Which change broke a test
 
@@ -101,6 +160,11 @@ A command no kind recognises has no per-test reading and is recorded unavailable
 A runner that cannot be made to run on after a failure (`unlimited_failures` empty and a
 `stop_pattern` or `stops_by_default` that applies) is judged partial. Selection by import graph is
 Python's; other stacks run the whole suite until a `covers` map exists.
+
+For a mixed stack, configure the complete suite as one compound command, for example
+`uv run pytest -q && go test ./...`. Selection never discards one side of that command to narrow
+another, and a non-Python test file path is not substituted for the test id its runner expects:
+either case falls back to the configured whole suite, so a document's non-Python reader test runs.
 
 ## A test id the base does not have yet
 

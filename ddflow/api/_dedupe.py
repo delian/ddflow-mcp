@@ -26,7 +26,6 @@ add function: ``task_add`` already carries twelve (BACKLOG B179).
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -39,106 +38,16 @@ from ..services import searchcore as SC
 from ..services import similar as sim
 from ._dedupe_extend import extend  # noqa: F401  (re-exported: DD.extend)
 from ._dedupe_reason import reason as _reason
-
-#: What an add can be answered with. ``new``: not a duplicate, record it. The others point
-#: at an existing record (``Answer.target``).
-RELATIONS = ("new", "extends", "duplicate_of", "related")
-#: Also accepted as an answer, never offered: append to the target instead of filing a
-#: record (the old behaviour of ``extends``, now explicit -- B-extends-merges-into-open-target).
-MERGE_INTO = "merge_into"
-#: Kinds ``extends`` files a new record linked to instead of writing onto it: items whose
-#: OWNER decides what is on them (task, phase, research), and decisions, which are never
-#: edited in place (D-no-deletion; B-decision-extends-mutates-old-record). ``merge_into``
-#: still appends to the rest; for a decision it is refused (see ``_point``).
-LINK_ONLY_KINDS = ("task", "phase", "research", "decision")
-#: Words listed to explain one match: enough to see why, few enough to read at a glance.
-SHARED_WORDS = 5
-
-
-def split_answer(spec: str) -> tuple[str, str]:
-    """(relation, target) of an answer spec; ("", "") when empty. ``duplicate`` and ``dup``
-    are ``duplicate_of``."""
-    words = (spec or "").replace(":", " ").replace("=", " ").split()
-    if not words:
-        return "", ""
-    rel = {"duplicate": "duplicate_of", "dup": "duplicate_of"}.get(words[0], words[0])
-    return rel, " ".join(words[1:])
-
-
-@dataclass(frozen=True)
-class Answer:
-    """What the adder says about a possible duplicate: ``new``, or ``extends`` /
-    ``duplicate_of`` / ``related`` / ``merge_into`` plus the record it points at."""
-
-    relation: str = ""
-    target: str = ""
-    #: A dry run: ``check_add`` writes nothing and returns the candidates (``--check``,
-    #: ``check_only``). The add function returns it as it returns a refusal.
-    check_only: bool = False
-
-    @classmethod
-    def parse(cls, spec: str) -> Answer:
-        """``new``, ``extends X``, ``duplicate_of X`` (also ``duplicate X``), ``related X``,
-        ``merge_into X``;
-        a colon or equals sign may stand for the space. Empty is no answer. Anything else
-        keeps its relation so ``problem`` can say what is wrong with it."""
-        return cls(*split_answer(spec))
-
-    def __bool__(self) -> bool:
-        return bool(self.relation)
-
-    @property
-    def problem(self) -> str:
-        if self.check_only and self.relation:
-            return "a dry run (check) cannot also carry an answer: drop one of them"
-        if not self.relation:
-            return ""
-        if self.relation not in (*RELATIONS, MERGE_INTO):
-            return f"unknown answer {self.relation!r}: one of {', '.join((*RELATIONS, MERGE_INTO))}"
-        if self.relation == "new" and self.target:
-            return "'new' names no record"
-        if self.relation != "new" and not self.target:
-            return f"{self.relation!r} needs the id of the record it points at"
-        return ""
-
-
-@dataclass
-class Checked:
-    """The verdict on one add. At most one of ``refusal`` / ``extension`` is set."""
-
-    refusal: O.Outcome | None = None
-    #: The existing record the text was added to instead of making a new one:
-    #: {target, kind, relation, text, score, auto}. Applied by ``extend``.
-    extension: dict[str, Any] | None = None
-    #: Merged into the add event's data: ``extends`` / ``duplicate_of`` / ``related`` and
-    #: the ``dedupe`` answer.
-    fields: dict[str, Any] = field(default_factory=dict)
-    #: Candidates (id, kind, title, state, score, shared) the adder was shown.
-    shown: list[dict[str, Any]] = field(default_factory=list)
-    #: Set when the check could not run (an index that would not open); the add goes ahead.
-    unavailable: str = ""
-    #: Who is told, for a link onto a record somebody is working: {id, state, holder} --
-    #: ``holder`` is the agent holding its lease, '' when nobody does (it is closed).
-    notify: dict[str, str] = field(default_factory=dict)
-    #: ``related`` also links the other way, after the add: [(subject, target)].
-    back_links: list[tuple[str, str]] = field(default_factory=list)
-
-    def data(self) -> dict[str, Any]:
-        """What an add's result carries about the check, whatever the outcome."""
-        out: dict[str, Any] = {}
-        if self.shown:
-            out["candidates"] = self.shown
-        answer = self.fields.get("dedupe")
-        if answer:
-            out["dedupe"] = answer
-        for relation in ("extends", "duplicate_of", "related"):
-            if relation in self.fields:
-                out[relation] = self.fields[relation]
-        if self.notify:
-            out["holder"] = self.notify
-        if self.unavailable:
-            out["dedupe_unavailable"] = self.unavailable
-        return out
+from ._dedupe_types import (  # noqa: F401  (re-exported: DD.Answer, DD.Record, ...)
+    LINK_ONLY_KINDS,
+    MERGE_INTO,
+    RELATIONS,
+    SHARED_WORDS,
+    Answer,
+    Checked,
+    Record,
+    split_answer,
+)
 
 
 def kind_of(st, rid: str) -> str:
@@ -244,6 +153,8 @@ def rows(st, matcher, cands, text: str, *, grace_s: int = 0) -> list[dict[str, A
         bg = st.bugs.get(c.id) if c.kind == "bug" else None
         if bg is not None:
             row.update({"severity": bg.severity} if bg.severity else {})
+            if bg.item:  # only a bug filed against an item carries one
+                row["item"] = bg.item
             if bg.scope != "project":  # shown only when it is the unusual one
                 row["scope"] = bg.scope
         out.append(row)
@@ -256,24 +167,6 @@ def options(rows_: list[dict[str, Any]]) -> list[dict[str, str]]:
     for r in rows_:
         out += [{"relation": rel, "target": r["id"]} for rel in RELATIONS[1:]]
     return out
-
-
-@dataclass(frozen=True)
-class Record:
-    """The record about to be added, as the check reads it. ``event_kind`` is the add's
-    event, so a refusal renders like the add; ``rid`` the id it will be filed under;
-    ``item`` what it is filed against (a bug's item, a task's parent)."""
-
-    kind: str
-    event_kind: str
-    rid: str
-    title: str = ""
-    body: str = ""
-    item: str = ""
-
-    @property
-    def text(self) -> str:
-        return "\n".join(x for x in (self.title, self.body) if x)
 
 
 def _assess(repo: Path, log, cfg: Config, st, rec: Record) -> tuple[Any, list[dict], str]:
@@ -353,6 +246,249 @@ def _bad_answer(st, rec: Record, answer: Answer) -> str:
     return ""
 
 
+def _norm(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _answered_by_filing(row: dict[str, Any], rec: Record) -> bool:
+    """A candidate filed against, or on the same item as, the new record is already answered."""
+    return (
+        "filed_against" in row["flags"]
+        or "same_item" in row["flags"]
+        or bool(rec.item and row.get("item") == rec.item)
+    )
+
+
+def _named_cross_kind(shown: list[dict[str, Any]], rec: Record, cfg: Config) -> Answer:
+    """A task that names a bug tracks that bug, so the pair is related, not duplicate."""
+    if rec.kind != "task" or not cfg.dedupe.task_names_bug_related:
+        return Answer()
+    return Answer(
+        "related",
+        next(
+            (
+                r["id"]
+                for r in shown
+                if r["kind"] == "bug"
+                and "named" in r["flags"]
+                and ("identical" not in r["flags"] or _answered_by_filing(r, rec))
+            ),
+            "",
+        ),
+    )
+
+
+def _exact_cross_refusal(
+    found: Any, shown: list[dict[str, Any]], rec: Record, cfg: Config
+) -> O.Outcome | None:
+    exact = found.identical
+    if exact is None or exact.kind == rec.kind:
+        return None
+    exact_row = next((r for r in shown if r["id"] == exact.id), None)
+    if exact_row is not None and (
+        "filed_against" in exact_row["flags"]
+        or "same_item" in exact_row["flags"]
+        or (rec.item and exact_row.get("item") == rec.item)
+    ):
+        return None
+    return O.refused(
+        rec.event_kind,
+        _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+        id=rec.rid,
+        candidates=shown,
+        options=options(shown),
+    )
+
+
+def _ask_trigger_refusal(shown: list[dict[str, Any]], rec: Record, cfg: Config) -> O.Outcome | None:
+    named_bugs = (
+        {
+            r["id"]
+            for r in shown
+            if rec.kind == "task" and r["kind"] == "bug" and "named" in r["flags"]
+        }
+        if cfg.dedupe.task_names_bug_related
+        else set()
+    )
+    triggers = [
+        r
+        for r in shown
+        if r["score"] >= cfg.dedupe.ask_threshold
+        and r["id"] not in named_bugs
+        and "filed_against" not in r["flags"]
+        and "same_item" not in r["flags"]
+        and not (rec.item and r.get("item") == rec.item)
+        and not sim.related_only(
+            sim.Candidate(r["id"], r["kind"], r["score"], tuple(r["flags"])), rec.kind, cfg.dedupe
+        )
+    ]
+    if not triggers:
+        return None
+    return O.refused(
+        rec.event_kind,
+        _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+        id=rec.rid,
+        candidates=shown,
+        options=options(shown),
+    )
+
+
+def _identical_text_refusal(
+    shown: list[dict[str, Any]], rec: Record, cfg: Config
+) -> O.Outcome | None:
+    # The text is another kind's own duplicate only when EVERY field it has says what that
+    # record's headline says (or the digests are identical); sharing the title alone is not
+    # that. Identical text asks whatever min_words and the related-only policy say.
+    fields = [_norm(x) for x in (rec.title, rec.body) if x.strip()]
+    hit = next(
+        (
+            r
+            for r in shown
+            if r["kind"] != rec.kind
+            and (
+                "identical" in r["flags"]
+                or (fields and all(f == _norm(r["title"]) for f in fields))
+            )
+            and not _answered_by_filing(r, rec)
+            and not (rec.item and r.get("item") == rec.item)
+        ),
+        None,
+    )
+    if hit is None:
+        return None
+    return O.refused(
+        rec.event_kind,
+        _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+        id=rec.rid,
+        candidates=shown,
+        options=options(shown),
+    )
+
+
+def _choose_nonask(
+    found: Any, shown: list[dict[str, Any]], rec: Record, cfg: Config
+) -> tuple[Answer, bool, O.Outcome | None]:
+    """Choose behavior for warn/show/additions without an ask/refusal."""
+    # ``warn`` never refuses (on_match = "warn" prints the candidates and adds). A ``show``
+    # assessment already applied the ask predicate to the candidates it saw, so the
+    # re-score below honours the same knobs: min_words and the related-only policy.
+    if cfg.dedupe.on_match == "ask":
+        refusal = _exact_cross_refusal(found, shown, rec, cfg)
+        if refusal is None and found.action == "show" and found.words >= cfg.dedupe.min_words:
+            refusal = _ask_trigger_refusal(shown, rec, cfg)
+        if refusal is None:
+            refusal = _identical_text_refusal(shown, rec, cfg)
+        if refusal is not None:
+            return Answer(), False, refusal
+    named = _named_cross_kind(shown, rec, cfg)
+    if named.target:
+        return named, True, None
+    return Answer(), False, None
+
+
+def _choose_ask(
+    found: Any, shown: list[dict[str, Any]], rec: Record, cfg: Config
+) -> tuple[Answer, bool, O.Outcome | None]:
+    exact = found.identical
+    if exact is not None and exact.kind == rec.kind:
+        return Answer("duplicate_of", exact.id), True, None
+    refused = _exact_cross_refusal(found, shown, rec, cfg)
+    if refused is not None:
+        return Answer(), False, refused
+    identical_refusal = _identical_text_refusal(shown, rec, cfg)
+    if identical_refusal is not None:
+        return Answer(), False, identical_refusal
+    if found.words >= cfg.dedupe.min_words:  # a short text asks only through identity above
+        refused = _ask_trigger_refusal(shown, rec, cfg)
+        if refused is not None:
+            return Answer(), False, refused
+    named = _named_cross_kind(shown, rec, cfg)
+    if named.target:
+        return named, True, None
+    # Only a BUG exempted by its item (filed on the task's own item) may let a task through
+    # here; any other record at the threshold -- same kind, a note when the knob asks for
+    # notes -- is still a copy, whatever its item says.
+    blocking = any(
+        "filed_against" not in r["flags"]
+        and not (rec.kind == "task" and r["kind"] == "bug")
+        and (
+            "identical" in r["flags"]
+            or (r["score"] >= cfg.dedupe.ask_threshold and found.words >= cfg.dedupe.min_words)
+        )
+        for r in shown
+    )
+    if not blocking:
+        return Answer(), False, None
+    return (
+        Answer(),
+        False,
+        O.refused(
+            rec.event_kind,
+            _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
+            id=rec.rid,
+            candidates=shown,
+            options=options(shown),
+        ),
+    )
+
+
+def _choose_answer(
+    answer: Answer,
+    found: Any,
+    shown: list[dict[str, Any]],
+    rec: Record,
+    cfg: Config,
+) -> tuple[Answer, bool, O.Outcome | None]:
+    if answer:
+        return answer, False, None
+    if found.action == "ask":
+        return _choose_ask(found, shown, rec, cfg)
+    return _choose_nonask(found, shown, rec, cfg)
+
+
+def _apply_answer(
+    st,
+    rec: Record,
+    chosen: Answer,
+    auto: bool,
+    shown: list[dict[str, Any]],
+    out: Checked,
+    score: float | None,
+    found_action: str,
+    grace_s: int,
+    *,
+    names_bug_related: bool = True,
+) -> Checked:
+    cands = [{"id": r["id"], "score": r["score"]} for r in shown]
+    if not chosen:
+        if found_action == "warn":
+            out.fields["dedupe"] = {"answer": "new", "score": score, "candidates": cands}
+            out.fields["dedupe"]["warned"] = True
+        return out
+    if chosen.relation == "new":
+        out.fields["dedupe"] = {"answer": "new", "score": score, "candidates": cands}
+        return out
+    hit = next((r for r in shown if r["id"] == chosen.target), None)
+    note: dict[str, Any] = {
+        "answer": chosen.relation,
+        "target": chosen.target,
+        "score": hit["score"] if hit else None,
+        "candidates": cands,
+    }
+    if auto:
+        note["auto"] = True
+    out = _point(st, rec, chosen, note, out, grace_s)
+    if chosen.relation == "related" and rec.kind == "task" and names_bug_related:
+        named = [r["id"] for r in shown if r["kind"] == "bug" and "named" in r["flags"]]
+        if named:
+            out.fields["related_bugs"] = named
+            for target in named:
+                pair = (target, rec.rid)
+                if pair not in out.back_links:
+                    out.back_links.append(pair)
+    return out
+
+
 def check_add(
     repo: Path, log, cfg: Config, st, rec: Record, answer: Answer | None = None
 ) -> Checked:
@@ -374,39 +510,23 @@ def check_add(
         return Checked()
     found, shown, unavailable = _assess(repo, log, cfg, st, rec)
     out = Checked(shown=shown, unavailable=unavailable)
-    cands = [{"id": r["id"], "score": r["score"]} for r in shown]
     score = shown[0]["score"] if shown else None
-    chosen, auto = answer, False
-    if not chosen and found.action == "ask":
-        exact = found.identical
-        if exact is None or exact.kind != rec.kind:
-            out.refusal = O.refused(
-                rec.event_kind,
-                _reason(shown, min(cfg.dedupe.show_floor, cfg.dedupe.ask_threshold)),
-                id=rec.rid,
-                candidates=shown,
-                options=options(shown),
-            )
-            return out
-        chosen, auto = Answer("duplicate_of", exact.id), True
-    if not chosen:
-        if found.action == "warn":
-            out.fields["dedupe"] = {"answer": "new", "score": score, "candidates": cands}
-            out.fields["dedupe"]["warned"] = True
+    chosen, auto, refusal = _choose_answer(answer, found, shown, rec, cfg)
+    if refusal is not None:
+        out.refusal = refusal
         return out
-    if chosen.relation == "new":
-        out.fields["dedupe"] = {"answer": "new", "score": score, "candidates": cands}
-        return out
-    hit = next((r for r in shown if r["id"] == chosen.target), None)
-    note: dict[str, Any] = {
-        "answer": chosen.relation,
-        "target": chosen.target,
-        "score": hit["score"] if hit else None,
-        "candidates": cands,
-    }
-    if auto:
-        note["auto"] = True
-    return _point(st, rec, chosen, note, out, cfg.lease.grace_s)
+    return _apply_answer(
+        st,
+        rec,
+        chosen,
+        auto,
+        shown,
+        out,
+        score,
+        found.action,
+        cfg.lease.grace_s,
+        names_bug_related=cfg.dedupe.task_names_bug_related,
+    )
 
 
 def _dry_run(repo: Path, log, cfg: Config, st, rec: Record, taken: bool) -> Checked:
@@ -434,9 +554,11 @@ def _dry_run(repo: Path, log, cfg: Config, st, rec: Record, taken: bool) -> Chec
     found, shown, unavailable = _assess(repo, log, cfg, st, rec)
     exact = getattr(found, "identical", None)
     merged = found.action == "ask" and exact is not None and exact.kind == rec.kind
+    # The same decision the add makes: an exempt-only ask proceeds, a non-ask refusal asks.
+    refusal = _choose_answer(Answer(), found, shown, rec, cfg)[2]
     data: dict[str, Any] = {
         **base,
-        "would_ask": found.action == "ask" and not merged,
+        "would_ask": refusal is not None and not merged,
         # An exact copy is recorded without asking: onto the record when it is open and
         # unclaimed, else as a new record linked to it (`_point`).
         "would_extend": exact.id

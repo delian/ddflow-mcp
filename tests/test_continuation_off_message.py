@@ -78,7 +78,7 @@ def test_only_an_operator_prompt_controls_session_continuation(proj):
     assert initial.get("decision") == "block", initial
     reason = initial["reason"]
     assert "The operator can say `continue off` as a whole prompt" in reason
-    assert "If you must not continue, answer with the reason and stop." in reason
+    assert 'session decline "<why>"' in reason
     assert "To stop this for the session, say `continue off`" not in reason
 
     # Agent-facing Stop output and an agent's own message never change operator-owned mode.

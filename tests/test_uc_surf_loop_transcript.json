@@ -996,7 +996,7 @@
    "--model",
    "claude-opus-5",
    "--sha",
-   "abc1234"
+   "<recorded-landing>"
   ],
   3,
   "",

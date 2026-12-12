@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 from ddflow import FORMAT_LEVEL, __version__
 from ddflow.adapters import fs as _fs
+from ddflow.adapters.fs import walk  # noqa: F401  # streamed directory walk, kept at this import path
 from ddflow.adapters.fsio import *  # noqa: F403  # the Fsio port's names, re-exported
 from ddflow.core.digest import content_digest
 from ddflow.core.events import is_older

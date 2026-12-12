@@ -39,12 +39,21 @@ from typing import Any
 from ...config import Config
 from ...core import clock
 from ...core.digest import content_digest
-from ...core.handlers.asks import ANSWERED, APPROVAL, APPROVED, EXPIRED, PENDING, asks_of, status
+from ...core.handlers.asks import (
+    ANSWERED,
+    APPROVAL,
+    APPROVED,
+    EXPIRED,
+    PENDING,
+    QUESTION,
+    asks_of,
+    same_command_request,
+    status,
+)
 from ...core.model import fold
 from ..actors import Actor, require
 from ..approval import Verdict, token_hash
 
-QUESTION = "question"
 DENIED = "denied"
 ANSWERED_WORD = ANSWERED  #: the outcome of a free-text answer; the text itself is `text`
 #: Where an answer may come from: a person at a shell, a credential a caller proved, or an id a credential proved that
@@ -144,8 +153,10 @@ def request(  # noqa: PLR0913 -- one keyword per facet of an ask; all keyword-on
     now: float | None = None,
     command: Command | None = None,
     ask_id: str = "",
+    canon: str = "",
 ) -> Requested:
-    """Put an ask. Anyone may ask; ``bot_answerable`` needs ``actor`` to hold ``approve``."""
+    """Put an ask. Anyone may ask; ``bot_answerable`` needs ``actor`` to hold ``approve``.
+    ``canon`` is a question's own canonical record (an approval's comes with ``command``)."""
     digest = _check_request(kind, subject, text, digest, content, bot_answerable, actor)
     ttl = cfg.agent.ask_ttl_s if ttl_s is None else ttl_s
     if ttl <= 0:
@@ -164,6 +175,8 @@ def request(  # noqa: PLR0913 -- one keyword per facet of an ask; all keyword-on
     }
     if code:
         data["code_hash"] = token_hash(code)
+    if canon:
+        data["canon"] = canon
     if command is not None:
         data.update(_command_fields(command, kind))
     log.append("ask.requested", ask_id, data)
@@ -189,6 +202,21 @@ def pending(state, now: float | None = None) -> list[dict[str, Any]]:
     """The asks still waiting for a person, oldest first (the inbox)."""
     rows = [r for r in asks_of(state).values() if status(r, now) == PENDING]
     return sorted(rows, key=lambda r: r["requested_at"])
+
+
+def _record_answer(log, cfg: Config, state, row, data: dict[str, Any], *, now: float) -> None:
+    """Close existing sibling requests in the same event as the winning answer."""
+    if row["verb"] and data["outcome"] == APPROVED:
+        sibling_ids = [
+            sibling["id"]
+            for sibling in asks_of(state).values()
+            if sibling is not row
+            and status(sibling, now) == PENDING
+            and same_command_request(sibling, row)
+        ]
+        if sibling_ids and _covers_min_level({**row, **data}, cfg):
+            data["supersedes"] = sibling_ids
+    log.append("ask.answered", row["id"], data)
 
 
 def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-only
@@ -218,14 +246,18 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
             "terminal or in chat (`ddflow approvals ask ID`, then `ddflow approvals attest ID`)."
         )
     with log.transaction():  # checked under the log's lock: two answers must not both land
-        row = get(_state(log), ask_id)
+        state = _state(log)
+        row = get(state, ask_id)
         if row is None:
             raise AskRefused(f"no ask {ask_id}")
+        now = _now(now)
         _check_answerable(row, actor, outcome, digest, code, text, now)
         human = actor.source == "terminal" or actor.can(CAP_APPROVE)
-        log.append(
-            "ask.answered",
-            ask_id,
+        _record_answer(
+            log,
+            cfg,
+            state,
+            row,
             {
                 "id": ask_id,
                 "outcome": outcome,
@@ -242,6 +274,7 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
                 "proof": proof,  # a channel's own evidence (a harness tool_use id), see its verifier
                 "opened_window": window,  # the standing-window choice re-opens the standing window
             },
+            now=now,
         )
         return dict(get(_state(log), ask_id) or {})
 
@@ -340,7 +373,9 @@ def record_policy(
         }
         if notify:
             answered["notify"] = notify
-        log.append("ask.answered", asked.id, answered)
+        state = _state(log)
+        row = asks_of(state)[asked.id]
+        _record_answer(log, cfg, state, row, answered, now=_now(None))
         if consume:
             log.append(
                 "ask.consumed",
@@ -400,6 +435,8 @@ def verdict(state, subject: str, digest: str, now: float | None = None) -> Verdi
 #: when its channel registered one and it says yes: an answer line written by hand claims any
 #: level it likes.
 LEVEL_VERIFIERS: dict[str, Callable[[dict[str, Any], Config], bool]] = {}
+#: An existing channel-specific assurance exception, consulted only for sibling status.
+ASSURANCE_EXCEPTIONS: dict[str, Callable[[dict[str, Any], Config, int], bool]] = {}
 
 
 def verified_level(row: dict[str, Any], cfg: Config | None = None) -> int:
@@ -409,6 +446,14 @@ def verified_level(row: dict[str, Any], cfg: Config | None = None) -> int:
     check = LEVEL_VERIFIERS.get(row.get("via", ""))
     believed = claimed > 1 and check is not None and check(row, cfg or Config())
     return claimed if believed else 1  # an answered row is at least a terminal's word
+
+
+def _covers_min_level(row: dict[str, Any], cfg: Config) -> bool:
+    if row["min_level"] <= 1:
+        return True
+    level = verified_level(row, cfg)
+    exception = ASSURANCE_EXCEPTIONS.get(row["via"])
+    return level >= row["min_level"] or (exception is not None and exception(row, cfg, level))
 
 
 def judge(last: dict[str, Any], digest: str) -> Verdict:

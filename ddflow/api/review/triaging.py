@@ -27,6 +27,7 @@ from .findings import (
     _chunk_numbers,
     _design_point,
     _mirror_sibling_gates,
+    _resolve_gate,
     _review_gate_ids,
 )
 from .records import _item_intent, _prior_evidence
@@ -34,6 +35,7 @@ from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _BARE_TEST,
     _FILE,
     _NODE,
+    _PY_GLOB,
     _PY_PATH,
     _RUN_ARG,
     _SHA,
@@ -41,6 +43,7 @@ from .triage_probe import (  # noqa: F401  (read here by callers and tests)
     _checkable,
     _probe_mentions_location,
     _refutable,
+    _wildcard_path,
 )
 from .triaging_settle import (  # noqa: F401  (the names this module's callers and tests still read here)
     _confirmed_files,
@@ -79,7 +82,12 @@ def probe_problem(roots: list[Path], probe: str) -> str:
             f"probe names {', '.join(dict.fromkeys(missing))}, which no worktree defines "
             f"(looked in tests/ of every worktree)"
         )
-    prose = _RUN_ARG.sub(" ", _PY_PATH.sub(" ", probe))  # a file's own name is not a test name
+    # Bd27fc725c4: mask whole node ids (parameters may contain wildcards), but detect
+    # globs before _PY_PATH strips a concrete suffix following the wildcard.
+    prose = _RUN_ARG.sub(" ", _NODE.sub(" ", probe))
+    if glob := _wildcard_path(prose):
+        return f"probe names {glob.group(0)!r}, but a glob is not a test reference"
+    prose = _PY_PATH.sub(" ", prose)  # a file's own name is not a test name
     bare = set(_BARE_TEST.findall(prose))
     if bare:
         texts = [
@@ -124,22 +132,6 @@ def _probe_refusal(repo: Path, it, probe: str) -> str:
         if problem
         else ""
     )
-
-
-def _resolve_gate(it, item: str, gate: str) -> tuple[str, str]:
-    """(the gate to triage, "") -- the named one, else the only gate holding numbered findings --
-    or ("", why not): finding numbers are per gate, so none is ever defaulted (Bca71987363)."""
-    if gate:
-        return gate, ""
-    withf = [g for g in _review_gate_ids(it) if _review_evidence(it, g).get("chunk_findings")]
-    if len(withf) > 1:
-        return "", (
-            f"{item} has findings on gates {', '.join(withf)} and finding numbers are "
-            "per gate: say which with --gate"
-        )
-    if not withf:
-        return "", f"{item} has no `ddflow review` with numbered findings on any gate to triage"
-    return withf[0], ""
 
 
 def _replaced_note(prior: dict[str, Any] | None, verdict: str, probe: str) -> str:
@@ -247,7 +239,11 @@ def _is_numbered_ref(ref, count: int) -> bool:
 def _names_only_a_test(probe: str) -> bool:
     """The probe names a test id and no other file: nothing in it can point at another finding."""
     nodes = [m.group(0) for m in _NODE.finditer(probe)]
-    in_tests = all(Path(n.split("::", 1)[0]).name.startswith("test") for n in nodes)
+    in_tests = all(
+        Path(n.split("::", 1)[0]).name.startswith("test_")
+        or Path(n.split("::", 1)[0]).name.endswith("_test.py")
+        for n in nodes
+    )
     return bool(nodes) and in_tests and not _FILE.search(_NODE.sub(" ", probe))
 
 
@@ -288,7 +284,8 @@ def triage(
 
     Finding numbers are per gate, so an omitted ``gate`` is never defaulted (bug
     Bca71987363): it resolves only when exactly one gate has numbered findings, else it
-    is refused naming the gates that do.
+    is refused naming the gates that do. A comma-joined review selector is refused with
+    the individual-gate alternatives (bug Bb0e4dfd294), never read as a literal gate key.
     """
 
     log, cfg, st = _load(repo, agent)

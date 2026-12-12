@@ -85,6 +85,16 @@ class LanesConfig:
         doc="Whether a lane supervisor writes one `lane.ended` event when a launched lane's run ends: its class (ok, launch_failed, auth, quota_limit, model_unavailable, crash, idle_timeout, lease_lost, budget_stopped, permission_stall, operator_stopped, no_result, refused, unchecked), exit meaning, limit and reset text, session id, token and cost totals (null when the lane reported none, never 0) and the event counters. `ddflow lanes` then shows the class instead of 'reason unknown' and `ddflow lanes advise` maps it to the move. When off, no end record is written and a stopped lane reads as before.",
         check=lambda v: "" if isinstance(v, bool) else "must be true or false",
     )
+    end_append_attempts: int = knob(
+        5,
+        doc="Most tries of the one `lane.ended` append when the event-log lock is busy (each try already waits the lock's own bound); the pause between tries doubles from `end_append_backoff_s`. When every try times out the supervisor leaves the lane unsettled and `ddflow spawn stop <lane>` settles it from its kept stream. 1 means no retry.",
+        check=_positive,
+    )
+    end_append_backoff_s: int = knob(
+        1,
+        doc="Seconds of the first pause between tries of the `lane.ended` append (see `end_append_attempts`); it doubles per try. 0 retries at once.",
+        check=_whole,
+    )
     transient_exit_code: int = knob(
         75,
         doc="An exit code that ends a lane as `transient` (`lane.ended` class `transient`) instead of a crash: 75, sysexits EX_TEMPFAIL, the convention Hermes uses for 'requeue me, this was not a failure'. A transient end releases the lane's lease so the item is ready again, and the claim does not count toward the `[loops].max_claims_per_item` thrashing threshold (a loop of them is still bounded by `[loops].max_transient_per_item`). A descriptor can name more codes with `transient` in its `[headless].exit_codes`. 0 turns the code off; an exit of 0 is never transient.",
@@ -224,6 +234,37 @@ class LanesConfig:
             if isinstance(v, int) and not isinstance(v, bool) and v >= 1
             else "a whole number of one or more"
         ),
+    )
+    external_consumers: dict[str, int] = knob(
+        factory=dict,
+        doc="Consumers of an endpoint that ddflow did not start, per route: a table `[lanes.external_consumers]` of `<route> = <count>` (a person's own agent session on the same endpoint, key or quota). They count against the route's slots like a lane, so a launch waits or is refused naming them instead of overrunning the endpoint. Empty: none declared (a user-run session is invisible to the slot files unless declared here). `docs/ddflow/coresident-agents.md` has the envelope.",
+        check=lambda v: (
+            ""
+            if isinstance(v, dict)
+            and all(
+                isinstance(k, str) and isinstance(n, int) and not isinstance(n, bool) and n >= 0
+                for k, n in v.items()
+            )
+            else "a table of route = whole number (0 or more)"
+        ),
+    )
+    show_external: bool = knob(
+        True,
+        doc="List user-run agent sessions of known harnesses (found by a process scan of the same user, `[detect] process_names` of the descriptors) as read-only EXTERNAL rows in `ddflow lanes`, with the item of the live lease whose worktree holds their directory, so a control session does not start a duplicate on it. ddflow never controls, signals or reads the session's files. `docs/ddflow/coresident-agents.md`.",
+    )
+    external_runners: list[str] = knob(
+        factory=lambda: ["node", "bun", "deno", "python*"],
+        doc="Interpreter names (glob patterns) whose first script argument names the program for the EXTERNAL scan: an agent started as `node /path/<agent>` is recognised by `<agent>`. Add the launcher of an agent installed some other way.",
+        check=lambda v: (
+            ""
+            if isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+            else "a list of names"
+        ),
+    )
+    external_max_rows: int = knob(
+        20,
+        doc="Most external sessions `ddflow lanes` lists (the scan stops there).",
+        check=_whole,
     )
     slot_wait_s: int = knob(
         600,
