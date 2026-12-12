@@ -22,12 +22,15 @@ from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
 
 
-def _while_parked(monkeypatch, module, name, run) -> list:
-    """Run ``run`` in a thread, park it inside ``module.name`` and append meanwhile."""
+def _while_parked(monkeypatch, module, name, run, *, only=None) -> list:
+    """Run ``run`` in a thread, park it inside ``module.name`` and append meanwhile.
+    ``only`` picks the calls that park."""
     parked, release = threading.Event(), threading.Event()
     real = getattr(module, name)
 
     def slow(*args, **kwargs):
+        if only is not None and not only(*args):
+            return real(*args, **kwargs)
         parked.set()
         assert release.wait(timeout=60), "the test never released the removal"
         return real(*args, **kwargs)
@@ -78,6 +81,21 @@ def test_pruning_a_scratch_tree_does_not_hold_the_log_lock(repo, monkeypatch):
 
     assert not tree.exists(), out[0].data["performed"]
     assert any("pruned leftover ci scratch tree" in line for line in out[0].data["performed"])
+
+
+def test_git_worktree_prune_of_a_scratch_tree_does_not_hold_the_log_lock(repo, monkeypatch):
+    monkeypatch.chdir(repo)
+    tree = _scratch(repo)
+
+    _while_parked(
+        monkeypatch,
+        W,
+        "git",
+        lambda: api.cleanup(repo, apply=True, agent="sweeper"),
+        only=lambda _root, *args: args == ("worktree", "prune"),
+    )
+
+    assert not tree.exists()
 
 
 def test_a_scratch_tree_already_being_pruned_is_left_to_that_sweep(repo, monkeypatch):
