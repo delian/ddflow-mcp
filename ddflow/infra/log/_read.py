@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ...core import digest as D
-from ...core.events import TAIL_MAX_BYTES, TAIL_WINDOW_BYTES, Event
+from ...core.events import Event
 from ...core.gcpause import paused
 from .. import fsio
 from ._memo import (  # noqa: F401  (read_memo, reads_once: re-exported)
@@ -57,6 +57,7 @@ from ._parse import (
 )
 from ._read_verified import hand_over, read_verified
 from ._skew import running_version
+from ._tail import _last_line  # noqa: F401  (re-exported)
 
 
 class _ReadMixin:
@@ -608,27 +609,3 @@ class _ReadMixin:
                 f"{self.skipped_lines} unparseable line(s) — likely a torn append after a crash"
             )
         return problems
-
-
-def _last_line(path: Path) -> str:
-    """Read the final non-empty line without reading the file.
-
-    Seeks a small window from the end and grows it. Bounded at 64 KiB: an event larger
-    than that is a bug elsewhere, and the bounded read keeps the clock cheap on NFS.
-    """
-    try:
-        size = path.stat().st_size
-    except OSError:
-        return ""
-    if size == 0:
-        return ""
-    window = TAIL_WINDOW_BYTES
-    with path.open("rb") as fh:
-        while window <= TAIL_MAX_BYTES:
-            fh.seek(max(0, size - window))
-            chunk = fh.read()
-            lines = [ln for ln in chunk.split(b"\n") if ln.strip()]
-            if lines and (size <= window or len(lines) > 1):
-                return lines[-1].decode("utf-8", "replace")
-            window *= 2
-    return ""

@@ -7,6 +7,8 @@ import sys
 import threading
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from log_cache_support import _cold_cache, _no_version_stamp  # noqa: F401
@@ -269,3 +271,26 @@ def test_the_verified_mark_equals_the_log_mark_when_the_last_line_is_not_the_new
     events, marks, _digests = log.read_verified()
     assert [tuple(m) for m in marks] == list(log.mark(clock=True).shards)
     assert marks[0][2] < max(e.lamport for e in events)  # not the shard maximum
+
+
+@pytest.mark.parametrize(
+    "last_line",
+    [b"not json", b"123", b'{"lamport": 9}', b'{"torn{"lamport": 2}', b"not json\n\n  "],
+)
+def test_the_verified_mark_follows_mark_on_a_last_line_that_is_no_event(tmp_path, last_line):
+    log = _log(tmp_path)
+    with log.shards()[0].open("ab") as fh:
+        fh.write(last_line + b"\n")
+    _events, marks, _digests = log.read_verified()
+    assert log.skipped_lines >= 1
+    assert [tuple(m) for m in marks] == list(log.mark(clock=True).shards)
+
+
+def test_the_verified_mark_is_of_the_committed_prefix_not_of_a_torn_tail(tmp_path):
+    log = _log(tmp_path)
+    shard = log.shards()[0]
+    committed = log.mark(clock=True).shards[0]
+    with shard.open("ab") as fh:
+        fh.write(b'{"lamport": 9}')  # no newline: not committed
+    _events, marks, _digests = log.read_verified()
+    assert [tuple(m) for m in marks] == [committed]

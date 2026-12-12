@@ -10,6 +10,7 @@ from ...core.gcpause import paused
 from .. import fsio
 from ._memo import READ_LOCK
 from ._parse import _Delta, _sorted_unique
+from ._tail import _prefix_clock
 
 #: The uncached read hands its evidence to a verified read on the same thread through this single slot
 #: (the log directory it belongs to, the stamps, the committed events if a line was torn): one slot is
@@ -22,9 +23,10 @@ _WANTED = object()
 
 #: Per shard: consumed size, digest, high Lamport mark, whether the parse saw an unterminated line,
 #: and whether that line is still to be added to `skipped_lines`.
-#: The "high" mark is the clock of the LAST committed line, not the shard's maximum (they differ
-#: after a union merge), because `EventLog.mark(clock=True)` defines it so and a consumer compares
-#: the two for equality. It identifies what was read; do not take a clock from it.
+#: The "high" mark is `EventLog.mark(clock=True)`'s rule applied to the consumed prefix: the clock
+#: of its LAST non-empty line, 0 when that line has none, not the shard's maximum (they differ
+#: after a union merge). A consumer compares the two for equality; with no torn tail they read the
+#: same line. It identifies what was read; do not take a clock from it.
 _Stamps = dict[str, tuple[int, str, int, bool, bool]]
 
 
@@ -50,7 +52,7 @@ def _verified_stamps(deltas: list[tuple[Path, _Delta]]) -> _Stamps:
         stamps[p.name] = (
             d.stamp[0],
             d.stamp[1],
-            d.whole[-1].lamport if d.whole else 0,
+            _prefix_clock(p, d.stamp[0]),
             counted or bool(d.torn),
             bool(d.torn) and not counted,
         )
