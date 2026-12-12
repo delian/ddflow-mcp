@@ -16,6 +16,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import run_cli
@@ -272,6 +273,19 @@ def test_the_first_look_polls_and_does_not_spin(project, monkeypatch):
         return real(path, timeout_s, **kw)
 
     monkeypatch.setattr(LK.fsio, "file_lock", counted)
+    # The polling loop on its own clock: on a loaded host one look outlasted the whole 1 s bound,
+    # so there was no second look to count (Bf89485b4bc). Sleeping moves the clock; reading it
+    # moves it a little, so a loop that never sleeps still ends, after thousands of looks.
+    now = [0.0]
+
+    def monotonic() -> float:
+        now[0] += 0.0001
+        return now[0]
+
+    def sleep(s: float) -> None:
+        now[0] += s
+
+    monkeypatch.setattr(LK, "time", SimpleNamespace(monotonic=monotonic, sleep=sleep))
     with _held(project), bounded_wait(1.0), pytest.raises(AppendLockTimeout):
         busy_if_stuck(events_lock(project))
     assert 2 <= len(looks) < 1.0 / LK._STUCK_POLL_S + 60  # the rest: naming the holder rescans
