@@ -611,7 +611,7 @@ def test_cold_rebuild_reads_outside_lock_and_publishes_inside(repo, monkeypatch)
     depth = [0]
     calls = []
     original_tx = EventLog.transaction
-    original_history = EventLog.read_all
+    original_history = EventLog.read_verified
     original_locations = api._audit_locations
     original_proof = api._make_pause_proof
     original_pause = api._write_pause
@@ -637,7 +637,7 @@ def test_cold_rebuild_reads_outside_lock_and_publishes_inside(repo, monkeypatch)
         return checked
 
     monkeypatch.setattr(EventLog, "transaction", checked_tx)
-    monkeypatch.setattr(EventLog, "read_all", measured("history", original_history))
+    monkeypatch.setattr(EventLog, "read_verified", measured("history", original_history))
     monkeypatch.setattr(api, "_audit_locations", measured("audit_locations", original_locations))
     monkeypatch.setattr(api, "_make_pause_proof", measured("proof", original_proof))
     monkeypatch.setattr(api, "_write_pause", measured("pause_write", original_pause))

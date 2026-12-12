@@ -469,7 +469,7 @@ def dispatch(
         )
         data = _with_legacy_view(stream, mode=mode)
         data["text"] = f"{reason}\n{data['text']}"
-        return O.ok("dispatch", **data)
+        return O.nothing("dispatch", reason, **data)
     p = plan_for(
         repo,
         log,

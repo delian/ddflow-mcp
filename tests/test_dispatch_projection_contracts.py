@@ -503,3 +503,83 @@ def test_completed_tick_retains_pending_when_pause_not_proven(repo, monkeypatch)
         if event.kind == "dispatch.acted" and event.data.get("fingerprint") == fp
     ]
     assert len(audits) == 1
+
+
+def test_pause_checkpoint_failure_is_unavailable_with_bounded_retry(repo, monkeypatch):
+    from conftest import run_cli
+
+    from ddflow.api import dispatch as api
+
+    run_cli(repo, "init")
+    EventLog(repo, "controller").append(
+        "dispatch.paused", "dispatch", {"paused": False, "controller": "controller"}
+    )
+    assert api.dispatch(repo, agent="controller", pause=False, briefs=False).exit == 0
+
+    def failed_publication(*_args, **_kwargs):
+        raise OSError("simulated derived-checkpoint I/O failure")
+
+    monkeypatch.setattr(api, "_write_pause", failed_publication)
+    first = api.dispatch(repo, agent="controller", pause=True, briefs=False)
+    # The durable transition is committed; only its derived checkpoint failed.
+    flags = [
+        event
+        for event in EventLog(repo, "controller").read_all()
+        if event.kind == "dispatch.paused"
+    ]
+    assert [event.data["paused"] for event in flags] == [False, True]
+    assert first.exit == 2
+    assert first.data["state"] == "blocked"
+    assert first.data["next_check_s"] > 0
+
+    # Reproduce the same checkpoint block at the existing component seam: a matching cursor
+    # may discard redundant work, but it must never turn unavailable proof into healthy output.
+    monkeypatch.setattr(
+        api, "_set_pause", lambda *_args, **_kwargs: "simulated derived-checkpoint I/O failure"
+    )
+    retry = api.dispatch(
+        repo,
+        agent="controller",
+        briefs=False,
+        pause=True,
+        since=first.data["fingerprint"],
+    )
+    assert retry.exit == 2
+    assert retry.data["state"] == "blocked"
+    assert retry.data["next_check_s"] > 0
+    assert retry.data["unchanged"] is True
+    assert retry.data["actions"] == []
+
+
+@pytest.mark.parametrize(
+    "transition", ["item.abandoned", "item.completed", "item.reopened", "item.reworked"]
+)
+@pytest.mark.parametrize("order", ["before-claim", "during-claim"])
+def test_launch_allowance_tracks_one_charge_per_work_generation(cfg, transition, order):
+    from datetime import UTC, datetime
+
+    from ddflow.core.events import Event
+    from ddflow.services.orchestrator import remaining_launches
+
+    cfg.dispatch.launches_per_h = 2
+
+    def event(kind, at):
+        data = (
+            {"holder": "worker", "at": float(at), "ttl_s": 1800} if kind == "lease.acquired" else {}
+        )
+        return Event(
+            kind=kind,
+            subject="WORK",
+            agent="worker",
+            ts=datetime.fromtimestamp(at, UTC).isoformat(),
+            data=data,
+        )
+
+    events = [event("lease.acquired", 1), event("item.started", 2)]
+    if order == "before-claim":
+        events.append(event(transition, 3))
+    events.append(event("lease.acquired", 4))
+    if order == "during-claim":
+        events.extend([event(transition, 5), event("lease.acquired", 6)])
+
+    assert remaining_launches(events, cfg, now=10) == 0

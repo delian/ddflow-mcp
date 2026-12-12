@@ -263,34 +263,45 @@ def _releases_current_claim(release: Event, acquisition: Event | None) -> bool:
 def remaining_launches(events, cfg: Config, now: float) -> int:
     """Remaining fresh refill claims inside one hour of the durable event log.
 
-    A first acquisition and a refill after a deliberate release each use one launch.
+    A first acquisition of each work generation and a refill after a deliberate
+    release each use one launch; duplicate claims in one generation are exempt.
     Interrupted or parked work resumes through its separate budget.
     Unreadable timestamps and timestamps beyond the poll clock count at ``now``.
     """
     started: set[str] = set()
     acquired: dict[str, Event] = {}
     parked: set[str] = set()
+    generations: dict[str, int] = {}
+    charged: dict[str, int] = {}
     used = 0
     for ev in events:
         item = ev.subject
-        if ev.kind in {"item.started", "lane.resumed"}:
+        if ev.kind in {"item.completed", "item.abandoned", "item.reopened", "item.reworked"}:
+            generations[item] = generations.get(item, 0) + 1
+            started.discard(item)
+            acquired.pop(item, None)
+            parked.discard(item)
+        elif ev.kind in {"item.started", "lane.resumed"}:
             started.add(item)
             parked.discard(item)
         elif ev.kind in {"item.paused", "lane.parked"}:
             parked.add(item)
         elif ev.kind == "lease.released":
             if item not in parked and _releases_current_claim(ev, acquired.get(item)):
+                generations[item] = generations.get(item, 0) + 1
                 started.discard(item)
                 acquired.pop(item, None)
         elif ev.kind == "lease.acquired":
             when = min(now, _epoch(ev.ts, default=now))
+            generation = generations.get(item, 0)
             if (
                 item not in started
-                and item not in acquired
                 and item not in parked
+                and charged.get(item) != generation
                 and now - 3600 <= when
             ):
                 used += 1
+                charged[item] = generation
             acquired[item] = ev
     return max(0, max(0, cfg.dispatch.launches_per_h) - used)
 
