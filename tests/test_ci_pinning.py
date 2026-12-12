@@ -189,7 +189,8 @@ def _unpinned_uses(path: Path) -> list[str]:
     for document in documents:
         for key, value in _uses_entries(document, seen):
             ref = value.value if isinstance(value, yaml.ScalarNode) else ""
-            if ref.startswith("./.github/") or _PINNED_IMAGE.fullmatch(ref):
+            local = ref.startswith("./.github/") and ".." not in ref.split("/")  # scanned
+            if local or _PINNED_IMAGE.fullmatch(ref):
                 continue
             where = f"{path.name}:{key.start_mark.line + 1}"
             end = value.end_mark
@@ -229,6 +230,7 @@ _SHA = "0123456789abcdef0123456789abcdef01234567"
         "- uses: docker://alpine:3.20",
         "- uses: actions/checkout",
         "- uses: ./elsewhere/my-action",
+        "- uses: ./.github/../tools/deploy-action",
         "- uses:",
     ],
 )
