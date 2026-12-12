@@ -434,6 +434,11 @@ def regular_file_token_nofollow(path: Path | str, parents, *, upto: int | None =
             if opened is None:
                 return None
             dfd, fd, name, identity, observation, verify_parent = opened
+            exact = upto is not None and observation.st_size <= upto
+            content = _digest_to_eof(fd, upto) if exact else None
+            if exact and content is None:
+                return None
+            # Checked after the hash: a path replaced meanwhile is no match.
             current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
             verify_parent(path, identity)
             if (current.st_dev, current.st_ino) != (
@@ -441,26 +446,11 @@ def regular_file_token_nofollow(path: Path | str, parents, *, upto: int | None =
                 observation.st_ino,
             ):
                 return None
-            if upto is not None and observation.st_size <= upto:
-                content = _digest_to_eof(fd, upto)
-                if content is None:
-                    return None
+            kind = (observation.st_dev, observation.st_ino, observation.st_mode)
+            if content is not None:
                 digest, size = content
-                return (
-                    observation.st_dev,
-                    observation.st_ino,
-                    observation.st_mode,
-                    size,
-                    digest,
-                )
-            return (
-                observation.st_dev,
-                observation.st_ino,
-                observation.st_mode,
-                observation.st_size,
-                observation.st_mtime_ns,
-                observation.st_ctime_ns,
-            )
+                return (*kind, size, digest)
+            return (*kind, observation.st_size, observation.st_mtime_ns, observation.st_ctime_ns)
     except OSError:
         return None
 

@@ -475,3 +475,20 @@ def test_fs_structures_is_the_adapters_own_facades_not_a_second_set():
 
     for name in fs_structures.__all__:
         assert getattr(fs_structures, name) is getattr(F, name)
+
+
+def test_token_is_no_match_when_the_path_is_replaced_while_hashing(tmp_path, monkeypatch):
+    from ddflow.adapters import fsio_beneath as FB
+
+    target, other = tmp_path / "f", tmp_path / "g"
+    target.write_bytes(b"old")
+    other.write_bytes(b"new")
+    real_read = FB.os.read
+
+    def replace_then_read(fd, n):
+        if other.exists():
+            other.replace(target)
+        return real_read(fd, n)
+
+    monkeypatch.setattr(FB.os, "read", replace_then_read)
+    assert F.regular_file_token_nofollow(target, upto=64) is None

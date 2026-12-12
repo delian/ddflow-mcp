@@ -153,3 +153,24 @@ def test_the_handover_slot_does_not_grow_with_plain_reads(tmp_path):
     logs = [_log(tmp_path / f"l{i}") for i in range(5)]
     [log.read_all() for log in logs]
     assert isinstance(RV._HANDOFF.slot, tuple) and not hasattr(RV._HANDOFF, "by_log")
+
+
+def test_a_shared_read_memo_cannot_leave_the_verified_read_without_evidence(tmp_path):
+    from ddflow.infra.log._memo import _READ_MEMO
+
+    class Reinserted(dict):
+        def pop(self, *_args):  # another task puts its entry back right after the eviction
+            return None
+
+    log = _log(tmp_path)
+    with log.shards()[0].open("ab") as fh:
+        fh.write(b'{"torn":')
+    token = _READ_MEMO.set(Reinserted())
+    try:
+        log.read_all(snapshot=False)
+        events, marks, digests = log.read_verified()
+    finally:
+        _READ_MEMO.reset(token)
+    assert [e.subject for e in events] == ["T0", "T1", "T2"]
+    assert [m[0] for m in marks] == list(digests) == [p.name for p in log.shards()]
+    assert log.skipped_lines == 1

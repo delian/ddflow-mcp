@@ -2,45 +2,30 @@
 
 from __future__ import annotations
 
-import os
 import threading
 from pathlib import Path
 
 from ...core.events import Event
 from ...core.gcpause import paused
 from .. import fsio
-from ._memo import _READ_MEMO
 from ._parse import _Delta
 
-#: `read_all` hands its evidence to a verified read on the same thread through this single slot
+#: The uncached read hands its evidence to a verified read on the same thread through this single slot
 #: (the log directory it belongs to, the stamps, the ids no stamp covers): one slot is
 #: overwritten by the next read, so nothing accumulates, and `read_verified` resets it before its
-#: own `read_all`, so no other thread's or log's read can stand in for it.
+#: own read, so no other thread's or log's read can stand in for it.
 _HANDOFF = threading.local()
 
-#: The one slot holding the lock of `read_lock`; a forked child gets a fresh one.
-_READ_LOCK = [threading.RLock()]
+#: The one re-entrant lock of every read that touches the process-wide parse and merge caches
+#: (`read_all`, `_read_shard`, `read_verified`): two log objects of one directory share those
+#: caches, and there is no per-directory registry to grow.
+READ_LOCK = threading.RLock()
 
 _Stamps = dict[str, tuple[int, str, int, bool]]
 
 
-def read_lock() -> threading.RLock:
-    """The one re-entrant lock of every read that touches the process-wide parse and merge
-    caches (`read_all`, `_read_shard`, `read_verified`): two log objects of one directory
-    share those caches, and there is no per-directory registry to grow."""
-    return _READ_LOCK[0]
-
-
-def _reset_lock_after_fork() -> None:
-    _READ_LOCK[0] = threading.RLock()  # the thread that held it does not exist in the child
-
-
-if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_reset_lock_after_fork)
-
-
 def hand_over(log, deltas: list[tuple[Path, _Delta]]) -> None:
-    """Record the evidence of the read this thread just finished (called by `read_all`)."""
+    """Record the evidence of the read this thread just finished (called by the uncached read)."""
     _HANDOFF.slot = (Path(log.dir), _verified_stamps(deltas), _uncommitted(deltas))
 
 
@@ -93,16 +78,13 @@ def read_verified(log, *, snapshot: bool = False) -> tuple[list[Event], list[lis
     without a second history parse. Only events inside a consumed prefix are returned: one
     from an unterminated fragment, which ``read_all`` does show, has no evidence.
     """
-    with read_lock():
+    with READ_LOCK:
         log.skipped_lines = 0
         log._discard_disabled_snapshots()
         live = log.shards()
         _HANDOFF.slot = None
-        memo = _READ_MEMO.get()
-        if memo is not None:
-            memo.pop((log.dir, snapshot), None)
-        with paused():
-            events = log.read_all(snapshot=snapshot)
+        with paused():  # never through the read memo: a memo hit carries no evidence
+            events = log._read_all_uncached(live, snapshot)
         # Proof consumers must not mistake a complete JSON fragment for a committed
         # JSONL record. Only the final byte is read for every live shard, without the events lock.
         stamps, uncommitted = _take(log)

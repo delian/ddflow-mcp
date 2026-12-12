@@ -54,7 +54,7 @@ from ._parse import (
     _snapshot_objects,
     _sorted_unique,
 )
-from ._read_verified import hand_over, read_lock, read_verified
+from ._read_verified import READ_LOCK, hand_over, read_verified
 from ._skew import running_version
 
 
@@ -62,7 +62,7 @@ class _ReadMixin:
     # -- reading -------------------------------------------------------------------
     def _read_shard(self, path: Path) -> tuple[list[Event], int]:
         """One shard's events (a fresh list) and its unparseable-line count."""
-        with read_lock():
+        with READ_LOCK:
             d = self._read_delta(path)
             if d is None:
                 return [], 0
@@ -445,7 +445,7 @@ class _ReadMixin:
             if hit is not None and hit[0] == sig:
                 self.skipped_lines = hit[2]
                 return list(hit[1])
-        with read_lock(), paused():  # a parse builds millions of objects and drops none
+        with READ_LOCK, paused():  # a parse builds millions of objects and drops none
             events = self._read_all_uncached(live, snapshot)
         if sig is not None:
             memo[(self.dir, snapshot)] = (sig, events, self.skipped_lines)
