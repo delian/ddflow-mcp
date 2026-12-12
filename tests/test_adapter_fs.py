@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import shutil
-import stat
 from pathlib import Path
 
 import pytest
@@ -413,25 +412,20 @@ def test_whole_file_read_of_a_file_smaller_than_its_reported_size(monkeypatch):
     assert F.read_regular_file_nofollow(sysfs)
 
 
-def _report_size(monkeypatch, size: int) -> None:
-    """Make `fstat` report ``size`` for regular files, as procfs (0) and sysfs (4096) do."""
+def _report_size(monkeypatch, target: Path, size: int) -> None:
+    """Make stat report ``size`` for ``target`` alone, as procfs (0) and sysfs (4096) do."""
     from types import SimpleNamespace
 
     from ddflow.adapters import fsio_beneath as FB
 
     real_fstat, real_stat = FB.os.fstat, FB.os.stat
+    inode = real_stat(target).st_ino
 
     def reported(st):
-        if not stat.S_ISREG(st.st_mode):
+        if st.st_ino != inode:
             return st
-        return SimpleNamespace(
-            st_dev=st.st_dev,
-            st_ino=st.st_ino,
-            st_mode=st.st_mode,
-            st_size=size,
-            st_mtime_ns=st.st_mtime_ns,
-            st_ctime_ns=st.st_ctime_ns,
-        )
+        fields = {name: getattr(st, name) for name in dir(st) if name.startswith("st_")}
+        return SimpleNamespace(**{**fields, "st_size": size})
 
     monkeypatch.setattr(FB.os, "fstat", lambda fd: reported(real_fstat(fd)))
     monkeypatch.setattr(FB.os, "stat", lambda *a, **kw: reported(real_stat(*a, **kw)))
@@ -440,7 +434,7 @@ def _report_size(monkeypatch, size: int) -> None:
 def test_exact_token_of_a_zero_sized_file_covers_its_readable_content(tmp_path, monkeypatch):
     target = tmp_path / "f"
     target.write_bytes(b"first")
-    _report_size(monkeypatch, 0)
+    _report_size(monkeypatch, target, 0)
     before = F.regular_file_token_nofollow(target, upto=64)
     assert before is not None and before[3] == 5
     assert before[4] == F.digest_regular_file_nofollow(target, upto=5)
@@ -453,7 +447,7 @@ def test_exact_token_of_a_zero_sized_file_covers_its_readable_content(tmp_path, 
 def test_exact_token_of_a_file_shorter_than_its_reported_size(tmp_path, monkeypatch):
     target = tmp_path / "f"
     target.write_bytes(b"short")
-    _report_size(monkeypatch, 4096)
+    _report_size(monkeypatch, target, 4096)
     token = F.regular_file_token_nofollow(target, upto=8192)
     assert token is not None and token[3] == 5
     assert token[4] == F.digest_regular_file_nofollow(target, upto=5)

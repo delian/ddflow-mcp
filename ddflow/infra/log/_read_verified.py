@@ -8,18 +8,17 @@ from pathlib import Path
 from ...core.events import Event
 from ...core.gcpause import paused
 from .. import fsio
+from ._memo import READ_LOCK
 from ._parse import _Delta, _sorted_unique
 
 #: The uncached read hands its evidence to a verified read on the same thread through this single slot
 #: (the log directory it belongs to, the stamps, the committed events if a line was torn): one slot is
 #: overwritten by the next read, so nothing accumulates, and `read_verified` resets it before its
-#: own read, so no other thread's or log's read can stand in for it.
+#: own read, so no other thread's or log's read can stand in for it. A plain read records nothing.
 _HANDOFF = threading.local()
 
-#: The one re-entrant lock of every read that touches the process-wide parse and merge caches
-#: (`read_all`, `_read_shard`, `read_verified`): two log objects of one directory share those
-#: caches, and there is no per-directory registry to grow.
-READ_LOCK = threading.RLock()
+#: In the slot while this thread's verified read wants the evidence of its own uncached read.
+_WANTED = object()
 
 #: Per shard: consumed size, digest, high Lamport mark, whether the parse saw an unterminated line,
 #: and whether that line is still to be added to `skipped_lines`.
@@ -27,14 +26,16 @@ _Stamps = dict[str, tuple[int, str, int, bool, bool]]
 
 
 def hand_over(log, deltas: list[tuple[Path, _Delta]]) -> None:
-    """Record the evidence of the read this thread just finished (called by the uncached read)."""
-    _HANDOFF.slot = (Path(log.dir), _verified_stamps(deltas), _committed(deltas))
+    """Record the evidence of the read this thread just finished (called by the uncached read),
+    when a verified read asked for it."""
+    if getattr(_HANDOFF, "slot", None) is _WANTED:
+        _HANDOFF.slot = (Path(log.dir), _verified_stamps(deltas), _committed(deltas))
 
 
 def _take(log) -> tuple[_Stamps, list[Event] | None]:
     slot = getattr(_HANDOFF, "slot", None)
     _HANDOFF.slot = None
-    return slot[1:] if slot is not None and slot[0] == Path(log.dir) else ({}, None)
+    return slot[1:] if isinstance(slot, tuple) and slot[0] == Path(log.dir) else ({}, None)
 
 
 def _verified_stamps(deltas: list[tuple[Path, _Delta]]) -> _Stamps:
@@ -87,12 +88,14 @@ def read_verified(log, *, snapshot: bool = False) -> tuple[list[Event], list[lis
         log.skipped_lines = 0
         log._discard_disabled_snapshots()
         live = log.shards()
-        _HANDOFF.slot = None
-        with paused():  # never through the read memo: a memo hit carries no evidence
-            events = log._read_all_uncached(live, snapshot)
+        _HANDOFF.slot = _WANTED
+        try:
+            with paused():  # never through the read memo: a memo hit carries no evidence
+                events = log._read_all_uncached(live, snapshot)
+        finally:
+            stamps, committed = _take(log)
         # Proof consumers must not mistake a complete JSON fragment for a committed
         # JSONL record. Only the final byte is read for every live shard, without the events lock.
-        stamps, committed = _take(log)
         if committed is not None:
             events = committed
         # A torn line the parse saw is counted from that same read, never again from the tail.

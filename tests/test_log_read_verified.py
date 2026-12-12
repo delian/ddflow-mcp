@@ -148,12 +148,36 @@ def test_another_logs_read_cannot_replace_this_logs_marks(tmp_path):
     assert sizes != {p.name: p.stat().st_size for p in b.shards()}
 
 
-def test_the_handover_slot_does_not_grow_with_plain_reads(tmp_path):
+def test_plain_reads_leave_no_evidence_behind(tmp_path, monkeypatch):
     from ddflow.infra.log import _read_verified as RV
 
-    logs = [_log(tmp_path / f"l{i}") for i in range(5)]
-    [log.read_all() for log in logs]
-    assert isinstance(RV._HANDOFF.slot, tuple) and not hasattr(RV._HANDOFF, "by_log")
+    log = _log(tmp_path)
+    with log.shards()[0].open("ab") as fh:
+        fh.write(b'{"torn":')
+    real, built = RV._verified_stamps, []
+    monkeypatch.setattr(RV, "_verified_stamps", lambda d: built.append(1) or real(d))
+    log.read_verified()
+    assert built == [1] and RV._HANDOFF.slot is None
+    log.read_all()
+    assert built == [1] and RV._HANDOFF.slot is None  # nothing built, nothing retained
+
+
+def test_memo_eviction_waits_for_an_active_read(tmp_path):
+    from ddflow.infra.log import _memo
+    from ddflow.infra.log._parse import _PARSE_CACHE
+
+    log = _log(tmp_path)
+    log.read_all()
+    path = log.shards()[0]
+    over = _memo._Over()
+    over.paths.add(path)
+    evict = threading.Thread(target=_memo._evict_over_ceiling, args=(over,))
+    with _memo.READ_LOCK:  # a read is in progress
+        evict.start()
+        evict.join(0.3)
+        assert evict.is_alive() and path in _PARSE_CACHE
+    evict.join()
+    assert path not in _PARSE_CACHE
 
 
 def test_a_shared_read_memo_cannot_leave_the_verified_read_without_evidence(tmp_path):
@@ -185,13 +209,23 @@ def test_a_plain_read_cannot_erase_the_skipped_count_of_a_verified_read(tmp_path
         fh.write(b"not json\n")
     real, seen = RV._unterminated_shards, []
     other = threading.Thread(target=log.read_all)
+    reached, release = threading.Event(), threading.Event()
+    discard = log._discard_disabled_snapshots  # called right after the count is reset
+
+    def hold_the_plain_read():
+        if threading.current_thread() is other:
+            reached.set()
+            release.wait(5)
+        discard()
 
     def with_a_plain_read_waiting(*args):
         other.start()
-        other.join(0.3)  # it must be waiting for the lock without having touched the count
+        reached.wait(0.3)  # it must be waiting for the lock without having touched the count
         seen.append(log.skipped_lines)
+        release.set()
         return real(*args)
 
+    monkeypatch.setattr(log, "_discard_disabled_snapshots", hold_the_plain_read)
     monkeypatch.setattr(RV, "_unterminated_shards", with_a_plain_read_waiting)
     log.read_verified()
     other.join()

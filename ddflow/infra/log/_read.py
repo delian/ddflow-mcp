@@ -20,6 +20,7 @@ from ...core.gcpause import paused
 from .. import fsio
 from ._memo import (  # noqa: F401  (read_memo, reads_once: re-exported)
     _READ_MEMO,
+    READ_LOCK,
     _signature,
     keep_past_ceiling,
     read_memo,
@@ -54,7 +55,7 @@ from ._parse import (
     _snapshot_objects,
     _sorted_unique,
 )
-from ._read_verified import READ_LOCK, hand_over, read_verified
+from ._read_verified import hand_over, read_verified
 from ._skew import running_version
 
 
