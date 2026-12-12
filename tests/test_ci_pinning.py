@@ -137,6 +137,16 @@ _PINNED_ACTION = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+@[0-9a-f]{40}")
 _PINNED_IMAGE = re.compile(r"docker://\S+@sha256:[0-9a-f]{64}")
 
 
+def _comment_at(line: str) -> int:
+    """Where the line's YAML comment starts: the first ` #` not inside a quoted string.
+    An odd quote before it keeps the text scanned, so doubt is reported, never skipped."""
+    for c in re.finditer(r"\s#", line):
+        head = line[: c.start()]
+        if head.count('"') % 2 == 0 and head.count("'") % 2 == 0:
+            return c.start()
+    return len(line)
+
+
 def _unpinned_uses(path: Path) -> list[str]:
     """`uses:` refs of one file that can float, each as `file:line: why`.
 
@@ -149,6 +159,8 @@ def _unpinned_uses(path: Path) -> list[str]:
         continued = before.endswith(("{", "[", ","))  # inside a flow collection
         before = line.partition(" #")[0].rstrip()
         for m in _USES.finditer(line):  # a flow line can name several
+            if m.start() >= _comment_at(line):
+                break
             value, _, comment = line[m.end() :].strip().partition(" #")
             if continued or m.group(0).lstrip().startswith(("{", ",")):  # flow: it ends here
                 value = re.split(r"[,}\]]", value, maxsplit=1)[0]
@@ -212,6 +224,7 @@ def test_a_floating_action_ref_is_reported_with_file_and_line(tmp_path: Path, li
         f"- {{uses: actions/checkout@{_SHA}}} # v5.1.0",
         f"- {{name: x, uses: 'actions/checkout@{_SHA}', with: {{a: 1}}}} # v5.1.0",
         "# uses: actions/checkout@v5",
+        f"- uses: actions/checkout@{_SHA} # v5, uses: actions/checkout@v4",
         '- run: echo "the step uses: nothing"',
     ],
 )
@@ -239,6 +252,21 @@ def test_a_pinned_ref_on_its_own_line_of_a_flow_mapping_is_accepted(tmp_path: Pa
     f = tmp_path / "other.yml"
     f.write_text(
         f"steps: [\n  {{name: x,\n   uses: actions/setup-python@{_SHA}, # v5\n   }}]\n",
+        encoding="utf-8",
+    )
+    assert _unpinned_uses(f) == []
+
+
+def test_a_quoted_hash_does_not_hide_a_floating_uses(tmp_path: Path) -> None:
+    f = tmp_path / "other.yml"
+    f.write_text('steps: [{name: "a #b", uses: a/b@v1}]\n', encoding="utf-8")
+    assert len(_unpinned_uses(f)) == 1
+
+
+def test_a_flow_continuation_line_may_go_on_after_the_ref(tmp_path: Path) -> None:
+    f = tmp_path / "other.yml"
+    f.write_text(
+        f"steps: [\n  {{name: x,\n   uses: actions/setup-python@{_SHA}, with: {{a: 1}} # v5\n   }}]\n",
         encoding="utf-8",
     )
     assert _unpinned_uses(f) == []
