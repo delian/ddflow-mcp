@@ -495,6 +495,12 @@ _ROOT_WALK = re.compile(
 )
 
 
+#: A root a non-Python test computes: what it lists from there cannot be read off its source.
+_COMPUTED_ROOT = re.compile(
+    r"Getwd|__dirname|process\.cwd|current_dir|CARGO_MANIFEST_DIR|import\.meta"
+)
+
+
 def _walks(text: str, path: str) -> bool:
     """Whether test source ``text`` walks a directory above ``path``: it spells that directory
     as a quoted literal and calls a listing or globbing function (any language), so it reads
@@ -502,6 +508,8 @@ def _walks(text: str, path: str) -> bool:
     file's own extension from a root it computes, which can be any directory."""
     if not _WALKS.search(text):
         return False
+    if _LISTS.search(text) and _COMPUTED_ROOT.search(text):
+        return True
     ext = path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else ""
     if ext and f"*.{ext}" in text:  # a glob for the changed file's own kind, from any root
         return True

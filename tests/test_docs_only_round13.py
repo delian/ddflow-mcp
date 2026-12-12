@@ -78,3 +78,27 @@ def test_a_rust_read_dir_is_a_directory_walk():
     assert DO._walks('for e in std::fs::read_dir("docs") { }', "docs/guide.md")
     text = 'std::fs::read_dir(root); p.extension() == "md"'
     assert DO._walks(text, "docs/guide.md")
+
+
+def test_a_computed_root_walk_outside_python_is_a_reader():
+    go = "wd, _ := os.Getwd(); filepath.WalkDir(wd, check)"
+    assert DO._walks(go, "docs/guide.md")
+    assert DO._walks("fs.readdirSync(__dirname)", "docs/guide.md")
+    assert not DO._walks("wd, _ := os.Getwd()", "docs/guide.md")  # no listing, no read
+
+
+def test_classifying_a_change_never_executes_the_unit_tests_command(repo):
+    marker = repo / "ran"
+    assert not DO.unit_tests_runs(_cfg(repo), repo, "tests/test_a.py", f"touch {marker}")
+    DO.unit_tests_runs(_cfg(repo), repo, "tests/test_a.py", f"pytest -q --x={marker}")
+    assert not marker.exists()
+
+
+def test_a_trailing_directive_never_equals_a_standalone_one():
+    old = "total = f(\n    names)  # type: ignore\n"
+    new = "# type: ignore\ntotal = f(\n    names)\n"
+    assert not DO._py_ast_equal(old.encode(), new.encode())
+
+
+def test_a_rust_lifetime_is_not_read_as_a_string_quote():
+    assert CSX.syntax_for("a.rs").single_quotes is False

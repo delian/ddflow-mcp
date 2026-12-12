@@ -842,7 +842,7 @@ task still needs `merge`.
 On by default and derived from the ACTUAL diff (never the declared globs): a task whose change
 cannot alter behaviour does not start the whole-suite `ci`, the cross-family review (the trivial
 tier of fix-Bbd88c54354, unchanged) or a test run no changed file calls for (a test that reads
-what changed still runs, below). These knobs change it, each through the file,
+what changed still runs, below, and where only `ci` can run that test, `ci` does). These knobs change it, each through the file,
 `ddflow config`, `--local`, `DDFLOW_GATES_*` and MCP `ddflow_configure`:
 
 * `[gates].inert_change_tier`: `on` (default) as described below; `docs` keeps only the documents
