@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -147,6 +148,8 @@ class Request:
     handoff_by: str = ""
     binary: OC.Binary | None = None
     log: Any = None  #: an event log to write the audit note to; None writes none
+    session: str = ""  #: re-invoke this agent session ([headless].resume_flag); "" = a fresh run
+    resume_prompt: str = ""  #: the prompt a resumed session gets instead of the item's seed
 
 
 def _check_template(t: T.Template, cfg: Config, root: Path | None = None) -> list[str]:
@@ -172,13 +175,19 @@ def conformance_level(
     return report.level
 
 
-def resolved_pools(cat: modelreg.Catalog, route: str, model: str, default_slots: int) -> tuple:
+def resolved_pools(
+    cat: modelreg.Catalog,
+    route: str,
+    model: str,
+    default_slots: int,
+    external: Mapping[str, int] | None = None,
+) -> tuple:
     """The endpoint `Pool` objects a lane on ``route`` takes (its own pool only; task
     ``--resources`` pools are the task's, not a lane's). Empty when the route is unreadable."""
     ep = EP.resolve(cat, route, model, require_tools=False)
     if isinstance(ep, EP.Result):
         return ()
-    return CAPACITY.pools_for(ep, default_slots, {})
+    return CAPACITY.pools_for(ep, default_slots, {}, external=external)
 
 
 def endpoint_pools(
@@ -187,11 +196,12 @@ def endpoint_pools(
     model: str,
     default_slots: int,
     directory: Path | str | None = None,
+    external: Mapping[str, int] | None = None,
 ) -> tuple:
     """The endpoint pool headroom a lane on ``route`` needs now: the route's ``concurrency``
     (or ``default_slots``) against the slots busy in ``directory`` (the host slot dir when
     None). Empty when the route cannot be read."""
-    pools = resolved_pools(cat, route, model, default_slots)
+    pools = resolved_pools(cat, route, model, default_slots, external)
     return CAPACITY.view(pools, CAPACITY.busy_counts(pools, directory)) if pools else ()
 
 
@@ -223,7 +233,13 @@ def _constraints(req: Request, w: Weights) -> list[str]:
             level=conformance_level(
                 req.repo, req.agent, max_age_s=req.cfg.swarm.conformance_max_age_s
             ),
-            pools=endpoint_pools(req.cat, t.route, t.model, req.cfg.lanes.endpoint_slots),
+            pools=endpoint_pools(
+                req.cat,
+                t.route,
+                t.model,
+                req.cfg.lanes.endpoint_slots,
+                external=req.cfg.lanes.external_consumers,
+            ),
         ),
     )
     out = score.refusals(sc_item, lane, req.world, w)
@@ -244,7 +260,13 @@ def _start(req: Request, t: T.Template, drv: Any, spec: Any) -> tuple[Any, conte
     slots = contextlib.ExitStack()
     slots.enter_context(
         CAPACITY.acquire(
-            resolved_pools(req.cat, t.route, t.model, req.cfg.lanes.endpoint_slots),
+            resolved_pools(
+                req.cat,
+                t.route,
+                t.model,
+                req.cfg.lanes.endpoint_slots,
+                req.cfg.lanes.external_consumers,
+            ),
             req.cfg.lanes.slot_wait_s,
         )
     )
@@ -312,6 +334,7 @@ def _prepare(req: Request, ext: PR.Extension, binary: OC.Binary, prompt: str) ->
             cfg=req.cfg,
             binary=binary,
             template=t,
+            session=req.session,
         )
     )
     if isinstance(prep, LH.Consent):
@@ -326,6 +349,18 @@ def _prepare(req: Request, ext: PR.Extension, binary: OC.Binary, prompt: str) ->
             (f"hook level {prep.level!r} is below the template's min_hooks {t.min_hooks!r}",)
         )
     return prep
+
+
+def _prompt(req: Request, cfg: Config) -> tuple[Any, str]:
+    """(the item's seed, the prompt sent): a resumed session gets its resume prompt, not the seed."""
+    seed = SP.build(
+        SP.from_state(
+            req.state, req.repo, req.item, handoff=req.handoff, handoff_by=req.handoff_by
+        ),
+        SP.Knobs.from_config(cfg),
+    )
+    prompt = (req.resume_prompt or SP.render(seed)) if req.session else SP.render(seed)
+    return seed, prompt
 
 
 def launch(req: Request) -> Launched | Refused:
@@ -356,13 +391,8 @@ def launch(req: Request) -> Launched | Refused:
         return Refused(
             (f"binary {binary.name!r} is not the approved template's harness {t.harness!r}",)
         )
-    seed = SP.build(
-        SP.from_state(
-            req.state, req.repo, req.item, handoff=req.handoff, handoff_by=req.handoff_by
-        ),
-        SP.Knobs.from_config(cfg),
-    )
-    prep = _prepare(req, ext, binary, SP.render(seed))
+    seed, prompt = _prompt(req, cfg)
+    prep = _prepare(req, ext, binary, prompt)
     if isinstance(prep, Refused):
         return prep
     drv = driver_for(ext.transport)
@@ -394,6 +424,7 @@ def launch(req: Request) -> Launched | Refused:
             "budget_usd": t.budget_usd,
             "budget_stop_enabled": cfg.swarm.budget_stop_enabled,
             "seed_dropped": list(seed.dropped),
+            **({"resumed_session": req.session} if req.session else {}),
             **({"prep_notes": list(prep.notes)} if getattr(prep, "notes", ()) else {}),
         },
         sort_keys=True,

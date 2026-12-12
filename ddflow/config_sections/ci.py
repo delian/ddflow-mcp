@@ -18,6 +18,18 @@ CI_SUITE_SCOPES = ("auto", "off", "required")
 #: on both sides (r-bounded-everything); `services.ci.outlog` clamps to the same numbers.
 CI_TAIL_CHARS_RANGE = (100, 200_000)
 CI_LOG_BYTES_RANGE = (1_000, 100_000_000)
+#: The bounds of the failure-evidence caps `[ci].detail_lines`, `detail_chars`, `detail_tests` and
+#: `details_max_chars` (0 turns the details off; r-bounded-everything).
+CI_DETAIL_LINES_RANGE = (0, 10_000)
+CI_DETAIL_CHARS_RANGE = (0, 100_000)
+CI_DETAIL_TESTS_RANGE = (0, 1_000)
+CI_DETAILS_MARKER_RANGE = (0, 50_000_000)
+#: The bounds of the caps on the failure tails and failed ids a gate keeps (`max_failed_tests`,
+#: `max_tails`, `tail_lines`, `line_chars`).
+CI_MAX_FAILED_RANGE = (1, 100_000)
+CI_MAX_TAILS_RANGE = (0, 10_000)
+CI_TAIL_LINES_RANGE = (1, 10_000)
+CI_LINE_CHARS_RANGE = (1, 100_000)
 #: `[ci].keep_log`'s values.
 CI_KEEP_LOG_MODES = ("off", "failed", "always")
 
@@ -60,8 +72,48 @@ class CiConfig:
     )
     tail_chars: int = knob(
         4000,
-        doc="How many characters of the END of a ci run's output are printed after a failure and recorded as its `output_tail` (default 4000, from 100 to 200000). The whole output is in the `keep_log` file.",
+        doc="How many characters of the END of a ci run's output are printed after a failure and recorded as its `output_tail`, and how many of a command gate's output characters its evidence keeps as `tail` (default 4000, from 100 to 200000; output_evidence without a config keeps its legacy 2000-character default). The whole output is in the `keep_log` file.",
         check=int_between(*CI_TAIL_CHARS_RANGE),
+    )
+    detail_lines: int = knob(
+        100,
+        doc="The most message lines of one failing test's failure section a gate keeps as `failed_details` (default 100, from 0 to 10000; 0 keeps none). A longer section is not kept at all, since a partial offender list would read as fewer offenders. They stand in for a failure reason pytest CUT, so the baseline-red comparison can still tell an improvement from a new offender (B17ded97c5f).",
+        check=int_between(*CI_DETAIL_LINES_RANGE),
+    )
+    detail_chars: int = knob(
+        300,
+        doc="The longest single line of a failure section a gate keeps as `failed_details` (default 300, from 0 to 100000): a section holding a longer line is not kept. See `detail_lines`.",
+        check=int_between(*CI_DETAIL_CHARS_RANGE),
+    )
+    detail_tests: int = knob(
+        10,
+        doc="How many failing tests of one run keep `failed_details` (default 10, from 0 to 1000; 0 keeps none). See `detail_lines`.",
+        check=int_between(*CI_DETAIL_TESTS_RANGE),
+    )
+    details_max_chars: int = knob(
+        200_000,
+        doc="The most characters of the `ddflow-ci-details` line a `ddflow ci run` prints for the gate that records its output (default 200000, from 0 to 50000000; 0 prints none). Past it the gate keeps the cut reasons, which compare conservatively (B3747ef9738).",
+        check=int_between(*CI_DETAILS_MARKER_RANGE),
+    )
+    max_failed_tests: int = knob(
+        50,
+        doc="How many failing test ids (FAILED and ERROR each) a gate lists in its evidence (default 50, from 1 to 100000); the rest are counted as `failed_tests_more`. The whole list of a run is in the gate's blob.",
+        check=int_between(*CI_MAX_FAILED_RANGE),
+    )
+    max_tails: int = knob(
+        10,
+        doc="How many failure sections' tails a gate keeps as `failure_tails` (default 10, from 0 to 10000).",
+        check=int_between(*CI_MAX_TAILS_RANGE),
+    )
+    tail_lines: int = knob(
+        12,
+        doc="How many of the last lines of each failure section are kept in its `failure_tails` entry (default 12, from 1 to 10000).",
+        check=int_between(*CI_TAIL_LINES_RANGE),
+    )
+    line_chars: int = knob(
+        240,
+        doc="How many characters of each failure-tail line are kept (default 240, from 1 to 100000), and so of an ERROR reason recovered from a tail's last line. A reason the summary line gives (FAILED or ERROR) is kept whole.",
+        check=int_between(*CI_LINE_CHARS_RANGE),
     )
     workers: str = knob(
         "auto",
@@ -190,4 +242,12 @@ class CiConfig:
             "tests/test_mcp_parity.py",
         ],
         doc="Test-file globs a selected `ddflow ci run` (see `tests_scope`) runs for EVERY item in addition to the tests its change reaches, plus any test file declaring `ALWAYS = True` at module level. They are the repo-wide guards and pins (the constants ratchet, the layering guard, golden snapshots, the setup-ops and loop transcripts, the README table pins, the tool budget, CLI/MCP parity: the ones that have broken main past a selection; measured about 30 s plus the loop transcript's one long test). Left out of the default for their cost, add them when they bite: `tests/test_architecture_guards.py` (18 s), `tests/test_compat*.py`, `tests/test_uc_surf_registry_rule_transcript.py` (37 s): their input is the whole code base, so no import closure can know a change affects them. Recorded in the gate evidence as `always` (count, files) and `always_s` (the seconds they cost); an empty closure still runs the whole suite (which holds them). Empty list: only the selection (and any `ALWAYS = True` file) runs.",
+    )
+    tree_guards: list[str] = knob(
+        factory=lambda: ["auto"],
+        doc="Globs of the test files whose input is the WHOLE tree: no import closure selects them and they are held to neither `guard_test_max_s` nor `guard_budget_s`. Every selected `ddflow ci run` runs them on the merged tree (the base plus the branch) as a stage of their own, and `[merge].tree_guards` runs them before a landing. They are narrowed through the project's test runner; a stack whose runner cannot be narrowed to files leaves this empty and names its guards in `tree_guards_command`. A check that cannot run makes the run unavailable, never passed. The ci gate evidence counts them as `tree_guards` (files, tests) and `ddflow ci run --list-guards` prints the set. `auto` (default) is the set ddflow ships for a Python project (architecture, file size, module splits, descriptor parity, ...; a name that matches no file adds nothing); add globs beside it, or leave it out to replace it. Empty list: no guard tests.",
+    )
+    tree_guards_command: str = knob(
+        "auto",
+        doc="One command run on the whole merged tree beside the `tree_guards` tests, as written (e.g. `go vet ./... && go test ./internal/arch`). auto (default): the project's own lint and format hooks (pre-commit ids ruff, ruff-check, ruff-format that run at pre-push) over every file, so the version the project pins decides; nothing in a project without them. Its failure is not a test failure and is never accepted as baseline-red. Empty: no command.",
     )

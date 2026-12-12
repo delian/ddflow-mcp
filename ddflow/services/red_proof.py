@@ -33,7 +33,6 @@ from ..core.bookkeeping import is_state
 from ..core.globs import match as globs_match
 from ..infra import proc as P
 from ..infra import worktree as W
-from . import baseline_store as BS
 from . import changes as CH
 from . import ci_scope as CS
 from . import flakes as FK
@@ -51,6 +50,7 @@ from .red_proof_exec import (  # noqa: F401  (re-exported: the proof's helpers k
     GATE_ID,
     PARTIAL,
     PASSED,
+    _defers,
     _execute,
     _ignores_paths,
     _masked,
@@ -58,12 +58,22 @@ from .red_proof_exec import (  # noqa: F401  (re-exported: the proof's helpers k
     _stopped,
     _summary,
 )
+from .red_proof_known import (  # noqa: F401  (re-exported: the proof's helpers keep their names)
+    _accounted,
+    _declared,
+    _held_files,
+    _split_failures,
+    _targets,
+    _tolerated,
+)
+from .red_proof_memo import prove_forge
 
 UNAVAILABLE = "unavailable"
 #: No bounded set of tests could be named for the change, so nothing was run.
 UNDETERMINED = "undetermined"
 #: Every changed file is a document and no test covers any: nothing to run (operator 2026-12-01).
 DOCUMENTS_ONLY = "documents-only"
+DEFERRED = "deferred"
 
 _NO_RUNNER = "no test runner reads the test command (see [test_runner])"
 #: Most ids a text line names; the evidence keeps them all.
@@ -101,7 +111,7 @@ class Proof:
 
     @property
     def ok(self) -> bool:
-        return self.result in (PASSED, DOCUMENTS_ONLY)
+        return self.result in (PASSED, DOCUMENTS_ONLY, DEFERRED)
 
     def text(self) -> str:
         out = (
@@ -269,28 +279,6 @@ def _choose(cfg: Config, tree: Path, base: str) -> _Chosen:
     )
 
 
-def _tolerated(
-    failing: Sequence[str],
-    ev: dict[str, Any],
-    red: set[str],
-    digests: Mapping[str, str],
-    held_files: set[str],
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """``(tolerated, held)`` of the failing ids (D-promiscuous-tolerate-main-red-2026-12-02): a
-    failure does not hold when it is red on the target with the same failure text and is in
-    none of ``held_files`` (the change's own tests and the ones that reach it). A record with
-    no text, or a run with none, compares nothing and does not claim a new failure."""
-    reasons = ev.get("failed_reasons") or {}
-    ok: list[str] = []
-    held: list[str] = []
-    for i in failing:
-        want, got = digests.get(i, ""), str(reasons.get(i, ""))
-        same = i in red and bool(want) and bool(got) and BS.digest_of(got) == want
-        reaches = i.split("::", 1)[0] in held_files
-        (ok if same and not reaches else held).append(i)
-    return tuple(ok), tuple(held)
-
-
 def _run_named(
     tree: Path,
     gdef: GateDef,
@@ -353,43 +341,6 @@ def _ran_what_it_should(
     if counts.get("skipped"):  # a skipped test has not been verified, whether own or covering
         return {**said, "result": PARTIAL, "why": f"{counts['skipped']} test(s) were skipped"}
     return said
-
-
-def _accounted(
-    said: dict[str, Any],
-    ev: dict[str, Any],
-    rows: set[tuple[str, str]],
-    counts: dict[str, int],
-    runner: Any,
-) -> bool:
-    """Whether the failure rows of a FAILED named run account for every failure it counted (a cut
-    list, an unreadable count summary or a missing row proves nothing)."""
-    named = counts.get(FAILED, 0) + counts.get("error", 0)
-    return bool(
-        runner.tests_failed(ev)
-        and said["failing"]
-        and not ev.get("failed_tests_more")
-        and named > 0  # a run whose count summary cannot be read accounts for nothing
-        and len(rows) >= named
-    )
-
-
-def _split_failures(
-    failing: Sequence[str],
-    ev: dict[str, Any],
-    rows: set[tuple[str, str]],
-    red: set[str],
-    digests: Mapping[str, str],
-    held_files: set[str],
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """``(tolerated, held)``: `_tolerated`, and a test that both fails and errors is held (the
-    target's record keeps one failure text per test, so a second row cannot be shown the same)."""
-    tolerated, held = _tolerated(failing, ev, red, digests, held_files)
-    twice = {i for i, _ in rows if sum(1 for j, _ in rows if j == i) > 1}
-    return (
-        tuple(i for i in tolerated if i not in twice),
-        (*held, *(i for i in failing if i in twice and i not in held)),
-    )
 
 
 def _forgive(
@@ -487,23 +438,38 @@ def _run_suite(
     return said
 
 
+def _closed(
+    said: dict[str, Any], chosen: _Chosen, *, ran: int, passes: int, deferral: bool
+) -> dict[str, Any]:
+    """No test passed is no pass; a suite left to the scheduled run is DEFERRED."""
+    if said.get("result") == PASSED and ran and not passes:
+        # a tolerated red verifies nothing of the change: some test of it must have passed
+        said.update(result=UNAVAILABLE, why=f"no test passed in {_some(said['tests'])}")
+    elif said.get("result") == PASSED and chosen.unnarrowed and deferral:
+        said.update(
+            result=DEFERRED, why=f"whole suite ({chosen.unnarrowed}) left to the scheduled run"
+        )
+    return said
+
+
 def _run(
     tree: Path, gdef: GateDef, chosen: _Chosen, red: set[str], run: dict[str, Any]
 ) -> dict[str, Any]:
     """The change's own tests, then the covering ones, then -- where they cannot be narrowed --
     the whole suite. The first that is not a pass is the answer."""
     said: dict[str, Any] = {"tests": tuple(sorted({*chosen.own, *chosen.covering}))}
+    deferral = _defers(chosen, run, tree, gdef)
     commands: list[str] = []
     steps = [
         lambda: _run_named(tree, gdef, chosen.own, red, run) if chosen.own else None,
         lambda: (
-            _run_named(tree, gdef, chosen.covering, red, run, (*chosen.own, *chosen.reach))
+            _run_named(tree, gdef, chosen.covering, red, run, _held_files(chosen, run))
             if chosen.covering
             else None
         ),
         lambda: (
-            _run_suite(tree, gdef, (*chosen.own, *chosen.reach), red, run)
-            if chosen.unnarrowed
+            _run_suite(tree, gdef, _held_files(chosen, run), red, run)
+            if chosen.unnarrowed and not deferral
             else None
         ),
     ]
@@ -524,10 +490,7 @@ def _run(
             said["tolerated"] = forgiven
         if said["result"] != PASSED:
             break
-    if said.get("result") == PASSED and ran and not passes:
-        # a tolerated red verifies nothing of the change: some test of it must have passed
-        said.update(result=UNAVAILABLE, why=f"no test passed in {_some(said['tests'])}")
-    return said
+    return _closed(said, chosen, ran=ran, passes=passes, deferral=deferral)
 
 
 def prove(
@@ -541,8 +504,11 @@ def prove(
     keep_output: Callable[[str], str] | None = None,
     tick: Callable[[], None] | None = None,
     tick_s: float = 0,
+    declared: Sequence[str] | None = None,
 ) -> Proof:
-    """Run the change's tests on ``source_sha`` merged with ``target_sha``."""
+    """Run the change's tests on ``source_sha`` merged with ``target_sha``. ``declared``: the
+    globs of a bug-fix item (None for any other item), whose test files are its targets: they
+    must pass, and no other known red holds it (`_held_files`)."""
     base = Proof(source_sha, target_sha, UNAVAILABLE)
     gdef = load_gates(repo, cfg).get(MW.UNIT_TESTS)
     try:
@@ -576,7 +542,11 @@ def prove(
                 "tick": tick,
                 "tick_s": tick_s,
                 "red_digests": dict(red_digests or {}),
+                "targets": None if declared is None else _targets(tree, declared),
             }
+            if run["targets"]:  # a declared target runs, whether or not the selector found it
+                more = set(run["targets"]) - set(chosen.own)
+                chosen = replace(chosen, covering=tuple(sorted({*chosen.covering, *more})))
             said = _run(tree, gdef, chosen, set(red_ids), run)
     # A run that broke is a run that did not happen: hold, and say why.
     except (OSError, ValueError, RuntimeError, P.TimeoutExpired) as exc:
@@ -617,6 +587,7 @@ def judge(
             target_sha=state.head,
             red_ids=state.failing,
             red_digests=MW.red_digests(repo, cfg, state),
+            declared=_declared(cfg, st, item),
             **run,
         )
     refusal, evidence = MW.merge_verdict(cfg, state, item, proof=proof)
@@ -646,7 +617,11 @@ def forge_merge_hold(
         return "", None
     before = tip()
     mode = f"([merge].when_main_red = {cfg.merge.when_main_red})"
-    remote = MW.current(repo, cfg, st, branch=before) if before else None
+    remote = (
+        MW.current(repo, cfg, st, branch=before, remote_branch=base, scope_branch=base)
+        if before
+        else None
+    )
     if remote is None or not remote.head:  # the local base never stands in for it
         return (
             f"the tip of {base} on the remote cannot be read, so whether it is red and what "
@@ -671,16 +646,13 @@ def forge_merge_hold(
             else f"{base} is red and whether it has a merge queue cannot be asked {mode}"
         ), None
     # Only what is red on the tip that would be landed on may fail: the local base's reds are not.
-    proof = prove(
-        repo,
-        cfg,
-        source_sha=head_sha,
-        target_sha=before,
-        red_ids=remote.failing,
-        red_digests=MW.red_digests(repo, cfg, remote),
-        **run,
-    )
+    proof = prove_forge(repo, cfg, item, head_sha, before, remote, prove, Proof, UNAVAILABLE, **run)
     refusal = MW.merge_verdict(cfg, state, item, proof=proof)[0]
+    if not refusal and proof.result == DEFERRED:  # the forge's merge records no deferral
+        refusal = (
+            f"the suite of {head_sha[:12]} is left to the scheduled run, which `ddflow merge` "
+            f"records; or wait until {base} is green {mode}"
+        )
     if not refusal and tip() != before:
         refusal = (
             f"{base} moved during the standalone run of {head_sha[:12]}; it is run again at the "

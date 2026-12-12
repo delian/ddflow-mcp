@@ -14,11 +14,13 @@ from typing import Any
 from ..core import clock
 from ..core import outcome as O
 from ..core.handlers.asks import asks_of
+from ..core.provenance import AGENT, OPERATOR, Origin, fence
 from ..services import actors as A
 from ..services.approvals import audit as AU
 from ..services.approvals import class_states as CS
 from ..services.approvals import gate_skip as GS
 from ..services.approvals import policy as PO
+from ..services.approvals import question as Q
 from ..services.approvals import request as R
 from ..services.approvals import state as PS
 from ..services.approvals import view as V
@@ -47,6 +49,8 @@ def _usable_until(row: dict[str, Any]) -> float | None:
 
 
 def _status(row: dict[str, Any], now: float) -> str:
+    if row["state"] == "answered" and row["type"] == "question":
+        return "answered, delivered" if row["used"] else "answered"
     if row["state"] == "answered":
         word = row["outcome"] if row["outcome"] != "approved" else "approved"
         spent = f", {row['used']}/{row['uses']} used" if row["outcome"] == "approved" else ""
@@ -79,7 +83,10 @@ def approvals_list(repo: Path, *, all_rows: bool = False, agent: str = "") -> O.
     if not all_rows:
         rows = [
             r for r in rows
-            if V.status(r, now) == "pending" or (r["state"] == "answered" and r["used"] < r["uses"] and r["outcome"] == "approved")
+            if V.status(r, now) == "pending" or (
+                r["state"] == "answered" and r["used"] < r["uses"]
+                and (r["type"] == "question" or r["outcome"] == "approved")
+            )
         ]  # fmt: skip
     text = "\n".join(_line(r, now) for r in rows) or "no pending or unspent approvals"
     return O.ok("approvals.list", approvals=[_row(r, now) for r in rows], text=text)
@@ -136,19 +143,41 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
     if row is None:
         return O.failed("approvals.show", f"no ask {ask_id}")
     now = time.time()
-    tail = f"\n  requested by: {row['requested_by']}  (any identity may spend an answered approval of the same command)"
+    tail = f"\n  requested by: {row['requested_by']}"
+    if row["type"] != "question":
+        tail += "  (any identity may spend an answered approval of the same command)"
     tail += f"\n  status  : {_status_text(row, now)}  (expires {row['expires_at']})"
+    question = row["type"] == "question"
+    if question and row["options"]:  # an agent's words: fenced like its question
+        options = " | ".join(row["options"])
+        tail += "\n  options : " + fence(
+            "options", ask_id, options, Origin(AGENT, row["requested_by"])
+        )
     if row["state"] == "answered":
+        outcome = "answered" if question else row["outcome"]  # a chosen option is lane text
         who = (
-            f"{row['outcome']} by {row['answered_by']} via {row['via']}, level "
+            f"{outcome} by {row['answered_by']} via {row['via']}, level "
             f"L{V.verified_level(row, cfg)}"
         )
         if row["answered_at"]:
             who += f" at {row['answered_at'][:19]}"
         tail += f"\n  answered: {who}"
+        if question:
+            tail += "\n  answer  : " + _answer_fence(row, cfg)
         if (usable := _usable_until(row)) is not None:
             tail += f"\n  usable until {clock.iso_at(usable)}"
-    return O.ok("approvals.show", approval=_row(row, now), text=row["text"] + tail)
+    head = row["text"]
+    if question:
+        head = fence("question", ask_id, head, Origin(AGENT, row["requested_by"]))
+    return O.ok("approvals.show", approval=_row(row, now), text=head + tail)
+
+
+def _answer_fence(row: dict[str, Any], cfg) -> str:
+    """A question's answer as data: the operator's only while its proof holds."""
+    why = Q.unproven(row, cfg)
+    trust = Origin(AGENT if why else OPERATOR, row["answered_by"])
+    body = Q.answer_text(row) + (f" (not proven: {why})" if why else "")
+    return fence("answer", row["id"], body, trust)
 
 
 def approvals_request(

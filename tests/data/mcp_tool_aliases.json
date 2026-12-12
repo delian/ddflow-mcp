@@ -90,7 +90,7 @@
   "1.0"
  ],
  "ddflow_cleanup": [
-  "ddflow_doctor action=cleanup",
+  "ddflow_task action=cleanup",
   "0.2.8",
   "1.0"
  ],
@@ -371,6 +371,11 @@
  ],
  "ddflow_phase_lift": [
   "ddflow_task action=phase_lift",
+  "0.2.8",
+  "1.0"
+ ],
+ "ddflow_phase_status": [
+  "ddflow_view action=phase_status",
   "0.2.8",
   "1.0"
  ],

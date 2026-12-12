@@ -23,6 +23,7 @@ from ...core.handlers.asks import (
     APPROVAL,
     APPROVED,
     EXPIRED,
+    QUESTION,
     SUPERSEDED,
     WITHDRAWN,
     asks_of,
@@ -33,6 +34,7 @@ from ...services import jobs as J
 from ...services import leasekeep as LK
 from ...services import waits as WT
 from .._base import _load
+from . import wait_question as WQ
 
 
 def _note_cap(say, capped: bool, token: str, cap: float = WAIT_MAX_S) -> None:
@@ -118,18 +120,15 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
     """`wait --approval`'s verdict: the one thing another agent's progress CAN end.
 
     Pending means waiting can help (the person may answer): blocked. Answered and approved
-    means resume the gated command: ready. Not an approval (a question, which never answers
-    "approved"), or denied, withdrawn, expired or unknown, is what no further waiting ends --
-    refused up front with the move that WOULD help. A superseded request leads to the
-    answer that closed it and can never itself be spent.
+    means resume the gated command: ready. Denied, withdrawn, expired or unknown, is what no
+    further waiting ends -- refused up front with the move that WOULD help. A superseded
+    request leads to the answer that closed it and can never itself be spent.
     """
     out: dict[str, Any] = {"why": "", "waiting_on": [], "ready": [], "blocked": []}
     row = asks_of(st).get(ask_id)
     if row is None:
         return {**out, "status": "hopeless", "why": f"no such approval request {ask_id}"}
-    if row["type"] != APPROVAL:
-        # A question, even a pending one, never answers "approved": waiting on it cannot end
-        # with a spendable grant, so refuse it up front like an unknown id.
+    if row["type"] != APPROVAL:  # a question has its own verdict: `wait_question._judge`
         return {**out, "status": "hopeless", "why": f"{ask_id} is not an approval request"}
     state = status(row, now)
     if state == SUPERSEDED:
@@ -240,7 +239,8 @@ def _wait_approval(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
 ) -> O.Outcome:
     """Block the caller (a lane) until ``approval`` is answered, renewing its own leases all
     the while. Ready when the answer is ``approved`` (re-run the gated command with
-    ``--approval ID`` and spend it); refused up front -- and never slept on -- when it is
+    ``--approval ID`` and spend it), or, for a QUESTION, when a person answered it: the answer
+    is handed over in ``answer``, once. Refused up front -- and never slept on -- when it is
     denied, withdrawn, expired or unknown, or when the deadline passes still pending.
     """
 
@@ -276,18 +276,34 @@ def _wait_approval(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
             **empty_v({"status": "blocked", "ready": [], "waiting_on": [], "blocked": []}),
         )
     say = on_progress or (lambda _msg: None)
+    me = log.agent_id
+    asked = asks_of(st).get(approval) or {}
+    question = asked.get("type") == QUESTION
+
+    def judge(st) -> dict[str, Any]:
+        now = CLOCK.wall()
+        if question:
+            return WQ._judge(st, cfg, asks_of(st)[approval], me, now)
+        return _judge_approval(st, approval, now)
 
     def result(v: dict[str, Any], waited: float, freed: list[str]) -> O.Outcome:
+        answer, advice = None, _approval_advice(v, approval)
+        if question:
+            v, answer = WQ._deliver(log, v, approval, me)
+            advice = WQ._advice(v, approval, WQ._item_of(asked), answer)
         data = empty_v(v)
         data.update(
             waited_s=round(waited),
             freed_by=freed,
             wake={"reason": v["status"], "token": "", "messages": []},
-            advice=_approval_advice(v, approval),
+            advice=advice,
+            **({"answer": answer} if answer else {}),
         )
+        if question and v["status"] == "blocked":
+            return O.nothing("wait", f"After {round(waited)}s, {approval} is {advice}", **data)
         return _approval_outcome(v, data, waited, approval)
 
-    v = _judge_approval(st, approval, CLOCK.wall())
+    v = judge(st)
     if v["status"] != "blocked" or timeout == 0:
         return result(v, 0.0, [])
 
@@ -299,7 +315,7 @@ def _wait_approval(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
     keep_alive = _keep_alive(log, cfg, st)
     for _cfg, st in _poll(log, deadline, poll, keep_alive, repo, agent, CLOCK):
         was = v
-        v = _judge_approval(st, approval, CLOCK.wall())
+        v = judge(st)
         if v["status"] != "blocked":
             return result(v, CLOCK.monotonic() - started, [f"{approval}: {v['status']}"])
         if v["why"] != was["why"]:

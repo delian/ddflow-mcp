@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -122,6 +123,23 @@ def _awaiting(reqs: Sequence[Request]) -> dict[str, str]:
     return {r.item: AWAITING for r in reqs}
 
 
+def _unavailable(
+    items: dict[str, str],
+    why: str,
+    *,
+    suspects: tuple[str, ...] = (),
+    evidence: Mapping[str, Any] | None = None,
+) -> Verdict:
+    """A run that could not tell: every covered merge stays awaiting, nobody is blamed or cleared.
+    The reason the run itself gave (``evidence['reason']``: a temp folder over its cap, a scratch
+    tree that could not be made, ...) is part of ``why``, so a log or event never says only that
+    it was unavailable."""
+    reason = str((evidence or {}).get("reason") or "").strip()
+    if reason and reason not in why:
+        why = f"{why}: {reason}"
+    return Verdict(UNAVAILABLE, items, why=why, suspects=suspects, evidence=evidence)
+
+
 def run_full(
     *,
     command: str,
@@ -139,34 +157,24 @@ def run_full(
     items = _awaiting(requests)
     names = tuple(items)
     if runner is None:
-        return Verdict(
-            UNAVAILABLE, items, why="no test runner reads the test command", suspects=names
-        )
+        return _unavailable(items, "no test runner reads the test command", suspects=names)
     lifted = runner.lift_fail_fast(command, env)
     unlifted = lifted is None and runner.stops_early(command)
     run_command, run_env = lifted if lifted is not None else (command, dict(env))
     outcome, evidence, output = execute(run_command, run_env)
     if outcome == "passed":
-        if runner.ran_nothing(output):
-            return Verdict(
-                UNAVAILABLE, items, why="the run passed but ran no test", evidence=evidence
-            )
+        if not (output or "").strip() or runner.ran_nothing(output):
+            return _unavailable(items, "the run passed but ran no test", evidence=evidence)
         return Verdict(PASSED, {r.item: PASSED for r in requests}, evidence=evidence)
     if outcome != "failed":
-        return Verdict(
-            UNAVAILABLE, items, why=f"the run was {outcome}", suspects=names, evidence=evidence
-        )
+        return _unavailable(items, f"the run was {outcome}", suspects=names, evidence=evidence)
     failing = tuple(dict.fromkeys(row["id"] for row in runner.failures(output)))
     if unlifted:
-        return Verdict(
-            UNAVAILABLE, items, why="the runner stops at its first failure and cannot be told not to",
-            suspects=names, evidence=evidence,
-        )  # fmt: skip
+        why = "the runner stops at its first failure and cannot be told not to"
+        return _unavailable(items, why, suspects=names, evidence=evidence)
     if not failing:
-        return Verdict(
-            UNAVAILABLE, items, why="the failure names no test the runner can read", suspects=names,
-            evidence=evidence,
-        )  # fmt: skip
+        why = "the failure names no test the runner can read"
+        return _unavailable(items, why, suspects=names, evidence=evidence)
     if not runner.caps.can_narrow_by_id:
         return Verdict(
             FAILED, items, failing=failing, suspects=names, evidence=evidence,
@@ -266,11 +274,9 @@ class Store:
         return data if isinstance(data, dict) else {}
 
     def _peek(self) -> dict[str, Any]:
-        """`_read` for the readers: a file that cannot be read now reads as empty, untouched."""
-        try:
-            return self._read()
-        except OSError:
-            return {}
+        """`_read` for the readers: an OSError (a transient error, no damage of the content) is
+        raised, never read as an empty store: "nothing awaits a run" would be a wrong answer."""
+        return self._read()
 
     def _change(self, edit: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -285,7 +291,10 @@ class Store:
         out = []
         for row in self._rows(self._peek()):
             try:
-                out.append(Request(str(row["item"]), str(row["sha"]), float(row["at"])))
+                at = float(row["at"])
+                if not math.isfinite(at):  # no time to wait from: a damaged row, not a request
+                    continue
+                out.append(Request(str(row["item"]), str(row["sha"]), at))
             except (KeyError, TypeError, ValueError):
                 continue
         return sorted(out, key=lambda r: r.at)
@@ -299,6 +308,24 @@ class Store:
             return {**data, "requests": rows}
 
         self._change(edit)
+
+    def add_missing(self, requests: Sequence[Request]) -> int:
+        """Add the requests of items the store holds none for, in one locked change; how many."""
+        added = 0
+
+        def edit(data: dict[str, Any]) -> dict[str, Any]:
+            nonlocal added
+            rows = self._rows(data)
+            held = {r.get("item") for r in rows}
+            for request in requests:
+                if request.item not in held:
+                    rows.append({"item": request.item, "sha": request.sha, "at": request.at})
+                    held.add(request.item)
+                    added += 1
+            return {**data, "requests": rows} if added else data
+
+        self._change(edit)
+        return added
 
     def settle(self, items: Sequence[str]) -> None:
         gone = set(items)

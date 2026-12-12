@@ -192,12 +192,19 @@ def test_a_retry_names_the_chunks_it_retries_not_its_part_numbers(monkeypatch):
 
     monkeypatch.setattr(R, "_race", race)
     lines: list[str] = []
-    rev = Reviewer(name="r", base_url="http://127.0.0.1:9/v1", model="m", max_chunk_chars=150)
-    R.review(rev, _three_files(bad=()), "i", on_progress=lines.append)
+    # each file is one chunk that halves (two lines): a chunk that does not split is not
+    # retried at all (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09)
+    two_lines = "".join(
+        f"diff --git a/f{n}.py b/f{n}.py\n--- a/f{n}.py\n+++ b/f{n}.py\n@@ -0,0 +1,2 @@\n"
+        f"+a = {n}  # {'p' * 60}\n+b = {n}  # {'q' * 60}\n"
+        for n in range(1, 4)
+    )
+    rev = Reviewer(name="r", base_url="http://127.0.0.1:9/v1", model="m", max_chunk_chars=300)
+    R.review(rev, two_lines, "i", on_progress=lines.append)
     waiting = [line for line in lines if "waiting" in line]
     assert waiting and "on retry (3)" in waiting[0], lines
     retried = [line for line in lines if "on retry," in line]
-    assert len(retried) == 1 and retried[0].startswith("  chunk 3/3"), lines
+    assert len(retried) == 1 and retried[0].startswith("  [r] chunk 3/3"), lines
 
 
 # -- Bbf41d8f07f ----------------------------------------------------------------------
@@ -415,17 +422,49 @@ def test_review_renews_the_callers_lease_while_it_waits(repo, tmp_path, monkeypa
     run_cli(repo, "claim", "T1", agent="worker")
     (repo / "a.py").write_text("x = 1  # SLOWCHUNK\n")
     threads = []
+    holders = []
+    stamps = []
     real = L.renew
-    monkeypatch.setattr(
-        L, "renew", lambda *a, **k: (threads.append(threading.current_thread()), real(*a, **k))[1]
-    )
-    before = sum(1 for e in EventLog(repo).read_all() if e.kind == "lease.renewed")
+
+    def spy(*a, **k):
+        stamps.append(time.monotonic())
+        threads.append(threading.current_thread())
+        holders.append(a[2] if len(a) > 2 else k.get("holder"))
+        return real(*a, **k)
+
+    monkeypatch.setattr(L, "renew", spy)
+
+    def renewed_at() -> float:
+        """The lease's newest heartbeat as this clone reads it: the local liveness file, which
+        carries the renewals the log no longer records one by one (dd73e3245f)."""
+        from ddflow.core.model import fold
+        from ddflow.services.leaseclock import localize
+
+        log = EventLog(repo, "reader")
+        return (
+            localize(fold(log.read_all(), strict=False), log, time.time())
+            .items["T1"]
+            .lease.renewed_at
+        )
+
+    claimed_at = renewed_at()
+    began = time.monotonic()
     out = api.review(repo, gate="critic", item="T1", agent="worker")
+    ended = time.monotonic()
     assert out.data["outcome"] == "passed", out.reason
-    renewed = [e for e in EventLog(repo).read_all() if e.kind == "lease.renewed"]
-    assert len(renewed) - before >= 2, "nothing renewed the lease while the review ran"
-    assert {e.data.get("holder") for e in renewed} == {"worker"}
+    # The renewals themselves are counted, not `lease.renewed` events: the log keeps one per
+    # `[lease]` window (dd73e3245f), the rest live in the liveness file.
+    assert len(holders) >= 2, "nothing renewed the lease while the review ran"
+    assert set(holders) == {"worker"}
     assert set(threads) == {threading.main_thread()}, "renewed from another thread"
+    # `[lease].heartbeat_s = 1` here: no silence longer than 3 s (the chunk takes 3.5) between renewals, so a
+    # renewal before and one after the 3.5 s chunk (nothing during it) fails
+    # ... and the first renewal comes soon after the review began, the last shortly before it ended
+    gaps = [b - a for a, b in itertools.pairwise([began, *stamps, ended])]
+    assert gaps and max(gaps) <= 3.0, f"the lease went unrenewed for {max(gaps, default=0):.1f}s"
+    # and they took effect: the liveness moved on during the 3.5 s chunk, by renewals made
+    # while it ran, not by two calls before it
+    assert renewed_at() - claimed_at >= 2.0, "the renewals never extended the lease"
 
 
 def test_renewals_are_never_further_apart_than_the_heartbeat(monkeypatch):

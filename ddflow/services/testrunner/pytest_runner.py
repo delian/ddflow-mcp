@@ -365,7 +365,20 @@ class PytestRunner:
         return pytest_failures(text)
 
     def ran_nothing(self, text: str) -> bool:
-        return False  # pytest says so itself: exit 5 when no test was collected
+        """True for a summary that says no test ran (`no tests ran`, or counts of zero); pytest
+        also exits 5 for it, which the callers read first."""
+        text = re.sub(r"\x1b\[[\d;]*m", "", text)  # colour markup of a --color=yes run
+        last = next((ln for ln in reversed(text.splitlines()) if ln.strip()), "")
+        if re.match(
+            r"^\W*no tests ran(?:, \d+ [A-Za-z]+)* in [\d.]+s"
+            r"(?:\s+\(\d+:\d{2}:\d{2}\))?\s*=*\s*$",
+            last,
+        ):  # the whole summary line, not a test's own output
+            return True
+        found = counts_of(last_count_line(text))
+        # deselected and skipped tests did not run: only an executed verdict means pytest ran one
+        executed = sum(n for kind, n in found.items() if kind not in ("deselected", "skipped"))
+        return bool(found) and executed == 0
 
     def unfiltered(self, command: str) -> str:
         return f"{command} -m ''"

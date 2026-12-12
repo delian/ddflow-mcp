@@ -13,6 +13,7 @@ from ..core.handlers.asks import SUPERSEDED, asks_of
 from ..core.model import fold
 from ..services.approvals import answer as AN
 from ..services.approvals import view as V
+from . import approvals_question as AQ
 from ._base import _load
 
 
@@ -94,7 +95,10 @@ def approvals_answer(repo: Path, ask_id: str, *, text: str = "", agent: str = ""
     except AN.AskRefused as exc:
         return O.refused("approvals.answer", str(exc))
     return O.ok(
-        "approvals.answer", id=ask_id, outcome=outcome, text=f"{ask_id} {outcome} by {actor.id}"
+        "approvals.answer",
+        id=ask_id,
+        outcome=outcome,
+        text=f"{ask_id} answered by {actor.id}\n{AQ.answered(repo, cfg, row)}",
     )
 
 

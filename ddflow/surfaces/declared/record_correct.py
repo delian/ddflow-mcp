@@ -213,9 +213,9 @@ COMMANDS: tuple[Command, ...] = (
         action="correct",
         description=(
             "Correct a value recorded wrongly in a bug, lesson, research note, decision, memory, "
-            "session, task or phase (also a completion's author model: field author_model) by "
-            "writing a `record.corrected` event; the record then shows the new text, with an "
-            "audit entry of who, when and why. NOT a removal: the old text stays in the event "
+            "session, task or phase (also a completion's author_model or sha) by writing a "
+            "`record.corrected` event; the record and completion report then show the new text, "
+            "with an audit entry of who, when and why. NOT a removal: the old text stays in the event "
             "log, and a leaked secret needs a physical scrub of the log (a person's act) and rotation at "
             "its source. An agent corrects a record it authored and a record on an item it holds a "
             "lease on; anything else needs the operator (approval=request, the person answers "

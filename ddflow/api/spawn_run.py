@@ -13,6 +13,8 @@ from __future__ import annotations
 import shlex
 import signal
 import sys
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -25,14 +27,18 @@ from ..services import hookdoors as HD
 from ..services import modelreg
 from ..services import workdir as WD
 from ..services.lanes import capacity as CAP
+from ..services.lanes import ended as EN
 from ..services.lanes import endpoint as E
 from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
+from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
 from ..services.spawn import plan as P
+from ..services.spawn import resume as RSM
 from ..services.spawn import run as R
 from ..services.spawn import stop as ST
 from ..services.swarm import lanehooks as LH
+from . import spawn_settle as SET
 from ._base import _load
 from .briefing import agent_brief
 from .jobs import job_detach
@@ -59,7 +65,9 @@ def _route_facts(repo: Path, cfg: Any, t: T.Template) -> tuple[str, tuple[str, .
     if not isinstance(ep, E.Endpoint):
         return "", (), str(getattr(ep, "detail", "") or "the route cannot be read")
     key = ep.api_key_env if ep.api_key_env and not E.resolve_key(ep) else ""
-    pools = LN.resolved_pools(cat, t.route, t.model, cfg.lanes.endpoint_slots)
+    pools = LN.resolved_pools(
+        cat, t.route, t.model, cfg.lanes.endpoint_slots, cfg.lanes.external_consumers
+    )
     heads = CAP.view(pools, CAP.busy_counts(pools)) if pools else ()
     return key, tuple(CAP.refusals(heads)), ""
 
@@ -135,7 +143,7 @@ def _reserve(
 
     def reserve(lane: str) -> None:
         entry = REG.Entry(
-            lane=lane, repo=str(here), item=item, template=t.name, digest=t.digest(), master=caller,
+            lane=lane, repo=str(here), item=item, template=t.name, digest=t.digest(), master=caller, harness=t.harness,
             holder=lane, depth=depth + 1, worktree="", home=str(here / REG.DIR / lane),
             log=str(here / REG.DIR / f"{lane}.log"), budget_usd=t.budget_usd, route=t.route,
             started_at=CLOCK.wall(),
@@ -171,7 +179,8 @@ def _inputs(
 ) -> tuple[R.Inputs, T.Template | None]:
     """Every fact the refusals judge, read once, and the template it judged (the one to start)."""
     now = CLOCK.wall()
-    live = [e for e in REG.entries(repo) if REG.live(e, now)]
+    kept = REG.entries(repo)
+    live = [e for e in kept if REG.live(e, now)]
     templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
     t = templates.get(template)
     cap = cfg.swarm.launch_max_budget_usd
@@ -197,6 +206,7 @@ def _inputs(
         caller=caller,
         caller_depth=_depth_of(caller, depth, live),
         live=tuple(live),
+        started=tuple(kept),
         key_missing=key,
         endpoint_refusals=slots,
         plugin_reason=plugin_missing.how if plugin_missing else "",
@@ -233,8 +243,10 @@ def launch_brief(repo: Path, item: str, lane: str, caller: str) -> str:
     return str(written) if written else ""
 
 
-def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.Outcome:
-    """Reserve a unique lane, claim the item for it and start its supervisor."""
+def _start(
+    repo: Path, t: T.Template, item: str, caller: str, depth: int, launcher: Launcher | None = None
+) -> O.Outcome:
+    """Reserve a unique lane, claim the item for it and start its supervisor (``launcher``)."""
     log, cfg, st = _load(repo, caller)
     try:
         entry = _reserve(repo, cfg, t, item, caller, depth, log, st)
@@ -255,7 +267,6 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
     entry.holder = holder
     entry.worktree = worktree
     entry.started_at = CLOCK.wall()  # claim can be slow; allow the full supervisor startup grace
-    here = repo.resolve()
     try:
         REG.write(entry)
     except OSError as exc:
@@ -270,16 +281,9 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
             )
         return O.failed("spawn", why)
     brief_file = launch_brief(repo, item, lane, caller)
-    command = " ".join(shlex.quote(a) for a in (sys.executable, "-m", SUPERVISOR, str(here), lane))
-    job = job_detach(
-        repo, item, command, cwd=str(repo), log_file=entry.log, agent=caller,
-        resume=f"ddflow spawn status {lane}",
-    )  # fmt: skip
+    job = _detach(repo, entry, caller, launcher)
     if job.exit != O.OK:
-        why = f"the supervisor did not start: {job.reason}"
-        REG.update(repo, lane, state=REG.FAILED, detail=why)
-        release(repo, item, note=f"spawn {lane} did not start", agent=lane)
-        return O.failed("spawn", why)
+        return job
     pid = int(job.data["pid"])
     # the SUPERVISOR records its own pid and start time (spawn_supervise): the job's pid is its
     # `sh` wrapper, and two writers of one file lose updates, so this verb writes none after the start
@@ -299,8 +303,144 @@ def _start(repo: Path, t: T.Template, item: str, caller: str, depth: int) -> O.O
     )  # fmt: skip
 
 
-def run(repo: Path, *, template: str, item: str, depth: int = 0, agent: str = "") -> O.Outcome:
-    """Start one worker lane from an approved template, detached; see the module docstring."""
+def supervisor_argv(repo: Path, lane: str) -> list[str]:
+    """The argv of the lane's supervisor: what every launcher runs, whatever holds the process."""
+    return [sys.executable, "-m", SUPERVISOR, str(repo.resolve()), lane]
+
+
+def _detached(repo: Path, entry: REG.Entry, caller: str) -> O.Outcome:
+    """The default launcher: the one detached job launcher (its own session, a log, a job record)."""
+    command = " ".join(shlex.quote(a) for a in supervisor_argv(repo, entry.lane))
+    return job_detach(
+        repo, entry.item, command, cwd=str(repo), log_file=entry.log, agent=caller,
+        resume=f"ddflow spawn status {entry.lane}",
+    )  # fmt: skip
+
+
+#: A launcher starts the supervisor of an admitted, claimed, registered lane and answers an Outcome
+#: whose ``data["pid"]`` is the process it started (a backend such as tmux supplies its own).
+Launcher = Callable[[Path, REG.Entry, str], O.Outcome]
+
+
+def _detach(
+    repo: Path, entry: REG.Entry, caller: str, launcher: Launcher | None = None
+) -> O.Outcome:
+    """Start the lane's supervisor with ``launcher`` (default: the one detached job launcher): its
+    outcome (exit 0, its ``pid``), or a failed Outcome (the entry marked failed, the item released)."""
+    lane, item = entry.lane, entry.item
+    job = (launcher or _detached)(repo, entry, caller)
+    if job.exit != O.OK:
+        why = f"the supervisor did not start: {job.reason}"
+        # Keep STARTING through cleanup: a later resume must not renew a lease this failure releases.
+        release(repo, item, note=f"spawn {lane} did not start", agent=entry.holder or lane)
+        REG.update(repo, lane, state=REG.FAILED, detail=why)
+        if (getattr(job, "data", None) or {}).get(
+            "unavailable"
+        ):  # could not run is not a failure to run: keep the exit 2
+            return O.nothing("spawn", why, unavailable=True)
+        return O.failed("spawn", why)
+    return job
+
+
+def _resume_refusals(
+    repo: Path, cfg: Any, st: Any, e: REG.Entry, ended: Any, caller: str
+) -> tuple[list[R.Refusal], T.Template | None]:
+    """Every reason ``e`` may not be resumed (the resume judgement, then every --run refusal),
+    and the template the resume would start."""
+    inp, t = _inputs(
+        repo, cfg, st, template=e.template, item=e.item, caller=caller, depth=max(0, e.depth - 1)
+    )
+    desc = PR.descriptor(t.harness, repo) if t else None
+    flag = desc.headless.resume_flag if desc is not None and desc.headless is not None else ""
+    refs = RSM.refusals(
+        e.lane, e, ended, live=REG.live(e, CLOCK.wall()), resume_flag=flag,
+        max_resumes=cfg.spawn.max_resumes,
+        worktree_exists=bool(e.worktree) and Path(e.worktree).is_dir(),
+        home_kept=not (desc is not None and desc.mcp is not None and desc.mcp.config_file),
+        harness_now=t.harness if t else "",
+    )  # fmt: skip
+    if refs and refs[0].code == "live":
+        return refs, t
+    refs += R.refusals(inp)
+    if t is None and not refs:
+        refs.append(R.Refusal("no_template", f"no lane template {e.template!r}", "ddflow lanes"))
+    return refs, t
+
+
+def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
+    """``spawn resume <lane> [--task T]``: re-invoke an ended lane's agent session, same identity,
+    worktree and lease, through the same supervisor; refused (nothing started) by the resume
+    judgement (``services.spawn.resume``) and by every ``--run`` refusal."""
+    repo = Path(repo)
+    e = REG.read(repo, lane)
+    if e is None:
+        names = ", ".join(x.lane for x in REG.entries(repo)[-5:]) or "none"
+        return O.failed("spawn.resume", f"no spawned lane {lane!r} (known: {names})")
+    log, cfg, st = _load(repo, agent)
+    ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
+    refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
+    if refs or t is None:
+        return _refused(refs)
+    session = RSM.session_of(ended)
+    changes = {
+        "state": REG.STARTING, "session": session, "task": RSM.prompt(e.item, task),
+        "resumes": e.resumes + 1, "digest": t.digest(), "supervisor_pid": 0, "supervisor_start": "",
+        "lane_pid": 0, "started_at": CLOCK.wall(), "ended_at": 0.0, "detail": f"resuming session {session}",
+    }  # fmt: skip
+    if REG.serialized_size(replace(e, **changes)) > REG.MAX_ENTRY_BYTES - REG.ENTRY_HEADROOM:
+        return _refused(
+            [
+                R.Refusal(
+                    "task_too_large",
+                    f"the resumed registry entry would exceed {REG.MAX_ENTRY_BYTES - REG.ENTRY_HEADROOM} bytes: "
+                    "shorten the continuation task",
+                    f"ddflow spawn resume {lane} --task <shorter continuation>",
+                )
+            ]
+        )
+    # Reserve the transition before claiming: prune cannot remove STARTING, and a failed claim
+    # rolls back only our exact reservation. A removed/changed entry therefore has no side effect.
+    entry = REG.update_if_current(repo, lane, e, **changes)
+    if entry is None:
+        return _refused(
+            [
+                R.Refusal(
+                    "superseded",
+                    f"lane {lane} changed while its resume was being admitted; nothing was started",
+                    f"ddflow spawn status {lane}",
+                )
+            ]
+        )
+    got = claim(repo, e.item, agent=e.holder or lane, note=f"spawn resume {lane} by {log.agent_id}")
+    if got.exit != O.OK:
+        reason = got.reason or "the claim was refused"
+        if REG.update_if_current(repo, lane, entry, **e.to_dict()) is None:
+            reason += "; the registry rollback also changed: inspect spawn status before retrying"
+        return O.refused(
+            "spawn.resume", f"the claim was refused: {reason}", refused=[], text=reason
+        )
+    job = _detach(repo, entry, log.agent_id)
+    if job.exit != O.OK:
+        return job
+    pid = int(job.data["pid"])
+    text = (
+        f"resumed lane {lane} on {e.item} (session {session}, resume {e.resumes + 1}): job pid "
+        f"{pid}, worktree {e.worktree}\n  watch: ddflow spawn wait {lane}"
+    )
+    return O.ok(
+        "spawn.resume", text=text,
+        lane={"id": lane, "pid": pid, "session": session, "item": e.item, "worktree": e.worktree,
+              "holder": e.holder, "resumes": e.resumes + 1, "poll": f"ddflow spawn wait {lane}"},
+    )  # fmt: skip
+
+
+def run(
+    repo: Path, *, template: str, item: str, depth: int = 0, agent: str = "",
+    launcher: Launcher | None = None,
+) -> O.Outcome:  # fmt: skip
+    """Start one worker lane from an approved template, detached; see the module docstring.
+    ``launcher`` is how the supervisor is held (a backend's own: tmux); every refusal, the claim and
+    the registry are the same whatever launcher runs it."""
     repo = Path(repo)
     log, cfg, st = _load(repo, agent)
     inp, t = _inputs(repo, cfg, st, template=template, item=item, caller=log.agent_id, depth=depth)
@@ -309,7 +449,7 @@ def run(repo: Path, *, template: str, item: str, depth: int = 0, agent: str = ""
     if t is None:  # refusals() names a missing template; this only narrows the type
         return O.failed("spawn", f"no lane template {template!r}")
     _prune(repo, cfg)
-    return _start(repo, t, item, log.agent_id, inp.caller_depth)
+    return _start(repo, t, item, log.agent_id, inp.caller_depth, launcher)
 
 
 def _prune(repo: Path, cfg: Any) -> None:
@@ -346,8 +486,16 @@ def _listing(repo: Path, cap: int) -> O.Outcome:
         }
         for e in every[: max(0, cap)]
     ]  # fmt: skip
+    for r in rows:
+        if r["state"] == "gone":
+            r["next"] = f"ddflow spawn stop {r['id']}"  # the recovery call, structured
     more = len(every) - len(rows)
     lines = [f"{r['id']}: {r['state']} (item {r['item']}, template {r['template']})" for r in rows]
+    lines += [
+        f"  {r['id']} is unsettled: `ddflow spawn stop {r['id']}` settles it"
+        for r in rows
+        if r["state"] == "gone"
+    ]
     if more > 0:
         lines.append(f"+{more} older lane(s)")
     text = "\n".join(lines) or "no spawned lanes"
@@ -382,6 +530,12 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     ]
     if e.detail:
         lines.append(f"  {e.detail}")
+    if state == "gone":
+        data["next"] = f"ddflow spawn stop {e.lane}"
+        lines.append(
+            f"  unsettled: supervisor gone without an end record; settle it with `{data['next']}` "
+            f"(refused while the agent pid still runs), then `ddflow spawn resume {e.lane}`"
+        )
     lines += [f"  event {r.get('event')}: {r.get('fields')}" for r in events[-5:]]
     return O.ok("spawn.status", text="\n".join(lines), lane=data)
 
@@ -397,12 +551,15 @@ def stop(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     v = ST.judge(
         lane, e, supervisor_alive=e is not None and REG.supervisor_alive(e), known=known,
         starting=e is not None and REG.live(e, CLOCK.wall()),
+        agent_alive=SET.agent_alive(e),
     )  # fmt: skip
     if not v.ok:
         why = f"{v.code}: {v.reason} -- next: {v.next}"
         return O.refused(
             "spawn.stop", why, lane={}, text=f"spawn stop refused, nothing signalled:\n  {why}"
         )
+    if v.settle:
+        return SET.settle(repo, e, agent)  # type: ignore[arg-type]  # settle implies an entry
     pid = v.pid
     if v.queued:  # still starting: the marker is read once its handler is in place
         if not REG.request_stop(repo, lane):

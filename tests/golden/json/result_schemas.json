@@ -246,8 +246,63 @@
  "ddflow_complete": {
   "command": "complete",
   "schema": "complete@1",
-  "shape": "dynamic",
-  "output_schema": null,
+  "shape": "object",
+  "payload": [
+   "id",
+   "sha",
+   "author_model",
+   "author_family",
+   "model_source",
+   "independence",
+   "forced",
+   "coverage_gaps",
+   "note",
+   "woke",
+   "wake",
+   "bugs_closed",
+   "umbrellas_completed",
+   "umbrella_refused",
+   "refuted_passes",
+   "worktree_removed",
+   "kept_reason",
+   "chore"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "complete@1"
+    },
+    "id": {},
+    "sha": {},
+    "author_model": {},
+    "author_family": {},
+    "model_source": {},
+    "independence": {},
+    "forced": {},
+    "coverage_gaps": {},
+    "note": {},
+    "woke": {},
+    "wake": {},
+    "bugs_closed": {},
+    "umbrellas_completed": {},
+    "umbrella_refused": {},
+    "refuted_passes": {},
+    "worktree_removed": {},
+    "kept_reason": {},
+    "chore": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "release": {},
+    "override_by": {},
+    "deferred_covered": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
   "array_schema": null
  },
  "ddflow_merge": {
@@ -1536,6 +1591,7 @@
    "session",
    "how",
    "item",
+   "declined",
    "lane",
    "controller",
    "handle",
@@ -1552,6 +1608,7 @@
     "session": {},
     "how": {},
     "item": {},
+    "declined": {},
     "lane": {},
     "controller": {},
     "handle": {},
@@ -2470,6 +2527,8 @@
    "view",
    "now",
    "lanes",
+   "external",
+   "external_note",
    "gone",
    "more",
    "lane",
@@ -2490,7 +2549,8 @@
    "handle",
    "chain",
    "cursor",
-   "next_item"
+   "next_item",
+   "foreign_ids"
   ],
   "output_schema": {
    "type": "object",
@@ -2501,6 +2561,8 @@
     "view": {},
     "now": {},
     "lanes": {},
+    "external": {},
+    "external_note": {},
     "gone": {},
     "more": {},
     "lane": {},
@@ -2522,6 +2584,7 @@
     "chain": {},
     "cursor": {},
     "next_item": {},
+    "foreign_ids": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -2706,7 +2769,9 @@
   "payload": [
    "id",
    "new",
-   "digest"
+   "digest",
+   "item",
+   "next"
   ],
   "output_schema": {
    "type": "object",
@@ -2717,6 +2782,8 @@
     "id": {},
     "new": {},
     "digest": {},
+    "item": {},
+    "next": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3035,7 +3102,16 @@
    "actions_total",
    "actions_omitted",
    "chains",
-   "text"
+   "text",
+   "backend",
+   "started",
+   "skipped",
+   "held",
+   "launching",
+   "enabled",
+   "kill_file",
+   "kill_file_present",
+   "refused"
   ],
   "output_schema": {
    "type": "object",
@@ -3053,6 +3129,15 @@
     "actions_omitted": {},
     "chains": {},
     "text": {},
+    "backend": {},
+    "started": {},
+    "skipped": {},
+    "held": {},
+    "launching": {},
+    "enabled": {},
+    "kill_file": {},
+    "kill_file_present": {},
+    "refused": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3186,6 +3271,8 @@
    "committed_count",
    "uncommitted_count",
    "not_committed",
+   "next",
+   "owed",
    "continuation",
    "woke",
    "wake"
@@ -3206,6 +3293,8 @@
     "committed_count": {},
     "uncommitted_count": {},
     "not_committed": {},
+    "next": {},
+    "owed": {},
     "continuation": {},
     "woke": {},
     "wake": {},
@@ -3380,8 +3469,35 @@
  "ddflow_phase_complete": {
   "command": "phase_complete",
   "schema": "phase_complete@1",
-  "shape": "dynamic",
-  "output_schema": null,
+  "shape": "object",
+  "payload": [
+   "id",
+   "evidence",
+   "tasks",
+   "done",
+   "abandoned"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "phase_complete@1"
+    },
+    "id": {},
+    "evidence": {},
+    "tasks": {},
+    "done": {},
+    "abandoned": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "release": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
   "array_schema": null
  },
  "ddflow_phase_lift": {
@@ -4163,6 +4279,22 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
+ "ddflow_phase_status": {
+  "command": "phase_status",
+  "schema": "phase_status@1",
+  "shape": "object",
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "phase_status@1"
+    },
     "refusal": {}
    },
    "additionalProperties": true

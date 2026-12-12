@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.tree_guards_command"
+new = '"auto"'
+why = "Lint and format drift that only the merged tree shows reached main."
+effect = "auto (default): a selected ci also runs the project's own pre-push ruff hooks over every file, not only the changed ones; nothing in a project without them. A command: run as written, for any stack. Empty: off."
+impact = "additive"

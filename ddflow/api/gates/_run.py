@@ -20,13 +20,12 @@ from ...adapters.entropy import DEFAULT as ENTROPY
 from ...adapters.env import DEFAULT as ENV
 from ...core import clock
 from ...core import outcome as O
-from ...core import progress as PR
 from ...core.model import GateOutcome
-from ...infra import worktree as W
 from ...services import flakes as FK
 from ...services import gates as G
 from ...services import suitelock as SL
 from ...services import testscope as TSC
+from ...services.gates import deferred_outcome as DO
 from ...services.gates import handrecord as HR
 from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
@@ -35,7 +34,6 @@ from ...services.gates import skip_followup as SF
 from ...services.identity import agent_marker
 from .._base import _load
 from ..gate_guard import guard_record
-from ._autosync import before_gate
 from ._execute import (  # noqa: F401  (the names this module's callers and tests still read here)
     _MAX_FAILED_IDS_SHOWN,
     _account_flakes,
@@ -50,7 +48,18 @@ from ._execute import (  # noqa: F401  (the names this module's callers and test
     _superseded_run,
 )
 from ._query import _order_gate, _recorded_since, _resolve
-from ._tree import _no_tree_reason, _where_to_run, item_tree
+from ._run_refuse import (  # noqa: F401 -- re-exported: callers keep importing these from `_run`
+    _mark_or_refuse_twin,
+    _merged_tree_run,
+    _refuse_before_start,
+    _refuse_foreign_tree,
+    _refuse_live_twin,
+    _refuse_off_branch,
+    _refuse_repeated_failure,
+    _resolve_tree,
+    _twin_refusal,
+)
+from ._tree import _where_to_run, item_tree
 from ._vet import (
     Evidence,
     _agent_skip_refusal,
@@ -74,112 +83,6 @@ OUTCOME_EXIT = {o.value: o.exit for o in GateOutcome}
 #: command (B054959b3c4).
 _RECORD_LOCK_RETRIES = 3
 _RECORD_LOCK_RETRY_S = 2.0
-
-
-def _refuse_repeated_failure(log, cfg, st, item: str, gate: str, cwd) -> O.Outcome | None:
-    """`[loops].on_detect = "block"`: a gate that has failed the same way N times is not
-    run again on the work that last failed it. Changing the work lifts the refusal --
-    the fingerprint is the tree's, so there is no deadlock. Warn mode never gets here."""
-    if cfg.loops.on_detect != "block":
-        return None
-
-    for f in PR.detect(log.read_all(), st, cfg):
-        if f.kind != "repeated_failure" or f.item != item or f.gate != gate:
-            continue
-        if not G.is_tree(f.tree_sha, cwd):
-            return None
-        return O.refused(
-            "gate.run",
-            f"refusing to run {gate!r} again on {item}: it has failed {f.count} times in a "
-            f"row with the same output and the work has not changed since.\n"
-            f"  {f.render()}\n\nChange the work first (a re-run of the same tree repeats "
-            f'the failure), or set [loops].on_detect = "warn".',
-            id=item,
-            gate=gate,
-            looping=[f.__dict__],
-        )
-    return None
-
-
-def _mark_or_refuse_twin(repo, item, gate, started_on, expected_s=0):
-    """Mark, then look, under one lock: of two runs started together the first to take it
-    marks and sees no twin; the second sees the first's marker and refuses.
-    Returns ``(marker, None)`` to go on, or ``(None, the refusal)`` for a live twin, or
-    ``(None, None)`` when no marker could be written and no twin was seen."""
-    marker, twin = RUN.claim_started(repo, item, gate, started_on, expected_s=expected_s)
-    if not twin:
-        return marker, None
-    return None, _twin_refusal(item, gate, started_on, twin)
-
-
-def _twin_refusal(item, gate, started_on, twin):
-    """What a second run of ``gate`` is told while ``twin`` is alive on the same tree."""
-    return O.nothing(
-        "gate.run",
-        f"{gate} is already running on {G.head_of(started_on)} (pid {twin.pid}, since "
-        f"{twin.at}); wait for it (`ddflow gate status {item}`) -- a second run would only "
-        f"race it for the outcome. A run on a newer commit is allowed.",
-        gate=gate,
-        outcome="",
-        id=item,
-    )
-
-
-def _merged_tree_run(repo: Path, it, cwd: Path | None):
-    """A context that yields a scratch checkout of the commit ``it`` merged as, for a command
-    gate whose worktree is gone and whose base stands nowhere on the merged tree (B80a4dafd02).
-
-    `merge` removes the worktree, and once the base has moved past the merge no checkout stands
-    at the merged tree, so `gate run` had nothing to run and recorded UNAVAILABLE. The merged
-    work is still a committed tree at `merged_sha`, so the gate runs there. Yields None when the
-    caller has a tree already, or the item is unmerged/a phase/its merged commit is not here --
-    then the caller's ordinary no-tree refusal answers instead."""
-    if (
-        cwd is not None
-        or not it.merged_sha
-        or it.kind == "phase"
-        or it.worktree  # a KEPT tree is a live checkout, judged by the kept-tree rules, not here
-        or not W.rev(repo, it.merged_sha)
-    ):
-        return nullcontext(None)
-    return W.scratch_tree(repo, it.merged_sha, detach=True, prefix="ddflow-merged.", quiet=True)
-
-
-def _resolve_tree(repo, it, item, gate, held, cwd, made, force):
-    """(where a command gate runs, else None; the no-tree ``(reason, kept)``, else None).
-
-    ``made`` is the scratch checkout `_merged_tree_run` made of the merged commit, or None;
-    without one and without a live tree the gate has nowhere to run, and the no-tree reason
-    is returned for `run` to record. A helper so `run` never posts grade-D complexity."""
-    if cwd is not None:
-        return cwd, None
-    if made is not None and made.path is not None:
-        return made.path, None
-    return None, _no_tree_reason(repo, it, item, gate, held, force)
-
-
-def _refuse_live_twin(repo, item, gate, cwd):
-    """The refusal for a run of ``gate`` already live on the tree as the caller left it, else None.
-
-    Asked BEFORE the auto-sync: the sync merges main into the lane and so gives the tree a new
-    identity, after which the same-commit twin check saw "a run on a newer commit" and let a second
-    live run through (B005fb45f81). This read marks nothing; `_start_marker_and_record` still takes
-    the one authoritative claim after the sync."""
-    if cwd is None:
-        return None
-    here = G.tree_identity(cwd)
-    twin = RUN.live_run(repo, item, gate, here)
-    return None if twin is None else _twin_refusal(item, gate, here, twin)
-
-
-def _refuse_before_start(log, cfg, repo, st, it, gate, agent, cwd, *, synced: bool):
-    """What stops a gate before it starts: a live twin of the run, a sync conflict (`synced`: the
-    tree is the item's own live one) or a repeated failure of the same tree; None to go on."""
-    twin = _refuse_live_twin(repo, it.id, gate, cwd)
-    if twin is not None:
-        return twin
-    stop = before_gate(repo, cfg, it, it.id, gate, agent, cwd) if synced else None
-    return stop if stop is not None else _refuse_repeated_failure(log, cfg, st, it.id, gate, cwd)
 
 
 #: The extra wall seconds `run` keeps re-trying the events.lock to record a run's start
@@ -332,7 +235,7 @@ def run(
                 id=item,
             )
         refused = _refuse_before_start(
-            log, cfg, repo, st, it, gate, agent, cwd, synced=made is None
+            log, cfg, repo, st, it, gate, agent, cwd, synced=made is None, gdef=gdef
         )
         if refused is not None:  # an Outcome is falsy when it is not ok
             return refused
@@ -575,14 +478,29 @@ def _scoped(log, cfg, repo, st, it, gdef, cwd, gates, forced):
     scope = TSC.unit_tests_scope(cfg, st, it, gdef.command, cwd)
     if scope.scope == "covered" and forced:  # forcing a gate asks for it to run
         scope = TSC.Scope("full", "forced: this gate ran although the ci gate covered it")
+    if scope.scope == "deferred" and forced:
+        scope = TSC.Scope("full", "forced: this gate ran although its suite was left to the run")
     if scope.needs_ci and not forced:  # never the whole suite unasked: refuse, say rerun ci
         refusal = O.refused(
             "gate.run", scope.why, id=it.id, gate=gdef.id, outcome="", evidence=scope.evidence()
         )
         return scope, gdef, refusal
+    if scope.scope == "deferred":
+        return scope, gdef, _left_to_the_run(log, cfg, repo, it, gdef.id, cwd, scope, gates, forced)
     if scope.scope == "covered":
         return scope, gdef, _covered_by_ci(log, cfg, repo, it, gdef.id, cwd, scope, gates, forced)
     return scope, replace(gdef, command=scope.command) if scope.command else gdef, None
+
+
+def _left_to_the_run(log, cfg, repo, it, gate, cwd, scope, gates, forced) -> O.Outcome:
+    """Record ``gate`` partial without a run: its whole suite is left to the scheduled run, the
+    ci gate having left it there on this very tree (D-deferred-full-suite-2026-12-01)."""
+    ev: dict[str, Any] = {**scope.evidence(), "tree_sha": G.tree_identity(cwd)}
+    reason = f"awaits the scheduled whole-suite run: {scope.why}"
+    R.record_measured(
+        log, cfg, repo, it, gate, "partial", reason=reason, evidence=ev, gates=gates, forced=forced
+    )
+    return O.nothing("gate.run", reason, gate=gate, outcome="partial", evidence=ev, id=it.id)
 
 
 def _covered_by_ci(log, cfg, repo, it, gate, cwd, scope, gates, forced) -> O.Outcome:
@@ -623,6 +541,17 @@ def _ignored_approval_refusal(
             outcome=outcome,
         )
     return None
+
+
+def _deferred_ci(
+    gate: str, result: str, reason: str, evidence: Evidence, skip: bool
+) -> tuple[str, str]:
+    """A ddflow `ci` run whose whole suite was left to the scheduled run: its pass awaits that
+    run (partial), never passed. Anything else is returned as it came."""
+    if gate != "ci" or skip or not evidence.ran_by:
+        return result, reason
+    settled, why = DO.settle_deferred(result, evidence.ci_scope)
+    return settled, why or reason
 
 
 def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyword-only
@@ -697,7 +626,8 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
     )
 
     result = "skipped" if skip else outcome
-    ev, bad = _evidence_fields(evidence, item, gate, approval_stamp)
+    result, reason = _deferred_ci(gate, result, reason, evidence, skip)
+    ev, bad = _evidence_fields(evidence, item, gate, approval_stamp, cfg)
     if bad is not None:
         return bad
 
@@ -756,7 +686,7 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
         return O.refused("gate.record", why, id=item, gate=gate, outcome=result)
     ev.update(vetted.evidence)
     warning = " ".join(filter(None, [warning, vetted.note]))
-    by, note = _roborev_reviewer(repo, wt, gate, ev, evidence.model, skip=skip, gdef=gdef)
+    by, note = _roborev_reviewer(repo, wt, gate, ev, evidence.model, skip=skip, gdef=gdef, cfg=cfg)
     warning = " ".join(filter(None, [warning, note]))
 
     warning = " ".join(filter(None, [warning, G.untriaged_note(it, gate)]))

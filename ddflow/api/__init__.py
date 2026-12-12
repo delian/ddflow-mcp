@@ -130,6 +130,7 @@ from .knowledge import (
     recall,
     research_add,
     session_adopt_orphans,
+    session_decline,
     session_end,
     session_inbox,
     session_message,
@@ -139,6 +140,7 @@ from .knowledge import (
     similar,
 )
 from .lane_assignment import lane_assign
+from .lane_foreign_ids import lane_foreign_id
 from .lane_views import lanes, lanes_watch
 from .lanes_owner import lanes_adopt, lanes_owners
 from .lanes_parking import split_text as split_park_text
@@ -343,6 +345,7 @@ __all__ = [
     "job_list",
     "job_run",
     "lane_assign",
+    "lane_foreign_id",
     "lanes",
     "lanes_adopt",
     "lanes_owners",
@@ -423,6 +426,7 @@ __all__ = [
     "run_perf_run",
     "run_review",
     "session_adopt_orphans",
+    "session_decline",
     "session_end",
     "session_inbox",
     "session_message",

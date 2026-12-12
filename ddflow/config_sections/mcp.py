@@ -198,14 +198,42 @@ class McpConfig:
         doc="Seconds between a running MCP server's looks at the installed package and the project log's version stamps (`on_upgrade`), on the calls that succeed: each look reads the installed version from disk and folds the log, so it is bounded, not per call. A skew refusal always looks at once. 0 looks on every call.",
     )
 
-    progress_s: float = knob(
-        20.0,
-        doc="Seconds between the `notifications/progress` an offloaded MCP tool (`ddflow_gate_run`, `ddflow_gate_verify`, `ddflow_ci`, `ddflow_verify`, `ddflow_bisect`, `ddflow_wait`, `ddflow_review`) sends while it runs, whatever it prints, when the client asked for progress (`_meta.progressToken`). Claude Code resets its idle timer on each one and aborts a call that stays silent for its window (30 s in a probe), so a quiet gate would be cut off even though its worker finishes. 0 sends none beyond a tool's own per-line progress. Read per call.",
+    busy_after_s: float = knob(
+        10.0,
+        doc="The most seconds one MCP call to an everyday verb (claim, heartbeat, release, gate record and skip, task add, update, bug found, and the decision, lesson, memory, research and session records) waits for the event log's lock, all its waits together, while another process holds it. Past it the call answers `busy: retry in S s, lock held by pid N (command)` with `busy`, `retry_in_s` and `holder` in the result's `_meta` (exit 2) instead of outliving the client's timeout (-32001). A busy answer means nothing was written, so the same call is safe to repeat. The bound is on waiting for the lock, not on reading the log; a lock one process keeps is answered before the log is read. Once a call has written, the rest of it waits as long as `[lease].acquire_timeout_s` allows. It only shortens a wait; long runs (gate run, review, merge, complete) and the CLI are not affected, and reads take no lock. Keep it below your client's tool timeout. 0 turns it off. Read per call.",
         check=lambda v: (
             ""
             if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < float("inf")
             else "must be a number, 0 or more, and finite"
         ),
+    )
+
+    progress_s: float = knob(
+        20.0,
+        doc="Seconds between periodic `notifications/progress` for every `tools/call` whose request carries `_meta.progressToken`, including time queued behind another call. The notification echoes that token and increases `progress`; 0 sends no periodic frames beyond a tool's own per-line progress. Delivery is best effort and never changes the call's result. Some clients reset an idle timer on progress; independent wall-clock limits and clients that do not reset are unaffected. Read per call.",
+        check=lambda v: (
+            ""
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < float("inf")
+            else "must be a number, 0 or more, and finite"
+        ),
+    )
+
+    progress_queue_max: int = knob(
+        1,
+        doc="Most optional `notifications/progress` frames a call retains while its client is not accepting them. More frames may be coalesced or dropped under backpressure; cancellation may discard pending progress, but never changes the tool result. The default of 1 preserves one pending frame, chosen independently of `read_ahead_max`. At least 1: zero is never an unbounded queue. Read once when the call's sender is created.",
+        check=int_at_least(1),
+    )
+
+    progress_max_message_chars: int = knob(
+        500,
+        doc="Most Unicode characters retained from a progress message after stripping whitespace. The default of 500 preserves existing progress text. Longer text is truncated, while the tool's result is not shortened by this progress setting. At least 1, never meaning unlimited. Read once when the call's sender is created.",
+        check=int_at_least(1),
+    )
+
+    read_ahead_max: int = knob(
+        64,
+        doc="The most raw MCP requests the input reader may hold while a serial call runs. Reading ahead only marks tokened calls queued for progress; it never executes them concurrently. A full queue stops reads and leaves transport backpressure in place, bounding memory and heartbeat threads. Read once per connection.",
+        check=int_at_least(1),
     )
 
     init_snapshot_max_age_s: float = knob(

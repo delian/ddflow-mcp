@@ -292,6 +292,7 @@ def _roborev_reviewer(
     *,
     skip: bool,
     gdef=None,
+    cfg,
 ) -> tuple[str, str]:
     """(the reviewer to record, a note) for a reviewer gate recorded with --reviewed-sha.
 
@@ -318,7 +319,11 @@ def _roborev_reviewer(
         )
         ev["roborev"] = {"verified": False, "why": why}
         return typed, f"NOTE: {why}."
-    ev["roborev"] = {"verified": True, "job": rv.job, "agent": rv.agent, "model": rv.model}
+    verified = {"verified": True, "job": rv.job, "agent": rv.agent, "model": rv.model}
+    family = _family_of_name_or_value(rv.reviewer, cfg)
+    if family and family != "unknown":
+        verified["family"] = family
+    ev["roborev"] = verified
     ev["model"] = rv.reviewer
     if not typed or typed in (rv.agent, rv.model):
         return rv.reviewer, ""
@@ -349,7 +354,11 @@ def _docs_gate_export(
 
 
 def _evidence_fields(
-    evidence: Evidence, item: str, gate: str, approval: dict[str, Any] | None = None
+    evidence: Evidence,
+    item: str,
+    gate: str,
+    approval: dict[str, Any] | None = None,
+    cfg: Any = None,
 ) -> tuple[dict[str, Any], O.Outcome | None]:
     """The event's evidence from what the caller supplied, or the failure (an unreadable
     ``--output-file``). ``approval`` is the stamp of an operator approval spent on this
@@ -382,7 +391,7 @@ def _evidence_fields(
             return ev, O.failed(
                 "gate.record", f"--output-file unreadable: {exc}", id=item, gate=gate
             )
-        ev.update(G.output_evidence(txt))
+        ev.update(G.output_evidence(txt, cfg))
         # WHERE the digested output is, so the digest can be checked against it.
         ev["output_file"] = evidence.output_file
     return ev, None

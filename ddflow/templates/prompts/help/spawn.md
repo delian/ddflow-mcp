@@ -109,6 +109,9 @@ The supervisor feeds the lane's `usage` events to the runtime budget stop (the t
 and writes the lane's one `lane.ended` event when it ends. The kill switch is the knob `spawn.enabled`
 plus the file named by `spawn.kill_file`; both stop NEW runs. Stopping a running lane (`spawn stop`) is
 a later item (XA-spawn-stop).
+The end write retries a busy event-log lock with a bounded backoff; a lane whose supervisor AND agent are
+both gone is settled by `spawn stop <lane>` from its kept stream (nothing is signalled; the exit code
+died with the supervisor, so the class reads `unchecked`), after which `spawn resume` may proceed.
 
 ## Results back to the master (AA-spawn-result)
 
@@ -126,6 +129,19 @@ worker's text, so it comes FENCED as data (`<ddflow-record kind="handback" trust
 engine; until it ships, `scan` says `unavailable`. Over MCP: `ddflow_admin action=spawn verb=wait
 lane=L timeout=60` or `verb=status lane=L result=true`. Prompt: "wait for lane L and show me what it
 did" -> `ddflow spawn wait L`.
+
+## Resuming a lane (P-agent-parity.launcher)
+
+`ddflow spawn resume <lane> [--task T]` re-invokes an ENDED lane's agent session: the session id its
+stream reported (in the lane's `lane.ended` record) through the descriptor's `[headless].resume_flag`,
+under the same lane identity, worktree and lease, by the same supervisor (budget stop, watchdog, one
+new `lane.ended`). The session gets `--task` (or a default continuation), not the item's whole brief
+again. It is refused, starting nothing, while the lane is live (wait or stop it first), when its
+stream reported no session id, when the harness has no resume flag, when the worktree is gone, past
+`spawn.max_resumes` resumes of that lane, and by every `--run` refusal (kill file, `spawn.enabled`,
+template approval at its digest, caps, key NAME, endpoint slots). Over MCP: `ddflow_admin
+action=spawn verb=resume lane=L task=...`. Prompt: "pick lane L up again and have it add the test" ->
+`ddflow spawn resume L --task "add the test"`, then `ddflow spawn wait L`.
 
 ## Being told when a lane ends (P-spawn.notify)
 
@@ -161,7 +177,7 @@ with no lane lists the known lanes, newest first, each in the state `spawn statu
 ## Knobs
 
 `[spawn]`: `enabled`, `max_total_budget_usd`, `kill_file`, `event_log_bytes`, `route_order`, `max_children`, `max_depth`, `default_profile`, `require_model`,
-`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s`, `wait_poll_s`, `keep_ended`, `brief_max_age_s`, `list_rows` and `allow_blocking`. Set them in the config file at any layer, with
+`require_budget_cap`, `where`, `brief_chars`, `result_chars`, `wait_timeout_s`, `wait_poll_s`, `keep_ended`, `brief_max_age_s`, `list_rows`, `allow_blocking` and `max_resumes`. Set them in the config file at any layer, with
 `ddflow config spawn.<knob> <value>`, or over MCP with `ddflow_configure`. A harness descriptor's `[headless]` section is the source of its argv and flags (it wins);
 `templates/spawn_facts.toml` tops up what a descriptor has no field for (budget flag, cwd flag, native
 call) and answers alone for a harness whose descriptor has no `[headless]`.

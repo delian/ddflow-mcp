@@ -11,6 +11,7 @@ constants. Nothing here imports a sibling submodule; that would be a cycle.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -201,6 +202,17 @@ _FIRST_CALL_TRIES = 3
 
 #: Keys a tool's payload carries only when the operation produced them.
 _OPTIONAL_KEYS = ("export_refresh", "ci", "progress", "guidance", "glob_warnings")
+#: Extra projected fields only the named operation can produce, keyed by registry command.
+#: Global optional fields would pollute every tool's output schema and token cost.
+_OPTIONAL_KEYS_BY_COMMAND = {
+    "complete": ("release", "override_by", "deferred_covered"),
+    "phase_complete": ("release",),
+}
+
+
+def _optional_keys_for(command: str) -> tuple[str, ...]:
+    """The optional fields advertised and projected for one registry command."""
+    return (*_OPTIONAL_KEYS, *_OPTIONAL_KEYS_BY_COMMAND.get(command, ()))
 
 
 #: The first protocol revision with `outputSchema` and `structuredContent`.
@@ -228,12 +240,52 @@ OFFLOADED = frozenset(
     }
 )
 
+#: The verbs a lane calls all day, answered `busy` after `[mcp].busy_after_s` when the events
+#: lock stays held (fix-B-lane-mcp-busy-bound). Each one's FIRST effect is its append, so a busy
+#: answer means nothing was written and the call may be repeated; `tests/test_mcp_busy_bound.py`
+#: proves that for every name here. Never an `OFFLOADED` tool, `merge` or `complete` (they record
+#: work already done, which must outwait the lock), nor `pause` or `stop` (they save the tree
+#: before they record it). A read takes no lock, so it needs no bound.
+BUSY_BOUND = frozenset(
+    {
+        "ddflow_bug_found",
+        "ddflow_bug_invalid",
+        "ddflow_claim",
+        "ddflow_decision_add",
+        "ddflow_gate_record",
+        "ddflow_gate_skip",
+        "ddflow_heartbeat",
+        "ddflow_lesson_add",
+        "ddflow_memory_add",
+        "ddflow_release",
+        "ddflow_research_add",
+        "ddflow_session_note",
+        "ddflow_session_prompt",
+        "ddflow_session_start",
+        "ddflow_task_add",
+        "ddflow_update",
+    }
+)
+
+
+def busy_after_s(repo: Path, tool: str) -> float:
+    """How long a call to ``tool`` may wait for the events lock: `[mcp].busy_after_s` for a
+    `BUSY_BOUND` verb, else 0 (no bound). An unreadable config is the call's own finding to
+    report, so it only means the default here."""
+    if tool not in BUSY_BOUND:
+        return 0.0
+    try:
+        return float(Config.load(repo).mcp.busy_after_s)
+    except (OSError, ValueError, KeyError, TypeError):
+        return float(Config().mcp.busy_after_s)
+
 
 def _progress_token(params: dict[str, Any]) -> str | int | float | None:
-    """The `_meta.progressToken` of a call: MCP says a string or a number, and it is a dict
-    key here, so anything else (a list from a non-conformant client) is no token."""
+    """The request's MCP ``_meta.progressToken``: a string or a finite number, nothing else."""
     meta = params.get("_meta")
     token = meta.get("progressToken") if isinstance(meta, dict) else None
     if isinstance(token, bool) or not isinstance(token, (str, int, float)):
+        return None
+    if isinstance(token, float) and not math.isfinite(token):
         return None
     return token

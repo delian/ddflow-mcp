@@ -24,6 +24,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.lanes import NO_RESULT_DETAIL
 
 EVENT = "lane.ended"
@@ -45,6 +46,9 @@ TRANSIENT = (
 )
 NO_RESULT = "no_result"  #: exit 0 but no settled event: not a success (Bda514554ae)
 UNCHECKED = "unchecked"  #: the end could not be read (still running, unknown state)
+#: exit 0 with the item still unfinished: the lane ended its turn (a headless run does not resume on
+#: a wakeup it scheduled, nor on a wait it handed to the harness). Not ok: the item is stranded.
+UNFINISHED = "unfinished"
 
 #: The closed vocabulary. ``no_result``, ``refused`` and ``unchecked`` extend the eleven of the
 #: task: an exit 0 with no result is not ``ok`` (Bda514554ae), an admission refusal started
@@ -65,14 +69,23 @@ CLASSES = (
     REFUSED,
     UNCHECKED,
     TRANSIENT,
+    UNFINISHED,
 )
 
 #: What each class means for the next move (``ddflow lanes advise``): the sentence and the call.
 #: ``{lane}`` and ``{reset}`` are filled in; nothing here runs.
 MOVES: dict[str, tuple[str, str]] = {
     OK: (
-        "its run ended ok but the item is unfinished: check its worktree and the item before resuming",
+        "its run ended ok, with its item not open when it ended: confirm that with "
+        "`ddflow show` (a record from before class `unfinished` existed, or from a run no "
+        "supervisor judged, says ok too) before you resume or leave it",
         "ddflow lanes brief {lane}",
+    ),
+    UNFINISHED: (
+        "it ended its turn with the item unfinished (a headless run does not resume on a wakeup "
+        "it scheduled): resume it; its brief says never to end the turn before the item is done, "
+        "and to wait with `ddflow wait`",
+        "ddflow spawn resume {lane}",
     ),
     LAUNCH_FAILED: (
         "it never started (a binary or key is missing): fix that, then start it again",
@@ -147,7 +160,9 @@ SIGNAL_ORDER = (
 TRANSIENT_EXIT_CODE = 75
 #: What a descriptor's ``[headless].exit_codes`` calls such an exit.
 TRANSIENT_MEANING = "transient"
-SIGNALS = tuple(s for s, _ in SIGNAL_ORDER)
+#: Not in ``SIGNAL_ORDER``: it decides nothing by itself, it only turns an ``ok`` into ``unfinished``.
+UNFINISHED_SIGNAL = "unfinished"
+SIGNALS = (*(s for s, _ in SIGNAL_ORDER), UNFINISHED_SIGNAL)
 
 
 @dataclass(frozen=True)
@@ -233,8 +248,8 @@ def classify(
     status speaks: a limit or a ``limit`` exit meaning is ``quota_limit``; an ``auth`` meaning,
     ``auth``; an error event that reads like a missing model, ``model_unavailable``; an exit with
     the descriptor's ``transient`` meaning or the code ``transient_code`` (75, never 0),
-    ``transient``; exit 0 without a settled event, ``no_result``; exit 0, ``ok``; any other end,
-    ``crash``. A state that is not an end, or an own exit whose code was not read, is ``unchecked``."""
+    ``transient``; exit 0 without a settled event, ``no_result``; exit 0, ``ok``, or ``unfinished`` when
+    the supervisor saw the lane's item still open (the ``unfinished`` signal: it only ever replaces ``ok``); any other end, ``crash``. A state that is not an end, or an own exit whose code was not read, is ``unchecked``."""
     sig = set(signals)
     unknown = sig - set(SIGNALS)
     if unknown:
@@ -242,7 +257,8 @@ def classify(
     for name, klass in SIGNAL_ORDER:
         if name in sig:
             return klass
-    return _status_class(status, usage, transient_code)
+    klass = _status_class(status, usage, transient_code)
+    return UNFINISHED if klass == OK and UNFINISHED_SIGNAL in sig else klass
 
 
 def _status_class(status: Any, usage: Usage | None, transient_code: int) -> str:
@@ -306,6 +322,30 @@ def build(
     }
 
 
+def append_retrying(
+    append: Callable[[str, str, dict[str, Any]], Any],
+    kind: str,
+    subject: str,
+    data: dict[str, Any],
+    *,
+    attempts: int = 5,
+    backoff_s: float = 1.0,
+    sleep: Callable[[float], Any] = CLOCK.sleep,
+) -> None:
+    """``append(kind, subject, data)``, tried again after a lock timeout (``TimeoutError``, which
+    the log's ``AppendLockTimeout`` is) with a doubling pause; the last timeout is raised."""
+    pause = backoff_s
+    for n in range(1, max(1, attempts) + 1):
+        try:
+            append(kind, subject, data)
+            return
+        except TimeoutError:
+            if n >= max(1, attempts):
+                raise
+            sleep(pause)
+            pause = min(pause * 2, backoff_s * 8)  # doubles, never past eight first pauses
+
+
 def record(
     append: Callable[[str, str, dict[str, Any]], Any],
     cfg: Any,
@@ -313,6 +353,7 @@ def record(
     lane: str,
     item: str,
     status: Any,
+    sleep: Callable[[float], Any] = CLOCK.sleep,
     **kw: Any,
 ) -> dict[str, Any] | None:
     """Write the ONE ``lane.ended`` event of a run through ``append(kind, subject, data)`` (the
@@ -327,7 +368,11 @@ def record(
         transient_code=int(cfg.lanes.transient_exit_code),
         **kw,
     )
-    append(EVENT, item, data)
+    append_retrying(
+        append, EVENT, item, data, sleep=sleep,
+        attempts=int(cfg.lanes.end_append_attempts),
+        backoff_s=float(cfg.lanes.end_append_backoff_s),
+    )  # fmt: skip
     return data
 
 

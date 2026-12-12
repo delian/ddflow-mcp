@@ -8,6 +8,10 @@ delta = "opencode.md"
 path = "opencode.json"
 shape = "opencode"
 note = "`command` is ONE array including the arguments, and `enabled` is explicit."
+tool_timeout_key = "timeout"
+tool_timeout_unit = "ms"
+tool_timeout_s = 900
+tool_timeout_note = "mcp.<name>.timeout (ms). SOURCE Kilo-Org/kilocode main packages/opencode/src/mcp/index.ts (read 2026-12-08): default 30000, used for connect and tool listing and attached to every tool as McpTool.timeout; the callTool site that consumes it was not read, so that it bounds a tool CALL is UNVERIFIED (not probed on a live lane)."
 
 [instructions]
 reads = ["AGENTS.md", "CLAUDE.md"]
@@ -18,10 +22,11 @@ claude_md = "fallback"
 style = "plugin"
 file = ".opencode/plugins/"
 emitter = "silent"
-deny = "none"
+deny = "exit2"
 block = "throw"
 session_id = "sessionID"
 inject = ["session_start", "prompt"]
+lane_denied_tools = ["question"]
 
 [hooks.events]
 session_start = "session.created"
@@ -67,6 +72,12 @@ autonomy = "auto"
 
 [autonomy]
 profiles = { auto = "--auto" }
+
+[facts."hooks.emitter"]
+s = "unverified"
+src = "docs/ddflow/RESEARCH.md (the plugin hook block mode: throw in tool.execute.before)"
+d = "2026-12-06"
+note = "deny = exit2: the project plugin (swarm.projectplugin template v2) runs `hooks run pre_tool` and throws the stderr reason on exit 2; a throw in tool.execute.before is documented to block the tool and show the text to the model (docs/RESEARCH.md opencode row: throw in tool.execute.before; v1 plugin hooks per the opencode source reading). Not observed to block a live client: no agent client was run for this descriptor"
 
 [facts."detect.process_names"]
 s = "documented"
@@ -245,3 +256,20 @@ ver = "1.19.0"
 probe = "model-backed run, record R-opencode-blocking-observed"
 by = "docs read, lane-spawn-facts"
 note = "observed on a child session"
+
+# P-agent-parity.continuation.plugins: how ddflow keeps the session going when it goes idle.
+[continuation]
+mechanism = "plugin-idle-prompt"
+
+[facts."continuation.mechanism"]
+s = "documented"
+src = "https://opencode.ai/docs/plugins/ (plugin client SDK) and the spawn facts' POST /session/{id}/prompt_async"
+d = "2026-12-05"
+by = "lane-opencode-plugin"
+note = "the project plugin (ddflow hooks install --harness opencode) answers session.idle by calling client.session.promptAsync with the stop reply's `continue` prompt; the wiring is tested with a fake host, not observed in a live opencode session"
+
+[facts."hooks.lane_denied_tools"]
+s = "unverified"
+src = "Kilo-Org/kilocode packages/opencode/src/cli/cmd/run.ts (an opencode fork), read 2026-12-10"
+d = "2026-12-10"
+note = "opencode is not installed here. Its fork denies the question permission in every non-interactive run; assumed the same here, and the lane guard denies it either way"

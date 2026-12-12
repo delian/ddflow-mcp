@@ -16,6 +16,21 @@ check still has an open bug. A passed post-merge check proves **green** only whe
 tests (`on_merge = "full"`); with no record that speaks for the head the answer is **unknown**,
 which is a different answer from green.
 
+When the repository has a GitHub remote and the authenticated `gh` CLI is available, the check
+also reads the newest completed GitHub push workflow run per workflow for the exact main head.
+A failed run makes main **red** even when the local evidence is green or unknown, and a bug of
+the same workflow closed earlier does not clear it. `ddflow merge` (and `ddflow main --file`)
+files one bug and fix task per failed workflow before the hold, so the repair can land; the
+views that only read file nothing. Workflows are told apart by their id, not their name.
+A completed remote success
+proves nothing about the tests (the workflows may only lint or package): it neither turns main
+green nor ends a failed local check. The read is read-only and bounded by `watch.timeout_s`.
+An offline/unavailable answer, an unfinished run, or a non-GitHub repository adds no evidence,
+so local development and other forges keep their existing behavior. This fresh lookup runs when
+local evidence is not already red for `ddflow main` and merge decisions; generic `status`, `brief`
+and the operator-queue digest deliberately use local evidence only, keeping those read-only views
+offline and bounded. Results are deliberately not cached while remote runs can change state.
+
 `ddflow main` names the last verified sha, the failing tests, the owner item (the one merged
 between the two records when exactly one was, else a short suspect list) and the fix task of
 the bug filed for the red. `ddflow status` always shows the line, the brief opens with it when
@@ -74,6 +89,29 @@ no text compares nothing and does not claim a new failure) and it is neither a t
 or modifies nor one that reaches the change: a changed, declared or directly or doubly imported
 test. An always-run guard and a pick by a shared string are named, but they do not reach the
 change, so such a guard red on main with the same failure no longer blocks every merge.
+
+**A fix does not wait for the other reds** (Bb5f5792407, `[merge].fix_known_red = tolerate`). For an
+item that fixes a bug, the standalone run compares failing sets: the tests it declares as targets
+(the test files it adds or modifies, and the test files its `globs` name) must pass, a failure that
+is not a known red with the same failure text holds, and any other known red is named as `tolerated`
+and does not hold, even where the change reaches it. A fix for a red ratchet therefore lands while
+other reds are open; a change that adds a failure is still held. `hold` restores the rule above.
+
+**A red is re-run before it blocks** (MR-red-confirm-before-enforce, `[merge].red_reconfirm_tries = 1`).
+When main is red only because a post-merge check failed (not a whole-suite record, not a remote
+workflow), `merge` first re-runs that check on exactly the commit it failed at, detached from the
+moved target, at most the knob's number of times per failing commit (a count of recorded re-runs,
+never the clock). A pass is recorded as a `ci.result` of scope `reconfirm` newer than the failure:
+the red ends, the merge line reads "red not reproduced", and the normal rules apply. A repeat
+failure confirms the red and it blocks as before; a run that could not happen (tool missing,
+timeout, host busy) clears nothing and is reported as `unavailable`, never as a confirmation. It
+has its own bound of the same size, so it does not spend the real tries; once that is used the red
+stands, named unverified, with the command to run it by hand. Merges racing on one red never run more than the knob's number of confirming re-runs: each claims
+its attempt atomically under the events lock before it runs. A re-run that dies before finishing
+keeps its claim until `2 * knob + 1` later merges have waited on it, then it is written off as
+abandoned (recorded, in neither bound) and the next merge re-runs: that is the one case where a
+commit sees more than the knob's re-runs, because a dead re-run cannot be told from a slow one. `0` turns re-running off. It applies on any stack and
+for any agent, since it re-runs the project's own post-merge command.
 
 The merge is also held when a test of the change fails, when a changed code file has no covering
 test, when the command is unset or does not run pytest, and when a run is unavailable, times out, is

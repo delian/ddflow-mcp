@@ -8,6 +8,10 @@ delta = "kilo-cline.md"
 path = ".kilo/kilo.json"
 shape = "opencode"
 note = "Kilo's CLI is an opencode fork and reads opencode's shape: `mcp`, NOT `mcpServers`. It was mcpServers until a probe against Kilo 7.2.20 listed that file as 'No MCP servers configured': valid JSON, silently ignored."
+tool_timeout_key = "timeout"
+tool_timeout_unit = "ms"
+tool_timeout_s = 900
+tool_timeout_note = "mcp.<name>.timeout (ms). SOURCE Kilo-Org/kilocode main packages/opencode/src/mcp/index.ts (read 2026-12-08): default 30000, used for connect and tool listing and attached to every tool as McpTool.timeout; the callTool site that consumes it was not read, so that it bounds a tool CALL is UNVERIFIED (not probed on a live lane)."
 
 [instructions]
 reads = ["AGENTS.md", "CLAUDE.md", "CONTEXT.md", ".kilo/", ".kilocode/rules/"]
@@ -18,10 +22,11 @@ claude_md = "yes"
 style = "plugin"
 file = ".kilo/plugin/"
 emitter = "silent"
-deny = "none"
+deny = "exit2"
 block = "throw"
 session_id = "sessionID"
 inject = ["session_start", "prompt"]
+lane_denied_tools = ["schedule_wakeup", "question"]
 
 [hooks.events]
 session_start = "session.created"
@@ -77,6 +82,12 @@ profiles = { auto = "--auto" }
 [acp]
 command = "kilo acp"
 cwd_flag = "--cwd"
+
+[facts."hooks.emitter"]
+s = "unverified"
+src = "docs/ddflow/RESEARCH.md (the plugin hook block mode: throw in tool.execute.before)"
+d = "2026-12-06"
+note = "deny = exit2: the project plugin (swarm.projectplugin template v2) runs `hooks run pre_tool` and throws the stderr reason on exit 2; a throw in tool.execute.before is documented to block the tool and show the text to the model (docs/ddflow/RESEARCH.md, Kilo 7.2.20 source reading). Not observed to block a live client: no agent client was run for this descriptor"
 
 [facts."detect.process_names"]
 s = "verified"
@@ -150,11 +161,11 @@ note = "--format default|json"
 [facts."headless.output_format"]
 s = "verified"
 src = "probe: kilo run --help"
-d = "2026-11-14"
-ver = "7.8.27"
+d = "2026-12-06"
+ver = "7.8.40"
 probe = "kilo run --help"
-by = "read-only probe, lane-xa-headless-facts"
-note = "json = raw JSON events; the event line shapes were read live on 7.8.18 by SW-live-smoke (opencode.py STREAM_RULES), not re-run here"
+by = "read-only probe, lane-xa-headless-facts; stream lines read by two model-backed runs, lane-kilo-first"
+note = "Read live on 7.8.40 by two model-backed kilo run --format json calls (2026-12-06; the verified flag itself is re-read by the read-only probe). SUCCESS run (exit 0, 15 s): step_start, tool_use (part.tool write, part.state.status completed, input.filePath, output), step_finish (part.reason tool-calls, part.tokens.total per step, part.cost 0, part.metrics.generation), step_start, tool_use read, step_finish, step_start, text (part.text), step_finish (reason stop). sessionID is top level on every event. ERROR run: exit 1, one error event (error.data.message, statusCode 401 when the Gateway login lapsed). Recordings: tests/fixtures/harness/kilo-run-json-stream.jsonl and kilo-run-json-error.jsonl. The STREAM_RULES in services/lanes/opencode.py map both unchanged (tests/test_kilo_run_stream.py)"
 
 [facts."headless.resume_flag"]
 s = "verified"
@@ -199,7 +210,7 @@ record = "R-hx-kilo"
 probe = "kilo --version -> 7.8.27; kilo --help; kilo run --help; kilo acp --help; kilo mcp --help; kilo debug --help (read-only, 2026-11-14)"
 unverified = [
   "[headless] max_turns_flag: kilo run --help lists no turn cap, so none is set; whether a hidden one exists was not run",
-  "[headless] exit codes of a run (success, error, permission denied); probe: kilo run --format json --auto -m <provider/model> \"say ok\"; echo $? (one model call)",
+  "[headless] exit code of a run denied a permission (exit 0 on success and exit 1 on an auth failure were read 2026-12-06 on 7.8.40); probe: kilo run --format json -m <provider/model> with a task that needs a denied tool; echo $? (one model call)",
   "[headless] mcp_flag: kilo run --help has no MCP flag; MCP servers come from the config file (kilo.json, `mcp` key); probe: kilo debug config",
   "[detect] env: the only KILO-prefixed variable seen on a running kilo child (read from /proc, names only) was KILO_TREE_SITTER_WASM_DIR, an internal path; whether the agent's tool subprocesses inherit it, and any session id variable, were not read; probe: kilo run --help lists none",
   "[acp] whether kilo acp speaks ACP on stdio or on the --port it lists (it starts a server, so a person runs it); probe: kilo acp --port 0 < /dev/null",
@@ -306,3 +317,21 @@ src = "R-spawn-opencode-probe (opencode 1.19.0 schema)"
 d = "2026-11-16"
 by = "docs read, lane-spawn-facts"
 note = "not read on Kilo 7.8.27"
+
+# P-agent-parity.continuation.plugins: how ddflow keeps the session going when it goes idle.
+[continuation]
+mechanism = "plugin-idle-prompt"
+
+[facts."continuation.mechanism"]
+s = "documented"
+src = "https://kilo.ai/docs/automate/extending/plugins (plugin client SDK) and the spawn facts' POST /session/{id}/prompt_async"
+d = "2026-12-05"
+by = "lane-opencode-plugin"
+note = "the project plugin (ddflow hooks install --harness kilo) answers session.idle by calling client.session.promptAsync with the stop reply's `continue` prompt; the wiring is tested with a fake host, not observed in a live kilo session"
+
+[facts."hooks.lane_denied_tools"]
+s = "documented"
+src = "~/.local/share/kilo/kilo.db, table session, column permission (read-only query, counts only); installed kilo 7.8.40"
+d = "2026-12-10"
+ver = "7.8.40"
+note = "every `kilo run` session stores {permission: question, pattern: *, action: deny} (over 9000 sessions on this machine; only sessions with no rule set, 43, lack it), and Kilo-Org/kilocode packages/opencode/src/cli/cmd/run.ts gives that rule to session.create unless the run is interactive. So the native question tool is denied, not auto-answered, in a headless run. The lane guard denies it as well, with the command that does reach the operator, for a lane whose session is created another way (a server or attached session)"

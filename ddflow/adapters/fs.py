@@ -9,13 +9,17 @@ this adapter for the path operations: one implementation per function (r-adapter
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import secrets
 import shutil
 import stat
+import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from . import proc as P
 from .fsio_beneath import _EXEC_DIR_FLAGS, _walk_beneath
 from .ports import port
 
@@ -247,6 +251,15 @@ def link_file_exclusive(src: Path | str, dst: Path | str) -> None:
     # Unsupported hard links are surfaced: the caller keeps exact recovery, never a copy.
 
 
+def link_path(src: Path | str, dst: Path | str) -> None:
+    """Hard-link ``src`` as ``dst``, never replacing ``dst`` and never following a symlink at
+    ``src``: ``FileExistsError`` when ``dst`` is taken (``os.link(follow_symlinks=False)``).
+
+    Unlike `link_file_exclusive`, the parents are resolved the way the OS does, so a path a prior
+    rename accepted through a symlinked parent can be put back through it."""
+    os.link(src, dst, follow_symlinks=False)
+
+
 def new_file_mode(path: Path | str, executable: bool) -> int:
     """Native mode for a new file beneath the destination's own ACL/mount defaults."""
     dfd, _, identity = _safe_parent(path, make=True)
@@ -306,6 +319,131 @@ def is_executable_file(path: Path | str) -> bool:
     """Whether ``path`` is a file this process may execute (`Path.is_file` and `os.access`)."""
     p = Path(path)
     return p.is_file() and os.access(p, os.X_OK)
+
+
+def _chmod_dir_fd(fd: int, mode: int) -> None:
+    """Permission one open capture directory, never the path a peer may have substituted."""
+    try:
+        os.fchmod(fd, mode)
+    except OSError as original:
+        # Linux O_PATH descriptors reject fchmod. Their stable proc/devfd name still names
+        # the OPEN directory even when the capture pathname has become somebody else's link.
+        for root in ("/proc/self/fd", "/dev/fd"):
+            try:
+                Path(root, str(fd)).chmod(mode)
+            except OSError:
+                continue
+            return
+        raise original
+
+
+#: The isolated child's exit status for an existing path (never searched for in stderr text).
+_EXISTS_EXIT = 17
+
+
+def _mkdir_isolated(path: Path, mode: int) -> tuple[int, int]:
+    """Create in a child's own umask and return the fresh directory's device and inode."""
+    try:
+        made = P.run(
+            [
+                sys.executable,
+                "-I",
+                "-S",
+                "-c",
+                "import os,sys; os.umask(0)\n"
+                "try: os.mkdir(sys.argv[1], int(sys.argv[2], 8))\n"
+                f"except FileExistsError: sys.exit({_EXISTS_EXIT})\n"
+                "st=os.stat(sys.argv[1], follow_symlinks=False); "
+                "print(st.st_dev, st.st_ino)",
+                str(path),
+                format(mode, "o"),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=P.TIMEOUTS["probe"],
+        )
+    except (OSError, P.TimeoutExpired) as exc:
+        raise OSError(f"isolated capture directory creation failed ({exc})") from exc
+    if made.returncode:
+        if made.returncode == _EXISTS_EXIT:  # the child's own signal, not traceback text
+            raise FileExistsError(errno.EEXIST, "File exists", str(path))
+        raise OSError(f"isolated capture directory creation failed: {made.stderr.strip()}")
+    try:
+        fields = tuple(int(field) for field in made.stdout.strip().splitlines()[-1].split())
+        reported_dev, reported_ino = fields
+    except (ValueError, IndexError) as exc:
+        raise OSError("isolated capture directory creation reported invalid identity") from exc
+    return reported_dev, reported_ino
+
+
+def new_private_dir(path: Path | str, mode: int) -> None:
+    """Create one fresh directory with mode's access bits, never reusing a peer's path.
+
+    The no-descriptor fallback validates ordinary access bits while tolerating special bits
+    inherited from the parent. Capture metadata is private implementation state, not a restored
+    worktree file: an umask that removes owner read must not make crash recovery or temp-tree
+    measurement impossible.
+    ``mkdir`` without ``exist_ok`` is the ownership boundary. Permissioning uses a no-follow
+    descriptor and verifies its identity, never a pathname chmod through a replacement link.
+    Failed setup stays in place: a later pathname removal could delete a peer's replacement.
+    """
+    path = Path(path)
+    if os.name == "nt":
+        path.mkdir(mode=mode)
+        return
+    execute_only = next(
+        (flag for name in ("O_PATH", "O_EXEC", "O_SEARCH") if (flag := getattr(os, name, None))),
+        None,
+    )
+    if execute_only is None:
+        created_identity = _mkdir_isolated(path, mode)
+    else:
+        path.mkdir(mode=mode)
+    created = path.lstat()
+    if not stat.S_ISDIR(created.st_mode):
+        raise OSError(f"new capture path is not a directory: {path}")
+    if execute_only is None:
+        if (created.st_dev, created.st_ino) != created_identity:
+            raise OSError(f"new capture directory was replaced during permission setup: {path}")
+        # mkdir can inherit a parent's set-group-ID bit; it does not change owner access.
+        if (stat.S_IMODE(created.st_mode) & 0o777) != (mode & 0o777):
+            raise OSError(f"could not make new capture directory owner-readable: {path}")
+        return
+    flags = execute_only | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        fd = os.open(path, flags)
+        try:
+            opened = os.fstat(fd)
+            current = path.lstat()
+            if (
+                not stat.S_ISDIR(current.st_mode)
+                or (current.st_dev, current.st_ino) != (created.st_dev, created.st_ino)
+                or (opened.st_dev, opened.st_ino) != (created.st_dev, created.st_ino)
+            ):
+                raise OSError(f"new capture directory was replaced during permission setup: {path}")
+            _chmod_dir_fd(fd, mode)
+            opened = os.fstat(fd)
+            current = path.lstat()
+            if not stat.S_ISDIR(current.st_mode) or (current.st_dev, current.st_ino) != (
+                opened.st_dev,
+                opened.st_ino,
+            ):
+                raise OSError(f"new capture directory was replaced during permission setup: {path}")
+            if stat.S_IMODE(opened.st_mode) != mode:
+                raise OSError(f"could not make new capture directory owner-readable: {path}")
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        exc.add_note(f"automatic removal would be unsafe; fresh capture path left at {path}")
+        raise
+
+
+def walk(
+    top: Path | str, *, onerror: Callable[[OSError], object] | None = None
+) -> Iterator[tuple[str, list[str], list[str]]]:
+    """Stream directory entries like ``os.walk`` without materializing the whole tree."""
+    yield from os.walk(top, onerror=onerror)
 
 
 def scan_files(root: Path | str, suffix: str, limit: int) -> dict[str, tuple[int, int]]:

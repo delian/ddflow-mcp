@@ -28,6 +28,7 @@ from ..core import outcome as O
 from ..core.schedule import dep_status
 from ..services import jobs as J
 from ..services import modelreg
+from ..services.approvals import question as Q
 from ..services.lane_driver import Result
 from ..services.lanes import budgetstop as BS
 from ..services.lanes import ended as EN
@@ -35,9 +36,12 @@ from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
 from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
+from ..services.lanes import reoffer as RO
 from ..services.lanes import watchdog as WD
 from ..services.swarm import score
-from ._base import _load
+from . import spawn_run
+from ._base import _load, _load_fresh
+from .lane_backend import record_session
 from .lifecycle.heartbeat import release
 from .model_cmds import LOCAL
 
@@ -50,9 +54,13 @@ class Tee:
     """The driver, with every event it yields copied to the lane's events file first. The budget
     stop and the supervisor read the SAME stream (``process-headless`` hands each event out once)."""
 
-    def __init__(self, driver: Any, repo: Path, lane: str, max_bytes: int, on_event=None) -> None:
+    def __init__(
+        self, driver: Any, repo: Path, lane: str, max_bytes: int, on_event=None, on_session=None
+    ) -> None:
         self._d, self._repo, self._lane, self._max = driver, repo, lane, max_bytes
         self._on_event = on_event  # called for every event: the watchdog's "not silent"
+        self._on_session = on_session  # called once with the agent's session id (CP-backend-iface)
+        self._session = ""
         self.seen: list[Any] = []
         self.dropped = 0
 
@@ -61,6 +69,10 @@ class Tee:
             self.seen.append(ev)
             if self._on_event:
                 self._on_event()
+            sid = ev.fields.get("session") if ev.event == "started" and ev.fields else None
+            if self._on_session and isinstance(sid, str) and sid and sid != self._session:
+                self._session = sid
+                self._on_session(sid)
             row = {"seq": ev.seq, "event": ev.event, "fields": dict(ev.fields or {})}
             if not REG.append_event(self._repo, self._lane, row, max_bytes=self._max):
                 self.dropped += 1
@@ -139,7 +151,63 @@ def _release_if_transient(repo: Path, e: Any, lane: str, data: dict | None) -> N
     )
 
 
-def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event) -> None:
+def _item_open(repo: Path, item: str, agent: str) -> bool:
+    """The lane's item is a unit of work not done or abandoned, read from the log as it is NOW
+    (the run changed it): an exit 0 over such an item is not a success. A state that cannot be
+    read is unknown, not done, so it reads as open: the lane is then `unfinished` (check the
+    item), never `ok` on no evidence. An item the log does not hold, or a phase, is not open."""
+    if not item:
+        return False
+    try:
+        it = _load_fresh(repo, agent)[2].items.get(item)
+    except (OSError, ValueError):
+        return True
+    return it is not None and it.is_work and not it.terminal
+
+
+def _unfinished_signal(repo: Path, item: str, agent: str) -> tuple[str, ...]:
+    """``("unfinished",)`` when the lane's item is still open, so an exit 0 is not read as ok."""
+    return (EN.UNFINISHED_SIGNAL,) if _item_open(repo, item, agent) else ()
+
+
+def _questions(repo: Path, e: Any, lane: str) -> list[str]:
+    """The lane's questions about its item that no person has answered yet."""
+    _log, _cfg, st = _load(repo, "")
+    return Q.waiting_on(st, e.holder or lane, getattr(e, "item", ""), CLOCK.wall())
+
+
+def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) -> None:
+    """A lane that ended its turn asking the absent user to confirm is answered and resumed
+    (the ``spawn resume`` route), at most ``cap`` times; any refusal leaves it `unfinished`.
+    A lane whose question already waits for the operator is left parked: only they can answer."""
+    if (data or {}).get("class") == EN.UNFINISHED and (asked := _questions(repo, e, lane)):
+        REG.update(
+            repo,
+            lane,
+            detail=f"unfinished: waits for the operator's answer to {', '.join(asked)}; once "
+            f"answered: ddflow spawn resume {lane}",
+        )
+        return
+    if not RO.should_reoffer(data, events, resumes=e.resumes, cap=cap):
+        if (data or {}).get("class") == EN.UNFINISHED and RO.asks_confirmation(
+            RO.last_text(events)
+        ):
+            REG.update(  # budget spent: the pending ask stays visible, never a silent limbo
+                repo, lane,
+                detail=f"unfinished: it asked for confirmation ({RO.excerpt(RO.last_text(events))!r}); {e.resumes} re-offer(s) did not settle it: answer it with spawn resume {lane} --task <answer>",
+            )  # fmt: skip
+        return
+    got = spawn_run.resume(repo, lane, task=RO.ANSWER, agent=e.holder or lane)
+    if getattr(got, "exit", None) != O.OK:  # a refused resume must not hide the pending ask
+        why = (getattr(got, "reason", "") or "refused")[:200]
+        REG.update(
+            repo,
+            lane,
+            detail=f"unfinished: it asked for confirmation ({RO.excerpt(RO.last_text(events))!r}); the re-offer was refused ({why}): spawn resume {lane} --task <answer>",
+        )
+
+
+def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any = None) -> None:
     """Start the silence and wall bounds' thread: when one fires the lane is stopped with the
     `idle_timeout` signal and the sentence goes to the end record (only if that stop WON)."""
 
@@ -149,7 +217,10 @@ def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event) -> None:
 
     if wd.idle_s or wd.wall_s:
         threading.Thread(
-            target=WD.run, args=(wd, CLOCK.monotonic, fired, done), daemon=True
+            target=WD.run,
+            args=(wd, CLOCK.monotonic, fired, done),
+            kwargs={"busy": busy},
+            daemon=True,
         ).start()
 
 
@@ -204,6 +275,7 @@ def supervise(repo: Path, lane: str) -> int:
         template=t, item=e.item, agent=e.holder or lane, repo=repo, worktree=Path(e.worktree),
         home=Path(e.home), state=st, cat=modelreg.load(local_dir=repo / LOCAL),
         world=_world(repo, lane, st, templates, cfg), cfg=run_cfg, log=log,
+        session=e.session, resume_prompt=e.task,
     )  # fmt: skip
     r = LN.launch(req)
     if isinstance(r, LN.Refused):
@@ -253,22 +325,36 @@ def supervise(repo: Path, lane: str) -> int:
     if REG.stop_requested(repo, lane):  # a `spawn stop` asked while this process was starting
         stop("marker")
     wd = WD.Watchdog(cfg.lanes.run_idle_s, cfg.lanes.run_wall_s, CLOCK.monotonic())
-    tee = Tee(driver, repo, lane, cfg.spawn.event_log_bytes, lambda: wd.touch(CLOCK.monotonic()))
+    tee = Tee(
+        driver,
+        repo,
+        lane,
+        cfg.spawn.event_log_bytes,
+        lambda: wd.touch(CLOCK.monotonic()),
+        lambda sid: record_session(repo, lane, t.harness, sid, agent=e.holder or lane),
+    )
     done = threading.Event()
-    _start_watchdog(wd, stop, done)
+    _start_watchdog(wd, stop, done, WD.item_busy(repo, e.item, CLOCK.wall))
     escalate = _drain(tee, handle, driver, cfg, t, log, e, signals, done)
     if escalate is not None:
         escalate.cancel()
     status = _wait_exit(driver, handle, cfg.lanes.stop_grace_s)
-    data = r.end_record(
-        log.append,
-        cfg,
-        lane=lane,
-        item=e.item,
-        events=tee.seen,
-        signals=tuple(dict.fromkeys(signals)),
-        detail=details[0] if details else "",
-    )
+    end_failed = ""
+    try:
+        data = r.end_record(
+            log.append,
+            cfg,
+            lane=lane,
+            item=e.item,
+            events=tee.seen,
+            signals=tuple(
+                dict.fromkeys([*signals, *_unfinished_signal(repo, e.item, e.holder or lane)])
+            ),
+            detail=details[0] if details else "",
+        )
+    except TimeoutError as exc:  # the log lock stayed busy through every retry (B9026090c5d)
+        data, end_failed = None, f"end record not written: {exc}"[:300]
+        sys.stderr.write(f"spawn: {end_failed}; `ddflow spawn stop {lane}` settles it\n")
     _release_if_transient(repo, e, lane, data)
     driver.stop(handle)  # reaps and removes the private files
     ext = PR.resolve(t.harness, repo)
@@ -276,10 +362,15 @@ def supervise(repo: Path, lane: str) -> int:
         ext.cleanup(Path(e.home))
     r.release()
     REG.clear_stop(repo, lane)
+    if end_failed:  # stays unsettled on purpose: `spawn stop` settles it from the stream
+        REG.update(repo, lane, detail=end_failed)
+        return O.FAIL
     REG.update(
         repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(),
-        detail=f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept",
+        detail=end_failed
+        or f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept",
     )  # fmt: skip
+    _reoffer(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
     return O.OK
 
 

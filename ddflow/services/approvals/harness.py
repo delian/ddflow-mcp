@@ -21,7 +21,6 @@ import json
 import os
 import re
 import stat
-from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -30,12 +29,27 @@ from ...config import Config
 from ...config_sections._layers import LAYERS, layer_path, read_toml
 from ...core import clock
 from ...core.model import fold
-from ...infra.docindex import read_only_rows
 from .. import configwrite as CW
 from .. import harnessreg
 from ..actors import resolve_actor
 from ..ask import engine as E
 from . import policy as PO
+from . import question as Q
+from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importing these from `harness`
+    KILO_TOOL,
+    OPERATOR_HOME_ENV,
+    Attested,
+    _kilo_answer,
+    _kilo_question_parts,
+    _kilo_question_parts_cached,
+    _reply_owner,
+    _root_depth,
+    _stat_key,
+    _transcript_owner,
+    _under,
+    expand_roots,
+    scan_kilo,
+)
 
 TOOL = "AskUserQuestion"
 CODEX_WORK_QUESTION = "request_user_input_async"
@@ -58,8 +72,7 @@ _TRUE = ("1", "true", "yes", "on")
 #: fact from the operator's machine; sessions/memory also live under `~/.local/share/kilo/`).
 #: A surfaced AskUserQuestion is a `part` row whose `data.tool` is `question` and whose answer
 #: is the person's selected option in `state.metadata.answers` -- the harness-written record.
-KILO_DB = Path("~/.local/share/kilo/kilo.db").expanduser()
-KILO_TOOL = "question"
+KILO_DB = Path("~/.local/share/kilo/kilo.db")  # `~` is the operator's home: `expand_root`
 
 
 def _forbidden(cfg: Config) -> bool:
@@ -108,14 +121,6 @@ def typed_t3(row: dict[str, Any], cfg: Config, level: int) -> bool:
         and str(row.get("proof", "")).startswith(TYPED_PROOF)
         and chat_t3(cfg)
     )
-
-
-@dataclass(frozen=True)
-class Attested:
-    tool_use_id: str
-    answer: str
-    at: str
-    file: str
 
 
 def labels(ask_id: str) -> tuple[str, str]:
@@ -176,32 +181,18 @@ def _outcome(answer: str, ask_id: str) -> str | None:
 
 
 def _surfaced_question(row: dict[str, Any]) -> str:
-    """The exact question text the payload puts in the tool input. An approval's stored text
-    already carries its id; a question's does not, so it is embedded here -- the transcript
-    scanners filter on the ask id, and a question whose surface omits it is never found."""
-    if row["type"] == E.QUESTION:
-        return f"{row['text']} [{row['id']}]"
-    return row["text"]
+    """The exact question text the payload puts in the tool input; `question.surfaced` embeds the
+    id a stored approval text already carries."""
+    return Q.surfaced(row) if row["type"] == E.QUESTION else row["text"]
 
 
 def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str, Any]:
     """The AskUserQuestion input the agent must send, unaltered. An approval offers
     approve/deny (a generic request also the standing-window choice); a question offers its
-    preset options (one is the answer) when it has them, else a free-text answer for exactly
-    its text (no `options` key: the person types the answer)."""
+    preset options (one is the answer) when it has them, else the two stand-ins of `NO_CHOICES`,
+    because the tool refuses a question with fewer than two: the person types the answer."""
     if row["type"] == E.QUESTION:
-        q: dict[str, Any] = {
-            "question": _surfaced_question(row),
-            "header": "Question",
-            "multiSelect": False,
-        }
-        opts = row.get("options") or []
-        if opts:
-            q["options"] = [
-                {"label": str(o), "description": "answer the question with this option"}
-                for o in opts
-            ]
-        return {"questions": [q]}
+        return Q.payload(row)
     yes, no = labels(row["id"])
     options = [
         {"label": yes, "description": "approve exactly this command, once"},
@@ -239,14 +230,14 @@ def _dirs(cfg: Config) -> list[Path]:
     out: list[Path] = []
     seen: set[Path] = set()
     for d in roots:
-        p = Path(d).expanduser()
-        try:
-            p = p.resolve()  # collapse a symlink alias: the same dir scanned once
-        except (OSError, RuntimeError):
-            p = p.absolute()  # an untraversable component or symlink loop: keep the spelling
-        if p not in seen:
-            seen.add(p)
-            out.append(p)
+        for place in expand_roots(d):
+            try:
+                p = place.resolve()  # collapse a symlink alias: the same dir scanned once
+            except (OSError, RuntimeError):
+                p = place.absolute()  # an untraversable component or symlink loop: keep it
+            if p not in seen:
+                seen.add(p)
+                out.append(p)
     return out
 
 
@@ -273,7 +264,7 @@ def _kilo_dbs(cfg: Config) -> list[Path]:
     SQLite database file (the configurable path) plus Kilo's default store when it exists."""
     dbs: list[Path] = []
     seen: set[Path] = set()
-    for base in [*_dirs(cfg), KILO_DB]:
+    for base in [*_dirs(cfg), *expand_roots(KILO_DB)]:
         if base in seen:
             continue
         seen.add(base)
@@ -286,14 +277,6 @@ def _text(answer: Any) -> str:
     if isinstance(answer, str):
         return answer
     return answer[0] if isinstance(answer, list) and len(answer) == 1 else ""
-
-
-def _stat_key(path: str) -> tuple[int, int]:
-    try:
-        st = Path(path).stat()
-    except OSError:
-        return (-1, -1)  # missing/unreadable: one stable key, so a failed read is not re-fired
-    return (st.st_mtime_ns, st.st_size)
 
 
 def _lines(path: str) -> tuple[str, ...]:
@@ -540,68 +523,6 @@ def scan_typed(path: Path, ask: dict[str, Any], min_chars: int) -> list[Attested
     return found
 
 
-def _kilo_answer(state: Any, question: str) -> str:
-    """The answer text a completed Kilo `question` part holds for exactly ``question``, or ""."""
-    if not isinstance(state, dict) or state.get("status") != "completed":
-        return ""
-    _input = state.get("input")
-    _meta = state.get("metadata")
-    if not isinstance(_input, dict) or not isinstance(_meta, dict):
-        return ""  # a ``question`` part whose input/metadata is not a dict holds no answer
-    questions = _input.get("questions")
-    answers = _meta.get("answers")
-    if not isinstance(questions, list) or not isinstance(answers, list):
-        return ""
-    for i, q in enumerate(questions):
-        if isinstance(q, dict) and q.get("question") == question:
-            ans = answers[i] if i < len(answers) else None
-            return ans[0] if isinstance(ans, list) and len(ans) == 1 else ""
-    return ""
-
-
-def _kilo_question_parts(path: str) -> tuple[tuple[Any, ...], ...]:
-    """Every `question` tool part in one Kilo transcript store, cached by the file's stat (bug
-    Bdb4ef97bd5): the query used to run once per consumed ask, so listing N overrides
-    re-scanned the whole store N times. The per-ask ``since`` and ``marker`` filters move to
-    `scan_kilo`, so one read serves every ask. No rows when this is not a readable Kilo store
-    (wrong schema, locked, missing)."""
-    return _kilo_question_parts_cached(path, *_stat_key(path))
-
-
-@cache
-def _kilo_question_parts_cached(path: str, mtime_ns: int, size: int) -> tuple[tuple[Any, ...], ...]:
-    rows = read_only_rows(
-        Path(path),
-        "SELECT id, time_created, data FROM part "
-        "WHERE json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.tool') = ? "
-        "ORDER BY time_created ASC",
-        (KILO_TOOL,),
-    )
-    return tuple(tuple(r) for r in rows)
-
-
-def scan_kilo(path: Path, question: str, marker: str, since: float) -> list[Attested]:
-    """The accepted answer to exactly ``question`` in one Kilo transcript store (``marker`` is
-    the ask id: every question part about it contains it). Only the harness-written `question`
-    tool part counts -- its `state.metadata.answers` holds the option the person picked; text
-    the agent wrote is not such a part, and a T3 act never counts (its filter wants a typed
-    answer, which this is not)."""
-    found: list[Attested] = []
-    for pid, created, raw in _kilo_question_parts(str(path)):
-        if raw is None or not isinstance(created, (int, float)) or isinstance(created, bool):
-            continue  # a NULL/malformed time_created/data the SQL filter once dropped: skip, never compare
-        if created < since * 1000 or marker not in raw:
-            continue
-        try:
-            data = json.loads(raw)
-        except ValueError:
-            continue
-        ans = _kilo_answer(data.get("state"), question)
-        if ans:
-            found.append(Attested(f"kilo:{pid}", ans, clock.iso_at(created / 1000), str(path)))
-    return found
-
-
 def find_all(cfg: Config, row: dict[str, Any]) -> list[Attested]:
     """Every accepted answer to this request's question, from transcripts touched since the
     request was filed (oldest first, both channels: an answer read after it was asked cannot
@@ -624,49 +545,6 @@ def find(cfg: Config, row: dict[str, Any], *, typed_only: bool = False) -> Attes
     if typed_only:
         hits = [h for h in hits if h.tool_use_id.startswith(TYPED_PROOF)]
     return hits[-1] if hits else None
-
-
-def _root_depth(source: str, roots: Any) -> int:
-    """How deep the deepest of ``roots`` holding the file ``source`` is (0: none holds it).
-    One unresolvable root is skipped, never the rest."""
-    best = 0
-    for r in roots:
-        try:
-            root = Path(r).expanduser().resolve()
-            if Path(source).expanduser().resolve().is_relative_to(root):
-                best = max(best, len(root.parts) + 1)
-        except (OSError, ValueError, RuntimeError, KeyError):
-            continue
-    return best
-
-
-def _under(source: str, roots: Any) -> bool:
-    """Whether the file ``source`` lies below one of ``roots`` (symlinks resolved)."""
-    return _root_depth(source, roots) > 0
-
-
-def _transcript_owner(source: str) -> Any:
-    """The descriptor whose `[transcripts].root` most specifically holds ``source`` (a fact
-    read from the descriptors, never a name written here), or None."""
-    held = [
-        (_root_depth(source, h.transcripts.root), h) for h in harnessreg.load() if h.transcripts
-    ]
-    held = [x for x in held if x[0]]
-    return max(held, key=lambda x: x[0])[1] if held else None
-
-
-def _reply_owner(source: str, namespace: str, exact: bool, cfg: Config | None) -> Any:
-    """The descriptor a reply proof is checked against, or None. An exact (legacy) proof names
-    no harness, so the one whose root holds ``source`` is used (any transcript harness when
-    only a configured dir does); a namespaced one names its harness, which must not be
-    another's: a descriptor root holding the file for a different harness refuses it."""
-    holder = _transcript_owner(source)
-    if exact:
-        if holder is None and cfg is not None and _under(source, cfg.approvals.transcript_dirs):
-            return next((h for h in harnessreg.load() if h.transcripts), None)
-        return holder
-    named = next((h for h in harnessreg.load() if h.id == namespace and h.transcripts), None)
-    return None if holder is not None and named and holder.id != named.id else named
 
 
 def _proves(hit: Attested, proof: Any, cfg: Config | None = None) -> bool:
@@ -743,6 +621,11 @@ def attest(
             f"no answer to {ask_id} in the transcripts under {', '.join(cfg.approvals.transcript_dirs)}"
             f": put `ddflow approvals ask {ask_id}` to the person with AskUserQuestion first"
         )
+    if Q.not_an_answer(row, hit.answer):
+        return False, WAITING + (
+            f"the person picked {hit.answer!r}, which answers nothing: {ask_id} stays open; put "
+            f"`ddflow approvals ask {ask_id}` to them again when they are ready to type it"
+        )
     if row["type"] == E.QUESTION:
         if row.get("options"):
             outcome = hit.answer  # a multiple-choice question: the selected option IS the outcome
@@ -792,7 +675,8 @@ def attest(
                 tail = f" (approved, but the standing window could not be enabled: {res.error})"
             else:
                 tail = f"; enabled the standing window for {WINDOW_CHOICE_HOURS}h (generic policy rules on)"
-    return True, f"{ask_id} {outcome} by the person who answered in {hit.file} ({hit.at}){tail}"
+    said = E.ANSWERED_WORD if row["type"] == E.QUESTION else outcome  # an option is lane text
+    return True, f"{ask_id} {said} by the person who answered in {hit.file} ({hit.at}){tail}"
 
 
 def attest_pending(

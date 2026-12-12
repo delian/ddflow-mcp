@@ -23,6 +23,11 @@ def _exit_code(v: object) -> str:
     return "" if ok else "must be a whole number from 0 to 255"
 
 
+def _positive(v: object) -> str:
+    ok = isinstance(v, int) and not isinstance(v, bool) and v >= 1
+    return "" if ok else "a whole number of one or more"
+
+
 @declare("lanes")
 @dataclass
 class LanesConfig:
@@ -79,6 +84,16 @@ class LanesConfig:
         True,
         doc="Whether a lane supervisor writes one `lane.ended` event when a launched lane's run ends: its class (ok, launch_failed, auth, quota_limit, model_unavailable, crash, idle_timeout, lease_lost, budget_stopped, permission_stall, operator_stopped, no_result, refused, unchecked), exit meaning, limit and reset text, session id, token and cost totals (null when the lane reported none, never 0) and the event counters. `ddflow lanes` then shows the class instead of 'reason unknown' and `ddflow lanes advise` maps it to the move. When off, no end record is written and a stopped lane reads as before.",
         check=lambda v: "" if isinstance(v, bool) else "must be true or false",
+    )
+    end_append_attempts: int = knob(
+        5,
+        doc="Most tries of the one `lane.ended` append when the event-log lock is busy (each try already waits the lock's own bound); the pause between tries doubles from `end_append_backoff_s`. When every try times out the supervisor leaves the lane unsettled and `ddflow spawn stop <lane>` settles it from its kept stream. 1 means no retry.",
+        check=_positive,
+    )
+    end_append_backoff_s: int = knob(
+        1,
+        doc="Seconds of the first pause between tries of the `lane.ended` append (see `end_append_attempts`); it doubles per try. 0 retries at once.",
+        check=_whole,
     )
     transient_exit_code: int = knob(
         75,
@@ -163,6 +178,45 @@ class LanesConfig:
         factory=lambda: ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"],
         doc="Environment variable NAMES a launched lane inherits from the launching process, besides its own private home and the key names its launch spec lists. Everything else is dropped, so the operator's credentials and settings do not reach the lane.",
     )
+    http_url: str = knob(
+        "",
+        doc="Address of the agent server the `http-session` lane backend steers (a `serve` command that exposes sessions over HTTP), e.g. `http://127.0.0.1:<port>`. Empty (the default): the backend answers unavailable, never a guessed address. A non-loopback address is refused unless `http_allow_remote` is true. Not verified against a running server on this host.",
+        operator_only=True,
+    )
+    http_user: str = knob(
+        "",
+        doc="User name of the server's basic authentication. Used only when the variable named by `http_password_env` holds a password.",
+    )
+    http_password_env: str = knob(
+        "DDFLOW_LANE_HTTP_PASSWORD",
+        doc="NAME of the environment variable holding the server's basic-auth password (never the password itself). Empty or unset: no Authorization header is sent. The password is never written to an outcome or the log. Operator-only: an agent cannot point it at another secret.",
+        operator_only=True,
+    )
+    http_allow_remote: bool = knob(
+        False,
+        doc="Whether the `http-session` backend may talk to a server at a non-loopback address (localhost, 127.0.0.0/8, ::1), a private LAN address included. Off: such an address is refused (nothing leaves the machine without consent).",
+        operator_only=True,
+        check=lambda v: "" if isinstance(v, bool) else "must be true or false",
+    )
+    http_timeout_s: int = knob(
+        10,
+        doc="Seconds one request to the agent server may take, and how long the event stream is read for `logs` before it ends with no events.",
+        check=_positive,
+    )
+    http_events_max_bytes: int = knob(
+        65536,
+        doc="Most bytes of the server's event stream `logs` reads in one call.",
+        check=_positive,
+    )
+    http_max_children: int = knob(
+        32,
+        doc="Most child sessions of a lane's session `stop` and `unblock` will walk and abort (breadth first); the result says when the list was cut.",
+        check=_positive,
+    )
+    http_routes: list[str] = knob(
+        factory=list,
+        doc="Overrides of the session routes the `http-session` backend calls, each `name=METHOD /path` with `{id}` for the session (names: prompt, abort, status, children, messages, events). Empty: the defaults.",
+    )
     stream_rules_dir: str = knob(
         ".ddflow/streams.d",
         doc="Project directory (relative to the repository root) holding one `<harness>.toml` of `[[rule]]` stream rules per harness that a descriptor-driven lane launch starts (E5 rules: a `when` test, an `emit` event and `fields`). A harness with no file there launches with no stream events (no usage, no tool events, conformance level 1 cannot see `started`) and the launch says so; a harness that registers its own prepare carries its own rules and ignores it.",
@@ -180,6 +234,37 @@ class LanesConfig:
             if isinstance(v, int) and not isinstance(v, bool) and v >= 1
             else "a whole number of one or more"
         ),
+    )
+    external_consumers: dict[str, int] = knob(
+        factory=dict,
+        doc="Consumers of an endpoint that ddflow did not start, per route: a table `[lanes.external_consumers]` of `<route> = <count>` (a person's own agent session on the same endpoint, key or quota). They count against the route's slots like a lane, so a launch waits or is refused naming them instead of overrunning the endpoint. Empty: none declared (a user-run session is invisible to the slot files unless declared here). `docs/ddflow/coresident-agents.md` has the envelope.",
+        check=lambda v: (
+            ""
+            if isinstance(v, dict)
+            and all(
+                isinstance(k, str) and isinstance(n, int) and not isinstance(n, bool) and n >= 0
+                for k, n in v.items()
+            )
+            else "a table of route = whole number (0 or more)"
+        ),
+    )
+    show_external: bool = knob(
+        True,
+        doc="List user-run agent sessions of known harnesses (found by a process scan of the same user, `[detect] process_names` of the descriptors) as read-only EXTERNAL rows in `ddflow lanes`, with the item of the live lease whose worktree holds their directory, so a control session does not start a duplicate on it. ddflow never controls, signals or reads the session's files. `docs/ddflow/coresident-agents.md`.",
+    )
+    external_runners: list[str] = knob(
+        factory=lambda: ["node", "bun", "deno", "python*"],
+        doc="Interpreter names (glob patterns) whose first script argument names the program for the EXTERNAL scan: an agent started as `node /path/<agent>` is recognised by `<agent>`. Add the launcher of an agent installed some other way.",
+        check=lambda v: (
+            ""
+            if isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+            else "a list of names"
+        ),
+    )
+    external_max_rows: int = knob(
+        20,
+        doc="Most external sessions `ddflow lanes` lists (the scan stops there).",
+        check=_whole,
     )
     slot_wait_s: int = knob(
         600,
@@ -237,6 +322,11 @@ class LanesConfig:
     chain_exclude_globs: list[str] = knob(
         factory=list,
         doc="Globs that never join two items into one lane chain, besides `[lease] shared_globs`: files nearly every item touches (a changelog, a hub module) that would otherwise chain the whole queue into one lane. Empty by default.",
+    )
+    foreign_ids_max: int = knob(
+        16,
+        doc="Most foreign ids (a control plane's agent id, a harness session id, a terminal handle, a tmux target) kept and shown per lane, the newest; a later record of the same backend and kind replaces the earlier. 0 keeps every one.",
+        check=_whole,
     )
     chain_max_rows: int = knob(
         20,

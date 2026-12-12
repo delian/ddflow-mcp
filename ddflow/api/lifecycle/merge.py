@@ -12,7 +12,7 @@ from ...adapters.proc import current_pid
 from ...core import flow as F
 from ...core import outcome as O
 from ...infra import worktree as W
-from ...services import ci as CI
+from ...services import ci as CI  # noqa: F401  (tests patch M.CI)
 from ...services import eventcommit as EC
 from ...services import flow as FS
 from ...services import gates as G
@@ -27,6 +27,7 @@ from ...services.cleanup import (  # noqa: F401  (re-exported)
     dispose_tree,
     record_item_removed,
 )
+from ...services.gates import deferred_outcome as DO
 from ...services.gates import measured as GM
 from .._base import _load
 from ..ci import check_after_merge
@@ -46,10 +47,17 @@ from .merge_landing import (
     _say_awaiting,
     _say_pins,
     _scope_fields,
+    _stale_gate_refusal,
     _stranded_or_refusal,
     _when,
 )
 from .merge_mainred import _main_red_gate, _proof_gate, _target_moved, _with_main_bug
+from .merge_notes import (  # noqa: F401  (re-exported: callers and tests read them here)
+    _ci_notice,
+    _landed_anyway,
+    _record_red_proof_deferral,
+    _red_proof_deferred,
+)
 from .merge_records import (
     _record_forced,
     _record_moves,
@@ -63,6 +71,7 @@ from .merge_target import (  # noqa: F401  (the names this module's callers and 
     _outside_globs,
     _what_to_land,
 )
+from .merge_tree_guards import _before_landing
 
 
 def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, agent: str):
@@ -138,12 +147,28 @@ def _land(repo, cfg, wt, item: str, proof, message: str):
     return W.merge(repo, cfg, landing, message=message, base_sha=target_sha), None
 
 
-def _source(repo, cfg, st, it, target: str, branch: str, called_from, say):
+def _source(
+    repo,
+    cfg,
+    st,
+    it,
+    target: str,
+    branch: str,
+    called_from,
+    say,
+    rechecked: bool = False,
+    agent: str = "",
+):
     """What to land (`_what_to_land`), or why not -- a red working branch first, before
     any git action (DX-main-red-state: `hold` and a target that does not resolve)."""
-    if (held_back := _main_red_gate(repo, cfg, st, it.id, target, say)) is not None:
+    if (held_back := _main_red_gate(repo, cfg, st, it.id, target, say, agent)) is not None:
         return held_back
-    return _what_to_land(repo, cfg, st, it, target, branch, called_from)
+    found = _what_to_land(repo, cfg, st, it, target, branch, called_from)
+    if isinstance(found, O.Outcome):
+        return found
+    # Bd6e420f545: against the branch that WILL land, named or inferred
+    stale = _stale_gate_refusal(repo, cfg, st, it.id, found[0])
+    return found if stale is None or rechecked else stale
 
 
 def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may override, plus where it stands
@@ -162,6 +187,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     force: bool = False,
     approval: str = "",
     on_progress=None,
+    rechecked: bool = False,
 ) -> O.Outcome:
     """Land an item's branch. The most consequential action in the package.
 
@@ -176,6 +202,9 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     ``shell_cwd``, the CLI process's own directory): deleting a shell's working
     directory makes its next `pwd` fail, and a harness that runs one after every
     command reported the landed merge as a failure (B1172da8c35).
+
+    ``rechecked``: the caller (the merge queue's integrator) re-ran the checks on the final
+    head itself, so `[merge].stale_gate_evidence` is not applied (Bd6e420f545).
 
     With `[flow].integration = "pr"` landing is a person's decision, so this opens (or
     updates) the request instead and parks the item in REVIEW; `pr sync` finishes it.
@@ -234,7 +263,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         )
     target = FS.target(repo, cfg, it, st)
     borrowed = not it.worktree  # claimed --no-worktree: land the branch it was worked on
-    source = _source(repo, cfg, st, it, target, branch, called_from, on_progress)
+    source = _source(repo, cfg, st, it, target, branch, called_from, on_progress, rechecked, agent)
     if isinstance(source, O.Outcome):
         return source
     wt, dirty, outside = source
@@ -285,7 +314,9 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     refreshed, branch_head = _refreshed_and_head(repo, cfg, wt, borrowed)
     # The commit above is the one that lands, so `promiscuous` runs it (and not whatever the
     # branch holds by the time the run ends) before any git action on the target.
-    proof, unproved = _proof_gate(repo, cfg, log, st, it, item, wt.base, branch_head, on_progress)
+    proof, unproved = _before_landing(
+        repo, cfg, log, st, it, item, wt.base, branch_head, on_progress
+    )
     if unproved is not None:
         return unproved
     # The primary keeps its event shards uncommitted between doors; a branch that also
@@ -300,7 +331,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     # also moves the base by landing the event shards (B6b7e47955e); the range a caller saw
     # must not skip that commit and start from a base the caller never held (Be40e9c84d5).
     merge_since = W.rev(repo, wt.base)
-    _commit_shards_before_merge(log, cfg, item)
+    _commit_shards_before_merge(log, cfg, item, wt.branch, wt.base)
     # Capture the pre-merge base AFTER the shard commit above, when one was made: that
     # commit moves the base (it lands the event shards on the primary), so a landing check
     # against a rev read before it would misread a refused git merge the shard commit caused
@@ -420,6 +451,11 @@ def _back_merge_target(
             message=f"back-merge {item} into {extra}",
         )
         return br.ok, extra if br.ok else f"{extra}: {br.err or br.out}"
+    if extra_proof.result == "deferred":  # only the primary landing records and schedules one
+        return False, (
+            f"{extra}: its whole suite would be left to the scheduled run, which a back-merge "
+            "records nothing for; merge it by hand once its branch is green"
+        )
     target_sha = W.rev(repo, extra)
     if (moved := _target_moved(repo, item, extra, extra_proof, target_sha)) is not None:
         return False, f"{extra}: {moved.reason}"
@@ -490,6 +526,7 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         reason=landed_note,
         evidence={"sha": sha, "branch_head": branch_head, "branch": wt.branch},
     )
+    _record_red_proof_deferral(log, cfg, repo, it, proof, sha=sha, say=say)
     removed_tree, kept_reason = _dispose_tree(
         repo, cfg, log, it, wt, borrowed=borrowed, keep=keep, callers=callers
     )
@@ -508,7 +545,16 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         f"post-merge check finished ({ci_after.get('status', 'nothing to check')}); committing the event log"
     )
     _say_pins(repo, cfg, say)
-    DR.tick_after_merge(repo, cfg, item, sha, CLOCK.wall(), say)  # the scheduled whole-suite run
+    DR.tick_after_merge(
+        repo,
+        cfg,
+        item,
+        sha,
+        CLOCK.wall(),
+        say,
+        # a ci partial awaiting the run, or a red-main proof that left the whole suite to it
+        awaiting=DO.awaits_deferred_run(it) or getattr(proof, "result", "") == "deferred",
+    )  # the scheduled whole-suite run
     # Last: the after-merge check may record a result of its own.
     _schedule_tick(repo, via="merge", agent=agent)  # lazy, never raises; its events ride the commit
     committed = EC.commit_at(log, cfg, "merge", f"merge {item}")
@@ -536,45 +582,4 @@ def _finish_merge(  # noqa: PLR0913 -- the landing already cost each of these; t
         **_when(refreshed, export_refresh=refreshed),
         **({"red_proof": proof.evidence()} if proof else {}),
         **committed,
-    )
-
-
-def _ci_notice(repo: Path, cfg) -> str:
-    """The line said before the post-merge check starts: what runs and which knobs bound it."""
-    try:
-        command, why = CI.main_command(repo, cfg)
-        notice = (
-            f"post-merge check starting: [ci].on_merge={cfg.ci.on_merge}, at most "
-            f"{cfg.ci.timeout_s}s ([ci].timeout_s); a timeout is recorded unavailable, never "
-            f"as a failure"
-        )
-    except Exception:  # a line of progress never stops a merge that has landed
-        return "post-merge check starting"
-    if not command:
-        return f"post-merge check: nothing to run ({why or 'no CI command in this project'})"
-    return notice
-
-
-def _landed_anyway(repo: Path, wt: W.Worktree, landed_before: str, branch_head: str, r) -> str:
-    """A note when git reported failure but the merge commit is on the base; else "".
-
-    git can be killed at its timeout AFTER it committed: the post-merge hook, which runs
-    inside `git merge`, takes minutes under load. Reporting that as a refusal left the
-    merge gate failed for a branch the base already held, and the next `merge` said "no
-    commits ahead" (B04bab3d1b3). The base having moved to a head that contains the branch
-    is what happened, whatever git's exit status said.
-    """
-    if not r.attempted:
-        return ""
-    now = W.rev(repo, wt.base)
-    # The head this run tried to land, not the branch ref: an item's tree can be ahead of it.
-    contained = (
-        bool(branch_head) and W.git(repo, "merge-base", "--is-ancestor", branch_head, wt.base).ok
-    )
-    if not now or now == landed_before or not contained:
-        return ""
-    how = "timed out" if r.timed_out else f"exited {r.code}"
-    return (
-        f"git {how} after the merge commit landed on {wt.base} ({now[:12]}): recorded as "
-        f"merged, from what the base holds ({(r.err or r.out or '')[:200]!r})"
     )

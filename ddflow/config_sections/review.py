@@ -26,6 +26,19 @@ class ReviewConfig:
         2,
         doc='How many cross-family review rounds one gate (rubber_duck, critic) may have on one item, full and delta alike (default 2; 0 = unlimited; decision D-gate-economy 2 -- a delta after the cap was the way around it). The cap counts the gate\'s recorded rounds from the one fold every view uses (`gate status`, `review show` and `review triage` all report it) -- always the full and delta rounds that reached a reviewer. Later rounds each find fewer defects than the one before, so after the cap the way forward is `ddflow review triage` (refute each remaining finding with the run that shows it false, or confirm it with the test that now passes; always allowed), then recording the gate on that triage or asking the operator. A re-review of named chunks (--chunk) repeats part of a recorded round and is not counted. `--force --reason "..."` runs one more round and records why. Change it for the project (`ddflow config --set review.max_rounds 3`), for this machine (add --local), per run (DDFLOW_REVIEW_MAX_ROUNDS), or over MCP with `ddflow_configure` (the operator is told when an agent does).',
     )
+    partial_min_share: float = knob(
+        0.5,
+        doc="The share of a round's chunks a PARTIAL review must have reviewed to charge a round of [review].max_rounds (default 0.5; 0 = every partial round is charged, as before). A round whose reviewers spent their tokens reasoning (TRUNCATED), ran out of quota or were killed reviewed little or nothing yet used a round of the budget (bug B-review-rounds-wasted-on-truncated-output); below this share the round is recorded as partial with `round_uncharged` and each lost chunk's reason, and charges nothing, for at most [review].max_rounds such rounds per gate (so a reviewer that is always cut short cannot loop without the budget moving). A round that reviewed no chunk is unavailable and never charged. The gate stays partial, never passed. Change it for the project (`ddflow config --set review.partial_min_share 0.75`), for this machine (add --local), per run (DDFLOW_REVIEW_PARTIAL_MIN_SHARE), or over MCP with `ddflow_configure`.",
+        check=lambda v: (
+            ""
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1
+            else "must be a number from 0 to 1"
+        ),
+    )
+    retry_unreviewed: bool = knob(
+        True,
+        doc="Whether the chunks one reviewer could not review (truncated, off contract, quota, timeout) are retried ONCE on another reviewer of the gate's chain before the round ends (default true). Only the files of the lost chunks are sent; the retry's findings join the round in the first reviewer's chunk numbering, and the record's `chunk_retry` names the reviewer, why each chunk was lost the first time and which it recovered. false = the round ends partial as soon as the first reviewer answers. Change it for the project (`ddflow config --set review.retry_unreviewed false`), for this machine (add --local), per run (DDFLOW_REVIEW_RETRY_UNREVIEWED), or over MCP with `ddflow_configure`.",
+    )
     settle_all_refuted: bool = knob(
         True,
         doc="Whether the `ddflow review triage` that gives the LAST open finding of a failed review round its verdict, when every finding of the round was refuted, records the gate passed on refutation (flagged, with each refutation's probe as evidence) at once, instead of leaving it failed until the round budget is spent -- which sent agents to re-record the gate passed by hand. A round with a confirmed finding is never settled by triage alone. false = the gate stays failed until the budget settles it.",
@@ -88,6 +101,20 @@ class ReviewConfig:
     split_rounds: int = knob(
         2,
         doc="How many times a review chunk that never came back -- out of tokens (`TRUNCATED`) or out of time (`DID NOT CONVERGE`, a request cut at the reviewer's `timeout_s`) on every copy -- is split in halves and sent again (default 2; 1 = once, and a value below 1 is read as 1; each half that is lost again is halved in the next round; all inside the reviewer's `total_budget_s`). A chunk some halves of which still never came back is recorded as unreviewed with how many parts were, and the findings of the parts that were are kept (bug B587e607ad9: a ~4.5k-char chunk got no answer in 1800 s twice).",
+    )
+    retry_min_answered: float = knob(
+        0.5,
+        doc="The share of the chunks one reviewer was sent that it must have answered on its first pass for its chunks lost to size (TRUNCATED, DID NOT CONVERGE) to be halved and retried (default 0.5; 0 = always retry). Below it the reviewer has shown it cannot answer: it is dropped for the round, its lost chunks stay NOT reviewed with why, and the round moves on to the next reviewer. Measured on this project's logs over a week: a reviewer that answered under half its chunks recovered 6-34% of them on the retry, for 20+ hours, one that answered most recovered 96% (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09). A review of a single chunk is exempt: its chunk is still halved and retried when it splits. Change it for the project (`ddflow config --set review.retry_min_answered 0.25`), for this machine (add --local), per run (DDFLOW_REVIEW_RETRY_MIN_ANSWERED), or over MCP with `ddflow_configure`.",
+        check=lambda v: (
+            ""
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1
+            else "must be a number from 0 to 1"
+        ),
+    )
+    enough_reviews: int = knob(
+        1,
+        doc="How many reviewers from outside the author's family must have reviewed EVERY chunk before a gate's round stops calling its remaining reviewers (default 1, what `complete` requires; 0 = every reviewer of the gate runs, as before). A reviewer that answered only part of the diff, could not answer, or is of the author's own family does not count, and nothing counts when the author's family is unknown. The reviewers not called are named in the output and in the record's `round_stopped`. A week of this project's logs spent 240 of 264 reviewer-hours on reviewers called after such a review was already in. Change it for the project (`ddflow config --set review.enough_reviews 2`), for this machine (add --local), per run (DDFLOW_REVIEW_ENOUGH_REVIEWS), or over MCP with `ddflow_configure`.",
+        check=int_at_least(0),
     )
     degraded_cooldown_s: int = knob(
         3600,

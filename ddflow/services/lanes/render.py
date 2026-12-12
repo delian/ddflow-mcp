@@ -30,6 +30,12 @@ def _state(ln: Lane) -> str:
         return f"stopped ({ln.end_class})"
     if ln.end_class and ln.state == S.STOPPED_ENDED:
         return f"stopped ({ln.end_class}, item unfinished)"
+    if ln.exit_report and ln.state == S.STOPPED_UNKNOWN:
+        return (
+            "stopped (exit reported)"
+            if ln.exit_report.startswith("exit report: ")
+            else "stopped (exit derived)"
+        )
     return ln.state
 
 
@@ -48,6 +54,14 @@ def _row(ln: Lane, now: float) -> tuple[str, ...]:
     )
 
 
+def _foreign_line(ln: Lane) -> list[str]:
+    """The lane's foreign ids on one line (CP-foreign-ids), or nothing. Each label is already safe
+    (tokens and a `safe` value), so the join is not cut at the one-value cap."""
+    if not ln.foreign_ids:
+        return []
+    return [f"  {safe(ln.name)}: foreign {', '.join(f.label() for f in ln.foreign_ids)}"]
+
+
 def render_ledger(lanes: Sequence[Lane], now: float, footer: str = "") -> str:
     """One line per lane: name, harness, model, item, step, last heartbeat, state, how long.
 
@@ -63,11 +77,14 @@ def render_ledger(lanes: Sequence[Lane], now: float, footer: str = "") -> str:
                 lines.append(f"  {safe(ln.name)}: {safe(ln.remedy)}")
             elif ln.detail:
                 lines.append(f"  {safe(ln.name)}: {safe(ln.detail)}")
+            if ln.exit_report:
+                lines.append(f"  {safe(ln.name)}: {ln.exit_report}")
         elif ln.detail and ln.state != "working":
             lines.append(f"  {safe(ln.name)}: {safe(ln.detail)}")
         if ln.claim:
             lines.append(f"  {safe(ln.name)}: {safe(ln.claim)}")
         lines += [f"  {safe(ln.name)}: {safe(w)}" for w in ln.waits]
+        lines += _foreign_line(ln)
     text = "\n".join(lines) if lanes else "no lanes active in the window"
     return f"{text}\n{footer}" if footer else text
 

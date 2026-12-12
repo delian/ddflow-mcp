@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""The agent parity report (P-agent-parity.suite): `agent-parity [--runs FILE] [--region] [--write-baseline]`.
+
+Prints the evidence x run matrix. ``--runs`` is the JSON the scenario test writes
+(``{agent: {step: fake-run|failed}}``); without it every cell is not-run. ``--write-baseline`` pins
+today's scores (tests/agent_parity/baseline.json). Exit 0 always for a report; 2 on an unreadable runs file."""
+
+import argparse
+import json
+import math
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from ddflow.views import parity as P  # noqa: E402
+
+BASELINE = ROOT / "tests" / "agent_parity" / "baseline.json"
+
+
+def load_runs(text: str) -> dict:
+    """The runs: one JSON object ``{agent: {step: state}}``, or the JSON lines the scenario test
+    appends (``{"agent", "step", "state"}`` each); a step run twice keeps its worst state."""
+    text = text.strip()
+    try:
+        whole = json.loads(text)
+    except ValueError:
+        whole = None  # several lines: JSON lines
+    if isinstance(whole, dict) and "agent" not in whole:
+        return whole
+    runs: dict = {}
+    weight = {P.FAKE_RUN: 0, P.NOT_RUN: 1, P.FAILED: 2}  # worst last: failed > not-run > fake-run
+    for line in filter(None, (ln.strip() for ln in text.splitlines())):
+        r = json.loads(line)
+        cur = runs.setdefault(r["agent"], {})
+        old = cur.get(r["step"])
+        if r["state"] not in weight:
+            raise ValueError(f"run state {r['state']!r} is not one of {tuple(weight)}")
+        if old is None or weight[r["state"]] >= weight[old]:
+            cur[r["step"]] = r["state"]
+    return runs
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="agent-parity")
+    ap.add_argument("--runs")
+    ap.add_argument("--region", action="store_true")
+    ap.add_argument("--write-baseline", action="store_true")
+    ap.add_argument(
+        "--baseline", default=str(BASELINE), help="the baseline file (default: the pinned one)"
+    )
+    ap.add_argument(
+        "--allow-drop", action="store_true", help="with --write-baseline: accept a removed agent"
+    )
+    a = ap.parse_args(argv)
+    try:
+        runs = load_runs(Path(a.runs).read_text()) if a.runs else {}
+        rows = P.matrix(runs=runs)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        print(f"agent-parity: {e}", file=sys.stderr)
+        return 2
+    if a.write_baseline:
+        base = Path(a.baseline)
+        new = {r["agent"]: r["score"] for r in rows}
+        try:
+            old = json.loads(base.read_text())["score"] if base.is_file() else {}
+            if not isinstance(old, dict) or any(
+                isinstance(v, bool)
+                or not isinstance(v, (int, float))
+                or (isinstance(v, float) and not math.isfinite(v))
+                for v in old.values()
+            ):
+                raise ValueError("score must be a mapping of finite numbers")
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f"agent-parity: the baseline {base} is unreadable: {e}", file=sys.stderr)
+            return 2
+        fell = {k: (v, new[k]) for k, v in old.items() if k in new and new[k] < v}
+        gone = sorted(set(old) - set(new))
+        if fell or (gone and not a.allow_drop):
+            # the ratchet only moves up: lowering or dropping an entry is a decision, not a regeneration
+            print(
+                f"agent-parity: refusing to lower the baseline (old, new): {fell}; dropped: {gone} "
+                "(a removed descriptor: --allow-drop)",
+                file=sys.stderr,
+            )
+            return 1
+        base.write_text(json.dumps({"score": new}, indent=1, sort_keys=True) + "\n")
+    print(P.region(rows) if a.region else P.render(rows))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
