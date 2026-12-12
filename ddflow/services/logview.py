@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import copy
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -85,8 +86,10 @@ class _View:
 
 
 def _copied(fields: dict[str, Any]) -> dict[str, Any]:
-    """``fields`` with their lists and mappings copied: an in-place edit is undone too."""
-    return {k: v.copy() if isinstance(v, (list, dict, set)) else v for k, v in fields.items()}
+    """``fields`` with their containers copied all the way down: an in-place edit is undone."""
+    return {
+        k: copy.deepcopy(v) if isinstance(v, (list, dict, set)) else v for k, v in fields.items()
+    }
 
 
 @contextlib.contextmanager

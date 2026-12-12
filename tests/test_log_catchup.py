@@ -250,6 +250,11 @@ def test_what_a_caller_changes_in_place_does_not_reach_the_held_view(repo):
         lease = view_state(log).items["T0"].lease
         lease.globs.append("s/more/*")
         assert view_state(log).items["T0"].lease.globs == ["s/T0/*"]
+        lease = view_state(log).items["T0"].lease
+        lease.complexity_estimate["nested"] = ["a"]
+        lease = view_state(log).items["T0"].lease
+        lease.complexity_estimate.setdefault("deep", []).append("b")
+        assert view_state(log).items["T0"].lease.complexity_estimate == {}
         held = view_events(log)
         count = len(held)
         held.clear()
