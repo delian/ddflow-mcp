@@ -20,7 +20,8 @@ ROOT = Path(__file__).resolve().parents[1] / "ddflow"
 
 def _searching_calls(path: Path) -> list[int]:
     """The lines of ``path`` that call ``.search(...)`` on a store (a name or a call that
-    says "store", or any receiver given a table name) or ``open_store(...)``, the duplicate check's matcher."""
+    says "store", or any receiver given a table name written as a literal; a name held in a
+    variable is not seen) or ``open_store(...)``, the duplicate check's matcher."""
     out = []
     for n in ast.walk(ast.parse(path.read_text())):
         if not isinstance(n, ast.Call):
@@ -56,8 +57,8 @@ def test_nothing_outside_the_core_asks_a_store_to_search_on_its_own():
 
 def test_the_scan_sees_a_bare_open_store_and_a_table_given_by_keyword(tmp_path):
     """Both got past the scan (found in review): a call by plain name, and `table=` behind a
-    positional argument."""
+    positional argument. The plain ``store.search`` and ``m.open_store`` forms are held too."""
     table = sorted(TABLES)[0]
     probe = tmp_path / "dup.py"
-    probe.write_text(f'open_store(p)\nindex.search("needle", table="{table}")\nx.search("n")\n')
-    assert _searching_calls(probe) == [1, 2]
+    probe.write_text(f'open_store(p)\nindex.search("needle", table="{table}")\nx.search("n")\nstore.search("n")\nm.open_store(p)\n')
+    assert _searching_calls(probe) == [1, 2, 4, 5]
