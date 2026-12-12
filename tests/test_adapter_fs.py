@@ -468,3 +468,10 @@ def test_exact_token_is_no_match_when_the_read_fails(tmp_path, monkeypatch):
 
     monkeypatch.setattr("ddflow.adapters.fsio_beneath.os.read", fail)
     assert F.regular_file_token_nofollow(target, upto=8) is None
+
+
+def test_fs_structures_is_the_adapters_own_facades_not_a_second_set():
+    from ddflow.adapters import fs_structures
+
+    for name in fs_structures.__all__:
+        assert getattr(fs_structures, name) is getattr(F, name)

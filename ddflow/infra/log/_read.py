@@ -54,7 +54,7 @@ from ._parse import (
     _snapshot_objects,
     _sorted_unique,
 )
-from ._read_verified import _verified_stamps, hand_over, read_verified
+from ._read_verified import hand_over, read_lock, read_verified
 from ._skew import running_version
 
 
@@ -62,10 +62,11 @@ class _ReadMixin:
     # -- reading -------------------------------------------------------------------
     def _read_shard(self, path: Path) -> tuple[list[Event], int]:
         """One shard's events (a fresh list) and its unparseable-line count."""
-        d = self._read_delta(path)
-        if d is None:
-            return [], 0
-        return d.whole + d.torn, d.skipped
+        with read_lock():
+            d = self._read_delta(path)
+            if d is None:
+                return [], 0
+            return d.whole + d.torn, d.skipped
 
     def _read_delta(self, path: Path, trust_snapshot: bool = True) -> _Delta | None:
         """One shard, re-parsing only what has been APPENDED since last time.
@@ -444,7 +445,7 @@ class _ReadMixin:
             if hit is not None and hit[0] == sig:
                 self.skipped_lines = hit[2]
                 return list(hit[1])
-        with paused():  # a parse builds the log's millions of objects and drops none
+        with read_lock(), paused():  # a parse builds millions of objects and drops none
             events = self._read_all_uncached(live, snapshot)
         if sig is not None:
             memo[(self.dir, snapshot)] = (sig, events, self.skipped_lines)
@@ -468,7 +469,7 @@ class _ReadMixin:
                 continue
             deltas.append((p, d))
             self.skipped_lines += d.skipped
-        hand_over(self, _verified_stamps(deltas))
+        hand_over(self, deltas)
         torn = [e for _, d in deltas for e in d.torn]
         if not self.log_cfg.reuse_parsed or any(d.parsed is None for _, d in deltas):
             if self.log_cfg.reuse_parsed:

@@ -44,8 +44,48 @@ def test_a_complete_json_fragment_without_its_newline_is_counted_once(tmp_path):
     log = _log(tmp_path)
     shard = log.shards()[0]
     shard.write_bytes(shard.read_bytes().rstrip(b"\n"))  # parses cleanly, not yet committed
-    log.read_verified()
+    events, marks, _digests = log.read_verified()
     assert log.skipped_lines == 1
+    # every returned event is covered by the marks: the fragment is not verified history
+    assert [e.subject for e in events] == ["T0", "T1"]
+    assert marks[0][2] == events[-1].lamport
+    # the ordinary read still shows it
+    assert [e.subject for e in log.read_all()] == ["T0", "T1", "T2"]
+
+
+def test_a_torn_copy_of_a_committed_event_stays_in_the_verified_read(tmp_path):
+    log = _log(tmp_path)
+    shard = log.shards()[0]
+    last = shard.read_bytes().rstrip(b"\n").split(b"\n")[-1]
+    (shard.parent / "a2.jsonl").write_bytes(last)  # a second copy, without its newline
+    events, _marks, _digests = log.read_verified()
+    assert [e.subject for e in events] == ["T0", "T1", "T2"]
+
+
+def test_two_log_objects_of_one_directory_do_not_double_the_shared_parse(tmp_path, monkeypatch):
+    from ddflow.infra.log import _read
+
+    a = _log(tmp_path)
+    a.read_all()  # warm the process-wide parse cache
+    a.append("task.added", "T3", {"title": "t3", "kind": "task"})
+    b = EventLog(tmp_path, "a1")
+    real, entered = _read._license, []
+    both = threading.Event()
+
+    def license_together(*args):
+        out = real(*args)
+        entered.append(1)
+        if len(entered) == 2:
+            both.set()
+        both.wait(0.5)  # unserialized readers meet here and then both extend the cached list
+        return out
+
+    monkeypatch.setattr(_read, "_license", license_together)
+    threads = [threading.Thread(target=x.read_verified) for x in (a, b)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    events, _skipped = a._read_shard(a.shards()[0])
+    assert [e.subject for e in events] == ["T0", "T1", "T2", "T3"]
 
 
 def test_each_unterminated_shard_is_counted_once(tmp_path):
