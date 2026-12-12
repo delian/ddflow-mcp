@@ -47,6 +47,7 @@ def test_single_item_cleanup_keeps_a_tree_leased_after_it_was_judged(repo, monke
         return real(*args, **kwargs)
 
     monkeypatch.setattr(CL, "dispose_finished", leased_first)
-    api.cleanup(repo, apply=True, item="T1", agent="sweeper")
+    out = api.cleanup(repo, apply=True, item="T1", agent="sweeper")
 
     assert tree.exists()
+    assert "no longer finished and released" in str(out), out
