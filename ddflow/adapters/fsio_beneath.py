@@ -349,6 +349,22 @@ def _digest_open_fd(fd: int, upto: int) -> str | None:
     return digest.hexdigest()
 
 
+def _digest_to_eof(fd: int, budget: int) -> tuple[str, int] | None:
+    """(SHA-256, byte count) of what the descriptor really holds, read to EOF; None past ``budget``.
+
+    ``st_size`` is no guide to the content: procfs reports 0 and sysfs 4096."""
+    digest = hasher()
+    total = 0
+    while True:
+        chunk = os.read(fd, min(1 << 20, budget + 1 - total))
+        if not chunk:
+            return digest.hexdigest(), total
+        total += len(chunk)
+        if total > budget:
+            return None
+        digest.update(chunk)
+
+
 def read_regular_file_nofollow(
     path: Path | str, parents, *, limit: int | None = None
 ) -> bytes | None:
@@ -426,14 +442,15 @@ def regular_file_token_nofollow(path: Path | str, parents, *, upto: int | None =
             ):
                 return None
             if upto is not None and observation.st_size <= upto:
-                digest = _digest_open_fd(fd, observation.st_size)
-                if digest is None:
+                content = _digest_to_eof(fd, upto)
+                if content is None:
                     return None
+                digest, size = content
                 return (
                     observation.st_dev,
                     observation.st_ino,
                     observation.st_mode,
-                    observation.st_size,
+                    size,
                     digest,
                 )
             return (

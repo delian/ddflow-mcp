@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import stat
 from pathlib import Path
 
 import pytest
@@ -410,3 +411,60 @@ def test_whole_file_read_of_a_file_smaller_than_its_reported_size(monkeypatch):
     if not sysfs.exists():
         pytest.skip("no sysfs")
     assert F.read_regular_file_nofollow(sysfs)
+
+
+def _report_size(monkeypatch, size: int) -> None:
+    """Make `fstat` report ``size`` for regular files, as procfs (0) and sysfs (4096) do."""
+    from types import SimpleNamespace
+
+    from ddflow.adapters import fsio_beneath as FB
+
+    real_fstat = FB.os.fstat
+
+    def fstat(fd):
+        st = real_fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            return st
+        return SimpleNamespace(
+            st_dev=st.st_dev,
+            st_ino=st.st_ino,
+            st_mode=st.st_mode,
+            st_size=size,
+            st_mtime_ns=st.st_mtime_ns,
+            st_ctime_ns=st.st_ctime_ns,
+        )
+
+    monkeypatch.setattr(FB.os, "fstat", fstat)
+
+
+def test_exact_token_of_a_zero_sized_file_covers_its_readable_content(tmp_path, monkeypatch):
+    target = tmp_path / "f"
+    target.write_bytes(b"first")
+    _report_size(monkeypatch, 0)
+    before = F.regular_file_token_nofollow(target, upto=64)
+    assert before is not None and before[3] == 5
+    assert before[4] == F.digest_regular_file_nofollow(target, upto=5)
+    target.write_bytes(b"other")
+    assert F.regular_file_token_nofollow(target, upto=64) != before
+    assert F.regular_file_token_nofollow(target, upto=5) is not None
+    assert F.regular_file_token_nofollow(target, upto=4) is None  # content over the budget
+
+
+def test_exact_token_of_a_file_shorter_than_its_reported_size(tmp_path, monkeypatch):
+    target = tmp_path / "f"
+    target.write_bytes(b"short")
+    _report_size(monkeypatch, 4096)
+    token = F.regular_file_token_nofollow(target, upto=8192)
+    assert token is not None and token[3] == 5
+    assert token[4] == F.digest_regular_file_nofollow(target, upto=5)
+
+
+def test_exact_token_is_no_match_when_the_read_fails(tmp_path, monkeypatch):
+    target = tmp_path / "f"
+    target.write_bytes(b"x")
+
+    def fail(fd, n):
+        raise OSError("read failed")
+
+    monkeypatch.setattr("ddflow.adapters.fsio_beneath.os.read", fail)
+    assert F.regular_file_token_nofollow(target, upto=8) is None

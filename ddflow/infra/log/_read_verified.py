@@ -31,23 +31,24 @@ def _lock_for(log) -> threading.RLock:
         return lock
 
 
-def hand_over(log, stamps: dict[str, tuple[int, str, int]]) -> None:
+def hand_over(log, stamps: dict[str, tuple[int, str, int, bool]]) -> None:
     """Record the stamps of the read this thread just finished (called by `read_all`)."""
     _HANDOFF.slot = (Path(log.dir), stamps)
 
 
-def _take(log) -> dict[str, tuple[int, str, int]]:
+def _take(log) -> dict[str, tuple[int, str, int, bool]]:
     slot = getattr(_HANDOFF, "slot", None)
     _HANDOFF.slot = None
     return slot[1] if slot is not None and slot[0] == Path(log.dir) else {}
 
 
-def _verified_stamps(deltas: list[tuple[Path, _Delta]]) -> dict[str, tuple[int, str, int]]:
+def _verified_stamps(deltas: list[tuple[Path, _Delta]]) -> dict[str, tuple[int, str, int, bool]]:
     return {
         p.name: (
             d.stamp[0],
             d.stamp[1],
             d.whole[-1].lamport if d.whole else 0,
+            d.skipped > d.stamp[2],  # the torn tail is already in `skipped`
         )
         for p, d in deltas
         if d.stamp is not None
@@ -87,7 +88,9 @@ def read_verified(log, *, snapshot: bool = False) -> tuple[list[Event], list[lis
             events = log.read_all(snapshot=snapshot)
         # Proof consumers must not mistake a complete JSON fragment for a committed
         # JSONL record. Only the final byte is read for every live shard, outside locks.
-        log.skipped_lines += _unterminated_shards(log, live)
         stamps = _take(log)
-        marks: list[list] = [[name, size, high] for name, (size, _digest, high) in stamps.items()]
+        # A shard whose torn tail the parse already counted is not counted a second time.
+        counted = {name for name, value in stamps.items() if value[3]}
+        log.skipped_lines += _unterminated_shards(log, [p for p in live if p.name not in counted])
+        marks: list[list] = [[name, value[0], value[2]] for name, value in stamps.items()]
         return events, marks, {name: value[1] for name, value in stamps.items()}

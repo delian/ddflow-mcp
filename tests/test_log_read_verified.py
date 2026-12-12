@@ -35,9 +35,28 @@ def test_an_unterminated_shard_is_counted_skipped(tmp_path):
     with shard.open("ab") as fh:
         fh.write(b'{"torn":')
     _events, marks, _digests = log.read_verified()
-    assert log.skipped_lines >= 1
+    assert log.skipped_lines == 1  # one torn line is one unparseable line, never two
     # the consumed prefix stops before the torn fragment, so a revalidation never covers it
     assert marks[0][1] < shard.stat().st_size
+
+
+def test_a_complete_json_fragment_without_its_newline_is_counted_once(tmp_path):
+    log = _log(tmp_path)
+    shard = log.shards()[0]
+    shard.write_bytes(shard.read_bytes().rstrip(b"\n"))  # parses cleanly, not yet committed
+    log.read_verified()
+    assert log.skipped_lines == 1
+
+
+def test_each_unterminated_shard_is_counted_once(tmp_path):
+    log = _log(tmp_path)
+    EventLog(tmp_path, "a2").append("task.added", "U0", {"title": "u", "kind": "task"})
+    torn, unended = sorted(log.shards())
+    with torn.open("ab") as fh:
+        fh.write(b'{"torn":')
+    unended.write_bytes(unended.read_bytes().rstrip(b"\n"))
+    log.read_verified()
+    assert log.skipped_lines == 2
 
 
 def test_concurrent_verified_reads_of_two_logs_each_get_their_own_marks(tmp_path):
