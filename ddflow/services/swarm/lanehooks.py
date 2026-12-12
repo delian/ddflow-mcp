@@ -283,7 +283,11 @@ def _plan(s: Strength, home: Path, repo: Path, agent: str, worktree: Path) -> _P
         return _Plan({target: PL.render(argv, agent)}, (), argv)
     settings = home / DIR_NAME / "claude-settings.json"
     hook = {"type": "command", "command": shlex.join(argv)}
-    matcher = write_tool_matcher(CLAUDE_WRITE_MATCHER, Config.load(repo).locks.write_tools)
+    hooks = getattr(harnessreg.get(s.harness), "hooks", None)
+    denied = hooks.lane_denied_tools if hooks else ()  # the guard must see a call to refuse it
+    matcher = write_tool_matcher(
+        CLAUDE_WRITE_MATCHER, (*Config.load(repo).locks.write_tools, *denied)
+    )
     doc = {"hooks": {"PreToolUse": [{"matcher": matcher, "hooks": [hook]}]}}
     return _Plan({settings: json.dumps(doc, indent=2) + "\n"}, ("--settings", str(settings)), argv)
 

@@ -36,6 +36,7 @@ def cmd_wait(a, c: Ctx) -> int:
         token=a.token or "",
         approval=a.approval or "",
         job=a.job or "",
+        asks=a.asks or "",
         timeout_s=a.timeout,
         poll_s=a.poll,
         max_s=a.max_s,

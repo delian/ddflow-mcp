@@ -227,7 +227,7 @@ def test_a_hostile_name_stays_one_line_in_the_table_and_the_advice():
     lanes, _st, _cfg = _ledger(g, T0 + 5000)
     table = LN.render_ledger(lanes, T0 + 5000)
     advice = LN.render_advice(LN.advise(lanes, None, max_moves=5))
-    assert len(table.splitlines()) == 3 and len(advice.splitlines()) == 2
+    assert len(table.splitlines()) == 4 and len(advice.splitlines()) == 2  # + the exit report line
     assert "\n99." not in advice
 
 

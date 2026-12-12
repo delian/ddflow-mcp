@@ -24,6 +24,7 @@ class Verdict:
     next: str = ""
     pid: int = 0
     queued: bool = False
+    settle: bool = False  #: nothing is alive: settle the lane's end from its stream, signal nothing
 
     @property
     def ok(self) -> bool:
@@ -37,6 +38,7 @@ def judge(
     supervisor_alive: bool,
     known: str = "",
     starting: bool = False,
+    agent_alive: bool = True,
 ) -> Verdict:
     """May ``lane`` be stopped, and which pid carries the signal. ``starting``: the lane is still
     inside its start grace (``registry.live``), so a missing pid means "not yet", not "never"."""
@@ -67,6 +69,8 @@ def judge(
             "ddflow cannot prove that pid is still its own process, so it signals nothing",
             f"ddflow spawn status {lane}",
         )
+    if not supervisor_alive and not agent_alive:  # both dead: nobody will ever write the end
+        return Verdict(settle=True)
     if not supervisor_alive:
         return Verdict(
             "gone",

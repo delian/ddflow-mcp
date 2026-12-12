@@ -7,6 +7,7 @@ import sys
 from ...api import approvals as A
 from ...api import approvals_answer as AA
 from ...api import approvals_harness as AH
+from ...api import approvals_question as AQ
 from ...api import approvals_why as AW
 from ...core import outcome as O
 from ..context import OK, Ctx
@@ -28,6 +29,7 @@ PAYLOADS = {
     "show": ("approval",),
     "why": ("why",),
     "request": ("id", "new", "digest"),
+    "question": ("id", "new", "item", "next"),
     "ask": ("id", "input"),
     "attest": ("id",),
     "approve": ("id", "outcome"),
@@ -66,6 +68,14 @@ def cmd_approvals_request(a, c: Ctx) -> int:
         agent=c.requested_agent,
     )  # fmt: skip
     return _finish(c, out, "request")
+
+
+def cmd_approvals_question(a, c: Ctx) -> int:
+    out = AQ.approvals_question(
+        c.repo, a.text, options=a.options or [], item=a.item or "", key=a.key or "",
+        agent=c.requested_agent,
+    )  # fmt: skip
+    return _finish(c, out, "question")
 
 
 def _digest_or_ask(c: Ctx, ask_id: str, digest: str) -> str:

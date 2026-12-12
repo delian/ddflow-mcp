@@ -1,0 +1,7 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "event_kind_added"
+key = "lane.exit_reported"
+why = "`ddflow lanes` showed 'stopped (reason unknown)' for a lane that left; `ddflow stop` now records its decision per item, what each still owes and its last step (SC-lane-exit-report)."
+impact = "additive"

@@ -77,9 +77,13 @@ def _milestone(event: Event, route: Route, verb: str, mark: int) -> Milestone:
         summary += f" at {str(sha)[:12]}"
     elif event.kind == "ask.requested":
         ask = event.data.get("id") or event.subject
+        summary = f"operator decision {ask}. Read `ddflow approvals show {ask}`"
         if event.data.get("type") == "question":
             verb = "awaits decision"
-        summary = f"operator decision {ask}. Read `ddflow approvals show {ask}`"
+            summary += (
+                f"; put it to the operator with `ddflow approvals ask {ask}`, then `ddflow "
+                f"approvals attest {ask}`"
+            )
     elif event.kind in ("item.blocked", "item.paused"):
         summary += f". Read `ddflow show {event.subject}`"
     elif event.kind == "session.ended":
@@ -98,6 +102,27 @@ def _supervised_routes(repo: Path, actors: set[str]) -> dict[str, Route]:
         if entry.holder in ("", actor):
             routes[actor] = Route(entry.lane, entry.master, entry.item, entry.lane)
     return routes
+
+
+#: The master of a lane whose registry entry exists and cannot be read.
+UNREADABLE = "?"
+
+
+def masters_of(repo: Path, events: Sequence[Event], agents: set[str]) -> dict[str, str]:
+    """agent -> the session that started it: its lane registry entry's master, else the sender of
+    its newest launch directive. An agent nobody here started is absent; one whose entry cannot be
+    read and who has no directive is `UNREADABLE`."""
+    out = {
+        route.lane: route.master
+        for e in events
+        if (route := _native_route(e)) is not None and route.lane in agents
+    }
+    for agent in agents:
+        try:
+            out.update({a: r.master for a, r in _supervised_routes(repo, {agent}).items()})
+        except MasterUnavailable:
+            out.setdefault(agent, UNREADABLE)  # a launch directive still names who started it
+    return out
 
 
 def _initial_item_event(event: Event, item: str) -> bool:
