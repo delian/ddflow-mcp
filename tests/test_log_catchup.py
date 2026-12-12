@@ -239,3 +239,27 @@ def test_a_snapshot_built_from_a_shard_that_is_gone_is_rebuilt(repo):
     assert SN._continues(cur, log, cfg, (log.shard.name, size, size), now, stamp)
     cur["marks"]["gone.jsonl"] = 10
     assert not SN._continues(cur, log, cfg, (log.shard.name, size, size), now, stamp)
+
+
+def test_what_a_caller_changes_in_place_does_not_reach_the_held_view(repo):
+    from ddflow.services.logview import log_view, view_events, view_state
+
+    _seed(repo)
+    log = EventLog(repo, "a")
+    with log_view():
+        lease = view_state(log).items["T0"].lease
+        lease.globs.append("s/more/*")
+        assert view_state(log).items["T0"].lease.globs == ["s/T0/*"]
+        held = view_events(log)
+        count = len(held)
+        held.clear()
+        assert len(view_events(log)) == count
+
+
+def test_a_directory_named_like_a_shard_is_not_one(repo):
+    CU = _catchup()
+    _seed(repo)
+    log = EventLog(repo, "a")
+    (log.dir / "odd.jsonl").mkdir()
+
+    assert "odd.jsonl" not in CU.capture(log.dir)

@@ -70,7 +70,7 @@ class _View:
         else:
             self._restore()
         self.as_folded = [
-            (it.lease, dict(vars(it.lease))) for it in self.state.items.values() if it.lease
+            (it.lease, _copied(vars(it.lease))) for it in self.state.items.values() if it.lease
         ]
         return self.state
 
@@ -82,6 +82,11 @@ class _View:
             vars(lease).clear()
             vars(lease).update(fields)
         self.as_folded = []
+
+
+def _copied(fields: dict[str, Any]) -> dict[str, Any]:
+    """``fields`` with their lists and mappings copied: an in-place edit is undone too."""
+    return {k: v.copy() if isinstance(v, (list, dict, set)) else v for k, v in fields.items()}
 
 
 @contextlib.contextmanager
@@ -125,6 +130,6 @@ def view_state(log: EventLog) -> State:
 
 
 def view_events(log: EventLog) -> list:
-    """Every event of ``log`` as it is now; the list is not to be changed."""
+    """Every event of ``log`` as it is now, in a list of the caller's own."""
     view = _current(log)
-    return log.read_all() if view is None else view.events
+    return log.read_all() if view is None else list(view.events)

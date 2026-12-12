@@ -53,7 +53,7 @@ def _scan(directory: Path) -> dict[str, tuple[int, int, int, int]]:
             st = p.lstat()
         except FileNotFoundError:
             continue  # gone mid-scan: the missing name reads as a change, the rest still count
-        if not stat.S_ISLNK(st.st_mode):
+        if stat.S_ISREG(st.st_mode):  # no symlink, directory or FIFO is a shard
             out[p.name] = _sig(st)
     return out
 
