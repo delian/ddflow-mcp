@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -95,16 +95,14 @@ def _changes_a_record(event) -> bool:
 
 
 @contextlib.contextmanager
-def _screened(repo: Path, log, cfg, record, answer) -> Iterator[DD.Checked]:
+def _screened(log, record, answer, check: Callable[[], DD.Checked]) -> Iterator[DD.Checked]:
     """The events lock, held for an add whose duplicate check already ran outside it.
 
     The check reads the index and every record, which on a big log takes seconds. It runs
     again only when something appended since bears on its answer -- a record filed or
     reworded, or anything about one it named (a claim on the one it would extend) -- so
-    what another agent filed, edited or claimed meanwhile is still seen."""
-
-    def screen(_st) -> DD.Checked:
-        return DD.check_add(repo, log, cfg, L._fold(log), record, answer)
+    what another agent filed, edited or claimed meanwhile is still seen. ``check`` is the
+    door's own `DD.check_add` (on the log as it is when called), so it runs more than once."""
 
     def bears_on(event, chk: DD.Checked) -> bool:
         if _changes_a_record(event):
@@ -114,7 +112,7 @@ def _screened(repo: Path, log, cfg, record, answer) -> Iterator[DD.Checked]:
             named.add(chk.extension["target"])
         return event.subject in named
 
-    with screened_transaction(log, screen, bears_on) as (_st, chk):
+    with screened_transaction(log, lambda _st: check(), bears_on) as (_st, chk):
         yield chk
 
 
@@ -189,7 +187,9 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
     if bad:
         return O.failed("phase.added", bad, id=item)
     record = DD.Record(kind="phase", event_kind="phase.added", rid=item, title=title, body=body)
-    with _screened(repo, log, cfg, record, answer) as chk:
+    with _screened(
+        log, record, answer, lambda: DD.check_add(repo, log, cfg, L._fold(log), record, answer)
+    ) as chk:
         st = L._fold(log)
         taken = IT.taken(st, item, readd=readd)
         if taken:
@@ -408,7 +408,12 @@ def task_add(
         body=draft.body,
         item=draft.parent,
     )
-    with _screened(repo, log, cfg, record, draft.answer) as chk:
+    with _screened(
+        log,
+        record,
+        draft.answer,
+        lambda: DD.check_add(repo, log, cfg, L._fold(log), record, draft.answer),
+    ) as chk:
         st = L._fold(log)
         taken = IT.taken(st, item, readd=draft.readd)
         if taken:
