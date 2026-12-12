@@ -17,6 +17,7 @@ from ..config import Config
 from ..core.bookkeeping import is_log_layer, is_state
 from ..core.globs import inside
 from ..core.model import Item
+from ..infra import tomlcfg
 from ..infra import worktree as W
 from . import commentsyntax as CS
 from . import testreach as TR
@@ -97,6 +98,17 @@ def unit_tests_runs(cfg: Config, tree: Path, test: str, command: str) -> bool:
     return not command or bool(run_command(command, [test], tree, cfg))
 
 
+def _unit_command(root: Path) -> str:
+    """`[gate.unit_tests] command` through the layers `load_gates` reads, last wins. Read here:
+    the gates package imports this module, and only a project sets the command."""
+    command = ""
+    for path in tomlcfg.config_paths(root, "gates.toml"):
+        if path.is_file():
+            table = (tomlcfg.read_toml(path).get("gate") or {}).get("unit_tests") or {}
+            command = str(table.get("command", command))
+    return command
+
+
 def _needs_ci(cfg: Config, tree: Path, picked: dict[str, str], cut: dict[str, str]) -> bool:
     """Whether a reader is out of the narrowed `unit_tests` run's reach: one it cannot execute, or
     every reader cut at the fan-out budget."""
@@ -104,10 +116,7 @@ def _needs_ci(cfg: Config, tree: Path, picked: dict[str, str], cut: dict[str, st
         return False
     if cut and not picked:
         return True
-    from .gates.defs import load_gates  # the gates package imports this module
-
-    gate = load_gates(W.repo_root(tree), cfg).get("unit_tests")
-    command = gate.command if gate else ""
+    command = _unit_command(W.repo_root(tree))
     return not all(unit_tests_runs(cfg, tree, t, command) for t in (*picked, *cut))
 
 
