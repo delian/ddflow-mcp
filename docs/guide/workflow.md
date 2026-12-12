@@ -837,11 +837,12 @@ without a hand-recorded pass. What stands in for it is a fact: `complete <phase>
 while a finished task below it still has a branch the base lacks. An ordinary claimed
 task still needs `merge`.
 
-### Changes that cannot alter behaviour run no tests and no ci
+### Changes that cannot alter behaviour skip ci, review and unneeded tests
 
 On by default and derived from the ACTUAL diff (never the declared globs): a task whose change
 cannot alter behaviour does not start the whole-suite `ci`, the cross-family review (the trivial
-tier of fix-Bbd88c54354, unchanged) or a test run. Four knobs change it, each through the file,
+tier of fix-Bbd88c54354, unchanged) or a test run no changed file calls for (a test that reads
+what changed still runs, below). These knobs change it, each through the file,
 `ddflow config`, `--local`, `DDFLOW_GATES_*` and MCP `ddflow_configure`:
 
 * `[gates].inert_change_tier`: `on` (default) as described below; `docs` keeps only the documents
@@ -850,6 +851,8 @@ tier of fix-Bbd88c54354, unchanged) or a test run. Four knobs change it, each th
 * `[gates].inert_languages`: your own languages, `NAME;SUFFIXES;LINE;BLOCK;DOC` (for example
   `ruby;.rb,.rake;#;=begin|=end`); `NAME;` withdraws a built-in language.
 * `[gates].inert_directives`: extra regexes for comments a tool of yours reads.
+* `[gates].inert_test_paths`: globs of further tests or check scripts (`scripts/check_*.py`);
+  `!GLOB` removes files from the built-in test names.
 * `[gates].doc_globs` (what a document is; empty turns the documents half off) and
   `[gates].unit_tests_reads_index` (which tests are found by what they read).
 
@@ -875,7 +878,10 @@ tier of fix-Bbd88c54354, unchanged) or a test run. Four knobs change it, each th
   name) is not irrelevant (lesson L0fcf86afa6: a docs edit broke main through
   such a test). The tests that read a changed path (`[gates].unit_tests_reads_index`, on by
   default) and the test files the change edits run; a docs-only item then owes `unit_tests`
-  too, scoped to exactly those tests (if every reader is over the fan-out budget, the project's own run covers it).
+  too, scoped to exactly those tests. When the `unit_tests` command cannot be narrowed to a reader
+  (not a pytest test file, or another runner), or every reader is over the fan-out budget, `ci` runs
+  too. A check inline in the `ci` command, or a script outside the test names, is not discovered:
+  declare it in `[gates].inert_test_paths`.
 
 `ddflow gate status` shows the pipeline an item runs, and `unit_tests` evidence names the scope
 and why. A landed item keeps the pipeline it ran.

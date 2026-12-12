@@ -2469,6 +2469,15 @@
           directives and runner pragmas. A comment edit that matches one is never
           inert: it can change what a tool does, so the project's pipeline runs. An
           invalid pattern is skipped.
+      gates.inert_test_paths = []   [default]
+          Path globs that change what the inert tier takes for a test
+          (`inert_change_tier`): a matching file is a test, or a check script, that
+          runs when it reads a changed file (e.g. `checks/**` or
+          `scripts/check_*.py`); `!GLOB` says a matching file is no test. The last
+          matching entry wins; a file no entry matches follows the built-in names
+          (`test_*`, `*_test.*`, `*.spec.*`, a `tests/` directory). A reader the
+          `unit_tests` command cannot be narrowed to adds `ci`. A value that is no
+          list of strings turns the tier off.
       gates.baseline_red_auto = 'on'   [default]
           Whether a ci or unit_tests gate whose every failing test ddflow MEASURED as
           failing on the base branch too (evidence `baseline.red`), and none of which

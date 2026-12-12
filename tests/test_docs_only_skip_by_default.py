@@ -290,7 +290,8 @@ def test_a_go_test_that_names_a_changed_doc_is_found_without_pytest_names(repo):
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "docs/**")
     assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
     _add_commit(_tree(repo), "docs/guide.md", "words\n")
-    assert "unit_tests" in _status(repo, cfg).pipeline
+    pipe = _status(repo, cfg).pipeline
+    assert "unit_tests" in pipe and "ci" in pipe, pipe  # ci is what runs a Go reader
 
 
 def test_code_hidden_after_a_block_closer_is_never_comment():
@@ -397,8 +398,10 @@ def test_a_go_block_form_line_directive_is_never_trivial():
 
 def test_a_raw_string_cgo_import_and_a_plain_go_c_literal_both_fail_closed():
     pre = "/*\nstatic int answer(void) { return 41; }\n*/\n"
-    src = "package p\n" + pre + "import `C`\n"
-    assert _kind("a.go", src, src.replace("41", "42")) == ""  # backtick: multi-line-string marker
+    src = "package p\n" + pre + 'import "C"\n'
+    assert _kind("a.go", src, src.replace("41", "42")) == ""  # the cgo veto
+    raw = src.replace('"C"', "`C`")
+    assert _kind("a.go", raw, raw.replace("41", "42")) == ""  # backtick: multi-line-string marker
     lit = 'package p\nvar g = "C"\n// old\n'
     assert _kind("a.go", lit, lit.replace("old", "new")) == ""  # over-vetoed: runs tests, safe
 
@@ -555,7 +558,6 @@ def test_every_reader_cut_at_the_budget_runs_the_whole_command_even_with_a_regre
     repo, monkeypatch
 ):
     cfg = _with_ci(Config.load(repo))
-    cfg.gates.unit_tests_max_files = 1
     run_cli(repo, "init")
     for n in ("a", "b"):
         _commit(

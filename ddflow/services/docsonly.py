@@ -21,7 +21,7 @@ from ..infra import worktree as W
 from . import commentsyntax as CS
 from . import testreach as TR
 from .ci import testscope_reads as READS
-from .testselect import is_test_file
+from .testselect import is_test_file, run_command
 
 #: The gates a TRIVIAL change (format-only / docs / comment, hence behavior-preserving)
 #: skips: the two cross-family review gates and the whole-suite ci gate. Everything else
@@ -85,9 +85,30 @@ def trivial_kind(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
 
 
 def _foreign_reader(cfg: Config, tree: Path, paths: list[str]) -> bool:
-    """Whether a test that is not a Python file reads a changed path (selected or cut)."""
-    picked, cut = tests_reading(cfg, tree, paths)
-    return any(not t.endswith(".py") for t in (*picked, *cut))
+    """Whether a changed path has a reader only the project's `ci` is sure to run (`_needs_ci`)."""
+    return _needs_ci(cfg, tree, *tests_reading(cfg, tree, paths))
+
+
+def unit_tests_runs(cfg: Config, tree: Path, test: str, command: str) -> bool:
+    """Whether the `unit_tests` ``command`` narrowed to ``test`` runs it: a pytest test FILE (a
+    helper alone collects nothing) that the command's runner accepts. No command: by name only."""
+    if not (test.endswith(".py") and is_test_file(test)):
+        return False
+    return not command or bool(run_command(command, [test], tree, cfg))
+
+
+def _needs_ci(cfg: Config, tree: Path, picked: dict[str, str], cut: dict[str, str]) -> bool:
+    """Whether a reader is out of the narrowed `unit_tests` run's reach: one it cannot execute, or
+    every reader cut at the fan-out budget."""
+    if not (picked or cut):
+        return False
+    if cut and not picked:
+        return True
+    from .gates.defs import load_gates  # the gates package imports this module
+
+    gate = load_gates(W.repo_root(tree), cfg).get("unit_tests")
+    command = gate.command if gate else ""
+    return not all(unit_tests_runs(cfg, tree, t, command) for t in (*picked, *cut))
 
 
 def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
@@ -210,21 +231,24 @@ def _py_ast_equal(
         return False
     if _shebang(before) != _shebang(after):
         return False
-    seen = _directives(before, directive)
-    return seen is not None and seen == _directives(after, directive)
+    seen = _directives(before, directive, docstrings)
+    return seen is not None and seen == _directives(after, directive, docstrings)
 
 
 def _directives(
-    src: bytes, directive=CS.DIRECTIVE
+    src: bytes, directive=CS.DIRECTIVE, docstrings: bool = False
 ) -> list[tuple[str, tuple[int, int], bool]] | None:
     """The comments of ``src`` that a tool reads, each with the ordinal of the statement it
     attaches to (the one it trails, else the next one) and whether it trails code. Two sources
     with equal parse trees agree on the ordinal exactly when a suppression still guards the same
-    statement, whatever the formatting. None when ``src`` cannot be parsed or tokenized."""
+    statement, whatever the formatting. ``docstrings`` numbers the statements without the
+    docstrings, as the compared trees do. None when ``src`` cannot be parsed or tokenized."""
     try:
         tree = ast.parse(src)
-        stmts = sorted(
-            (n for n in ast.walk(tree) if isinstance(n, ast.stmt)),
+        if docstrings:
+            tree = _without_docstrings(tree)
+        stmts = sorted(  # the `pass` standing in for a lone docstring has no line
+            (n for n in ast.walk(tree) if isinstance(n, ast.stmt) and hasattr(n, "lineno")),
             key=lambda n: (_start(n), n.col_offset),
         )
         found: list[tuple[str, tuple[int, int], bool]] = []
@@ -383,10 +407,25 @@ def is_test_path(path: str) -> bool:
     )
 
 
-def _is_test_source(path: str, syntaxes=CS.SYNTAXES) -> bool:
-    """A test file proper: a recognised test name, or source code in a described language under a
-    test directory (data under `tests/` is read by tests, not run as one)."""
-    return is_test_file(path) or (is_test_path(path) and CS.syntax_for(path, syntaxes) is not None)
+def _declared(path: str, globs: tuple[str, ...]) -> bool | None:
+    """What `[gates].inert_test_paths` says of ``path``: the last matching glob wins (`!` = not a
+    test), None when none matches."""
+    said = None
+    for g in globs:
+        if inside(path, g.removeprefix("!")):
+            said = not g.startswith("!")
+    return said
+
+
+def _is_test_source(path: str, st: CS.Settings) -> bool:
+    """A test file proper: what the project declares, else a recognised test name, or source code
+    in a described language under a test directory (data under `tests/` is read, not run)."""
+    said = _declared(path, st.test_paths)
+    if said is not None:
+        return said
+    return is_test_file(path) or (
+        is_test_path(path) and CS.syntax_for(path, st.syntaxes) is not None
+    )
 
 
 def _names(text: str, path: str) -> bool:
@@ -402,8 +441,9 @@ def tests_reading(
 ) -> tuple[dict[str, str], dict[str, str]]:
     """``(picked, cut)`` test files and why, for a change that alters no behavior: the tests that
     READ a changed file (`[gates].unit_tests_reads_index`: a doc, a template, a golden, the README,
-    lesson L0fcf86afa6) and the test files the change itself edits. Nothing else can fail on it,
-    so nothing else runs. ``cut`` holds the readers past `[gates].unit_tests_max_files`.
+    lesson L0fcf86afa6) and the test files the change itself edits. ``cut`` holds the readers past
+    `[gates].unit_tests_max_files`. The discovery reads test sources only: a check script or an
+    inline `ci` command is found only when `[gates].inert_test_paths` declares it.
 
     Tests are found in every language, not by pytest file names: a Python test by the reads index
     (paths it opens, globs, owned goldens), and any test file by spelling the changed path or its
@@ -411,12 +451,16 @@ def tests_reading(
     code = [p for p in paths if not is_log_layer(p)]
     if not code:
         return {}, {}
-    syns = CS.settings(cfg).syntaxes
-    picked = {p: "a test file the change edits" for p in code if _is_test_source(p, syns)}
+    st = CS.settings(cfg)
+    picked = {  # an edited test runs itself; an edited helper is no test to run
+        p: "a test file the change edits"
+        for p in code
+        if _is_test_source(p, st) and (is_test_file(p) or _declared(p, st.test_paths))
+    }
     if cfg.gates.unit_tests_reads_index != "on":
         return picked, {}
     listed = GIT.files(tree, "all") or []
-    tests = [p for p in sorted(set(listed)) if _is_test_source(p, syns)]
+    tests = [p for p in sorted(set(listed)) if _is_test_source(p, st)]
     found, cut = READS.readers(
         READS.build(tree, [t for t in tests if t.endswith(".py")]), code,
         cap=cfg.gates.unit_tests_max_files,
@@ -432,21 +476,27 @@ def tests_reading(
 
 
 _WALKS = re.compile(r"glob|walk|listdir|iterdir|scandir|readdir|ReadDir|Glob|find\(|\bls\b", re.I)
+#: A walk that starts at the root itself; a bare "." elsewhere (`git add .`) reads nothing.
+_ROOT_WALK = re.compile(
+    r"""(?:glob|walk|walkdir|listdir|scandir|readdir|readdirsync|Path)\(\s*["']\./?["']""", re.I
+)
 
 
 def _walks(text: str, path: str) -> bool:
     """Whether test source ``text`` walks a directory above ``path``: it spells that directory
     as a quoted literal and calls a listing or globbing function (any language), so it reads
-    every file there without naming one; or it globs for the changed file's own extension
-    (`*.md`) from a root it computes, which can be any directory."""
+    every file there without naming one; or it globs (`*.md`) or filters (`".md"`) for the changed
+    file's own extension from a root it computes, which can be any directory."""
     if not _WALKS.search(text):
         return False
     ext = path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else ""
-    if ext and f"*.{ext}" in text:  # a glob for the changed file's own kind, from any root
+    if ext and any(s in text for s in (f"*.{ext}", f'".{ext}"', f"'.{ext}'")):  # its own kind
         return True
     parts = path.split("/")[:-1]
-    dirs = [".", *("/".join(parts[:i]) for i in range(1, len(parts) + 1))]
-    return any(q + d + e in text for d in dirs for q in "\"'" for e in (q, "/"))
+    dirs = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+    return bool(_ROOT_WALK.search(text)) or any(
+        q + d + e in text for d in dirs for q in "\"'" for e in (q, "/")
+    )
 
 
 def _spelling_tests(
@@ -479,9 +529,8 @@ def _with_readers(
     if not (picked or cut):
         return doc_pipeline
     at = doc_pipeline.index("merge") if "merge" in doc_pipeline else len(doc_pipeline)
-    # a reader the unit_tests command cannot run (not a Python test) is reached by `ci` only
     stages = ["unit_tests"]
-    if any(not t.endswith(".py") for t in (*picked, *cut)) and "ci" not in doc_pipeline:
+    if _needs_ci(cfg, tree, picked, cut) and "ci" not in doc_pipeline:
         stages.append("ci")
     return [*doc_pipeline[:at], *stages, *doc_pipeline[at:]]
 

@@ -57,6 +57,9 @@ def test_the_docs_tier_still_skips_a_documents_only_change(repo):
     _add_commit(_tree(repo), "docs/guide.md", "words\n")
     pipe = _status(repo, cfg).pipeline
     assert "unit_tests" not in pipe and "ci" not in pipe, pipe
+    # what tells "docs" from "on": a source comment beside the document is code
+    _add_commit(_tree(repo), "src/mod.py", "# a\n")
+    assert "ci" in _status(repo, cfg).pipeline
 
 
 def test_a_project_language_joins_the_tier_and_can_withdraw_a_builtin(repo):
@@ -89,7 +92,7 @@ def test_the_inert_knobs_are_documented_in_the_config_guide():
     from pathlib import Path
 
     guide = (Path(__file__).resolve().parents[1] / "docs/guide/configuration.md").read_text()
-    for key in ("inert_change_tier", "inert_languages", "inert_directives"):
+    for key in ("inert_change_tier", "inert_languages", "inert_directives", "inert_test_paths"):
         assert f"gates.{key}" in guide, key
 
 
@@ -125,7 +128,7 @@ def test_a_quote_inside_a_block_comment_does_not_hide_an_open_string():
 
 def test_eslint_global_comments_and_sphinx_test_blocks_are_never_inert():
     assert _kind("a.js", "/* global foo */\nfoo();\n", "/* global bar */\nfoo();\n") == ""
-    old = "/// .. testsetup::\n///     x = 1\nfn f() {}\n"
+    old = "/// .. testsetup::\n/// x = 1\nfn f() {}\n"
     assert _kind("a.rs", old, old.replace("1", "2")) == ""
 
 
@@ -136,7 +139,8 @@ def test_a_comment_fix_with_a_regression_test_and_no_reader_selects_the_regressi
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "docs/**")
     assert run_cli(repo, "claim", "T1", agent="a1")[0] == 0
-    _add_commit(_tree(repo), "docs/guide.md", "words\n")
+    _commit(repo, "src/mod.py", "# a\nx = 1\n")
+    _add_commit(_tree(repo), "src/mod.py", "# b\nx = 1\n")
     monkeypatch.setattr(TSC, "_regression", lambda st, it: {"tests/test_regression.py"})
     sc = _scope(repo, cfg)
     assert sc.scope == "selected", (sc.scope, sc.why)
@@ -157,7 +161,7 @@ def test_an_unusable_directive_or_language_setting_never_leaves_a_quiet_skip(rep
     assert ok.tier == "on"
     assert CSX.text_kind(old, new, CSX.syntax_for("a.rs"), ok.directive) == ""
     scalar = CSX.settings(_cfg_with(repo, inert_languages="ruby;.rb;#"))
-    assert CSX.syntax_for("a.rb", scalar.syntaxes) is None  # a scalar is not a language list
+    assert scalar.tier == "off"  # a scalar is not a language list: nothing is skipped
 
 
 def test_more_tool_read_and_executed_comments_are_never_inert():
@@ -170,8 +174,8 @@ def test_more_tool_read_and_executed_comments_are_never_inert():
 
 
 def test_a_c_trigraph_splice_is_never_judged():
-    old = "int x = 0;\n// old ??/\nx = 1;\n"
-    assert _kind("a.c", old, old.replace("old", "new")) == ""
+    old = "int x = 0;\n// note\nx = 1;\n"  # the edit ADDS a splice: `x = 1;` becomes comment
+    assert _kind("a.c", old, old.replace("note", "note ??/")) == ""
 
 
 def test_a_project_language_with_single_quoted_multiline_strings_is_never_judged(repo):

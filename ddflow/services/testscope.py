@@ -13,7 +13,7 @@ from . import covering_run as COV
 from . import gates as G
 from . import logblobs as LB
 from .completion import changed_paths
-from .docsonly import diff_is_trivial, tests_reading, trivial_kind
+from .docsonly import diff_is_trivial, tests_reading, trivial_kind, unit_tests_runs
 from .gates.deferred_outcome import awaits_deferred_run
 from .pipeline_diff import effective_pipeline
 from .testselect import Selected, run_command, select
@@ -334,11 +334,11 @@ def _inert(cfg, st, it, command: str, tree: Path, lines: int | None) -> Scope:
             f"{cfg.gates.unit_tests_max_files}-file budget",
             changed_lines=lines,
         )
-    if any(not t.path.endswith(".py") for t in tests):
+    if not all(unit_tests_runs(cfg, tree, t.path, command) for t in tests):
         return Scope(
             "full",
-            f"{kind}, but a test that reads it is not a Python file: the unit_tests command "
-            "cannot be narrowed to it, so the project's own run covers it",
+            f"{kind}, but the unit_tests command cannot be narrowed to a test to run (no pytest "
+            "test file, or another runner), so the project's own run covers it",
             changed_lines=lines,
         )
     cmd = run_command(command, [t.path for t in tests], tree)
@@ -348,7 +348,7 @@ def _inert(cfg, st, it, command: str, tree: Path, lines: int | None) -> Scope:
         )
     return Scope(
         "selected",
-        f"{kind}: {len(tests)} test(s) that read the changed files",
+        f"{kind}: {len(tests)} test(s) that read the changed files or guard the item's bug",
         command=cmd,
         tests=tests,
         changed_lines=lines,

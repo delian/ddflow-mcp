@@ -58,7 +58,7 @@ SYNTAXES: tuple[Syntax, ...] = (
 DIRECTIVE = re.compile(
     r"noqa|output:|test(?:setup|cleanup|output)|(?:/\*|//)\s*(?:globals?|exported)\b|@vitest|@jest|@jsx|<reference|<amd-|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
     r"|nolint|eslint|prettier|clang-|cppcheck|rustfmt|clippy|go:|\+build|@ts-|@flow|jshint"
-    r"|istanbul|lcov_excl|gcovr_excl|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|scalastyle|noinspection|@formatter|v8 ignore|nosonar|coverage|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b",
+    r"|istanbul|lcov_excl|gcovr_excl|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|scalastyle|noinspection|@formatter|v8 ignore|nosonar|coverage|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b|@\w+\s*\{",  # the last: JSDoc types `tsc --checkJs` reads
     re.IGNORECASE,
 )
 
@@ -177,8 +177,17 @@ def _directives(
     return found
 
 
-#: A doc-comment line holding a 4-space-indented Markdown code block (rustdoc runs it as a doctest).
-_INDENTED_CODE = re.compile(r"(?:///|//!|\*)(?: {4,}|\t)\S")
+#: The opener of a doc-comment line, or of a block comment's `*` continuation line.
+_DOC_LEADER = re.compile(r"\s*(?:///|//!|/\*\*|/\*!|\*(?!/))")
+#: What follows it in a Markdown indented code block: four columns, by spaces or a tab stop.
+_INDENT = re.compile(r"(?: {4}| {0,3}\t)\s*\S")
+
+
+def _indented_code(line: str) -> bool:
+    """Whether a doc-comment line holds an indented Markdown code block (rustdoc runs it as a
+    doctest). A block-comment line with no leader is judged by its own indentation."""
+    lead = _DOC_LEADER.match(line)
+    return bool(_INDENT.match(line, lead.end() if lead else 0))
 
 
 def _unreadable(before: str, after: str, syn: Syntax) -> bool:
@@ -215,7 +224,7 @@ def text_kind(before: str, after: str, syn: Syntax, directive: re.Pattern[str] =
     return (
         ""
         if any(m in docs for m in ("```", "~~~", *EXECUTED_EXAMPLE_MARKERS))
-        or _INDENTED_CODE.search(docs)
+        or any(_indented_code(t) for kind, t in one + two if kind == "doc")
         else "docstring"
     )  # an executed example
 
@@ -225,7 +234,7 @@ def text_kind(before: str, after: str, syn: Syntax, directive: re.Pattern[str] =
 TIERS = ("on", "docs", "off")
 
 #: What a language `[gates].inert_languages` adds may hold as a multi-line string, unless it says.
-_USER_STRING_MARKERS = ("`", '"""', "'''", 'R"')
+_USER_STRING_MARKERS = ("`", '"""', "'''", 'R"', "<<")  # "<<": a heredoc
 
 
 @dataclass(frozen=True)
@@ -236,6 +245,7 @@ class Settings:
     tier: str = "on"
     syntaxes: tuple[Syntax, ...] = SYNTAXES
     directive: re.Pattern[str] = DIRECTIVE
+    test_paths: tuple[str, ...] = ()  #: `inert_test_paths`: globs that are (`!`: are not) tests
 
 
 def parse_language(entry: str) -> Syntax | None:
@@ -266,36 +276,40 @@ def parse_language(entry: str) -> Syntax | None:
 
 
 def _languages(entries) -> tuple[Syntax, ...]:
-    """The built-in descriptors with a project's `inert_languages` entries layered over them (a
-    scalar or a non-string entry is no language: its files stay code)."""
-    listed = entries if isinstance(entries, (list, tuple)) else []
-    own = [x for x in map(parse_language, (e for e in listed if isinstance(e, str))) if x]
+    """The built-in descriptors with a project's `inert_languages` entries layered over them."""
+    own = [x for x in map(parse_language, entries) if x]
     withdrawn = {x.name for x in own if not x.suffixes}
     return tuple(x for x in own if x.suffixes) + tuple(
         x for x in SYNTAXES if x.name not in withdrawn
     )
 
 
+def _strings(value) -> bool:
+    return isinstance(value, (list, tuple)) and all(isinstance(x, str) for x in value)
+
+
 def _directive_pattern(pats) -> re.Pattern[str] | None:
     """The built-in tool-read pattern plus a project's `inert_directives`, or None when they are
     unusable (not a list of strings, or a pattern that does not compile alone or joined): a
     skipped guard would leave the project believing a tool of its is protected."""
-    if not isinstance(pats, (list, tuple)) or not all(isinstance(x, str) for x in pats):
+    if not _strings(pats):
         return None
     try:
         return re.compile("|".join([DIRECTIVE.pattern, *(f"(?:{p})" for p in pats)]), re.I)
-    except re.error:
+    except (re.error, OverflowError, RecursionError, ValueError):
         return None
 
 
 def settings(cfg) -> Settings:
     """The tier settings of ``cfg`` (`[gates].inert_change_tier`, `inert_languages`,
-    `inert_directives`). Anything unreadable falls back to the stricter reading: an unknown tier is
-    "off", a bad language entry is skipped (its files stay code), unusable directive patterns turn
-    the tier off (a skipped guard would be a silent hole)."""
+    `inert_directives`, `inert_test_paths`). Anything unreadable falls back to the stricter
+    reading: an unknown tier is "off", a malformed language entry is skipped (its files stay
+    code), and a list knob that is no list of strings or an unusable directive pattern turns the
+    tier off (a skipped guard or a skipped test would be a silent hole)."""
     g = cfg.gates
-    syntaxes = _languages(g.inert_languages)
+    lists = _strings(g.inert_languages) and _strings(g.inert_test_paths)
+    syntaxes = _languages(g.inert_languages) if lists else SYNTAXES
     directive = _directive_pattern(g.inert_directives)
-    if directive is None or g.inert_change_tier not in TIERS:
+    if not lists or directive is None or g.inert_change_tier not in TIERS:
         return Settings("off", syntaxes)
-    return Settings(g.inert_change_tier, syntaxes, directive)
+    return Settings(g.inert_change_tier, syntaxes, directive, tuple(g.inert_test_paths))

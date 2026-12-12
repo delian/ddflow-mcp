@@ -382,7 +382,7 @@ flowchart LR
 **Changes that cannot alter behaviour skip the heavy gates.** Documents, comments, docstrings,
 formatting and ddflow's own event log run no whole-suite `ci`, no cross-family review and no
 test run, by default, judged from the actual diff. A test that reads a changed file (a doc, a
-template, the README) is not skipped: exactly the tests that read it run
+template, the README) is not skipped: the tests that read it run
 ([details](docs/guide/workflow.md#changes-that-cannot-alter-behaviour-run-no-tests-and-no-ci)).
 
 **The phase pipeline.** A phase wraps its tasks and checks the whole before it lands:

@@ -172,6 +172,10 @@ class GatesConfig:
         factory=list,
         doc="Extra regular expressions (case-insensitive, searched in a comment) for comments a tool of yours reads, added to the built-in list of lint and type suppressions, formatter switches, build constraints, compiler and bundler directives and runner pragmas. A comment edit that matches one is never inert: it can change what a tool does, so the project's pipeline runs. An invalid pattern is skipped.",
     )
+    inert_test_paths: list[str] = knob(
+        factory=list,
+        doc="Path globs that change what the inert tier takes for a test (`inert_change_tier`): a matching file is a test, or a check script, that runs when it reads a changed file (e.g. `checks/**` or `scripts/check_*.py`); `!GLOB` says a matching file is no test. The last matching entry wins; a file no entry matches follows the built-in names (`test_*`, `*_test.*`, `*.spec.*`, a `tests/` directory). A reader the `unit_tests` command cannot be narrowed to adds `ci`. A value that is no list of strings turns the tier off.",
+    )
     baseline_red_auto: str = knob(
         "on",
         doc="Whether a ci or unit_tests gate whose every failing test ddflow MEASURED as failing on the base branch too (evidence `baseline.red`), and none of which sits in a file the item changed or reaches by import, is accepted AUTOMATICALLY (decision D-baseline-red-auto-accept): the gate stays `partial` and shows as accepted-baseline-red, never passed; `complete` warns; the coordinator is told through the inbox and the approvals log, naming the test ids; a bug tagged baseline-red is filed or linked by test id. 'on' (default) accepts; 'off' leaves every such partial to a person (`ddflow approve <id> <gate>`). A failed gate, a new failing test, an unavailable probe and a failure in the item's own files are never accepted. Change it for the project (`ddflow config gates.baseline_red_auto off`), for this machine (add --local), per run (DDFLOW_GATES_BASELINE_RED_AUTO), or over MCP with `ddflow_configure`.",

@@ -334,6 +334,7 @@ unit_tests_reads_index = "on"
 inert_change_tier = "on"
 inert_languages = []
 inert_directives = []
+inert_test_paths = []
 baseline_red_auto = "on"
 baseline_cache_ttl_s = 86400
 baseline_red_rate_warn = 10
