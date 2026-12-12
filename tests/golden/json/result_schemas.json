@@ -1591,6 +1591,7 @@
    "session",
    "how",
    "item",
+   "declined",
    "lane",
    "controller",
    "handle",
@@ -1607,6 +1608,7 @@
     "session": {},
     "how": {},
     "item": {},
+    "declined": {},
     "lane": {},
     "controller": {},
     "handle": {},
@@ -2767,7 +2769,9 @@
   "payload": [
    "id",
    "new",
-   "digest"
+   "digest",
+   "item",
+   "next"
   ],
   "output_schema": {
    "type": "object",
@@ -2778,6 +2782,8 @@
     "id": {},
     "new": {},
     "digest": {},
+    "item": {},
+    "next": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3265,6 +3271,8 @@
    "committed_count",
    "uncommitted_count",
    "not_committed",
+   "next",
+   "owed",
    "continuation",
    "woke",
    "wake"
@@ -3285,6 +3293,8 @@
     "committed_count": {},
     "uncommitted_count": {},
     "not_committed": {},
+    "next": {},
+    "owed": {},
     "continuation": {},
     "woke": {},
     "wake": {},
@@ -4269,6 +4279,22 @@
     "progress": {},
     "guidance": {},
     "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
+ "ddflow_phase_status": {
+  "command": "phase_status",
+  "schema": "phase_status@1",
+  "shape": "object",
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "phase_status@1"
+    },
     "refusal": {}
    },
    "additionalProperties": true

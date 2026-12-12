@@ -19,6 +19,7 @@ from ...services import gates as G
 from ...services import ledger as LG
 from ...services import pause_note as HO
 from ...services import reprobundle as RB
+from ...services import why_not_running as WNR
 from ...services.completion import changed_paths, fix_task_for
 from ...services.viewers import inherited_need_ids
 from .._base import _load, events_or_read, missing_item_hint
@@ -195,6 +196,8 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
             **HO.view(it.paused),
             "line": HO.line(it.paused, listed=cfg.lease.pause_listed_files),
         }
+    if (why := WNR.derive(st, cfg, events_or_read(_log, st), item, now=now)) is not None:
+        shown["why"] = why
     fixed = _corrected(st, "phase" if it.kind == "phase" else "task", item)
     return O.ok(
         "show",

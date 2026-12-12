@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "ci.tree_guards"
+new = '["auto"]'
+why = "Guards whose input is the whole tree (architecture, file size, module splits, parity) were selected by no change and too slow for the guard tier, so main went red on them."
+effect = "auto (default) is the set ddflow ships for a Python project. Every selected ci also runs the test files these globs name on the merged tree, as a stage of its own; a project where no file matches is unchanged. A check that cannot run makes the run unavailable."
+impact = "additive"

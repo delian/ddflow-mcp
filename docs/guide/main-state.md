@@ -90,6 +90,29 @@ or modifies nor one that reaches the change: a changed, declared or directly or 
 test. An always-run guard and a pick by a shared string are named, but they do not reach the
 change, so such a guard red on main with the same failure no longer blocks every merge.
 
+**A fix does not wait for the other reds** (Bb5f5792407, `[merge].fix_known_red = tolerate`). For an
+item that fixes a bug, the standalone run compares failing sets: the tests it declares as targets
+(the test files it adds or modifies, and the test files its `globs` name) must pass, a failure that
+is not a known red with the same failure text holds, and any other known red is named as `tolerated`
+and does not hold, even where the change reaches it. A fix for a red ratchet therefore lands while
+other reds are open; a change that adds a failure is still held. `hold` restores the rule above.
+
+**A red is re-run before it blocks** (MR-red-confirm-before-enforce, `[merge].red_reconfirm_tries = 1`).
+When main is red only because a post-merge check failed (not a whole-suite record, not a remote
+workflow), `merge` first re-runs that check on exactly the commit it failed at, detached from the
+moved target, at most the knob's number of times per failing commit (a count of recorded re-runs,
+never the clock). A pass is recorded as a `ci.result` of scope `reconfirm` newer than the failure:
+the red ends, the merge line reads "red not reproduced", and the normal rules apply. A repeat
+failure confirms the red and it blocks as before; a run that could not happen (tool missing,
+timeout, host busy) clears nothing and is reported as `unavailable`, never as a confirmation. It
+has its own bound of the same size, so it does not spend the real tries; once that is used the red
+stands, named unverified, with the command to run it by hand. Merges racing on one red never run more than the knob's number of confirming re-runs: each claims
+its attempt atomically under the events lock before it runs. A re-run that dies before finishing
+keeps its claim until `2 * knob + 1` later merges have waited on it, then it is written off as
+abandoned (recorded, in neither bound) and the next merge re-runs: that is the one case where a
+commit sees more than the knob's re-runs, because a dead re-run cannot be told from a slow one. `0` turns re-running off. It applies on any stack and
+for any agent, since it re-runs the project's own post-merge command.
+
 The merge is also held when a test of the change fails, when a changed code file has no covering
 test, when the command is unset or does not run pytest, and when a run is unavailable, times out, is
 partial or no test passed. A change of documents only (`[gates].doc_globs`; a `.py` file is never a

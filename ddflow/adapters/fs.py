@@ -15,6 +15,7 @@ import secrets
 import shutil
 import stat
 import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
@@ -436,6 +437,13 @@ def new_private_dir(path: Path | str, mode: int) -> None:
     except OSError as exc:
         exc.add_note(f"automatic removal would be unsafe; fresh capture path left at {path}")
         raise
+
+
+def walk(
+    top: Path | str, *, onerror: Callable[[OSError], object] | None = None
+) -> Iterator[tuple[str, list[str], list[str]]]:
+    """Stream directory entries like ``os.walk`` without materializing the whole tree."""
+    yield from os.walk(top, onerror=onerror)
 
 
 def scan_files(root: Path | str, suffix: str, limit: int) -> dict[str, tuple[int, int]]:

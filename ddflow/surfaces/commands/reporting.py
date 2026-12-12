@@ -316,10 +316,19 @@ def cmd_research_show(a, c: Ctx) -> int:
 
 
 def _show_handoff(it, item_data: dict) -> None:
-    """The pause note of an item an agent stepped away from: who, when, why, next, owed."""
-    if handoff := item_data.get("handoff"):
-        origin = PV.Origin(PV.AGENT, handoff["by"])
-        print(f"  handoff {PV.fence('note', it.id, handoff['line'], origin)}")
+    """Why the item is not running, one derived line (the pause note of an item an agent stepped
+    away from: who, when, why, next, owed). Fenced: a pause note is another agent's words."""
+    if why := item_data.get("why"):
+        line = why["line"]
+        if why["kind"] in (
+            "paused",
+            "released",
+            "blocked",
+            "lapsed",
+            "stranded",
+        ):  # holds another agent's words
+            line = PV.fence("note", it.id, line, PV.Origin(PV.AGENT, why.get("by", "")))
+        print(f"  why {line}")
 
 
 def _show_worktree_and_estimate(c: Ctx, it, item_data: dict) -> None:

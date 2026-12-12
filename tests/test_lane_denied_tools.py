@@ -61,3 +61,31 @@ def test_the_check_argv_carries_the_harness_so_the_guard_scopes_the_list(tmp_pat
 
     assert "--harness=kilo" in LH.check_argv(tmp_path, "lane-x", None, "kilo")
     assert not any(a.startswith("--harness") for a in LH.check_argv(tmp_path, "lane-x"))
+
+
+def test_the_harness_question_tools_are_denied_with_the_command_that_reaches_the_operator():
+    """HYB-question-relay: nobody sees a question tool in a headless run, so the lane is sent to
+    the command that files one."""
+    for harness, tool in (
+        ("kilo", "question"),
+        ("opencode", "question"),
+        ("claude", "AskUserQuestion"),
+    ):
+        code, msg = LC.denied_tool_verdict({"tool_name": tool}, harness)
+        assert code == LC.REFUSE and "ddflow approvals question" in msg, harness
+        assert LC.denied_tool_verdict({"tool_name": tool}) == (0, ""), "only a lane's own harness"
+
+
+def test_a_settings_hook_is_sent_the_denied_tools(tmp_path):
+    """A hook with a tool matcher only sees what it matches: a denied tool it never sees runs."""
+    import re
+
+    from ddflow.services.swarm import lanehooks as LH
+
+    (tmp_path / ".ddflow").mkdir()
+    home = tmp_path / "home"
+    strength = LH.Strength("claude", "prevent", "settings-arg", "documented", "")
+    plan = LH._plan(strength, home, tmp_path, "lane-x", tmp_path / "wt")
+    (text,) = plan.files.values()
+    matcher = json.loads(text)["hooks"]["PreToolUse"][0]["matcher"]
+    assert re.search(matcher, "AskUserQuestion") and not re.search(matcher, "Read")

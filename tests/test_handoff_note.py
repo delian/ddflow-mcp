@@ -74,7 +74,7 @@ def test_pause_shows_who_when_why_next_and_owed(repo):
     assert code == 0, err
     code, out, _e = _show(repo)
     assert code == 0
-    line = next(ln for ln in out.splitlines() if ln.lstrip().startswith("handoff"))
+    line = next(ln for ln in out.splitlines() if ln.lstrip().startswith("why"))
     assert f"paused by {AGENT} at " in line
     assert f": {NOTE}" in line and "; next: rerun rubber_duck" in line
     owed = line.split("owed: ", 1)[1]
@@ -101,9 +101,10 @@ def test_show_json_carries_the_handoff(repo):
 def test_an_old_pause_event_without_the_new_fields_still_renders(repo):
     _claimed(repo)
     EventLog(repo).append("item.paused", "T1", {"note": "old note", "holder": AGENT})
+    assert run_cli(repo, "--agent", AGENT, "release", "T1")[0] == 0
     code, out, _e = _show(repo)
     assert code == 0
-    line = next(ln for ln in out.splitlines() if ln.lstrip().startswith("handoff"))
+    line = next(ln for ln in out.splitlines() if ln.lstrip().startswith("why"))
     assert "old note" in line and "next:" not in line and "owed:" not in line
 
 
@@ -137,5 +138,5 @@ def test_the_listing_cap_is_the_configured_knob(repo):
     run_cli(repo, "config", "--set", "lease.pause_listed_files", "2")
     run_cli(repo, "--agent", AGENT, "pause", "T1", "--note", NOTE)
     _code, out, _e = _show(repo)
-    line = next(ln for ln in out.splitlines() if ln.lstrip().startswith("handoff"))
+    line = next(ln for ln in out.splitlines() if ln.lstrip().startswith("why"))
     assert "owed: research, rules (+" in line

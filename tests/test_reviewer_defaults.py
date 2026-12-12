@@ -220,7 +220,10 @@ def test_a_retry_that_truncates_again_stays_unreviewed_and_says_why(fake):
     assert (res.chunks_reviewed, res.chunks_total) == (1, 2)
     assert "TRUNCATED" in res.reason
     tries = [b for b in fake.bodies if "ALWAYS_TRUNC" in b["messages"][-1]["content"]]
-    assert len(tries) == 2, "an unsplittable truncated chunk is retried whole, once"
+    # B-review-retry-exceeds-request-cut-and-truncates-2026-12-09: the same request is never
+    # sent again to the same reviewer -- it recovered almost nothing for a timeout each
+    assert len(tries) == 1, "an unsplittable truncated chunk is not resent unchanged"
+    assert "not retried" in res.reason, res.reason
 
 
 def test_halves_never_lose_a_file(monkeypatch):
@@ -272,7 +275,7 @@ def test_other_http_client_errors_are_named_and_never_retried_as_truncation(monk
     assert not err.startswith(R.TRUNCATED)
 
 
-def test_a_headerless_chunk_is_retried_whole(monkeypatch):
+def test_a_headerless_chunk_is_not_resent_whole(monkeypatch):
     chunk = "@@ -1 +1 @@\n+# HALF-A\n@@ -40 +40 @@\n+# HALF-B\n" * 3
     seen: list[str] = []
 
@@ -281,7 +284,10 @@ def test_a_headerless_chunk_is_retried_whole(monkeypatch):
         return [("STATUS: NO FINDINGS", "")] * len(users)
 
     monkeypatch.setattr(R, "_race", race)
-    R._retry_truncated(
+    out = R._retry_truncated(
         Reviewer(name="r"), "s", [chunk], [("", "TRUNCATED: x")], lambda d, i: d, 0.0
     )
-    assert seen == [chunk]
+    # B-review-retry-exceeds-request-cut-and-truncates-2026-12-09: a chunk that cannot be
+    # halved is not resent unchanged; it stays unreviewed and says so
+    assert seen == []
+    assert out[0][0] == "" and "not retried" in out[0][1], out

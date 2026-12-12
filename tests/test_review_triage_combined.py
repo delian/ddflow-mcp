@@ -84,6 +84,32 @@ def test_triaging_one_gate_of_a_combined_review_answers_the_other(repo, tmp_path
     assert critic == {"findings": 1, "refuted": 1, "confirmed": 0, "untriaged": 0}, critic
 
 
+def test_combined_gate_selector_is_refused_with_a_single_gate_remedy(repo, tmp_path):
+    """Bb0e4dfd294: a comma-joined review selector is not a literal triage gate."""
+    _setup(repo, tmp_path)
+    api.review(repo, gate=GATES, item="T1", branch="feat")
+
+    code, out, err = run_cli(
+        repo,
+        "review",
+        "triage",
+        "T1",
+        "--gate",
+        GATES,
+        "--finding",
+        "1",
+        "--refuted",
+        "--probe",
+        "`pytest -k probe`: combo line is harmless",
+    )
+
+    assert code == 1, (out, err)
+    assert "one --gate at a time" in err, err
+    assert "--gate rubber_duck" in err and "--gate critic" in err, err
+    assert "has no `ddflow review` with numbered findings" not in err, err
+    assert not [e for e in EventLog(repo).read_all() if e.kind == "review.triaged"]
+
+
 def test_a_confirmed_verdict_is_mirrored_to_each_gate_too(repo, tmp_path):
     """A --confirmed citation answers the same finding under every gate, not only the one
     named with --gate."""
