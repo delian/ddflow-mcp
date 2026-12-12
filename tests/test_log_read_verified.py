@@ -340,3 +340,57 @@ def test_an_append_between_the_parse_and_the_evidence_does_not_reach_the_mark(
     events, marks, _digests = log.read_verified()
     assert [e.subject for e in events] == ["T0", "T1", "T2"]
     assert [tuple(m) for m in marks] == [before] != list(log.mark(clock=True).shards)
+
+
+@pytest.mark.parametrize("replacement", [None, b'{"lamport": 99}\n'], ids=["unlinked", "rewritten"])
+def test_the_verified_mark_comes_from_the_bytes_that_were_parsed(
+    tmp_path, monkeypatch, replacement
+):
+    from ddflow.infra.log import _read_verified as RV
+
+    log = _log(tmp_path)
+    shard = log.shards()[0]
+    before = log.mark(clock=True).shards[0]
+    real = RV._verified_stamps
+
+    def change_then_stamp(deltas):
+        shard.unlink()
+        if replacement is not None:
+            shard.write_bytes(replacement)
+        return real(deltas)
+
+    monkeypatch.setattr(RV, "_verified_stamps", change_then_stamp)
+    _events, marks, _digests = log.read_verified()
+    assert [tuple(m) for m in marks] == [before]
+
+
+@pytest.mark.parametrize("chunk", [7, 1 << 20])
+@pytest.mark.parametrize("length", [10, 5000, 70_000], ids=["short", "windows", "oversize"])
+def test_the_verified_mark_of_a_cached_prefix_follows_mark(tmp_path, monkeypatch, chunk, length):
+    from ddflow.infra.log import _parse
+
+    monkeypatch.setattr(_parse, "_READ_CHUNK", chunk)
+    log = _log(tmp_path)
+    log.append("task.added", "T3", {"title": "x" * length, "kind": "task"})
+    expected = list(log.mark(clock=True).shards)
+    cold = log.read_verified()[1]
+    cached = log.read_verified()[1]  # nothing new: the line comes from the re-hashed prefix
+    assert [tuple(m) for m in cold] == [tuple(m) for m in cached] == expected
+
+
+def test_the_verified_mark_of_a_snapshot_seeded_shard_follows_mark(tmp_path, monkeypatch):
+    from ddflow.core import digest as D
+    from ddflow.infra.log import _parse
+
+    log = _log(tmp_path)
+    shard = log.shards()[0]
+    events = log.read_verified()[0]
+    expected = list(log.mark(clock=True).shards)
+    data = shard.read_bytes()
+    _parse.clear_parse_cache()
+    entry = (len(data), D.content_digest(data), 0, [_parse._event_tuple(e) for e in events])
+    _parse._SNAPSHOTS[log.dir] = {shard.name: entry}
+    monkeypatch.setattr(log, "_snapshot_enabled", lambda: True)
+    marks = log.read_verified(snapshot=True)[1]
+    assert not _parse._SNAPSHOTS[log.dir]  # the entry was used
+    assert [tuple(m) for m in marks] == expected

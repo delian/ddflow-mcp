@@ -10,7 +10,7 @@ from ...core.gcpause import paused
 from .. import fsio
 from ._memo import READ_LOCK
 from ._parse import _Delta, _sorted_unique
-from ._tail import _prefix_clock
+from ._tail import _line_clock
 
 #: The uncached read hands its evidence to a verified read on the same thread through this single slot
 #: (the log directory it belongs to, the stamps, the committed events if a line was torn): one slot is
@@ -52,7 +52,7 @@ def _verified_stamps(deltas: list[tuple[Path, _Delta]]) -> _Stamps:
         stamps[p.name] = (
             d.stamp[0],
             d.stamp[1],
-            _prefix_clock(p, d.stamp[0]),
+            _line_clock(d.last),
             counted or bool(d.torn),
             bool(d.torn) and not counted,
         )

@@ -57,7 +57,7 @@ from ._parse import (
 )
 from ._read_verified import hand_over, read_verified
 from ._skew import running_version
-from ._tail import _last_line  # noqa: F401  (re-exported)
+from ._tail import _last_line, _last_of, _window  # noqa: F401  (_last_line: re-exported)
 
 
 class _ReadMixin:
@@ -107,15 +107,15 @@ class _ReadMixin:
         start, skipped = 0, 0
         hasher = None
         base: _Parsed | None = None
-        chunk = b""
+        chunk = end = b""
         try:
             if cached is None and trust_snapshot and self.log_cfg.reuse_parsed:
                 seeded = self._seed_from_snapshot(path, size)
                 if seeded is not None:
-                    base, hasher, chunk = seeded
+                    base, hasher, chunk, end = seeded
                     start, skipped = base.consumed, base.skipped
             if base is None:
-                chunk, hasher, start, skipped, base = _license(path, cached, size)
+                chunk, hasher, start, skipped, base, end = _license(path, cached, size)
         except FileNotFoundError:
             # Vanished between the stat and the open: the same benign race again.
             return None
@@ -153,7 +153,8 @@ class _ReadMixin:
             # different decisions, and `_maybe_write_snapshot` streams an unheld shard.
             stamp = (start + cut, digest, skipped)
         torn, torn_skipped = _parse_lines(fragment)
-        return _Delta(parsed, events, torn, skipped + torn_skipped, stamp)
+        last = _last_of(_window(end, whole), start + cut)
+        return _Delta(parsed, events, torn, skipped + torn_skipped, stamp, last)
 
     @staticmethod
     def _continue_digest(hasher, chunk: bytes, cut: int, whole: bytes) -> tuple[str, Any]:
@@ -306,10 +307,12 @@ class _ReadMixin:
             _SNAP_ORDER.pop(self.dir, None)
         return entries
 
-    def _seed_from_snapshot(self, path: Path, size: int) -> tuple[_Parsed, Any, bytes] | None:
+    def _seed_from_snapshot(
+        self, path: Path, size: int
+    ) -> tuple[_Parsed, Any, bytes, bytes] | None:
         """A `_Parsed` for this shard built from the snapshot, iff its bytes still match.
 
-        Returns `(parsed, hasher, tail)` with the hasher already holding the prefix (the
+        Returns `(parsed, hasher, tail, window)` with the hasher already holding the prefix (the
         caller continues the digest over the appended tail instead of hashing twice) and
         `tail` the shard's bytes from `consumed` on. Only `[0:consumed]` is read to
         revoke or license the claim and only the tail after it is kept (3.2): the gate
@@ -324,7 +327,7 @@ class _ReadMixin:
         consumed, digest, skipped, tuples = entry
         if not 0 <= consumed <= size:
             return None
-        tail, h = _gated_read(path, consumed)
+        tail, h, end = _gated_read(path, consumed)
         if h.hexdigest() != digest:
             return None  # the shard is not the one the snapshot describes
         try:
@@ -333,7 +336,7 @@ class _ReadMixin:
             return None
         _SNAP_COVERED[self.dir] = _SNAP_COVERED.get(self.dir, 0) + len(events)
         parsed = _Parsed(consumed, digest, events, skipped, object(), True, len(events))
-        return parsed, h, tail
+        return parsed, h, tail, end
 
     def _maybe_write_snapshot(
         self, deltas: list[tuple[Path, _Delta]], merged: _Merged | None

@@ -17,6 +17,7 @@ from typing import Any
 
 from ...core import digest as D
 from ...core.events import Event, canonical
+from ._tail import _window
 
 #: The on-disk read snapshot (B166), beside the seen marker in the machine-local,
 #: git-ignored directory. Never merged and never committed: it is a CACHE of the log,
@@ -97,6 +98,9 @@ class _Delta:
     #: amounts to, even when it was NOT held (`parsed is None`): the writer may still
     #: stream it (3.1). None when nothing may be persisted from this shard.
     stamp: tuple[int, str, int] | None = None
+    #: The last non-empty line of the consumed prefix, from the bytes this read hashed: a
+    #: shard mark's clock is read off it, never off a second open.
+    last: str = ""
 
 
 @dataclass(slots=True)
@@ -262,8 +266,9 @@ def _digest(data: bytes) -> str:
     return D.content_digest(data)
 
 
-def _gated_read(path: Path, upto: int) -> tuple[bytes, Any]:
-    """Bytes `[upto:]` plus a hasher streamed over `[0:upto]`, from ONE open (3.2).
+def _gated_read(path: Path, upto: int) -> tuple[bytes, Any, bytes]:
+    """Bytes `[upto:]`, a hasher streamed over `[0:upto]` and the `_window` of those
+    hashed bytes, from ONE open (3.2).
 
     The gate window is the licence for skipping the parse of those bytes, so gate and
     tail must come from the same read. Nothing before `upto` is materialised and nothing
@@ -275,47 +280,49 @@ def _gated_read(path: Path, upto: int) -> tuple[bytes, Any]:
     """
     h = D.hasher()
     want = upto
+    end = b""
     with path.open("rb") as fh:
         while want:
             block = fh.read(min(want, _READ_CHUNK))
             if not block:
-                return b"", D.hasher()
+                return b"", D.hasher(), b""
             h.update(block)
+            end = _window(end, block)
             want -= len(block)
-        return fh.read(), h
+        return fh.read(), h, end
 
 
-def _license_cached(path: Path, cached: _Parsed, size: int) -> tuple[bytes, Any] | None:
-    """`(tail, hasher holding [0:consumed])` when `cached`'s claim still describes the
+def _license_cached(path: Path, cached: _Parsed, size: int) -> tuple[bytes, Any, bytes] | None:
+    """`(tail, hasher holding [0:consumed], its window)` when `cached`'s claim still describes the
     bytes -- the ONLY licence for re-using a parse is the content hash (3.2): a shorter
     file rejects before any read, anything else is re-checked by the digest. `None`
     means the parse must start from 0 (`_gated_read` of the whole file)."""
     if cached.consumed > size:
         return None
-    chunk, h = _gated_read(path, cached.consumed)
+    chunk, h, end = _gated_read(path, cached.consumed)
     if h.hexdigest() != cached.digest:
         return None
-    return chunk, h
+    return chunk, h, end
 
 
 def _license(
     path: Path, cached: _Parsed | None, size: int
-) -> tuple[bytes, Any, int, int, _Parsed | None]:
-    """`(chunk, hasher, start, skipped, base)` licensing everything short of a whole-file
+) -> tuple[bytes, Any, int, int, _Parsed | None, bytes]:
+    """`(chunk, hasher, start, skipped, base, window of the licensed prefix)` licensing everything short of a whole-file
     parse: a fresh shard (no claim) yields the whole file; a cached claim that still
     matches its digest yields only the bytes after its `consumed` mark, with the hasher
     already holding the prefix, and that cached parse as the base the freshly parsed tail
     extends (3.2). An unlicensed claim yields the whole file with NO base: the bytes win
     every argument, and a parse that starts from 0 must own its events outright."""
     if cached is None:
-        chunk, _ = _gated_read(path, 0)
-        return chunk, None, 0, 0, None
+        chunk, _, _ = _gated_read(path, 0)
+        return chunk, None, 0, 0, None, b""
     licensed = _license_cached(path, cached, size)
     if licensed is None:
-        chunk, _ = _gated_read(path, 0)
-        return chunk, None, 0, 0, None
-    chunk, hasher = licensed
-    return chunk, hasher, cached.consumed, cached.skipped, cached
+        chunk, _, _ = _gated_read(path, 0)
+        return chunk, None, 0, 0, None, b""
+    chunk, hasher, end = licensed
+    return chunk, hasher, cached.consumed, cached.skipped, cached, end
 
 
 def _snapshot_frame(name: Any, value: Any) -> tuple | None:
