@@ -101,12 +101,6 @@ def reap(request, tmp_path):
     seen: list[Path] = []
     request.node.work_dirs = seen
     yield
-    removed = stop_supervisors(seen)
-    assert not removed, f"reap ran after {removed} was removed: supervisor not stopped"
-
-
-def stop_supervisors(seen: list[Path]) -> list[str]:
-    """SIGTERM every live supervisor under ``seen``; return the work dirs already removed."""
     removed = []  # reported after the loop: one missing directory must not leave the rest running
     for work in seen:
         if not work.exists():
@@ -120,7 +114,7 @@ def stop_supervisors(seen: list[Path]) -> list[str]:
             except OSError:
                 continue
             until(lambda p=pid: not alive(p), "supervisor to end")
-    return removed
+    assert not removed, f"reap ran after {removed} was removed: supervisor not stopped"
 
 
 @pytest.fixture

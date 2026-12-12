@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import time
+from types import SimpleNamespace
 
 from tests import test_pty_supervisor as PTY
 
@@ -17,6 +19,10 @@ def test_bpty_reap_wait_too_short_outlasts_a_slow_stop(monkeypatch, tmp_path):
     monkeypatch.setattr(PTY, "alive", lambda pid: clock[0] < 30.0)
     monkeypatch.setattr(os, "kill", lambda pid, sig: sent.append(pid))
     monkeypatch.setattr(time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(time, "sleep", lambda s: clock.__setitem__(0, clock[0] + 1.0))
-    assert PTY.stop_supervisors([tmp_path]) == []
+    monkeypatch.setattr(time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    request = SimpleNamespace(node=SimpleNamespace())
+    teardown = inspect.unwrap(PTY.reap)(request, tmp_path)  # the fixture itself
+    next(teardown)
+    request.node.work_dirs.append(tmp_path)
+    assert next(teardown, "done") == "done"
     assert sent == [4242] and clock[0] >= 30.0
