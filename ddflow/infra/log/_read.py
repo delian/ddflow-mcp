@@ -435,22 +435,23 @@ class _ReadMixin:
         `snapshot=False` re-derives everything from the log's bytes (what `verify` uses):
         the on-disk snapshot is neither read nor trusted for that call.
         """
-        self.skipped_lines = 0
-        self._discard_disabled_snapshots()
-        live = self.shards()
-        memo = _READ_MEMO.get()
-        sig = _signature(live) if memo is not None else None
-        if sig is not None:
-            hit = memo.get((self.dir, snapshot))
-            if hit is not None and hit[0] == sig:
-                self.skipped_lines = hit[2]
-                return list(hit[1])
-        with READ_LOCK, paused():  # a parse builds millions of objects and drops none
-            events = self._read_all_uncached(live, snapshot)
-        if sig is not None:
-            memo[(self.dir, snapshot)] = (sig, events, self.skipped_lines)
-            return list(events)
-        return events
+        with READ_LOCK:  # the reset and every count of `skipped_lines` are one step
+            self.skipped_lines = 0
+            self._discard_disabled_snapshots()
+            live = self.shards()
+            memo = _READ_MEMO.get()
+            sig = _signature(live) if memo is not None else None
+            if sig is not None:
+                hit = memo.get((self.dir, snapshot))
+                if hit is not None and hit[0] == sig:
+                    self.skipped_lines = hit[2]
+                    return list(hit[1])
+            with paused():  # a parse builds the log's millions of objects and drops none
+                events = self._read_all_uncached(live, snapshot)
+            if sig is not None:
+                memo[(self.dir, snapshot)] = (sig, events, self.skipped_lines)
+                return list(events)
+            return events
 
     def _read_all_uncached(self, live: list[Path], snapshot: bool) -> list[Event]:
         # A deleted shard's entry would otherwise live for the process lifetime: nothing

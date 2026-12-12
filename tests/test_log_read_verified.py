@@ -174,3 +174,24 @@ def test_a_shared_read_memo_cannot_leave_the_verified_read_without_evidence(tmp_
     assert [e.subject for e in events] == ["T0", "T1", "T2"]
     assert [m[0] for m in marks] == list(digests) == [p.name for p in log.shards()]
     assert log.skipped_lines == 1
+
+
+def test_a_plain_read_cannot_erase_the_skipped_count_of_a_verified_read(tmp_path, monkeypatch):
+    from ddflow.infra.log import _read_verified as RV
+
+    log = _log(tmp_path)
+    with log.shards()[0].open("ab") as fh:
+        fh.write(b"not json\n")
+    real, seen = RV._unterminated_shards, []
+    other = threading.Thread(target=log.read_all)
+
+    def with_a_plain_read_waiting(*args):
+        other.start()
+        other.join(0.3)  # it must be waiting for the lock without having touched the count
+        seen.append(log.skipped_lines)
+        return real(*args)
+
+    monkeypatch.setattr(RV, "_unterminated_shards", with_a_plain_read_waiting)
+    log.read_verified()
+    other.join()
+    assert seen == [1]
