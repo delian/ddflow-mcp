@@ -111,13 +111,13 @@ def _unit_command(root: Path) -> str:
 
 def _needs_ci(cfg: Config, tree: Path, picked: dict[str, str], cut: dict[str, str]) -> bool:
     """Whether a reader is out of the narrowed `unit_tests` run's reach: one it cannot execute, or
-    every reader cut at the fan-out budget."""
-    if not (picked or cut):
-        return False
-    if cut and not picked:
+    one cut at the fan-out budget (it is not in the narrowed run)."""
+    if cut:
         return True
+    if not picked:
+        return False
     command = _unit_command(W.repo_root(tree))
-    return not all(unit_tests_runs(cfg, tree, t, command) for t in (*picked, *cut))
+    return not all(unit_tests_runs(cfg, tree, t, command) for t in picked)
 
 
 def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
@@ -163,14 +163,17 @@ def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) ->
 
 def _inert_paths(cfg: Config, paths: list[str], st: CS.Settings) -> set[str]:
     """The ``paths`` that are no code: ddflow's own records and `[gates].doc_globs` documents
-    that are not source in a language `commentsyntax` describes. Beside format-only code they do
-    not stop the trivial tier."""
+    that are prose (`[enforce].doc_globs`) and not source in a language `commentsyntax` describes:
+    a script or data file under a docs tree is code here. Beside format-only code they do not stop
+    the trivial tier."""
     return {
         p
         for p in paths
         if is_log_layer(p)
         or (
-            CS.syntax_for(p, st.syntaxes) is None and any(inside(p, d) for d in cfg.gates.doc_globs)
+            CS.syntax_for(p, st.syntaxes) is None
+            and any(inside(p, d) for d in cfg.gates.doc_globs)
+            and any(inside(p, d) for d in cfg.enforce.doc_globs)
         )
     }
 
@@ -484,7 +487,8 @@ def tests_reading(
     return picked, {t: w for t, w in cut.items() if t not in picked}
 
 
-_WALKS = re.compile(r"glob|walk|listdir|iterdir|scandir|readdir|ReadDir|Glob|find\(|\bls\b", re.I)
+_LISTS = re.compile(r"glob|walk|listdir|iterdir|scandir|read_?dir", re.I)  #: a directory listing
+_WALKS = re.compile(rf"{_LISTS.pattern}|find\(|\bls\b", re.I)
 #: A walk that starts at the root itself; a bare "." elsewhere (`git add .`) reads nothing.
 _ROOT_WALK = re.compile(
     r"""(?:glob|walk|walkdir|listdir|scandir|readdir|readdirsync|Path)\(\s*["']\./?["']""", re.I
@@ -499,7 +503,14 @@ def _walks(text: str, path: str) -> bool:
     if not _WALKS.search(text):
         return False
     ext = path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else ""
-    if ext and any(s in text for s in (f"*.{ext}", f'".{ext}"', f"'.{ext}'")):  # its own kind
+    if ext and f"*.{ext}" in text:  # a glob for the changed file's own kind, from any root
+        return True
+    # a suffix filter beside a real listing (`str.find` is none)
+    if (
+        ext
+        and _LISTS.search(text)
+        and any(q + d + ext + q in text for q in "\"'" for d in ("", "."))
+    ):
         return True
     parts = path.split("/")[:-1]
     dirs = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]

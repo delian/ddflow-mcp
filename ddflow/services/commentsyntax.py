@@ -58,7 +58,7 @@ SYNTAXES: tuple[Syntax, ...] = (
 DIRECTIVE = re.compile(
     r"noqa|output:|test(?:setup|cleanup|output)|(?:/\*|//)\s*(?:globals?|exported)\b|@vitest|@jest|@jsx|<reference|<amd-|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
     r"|nolint|eslint|prettier|clang-|cppcheck|rustfmt|clippy|go:|\+build|@ts-|@flow|jshint"
-    r"|istanbul|lcov_excl|gcovr_excl|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|scalastyle|noinspection|@formatter|v8 ignore|nosonar|coverage|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b|@\w+\s*\{",  # the last: JSDoc types `tsc --checkJs` reads
+    r"|istanbul|lcov_excl|gcovr_excl|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|scalastyle|noinspection|@formatter|v8 ignore|nosonar|coverage|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b|/\*:|falls?[\s-]*through|@\w+\s*\{",  # the last: JSDoc types `tsc --checkJs` reads
     re.IGNORECASE,
 )
 
@@ -89,9 +89,14 @@ def _may_hold_multiline_string(text: str, syn: Syntax) -> bool:
     quote character literal)."""
     if any(m in text for m in syn.string_markers):
         return True
-    if syn.single_quotes and any(line.count("'") % 2 for line in text.splitlines()):
+    if syn.single_quotes and any(_single_quotes(line) % 2 for line in text.splitlines()):
         return True
     return any(_open_quote(_without_blocks(line, syn)) for line in text.splitlines())
+
+
+def _single_quotes(line: str) -> int:
+    """How many single quotes of ``line`` can open or close a string (escaped ones cannot)."""
+    return line.replace("\\\\", "").replace("\\'", "").count("'")
 
 
 def _without_blocks(line: str, syn: Syntax) -> str:
@@ -234,7 +239,7 @@ def text_kind(before: str, after: str, syn: Syntax, directive: re.Pattern[str] =
 TIERS = ("on", "docs", "off")
 
 #: What a language `[gates].inert_languages` adds may hold as a multi-line string, unless it says.
-_USER_STRING_MARKERS = ("`", '"""', "'''", 'R"', "<<")  # "<<": a heredoc
+_USER_STRING_MARKERS = ("`", '"""', "'''", 'R"', "<<", "%q", "%Q", "%w", "%i", "%{", "%(", "%[")
 
 
 @dataclass(frozen=True)
@@ -251,8 +256,9 @@ class Settings:
 def parse_language(entry: str) -> Syntax | None:
     """One `[gates].inert_languages` entry, `NAME;SUFFIXES;LINE;BLOCK;DOC` (fields after the
     suffixes optional): SUFFIXES, LINE and DOC are comma lists, BLOCK is `OPEN|CLOSE` pairs in a
-    comma list. A name with no suffixes withdraws that language (its files become code). None for an
-    entry that names no language or no way to write a comment: it is ignored, so the file stays code."""
+    comma list. A name with no suffixes withdraws that language (its files become code). Suffixes
+    with no comment opener describe files nothing can be judged in: code, even where a built-in
+    language claims them. None for an entry that names no language: it is ignored."""
     f = [x.strip() for x in entry.split(";")] + [""] * 5
     name = f[0]
     if not name:
@@ -262,8 +268,6 @@ def parse_language(entry: str) -> Syntax | None:
         (a.strip(), b.strip()) for a, _, b in (x.partition("|") for x in cut(f[3])) if a and b
     )
     line = cut(f[2])
-    if cut(f[1]) and not (line or block):
-        return None
     return Syntax(
         name,
         tuple(x.lower() for x in cut(f[1])),

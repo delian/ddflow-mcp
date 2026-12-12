@@ -71,7 +71,8 @@ def test_a_project_language_joins_the_tier_and_can_withdraw_a_builtin(repo):
     gone = CSX.settings(_cfg_with(repo, inert_languages=["go;"]))
     assert CSX.syntax_for("a.go", gone.syntaxes) is None  # withdrawn: its files are code
     bad = CSX.settings(_cfg_with(repo, inert_languages=[";.x;#", "lang;.x", "ok;.y;--"]))
-    assert CSX.syntax_for("a.x", bad.syntaxes) is None  # malformed entries are skipped
+    lone = CSX.syntax_for("a.x", bad.syntaxes)  # suffixes with no opener: nothing to judge
+    assert CSX.text_kind("# a\n", "# b\n", lone, bad.directive) == ""
     assert CSX.syntax_for("a.y", bad.syntaxes) is not None
 
 

@@ -859,8 +859,9 @@ what changed still runs, below). These knobs change it, each through the file,
 * **Documents and ddflow's own records** (every path inside `[gates].doc_globs`, or in ddflow's log layer
   `.ddflow/events/`, `.ddflow/blobs/`, so an event-log-only change counts; its config is code) run `doc_pipeline`: no `ci`, and no `unit_tests` unless a test reads one (below).
   Empty `[gates].doc_globs` turns the documents half off (ddflow's log layer always counts as no code).
-* **Comment-only, format-only and docstring-only code**, with or without documents beside it,
-  run the task pipeline without `rubber_duck`, `critic` and `ci`. What a comment is comes from a
+* **Comment-only and docstring-only code (for Python, format-only code too)**, with or without
+  prose documents beside it (`[enforce].doc_globs`; a script or data file under a docs tree is
+  code there), run the task pipeline without `rubber_duck`, `critic` and `ci`. What a comment is comes from a
   per-language descriptor (`ddflow/services/commentsyntax.py`: Python, C/C++, Rust, Go,
   JavaScript/TypeScript, Java/Kotlin/C#/Swift/Scala), never from one language's syntax. Python is
   proven on its parse tree (equal at the base and at HEAD; a docstring edit is the "docstring"
@@ -879,7 +880,7 @@ what changed still runs, below). These knobs change it, each through the file,
   such a test). The tests that read a changed path (`[gates].unit_tests_reads_index`, on by
   default) and the test files the change edits run; a docs-only item then owes `unit_tests`
   too, scoped to exactly those tests. When the `unit_tests` command cannot be narrowed to a reader
-  (not a pytest test file, or another runner), or every reader is over the fan-out budget, `ci` runs
+  (not a pytest test file, or another runner), or a reader is over the fan-out budget, `ci` runs
   too. A check inline in the `ci` command, or a script outside the test names, is not discovered:
   declare it in `[gates].inert_test_paths`.
 
