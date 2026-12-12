@@ -8,7 +8,8 @@ import json
 from pathlib import Path
 
 from ..core import outcome as O
-from ..core.handlers.asks import asks_of
+from ..core.handlers.asks import SUPERSEDED, asks_of
+from ..core.model import fold
 from ..services.approvals import harness as H
 from ..services.approvals import question as Q
 from . import approvals_question as AQ
@@ -84,6 +85,23 @@ def approvals_attest(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
     return O.refused("approvals.attest", message)
 
 
+def _split_superseded(log, refused: list, attested: list[str]) -> tuple[list, list[str]]:
+    """The refusals that stand, and a line for each one this batch's own answer closed.
+
+    The batch starts from one pending snapshot: an earlier successful attestation may have
+    closed another target in that snapshot as an equivalent request."""
+    rows = asks_of(fold(log.read_all(), strict=False))
+    standing: list = []
+    closed: list[str] = []
+    for result in refused:
+        row = rows.get(result["id"])
+        if row and row["state"] == SUPERSEDED and row["superseded_by"] in attested:
+            closed.append(f"{result['id']} superseded by {row['superseded_by']}")
+        else:
+            standing.append(result)
+    return standing, closed
+
+
 def approvals_attest_all(repo: Path, *, agent: str = "") -> O.Outcome:
     """Auto-attest every pending request with a transcript answer (B3068414423): the chat
     answer alone approves each one, with no terminal. Run after the operator answers."""
@@ -95,6 +113,9 @@ def approvals_attest_all(repo: Path, *, agent: str = "") -> O.Outcome:
             r["message"] += "\n" + AQ.answered(repo, cfg, row)
     refused = [r for r in results if not r["ok"] and not r["message"].startswith(H.WAITING)]
     lines = [r["message"] for r in results if r["ok"]]
+    if attested and refused:
+        refused, closed = _split_superseded(log, refused, attested)
+        lines.extend(closed)
     if refused:
         # A refusal among the answered requests is not dropped behind a success: `attest` said
         # no to one request, and `--all` reports it (a mix is not an overall success).
