@@ -23,6 +23,12 @@ from ddflow.adapters.fsio import *  # noqa: F403  # the Fsio port's names, re-ex
 from ddflow.core.digest import content_digest
 from ddflow.core.events import is_older
 
+# Keep descriptor-safe reads behind the same infrastructure home as other marker writes.
+read_regular_file_nofollow = _fs.read_regular_file_nofollow
+digest_regular_file_nofollow = _fs.digest_regular_file_nofollow
+regular_file_token_nofollow = _fs.regular_file_token_nofollow
+encode_json_bounded = _fs.encode_json_bounded
+
 
 def repo_rel(
     repo: Path | str, path: Path | str, *, as_given: bool = False, strict: bool = True

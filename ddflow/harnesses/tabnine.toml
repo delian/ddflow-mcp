@@ -20,6 +20,7 @@ native_why = "Tabnine Agent reads .tabnine/guidelines/*.md, not AGENTS.md"
 
 [hooks]
 style = "gemini"
+timeout_unit = "ms"
 file = ".tabnine/agent/settings.json"
 emitter = "json_context"
 block = "exit2"
