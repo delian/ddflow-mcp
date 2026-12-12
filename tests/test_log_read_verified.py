@@ -259,3 +259,13 @@ def test_a_fragment_completed_after_the_parse_is_still_reported(tmp_path, monkey
     monkeypatch.setattr(RV, "_unterminated_shards", writer_finishes_first)
     events, _marks, _digests = log.read_verified()
     assert [e.subject for e in events] == ["T0", "T1"] and log.skipped_lines == 1
+
+
+def test_the_verified_mark_equals_the_log_mark_when_the_last_line_is_not_the_newest(tmp_path):
+    log = _log(tmp_path)
+    shard = log.shards()[0]
+    first, second, third = shard.read_bytes().splitlines(keepends=True)
+    shard.write_bytes(first + third + second)  # as a union merge of two writers can leave it
+    events, marks, _digests = log.read_verified()
+    assert [tuple(m) for m in marks] == list(log.mark(clock=True).shards)
+    assert marks[0][2] < max(e.lamport for e in events)  # not the shard maximum

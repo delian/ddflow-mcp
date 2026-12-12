@@ -22,6 +22,9 @@ _WANTED = object()
 
 #: Per shard: consumed size, digest, high Lamport mark, whether the parse saw an unterminated line,
 #: and whether that line is still to be added to `skipped_lines`.
+#: The "high" mark is the clock of the LAST committed line, not the shard's maximum (they differ
+#: after a union merge), because `EventLog.mark(clock=True)` defines it so and a consumer compares
+#: the two for equality. It identifies what was read; do not take a clock from it.
 _Stamps = dict[str, tuple[int, str, int, bool, bool]]
 
 
