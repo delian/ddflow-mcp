@@ -13,7 +13,10 @@ import json
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
@@ -42,7 +45,8 @@ def _backdate(repo, item: str, seconds: float) -> None:
             f.write_text("\n".join(out) + "\n")
 
 
-def _setup(repo) -> None:
+def _setup(repo) -> float:
+    """The project with T1 claimed; returns the time just before that claim."""
     assert run_cli(repo, "init", agent=A)[0] == 0
     run_cli(repo, "config", "lease.hold_max_s", str(AGO), agent=A)
     run_cli(repo, "config", "lease.idle_max_s", str(IDLE), agent=A)
@@ -51,7 +55,9 @@ def _setup(repo) -> None:
             run_cli(repo, "task", "add", item, "--title", item, "--globs", "src/a.py", agent=A)[0]
             == 0
         )
+    before = time.time()
     assert run_cli(repo, "claim", "T1", "--no-worktree", agent=A)[0] == 0
+    return before
 
 
 def _idle_line(text: str, item: str) -> str:
@@ -65,20 +71,33 @@ def _idle_line(text: str, item: str) -> str:
     return ""
 
 
-def test_doctor_and_status_list_a_yield_requested_lease_with_its_idle_time(repo):
-    _setup(repo)
+def _idle_shown(line: str, began: float, backdated: float) -> bool:
+    """Whether ``line`` shows an idle time the lease can really have by now: at least what was
+    backdated, at most that plus the seconds since just before the claim (``began``). A single exact
+    ``fmt_age(AGO)`` held only while the whole test stayed inside one minute boundary (AGO
+    is 40 s into its 16th minute), which a loaded host does not (B7e8036d2a6)."""
+    latest = backdated + (time.time() - began)
+    ages = range(int(backdated // 60), int(latest // 60) + 1)
+    return any(f"no progress for {clock.fmt_age(m * 60)}:" in line for m in ages)
+
+
+@pytest.mark.parametrize("late", [0, 75], ids=["prompt-host", "slow-host"])
+def test_doctor_and_status_list_a_yield_requested_lease_with_its_idle_time(repo, late):
+    began = _setup(repo)
     assert run_cli(repo, "claim", "T2", "--no-worktree", agent=B)[0] == 3  # records the wait
-    _backdate(repo, "T1", AGO)  # idle AGO s >= hold_max_s: asked AND breakable
+    # idle AGO s >= hold_max_s: asked AND breakable. ``late`` ages the lease further, as the
+    # seconds a slow host takes to get here do.
+    _backdate(repo, "T1", AGO + late)
     code, out, err = run_cli(repo, "doctor", agent=A)
     assert code in (0, 1)
     line = _idle_line(out + err, "T1")
-    assert line and clock.fmt_age(AGO) in line  # listed, with the idle time
+    assert line and _idle_shown(line, began, AGO + late), line  # listed, with the idle time
     assert "can now be broken" in line  # breakable shown too (hold_max_s reached)
     code, out, err = run_cli(repo, "status", agent=A)
     assert code in (0, 1)
     assert "Yield requested:" in out + err  # the section exists
     line = _idle_line(out + err, "T1")
-    assert line and clock.fmt_age(AGO) in line  # same lease, same idle time
+    assert line and _idle_shown(line, began, AGO + late), line  # same lease, its idle time
     assert "can now be broken" in line  # breakable shown in status too
 
 
