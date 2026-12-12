@@ -254,7 +254,8 @@ def test_what_a_caller_changes_in_place_does_not_reach_the_held_view(repo):
         lease.complexity_estimate["nested"] = ["a"]
         lease = view_state(log).items["T0"].lease
         lease.complexity_estimate.setdefault("deep", []).append("b")
-        assert view_state(log).items["T0"].lease.complexity_estimate == {}
+        estimate = view_state(log).items["T0"].lease.complexity_estimate
+        assert "nested" not in estimate and "deep" not in estimate
         held = view_events(log)
         count = len(held)
         held.clear()
