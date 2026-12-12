@@ -67,7 +67,8 @@ def test_a_parametrized_filename_node_remains_a_test_reference(repo, tmp_path, n
 
 
 @pytest.mark.parametrize(
-    "pattern", ["tests/test_x_*.py", "tests/test_x_*_linux.py", "tests/*/test_x.py"]
+    "pattern",
+    ["tests/test_x_*.py", "tests/test_x_*_linux.py", "tests/*/test_x.py", "*test.py", "*_test.py"],
 )
 def test_a_pytest_glob_is_not_misread_as_a_truncated_test_name(repo, tmp_path, pattern):
     """B9a1eb6fbd8, Bd27fc725c4: explain the glob, not its test_-like prefix."""
