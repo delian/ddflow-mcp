@@ -173,7 +173,8 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
             return {
                 **out,
                 "status": "hopeless",
-                "why": f"{ask_id} was approved by policy: there is no operator approval to spend",
+                "why": f"{ask_id} was approved by policy: there is no operator approval to spend; "
+                "re-run the gated command without --approval",
             }
         return {
             **out,
