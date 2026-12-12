@@ -32,6 +32,7 @@ from ..services import plancheck as PC
 from ..services import planlint as PL
 from ..services import priority as PRI
 from ..services.approvals import relayed as RL
+from ..services.logview import transaction_state
 from ..services.roadmap_review.snapshot import plain
 from ._base import _load
 from ._globwarn import missing_globs
@@ -331,7 +332,7 @@ def _refusal(source, plan, pid, st, report, base) -> O.Outcome | None:
 
 def _commit(log, cfg, plan, pid, waves, base) -> O.Outcome:
     """Decide again under the log lock, from the log as it is NOW, and write."""
-    with log.transaction():
+    with transaction_state(log):
         st = L._fold(log)
         live = set(PA.live_ids(st))
         changed = (
@@ -384,7 +385,7 @@ def plan_confirm(
     if not verdict.ok:
         how = verdict.message or 'Confirm with --yes --reason "<why>"'
         return O.refused("plan.confirm", f"{ask} {how}", plan=plan_id, waiting=waiting)
-    with log.transaction():
+    with transaction_state(log):
         st = L._fold(log)  # decided under the lock: a second confirm finds nothing
         waiting = PA.proposed_by(st, plan_id)
         if waiting and content_digest(",".join(sorted(waiting))) != held:

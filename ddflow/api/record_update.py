@@ -19,6 +19,7 @@ from ..core import graph_needs as GN
 from ..core import outcome as O
 from ..core import record_fields as RF
 from ..core.defs import key as def_key
+from ..services.logview import transaction_state
 from . import defs as DEFS
 from . import records as R
 from ._base import _load
@@ -290,8 +291,7 @@ def update_record(repo: Path, ref: str, edit, *, agent: str = "") -> O.Outcome |
     if bad:
         return _fail(kind, rid, bad)
     _fold_set_lists(edit, extra)
-    with log.transaction():
-        _log, _cfg, st = _load(repo, agent)
+    with transaction_state(log) as st:
         cur = _current(repo, st, kind, rid, kd)
         if isinstance(cur, O.Outcome):
             return cur

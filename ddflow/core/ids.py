@@ -19,7 +19,6 @@ from typing import Any
 from ..config import ID_PREFIXES, Config, IdsConfig, id_problem
 from .digest import content_digest
 from .events import ID_MINTING_KINDS
-from .model import fold
 from .slug import safe_filename
 
 #: The longest agent id accepted, in characters (the MCP surface's declared names stop at 64,
@@ -378,13 +377,3 @@ def mint(
 def key_field(minted: Minted) -> dict[str, str]:
     """``{"key": ...}`` for the record's event when its key is not its id, else ``{}``."""
     return {"key": minted.key} if minted.key != minted.id else {}
-
-
-def used_now(log: Any) -> Callable[[], dict[str, str]]:
-    """`taken` of the log as it is NOW, for `confirm` under the log's lock (lazy)."""
-
-    def read() -> dict[str, str]:
-        events = log.read_all()
-        return taken(fold(events, strict=False), events)
-
-    return read
