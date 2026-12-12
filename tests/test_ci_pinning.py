@@ -144,12 +144,15 @@ def _unpinned_uses(path: Path) -> list[str]:
     `./.github/` path (the same commit, and itself scanned). Anything unreadable is refused.
     """
     bad = []
+    before = ""  # the previous line, without its comment
     for n, line in _code_lines(path):
+        continued = before.endswith(("{", "[", ","))  # inside a flow collection
+        before = line.partition(" #")[0].rstrip()
         for m in _USES.finditer(line):  # a flow line can name several
             value, _, comment = line[m.end() :].strip().partition(" #")
-            if m.group(0).lstrip().startswith(("{", ",")):  # flow style: the value ends here
+            if continued or m.group(0).lstrip().startswith(("{", ",")):  # flow: it ends here
                 value = re.split(r"[,}\]]", value, maxsplit=1)[0]
-            ref = value.strip().rstrip(",}] ").strip("\"'")
+            ref = value.strip().strip("\"'")
             if ref.startswith("./.github/") or _PINNED_IMAGE.fullmatch(ref):
                 continue
             where = f"{path.name}:{n}"
@@ -185,6 +188,7 @@ _SHA = "0123456789abcdef0123456789abcdef01234567"
         "- {name: x, &k uses: actions/checkout@v5}",
         f"- uses: actions/checkout@{_SHA[:7]} # v5",
         f"- uses: actions/checkout@{_SHA}",
+        f"- uses: actions/checkout@{_SHA}, # v5",  # block style: the comma is part of the tag
         "- uses: docker://alpine:3.20",
         "- uses: actions/checkout",
         "- uses: ./elsewhere/my-action",
