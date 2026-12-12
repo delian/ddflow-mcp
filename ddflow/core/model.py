@@ -348,13 +348,7 @@ def fold(
     """
     st = State()
     st.first_event_at = earliest_ts(events)
-    # An adopted orphan lives on as the copy under its session; the id-less original
-    # stays in the append-only log but is not folded, or its text would appear twice.
-    adopted = {
-        ev.data["adopted_from"]
-        for ev in events
-        if ev.kind in _SESSION_TEXT and isinstance(ev.data, dict) and ev.data.get("adopted_from")
-    }
+    adopted = adopted_ids(events)
     prev: Event | None = None
     for ev in events:
         _notify(observe, st, prev)
@@ -364,7 +358,20 @@ def fold(
     return st
 
 
-def extend(st: State, events: list[Event], *, strict: bool = False) -> State:
+def adopted_ids(events: list[Event]) -> set[str]:
+    """The originals a session-text event in ``events`` adopted: an adopted orphan lives on as
+    the copy under its session; the original stays in the append-only log but is not folded,
+    or its text would appear twice."""
+    return {
+        ev.data["adopted_from"]
+        for ev in events
+        if ev.kind in _SESSION_TEXT and isinstance(ev.data, dict) and ev.data.get("adopted_from")
+    }
+
+
+def extend(
+    st: State, events: list[Event], *, strict: bool = False, adopted: set[str] | None = None
+) -> State:
     """Apply ``events`` that come AFTER everything ``st`` holds, in place: the incremental fold.
 
     The result is what `fold` of the old events plus these would give (`fold` is this applied
@@ -374,10 +381,14 @@ def extend(st: State, events: list[Event], *, strict: bool = False) -> State:
 
     Refuses (ValueError, nothing applied) an event whose lamport is not after the state's own, and
     any session-text event: `fold` skips an adopted original wherever it sits in the log, which a
-    State that already holds events cannot know, so such a log is folded whole instead.
+    State that already holds events cannot know, so such a log is folded whole instead. A caller
+    that holds those events passes ``adopted`` (`adopted_ids` of them): then only a NEW
+    adoption is refused, since its original may already be applied.
     """
     for ev in events:
-        if ev.kind in _SESSION_TEXT:
+        if ev.kind in _SESSION_TEXT and (
+            adopted is None or (isinstance(ev.data, dict) and ev.data.get("adopted_from"))
+        ):
             raise ValueError(
                 f"event {ev.id} is session text, whose adoption `fold` decides: fold the log"
             )
@@ -389,5 +400,5 @@ def extend(st: State, events: list[Event], *, strict: bool = False) -> State:
             raise ValueError(f"event {ev.id} is not after the state's last event: fold the log")
         floor = ev.lamport
     for ev in events:
-        _apply(st, ev, set(), strict)
+        _apply(st, ev, adopted or set(), strict)
     return st
