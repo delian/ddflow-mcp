@@ -184,14 +184,30 @@ def test_refuse_does_not_land_when_a_pin_cannot_be_checked(repo, monkeypatch, re
 def test_the_owner_exemption_survives_only_event_log_commits(repo, monkeypatch, path, lands):
     """Main moves with every log commit; a code commit makes the owner's list out of date."""
     _claimed(repo, "refuse")
-    seen = _git(repo, "rev-parse", "main").strip()
+    seen = _git(repo, "rev-parse", "main")
     target = repo / path
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text("{}\n")
+    target.write_text("" if path.startswith(".ddflow/") else "x\n")
     _git(repo, "add", "-f", path)
     _git(repo, "commit", "-qm", "moved")
+    _owned_by_a_refresher(monkeypatch, seen)
+    out = api.merge_item(repo, "T1", agent="bot")
+    assert out.exit == (0 if lands else 3), (out.exit, out.reason)
+
+
+def test_refuse_does_not_exempt_a_recipe_the_branch_changed(repo, monkeypatch):
+    """The owner listed main's `fast-table`; the branch's own one is another pin."""
+    tree = _fresh_base_then_branch(repo, "drifted\n")
+    recipes = tree / ".ddflow" / "pins.toml"
+    recipes.write_text(recipes.read_text().replace('["table.txt"]', '["table.txt", "extra.txt"]'))
+    _git(tree, "commit", "-qam", "redefine the pin")
+    _owned_by_a_refresher(monkeypatch, _git(repo, "rev-parse", "main"))
+    out = api.merge_item(repo, "T1", agent="bot")
+    assert out.exit == 3 and "fast-table" in out.reason, (out.exit, out.reason)
+
+
+def _owned_by_a_refresher(monkeypatch, sha: str) -> None:
     owner = PRM.Owner(
-        owner="refresh-owner", base="main", sha=seen, started=1.0, ttl_s=3600, stale=["fast-table"]
+        owner="refresh-owner", base="main", sha=sha, started=1.0, ttl_s=3600, stale=["fast-table"]
     )
     monkeypatch.setattr(PRM, "read", lambda *_a, **_k: owner)
-    assert ML._still_the_target(repo, seen, "main") is lands
