@@ -414,17 +414,24 @@ def test_an_unbounded_verb_keeps_the_log_own_wait(project):
 # -- the bound itself --------------------------------------------------------------------
 
 
-def test_the_bound_is_for_the_call_not_for_each_wait(project):
+def test_the_bound_is_for_the_call_not_for_each_wait(project, monkeypatch):
     log = EventLog(project, "lane")
+    real, given = LK.fair_lock, []
+
+    def timed(path, timeout_s, **kw):
+        given.append(timeout_s)
+        return real(path, timeout_s, **kw)
+
     with _held(project), bounded_wait(0.6):
-        t0 = time.monotonic()
+        # What each wait is allowed, not the wall time around all eight: on a loaded host the
+        # eight refusals took over 3.5 s with a single shared budget (Bf89485b4bc).
+        monkeypatch.setattr(LK, "fair_lock", timed)
         for _ in range(8):
             with pytest.raises(AppendLockTimeout) as e:
                 log.append("memory.recorded", "M", {"text": "x"}, lock_timeout_s=60)
             assert e.value.busy
-        # eight fresh budgets would take 4.8 s; one shared budget is spent once (plus naming
-        # the holder each time, which the kernel answers at once for this holder)
-        assert time.monotonic() - t0 < 3.5
+    # one shared budget is spent by the first wait; eight fresh ones would each get 0.6 s
+    assert given == [0.6] + [0.0] * 7
 
 
 def test_after_a_write_the_wait_is_the_log_own_and_never_called_busy(project):
