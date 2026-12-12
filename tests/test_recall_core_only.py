@@ -23,12 +23,14 @@ def _searching_calls(path: Path) -> list[int]:
     says "store", or any receiver given a table name) or ``open_store(...)``, the duplicate check's matcher."""
     out = []
     for n in ast.walk(ast.parse(path.read_text())):
-        if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)):
+        if not isinstance(n, ast.Call):
             continue
-        first = (
-            n.args[0] if n.args else next((k.value for k in n.keywords if k.arg == "table"), None)
-        )
-        names_a_table = isinstance(first, ast.Constant) and first.value in TABLES
+        if isinstance(n.func, ast.Name) and n.func.id == "open_store":
+            out.append(n.lineno)
+        if not isinstance(n.func, ast.Attribute):
+            continue
+        given = [*n.args[:1], *(k.value for k in n.keywords if k.arg == "table")]
+        names_a_table = any(isinstance(a, ast.Constant) and a.value in TABLES for a in given)
         on_a_store = "store" in ast.unparse(n.func.value).lower()
         if (
             n.func.attr == "search" and (on_a_store or names_a_table)
@@ -50,3 +52,12 @@ def test_nothing_outside_the_core_asks_a_store_to_search_on_its_own():
         if lines := _searching_calls(path):
             callers[rel] = lines
     assert callers == {}
+
+
+def test_the_scan_sees_a_bare_open_store_and_a_table_given_by_keyword(tmp_path):
+    """Both got past the scan (found in review): a call by plain name, and `table=` behind a
+    positional argument."""
+    table = sorted(TABLES)[0]
+    probe = tmp_path / "dup.py"
+    probe.write_text(f'open_store(p)\nindex.search("needle", table="{table}")\nx.search("n")\n')
+    assert _searching_calls(probe) == [1, 2]
