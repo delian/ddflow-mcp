@@ -132,33 +132,31 @@ def _action_files(root: Path = ROOT) -> list[Path]:
 
 
 # A `uses` key in block or flow style, bare or quoted, after any YAML anchor or tag.
-_USES = re.compile(r"""(?:^-?\s*|[{,]\s*)(?:[&!]\S*\s+)*(["']?)uses\1\s*:(.*)$""")
+_USES = re.compile(r"""(?:^-?\s*|[{,]\s*)(?:[&!]\S*\s+)*(["']?)uses\1\s*:""")
 _PINNED_ACTION = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+@[0-9a-f]{40}")
 _PINNED_IMAGE = re.compile(r"docker://\S+@sha256:[0-9a-f]{64}")
 
 
 def _unpinned_uses(path: Path) -> list[str]:
-    """`uses:` lines of one file that can float, each as `file:line: why`.
+    """`uses:` refs of one file that can float, each as `file:line: why`.
 
     Allowed: `owner/repo[/path]@<40-hex>  # vN[.N.N]`, an image by digest, and a local
     `./.github/` path (the same commit, and itself scanned). Anything unreadable is refused.
     """
     bad = []
     for n, line in _code_lines(path):
-        m = _USES.search(line)
-        if not m:
-            continue
-        value, _, comment = m.group(2).strip().partition(" #")
-        if m.group(0).lstrip().startswith(("{", ",")):  # flow style: the value ends here
-            value = re.split(r"[,}]", value, maxsplit=1)[0]
-        ref = value.strip().strip("\"'")
-        if ref.startswith("./.github/") or _PINNED_IMAGE.fullmatch(ref):
-            continue
-        where = f"{path.name}:{n}"
-        if not _PINNED_ACTION.fullmatch(ref):
-            bad.append(f"{where}: {ref or line} is not pinned to a 40-hex sha")
-        elif not re.match(r"\s*v\d+(\.\d+)*\b", comment):
-            bad.append(f"{where}: {ref} has no `# vX.Y.Z` version comment")
+        for m in _USES.finditer(line):  # a flow line can name several
+            value, _, comment = line[m.end() :].strip().partition(" #")
+            if m.group(0).lstrip().startswith(("{", ",")):  # flow style: the value ends here
+                value = re.split(r"[,}\]]", value, maxsplit=1)[0]
+            ref = value.strip().rstrip(",}] ").strip("\"'")
+            if ref.startswith("./.github/") or _PINNED_IMAGE.fullmatch(ref):
+                continue
+            where = f"{path.name}:{n}"
+            if not _PINNED_ACTION.fullmatch(ref):
+                bad.append(f"{where}: {ref or line} is not pinned to a 40-hex sha")
+            elif not re.match(r"\s*v\d+(\.\d+)*\b", comment):
+                bad.append(f"{where}: {ref} has no `# vX.Y.Z` version comment")
     return bad
 
 
@@ -216,6 +214,29 @@ def test_a_floating_action_ref_is_reported_with_file_and_line(tmp_path: Path, li
 def test_a_pinned_or_local_ref_is_accepted(tmp_path: Path, line: str) -> None:
     f = tmp_path / "other.yml"
     f.write_text(f"steps:\n{line}\n", encoding="utf-8")
+    assert _unpinned_uses(f) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        f"steps: [{{uses: actions/checkout@{_SHA}}}, {{uses: a/b@release/v1}}] # v4",
+        "steps: [{uses: ./.github/actions/local}, {uses: actions/checkout@v5}]",
+    ],
+)
+def test_every_uses_of_a_flow_line_is_checked(tmp_path: Path, line: str) -> None:
+    f = tmp_path / "other.yml"
+    f.write_text(f"{line}\n", encoding="utf-8")
+    problems = _unpinned_uses(f)
+    assert len(problems) == 1 and problems[0].startswith("other.yml:1: "), problems
+
+
+def test_a_pinned_ref_on_its_own_line_of_a_flow_mapping_is_accepted(tmp_path: Path) -> None:
+    f = tmp_path / "other.yml"
+    f.write_text(
+        f"steps: [\n  {{name: x,\n   uses: actions/setup-python@{_SHA}, # v5\n   }}]\n",
+        encoding="utf-8",
+    )
     assert _unpinned_uses(f) == []
 
 
