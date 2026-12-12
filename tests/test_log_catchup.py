@@ -107,7 +107,6 @@ def test_release_and_renew_never_replay_under_the_lock(repo, monkeypatch):
 
 def test_a_claim_landing_between_the_fold_and_the_lock_is_seen(repo, monkeypatch):
     """B claims after A has folded and before A takes the lock: A must lose."""
-    CU = _catchup()
     _seed(repo)
     cfg = Config.load(repo)
     once = iter([True])
