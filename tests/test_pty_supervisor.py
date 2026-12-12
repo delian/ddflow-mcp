@@ -100,8 +100,11 @@ def reap(request, tmp_path):
     seen: list[Path] = []
     request.node.work_dirs = seen
     yield
+    removed = []  # reported after the loop: one missing directory must not leave the rest running
     for work in seen:
-        assert work.exists(), f"reap ran after {work} was removed: its supervisor was not stopped"
+        if not work.exists():
+            removed.append(str(work))
+            continue
         st = SP.read_state(work) or {}
         pid = int(st.get("supervisor_pid") or 0)
         if pid and SP.supervisor_alive(st):
@@ -110,6 +113,7 @@ def reap(request, tmp_path):
             except OSError:
                 continue
             until(lambda p=pid: not alive(p), "supervisor to end", 15)
+    assert not removed, f"reap ran after {removed} was removed: a supervisor there was not stopped"
 
 
 @pytest.fixture
