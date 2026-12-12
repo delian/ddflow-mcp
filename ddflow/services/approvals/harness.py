@@ -113,7 +113,7 @@ def chat_t3(cfg: Config) -> bool:
 
 
 def typed_t3(row: dict[str, Any], cfg: Config, level: int) -> bool:
-    """Is this answered row a T3 act approved by a verified typed chat answer under the opt-in?"""
+    """Apply the local typed-chat exception for T3."""
     return (
         row["min_level"] > LEVEL
         and level == LEVEL
@@ -698,3 +698,4 @@ def attest_pending(
 
 
 E.LEVEL_VERIFIERS[VIA] = verify
+E.ASSURANCE_EXCEPTIONS[VIA] = typed_t3
