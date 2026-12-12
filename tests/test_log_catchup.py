@@ -269,3 +269,13 @@ def test_a_directory_named_like_a_shard_is_not_one(repo):
     (log.dir / "odd.jsonl").mkdir()
 
     assert "odd.jsonl" not in CU.capture(log.dir)
+
+
+def test_a_held_views_copy_shares_no_nested_container():
+    from ddflow.services.logview import _copied
+
+    fields = {"complexity_estimate": {"score": ["old"]}}
+    kept = _copied(fields)
+    fields["complexity_estimate"]["score"].append("x")
+
+    assert kept == {"complexity_estimate": {"score": ["old"]}}
