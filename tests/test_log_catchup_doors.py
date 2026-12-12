@@ -18,6 +18,7 @@ from ddflow.api import decisions as DEC
 from ddflow.api import items as I
 from ddflow.api import jobs as JOBS
 from ddflow.api import plan as PLAN
+from ddflow.api import record_update as RU
 from ddflow.api.knowledge import bugs as BUGS
 from ddflow.api.knowledge import lessons as LESSONS
 from ddflow.api.knowledge import memory as MEMORY
@@ -368,6 +369,24 @@ def test_an_add_on_a_queue_that_never_rests_still_ends(repo, monkeypatch):
 
     assert out.exit == 0, out.reason
     assert len(calls) == Config.load(repo).lease.fold_retries + 2
+
+
+def test_a_task_taking_a_bug_id_meanwhile_is_the_one_updated(repo, monkeypatch):
+    """The item-or-record choice made without the lock is made again under it."""
+    _seed(repo)
+    EventLog(repo, "seed").append("bug.found", "B1", {"summary": "something"})
+    real = RU._fold_set_lists
+
+    def raced(edit, extra):
+        EventLog(repo, "rival").append("task.added", "B1", {"parent": "P1", "title": "rival"})
+        return real(edit, extra)
+
+    monkeypatch.setattr(RU, "_fold_set_lists", raced)
+
+    out = I.update(repo, "B1", I.ItemEdit(title="mine"), agent="a")
+
+    assert out.exit == 0, out.reason
+    assert _state(repo).items["B1"].title == "mine"
 
 
 def test_an_update_still_reports_what_it_dropped(repo):

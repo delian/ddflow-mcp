@@ -292,6 +292,8 @@ def update_record(repo: Path, ref: str, edit, *, agent: str = "") -> O.Outcome |
         return _fail(kind, rid, bad)
     _fold_set_lists(edit, extra)
     with transaction_state(log) as st:
+        if ":" not in ref and rid in st.items:
+            return None  # an item took the id since the read above: `items.update` edits it
         cur = _current(repo, st, kind, rid, kd)
         if isinstance(cur, O.Outcome):
             return cur
