@@ -17,7 +17,6 @@ from ...core import globspec as GS
 from ...core import graph_needs as GN
 from ...core import outcome as O
 from ...core.defaults import DEFAULT_PRIORITY
-from ...core.ids import KEYED_EVENTS
 from ...core.model import fold
 from ...services import choices as CH
 from ...services import items as IT
@@ -27,8 +26,14 @@ from ...services import phase_complete as PCC
 from ...services.logview import screened_transaction
 from ._edit import _bad_line
 
-#: Events that add a record the duplicate check reads.
-_NEW_RECORDS = KEYED_EVENTS - {"job.started", "session.started"}
+#: The event families of the records the duplicate check reads.
+_RECORD_FAMILIES = frozenset(
+    {"task", "phase", "bug", "lesson", "research", "decision", "memory", "record"}
+)
+#: `<family>.updated` fields that change none of a record's words.
+_SCHEDULING_FIELDS = frozenset(
+    {"priority", "globs", "needs", "needs_apply", "tags", "resources", "line", "inherit"}
+)
 
 
 def phase_complete(repo: Path, item: str, *, approval: str = "", agent: str = "") -> O.Outcome:
@@ -78,20 +83,31 @@ def phase_close(
         )
 
 
+def _changes_a_record(event) -> bool:
+    """Does ``event`` file a record the duplicate check reads, or change one's words? An
+    update of scheduling fields only does not."""
+    if event.kind.partition(".")[0] not in _RECORD_FAMILIES and event.kind != "item.resolved":
+        return False
+    if not event.kind.endswith(".updated"):
+        return True
+    fields = event.data.get("fields", event.data)
+    return not set(fields) <= _SCHEDULING_FIELDS
+
+
 @contextlib.contextmanager
 def _screened(repo: Path, log, cfg, record, answer) -> Iterator[DD.Checked]:
     """The events lock, held for an add whose duplicate check already ran outside it.
 
     The check reads the index and every record, which on a big log takes seconds. It runs
-    again only when something appended since bears on its answer -- another record, or
-    anything about a record it named (a claim on the one it would extend) -- so what
-    another agent filed or claimed meanwhile is still seen."""
+    again only when something appended since bears on its answer -- a record filed or
+    reworded, or anything about one it named (a claim on the one it would extend) -- so
+    what another agent filed, edited or claimed meanwhile is still seen."""
 
     def screen(_st) -> DD.Checked:
         return DD.check_add(repo, log, cfg, L._fold(log), record, answer)
 
     def bears_on(event, chk: DD.Checked) -> bool:
-        if event.kind in _NEW_RECORDS or event.kind == "record.extended":
+        if _changes_a_record(event):
             return True
         named = {record.rid, answer.target if answer else "", *(r["id"] for r in chk.shown)}
         if chk.extension:

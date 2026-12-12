@@ -298,6 +298,38 @@ def test_a_task_filed_between_the_check_and_the_lock_is_screened(repo, monkeypat
     assert "T9" not in _state(repo).items, "a copy of a task filed meanwhile was added"
 
 
+def test_a_task_reworded_between_the_check_and_the_lock_is_screened(repo, monkeypatch):
+    """An edit can turn a record the check never named into the duplicate."""
+    _seed(repo)
+    title = "migrate the quokka ledger to parquet"
+
+    def rival(n):
+        if n == 1:
+            EventLog(repo, "rival").append("task.updated", "T2", {"title": title})
+
+    calls = _after_the_first_check(monkeypatch, rival)
+
+    out = I.task_add(repo, "T9", title=title, parent="P1", agent="a")
+
+    assert len(calls) == 2, "the check was not repeated"
+    assert "T9" not in _state(repo).items, f"a copy of a reworded task was added: {out.data}"
+
+
+def test_a_priority_change_meanwhile_does_not_repeat_the_check(repo, monkeypatch):
+    _seed(repo)
+
+    def rival(n):
+        if n == 1:
+            EventLog(repo, "rival").append("task.updated", "T2", {"priority": 5})
+
+    calls = _after_the_first_check(monkeypatch, rival)
+
+    out = I.task_add(repo, "T9", title="a ninth task", parent="P1", agent="a")
+
+    assert out.exit == 0, out.reason
+    assert len(calls) == 1
+
+
 def test_a_claim_on_the_record_to_extend_is_seen(repo, monkeypatch):
     """Text goes onto a task only while nobody holds it: a claim landing after the check
     must turn the extension into a task of its own."""
