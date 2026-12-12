@@ -418,6 +418,10 @@ class _ReadMixin:
         if order is not None:
             yield marshal.dumps(("\0order", order))
 
+    def read_signature(self) -> tuple | None:
+        """The live shards' stat signature for request-scoped read validation (no file read)."""
+        return _signature(self.shards())
+
     def read_all(self, *, snapshot: bool = True) -> list[Event]:
         """Every event, Lamport-sorted and de-duplicated.
 

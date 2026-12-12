@@ -137,6 +137,9 @@ class Continuation:
     cap: int = 0  #: the most continuations the mechanism allows
     goal_command: str = ""
     loop_guard: str = ""
+    #: the stop payload's key that reports the session's still-running background subagents (a
+    #: count, a list or a map); "" = the harness does not report them (the core then never waits)
+    background_field: str = ""
 
 
 @dataclass(frozen=True)
@@ -368,10 +371,10 @@ def _check_route_env(table: dict, where: str) -> None:
 def _check_none_and_continuation_table(name: str, table: dict, keys: set, where: str) -> None:
     if "none" in table and table["none"] is True and keys:
         raise DescriptorError(f"{where}: [{name}] says none = true and also gives values")
-    if name == "continuation" and keys & {"cap", "goal_command", "loop_guard"}:
+    if name == "continuation" and keys & {"cap", "goal_command", "loop_guard", "background_field"}:
         if table.get("mechanism", "none") in ("none", ""):
             raise DescriptorError(
-                f"{where}: continuation.cap, goal_command and loop_guard need a mechanism"
+                f"{where}: continuation.cap, goal_command, loop_guard and background_field need a mechanism"
                 " other than none"
             )
 
@@ -543,10 +546,10 @@ def validate(sections: dict[str, Any], where: str) -> None:
 
 
 def _validate_continuation(cont: Any, where: str) -> None:
-    if cont and (cont.cap or cont.goal_command or cont.loop_guard):
+    if cont and (cont.cap or cont.goal_command or cont.loop_guard or cont.background_field):
         if cont.mechanism in ("", "none"):
             raise DescriptorError(
-                f"{where}: continuation.cap, goal_command and loop_guard need a mechanism"
+                f"{where}: continuation.cap, goal_command, loop_guard and background_field need a mechanism"
                 " other than none"
             )
     if cont and cont.mechanism:

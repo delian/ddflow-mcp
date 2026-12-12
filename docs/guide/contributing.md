@@ -141,14 +141,16 @@ you type the version to confirm.
 
 ### What CI checks
 
-`.github/workflows/ci.yml` runs on every push and pull request, in four jobs that fail
-for different reasons so you can tell at a glance which:
+`.github/workflows/ci.yml` runs on every push and pull request, in jobs that fail for
+different reasons so you can tell at a glance which:
 
 | Job | Checks |
 |---|---|
 | **quality** | `ruff check` + `format --check`; the wheel **installs into a clean venv, runs, and carries its templates**; `gitleaks` over full history; `bandit` over the package; a dependency audit that also asserts every runtime dependency is on an explicit allowlist (today: Jinja2, tomlkit, PyYAML) |
-| **tests** | The suite on Python 3.11 and 3.13 — the floor and the current release, because a version-specific break is a break for somebody |
+| **tests** | The suite on Python 3.11, 3.12 and 3.13 — the floor, middle and current release, because a version-specific break is a break for somebody |
 | **codeql** | GitHub's `security-and-quality` queries, landing in the Security tab rather than a log |
+| **compat** | The released-version compatibility matrix (`tests/compat -m slow`) |
+| **mcp-protocol** | Raw protocol revisions plus the MCP inspector conformance runner |
 | **scenarios** | The slow end-to-end runs, and the concurrency/load suite, each as its own step with `if: always()` |
 
 Two of those exist because of specific failures. The wheel check is there because `uv
@@ -169,9 +171,11 @@ $ ln -sf ../../scripts/ci/pre-push "$(git rev-parse --git-common-dir)/hooks/pre-
 ```
 
 It runs what CI runs, from `.pre-commit-config.yaml`: ruff, the wheel probe, bandit, the
-dependency allowlist, gitleaks over the commits being pushed, the unit suite and the
-scenarios, and a schema check of the workflow files. The build probe and the allowlist are
-`scripts/ci/` files that CI calls too, so the two cannot drift.
+dependency allowlist, gitleaks over the commits being pushed, the ordinary unit suite and a
+schema check of the workflow files. The build probe and the allowlist are `scripts/ci/` files
+that CI calls too, so the two cannot drift. The default whole-suite and post-merge commands
+then run the `manual` stage once: compatibility, slow scenarios and MCP conformance. To run
+only that slow tier, use `pre-commit run --hook-stage manual --all-files`.
 
 It runs them **in a scratch worktree of the commit being pushed**, not in your checkout —
 which is why it is not `pre-commit install`. pre-commit fails a hook when anything in the
@@ -179,11 +183,10 @@ tree changes while it runs, and ddflow agents append to the committed event logs
 constantly: in your own tree the test hook failed with every test green. A scratch tree has
 no other writers, and it checks what you push rather than what is uncommitted.
 
-The unit suite and the scenarios run as **one** pytest session, one worker per CPU
-(`-n auto`) with work-stealing, so the scenarios overlap the unit tests instead of
-following them: about a minute on a 192-thread machine. The scenarios take CI's
-no-model-server path (`DDFLOW_DEMO_NO_REVIEWER=1`), since a real review there costs
-minutes and is not what CI checks.
+The ordinary unit suite runs with one worker per CPU (`-n auto`) and work-stealing. The
+separate slow-scenario hook takes CI's no-model-server path (`DDFLOW_DEMO_NO_REVIEWER=1`),
+since a real review there costs minutes and is not what CI checks. Keeping the slow tier in
+its own stage leaves selected per-item CI cheap and runs each slow job only once.
 
 CI's `tests` job runs each matrix Python (3.11, 3.12, 3.13) as a uv-managed standalone
 build (`uv python install` plus `UV_PYTHON_PREFERENCE=only-managed`), never the runner's
@@ -385,7 +388,11 @@ required: `--finding`/`--refuted`/`--confirmed`/`--probe` on a plain `review` ar
 Any re-triage of a settled finding, including one with the same verdict, requires the explicit `--replace` scope and exits 3 with the old verdict when that scope is absent. This prevents a wrong finding number from silently replacing the old verdict's author or probe. A permitted replacement keeps both events and its answer names the verdict it replaced. Independently, flipping a *refuted* finding to *confirmed* always needs a probe that names a test, a file path, a commit sha or a described run, not a bare word (B9ce0128a19), even with `--replace`.
 Finding numbers are per gate, so `--gate` is never defaulted on `review triage`: omitted, it is
 refused (exit 1) naming the gates that have findings when several do, and resolved to that gate
-(the output names it) when exactly one does. `ddflow_review_triage`'s `gate` works the same.
+(the output names it) when exactly one does. A comma-joined selector such as
+`--gate rubber_duck,critic` is explicitly refused with the individual-gate alternatives, not
+looked up as a literal gate name. For a finding shared by a combined review, triaging either
+individual gate once mirrors the verdict to the other gate automatically.
+`ddflow_review_triage`'s `gate` works the same.
 
 `ddflow review show <item> [--gate G]` lists the recorded round's numbered findings -- the `#N` that
 `review triage` takes -- each with severity, location, digest, triage state and probe; omit `--gate` for every

@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "merge.red_reconfirm_tries"
+new = "1"
+why = "A red resting on one failed post-merge check blocked every merge although nobody had reproduced it (a load flake kept main red for hours)."
+effect = "1 (default): before a failed post-merge check keeps a merge out, ddflow re-runs it once on the commit it failed at; a pass ends the red and records why, a repeat failure confirms it and it blocks as before. 0 restores enforcing the first failure."
+impact = "additive"

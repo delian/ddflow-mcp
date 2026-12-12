@@ -28,6 +28,7 @@ from ...core.tier import tier_of
 from ...services import flow as FS
 from ...services import leases as LS
 from ...services import promotions as PM
+from ...services import why_not_running as WNR
 from .._base import _load
 from ..lane_chains import lane_chains
 from .planning import plan_for_offer
@@ -124,6 +125,7 @@ def next_(
         "filter": {"tag": list(tags), "phase": phase},
         "_render": {"plan": p, "own_sections": _own_sections(held, merged)},
     }
+    data.update(_why_field(st, cfg, log, p))
     if contested := [LS.contest_row(st, cfg, i) for i in LS.contested_items(st)]:
         data["contested"] = contested
     if _actionable(p):
@@ -139,6 +141,22 @@ def next_(
     return O.nothing(
         "next", f"{head} ({p.summary()}).{_held_hint(held)}{_wait_hint(p)}{p.close_note()}", **data
     )
+
+
+def _why_field(st, cfg, log, p) -> dict[str, Any]:
+    """``{"why": {id: line}}`` only when something is interrupted: the usual `next` is unchanged."""
+    why = _whys(st, cfg, log, [n.split(" ", 1)[0] for n in p.interrupted])
+    return {"why": why} if why else {}
+
+
+def _whys(st, cfg, log, ids: list[str]) -> dict[str, str]:
+    """item id -> why it is not running (`services.why_not_running`), for the listed items."""
+    if not ids:
+        return {}
+    events = log.read_all()
+    now = CLOCK.wall()
+    found = {i: WNR.derive(st, cfg, events, i, now=now) for i in ids}
+    return {i: w["line"] for i, w in found.items() if w}
 
 
 def _clean_tags(tags: Sequence[str]) -> tuple[str, ...]:

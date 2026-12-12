@@ -196,7 +196,7 @@ def test_a_record_older_than_the_last_heartbeat_belongs_to_an_earlier_run():
     now = T0 + 5000
     st_, cfg, plan = build_inputs(g.events, now)
     (ln,) = LN.build(g.events, st_, cfg, now, plan)
-    assert ln.end_class == "" and "reason unknown" in LN.render_ledger([ln], now)
+    assert ln.end_class == "" and "stopped (exit derived)" in LN.render_ledger([ln], now)
 
 
 @pytest.mark.parametrize("klass", [c for c in EN.CLASSES if c != "ok"])

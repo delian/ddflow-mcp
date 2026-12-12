@@ -82,6 +82,12 @@ from ._agent import (
 from ._agent import (
     tree_agent_ids as tree_agent_ids,
 )
+from ._busy import (
+    answered as answered,
+)
+from ._busy import (
+    bounded_wait as bounded_wait,
+)
 from ._eventlog import (
     _STAMP_EXEMPT as _STAMP_EXEMPT,
 )
@@ -114,6 +120,9 @@ from ._lock import (
     _PYTHON as _PYTHON,
 )
 from ._lock import (
+    AppendLockTimeout as AppendLockTimeout,
+)
+from ._lock import (
     _describe_pid as _describe_pid,
 )
 from ._lock import (
@@ -130,6 +139,15 @@ from ._lock import (
 )
 from ._lock import (
     _still_locked as _still_locked,
+)
+from ._lock import (
+    busy_if_stuck as busy_if_stuck,
+)
+from ._lock import (
+    busy_meta as busy_meta,
+)
+from ._lock import (
+    events_lock as events_lock,
 )
 from ._memo import read_memo as read_memo
 from ._memo import reads_once as reads_once

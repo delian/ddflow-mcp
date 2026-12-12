@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "question-relay"
+why = "Lanes were told to ask the operator with `ddflow approvals ask`, which only prints an existing request, so no lane could file a question; an idle control session learnt of a lane's approval only with its next hook (HYB-question-relay)."
+effect = "`ddflow approvals question TEXT [--option A --option B] [--item ID] [--key K]` (MCP `ddflow_session action=ask` with `text`) files a question for the operator. `ddflow wait --approval ID` hands its answer to the asker once, in `answer`. `ddflow wait --asks mine|all` returns when a lane has a new question or approval, or an answer nobody is left to read. A free-text question's `approvals ask` payload now carries two stand-in options, because question tools refuse fewer. The lane hook refuses the harness's own question tool and names the new command. A lane with an open question is left parked instead of being told to proceed. Answered questions read 'answered' in `approvals list` until they are delivered."
+impact = "additive"

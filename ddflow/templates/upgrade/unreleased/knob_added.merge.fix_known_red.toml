@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "merge.fix_known_red"
+new = '"tolerate"'
+why = "While main was red, a fix for one red could not land if another known red covered the file it edits, so reds blocked each other."
+effect = "tolerate (default): a bug-fix item lands when its declared target tests (its own test files and the test files its globs name) pass and every other failure is a known red with the same failure text; a new failure still holds. hold: every known red the change reaches holds it, as before."
+impact = "additive"

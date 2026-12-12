@@ -18,7 +18,12 @@ COMMANDS: tuple[Command, ...] = (
         "agent, the tree and branch are kept and the lease is released, so the item is OPEN "
         "and not RUNNING. Nothing is pushed. To leave altogether, use `ddflow_stop`.",
         call=lambda repo, a, agent, called_from=None: _api().lifecycle.pause(
-            repo, a["id"], note=a.get("note", "") or "", agent=agent, called_from=called_from
+            repo,
+            a["id"],
+            note=a.get("note", "") or "",
+            agent=agent,
+            called_from=called_from,
+            next_step=a.get("next", "") or "",
         ),
         payload=(
             "id",
@@ -31,6 +36,8 @@ COMMANDS: tuple[Command, ...] = (
             "committed_count",
             "uncommitted_count",
             "not_committed",
+            "next",
+            "owed",
             "continuation",
             "woke",
             "wake",
@@ -44,6 +51,12 @@ COMMANDS: tuple[Command, ...] = (
                 "note",
                 help="Where you stopped and the next step: what the next agent starts from.",
                 cli_help="where you stopped and the next step (required)",
+            ),
+            Param(
+                "next",
+                help="The next step for whoever resumes; left out, one is generated from the "
+                "item's gate state.",
+                cli_help="the next step for whoever resumes (default: generated from the gates)",
             ),
         ),
     ),

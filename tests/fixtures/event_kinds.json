@@ -52,6 +52,7 @@
     "proof": ["str"],
     "role": ["str"],
     "source": ["str"],
+    "supersedes": ["list"],
     "via": ["str"]
    },
    "v": 1
@@ -538,8 +539,10 @@
     "branch": ["str"],
     "committed": ["int"],
     "holder": ["str"],
+    "next": ["str"],
     "not_committed": ["str"],
     "note": ["str"],
+    "owed": ["list"],
     "sha": ["str"],
     "uncommitted": ["int"],
     "worktree": ["str"]
@@ -682,6 +685,14 @@
     "session": ["str"],
     "skipped": ["int"],
     "tokens": ["dict", "null"]
+   },
+   "v": 1
+  },
+  "lane.exit_reported": {
+   "fields": {
+    "items": ["list"],
+    "lane": ["str"],
+    "last_step": ["str"]
    },
    "v": 1
   },

@@ -71,6 +71,7 @@ from .merge_target import (  # noqa: F401  (the names this module's callers and 
     _outside_globs,
     _what_to_land,
 )
+from .merge_tree_guards import _before_landing
 
 
 def _override(repo: Path, cfg, log, st, item: str, force: bool, approval: str, agent: str):
@@ -146,10 +147,21 @@ def _land(repo, cfg, wt, item: str, proof, message: str):
     return W.merge(repo, cfg, landing, message=message, base_sha=target_sha), None
 
 
-def _source(repo, cfg, st, it, target: str, branch: str, called_from, say, rechecked: bool = False):
+def _source(
+    repo,
+    cfg,
+    st,
+    it,
+    target: str,
+    branch: str,
+    called_from,
+    say,
+    rechecked: bool = False,
+    agent: str = "",
+):
     """What to land (`_what_to_land`), or why not -- a red working branch first, before
     any git action (DX-main-red-state: `hold` and a target that does not resolve)."""
-    if (held_back := _main_red_gate(repo, cfg, st, it.id, target, say)) is not None:
+    if (held_back := _main_red_gate(repo, cfg, st, it.id, target, say, agent)) is not None:
         return held_back
     found = _what_to_land(repo, cfg, st, it, target, branch, called_from)
     if isinstance(found, O.Outcome):
@@ -251,7 +263,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
         )
     target = FS.target(repo, cfg, it, st)
     borrowed = not it.worktree  # claimed --no-worktree: land the branch it was worked on
-    source = _source(repo, cfg, st, it, target, branch, called_from, on_progress, rechecked)
+    source = _source(repo, cfg, st, it, target, branch, called_from, on_progress, rechecked, agent)
     if isinstance(source, O.Outcome):
         return source
     wt, dirty, outside = source
@@ -302,7 +314,9 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     refreshed, branch_head = _refreshed_and_head(repo, cfg, wt, borrowed)
     # The commit above is the one that lands, so `promiscuous` runs it (and not whatever the
     # branch holds by the time the run ends) before any git action on the target.
-    proof, unproved = _proof_gate(repo, cfg, log, st, it, item, wt.base, branch_head, on_progress)
+    proof, unproved = _before_landing(
+        repo, cfg, log, st, it, item, wt.base, branch_head, on_progress
+    )
     if unproved is not None:
         return unproved
     # The primary keeps its event shards uncommitted between doors; a branch that also
