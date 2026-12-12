@@ -334,11 +334,12 @@ def test_a_data_or_doc_file_under_a_test_like_name_is_not_a_test_to_run(repo):
     from ddflow.services.docsonly import tests_reading
 
     cfg = Config.load(repo)
-    _commit(repo, "docs/spec/overview.md", "x\n")
-    picked, _ = tests_reading(
-        cfg, repo, ["docs/spec/overview.md", "tests/data/g.json", "docs/api.spec.md"]
-    )
-    assert picked == {}
+    # each names another, so any of them taken for a test would be picked as its reader
+    paths = ["docs/spec/overview.md", "tests/data/g.json", "docs/api.spec.md"]
+    for path in paths:
+        _commit(repo, path, " ".join(paths) + "\n")
+    picked, cut = tests_reading(cfg, repo, paths)
+    assert (picked, cut) == ({}, {})
 
 
 def test_a_backslash_spliced_comment_and_a_go_line_directive_are_never_trivial():

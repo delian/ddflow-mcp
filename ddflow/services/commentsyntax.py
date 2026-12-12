@@ -19,7 +19,7 @@ tier down (`[gates].inert_change_tier`), through the config layers (`settings`).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -49,7 +49,14 @@ SYNTAXES: tuple[Syntax, ...] = (
     Syntax("c-cpp", (".c", ".h", ".cc", ".cpp", ".cxx", ".hh", ".hpp", ".hxx"), **_C_LIKE),
     Syntax("rust", (".rs",), **_C_LIKE),
     Syntax("go", (".go",), veto=('"C"',), **_C_LIKE),
-    Syntax("javascript", (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"), **_C_LIKE),
+    # JSX text is not comment (`// x` between tags is rendered), and a .js file may hold JSX too:
+    # a file with a closing or self-closing tag is never judged.
+    Syntax(
+        "javascript",
+        (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"),
+        veto=("</", "/>"),
+        **_C_LIKE,
+    ),
     Syntax("jvm-dotnet", (".java", ".kt", ".kts", ".scala", ".cs", ".swift"), **_C_LIKE),
 )
 
@@ -58,7 +65,8 @@ SYNTAXES: tuple[Syntax, ...] = (
 DIRECTIVE = re.compile(
     r"noqa|output:|test(?:setup|cleanup|output)|(?:/\*|//)\s*(?:globals?|exported)\b|@vitest|@jest|@jsx|<reference|<amd-|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
     r"|nolint|eslint|prettier|clang-|cppcheck|rustfmt|clippy|go:|\+build|@ts-|@flow|jshint"
-    r"|istanbul|lcov_excl|gcovr_excl|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|scalastyle|noinspection|@formatter|v8 ignore|nosonar|coverage|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b|/\*:|falls?[\s-]*through|@\w+\s*\{",  # the last: JSDoc types `tsc --checkJs` reads
+    r"|istanbul|lcov_excl|gcovr_excl|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|scalastyle|noinspection|@formatter|v8 ignore|nosonar|coverage|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b|/\*:|fall(?:s|ing)?[\s_-]*thr(?:ough|u)|@\w+\s*\{|\$Flow\w+|rubocop|-\*-|typed:"  # `@x {`: JSDoc types
+    r"|#\s*[a-z]+(?:_[a-z]+)+:\s*\S+\s*$",  # a magic comment the interpreter reads
     re.IGNORECASE,
 )
 
@@ -207,6 +215,32 @@ def _unreadable(before: str, after: str, syn: Syntax) -> bool:
     return False
 
 
+def _block_directives(
+    rows: list[tuple[str, str]], syn: Syntax, directive: re.Pattern[str]
+) -> list[str]:
+    """Each multi-line block comment a tool reads, whole: its continuation lines belong to the
+    directive (`/* eslint-disable`, then the rule names on the next line)."""
+    found: list[str] = []
+    block: list[str] = []
+    close = ""
+    for kind, text in rows:
+        s = text.strip()
+        if not close:
+            if kind in ("plain", "doc"):
+                close = next(
+                    (c for o, c in syn.block if s.startswith(o) and c not in s[len(o) :]), ""
+                )
+                block = [s]
+            continue
+        block.append(s)
+        if close in s:
+            whole = "\n".join(block)
+            if directive.search(whole):
+                found.append(whole)
+            close = ""
+    return found
+
+
 def text_kind(before: str, after: str, syn: Syntax, directive: re.Pattern[str] = DIRECTIVE) -> str:
     """ "comment" when ``before`` and ``after`` differ only in plain whole-line comments edited in
     place, "docstring" when doc comments differ too, else "" (anything else, or anything the rule
@@ -220,6 +254,8 @@ def text_kind(before: str, after: str, syn: Syntax, directive: re.Pattern[str] =
     if [k for k, _ in one] != [k for k, _ in two] or _directives(one, directive) != _directives(
         two, directive
     ):
+        return ""
+    if _block_directives(one, syn, directive) != _block_directives(two, syn, directive):
         return ""
     if _residue(one, {"plain", "doc"}) != _residue(two, {"plain", "doc"}):
         return ""
@@ -239,7 +275,10 @@ def text_kind(before: str, after: str, syn: Syntax, directive: re.Pattern[str] =
 TIERS = ("on", "docs", "off")
 
 #: What a language `[gates].inert_languages` adds may hold as a multi-line string, unless it says.
-_USER_STRING_MARKERS = ("`", '"""', "'''", 'R"', "<<", "%q", "%Q", "%w", "%i", "%{", "%(", "%[")
+_USER_STRING_MARKERS = (
+    "`", '"""', "'''", 'R"', "<<",
+    *(f"%{c}" for c in "qQwWiIrxs{([<|!/^:"),  # Ruby's percent literals
+)  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -279,9 +318,22 @@ def parse_language(entry: str) -> Syntax | None:
     )
 
 
+def _as_strict_as_built_in(own: Syntax) -> Syntax:
+    """A project's descriptor for a suffix a built-in language claims keeps what made that
+    language's files unreadable (the cgo preamble, JSX, raw strings): overriding never loosens."""
+    base = [b for b in SYNTAXES if set(b.suffixes) & set(own.suffixes)]
+    return replace(
+        own,
+        veto=tuple(v for b in base for v in b.veto),
+        string_markers=tuple(
+            dict.fromkeys([*own.string_markers, *(m for b in base for m in b.string_markers)])
+        ),
+    )
+
+
 def _languages(entries) -> tuple[Syntax, ...]:
     """The built-in descriptors with a project's `inert_languages` entries layered over them."""
-    own = [x for x in map(parse_language, entries) if x]
+    own = [_as_strict_as_built_in(x) for x in map(parse_language, entries) if x]
     withdrawn = {x.name for x in own if not x.suffixes}
     return tuple(x for x in own if x.suffixes) + tuple(
         x for x in SYNTAXES if x.name not in withdrawn

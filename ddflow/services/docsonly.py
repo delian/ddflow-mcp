@@ -405,6 +405,24 @@ def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None) -> bool:
 
 
 _TEST_DIRS = frozenset({"test", "tests", "__tests__", "spec", "specs", "t"})
+#: Data and documents: under a test directory these are read, never run.
+_DATA_SUFFIXES = (
+    ".json", ".jsonl", ".ndjson", ".toml", ".yaml", ".yml", ".ini", ".cfg", ".txt", ".md", ".mdx",
+    ".rst", ".adoc", ".csv", ".tsv", ".xml", ".html", ".css", ".svg", ".png", ".jpg", ".jpeg",
+    ".gif", ".pdf", ".ambr", ".snap", ".golden", ".sse", ".gz", ".zip", ".bin", ".dat", ".lock",
+    ".log", ".env", ".pem", ".crt", ".j2", ".jinja", ".typed", ".pyc",
+)  # fmt: skip
+_DATA_NAMES = frozenset({"license", "notice", "copying", "authors", "readme", "changelog"})
+#: A source file outside the test names that still holds a test, or builds a document into the
+#: program: Rust test attributes and includes, C/C++ embeds and test macros, `go:embed`, in-source
+#: vitest, .NET and JVM test annotations, D and Zig test blocks, a JavaScript document import.
+_HOLDS_TEST = re.compile(
+    r"#!?\[\s*(?:cfg\([^\]]*\btest\b|(?:\w+::)*\w*test\w*\b)|include(?:_str|_bytes)?!"
+    r"|#\s*embed\b|\.incbin|go:embed|import\.meta\.vitest|\bTEST(?:_CASE|_F|_P)?\s*\("
+    r"|\[(?:Fact|Theory|Test|TestMethod|TestCase)\b|@Test\b|\bXCTestCase\b|\bextends\s+TestCase\b"
+    r"""|^\s*(?:unittest\b|test\s+")|(?:\bfrom|\brequire\()\s*["'][^"'\n]*\.(?:mdx?|rst|adoc|txt)["']""",
+    re.MULTILINE,
+)
 _TEST_NAME = re.compile(r"(?:^test_|_tests?\.|\.tests?\.|_spec\.|\.spec\.|Tests?\.[A-Za-z]+$)")
 
 
@@ -430,14 +448,44 @@ def _declared(path: str, globs: tuple[str, ...]) -> bool | None:
 
 
 def _is_test_source(path: str, st: CS.Settings) -> bool:
-    """A test file proper: what the project declares, else a recognised test name, or source code
-    in a described language under a test directory (data under `tests/` is read, not run)."""
+    """A test file proper: what the project declares, else a recognised test name, or any file
+    under a test-like name that is not data or a document: a check script in a language nothing
+    here describes is run too (data under `tests/` is read, not run)."""
     said = _declared(path, st.test_paths)
     if said is not None:
         return said
-    return is_test_file(path) or (
-        is_test_path(path) and CS.syntax_for(path, st.syntaxes) is not None
+    if is_test_file(path):
+        return True
+    if not is_test_path(path):
+        return False
+    name = path.rsplit("/", 1)[-1].lower()
+    return CS.syntax_for(path, st.syntaxes) is not None or not (
+        name.startswith(".") or name in _DATA_NAMES or name.endswith(_DATA_SUFFIXES)
     )
+
+
+def _outside_python(
+    tree: Path, listed: list[str], tests: list[str], code: list[str], st: CS.Settings
+) -> dict[str, str]:
+    """Readers of a changed DOCUMENT that no reading of the source can rule out. Only Python
+    tests are indexed by what they read; any other test may read any file (a helper, a computed
+    path, an idiom not listed), so each counts, as does a source holding an inline test or a
+    build-time embed. A code file's readers stay those that spell or walk to it.
+    `[gates].inert_test_paths` `!GLOB` takes files out."""
+    doc = next((c for c in code if CS.syntax_for(c, st.syntaxes) is None), None)
+    if doc is None:
+        return {}
+    why = f"a test outside Python, which may read {doc}"
+    out = {t: why for t in tests if not t.endswith(".py")}
+    for p in sorted(set(listed) - set(tests)):
+        name = p.lower()
+        if name.endswith((".py", ".pyi", *_DATA_SUFFIXES)) or is_log_layer(p):
+            continue
+        if _declared(p, st.test_paths) is not False and _HOLDS_TEST.search(
+            TR.read_text_or_empty(Path(tree) / p)
+        ):
+            out[p] = why
+    return out
 
 
 def _names(text: str, path: str) -> bool:
@@ -458,8 +506,9 @@ def tests_reading(
     inline `ci` command is found only when `[gates].inert_test_paths` declares it.
 
     Tests are found in every language, not by pytest file names: a Python test by the reads index
-    (paths it opens, globs, owned goldens), and any test file by spelling the changed path or its
-    base name in its source."""
+    (paths it opens, globs, owned goldens), any test file by spelling the changed path or its base
+    name in its source, and, for a changed document, every test outside Python
+    (`_outside_python`)."""
     code = [p for p in paths if not is_log_layer(p)]
     if not code:
         return {}, {}
@@ -478,6 +527,8 @@ def tests_reading(
         cap=cfg.gates.unit_tests_max_files,
     )  # fmt: skip
     found.update(_spelling_tests(tree, tests, code, skip=set(found) | set(picked)))
+    for test, why in _outside_python(tree, listed, tests, code, st).items():
+        found.setdefault(test, why)
     cap = cfg.gates.unit_tests_max_files
     for test, why in sorted(found.items()):
         if cap > 0 and len(picked) >= cap:
@@ -491,7 +542,7 @@ _LISTS = re.compile(r"glob|walk|listdir|iterdir|scandir|read_?dir", re.I)  #: a 
 _WALKS = re.compile(rf"{_LISTS.pattern}|find\(|\bls\b", re.I)
 #: A walk that starts at the root itself; a bare "." elsewhere (`git add .`) reads nothing.
 _ROOT_WALK = re.compile(
-    r"""(?:glob|walk|walkdir|listdir|scandir|readdir|readdirsync|Path)\(\s*["']\./?["']""", re.I
+    r"""(?:glob|walk|walkdir|listdir|scandir|read_?dir|readdirsync|Path)\(\s*["']\./?["']""", re.I
 )
 
 
@@ -505,7 +556,8 @@ def _walks(text: str, path: str) -> bool:
     """Whether test source ``text`` walks a directory above ``path``: it spells that directory
     as a quoted literal and calls a listing or globbing function (any language), so it reads
     every file there without naming one; or it globs (`*.md`) or filters (`".md"`) for the changed
-    file's own extension from a root it computes, which can be any directory."""
+    file's own extension. Any listing from a root it computes counts whatever it filters: that
+    root can be any directory, and running one test too many is the safe side."""
     if not _WALKS.search(text):
         return False
     if _LISTS.search(text) and _COMPUTED_ROOT.search(text):

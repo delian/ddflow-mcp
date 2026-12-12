@@ -5,5 +5,5 @@ kind = "knob_added"
 key = "gates.inert_change_tier"
 new = '"on"'
 why = "A comment-only, format-only or documents-only change still ran the whole suite, ci and the cross-family review."
-effect = "on: documents, comment-only, format-only and docstring-only changes skip review, whole-suite ci and the tests no changed file reaches. docs: documents only. off: no inert tier."
+effect = "on: documents, comment-only, format-only and docstring-only changes skip review, whole-suite ci and the tests no changed file reaches (ci still runs where only it can run a test that reads a changed file, or where a test outside Python may read a changed document). docs: documents only. off: no inert tier."
 impact = "additive"

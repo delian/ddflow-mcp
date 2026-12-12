@@ -860,8 +860,8 @@ what changed still runs, below, and where only `ci` can run that test, `ci` does
   `.ddflow/events/`, `.ddflow/blobs/`, so an event-log-only change counts; its config is code) run `doc_pipeline`: no `ci`, and no `unit_tests` unless a test reads one (below).
   Empty `[gates].doc_globs` turns the documents half off (ddflow's log layer always counts as no code).
 * **Comment-only and docstring-only code (for Python, format-only code too)**, with or without
-  prose documents beside it (`[enforce].doc_globs`; a script or data file under a docs tree is
-  code there), run the task pipeline without `rubber_duck`, `critic` and `ci`. What a comment is comes from a
+  prose documents beside it (a path in both `[gates].doc_globs` and `[enforce].doc_globs`; a
+  script or data file under a docs tree is code there), run the task pipeline without `rubber_duck`, `critic` and `ci`. What a comment is comes from a
   per-language descriptor (`ddflow/services/commentsyntax.py`: Python, C/C++, Rust, Go,
   JavaScript/TypeScript, Java/Kotlin/C#/Swift/Scala), never from one language's syntax. Python is
   proven on its parse tree (equal at the base and at HEAD; a docstring edit is the "docstring"
@@ -881,8 +881,12 @@ what changed still runs, below, and where only `ci` can run that test, `ci` does
   default) and the test files the change edits run; a docs-only item then owes `unit_tests`
   too, scoped to exactly those tests. When the `unit_tests` command cannot be narrowed to a reader
   (not a pytest test file, or another runner), or a reader is over the fan-out budget, `ci` runs
-  too. A check inline in the `ci` command, or a script outside the test names, is not discovered:
-  declare it in `[gates].inert_test_paths`.
+  too. What a test outside Python reads cannot be told from its source, so for a changed
+  document **every** such test counts, as do inline tests (Rust `#[test]`, gtest, `go:embed`,
+  in-source vitest and the like) and any non-data file under a test directory: a project with
+  such tests runs `ci` on a documents change. Take files that never run out with
+  `[gates].inert_test_paths = ["!GLOB"]`. A check inline in the `ci` command, or a script outside
+  the test names, is not discovered: declare it in `[gates].inert_test_paths`.
 
 `ddflow gate status` shows the pipeline an item runs, and `unit_tests` evidence names the scope
 and why. A landed item keeps the pipeline it ran.
