@@ -12,7 +12,7 @@ def _line_clock(line: str) -> int:
     """The clock a shard mark reads off a line; 0 when there is none to read."""
     try:
         return int(json.loads(line).get("lamport", 0))
-    except (ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError, AttributeError, OverflowError):  # 1e999 parses to inf
         return 0
 
 

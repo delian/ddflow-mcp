@@ -16,6 +16,21 @@ from log_cache_support import _cold_cache, _no_version_stamp  # noqa: F401
 from ddflow.infra.log import EventLog
 
 
+class _Watched:
+    """A lock that says when ``thread`` has come to take it."""
+
+    def __init__(self, lock, thread, arrived) -> None:
+        self.lock, self.thread, self.arrived = lock, thread, arrived
+
+    def __enter__(self):
+        if threading.current_thread() is self.thread:
+            self.arrived.set()
+        return self.lock.__enter__()
+
+    def __exit__(self, *exc):
+        return self.lock.__exit__(*exc)
+
+
 def _log(tmp_path) -> EventLog:
     log = EventLog(tmp_path, "a1")
     for i in range(3):
@@ -164,7 +179,7 @@ def test_plain_reads_leave_no_evidence_behind(tmp_path, monkeypatch):
     assert built == [1] and RV._HANDOFF.slot is None  # nothing built, nothing retained
 
 
-def test_memo_eviction_waits_for_an_active_read(tmp_path):
+def test_memo_eviction_waits_for_an_active_read(tmp_path, monkeypatch):
     from ddflow.infra.log import _memo
     from ddflow.infra.log._parse import _PARSE_CACHE
 
@@ -174,9 +189,11 @@ def test_memo_eviction_waits_for_an_active_read(tmp_path):
     over = _memo._Over()
     over.paths.add(path)
     evict = threading.Thread(target=_memo._evict_over_ceiling, args=(over,))
-    with _memo.READ_LOCK:  # a read is in progress
+    lock, arrived = _memo.READ_LOCK, threading.Event()
+    monkeypatch.setattr(_memo, "READ_LOCK", _Watched(lock, evict, arrived))
+    with lock:  # a read is in progress
         evict.start()
-        evict.join(0.3)
+        assert arrived.wait(30)  # the eviction has come to the lock
         assert evict.is_alive() and path in _PARSE_CACHE
     evict.join()
     assert path not in _PARSE_CACHE
@@ -204,6 +221,7 @@ def test_a_shared_read_memo_cannot_leave_the_verified_read_without_evidence(tmp_
 
 
 def test_a_plain_read_cannot_erase_the_skipped_count_of_a_verified_read(tmp_path, monkeypatch):
+    from ddflow.infra.log import _read
     from ddflow.infra.log import _read_verified as RV
 
     log = _log(tmp_path)
@@ -211,18 +229,20 @@ def test_a_plain_read_cannot_erase_the_skipped_count_of_a_verified_read(tmp_path
         fh.write(b"not json\n")
     real, seen = RV._unterminated_shards, []
     other = threading.Thread(target=log.read_all)
-    reached, release = threading.Event(), threading.Event()
+    arrived, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(_read, "READ_LOCK", _Watched(_read.READ_LOCK, other, arrived))
     discard = log._discard_disabled_snapshots  # called right after the count is reset
 
     def hold_the_plain_read():
         if threading.current_thread() is other:
-            reached.set()
+            arrived.set()
             release.wait(5)
         discard()
 
     def with_a_plain_read_waiting(*args):
         other.start()
-        reached.wait(0.3)  # it must be waiting for the lock without having touched the count
+        # it has come to the lock, or (the regression) reset the count without it
+        assert arrived.wait(30)
         seen.append(log.skipped_lines)
         release.set()
         return real(*args)
@@ -275,7 +295,14 @@ def test_the_verified_mark_equals_the_log_mark_when_the_last_line_is_not_the_new
 
 @pytest.mark.parametrize(
     "last_line",
-    [b"not json", b"123", b'{"lamport": 9}', b'{"torn{"lamport": 2}', b"not json\n\n  "],
+    [
+        b"not json",
+        b"123",
+        b'{"lamport": 9}',
+        b'{"torn{"lamport": 2}',
+        b"not json\n\n  ",
+        b'{"lamport": 1e999}',
+    ],
 )
 def test_the_verified_mark_follows_mark_on_a_last_line_that_is_no_event(tmp_path, last_line):
     log = _log(tmp_path)

@@ -379,7 +379,7 @@ def test_unbounded_read_goes_to_eof_not_to_the_observed_size():
     proc = Path("/proc/version")
     if not proc.exists():
         pytest.skip("no procfs")
-    assert F.read_regular_file_nofollow(proc)
+    assert F.read_regular_file_nofollow(proc) == proc.read_bytes()
 
 
 def test_whole_file_read_is_complete_or_nothing_at_the_slack_ceiling(tmp_path, monkeypatch):
@@ -409,7 +409,7 @@ def test_whole_file_read_of_a_file_smaller_than_its_reported_size(monkeypatch):
     sysfs = Path("/sys/devices/system/cpu/online")
     if not sysfs.exists():
         pytest.skip("no sysfs")
-    assert F.read_regular_file_nofollow(sysfs)
+    assert F.read_regular_file_nofollow(sysfs) == sysfs.read_bytes()
 
 
 def _report_size(monkeypatch, target: Path, size: int) -> None:
