@@ -400,5 +400,7 @@ def extend(
             raise ValueError(f"event {ev.id} is not after the state's last event: fold the log")
         floor = ev.lamport
     for ev in events:
+        if ev.ts and (not st.first_event_at or ev.ts < st.first_event_at):
+            st.first_event_at = ev.ts  # as `fold`: the minimum, whatever the order
         _apply(st, ev, adopted or set(), strict)
     return st

@@ -43,14 +43,18 @@ def _scan(directory: Path) -> dict[str, tuple[int, int, int, int]]:
     """Shard name -> stat signature; the same files `EventLog.shards` lists."""
     out: dict[str, tuple[int, int, int, int]] = {}
     try:
-        for p in directory.iterdir():
-            if not p.name.endswith(".jsonl") or p.name.startswith("."):
-                continue
-            st = p.lstat()
-            if not stat.S_ISLNK(st.st_mode):
-                out[p.name] = _sig(st)
+        paths = list(directory.iterdir())
     except FileNotFoundError:
-        pass  # no log yet, or a shard gone mid-scan: the missing name reads as a change
+        return out  # no log yet
+    for p in paths:
+        if not p.name.endswith(".jsonl") or p.name.startswith("."):
+            continue
+        try:
+            st = p.lstat()
+        except FileNotFoundError:
+            continue  # gone mid-scan: the missing name reads as a change, the rest still count
+        if not stat.S_ISLNK(st.st_mode):
+            out[p.name] = _sig(st)
     return out
 
 

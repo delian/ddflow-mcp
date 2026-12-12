@@ -19,10 +19,15 @@ from ddflow.api import lifecycle as LC
 from ddflow.config import Config
 from ddflow.core import model as M
 from ddflow.infra.log import EventLog
-from ddflow.infra.log import _catchup as CU
 from ddflow.infra.log._lock import _HELD, _held_key
 from ddflow.services import leases as L
-from ddflow.services.logview import log_view, view_state
+
+
+def _catchup():
+    """Imported where used: the lease-door tests must also run against the code without it."""
+    from ddflow.infra.log import _catchup
+
+    return _catchup
 
 
 def _seed(repo: Path) -> None:
@@ -102,6 +107,7 @@ def test_release_and_renew_never_replay_under_the_lock(repo, monkeypatch):
 
 def test_a_claim_landing_between_the_fold_and_the_lock_is_seen(repo, monkeypatch):
     """B claims after A has folded and before A takes the lock: A must lose."""
+    CU = _catchup()
     _seed(repo)
     cfg = Config.load(repo)
     once = iter([True])
@@ -120,6 +126,7 @@ def test_a_claim_landing_between_the_fold_and_the_lock_is_seen(repo, monkeypatch
 
 
 def _view(repo: Path):
+    CU = _catchup()
     log = EventLog(repo, "viewer")
     cursor = CU.capture(log.dir)
     events = log.read_all()
@@ -127,6 +134,7 @@ def _view(repo: Path):
 
 
 def test_the_tail_is_exactly_what_was_appended(repo):
+    CU = _catchup()
     _seed(repo)
     log, cursor, seen = _view(repo)
     old = EventLog(repo, "seed").append("session.note", "x", {"text": "old shard"})
@@ -139,6 +147,7 @@ def test_the_tail_is_exactly_what_was_appended(repo):
 
 
 def test_a_torn_last_line_at_capture_is_read_once_it_is_whole(repo):
+    CU = _catchup()
     _seed(repo)
     log = EventLog(repo, "seed")
     ev = EventLog(repo, "other").append("session.note", "x", {"text": "whole"})
@@ -155,6 +164,7 @@ def test_a_torn_last_line_at_capture_is_read_once_it_is_whole(repo):
 
 @pytest.mark.parametrize("how", ["shrunk", "rewritten", "removed", "torn"])
 def test_anything_but_an_append_is_not_followed(repo, how):
+    CU = _catchup()
     _seed(repo)
     log, cursor, seen = _view(repo)
     shard = log.dir / "seed.jsonl"
@@ -206,9 +216,27 @@ def test_the_claim_heartbeat_and_release_commands_never_replay_under_the_lock(re
 def test_a_throwaway_mark_on_the_held_state_does_not_reach_the_next_hand_out(repo):
     """`claim --break` marks leases expired on its snapshot while it judges them; the same
     held State is handed out again for the decision."""
+    from ddflow.services.logview import log_view, view_state
+
     _seed(repo)
     log = EventLog(repo, "a")
     with log_view():
         held = view_state(log).items["T0"].lease
         held.expired_at = "2026-01-01T00:00:00Z"
         assert view_state(log).items["T0"].lease.expired_at == ""
+
+
+def test_a_snapshot_built_from_a_shard_that_is_gone_is_rebuilt(repo):
+    from ddflow.services.leases import snapshot as SN
+
+    _seed(repo)
+    log = EventLog(repo, "a")
+    cfg = Config.load(repo)
+    now = SN.H.CLOCK.wall()
+    stamp = SN.H.config_stamp(log.root)
+    log.append("session.note", "n", {"text": "x"})
+    size = log.shard.stat().st_size
+    cur = SN._doc({}, {}, cfg, now, log, stamp)
+    assert SN._continues(cur, log, cfg, (log.shard.name, size, size), now, stamp)
+    cur["marks"]["gone.jsonl"] = 10
+    assert not SN._continues(cur, log, cfg, (log.shard.name, size, size), now, stamp)

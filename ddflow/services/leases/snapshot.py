@@ -165,6 +165,8 @@ def _continues(
     sizes = _sizes(log)
     if sizes is None or sizes.get(name0) != after:
         return False  # the shard is not exactly where this event left it: others wrote too
+    if not marks.keys() <= sizes.keys():
+        return False  # a shard it was built from is gone: its events may be gone with it
     return all(
         (marks.get(name, 0) == before) if name == name0 else (size == marks.get(name, 0))
         for name, size in sizes.items()
