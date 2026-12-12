@@ -12,9 +12,11 @@ Dockerfile as text and fail naming the offending line, so a new unpinned tool ca
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 CI = ROOT / ".github" / "workflows" / "ci.yml"
@@ -131,46 +133,52 @@ def _action_files(root: Path = ROOT) -> list[Path]:
     return sorted(found)
 
 
-# A `uses` key in block or flow style, bare or quoted, after any YAML anchor or tag.
-_USES = re.compile(r"""(?:^-?\s*|[{,]\s*)(?:[&!]\S*\s+)*(["']?)uses\1\s*:""")
 _PINNED_ACTION = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+@[0-9a-f]{40}")
 _PINNED_IMAGE = re.compile(r"docker://\S+@sha256:[0-9a-f]{64}")
+_VERSION_COMMENT = re.compile(r"\s#\s*v\d+(\.\d+)*\b")
 
 
-def _comment_at(line: str) -> int:
-    """Where the line's YAML comment starts: the first ` #` not inside a quoted string.
-    An odd quote before it keeps the text scanned, so doubt is reported, never skipped."""
-    for c in re.finditer(r"\s#", line):
-        head = line[: c.start()]
-        if head.count('"') % 2 == 0 and head.count("'") % 2 == 0:
-            return c.start()
-    return len(line)
+def _uses_entries(node: yaml.Node | None, seen: set[int]) -> Iterator[tuple[yaml.Node, yaml.Node]]:
+    """Every `uses:` entry under a YAML node, each anchored node once."""
+    if node is None or id(node) in seen:
+        return
+    seen.add(id(node))
+    if isinstance(node, yaml.MappingNode):
+        for key, value in node.value:
+            if key.value == "uses":
+                yield key, value
+            yield from _uses_entries(value, seen)
+    elif isinstance(node, yaml.SequenceNode):
+        for child in node.value:
+            yield from _uses_entries(child, seen)
 
 
 def _unpinned_uses(path: Path) -> list[str]:
     """`uses:` refs of one file that can float, each as `file:line: why`.
 
     Allowed: `owner/repo[/path]@<40-hex>  # vN[.N.N]`, an image by digest, and a local
-    `./.github/` path (the same commit, and itself scanned). Anything unreadable is refused.
+    `./.github/` path (the same commit, and itself scanned). The file is read by a YAML
+    parser, so the ref checked is the one GitHub sees; an unreadable file is refused.
     """
+    text = path.read_text(encoding="utf-8")
+    try:
+        documents = list(yaml.compose_all(text, Loader=yaml.SafeLoader))
+    except yaml.MarkedYAMLError as e:
+        line = e.problem_mark.line + 1 if e.problem_mark else 1
+        return [f"{path.name}:{line}: not readable YAML: {e.problem}"]
+    lines = text.splitlines()
     bad = []
-    before = ""  # the previous line, without its comment
-    for n, line in _code_lines(path):
-        continued = before.endswith(("{", "[", ","))  # inside a flow collection
-        before = line.partition(" #")[0].rstrip()
-        for m in _USES.finditer(line):  # a flow line can name several
-            if m.start() >= _comment_at(line):
-                break
-            value, _, comment = line[m.end() :].strip().partition(" #")
-            if continued or m.group(0).lstrip().startswith(("{", ",")):  # flow: it ends here
-                value = re.split(r"[,}\]]", value, maxsplit=1)[0]
-            ref = value.strip().strip("\"'")
+    seen: set[int] = set()
+    for document in documents:
+        for key, value in _uses_entries(document, seen):
+            ref = value.value if isinstance(value, yaml.ScalarNode) else ""
             if ref.startswith("./.github/") or _PINNED_IMAGE.fullmatch(ref):
                 continue
-            where = f"{path.name}:{n}"
+            where = f"{path.name}:{key.start_mark.line + 1}"
+            end = value.end_mark
             if not _PINNED_ACTION.fullmatch(ref):
-                bad.append(f"{where}: {ref or line} is not pinned to a 40-hex sha")
-            elif not re.match(r"\s*v\d+(\.\d+)*\b", comment):
+                bad.append(f"{where}: {ref or 'an empty uses'} is not pinned to a 40-hex sha")
+            elif not _VERSION_COMMENT.search(lines[end.line][end.column :]):
                 bad.append(f"{where}: {ref} has no `# vX.Y.Z` version comment")
     return bad
 
@@ -225,7 +233,7 @@ def test_a_floating_action_ref_is_reported_with_file_and_line(tmp_path: Path, li
         f"- {{name: x, uses: 'actions/checkout@{_SHA}', with: {{a: 1}}}} # v5.1.0",
         "# uses: actions/checkout@v5",
         f"- uses: actions/checkout@{_SHA} # v5, uses: actions/checkout@v4",
-        '- run: echo "the step uses: nothing"',
+        """- run: 'echo "the step uses: nothing"'""",
     ],
 )
 def test_a_pinned_or_local_ref_is_accepted(tmp_path: Path, line: str) -> None:
@@ -269,6 +277,27 @@ def test_a_flow_continuation_line_may_go_on_after_the_ref(tmp_path: Path) -> Non
         f"steps: [\n  {{name: x,\n   uses: actions/setup-python@{_SHA}, with: {{a: 1}} # v5\n   }}]\n",
         encoding="utf-8",
     )
+    assert _unpinned_uses(f) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'steps:\n- run: |\n    echo "a",\n- uses: a/b@{_SHA},latest # v4\n',
+        f"steps:\n- name: x,\n  uses: a/b@{_SHA}, # v4\n",
+        'steps: [{name: "a \\" # b", uses: actions/checkout@v5}]\n',
+        "steps: [unclosed\n",
+    ],
+)
+def test_neighbouring_text_never_hides_a_floating_ref(tmp_path: Path, text: str) -> None:
+    f = tmp_path / "other.yml"
+    f.write_text(text, encoding="utf-8")
+    assert len(_unpinned_uses(f)) == 1, _unpinned_uses(f)
+
+
+def test_a_quoted_hash_on_the_line_before_keeps_the_flow_ref_readable(tmp_path: Path) -> None:
+    f = tmp_path / "other.yml"
+    f.write_text(f'- {{name: "say #hi",\n   uses: a/b@{_SHA}}}  # v4.2.2\n', encoding="utf-8")
     assert _unpinned_uses(f) == []
 
 
