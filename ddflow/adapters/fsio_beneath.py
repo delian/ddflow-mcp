@@ -373,10 +373,8 @@ def read_regular_file_nofollow(
                 chunks.append(chunk)
                 if remaining is not None:
                     remaining -= len(chunk)
-            if limit is None and (
-                sum(map(len, chunks)) < observation.st_size or (remaining == 0 and os.read(fd, 1))
-            ):
-                return None  # shrank or outgrew the budget while read: not a whole-file read
+            if limit is None and remaining == 0 and os.read(fd, 1):
+                return None  # more bytes than the budget: not a whole-file read
             current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
             if (current.st_dev, current.st_ino) != (
                 observation.st_dev,

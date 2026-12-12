@@ -40,26 +40,31 @@ def test_an_unterminated_shard_is_counted_skipped(tmp_path):
     assert marks[0][1] < shard.stat().st_size
 
 
-def test_concurrent_verified_reads_each_get_their_own_marks(tmp_path):
-    log = _log(tmp_path)
+def test_concurrent_verified_reads_of_two_logs_each_get_their_own_marks(tmp_path):
+    a, b = _log(tmp_path / "a"), _log(tmp_path / "b")
+    for i in range(4):
+        b.append("task.added", f"X{i}", {"title": "extra" * 30, "kind": "task"})
+    want = {id(x): {p.name: p.stat().st_size for p in x.shards()} for x in (a, b)}
     errors: list[BaseException] = []
     out: list[tuple] = []
 
-    def reader() -> None:
+    def reader(log) -> None:
         try:
-            for _ in range(20):
-                out.append(log.read_verified())
+            for _ in range(15):
+                out.append((log, *log.read_verified()))
                 log.read_all()  # a plain read on the same object must not clobber the hand-over
         except BaseException as exc:
             errors.append(exc)
 
-    threads = [threading.Thread(target=reader) for _ in range(4)]
+    threads = [threading.Thread(target=reader, args=(x,)) for x in (a, b, a, b)]
     [t.start() for t in threads]
     [t.join() for t in threads]
-    assert not errors and len(out) == 80
-    for events, marks, digests in out:
-        assert len(events) == 3 and [m[0] for m in marks] == list(digests)
-        assert max(e.lamport for e in events) == max(m[2] for m in marks)
+    assert not errors and len(out) == 60
+    assert want[id(a)] != want[id(b)]
+    for log, _events, marks, digests in out:
+        assert {m[0]: m[1] for m in marks} == want[id(log)] and list(digests) == [
+            m[0] for m in marks
+        ]
 
 
 def test_encode_json_bounded_counts_encoded_bytes_and_refuses_over_budget():

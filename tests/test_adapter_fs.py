@@ -404,17 +404,9 @@ def test_whole_file_read_is_complete_or_nothing_at_the_slack_ceiling(tmp_path, m
     assert F.read_regular_file_nofollow(f) is None  # more bytes than the budget: not a whole read
 
 
-def test_whole_file_read_shrunk_while_read_is_no_match(tmp_path, monkeypatch):
-    from ddflow.adapters import fsio_beneath as FB
-
-    f = tmp_path / "f"
-    f.write_bytes(b"x" * 100)
-    real_read = FB.os.read
-
-    def truncate_first(fd, n):
-        FB.os.truncate(fd, 40)  # the file is rewritten shorter after it was sized
-        monkeypatch.setattr(FB.os, "read", real_read)
-        return real_read(fd, n)
-
-    monkeypatch.setattr(FB.os, "read", truncate_first)
-    assert F.read_regular_file_nofollow(f) is None
+def test_whole_file_read_of_a_file_smaller_than_its_reported_size(monkeypatch):
+    """sysfs files report st_size 4096 and hold a few bytes: the read is whole, not no-match."""
+    sysfs = Path("/sys/devices/system/cpu/online")
+    if not sysfs.exists():
+        pytest.skip("no sysfs")
+    assert F.read_regular_file_nofollow(sysfs)
