@@ -91,12 +91,17 @@ def alive(pid: int) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def reap(request):
-    """A test that leaves a supervisor behind must not leave it running: stop every one it started."""
+def reap(request, tmp_path):
+    """A test that leaves a supervisor behind must not leave it running: stop every one it started.
+
+    It asks for ``tmp_path`` only to be torn down BEFORE it: a passing test's ``tmp_path`` is
+    removed at teardown (tmp_path_retention_policy = "failed"), and with it the state file that
+    names the supervisor to stop (Bpty-reap-teardown-order)."""
     seen: list[Path] = []
     request.node.work_dirs = seen
     yield
     for work in seen:
+        assert work.exists(), f"reap ran after {work} was removed: its supervisor was not stopped"
         st = SP.read_state(work) or {}
         pid = int(st.get("supervisor_pid") or 0)
         if pid and SP.supervisor_alive(st):
