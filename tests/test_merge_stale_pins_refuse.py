@@ -132,7 +132,9 @@ def test_refuse_holds_with_merge_check_off(repo):
 def test_refuse_reads_the_recipes_file_from_the_merged_branch(repo):
     tree = _fresh_base_then_branch(repo, "drifted\n")
     _git(tree, "mv", ".ddflow/pins.toml", ".ddflow/branch_pins.toml")
-    run_cli(tree, "config", "pins.recipes_file", ".ddflow/branch_pins.toml")
+    # the branch's own committed config: `ddflow config` in a worktree writes the primary's
+    config = tree / ".ddflow" / "config.toml"
+    config.write_text(config.read_text() + '\n[pins]\nrecipes_file = ".ddflow/branch_pins.toml"\n')
     _git(tree, "add", "-A")
     _git(tree, "commit", "-qm", "move the recipes")
     out = api.merge_item(repo, "T1", agent="bot")
@@ -174,3 +176,22 @@ def test_refuse_does_not_land_when_a_pin_cannot_be_checked(repo, monkeypatch, re
     out = api.merge_item(repo, "T1", agent="bot")
     assert out.exit == 3, (out.exit, out.reason)
     assert "could not verify" in out.reason, out.reason
+
+
+@pytest.mark.parametrize(
+    ("path", "lands"), [(".ddflow/events/x.jsonl", True), ("other.txt", False)]
+)
+def test_the_owner_exemption_survives_only_event_log_commits(repo, monkeypatch, path, lands):
+    """Main moves with every log commit; a code commit makes the owner's list out of date."""
+    _claimed(repo, "refuse")
+    seen = _git(repo, "rev-parse", "main").strip()
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("{}\n")
+    _git(repo, "add", "-f", path)
+    _git(repo, "commit", "-qm", "moved")
+    owner = PRM.Owner(
+        owner="refresh-owner", base="main", sha=seen, started=1.0, ttl_s=3600, stale=["fast-table"]
+    )
+    monkeypatch.setattr(PRM, "read", lambda *_a, **_k: owner)
+    assert ML._still_the_target(repo, seen, "main") is lands

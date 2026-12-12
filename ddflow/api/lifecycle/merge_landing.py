@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
+from ...config import Config
 from ...core import outcome as O
 from ...infra import worktree as W
 from ...infra.log._lock import AppendLockTimeout
@@ -256,13 +257,39 @@ def _landing_refusal(
     return wrong if wrong is not None else _stale_pin_refusal(repo, cfg, wt, item)
 
 
+#: Paths whose change cannot change what a pin check finds: the event log's own commits.
+_LOG_ONLY = (".ddflow/events/", ".ddflow/blobs/")
+
+
+def _still_the_target(repo: Path, seen: str, base: str) -> bool:
+    """Whether ``base`` is still at commit ``seen``, or moved only by event-log commits."""
+    tip = W.rev(repo, base)
+    if not (tip and seen):
+        return False
+    if W.rev(repo, seen) == tip:
+        return True
+    moved = W.git(repo, "diff", "--name-only", seen, tip)
+    return moved.ok and all(f.startswith(_LOG_ONLY) for f in moved.out.splitlines())
+
+
+def _unverified_pins(wt: W.Worktree, item: str, why: str) -> O.Outcome:
+    return O.refused(
+        "worktree.merged",
+        f"could not verify the pins of {wt.branch} merged with {wt.base}: {why}. Run `ddflow "
+        "pins regenerate --check`, fix what stops it, and merge again; nothing was merged. "
+        "([merge].stale_pins = warn lands it unverified.)",
+        id=item,
+    )
+
+
 def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome | None:
     """`[merge].stale_pins = refuse` (Bb24dd5d331): the tree this landing makes carries a stale pin.
 
     A read-only, bounded `pins regenerate --check` in a scratch tree of the committed branch head
-    with the base merged in (what ci checks), so a drift the target made counts too. A pin stale
-    on main with a live refresh owner is main's, not this item's; a merge that cannot be made or
-    a check that cannot finish is unknown, never a refusal."""
+    with the base merged in (what ci checks), with that tree's own config, so recipes the branch
+    moved are the ones checked. A pin stale on main with a live refresh owner of this very target
+    commit is main's, not this item's. A check that cannot finish refuses (B82fbdb8881); a merge
+    that cannot be made is left to the landing itself, which fails on it."""
     if cfg.merge.stale_pins != "refuse" or not wt.path.is_dir():
         return None
     try:
@@ -275,16 +302,19 @@ def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome 
             tree,
             _why,
         ):
-            rep = None if tree is None else regenerate_pins(tree, cfg, check=True, bounded=True)
-        names = [p.name for p in rep.stale] if rep is not None and not rep.problem else []
+            if tree is None:
+                return None
+            rep = regenerate_pins(tree, Config.load(tree), check=True, bounded=True)
+        unchecked = rep.problem or "; ".join(f"{p.name}: {p.unavailable}" for p in rep.unavailable)
+        names = [p.name for p in rep.stale]
         held = PRM.read(repo, cfg) if names else None
-    except (OSError, ValueError, RuntimeError):  # a guard that cannot run never stops a merge
-        return None
-    # the target's own live refresh owner: its list is not the item's, whichever commit it saw
-    if held is not None and held.base == wt.base:
-        names = [n for n in names if n not in held.stale]
+        # the target's own live refresh owner: its list is not the item's
+        if held is not None and held.base == wt.base and _still_the_target(repo, held.sha, wt.base):
+            names = [n for n in names if n not in held.stale]
+    except (OSError, ValueError, RuntimeError) as e:
+        return _unverified_pins(wt, item, str(e) or type(e).__name__)
     if not names:
-        return None
+        return _unverified_pins(wt, item, unchecked) if unchecked else None
     return O.refused(
         "worktree.merged",
         f"pins STALE in {wt.branch} merged with {wt.base}: {', '.join(names)}. Re-record them "
