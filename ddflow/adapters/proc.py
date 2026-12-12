@@ -239,7 +239,7 @@ def inherit_unblocked(kwargs: dict[str, Any]) -> dict[str, Any]:
 
 def popen(*args: Any, cls: type = subprocess.Popen, **kwargs: Any) -> subprocess.Popen:
     """`subprocess.Popen` (or ``cls``, a subclass: `resources.MeteredPopen`) with the same default."""
-    kwargs.setdefault("stdin", subprocess.DEVNULL)
+    kwargs.setdefault("stdin", DEVNULL)
     return cls(*args, **inherit_unblocked(kwargs))
 
 
@@ -317,9 +317,11 @@ def capture(
     )
 
 
-def _popen_shell(command: str, **kwargs: Any) -> subprocess.Popen:
-    return subprocess.Popen(
+def _popen_shell(command: str, *, cls: type | None = None, **kwargs: Any) -> subprocess.Popen:
+    """The one shell spawn: every operator shell line starts here, through `popen`."""
+    return popen(
         command,
+        cls=cls or subprocess.Popen,
         shell=True,  # nosec B602 B604 -- the operator's authorized shell line
         **kwargs,
     )
