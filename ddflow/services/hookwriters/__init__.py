@@ -23,7 +23,6 @@ descriptor on the file.
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 
 from ...infra.fsio import file_lock
@@ -67,24 +66,17 @@ def unsupported(h: Harness) -> str:
     return ""
 
 
-def _seconds_to_unit(rows: tuple[CH.HookSpec, ...], hk: HR.Hooks) -> tuple[CH.HookSpec, ...]:
-    """Emit the harness's unit, keeping the table and defaults in seconds (Bac45a9a5d9)."""
-    factor = HR.HOOK_TIMEOUT_FACTORS[hk.timeout_unit]
-    return tuple(replace(s, timeout=s.timeout * factor) for s in rows)
-
-
 def specs(h: Harness) -> tuple[CH.HookSpec, ...]:
     """The hooks ddflow owns for ``h``: the table's rows when it has them AND they live in the
-    descriptor's hook file, else one per installed event, generated from the descriptor. Timeouts
-    are emitted in the descriptor's ``timeout_unit``, never assumed from an agent's name."""
+    descriptor's hook file, else one per installed event, generated from the descriptor."""
     if unsupported(h):  # the descriptor is authoritative, the table included
         return ()
     hk = h.hooks
     assert hk is not None
     # The table's rows only while they agree with the descriptor on where they live.
     if table := tuple(s for s in CH.HOOKS if s.agent == h.id and s.file == hk.file):
-        return _seconds_to_unit(table, hk)
-    rows = tuple(
+        return table
+    return tuple(
         CH.HookSpec(
             h.id,
             f"{event.replace('_', '-')}-{h.id}",
@@ -101,7 +93,6 @@ def specs(h: Harness) -> tuple[CH.HookSpec, ...]:
         for event in INSTALLED
         if event in hk.events
     )
-    return _seconds_to_unit(rows, hk)
 
 
 def _raw_state(repo: Path, h: Harness) -> list[tuple[CH.HookSpec, bool | None, str]]:

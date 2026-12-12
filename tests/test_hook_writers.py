@@ -168,6 +168,15 @@ def test_gemini_style_session_end_timeout_is_written_in_milliseconds(repo):
     )
 
 
+def test_an_upgrade_apply_of_the_gemini_session_end_hook_writes_milliseconds(repo):
+    """Bug Bac45a9a5d9: the upgrade repair installs a row without going through the writers."""
+    from ddflow.services.upgrade_apply._appliers import _apply_hook
+
+    _apply_hook(repo, {"id": "hooks:missing:gemini:session-end"})
+    gem = _doc(repo, ".gemini/settings.json")["hooks"]
+    assert gem["SessionEnd"][0]["hooks"][0]["timeout"] == 30_000
+
+
 def test_a_null_hooks_key_is_filled_not_a_crash(repo):
     path = repo / ".cursor" / "hooks.json"
     path.parent.mkdir()

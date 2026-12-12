@@ -22,7 +22,6 @@ from ...services import forbidden as FB
 from ...services import harnessreg as HR
 from ...services import hookdoors as HD
 from ...services import hookio as HI
-from ...services import hookwriters as HW
 from ...services import identity as ID
 from ...services import sessions as S
 from ...services.dispatch import nudge as N
@@ -54,8 +53,9 @@ def _agent_hooks(repo: Path, action: str, *, claude: bool, gemini: bool) -> list
 
     want = {"claude": claude, "gemini": gemini}
     msgs: list[str] = []
-    # `HW.specs` writes each row in its descriptor's timeout unit (Bac45a9a5d9).
-    for h in (s for agent, on in want.items() if on for s in HW.specs(HR.get(agent))):
+    for h in CH.HOOKS:
+        if not want.get(h.agent):
+            continue
         if action != "install":
             msgs.append(CH.uninstall_spec(repo, h))
             continue

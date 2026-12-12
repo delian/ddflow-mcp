@@ -32,6 +32,7 @@ from ..config import Config
 from ..infra import tomlcfg
 from ..infra.fsio import Managed, NewerContent, RegionError, Unreadable, read_json
 from ..infra.log import running_version
+from . import harnessreg as HR
 from .enforce import backup_edited, command_line
 from .swarm.lanehooks_check import write_tool_matcher
 
@@ -87,8 +88,8 @@ class HookSpec:
     #: The shared handler event (`pre_tool`): the line is then `hooks run <event_id> --harness
     #: <agent>`, built from the row's own agent, so the row names no harness id in a string.
     event_id: str = ""
-    #: Seconds the harness lets the hook run (0 = its default). Table rows stay in seconds;
-    #: hookwriters converts them to the descriptor's timeout_unit when emitting settings.
+    #: Seconds the harness lets the hook run (0 = its default). Rows stay in seconds;
+    #: `install_spec` converts to the descriptor's timeout_unit when it writes.
     #: SessionEnd has 1.5 s by default, which a log fold cannot fit.
     timeout: int = 0
     #: Run it in the background (`async: true`), so a fold does not delay each turn.
@@ -235,6 +236,12 @@ def command(h: HookSpec) -> str:
     return line + " || true" if h.fail_open else line
 
 
+def _unit_factor(agent: str) -> int:
+    """How many of the harness's hook-timeout units make one second."""
+    hooks = HR.get(agent).hooks
+    return HR.HOOK_TIMEOUT_FACTORS[hooks.timeout_unit] if hooks else 1
+
+
 def install_spec(repo: Path, h: HookSpec) -> str:
     """Add (or refresh) `h` in its settings file."""
     matcher = h.matcher
@@ -248,7 +255,9 @@ def install_spec(repo: Path, h: HookSpec) -> str:
         matcher=matcher,
         rel=h.file,
         purpose=h.purpose,
-        timeout=h.timeout,
+        # The one emit point, so every caller (install, upgrade repair) writes the unit the
+        # harness reads; rows stay in seconds (Bac45a9a5d9).
+        timeout=h.timeout * _unit_factor(h.agent),
         background=h.background,
         blocking=h.blocking,
     )
