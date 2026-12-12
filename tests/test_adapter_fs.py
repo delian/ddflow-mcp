@@ -419,10 +419,9 @@ def _report_size(monkeypatch, size: int) -> None:
 
     from ddflow.adapters import fsio_beneath as FB
 
-    real_fstat = FB.os.fstat
+    real_fstat, real_stat = FB.os.fstat, FB.os.stat
 
-    def fstat(fd):
-        st = real_fstat(fd)
+    def reported(st):
         if not stat.S_ISREG(st.st_mode):
             return st
         return SimpleNamespace(
@@ -434,7 +433,8 @@ def _report_size(monkeypatch, size: int) -> None:
             st_ctime_ns=st.st_ctime_ns,
         )
 
-    monkeypatch.setattr(FB.os, "fstat", fstat)
+    monkeypatch.setattr(FB.os, "fstat", lambda fd: reported(real_fstat(fd)))
+    monkeypatch.setattr(FB.os, "stat", lambda *a, **kw: reported(real_stat(*a, **kw)))
 
 
 def test_exact_token_of_a_zero_sized_file_covers_its_readable_content(tmp_path, monkeypatch):
@@ -492,3 +492,22 @@ def test_token_is_no_match_when_the_path_is_replaced_while_hashing(tmp_path, mon
 
     monkeypatch.setattr(FB.os, "read", replace_then_read)
     assert F.regular_file_token_nofollow(target, upto=64) is None
+
+
+@pytest.mark.parametrize("upto", [64, 2])  # the hashed token, and the metadata-only one
+def test_token_is_no_match_when_the_file_is_rewritten_in_place_meanwhile(
+    tmp_path, monkeypatch, upto
+):
+    from ddflow.adapters import fsio_beneath as FB
+
+    target = tmp_path / "f"
+    target.write_bytes(b"old")
+    real_stat = FB.os.stat
+
+    def rewrite_then_stat(path, *args, **kwargs):
+        if path == "f":  # the closing identity check, after the fstat and any hashing
+            target.write_bytes(b"rewritten")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(FB.os, "stat", rewrite_then_stat)
+    assert F.regular_file_token_nofollow(target, upto=upto) is None

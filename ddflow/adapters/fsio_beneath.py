@@ -438,12 +438,12 @@ def regular_file_token_nofollow(path: Path | str, parents, *, upto: int | None =
             content = _digest_to_eof(fd, upto) if exact else None
             if exact and content is None:
                 return None
-            # Checked after the hash: a path replaced meanwhile is no match.
+            # Checked after the hash: a path replaced, or a file rewritten, meanwhile is no match.
             current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
             verify_parent(path, identity)
-            if (current.st_dev, current.st_ino) != (
-                observation.st_dev,
-                observation.st_ino,
+            if any(
+                getattr(current, field) != getattr(observation, field)
+                for field in ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
             ):
                 return None
             kind = (observation.st_dev, observation.st_ino, observation.st_mode)

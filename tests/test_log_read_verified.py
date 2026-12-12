@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 from pathlib import Path
@@ -195,3 +196,32 @@ def test_a_plain_read_cannot_erase_the_skipped_count_of_a_verified_read(tmp_path
     log.read_verified()
     other.join()
     assert seen == [1]
+
+
+def test_an_unterminated_line_reusing_a_committed_id_never_replaces_it(tmp_path):
+    log = _log(tmp_path)
+    shard = log.shards()[0]
+    first = json.loads(shard.read_bytes().split(b"\n")[0])
+    forged = first | {"subject": "FORGED", "lamport": 0}  # same id, sorts before the original
+    with shard.open("ab") as fh:
+        fh.write(json.dumps(forged).encode())
+    events, _marks, _digests = log.read_verified()
+    assert [e.subject for e in events] == ["T0", "T1", "T2"]
+
+
+def test_a_fragment_completed_after_the_parse_is_still_reported(tmp_path, monkeypatch):
+    from ddflow.infra.log import _read_verified as RV
+
+    log = _log(tmp_path)
+    shard = log.shards()[0]
+    shard.write_bytes(shard.read_bytes().rstrip(b"\n"))
+    real = RV._unterminated_shards
+
+    def writer_finishes_first(*args):
+        with shard.open("ab") as fh:
+            fh.write(b"\n")
+        return real(*args)
+
+    monkeypatch.setattr(RV, "_unterminated_shards", writer_finishes_first)
+    events, _marks, _digests = log.read_verified()
+    assert [e.subject for e in events] == ["T0", "T1"] and log.skipped_lines == 1

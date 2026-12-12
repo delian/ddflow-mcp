@@ -8,10 +8,10 @@ from pathlib import Path
 from ...core.events import Event
 from ...core.gcpause import paused
 from .. import fsio
-from ._parse import _Delta
+from ._parse import _Delta, _sorted_unique
 
 #: The uncached read hands its evidence to a verified read on the same thread through this single slot
-#: (the log directory it belongs to, the stamps, the ids no stamp covers): one slot is
+#: (the log directory it belongs to, the stamps, the committed events if a line was torn): one slot is
 #: overwritten by the next read, so nothing accumulates, and `read_verified` resets it before its
 #: own read, so no other thread's or log's read can stand in for it.
 _HANDOFF = threading.local()
@@ -21,39 +21,44 @@ _HANDOFF = threading.local()
 #: caches, and there is no per-directory registry to grow.
 READ_LOCK = threading.RLock()
 
-_Stamps = dict[str, tuple[int, str, int, bool]]
+#: Per shard: consumed size, digest, high Lamport mark, whether the parse saw an unterminated line,
+#: and whether that line is still to be added to `skipped_lines`.
+_Stamps = dict[str, tuple[int, str, int, bool, bool]]
 
 
 def hand_over(log, deltas: list[tuple[Path, _Delta]]) -> None:
     """Record the evidence of the read this thread just finished (called by the uncached read)."""
-    _HANDOFF.slot = (Path(log.dir), _verified_stamps(deltas), _uncommitted(deltas))
+    _HANDOFF.slot = (Path(log.dir), _verified_stamps(deltas), _committed(deltas))
 
 
-def _take(log) -> tuple[_Stamps, set[str]]:
+def _take(log) -> tuple[_Stamps, list[Event] | None]:
     slot = getattr(_HANDOFF, "slot", None)
     _HANDOFF.slot = None
-    return slot[1:] if slot is not None and slot[0] == Path(log.dir) else ({}, set())
+    return slot[1:] if slot is not None and slot[0] == Path(log.dir) else ({}, None)
 
 
 def _verified_stamps(deltas: list[tuple[Path, _Delta]]) -> _Stamps:
-    return {
-        p.name: (
+    stamps: _Stamps = {}
+    for p, d in deltas:
+        if d.stamp is None:
+            continue
+        counted = d.skipped > d.stamp[2]  # an unparseable torn line is already in `skipped`
+        stamps[p.name] = (
             d.stamp[0],
             d.stamp[1],
             d.whole[-1].lamport if d.whole else 0,
-            d.skipped > d.stamp[2],  # the torn tail is already in `skipped`
+            counted or bool(d.torn),
+            bool(d.torn) and not counted,
         )
-        for p, d in deltas
-        if d.stamp is not None
-    }
+    return stamps
 
 
-def _uncommitted(deltas: list[tuple[Path, _Delta]]) -> set[str]:
-    """Ids of events read only from an unterminated fragment: no mark or digest covers them."""
-    torn = {e.id or e.compute_id() for _, d in deltas for e in d.torn}
-    if torn:
-        torn.difference_update(e.id or e.compute_id() for _, d in deltas for e in d.whole)
-    return torn
+def _committed(deltas: list[tuple[Path, _Delta]]) -> list[Event] | None:
+    """The events of the consumed prefixes alone, or None when no line was torn (then the read's
+    own result is exactly that). No mark or digest covers an unterminated line."""
+    if not any(d.torn for _, d in deltas):
+        return None
+    return _sorted_unique([e for _, d in deltas for e in d.whole])
 
 
 def _unterminated_shards(log, live: list[Path]) -> int:
@@ -87,11 +92,12 @@ def read_verified(log, *, snapshot: bool = False) -> tuple[list[Event], list[lis
             events = log._read_all_uncached(live, snapshot)
         # Proof consumers must not mistake a complete JSON fragment for a committed
         # JSONL record. Only the final byte is read for every live shard, without the events lock.
-        stamps, uncommitted = _take(log)
-        if uncommitted:
-            events = [e for e in events if (e.id or e.compute_id()) not in uncommitted]
-        # A shard whose torn tail the parse already counted is not counted a second time.
-        counted = {name for name, value in stamps.items() if value[3]}
-        log.skipped_lines += _unterminated_shards(log, [p for p in live if p.name not in counted])
+        stamps, committed = _take(log)
+        if committed is not None:
+            events = committed
+        # A torn line the parse saw is counted from that same read, never again from the tail.
+        seen = {name for name, value in stamps.items() if value[3]}
+        log.skipped_lines += sum(value[4] for value in stamps.values())
+        log.skipped_lines += _unterminated_shards(log, [p for p in live if p.name not in seen])
         marks: list[list] = [[name, value[0], value[2]] for name, value in stamps.items()]
         return events, marks, {name: value[1] for name, value in stamps.items()}
