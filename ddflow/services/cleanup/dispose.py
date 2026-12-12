@@ -61,6 +61,7 @@ def dispose_tree(
     item: Item | None = None,
     forced_by: str = "",
     landed_tip: str = "",
+    only_finished: bool = False,
 ) -> Disposal:
     """THE removal of a worktree (B-uni-tree-lifecycle): merge, the PR flow, cleanup and
     onboarding all end here, so every one is guarded, serialised with the claims and logged.
@@ -75,6 +76,8 @@ def dispose_tree(
       caller measured the tree itself.
     * ``landed_tip`` is the weaker proof (a landed item's merge/pin leftovers are the only
       commits up to that commit): not forced, so git refuses a file written after the caller's check itself.
+    * ``only_finished``: ``item`` is removed here because it is finished with, so it is re-read
+      under the same lock and refused unless still finished and unleased.
     * **Logged**: a removal that worked appends `worktree.removed` for every item still bound to
       this path, read afresh after the removal (B5e83fb22cb): an item rebound to another tree
       meanwhile, ``item`` included, keeps its newer binding.
@@ -94,7 +97,9 @@ def dispose_tree(
     # (B-worktree-disposal-global-event-lock). A claim of THIS tree appends its lease and
     # then waits in `W.create` for the reservation, so it cannot adopt a tree being deleted.
     with contextlib.ExitStack() as reservation:
-        stop = _judge_and_reserve(log, root, cfg, wt, item, reservation)
+        stop = _judge_and_reserve(
+            log, root, cfg, wt, item, reservation, only_finished=only_finished
+        )
         if stop is not None:
             return stop
         had_branch = bool(wt.branch) and W.branch_exists(root, wt.branch)
@@ -127,18 +132,19 @@ def dispose_tree(
 
 
 def _judge_and_reserve(
-    log, root: Path, cfg: Config, wt: W.Worktree, item, stack
+    log, root: Path, cfg: Config, wt: W.Worktree, item, stack, *, only_finished: bool = False
 ) -> Disposal | None:
     """Under the log's lock (short): refuse a protected tree, else reserve it on ``stack``.
     None means reserved; a `Disposal` is the visible stop."""
     try:
         with log.transaction():
-            guard = _protected(
-                root,
-                cfg,
-                localize(fold(log.read_all(), strict=False), log, time.time()),
-                ignore=item.id if item else "",
-            )
+            state = localize(fold(log.read_all(), strict=False), log, time.time())
+            if only_finished and item:
+                now = state.items.get(item.id)
+                if now is None or now.lease or not (now.terminal or now.removed):
+                    why = f"{item.id} is no longer finished and released"
+                    return Disposal("refused", why, "held")
+            guard = _protected(root, cfg, state, ignore=item.id if item else "")
             kind, reason = guard.why(str(wt.path), wt.branch)
             if kind:
                 return Disposal("refused", reason, kind)
@@ -217,7 +223,7 @@ def dispose_finished(
     # late-bound: honours monkeypatch of the package attr
     _dispose_tree = sys.modules[__package__].dispose_tree
 
-    gone = _dispose_tree(repo, cfg, log, wt, item=it)
+    gone = _dispose_tree(repo, cfg, log, wt, item=it, only_finished=True)
     if gone.removed:
         reason = f"branch {it.branch} left: {gone.branch_left}" if gone.branch_left else ""
         return FinishedDisposal("worktree", reason)
