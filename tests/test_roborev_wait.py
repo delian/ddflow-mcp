@@ -224,6 +224,46 @@ def test_a_job_without_a_readable_status_is_unchecked_not_ended(tmp_path, monkey
     assert "no readable status" in out.note and "will never carry a review" not in out.note
 
 
+def test_a_last_read_cut_by_the_bound_reports_the_job_live_not_unchecked(tmp_path, monkeypatch):
+    """B6d9614c705: the last ask gets only what is left of the bound (down to 0.05 s), so on
+    any host it is cut off when a poll lands just short of the deadline. That is the bound
+    lapsing on a job just read as live, not a list that could not be read."""
+    repo, _ = _setup(tmp_path, monkeypatch)
+    now, asked = [0.0], []
+    real = RR._read_list
+
+    def read(exe, where, timeout):
+        asked.append(timeout)
+        if len(asked) == 1:
+            return real(exe, where)
+        now[0] += timeout  # the ask runs into its cap, as a real slow one does
+        return [], f"timed out after {timeout} seconds"
+
+    monkeypatch.setattr(RR, "_read_list", read)
+    monkeypatch.setattr(RR, "monotonic", lambda: now[0])
+    monkeypatch.setattr(RR, "sleep", lambda s: now.__setitem__(0, now[0] + s - 0.01))
+    out = RR.wait_job(repo, 7, 3)
+    assert len(asked) == 2 and asked[1] == RR._FLOOR_S  # the cut ask really happened
+    assert out.review is None and out.live is True
+    assert "still queued" in out.note and "could not be read" not in out.note
+
+
+def test_a_list_that_fails_inside_the_bound_is_still_unchecked(tmp_path, monkeypatch):
+    """Only the bound's own cut reads as live: a list that fails with time left says so."""
+    repo, _ = _setup(tmp_path, monkeypatch)
+    asked = []
+    real = RR._read_list
+
+    def read(exe, where, timeout):
+        asked.append(timeout)
+        return real(exe, where) if len(asked) == 1 else ([], "the daemon went away")
+
+    monkeypatch.setattr(RR, "_read_list", read)
+    _fake_clock(monkeypatch, step=1.0)
+    out = RR.wait_job(repo, 7, 600)
+    assert out.live is False and "the daemon went away" in out.note
+
+
 @pytest.mark.parametrize(
     ("raw", "exit", "needle"),
     [

@@ -272,6 +272,7 @@ def wait_job(
     deadline = started + max(0, wait_s)
     live_state = "queued or running"  # the last status read (named between polls)
     where_hint = str(where)
+    read_live = False  # a complete read has named the job live
     while True:
         if wait_s > 0 and monotonic() >= deadline:
             # the bound lapsed since the last read, which named the job live: say so NOW.
@@ -281,6 +282,12 @@ def wait_job(
         cap = _TIMEOUT_S if wait_s <= 0 else max(_FLOOR_S, min(_TIMEOUT_S, deadline - monotonic()))
         jobs, failed = _read_list(exe, where, cap)
         if failed:
+            if read_live and 0 < wait_s and monotonic() >= deadline:
+                # the last ask was given only what was left of the bound and the bound cut
+                # it: the job was read live just before, so it is still that (B6d9614c705)
+                return WaitResult(
+                    live=True, note=_live(job, live_state, monotonic() - started, where)
+                )
             return WaitResult(
                 note=f"roborev's job list could not be read ({failed}): job {job} is unchecked"
             )
@@ -320,7 +327,7 @@ def wait_job(
             # now. `sleep` of a negative span raises, and an over-long tick must read as
             # running, never crash the wait.
             return WaitResult(live=True, note=_live(job, status, monotonic() - started, where))
-        live_state = status
+        live_state, read_live = status, True
         sleep(min(_POLL_S, left))
 
 
