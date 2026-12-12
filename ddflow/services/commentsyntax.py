@@ -280,8 +280,11 @@ def text_kind(before: str, after: str, syn: Syntax, directive: re.Pattern[str] =
 
 
 #: The values of `[gates].inert_change_tier`: "on" (documents, comments, formatting and docstrings
-#: change no behaviour), "docs" (documents only; every source edit is code), "off" (no inert tier).
-TIERS = ("on", "docs", "off")
+#: change no behaviour), "docs" (documents only; every source edit is code), "python" (the default:
+#: the documents and Python format/comment tier as it was before this knob), "off" (no inert tier).
+TIERS = ("on", "docs", "python", "off")
+#: The tiers a project opts in to: what `on` and `docs` add is not skipped otherwise.
+OPTED_IN = ("on", "docs")
 
 #: What a language `[gates].inert_languages` adds may hold as a multi-line string, unless it says.
 _USER_STRING_MARKERS = (
@@ -295,7 +298,7 @@ class Settings:
     """The trivial tier as a project configured it: which tier applies, the languages it can read
     and the comments a tool reads."""
 
-    tier: str = "off"
+    tier: str = "python"
     syntaxes: tuple[Syntax, ...] = SYNTAXES
     directive: re.Pattern[str] = DIRECTIVE
     test_paths: tuple[str, ...] = ()  #: `inert_test_paths`: globs that are (`!`: are not) tests

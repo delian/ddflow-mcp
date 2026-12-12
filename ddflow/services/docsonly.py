@@ -73,11 +73,11 @@ def diff_is_trivial(item: Item, cfg: Config, repo, paths: list[str] | None) -> b
 
 
 def trivial_kind(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
-    """`_trivial_kind_raw`, except that a change a test the unit_tests command cannot run reads
+    """`_trivial_kind_raw`, except that, once a project opts in, a change a test the unit_tests command cannot run reads
     (a Go or JavaScript test that opens a changed document) is code: its project's own pipeline,
     `ci` included, is the only run that reaches it."""
     kind = _trivial_kind_raw(item, cfg, repo, paths)
-    if not kind or not paths:
+    if kind in ("", "python") or not paths:
         return kind
     tree = _item_tree(item, repo)
     if tree is not None and _foreign_reader(cfg, tree, list(paths)):
@@ -123,7 +123,8 @@ def _needs_ci(cfg: Config, tree: Path, picked: dict[str, str], cut: dict[str, st
 def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) -> str:
     """How this TASK changed no behavior: "docs" (every path a document or ddflow record),
     "comment" (format-only or comment-only code, beside any documents), "docstring" (as
-    "comment", but a docstring changed too, and a docstring is data a test can read), or "" (it
+    "comment", but a docstring changed too, and a docstring is data a test can read), "python"
+    (the default tier: documents, or Python files that parse the same), or "" (it
     may change behavior). Such a change runs the TRIVIAL tier: it skips
     the cross-family review (`rubber_duck` + `critic`) and the whole-suite `ci`, and still
     owes a SCOPED `unit_tests` run and a no-behavior-change declaration (`completion.verdict`
@@ -143,12 +144,13 @@ def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) ->
     if tree is None:
         # No tree to inspect: a pure path-list judgement. Uncommitted work lives in a
         # tree; with none there is none to fail closed on.
-        return "docs" if diff_is_docs_only(item, cfg, list(paths)) else ""
+        docs = diff_is_docs_only(item, cfg, list(paths))
+        return ("python" if st.tier == "python" else "docs") if docs else ""
     if _uncommitted_not_in(tree):
         return ""
     if diff_is_docs_only(item, cfg, paths):
-        return "docs"
-    if st.tier != "on":  # "docs": a source edit, a comment included, is code
+        return "python" if st.tier == "python" else "docs"
+    if st.tier == "docs":  # a source edit, a comment included, is code
         return ""
     base = item.base or W.default_branch(repo)
     # A tree whose HEAD IS the base holds no committed change of this item to judge: the
@@ -158,7 +160,17 @@ def _trivial_kind_raw(item: Item, cfg: Config, repo, paths: list[str] | None) ->
     basecommit = W.git(tree, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
     if not head.ok or not basecommit.ok or head.out == basecommit.out:
         return ""
+    if st.tier == "python":
+        return _shipped_python_tier(tree, base, paths)
     return _is_format_or_comment(tree, base, paths, _inert_paths(cfg, paths, st), st)
+
+
+def _shipped_python_tier(tree, base: str, paths: list[str]) -> str:
+    """The tier as it was before the knob: "python" when every changed path is a Python file with
+    the same parse tree (comments are not read), committed, else ""."""
+    tracked = W.git(tree, "diff", "HEAD", "--", *(f":(literal){p}" for p in paths))
+    same = tracked.ok and not tracked.out.strip()
+    return "python" if same and _ast_unchanged(tree, base, paths, directive=None) else ""
 
 
 def _inert_paths(cfg: Config, paths: list[str], st: CS.Settings) -> set[str]:
@@ -243,6 +255,8 @@ def _py_ast_equal(
         return False
     if _shebang(before) != _shebang(after):
         return False
+    if directive is None:  # the default tier: comments are not read
+        return True
     seen = _directives(before, directive, docstrings)
     return seen is not None and seen == _directives(after, directive, docstrings)
 
@@ -400,9 +414,9 @@ def diff_is_docs_only(item: Item, cfg: Config, paths: list[str] | None) -> bool:
         return False
     if item.promote_to or not paths or not cfg.gates.doc_globs:
         return False
-    # ddflow's own log layer (event shards, blobs) is no code either, once the project opts in to
-    # the inert tier; its config is a deliverable
-    log = CS.settings(cfg).tier != "off"
+    # ddflow's own log layer (event shards, blobs) is no code either, once the project opts in;
+    # its config is a deliverable
+    log = CS.settings(cfg).tier in CS.OPTED_IN
     return all(
         (log and is_log_layer(p)) or any(inside(p, d) for d in cfg.gates.doc_globs) for p in paths
     )
@@ -601,13 +615,13 @@ def _spelling_tests(
 def _with_readers(
     item: Item, cfg: Config, repo, paths: list[str], doc_pipeline: list[str]
 ) -> list[str]:
-    """``doc_pipeline``, plus `unit_tests` (before `merge`) when a test READS a changed document
+    """``doc_pipeline``, plus, once a project opts in, `unit_tests` (before `merge`) when a test READS a changed document
     (L0fcf86afa6: a docs edit broke main through a test that reads it), plus `ci` when only that
     reaches a reader, whether or not the pipeline already tests. When the item's tree cannot be
     read nothing rules a reader out: both are owed. An item already merged keeps the pipeline it
     ran, and without a ``repo`` this is a judgement of the path list alone (every caller that
     reports or enforces a pipeline passes it)."""
-    if item.landed_after or repo is None:
+    if item.landed_after or repo is None or CS.settings(cfg).tier not in CS.OPTED_IN:
         return doc_pipeline
     stages = ["unit_tests", "ci"]
     tree = _item_tree(item, repo)

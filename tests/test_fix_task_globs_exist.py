@@ -91,13 +91,12 @@ def _commit(tree, msg):
     subprocess.run(["git", "-C", str(tree), "commit", "-qm", msg], check=True)
 
 
-def test_a_trivial_change_runs_the_scoped_tests_not_the_whole_suite(repo, monkeypatch):
+def test_a_trivial_change_runs_the_scoped_tests_not_the_whole_suite(repo):
     """Bfcb327570c: a trivial (format/docs/comment) change must owe a SCOPED `unit_tests`
     run, never the whole suite. `_ci_not_passed_here` returned 'no ci gate in this item's
     pipeline runs the whole suite' first, because a trivial change excuses `ci`
     (TRIVIAL_EXCUSED_GATES), so the pipeline holds no ci gate and the whole-suite branch
     fired before `_selectable`'s 'a trivial change' branch was reached."""
-    monkeypatch.setenv("DDFLOW_GATES_INERT_CHANGE_TIER", "on")  # the tier is opt-in
     from ddflow.api._base import _load
     from ddflow.services import testscope as TS
 
@@ -132,8 +131,6 @@ def test_a_trivial_change_runs_the_scoped_tests_not_the_whole_suite(repo, monkey
 
     _, cfg, st = _load(repo, "")
     scope = TS.unit_tests_scope(cfg, st, st.items["fix-B1"], "pytest -q tests", wt)
-    # no test READS mymod.py by path (the test only imports it), so nothing needs to run: the
-    # gate is covered by the no-behaviour-change check, never the whole suite
-    assert scope.scope == "covered", scope
-    assert "no-behavior-change" in scope.why, scope
+    assert scope.scope == "selected", scope
+    assert "a trivial change" in scope.why, scope
     assert "no ci gate in this item's pipeline" not in scope.why, scope

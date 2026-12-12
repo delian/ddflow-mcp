@@ -162,7 +162,7 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=e4b6b9260a6c -->
+<!-- ddflow:begin README/knobs sha=fce027e0ad75 -->
 <details><summary>All 1161 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
@@ -444,7 +444,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `gates.unit_tests_max_hops` | `2` |  |
 | `gates.unit_tests_name_max_tests` | `30` |  |
 | `gates.unit_tests_reads_index` | `"on"` | `on` \| `off` |
-| `gates.inert_change_tier` | `"off"` | `on` \| `docs` \| `off` |
+| `gates.inert_change_tier` | `"python"` | `on` \| `docs` \| `python` \| `off` |
 | `gates.inert_languages` | `[]` |  |
 | `gates.inert_directives` | `[]` |  |
 | `gates.inert_test_paths` | `[]` |  |

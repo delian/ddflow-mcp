@@ -2432,28 +2432,29 @@
           selects that test); `config --set`, `ddflow_configure` and the environment
           refuse it, and so does loading ddflow's own source tree, where the file and
           the code are one commit.
-      gates.inert_change_tier = 'off'   [default]
+      gates.inert_change_tier = 'python'   [default]
           Which changes alter no behaviour and so skip the cross-family review, the
           whole-suite ci and every test no changed file reaches (DX-docs-comment-only-
-          skip-by-default). Off by default: it is opt-in until the known gaps are
-          closed (DX-docs-inert-tier-default-on). 'on': documents, ddflow's own log
-          layer, and source edits that are comment-only, format-only or docstring-
-          only, judged per language (Python by its parse tree, other languages by
-          `inert_languages` and the built-in C-like, Go, Rust, JavaScript/TypeScript
-          and JVM/.NET descriptors; a language with none is code). A test that READS a
-          changed file still runs. 'docs': documents only; every source edit, a
-          comment included, is code and runs the project's own pipeline. 'off'
-          (default): no inert tier at all (what `doc_globs` selects as a documents
-          task still applies; a comment edit and a change to ddflow's own log layer
-          run the full pipeline). Anything but these values reads as 'off'. Change it
-          for the project (`ddflow config gates.inert_change_tier docs`), for this
-          machine (add --local), per run (DDFLOW_GATES_INERT_CHANGE_TIER), or over MCP
-          with `ddflow_configure`. An unrecognised value in a config file is warned
-          about, reported by `doctor` and falls back to 'off', the strictest (no
-          source edit is inert; only a doc_globs documents task skips tests); `config
-          --set`, `ddflow_configure` and the environment refuse it, and so does
-          loading ddflow's own source tree, where the file and the code are one
-          commit.
+          skip-by-default). 'python' (default): documents-only tasks run the documents
+          pipeline, and a change to Python files only that parses the same (format or
+          comments) skips the cross-family review and ci and runs a selected test run.
+          'on' and 'docs' are opt-in until their known gaps are closed (DX-docs-inert-
+          tier-default-on). 'on': documents, ddflow's own log layer, and source edits
+          that are comment-only, format-only or docstring-only, judged per language
+          (Python by its parse tree, other languages by `inert_languages` and the
+          built-in C-like, Go, Rust, JavaScript/TypeScript and JVM/.NET descriptors; a
+          language with none is code). A test that READS a changed file still runs.
+          'docs': documents only; every source edit, a comment included, is code and
+          runs the project's own pipeline. 'off': no inert tier at all (what
+          `doc_globs` selects as a documents task still applies). Anything but these
+          values reads as 'off'. Change it for the project (`ddflow config
+          gates.inert_change_tier docs`), for this machine (add --local), per run
+          (DDFLOW_GATES_INERT_CHANGE_TIER), or over MCP with `ddflow_configure`. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'off', the strictest (no source edit is inert; only a
+          doc_globs documents task skips tests); `config --set`, `ddflow_configure`
+          and the environment refuse it, and so does loading ddflow's own source tree,
+          where the file and the code are one commit.
       gates.inert_languages = []   [default]
           Your own languages for the inert tier (`inert_change_tier` = on), added to
           the built-in descriptors and taking precedence over them. One entry per
