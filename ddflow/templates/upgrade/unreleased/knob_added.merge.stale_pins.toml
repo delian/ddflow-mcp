@@ -5,5 +5,5 @@ kind = "knob_added"
 key = "merge.stale_pins"
 new = '"warn"'
 why = "A merge that left a pin file stale on main was only a progress line, and the pin stayed red for days (Bb24dd5d331)."
-effect = "warn (default): unchanged, the post-merge line names the stale pins. refuse: a merge whose tree carries a stale pin is refused before any git action, naming the pin and `ddflow pins regenerate`; a check that cannot finish refuses too; a pin stale on main under a live refresh owner of that very commit never refuses."
+effect = "warn (default): unchanged, the post-merge line names the stale pins. refuse: a merge whose tree carries a stale pin is refused before any git action, naming the pin and `ddflow pins regenerate`; a check that cannot finish refuses too; a pin already stale on main, listed by a live refresh owner of that very commit and with its recipe unchanged by the branch, does not refuse, and extra drift the branch adds to it is not detected."
 impact = "additive"

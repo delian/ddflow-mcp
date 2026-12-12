@@ -25,6 +25,7 @@ from ...services import pins_dirt as PD
 from ...services import pins_merge as PM
 from ...services import pins_refresh_main as PRM
 from ...services.ci.scratch import merge_tree
+from ...services.ci.types import CANNOT_MERGE
 from ...services.cleanup import dispose_tree, stands_in
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
@@ -271,10 +272,30 @@ def _still_the_target(repo: Path, seen: str, tip: str) -> bool:
     return moved.ok and all(f.startswith(_LOG_ONLY) for f in moved.out.splitlines())
 
 
-def _unchanged_recipes(repo: Path, cfg, tree: Path, tcfg) -> set[str]:
-    """The pins the merged tree defines exactly as the target does."""
+def _unchanged_recipes(repo: Path, target: str, tree: Path, tcfg) -> set[str]:
+    """The pins the merged tree defines exactly as the target COMMIT does.
+
+    Not as the primary checkout does: that may hold uncommitted or other-branch edits."""
     mine = {r.name: r for r in load_recipes(tree, tcfg)}
-    return {r.name for r in load_recipes(repo, cfg) if mine.get(r.name) == r}
+    with merge_tree(repo, target, target) as (theirs, why):
+        if theirs is None:
+            raise RuntimeError(str(why))
+        return {r.name for r in load_recipes(theirs, Config.load(theirs)) if mine.get(r.name) == r}
+
+
+def _not_the_owners(
+    repo: Path, cfg, base: str, target: str, tree: Path, tcfg, stale: list[str]
+) -> list[str]:
+    """``stale`` less what the target's own live refresh owner lists: that drift is main's.
+
+    Exempt by recipe, not by content: drift the branch ADDS to a pin that is already stale on
+    the target, and whose recipe it leaves alone, is not detected (operator, Qf9036d04d6)."""
+    held = PRM.read(repo, cfg) if stale else None
+    if not (held and held.base == base and _still_the_target(repo, held.sha, target)):
+        return stale
+    listed = set(held.stale) & set(stale)
+    theirs = listed & _unchanged_recipes(repo, target, tree, tcfg) if listed else set()
+    return [n for n in stale if n not in theirs]
 
 
 def _unverified_pins(wt: W.Worktree, item: str, why: str) -> O.Outcome:
@@ -293,8 +314,9 @@ def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome 
     A read-only, bounded `pins regenerate --check` in a scratch tree of the committed branch head
     with the base merged in (what ci checks), with that tree's own config, so recipes the branch
     moved are the ones checked. A pin stale on main with a live refresh owner of the very commit
-    merged here, whose recipe the branch did not change, is main's, not this item's. A check that cannot finish refuses (B82fbdb8881); a merge
-    that cannot be made is left to the landing itself, which fails on it."""
+    merged here, whose recipe the branch did not change, is main's, not this item's (extra drift
+    the branch adds to such a pin is not detected). A check that cannot finish, or a tree that
+    cannot be made, refuses (B82fbdb8881); a conflict is left to the landing, which fails on it."""
     if cfg.merge.stale_pins != "refuse" or not wt.path.is_dir():
         return None
     try:
@@ -306,21 +328,18 @@ def _stale_pin_refusal(repo: Path, cfg, wt: W.Worktree, item: str) -> O.Outcome 
             lambda: pin_files(repo, cfg),
         ) as (
             tree,
-            _why,
+            why,
         ):
             if tree is None:
-                return None
+                lost = why.kind == CANNOT_MERGE
+                return _unverified_pins(wt, item, str(why)) if lost else None
             tcfg = Config.load(tree)
             rep = regenerate_pins(tree, tcfg, check=True, bounded=True)
             unchecked = rep.problem or "; ".join(
                 f"{p.name}: {p.unavailable}" for p in rep.unavailable
             )
-            names = [p.name for p in rep.stale]
-            held = PRM.read(repo, cfg) if names else None
-            # the target's own live refresh owner: its list is not the item's
-            if held and held.base == wt.base and _still_the_target(repo, held.sha, target):
-                theirs = set(held.stale) & _unchanged_recipes(repo, cfg, tree, tcfg)
-                names = [n for n in names if n not in theirs]
+            stale = [p.name for p in rep.stale]
+            names = _not_the_owners(repo, cfg, wt.base, target, tree, tcfg, stale)
     except (OSError, ValueError, RuntimeError) as e:
         return _unverified_pins(wt, item, str(e) or type(e).__name__)
     if not names:

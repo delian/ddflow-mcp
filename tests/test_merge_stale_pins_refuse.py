@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,6 +22,7 @@ from ddflow.api.lifecycle import merge_landing as ML
 from ddflow.config import Config
 from ddflow.config_sections.merge import MergeConfig
 from ddflow.services import pins_refresh_main as PRM
+from ddflow.services.ci.types import CANNOT_MERGE, Failure
 
 
 @pytest.fixture(autouse=True)
@@ -204,6 +206,46 @@ def test_refuse_does_not_exempt_a_recipe_the_branch_changed(repo, monkeypatch):
     _owned_by_a_refresher(monkeypatch, _git(repo, "rev-parse", "main"))
     out = api.merge_item(repo, "T1", agent="bot")
     assert out.exit == 3 and "fast-table" in out.reason, (out.exit, out.reason)
+
+
+def test_the_owner_exemption_ignores_extra_drift_on_a_pin_it_lists(repo, monkeypatch):
+    """Operator decision Qf9036d04d6: exempt while the recipe is unchanged, drift or no drift."""
+    _claimed(repo, "refuse")
+    _owned_by_a_refresher(monkeypatch, _git(repo, "rev-parse", "main"))
+    out = api.merge_item(repo, "T1", agent="bot")
+    assert out.exit == 0, out.reason
+
+
+def test_the_exemption_compares_with_the_target_commit_not_the_primary_checkout(repo, monkeypatch):
+    """An uncommitted edit in the primary equal to the branch's must not hide the change."""
+    tree = _fresh_base_then_branch(repo, "drifted\n")
+    changed = FRESH_RECIPES.replace('["table.txt"]', '["table.txt", "extra.txt"]')
+    (tree / ".ddflow" / "pins.toml").write_text(changed)
+    _git(tree, "commit", "-qam", "redefine the pin")
+    _owned_by_a_refresher(monkeypatch, _git(repo, "rev-parse", "main"))
+    (repo / ".ddflow" / "pins.toml").write_text(changed)
+    out = api.merge_item(repo, "T1", agent="bot")
+    assert out.exit == 3 and "fast-table" in out.reason, (out.exit, out.reason)
+
+
+@pytest.mark.parametrize("lost", ["the merged tree", "the target's tree"])
+def test_refuse_does_not_land_when_a_tree_cannot_be_made(repo, monkeypatch, lost):
+    _claimed(repo, "refuse")
+    _owned_by_a_refresher(monkeypatch, _git(repo, "rev-parse", "main"))
+    real = ML.merge_tree
+
+    @contextmanager
+    def no_tree(repo_, ref, base, *a, **k):
+        if (ref == base) == (lost == "the target's tree"):
+            yield None, Failure("could not create a scratch worktree", CANNOT_MERGE)
+        else:
+            with real(repo_, ref, base, *a, **k) as got:
+                yield got
+
+    monkeypatch.setattr(ML, "merge_tree", no_tree)
+    out = api.merge_item(repo, "T1", agent="bot")
+    assert out.exit == 3, (out.exit, out.reason)
+    assert "could not verify" in out.reason and "scratch worktree" in out.reason, out.reason
 
 
 def _owned_by_a_refresher(monkeypatch, sha: str) -> None:
