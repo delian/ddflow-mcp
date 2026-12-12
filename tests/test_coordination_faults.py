@@ -260,9 +260,11 @@ def test_a_missing_key_leaves_no_temporary_home(driver, tmp_path, monkeypatch):
 def test_silence_past_idle_returns_at_the_bound_and_the_stop_ends_it(driver, tmp_path):
     h = driver.start(spec(tmp_path, "silent"))
     home = Path(h.private[0])
+    # the worker's first line waits for an interpreter to start, seconds on a loaded host: it
+    # gets the fault bound, and the silence after it is what the short idle bound is about
+    assert next(driver.events(h, idle_s=BOUND_S)).event == "started"
     t0 = time.monotonic()
-    got = [e.event for e in driver.events(h, idle_s=0.3)]
-    assert got == ["started"]
+    assert [e.event for e in driver.events(h, idle_s=0.3)] == []
     assert time.monotonic() - t0 < BOUND_S
     assert [e.event for e in driver.events(h, idle_s=0.2)] == []  # still silent: bounded again
     assert driver.status(h).state == "running"
