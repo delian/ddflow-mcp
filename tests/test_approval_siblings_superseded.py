@@ -8,7 +8,7 @@ from ddflow.api import approvals, approvals_answer, approvals_harness, lifecycle
 from ddflow.core import clock, outcome
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
-from ddflow.services import actors
+from ddflow.services import actors, watch
 from ddflow.services.approvals import harness
 from ddflow.services.ask import engine
 
@@ -233,3 +233,18 @@ def test_wait_on_a_superseded_approval_reports_a_policy_answer(repo, cfg, consum
         assert not result.data["waitable"]
         assert winner in result.reason
         assert ("is spent" if consume else "was approved by policy") in result.reason
+
+
+def test_a_watch_drops_the_mark_of_a_superseded_request(repo, cfg):
+    log, digest, sibling, winner = _two_requests(repo, cfg)
+    first = lifecycle.wait(repo, asks="all", agent="lead", timeout_s=0)
+    assert set(first.data["ready"]) == {sibling, winner}
+    operator = actors.Actor("operator", "operator", "terminal", frozenset({"approve"}))
+    engine.answer(log, cfg, winner, engine.APPROVED, actor=operator, digest=digest)
+
+    token = first.data["wake"]["token"]
+    later = lifecycle.wait(repo, token=token, agent="lead", timeout_s=0)
+
+    marks = watch.decode_wait(later.data["wake"]["token"])["seen"]
+    assert [m for m in marks if m.startswith(f"{sibling}:")] == []
+    assert [m for m in marks if m.startswith(f"{winner}:")], "an unspent answer is still owed"
