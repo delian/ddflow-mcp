@@ -149,3 +149,15 @@ def test_no_home_at_all_is_an_error_not_a_relative_path_and_still_launches(monke
     spec = ld.LaunchSpec(name="t", argv=(sys.executable,), home=tmp_path / "lane-home")
     _argv, env, _values = lh._prepare(spec, [])
     assert HOST_VAR not in env
+
+
+@pytest.mark.parametrize("bad", ["state", "~/state", "$HOME/.local/state"])
+def test_a_relative_state_variable_is_ignored_not_a_lock_per_directory(
+    monkeypatch, tmp_path, operator, bad
+):
+    default = operator / ".local" / "state" / "ddflow" / "suites"
+    monkeypatch.setenv(HOST_VAR, bad)
+    assert suitelock.state_dir() == default
+    monkeypatch.setenv(HOST_VAR, str(tmp_path / "host"))
+    monkeypatch.setenv("XDG_STATE_HOME", bad)  # invalid by the XDG specification
+    assert suitelock.state_dir() == tmp_path / "host" / "ddflow" / "suites"
