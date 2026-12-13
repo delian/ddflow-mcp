@@ -9,6 +9,7 @@ that hand them to another agent."""
 
 from __future__ import annotations
 
+import copy
 import json
 from dataclasses import dataclass
 from typing import Any
@@ -257,4 +258,4 @@ def deliver(log, ask_id: str, agent: str) -> dict[str, Any] | None:
         if row is None or not undelivered(row):
             return None
         log.append("ask.consumed", ask_id, {"id": ask_id, "by": agent, "digest": row["digest"]})
-        return dict(row)  # a copy: an outer view moves its State, and this is what was taken
+        return copy.deepcopy(row)  # an outer view moves its State; this is what was taken

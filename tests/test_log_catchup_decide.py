@@ -8,6 +8,7 @@ try is taken: it may apply what was appended, never read or fold the whole log a
 
 from __future__ import annotations
 
+import copy
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -272,3 +273,16 @@ def test_a_line_damaged_after_the_view_was_made_is_still_refused(repo):
         with pytest.raises(ValueError, match="unparseable"):
             LV.strict_view(log)
         assert ST.read_state(log) is None
+
+
+def test_a_delivered_row_does_not_move_with_an_outer_view(repo, monkeypatch):
+    _seed(repo)
+    log = _log(repo)
+    ask = QUESTION.file(log, Config.load(repo), agent="a", text="which one?", now=1000.0).id
+    log.append("ask.answered", ask, {"id": ask, "outcome": "approved", "answer": "x", "by": "op"})
+    monkeypatch.setattr(QUESTION, "undelivered", lambda row: True)
+    with LV.log_view():
+        row = QUESTION.deliver(log, ask, "a")
+        taken = copy.deepcopy(row)
+        LV.view_state(log)  # applies the `ask.consumed` that `deliver` appended
+    assert row == taken and not row["consumed"]
