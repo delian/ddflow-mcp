@@ -7,6 +7,7 @@ never record an answer; a bot answers only what the operator marked bot-answerab
 from __future__ import annotations
 
 import ast
+import importlib.util
 import re
 import subprocess
 from pathlib import Path
@@ -26,26 +27,45 @@ ROOT = Path(__file__).resolve().parents[1]
 T0 = 1_800_000_000.0
 
 
-def _imports_the_engine(source: str) -> bool:
-    """Does ``source`` import, reach by attribute or name in a string `services.ask`?
+def _dynamic_import(call: ast.Call) -> str:
+    """The module `import_module(name, package)` names, both constants, in any argument form."""
+    if not ast.unparse(call.func).endswith("import_module"):
+        return ""
+    given = dict(zip(("name", "package"), call.args, strict=False))
+    given |= {k.arg: k.value for k in call.keywords}
+    got = {k: v.value for k, v in given.items() if isinstance(v, ast.Constant)}
+    name, package = got.get("name"), got.get("package")
+    if not isinstance(name, str) or not isinstance(package, str) or not name.startswith("."):
+        return ""  # an absolute name is a string constant, matched as one
+    return importlib.util.resolve_name(name, package)
 
-    Read from the syntax tree, so no spelling of an import hides it, and `services.asked`
-    (the probe memo) is another module."""
+
+def _imports_the_engine(source: str) -> bool:
+    """Does ``source`` import `services.ask`, or reach it by attribute or module-name string?
+
+    Read from the syntax tree, so no layout of an import hides it, a renamed parent package
+    is followed, and `services.asked` (the probe memo) is another module. Computed names
+    (`getattr(services, "ask")`) are reflection, which no source check can follow."""
     names: list[str] = []
+    aliases: dict[str, str] = {}
+    chains: list[str] = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             names += [a.name for a in node.names]
+            aliases |= {a.asname: a.name for a in node.names if a.asname}
         elif isinstance(node, ast.ImportFrom):
-            names += [f"{node.module or ''}.{a.name}" for a in node.names]
-        elif isinstance(node, ast.Call) and len(node.args) == 2:
-            # `import_module(".ask", "ddflow.services")`: the package, then the relative name
-            text = [a.value for a in node.args if isinstance(a, ast.Constant)]
-            if len(text) == 2 and str(text[0]).startswith("."):
-                names.append(f"{text[1]}{text[0]}")
+            full = {a.asname or a.name: f"{node.module or ''}.{a.name}" for a in node.names}
+            names += full.values()
+            aliases |= full
         elif isinstance(node, ast.Attribute):
-            names.append(ast.unparse(node))
+            chains.append(ast.unparse(node))
+        elif isinstance(node, ast.Call):
+            names.append(_dynamic_import(node))
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             names.append(node.value)
+    for chain in chains:
+        root, _, rest = chain.partition(".")
+        names.append(f"{aliases.get(root, root)}.{rest}")
     return any(re.search(r"\bservices\.ask\b", n) for n in names)
 
 
@@ -171,6 +191,12 @@ def test_a_bot_answers_only_what_is_marked_bot_answerable(log):
         ("x = services.ask.engine.answer", True),
         ('importlib.import_module("ddflow.services.ask.engine")', True),
         ('importlib.import_module(".ask", "ddflow.services")', True),
+        ('importlib.import_module(name=".ask", package="ddflow.services")', True),
+        ('importlib.import_module("..ask", "ddflow.services.flow")', True),
+        ("import ddflow.services as svc\nsvc.ask.engine.answer()", True),
+        ("from ddflow import services as svc\nsvc.ask.engine.answer()", True),
+        ('importlib.import_module(".asked", "ddflow.services")', False),
+        ("from ddflow import services as svc\nsvc.asked.ask()", False),
         ("from ..services.asked import Asked", False),
         ("from ..services import asked", False),
         ("from ..services import completion\nask = 1", False),
