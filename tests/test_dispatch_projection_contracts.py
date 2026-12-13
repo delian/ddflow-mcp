@@ -585,11 +585,22 @@ def test_launch_allowance_tracks_one_charge_per_work_generation(cfg, transition,
     assert remaining_launches(events, cfg, now=10) == 0
 
 
-def test_deeply_nested_audit_record_returns_bounded_unavailable(repo):
+def test_deeply_nested_audit_record_returns_bounded_unavailable(repo, monkeypatch):
     from conftest import run_cli
 
     from ddflow.api import dispatch as api
+    from ddflow.core.events import Event
 
+    original_from_json = Event.from_json
+
+    def decode_deep_record(line):
+        if line.startswith('{"a":'):
+            raise RecursionError("deeply nested audit record")
+        return original_from_json(line)
+
+    # Exercise the decoder's exception at its real seam; newer JSON decoders may
+    # accept a deeply nested record which older supported versions reject.
+    monkeypatch.setattr(Event, "from_json", staticmethod(decode_deep_record))
     run_cli(repo, "init")
     log = EventLog(repo, "controller")
     log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
