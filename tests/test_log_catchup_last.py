@@ -26,6 +26,7 @@ from ddflow.config import Config
 from ddflow.core.recovery_plan import Action
 from ddflow.infra.log import EventLog
 from ddflow.services import leases as L
+from ddflow.services import logview as LV
 from ddflow.services import phase_close as PC
 from ddflow.services import recovery as REC
 from ddflow.services.leases import common as LCOMMON
@@ -176,3 +177,14 @@ def test_stale_backlog_abandon_never_replays_the_log_under_the_lock(repo, monkey
     assert _state_of(repo).items["T1"].state == "abandoned", rows
     assert replays.free, "recover read nothing outside the lock"
     assert replays.held == []
+
+
+def test_a_resume_recorded_after_the_view_was_made_is_seen(repo):
+    """The view is brought forward on every read, so an attempt another worker recorded since
+    it was made still counts: the grace deadline is not slid."""
+    _seed(repo)
+    log = _log(repo)
+    with LV.log_view():
+        LV.view_state(log)
+        assert LCOMMON.record_resume(EventLog(repo, "other"), "T1", "lease-e1")
+        assert not LCOMMON.record_resume(log, "T1", "lease-e1")
