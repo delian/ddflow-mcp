@@ -25,7 +25,15 @@ from .. import leases as _leases
 from .. import parking as PK
 from ..lanes import owner as OW
 from ..logview import log_view, view_events
-from .common import _clone_field, _fold, clash_report, glob_clash, glob_clashes, optimistic_clashes
+from .common import (
+    _clone_read,
+    _fold,
+    _prepare_clone,
+    clash_report,
+    glob_clash,
+    glob_clashes,
+    optimistic_clashes,
+)
 from .model import LeaseError, Offer
 from .remote import _remote_drop, _remote_renew, _remote_take
 
@@ -284,6 +292,9 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
     holder = holder or log.agent_id
     now = _leases.time.time()
     pre = _leases._prejudge(log, cfg, item_id, holder, globs, now, break_lease, activity)
+    # Before the append lock: making a clone id runs git (Block-git-under-events-lock).
+    # The event's own field is read under the lock, so an id a peer made meanwhile is in it.
+    _prepare_clone(log, holder)
     with log.decide_then_append(lambda: _fold(log)) as state:
         it = state.items.get(item_id)
         if it is None:
@@ -508,7 +519,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
                 "optimistic": optimistic,
                 "mode": "lazy" if lazy else "declared",
                 **planning,
-                **_clone_field(log, holder),
+                **_clone_read(log),
             },
         )
         PK.note_reclaimed(log, state, item_id, holder)
