@@ -45,7 +45,8 @@ def _imports_the_engine(source: str) -> bool:
             names += [a.name for a in node.names]
             aliases |= {a.asname: a.name for a in node.names if a.asname}
         elif isinstance(node, ast.ImportFrom):
-            full = {a.asname or a.name: f"{node.module or ''}.{a.name}" for a in node.names}
+            # `from . import ask` names a sibling: no `.` is put before a module-less name
+            full = {a.asname or a.name: f"{node.module or 'package'}.{a.name}" for a in node.names}
             names += full.values()
             aliases |= full
         elif isinstance(node, ast.Attribute):
@@ -187,6 +188,7 @@ def test_a_bot_answers_only_what_is_marked_bot_answerable(log):
         ('importlib.import_module(".asked", "ddflow.services")', False),
         ("from ddflow import services as svc\nsvc.asked.ask()", False),
         ('from importlib import import_module as load\nload(".ask", "ddflow.services")', True),
+        ("from . import ask", False),
         ("from ..services.asked import Asked", False),
         ("from ..services import asked", False),
         ("from ..services import completion\nask = 1", False),
