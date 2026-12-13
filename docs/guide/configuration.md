@@ -154,6 +154,17 @@ region differs from what its generator renders, the generators refuse to rewrite
 by hand unless told to discard the edit, and the commit hook refuses a staged region whose body was
 edited (`[enforce].generated_views`). Rewrite a region with `ddflow pins regenerate --only <recipe>`.
 
+### The automatic recovery pass
+
+A session start and `brief` settle what a dead process left unrecorded: a finished job not marked
+ended, a gate run killed before it recorded (`unavailable`, never a pass) and a merge-queue entry
+whose integrator is gone (requeued). Nothing else: no lease, worktree or branch is touched. The
+pass runs in a background process, so the start does not wait for it, one at a time, and writes a
+line to `.ddflow/local/recovery-trigger.log` (the last pass). It does nothing while `recover.enabled` is
+false, `recover.auto` is `propose`, `.ddflow/local/recovery.stop` exists or the circuit breaker is
+open. `recover.trigger_max_actions` (0 turns it off), `recover.trigger_interval_s` and
+`recover.trigger_budget_s` bound it.
+
 ### All knobs
 
 The table is generated from the knob declarations themselves (`uv run python -m
