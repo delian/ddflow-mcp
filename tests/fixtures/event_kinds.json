@@ -258,6 +258,48 @@
    },
    "v": 1
   },
+  "controller.ended": {
+   "fields": {
+    "reason": ["str"]
+   },
+   "v": 1
+  },
+  "controller.handed_off": {
+   "fields": {
+    "reason": ["str"],
+    "to": ["str"]
+   },
+   "v": 1
+  },
+  "controller.heartbeat": {
+   "fields": {
+    "boot_id": ["str"],
+    "host": ["str"],
+    "lane": ["str"],
+    "pid": ["int"],
+    "pidns": ["str"],
+    "start": ["str"],
+    "via": ["str"]
+   },
+   "v": 1
+  },
+  "controller.started": {
+   "fields": {
+    "boot_id": ["str"],
+    "clone": ["str"],
+    "harness": ["str"],
+    "host": ["str"],
+    "lane": ["str"],
+    "pid": ["int"],
+    "pidns": ["str"],
+    "ref": ["str"],
+    "role": ["str"],
+    "source": ["str"],
+    "start": ["str"],
+    "via": ["str"]
+   },
+   "v": 1
+  },
   "ddflow.capabilities": {
    "fields": {
     "capability": ["str"],

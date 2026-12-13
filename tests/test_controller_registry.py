@@ -1,0 +1,172 @@
+"""The controller registry (CM-ctl-kinds): who the control sessions of one clone are.
+
+Two fake sessions, one discovered by its harness and one declared by name, register, beat,
+end and survive a restart with the same id. Everything runs on a temporary log.
+"""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from ddflow.adapters.fakes.clock import FakeClock
+from ddflow.core.model import fold, known_kinds
+from ddflow.infra import procowner as PO
+from ddflow.infra.log import EventLog
+from ddflow.services import controllers as CT
+
+KINDS = ("controller.started", "controller.heartbeat", "controller.ended", "controller.handed_off")
+
+
+def _instance(session, *, boot="boot-1", pid=4242, start="100", kind=PO.Instance):
+    return kind(session, boot, "pid:[1]", "box", pid, start)
+
+
+def _discovered(**over):
+    return CT.bind(_instance("sess-native", **over), clone="c1", harness="alpha", lane="a-lane")
+
+
+def _declared(**over):
+    here = _instance("control-east", kind=PO.DeclaredParent, **over)
+    return CT.bind(here, clone="c1", harness="beta", lane="b-lane")
+
+
+@pytest.fixture
+def log(tmp_path):
+    return EventLog(tmp_path, agent_id="a-lane")
+
+
+@pytest.fixture
+def clock():
+    return FakeClock(wall=time.time())
+
+
+def _kinds(log):
+    return [e.kind for e in log.read_all() if e.kind.startswith("controller.")]
+
+
+def test_the_four_kinds_are_known_and_a_strict_fold_reads_them(log, clock):
+    assert set(KINDS) <= set(known_kinds())
+    a = CT.register(log, _discovered(), via="hook")
+    b = CT.register(log, _declared(), via="claim")
+    clock.advance(1000)
+    CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    log.append(CT.HANDED_OFF, a.id, {"to": b.id, "reason": "rotation"})
+    CT.end(log, b.id, reason="done")
+    fold(log.read_all(), strict=True)
+    assert set(_kinds(log)) == set(KINDS)
+
+
+def test_a_discovered_and_a_declared_session_get_their_own_stable_ids(log):
+    a, b = CT.register(log, _discovered(), via="hook"), CT.register(log, _declared(), via="claim")
+    assert a.id != b.id
+    assert (a.source, a.ref) == ("harness", "sess-native")
+    assert (b.source, b.ref) == ("declared", "control-east")
+    assert (a.harness, a.clone, a.host, a.role) == ("alpha", "c1", "box", "control")
+
+
+def test_a_restart_keeps_the_id_and_records_the_new_process(log, clock):
+    first = [CT.register(log, b, via="hook") for b in (_discovered(), _declared())]
+    after = [
+        CT.beat(log, make(boot="boot-2", pid=77, start="900"), every_s=600, via="hook", clock=clock)
+        for make in (_discovered, _declared)
+    ]
+    assert [c.id for c in after] == [c.id for c in first]
+    # A new process is written at once, however recent the last beat: its pid must be judged.
+    assert [(c.boot_id, c.pid) for c in after] == [("boot-2", 77), ("boot-2", 77)]
+    assert _kinds(log).count("controller.heartbeat") == 2
+    assert set(CT.registry(log.read_all())) == {c.id for c in first}
+
+
+def test_heartbeats_are_throttled(log, clock):
+    CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    for _ in range(5):
+        CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    assert _kinds(log) == ["controller.started"]
+    clock.advance(601)
+    CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    assert _kinds(log) == ["controller.started", "controller.heartbeat"]
+
+
+def test_a_declared_session_is_not_news_for_every_new_launcher_process(log, clock):
+    """Its pid is the launching shell's, another one per call: that must not defeat the
+    throttle. A reboot is news."""
+    CT.beat(log, _declared(), every_s=600, via="hook", clock=clock)
+    CT.beat(log, _declared(pid=5000, start="7"), every_s=600, via="hook", clock=clock)
+    assert _kinds(log) == ["controller.started"]
+    CT.beat(log, _declared(boot="boot-2"), every_s=600, via="hook", clock=clock)
+    assert _kinds(log) == ["controller.started", "controller.heartbeat"]
+
+
+def test_registering_twice_writes_once(log):
+    CT.register(log, _discovered(), via="hook")
+    CT.register(log, _discovered(), via="claim")
+    assert _kinds(log) == ["controller.started"]
+
+
+def test_end_then_a_later_beat_reopens_the_same_controller(log, clock):
+    c = CT.register(log, _discovered(), via="hook")
+    assert CT.end(log, c.id, reason="session closed").state == "ended"
+    assert CT.end(log, c.id, reason="again") is None
+    again = CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    assert (again.id, again.state) == (c.id, "running")
+
+
+def test_a_handed_off_controller_is_retired_for_good(log, clock):
+    old, new = CT.register(log, _discovered(), via="hook"), CT.register(log, _declared(), via="x")
+    log.append(CT.HANDED_OFF, old.id, {"to": new.id, "reason": "rotation"})
+    done = CT.registry(log.read_all())[old.id]
+    assert (done.state, done.successor) == ("handed_off", new.id)
+    clock.advance(10_000)
+    # The rotated-out session still calls: it is not revived, and nothing is written for it.
+    before = len(log.read_all())
+    still = CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    assert still.state == "handed_off" and len(log.read_all()) == before
+    assert CT.end(log, old.id, reason="x") is None
+
+
+def test_end_of_an_unknown_controller_is_refused(log):
+    with pytest.raises(CT.RegistryError):
+        CT.end(log, "C-nobody", reason="x")
+
+
+def test_an_mcp_connection_binds_when_there_is_no_session(log):
+    b = CT.bind(None, clone="c1", harness="", lane="a-lane", connection="conn-7")
+    assert (CT.register(log, b, via="mcp").source, b.ref) == ("mcp", "conn-7")
+    assert CT.bind(None, clone="c1", harness="", lane="a-lane") is None
+
+
+def test_the_id_depends_on_the_clone_and_source_not_on_the_process():
+    assert CT.controller_id(_discovered()) == CT.controller_id(_discovered(pid=1, start="2"))
+    other = CT.bind(_instance("sess-native"), clone="c2", harness="alpha", lane="a-lane")
+    assert CT.controller_id(other) != CT.controller_id(_discovered())
+    named = CT.bind(
+        _instance("sess-native", kind=PO.DeclaredParent), clone="c1", harness="", lane="a-lane"
+    )
+    assert CT.controller_id(named) != CT.controller_id(_discovered())
+
+
+def test_the_registry_names_every_lane_a_controller_called_from(log, clock):
+    CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    other = CT.bind(_instance("sess-native"), clone="c1", harness="alpha", lane="c-lane")
+    # A first call from another lane is news even inside the throttle window.
+    got = CT.beat(log, other, every_s=600, via="hook", clock=clock)
+    assert got.lanes == ("a-lane", "c-lane")
+    CT.beat(log, other, every_s=600, via="hook", clock=clock)
+    CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    assert _kinds(log) == ["controller.started", "controller.heartbeat"]
+
+
+def test_authored_text_is_one_bounded_line(log):
+    c = CT.register(log, _discovered(), via="hook")
+    CT.end(log, c.id, reason="two\nlines " + "y" * 5000)
+    reason = log.read_all()[-1].data["reason"]
+    assert "\n" not in reason and len(reason) < 1000
+
+
+def test_a_damaged_record_is_read_as_far_as_it_goes(log):
+    log.append("controller.started", "C-odd", {"pid": "nope", "lane": 7})
+    log.append("controller.ended", "C-never-started", {})
+    seen = CT.registry(log.read_all())
+    assert set(seen) == {"C-odd"} and seen["C-odd"].pid == 0

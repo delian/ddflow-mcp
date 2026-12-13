@@ -1,0 +1,262 @@
+"""The controller registry: who the control sessions of one clone are (CM-ctl-kinds).
+
+A *controller* is a control session: what a person or a harness runs, and what launches and
+owns lanes. It has an id ddflow mints from what BINDS it, in this order: the harness's own
+session id, a declared name (`DDFLOW_COORDINATOR`), else an MCP connection. The id is derived
+from the clone and that binding and from nothing that changes with a restart or a compaction,
+so the same session keeps it, and two processes registering at once mint one id.
+
+The registry is a pure function of the `controller.*` events (`registry`). The writers
+(`register`, `beat`, `end`) decide under the log's append lock. Nothing here
+reads the environment or a process: the caller passes the `procowner.Instance` it observed.
+A record keeps the harness, the clone and the host, so "my own controller on this machine"
+can be asked of it later.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from typing import Any
+
+from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.clock import Clock
+from ..adapters.digest import content_digest
+from ..core import clock as CK
+from ..core import provenance as PV
+from ..core.events import Event
+from ..infra import procowner as PO
+from .logview import log_view_of, view_events
+
+STARTED = "controller.started"
+HEARTBEAT = "controller.heartbeat"
+ENDED = "controller.ended"
+HANDED_OFF = "controller.handed_off"
+
+#: The lanes a record names (the newest are kept) and the longest authored reason.
+_LANES_KEPT = 16
+_REASON_CAP = 300
+
+
+class RegistryError(ValueError):
+    """A request the registry cannot honour; the message says why."""
+
+
+@dataclass(frozen=True)
+class Binding:
+    """What a call knows about the control session making it."""
+
+    source: str  # "harness" | "declared" | "mcp"
+    ref: str  # the session id, declared name or connection id
+    clone: str
+    harness: str
+    lane: str
+    role: str = "control"
+    boot_id: str = ""
+    pidns: str = ""
+    host: str = ""
+    pid: int = 0
+    start: str = ""
+
+
+@dataclass(frozen=True)
+class Controller:
+    """One controller as the log has it."""
+
+    id: str
+    source: str
+    ref: str
+    clone: str
+    harness: str
+    role: str
+    state: str  # "running" | "ended" | "handed_off"
+    lanes: tuple[str, ...]
+    boot_id: str
+    pidns: str
+    host: str
+    pid: int
+    start: str
+    started_at: float
+    seen_at: float
+    successor: str = ""
+    reason: str = ""
+
+
+def bind(
+    instance: PO.Instance | None,
+    *,
+    clone: str,
+    harness: str,
+    lane: str,
+    connection: str = "",
+    role: str = "control",
+) -> Binding | None:
+    """The binding of a call: the observed session (discovered or declared), else the MCP
+    ``connection`` it came over, else None -- a call ddflow cannot tie to a session."""
+    common: dict[str, Any] = {"clone": clone, "harness": harness, "lane": lane, "role": role}
+    if instance is not None and instance.session:
+        source = "declared" if isinstance(instance, PO.DeclaredParent) else "harness"
+        return Binding(
+            source,
+            instance.session,
+            boot_id=instance.boot_id,
+            pidns=instance.pidns,
+            host=instance.host,
+            pid=instance.pid,
+            start=instance.start,
+            **common,
+        )
+    return Binding("mcp", connection, **common) if connection else None
+
+
+def controller_id(b: Binding) -> str:
+    """The id ``b`` mints: the clone and what binds it, never the process."""
+    return "C-" + content_digest("\0".join((b.clone, b.source, b.ref)), errors="surrogatepass")[:12]
+
+
+def _str(d: dict[str, Any], key: str, was: str = "") -> str:
+    value = d.get(key)
+    return value if isinstance(value, str) and value else was
+
+
+def _process(d: dict[str, Any], c: Controller) -> dict[str, Any]:
+    pid = d.get("pid")
+    return {
+        "boot_id": _str(d, "boot_id"),
+        "pidns": _str(d, "pidns"),
+        "host": _str(d, "host", c.host),
+        "pid": pid if isinstance(pid, int) and not isinstance(pid, bool) else 0,
+        "start": _str(d, "start"),
+    }
+
+
+def _seen(c: Controller, d: dict[str, Any], at: float) -> Controller:
+    lane = _str(d, "lane")
+    lanes = c.lanes if not lane or lane in c.lanes else (*c.lanes, lane)[-_LANES_KEPT:]
+    return replace(c, lanes=lanes, seen_at=max(c.seen_at, at), **_process(d, c))
+
+
+def _step(c: Controller | None, ev: Event) -> Controller | None:
+    d, at = ev.data, CK.epoch(ev.ts)
+    if ev.kind == STARTED:
+        base = c or Controller(
+            id=ev.subject,
+            source=_str(d, "source"),
+            ref=_str(d, "ref"),
+            clone=_str(d, "clone"),
+            harness=_str(d, "harness"),
+            role=_str(d, "role", "control"),
+            state="running",
+            lanes=(),
+            boot_id="",
+            pidns="",
+            host="",
+            pid=0,
+            start="",
+            started_at=at,
+            seen_at=at,
+        )
+        return replace(_seen(base, d, at), state="running", successor="", reason="")
+    if c is None:  # a record of a controller that never started says nothing about one
+        return None
+    if ev.kind == HEARTBEAT:
+        return _seen(c, d, at)
+    if ev.kind == ENDED:
+        return replace(c, state="ended", reason=_str(d, "reason"), seen_at=max(c.seen_at, at))
+    return replace(
+        c,
+        state="handed_off",
+        successor=_str(d, "to"),
+        reason=_str(d, "reason"),
+        seen_at=max(c.seen_at, at),
+    )
+
+
+def registry(events: Sequence[Event]) -> dict[str, Controller]:
+    """Every controller the log knows, by id."""
+    out: dict[str, Controller] = {}
+    for ev in events:
+        if ev.kind in (STARTED, HEARTBEAT, ENDED, HANDED_OFF):
+            got = _step(out.get(ev.subject), ev)
+            if got is not None:
+                out[ev.subject] = got
+    return out
+
+
+def _facts(b: Binding, via: str) -> dict[str, Any]:
+    return {
+        "lane": PV.clean(b.lane),
+        "boot_id": PV.clean(b.boot_id),
+        "pidns": PV.clean(b.pidns),
+        "host": PV.clean(b.host),
+        "pid": b.pid,
+        "start": PV.clean(b.start),
+        "via": PV.clean(via),
+    }
+
+
+def _news(c: Controller, b: Binding) -> bool:
+    """Whether ``b`` says something the record does not: another process life, or a new lane.
+    A declared session's pid is whatever process launched this call, another one each time,
+    so for it only another boot or host is another life."""
+    now = (PV.clean(b.boot_id), PV.clean(b.host))
+    moved = b.pid > 0 and now != (c.boot_id, c.host)
+    if b.source == "harness" and b.pid > 0:
+        moved = moved or (PV.clean(b.pidns), b.pid, PV.clean(b.start)) != (c.pidns, c.pid, c.start)
+    lane = PV.clean(b.lane)
+    return moved or bool(lane and lane not in c.lanes)
+
+
+def _write(log: Any, b: Binding, via: str, due: float | None) -> Controller:
+    """Register ``b``, or beat for it when it has news or its last sign of life is older than
+    ``due`` (None: only registration and news)."""
+    cid = controller_id(b)
+    with (
+        log_view_of(log),
+        log.decide_then_append(lambda: registry(view_events(log)).get(cid)) as cur,
+    ):
+        if cur is not None and cur.state == "handed_off":
+            return cur  # the rotated-out session is not revived
+        if cur is None or cur.state == "ended":
+            data = {
+                **_facts(b, via),
+                "source": b.source,
+                "ref": PV.clean(b.ref),
+                "clone": PV.clean(b.clone),
+                "harness": PV.clean(b.harness),
+                "role": PV.clean(b.role),
+            }
+            ev = log.append(STARTED, cid, data)
+        elif _news(cur, b) or (due is not None and cur.seen_at <= due):
+            ev = log.append(HEARTBEAT, cid, _facts(b, via))
+        else:
+            return cur
+        got = _step(cur, ev)
+        assert got is not None  # STARTED always yields one, and HEARTBEAT had ``cur``
+        return got
+
+
+def register(log: Any, b: Binding, *, via: str) -> Controller:
+    """The controller of ``b``, registered if the log does not have it running."""
+    return _write(log, b, via, None)
+
+
+def beat(log: Any, b: Binding, *, every_s: float, via: str, clock: Clock = CLOCK) -> Controller:
+    """A sign of life of ``b``: written at most once in ``every_s`` seconds, at once when its
+    process or lane is new, and as a registration when the controller is not running."""
+    return _write(log, b, via, clock.wall() - every_s)
+
+
+def _running(log: Any, cid: str) -> Controller | None:
+    got = registry(view_events(log)).get(cid)
+    if got is None:
+        raise RegistryError(f"no controller {PV.clean(cid)} on record")
+    return got if got.state == "running" else None
+
+
+def end(log: Any, cid: str, *, reason: str = "") -> Controller | None:
+    """Record that ``cid`` is over; None when it already was (ended or handed off)."""
+    with log_view_of(log), log.decide_then_append(lambda: _running(log, cid)) as cur:
+        if cur is None:
+            return None
+        return _step(cur, log.append(ENDED, cid, {"reason": PV.clean(reason, cap=_REASON_CAP)}))
