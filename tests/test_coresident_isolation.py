@@ -37,7 +37,13 @@ from ddflow.services.lanes import opencode as OC
 __all__ = ["tree"]
 
 SHIPPED = tuple(h.id for h in HR.load())
-XDG = ("XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
+XDG = (
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_RUNTIME_DIR",
+    "XDG_STATE_HOME",
+)
 #: What the fake agent does with the environment it got: it writes a session file wherever each
 #: variable (or, unset, HOME) says its config, data and session store are.
 WRITER = """#!{py}
@@ -55,11 +61,13 @@ os.execv({py!r}, [{py!r}, {fake!r}, {recording!r}, "--read-stdin"])
 
 
 def snapshot(root: Path) -> dict[str, bytes]:
-    """Every file under ``root``, but the launching ddflow's own endpoint slot locks."""
+    """Every file under ``root``, but the empty endpoint slot locks the LAUNCHING ddflow takes
+    in the person's state directory (host-wide by design; anything else there is kept)."""
+    out = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob("*") if p.is_file()}
     return {
-        rel: p.read_bytes()
-        for p in root.rglob("*")
-        if p.is_file() and "ddflow/lane-slots/" not in (rel := str(p.relative_to(root)))
+        rel: data
+        for rel, data in out.items()
+        if not (rel.startswith("xdg_state_home/ddflow/lane-slots/") and not data)
     }
 
 
@@ -222,11 +230,6 @@ def test_the_opencode_family_lane_holds_the_same_variables_back(tmp_path, tree, 
         assert isinstance(prep, OC.LanePrep), prep
         assert not set(prep.spec.pass_env) & set(names), harness
         assert any("KILO_DB" in n for n in prep.notes), harness
-
-
-def test_the_runtime_directory_of_the_users_session_is_held_back_too():
-    """It holds a session's sockets and locks: the last directory of the XDG specification."""
-    assert "XDG_RUNTIME_DIR" in ISO.home_vars(None)
 
 
 def test_an_unreadable_project_descriptor_refuses_the_launch_not_raises(tmp_path, tree):
