@@ -38,6 +38,12 @@ the harness, the clone, the host and the process (boot id, pid namespace, pid, s
 whether a controller is still running, and whether it is one's own on this machine, can be
 decided later. The start record names who it is; the later records carry only what changed.
 
+## Bounds
+
+A record names at most 16 lanes (the newest), and an end reason is kept to 300 characters;
+both are arguments of the service, which the wiring task exposes as `[controllers]` settings.
+Once a record is full, a new lane is written with the next due heartbeat rather than at once.
+
 ## Ports and adapters
 
 | piece | layer | reaches the outside through |

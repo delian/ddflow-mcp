@@ -28,6 +28,11 @@ from ..core.events import Event
 from ..infra import procowner as PO
 from .logview import log_view_of, view_events
 
+#: The default bounds of a record: the lanes it names (the newest are kept) and the longest
+#: authored reason. A caller may pass others.
+LANES_KEPT = 16
+REASON_CHARS = 300
+
 STARTED = "controller.started"
 HEARTBEAT = "controller.heartbeat"
 ENDED = "controller.ended"
@@ -116,28 +121,31 @@ def _str(d: dict[str, Any], key: str, was: str = "") -> str:
 
 
 def _process(d: dict[str, Any], c: Controller) -> dict[str, Any]:
-    """The process facts after ``d``: what it did not observe stays as it was, except across a
-    reboot, after which the old pid and start time mean nothing."""
-    boot = _str(d, "boot_id")
-    kept = not (boot and c.boot_id and boot != c.boot_id)
+    """The process facts after ``d``: what it did not observe stays as it was, unless ``d``
+    shows another process (a reboot, another namespace or pid), of which the old facts are not."""
+    boot, pidns = _str(d, "boot_id"), _str(d, "pidns")
     pid = d.get("pid")
     pid = pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else 0
+    rebooted = bool(boot and c.boot_id and boot != c.boot_id)
+    other = rebooted or bool(pidns and c.pidns and pidns != c.pidns) or bool(pid and pid != c.pid)
     return {
         "boot_id": boot or c.boot_id,
-        "pidns": _str(d, "pidns", c.pidns if kept else ""),
+        "pidns": pidns or ("" if rebooted else c.pidns),
         "host": _str(d, "host", c.host),
-        "pid": pid or (c.pid if kept else 0),
-        "start": _str(d, "start", c.start if kept else ""),
+        "pid": pid or (0 if other else c.pid),
+        "start": _str(d, "start", "" if other else c.start),
     }
 
 
-def _seen(c: Controller, d: dict[str, Any], at: float) -> Controller:
+def _seen(c: Controller, d: dict[str, Any], at: float, lanes_kept: int) -> Controller:
     lane = _str(d, "lane")
-    lanes = c.lanes if not lane or lane in c.lanes else (*c.lanes, lane)
+    lanes = c.lanes
+    if lane and lane not in lanes:
+        lanes = (*lanes, lane)[-max(1, lanes_kept) :]
     return replace(c, lanes=lanes, seen_at=max(c.seen_at, at), **_process(d, c))
 
 
-def _step(c: Controller | None, ev: Event) -> Controller | None:
+def _step(c: Controller | None, ev: Event, lanes_kept: int) -> Controller | None:
     d, at = ev.data, CK.epoch(ev.ts)
     if ev.kind == STARTED:
         base = c or Controller(
@@ -157,11 +165,11 @@ def _step(c: Controller | None, ev: Event) -> Controller | None:
             started_at=at,
             seen_at=at,
         )
-        return replace(_seen(base, d, at), state="running", successor="", reason="")
+        return replace(_seen(base, d, at, lanes_kept), state="running", successor="", reason="")
     if c is None:  # a record of a controller that never started says nothing about one
         return None
     if ev.kind == HEARTBEAT:
-        return _seen(c, d, at)
+        return _seen(c, d, at, lanes_kept)
     if ev.kind == ENDED:
         return replace(c, state="ended", reason=_str(d, "reason"), seen_at=max(c.seen_at, at))
     return replace(
@@ -173,12 +181,12 @@ def _step(c: Controller | None, ev: Event) -> Controller | None:
     )
 
 
-def registry(events: Sequence[Event]) -> dict[str, Controller]:
+def registry(events: Sequence[Event], *, lanes_kept: int = LANES_KEPT) -> dict[str, Controller]:
     """Every controller the log knows, by id."""
     out: dict[str, Controller] = {}
     for ev in events:
         if ev.kind in (STARTED, HEARTBEAT, ENDED, HANDED_OFF):
-            got = _step(out.get(ev.subject), ev)
+            got = _step(out.get(ev.subject), ev, lanes_kept)
             if got is not None:
                 out[ev.subject] = got
     return out
@@ -196,11 +204,12 @@ def _facts(b: Binding, via: str) -> dict[str, Any]:
     }
 
 
-def _news(c: Controller, b: Binding) -> bool:
+def _news(c: Controller, b: Binding, lanes_kept: int) -> bool:
     """Whether ``b`` observed something the record does not have: another process life, or a new
     lane. What a call did not observe is never news. A declared session's pid is whatever process
     launched this call, another one each time, so for it only another boot or host is another
-    life."""
+    life. A record full of lanes takes a new one only with a due heartbeat: more lanes than it
+    holds must not make every call news."""
     seen: list[tuple[object, object]] = [
         (PV.clean(b.boot_id), c.boot_id),
         (PV.clean(b.host), c.host),
@@ -208,16 +217,19 @@ def _news(c: Controller, b: Binding) -> bool:
     if b.source == "harness":
         seen += [(PV.clean(b.pidns), c.pidns), (b.pid, c.pid), (PV.clean(b.start), c.start)]
     lane = PV.clean(b.lane)
-    return any(now and now != was for now, was in seen) or bool(lane and lane not in c.lanes)
+    new_lane = bool(lane and lane not in c.lanes and len(c.lanes) < lanes_kept)
+    return new_lane or any(now and now != was for now, was in seen)
 
 
-def _write(log: Any, b: Binding, via: str, due: float | None) -> Controller:
+def _write(log: Any, b: Binding, via: str, due: float | None, lanes_kept: int) -> Controller:
     """Register ``b``, or beat for it when it has news or its last sign of life is older than
     ``due`` (None: only registration and news)."""
     cid = controller_id(b)
     with (
         log_view_of(log),
-        log.decide_then_append(lambda: registry(view_events(log)).get(cid)) as cur,
+        log.decide_then_append(
+            lambda: registry(view_events(log), lanes_kept=lanes_kept).get(cid)
+        ) as cur,
     ):
         if cur is not None and cur.state == "handed_off":
             return cur  # the rotated-out session is not revived
@@ -231,24 +243,32 @@ def _write(log: Any, b: Binding, via: str, due: float | None) -> Controller:
                 "role": PV.clean(b.role),
             }
             ev = log.append(STARTED, cid, data)
-        elif _news(cur, b) or (due is not None and cur.seen_at <= due):
+        elif _news(cur, b, lanes_kept) or (due is not None and cur.seen_at <= due):
             ev = log.append(HEARTBEAT, cid, _facts(b, via))
         else:
             return cur
-        got = _step(cur, ev)
+        got = _step(cur, ev, lanes_kept)
         assert got is not None  # STARTED always yields one, and HEARTBEAT had ``cur``
         return got
 
 
-def register(log: Any, b: Binding, *, via: str) -> Controller:
+def register(log: Any, b: Binding, *, via: str, lanes_kept: int = LANES_KEPT) -> Controller:
     """The controller of ``b``, registered if the log does not have it running."""
-    return _write(log, b, via, None)
+    return _write(log, b, via, None, lanes_kept)
 
 
-def beat(log: Any, b: Binding, *, every_s: float, via: str, clock: Clock = CLOCK) -> Controller:
+def beat(
+    log: Any,
+    b: Binding,
+    *,
+    every_s: float,
+    via: str,
+    clock: Clock = CLOCK,
+    lanes_kept: int = LANES_KEPT,
+) -> Controller:
     """A sign of life of ``b``: written at most once in ``every_s`` seconds, at once when its
     process or lane is new, and as a registration when the controller is not running."""
-    return _write(log, b, via, clock.wall() - every_s)
+    return _write(log, b, via, clock.wall() - every_s, lanes_kept)
 
 
 def _running(log: Any, cid: str) -> Controller | None:
@@ -258,9 +278,12 @@ def _running(log: Any, cid: str) -> Controller | None:
     return got if got.state == "running" else None
 
 
-def end(log: Any, cid: str, *, reason: str = "") -> Controller | None:
+def end(
+    log: Any, cid: str, *, reason: str = "", reason_chars: int = REASON_CHARS
+) -> Controller | None:
     """Record that ``cid`` is over; None when it already was (ended or handed off)."""
     with log_view_of(log), log.decide_then_append(lambda: _running(log, cid)) as cur:
         if cur is None:
             return None
-        return _step(cur, log.append(ENDED, cid, {"reason": PV.clean(reason)}))
+        data = {"reason": PV.clean(reason, cap=reason_chars)}
+        return _step(cur, log.append(ENDED, cid, data), LANES_KEPT)

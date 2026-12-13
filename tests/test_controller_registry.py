@@ -162,12 +162,26 @@ def _lane(n, **over):
     return CT.bind(_instance("sess-native", **over), clone="c1", harness="alpha", lane=f"lane-{n}")
 
 
-def test_many_lanes_settle(log, clock):
-    """However many lanes one session calls from, each is news once and then the throttle holds."""
+def test_many_lanes_settle_and_the_record_is_bounded(log, clock):
+    """Past the bound a new lane is no news: it waits for a due heartbeat, so a session that
+    calls from any number of lanes writes a bounded record and a throttled log."""
     for _ in range(3):
         for n in range(40):
-            CT.beat(log, _lane(n), every_s=600, via="hook", clock=clock)
-    assert len(_kinds(log)) == 40
+            got = CT.beat(log, _lane(n), every_s=600, via="hook", clock=clock)
+    assert len(_kinds(log)) == CT.LANES_KEPT
+    assert len(got.lanes) == CT.LANES_KEPT
+    clock.advance(601)
+    got = CT.beat(log, _lane(39), every_s=600, via="hook", clock=clock)
+    assert len(got.lanes) == CT.LANES_KEPT and got.lanes[-1] == "lane-39"
+
+
+def test_the_bounds_are_the_callers_to_set(log, clock):
+    for n in range(5):
+        CT.beat(log, _lane(n), every_s=600, via="hook", clock=clock, lanes_kept=2)
+    (c,) = CT.registry(log.read_all(), lanes_kept=2).values()
+    assert c.lanes == ("lane-0", "lane-1")
+    CT.end(log, c.id, reason="y" * 50, reason_chars=10)
+    assert log.read_all()[-1].data["reason"] == "y" * 10
 
 
 def test_a_partly_observed_process_does_not_defeat_the_throttle(log, clock):
@@ -211,6 +225,24 @@ def test_a_reboot_forgets_the_old_process(log, clock):
     )
     got = CT.beat(log, rebooted, every_s=600, via="hook", clock=clock)
     assert (got.boot_id, got.pid, got.start) == ("boot-2", 0, "")
+
+
+@pytest.mark.parametrize(
+    ("seen", "expect"),
+    [
+        (("pid:[1]", 4243, ""), ("pid:[1]", 4243, "")),  # another pid: the old start is not its
+        (("pid:[2]", 0, ""), ("pid:[2]", 0, "")),  # another namespace: the old pid means nothing
+        (("", 4242, ""), ("pid:[1]", 4242, "100")),  # the same pid, less observed
+    ],
+)
+def test_the_process_facts_stay_one_process(log, clock, seen, expect):
+    CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    pidns, pid, start = seen
+    here = PO.Instance("sess-native", "boot-1", pidns, "box", pid, start)
+    b = CT.bind(here, clone="c1", harness="alpha", lane="a-lane")
+    clock.advance(601)
+    got = CT.beat(log, b, every_s=600, via="hook", clock=clock)
+    assert (got.pidns, got.pid, got.start) == expect
 
 
 def test_a_reboot_is_news_even_with_no_known_pid(log, clock):
