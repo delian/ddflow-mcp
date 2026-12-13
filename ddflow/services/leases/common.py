@@ -42,9 +42,14 @@ def _clone_field(log: EventLog, holder: str) -> dict[str, str]:
 
     `bare_agent_id` runs git, so it is asked only when the clone has no id yet: a caller
     under the append lock has then only to ask here once before taking it."""
+    if not log.clone_id(create=False) and holder != bare_agent_id(log.root):
+        log.clone_id()
+    return _clone_read(log)
+
+
+def _clone_read(log: EventLog) -> dict[str, str]:
+    """`_clone_field` as the clone stands now, creating nothing: no git."""
     clone = log.clone_id(create=False)
-    if not clone and holder != bare_agent_id(log.root):
-        clone = log.clone_id()
     return {"clone": clone} if clone else {}
 
 

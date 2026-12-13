@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
 from ...infra import worktree as W
 from ...services import leases as L
@@ -52,7 +52,7 @@ def _rebind_target(repo: Path, cfg, st, it, path: str, me: str, asked: Asked):
         )
     # What "is that tree let go" is judged from: the other items bound to it, and git.
     bound = tuple(
-        (o.id, o.state, o.lease is None, o.merged_sha, o.branch)
+        (o.id, o.removed, o.state, o.lease is None, o.merged_sha, o.branch)
         for o in st.items.values()
         if o.id != it.id and (o.worktree or "") == stored
     )
@@ -68,7 +68,7 @@ def _rebind_target(repo: Path, cfg, st, it, path: str, me: str, asked: Asked):
             conflicts_with=held,
         )
     lease = it.lease
-    live = lease is not None and lease.live(time.time(), cfg.lease.grace_s)
+    live = lease is not None and lease.live(CLOCK.wall(), cfg.lease.grace_s)
     if live and lease.holder != me:
         return O.refused(
             "item.updated",
@@ -97,7 +97,7 @@ def _rebind(log, cfg, it, stored: str, branch: str, asked: Asked) -> dict[str, s
     """
 
     lease = it.lease
-    if lease is not None and lease.live(time.time(), cfg.lease.grace_s):
+    if lease is not None and lease.live(CLOCK.wall(), cfg.lease.grace_s):
         L.acquire(log, cfg, it.id, worktree=stored, branch=branch, force=True)
     # The fork the rebound branch left its base at: what git says they last shared, when it
     # answers. Without it a landing from the rebound tree has no fork to reconcile against and

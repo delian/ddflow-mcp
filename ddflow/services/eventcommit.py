@@ -496,7 +496,9 @@ def _still_unnamed(repo: Path, orphans: list[str], hold) -> list[str]:
     with hold():
         pass  # a barrier, nothing more: the names are read outside the lock
     named = named_blobs(repo)
-    return orphans if named is None else [rel for rel in orphans if Path(rel).stem not in named]
+    if named is None:  # a shard could not be read: call none of them nobody's
+        return []
+    return [rel for rel in orphans if Path(rel).stem not in named]
 
 
 def _of_taken(loose: list[str], taken: dict[str, bytes]) -> list[str]:

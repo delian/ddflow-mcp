@@ -147,7 +147,13 @@ def _ask_git(repo: Path, log, cfg, st, item: str, edit: ItemEdit) -> Asked:
     if landing:
         planned = plan_edit(cfg, st, it, edit)
         _landing_fields(
-            repo, cfg, it, edit, {} if isinstance(planned, O.Outcome) else planned, asked
+            repo,
+            cfg,
+            it,
+            edit.landed,
+            edit.landed_paths,
+            {} if isinstance(planned, O.Outcome) else planned,
+            asked,
         )
     if edit.worktree is not None:
         target = _rebind_target(repo, cfg, st, it, edit.worktree, log.agent_id, asked)
@@ -162,7 +168,10 @@ def _update_item(repo: Path, log, cfg, who, item: str, edit: ItemEdit) -> O.Outc
     asks_git = any(v is not None for v in (edit.landed, edit.landed_paths, edit.worktree))
 
     def moved(event, _asked: Asked) -> bool:
-        binds = edit.worktree is not None and event.kind in _BINDINGS
+        # who is bound to which tree, and whether that item is still open
+        binds = edit.worktree is not None and (
+            event.kind in _BINDINGS or event.kind.endswith((".removed", ".completed", ".abandoned"))
+        )
         return asks_git and (event.subject == item or binds)
 
     def screen(st) -> Asked:
@@ -185,7 +194,9 @@ def _update_item(repo: Path, log, cfg, who, item: str, edit: ItemEdit) -> O.Outc
             ):
                 return fields
             fields = {}
-        if (refused := _landing_fields(repo, cfg, it, edit, fields, asked)) is not None:
+        if (
+            refused := _landing_fields(repo, cfg, it, edit.landed, edit.landed_paths, fields, asked)
+        ) is not None:
             return refused
         if edit.worktree is not None:
             return _update_and_rebind(

@@ -25,11 +25,12 @@ from ddflow.api.knowledge.bugs import bug_found
 from ddflow.api.lifecycle.claim import claim
 from ddflow.config import Config
 from ddflow.core.model import fold
-from ddflow.infra.log import EventLog
+from ddflow.infra.log import EventLog, bare_agent_id
 from ddflow.infra.log._lock import _HELD
 from ddflow.services import eventcommit as EC
 from ddflow.services import landed as LD
 from ddflow.services import phase_close as PC
+from ddflow.services.leases import claim as LC
 
 A = "agent-a"
 
@@ -180,20 +181,21 @@ def test_closing_a_worked_phase_runs_no_git_under_the_lock(repo, under_lock, mon
     assert under_lock == []
 
 
-def _once_after(monkeypatch, module, name: str, then) -> None:
+def _once_after(monkeypatch, module, name: str, then) -> list:
     """Run ``then`` once, right after the first call of ``module.name``: another writer
     getting in between a question asked before the lock and the lock itself."""
     real = getattr(module, name)
-    done: list[int] = []
+    calls: list[tuple] = []
 
     def wrapped(*args, **kwargs):
         got = real(*args, **kwargs)
-        if not done:
-            done.append(1)
+        calls.append(args)
+        if len(calls) == 1:
             then()
         return got
 
     monkeypatch.setattr(module, name, wrapped)
+    return calls
 
 
 def test_an_input_changed_before_the_lock_is_asked_again_outside_it(repo, under_lock, monkeypatch):
@@ -205,9 +207,10 @@ def test_an_input_changed_before_the_lock_is_asked_again_outside_it(repo, under_
     def widen() -> None:
         EventLog(repo, A).append("task.updated", "T1", {"globs": ["src/**", "docs/**"]})
 
-    _once_after(monkeypatch, LD, "check", widen)
+    calls = _once_after(monkeypatch, LD, "check", widen)
     got = update(repo, "T1", ItemEdit(landed=sha), agent=A)
     assert got.exit == 0, got.data
+    assert [c[1].globs for c in calls] == [["src/**"], ["src/**", "docs/**"]]
     assert under_lock == []
 
 
@@ -246,7 +249,23 @@ def test_a_task_finished_before_the_lock_is_asked_about_outside_it(repo, under_l
 
     _commit(repo, "src/b.py", "later")
     under_lock.clear()
-    _once_after(monkeypatch, PC, "ask_landings", another_sha)
+    calls = _once_after(monkeypatch, PC, "ask_landings", another_sha)
     got = phase_close(repo, "P1", dry_run=True, agent=A)
     assert got.exit == 0, got.data
+    assert [c[0].items["T1"].merged_sha for c in calls][-1] == _git(repo, "rev-parse", "HEAD")
+    assert len(calls) == 2
     assert under_lock == []
+
+
+def test_a_bare_claim_records_a_clone_id_made_while_it_waited(repo, monkeypatch):
+    """The clone id is asked before the lock; one a peer made meanwhile is still recorded."""
+    monkeypatch.chdir(repo)
+    _init(repo)
+    _task(repo, "T1", "--globs", "src/a.py")
+    holder = bare_agent_id(repo)
+    (repo / ".ddflow" / "local" / "clone-id").unlink(missing_ok=True)
+    _once_after(monkeypatch, LC, "_clone_field", lambda: EventLog(repo, A).clone_id())
+    got = claim(repo, "T1", no_worktree=True, agent=holder)
+    assert got.exit == 0, got.data
+    lease = fold(EventLog(repo, A).read_all(), strict=False).items["T1"].lease
+    assert lease.clone == EventLog(repo, A).clone_id(create=False) != ""

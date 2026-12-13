@@ -4,15 +4,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ...core import outcome as O
 from ...infra import worktree as W
 from ...services import landed as LD
 from ...services.asked import Asked, ask
-
-if TYPE_CHECKING:
-    from ._edit import ItemEdit
 
 
 def _base_of(repo: Path, cfg, it, asked: Asked) -> str:
@@ -24,18 +21,24 @@ def _base_of(repo: Path, cfg, it, asked: Asked) -> str:
 
 
 def _landing_fields(
-    repo: Path, cfg, it, edit: ItemEdit, fields: dict[str, Any], asked: Asked
+    repo: Path,
+    cfg,
+    it,
+    landed: str | None,
+    paths: list[str] | None,
+    fields: dict[str, Any],
+    asked: Asked,
 ) -> O.Outcome | None:
     """Add to ``fields`` what ``--landed`` and ``--landed-paths`` record, or the refusal."""
     # Checked against the globs this same edit leaves the item with.
     it2 = replace(it, globs=fields.get("globs", it.globs))
-    if edit.landed is not None:
-        landed = _landed_fields(repo, cfg, it2, edit.landed, asked)
-        if isinstance(landed, O.Outcome):
-            return landed
-        fields.update(landed)
-    if edit.landed_paths is not None:
-        restriction = _landed_paths_fields(repo, it2, edit.landed_paths, fields, asked)
+    if landed is not None:
+        got = _landed_fields(repo, cfg, it2, landed, asked)
+        if isinstance(got, O.Outcome):
+            return got
+        fields.update(got)
+    if paths is not None:
+        restriction = _landed_paths_fields(repo, it2, paths, fields, asked)
         if isinstance(restriction, O.Outcome):
             return restriction
         fields.update(restriction)

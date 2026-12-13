@@ -127,16 +127,18 @@ def refile_reported(log, cfg, item: str, bugs: list[str]) -> dict[str, str]:
         was = it.state if it is not None else ""
         if it is not None:
             it.state = DONE
-        for bid in bugs:
-            b = st.bugs.get(bid)
-            if b is None or not b.open or b.fix_task != item:
-                continue
-            fix = _file_fix_task(
-                log, cfg, st, bid, title=b.title, summary=b.summary, item=item, globs="",
-                asked=asked,
-            )  # fmt: skip
-            log.append("bug.found", bid, {"fix_task": fix["fix_task"]})
-            out[bid] = fix["fix_task"]
-        if it is not None:
-            it.state = was
+        try:
+            for bid in bugs:
+                b = st.bugs.get(bid)
+                if b is None or not b.open or b.fix_task != item:
+                    continue
+                fix = _file_fix_task(
+                    log, cfg, st, bid, title=b.title, summary=b.summary, item=item, globs="",
+                    asked=asked,
+                )  # fmt: skip
+                log.append("bug.found", bid, {"fix_task": fix["fix_task"]})
+                out[bid] = fix["fix_task"]
+        finally:
+            if it is not None:
+                it.state = was
     return out
