@@ -6,6 +6,7 @@ never record an answer; a bot answers only what the operator marked bot-answerab
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 from pathlib import Path
@@ -23,6 +24,43 @@ from ddflow.services.ask import engine as E
 
 ROOT = Path(__file__).resolve().parents[1]
 T0 = 1_800_000_000.0
+
+
+#: The engine's name in a dotted chain, or relative to a package (`import_module(".ask", ...)`,
+#: whatever the call is named and however its arguments are passed). `asked` is not it.
+_ENGINE_NAME = re.compile(r"(\bservices\.|^\.+)ask\b")
+
+
+def _imports_the_engine(source: str) -> bool:
+    """Does ``source`` import `services.ask`, or reach it by attribute or module-name string?
+
+    Read from the syntax tree, so no layout of an import hides it, a renamed parent package
+    is followed, and `services.asked` (the probe memo) is another module. A tripwire for an
+    import someone writes, not a sandbox: computed names (`getattr(services, "ask")`) are
+    reflection, which no source check can follow."""
+    names: list[str] = []
+    aliases: dict[str, set[str]] = {}  # every target a name has anywhere in the module
+    chains: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names += [a.name for a in node.names]
+            for a in node.names:
+                if a.asname:
+                    aliases.setdefault(a.asname, set()).add(a.name)
+        elif isinstance(node, ast.ImportFrom):
+            # `from . import ask` names a sibling: no `.` is put before a module-less name
+            for a in node.names:  # one by one: a repeated `as` name must not drop a target
+                target = f"{node.module or 'package'}.{a.name}"
+                names.append(target)
+                aliases.setdefault(a.asname or a.name, set()).add(target)
+        elif isinstance(node, ast.Attribute):
+            chains.append(ast.unparse(node))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            names.append(node.value)
+    for chain in chains:
+        root, _, rest = chain.partition(".")
+        names += [f"{target}.{rest}" for target in aliases.get(root, {root})]
+    return any(_ENGINE_NAME.search(n) for n in names)
 
 
 @pytest.fixture(autouse=True)
@@ -135,6 +173,49 @@ def test_a_bot_answers_only_what_is_marked_bot_answerable(log):
     assert not E.verdict(_state(log), "a", d, T0).ok
 
 
+@pytest.mark.parametrize(
+    ("source", "imports_it"),
+    [
+        ("from ..services.ask import engine", True),
+        ("from ..services import ask", True),
+        ("from ..services import(ask)", True),
+        ("from ..services import (\n    completion as c,  # keep\n    ask,\n)", True),
+        ("from ..services import completion, \\\n    ask", True),
+        ("import ddflow.services.ask.engine as E", True),
+        ("x = services.ask.engine.answer", True),
+        ('importlib.import_module("ddflow.services.ask.engine")', True),
+        ('importlib.import_module(".ask", "ddflow.services")', True),
+        ('importlib.import_module(name=".ask", package="ddflow.services")', True),
+        ('importlib.import_module("..ask", "ddflow.services.flow")', True),
+        ("import ddflow.services as svc\nsvc.ask.engine.answer()", True),
+        ("from ddflow import services as svc\nsvc.ask.engine.answer()", True),
+        ('importlib.import_module(".asked", "ddflow.services")', False),
+        ("from ddflow import services as svc\nsvc.asked.ask()", False),
+        ('from importlib import import_module as load\nload(".ask", "ddflow.services")', True),
+        ("from . import ask", False),
+        ('importlib.import_module(".ask.engine", "ddflow.services")', True),
+        (
+            "def a():\n    import ddflow.services as svc\n    svc.ask.engine\n"
+            "def b():\n    import json as svc",
+            True,
+        ),
+        # Deliberately conservative: scopes are not followed, so a name bound to `services`
+        # anywhere in a module counts wherever it reaches `.ask`. It errs by failing loudly.
+        (
+            "def a():\n    import ddflow.services as svc\n"
+            "def b():\n    import json as svc\n    svc.ask.engine",
+            True,
+        ),
+        ("from ..services import ask as e, completion as e", True),
+        ("from ..services.asked import Asked", False),
+        ("from ..services import asked", False),
+        ("from ..services import completion\nask = 1", False),
+    ],
+)
+def test_the_engine_import_guard_names_the_module_not_a_prefix(source, imports_it):
+    assert _imports_the_engine(source) is imports_it
+
+
 def test_no_mcp_or_api_module_can_record_an_answer():
     """Structural: only the engine writes `ask.answered`, and no agent-facing module imports it."""
     writers = [
@@ -151,9 +232,7 @@ def test_no_mcp_or_api_module_can_record_an_answer():
         if not target.exists():
             continue
         for p in target.rglob("*.py") if target.is_dir() else [target]:
-            assert "services.ask" not in p.read_text(encoding="utf-8").replace(
-                "services import ask", "services.ask"
-            ), p
+            assert not _imports_the_engine(p.read_text(encoding="utf-8")), p
 
 
 # -- digest ---------------------------------------------------------------------------------
