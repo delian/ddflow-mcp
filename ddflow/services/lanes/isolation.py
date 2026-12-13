@@ -8,7 +8,7 @@ names it in ``[lanes].share_home_vars`` (operator-only). What ddflow itself sets
 (its temp root, its private MCP home) is not inherited and is not touched here.
 
 No agent is named here: the variables of each harness are descriptor data (``[mcp].home_env``
-and ``[env].home_vars``), shipped and project ones together, so an override can add but never
+and ``home_vars``), shipped and project ones together, so an override can add but never
 remove one.
 """
 
@@ -40,8 +40,7 @@ def home_vars(root: Path | None) -> frozenset[str]:
     for h in (*HR.load(), *HR.load_in(root)):
         if h.mcp.home_env:
             found.add(h.mcp.home_env)
-        if h.env:
-            found.update(h.env.home_vars)
+        found.update(h.mcp.home_vars)
     return frozenset(found)
 
 

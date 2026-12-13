@@ -111,6 +111,9 @@ class Mcp:
     config_format: str = ""  #: one of HOME_CONFIG_FORMATS
     config_key: str = ""  #: dotted key of the table that holds the servers, e.g. "mcp_servers"
     home_env: str = ""  #: the variable that points the agent at its home directory
+    #: Other variables that move this agent's config, data or session store away from HOME
+    #: (``CLAUDE_CONFIG_DIR``): a lane does not inherit them, nor ``home_env``.
+    home_vars: tuple[str, ...] = ()
     #: Settings (dotted key -> scalar literal) written beside the servers: the explicit allowlist,
     #: nothing else is ever written. A literal is typed by `lanes.home_config.scalar`.
     config_settings: dict[str, str] = field(default_factory=dict)
@@ -215,9 +218,6 @@ class Env:
     session_id: tuple[str, ...] = ()  #: environment variables that carry the session id
     pid: tuple[str, ...] = ()  #: environment variables that carry the harness process id
     sessions_dir: str = ""  #: the dir of one `<pid>.json` per live session (sessionId, procStart)
-    #: Variables that move this agent's config, data or session store away from HOME
-    #: (``CLAUDE_CONFIG_DIR``): a lane does not inherit them (``[mcp].home_env`` counts too).
-    home_vars: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

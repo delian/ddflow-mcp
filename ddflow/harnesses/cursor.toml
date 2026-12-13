@@ -5,6 +5,8 @@ title = "Cursor"
 delta = "cursor.md"
 
 [mcp]
+# home_vars probed 2026-11-27 (this [mcp].note): moves cli-config.json, not mcp.json
+home_vars = ["CURSOR_CONFIG_DIR"]
 path = ".cursor/mcp.json"
 shape = "mcpServers"
 note = "No lane door is declared, now for a VERIFIED reason (container probe 2026-11-27, Cursor CLI 2026.11.22-e9042b2, probes/agents/cursor/out): CURSOR_CONFIG_DIR does NOT move mcp.json (with only that variable set, agent mcp list says 'No MCP servers configured (expected in .cursor/mcp.json or ~/.cursor/mcp.json)', p10), while HOME/.cursor/mcp.json is read by agent mcp list ('ddflow: ready'; the server got initialize from clientInfo Cursor 1.0.0, p11). Whether a headless agent -p run also loads it is NOT shown: both -p runs stopped at the auth check before any server started (p12, p13); a logged-in run (a service call, the operator's to grant) settles it. A lane runs with HOME set to its private home, so the candidate door is <lane HOME>/.cursor/mcp.json, but services/lanes/home_config writes only under <home>/ddflow-lane/home and refuses HOME as home_env: XA-lane-home-dir-door adds that. A headless run with no login exits 1 'Authentication required. Please run agent login first, or set CURSOR_API_KEY' before any MCP server starts (p12, p13): a lane also needs CURSOR_API_KEY. Until both land, why_not refuses a cursor lane and names this gap."
@@ -60,9 +62,6 @@ dir = ".cursor/agents"
 
 [worktrees]
 dir = "~/.cursor/worktrees"
-
-[env]
-home_vars = ["CURSOR_CONFIG_DIR"]
 
 [detect]
 process_names = ["agent", "cursor-agent"]
@@ -285,10 +284,3 @@ s = "documented"
 src = "https://docs.grok.com/build/agents-window/hooks"
 d = "2026-12-01"
 note = "preToolUse deny reply {\"permission\": \"deny\", \"user_message\", \"agent_message\"}, read on the page cursor.com/docs/hooks redirects to, which describes the Agents Window; CLI coverage not verified; not observed to block a live client"
-
-[facts."env.home_vars"]
-s = "verified"
-src = "probes/agents/cursor/out (container probe 2026-11-27, this descriptor's [mcp].note)"
-d = "2026-11-27"
-note = "it moves cli-config.json, not mcp.json"
-ver = "2026.11.22-e9042b2"

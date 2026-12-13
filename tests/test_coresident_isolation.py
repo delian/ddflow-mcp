@@ -74,7 +74,7 @@ def snapshot(root: Path) -> dict[str, bytes]:
 def declared_vars(harness: str) -> tuple[str, ...]:
     h = next(d for d in HR.load() if d.id == harness)
     own = [h.mcp.home_env] if h.mcp.home_env else []
-    return tuple(dict.fromkeys([*own, *(h.env.home_vars if h.env else ())]))
+    return tuple(dict.fromkeys([*own, *h.mcp.home_vars]))
 
 
 @pytest.fixture
@@ -163,7 +163,7 @@ def test_a_project_override_cannot_remove_a_shipped_home_variable(tmp_path, user
     (over / "claude.toml").write_text(
         f'id = "claude"\nrank = {shipped.rank}\nfamily = "claude-code"\ndelta = "claude-code.md"\n'
         '[mcp]\npath = ".mcp.json"\nshape = "mcpServers"\n'
-        '[env]\nhome_vars = ["MY_AGENT_HOME"]\n'
+        'home_vars = ["MY_AGENT_HOME"]\n'
         '[verified]\ndate = "2026-12-13"\nsources = ["test"]\n'
     )
     names = ISO.home_vars(tmp_path / "proj")
