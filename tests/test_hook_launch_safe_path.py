@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _cli_helpers import run_cli
 
 from ddflow.api.setup import hooks_plugin as HP
 from ddflow.services import enforce as E
@@ -99,8 +100,36 @@ def test_the_path_fallback_ignores_a_cwd_pythonpath(lane, tmp_path, monkeypatch)
     env = _env(PYTHONPATH=CWD_FIRST, PATH=f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
     done = _sh(E.command_line("--version"), tree, env)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert str(exe.parent) not in done.stdout and "ddflow" in done.stdout
+    # the fake console script's own output: the fallback is what ran
+    assert done.stdout.strip().endswith("__init__.py"), done.stdout
     assert not marker.exists(), done.stdout
+
+
+def test_an_install_outside_site_packages_is_still_named(lane, tmp_path, monkeypatch):
+    """`pip install --target`: its console script finds the package only by PYTHONPATH, so
+    the line names that directory -- and nothing inherited."""
+    tree, marker = lane
+    vendor = tmp_path / "vendor"
+    (vendor / "ddflow").mkdir(parents=True)
+    (vendor / "ddflow" / "__init__.py").write_text("")
+    exe = _fake_installed(tmp_path / "bin")
+    monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(vendor))
+    monkeypatch.setattr(H, "_running_from_source", lambda: False)
+    done = _sh(E.command_line("--version"), tree, _env(PYTHONPATH=CWD_FIRST))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.strip() == str(vendor / "ddflow" / "__init__.py")
+    assert not marker.exists()
+
+
+@pytest.mark.parametrize("name", ["site-packages", "dist-packages"])
+def test_an_installed_package_directory_is_not_put_on_pythonpath(tmp_path, monkeypatch, name):
+    """Ahead of the standard library it could shadow it, and the script finds it anyway."""
+    exe = _fake_installed(tmp_path / "bin")
+    monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(tmp_path / name))
+    monkeypatch.setattr(H, "_running_from_source", lambda: False)
+    assert f'then PYTHONPATH= "{exe}"' in E.command_line("--version")
 
 
 def test_an_installed_script_line_is_not_called_a_redirected_one(tmp_path, monkeypatch):
@@ -115,17 +144,21 @@ def test_an_installed_script_line_is_not_called_a_redirected_one(tmp_path, monke
 
 
 def test_a_commit_in_a_worktree_holding_ddflow_source_does_not_run_it(repo, tmp_path):
-    """End to end: the installed git hooks, a linked worktree, a real commit."""
+    """End to end: the installed git hooks, a linked worktree, a real commit. The commit
+    is made under a block policy with no lease, so only a hook that really ran ddflow can
+    refuse it (the positive control)."""
 
-    def git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    def git(cwd: Path, *args: str, check: bool = True, **env: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             ["git", "-C", str(cwd), *args],
-            env=_env(PYTHONPATH=CWD_FIRST),
+            env=_env(PYTHONPATH=CWD_FIRST, **env),
             capture_output=True,
             text=True,
             timeout=120,
-            check=True,
+            check=check,
         )
+
+    assert run_cli(repo, "init")[0] == 0
 
     (repo / "a.txt").write_text("a\n")
     git(repo, "add", "a.txt")
@@ -136,8 +169,10 @@ def test_a_commit_in_a_worktree_holding_ddflow_source_does_not_run_it(repo, tmp_
     marker = _poison(tree)
     (tree / "b.txt").write_text("b\n")
     git(tree, "add", "b.txt")
-    git(tree, "commit", "-q", "-m", "work")
+    block = {"DDFLOW_ENFORCE_COMMIT_WITHOUT_LEASE": "block", "DDFLOW_AGENT": "nobody"}
+    done = git(tree, "commit", "-q", "-m", "work", check=False, **block)
     assert not marker.exists(), "the installed git hook ran the worktree's unmerged code"
+    assert done.returncode != 0 and "lease" in done.stderr, done.stdout + done.stderr
 
 
 def test_the_harness_plugin_launchers_ignore_the_working_directory(lane, tmp_path):
@@ -170,4 +205,4 @@ def test_the_lane_hook_argv_ignores_the_working_directory(lane, tmp_path):
         timeout=120,
     )
     assert not marker.exists(), done.stdout + done.stderr
-    assert "No module named" not in done.stderr, done.stderr
+    assert done.returncode == 0, done.stdout + done.stderr

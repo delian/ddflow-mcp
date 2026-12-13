@@ -74,6 +74,15 @@ def _invocation() -> str:
     return command_line("hooks check-commit", exec_=True, extra='"$@"')
 
 
+def script_pythonpath() -> str:
+    """The only PYTHONPATH an installed console script is run with: nothing inherited. The
+    package's directory when an install needs it named (`pip install --target`), "" for one
+    in site-packages, which the script finds itself and which, put ahead of the standard
+    library, could shadow it."""
+    parent = launch_parent()
+    return "" if parent.name in ("site-packages", "dist-packages") else str(parent)
+
+
 def command_line(
     args: str, *, exec_: bool = False, extra: str = "", refresh: str = "ddflow hooks install"
 ) -> str:
@@ -95,18 +104,20 @@ def command_line(
     No branch of the line may import code from the directory the hook RUNS in: in a linked
     worktree of ddflow that is the branch's unmerged code writing the shared log (bug
     Bdd1a984d38). `-m` puts the working directory ahead of PYTHONPATH, hence `-P`; and agent
-    shells export `PYTHONPATH=:` (the working directory again), so the recorded script and
-    the one on PATH get it cleared, and `-m` gets the package's parent ahead of it.
+    shells export `PYTHONPATH=:` (the working directory again), so the recorded script gets
+    `script_pythonpath`, the one on PATH nothing, and `-m` the package's parent ahead of it.
     """
 
     run = "exec " if exec_ else ""
-    # Before `exec`, as below: empty reads as unset, so an install's own path is what counts.
+    # Before `exec`, as below. Empty reads as unset.
     clean = f"PYTHONPATH= {run}"
     tail = f" {extra}" if extra else ""
     script = shutil.which("ddflow")
     if script and not _running_from_source():
         probe = f'[ -x "{script}" ]'
-        recorded = f'{clean}"{script}" {args}{tail}'
+        path = script_pythonpath()
+        named = f'"{path}"' if path else ""
+        recorded = f'PYTHONPATH={named} {run}"{script}" {args}{tail}'
     else:
         pkg_parent = str(launch_parent())
         probe = f'[ -x "{launch_python()}" ] && [ -f "{pkg_parent}/ddflow/__init__.py" ]'

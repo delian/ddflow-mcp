@@ -40,6 +40,7 @@ from .hooks import (  # noqa: F401
     installed,
     redirect_note,
     running_from_source,
+    script_pythonpath,
     uninstall,
 )
 from .leasecheck import (  # noqa: F401
