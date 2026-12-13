@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1162 knobs across 104 sections, every one documented in place and listed, with its default
+1165 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -173,8 +173,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=64d5ed8a95d5 -->
-<details><summary>All 1162 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=bb464178abba -->
+<details><summary>All 1165 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -954,6 +954,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `recover.breaker_failures` | `3` |  |
 | `recover.breaker_window_s` | `3600` |  |
 | `recover.abandon_stale_behind` | `0` |  |
+| `recover.trigger_max_actions` | `25` |  |
+| `recover.trigger_interval_s` | `300` |  |
+| `recover.trigger_budget_s` | `120` |  |
 | `recovery.session_start` | `"propose"` | `propose` \| `auto` \| `off` |
 | `recovery.max_rows` | `6` |  |
 | `recovery.directive_chars` | `160` |  |
