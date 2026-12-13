@@ -13,10 +13,10 @@ from pathlib import Path
 
 from ..core import ids as IDS
 from ..core import outcome as O
-from ..core.model import ABANDONED, DONE, fold
+from ..core.model import ABANDONED, DONE
 from ..services.asked import Asked
 from ..services.completion import fixes_of
-from ..services.logview import screened_transaction
+from ..services.logview import screened_transaction, transaction_state
 from ._base import _load
 from .knowledge.bug_tasks import _file_fix_task, _fix_scope
 
@@ -65,8 +65,7 @@ def bug_reopen(repo: Path, bug: str, *, reason: str, agent: str = "") -> O.Outco
     if not reason:
         return O.failed("bug.reopened", "--reason is required: say why the closure was wrong")
     log, _cfg, _st = _load(repo, agent)
-    with log.transaction():
-        st = fold(log.read_all(), strict=False)
+    with transaction_state(log) as st:
         rec = st.bugs.get(bug)
         if rec is None:
             return O.refused("bug.reopened", f"no bug {bug} is recorded in this log.", id=bug)
