@@ -44,6 +44,7 @@ from ..services.leases.common import record_expiry_attempt as _record_expiry_att
 from ..services.leases.common import record_resume as _record_resume
 from ..services.leases.lifecycle import _drain_remote_drops
 from ..services.leases.model import LeaseError
+from ..services.logview import log_view, view_events
 
 # Keep the established facade while guard evaluation lives in its cohesive module.
 _attempt_stop = _guards._attempt_stop
@@ -126,7 +127,7 @@ def _guard_evidence(log):
     cached = getattr(log, "_recovery_guard_evidence", None)
     if cached is not None and cached[0] == mark:
         return cached[1]
-    events = log.read_all()
+    events = view_events(log)
     evidence = (_attempts(events), _progress_index(events))
     log._recovery_guard_evidence = (mark, evidence)
     return evidence
@@ -358,9 +359,10 @@ def _fence_problem(repo: Path, log, a, cfg, *, st) -> str:
 def _decision_state(log):
     """Preserve the verified mark while merging legacy/new attempt evidence."""
     mark = log.mark()
+    events = view_events(log)  # before the state: a catch-up puts leases back as folded
     state = L._fold(log)
     state._recovery_log_mark = mark
-    state._recovery_attempt_evidence = merge_legacy_attempts(state, log.read_all())
+    state._recovery_attempt_evidence = merge_legacy_attempts(state, events)
     return state
 
 
@@ -374,7 +376,7 @@ def _abandon_decision(log, cfg):
 def _expire(repo: Path, log, a, cfg, agent: str = "", *, clock: Clock | None = None) -> dict:
     """Expire only the exact expired lease and unchanged tree named by the plan."""
     config = _config(repo, cfg)
-    with log.decide_then_append(lambda: _decision_state(log)) as snapshot:
+    with log_view(), log.decide_then_append(lambda: _decision_state(log)) as snapshot:
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
         if blocked := _attempt_stop(log, a.item, cfg, agent, state=snapshot, clock=clock):
@@ -555,7 +557,7 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
         # record. Real logged work never takes this path: every production plan is fenced.
         return _abandon_now(repo, agent, a)
     config = _config(repo, cfg)
-    with log.decide_then_append(lambda: _abandon_decision(log, config)) as snapshot:
+    with log_view(), log.decide_then_append(lambda: _abandon_decision(log, config)) as snapshot:
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
         wt_text = a.evidence.get("worktree", "")

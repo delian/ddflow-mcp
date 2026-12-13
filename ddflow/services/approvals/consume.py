@@ -21,6 +21,7 @@ from ...core.handlers.asks import ANSWERED, asks_of
 from ...core.model import fold
 from ...infra import worktree as W
 from ..ask import engine as E
+from ..logview import log_view, view_state
 from . import harness as H  # registers the level verifier of the harness channel
 from . import hints, sites
 from . import policy as PO
@@ -145,7 +146,9 @@ def _looked_up(log, ask_id: str) -> dict | None:
     outside the lock (`spend`); the log is proved unchanged under it. The level of the answer
     is NOT read here: it depends on a file outside the log, which the log's mark cannot vouch
     for, so `_judged` reads it where the verdict is made."""
-    return asks_of(fold(log.read_all(), strict=False)).get(ask_id)
+    with log_view():
+        row = asks_of(view_state(log)).get(ask_id)
+    return dict(row) if row is not None else None  # a copy: an outer view moves its State
 
 
 def _judged(
@@ -198,7 +201,7 @@ def spend(
     # The fold that finds the ask runs OUTSIDE the lock (a 190k-event fold held it for 4 s);
     # under it the log is only proved unchanged, and the verdict is judged there, with the
     # clock read INSIDE the lock: waiting for it must not make an expiry look earlier.
-    with log.decide_then_append(lambda: _looked_up(log, ask_id)) as row:
+    with log_view(), log.decide_then_append(lambda: _looked_up(log, ask_id)) as row:
         now = clock.now_utc().timestamp() if now is None else now
         d = _judged(row, canon, ask_id, now=now, cfg=cfg)
         if d.ok:

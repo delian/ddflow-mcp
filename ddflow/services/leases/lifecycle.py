@@ -634,7 +634,7 @@ def acquire_files(
     exclusive lease)."""
     now = CLOCK.wall() if now is None else now
     holder = holder or log.agent_id
-    with log.decide_then_append(lambda: _fold(log)) as state:
+    with log_view(), log.decide_then_append(lambda: _fold(log)) as state:
         it = state.items.get(item_id)
         lease = it.lease if it else None
         if lease is None or lease.holder != holder:

@@ -23,6 +23,7 @@ from ...core.slug import safe_filename
 from ...infra.log import EventLog
 from .. import harnessreg as HR
 from ..jobs import proc_start
+from ..logview import view_events
 from ..redact_report import redactor
 
 
@@ -203,7 +204,7 @@ def resolve(
     """
     if session_id.strip():
         return session_id.strip(), "explicit"
-    events = log.read_all()
+    events = view_events(log)  # inside `log_view`: only what was appended (`adopt` holds the lock)
     live = open_sessions(events, log.agent_id)
     literal = os.environ.get("DDFLOW_SESSION_ID", "").strip()
     if literal and literal in live:

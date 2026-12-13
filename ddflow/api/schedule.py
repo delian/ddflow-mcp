@@ -25,7 +25,7 @@ from ..core import clock
 from ..core import jobwhen as JW
 from ..core import outcome as O
 from ..core import schedule_spec as SS
-from ..core.model import SCHEDULE_FIELDS, Schedule, fold
+from ..core.model import SCHEDULE_FIELDS, Schedule
 from ..services import cadence as CAD
 from ..services import jobdue as JD
 from ..services import jobwhen_grammar as JG
@@ -34,6 +34,7 @@ from ..services import schedule_doctor as SD
 from ..services import schedule_spec as SP
 from ..services import triggers as TR
 from ..services.items import TaskDraft, add_task
+from ..services.logview import log_view, strict_view
 from ._base import _load
 
 #: The registered due evaluators whose passes are jobs now (judged by `core.jobdue`).
@@ -379,8 +380,10 @@ def trigger_evaluate(
     would otherwise both see a key with no open remediation, or the hourly cap not yet
     reached, and both file (rubber-duck and roborev). The read and the fold happen
     OUTSIDE the append lock, as a claim's do (`EventLog.decide_then_append`); under the lock a
-    few `stat` calls prove the log did not grow, and only if it did is everything read
-    and decided again -- with NOW taken again -- before anything is written. A dry run
+    few `stat` calls prove the log did not grow, and only if it did is the decision made again,
+    with NOW taken again, before anything is written: from the appended events applied to the
+    held view (`logview.strict_view`), or from the whole log when the view cannot prove that
+    only appends happened. A dry run
     takes no lock: its answer is what a run would decide from the log as it was read, except
     that a fire the item checks refuse (`item_refused`) is only found out when a run applies
     it.
@@ -393,14 +396,11 @@ def trigger_evaluate(
         return O.failed("trigger.evaluated", f"--now {now!r} is not an ISO timestamp")
 
     def decide():
-        events = log.read_all()
         # An event this ddflow cannot read -- a kind or schema it does not know, or a line
         # it cannot parse -- could be the open remediation or a fire the cap must count:
         # deciding without it could file twice (critic, roborev). Refuse instead.
-        if log.skipped_lines:
-            raise _Unreadable(f"{log.skipped_lines} unparseable line(s)")
         try:
-            st = fold(events, strict=True)
+            st, events = strict_view(log)
         except ValueError as exc:
             raise _Unreadable(str(exc)) from exc
         defs = SV.definitions(repo, cfg, st)
@@ -413,7 +413,7 @@ def trigger_evaluate(
         if dry_run:
             at, st, defs, trigs, errors, decisions = decide()
         else:
-            with log.decide_then_append(decide) as decided:
+            with log_view(), log.decide_then_append(decide) as decided:
                 at, st, defs, trigs, errors, decisions = decided
                 if decisions or not quiet_idle:
                     _apply(log, cfg, st, defs, trigs, decisions, at, errors)

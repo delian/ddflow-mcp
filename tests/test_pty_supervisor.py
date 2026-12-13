@@ -9,7 +9,6 @@ lane outlives the process that launched it, a stale owner is fenced, and everyth
 
 from __future__ import annotations
 
-import json
 import os
 import signal
 import stat
@@ -20,6 +19,7 @@ import time
 from pathlib import Path
 
 import pytest
+from pty_support import WAIT_FOR_GO, frames
 
 from ddflow.adapters import pty as PT
 from ddflow.config import Config
@@ -56,13 +56,6 @@ def until(pred, what: str, timeout: float = 60.0):
             return got
         time.sleep(0.05)
     raise AssertionError(f"timed out waiting for {what}")
-
-
-def frames(work: Path) -> list[dict]:
-    path = work / IO.FILE
-    if not path.exists():
-        return []
-    return [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
 
 
 def text_out(work: Path) -> str:
@@ -386,15 +379,21 @@ time.sleep(30)
 """
 
 
-def test_a_client_that_never_reads_cannot_block_the_lane_and_is_dropped(repo, tmp_path, request):
+@pytest.mark.parametrize("attach_delay_s", [0.0, 3.0], ids=["prompt", "late-attach"])
+def test_a_client_that_never_reads_cannot_block_the_lane_and_is_dropped(
+    repo, tmp_path, request, attach_delay_s
+):
     cfg = configured(repo, "client_buffer_bytes = 65536\n")
-    work = started(repo, cfg, tmp_path, "time.sleep(1.5)\n" + FLOOD)  # the client attaches first
+    go = tmp_path / "attached"
+    work = started(repo, cfg, tmp_path, WAIT_FOR_GO.format(go=str(go)) + FLOOD)
     request.node.work_dirs.append(work)
     sock = SP.socket_path(work)
+    time.sleep(attach_delay_s)  # a loaded host attaches late
     link = CL.connect(sock, 5)
     assert CL._hello(
         link, CL.Hello(name="deaf", replay=0), 5
     ).ok  # attached, then never reads again
+    go.touch()  # the flood starts only now, however late the attach was
     until(
         lambda: "flood done" in text_out(work), "the lane to finish writing despite the deaf client"
     )

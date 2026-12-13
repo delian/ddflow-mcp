@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..core import outcome as O
-from ..core.model import Item, State, fold
+from ..core.model import Item, State
 from . import phase_close_check as PC
 from . import phase_suite as PS
 
@@ -32,7 +32,7 @@ from .gates import defs as GD
 # The importer's own predicate, not a second copy of it: "a phase the IMPORTER wrote -- the
 # only kind it may ever complete" is exactly the set this command may close.
 from .importer import _is_imported_phase
-from .logview import view_events
+from .logview import transaction_state, view_events
 from .phase_guard import resolve_phase, settled_tasks
 
 KIND = "phase.close"
@@ -81,8 +81,9 @@ def close_imported(log: Any, st: State, phase_id: str, *, agent: str = "") -> O.
 def close(log: Any, phase_id: str, *, imported: bool, agent: str = "") -> O.Outcome:
     """The transaction around `close_imported`: refuse unless `imported`, then fold and write.
 
-    Folding INSIDE the transaction, like `phase_add`: a task another agent closed since the
-    caller loaded is then seen, so the check and the write cannot disagree.
+    Judged on the log as it is under the lock (`logview.transaction_state`), like `phase_add`: a
+    task another agent closed since the caller loaded is then seen, so the check and the write
+    cannot disagree.
     """
     if not imported:
         return O.refused(
@@ -91,8 +92,7 @@ def close(log: Any, phase_id: str, *, imported: bool, agent: str = "") -> O.Outc
             "the authority being used, and it is recorded as evidence)",
             id=phase_id,
         )
-    with log.transaction():
-        now = fold(log.read_all(), strict=False)
+    with transaction_state(log) as now:
         return close_imported(log, now, phase_id, agent=agent)
 
 

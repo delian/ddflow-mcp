@@ -33,6 +33,7 @@ from ..services import identity as ID
 from ..services import schedule as SV
 from ..services import schedule_spec as SP
 from ..services import schedule_tick as ST
+from ..services.logview import log_view
 from . import schedule as A
 from ._base import _load
 
@@ -266,7 +267,7 @@ def pause(
             verdict["by"] = "person"  # extending a person's pause keeps it theirs
         return True
 
-    with log.decide_then_append(decide) as ok:
+    with log_view(), log.decide_then_append(decide) as ok:
         if ok:
             data: dict[str, Any] = {"paused_until": stamp, "paused_by": verdict["by"]}
             if reason.strip():

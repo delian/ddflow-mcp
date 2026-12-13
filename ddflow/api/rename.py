@@ -15,6 +15,7 @@ from typing import Any
 from ..core import outcome as O
 from ..services import items as IT
 from ..services.lanes.chain_writes import append_prepared_terminals, prepare_terminal_ledger
+from ..services.logview import log_view
 from . import batch
 from ._base import _load, _load_fresh, events_of
 
@@ -78,7 +79,7 @@ def rename(
         )
         return current_log, cfg, st, ledger
 
-    with log.decide_then_append(read_decision) as (log, cfg, st, ledger):
+    with log_view(), log.decide_then_append(read_decision) as (log, cfg, st, ledger):
         it = st.items.get(old)
         refusal = _problem(st, it, old, new, parent)
         if refusal is not None:
