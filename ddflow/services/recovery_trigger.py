@@ -162,7 +162,7 @@ def spawn(repo: Path, agent: str) -> bool:
     root = shlex.quote(str(Path(__file__).resolve().parents[2]))
     # -P: without it `-c` puts the working directory, a checkout with a `ddflow/` of its own,
     # ahead of PYTHONPATH.
-    code = "from ddflow.services.recovery_trigger import main; main()"
+    code = "import sys; from ddflow.services.recovery_trigger import main; sys.exit(main())"
     command = (
         f'PYTHONPATH={root}"${{PYTHONPATH:+:$PYTHONPATH}}" '
         f"{shlex.join([sys.executable, '-P', '-c', code, str(repo), agent])}"
@@ -203,8 +203,13 @@ def start(
         return False
 
 
-def main(argv: list[str] | None = None) -> None:
-    """The detached process: ``<repo> <agent>``; one JSON line on stdout."""
-    repo, agent = (sys.argv[1:] if argv is None else argv)[:2]
-    report = run_pass(Path(repo), agent=agent)
+def main(argv: list[str] | None = None) -> int:
+    """The detached process: ``<repo> <agent>``; one JSON line on stdout, flushed at once."""
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) != len(("repo", "agent")):
+        sys.stderr.write("usage: <repo> <agent>\n")
+        return 2
+    report = run_pass(Path(args[0]), agent=args[1])
     sys.stdout.write(json.dumps({"at": CLOCK.wall(), **report}) + "\n")
+    sys.stdout.flush()
+    return 0

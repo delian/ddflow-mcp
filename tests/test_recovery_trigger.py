@@ -239,3 +239,13 @@ def test_an_entry_a_live_integrator_holds_is_not_planned(repo):
     with MQ.integrator(repo, agent="peer") as held:
         assert held
         assert RTR.run_pass(repo, agent="a")["planned"] == []
+
+
+def test_the_detached_entry_writes_one_line_and_refuses_bad_arguments(repo, capsys):
+    import json
+
+    log = _init(repo)
+    _dead_job(log)
+    assert RTR.main([str(repo), "a"]) == 0
+    assert json.loads(capsys.readouterr().out)["planned"] == ["job_end:T1"]
+    assert RTR.main([]) == 2
