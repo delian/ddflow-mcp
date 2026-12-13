@@ -38,8 +38,13 @@ def _clone_field(log: EventLog, holder: str) -> dict[str, str]:
     """The clone a claim is made from, for the event payload; nothing when it has none
     (an older reader ignores the field: D-compat additive). A claim under the bare
     derived id (from before the clone suffix) only READS the clone id, never creates it:
-    the suffix's creation time is what marks that id's claims as pre-suffix."""
-    clone = log.clone_id(create=holder != bare_agent_id(log.root))
+    the suffix's creation time is what marks that id's claims as pre-suffix.
+
+    `bare_agent_id` runs git, so it is asked only when the clone has no id yet: a caller
+    under the append lock has then only to ask here once before taking it."""
+    clone = log.clone_id(create=False)
+    if not clone and holder != bare_agent_id(log.root):
+        clone = log.clone_id()
     return {"clone": clone} if clone else {}
 
 

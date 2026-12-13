@@ -16,9 +16,9 @@ from ..core import outcome as O
 from ..core.model import ABANDONED, DONE, fold
 from ..services.asked import Asked
 from ..services.completion import fixes_of
-from ..services.logview import log_view, view_state
+from ..services.logview import screened_transaction
 from ._base import _load
-from .knowledge.bugs import _file_fix_task, _fix_scope
+from .knowledge.bug_tasks import _file_fix_task, _fix_scope
 
 
 def _fix_task_after(st, cfg, bug) -> str:
@@ -90,6 +90,16 @@ def bug_reopen(repo: Path, bug: str, *, reason: str, agent: str = "") -> O.Outco
     )
 
 
+def _ask_refile_scopes(log, cfg, st, item: str, bugs: list[str]) -> Asked:
+    """Each refiled fix task's files, asked before the lock: that lists the tree with git."""
+    asked: Asked = {}
+    for bid in bugs:
+        b = st.bugs.get(bid)
+        if b is not None and b.open and b.fix_task == item:
+            _fix_scope(log, cfg, st, asked, summary=b.summary, item=item, globs="", scope="")
+    return asked
+
+
 def refile_reported(log, cfg, item: str, bugs: list[str]) -> dict[str, str]:
     """Give each bug reported against ``item`` -- left open by its completion, which closes
     only what the task was filed to fix (`CM.reported_against`) -- a fix task of its own,
@@ -103,19 +113,20 @@ def refile_reported(log, cfg, item: str, bugs: list[str]) -> dict[str, str]:
         return {}
 
     out: dict[str, str] = {}
-    asked: Asked = {}  # each fix task's files, worked out before the lock: that lists the tree
-    with log_view():
-        held = view_state(log)
-        for bid in bugs:
-            b = held.bugs.get(bid)
-            if b is not None and b.open and b.fix_task == item:
-                _fix_scope(log, cfg, held, asked, summary=b.summary, item=item, globs="", scope="")
-    with log.transaction():
-        st = fold(log.read_all(), strict=False)
-        # `fold` builds a fresh State from the events (no cache), so this mark lives only
-        # in this decision: the completion is going through, and is written next.
-        if item in st.items:
-            st.items[item].state = DONE
+
+    def screen(st) -> Asked:
+        return _ask_refile_scopes(log, cfg, st, item, bugs)
+
+    def moved(event, _asked: Asked) -> bool:
+        return event.subject == item or event.kind.startswith("bug.")
+
+    with screened_transaction(log, screen, moved) as (st, asked):
+        # This mark lives only in this decision: the completion is going through, and is
+        # written next. Put back after, for the state may be one a caller goes on reading.
+        it = st.items.get(item)
+        was = it.state if it is not None else ""
+        if it is not None:
+            it.state = DONE
         for bid in bugs:
             b = st.bugs.get(bid)
             if b is None or not b.open or b.fix_task != item:
@@ -126,4 +137,6 @@ def refile_reported(log, cfg, item: str, bugs: list[str]) -> dict[str, str]:
             )  # fmt: skip
             log.append("bug.found", bid, {"fix_task": fix["fix_task"]})
             out[bid] = fix["fix_task"]
+        if it is not None:
+            it.state = was
     return out

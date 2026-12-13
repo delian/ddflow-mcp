@@ -32,7 +32,12 @@ from ...services.asked import Asked, ask
 from ...services.choices import overlay
 from ...services.leases import expired_overlap as EO
 from ...services.leases.common import pinned_fold
-from ...services.logview import log_view, transaction_state, view_state
+from ...services.logview import (
+    log_view,
+    screened_transaction,
+    transaction_state,
+    view_state,
+)
 from ..lifecycle.claim import _worktree_held_by
 from ..record_update import item_set, update_record
 from ._after import AfterState, overtaken_waiters
@@ -120,19 +125,21 @@ def update(repo: Path, item: str, edit: ItemEdit, *, agent: str = "") -> O.Outco
             other = update_record(repo, item, edit, agent=agent)
             if other is not None:
                 return other
-        asked = _ask_git(repo, log, cfg, item, edit)
-        return _update_item(repo, log, cfg, who, item, edit, asked)
+        return _update_item(repo, log, cfg, who, item, edit)
 
 
-def _ask_git(repo: Path, log, cfg, item: str, edit: ItemEdit) -> Asked:
+#: The events that move what a rebind asks git about: who is bound to which tree.
+_BINDINGS = ("lease.acquired", "lease.released", "worktree.adopted", "worktree.created")
+
+
+def _ask_git(repo: Path, log, cfg, st, item: str, edit: ItemEdit) -> Asked:
     """Everything `_update_item` will ask git, asked before the events lock
     (Block-git-under-events-lock): the landing checks and the tree of a rebind. Read from
-    the state as it is now; what moves before the lock is asked again under it."""
+    ``st``; `screened_transaction` asks again when the item or a binding moved meanwhile."""
     asked: Asked = {}
     landing = edit.landed is not None or edit.landed_paths is not None
     if not landing and edit.worktree is None:
         return asked
-    st = view_state(log)
     cfg = copy.deepcopy(cfg)  # `overlay` fills it in; the decision under the lock does its own
     overlay(cfg, st)
     it = st.items.get(item)
@@ -170,9 +177,18 @@ def _landing_fields(
     return None
 
 
-def _update_item(repo: Path, log, cfg, who, item: str, edit: ItemEdit, asked: Asked) -> O.Outcome:
+def _update_item(repo: Path, log, cfg, who, item: str, edit: ItemEdit) -> O.Outcome:
     """`update` of an item, decided and appended under the events lock."""
-    with transaction_state(log):
+    asks_git = any(v is not None for v in (edit.landed, edit.landed_paths, edit.worktree))
+
+    def moved(event, _asked: Asked) -> bool:
+        binds = edit.worktree is not None and event.kind in _BINDINGS
+        return asks_git and (event.subject == item or binds)
+
+    def screen(st) -> Asked:
+        return _ask_git(repo, log, cfg, st, item, edit)
+
+    with screened_transaction(log, screen, moved) as (_, asked):
         st = L._fold(log)
         if ID.rehome_pre_upgrade_leases(log, cfg, st, who.source):  # B205, as `_load` did
             st = L._fold(log)

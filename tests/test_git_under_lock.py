@@ -20,12 +20,16 @@ from conftest import run_cli
 
 from ddflow.api.items._add import phase_close
 from ddflow.api.items._edit import ItemEdit, update
+from ddflow.api.knowledge import bug_tasks as BT
 from ddflow.api.knowledge.bugs import bug_found
 from ddflow.api.lifecycle.claim import claim
 from ddflow.config import Config
+from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.infra.log._lock import _HELD
 from ddflow.services import eventcommit as EC
+from ddflow.services import landed as LD
+from ddflow.services import phase_close as PC
 
 A = "agent-a"
 
@@ -171,6 +175,78 @@ def test_closing_a_worked_phase_runs_no_git_under_the_lock(repo, under_lock, mon
     assert update(repo, "T1", ItemEdit(landed=sha), agent=A).exit == 0
     EventLog(repo, A).append("item.completed", "T1", {"kind": "task", "sha": sha})
     under_lock.clear()
+    got = phase_close(repo, "P1", dry_run=True, agent=A)
+    assert got.exit == 0, got.data
+    assert under_lock == []
+
+
+def _once_after(monkeypatch, module, name: str, then) -> None:
+    """Run ``then`` once, right after the first call of ``module.name``: another writer
+    getting in between a question asked before the lock and the lock itself."""
+    real = getattr(module, name)
+    done: list[int] = []
+
+    def wrapped(*args, **kwargs):
+        got = real(*args, **kwargs)
+        if not done:
+            done.append(1)
+            then()
+        return got
+
+    monkeypatch.setattr(module, name, wrapped)
+
+
+def test_an_input_changed_before_the_lock_is_asked_again_outside_it(repo, under_lock, monkeypatch):
+    monkeypatch.chdir(repo)
+    _init(repo)
+    _task(repo, "T1", "--globs", "src/**")
+    sha = _commit(repo, "src/a.py", "T1: work")
+
+    def widen() -> None:
+        EventLog(repo, A).append("task.updated", "T1", {"globs": ["src/**", "docs/**"]})
+
+    _once_after(monkeypatch, LD, "check", widen)
+    got = update(repo, "T1", ItemEdit(landed=sha), agent=A)
+    assert got.exit == 0, got.data
+    assert under_lock == []
+
+
+def test_a_bug_whose_item_moved_before_the_lock_is_scoped_again_outside_it(
+    repo, under_lock, monkeypatch
+):
+    monkeypatch.chdir(repo)
+    _init(repo)
+    _commit(repo, "src/a.py", "a")
+    _task(repo, "T1", "--globs", "src/a.py")
+
+    def widen() -> None:
+        EventLog(repo, A).append("task.updated", "T1", {"globs": ["src/**"]})
+
+    _once_after(monkeypatch, BT, "fix_task_globs", widen)
+    got = bug_found(repo, summary="it is wrong", item="T1", id="B1", agent=A)
+    assert got.exit == 0, got.data
+    fix = fold(EventLog(repo, A).read_all(), strict=False).items[got.data["fix_task"]]
+    assert fix.globs == ["src/**"]
+    assert under_lock == []
+
+
+def test_a_task_finished_before_the_lock_is_asked_about_outside_it(repo, under_lock, monkeypatch):
+    monkeypatch.chdir(repo)
+    _init(repo)
+    assert run_cli(repo, "phase", "add", "P1", "--title", "P1", agent=A)[0] == 0
+    _task(repo, "T1", "--phase", "P1", "--globs", "src/**")
+    sha = _commit(repo, "src/a.py", "T1: work")
+    assert update(repo, "T1", ItemEdit(landed=sha), agent=A).exit == 0
+    EventLog(repo, A).append("item.completed", "T1", {"kind": "task", "sha": sha})
+    under_lock.clear()
+
+    def another_sha() -> None:
+        head = _git(repo, "rev-parse", "HEAD")
+        EventLog(repo, A).append("item.completed", "T1", {"kind": "task", "sha": head})
+
+    _commit(repo, "src/b.py", "later")
+    under_lock.clear()
+    _once_after(monkeypatch, PC, "ask_landings", another_sha)
     got = phase_close(repo, "P1", dry_run=True, agent=A)
     assert got.exit == 0, got.data
     assert under_lock == []

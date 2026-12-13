@@ -22,7 +22,7 @@ from ...services import items as IT
 from ...services import leases as L
 from ...services import phase_close as PC
 from ...services import phase_complete as PCC
-from ...services.logview import screened_transaction, transaction_state
+from ...services.logview import screened_transaction
 from ._edit import _bad_line
 
 #: The event families of the records the duplicate check reads.
@@ -75,8 +75,14 @@ def phase_close(
         )
     if imported:
         return PC.close(log, item, imported=True, agent=agent)
-    asked = PC.ask_landings(_st, repo, item, base=base)
-    with transaction_state(log) as now:
+
+    def screen(st):
+        return PC.ask_landings(st, repo, item, base=base)
+
+    def moved(event, _asked) -> bool:
+        return event.kind.partition(".")[0] in ("item", "task", "phase")
+
+    with screened_transaction(log, screen, moved) as (now, asked):
         return PC.close_worked(
             log, now, repo, item, base=base, cfg=cfg, dry_run=dry_run, agent=agent, asked=asked
         )
