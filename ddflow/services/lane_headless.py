@@ -271,8 +271,10 @@ def _prepare(spec: LaunchSpec, private: list[Path]):
     # the lane's HOME is private, so the operator's is named apart: what a `~` transcript root means
     if operator := operator_home():
         env[OPERATOR_HOME_ENV] = operator
-    with contextlib.suppress(RuntimeError):  # no home at all: nothing to hand over
-        env[HOST_STATE_ENV] = str(state_home())  # host-wide locks stay the host's (`hoststate`)
+    try:  # host-wide locks stay the host's (`hoststate`)
+        env[HOST_STATE_ENV] = str(state_home())
+    except RuntimeError as e:  # a lane would lock under its private HOME, seen by nobody
+        return failed(f"cannot start a lane: {e}")
     env["HOME"] = str(home)  # last: nothing in the spec may point the lane back at the real home
     if spec.home_env:
         env[spec.home_env] = str(home)

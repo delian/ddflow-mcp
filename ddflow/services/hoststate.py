@@ -24,13 +24,14 @@ HOST_STATE_ENV = "DDFLOW_HOST_STATE_HOME"
 
 
 def state_home() -> Path:
-    """The state base directory (the caller appends ``ddflow/...``). ``RuntimeError`` when no
-    home can be told: a relative path would be a lock only this working directory sees."""
+    """The state base directory (the caller appends ``ddflow/...``), always absolute.
+    ``RuntimeError`` when no absolute one can be told: a relative path would be a lock only
+    this working directory sees."""
     for name in ("XDG_STATE_HOME", HOST_STATE_ENV):
         named = Path(ENV.get(name) or "")
         if named.is_absolute():  # the XDG specification: a relative value is ignored
             return named
-    home = operator_home()
-    if not home:
-        raise RuntimeError("no home directory: set XDG_STATE_HOME to place ddflow's state")
-    return Path(home) / ".local" / "state"
+    home = Path(operator_home())
+    if not home.is_absolute():
+        raise RuntimeError("no absolute home directory: set XDG_STATE_HOME to place ddflow's state")
+    return home / ".local" / "state"

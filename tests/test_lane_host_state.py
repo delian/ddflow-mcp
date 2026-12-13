@@ -134,7 +134,7 @@ def test_a_lane_launched_by_a_lane_gets_the_same_state_home(monkeypatch, tmp_pat
     assert got["suites"] == str(tmp_path / "host-state" / "ddflow" / "suites")
 
 
-def test_no_home_at_all_is_an_error_not_a_relative_path_and_still_launches(monkeypatch, tmp_path):
+def test_no_home_at_all_is_an_error_and_the_launch_is_refused(monkeypatch, tmp_path):
     from ddflow.adapters import platform as PLATFORM
 
     class NoHome:
@@ -147,8 +147,8 @@ def test_no_home_at_all_is_an_error_not_a_relative_path_and_still_launches(monke
     with pytest.raises(RuntimeError, match="XDG_STATE_HOME"):
         suitelock.state_dir()
     spec = ld.LaunchSpec(name="t", argv=(sys.executable,), home=tmp_path / "lane-home")
-    _argv, env, _values = lh._prepare(spec, [])
-    assert HOST_VAR not in env
+    out = lh._prepare(spec, [])  # a lane would lock under its private HOME: two, two locks
+    assert isinstance(out, ld.Result) and "XDG_STATE_HOME" in out.detail
 
 
 @pytest.mark.parametrize("bad", ["state", "~/state", "$HOME/.local/state"])
@@ -161,3 +161,11 @@ def test_a_relative_state_variable_is_ignored_not_a_lock_per_directory(
     monkeypatch.setenv(HOST_VAR, str(tmp_path / "host"))
     monkeypatch.setenv("XDG_STATE_HOME", bad)  # invalid by the XDG specification
     assert suitelock.state_dir() == tmp_path / "host" / "ddflow" / "suites"
+
+
+def test_a_relative_home_is_an_error_not_a_lock_per_directory(monkeypatch):
+    monkeypatch.setenv(H.OPERATOR_HOME_ENV, "relative-home")
+    for name in ("XDG_STATE_HOME", HOST_VAR):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(RuntimeError, match="XDG_STATE_HOME"):
+        suitelock.state_dir()
