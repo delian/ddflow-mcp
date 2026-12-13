@@ -64,6 +64,7 @@ from . import mainwatch as MW
 from . import schedule as SV
 from . import schedule_spec as SP
 from . import ticks as TK
+from .logview import in_log_view, log_view, strict_view
 
 TICK_NAME = "schedule.tick"
 
@@ -256,7 +257,12 @@ def pending(repo: Path, cfg: Config, st: State, now: float) -> bool:
 def read_state(log: EventLog) -> State | None:
     """The state as read now; None when the log holds what this ddflow cannot read (a newer
     kind, a damaged line): deciding without it could fire an occurrence twice."""
-    return _read(log)[0]
+    if not in_log_view():
+        return _read(log)[0]
+    try:
+        return strict_view(log)[0]
+    except ValueError:
+        return None
 
 
 def _read(log: EventLog) -> tuple[State | None, list[Any]]:
@@ -311,7 +317,7 @@ def _claim(
         why["text"] = f"paused until {held} (recorded before the claim)" if held else ""
         return not held
 
-    with env.log.decide_then_append(free) as is_free:
+    with log_view(), env.log.decide_then_append(free) as is_free:
         if not is_free:
             return why["text"] or "not claimed"
         env.log.append(
@@ -425,7 +431,7 @@ def _resume(p: _Pass) -> None:
             cur = st.schedules.get(jid) if st is not None else None
             return cur is not None and cur.paused_until == stamp and bool(cur.paused_by)
 
-        with p.env.log.decide_then_append(still) as due:
+        with log_view(), p.env.log.decide_then_append(still) as due:
             if due:
                 p.env.log.append(
                     "schedule.updated",

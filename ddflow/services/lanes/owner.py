@@ -43,6 +43,7 @@ from ...core.events import Event
 from ...infra import procowner as PO
 from .. import harnessreg as HR
 from .. import sessions as S
+from ..logview import log_view_of, view_events
 
 KIND = "lane.owned"
 _COORDINATOR_ENV = "DDFLOW_COORDINATOR"
@@ -233,7 +234,10 @@ def record_claim(
     as not that claim's)."""
     if here is None or not lane or not cfg.lane_owner.record_on_claim:
         return None
-    with log.decide_then_append(lambda: latest(log.read_all()).get(lane)) as cur:
+    with (
+        log_view_of(log),
+        log.decide_then_append(lambda: latest(view_events(log)).get(lane)) as cur,
+    ):
         if first_only and cur is not None:
             return None
         return _write(log, lane, here, "heartbeat" if first_only else "claim", cur, refresh=dated)
@@ -533,7 +537,10 @@ def adopt(
             None,
         )
     at = CLOCK.wall() if now is None else now
-    with log.decide_then_append(lambda: latest(log.read_all()).get(lane)) as cur:
+    with (
+        log_view_of(log),
+        log.decide_then_append(lambda: latest(view_events(log)).get(lane)) as cur,
+    ):
         why = _refusal(cfg, st, lane, cur, here, epoch, holds_live_lease, at)
         if why:
             return Adopted(False, why, None)

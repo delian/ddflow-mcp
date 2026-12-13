@@ -126,7 +126,7 @@ def events_of(st: State) -> list | None:
 def events_or_read(log: EventLog, st: State) -> list:
     """The events folded into ``st``; only a State made elsewhere reads the log."""
     events = events_of(st)
-    return log.read_all() if events is None else events
+    return view_events(log) if events is None else events
 
 
 def _fold_signature(st: State) -> tuple | None:

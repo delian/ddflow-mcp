@@ -29,6 +29,7 @@ from ...core.model import State
 from ...infra.log import EventLog
 from .. import schedule_tick as ST
 from ..items import TaskDraft, add_task
+from ..logview import log_view
 from ..tomldir import load_toml_dir
 from . import readers as R
 from . import state as WS
@@ -77,7 +78,7 @@ def _observe(env: ST.TickEnv, w: W.Watch, got: tuple[str | None, str], now: floa
     if value is None:
         env.log.append("watch.observed", w.id, {**base, "outcome": "unavailable", "reason": why})
         return Result(w.id, "unavailable", why)
-    with env.log.decide_then_append(_decide(env.log, w)) as st:
+    with log_view(), env.log.decide_then_append(_decide(env.log, w)) as st:
         if st is None:
             return Result(w.id, "unavailable", "the log holds what this ddflow cannot read")
         last = st.watch_state.get(w.id) or {}

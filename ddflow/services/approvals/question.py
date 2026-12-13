@@ -16,8 +16,8 @@ from typing import Any
 from ...config import Config
 from ...core import provenance as P
 from ...core.handlers.asks import ANSWERED, APPROVED, PENDING, WITHDRAWN, asks_of, status
-from ...core.model import fold
 from ..ask import engine as E
+from ..logview import log_view, view_state
 
 AskRefused = E.AskRefused
 QUESTION = E.QUESTION
@@ -116,7 +116,7 @@ def file(
     returns the first ask, so a retry never asks twice."""
     text, opts = _checked(cfg, text, list(options))
     want = {"item": item, "key": flat(key), "options": opts, "text": text}
-    with log.decide_then_append(lambda: asks_of(fold(log.read_all(), strict=False))) as asks:
+    with log_view(), log.decide_then_append(lambda: asks_of(view_state(log))) as asks:
         at = now
         if row := _existing(asks.values(), agent, want, cfg, at):
             return Filed(row["id"], False, status(row, at), bool(row["used"]))
@@ -253,10 +253,8 @@ def fenced_answer(row: dict[str, Any]) -> str:
 def deliver(log, ask_id: str, agent: str) -> dict[str, Any] | None:
     """Hand the answer over: record its single use and return the row, or None when another call
     took it first."""
-    with log.decide_then_append(
-        lambda: asks_of(fold(log.read_all(), strict=False)).get(ask_id)
-    ) as row:
+    with log_view(), log.decide_then_append(lambda: asks_of(view_state(log)).get(ask_id)) as row:
         if row is None or not undelivered(row):
             return None
         log.append("ask.consumed", ask_id, {"id": ask_id, "by": agent, "digest": row["digest"]})
-        return row
+        return dict(row)  # a copy: an outer view moves its State, and this is what was taken

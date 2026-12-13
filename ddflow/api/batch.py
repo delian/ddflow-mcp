@@ -20,6 +20,7 @@ from ..core.graph import find_cycles
 from ..core.stuck import gone
 from ..services import leases as L
 from ..services.lanes.chain_writes import append_prepared_terminals, prepare_terminal_ledger
+from ..services.logview import log_view
 from ._base import _load, _load_fresh, events_of
 from .items import ItemEdit, plan_edit
 
@@ -262,7 +263,7 @@ def apply(
         )
         return loaded, ledger
 
-    with log.decide_then_append(read_decision) as (loaded, ledger):
+    with log_view(), log.decide_then_append(read_decision) as (loaded, ledger):
         return _decide(
             *loaded,
             entries,

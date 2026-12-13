@@ -9,7 +9,6 @@ from typing import Any
 
 from ...core import clock
 from ...core import outcome as O
-from ...core.model import fold
 from ...infra import worktree as W
 from ...services import flakes as FK
 from ...services import gates as G
@@ -19,6 +18,7 @@ from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
 from ...services.gates.reviewers import run_watching_git
 from ...services.gates.suite_shape import _runs_nested_ci
+from ...services.logview import log_view, view_state
 from .. import tmp_scope
 from .._base import _load
 from ..gate_baseline import apply as baseline_apply
@@ -239,7 +239,7 @@ def _record_interrupted_ci(log, cfg, repo, it, ev, reason, *, gates, forced):
         return None
 
     def choose():
-        current = fold(log.read_all(), strict=False).items.get(it.id)
+        current = view_state(log).items.get(it.id)
         prior = current.gates.get("ci") if current is not None else None
         if prior is None or prior.outcome not in ("passed", "failed", "partial"):
             return None
@@ -253,7 +253,7 @@ def _record_interrupted_ci(log, cfg, repo, it, ev, reason, *, gates, forced):
     try:
         # Choose and record against the same event snapshot. A newer verdict on
         # this tree may have been recorded while the refresh was queued.
-        with log.decide_then_append(choose) as kept:
+        with log_view(), log.decide_then_append(choose) as kept:
             current, outcome, saved_reason, evidence = kept or (it, "unavailable", reason, ev)
             R.record_measured(
                 log, cfg, repo, current, "ci", outcome, reason=saved_reason,
