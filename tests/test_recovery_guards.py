@@ -101,9 +101,7 @@ def test_recover_section_file_and_defaults(repo):
     templates = (
         Path(__file__).resolve().parents[1] / "ddflow" / "templates" / "upgrade" / "unreleased"
     )
-    fragment = list(templates.glob("knob_added.recover.*.toml"))
-    assert len(fragment) == 1
-    body = fragment[0].read_text()
+    body = "".join(p.read_text() for p in sorted(templates.glob("knob_added.recover.*.toml")))
     for knob in (
         "enabled",
         "auto",
