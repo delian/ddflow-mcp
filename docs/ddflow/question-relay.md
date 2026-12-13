@@ -94,3 +94,5 @@ while the transcript still proves it. The limits are those of
 ## A lane reads the control session's record with a private HOME
 
 A lane runs with a private HOME, so `~` in a transcript root (a harness descriptor's `[transcripts].root`, `[approvals].transcript_dirs`, Kilo's store) means the operator's home first, then the reader's own: the launcher sets `DDFLOW_OPERATOR_HOME` and `wait` re-verifies the control session's record there (B5b0136c1df). With neither the variable nor `HOME` set, the platform port's account home is used; when no home can be told, a `~` root is skipped. A lane started before this change lacks the variable and must be restarted. Native Windows is unsupported (`ddflow/adapters/platform.py`).
+
+The same private HOME must not move ddflow's host-wide state (the suite lock and its queue, the endpoint and GPU slots, usage samples, the self-upgrade record). Its base is `XDG_STATE_HOME` when the process has one, else `DDFLOW_HOST_STATE_HOME` (the launcher hands a lane its own answer), else `.local/state` under the operator's home (`ddflow/services/hoststate.py`, B-lane-home-host-wide-locks).
