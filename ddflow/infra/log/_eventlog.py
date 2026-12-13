@@ -25,11 +25,13 @@ from .. import fsio
 from .. import hostinfo as H
 from .. import shardmeta as SMT
 from ._agent import default_agent_id
+from ._busy import current, note_written
 from ._eventlog_redact import _declared_model_ids, _reviewer_redact_names
 from ._guard import _GuardMixin
-from ._lock import _HELD, _flock, _held_key
+from ._lock import _HELD, _flock, _held_key, events_lock
 from ._read import _last_line, _ReadMixin
 from ._skew import LogMark
+from ._tail import _line_clock
 
 #: Kinds an append writes WITHOUT the stamp-and-guard step: the stamp itself, and the
 #: override that exists to be written while the guard would refuse everything else.
@@ -82,7 +84,7 @@ class EventLog(_GuardMixin, _ReadMixin):
                 f"{agent_id[:40]!r} is not a usable agent id: {why}. Name yourself with "
                 "--agent, DDFLOW_AGENT or as_agent: a short name of letters, digits, '.', '_' or '-'."
             )
-        self.lock_path = self.root / ".ddflow" / "events.lock"
+        self.lock_path = events_lock(self.root)
         self.lock_timeout_s = lock_timeout_s
         # NOT created here. Merely constructing a log -- which happens on every CLI
         # invocation and every MCP handshake -- must not leave a directory behind in
@@ -171,10 +173,7 @@ class EventLog(_GuardMixin, _ReadMixin):
             # Any other OSError (a shard that cannot be READ) propagates: the callers
             # that ask for the clock turn it into "could not run", never into "unchanged".
             if tail:
-                try:
-                    high = int(json.loads(tail).get("lamport", 0))
-                except (ValueError, TypeError, AttributeError):
-                    high = 0
+                high = _line_clock(tail)
             out.append((p.name, size, high))
         return LogMark(tuple(out))
 
@@ -245,7 +244,12 @@ class EventLog(_GuardMixin, _ReadMixin):
             finally:
                 _HELD[key] -= 1
             return
-        with _flock(self.lock_path, self.lock_timeout_s, self.log_cfg.lock_wait_notice_s):
+        with _flock(
+            self.lock_path,
+            self.lock_timeout_s,
+            self.log_cfg.lock_wait_notice_s,
+            bound=current(),
+        ):
             _HELD[key] = 1
             try:
                 yield self
@@ -282,6 +286,7 @@ class EventLog(_GuardMixin, _ReadMixin):
                 self.lock_path,
                 self.lock_timeout_s if lock_timeout_s is None else lock_timeout_s,
                 self.log_cfg.lock_wait_notice_s,
+                bound=current(),
             )
         )
         with ctx:
@@ -358,6 +363,7 @@ class EventLog(_GuardMixin, _ReadMixin):
             # it outright rather than appending JSON onto an operator-writable file.
             raise ValueError(f"refusing to write {self.shard}: it is a symlink")
         created = not self.shard.exists()
+        note_written()  # before the bytes: a failed write is not "nothing was written" either
         fd = os.open(self.shard, os.O_CREAT | os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW, 0o600)
         try:
             # A shard that does not end in a newline holds a torn append from a writer

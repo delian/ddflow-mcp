@@ -86,6 +86,7 @@ from .run_reviewers import (  # noqa: F401  (the names this module's callers and
     _identifying_reviewer,
     _note_degraded,
     _order_cross_family_first,
+    _round_stop,
     _shed_degraded,
 )
 from .scope import _cite_grant, _mark_partial_retry, _scope
@@ -503,6 +504,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
                 manifest=RM.for_review(diff, skipped, cfg),
                 chunk_max_tokens=cfg.review.chunk_max_tokens,
                 split_rounds=cfg.review.split_rounds,
+                retry_min_answered=cfg.review.retry_min_answered,
             ),
         )
 
@@ -513,6 +515,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         _note_degraded(second, r, gate, cfg.review.degraded_cooldown_s, extra_evidence, say)
         return second
 
+    enough = _round_stop(cfg, author_model, revs, say, extra_evidence)
     for r, res in _run_reviewers(
         revs, gate, cfg, repo, one, say, extra_evidence, rerun=bool(prior), retry=retry_lost
     ):
@@ -522,6 +525,8 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         results.append(res)
         _say_result(say, res, delta_kept)
         _note_degraded(res, r, gate, cfg.review.degraded_cooldown_s, extra_evidence, say)
+        if enough(res, results):
+            break
 
     if not results:
         why = extra_evidence.get("failover", {}).get("reason") or f"No reviewer ran for {gate!r}."

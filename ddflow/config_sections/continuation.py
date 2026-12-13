@@ -63,6 +63,11 @@ class ContinuationConfig:
         doc="How many times ddflow offers the same ready item to a session that has not claimed it before it parks that offer for the session and offers the next ready item, or lets the agent stop when none is left (a coordinator that delegates, or a session that cannot take the item, would otherwise be re-offered it after every answer). The park survives the operator speaking and a spell of the item not being ready; its count is forgotten when the item is removed or finished, when this agent holds it, or when the operator says `session_on_phrase`. Only offers ddflow forces count (`ask` mode only suggests). 0 never parks.",
         check=int_at_least(0),
     )
+    max_waits: int = knob(
+        10,
+        doc="Most stops a session spends waiting on background subagents its harness reports running (the descriptor's `[continuation] background_field`) before ddflow goes on and offers the ready work again; the count resets when the operator speaks and when none is reported. Bounds the wait so a hung subagent never silences the queue.",
+        check=int_at_least(1),
+    )
     loop_guard: str = knob(
         "honor",
         doc="How the harness's own loop flag (the descriptor's `[continuation] loop_guard`, a flag in the stop event's payload) is read: `honor` stops when it is set, so at most one forced continuation follows each stop the agent made itself; `count` counts it against `max_consecutive` instead (with `max_consecutive = 0` the guard is honored anyway: it is then the only bound).",

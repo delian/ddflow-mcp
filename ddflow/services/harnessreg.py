@@ -44,6 +44,7 @@ from .harnessreg_schema import (
     DENY_DIALECTS,
     HOOK_FIELDS,
     HOOK_STYLES,
+    HOOK_TIMEOUT_FACTORS,
     NATIVE_FORMS,
     SHAPES,
     SUPPORT,
@@ -198,6 +199,9 @@ def _validate_instructions(i: Instructions, where: str) -> None:
 def _validate_hooks(hk: Hooks, where: str) -> None:
     if hk.style not in HOOK_STYLES:
         raise DescriptorError(f"{where}: hooks.style must be one of {sorted(HOOK_STYLES)}")
+    if hk.timeout_unit not in HOOK_TIMEOUT_FACTORS:
+        units = sorted(HOOK_TIMEOUT_FACTORS)
+        raise DescriptorError(f"{where}: hooks.timeout_unit must be one of {units}")
     if hk.block not in BLOCK_MODES:
         raise DescriptorError(f"{where}: hooks.block must be one of {sorted(BLOCK_MODES)}")
     if hk.deny and hk.deny not in DENY_DIALECTS:

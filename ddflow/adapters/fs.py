@@ -15,11 +15,27 @@ import secrets
 import shutil
 import stat
 import sys
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from . import proc as P
-from .fsio_beneath import _EXEC_DIR_FLAGS, _walk_beneath
+from .fsio_beneath import (
+    _EXEC_DIR_FLAGS,
+    _walk_beneath,
+)
+from .fsio_beneath import (
+    digest_regular_file_nofollow as digest_bounded,
+)
+from .fsio_beneath import (
+    encode_json_bounded as encode_bounded,
+)
+from .fsio_beneath import (
+    read_regular_file_nofollow as read_bounded,
+)
+from .fsio_beneath import (
+    regular_file_token_nofollow as regular_token,
+)
 from .ports import port
 
 #: Re-exported so `FakeFs` raises the exact exceptions `LocalFs` raises (via `shutil`)
@@ -114,42 +130,6 @@ def _verify_parent(path: Path | str, identity: os.stat_result) -> None:
     current = parent.stat()
     if (current.st_dev, current.st_ino) != (identity.st_dev, identity.st_ino):
         raise OSError(f"parent directory changed during exclusive write: {parent}")
-
-
-def read_regular_file_nofollow(path: Path | str) -> bytes | None:
-    """Read one current regular file beneath a verified parent; any race or error means no match.
-
-    The no-follow descriptor and inode observations close the check/read gap without following a
-    substituted symlink. Disappearance, denial and descriptor failures are unavailable evidence,
-    not exceptions that can abort a caller's remaining filesystem work.
-    """
-    try:
-        dfd, name, identity = _safe_parent(path, make=False)
-        try:
-            _verify_parent(path, identity)
-            fd = os.open(
-                name,
-                os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0),
-                dir_fd=dfd,
-            )
-            try:
-                opened = os.fstat(fd)
-                if not stat.S_ISREG(opened.st_mode):
-                    return None
-                chunks = []
-                while chunk := os.read(fd, 1 << 20):
-                    chunks.append(chunk)
-                current = os.stat(name, dir_fd=dfd, follow_symlinks=False)
-                if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
-                    return None
-                _verify_parent(path, identity)
-                return b"".join(chunks)
-            finally:
-                os.close(fd)
-        finally:
-            os.close(dfd)
-    except OSError:
-        return None
 
 
 def set_regular_file_mode_nofollow(path: Path | str, mode: int) -> None:
@@ -438,6 +418,13 @@ def new_private_dir(path: Path | str, mode: int) -> None:
         raise
 
 
+def walk(
+    top: Path | str, *, onerror: Callable[[OSError], object] | None = None
+) -> Iterator[tuple[str, list[str], list[str]]]:
+    """Stream directory entries like ``os.walk`` without materializing the whole tree."""
+    yield from os.walk(top, onerror=onerror)
+
+
 def scan_files(root: Path | str, suffix: str, limit: int) -> dict[str, tuple[int, int]]:
     """`{path relative to root (os.path.relpath form): (mtime_ns, size)}` of the files under
     ``root`` whose name ends in ``suffix``, at most ``limit`` of them (a bound, never a quota).
@@ -465,3 +452,25 @@ def scan_files(root: Path | str, suffix: str, limit: int) -> dict[str, tuple[int
         except OSError:
             continue  # an unreadable directory: skipped whole
     return found
+
+
+def read_regular_file_nofollow(path: Path | str, *, limit: int | None = None) -> bytes | None:
+    """Read a bounded regular file through the descriptor-safe lower port."""
+    return read_bounded(path, (_safe_parent, _verify_parent), limit=limit)
+
+
+def digest_regular_file_nofollow(path: Path | str, *, upto: int) -> str | None:
+    """Stream a regular-file prefix digest through the descriptor-safe lower port."""
+    return digest_bounded(path, (_safe_parent, _verify_parent), upto=upto)
+
+
+def regular_file_token_nofollow(
+    path: Path | str, *, upto: int | None = None
+) -> tuple[int | str, ...] | None:
+    """Return a regular-file revalidation token through the descriptor-safe lower port."""
+    return regular_token(path, (_safe_parent, _verify_parent), upto=upto)
+
+
+def encode_json_bounded(value: Any, *, limit: int, sort_keys: bool = False) -> str | None:
+    """Encode JSON incrementally through the descriptor-safe lower port."""
+    return encode_bounded(value, limit=limit, sort_keys=sort_keys)

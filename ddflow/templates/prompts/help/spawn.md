@@ -109,6 +109,9 @@ The supervisor feeds the lane's `usage` events to the runtime budget stop (the t
 and writes the lane's one `lane.ended` event when it ends. The kill switch is the knob `spawn.enabled`
 plus the file named by `spawn.kill_file`; both stop NEW runs. Stopping a running lane (`spawn stop`) is
 a later item (XA-spawn-stop).
+The end write retries a busy event-log lock with a bounded backoff; a lane whose supervisor AND agent are
+both gone is settled by `spawn stop <lane>` from its kept stream (nothing is signalled; the exit code
+died with the supervisor, so the class reads `unchecked`), after which `spawn resume` may proceed.
 
 ## Results back to the master (AA-spawn-result)
 

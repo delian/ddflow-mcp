@@ -24,6 +24,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.lanes import NO_RESULT_DETAIL
 
 EVENT = "lane.ended"
@@ -321,6 +322,30 @@ def build(
     }
 
 
+def append_retrying(
+    append: Callable[[str, str, dict[str, Any]], Any],
+    kind: str,
+    subject: str,
+    data: dict[str, Any],
+    *,
+    attempts: int = 5,
+    backoff_s: float = 1.0,
+    sleep: Callable[[float], Any] = CLOCK.sleep,
+) -> None:
+    """``append(kind, subject, data)``, tried again after a lock timeout (``TimeoutError``, which
+    the log's ``AppendLockTimeout`` is) with a doubling pause; the last timeout is raised."""
+    pause = backoff_s
+    for n in range(1, max(1, attempts) + 1):
+        try:
+            append(kind, subject, data)
+            return
+        except TimeoutError:
+            if n >= max(1, attempts):
+                raise
+            sleep(pause)
+            pause = min(pause * 2, backoff_s * 8)  # doubles, never past eight first pauses
+
+
 def record(
     append: Callable[[str, str, dict[str, Any]], Any],
     cfg: Any,
@@ -328,6 +353,7 @@ def record(
     lane: str,
     item: str,
     status: Any,
+    sleep: Callable[[float], Any] = CLOCK.sleep,
     **kw: Any,
 ) -> dict[str, Any] | None:
     """Write the ONE ``lane.ended`` event of a run through ``append(kind, subject, data)`` (the
@@ -342,7 +368,11 @@ def record(
         transient_code=int(cfg.lanes.transient_exit_code),
         **kw,
     )
-    append(EVENT, item, data)
+    append_retrying(
+        append, EVENT, item, data, sleep=sleep,
+        attempts=int(cfg.lanes.end_append_attempts),
+        backoff_s=float(cfg.lanes.end_append_backoff_s),
+    )  # fmt: skip
     return data
 
 

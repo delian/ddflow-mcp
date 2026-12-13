@@ -12,11 +12,15 @@ from ..registry import CliPolicy, Command, Param, by_tool
 from ..tools._common import _api
 from . import queue_cli as L
 
+# B175's optional `release` is supplied through `mcp._OPTIONAL_KEYS_BY_COMMAND`
+# without making this legacy object schema dynamic.
+PHASE_COMPLETE_PAYLOAD = ("id", "evidence", "tasks", "done", "abandoned")
 
-def _phase_complete_payload(data: dict) -> tuple[str, ...]:
-    """Project the legacy body plus B175's release only when that opt-in produced one."""
-    keys = ("id", "evidence", "tasks", "done", "abandoned")
-    return keys + (("release",) if "release" in data else ())
+
+def phase_complete_body(out, _a):
+    """CLI JSON keeps the B175 opt-in, independently of the static MCP schema declaration."""
+    payload = PHASE_COMPLETE_PAYLOAD + (("release",) if "release" in out.data else ())
+    return out.body(payload)
 
 
 LIFT = Command(
@@ -85,9 +89,9 @@ COMMANDS: tuple[Command, ...] = (
             approval=a.get("approval", "") or "",
             agent=agent,
         ),
-        payload=_phase_complete_payload,
+        payload=PHASE_COMPLETE_PAYLOAD,
         render=L.phase_complete_text,
-        cli=CliPolicy(shown=(OK,)),
+        cli=CliPolicy(shown=(OK,), body=phase_complete_body),
         params=(
             Param("id", help="The phase to retire.", cli_help="", positional=True),
             Param(

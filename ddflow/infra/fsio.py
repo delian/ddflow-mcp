@@ -18,9 +18,16 @@ from typing import Any, Literal
 
 from ddflow import FORMAT_LEVEL, __version__
 from ddflow.adapters import fs as _fs
+from ddflow.adapters.fs import walk  # noqa: F401  # streamed directory walk, kept at this import path
 from ddflow.adapters.fsio import *  # noqa: F403  # the Fsio port's names, re-exported
 from ddflow.core.digest import content_digest
 from ddflow.core.events import is_older
+
+# Keep descriptor-safe reads behind the same infrastructure home as other marker writes.
+read_regular_file_nofollow = _fs.read_regular_file_nofollow
+digest_regular_file_nofollow = _fs.digest_regular_file_nofollow
+regular_file_token_nofollow = _fs.regular_file_token_nofollow
+encode_json_bounded = _fs.encode_json_bounded
 
 
 def repo_rel(

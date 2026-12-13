@@ -66,25 +66,39 @@ def _hook_blocks(lines: list[str]) -> list[list[str]]:
     return blocks
 
 
+def _pre_push_hooks(tree: Path) -> list[tuple[str, list[str]]]:
+    """``(id, its lines)`` of every hook of the project's pre-commit config that runs at the
+    pre-push stage, in the config's order ([] without a readable config)."""
+    try:
+        lines = (Path(tree) / PRE_COMMIT_CONFIG).read_text("utf-8").splitlines()
+    except OSError:
+        return []
+    default_stages = _stage_list(lines, "default_stages", top=True)
+    found: dict[str, list[str]] = {}
+    for body in _hook_blocks(lines):
+        ident = next((m["id"] for ln in body if (m := _HOOK_ID.match(ln))), "")
+        stages = _stage_list(body, "stages", top=False) or default_stages
+        if ident and _runs_at_pre_push(stages):
+            found.setdefault(ident, []).extend(body)
+    return list(found.items())
+
+
+def pre_push_hook_ids(tree: Path) -> list[str]:
+    """The ids of the hooks the pre-push run of ``tree`` takes."""
+    return [ident for ident, _body in _pre_push_hooks(tree)]
+
+
 def tripwire_ids(tree: Path) -> list[str]:
     """The hooks of the project's pre-commit config that are tripwires (`language: fail`) and
     run at the pre-push stage: they fire when a changed path matches their `files:`, which is a
     statement about a DIFF, and over every tracked file they fail whenever the paths they guard
     exist at all. A tripwire kept to another stage (`stages: [pre-commit]`) is not one the
     pre-push run has, so it is not named."""
-    try:
-        lines = (Path(tree) / PRE_COMMIT_CONFIG).read_text("utf-8").splitlines()
-    except OSError:
-        return []
-    default_stages = _stage_list(lines, "default_stages", top=True)
-    found: list[str] = []
-    for body in _hook_blocks(lines):
-        ident = next((m["id"] for ln in body if (m := _HOOK_ID.match(ln))), "")
-        if not ident or ident in found or not any(_FAIL_LANGUAGE.match(ln) for ln in body):
-            continue
-        if _runs_at_pre_push(_stage_list(body, "stages", top=False) or default_stages):
-            found.append(ident)
-    return found
+    return [
+        ident
+        for ident, body in _pre_push_hooks(tree)
+        if any(_FAIL_LANGUAGE.match(ln) for ln in body)
+    ]
 
 
 def _stage_list(lines: list[str], key: str, *, top: bool) -> list[str] | None:

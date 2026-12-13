@@ -16,6 +16,7 @@ Each test is one filed bug, reproduced first against the unfixed code:
 
 from __future__ import annotations
 
+import importlib
 import itertools
 import json
 import stat
@@ -192,8 +193,15 @@ def test_a_retry_names_the_chunks_it_retries_not_its_part_numbers(monkeypatch):
 
     monkeypatch.setattr(R, "_race", race)
     lines: list[str] = []
-    rev = Reviewer(name="r", base_url="http://127.0.0.1:9/v1", model="m", max_chunk_chars=150)
-    R.review(rev, _three_files(bad=()), "i", on_progress=lines.append)
+    # each file is one chunk that halves (two lines): a chunk that does not split is not
+    # retried at all (B-review-retry-exceeds-request-cut-and-truncates-2026-12-09)
+    two_lines = "".join(
+        f"diff --git a/f{n}.py b/f{n}.py\n--- a/f{n}.py\n+++ b/f{n}.py\n@@ -0,0 +1,2 @@\n"
+        f"+a = {n}  # {'p' * 60}\n+b = {n}  # {'q' * 60}\n"
+        for n in range(1, 4)
+    )
+    rev = Reviewer(name="r", base_url="http://127.0.0.1:9/v1", model="m", max_chunk_chars=300)
+    R.review(rev, two_lines, "i", on_progress=lines.append)
     waiting = [line for line in lines if "waiting" in line]
     assert waiting and "on retry (3)" in waiting[0], lines
     retried = [line for line in lines if "on retry," in line]
@@ -407,23 +415,56 @@ def _api_repo(repo: Path, tmp_path: Path, script: str) -> None:
 SLOW_SECOND = "case \"$in\" in *SLOWCHUNK*) sleep 3.5;; esac\necho 'STATUS: NO FINDINGS'"
 
 
-def test_review_renews_the_callers_lease_while_it_waits(repo, tmp_path, monkeypatch):
+@pytest.mark.parametrize("slow_start", [0.0, 3.5], ids=["prompt-start", "slow-start"])
+def test_review_renews_the_callers_lease_while_it_waits(repo, tmp_path, monkeypatch, slow_start):
+    """The slow chunk answers only once it has SEEN two renewals made while it ran, so the
+    check is a handshake and not a race with the host's load (B77a67a6187: a bound on the
+    gap from the review's start to its first renewal measured setup time on a loaded host).
+    The cadence bound itself is pinned on a fake clock by
+    test_renewals_are_never_further_apart_than_the_heartbeat; here the wiring is."""
     import ddflow.api.review as api
     from ddflow.services import leases as L
 
-    _api_repo(repo, tmp_path, SLOW_SECOND)
+    running, seen = tmp_path / "chunk-running", tmp_path / "renewed-twice"
+    # bounded: 600 x 0.1 s, then it answers anyway and the count below fails the test
+    _api_repo(
+        repo,
+        tmp_path,
+        f'case "$in" in *SLOWCHUNK*) : > "{running}"; n=0\n'
+        f'  while [ ! -e "{seen}" ] && [ $n -lt 600 ]; do sleep 0.1; n=$((n+1)); done\n'
+        f'  rm -f "{running}";; esac\n'
+        "echo 'STATUS: NO FINDINGS'",
+    )
+    run = importlib.import_module("ddflow.api.review.run")
+    ticks_asked, log_started, lease_ticker = [], run._log_started, run._lease_ticker
+
+    def slow_log_started(*a, **k):
+        time.sleep(slow_start)  # the setup a loaded host takes before any reviewer runs
+        return log_started(*a, **k)
+
+    def ticker_spy(log, cfg, it, tick_s):
+        ticks_asked.append(tick_s)
+        return lease_ticker(log, cfg, it, tick_s)
+
+    monkeypatch.setattr(run, "_log_started", slow_log_started)
+    monkeypatch.setattr(run, "_lease_ticker", ticker_spy)
     run_cli(repo, "claim", "T1", agent="worker")
     (repo / "a.py").write_text("x = 1  # SLOWCHUNK\n")
     threads = []
     holders = []
-    stamps = []
+    during = []
     real = L.renew
 
     def spy(*a, **k):
-        stamps.append(time.monotonic())
         threads.append(threading.current_thread())
         holders.append(a[2] if len(a) > 2 else k.get("holder"))
-        return real(*a, **k)
+        in_chunk = running.exists()
+        got = real(*a, **k)
+        if in_chunk:
+            during.append(got)
+            if len(during) >= 2:
+                seen.touch()
+        return got
 
     monkeypatch.setattr(L, "renew", spy)
 
@@ -441,22 +482,15 @@ def test_review_renews_the_callers_lease_while_it_waits(repo, tmp_path, monkeypa
         )
 
     claimed_at = renewed_at()
-    began = time.monotonic()
     out = api.review(repo, gate="critic", item="T1", agent="worker")
-    ended = time.monotonic()
     assert out.data["outcome"] == "passed", out.reason
     # The renewals themselves are counted, not `lease.renewed` events: the log keeps one per
     # `[lease]` window (dd73e3245f), the rest live in the liveness file.
-    assert len(holders) >= 2, "nothing renewed the lease while the review ran"
+    assert len(during) >= 2, "nothing renewed the lease while the slow chunk was in flight"
     assert set(holders) == {"worker"}
     assert set(threads) == {threading.main_thread()}, "renewed from another thread"
-    # `[lease].heartbeat_s = 1` here: no silence longer than 3 s (the chunk takes 3.5) between renewals, so a
-    # renewal before and one after the 3.5 s chunk (nothing during it) fails
-    # ... and the first renewal comes soon after the review began, the last shortly before it ended
-    gaps = [b - a for a, b in itertools.pairwise([began, *stamps, ended])]
-    assert gaps and max(gaps) <= 3.0, f"the lease went unrenewed for {max(gaps, default=0):.1f}s"
-    # and they took effect: the liveness moved on during the 3.5 s chunk, by renewals made
-    # while it ran, not by two calls before it
+    assert ticks_asked == [1], "the review did not tick at [lease].heartbeat_s"
+    # and they took effect: the liveness moved on, by renewals a tick apart
     assert renewed_at() - claimed_at >= 2.0, "the renewals never extended the lease"
 
 

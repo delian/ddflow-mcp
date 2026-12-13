@@ -34,8 +34,10 @@ from .. import harnessreg
 from ..actors import resolve_actor
 from ..ask import engine as E
 from . import policy as PO
+from . import question as Q
 from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importing these from `harness`
     KILO_TOOL,
+    OPERATOR_HOME_ENV,
     Attested,
     _kilo_answer,
     _kilo_question_parts,
@@ -45,6 +47,7 @@ from ._harness_scan import (  # noqa: F401 -- re-exported: callers keep importin
     _stat_key,
     _transcript_owner,
     _under,
+    expand_roots,
     scan_kilo,
 )
 
@@ -69,7 +72,7 @@ _TRUE = ("1", "true", "yes", "on")
 #: fact from the operator's machine; sessions/memory also live under `~/.local/share/kilo/`).
 #: A surfaced AskUserQuestion is a `part` row whose `data.tool` is `question` and whose answer
 #: is the person's selected option in `state.metadata.answers` -- the harness-written record.
-KILO_DB = Path("~/.local/share/kilo/kilo.db").expanduser()
+KILO_DB = Path("~/.local/share/kilo/kilo.db")  # `~` is the operator's home: `expand_root`
 
 
 def _forbidden(cfg: Config) -> bool:
@@ -110,7 +113,7 @@ def chat_t3(cfg: Config) -> bool:
 
 
 def typed_t3(row: dict[str, Any], cfg: Config, level: int) -> bool:
-    """Is this answered row a T3 act approved by a verified typed chat answer under the opt-in?"""
+    """Apply the local typed-chat exception for T3."""
     return (
         row["min_level"] > LEVEL
         and level == LEVEL
@@ -178,32 +181,18 @@ def _outcome(answer: str, ask_id: str) -> str | None:
 
 
 def _surfaced_question(row: dict[str, Any]) -> str:
-    """The exact question text the payload puts in the tool input. An approval's stored text
-    already carries its id; a question's does not, so it is embedded here -- the transcript
-    scanners filter on the ask id, and a question whose surface omits it is never found."""
-    if row["type"] == E.QUESTION:
-        return f"{row['text']} [{row['id']}]"
-    return row["text"]
+    """The exact question text the payload puts in the tool input; `question.surfaced` embeds the
+    id a stored approval text already carries."""
+    return Q.surfaced(row) if row["type"] == E.QUESTION else row["text"]
 
 
 def payload(row: dict[str, Any], cfg: Config, *, state: Any = None) -> dict[str, Any]:
     """The AskUserQuestion input the agent must send, unaltered. An approval offers
     approve/deny (a generic request also the standing-window choice); a question offers its
-    preset options (one is the answer) when it has them, else a free-text answer for exactly
-    its text (no `options` key: the person types the answer)."""
+    preset options (one is the answer) when it has them, else the two stand-ins of `NO_CHOICES`,
+    because the tool refuses a question with fewer than two: the person types the answer."""
     if row["type"] == E.QUESTION:
-        q: dict[str, Any] = {
-            "question": _surfaced_question(row),
-            "header": "Question",
-            "multiSelect": False,
-        }
-        opts = row.get("options") or []
-        if opts:
-            q["options"] = [
-                {"label": str(o), "description": "answer the question with this option"}
-                for o in opts
-            ]
-        return {"questions": [q]}
+        return Q.payload(row)
     yes, no = labels(row["id"])
     options = [
         {"label": yes, "description": "approve exactly this command, once"},
@@ -241,14 +230,14 @@ def _dirs(cfg: Config) -> list[Path]:
     out: list[Path] = []
     seen: set[Path] = set()
     for d in roots:
-        p = Path(d).expanduser()
-        try:
-            p = p.resolve()  # collapse a symlink alias: the same dir scanned once
-        except (OSError, RuntimeError):
-            p = p.absolute()  # an untraversable component or symlink loop: keep the spelling
-        if p not in seen:
-            seen.add(p)
-            out.append(p)
+        for place in expand_roots(d):
+            try:
+                p = place.resolve()  # collapse a symlink alias: the same dir scanned once
+            except (OSError, RuntimeError):
+                p = place.absolute()  # an untraversable component or symlink loop: keep it
+            if p not in seen:
+                seen.add(p)
+                out.append(p)
     return out
 
 
@@ -275,7 +264,7 @@ def _kilo_dbs(cfg: Config) -> list[Path]:
     SQLite database file (the configurable path) plus Kilo's default store when it exists."""
     dbs: list[Path] = []
     seen: set[Path] = set()
-    for base in [*_dirs(cfg), KILO_DB]:
+    for base in [*_dirs(cfg), *expand_roots(KILO_DB)]:
         if base in seen:
             continue
         seen.add(base)
@@ -632,6 +621,11 @@ def attest(
             f"no answer to {ask_id} in the transcripts under {', '.join(cfg.approvals.transcript_dirs)}"
             f": put `ddflow approvals ask {ask_id}` to the person with AskUserQuestion first"
         )
+    if Q.not_an_answer(row, hit.answer):
+        return False, WAITING + (
+            f"the person picked {hit.answer!r}, which answers nothing: {ask_id} stays open; put "
+            f"`ddflow approvals ask {ask_id}` to them again when they are ready to type it"
+        )
     if row["type"] == E.QUESTION:
         if row.get("options"):
             outcome = hit.answer  # a multiple-choice question: the selected option IS the outcome
@@ -681,7 +675,8 @@ def attest(
                 tail = f" (approved, but the standing window could not be enabled: {res.error})"
             else:
                 tail = f"; enabled the standing window for {WINDOW_CHOICE_HOURS}h (generic policy rules on)"
-    return True, f"{ask_id} {outcome} by the person who answered in {hit.file} ({hit.at}){tail}"
+    said = E.ANSWERED_WORD if row["type"] == E.QUESTION else outcome  # an option is lane text
+    return True, f"{ask_id} {said} by the person who answered in {hit.file} ({hit.at}){tail}"
 
 
 def attest_pending(
@@ -703,3 +698,4 @@ def attest_pending(
 
 
 E.LEVEL_VERIFIERS[VIA] = verify
+E.ASSURANCE_EXCEPTIONS[VIA] = typed_t3

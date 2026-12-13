@@ -25,6 +25,7 @@ from ..pins import regenerate as regenerate_pins
 from ..pins_refresh_main import precheck_note
 from . import admission as AD
 from . import guards as GD
+from . import tree_guards as TG
 from .precommit import DEFAULT_COMMAND, PRE_PUSH_RUN, resolve_command, with_slow_tier
 from .runner_stages import (  # noqa: F401  (the names this module's callers and tests still read here)
     _STAGE_NAMES,
@@ -35,7 +36,6 @@ from .runner_stages import (  # noqa: F401  (the names this module's callers and
     _run_stages,
     _run_test_stages,
     _say_what_ran,
-    _selection_verdict,
     _with_workers,
     _worker_log,
     localize_hooks,
@@ -122,7 +122,14 @@ def _plan(cfg, repo, cmd, tree, sha, base, changed_from, *, full, override, for_
     scope = None
     if for_item and not override:
         asked = "selected" if not full and cfg.ci.tests_scope == "selected" else "full"
-        scope = CS.plan(cfg, tree, base, requested=asked, tier=GD.tier(cfg, tree, repo=repo))
+        scope = CS.plan(
+            cfg,
+            tree,
+            base,
+            requested=asked,
+            tier=GD.tier(cfg, tree, repo=repo),
+            tree_checks=TG.checks(cfg, tree, CS.tests_entry(tree) or cfg.ci.command),
+        )
         if scope.scope == "full":  # Selection itself escalated: it owns the slow tier too.
             cmd = with_slow_tier(tree, cfg, cmd)
     return cmd, scope
@@ -600,11 +607,21 @@ def _scope_evidence(scope, sha: str) -> dict:
         ev["workers"] = used
     if admission := getattr(scope, "admission", None):
         ev["admission"] = admission
-    if scope.scope == "selected":
+    if scope.scope == "selected" or getattr(scope, "tree_checks", None):
         # stage -> True (passed) | False (ran and failed) | "unavailable" (never started)
         unran = getattr(scope, "unran", set())
         ev["ran"] = {k: ("unavailable" if k in unran else v) for k, v in scope.ok.items()}
     return ev
+
+
+def _stage_checks(scope) -> list[Check]:
+    """One check per stage after the hooks that gave an answer: the selected tests, the always-run
+    guards and each whole-tree check."""
+    unran = getattr(scope, "unran", set())
+    said = {k: ok for k, ok in scope.ok.items() if k not in unran}
+    counts = {"selected": len(scope.tests), "always": len(scope.always)}
+    tests = [Check(f"{k} tests ({n} files)", said[k]) for k, n in counts.items() if k in said]
+    return tests + [Check(c.name, said[c.id]) for c in scope.tree_checks if c.id in said]
 
 
 def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) -> Result:
@@ -617,10 +634,7 @@ def _result(p, out_prefix: str, cmd: str, sha: str, base: str, scope, cfg=None) 
     killed = _killed(p)
     checks = parse_checks(out) if not killed else []
     if out_prefix and not killed:  # the hooks passed and the selected tests ran after them
-        for label, count in (("selected", len(scope.tests)), ("always", len(scope.always))):
-            if label in scope.ok:
-                name = f"{label} tests ({count} files)"
-                checks.append(Check(name, scope.ok[label]))
+        checks += _stage_checks(scope)
     if p.code != 0 and not killed and not any(not c.ok for c in checks):
         checks.append(Check("command", False, f"exit {p.code}"))
     if not killed and p.code == 0 and _full_run_ran_no_test(cmd, scope, checks):
