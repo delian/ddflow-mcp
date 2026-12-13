@@ -2,12 +2,12 @@
 
 The output of each is pinned elsewhere (the recall goldens and `test_context_pack.py`); these
 pin the seam: the core's index sources return what the store ranks, a source that fails does
-not take the others down, and no API function asks a `Store` to search on its own.
+not take the others down. That no API function asks a `Store` to search on its own is
+test_recall_core_only.py.
 """
 
 from __future__ import annotations
 
-import ast
 import json
 import sys
 from pathlib import Path
@@ -21,11 +21,6 @@ from ddflow.api._base import _load
 from ddflow.api.knowledge.lessons import _store
 from ddflow.infra.store import RECALL_SOURCES
 from ddflow.services import searchcore as SC
-
-ALWAYS = True  # scans the whole package source: no import closure reaches it (Bf3cadcc85c)
-
-TABLES = {t for t, _, _ in RECALL_SOURCES}
-ROOT = Path(__file__).resolve().parents[1] / "ddflow"
 
 
 @pytest.fixture
@@ -136,37 +131,3 @@ def test_the_matcher_refuses_a_missing_index_instead_of_answering_from_stale_wei
     store = Store(tmp_path, Config.load())
     with pytest.raises(LookupError):
         SC.matcher(store)
-
-
-def _searching_calls(path: Path) -> list[int]:
-    """The lines of ``path`` that call ``.search(...)`` on a store (a name or a call that
-    says "store", or any receiver given a table name) or ``open_store(...)``, the duplicate check's matcher."""
-    out = []
-    for n in ast.walk(ast.parse(path.read_text())):
-        if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)):
-            continue
-        first = (
-            n.args[0] if n.args else next((k.value for k in n.keywords if k.arg == "table"), None)
-        )
-        names_a_table = isinstance(first, ast.Constant) and first.value in TABLES
-        on_a_store = "store" in ast.unparse(n.func.value).lower()
-        if (
-            n.func.attr == "search" and (on_a_store or names_a_table)
-        ) or n.func.attr == "open_store":
-            out.append(n.lineno)
-    return out
-
-
-#: The only modules that may reach the index: the store, the core and the matcher itself.
-HOMES = {"infra/store.py", "services/searchcore/indexed.py", "services/similar.py"}
-
-
-def test_nothing_outside_the_core_asks_a_store_to_search_on_its_own():
-    callers = {}
-    for path in sorted(ROOT.rglob("*.py")):
-        rel = path.relative_to(ROOT).as_posix()
-        if rel in HOMES:
-            continue
-        if lines := _searching_calls(path):
-            callers[rel] = lines
-    assert callers == {}
