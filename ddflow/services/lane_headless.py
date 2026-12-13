@@ -24,10 +24,10 @@ from ..infra import fsio, proc
 from ..infra import git as G
 from . import lane_iolog as IO
 from .approvals._harness_scan import OPERATOR_HOME_ENV, operator_home
-from .hoststate import HOST_STATE_ENV, state_home
 from .ci.suite_scope import NO_EXPAND, systemd_available
 from .engines import limit_detect, render_argv, stream_map
 from .engines.safety import DEFAULT, EngineError
+from .hoststate import HOST_STATE_ENV, state_home
 from .lane_driver import (
     Lane,
     LaneEvent,
