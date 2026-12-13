@@ -380,8 +380,10 @@ def trigger_evaluate(
     would otherwise both see a key with no open remediation, or the hourly cap not yet
     reached, and both file (rubber-duck and roborev). The read and the fold happen
     OUTSIDE the append lock, as a claim's do (`EventLog.decide_then_append`); under the lock a
-    few `stat` calls prove the log did not grow, and only if it did is everything read
-    and decided again -- with NOW taken again -- before anything is written. A dry run
+    few `stat` calls prove the log did not grow, and only if it did is the decision made again,
+    with NOW taken again, before anything is written: from the appended events applied to the
+    held view (`logview.strict_view`), or from the whole log when the view cannot prove that
+    only appends happened. A dry run
     takes no lock: its answer is what a run would decide from the log as it was read, except
     that a fire the item checks refuse (`item_refused`) is only found out when a run applies
     it.

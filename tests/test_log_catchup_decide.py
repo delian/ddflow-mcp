@@ -21,6 +21,7 @@ from ddflow.api import lane_assignment as LA
 from ddflow.api import lane_foreign_ids as LF
 from ddflow.api import rename as RENAME
 from ddflow.api import schedule as SCHED
+from ddflow.api import schedule_author as AUTHOR
 from ddflow.api.gates import _execute as EXEC
 from ddflow.api.knowledge import bug_close as CLOSE
 from ddflow.api.knowledge import bug_void as VOID
@@ -30,6 +31,7 @@ from ddflow.core import watch as W
 from ddflow.infra.log import EventLog
 from ddflow.services import approval as APPROVAL
 from ddflow.services import correct_batch as CB
+from ddflow.services import logview as LV
 from ddflow.services import schedule_tick as ST
 from ddflow.services import session_mail as SM
 from ddflow.services import watches as WATCHES
@@ -167,6 +169,11 @@ def _tick_resume(repo, monkeypatch):
     return run
 
 
+def _pause_job(repo, monkeypatch):
+    _log(repo).append("schedule.defined", "j1", {"cadence": "every 1d"})
+    return lambda: AUTHOR.pause(repo, "j1", until="2999-01-01T00:00:00Z", agent="a").exit == 0
+
+
 def _ci_interrupted(repo, monkeypatch):
     it = _state(repo).items["T2"]
     ev = {"started_tree_sha": "abc", "tail": "CI was interrupted before a verdict"}
@@ -225,6 +232,7 @@ DOORS = [
     _watch_changed,
     _tick_claim,
     _tick_resume,
+    _pause_job,
     _ci_interrupted,
     _record_owner,
     _adopt_owner,
@@ -241,3 +249,26 @@ def test_door_never_replays_the_log_under_the_lock(repo, monkeypatch, scenario):
     assert door()
     assert replays.free, "the door read nothing outside the lock"
     assert replays.held == []
+
+
+def test_view_events_is_the_whole_log_after_an_append(repo):
+    _seed(repo)
+    with LV.log_view():
+        before = LV.view_events(_log(repo))
+        EventLog(repo, "other").append("session.note", "n", {"text": "later"})
+        after = LV.view_events(_log(repo))
+    assert [e.id for e in after[: len(before)]] == [e.id for e in before]
+    assert after[-1].subject == "n" and len(after) > len(before)
+
+
+def test_a_line_damaged_after_the_view_was_made_is_still_refused(repo):
+    _seed(repo)
+    log = _log(repo)
+    with LV.log_view():
+        LV.strict_view(log)
+        with next(iter(log.shards())).open("a") as shard:
+            shard.write("not an event\n")
+        EventLog(repo, "other").append("session.note", "n", {"text": "later"})
+        with pytest.raises(ValueError, match="unparseable"):
+            LV.strict_view(log)
+        assert ST.read_state(log) is None
