@@ -13,6 +13,7 @@ from ...core.events import parse_changelog
 from ...core.model import fold
 from ...infra import worktree as W
 from ...services import gates as G
+from ...services.logview import log_view
 from .._base import _load
 from .bug_fix_source import _branch_fix_sources, _fixing_item, _has_landing_pair
 from .bug_lint import _close_lint_exempt, _is_node_id
@@ -354,7 +355,7 @@ def _record_fixed(
         log.append("bug.fixed", item, payload)
         return {}
     decide = partial(_fix_task_snapshot, log, chain_ledger=chain_ledger)
-    with log.decide_then_append(decide) as (fresh, ledger):
+    with log_view(), log.decide_then_append(decide) as (fresh, ledger):
         log.append("bug.fixed", item, {**payload, "landed": landing[0]})
         return _end_fix_task_landed(log, fresh, item, landing[0], ledger=ledger)
 
