@@ -24,10 +24,11 @@ def launchers() -> list[dict]:
     install time, then `ddflow` on PATH. A missing ddflow is skipped, never a failed turn.
 
     None of them imports from the directory the plugin runs in (bug Bdd1a984d38): `-P` for
-    `-m`, and PYTHONPATH as `command_line` sets it, never the inherited one."""
+    `-m`, PYTHONSAFEPATH for a script, and PYTHONPATH as `command_line` sets it."""
     script = which("ddflow")
     if script and not running_from_source():
-        first = {"argv": [script], "env": {"PYTHONPATH": E.script_pythonpath()}}
+        path = E.script_pythonpath(script)
+        first = {"argv": [script], "env": {"PYTHONPATH": path, "PYTHONSAFEPATH": "1"}}
     else:
         first = {
             "argv": [str(launch_python()), "-P", "-m", "ddflow"],
@@ -36,7 +37,7 @@ def launchers() -> list[dict]:
     # every candidate ends in the subcommand: the plugin appends `<event> --harness <id>`
     return [
         {**c, "argv": [*c["argv"], "hooks", "run"]}
-        for c in (first, {"argv": ["ddflow"], "env": {"PYTHONPATH": ""}})
+        for c in (first, {"argv": ["ddflow"], "env": {"PYTHONPATH": "", "PYTHONSAFEPATH": "1"}})
     ]
 
 

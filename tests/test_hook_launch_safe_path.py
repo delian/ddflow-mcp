@@ -100,6 +100,8 @@ def test_no_launcher_runs_a_sitecustomize_from_the_working_directory(
             monkeypatch.setattr(H, "_running_from_source", lambda: False)
         done = _sh(E.command_line("--version"), tree, env)
         assert done.returncode == 0, done.stdout + done.stderr
+        # the branch under test ran: the fake script prints a path, ddflow a version
+        assert done.stdout.strip().endswith("__init__.py") == (which == "script-line")
     assert not marker.exists()
 
 
@@ -128,31 +130,75 @@ def test_the_path_fallback_ignores_a_cwd_pythonpath(lane, tmp_path, monkeypatch)
     assert not marker.exists(), done.stdout
 
 
-def test_an_install_outside_site_packages_is_still_named(lane, tmp_path, monkeypatch):
-    """`pip install --target`: its console script finds the package only by PYTHONPATH, so
-    the line names that directory -- and nothing inherited."""
+def _exe(bindir: Path, text: str) -> Path:
+    bindir.mkdir(parents=True)
+    exe = bindir / "ddflow"
+    exe.write_text(text)
+    exe.chmod(0o755)
+    return exe
+
+
+def _as_installed(monkeypatch, exe: Path) -> None:
+    monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(H, "_running_from_source", lambda: False)
+
+
+@pytest.mark.parametrize("name", ["vendor", "lib/site-packages", "v $(touch pwned) $HOME"])
+def test_a_script_that_needs_its_package_named_gets_it(lane, tmp_path, monkeypatch, name):
+    """`pip install --target`: the console script finds the package only by PYTHONPATH,
+    whatever the directory is called, so the line names it (quoted) and nothing inherited."""
     tree, marker = lane
-    vendor = tmp_path / "vendor"
+    vendor = tmp_path / name
     (vendor / "ddflow").mkdir(parents=True)
     (vendor / "ddflow" / "__init__.py").write_text("")
-    exe = _fake_installed(tmp_path / "bin")
-    monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
+    exe = _exe(
+        tmp_path / "bin",
+        f"#!{sys.executable}\nimport sys\nimport ddflow\nprint(ddflow.__file__)\n"
+        f"sys.exit(0 if ddflow.__file__.startswith({str(vendor)!r}) else 1)\n",
+    )
+    _as_installed(monkeypatch, exe)
     monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(vendor))
-    monkeypatch.setattr(H, "_running_from_source", lambda: False)
     done = _sh(E.command_line("--version"), tree, _env(PYTHONPATH=CWD_FIRST))
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout.strip() == str(vendor / "ddflow" / "__init__.py")
-    assert not marker.exists()
+    assert not marker.exists() and not (tree / "pwned").exists()
 
 
-@pytest.mark.parametrize("name", ["site-packages", "dist-packages"])
-def test_an_installed_package_directory_is_not_put_on_pythonpath(tmp_path, monkeypatch, name):
-    """Ahead of the standard library it could shadow it, and the script finds it anyway."""
+def test_a_script_that_finds_its_package_gets_no_pythonpath(tmp_path, monkeypatch):
+    """Ahead of the standard library a site-packages directory could shadow it."""
     exe = _fake_installed(tmp_path / "bin")
-    monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(tmp_path / name))
-    monkeypatch.setattr(H, "_running_from_source", lambda: False)
-    assert f'then PYTHONPATH= "{exe}"' in E.command_line("--version")
+    _as_installed(monkeypatch, exe)
+    assert f'then PYTHONSAFEPATH=1 PYTHONPATH= "{exe}"' in E.command_line("--version")
+
+
+@pytest.mark.parametrize("launcher", ["line", "path-fallback", "plugin"])
+def test_a_dash_m_wrapper_does_not_import_the_working_directory(
+    lane, tmp_path, monkeypatch, launcher
+):
+    """A hand-written `exec python3 -m ddflow` wrapper: `-m` would put the cwd first."""
+    tree, marker = lane
+    exe = _exe(tmp_path / "bin", f'#!/bin/sh\nexec "{sys.executable}" -m ddflow "$@"\n')
+    path = f"{exe.parent}{os.pathsep}{os.environ['PATH']}"
+    env = _env(PYTHONPATH=f"{ROOT}{os.pathsep}", PATH=path)
+    if launcher == "path-fallback":
+        monkeypatch.setattr(H, "launch_python", lambda: str(tmp_path / "gone" / "python3"))
+    else:
+        _as_installed(monkeypatch, exe)
+    if launcher == "plugin":
+        monkeypatch.setattr(HP, "which", lambda _name: str(exe))
+        monkeypatch.setattr(HP, "running_from_source", lambda: False)
+        first = HP.launchers()[0]
+        done = subprocess.run(
+            [*first["argv"], "--help"],
+            cwd=tree,
+            env={**env, **first["env"]},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    else:
+        done = _sh(E.command_line("--version"), tree, env)
+    assert not marker.exists(), done.stdout + done.stderr
 
 
 def test_an_installed_script_line_is_not_called_a_redirected_one(tmp_path, monkeypatch):

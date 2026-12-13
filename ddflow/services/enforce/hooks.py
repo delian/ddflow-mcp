@@ -74,13 +74,19 @@ def _invocation() -> str:
     return command_line("hooks check-commit", exec_=True, extra='"$@"')
 
 
-def script_pythonpath() -> str:
-    """The only PYTHONPATH an installed console script is run with: nothing inherited. The
-    package's directory when an install needs it named (`pip install --target`), "" for one
-    in site-packages, which the script finds itself and which, put ahead of the standard
-    library, could shadow it."""
-    parent = launch_parent()
-    return "" if parent.name in ("site-packages", "dist-packages") else str(parent)
+#: What keeps `-m` off the working directory where no `-P` can be passed: a console script, or
+#: a hand-written wrapper that ends in `python -m ddflow`.
+SAFE_PATH = "PYTHONSAFEPATH"
+
+
+def script_pythonpath(script: str) -> str:
+    """The only PYTHONPATH an installed console script is run with: nothing inherited. "" when
+    the script finds its package by itself; the package's directory when it does not (`pip
+    install --target`). Asked by running it, at install time: a directory's name does not say
+    whether the script's interpreter looks in it."""
+    env = {**os.environ, "PYTHONPATH": "", SAFE_PATH: "1"}
+    done = P.capture([script, "--version"], env=env, timeout=P.TIMEOUTS["probe"])
+    return "" if done.ran and done.returncode == 0 else str(launch_parent())
 
 
 def command_line(
@@ -104,20 +110,20 @@ def command_line(
     No branch of the line may import code from the directory the hook RUNS in: in a linked
     worktree of ddflow that is the branch's unmerged code writing the shared log (bug
     Bdd1a984d38). `-m` puts the working directory ahead of PYTHONPATH, hence `-P`; and agent
-    shells export `PYTHONPATH=:` (the working directory again), so nothing inherited is kept:
-    `-m` gets the package's parent, the recorded script `script_pythonpath`, PATH's nothing.
+    A script or wrapper cannot be passed `-P`, so it gets PYTHONSAFEPATH. Agent shells export
+    `PYTHONPATH=:` (the working directory again), so nothing inherited is kept: `-m` gets the
+    package's parent, the recorded script `script_pythonpath`, PATH's nothing.
     """
 
     run = "exec " if exec_ else ""
-    # Before `exec`, as below. Empty reads as unset.
-    clean = f"PYTHONPATH= {run}"
+    safe = f"{SAFE_PATH}=1 PYTHONPATH="  # before `exec`, as below; empty reads as unset
     tail = f" {extra}" if extra else ""
     script = shutil.which("ddflow")
     if script and not _running_from_source():
         probe = f'[ -x "{script}" ]'
-        path = script_pythonpath()
-        named = f'"{path}"' if path else ""
-        recorded = f'PYTHONPATH={named} {run}"{script}" {args}{tail}'
+        path = script_pythonpath(script)
+        named = shlex.quote(path) if path else ""
+        recorded = f'{safe}{named} {run}"{script}" {args}{tail}'
     else:
         pkg_parent = str(launch_parent())
         probe = f'[ -x "{launch_python()}" ] && [ -f "{pkg_parent}/ddflow/__init__.py" ]'
@@ -131,7 +137,7 @@ def command_line(
     miss = f"echo {note} >&2" + ("; exit 0" if exec_ else "")
     return (
         f"if {probe}; then {recorded}; "
-        f"elif command -v ddflow >/dev/null 2>&1; then {clean}ddflow {args}{tail}; "
+        f"elif command -v ddflow >/dev/null 2>&1; then {safe} {run}ddflow {args}{tail}; "
         f"else {miss}; fi"
     )
 
