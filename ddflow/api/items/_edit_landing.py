@@ -28,6 +28,8 @@ def _landing_fields(
     paths: list[str] | None,
     fields: dict[str, Any],
     asked: Asked,
+    *,
+    rebinding: bool,
 ) -> O.Outcome | None:
     """Add to ``fields`` what ``--landed`` and ``--landed-paths`` record, or the refusal."""
     # Checked against the globs this same edit leaves the item with.
@@ -41,7 +43,7 @@ def _landing_fields(
         restriction = _landed_paths_fields(repo, it2, paths, fields, asked)
         if not isinstance(restriction, O.Outcome):
             fields.update(restriction)
-        elif restriction.exit != O.NOTHING or not fields:
+        elif restriction.exit != O.NOTHING or not (fields or rebinding):
             return restriction  # "no change to the restriction" never drops the other edits
     return None
 

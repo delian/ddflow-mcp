@@ -18,6 +18,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
+from ddflow.api.items import _edit_rebind as REBIND
 from ddflow.api.items._add import phase_close
 from ddflow.api.items._edit import ItemEdit, update
 from ddflow.api.knowledge import bug_tasks as BT
@@ -264,7 +265,7 @@ def test_a_bare_claim_records_a_clone_id_made_while_it_waited(repo, monkeypatch)
     _task(repo, "T1", "--globs", "src/a.py")
     holder = bare_agent_id(repo)
     (repo / ".ddflow" / "local" / "clone-id").unlink(missing_ok=True)
-    _once_after(monkeypatch, LC, "_clone_field", lambda: EventLog(repo, A).clone_id())
+    _once_after(monkeypatch, LC, "_prepare_clone", lambda: EventLog(repo, A).clone_id())
     got = claim(repo, "T1", no_worktree=True, agent=holder)
     assert got.exit == 0, got.data
     lease = fold(EventLog(repo, A).read_all(), strict=False).items["T1"].lease
@@ -290,3 +291,60 @@ def test_a_restriction_already_held_does_not_drop_the_other_edits(repo, monkeypa
     got = update(repo, "T1", ItemEdit(title="renamed", landed_paths=["src/a.py"]), agent=A)
     assert got.exit == 0, got.data
     assert fold(EventLog(repo, A).read_all(), strict=False).items["T1"].title == "renamed"
+
+
+def _claimed_with_a_tree(repo: Path, tmp_path: Path, agent: str) -> Path:
+    """T1 claimed by ``agent`` without a worktree, and a linked tree to rebind it to."""
+    _task(repo, "T1", "--globs", "src/**")
+    assert claim(repo, "T1", no_worktree=True, agent=agent).exit == 0
+    tree = tmp_path / "elsewhere"
+    _git(repo, "worktree", "add", "-q", "-b", "side", str(tree))
+    return tree
+
+
+def test_a_bare_holder_with_no_clone_id_rebinds_without_git_under_the_lock(
+    repo, under_lock, monkeypatch, tmp_path
+):
+    monkeypatch.chdir(repo)
+    _init(repo)
+    holder = bare_agent_id(repo)
+    tree = _claimed_with_a_tree(repo, tmp_path, holder)
+    (repo / ".ddflow" / "local" / "clone-id").unlink(missing_ok=True)
+    under_lock.clear()
+    got = update(repo, "T1", ItemEdit(worktree=str(tree)), agent=holder)
+    assert got.exit == 0, got.data
+    assert under_lock == []
+
+
+def test_an_edit_of_another_item_asks_a_rebind_again(repo, under_lock, monkeypatch, tmp_path):
+    """Whether another item has let a tree go is judged from its fields and git: an edit of
+    that item between the question and the lock asks again."""
+    monkeypatch.chdir(repo)
+    _init(repo)
+    tree = _claimed_with_a_tree(repo, tmp_path, A)
+    _task(repo, "T2", "--globs", "docs/**")
+    under_lock.clear()
+
+    def edit_other() -> None:
+        EventLog(repo, A).append("task.updated", "T2", {"priority": 1})
+
+    calls = _once_after(monkeypatch, REBIND, "_tree_at", edit_other)
+    got = update(repo, "T1", ItemEdit(worktree=str(tree)), agent=A)
+    assert got.exit == 0, got.data
+    assert len(calls) == 2
+    assert under_lock == []
+
+
+@pytest.mark.parametrize("paths", [[], ["src/a.py"]])
+def test_a_restriction_that_changes_nothing_does_not_drop_a_rebind(
+    repo, monkeypatch, tmp_path, paths
+):
+    monkeypatch.chdir(repo)
+    _init(repo)
+    tree = _claimed_with_a_tree(repo, tmp_path, A)
+    sha = _commit(repo, "src/a.py", "T1: work")
+    landing = ItemEdit(landed=sha, landed_paths=paths or None)
+    assert update(repo, "T1", landing, agent=A).exit == 0
+    got = update(repo, "T1", ItemEdit(worktree=str(tree), landed_paths=paths), agent=A)
+    assert got.exit == 0, got.data
+    assert got.data["branch"] == "side"

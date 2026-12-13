@@ -127,8 +127,9 @@ def update(repo: Path, item: str, edit: ItemEdit, *, agent: str = "") -> O.Outco
         return _update_item(repo, log, cfg, who, item, edit)
 
 
-#: The events that move what a rebind asks git about: who is bound to which tree.
-_BINDINGS = ("lease.acquired", "lease.released", "worktree.adopted", "worktree.created")
+#: The families whose events can move what a rebind asks git about: who is bound to which
+#: tree, and each bound item's state, line and base.
+_REBIND_INPUTS = ("item", "task", "phase", "bug", "flow", "lease", "worktree")
 
 
 def _ask_git(repo: Path, log, cfg, st, item: str, edit: ItemEdit) -> Asked:
@@ -154,6 +155,7 @@ def _ask_git(repo: Path, log, cfg, st, item: str, edit: ItemEdit) -> Asked:
             edit.landed_paths,
             {} if isinstance(planned, O.Outcome) else planned,
             asked,
+            rebinding=edit.worktree is not None,
         )
     if edit.worktree is not None:
         target = _rebind_target(repo, cfg, st, it, edit.worktree, log.agent_id, asked)
@@ -168,11 +170,9 @@ def _update_item(repo: Path, log, cfg, who, item: str, edit: ItemEdit) -> O.Outc
     asks_git = any(v is not None for v in (edit.landed, edit.landed_paths, edit.worktree))
 
     def moved(event, _asked: Asked) -> bool:
-        # who is bound to which tree, and whether that item is still open
-        binds = edit.worktree is not None and (
-            event.kind in _BINDINGS
-            or event.kind.endswith((".removed", ".completed", ".abandoned", ".reopened"))
-        )
+        family = event.kind.partition(".")[0]
+        binds = edit.worktree is not None and family in _REBIND_INPUTS
+        binds = binds and event.kind != "lease.renewed"  # a heartbeat moves nothing
         return asks_git and (event.subject == item or binds)
 
     def screen(st) -> Asked:
@@ -196,7 +196,16 @@ def _update_item(repo: Path, log, cfg, who, item: str, edit: ItemEdit) -> O.Outc
                 return fields
             fields = {}
         if (
-            refused := _landing_fields(repo, cfg, it, edit.landed, edit.landed_paths, fields, asked)
+            refused := _landing_fields(
+                repo,
+                cfg,
+                it,
+                edit.landed,
+                edit.landed_paths,
+                fields,
+                asked,
+                rebinding=edit.worktree is not None,
+            )
         ) is not None:
             return refused
         if edit.worktree is not None:

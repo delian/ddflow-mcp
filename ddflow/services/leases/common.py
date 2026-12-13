@@ -53,6 +53,13 @@ def _clone_read(log: EventLog) -> dict[str, str]:
     return {"clone": clone} if clone else {}
 
 
+def _prepare_clone(log: EventLog, holder: str) -> None:
+    """Make the clone id a claim by ``holder`` will record, before its append lock is
+    taken. A caller that already holds it (a rebind) asked `_clone_field` itself."""
+    if not _HELD.get(_held_key(log.lock_path), 0):
+        _clone_field(log, holder)
+
+
 def _wall_now(clock: Clock | None = None) -> float:
     """Wall time from a supplied clock, or the shared default clock port."""
     return (CLOCK if clock is None else clock).wall()

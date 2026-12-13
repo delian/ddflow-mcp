@@ -26,9 +26,9 @@ from .. import parking as PK
 from ..lanes import owner as OW
 from ..logview import log_view, view_events
 from .common import (
-    _clone_field,
     _clone_read,
     _fold,
+    _prepare_clone,
     clash_report,
     glob_clash,
     glob_clashes,
@@ -294,7 +294,7 @@ def _acquire_locked(  # noqa: PLR0913 -- the claim's own fields plus the caller'
     pre = _leases._prejudge(log, cfg, item_id, holder, globs, now, break_lease, activity)
     # Before the append lock: making a clone id runs git (Block-git-under-events-lock).
     # The event's own field is read under the lock, so an id a peer made meanwhile is in it.
-    _clone_field(log, holder)
+    _prepare_clone(log, holder)
     with log.decide_then_append(lambda: _fold(log)) as state:
         it = state.items.get(item_id)
         if it is None:
