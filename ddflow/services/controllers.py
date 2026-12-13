@@ -120,17 +120,27 @@ def _str(d: dict[str, Any], key: str, was: str = "") -> str:
     return value if isinstance(value, str) and value else was
 
 
+def _moved(c: Controller, boot: str, host: str) -> bool:
+    """Whether an observed boot or host says another machine life than the record's."""
+    return any(now and was and now != was for now, was in ((boot, c.boot_id), (host, c.host)))
+
+
+def _other_process(c: Controller, pidns: str, pid: int) -> bool:
+    """Whether an observed namespace or pid says another process. A declared session's pid is
+    its launcher's, which changes with every call and says nothing."""
+    if pidns and c.pidns and pidns != c.pidns:
+        return True
+    return c.source == "harness" and bool(pid and c.pid and pid != c.pid)
+
+
 def _process(d: dict[str, Any], c: Controller) -> dict[str, Any]:
     """The process facts after ``d``: what it did not observe stays as it was, unless ``d``
-    shows another process (a reboot, another host or namespace, or for a discovered session
-    another pid), of which the old facts are not."""
+    shows another process, of which the old facts are not."""
     boot, pidns, host = _str(d, "boot_id"), _str(d, "pidns"), _str(d, "host")
     pid = d.get("pid")
     pid = pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else 0
-    rebooted = bool(boot and c.boot_id and boot != c.boot_id)
-    elsewhere = rebooted or bool(host and c.host and host != c.host)
-    other = elsewhere or bool(pidns and c.pidns and pidns != c.pidns)
-    other = other or (c.source == "harness" and bool(pid and c.pid and pid != c.pid))
+    elsewhere = _moved(c, boot, host)
+    other = elsewhere or _other_process(c, pidns, pid)
     return {
         "boot_id": boot or c.boot_id,
         "pidns": pidns or ("" if elsewhere else c.pidns),
