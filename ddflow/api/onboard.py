@@ -188,7 +188,8 @@ def memory(
     ]
     if accept and not matched:
         return O.refused("onboard.memory", "nothing approved to record", **data, refused=refused)
-    actions = MH.apply(log, matched, state=state, cfg=cfg)
+    # no `state`: `apply` judges by the log as it is under its lock, not by the offer's read
+    actions = MH.apply(log, matched, cfg=cfg)
     return O.ok(
         "onboard.memory",
         **data,

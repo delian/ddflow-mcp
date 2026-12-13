@@ -18,6 +18,7 @@ from test_record_surface import NOTE
 
 from ddflow.api import items as I
 from ddflow.api import main_reconfirm as RECONFIRM
+from ddflow.api import onboard as ONBOARD
 from ddflow.api import record_lifecycle as LIFE
 from ddflow.api import records as R
 from ddflow.api import schedule as SCHED
@@ -325,3 +326,47 @@ def test_the_door_never_replays_the_log_under_the_lock(repo, monkeypatch, scenar
     (replays,) = seen
     assert replays.held == [], f"under the events lock: {replays.held}"
     assert replays.free >= 1, "nothing was read: the counter is not wired"
+
+
+def _before_the_lock(monkeypatch, repo, write) -> None:
+    """Another writer appends once, after the door's read and before it takes the lock."""
+    real, done = EventLog.transaction, []
+
+    def transaction(log, *args, **kw):
+        if not done:
+            done.append(1)
+            write(EventLog(repo, "rival"))
+        return real(log, *args, **kw)
+
+    monkeypatch.setattr(EventLog, "transaction", transaction)
+
+
+def test_a_batch_formed_between_the_read_and_the_lock_is_seen(repo, monkeypatch):
+    _seed(repo)
+    members = [{"item": "T1", "tip": "a" * 40, "paths": []}]
+    other = [{"item": "T2", "tip": "b" * 40, "paths": []}]
+    _before_the_lock(
+        monkeypatch,
+        repo,
+        lambda log: BG.form(log, "b1", other, trigger="count", base_sha="0" * 40),
+    )
+
+    with pytest.raises(ValueError, match="already exists"):
+        BG.form(_log(repo), "b1", members, trigger="count", base_sha="0" * 40)
+
+
+def test_a_fact_remembered_since_the_offer_is_not_recorded_again(repo, monkeypatch):
+    """`onboard memory --apply` judges the log under the lock, not the read its offer used."""
+    _seed(repo)
+    fact = Found("memory", "build-host", "build host", "notes.md", body="the host is shared")
+    scan = HARNESS.HarnessScan(found=[fact])
+
+    def offered(repo_, **kw):
+        _log(repo).append("memory.recorded", "other-id", {"text": fact.body})
+        return scan, [fact], []
+
+    monkeypatch.setattr(HARNESS, "propose", offered)
+
+    out = _ok(ONBOARD.memory(repo, apply=True, agent="a"))
+
+    assert list(_state(repo).memories) == ["other-id"], out.data["actions"]
