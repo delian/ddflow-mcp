@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "gates.inert_test_paths"
+new = '[]'
+why = "Which files the inert tier takes for tests was fixed."
+effect = "Globs add test or check files the tier runs when they read a changed file, and `!` globs remove some; an empty list keeps the built-in names."
+impact = "additive"

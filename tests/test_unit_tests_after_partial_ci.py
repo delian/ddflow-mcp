@@ -25,6 +25,7 @@ def _scope(monkeypatch, outcome: str, tree: str = TREE):
     monkeypatch.setattr(TSC.G, "tree_identity", lambda t: TREE)
     monkeypatch.setattr(TSC, "_pipeline", lambda *a: ["ci", "unit_tests"])
     monkeypatch.setattr(TSC, "_is_trivial", lambda *a: False)
+    monkeypatch.setattr(TSC, "_trivial_kind", lambda *a: "")
     monkeypatch.setattr(TSC, "changed_lines", lambda *a: 10)
     monkeypatch.setattr(TSC, "_selected", lambda *a, **k: NS(scope="selected", needs_ci=False))
     return TSC.unit_tests_scope(cfg, NS(bugs={}), _it(outcome, tree), "pytest", Path("."))

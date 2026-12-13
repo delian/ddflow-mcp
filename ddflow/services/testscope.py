@@ -13,7 +13,7 @@ from . import covering_run as COV
 from . import gates as G
 from . import logblobs as LB
 from .completion import changed_paths
-from .docsonly import diff_is_trivial
+from .docsonly import diff_is_trivial, tests_reading, trivial_kind, unit_tests_runs
 from .gates.deferred_outcome import awaits_deferred_run
 from .pipeline_diff import effective_pipeline
 from .testselect import Selected, run_command, select
@@ -169,6 +169,8 @@ def _unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
         and (ran := LB.full((ci.evidence or {}) if ci else {}).get("ci_scope"))
     ):
         return _after_ci(cfg, st, it, command, tree, base, lines, ran)
+    if _trivial_kind(cfg, it, tree) in ("docs", "comment"):
+        return _inert(cfg, st, it, command, tree, lines)
     trivial = excused or _is_trivial(cfg, it, tree)
     kind = _selectable(cfg, it, lines, trivial=trivial)
     if kind.startswith("not "):
@@ -290,6 +292,69 @@ def _ci_not_passed_here(cfg, it, tree: Path) -> str:
     if ran != G.normal_fingerprint(G.tree_identity(tree)):
         return "the tree changed since the ci gate passed (another commit, or uncommitted edits): rerun ci"
     return ""
+
+
+def _trivial_kind(cfg, it, tree: Path) -> str:
+    """`docsonly.trivial_kind` of ``it``'s actual diff ("" when it may change behavior)."""
+    try:
+        repo = W.repo_root(tree)
+        paths = changed_paths(repo, it)
+    except W.GitError:
+        return ""
+    if not diff_is_trivial(it, cfg, repo, paths):  # also fails closed on uncommitted work
+        return ""
+    return trivial_kind(it, cfg, repo, paths)
+
+
+def _inert(cfg, st, it, command: str, tree: Path, lines: int | None) -> Scope:
+    """The scope of a change that alters no behavior (documents, comments, formatting): only the
+    tests that READ a changed file, the test files it edits and the item's regression tests run.
+    With none, nothing runs and the gate is covered by the no-behavior-change check, never the
+    whole suite (DX-docs-comment-only-skip-by-default)."""
+    kind = "a no-behavior-change edit (documents, comments or formatting)"
+    repo = W.repo_root(tree)
+    picked, cut = tests_reading(cfg, tree, changed_paths(repo, it) or [])
+    tests = [Selected(t, why) for t, why in sorted(picked.items())]
+    seen = {t.path for t in tests}
+    tests += [
+        Selected(t, "a regression test of the bug it fixes")
+        for t in sorted(_regression(st, it) - seen)
+    ]
+    if not tests and not cut:
+        return Scope(
+            "covered",
+            f"{kind}: no test reads a changed file, so no test runs",
+            changed_lines=lines,
+            covered_by="the no-behavior-change check (the diff alters no code)",
+        )
+    if cut and not picked:  # readers exist, but every one was cut at the fan-out budget
+        return Scope(
+            "full",
+            f"{kind}, but all {len(cut)} test(s) that read it are over the "
+            f"{cfg.gates.unit_tests_max_files}-file budget",
+            changed_lines=lines,
+        )
+    if not all(unit_tests_runs(cfg, tree, t.path, command) for t in tests):
+        return Scope(
+            "full",
+            f"{kind}, but the unit_tests command cannot be narrowed to a test to run (no pytest "
+            "test file, or another runner), so the project's own run covers it",
+            changed_lines=lines,
+        )
+    cmd = run_command(command, [t.path for t in tests], tree)
+    if not cmd:
+        return Scope(
+            "full", f"{kind}, but the unit_tests command does not run pytest", changed_lines=lines
+        )
+    return Scope(
+        "selected",
+        f"{kind}: {len(tests)} test(s) that read the changed files or guard the item's bug",
+        command=cmd,
+        tests=tests,
+        changed_lines=lines,
+        cut=[Selected(t, w) for t, w in sorted(cut.items())],
+        max_files=cfg.gates.unit_tests_max_files,
+    )
 
 
 def _is_trivial(cfg, it, tree: Path) -> bool:

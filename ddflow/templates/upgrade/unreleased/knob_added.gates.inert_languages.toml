@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "gates.inert_languages"
+new = '[]'
+why = "The inert tier knew only the built-in comment syntaxes."
+effect = "Your own languages (NAME;SUFFIXES;LINE;BLOCK;DOC) join the inert tier; an empty list changes nothing."
+impact = "additive"
