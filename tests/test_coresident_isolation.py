@@ -209,7 +209,10 @@ def test_a_lane_and_a_user_session_of_one_harness_do_not_touch_each_other(tmp_pa
     # and the person's side knows nothing of the lane: no variable or project file points at it
     assert not [p for p in home.rglob("*") if p.is_file() and str(lane_home) in p.read_text()]
     tracked = subprocess.run(
-        ["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True
+        ["git", "-C", str(repo), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        check=True,
     )
     assert tracked.stdout == "", "the lane wrote into the project a user session reads"
 
