@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "gates.inert_directives"
+new = '[]'
+why = "The tier's list of tool-read comments could not be extended."
+effect = "Extra regexes for comments a tool reads, so editing one is never inert; an empty list changes nothing."
+impact = "additive"

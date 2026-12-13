@@ -59,7 +59,7 @@ def refusal(repo: Path, cfg, st, it, wt: Path, *, unit_tests: bool, caller: str)
 
 def _judgement(repo: Path, cfg, st, it, wt: Path) -> str:
     defs = G.load_gates(repo, cfg)
-    s = G.status(st, cfg, it.id, defs, diff=lambda: changed_paths(repo, it))
+    s = G.status(st, cfg, it.id, defs, diff=lambda: changed_paths(repo, it), repo=repo)
     asked = [g for g in cfg.lanes.release_gates if g in s.pipeline and g not in s.not_applicable]
     for g in asked:
         rec = it.gates.get(g)

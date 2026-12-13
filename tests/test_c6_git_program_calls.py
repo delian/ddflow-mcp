@@ -18,6 +18,7 @@ FILES = (
     "ddflow/services/ci/ruff.py",
     "ddflow/services/premerge.py",
     "ddflow/services/docsonly.py",
+    "ddflow/services/pyinert.py",
     "ddflow/services/file_size.py",
     "ddflow/services/gates/stale_why.py",
     "ddflow/services/leases/recovery.py",
