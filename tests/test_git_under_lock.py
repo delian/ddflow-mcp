@@ -5,6 +5,7 @@ whether this thread held the lock."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import sys
@@ -52,9 +53,7 @@ def under_lock(monkeypatch):
 
 
 def _git(repo: Path, *argv: str) -> str:
-    p = subprocess.run(
-        ["git", "-C", str(repo), *argv], check=True, capture_output=True, text=True
-    )
+    p = subprocess.run(["git", "-C", str(repo), *argv], check=True, capture_output=True, text=True)
     return p.stdout.strip()
 
 
@@ -99,33 +98,30 @@ def test_an_event_commit_runs_no_git_under_the_lock(repo, under_lock, monkeypatc
     assert EC.uncommitted_shards(repo) == []
 
 
-def test_a_shard_rewritten_after_the_listing_is_listed_again(repo, monkeypatch):
-    """The listing is made outside the lock; a compaction in between moves events into a
-    file the listing never saw, so committing the rewritten shard alone would drop them."""
+def test_a_blob_whose_event_is_being_written_is_not_called_nobodys(repo, monkeypatch):
+    """Blobs are listed outside the lock, and one is written just before its event: the
+    commit waits for the writers to leave before it names a blob as nobody's."""
     monkeypatch.chdir(repo)
     _init(repo)
     _task(repo, "T1", "--globs", "src/a.py")
     log = EventLog(repo, A)
-    archive = log.shard.with_name("archived-000000.jsonl")
-    real = EC.uncommitted_shards
-    calls: list[int] = []
+    hexd = "a" * 64
+    blob = repo / EC.BLOBS / "aa" / f"{hexd}.json"
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    blob.write_text("{}\n")
+    holds: list[int] = []
 
-    def listing_then_compaction(root):
-        listed = real(root)
-        if not calls:
-            moved = log.shard.read_bytes()
-            archive.write_bytes(moved)
-            log.shard.unlink()
-            log.shard.write_bytes(b"")
-        calls.append(1)
-        return listed
+    @contextlib.contextmanager
+    def hold():
+        with log.transaction():
+            holds.append(1)
+            if len(holds) == 2:  # the writer finished between the listing and this hold
+                log.append("session.note", "s", {"text": f"sha256:{hexd}"})
+            yield
 
-    monkeypatch.setattr(EC, "uncommitted_shards", listing_then_compaction)
-    sha, note = EC.commit_shards(repo, "stop", hold=log.transaction)
+    sha, note = EC.commit_shards(repo, "stop", hold=hold)
     assert sha, note
-    assert len(calls) > 1
-    rel = archive.relative_to(repo).as_posix()
-    assert rel in _git(repo, "ls-tree", "-r", "--name-only", sha).splitlines()
+    assert "no event names" not in note
 
 
 @pytest.mark.parametrize("globs", ["", "src/a.py,src/missing.py"])
@@ -137,7 +133,8 @@ def test_filing_a_bug_runs_no_git_under_the_lock(repo, under_lock, monkeypatch, 
     got = bug_found(repo, summary="src/a.py is wrong", item="T1", id="B1", globs=globs, agent=A)
     assert got.exit == 0, got.data
     assert got.data["fix_task_filed"]
-    assert bool(got.data["glob_warnings"]) == bool(globs)
+    missing = [w for w in got.data["glob_warnings"] if "names no tracked file" in w]
+    assert bool(missing) == bool(globs)
     assert under_lock == []
 
 

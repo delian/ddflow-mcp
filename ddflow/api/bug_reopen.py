@@ -14,9 +14,11 @@ from pathlib import Path
 from ..core import ids as IDS
 from ..core import outcome as O
 from ..core.model import ABANDONED, DONE, fold
+from ..services.asked import Asked
 from ..services.completion import fixes_of
+from ..services.logview import log_view, view_state
 from ._base import _load
-from .knowledge.bugs import _file_fix_task
+from .knowledge.bugs import _file_fix_task, _fix_scope
 
 
 def _fix_task_after(st, cfg, bug) -> str:
@@ -101,6 +103,13 @@ def refile_reported(log, cfg, item: str, bugs: list[str]) -> dict[str, str]:
         return {}
 
     out: dict[str, str] = {}
+    asked: Asked = {}  # each fix task's files, worked out before the lock: that lists the tree
+    with log_view():
+        held = view_state(log)
+        for bid in bugs:
+            b = held.bugs.get(bid)
+            if b is not None and b.open and b.fix_task == item:
+                _fix_scope(log, cfg, held, asked, summary=b.summary, item=item, globs="", scope="")
     with log.transaction():
         st = fold(log.read_all(), strict=False)
         # `fold` builds a fresh State from the events (no cache), so this mark lives only
@@ -112,8 +121,9 @@ def refile_reported(log, cfg, item: str, bugs: list[str]) -> dict[str, str]:
             if b is None or not b.open or b.fix_task != item:
                 continue
             fix = _file_fix_task(
-                log, cfg, st, bid, title=b.title, summary=b.summary, item=item, globs=""
-            )
+                log, cfg, st, bid, title=b.title, summary=b.summary, item=item, globs="",
+                asked=asked,
+            )  # fmt: skip
             log.append("bug.found", bid, {"fix_task": fix["fix_task"]})
             out[bid] = fix["fix_task"]
     return out

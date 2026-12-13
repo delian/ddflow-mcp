@@ -11,6 +11,7 @@ from ...core import globspec as GS
 from ...core import ids as IDS
 from ...core import outcome as O
 from ...services import reprobundle as RB
+from ...services.asked import Asked
 from ...services.logview import transaction_state, used_now
 from .._base import _load
 from .bug_list import (  # noqa: F401
@@ -23,7 +24,9 @@ from .bug_list import (  # noqa: F401
 )
 from .bug_tags import found_tags
 from .bug_tasks import (  # noqa: F401 -- compatibility re-exports
+    _ask_fix_scope,
     _file_fix_task,
+    _fix_scope,
     _fix_task_id,
     _live,
     bug_file_tasks,
@@ -152,6 +155,13 @@ def bug_found(  # noqa: PLR0913 -- BACKLOG B179: a BugDraft record, as task_add'
     # What the reply then SAYS about the task -- claim it now, it is queued, ask -- is the
     # `[bugs].on_found` knob's business (B-bugs-fix-now), decided from `fix_task` here.
     fix: dict[str, Any] = {"fix_task": "", "filed": False}
+    asked: Asked = {}  # the fix task's files, worked out before the lock: that lists the tree
+    if cfg.bugs.file_task and not no_task:
+        held = st.bugs.get(bid)
+        _ask_fix_scope(
+            log, cfg, st, asked, bid, summary=summary, item=item, globs=globs,
+            scope=scope or (held.scope if held else "project"),
+        )  # fmt: skip
     with transaction_state(log) as st:
         RB.stored_later(repo, unstored, repro)
         # Decided from the log as it is NOW, under the lock: a task another process filed
@@ -181,7 +191,7 @@ def bug_found(  # noqa: PLR0913 -- BACKLOG B179: a BugDraft record, as task_add'
         if filing:
             fix = _file_fix_task(
                 log, cfg, st, bid, title=title, summary=summary, item=item, globs=globs,
-                scope=scope or (prior.scope if prior else "project"),
+                scope=scope or (prior.scope if prior else "project"), asked=asked,
             )  # fmt: skip
     # A re-report merges into the record and never reopens it (see `_h_bug_found`). Said
     # out loud, because otherwise a real recurrence filed under an id already closed

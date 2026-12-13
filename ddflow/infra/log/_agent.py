@@ -18,6 +18,8 @@ from .. import paths as P
 from .. import worktree as W
 
 _AGENT_ID_CACHE: dict[str, str] = {}
+#: `cwd|root` -> the tree name git gave; a claim made under the append lock must not ask again.
+_TREE_NAME_CACHE: dict[str, str] = {}
 
 
 def _toplevel(path: str) -> str:
@@ -77,15 +79,19 @@ def bare_agent_id(fallback_root: Path | str | None = None) -> str:
     derived id was before B190, and so the holder of any lease claimed before it."""
     host = H.short_host()
     root = str(fallback_root or "")
-    name = ""
-    here = _toplevel(os.getcwd())
-    # Only trust the cwd when it belongs to the SAME repository we are managing;
-    # otherwise `ddflow --repo /elsewhere` run from another checkout would take that
-    # checkout's identity, and the hook in /elsewhere would disagree with it.
-    if here and (not root or _common_dir(here) == _common_dir(root)):
-        name = Path(here).name
-    elif root:
-        name = Path(root).name
+    key = f"{os.getcwd()}|{root}"
+    name = _TREE_NAME_CACHE.get(key, "")
+    if not name:
+        here = _toplevel(os.getcwd())
+        # Only trust the cwd when it belongs to the SAME repository we are managing;
+        # otherwise `ddflow --repo /elsewhere` run from another checkout would take that
+        # checkout's identity, and the hook in /elsewhere would disagree with it.
+        if here and (not root or _common_dir(here) == _common_dir(root)):
+            name = Path(here).name
+        elif root:
+            name = Path(root).name
+        if here and name:  # a git that could not answer is asked again
+            _TREE_NAME_CACHE[key] = name
     if not name:
         try:
             name = getpass.getuser()
