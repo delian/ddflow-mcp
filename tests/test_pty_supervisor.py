@@ -47,7 +47,8 @@ def child(tmp_path: Path, body: str) -> list[str]:
     return [sys.executable, "-u", str(script)]
 
 
-def until(pred, what: str, timeout: float = 20.0):
+# liveness only: a stop took 17 s at load 120
+def until(pred, what: str, timeout: float = 60.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         got = pred()
@@ -112,8 +113,8 @@ def reap(request, tmp_path):
                 os.kill(pid, signal.SIGTERM)
             except OSError:
                 continue
-            until(lambda p=pid: not alive(p), "supervisor to end", 15)
-    assert not removed, f"reap ran after {removed} was removed: a supervisor there was not stopped"
+            until(lambda p=pid: not alive(p), "supervisor to end")
+    assert not removed, f"reap ran after {removed} was removed: supervisor not stopped"
 
 
 @pytest.fixture

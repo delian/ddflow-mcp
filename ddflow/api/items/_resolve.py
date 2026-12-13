@@ -13,6 +13,7 @@ from ...core import outcome as O
 from ...core.records import ADD_RELATIONS, record_pools
 from ...services import items as IT
 from ...services import leases as L
+from ...services.logview import transaction_state
 
 
 def _contestants(records: list[dict[str, Any]], keep: str, who: str) -> list[dict[str, Any]]:
@@ -219,7 +220,7 @@ def resolve(repo: Path, item: str, *, keep: str, refile_as: str = "", agent: str
     """
 
     log, cfg, _st = _items._load(repo, agent)
-    with log.transaction():
+    with transaction_state(log):
         st = L._fold(log)
         it = st.items.get(item)
         if it is None or it.removed:
