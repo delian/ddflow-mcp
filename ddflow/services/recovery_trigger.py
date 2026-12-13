@@ -137,9 +137,9 @@ def run_pass(
                 report["stopped"] = "time budget spent (recover.trigger_budget_s)"
                 break
             status: dict[str, Any] = {}
-            row = SR.apply(
-                repo, log, log.agent_id, [action], cfg=cfg, status=status, clock=clock
-            )[0]
+            row = SR.apply(repo, log, log.agent_id, [action], cfg=cfg, status=status, clock=clock)[
+                0
+            ]
             report["applied"].append(row)
             done += bool(row["applied"])  # a step that did nothing does not use up the cap
             if status["paused"]:

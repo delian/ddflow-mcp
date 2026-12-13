@@ -45,9 +45,7 @@ def _init(repo: Path, **recover) -> EventLog:
 
 
 def _dead_job(log: EventLog, jid: str = "J1") -> None:
-    log.append(
-        "job.started", jid, {"item": "T1", "pid": _dead_pid(), "host": J.host(), "log": ""}
-    )
+    log.append("job.started", jid, {"item": "T1", "pid": _dead_pid(), "host": J.host(), "log": ""})
 
 
 def _ends(log: EventLog) -> list[str]:
