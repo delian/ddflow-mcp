@@ -92,8 +92,11 @@ SOURCE = "forbidden-command"
 ENV_ALLOW = "DDFLOW_HOOKS_ALLOW"
 PRIMARY = "@primary"
 
-#: The builtins that move the shell.
+#: The builtins that move the shell, and the most directories one line is followed through.
 _MOVES = frozenset({"cd", "pushd"})
+_MAX_PLACES = 64
+#: A line that moves through more is read as standing here, where every relative path is held.
+_ANYWHERE = "/.ddflow/events"
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", ";;"})
 
@@ -497,21 +500,22 @@ def _data_refusal(
     )
 
 
-def _moved(words: list[str], start: str, places: tuple[str, ...]) -> tuple[str, ...]:
+def _moved(words: list[str], places: tuple[str, ...]) -> tuple[str, ...]:
     """`places`, the directories the shell may stand in, after `words`. A `cd` or `pushd` adds
-    its target read from the hook's directory, from the last one added and from the last one
-    inside `.ddflow`; none is ever dropped, so control flow and subshells need no reading. Three
-    at most for each target: the list grows with the line, not with its combinations."""
+    its target read from every one of them; none is ever dropped, so control flow and subshells
+    need no reading. Past `_MAX_PLACES` the line is read as `_ANYWHERE`: held, never forgotten."""
     head = _head(words)
     if not head or head[0] not in _MOVES or (head[0] == "pushd" and "-n" in head[1:]):
         return places
+    options = ("-", "+") if head[0] == "pushd" else ("-",)
     end = head.index("--") if "--" in head else len(head)
-    targets = [w for w in head[1:end] if not w.startswith(("-", "+"))] + head[end + 1 :]
-    for target in targets:
-        inside = next((p for p in reversed(places) if ".ddflow" in p.split("/")), start)
-        read = (posixpath.join(base, target) for base in (start, inside, places[-1]))
-        added = [posixpath.normpath(p) for p in read]
-        places = (*(p for p in places if p not in added), *dict.fromkeys(added))
+    for target in [w for w in head[1:end] if not w.startswith(options)] + head[end + 1 :]:
+        if len(places) > _MAX_PLACES:
+            return places
+        read = (posixpath.normpath(posixpath.join(p, target)) for p in places)
+        places = tuple(dict.fromkeys((*places, *read)))
+        if len(places) > _MAX_PLACES:
+            places = (*places[:_MAX_PLACES], _ANYWHERE)
     return places
 
 
@@ -550,10 +554,9 @@ def check(
     if everything:
         return None
     cmds = _commands(command)
-    start = str(cwd or Path.cwd())
-    places: tuple[str, ...] = (start,)
+    places: tuple[str, ...] = (str(cwd or Path.cwd()),)
     for words in cmds:
-        places = _moved(words, start, places)
+        places = _moved(words, places)
         if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):
             continue
         if r := _listed_refusal(words, entries, lifted, lambda: is_primary_here(cmds, cwd)):

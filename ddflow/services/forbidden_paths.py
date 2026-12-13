@@ -188,6 +188,11 @@ def _resolved(word: str, cwd: str) -> str:
     return full if PROTECTED in parts and not _in_a_worktree(parts) else word
 
 
+def _takes_a_value(flag: str) -> bool:
+    """Whether `truncate`/`shred` read the word after `flag` as its number (`-n`, `-un`)."""
+    return flag in _SIZE_FLAGS or (flag[:1] == "-" and flag[1:2] != "-" and flag[-1] in "sn")
+
+
 def _first_operand(head: list[str]) -> int:
     """The index of the first word that may be a path: after `git`'s subcommand, else 1."""
     if head[0].rsplit("/", 1)[-1] != "git":
@@ -206,7 +211,7 @@ def _anchored(head: list[str], cwd: str) -> list[str]:
         if i < first
         or w.startswith(("/", "~"))
         or reaches(w)
-        or (i <= end and (w.startswith("-") or (sized and head[i - 1] in _SIZE_FLAGS)))
+        or (i <= end and (w.startswith("-") or (sized and _takes_a_value(head[i - 1]))))
         else _resolved(w, cwd)
         for i, w in enumerate(head)
     ]

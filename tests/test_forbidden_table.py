@@ -205,6 +205,9 @@ def _path_refused(cmd: str, cwd: str = REPO) -> bool:
         "cd .ddflow && git clean -fdx .",
         "cd '.ddflow/a~1' && rm -rf ../events",
         "cd .ddflow && mv events /tmp/x",
+        "cd a || cd b; cd .ddflow; rm -rf events",
+        "cd .ddflow && cd +tmp && rm -rf ../events",
+        "cd .ddflow/local/lane; (cd /srv/repo/.ddflow/local); cd ../../events; rm -f shard.jsonl",
         "cd .ddflow && rm events -rf",
         "cd -- -x/../.ddflow && rm -rf events",
         "cd .ddflow && shred -- -n events/shard.jsonl",
@@ -228,6 +231,7 @@ def test_b9eba9b5c33_a_relative_removal_after_a_move_into_ddflow_is_refused(cmd)
         "cd .ddflow && rm -rf local/tmp/x",
         "mv a b; cd .ddflow/local/tmp/x",
         "pushd -n .ddflow; rm -rf events",
+        "cd .ddflow/local && shred -un 3 /tmp/log",
     ],
 )
 def test_b9eba9b5c33_what_is_not_the_log_stays_allowed(cmd):
