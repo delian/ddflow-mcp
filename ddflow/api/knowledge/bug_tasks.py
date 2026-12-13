@@ -187,6 +187,20 @@ def _ask_fix_scope(
         _fix_scope(log, cfg, st, asked, summary=summary, item=item, globs=globs, scope=scope)
 
 
+def _ask_found_scope(
+    log, cfg, st, bug_id: str, *, no_task: bool, summary: str, item: str, globs: str, scope: str
+) -> Asked:
+    """`bug found`'s fix task scope, asked before the lock; nothing when it files no task."""
+    asked: Asked = {}
+    if cfg.bugs.file_task and not no_task:
+        held = st.bugs.get(bug_id)
+        scope = scope or (held.scope if held else "project")
+        _ask_fix_scope(
+            log, cfg, st, asked, bug_id, summary=summary, item=item, globs=globs, scope=scope
+        )
+    return asked
+
+
 def _file_fix_task(
     log,
     cfg,
