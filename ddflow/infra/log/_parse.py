@@ -386,7 +386,7 @@ def _parse_event(line: str) -> Event | None:
     an exception: a torn fragment can be any prefix of a line, including `123`."""
     try:
         return Event.from_json(line)
-    except (ValueError, KeyError, TypeError, AttributeError):
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
 
 

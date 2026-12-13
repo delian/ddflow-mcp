@@ -583,3 +583,20 @@ def test_launch_allowance_tracks_one_charge_per_work_generation(cfg, transition,
         events.extend([event(transition, 5), event("lease.acquired", 6)])
 
     assert remaining_launches(events, cfg, now=10) == 0
+
+
+def test_deeply_nested_audit_record_returns_bounded_unavailable(repo):
+    from conftest import run_cli
+
+    from ddflow.api import dispatch as api
+
+    run_cli(repo, "init")
+    log = EventLog(repo, "controller")
+    log.append("dispatch.paused", "dispatch", {"paused": False, "controller": "controller"})
+    with log.shard.open("a", encoding="utf-8") as shard:
+        shard.write('{"a":' + "[" * 10000 + "]" * 10000 + "}\n")
+
+    result = api.dispatch(repo, agent="controller", mode="tick", briefs=False)
+    assert result.exit == 2
+    assert result.data["state"] == "blocked"
+    assert result.data["next_check_s"] > 0
