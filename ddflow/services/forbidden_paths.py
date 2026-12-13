@@ -31,8 +31,14 @@ LIFT = "ddflow-dir"
 _DESTROYERS = frozenset({"mv", "unlink", "shred", "truncate"})
 #: A long `rm` flag is the short flag of the same letter.
 _RM_LONG = {"--recursive": "r", "--force": "f"}
-#: The flags of `truncate` and `shred` whose next word is a number, not a path.
-_SIZE_FLAGS = frozenset({"-s", "--size", "-n", "--iterations"})
+#: Per command, the letters and long names of the options whose next word is a value (a number,
+#: a suffix, a pattern), not a path.
+_VALUE_FLAGS = {
+    "truncate": ("sr", {"--size", "--reference"}),
+    "shred": ("ns", {"--iterations", "--size", "--random-source"}),
+    "mv": ("S", {"--suffix"}),
+    "git": ("e", {"--exclude"}),
+}
 #: The log's own directory: a single shard removed from it is lost history too.
 _EVENTS = "events"
 _INSTEAD = (
@@ -188,9 +194,14 @@ def _resolved(word: str, cwd: str) -> str:
     return full if PROTECTED in parts and not _in_a_worktree(parts) else word
 
 
-def _takes_a_value(flag: str) -> bool:
-    """Whether `truncate`/`shred` read the word after `flag` as its number (`-n`, `-un`)."""
-    return flag in _SIZE_FLAGS or (flag[:1] == "-" and flag[1:2] != "-" and flag[-1] in "sn")
+def _takes_a_value(name: str, flag: str) -> bool:
+    """Whether the command `name` reads the word after `flag` as its value (`-n`, `-un`). A
+    value written in the same word (`-ebuild`, `--suffix=.bak`) takes nothing further."""
+    letters, long_names = _VALUE_FLAGS.get(name, ("", set()))
+    if flag.startswith("--"):
+        return flag in long_names
+    cluster = flag[1:] if flag.startswith("-") else ""
+    return bool(cluster) and cluster[-1] in letters and not set(cluster[:-1]) & set(letters)
 
 
 def _first_operand(head: list[str]) -> int:
@@ -204,14 +215,14 @@ def _anchored(head: list[str], cwd: str) -> list[str]:
     """`head` with each relative path operand that lands inside `.ddflow` from `cwd` spelt in
     full (B9eba9b5c33). A word that names `.ddflow` itself is judged as written."""
     first = _first_operand(head)
-    sized = head[0].rsplit("/", 1)[-1] in {"truncate", "shred"}
+    name = head[0].rsplit("/", 1)[-1]
     end = head.index("--") if "--" in head else len(head)  # after it, every word is an operand
     return [
         w
         if i < first
         or w.startswith(("/", "~"))
         or reaches(w)
-        or (i <= end and (w.startswith("-") or (sized and _takes_a_value(head[i - 1]))))
+        or (i <= end and (w.startswith("-") or _takes_a_value(name, head[i - 1])))
         else _resolved(w, cwd)
         for i, w in enumerate(head)
     ]

@@ -264,3 +264,33 @@ def test_b9eba9b5c33_a_configured_cd_entry_still_refuses():
     cfg = Config()
     cfg.hooks.forbidden_commands = ["cd /primary"]
     assert FB.check("cd /primary", cfg, env={}, cwd=REPO) is not None
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        f"eval 'cd {P}'; rm -rf events",
+        f"sh -c 'cd {P}'; rm -rf events",
+        f"echo $(cd {P}); rm -rf events",
+    ],
+)
+def test_b9eba9b5c33_a_move_inside_a_derived_command_is_read_before_the_line(cmd):
+    assert _path_refused(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "cd .ddflow/local && mv -S .bak /tmp/a /tmp/b",
+        "cd .ddflow/local && mv --suffix .bak /tmp/a /tmp/b",
+        "cd .ddflow/local && shred --random-source seed /tmp/log",
+        "cd .ddflow/local && truncate -r ref /tmp/log",
+        "cd .ddflow && git clean -fd -e build /tmp/x",
+    ],
+)
+def test_b9eba9b5c33_an_option_value_is_not_a_path(cmd):
+    assert _from(cmd) is None
+
+
+def test_b9eba9b5c33_an_attached_option_value_does_not_hide_the_next_path():
+    assert _path_refused(f"cd {P}/local && git clean -fd -ebuildcache ../events")

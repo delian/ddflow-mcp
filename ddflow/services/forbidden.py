@@ -555,8 +555,11 @@ def check(
         return None
     cmds = _commands(command)
     places: tuple[str, ...] = (str(cwd or Path.cwd()),)
-    for words in cmds:
+    nested = len(cmds) > len(_split(command))  # a derived command's place in the line is unknown
+    for words in cmds if nested else ():
         places = _moved(words, places)
+    for words in cmds:
+        places = places if nested else _moved(words, places)
         if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):
             continue
         if r := _listed_refusal(words, entries, lifted, lambda: is_primary_here(cmds, cwd)):
