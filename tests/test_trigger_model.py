@@ -454,8 +454,8 @@ def test_a_log_this_ddflow_cannot_read_is_refused_not_half_evaluated(proj):
     log = EventLog(proj, "t")
     log.append("cadence.ran", "x", {})
     for shard in (proj / ".ddflow" / "events").rglob("*.jsonl"):
-        shard.write_text(shard.read_text().replace('"cadence.ran"', '"from.the.future"'))
-    assert any(e.kind == "from.the.future" for e in log.read_all())
+        shard.write_text(shard.read_text().replace('"cadence.ran"', '"cadence.from_the_future"'))
+    assert any(e.kind == "cadence.from_the_future" for e in log.read_all())
     out = A.trigger_evaluate(proj)
     assert out.exit == FAIL and "cannot read" in out.reason
 
