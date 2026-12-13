@@ -35,7 +35,10 @@ def launchers() -> list[dict]:
             "env": {"PYTHONPATH": str(launch_parent())},
         }
     # every candidate ends in the subcommand: the plugin appends `<event> --harness <id>`
-    return [{**c, "argv": [*c["argv"], "hooks", "run"]} for c in (first, {"argv": ["ddflow"], "env": bare})]
+    return [
+        {**c, "argv": [*c["argv"], "hooks", "run"]}
+        for c in (first, {"argv": ["ddflow"], "env": bare})
+    ]
 
 
 def consent_data(h: Harness, cfg) -> str:
