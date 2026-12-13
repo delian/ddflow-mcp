@@ -265,6 +265,7 @@ def test_another_host_forgets_the_old_process(log, clock):
     b = CT.bind(moved, clone="c1", harness="alpha", lane="a-lane")
     got = CT.beat(log, b, every_s=600, via="hook", clock=clock)
     assert (got.host, got.pid, got.start, got.pidns) == ("box-2", 0, "", "")
+    assert got.boot_id == ""  # nor is the old machine's boot the new one's
 
 
 def test_a_declared_sessions_launcher_pid_erases_nothing(log, clock):

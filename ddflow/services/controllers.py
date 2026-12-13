@@ -142,7 +142,7 @@ def _process(d: dict[str, Any], c: Controller) -> dict[str, Any]:
     elsewhere = _moved(c, boot, host)
     other = elsewhere or _other_process(c, pidns, pid)
     return {
-        "boot_id": boot or c.boot_id,
+        "boot_id": boot or ("" if elsewhere else c.boot_id),
         "pidns": pidns or ("" if elsewhere else c.pidns),
         "host": host or c.host,
         "pid": pid or (0 if other else c.pid),
