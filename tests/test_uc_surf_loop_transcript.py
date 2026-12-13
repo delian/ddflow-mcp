@@ -209,10 +209,19 @@ def normalise(text: str, repo: Path) -> str:
     )
     # How long a waiter has waited, before the plain seconds rule takes the "30s" out of "1m 30s".
     text = re.sub(r"\b\d+[ms]( \d+s)? so far", "<n> so far", text)
+    # The brief's whole-minute age of a waiter: a slow run is minutes old, the pin says 0m.
+    text = re.sub(r"has waited \d+m for the files", "has waited 0m for the files", text)
     text = re.sub(r"(after |)\b\d+(\.\d+)?s\b", r"\1<n>s", text)
     # Every abbreviated or full commit id: a hash of digits only is one as well, so no
     # run in ten fails on a hash that happens to have no letter in it.
     return re.sub(r"\b[0-9a-f]{7,40}\b", "<hex>", text)
+
+
+def test_bloop_transcript_waited_age_is_normalised(tmp_path):
+    """A slow run briefs "has waited 4m" where the pin, recorded on a fast one, says 0m."""
+    line = "- other has waited {} for the files T1 holds (for T1)"
+    for age in ("0m", "1m", "14m"):
+        assert normalise(line.format(age), tmp_path) == line.format("0m")
 
 
 def _worktree(repo: Path, item: str) -> Path:
