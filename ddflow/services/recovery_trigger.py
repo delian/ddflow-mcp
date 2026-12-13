@@ -11,14 +11,18 @@ The caller never waits for it. ``run_pass`` runs in that process: one pass at a 
 non-blocking flock of its own), at most ``[recover].trigger_max_actions`` applied actions and
 ``trigger_budget_s`` seconds, each action through `services.recovery.apply`, so the kill
 switch, `[recover].auto`, the circuit breaker and the recovery flock hold here too.
+
+Ports and adapters: this is a service and adds no port. It reuses `adapters.clock` for time,
+`infra.fsio` for the flocks and the stamp, and the services `jobs` (the detached launcher,
+which owns the process, and the job probes), `gates.running`, `mergequeue` and `recovery`.
+It reads no environment and runs no git.
 """
 
 from __future__ import annotations
 
-import contextlib
 import json
 import math
-import os
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -27,11 +31,11 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..adapters.clock import Clock
 from ..config import Config
 from ..core import recovery_plan as RP
+from ..core import schedule_fire as SF
 from ..core.measuring import is_measuring
 from ..core.model import State, fold
 from ..core.plain import plain
 from ..infra import fsio
-from ..infra import proc as PROC
 from . import identity as ID
 from . import jobs as JOBS
 from . import mergequeue as MQ
@@ -45,9 +49,10 @@ EFFECTS = ("job_end", "record_unavailable", "requeue")
 #: act on what the first has already settled. `SR.apply` takes the recovery flock inside it.
 LOCK = "recovery.trigger.lock"
 STAMP = "recovery-trigger.last"
-#: One JSON line per pass, and whatever the detached process wrote to its stderr.
+#: Held only to test the interval and write ``STAMP``: two starts cannot both find it due.
+CLAIM = "recovery-trigger.claim.lock"
+#: The last pass: its one JSON line, and whatever the detached process wrote to its stderr.
 LOG = "recovery-trigger.log"
-_LOG_MAX_BYTES = 1 << 20  # cap: started afresh once past a megabyte, never grows without end
 
 
 def off_reason(repo: Path, cfg: Config) -> str:
@@ -75,11 +80,14 @@ def pending(repo: Path, st: State) -> bool:
 
 
 def plan(repo: Path, cfg: Config, st: State, *, clock: Clock | None = None) -> list[RP.Action]:
-    """The SAFE_AUTO actions of ``EFFECTS``, triaged without a lease sweep."""
+    """The SAFE_AUTO actions of ``EFFECTS``, triaged without a lease sweep. A running queue
+    entry is left out while an integrator holds it: that one is being worked on."""
     facts = RP.Facts(
         dead=tuple(plain(m) for m in RUN.dead_runs(repo)),
         jobs=tuple(SR.job_rows(st, JOBS)),
-        queue=tuple(e.item for e in MQ.entries(repo) if e.state == MQ.RUNNING),
+        queue=()
+        if MQ.holder(repo)
+        else tuple(e.item for e in MQ.entries(repo) if e.state == MQ.RUNNING),
     )
     limits = RP.Limits(max_attempts=cfg.recover.max_attempts)
     actions = RP.triage(facts, (clock or CLOCK).wall(), limits, allow_abandon=False)
@@ -90,18 +98,9 @@ def plan(repo: Path, cfg: Config, st: State, *, clock: Clock | None = None) -> l
     ]
 
 
-@contextlib.contextmanager
 def trigger_lock(repo: Path):
-    """Hold the automatic pass's flock, or yield False because another pass holds it."""
-    d = SR.local_dir(repo)
-    d.mkdir(parents=True, exist_ok=True)
-    with contextlib.ExitStack() as stack:
-        try:
-            stack.enter_context(fsio.file_lock(d / LOCK, 0))
-        except fsio.LockTimeout:
-            yield False
-            return
-        yield True
+    """The automatic pass's own flock (`SR.pass_lock`)."""
+    return SR.pass_lock(repo, LOCK)
 
 
 def run_pass(
@@ -151,82 +150,61 @@ def run_pass(
 
 def _due(repo: Path, cfg: Config, now: float) -> bool:
     try:
-        last = float((SR.local_dir(repo) / STAMP).read_text().strip())
+        last = float((SR.local_dir(repo) / STAMP).read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         return True  # no stamp, or a torn one
     return not math.isfinite(last) or now - last >= cfg.recover.trigger_interval_s
 
 
 def spawn(repo: Path, agent: str) -> bool:
-    """Start the pass in a process and session of its own, running THIS code, output to
-    ``LOG``. Returns at once."""
-    local = SR.local_dir(repo)
-    local.mkdir(parents=True, exist_ok=True)
-    out = local / LOG
-    root = str(Path(__file__).resolve().parents[2])
-    env = {
-        **os.environ,
-        "PYTHONPATH": os.pathsep.join(filter(None, [root, os.environ.get("PYTHONPATH", "")])),
-    }
-    mode = "w" if out.exists() and out.stat().st_size > _LOG_MAX_BYTES else "a"
-    with open(out, mode, encoding="utf-8") as fh:  # the child holds its own copy
-        # -P: without it `-c` puts the working directory, a checkout with a `ddflow/` of its
-        # own, ahead of PYTHONPATH.
-        PROC.popen(
-            [
-                sys.executable,
-                "-P",
-                "-c",
-                "from ddflow.services.recovery_trigger import main; main()",
-                str(repo),
-                agent,
-            ],
-            stdout=fh,
-            stderr=fh,
-            env=env,
-            cwd=str(repo),
-            start_new_session=True,
-        )
+    """Start the pass detached through the job launcher, running THIS code, its output in
+    ``LOG`` (the last pass). Returns at once."""
+    root = shlex.quote(str(Path(__file__).resolve().parents[2]))
+    # -P: without it `-c` puts the working directory, a checkout with a `ddflow/` of its own,
+    # ahead of PYTHONPATH.
+    code = "from ddflow.services.recovery_trigger import main; main()"
+    command = (
+        f'PYTHONPATH={root}"${{PYTHONPATH:+:$PYTHONPATH}}" '
+        f"{shlex.join([sys.executable, '-P', '-c', code, str(repo), agent])}"
+    )
+    JOBS.launch(command, Path(repo), SR.local_dir(repo) / LOG)
     return True
 
 
 def start(
     repo: Path,
     *,
+    st: State,
+    cfg: Config,
     agent: str = "",
-    cfg: Config | None = None,
-    st: State | None = None,
     dry_run: bool = False,
     clock: Clock | None = None,
 ) -> bool:
     """Start a detached pass if something is owed and one is due. True when it was started.
-    Never raises and never waits: a session start must not fail or slow on housekeeping."""
+    ``st`` is the caller's fold: nothing is read from the event log here. Never raises and
+    never waits for the pass: a session start must not fail or slow on housekeeping."""
     try:
         if dry_run or is_measuring() or not (Path(repo) / ".ddflow").is_dir():
             return False
-        cfg = cfg or Config.load(repo)
         if off_reason(repo, cfg):
             return False
         now = (clock or CLOCK).wall()
-        if not _due(repo, cfg, now):
+        if not _due(repo, cfg, now) or not pending(repo, st):
             return False
-        if st is None:
-            log, _who = ID.open_log(repo, cfg, agent)
-            st = fold(log.read_all(), strict=False)
-        if not pending(repo, st):
-            return False
-        # The ATTEMPT is stamped: a spawn that fails is not retried on every call.
-        stamp = SR.local_dir(repo) / STAMP
-        stamp.parent.mkdir(parents=True, exist_ok=True)
-        fsio.replace_text(stamp, f"{now}\n", fsync=False)
+        with SR.pass_lock(repo, CLAIM) as held:
+            if not held or not _due(repo, cfg, now):
+                return False
+            # The ATTEMPT is stamped: a spawn that fails is not retried on every call.
+            fsio.replace_text(SR.local_dir(repo) / STAMP, f"{now}\n", fsync=False)
         return spawn(repo, agent)
-    except Exception as exc:  # reported, never raised into the caller
-        print(f"ddflow: automatic recovery not started ({exc})", file=sys.stderr)
+    except SF.NONFATAL as exc:  # reported, never raised into the caller
+        SF.raise_if_fatal(exc)
+        sys.stderr.write(f"ddflow: automatic recovery not started ({exc})\n")
         return False
 
 
 def main(argv: list[str] | None = None) -> None:
-    """The detached process: ``<repo> <agent>``; one JSON line per pass on stdout."""
-    repo, agent = (argv or sys.argv[1:])[:2]
+    """The detached process: ``<repo> <agent>``; one JSON line on stdout."""
+    repo, agent = (sys.argv[1:] if argv is None else argv)[:2]
     report = run_pass(Path(repo), agent=agent)
-    print(json.dumps({"at": CLOCK.wall(), **report}), flush=True)
+    sys.stdout.write(json.dumps({"at": CLOCK.wall(), **report}) + "\n")

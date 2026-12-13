@@ -16,6 +16,7 @@ import pytest
 from conftest import run_cli
 
 from ddflow.api import lifecycle as LC
+from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import jobs as J
@@ -45,7 +46,16 @@ def _init(repo: Path, **recover) -> EventLog:
 
 
 def _dead_job(log: EventLog, jid: str = "J1") -> None:
-    log.append("job.started", jid, {"item": "T1", "pid": _dead_pid(), "host": J.host(), "log": ""})
+    log.append(
+        "job.started",
+        jid,
+        {"item": "T1", "pid": _dead_pid(), "host": J.host(), "log": "", "proc_start": "0"},
+    )
+
+
+def _start(repo: Path) -> bool:
+    st = fold(EventLog(repo, "seed").read_all(), strict=False)
+    return RTR.start(repo, st=st, cfg=Config.load(repo), agent="a")
 
 
 def _ends(log: EventLog) -> list[str]:
@@ -97,7 +107,7 @@ def test_start_returns_without_waiting_for_the_pass(repo):
     # that waited for the pass would never return.
     with log.transaction():
         began = time.monotonic()
-        assert RTR.start(repo, agent="a") is True
+        assert _start(repo) is True
         assert time.monotonic() - began < 10.0
         assert _ends(log) == []
     assert _wait(lambda: _ends(log) == ["J1"])
@@ -106,7 +116,7 @@ def test_start_returns_without_waiting_for_the_pass(repo):
 def test_nothing_owed_starts_no_process(repo, monkeypatch):
     _init(repo)
     monkeypatch.setattr(RTR, "spawn", lambda *a, **k: pytest.fail("spawned for nothing"))
-    assert RTR.start(repo, agent="a") is False
+    assert _start(repo) is False
 
 
 def test_starts_are_throttled(repo, monkeypatch):
@@ -114,8 +124,8 @@ def test_starts_are_throttled(repo, monkeypatch):
     _dead_job(log)
     started = []
     monkeypatch.setattr(RTR, "spawn", lambda *a, **k: started.append(a) or True)
-    assert RTR.start(repo, agent="a") is True
-    assert RTR.start(repo, agent="a") is False
+    assert _start(repo) is True
+    assert _start(repo) is False
     assert len(started) == 1
 
 
@@ -148,7 +158,7 @@ def test_config_switches_apply_nothing(repo, monkeypatch, recover):
     log = _init(repo, **recover)
     _dead_job(log)
     monkeypatch.setattr(RTR, "spawn", lambda *a, **k: pytest.fail("spawned"))
-    assert RTR.start(repo, agent="a") is False
+    assert _start(repo) is False
     assert RTR.run_pass(repo, agent="a")["applied"] == []
     assert _ends(log) == []
 
@@ -159,7 +169,7 @@ def test_the_kill_switch_file_applies_nothing(repo, monkeypatch):
     SR.kill_switch_path(repo).parent.mkdir(parents=True, exist_ok=True)
     SR.kill_switch_path(repo).write_text("")
     monkeypatch.setattr(RTR, "spawn", lambda *a, **k: pytest.fail("spawned"))
-    assert RTR.start(repo, agent="a") is False
+    assert _start(repo) is False
     report = RTR.run_pass(repo, agent="a")
     assert report["applied"] == [] and "recovery.stop" in report["stopped"]
     assert _ends(log) == []
@@ -219,3 +229,13 @@ def test_no_lease_is_measured_or_changed(repo, monkeypatch):
     assert item.lease is not None and item.lease.holder == "gone"
     assert Path(claimed.data["worktree"]).is_dir()
     assert _ends(log) == ["J1"]
+
+
+def test_an_entry_a_live_integrator_holds_is_not_planned(repo):
+    _init(repo)
+    entry, _added = MQ.add(repo, "T1", agent="a", keep_history=5)
+    entry.state = MQ.RUNNING
+    MQ.save(repo, entry)
+    with MQ.integrator(repo, agent="peer") as held:
+        assert held
+        assert RTR.run_pass(repo, agent="a")["planned"] == []

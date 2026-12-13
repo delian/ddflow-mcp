@@ -402,7 +402,7 @@ def brief(
     _schedule_tick(repo, via="brief", agent=agent, loaded=(log, cfg, loaded), dry_run=dry_run)
     _sweep_finished(repo, cfg, log, st, (called_from, shell_cwd), dry_run=dry_run)
     # Session start reaches this too: the safe recovery pass, detached, never waited for.
-    RTR.start(repo, agent=log.agent_id, cfg=cfg, st=loaded, dry_run=dry_run)
+    RTR.start(repo, st=loaded, cfg=cfg, agent=log.agent_id, dry_run=dry_run)
     if unknown := _unknown_phase(st, phase):  # as `next` refuses it (Bc2acd426f4)
         return O.failed("brief", unknown, phase=phase, text="")
     inbox_text = IB.brief_block(repo, cfg, log.agent_id, dry_run=dry_run)

@@ -160,7 +160,7 @@ A session start and `brief` settle what a dead process left unrecorded: a finish
 ended, a gate run killed before it recorded (`unavailable`, never a pass) and a merge-queue entry
 whose integrator is gone (requeued). Nothing else: no lease, worktree or branch is touched. The
 pass runs in a background process, so the start does not wait for it, one at a time, and writes a
-line per pass to `.ddflow/local/recovery-trigger.log`. It does nothing while `recover.enabled` is
+line to `.ddflow/local/recovery-trigger.log` (the last pass). It does nothing while `recover.enabled` is
 false, `recover.auto` is `propose`, `.ddflow/local/recovery.stop` exists or the circuit breaker is
 open. `recover.trigger_max_actions` (0 turns it off), `recover.trigger_interval_s` and
 `recover.trigger_budget_s` bound it.

@@ -143,13 +143,13 @@ def constrain_actions(actions, cfg, repo):
 
 
 @contextlib.contextmanager
-def pass_lock(repo: Path):
-    """Hold the recovery flock or yield False (another pass holds it)."""
+def pass_lock(repo: Path, name: str = LOCK):
+    """Hold the recovery flock (or the pass flock ``name``), or yield False: it is held."""
     d = local_dir(repo)
     d.mkdir(parents=True, exist_ok=True)
     with contextlib.ExitStack() as stack:
         try:
-            stack.enter_context(fsio.file_lock(d / LOCK, 0))
+            stack.enter_context(fsio.file_lock(d / name, 0))
         except fsio.LockTimeout:
             yield False
             return
