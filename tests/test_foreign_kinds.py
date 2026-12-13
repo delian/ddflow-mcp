@@ -87,17 +87,17 @@ def test_a_new_verb_of_a_known_family_is_still_refused():
         M.fold([_ev(KNOWN_FAMILY, data={"v": 7})], strict=True)
 
 
-@pytest.mark.parametrize("kind", [5, None, ["a"]])
-def test_a_kind_that_is_not_text_is_refused_as_damage_not_a_crash(kind):
-    """A damaged line: the strict readers catch ValueError, nothing else."""
-    with pytest.raises((ValueError, TypeError)) as caught:
-        M.fold([_ev(kind)], strict=True)
-    assert caught.type is not AttributeError
+@pytest.mark.parametrize("kind", [5, None, ["a"], {"a": 1}])
+def test_a_line_whose_kind_is_not_text_is_an_unreadable_line(proj, kind):
+    """Damage, not a foreign family: the log counts it and the readers refuse, no crash."""
+    _write(proj, _ev(kind, 50))
+    log = EventLog(proj, "t")
 
-
-def test_a_damaged_kind_leaves_the_schedule_tick_without_a_state(proj):
-    _write(proj, _ev(5, 50))
-    assert ST.read_state(EventLog(proj, "t")) is None
+    assert [e.kind for e in log.read_all()] == ["cadence.ran"]
+    assert log.skipped_lines == 1
+    assert ST.read_state(log) is None
+    out = A.trigger_evaluate(proj)
+    assert "unparseable" in out.reason, out
 
 
 def test_a_newer_payload_of_a_known_kind_is_still_refused():
