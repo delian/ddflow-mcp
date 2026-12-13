@@ -9,7 +9,6 @@ lane outlives the process that launched it, a stale owner is fenced, and everyth
 
 from __future__ import annotations
 
-import json
 import os
 import signal
 import stat
@@ -20,6 +19,7 @@ import time
 from pathlib import Path
 
 import pytest
+from pty_support import WAIT_FOR_GO, frames
 
 from ddflow.adapters import pty as PT
 from ddflow.config import Config
@@ -58,17 +58,6 @@ def until(pred, what: str, timeout: float = 60.0):
     raise AssertionError(f"timed out waiting for {what}")
 
 
-def frames(work: Path) -> list[dict]:
-    """The frames written so far. A last line with no newline is still being written: the next
-    read has it. A rotation may move the file away between two looks."""
-    try:
-        text = (work / IO.FILE).read_text()
-    except FileNotFoundError:
-        return []
-    lines = text.split("\n")[:-1]
-    return [json.loads(x) for x in lines if x.strip()]
-
-
 def text_out(work: Path) -> str:
     return "".join(f["data"] + "\n" for f in frames(work) if f["dir"] == "out")
 
@@ -78,17 +67,6 @@ def started(repo, cfg, tmp_path, body, lane="lane-a", **kw):
     assert got.ok, got.reason
     assert got.work is not None
     return got.work
-
-
-def test_frames_leaves_the_line_still_being_written_to_the_next_read(tmp_path):
-    """The supervisor appends while a test reads: a torn last line is not a frame yet
-    (B20580b2b59). A damaged line that IS complete still fails."""
-    log = tmp_path / IO.FILE
-    log.write_text('{"dir": "out", "data": "a"}\n{"dir": "o')
-    assert [f["data"] for f in frames(tmp_path)] == ["a"]
-    log.write_text('{"dir": "o\n')
-    with pytest.raises(json.JSONDecodeError):
-        frames(tmp_path)
 
 
 def alive(pid: int) -> bool:
@@ -398,17 +376,6 @@ for i in range(4000):
     print(chunk)
 print("flood done", flush=True)
 time.sleep(30)
-"""
-
-
-#: Holds the child's output until the test says so (`touch`), for at most 60 s.
-WAIT_FOR_GO = """
-for _ in range(1200):
-    if os.path.exists({go!r}):
-        break
-    time.sleep(0.05)
-else:
-    sys.exit("never told to go")
 """
 
 
