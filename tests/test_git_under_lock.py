@@ -128,7 +128,7 @@ def test_a_blob_whose_event_is_being_written_is_not_called_nobodys(repo, monkeyp
     assert "no event names" not in note
 
 
-@pytest.mark.parametrize("globs", ["", "src/a.py,src/missing.py"])
+@pytest.mark.parametrize("globs", ["", "src/a.py,src/missing.py", ["src/a.py", "src/missing.py"]])
 def test_filing_a_bug_runs_no_git_under_the_lock(repo, under_lock, monkeypatch, globs):
     monkeypatch.chdir(repo)
     _init(repo)

@@ -176,7 +176,8 @@ def _fix_scope(
         )
         return kept, dropped, missing_loud(log.root, kept) if globs else []
 
-    key = ("scope", globs, tuple(source), summary, scope == "ddflow", named_at)
+    # `globs` is a comma list or a list: its text is the key either way
+    key = ("scope", str(globs), tuple(source), summary, scope == "ddflow", named_at)
     return ask(asked, key, probe)
 
 
