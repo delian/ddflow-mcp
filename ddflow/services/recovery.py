@@ -143,13 +143,13 @@ def constrain_actions(actions, cfg, repo):
 
 
 @contextlib.contextmanager
-def pass_lock(repo: Path):
-    """Hold the recovery flock or yield False (another pass holds it)."""
+def pass_lock(repo: Path, name: str = LOCK):
+    """Hold the recovery flock (or the pass flock ``name``), or yield False: it is held."""
     d = local_dir(repo)
     d.mkdir(parents=True, exist_ok=True)
     with contextlib.ExitStack() as stack:
         try:
-            stack.enter_context(fsio.file_lock(d / LOCK, 0))
+            stack.enter_context(fsio.file_lock(d / name, 0))
         except fsio.LockTimeout:
             yield False
             return
@@ -443,7 +443,7 @@ def _one_safe(repo, log, agent, a, L, MQ, cfg=None, *, clock: Clock | None = Non
         return _expire(repo, log, a, cfg, agent, clock=clock)
     if a.evidence.get("effect") == "record_unavailable":
         GA = importlib.import_module("ddflow.api.gates")
-        swept = GA.sweep_dead_runs(repo, agent, a.item)
+        swept = GA.sweep_dead_runs(repo, agent, a.item, a.evidence.get("gate", ""))
         return {
             "item": a.item,
             "applied": bool(swept),

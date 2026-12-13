@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1161 knobs across 104 sections, every one documented in place and listed, with its default
+1165 knobs across 104 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -154,6 +154,17 @@ region differs from what its generator renders, the generators refuse to rewrite
 by hand unless told to discard the edit, and the commit hook refuses a staged region whose body was
 edited (`[enforce].generated_views`). Rewrite a region with `ddflow pins regenerate --only <recipe>`.
 
+### The automatic recovery pass
+
+A session start and `brief` settle what a dead process left unrecorded: a finished job not marked
+ended, a gate run killed before it recorded (`unavailable`, never a pass) and a merge-queue entry
+whose integrator is gone (requeued). Nothing else: no lease, worktree or branch is touched. The
+pass runs in a background process, so the start does not wait for it, one at a time, and writes a
+line to `.ddflow/local/recovery-trigger.log` (the last pass). It does nothing while `recover.enabled` is
+false, `recover.auto` is `propose`, `.ddflow/local/recovery.stop` exists or the circuit breaker is
+open. `recover.trigger_max_actions` (0 turns it off), `recover.trigger_interval_s` and
+`recover.trigger_budget_s` bound it.
+
 ### All knobs
 
 The table is generated from the knob declarations themselves (`uv run python -m
@@ -162,8 +173,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=fce027e0ad75 -->
-<details><summary>All 1161 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=bb464178abba -->
+<details><summary>All 1165 knobs across 104 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -595,6 +606,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.job_unit` | `"auto"` | `auto` \| `off` \| `required` |
 | `lanes.job_park` | `true` |  |
 | `lanes.pass_env` | (long: see `ddflow config --explain`) |  |
+| `lanes.share_home_vars` | `[]` |  |
 | `lanes.http_url` | `""` |  |
 | `lanes.http_user` | `""` |  |
 | `lanes.http_password_env` | `"DDFLOW_LANE_HTTP_PASSWORD"` |  |
@@ -942,6 +954,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `recover.breaker_failures` | `3` |  |
 | `recover.breaker_window_s` | `3600` |  |
 | `recover.abandon_stale_behind` | `0` |  |
+| `recover.trigger_max_actions` | `25` |  |
+| `recover.trigger_interval_s` | `300` |  |
+| `recover.trigger_budget_s` | `120` |  |
 | `recovery.session_start` | `"propose"` | `propose` \| `auto` \| `off` |
 | `recovery.max_rows` | `6` |  |
 | `recovery.directive_chars` | `160` |  |

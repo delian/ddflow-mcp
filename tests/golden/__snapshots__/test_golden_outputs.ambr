@@ -3474,6 +3474,13 @@
           process, besides its own private home and the key names its launch spec
           lists. Everything else is dropped, so the operator's credentials and
           settings do not reach the lane.
+      lanes.share_home_vars = []   [default]
+          Variables that move an agent's config, data or session store (the XDG base
+          directories, and each harness's own home variables such as the ones its
+          descriptor names) that a lane MAY inherit when `pass_env` lists them. Empty
+          (the default): none, so a lane never reads or writes the files of your own
+          agent sessions; the launch says which ones it held back. Operator-only: a
+          committed project file cannot set it.
       lanes.http_url = ''   [default]
           Address of the agent server the `http-session` lane backend steers (a
           `serve` command that exposes sessions over HTTP), e.g.
@@ -5600,6 +5607,19 @@
           it for any positive branch-behind count that has no code-bearing behind work
           or merge-ready commits. This changes drift policy only; it does not allow
           dirty/unmeasurable/adopted/live trees, unowned hosts or a cap bypass.
+      recover.trigger_max_actions = 25   [default]
+          The automatic recovery pass that a session start and `brief` start in the
+          background: how many actions one pass applies at most (default 25). It
+          applies only job_end, record_unavailable and requeue, and never touches a
+          lease, tree or branch. The rest wait for a later pass. 0 turns the automatic
+          pass off. `enabled`, `auto` and the recovery.stop file apply to it too.
+      recover.trigger_interval_s = 300   [default]
+          Minimum seconds between two automatic recovery passes on this machine
+          (default 300). A pass is started only when something is owed. 0 allows one
+          at every session start or brief that finds something.
+      recover.trigger_budget_s = 120   [default]
+          Seconds one automatic recovery pass may spend applying (default 120): no new
+          action starts past it, the rest wait for a later pass. 0 applies nothing.
       recovery.session_start = 'propose'   [default]
           What a new control session does about lanes it could resume (their owner
           session is dead, the machine restarted, a lease is about to lapse, or

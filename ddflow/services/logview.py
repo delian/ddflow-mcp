@@ -25,7 +25,7 @@ from typing import Any, TypeVar
 
 from ..core.events import Event
 from ..core.ids import taken
-from ..core.model import State, adopted_ids, extend, fold
+from ..core.model import State, adopted_ids, extend, fold, strict_refuses
 from ..infra.log import EventLog
 from ..infra.log._catchup import Cursor, appended, capture
 
@@ -198,7 +198,8 @@ def view_events(log: EventLog) -> list:
 def strict_view(log: EventLog) -> tuple[State, list]:
     """(state, events) as of now for a reader that must not guess: ValueError when the log
     holds what this ddflow cannot read (a damaged line, or anything a strict `fold` raises
-    on: a non-strict fold records exactly those in `skipped_kinds` and `fold_problems`)."""
+    on: `strict_refuses` reads that off a non-strict State, so a held one is used as it is
+    unless the answer is a refusal)."""
     view = _current(log)
     if view is None:
         events = log.read_all()
@@ -208,6 +209,6 @@ def strict_view(log: EventLog) -> tuple[State, list]:
     if skipped:
         raise ValueError(f"{skipped} unparseable line(s)")
     state = None if view is None else view.hand_out()
-    if state is None or state.skipped_kinds or state.fold_problems:
+    if state is None or strict_refuses(state):
         state = fold(events, strict=True)  # raises with the strict reader's words
     return state, events

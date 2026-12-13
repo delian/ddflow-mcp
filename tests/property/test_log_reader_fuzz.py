@@ -8,7 +8,8 @@ malformations a hand-edited shard, a crash mid-append or a bad merge can leave, 
 - a truncated last line (a torn append) is skipped and counted, the reader does not raise;
 - a line glued onto a torn fragment is recovered (`_recover_glued`), the fragment counted;
 - an unknown kind parses as an event but the fold skips and counts it (`skipped_kinds`),
-  so `doctor` can name it; the strict fold refuses it instead;
+  so `doctor` can name it; the strict fold counts it too when nothing handles its family
+  (the text before the first dot), and refuses a new verb of a family it does handle;
 - a huge field, a NUL byte and non-UTF-8 never crash; non-UTF-8 decodes as U+FFFD by
   design (`_parse_lines`), which may parse a corrupted event rather than lose the shard;
 - a duplicate id (a shard copy) folds once: the union is idempotent.
@@ -78,12 +79,9 @@ def _assert_case(name, log, state, events, model):
         assert log.skipped_lines >= 1, name
     elif name == "unknown_kind":
         assert state.skipped_kinds.get("mystery.no_handler") == 1, name
-        try:
-            model.fold(events, strict=True)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"{name}: unknown kind must refuse the strict fold")
+        # a family nothing here handles: the strict fold counts it too (B6ce33bb0b4); a new
+        # verb of a known family is still refused (tests/test_foreign_kinds.py)
+        assert model.fold(events, strict=True).skipped_kinds == {"mystery.no_handler": 1}, name
     elif name == "huge_field":
         assert len(events) == 1, name  # a huge field is valid: read, not lost
     elif name == "duplicate_id":

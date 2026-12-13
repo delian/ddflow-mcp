@@ -396,9 +396,11 @@ def trigger_evaluate(
         return O.failed("trigger.evaluated", f"--now {now!r} is not an ISO timestamp")
 
     def decide():
-        # An event this ddflow cannot read -- a kind or schema it does not know, or a line
-        # it cannot parse -- could be the open remediation or a fire the cap must count:
-        # deciding without it could file twice (critic, roborev). Refuse instead.
+        # An event this ddflow cannot read -- what a strict fold refuses (a new verb of a
+        # family it handles, a newer schema or payload), or a line it cannot parse -- could be
+        # the open remediation or a fire the cap must count: deciding without it could file
+        # twice (critic, roborev). Refuse instead. A kind of a wholly foreign family is
+        # counted, not refused (`core.model.fold`).
         try:
             st, events = strict_view(log)
         except ValueError as exc:

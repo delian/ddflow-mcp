@@ -269,6 +269,33 @@ def _notify(observe: Callable[[State, Event], None] | None, st: State, ev: Event
         observe(st, ev)
 
 
+def _foreign_family(kind: str) -> bool:
+    """No handler at all for the record type ``kind`` names (the text before its first dot).
+
+    A newer or unmerged ddflow's new family is a record this code neither holds nor decides
+    from, so a strict fold counts it rather than refusing the whole log (B6ce33bb0b4: one
+    branch's hook wrote `commit.authored` and every trigger and schedule stopped). A new
+    VERB of a family handled here can change such a record, so it is not foreign.
+    """
+    if kind in HANDLERS:
+        return False
+    family = kind.partition(".")[0]
+    return not any(k.partition(".")[0] == family for k in HANDLERS)
+
+
+def strict_refuses(st: State) -> bool:
+    """Would a strict fold of the events behind ``st``, a non-strict State, have raised?
+
+    It recorded what it could not apply (`fold_problems`) and counted what it skipped
+    (`skipped_kinds`); a strict fold refuses every one of those except a foreign family.
+    A skip is keyed by its kind, then " (schema N)" or " (payload vN)" when that is why.
+    """
+    return bool(st.fold_problems) or any(
+        " (schema " in key or not _foreign_family(key.partition(" (")[0])
+        for key in st.skipped_kinds
+    )
+
+
 def _apply(st: State, ev: Event, adopted: set, strict: bool) -> None:
     """Apply ONE event to ``st`` (the body of `fold`'s loop, shared with `extend`)."""
     st.event_count += 1
@@ -292,7 +319,7 @@ def _apply(st: State, ev: Event, adopted: set, strict: bool) -> None:
     except NewerPayload:
         # A payload shape from a NEWER ddflow: preserved in the log, counted, never
         # guessed at -- the same handling and advice as an unknown kind (D-compat 2).
-        if strict:
+        if strict and not _foreign_family(ev.kind):
             raise
         key = f"{ev.kind} (payload v{ev.data.get('v')})"
         st.skipped_kinds[key] = st.skipped_kinds.get(key, 0) + 1
@@ -309,7 +336,7 @@ def _apply(st: State, ev: Event, adopted: set, strict: bool) -> None:
         st.older_version_events[str(older)] = st.older_version_events.get(str(older), 0) + 1
     handler = HANDLERS.get(cur.kind)
     if handler is None:
-        if strict:
+        if strict and not _foreign_family(cur.kind):
             raise ValueError(f"unknown event kind {cur.kind!r} at lamport {cur.lamport}")
         st.skipped_kinds[cur.kind] = st.skipped_kinds.get(cur.kind, 0) + 1
         return
@@ -337,7 +364,8 @@ def fold(
     Each event is first brought to the current shape of its kind (`upcasters.upcast`).
 
     ``strict`` raises on an unknown kind, a payload newer than this code, and an event its
-    handler cannot apply. Non-strict is for reading a log written by a NEWER ddflow than
+    handler cannot apply -- except an unknown kind of a family no handler here covers
+    (`_foreign_family`), which is counted as non-strict counts it. Non-strict is for reading a log written by a NEWER ddflow than
     this one, where forward compatibility beats correctness of the unknown part -- but it
     counts what it skipped (`skipped_kinds`) and records what it could not apply
     (`fold_problems`), which doctor names.

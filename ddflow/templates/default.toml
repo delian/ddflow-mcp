@@ -510,6 +510,7 @@ scope = "none"
 job_unit = "auto"
 job_park = true
 pass_env = ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"]
+share_home_vars = []
 http_url = ""
 http_user = ""
 http_password_env = "DDFLOW_LANE_HTTP_PASSWORD"
@@ -911,6 +912,9 @@ grace_s = 3600
 breaker_failures = 3
 breaker_window_s = 3600
 abandon_stale_behind = 0
+trigger_max_actions = 25
+trigger_interval_s = 300
+trigger_budget_s = 120
 
 [recovery]
 session_start = "propose"
