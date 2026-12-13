@@ -222,3 +222,17 @@ def test_the_opencode_family_lane_holds_the_same_variables_back(tmp_path, tree, 
         assert isinstance(prep, OC.LanePrep), prep
         assert not set(prep.spec.pass_env) & set(names), harness
         assert any("KILO_DB" in n for n in prep.notes), harness
+
+
+def test_the_runtime_directory_of_the_users_session_is_held_back_too():
+    """It holds a session's sockets and locks: the last directory of the XDG specification."""
+    assert "XDG_RUNTIME_DIR" in ISO.home_vars(None)
+
+
+def test_an_unreadable_project_descriptor_refuses_the_launch_not_raises(tmp_path, tree):
+    repo, _, _ = tree
+    over = repo / ".ddflow" / "harnesses.d"
+    over.mkdir(parents=True)
+    (over / "claude.toml").write_text("not toml [")
+    got = LN.launch(request(tmp_path, tree))
+    assert isinstance(got, LN.Refused), got

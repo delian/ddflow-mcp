@@ -143,7 +143,8 @@ store and login default to the lane's own directory. A variable that MOVES one o
 that, so a lane does not inherit it from `[lanes] pass_env`:
 
 - the XDG base directories (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`,
-  `XDG_CACHE_HOME`);
+  `XDG_CACHE_HOME`, and `XDG_RUNTIME_DIR` with your session's sockets; a lane whose checks need
+  your user service manager has to be given it on purpose);
 - every harness's own variables, from its descriptor: `[mcp] home_env` and `[env] home_vars`
   (all harnesses, not only the one launched: a lane may start another agent). A project override
   can add names, never remove a shipped one.
@@ -167,3 +168,6 @@ Not covered:
   `[env] home_vars` in `.ddflow/harnesses.d/<id>.toml`;
 - an agent may read instruction files from the directories above its working directory.
 
+Ports and adapters: `services/lanes/isolation.py` is service-layer logic. It reads the launcher's
+environment through the existing `env` port and the harness descriptors through the harness
+registry (`services/harnessreg`); it adds no port and no I/O of its own.

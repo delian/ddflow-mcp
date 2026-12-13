@@ -24,7 +24,13 @@ from .. import harnessreg as HR
 
 #: The XDG base directory specification's variables: they move config, data, state and cache of
 #: any program that follows it, so they are a fact of the protocol, not of one agent.
-XDG_HOME_VARS = ("XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")
+XDG_HOME_VARS = (
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_RUNTIME_DIR",
+    "XDG_STATE_HOME",
+)
 
 
 def home_vars(root: Path | None) -> frozenset[str]:
