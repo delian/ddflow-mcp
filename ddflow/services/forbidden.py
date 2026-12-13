@@ -92,9 +92,8 @@ SOURCE = "forbidden-command"
 ENV_ALLOW = "DDFLOW_HOOKS_ALLOW"
 PRIMARY = "@primary"
 
-#: The builtins that move the shell, and the most directories one line is read from.
+#: The builtins that move the shell.
 _MOVES = frozenset({"cd", "pushd"})
-_MAX_PLACES = 64
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", ";;"})
 
@@ -498,20 +497,22 @@ def _data_refusal(
     )
 
 
-def _places(cmds: list[list[str]], start: str) -> tuple[str, ...]:
-    """Every directory the line may leave the shell in, from `start`: each `cd` or `pushd` target
-    read from every directory before it. None is ever dropped, so control flow, subshells, the
-    order of nested commands and the directory stack need no reading: a relative path is
-    refused if any of them makes it the protected one."""
-    places = [start]
-    for words in cmds:
-        head = _head(words)
-        if not head or head[0] not in _MOVES:
-            continue
-        for target in (w for w in head[1:] if not w.startswith(("-", "+"))):
-            places += [posixpath.normpath(posixpath.join(p, target)) for p in places]
-            places = list(dict.fromkeys(places))[:_MAX_PLACES]
-    return tuple(places)
+def _moved(words: list[str], start: str, places: tuple[str, ...]) -> tuple[str, ...]:
+    """`places`, the directories the shell may stand in, after `words`. A `cd` or `pushd` adds
+    its target read from the hook's directory, from the last one added and from the last one
+    inside `.ddflow`; none is ever dropped, so control flow and subshells need no reading. Three
+    at most for each target: the list grows with the line, not with its combinations."""
+    head = _head(words)
+    if not head or head[0] not in _MOVES or (head[0] == "pushd" and "-n" in head[1:]):
+        return places
+    end = head.index("--") if "--" in head else len(head)
+    targets = [w for w in head[1:end] if not w.startswith(("-", "+"))] + head[end + 1 :]
+    for target in targets:
+        inside = next((p for p in reversed(places) if ".ddflow" in p.split("/")), start)
+        read = (posixpath.join(base, target) for base in (start, inside, places[-1]))
+        added = [posixpath.normpath(p) for p in read]
+        places = (*(p for p in places if p not in added), *dict.fromkeys(added))
+    return places
 
 
 def is_primary_here(cmds: list[list[str]], cwd: str | Path) -> bool:
@@ -549,8 +550,10 @@ def check(
     if everything:
         return None
     cmds = _commands(command)
-    places = _places(cmds, str(cwd or Path.cwd()))
+    start = str(cwd or Path.cwd())
+    places: tuple[str, ...] = (start,)
     for words in cmds:
+        places = _moved(words, start, places)
         if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):
             continue
         if r := _listed_refusal(words, entries, lifted, lambda: is_primary_here(cmds, cwd)):

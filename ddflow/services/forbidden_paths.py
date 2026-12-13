@@ -200,12 +200,13 @@ def _anchored(head: list[str], cwd: str) -> list[str]:
     full (B9eba9b5c33). A word that names `.ddflow` itself is judged as written."""
     first = _first_operand(head)
     sized = head[0].rsplit("/", 1)[-1] in {"truncate", "shred"}
+    end = head.index("--") if "--" in head else len(head)  # after it, every word is an operand
     return [
         w
         if i < first
-        or w.startswith(("-", "/", "~"))
+        or w.startswith(("/", "~"))
         or reaches(w)
-        or (sized and head[i - 1] in _SIZE_FLAGS)
+        or (i <= end and (w.startswith("-") or (sized and head[i - 1] in _SIZE_FLAGS)))
         else _resolved(w, cwd)
         for i, w in enumerate(head)
     ]
