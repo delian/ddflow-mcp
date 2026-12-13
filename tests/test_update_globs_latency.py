@@ -25,9 +25,9 @@ from ddflow.services import identity as ID
 AGENT = "agent-holder"
 TRACE = False
 
-#: ONE fold, under the lock, for the decision. Nothing else: the config is opened without
-#: folding, the lease check and the post-write checks reuse the decision's state, and a glob
-#: change moves no wave.
+#: ONE fold of the whole log for the decision (taken before the lock; under it only what was
+#: appended since is applied). Nothing else: the config is opened without folding, the lease
+#: check and the post-write checks reuse the decision's state, and a glob change moves no wave.
 FOLDS_PER_GLOB_UPDATE = 1
 
 
@@ -43,21 +43,23 @@ def claimed(repo):
 def counts(monkeypatch):
     folds: list[int] = []
     stamps: list[int] = []
-    import ddflow.api._base as base
-    from ddflow.services.leases import common
+    from ddflow.core import model
 
-    for mod in (base, common):
-        real = mod.fold
+    real_fold = model.fold
 
-        def counting(events, _real=real, **kw):
-            folds.append(len(events))
-            if TRACE:
-                import traceback
+    def counting(events, *a, **kw):
+        folds.append(len(events))
+        if TRACE:
+            import traceback
 
-                print("FOLD", [f.name for f in traceback.extract_stack()[-8:-1]])
-            return _real(events, **kw)
+            print("FOLD", [f.name for f in traceback.extract_stack()[-8:-1]])
+        return real_fold(events, *a, **kw)
 
-        monkeypatch.setattr(mod, "fold", counting)
+    # EVERY ddflow module that binds `fold`, found rather than listed: a list went stale when
+    # the lease fold moved to `services.logview` (B3b2247cebb).
+    for name, mod in list(sys.modules.items()):
+        if name.split(".")[0] == "ddflow" and getattr(mod, "fold", None) is real_fold:
+            monkeypatch.setattr(mod, "fold", counting)
     # The suite may run from a linked worktree, where the guard under test is switched off.
     monkeypatch.setattr(
         waves_auto.PATHS, "running_from_linked_worktree_against", lambda _repo: False
