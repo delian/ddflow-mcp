@@ -36,7 +36,9 @@ controller; `controller.handed_off` is how one controller names its successor.
 The event log is the only truth. A registry entry (the fold of one controller's events) carries
 the harness, the clone, the host and the process (boot id, pid namespace, pid, start time), so
 whether a controller is still running, and whether it is one's own on this machine, can be
-decided later. The start record names who it is; the later records carry only what changed.
+decided later. The start record names who it is. A heartbeat carries what that call observed, unchanged values
+included; a fact it could not observe is empty and keeps the recorded value unless the call shows
+another process.
 
 ## Bounds
 
