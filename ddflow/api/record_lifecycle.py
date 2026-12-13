@@ -32,8 +32,8 @@ from ..config import id_problem
 from ..core import defs as D
 from ..core import outcome as O
 from ..core import textsim
-from ..core.model import fold
 from ..core.textcut import clip
+from ..services.logview import transaction_state
 from . import _dedupe as DD
 from . import defs as DEFS
 from . import records as R
@@ -309,8 +309,7 @@ def record_merge(
     if why:
         return O.failed(ev, why, record_kind=kind.name, id=into)
     log, cfg, _st = _load(repo, agent)
-    with log.transaction():
-        st = fold(log.read_all(), strict=False)
+    with transaction_state(log) as st:
         plan = _plan_merge(kind, st, ids, into, wanted, text, allow_weaken)
         if isinstance(plan, O.Outcome):
             return plan
@@ -486,8 +485,7 @@ def record_split(
     if why:
         return O.failed(ev, why, record_kind=kind.name, id=rid)
     log, cfg, _st = _load(repo, agent)
-    with log.transaction():
-        st = fold(log.read_all(), strict=False)
+    with transaction_state(log) as st:
         orig, refusal = DEFS._live(st, kind.def_kind, rid, "def.retired")
         if refusal is not None:
             return _as(refusal, kind, "split", rid)

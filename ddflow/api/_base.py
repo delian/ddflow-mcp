@@ -21,6 +21,7 @@ from ..services import identity as ID
 from ..services import shardmarks as SM
 from ..services.choices import overlay
 from ..services.leaseclock import localize
+from ..services.logview import in_log_view, view_events, view_state
 
 #: The loads made inside one `load_scope`, by (project, agent); None outside any scope.
 #: The fourth tuple element is the shard signature that State was folded from.
@@ -161,7 +162,9 @@ def missing_item_hint(reason: str, repo: Path) -> str:
 def _load(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     """`_load_fresh`, or this scope's earlier answer for the same project and agent."""
     scope = _SCOPE.get()
-    if scope is None:
+    # Inside a log view the State is the view's own, brought forward in place: it is never
+    # held by the scope too (the scope's append hook would apply each event a second time).
+    if scope is None or in_log_view():
         return _load_fresh(repo, agent)
     key = (str(Path(repo).resolve()), agent)
     held = scope.get(key)
@@ -204,6 +207,17 @@ def _open(repo: Path, agent: str = "") -> tuple[EventLog, Config, ID.AgentId]:
     return log, cfg, who
 
 
+def _read_state(log: EventLog) -> tuple[list, State]:
+    """Every event of ``log`` and the State folded from them. Inside a `log_view` the view's,
+    brought up to date: a reload under the events lock costs what was appended, not a replay
+    of the whole log (Block-replay-remaining-doors)."""
+    if in_log_view():
+        state = view_state(log)
+        return view_events(log), state
+    events = log.read_all()
+    return events, fold(events, strict=False)
+
+
 def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     """Config FIRST, then the log — because the identity depends on the config.
 
@@ -227,29 +241,27 @@ def _load_fresh(repo: Path, agent: str = "") -> tuple[EventLog, Config, State]:
     if cfg.root is None or Path(cfg.root).resolve() == Path(repo).resolve():
         tlog = EventLog(repo, "tree-identity", log_cfg=cfg.log)
         signature = tlog.read_signature() if scoped else None
-        events = tlog.read_all()
-        st = fold(events, strict=False)
+        events, st = _read_state(tlog)
         log, who = ID.open_log(repo, cfg, agent, bind_cfg=True, state=st)
     else:
         log, who = ID.open_log(repo, cfg, agent, bind_cfg=True)
         signature = log.read_signature() if scoped else None
-        events = log.read_all()
-        st = fold(events, strict=False)
+        events, st = _read_state(log)
     # The high-water mark of every shard rises with what this clone sees (Ba24a8d32ee): a later
     # shard with FEWER events is a loss `doctor` and `brief` name. Cheap, never raises.
     SM.observe(repo, log)
     # Leases this clone claimed under its pre-B190 bare id become its suffixed id's, HERE,
     # once -- so no holder comparison anywhere needs to know the old name (B205).
     if ID.rehome_pre_upgrade_leases(log, cfg, st, who.source):
-        events = log.read_all()
-        st = fold(events, strict=False)
+        events, st = _read_state(log)
     # Workflow choices recorded in the log fill in wherever the config file is silent --
     # HERE, once, so every operation reads `cfg.flow.*` and sees the same answer.
 
     # A lease of ANOTHER clone is timed from when this clone first saw it renewed, not by the
     # claimant's wall clock (B5a6651cd8e). Here, once, like the overlay: every command's `st`.
     localize(st, log, time.time())
-    remember_events(st, events, signature)
+    if not in_log_view():  # a view's State moves on: these events would not stay its own
+        remember_events(st, events, signature)
     overlay(cfg, st)
     _run_ticks(repo, log, cfg, st)
     return log, cfg, st
@@ -272,7 +284,10 @@ def _run_ticks(repo: Path, log: EventLog, cfg: Config, st: State) -> None:
         # Lazy for a State made elsewhere; the ordinary `_load` path already has the
         # events, so a due tick asks about that same version rather than reading again.
         events = events_of(st)
-        read_events = log.read_all if events is None else lambda: events
+        if in_log_view():
+            read_events = lambda: view_events(log)  # noqa: E731 -- what was appended, not a re-read
+        else:
+            read_events = log.read_all if events is None else lambda: events
         TK.run_due(TK.TickCtx(Path(repo), cfg, st, read_events))
     except Exception:
         return

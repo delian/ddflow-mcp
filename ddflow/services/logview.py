@@ -96,6 +96,11 @@ def _copied(fields: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def in_log_view() -> bool:
+    """Is a `log_view` scope open here? A reader inside one takes the view, not a fresh read."""
+    return _VIEWS.get() is not None
+
+
 @contextlib.contextmanager
 def log_view() -> Iterator[None]:
     """A scope in which the log is folded once and then followed; nested scopes share it."""

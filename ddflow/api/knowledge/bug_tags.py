@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ...core import globspec as GS
 from ...core import outcome as O
-from ...core.model import fold
+from ...services.logview import transaction_state
 from .._base import _load
 
 RESERVED_PREFIXES = ("wave:",)
@@ -39,8 +39,7 @@ def found_tags(raw) -> tuple[list[str], str]:
 def _apply(repo: Path, bug: str, change, *, agent: str, add=(), remove=()) -> O.Outcome:
     """``change(held)`` -> the new list, decided under the log lock from the log as it is."""
     log, _cfg, _st = _load(repo, agent)
-    with log.transaction():
-        st = fold(log.read_all(), strict=False)
+    with transaction_state(log) as st:
         if bug not in st.bugs:
             return O.refused("bug.tagged", f"no bug {bug} is recorded in this log.", id=bug)
         was = get_tags(st, bug)

@@ -18,17 +18,18 @@ from typing import Any
 
 from ..adapters import digest as DG
 from ..config import Config
-from ..core.model import GATE_OUTCOMES, fold
+from ..core.model import GATE_OUTCOMES
 from ..infra.log import EventLog
 from .gates.defs import GateDef, load_gates
 from .gates.kinds import bare, evidence_problems
+from .logview import transaction_state, view_state
 
 #: Evidence ``covered_by`` value on a member's outcome: the batch run stood in for its own.
 COVERED_BY = "batch"
 
 
 def _batches(log: EventLog) -> dict[str, dict[str, Any]]:
-    return fold(log.read_all(), strict=False).batches
+    return view_state(log).batches
 
 
 def _open(batches: Mapping[str, dict[str, Any]], batch: str) -> dict[str, Any]:
@@ -66,7 +67,7 @@ def form(
     ids = [r["item"] for r in rows]
     if len(set(ids)) != len(ids):
         raise ValueError(f"a member appears twice in batch {batch}: {sorted(ids)}")
-    with log.transaction():
+    with transaction_state(log):
         have = _batches(log)
         if batch in have:
             raise ValueError(f"batch {batch} already exists")
@@ -87,7 +88,7 @@ def gate_started(
     """Record the start of a batch gate run; returns the run id (made from the batch, gate and
     tree when not given) that ``fan_out`` closes."""
     run = run or _run_id(batch, gate, tree_sha)
-    with log.transaction():
+    with transaction_state(log):
         _open(_batches(log), batch)
         log.append(
             "batch.gate_started",
@@ -132,7 +133,7 @@ def fan_out(  # noqa: PLR0913 -- one keyword per fact of a gate run; all of them
     human gate (a person clears those, never a batch)."""
     run = run or _run_id(batch, gate, tree_sha)
     over = dict(member_outcomes or {})
-    with log.transaction():
+    with transaction_state(log):
         b = _open(_batches(log), batch)
         items = [m["item"] for m in b["members"]]
         gdef = _guards(log, cfg, b, batch, gate, outcome, tree_sha, run, over, gates)
@@ -229,7 +230,7 @@ def _check(cfg, gdef, gate, outcome, reason, evidence, item, given=None) -> None
 
 def culprit(log: EventLog, batch: str, *, member: str, runs: int) -> None:
     """Record the member the culprit search named and how many runs it took."""
-    with log.transaction():
+    with transaction_state(log):
         b = _open(_batches(log), batch)
         if member not in [m["item"] for m in b["members"]]:
             raise ValueError(f"{member} is not a member of batch {batch}")
@@ -238,7 +239,7 @@ def culprit(log: EventLog, batch: str, *, member: str, runs: int) -> None:
 
 def landed(log: EventLog, batch: str, *, sha: str) -> None:
     """Record that the batch (its remaining members) merged as ``sha``."""
-    with log.transaction():
+    with transaction_state(log):
         _open(_batches(log), batch)
         log.append("batch.landed", batch, {"sha": sha})
 
@@ -247,6 +248,6 @@ def dissolved(log: EventLog, batch: str, *, reason: str) -> None:
     """Record that the batch was given up: its members go back to per-item merges."""
     if not reason:
         raise ValueError("a dissolved batch carries its reason")
-    with log.transaction():
+    with transaction_state(log):
         _open(_batches(log), batch)
         log.append("batch.dissolved", batch, {"reason": reason})

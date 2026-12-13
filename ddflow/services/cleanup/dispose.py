@@ -17,12 +17,13 @@ from typing import Literal
 
 from ...config import Config
 from ...core import clock as CK
-from ...core.model import DONE, Item, State, fold
+from ...core.model import DONE, Item, State
 from ...infra import fsio
 from ...infra import worktree as W
 from ...infra.log import EventLog
 from ...infra.log._lock import AppendLockTimeout
 from ..leaseclock import localize
+from ..logview import log_view, transaction_state, view_state
 from .model import Disposal, _key
 from .stranded import _protected
 
@@ -47,11 +48,12 @@ def record_removed(log: EventLog, root: Path, path: str) -> None:
     writes it, so the fold stops pointing at a directory that is gone (B5e83fb22cb).
     Call it under ``log.transaction()``, right after the removal."""
     gone = _key(path)
-    for it in fold(log.read_all(), strict=False).items.values():
+    for it in list(view_state(log).items.values()):
         if it.worktree and _key(str(W.load_path(root, it.worktree))) == gone:
             record_item_removed(log, it)
 
 
+@log_view()  # read once before the lock, shared by the check and the record
 def dispose_tree(
     repo: Path,
     cfg: Config,
@@ -114,7 +116,7 @@ def dispose_tree(
             if stale:
                 return Disposal("failed", f"{wt.path} is gone but {stale}")
         try:
-            with log.transaction():
+            with transaction_state(log):
                 # path-conditional, read afresh: an item rebound to another tree while the
                 # removal ran keeps its new binding
                 record_removed(log, root, str(wt.path))
@@ -137,8 +139,8 @@ def _judge_and_reserve(
     """Under the log's lock (short): refuse a protected tree, else reserve it on ``stack``.
     None means reserved; a `Disposal` is the visible stop."""
     try:
-        with log.transaction():
-            state = localize(fold(log.read_all(), strict=False), log, time.time())
+        with transaction_state(log) as now_state:
+            state = localize(now_state, log, time.time())
             if only_finished and item:
                 now = state.items.get(item.id)
                 if now is None or now.lease or not (now.terminal or now.removed):
@@ -230,6 +232,7 @@ def dispose_finished(
     return FinishedDisposal(reason=f"worktree {path} and branch {it.branch} kept: {gone.why}")
 
 
+@log_view()
 def _drop_branch(repo: Path, cfg: Config, log: EventLog, it: Item) -> FinishedDisposal:
     """The branch of an item whose tree is already gone (removed by hand): deleted when it is
     fully merged (`git branch -d` never deletes unmerged work), never while a live lease holds
@@ -237,8 +240,8 @@ def _drop_branch(repo: Path, cfg: Config, log: EventLog, it: Item) -> FinishedDi
     root = W.repo_root(repo)
     if not it.branch or not W.branch_exists(root, it.branch):
         return FinishedDisposal()
-    with log.transaction():
-        held = _protected(root, cfg, localize(fold(log.read_all(), strict=False), log, time.time()))
+    with transaction_state(log) as state:
+        held = _protected(root, cfg, localize(state, log, time.time()))
         kind, _why = held.why("", it.branch)
         if kind:
             return FinishedDisposal()

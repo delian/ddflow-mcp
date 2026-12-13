@@ -26,11 +26,12 @@ from typing import Any
 
 from ..core import clock
 from ..core.digest import content_digest
-from ..core.model import State, fold
+from ..core.model import State
 from ..core.registry import Registry
 from . import approval as AP
 from .approvals import consume as CN
 from .approvals import grant_site as GS
+from .logview import log_view, transaction_state, view_state
 
 PREFIX = "grant:"
 
@@ -166,6 +167,7 @@ def _next_id(st: State) -> str:
     return f"G{sum(1 for s in st.approvals if s.startswith(PREFIX)) + 1}"
 
 
+@log_view()  # one full read, before the lock; after it only what was appended
 def add(  # noqa: PLR0913 -- one keyword per facet of a grant; all keyword-only
     log,
     cfg,
@@ -204,14 +206,13 @@ def add(  # noqa: PLR0913 -- one keyword per facet of a grant; all keyword-only
         "when": when,
         "expires": clock.iso_at(time.time() + ttl * 3600, timespec="seconds") if ttl > 0 else "",
     }  # fmt: skip
-    first = fold(log.read_all(), strict=False)
+    first = view_state(log)
     if item not in first.items:
         raise GrantInvalid(f"no such item {item!r}")
     # before the lock: spending an approval takes the log lock itself
     what = {"item": item, "gate": gate, "kind": kind, "count": count, "when": when}
     proxy = _agent_approval(log, cfg, first, requested_agent, approval_id, what, reason)
-    with log.transaction():
-        st = fold(log.read_all(), strict=False)
+    with transaction_state(log) as st:
         if item not in st.items:
             raise GrantInvalid(f"no such item {item!r}")
         gid = _next_id(st)
@@ -223,7 +224,7 @@ def add(  # noqa: PLR0913 -- one keyword per facet of a grant; all keyword-only
             )  # fmt: skip
         except AP.ApprovalRefused as exc:
             raise GrantRefused(str(exc)) from exc
-    return next(g for g in grants(fold(log.read_all(), strict=False)) if g.id == gid)
+    return next(g for g in grants(view_state(log)) if g.id == gid)
 
 
 def _agent_approval(log, cfg, st, requested_agent: str, approval_id: str, what: dict, reason: str):

@@ -31,6 +31,7 @@ from ..core import defs as D
 from ..core import outcome as O
 from ..services import sessions as SE
 from ..services.guidance import deffields as DF
+from ..services.logview import view_events
 from ._base import _load
 
 
@@ -67,7 +68,7 @@ def evidence(log) -> dict[str, str]:
     """Where a write came from (RC3): ``session`` is the writing agent's open session (the one
     most recently active) and ``prompt`` the id of that session's latest operator prompt,
     each only when there is one. A write never opens a session of its own."""
-    events = log.read_all()
+    events = view_events(log)
     live = SE.open_sessions(events, log.agent_id)
     if not live:
         return {}

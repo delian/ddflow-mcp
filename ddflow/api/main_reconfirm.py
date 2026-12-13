@@ -34,6 +34,7 @@ from ..adapters.entropy import DEFAULT as ENTROPY
 from ..infra import worktree as W
 from ..services import ci as CI
 from ..services import mainwatch as MW
+from ..services.logview import transaction_state
 from ._base import _load, _load_fresh
 from .ci import RECONFIRM_SCOPE, recheck_after_merge
 
@@ -122,7 +123,7 @@ def _claim(repo: Path, agent: str, sha: str, limit: int) -> tuple[str, int, int,
     written off (counted in neither bound, recorded as abandoned) once `2 * limit + 1` later claims have
     waited on it: a count, not a clock, and recorded."""
     log, _cfg, _st = _load(repo, agent)
-    with log.transaction():
+    with transaction_state(log):
         st = _load_fresh(repo, agent)[2]  # read INSIDE the lock: every claim so far is in it
         bound, could_not, running, pending, waits = _counts(st, sha)
         stale_ones = [n for n in pending if waits.get(n, 0) >= 2 * limit + 1]

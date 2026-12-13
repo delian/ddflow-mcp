@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import os
 import socket
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -528,14 +529,7 @@ def _rehome_harness(
     folded_ids = list(qualifies if folded is None else folded)
     items = {i: SimpleNamespace(lease=lease, kind="task") for i in set(qualifies) | set(folded_ids)}
 
-    class _Tx:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *rest):
-            return False
-
-    log = SimpleNamespace(agent_id=me, root=Path("/repo"), transaction=_Tx, read_all=list)
+    log = SimpleNamespace(agent_id=me, root=Path("/repo"))
 
     monkeypatch.setattr(ID, "bare_agent_id", lambda root: bare)
     monkeypatch.setattr(ID, "clone_suffix_since", lambda root: since)
@@ -543,8 +537,11 @@ def _rehome_harness(
     monkeypatch.setattr(ID, "_pre_upgrade", lambda cfg, state, b, s: list(state.qualifies))
     monkeypatch.setattr(ID, "_tree_is_here", lambda *a: True)
     monkeypatch.setattr(ID.W, "list_worktrees", lambda root: [])
+    # the state under the lock: what the log says NOW
     monkeypatch.setattr(
-        ID, "fold", lambda *a, **k: SimpleNamespace(qualifies=folded_ids, items=items)
+        ID,
+        "transaction_state",
+        lambda log: nullcontext(SimpleNamespace(qualifies=folded_ids, items=items)),
     )
     monkeypatch.setattr(ID.L, "transfer", transfer)
     monkeypatch.setattr(ID.L, "settle_remote", lambda *a, **k: None)
