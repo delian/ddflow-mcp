@@ -91,11 +91,13 @@ def plan(repo: Path, cfg: Config, st: State, *, clock: Clock | None = None) -> l
     )
     limits = RP.Limits(max_attempts=cfg.recover.max_attempts)
     actions = RP.triage(facts, (clock or CLOCK).wall(), limits, allow_abandon=False)
-    return [
-        a
+    # One action per effect, item and gate: a gate killed twice records one outcome.
+    mine = {
+        (a.evidence["effect"], a.item, a.evidence.get("gate"), a.evidence.get("job")): a
         for a in SR.constrain_actions(actions, cfg, repo)
         if a.cls == RP.SAFE_AUTO and a.evidence.get("effect") in EFFECTS
-    ]
+    }
+    return list(mine.values())
 
 
 def trigger_lock(repo: Path):

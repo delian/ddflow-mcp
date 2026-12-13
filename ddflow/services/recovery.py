@@ -443,7 +443,7 @@ def _one_safe(repo, log, agent, a, L, MQ, cfg=None, *, clock: Clock | None = Non
         return _expire(repo, log, a, cfg, agent, clock=clock)
     if a.evidence.get("effect") == "record_unavailable":
         GA = importlib.import_module("ddflow.api.gates")
-        swept = GA.sweep_dead_runs(repo, agent, a.item)
+        swept = GA.sweep_dead_runs(repo, agent, a.item, a.evidence.get("gate", ""))
         return {
             "item": a.item,
             "applied": bool(swept),

@@ -249,3 +249,12 @@ def test_the_detached_entry_writes_one_line_and_refuses_bad_arguments(repo, caps
     assert RTR.main([str(repo), "a"]) == 0
     assert json.loads(capsys.readouterr().out)["planned"] == ["job_end:T1"]
     assert RTR.main([]) == 2
+
+
+def test_the_cap_holds_over_two_dead_gate_runs_of_one_item(repo):
+    log = _init(repo, trigger_max_actions=1)
+    _marker(repo, "unit_tests")
+    _marker(repo, "ci")
+    report = RTR.run_pass(repo, agent="a")
+    gates = fold(log.read_all(), strict=False).items["T1"].gates
+    assert len(gates) == 1 and report["left"] == 1, (report, sorted(gates))
