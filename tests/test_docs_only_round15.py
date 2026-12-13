@@ -15,6 +15,7 @@ from test_trivial_tier import _commit
 
 from ddflow.services import docsonly as DO
 
+ALWAYS = True  #: one test reads the whole package source
 ROOT = Path(__file__).resolve().parents[1]
 GO_READER = 'package t\n\nfunc TestDoc(t *testing.T) { os.ReadFile("docs/guide.md") }\n'
 
