@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import copy
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -22,19 +22,24 @@ from ...core import graph_needs as GN
 from ...core import outcome as O
 from ...core import schedule as SCH
 from ...core.flow import line_order
-from ...infra import worktree as W
 from ...services import identity as ID
 from ...services import items as IT
-from ...services import landed as LD
 from ...services import leases as L
 from ...services import waiting as WG
+from ...services.asked import Asked
 from ...services.choices import overlay
 from ...services.leases import expired_overlap as EO
 from ...services.leases.common import pinned_fold
-from ...services.logview import log_view, transaction_state, view_state
-from ..lifecycle.claim import _worktree_held_by
+from ...services.logview import (
+    log_view,
+    screened_transaction,
+    transaction_state,
+    view_state,
+)
 from ..record_update import item_set, update_record
 from ._after import AfterState, overtaken_waiters
+from ._edit_landing import _landing_fields
+from ._edit_rebind import _ask_rebind, _rebind, _rebind_target
 
 
 @dataclass
@@ -122,9 +127,55 @@ def update(repo: Path, item: str, edit: ItemEdit, *, agent: str = "") -> O.Outco
         return _update_item(repo, log, cfg, who, item, edit)
 
 
+#: The families whose events can move what a rebind asks git about: who is bound to which
+#: tree, and each bound item's state, line and base.
+_REBIND_INPUTS = ("item", "task", "phase", "bug", "flow", "lease", "worktree")
+
+
+def _ask_git(repo: Path, log, cfg, st, item: str, edit: ItemEdit) -> Asked:
+    """Everything `_update_item` will ask git, asked before the events lock
+    (Block-git-under-events-lock): the landing checks and the tree of a rebind. Read from
+    ``st``; `screened_transaction` asks again when the item or a binding moved meanwhile."""
+    asked: Asked = {}
+    landing = edit.landed is not None or edit.landed_paths is not None
+    if not landing and edit.worktree is None:
+        return asked
+    cfg = copy.deepcopy(cfg)  # `overlay` fills it in; the decision under the lock does its own
+    overlay(cfg, st)
+    it = st.items.get(item)
+    if it is None or it.removed:
+        return asked
+    if landing:
+        planned = plan_edit(cfg, st, it, edit)
+        _landing_fields(
+            repo,
+            cfg,
+            it,
+            edit.landed,
+            edit.landed_paths,
+            {} if isinstance(planned, O.Outcome) else planned,
+            asked,
+            rebinding=edit.worktree is not None,
+        )
+    if edit.worktree is not None:
+        _ask_rebind(repo, log, cfg, st, it, edit.worktree, asked)
+    return asked
+
+
 def _update_item(repo: Path, log, cfg, who, item: str, edit: ItemEdit) -> O.Outcome:
     """`update` of an item, decided and appended under the events lock."""
-    with transaction_state(log):
+    asks_git = any(v is not None for v in (edit.landed, edit.landed_paths, edit.worktree))
+
+    def moved(event, _asked: Asked) -> bool:
+        family = event.kind.partition(".")[0]
+        binds = edit.worktree is not None and family in _REBIND_INPUTS
+        binds = binds and event.kind != "lease.renewed"  # a heartbeat moves nothing
+        return asks_git and (event.subject == item or binds)
+
+    def screen(st) -> Asked:
+        return _ask_git(repo, log, cfg, st, item, edit)
+
+    with screened_transaction(log, screen, moved) as (_, asked):
         st = L._fold(log)
         if ID.rehome_pre_upgrade_leases(log, cfg, st, who.source):  # B205, as `_load` did
             st = L._fold(log)
@@ -141,71 +192,24 @@ def _update_item(repo: Path, log, cfg, who, item: str, edit: ItemEdit) -> O.Outc
             ):
                 return fields
             fields = {}
-        if edit.landed is not None or edit.landed_paths is not None:
-            # Checked against the globs this same edit leaves the item with.
-            it2 = replace(it, globs=fields.get("globs", it.globs))
-        if edit.landed is not None:
-            landed = _landed_fields(repo, cfg, it2, edit.landed)
-            if isinstance(landed, O.Outcome):
-                return landed
-            fields.update(landed)
-        if edit.landed_paths is not None:
-            restriction = _landed_paths_fields(repo, cfg, it2, edit.landed_paths, fields)
-            if isinstance(restriction, O.Outcome):
-                return restriction
-            fields.update(restriction)
+        if (
+            refused := _landing_fields(
+                repo,
+                cfg,
+                it,
+                edit.landed,
+                edit.landed_paths,
+                fields,
+                asked,
+                rebinding=edit.worktree is not None,
+            )
+        ) is not None:
+            return refused
         if edit.worktree is not None:
-            return _update_and_rebind(repo, log, cfg, item, fields, edit.worktree, edit.queue)
+            return _update_and_rebind(
+                repo, log, cfg, item, fields, edit.worktree, edit.queue, asked
+            )
         return _record_update(log, cfg, it, fields, queue=edit.queue, state=st)
-
-
-def _landed_fields(repo: Path, cfg, it, spec: str) -> dict[str, Any] | O.Outcome:
-    """``landed_before``/``landed_after`` for ``--landed``, verified, or the refusal."""
-    if it.landed_before and it.landed_after:
-        return O.refused("item.updated", f"{it.id} already has a landed range", id=it.id)
-    got = LD.parse(repo, spec)
-    if isinstance(got, str):
-        return O.failed("item.updated", f"{it.id}: {got}", id=it.id)
-    base = it.base or cfg.worktree.base_ref or W.default_branch(repo)
-    bad = LD.check(repo, it, base, *got)
-    if bad:
-        return O.failed("item.updated", f"{it.id}: --landed {spec}: {bad}", id=it.id)
-    return {"landed_before": got[0], "landed_after": got[1]}
-
-
-def _landed_paths_fields(
-    repo: Path, cfg, it, paths: list[str], fields: dict[str, Any]
-) -> dict[str, Any] | O.Outcome:
-    """``landed_paths`` for ``--landed-paths``, verified against the item's landed range --
-    the one ``--landed`` records in the same update, or the one already on record -- or the
-    refusal. Recordable AGAIN to correct a wrong restriction (re-verified the same way),
-    and cleared with an empty value (roborev: a one-way restriction poisons the
-    pipeline forever)."""
-    before = fields.get("landed_before") or it.landed_before
-    after = fields.get("landed_after") or it.landed_after
-    if not before or not after:
-        return O.refused(
-            "item.updated",
-            f"{it.id}: --landed-paths needs a landing to restrict: record one with "
-            "`ddflow update <id> --landed <sha>`, or pass both together",
-            id=it.id,
-        )
-    paths = [p for p in paths if p]
-    if not paths:
-        if not it.landed_paths:
-            return O.nothing("item.updated", f"{it.id} has no path restriction to clear", id=it.id)
-        # Empty = clear: a recorded restriction can always be taken back.
-        return {"landed_paths": []}
-    if paths == it.landed_paths:
-        return O.nothing(
-            "item.updated", f"{it.id} already restricts its landing to those paths", id=it.id
-        )
-    bad = LD.check_paths(repo, it, before, after, paths)
-    if bad:
-        return O.failed(
-            "item.updated", f"{it.id}: --landed-paths {', '.join(paths)}: {bad}", id=it.id
-        )
-    return {"landed_paths": paths}
 
 
 def _early_refusal(cfg, st, it, edit: ItemEdit) -> O.Outcome | None:
@@ -331,7 +335,7 @@ def _adjust_globs(it, edit: ItemEdit, fields: dict[str, Any]) -> None:
 
 
 def _update_and_rebind(
-    repo: Path, log, cfg, item: str, fields: dict, path: str, queue: bool = False
+    repo: Path, log, cfg, item: str, fields: dict, path: str, queue: bool, asked: Asked
 ) -> O.Outcome:
     """Set ``fields`` and rebind ``item`` to ``path``, all or nothing, under ONE lock.
 
@@ -343,7 +347,7 @@ def _update_and_rebind(
     with transaction_state(log):
         st = L._fold(log)
         it = st.items[item]
-        target = _rebind_target(repo, cfg, st, it, path, log.agent_id)
+        target = _rebind_target(repo, cfg, st, it, path, log.agent_id, asked)
         if isinstance(target, O.Outcome):
             return target
         if fields:
@@ -352,93 +356,9 @@ def _update_and_rebind(
                 return out
         else:
             out = O.ok("item.updated", id=it.id, changed=[], fields={})
-        out.data.update(_rebind(log, cfg, it, *target))
+        out.data.update(_rebind(log, cfg, it, *target, asked))
         out.data["changed"] = sorted([*out.data["changed"], "worktree"])
         return out
-
-
-def _rebind_target(repo: Path, cfg, st, it, path: str, me: str):
-    """(stored path, branch) to rebind ``it`` to, or the refusal.
-
-    The way out of a WRONG binding (Bec8d5228c9): an item adopted into somebody else's
-    tree re-bound to it on every claim, and `merge` landed that tree's empty branch.
-    Refused for anything that is not a linked worktree of this repository with a branch
-    checked out, for a tree another open item is bound to (two items in one tree cannot
-    be merged or recovered apart), and for an item whose LIVE lease another agent holds
-    -- moving someone's work out from under them is theirs to do.
-    """
-
-    if not path.strip():
-        # Not "here": an empty `$WT` would otherwise rebind to wherever the shell is.
-        return O.refused("item.updated", "--worktree is empty: name the tree.", id=it.id)
-    where = Path(path).expanduser()
-    if not where.is_absolute():
-        where = repo / where
-    here = W.current(where) if where.is_dir() else None
-    try:
-        same_repo = here is not None and W.repo_root(where) == W.repo_root(repo)
-    except W.GitError:
-        same_repo = False
-    if here is None or not same_repo:  # `W.current` is None for a detached HEAD too
-        return O.refused(
-            "item.updated",
-            f"{path} is not a linked worktree of this repository on a branch (the primary "
-            f"checkout is nobody's tree in particular). Name the worktree {it.id}'s work "
-            f"is in, with its branch checked out.",
-            id=it.id,
-        )
-    stored = W.store_path(repo, here.path)
-    held = _worktree_held_by(st, stored, it.id, repo, cfg)
-    if held:
-        return O.refused(
-            "item.updated",
-            f"{here.path} is bound to {held}, which is still open. Two items sharing one "
-            f"tree cannot be merged or recovered separately.",
-            id=it.id,
-            conflicts_with=held,
-        )
-    lease = it.lease
-    live = lease is not None and lease.live(time.time(), cfg.lease.grace_s)
-    if live and lease.holder != me:
-        return O.refused(
-            "item.updated",
-            f"{it.id} is held by {lease.holder}; only the holder rebinds its tree.",
-            id=it.id,
-            holder=lease.holder,
-        )
-    return stored, here.branch
-
-
-def _rebind(log, cfg, it, stored: str, branch: str) -> dict[str, str]:
-    """Bind ``it`` -- and the caller's live lease on it -- to ``stored`` on ``branch``.
-
-    Called under the log lock with ``it`` folded inside it, after `_rebind_target`
-    refused any live lease held by someone else: a live lease here is the caller's, and
-    `L.acquire` (which returns a Lease or raises) takes its renew-in-place path, which
-    neither checks nor refuses anything -- so after the field edit, nothing here can
-    fail half-way. Recorded as `worktree.adopted`, as a claim that adopts a tree is:
-    ddflow did not make it, so `merge` never removes it.
-    """
-
-    lease = it.lease
-    if lease is not None and lease.live(time.time(), cfg.lease.grace_s):
-        L.acquire(log, cfg, it.id, worktree=stored, branch=branch, force=True)
-    # The fork the rebound branch left its base at: what git says they last shared, when it
-    # answers. Without it a landing from the rebound tree has no fork to reconcile against and
-    # fails closed as `unknown` even when nothing overlapped.
-    base = it.base or cfg.worktree.base_ref or W.default_branch(log.root)
-    fork = W.git(log.root, "merge-base", base, branch)
-    log.append(
-        "worktree.adopted",
-        it.id,
-        {
-            "path": stored,
-            "branch": branch,
-            "base": "",
-            "base_sha": fork.out.strip() if fork.ok else "",
-        },
-    )
-    return {"worktree": stored, "branch": branch}
 
 
 def _edit_fields(edit: ItemEdit) -> dict[str, Any]:

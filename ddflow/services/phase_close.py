@@ -21,16 +21,18 @@ from __future__ import annotations
 from typing import Any
 
 from ..core import outcome as O
-from ..core.model import State, fold
+from ..core.model import Item, State, fold
 from . import phase_close_check as PC
 from . import phase_suite as PS
+
+# The shared resolve-and-settle guard, not a second copy of `phase complete`'s (r-reuse-core).
+from .asked import Asked, ask
 from .gates import defs as GD
 
 # The importer's own predicate, not a second copy of it: "a phase the IMPORTER wrote -- the
 # only kind it may ever complete" is exactly the set this command may close.
 from .importer import _is_imported_phase
-
-# The shared resolve-and-settle guard, not a second copy of `phase complete`'s (r-reuse-core).
+from .logview import view_events
 from .phase_guard import resolve_phase, settled_tasks
 
 KIND = "phase.close"
@@ -94,6 +96,25 @@ def close(log: Any, phase_id: str, *, imported: bool, agent: str = "") -> O.Outc
         return close_imported(log, now, phase_id, agent=agent)
 
 
+def _landing(asked: Asked, repo: str, t: Item, base: str) -> str:
+    """`phase_close_check.non_ancestor`, asked once per landing of a task: it runs git."""
+    landed = bool(t.landed_before or t.landed_after)
+    key = ("landing", t.id, t.state, PC.raw_sha(t), landed, base)
+    return ask(asked, key, lambda: PC.non_ancestor(repo, t, base))
+
+
+def ask_landings(st: State, repo: str, phase_id: str, *, base: str) -> Asked:
+    """What `close_worked` will ask git about the phase's tasks, asked before the lock."""
+    asked: Asked = {}
+    err, it = resolve_phase(st, KIND, phase_id)
+    if err is None:
+        err, tasks, _done = settled_tasks(it, st, KIND, phase_id, hint="")
+    if err is None:
+        for t in tasks:
+            _landing(asked, repo, t, base)
+    return asked
+
+
 def close_worked(
     log: Any,
     st: State,
@@ -104,6 +125,7 @@ def close_worked(
     cfg=None,
     dry_run: bool = False,
     agent: str = "",
+    asked: Asked | None = None,
 ) -> O.Outcome:
     """Close a WORKED phase (CO-phase-close): every task settled, every task's landing is
     reflected in ``base`` (its recorded merge sha is an ancestor of ``base`` or a landing
@@ -135,8 +157,9 @@ def close_worked(
         f"({summary['done']} done, {summary['abandoned']} abandoned)"
         f"{forced}; the phase gate pipeline was recorded unavailable"
     )
-    problems = [PC.non_ancestor(repo, t, base) for t in tasks]
-    suite = PS.missing(log.read_all(), st, phase_id)
+    asked = {} if asked is None else asked
+    problems = [_landing(asked, repo, t, base) for t in tasks]
+    suite = PS.missing(view_events(log), st, phase_id)
     if suite:
         problems.append(suite)
     problems = [p for p in problems if p]

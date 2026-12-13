@@ -38,9 +38,26 @@ def _clone_field(log: EventLog, holder: str) -> dict[str, str]:
     """The clone a claim is made from, for the event payload; nothing when it has none
     (an older reader ignores the field: D-compat additive). A claim under the bare
     derived id (from before the clone suffix) only READS the clone id, never creates it:
-    the suffix's creation time is what marks that id's claims as pre-suffix."""
-    clone = log.clone_id(create=holder != bare_agent_id(log.root))
+    the suffix's creation time is what marks that id's claims as pre-suffix.
+
+    `bare_agent_id` runs git, so it is asked only when the clone has no id yet: a caller
+    under the append lock has then only to ask here once before taking it."""
+    if not log.clone_id(create=False) and holder != bare_agent_id(log.root):
+        log.clone_id()
+    return _clone_read(log)
+
+
+def _clone_read(log: EventLog) -> dict[str, str]:
+    """`_clone_field` as the clone stands now, creating nothing: no git."""
+    clone = log.clone_id(create=False)
     return {"clone": clone} if clone else {}
+
+
+def _prepare_clone(log: EventLog, holder: str) -> None:
+    """Make the clone id a claim by ``holder`` will record, before its append lock is
+    taken. A caller that already holds it (a rebind) asked `_clone_field` itself."""
+    if not _HELD.get(_held_key(log.lock_path), 0):
+        _clone_field(log, holder)
 
 
 def _wall_now(clock: Clock | None = None) -> float:

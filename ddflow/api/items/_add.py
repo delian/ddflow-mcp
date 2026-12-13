@@ -17,7 +17,6 @@ from ...core import globspec as GS
 from ...core import graph_needs as GN
 from ...core import outcome as O
 from ...core.defaults import DEFAULT_PRIORITY
-from ...core.model import fold
 from ...services import choices as CH
 from ...services import items as IT
 from ...services import leases as L
@@ -76,10 +75,16 @@ def phase_close(
         )
     if imported:
         return PC.close(log, item, imported=True, agent=agent)
-    with log.transaction():
-        now = fold(log.read_all(), strict=False)
+
+    def screen(st):
+        return PC.ask_landings(st, repo, item, base=base)
+
+    def moved(event, _asked) -> bool:
+        return event.kind.partition(".")[0] in ("item", "task", "phase")
+
+    with screened_transaction(log, screen, moved) as (now, asked):
         return PC.close_worked(
-            log, now, repo, item, base=base, cfg=cfg, dry_run=dry_run, agent=agent
+            log, now, repo, item, base=base, cfg=cfg, dry_run=dry_run, agent=agent, asked=asked
         )
 
 
