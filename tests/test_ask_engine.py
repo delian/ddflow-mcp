@@ -37,6 +37,11 @@ def _imports_the_engine(source: str) -> bool:
             names += [a.name for a in node.names]
         elif isinstance(node, ast.ImportFrom):
             names += [f"{node.module or ''}.{a.name}" for a in node.names]
+        elif isinstance(node, ast.Call) and len(node.args) == 2:
+            # `import_module(".ask", "ddflow.services")`: the package, then the relative name
+            text = [a.value for a in node.args if isinstance(a, ast.Constant)]
+            if len(text) == 2 and str(text[0]).startswith("."):
+                names.append(f"{text[1]}{text[0]}")
         elif isinstance(node, ast.Attribute):
             names.append(ast.unparse(node))
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -165,6 +170,7 @@ def test_a_bot_answers_only_what_is_marked_bot_answerable(log):
         ("import ddflow.services.ask.engine as E", True),
         ("x = services.ask.engine.answer", True),
         ('importlib.import_module("ddflow.services.ask.engine")', True),
+        ('importlib.import_module(".ask", "ddflow.services")', True),
         ("from ..services.asked import Asked", False),
         ("from ..services import asked", False),
         ("from ..services import completion\nask = 1", False),
