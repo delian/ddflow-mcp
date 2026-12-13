@@ -300,3 +300,7 @@ def test_b9eba9b5c33_an_attached_option_value_does_not_hide_the_next_path():
 def test_b9eba9b5c33_past_the_cap_a_climbing_operand_is_refused(cmd):
     moves = "; ".join(f"cd /tmp/d{n}" for n in range(63))
     assert _path_refused(f"{moves}; cd {INSIDE}/local/lane; {cmd}")
+
+
+def test_b9eba9b5c33_pushd_n_after_the_double_dash_is_a_directory_name():
+    assert _path_refused(f"cd {P} && pushd -- -n && rm -rf ../events")

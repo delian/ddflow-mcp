@@ -504,10 +504,12 @@ def _moved(words: list[str], places: tuple[str, ...]) -> tuple[str, ...]:
     need no reading. Past `_MAX_PLACES` the line is read as `ANYWHERE`, where every relative
     operand counts as inside the log."""
     head = _head(words)
-    if not head or head[0] not in _MOVES or (head[0] == "pushd" and "-n" in head[1:]):
+    if not head or head[0] not in _MOVES:
+        return places
+    end = head.index("--") if "--" in head else len(head)
+    if head[0] == "pushd" and "-n" in head[1:end]:
         return places
     options = ("-", "+") if head[0] == "pushd" else ("-",)
-    end = head.index("--") if "--" in head else len(head)
     for target in [w for w in head[1:end] if not w.startswith(options)] + head[end + 1 :]:
         if len(places) > _MAX_PLACES:
             return places
