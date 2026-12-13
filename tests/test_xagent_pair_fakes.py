@@ -27,6 +27,7 @@ def test_the_corpus_exists_and_collects():
 sys.path.insert(0, str(XA))
 import xagent_faults as F  # noqa: E402  (siblings of the corpus, not a package)
 import xagent_lab as L  # noqa: E402
+from _wait import scaled  # noqa: E402
 
 FAMILIES = (
     "acp",
@@ -67,6 +68,8 @@ def control():
 
 
 def run(control, name, scenario, tmp_path, **kw):
+    # a safety bound only: the scenarios that test the wall cap pass their own short one
+    kw.setdefault("wall_s", scaled(30))
     return L.run_pair(control, L.load(name), scenario, tmp=tmp_path, grace_s=GRACE, **kw)
 
 
@@ -353,6 +356,20 @@ def test_a_claimed_pass_the_host_gate_does_not_confirm_is_a_mismatch(name, contr
     assert not fine.claim_mismatch
 
 
+def test_a_slow_starting_worker_is_not_cut_by_the_wall_cap(control, tmp_path, monkeypatch):
+    """B4ecd961e6e: on a loaded host the fake takes longer to start than the lab's wall cap; a
+    scenario that does not test the wall must still hear the worker out."""
+    slow = tmp_path / "slow_agent.py"
+    slow.write_text(
+        "import os, sys, time\n"
+        "time.sleep(1.2)\n"
+        f"os.execv(sys.executable, [sys.executable, {L.AGENT!r}, *sys.argv[1:]])\n"
+    )
+    monkeypatch.setattr(L, "AGENT", str(slow))
+    d = run(control, "claude", "ok", tmp_path, host_gate=lambda: False)
+    assert d.claims_pass is True and d.claim_mismatch and not d.stopped_by
+
+
 def test_a_written_path_is_resolved_before_it_is_called_inside_the_worktree():
     from ddflow.adapters.lanes import LaneEvent
 
@@ -430,7 +447,7 @@ def test_a_looped_last_line_without_a_newline_is_still_one_line_each(tmp_path):
 
 @EVERY
 def test_a_firehose_is_stopped_by_the_wall_cap(name, control, tmp_path):
-    d = run(control, name, "flood", tmp_path)
+    d = run(control, name, "flood", tmp_path, wall_s=0.6)
     assert d.stopped_by == "wall" and d.status == "cancelled"
     assert d.stop_elapsed <= GRACE + SLACK and d.dropped > 0 and len(d.events) <= 1000
 
