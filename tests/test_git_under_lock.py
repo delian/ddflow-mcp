@@ -18,7 +18,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
 
-from ddflow.api.items import _edit_rebind as REBIND
 from ddflow.api.items._add import phase_close
 from ddflow.api.items._edit import ItemEdit, update
 from ddflow.api.knowledge import bug_tasks as BT
@@ -319,6 +318,8 @@ def test_a_bare_holder_with_no_clone_id_rebinds_without_git_under_the_lock(
 def test_an_edit_of_another_item_asks_a_rebind_again(repo, under_lock, monkeypatch, tmp_path):
     """Whether another item has let a tree go is judged from its fields and git: an edit of
     that item between the question and the lock asks again."""
+    from ddflow.api.items import _edit_rebind as REBIND  # not on the pre-fix tree
+
     monkeypatch.chdir(repo)
     _init(repo)
     tree = _claimed_with_a_tree(repo, tmp_path, A)
@@ -354,6 +355,8 @@ def test_a_lease_that_lapses_before_the_decision_rebinds_without_git_under_the_l
     repo, under_lock, monkeypatch, tmp_path
 ):
     """Time alone turns the refusal into a rebind, with no event to ask again for."""
+    from ddflow.api.items import _edit_rebind as REBIND  # not on the pre-fix tree
+
     monkeypatch.chdir(repo)
     _init(repo)
     tree = _claimed_with_a_tree(repo, tmp_path, A)
