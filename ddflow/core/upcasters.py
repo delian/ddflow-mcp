@@ -54,7 +54,8 @@ UPCASTERS: dict[tuple[str, int], Upcaster] = {}
 
 class NewerPayload(ValueError):
     """An event whose payload version is above what this code knows: written by a newer
-    ddflow. Never guessed at; the fold counts it as skipped (or raises when strict)."""
+    ddflow. Never guessed at; the fold counts it as skipped. A strict fold raises instead,
+    unless no handler covers the kind's family at all (then it counts it too)."""
 
 
 def current_version(kind: str, versions: Mapping[str, int] | None = None) -> int:
