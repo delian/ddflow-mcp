@@ -132,3 +132,20 @@ def test_a_lane_launched_by_a_lane_gets_the_same_state_home(monkeypatch, tmp_pat
     assert got.pop("slot") == "taken"
     assert got == _dirs()
     assert got["suites"] == str(tmp_path / "host-state" / "ddflow" / "suites")
+
+
+def test_no_home_at_all_is_an_error_not_a_relative_path_and_still_launches(monkeypatch, tmp_path):
+    from ddflow.adapters import platform as PLATFORM
+
+    class NoHome:
+        def home_dir(self):
+            raise RuntimeError("Could not determine home directory.")
+
+    for name in ("HOME", "XDG_STATE_HOME", H.OPERATOR_HOME_ENV, HOST_VAR):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(PLATFORM, "DEFAULT", NoHome())
+    with pytest.raises(RuntimeError, match="XDG_STATE_HOME"):
+        suitelock.state_dir()
+    spec = ld.LaunchSpec(name="t", argv=(sys.executable,), home=tmp_path / "lane-home")
+    _argv, env, _values = lh._prepare(spec, [])
+    assert HOST_VAR not in env
