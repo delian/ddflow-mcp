@@ -20,21 +20,18 @@ from ...core.schedule import needs_tree, stale_package_globs
 from ...infra import worktree as W
 from ...services import approval as AP
 from ...services import branchsync as BS
-from ...services import claimguards as GD
 from ...services import leases as L
 from ...services import observed_globs as OG
 from ...services import pins_merge as PM
 from ...services import ports as PT
 from ...services import reprobundle as RB
 from ...services import tree_bin as TB
-from ...services import waiting as WG
 from ...services.approvals import consume as CN
 from ...services.approvals.canon import Canon
 from ...services.guidance import inject as GI
 from ...services.guidance import retrieve as RT
 from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
-from ...services.logview import transaction_state
 from .._base import _load
 from ..reporting import new_reports
 from ._claim_helpers import _apply_port, _Bound
@@ -58,6 +55,7 @@ from .claim_tree import (  # noqa: F401 -- `merge`, `heartbeat`, `operations` re
     _worktree_held_by,
     callers_tree,
 )
+from .claim_waiting import _early_refusal, _record_waiting, _refused_early
 from .planning import alternatives_offer
 
 
@@ -549,27 +547,6 @@ def _acquire(  # noqa: PLR0913, PLR0917 -- the claim's own fields
         return O.refused("item.claimed", reason, id=item, alternatives=list(exc.alternatives or []))
 
 
-def _record_waiting(log, cfg, item: str, want, queue: bool) -> str:
-    """A claim refused for a live lease, or queued behind a waiter, is recorded as waiting (`services.waiting`): it
-    returns at once, holding nothing. The sentence it adds to the refusal."""
-    with transaction_state(log) as state:
-        now = time.time()
-        st = localize(state, log, now)
-        it = st.items.get(item)
-        if it is None:
-            return ""
-        globs = list(want if want is not None else it.globs)
-        rec = WG.register(log, cfg, st, item, log.agent_id, globs, now, queue=queue)
-    if rec is None:
-        return ""
-    # An item blocked by its OWN lease is not waiting for itself: another agent holds it.
-    who = ", ".join(
-        f"its lease held by {o['holder']}" if o["item"] == item else f"{o['item']} ({o['holder']})"
-        for o in rec["on"]
-    )
-    return f"\n\nRecorded: {item} is waiting for {who}."
-
-
 def _new_report_count(st, item: str) -> int:
     """Reports on `item` since its lease was taken (additions and records linked to it)."""
 
@@ -577,24 +554,3 @@ def _new_report_count(st, item: str) -> int:
     if it is None or it.lease is None:
         return 0
     return new_reports(st, item, it.lease.acquired_at)["count"]
-
-
-def _refused_early(
-    log, cfg, item: str, want, queue: bool, early: O.Outcome, notes: list
-) -> O.Outcome:
-    """A guard's refusal, with the notes of the guards before it; in line behind a waiter is
-    a wait too."""
-    if early.data.get("queued_behind"):
-        _record_waiting(log, cfg, item, want, queue)
-    return _with_notes(early, notes)
-
-
-def _early_refusal(
-    repo: Path, cfg, events, st, item: str, want, me: str, *, force: bool, held_before: bool
-) -> tuple[O.Outcome | None, list]:
-    """``(refusal, notes)``: a claim turned away before it asks for the lease: the first claim guard that refuses
-    (`services/claimguards`: looping, queued behind a waiter, files reserved for one in line, and
-    whatever a feature registers in its own `claim_guard_*.py`)."""
-    return GD.run(
-        GD.ClaimContext(repo, cfg, events, st, item, want, me, force=force, held_before=held_before)
-    )
