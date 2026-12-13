@@ -284,6 +284,14 @@ def _validate_tool_timeout(m: Mcp, where: str) -> None:
         )
 
 
+def _validate_home_vars(m: Mcp, where: str) -> None:
+    if bad := [v for v in m.home_vars if not _HOME_ENV.fullmatch(v) or v in _NOT_A_HOME_ENV]:
+        raise DescriptorError(
+            f"{where}: mcp.home_vars {bad} must be upper-case variable names other than "
+            f"{sorted(_NOT_A_HOME_ENV)}"
+        )
+
+
 def _validate_home_config(m: Mcp, where: str) -> None:
     group = (m.config_file, m.config_format, m.config_key, m.home_env)
     if any(group) != all(group):
@@ -347,6 +355,7 @@ def _validate_route_names(h: Harness, where: str) -> None:
 
 def _validate(h: Harness, where: str) -> None:
     _validate_home_config(h.mcp, where)
+    _validate_home_vars(h.mcp, where)
     _validate_tool_timeout(h.mcp, where)
     _validate_route_names(h, where)
     if h.mcp.shape not in SHAPES:

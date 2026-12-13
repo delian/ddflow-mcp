@@ -178,6 +178,11 @@ class LanesConfig:
         factory=lambda: ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"],
         doc="Environment variable NAMES a launched lane inherits from the launching process, besides its own private home and the key names its launch spec lists. Everything else is dropped, so the operator's credentials and settings do not reach the lane.",
     )
+    share_home_vars: list[str] = knob(
+        factory=list,
+        doc="Variables that move an agent's config, data or session store (the XDG base directories, and each harness's own home variables such as the ones its descriptor names) that a lane MAY inherit when `pass_env` lists them. Empty (the default): none, so a lane never reads or writes the files of your own agent sessions; the launch says which ones it held back. Operator-only: a committed project file cannot set it.",
+        operator_only=True,
+    )
     http_url: str = knob(
         "",
         doc="Address of the agent server the `http-session` lane backend steers (a `serve` command that exposes sessions over HTTP), e.g. `http://127.0.0.1:<port>`. Empty (the default): the backend answers unavailable, never a guessed address. A non-loopback address is refused unless `http_allow_remote` is true. Not verified against a running server on this host.",
