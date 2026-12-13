@@ -268,11 +268,11 @@ def test_another_host_forgets_the_old_process(log, clock):
     assert got.boot_id == ""  # nor is the old machine's boot the new one's
 
 
-def test_a_declared_sessions_launcher_pid_erases_nothing(log, clock):
+def test_a_pid_and_its_start_time_stay_a_pair(log, clock):
     CT.beat(log, _declared(), every_s=600, via="hook", clock=clock)
     clock.advance(601)
     got = CT.beat(log, _declared(pid=5000, start=""), every_s=600, via="h", clock=clock)
-    assert (got.pid, got.start) == (5000, "100")
+    assert (got.pid, got.start) == (5000, "")  # start 100 was the old pid's, not this one's
 
 
 def test_end_returns_the_record_under_the_callers_bound(log, clock):
