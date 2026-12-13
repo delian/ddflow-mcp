@@ -49,10 +49,10 @@ def _imports_the_engine(source: str) -> bool:
                     aliases.setdefault(a.asname, set()).add(a.name)
         elif isinstance(node, ast.ImportFrom):
             # `from . import ask` names a sibling: no `.` is put before a module-less name
-            full = {a.asname or a.name: f"{node.module or 'package'}.{a.name}" for a in node.names}
-            names += full.values()
-            for local, target in full.items():
-                aliases.setdefault(local, set()).add(target)
+            for a in node.names:  # one by one: a repeated `as` name must not drop a target
+                target = f"{node.module or 'package'}.{a.name}"
+                names.append(target)
+                aliases.setdefault(a.asname or a.name, set()).add(target)
         elif isinstance(node, ast.Attribute):
             chains.append(ast.unparse(node))
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -206,6 +206,7 @@ def test_a_bot_answers_only_what_is_marked_bot_answerable(log):
             "def b():\n    import json as svc\n    svc.ask.engine",
             True,
         ),
+        ("from ..services import ask as e, completion as e", True),
         ("from ..services.asked import Asked", False),
         ("from ..services import asked", False),
         ("from ..services import completion\nask = 1", False),
