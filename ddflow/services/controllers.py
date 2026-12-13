@@ -122,16 +122,19 @@ def _str(d: dict[str, Any], key: str, was: str = "") -> str:
 
 def _process(d: dict[str, Any], c: Controller) -> dict[str, Any]:
     """The process facts after ``d``: what it did not observe stays as it was, unless ``d``
-    shows another process (a reboot, another namespace or pid), of which the old facts are not."""
-    boot, pidns = _str(d, "boot_id"), _str(d, "pidns")
+    shows another process (a reboot, another host or namespace, or for a discovered session
+    another pid), of which the old facts are not."""
+    boot, pidns, host = _str(d, "boot_id"), _str(d, "pidns"), _str(d, "host")
     pid = d.get("pid")
     pid = pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else 0
     rebooted = bool(boot and c.boot_id and boot != c.boot_id)
-    other = rebooted or bool(pidns and c.pidns and pidns != c.pidns) or bool(pid and pid != c.pid)
+    elsewhere = rebooted or bool(host and c.host and host != c.host)
+    other = elsewhere or bool(pidns and c.pidns and pidns != c.pidns)
+    other = other or (c.source == "harness" and bool(pid and c.pid and pid != c.pid))
     return {
         "boot_id": boot or c.boot_id,
-        "pidns": pidns or ("" if rebooted else c.pidns),
-        "host": _str(d, "host", c.host),
+        "pidns": pidns or ("" if elsewhere else c.pidns),
+        "host": host or c.host,
         "pid": pid or (0 if other else c.pid),
         "start": _str(d, "start", "" if other else c.start),
     }
@@ -271,19 +274,24 @@ def beat(
     return _write(log, b, via, clock.wall() - every_s, lanes_kept)
 
 
-def _running(log: Any, cid: str) -> Controller | None:
-    got = registry(view_events(log)).get(cid)
+def _running(log: Any, cid: str, lanes_kept: int) -> Controller | None:
+    got = registry(view_events(log), lanes_kept=lanes_kept).get(cid)
     if got is None:
         raise RegistryError(f"no controller {PV.clean(cid)} on record")
     return got if got.state == "running" else None
 
 
 def end(
-    log: Any, cid: str, *, reason: str = "", reason_chars: int = REASON_CHARS
+    log: Any,
+    cid: str,
+    *,
+    reason: str = "",
+    reason_chars: int = REASON_CHARS,
+    lanes_kept: int = LANES_KEPT,
 ) -> Controller | None:
     """Record that ``cid`` is over; None when it already was (ended or handed off)."""
-    with log_view_of(log), log.decide_then_append(lambda: _running(log, cid)) as cur:
+    with log_view_of(log), log.decide_then_append(lambda: _running(log, cid, lanes_kept)) as cur:
         if cur is None:
             return None
         data = {"reason": PV.clean(reason, cap=reason_chars)}
-        return _step(cur, log.append(ENDED, cid, data), LANES_KEPT)
+        return _step(cur, log.append(ENDED, cid, data), lanes_kept)

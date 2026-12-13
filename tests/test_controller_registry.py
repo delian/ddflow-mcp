@@ -245,6 +245,43 @@ def test_the_process_facts_stay_one_process(log, clock, seen, expect):
     assert (got.pidns, got.pid, got.start) == expect
 
 
+def test_a_first_observed_pid_is_not_another_process(log, clock):
+    b = CT.bind(
+        PO.Instance("sess-native", "boot-1", "", "box", 0, "100"),
+        clone="c1",
+        harness="alpha",
+        lane="a-lane",
+    )
+    CT.beat(log, b, every_s=600, via="hook", clock=clock)
+    later = PO.Instance("sess-native", "boot-1", "", "box", 42, "")
+    b = CT.bind(later, clone="c1", harness="alpha", lane="a-lane")
+    got = CT.beat(log, b, every_s=600, via="hook", clock=clock)
+    assert (got.pid, got.start) == (42, "100")
+
+
+def test_another_host_forgets_the_old_process(log, clock):
+    CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    moved = PO.Instance("sess-native", "boot-1", "", "box-2", 0, "")
+    b = CT.bind(moved, clone="c1", harness="alpha", lane="a-lane")
+    got = CT.beat(log, b, every_s=600, via="hook", clock=clock)
+    assert (got.host, got.pid, got.start, got.pidns) == ("box-2", 0, "", "")
+
+
+def test_a_declared_sessions_launcher_pid_erases_nothing(log, clock):
+    CT.beat(log, _declared(), every_s=600, via="hook", clock=clock)
+    clock.advance(601)
+    got = CT.beat(log, _declared(pid=5000, start=""), every_s=600, via="h", clock=clock)
+    assert (got.pid, got.start) == (5000, "100")
+
+
+def test_end_returns_the_record_under_the_callers_bound(log, clock):
+    for n in range(20):
+        clock.advance(601)
+        got = CT.beat(log, _lane(n), every_s=600, via="h", clock=clock, lanes_kept=20)
+    done = CT.end(log, got.id, lanes_kept=20)
+    assert len(done.lanes) == 20
+
+
 def test_a_reboot_is_news_even_with_no_known_pid(log, clock):
     CT.beat(log, _declared(pid=0, start=""), every_s=600, via="hook", clock=clock)
     got = CT.beat(log, _declared(boot="boot-2", pid=0, start=""), every_s=600, via="h", clock=clock)
