@@ -92,8 +92,8 @@ SOURCE = "forbidden-command"
 ENV_ALLOW = "DDFLOW_HOOKS_ALLOW"
 PRIMARY = "@primary"
 
-#: A `cd` line is the word and its target.
-_CD_WORDS = 2
+#: The words that move the shell; `popd` goes where the words do not say.
+_MOVES = frozenset({"cd", "pushd", "popd"})
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", ";;"})
 
@@ -498,16 +498,19 @@ def _data_refusal(
 
 
 def _effective_cd(words: list[str], cwd: str) -> tuple[bool, str | None]:
-    """(whether `words` is a `cd`, the directory it changes to or None when that cannot be read
-    from the words: a bare `cd`, `cd -`, a `~` or a `$variable`). `cd`'s own options (`-L`, `-P`,
-    `--`) are skipped."""
+    """(whether `words` moves the shell, the directory it moves to or None when that cannot be
+    read from the words: `popd`, a bare `cd`, `cd -`, `pushd +1`, a `~` or a `$variable`). `cd`'s
+    own options (`-L`, `-P`, `--`) are skipped."""
     head = _head(words)
-    if not head or head[0].rsplit("/", 1)[-1] != "cd":
+    name = head[0].rsplit("/", 1)[-1] if head else ""
+    if name not in _MOVES:
         return False, None
     rest = [w for w in head[1:] if w not in {"-L", "-P", "-e", "-@", "--"}]
-    if len(rest) != 1 or rest[0] == "-" or any(c in rest[0] for c in "~$`*?[{"):
+    if name == "popd" or len(rest) != 1 or rest[0].startswith(("-", "+")):
         return True, None
     target = rest[0]
+    if any(c in target for c in "~$`*?[{"):
+        return True, None
     return True, posixpath.normpath(
         target if target.startswith("/") else posixpath.join(cwd, target)
     )
@@ -533,7 +536,7 @@ def _listed_refusal(
 
 
 def _after_cd(words: list[str], cwd: str, anchor: str | None) -> tuple[str, str | None]:
-    """(the shell's directory, the anchor for relative paths) after the `cd` in `words`. The anchor
+    """(the shell's directory, the anchor for relative paths) after the move in `words`. The anchor
     is None when the shell went somewhere the words do not name: a later relative `cd` cannot be
     read from there either, so only an absolute `cd` anchors again."""
     moved = _effective_cd(words, cwd)[1]

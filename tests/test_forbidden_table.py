@@ -200,3 +200,36 @@ def test_a_relative_cd_after_an_unreadable_cd_is_not_anchored_to_a_stale_directo
     assert FB.check(cmd, Config(), env={}, cwd=str(tmp_path)) is None
     absolute = "cd " + str(repo / ".ddflow") + " && rm -rf ."
     assert FB.check(absolute, Config(), env={}, cwd=str(tmp_path)) is not None
+
+
+def test_b9eba9b5c33_a_lane_worktree_is_ordinary_code_not_the_protected_directory(tmp_path):
+    tree = tmp_path / "repo" / ".ddflow" / "worktrees" / "item"
+    tree.mkdir(parents=True)
+    for cmd in (
+        "mv a.py b.py",
+        "find . -name '*.pyc' -delete",
+        "truncate -s 0 log.txt",
+        "unlink old.txt",
+        "cd " + str(tree) + " && mv a.py b.py",
+    ):
+        assert FB.check(cmd, Config(), env={}, cwd=str(tree)) is None, cmd
+    # a climb out of the tree into the primary's log stays protected
+    for cmd in ("cd ../.. && rm -rf events", "mv ../../events gone"):
+        r = FB.check(cmd, Config(), env={}, cwd=str(tree))
+        assert r is not None and r.path_guard, cmd
+
+
+def test_b9eba9b5c33_each_rm_is_read_where_the_shell_then_stands(tmp_path):
+    repo = tmp_path / "repo"
+    (repo / ".ddflow").mkdir(parents=True)
+    inside = str(repo / ".ddflow")
+    for word in ("cd", "pushd", "builtin cd", "command cd"):
+        cmd = f"{word} {inside} && rm -rf events && cd /tmp"
+        r = FB.check(cmd, Config(), env={}, cwd=str(repo))
+        assert r is not None and r.path_guard, word
+    # where popd or pushd +1 lands cannot be read from the words
+    for cmd in (
+        f"cd {inside} && popd && rm -rf events",
+        f"cd {inside} && pushd +1 && rm -rf events",
+    ):
+        assert FB.check(cmd, Config(), env={}, cwd=str(repo)) is None, cmd

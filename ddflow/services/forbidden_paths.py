@@ -12,7 +12,8 @@ Two readings added to the forbidden-command check (split out of `forbidden.py`):
 
 Not read: a path built at run time or hidden behind a glob (`.dd*`), a shell redirection
 (`> .ddflow/events/x`), `cp /dev/null`, `rsync --delete`, a `find .` that sweeps the directory
-by position, and an interpreter's own file calls (`python -c`).
+by position, and an interpreter's own file calls (`python -c`). Relative paths follow `cd` and
+`pushd` in the order written: no control flow, subshell or symlink is read.
 """
 
 from __future__ import annotations
@@ -171,20 +172,34 @@ def _entry(head: list[str]) -> str:
     return _clean_entry(head) if name == "git" else ""
 
 
+def _in_a_worktree(parts: list[str]) -> bool:
+    """Whether the path lies in a tree under `.ddflow/worktrees/` and not in that tree's own
+    `.ddflow`: ordinary code, where every lane works."""
+    last = len(parts) - 1 - parts[::-1].index(PROTECTED)
+    return parts[last + 1 : last + 2] == ["worktrees"] and len(parts) > last + 2
+
+
+def _resolved(word: str, cwd: str) -> str:
+    """`word` as `cwd` sees it when that is a protected place, else `word` as written."""
+    full = posixpath.normpath(posixpath.join(cwd, word))
+    parts = full.split("/")
+    return full if PROTECTED in parts and not _in_a_worktree(parts) else word
+
+
 def _anchored(head: list[str], cwd: str | None) -> list[str]:
-    """`head` with each relative path word joined to `cwd` when the shell stands inside `.ddflow`
-    (after a `cd .ddflow`), so `rm -rf .` there names the protected directory (B9eba9b5c33)."""
-    if not cwd or PROTECTED not in cwd.split("/"):
+    """`head` with each relative path word that lands inside `.ddflow` from `cwd` spelt in full,
+    so `rm -rf .` after a `cd .ddflow` names the protected directory (B9eba9b5c33)."""
+    if not cwd:
         return head
     return [
-        w if i == 0 or w.startswith(("-", "/", "~")) else posixpath.normpath(posixpath.join(cwd, w))
+        w if i == 0 or w.startswith(("-", "/", "~")) else _resolved(w, cwd)
         for i, w in enumerate(head)
     ]
 
 
 def refusal(words: list[str], lifted: set[str], cwd: str | None = None) -> Refusal | None:
     """The data-loss refusal for a command that destroys the event log by its path, or None.
-    `cwd` is the shell's directory, moved by an earlier `cd` of the same line."""
+    `cwd` is the shell's directory, moved by an earlier `cd` or `pushd` of the same line."""
     head = _head(words)
     if not head or LIFT in lifted:
         return None
