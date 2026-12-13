@@ -19,6 +19,7 @@ read.
 from __future__ import annotations
 
 import posixpath
+import re
 
 from .forbidden_compound import find_parts
 from .forbidden_discard import Refusal, _args, _head
@@ -216,6 +217,19 @@ def _first_operand(head: list[str]) -> int:
     return len(head) - len(_args(head)) + 1
 
 
+#: `mv`'s destination written in the option's own word (`--target=DIR`, `-ftDIR`).
+_TARGET = re.compile(r"(--t[a-z-]*=|-[bfinuvTZ]*t)(.+)")
+
+
+def _attached(name: str, word: str, cwd: str) -> str:
+    """`word` with the `mv` destination inside it resolved like any path operand."""
+    got = _TARGET.fullmatch(word) if name == "mv" else None
+    if got is None:
+        return word
+    full = _resolved(got[2], cwd)
+    return word if full == got[2] else got[1] + full
+
+
 def _with_start(head: list[str]) -> list[str]:
     if head[0].rsplit("/", 1)[-1] != "find":
         return head
@@ -240,7 +254,9 @@ def _anchored(head: list[str], cwd: str) -> list[str]:
         if i < first
         or w.startswith(("/", "~"))
         or reaches(w)
-        or (i <= end and (w.startswith("-") or _takes_a_value(name, head[i - 1])))
+        or (i <= end and _takes_a_value(name, head[i - 1]))
+        else _attached(name, w, cwd)
+        if i <= end and w.startswith("-")
         else _resolved(w, cwd)
         for i, w in enumerate(head)
     ]

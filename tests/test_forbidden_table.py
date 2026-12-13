@@ -316,3 +316,11 @@ def test_b9eba9b5c33_a_find_with_no_start_path_starts_where_the_line_moved(cmd):
 def test_b9eba9b5c33_a_cd_run_by_another_program_does_not_move_the_shell(wrapper):
     assert _from(f"{wrapper} cd {P}; mv a b") is None
     assert _path_refused(f"command cd {P}; mv events b")
+
+
+@pytest.mark.parametrize(
+    "flag", ["--target-directory=.", "--target=.", "-t.", "-ft.", "-t .", "--target-directory ."]
+)
+def test_b9eba9b5c33_an_mv_target_written_in_the_option_is_resolved(flag):
+    assert _path_refused(f"cd {P}/events && mv /tmp/s.jsonl {flag}")
+    assert _from(f"cd /tmp && mv /tmp/s.jsonl {flag}") is None
