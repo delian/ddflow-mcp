@@ -324,3 +324,26 @@ def test_b9eba9b5c33_a_cd_run_by_another_program_does_not_move_the_shell(wrapper
 def test_b9eba9b5c33_an_mv_target_written_in_the_option_is_resolved(flag):
     assert _path_refused(f"cd {P}/events && mv /tmp/s.jsonl {flag}")
     assert _from(f"cd /tmp && mv /tmp/s.jsonl {flag}") is None
+
+
+@pytest.mark.parametrize("cmd", ["git clean -fd", "git clean -fdx -e local", "git clean -f --"])
+def test_b9eba9b5c33_a_clean_with_no_path_cleans_where_the_line_moved(cmd):
+    assert _path_refused(f"cd ../../events && {cmd}", LANE)
+    assert _from(cmd, LANE) is None
+    assert _from(f"cd {P}/events && git clean -n") is None
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        f"cd /tmp && mv -S {P} /tmp/a /tmp/b",
+        f"cd /tmp && truncate --reference {P} /tmp/log",
+    ],
+)
+def test_b9eba9b5c33_a_value_spelt_like_the_log_is_not_a_path(cmd):
+    assert _from(cmd) is None
+    assert _path_refused(f"cd /tmp && mv -S .bak {P} /tmp/b")
+
+
+def test_b9eba9b5c33_a_value_is_not_read_as_the_next_option():
+    assert _path_refused(f"cd {P} && mv -S -S events /tmp/gone")

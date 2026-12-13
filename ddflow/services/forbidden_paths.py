@@ -210,6 +210,19 @@ def _takes_a_value(name: str, flag: str) -> bool:
     return bool(cluster) and cluster[-1] in letters and not set(cluster[:-1]) & set(letters)
 
 
+def _values(head: list[str]) -> set[int]:
+    """The indices of the words that are some option's value. Read left to right: a word
+    taken as a value is not an option itself (`-S -S name`)."""
+    name = head[0].rsplit("/", 1)[-1]
+    taken: set[int] = set()
+    for i, w in enumerate(head[1:], 1):
+        if w == "--":
+            break
+        if i not in taken and _takes_a_value(name, w):
+            taken.add(i + 1)
+    return taken
+
+
 def _first_operand(head: list[str]) -> int:
     """The index of the first word that may be a path: after `git`'s subcommand, else 1."""
     if head[0].rsplit("/", 1)[-1] != "git":
@@ -231,7 +244,17 @@ def _attached(name: str, word: str, cwd: str) -> str:
 
 
 def _with_start(head: list[str]) -> list[str]:
-    if head[0].rsplit("/", 1)[-1] != "find":
+    """`head` with the `.` a `find` with no start path, or a `git clean` with no pathspec,
+    works on."""
+    name = head[0].rsplit("/", 1)[-1]
+    if name == "git" and _args(head)[:1] == ["clean"]:
+        taken = _values(head)
+        first = _first_operand(head)
+        named = any(
+            i not in taken and not w.startswith("-") for i, w in enumerate(head) if i >= first
+        )
+        return head if named else [*head, "."]
+    if name != "find":
         return head
     i = 1
     while i < len(head) and head[i] in {"-H", "-L", "-P"}:
@@ -248,13 +271,11 @@ def _anchored(head: list[str], cwd: str) -> list[str]:
     head = _with_start(head)
     first = _first_operand(head)
     name = head[0].rsplit("/", 1)[-1]
+    taken = _values(head)
     end = head.index("--") if "--" in head else len(head)  # after it, every word is an operand
     return [
         w
-        if i < first
-        or w.startswith(("/", "~"))
-        or reaches(w)
-        or (i <= end and _takes_a_value(name, head[i - 1]))
+        if i < first or w.startswith(("/", "~")) or reaches(w) or i in taken
         else _attached(name, w, cwd)
         if i <= end and w.startswith("-")
         else _resolved(w, cwd)
@@ -269,7 +290,8 @@ def refusal(words: list[str], lifted: set[str], places: tuple[str, ...] = ()) ->
     if not head or LIFT in lifted:
         return None
     for read in (head, *(_anchored(head, p) for p in places)):
-        entry = _entry(read)
+        taken = _values(read)
+        entry = _entry([w for i, w in enumerate(read) if i not in taken])
         if entry and entry not in lifted:
             return Refusal(entry, " ".join(words)[:200], _INSTEAD, True, path_guard=True)
     return None
