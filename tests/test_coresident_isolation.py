@@ -8,7 +8,6 @@ under ``tmp_path``; no real agent, model, network or HOME is touched.
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 
@@ -16,6 +15,7 @@ import pytest
 
 from ddflow.config import Config
 from ddflow.config._decls import _OPERATOR_ONLY
+from ddflow.infra import git as G
 from ddflow.services import harnessreg as HR
 from ddflow.services.lanes import isolation as ISO
 from ddflow.services.lanes import launch as LN
@@ -208,13 +208,8 @@ def test_a_lane_and_a_user_session_of_one_harness_do_not_touch_each_other(tmp_pa
     assert any("share_home_vars" in n and "CODEX_HOME" in n for n in res.prep.notes)
     # and the person's side knows nothing of the lane: no variable or project file points at it
     assert not [p for p in home.rglob("*") if p.is_file() and str(lane_home) in p.read_text()]
-    tracked = subprocess.run(
-        ["git", "-C", str(repo), "status", "--porcelain"],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert tracked.stdout == "", "the lane wrote into the project a user session reads"
+    tracked = G.run(repo, "status", "--porcelain")
+    assert tracked.ok and tracked.out == "", "the lane wrote into the project a user session reads"
 
 
 def test_the_opencode_family_lane_holds_the_same_variables_back(tmp_path, tree, user, monkeypatch):
