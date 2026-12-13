@@ -365,3 +365,10 @@ def test_b9eba9b5c33_a_bare_clean_of_scratch_stays_allowed(where):
 def test_b9eba9b5c33_a_value_in_the_option_word_is_not_a_path(cmd):
     assert _from(cmd) is None
     assert _path_refused(f"mv --target-directory={P} /tmp/a")
+
+
+def test_b9eba9b5c33_a_scoped_clean_of_scratch_stays_allowed():
+    scratch = f"{INSIDE}/local/tmp/x"
+    assert _from("git clean -fd .", scratch) is None
+    assert _from("git clean -fd build", scratch) is None
+    assert _path_refused("git clean -fd ../../../events", scratch)

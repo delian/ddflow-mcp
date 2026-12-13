@@ -270,6 +270,12 @@ def _with_start(head: list[str], cwd: str) -> list[str]:
     return [*head[:i], ".", *head[i:]]
 
 
+def _operand(name: str, word: str, cwd: str) -> str:
+    """The path operand `word` resolved; a `git clean` of scratch keeps its own spelling."""
+    full = _resolved(word, cwd)
+    return word if name == "git" and not _log_part(full) else full
+
+
 def _anchored(head: list[str], cwd: str) -> list[str]:
     """`head` with each relative path operand that lands inside `.ddflow` from `cwd` spelt in
     full (B9eba9b5c33). A word that names `.ddflow` itself is judged as written. A `find`
@@ -284,7 +290,7 @@ def _anchored(head: list[str], cwd: str) -> list[str]:
         if i < first or w.startswith(("/", "~")) or reaches(w) or i in taken
         else _attached(name, w, cwd)
         if i <= end and w.startswith("-")
-        else _resolved(w, cwd)
+        else _operand(name, w, cwd)
         for i, w in enumerate(head)
     ]
 
