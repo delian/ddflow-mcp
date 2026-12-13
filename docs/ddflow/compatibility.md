@@ -122,6 +122,13 @@ a newer one wrote (D-compat 2):
 A refused write is never silent and never partial; a read never fails because something is
 newer than the reader.
 
+The readers that DECIDE something (`trigger evaluate`, the schedule tick, the onboarding
+manifest) fold strictly. They count, and do not refuse over, an unknown kind whose family
+(the text before its first dot) has no handler at all: it is a record type they cannot be
+deciding from. They still refuse a new verb of a family they know, a newer payload of a known
+kind, a newer event schema and an unreadable line, because any of those can change what
+they decide from. `doctor` and `status` name every skipped kind.
+
 ### Patch skew
 
 When the log's highest stamp is ahead of the running ddflow by PATCH releases only -- the same
