@@ -255,8 +255,9 @@ def pending(repo: Path, cfg: Config, st: State, now: float) -> bool:
 
 
 def read_state(log: EventLog) -> State | None:
-    """The state as read now; None when the log holds what this ddflow cannot read (a newer
-    kind, a damaged line): deciding without it could fire an occurrence twice."""
+    """The state as read now; None when the log holds what this ddflow cannot read (what a
+    strict `fold` refuses, or a damaged line): deciding without it could fire an occurrence
+    twice. An unknown kind of a family no handler covers is counted, not refused."""
     if not in_log_view():
         return _read(log)[0]
     try:

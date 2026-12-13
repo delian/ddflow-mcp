@@ -21,6 +21,7 @@ from ddflow.core.events import Event
 from ddflow.core.upcasters import NewerPayload
 from ddflow.infra.log import EventLog
 from ddflow.services import installmanifest as IM
+from ddflow.services import logview as LV
 from ddflow.services import schedule_tick as ST
 
 FOREIGN = "zzfuture.recorded"
@@ -131,3 +132,33 @@ def test_the_readers_still_refuse_a_new_verb_of_a_family_they_decide_from(proj):
     out = A.trigger_evaluate(proj)
     assert "cannot read" in out.reason, out
     assert ST.read_state(log) is None
+
+
+@pytest.mark.parametrize(("event", "refused"), [(FOREIGN, False), (KNOWN_FAMILY, True)])
+def test_a_held_view_folds_again_only_to_refuse(proj, monkeypatch, event, refused):
+    """A foreign event stays in the log for good: it must not cost a whole replay, under the
+    append lock, at every strict read of a held view."""
+    _write(proj, _ev(event, 50))
+    log = EventLog(proj, "t")
+    folds = []
+    real = LV.fold
+    monkeypatch.setattr(LV, "fold", lambda ev, **kw: folds.append(kw) or real(ev, **kw))
+
+    with LV.log_view():
+        LV.view_state(log)
+        folds.clear()
+        if refused:
+            with pytest.raises(ValueError, match="unknown event kind"):
+                LV.strict_view(log)
+        else:
+            assert LV.strict_view(log)[0].skipped_kinds == {FOREIGN: 1}
+            assert folds == []
+
+
+def test_a_held_view_refuses_a_newer_envelope_of_a_foreign_family(proj):
+    _write(proj, _ev(FOREIGN, 50, schema=99))
+    log = EventLog(proj, "t")
+    with LV.log_view():
+        LV.view_state(log)
+        with pytest.raises(ValueError, match="schema"):
+            LV.strict_view(log)

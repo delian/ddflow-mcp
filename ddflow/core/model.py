@@ -283,6 +283,19 @@ def _foreign_family(kind: str) -> bool:
     return not any(k.partition(".")[0] == family for k in HANDLERS)
 
 
+def strict_refuses(st: State) -> bool:
+    """Would a strict fold of the events behind ``st``, a non-strict State, have raised?
+
+    It recorded what it could not apply (`fold_problems`) and counted what it skipped
+    (`skipped_kinds`); a strict fold refuses every one of those except a foreign family.
+    A skip is keyed by its kind, then " (schema N)" or " (payload vN)" when that is why.
+    """
+    return bool(st.fold_problems) or any(
+        " (schema " in key or not _foreign_family(key.partition(" (")[0])
+        for key in st.skipped_kinds
+    )
+
+
 def _apply(st: State, ev: Event, adopted: set, strict: bool) -> None:
     """Apply ONE event to ``st`` (the body of `fold`'s loop, shared with `extend`)."""
     st.event_count += 1
