@@ -21,7 +21,9 @@ An entry that starts with `-` is a flag and matches in any command.
 from __future__ import annotations
 
 import os
+import posixpath
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +61,7 @@ from .forbidden_discard import (  # noqa: F401  (the names this module's callers
     _uncommitted_events,
     is_primary,
 )
-from .forbidden_paths import merge_short_flags
+from .forbidden_paths import ANYWHERE, merge_short_flags
 from .forbidden_paths import refusal as path_refusal
 from .forbidden_shell import (  # noqa: F401  (the names this module's callers and tests still read here)
     _COMMENT_BOUNDARY,
@@ -90,6 +92,12 @@ SOURCE = "forbidden-command"
 ENV_ALLOW = "DDFLOW_HOOKS_ALLOW"
 PRIMARY = "@primary"
 
+#: The builtins that move the shell, and the most directories one line is followed through.
+_MOVES = frozenset({"cd", "pushd"})
+_MAX_PLACES = 64
+#: The wrappers that run their command in the shell itself; any other one starts a program,
+#: and a `cd` run by it moves nothing here.
+_OUTSIDE = _WRAPPERS - {"builtin", "command", "time"}
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", ";;"})
 
@@ -479,6 +487,7 @@ def _data_refusal(
     cwd: str | Path,
     lifted: set[str] | None = None,
     env: dict[str, str] | None = None,
+    places: tuple[str, ...] = (),
 ) -> Refusal | None:
     """The data-aware refusals (not list entries): a data-losing git form, a kill of a gate
     run, a pytest that would run the whole suite (lifted by `DDFLOW_HOOKS_ALLOW=pytest`), an
@@ -486,10 +495,51 @@ def _data_refusal(
     return (
         _discard_refusal(words, cwd)
         or _gate_kill_refusal(words, cwd)
-        or path_refusal(words, lifted or set())
+        or path_refusal(words, lifted or set(), places)
         or (None if "pytest" in (lifted or ()) else _pytest_refusal(words))
         or venv_refusal(words, cwd, env or {}, lifted or set())
     )
+
+
+def _moved(words: list[str], places: tuple[str, ...]) -> tuple[str, ...]:
+    """`places`, the directories the shell may stand in, after `words`. A `cd` or `pushd` adds
+    its target read from every one of them; none is ever dropped, so control flow and subshells
+    need no reading. Past `_MAX_PLACES` the line is read as `ANYWHERE`, where every relative
+    operand counts as inside the log."""
+    head = _head(words)
+    if not head or head[0] not in _MOVES or _OUTSIDE.intersection(words[: -len(head)]):
+        return places
+    end = head.index("--") if "--" in head else len(head)
+    if head[0] == "pushd" and "-n" in head[1:end]:
+        return places
+    options = ("-", "+") if head[0] == "pushd" else ("-",)
+    for target in [w for w in head[1:end] if not w.startswith(options)] + head[end + 1 :]:
+        if len(places) > _MAX_PLACES:
+            return places
+        read = (posixpath.normpath(posixpath.join(p, target)) for p in places)
+        places = tuple(dict.fromkeys((*places, *read)))
+        if len(places) > _MAX_PLACES:
+            places = (*places[:_MAX_PLACES], ANYWHERE)
+    return places
+
+
+def is_primary_here(cmds: list[list[str]], cwd: str | Path) -> bool:
+    """Whether an `@primary` entry applies: the line works in the primary checkout."""
+    return _elsewhere(cmds) or is_primary(cwd or Path.cwd())
+
+
+def _listed_refusal(
+    words: list[str], entries: list[str], lifted: set[str], primary: Callable[[], bool]
+) -> Refusal | None:
+    """The forbidden-command entry `words` matches, or None."""
+    for raw in entries:
+        entry = " ".join(raw.removesuffix(PRIMARY).split())
+        if entry in lifted or not matches(entry, words):
+            continue
+        if raw.endswith(PRIMARY) and not primary():
+            continue
+        return Refusal(entry, _shown(words), _instead(entry, words))
+    return None
 
 
 def check(
@@ -507,23 +557,18 @@ def check(
     everything, lifted = _lifted(env)
     if everything:
         return None
-    primary: bool | None = None
     cmds = _commands(command)
+    places: tuple[str, ...] = (str(cwd or Path.cwd()),)
+    nested = len(cmds) > len(_split(command))  # a derived command's place in the line is unknown
+    for words in cmds if nested else ():
+        places = _moved(words, places)
     for words in cmds:
+        places = places if nested else _moved(words, places)
         if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):
             continue
-        for raw in entries:
-            only_primary = raw.endswith(PRIMARY)
-            entry = " ".join(raw.removesuffix(PRIMARY).split())
-            if entry in lifted or not matches(entry, words):
-                continue
-            if only_primary:
-                if primary is None:
-                    primary = _elsewhere(cmds) or is_primary(cwd or Path.cwd())
-                if not primary:
-                    continue
-            return Refusal(entry, _shown(words), _instead(entry, words))
-        if r := _data_refusal(words, cwd or Path.cwd(), lifted, env):
+        if r := _listed_refusal(words, entries, lifted, lambda: is_primary_here(cmds, cwd)):
+            return r
+        if r := _data_refusal(words, cwd or Path.cwd(), lifted, env, places):
             return r
     return None
 
