@@ -66,6 +66,20 @@ def test_a_foreign_family_is_counted_not_refused(data):
     assert next(iter(st.skipped_kinds)).startswith(FOREIGN)
 
 
+def test_the_family_is_the_text_before_the_first_dot():
+    with pytest.raises(ValueError, match="unknown event kind"):
+        M.fold([_ev("trigger.zz.more")], strict=True)
+    assert M.fold([_ev("zzfuture.zz.more")], strict=True).skipped_kinds == {"zzfuture.zz.more": 1}
+
+
+def test_the_reported_kind_is_counted_by_code_that_has_no_commit_family(monkeypatch):
+    """The incident's own kind. Its branch registers it, so drop the family for this test."""
+    for kind in [k for k in M.HANDLERS if k.startswith("commit.")]:
+        monkeypatch.delitem(M.HANDLERS, kind)
+    st = M.fold([_ev("commit.authored")], strict=True)
+    assert st.skipped_kinds == {"commit.authored": 1}
+
+
 def test_a_new_verb_of_a_known_family_is_still_refused():
     with pytest.raises(ValueError, match="unknown event kind"):
         M.fold([_ev(KNOWN_FAMILY)], strict=True)
