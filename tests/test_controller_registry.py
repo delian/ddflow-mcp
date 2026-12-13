@@ -261,7 +261,7 @@ def test_a_first_observed_pid_is_not_another_process(log, clock):
 
 def test_another_host_forgets_the_old_process(log, clock):
     CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
-    moved = PO.Instance("sess-native", "boot-1", "", "box-2", 0, "")
+    moved = PO.Instance("sess-native", "", "", "box-2", 0, "")
     b = CT.bind(moved, clone="c1", harness="alpha", lane="a-lane")
     got = CT.beat(log, b, every_s=600, via="hook", clock=clock)
     assert (got.host, got.pid, got.start, got.pidns) == ("box-2", 0, "", "")
