@@ -12,8 +12,8 @@ Two readings added to the forbidden-command check (split out of `forbidden.py`):
 
 Not read: a path built at run time or hidden behind a glob (`.dd*`), a shell redirection
 (`> .ddflow/events/x`), `cp /dev/null`, `rsync --delete`, a `find .` that sweeps the directory
-by position, and an interpreter's own file calls (`python -c`). Relative paths follow `cd` and
-`pushd` in the order written: no control flow, subshell or symlink is read.
+by position, and an interpreter's own file calls (`python -c`). A symlink and `CDPATH` are not
+read.
 """
 
 from __future__ import annotations
@@ -31,6 +31,8 @@ LIFT = "ddflow-dir"
 _DESTROYERS = frozenset({"mv", "unlink", "shred", "truncate"})
 #: A long `rm` flag is the short flag of the same letter.
 _RM_LONG = {"--recursive": "r", "--force": "f"}
+#: The flags of `truncate` and `shred` whose next word is a number, not a path.
+_SIZE_FLAGS = frozenset({"-s", "--size", "-n", "--iterations"})
 #: The log's own directory: a single shard removed from it is lost history too.
 _EVENTS = "events"
 _INSTEAD = (
@@ -186,25 +188,37 @@ def _resolved(word: str, cwd: str) -> str:
     return full if PROTECTED in parts and not _in_a_worktree(parts) else word
 
 
-def _anchored(head: list[str], cwd: str | None) -> list[str]:
-    """`head` with each relative path word that lands inside `.ddflow` from `cwd` spelt in full,
-    so `rm -rf .` after a `cd .ddflow` names the protected directory (B9eba9b5c33)."""
-    if not cwd:
-        return head
+def _first_operand(head: list[str]) -> int:
+    """The index of the first word that may be a path: after `git`'s subcommand, else 1."""
+    if head[0].rsplit("/", 1)[-1] != "git":
+        return 1
+    return len(head) - len(_args(head)) + 1
+
+
+def _anchored(head: list[str], cwd: str) -> list[str]:
+    """`head` with each relative path operand that lands inside `.ddflow` from `cwd` spelt in
+    full (B9eba9b5c33). A word that names `.ddflow` itself is judged as written."""
+    first = _first_operand(head)
+    sized = head[0].rsplit("/", 1)[-1] in {"truncate", "shred"}
     return [
-        w if i == 0 or w.startswith(("-", "/", "~")) else _resolved(w, cwd)
+        w
+        if i < first
+        or w.startswith(("-", "/", "~"))
+        or reaches(w)
+        or (sized and head[i - 1] in _SIZE_FLAGS)
+        else _resolved(w, cwd)
         for i, w in enumerate(head)
     ]
 
 
-def refusal(words: list[str], lifted: set[str], cwd: str | None = None) -> Refusal | None:
+def refusal(words: list[str], lifted: set[str], places: tuple[str, ...] = ()) -> Refusal | None:
     """The data-loss refusal for a command that destroys the event log by its path, or None.
-    `cwd` is the shell's directory, moved by an earlier `cd` or `pushd` of the same line."""
+    `places` are the directories the shell may stand in when it runs."""
     head = _head(words)
     if not head or LIFT in lifted:
         return None
-    head = _anchored(head, cwd)
-    entry = _entry(head)
-    if not entry or entry in lifted:
-        return None
-    return Refusal(entry, " ".join(words)[:200], _INSTEAD, True, path_guard=True)
+    for read in (head, *(_anchored(head, p) for p in places)):
+        entry = _entry(read)
+        if entry and entry not in lifted:
+            return Refusal(entry, " ".join(words)[:200], _INSTEAD, True, path_guard=True)
+    return None

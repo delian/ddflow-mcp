@@ -169,67 +169,87 @@ def test_a_deep_chain_of_constructs_is_bounded_and_still_found():
     assert _check(cmd) is not None
 
 
-def test_cd_into_ddflow_then_relative_recursive_rm_is_refused(tmp_path):
-    repo = tmp_path / "repo"
-    cwd = repo / ".ddflow"
-    cwd.mkdir(parents=True)
-    cmd = "cd " + str(cwd) + " && rm -rf ."
-    r = FB.check(cmd, Config(), env={}, cwd=str(repo))
-    assert r is not None
-    assert r.path_guard
+#: A checkout that need not exist: the guard reads words. (A real `tmp_path` may itself lie
+#: under a `.ddflow`, which changes what every path under it means.)
+REPO = "/srv/repo"
+INSIDE = REPO + "/.ddflow"
+LANE = INSIDE + "/worktrees/item"
 
 
-def test_cd_options_and_unreadable_cd_targets_keep_the_path_guard_exact(tmp_path):
-    repo = tmp_path / "repo"
-    cwd = repo / ".ddflow"
-    cwd.mkdir(parents=True)
-    for opt in ("-P ", "-L ", "-- "):
-        r = FB.check("cd " + opt + str(cwd) + " && rm -rf .", Config(), env={}, cwd=str(repo))
-        assert r is not None and r.path_guard, opt
-    lane = cwd / "local" / "tmp" / "lane"
-    lane.mkdir(parents=True)
-    # a variable operand or an unreadable cd is never anchored under the lane directory
-    assert FB.check('rm -rf "$OUT"', Config(), env={}, cwd=str(lane)) is None
-    assert FB.check('cd "$WT" && rm -rf build', Config(), env={}, cwd=str(lane)) is None
+def _from(cmd: str, cwd: str = REPO):
+    return FB.check(cmd, Config(), env={}, cwd=cwd)
 
 
-def test_a_relative_cd_after_an_unreadable_cd_is_not_anchored_to_a_stale_directory(tmp_path):
-    repo = tmp_path / "repo"
-    (repo / ".ddflow" / "local").mkdir(parents=True)
-    cmd = 'cd "$D" && cd local && rm -rf tmp'
-    assert FB.check(cmd, Config(), env={}, cwd=str(tmp_path)) is None
-    absolute = "cd " + str(repo / ".ddflow") + " && rm -rf ."
-    assert FB.check(absolute, Config(), env={}, cwd=str(tmp_path)) is not None
+def _path_refused(cmd: str, cwd: str = REPO) -> bool:
+    r = _from(cmd, cwd)
+    return r is not None and r.path_guard
 
 
-def test_b9eba9b5c33_a_lane_worktree_is_ordinary_code_not_the_protected_directory(tmp_path):
-    tree = tmp_path / "repo" / ".ddflow" / "worktrees" / "item"
-    tree.mkdir(parents=True)
-    for cmd in (
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        f"cd {INSIDE} && rm -rf .",
+        f"cd -P {INSIDE} && rm -rf .",
+        f"cd -LP {INSIDE} && rm -rf events",
+        f"cd -- {INSIDE} && rm -rf .",
+        f"pushd {INSIDE} && rm -rf events",
+        f"pushd -n {INSIDE}/local; rm -rf ../events",
+        f"builtin cd {INSIDE} && rm -rf events",
+        f"command cd {INSIDE} && rm -rf events",
+        "cd .ddflow && popd; rm -rf events",
+        "cd .ddflow && pushd /tmp && popd && rm -rf events",
+        "cd .ddflow && pushd +1 && rm -rf events",
+        "cd .ddflow; true || cd /tmp; rm -rf events",
+        "cd .ddflow && bash -c 'rm -rf events' && cd /tmp",
+        "cd .ddflow && rm -rf events && cd /tmp",
+        'cd "$D" && cd .ddflow && rm -rf events',
+        "cd .ddflow && git clean -fdx .",
+        "cd '.ddflow/a~1' && rm -rf ../events",
+    ],
+)
+def test_b9eba9b5c33_a_relative_removal_after_a_move_into_ddflow_is_refused(cmd):
+    assert _path_refused(cmd)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        'rm -rf "$OUT"',
+        'cd "$WT" && rm -rf build',
+        'cd "$D" && cd local && rm -rf tmp',
+        "/bin/cd .ddflow && rm -rf events",
+        "cd .ddflow/local && truncate -s 0 /tmp/log",
+        "cd .ddflow/local && shred -n 3 /tmp/log",
+        "cd .ddflow && rm -rf local/tmp/x",
+    ],
+)
+def test_b9eba9b5c33_what_is_not_the_log_stays_allowed(cmd):
+    assert _from(cmd) is None
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
         "mv a.py b.py",
         "find . -name '*.pyc' -delete",
         "truncate -s 0 log.txt",
         "unlink old.txt",
-        "cd " + str(tree) + " && mv a.py b.py",
-    ):
-        assert FB.check(cmd, Config(), env={}, cwd=str(tree)) is None, cmd
-    # a climb out of the tree into the primary's log stays protected
-    for cmd in ("cd ../.. && rm -rf events", "mv ../../events gone"):
-        r = FB.check(cmd, Config(), env={}, cwd=str(tree))
-        assert r is not None and r.path_guard, cmd
+        f"cd {LANE} && mv a.py b.py",
+    ],
+)
+def test_b9eba9b5c33_a_lane_worktree_is_ordinary_code(cmd):
+    assert _from(cmd, LANE) is None
 
 
-def test_b9eba9b5c33_each_rm_is_read_where_the_shell_then_stands(tmp_path):
-    repo = tmp_path / "repo"
-    (repo / ".ddflow").mkdir(parents=True)
-    inside = str(repo / ".ddflow")
-    for word in ("cd", "pushd", "builtin cd", "command cd"):
-        cmd = f"{word} {inside} && rm -rf events && cd /tmp"
-        r = FB.check(cmd, Config(), env={}, cwd=str(repo))
-        assert r is not None and r.path_guard, word
-    # where popd or pushd +1 lands cannot be read from the words
-    for cmd in (
-        f"cd {inside} && popd && rm -rf events",
-        f"cd {inside} && pushd +1 && rm -rf events",
-    ):
-        assert FB.check(cmd, Config(), env={}, cwd=str(repo)) is None, cmd
+@pytest.mark.parametrize(
+    "cmd",
+    ["cd ../.. && rm -rf events", "mv ../../events gone", "rm .ddflow/events/shard.jsonl"],
+)
+def test_b9eba9b5c33_a_lane_cannot_reach_a_log_by_a_relative_path(cmd):
+    assert _path_refused(cmd, LANE)
+
+
+def test_b9eba9b5c33_a_configured_cd_entry_still_refuses():
+    cfg = Config()
+    cfg.hooks.forbidden_commands = ["cd /primary"]
+    assert FB.check("cd /primary", cfg, env={}, cwd=REPO) is not None

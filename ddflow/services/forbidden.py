@@ -92,8 +92,9 @@ SOURCE = "forbidden-command"
 ENV_ALLOW = "DDFLOW_HOOKS_ALLOW"
 PRIMARY = "@primary"
 
-#: The words that move the shell; `popd` goes where the words do not say.
-_MOVES = frozenset({"cd", "pushd", "popd"})
+#: The builtins that move the shell, and the most directories one line is read from.
+_MOVES = frozenset({"cd", "pushd"})
+_MAX_PLACES = 64
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", ";;"})
 
@@ -483,7 +484,7 @@ def _data_refusal(
     cwd: str | Path,
     lifted: set[str] | None = None,
     env: dict[str, str] | None = None,
-    anchor: str | None = None,
+    places: tuple[str, ...] = (),
 ) -> Refusal | None:
     """The data-aware refusals (not list entries): a data-losing git form, a kill of a gate
     run, a pytest that would run the whole suite (lifted by `DDFLOW_HOOKS_ALLOW=pytest`), an
@@ -491,29 +492,26 @@ def _data_refusal(
     return (
         _discard_refusal(words, cwd)
         or _gate_kill_refusal(words, cwd)
-        or path_refusal(words, lifted or set(), anchor)
+        or path_refusal(words, lifted or set(), places)
         or (None if "pytest" in (lifted or ()) else _pytest_refusal(words))
         or venv_refusal(words, cwd, env or {}, lifted or set())
     )
 
 
-def _effective_cd(words: list[str], cwd: str) -> tuple[bool, str | None]:
-    """(whether `words` moves the shell, the directory it moves to or None when that cannot be
-    read from the words: `popd`, a bare `cd`, `cd -`, `pushd +1`, a `~` or a `$variable`). `cd`'s
-    own options (`-L`, `-P`, `--`) are skipped."""
-    head = _head(words)
-    name = head[0].rsplit("/", 1)[-1] if head else ""
-    if name not in _MOVES:
-        return False, None
-    rest = [w for w in head[1:] if w not in {"-L", "-P", "-e", "-@", "--"}]
-    if name == "popd" or len(rest) != 1 or rest[0].startswith(("-", "+")):
-        return True, None
-    target = rest[0]
-    if any(c in target for c in "~$`*?[{"):
-        return True, None
-    return True, posixpath.normpath(
-        target if target.startswith("/") else posixpath.join(cwd, target)
-    )
+def _places(cmds: list[list[str]], start: str) -> tuple[str, ...]:
+    """Every directory the line may leave the shell in, from `start`: each `cd` or `pushd` target
+    read from every directory before it. None is ever dropped, so control flow, subshells, the
+    order of nested commands and the directory stack need no reading: a relative path is
+    refused if any of them makes it the protected one."""
+    places = [start]
+    for words in cmds:
+        head = _head(words)
+        if not head or head[0] not in _MOVES:
+            continue
+        for target in (w for w in head[1:] if not w.startswith(("-", "+"))):
+            places += [posixpath.normpath(posixpath.join(p, target)) for p in places]
+            places = list(dict.fromkeys(places))[:_MAX_PLACES]
+    return tuple(places)
 
 
 def is_primary_here(cmds: list[list[str]], cwd: str | Path) -> bool:
@@ -535,16 +533,6 @@ def _listed_refusal(
     return None
 
 
-def _after_cd(words: list[str], cwd: str, anchor: str | None) -> tuple[str, str | None]:
-    """(the shell's directory, the anchor for relative paths) after the move in `words`. The anchor
-    is None when the shell went somewhere the words do not name: a later relative `cd` cannot be
-    read from there either, so only an absolute `cd` anchors again."""
-    moved = _effective_cd(words, cwd)[1]
-    absolute = any(w.startswith("/") for w in _head(words)[1:])
-    lost = moved is None or (anchor is None and not absolute)
-    return moved or cwd, None if lost else moved
-
-
 def check(
     command: str,
     cfg: Config,
@@ -561,17 +549,13 @@ def check(
     if everything:
         return None
     cmds = _commands(command)
-    effective_cwd = str(cwd or Path.cwd())
-    anchor: str | None = effective_cwd
+    places = _places(cmds, str(cwd or Path.cwd()))
     for words in cmds:
-        if _effective_cd(words, effective_cwd)[0]:
-            effective_cwd, anchor = _after_cd(words, effective_cwd, anchor)
-            continue
         if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):
             continue
         if r := _listed_refusal(words, entries, lifted, lambda: is_primary_here(cmds, cwd)):
             return r
-        if r := _data_refusal(words, cwd or Path.cwd(), lifted, env, anchor):
+        if r := _data_refusal(words, cwd or Path.cwd(), lifted, env, places):
             return r
     return None
 
