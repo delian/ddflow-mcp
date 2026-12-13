@@ -269,3 +269,24 @@ def test_a_bare_claim_records_a_clone_id_made_while_it_waited(repo, monkeypatch)
     assert got.exit == 0, got.data
     lease = fold(EventLog(repo, A).read_all(), strict=False).items["T1"].lease
     assert lease.clone == EventLog(repo, A).clone_id(create=False) != ""
+
+
+def test_an_empty_restriction_does_not_drop_the_landing_of_the_same_update(repo, monkeypatch):
+    monkeypatch.chdir(repo)
+    _init(repo)
+    _task(repo, "T1", "--globs", "src/**")
+    sha = _commit(repo, "src/a.py", "T1: work")
+    got = update(repo, "T1", ItemEdit(landed=sha, landed_paths=[]), agent=A)
+    assert got.exit == 0, got.data
+    assert fold(EventLog(repo, A).read_all(), strict=False).items["T1"].landed_after == sha
+
+
+def test_a_restriction_already_held_does_not_drop_the_other_edits(repo, monkeypatch):
+    monkeypatch.chdir(repo)
+    _init(repo)
+    _task(repo, "T1", "--globs", "src/**")
+    sha = _commit(repo, "src/a.py", "T1: work")
+    assert update(repo, "T1", ItemEdit(landed=sha, landed_paths=["src/a.py"]), agent=A).exit == 0
+    got = update(repo, "T1", ItemEdit(title="renamed", landed_paths=["src/a.py"]), agent=A)
+    assert got.exit == 0, got.data
+    assert fold(EventLog(repo, A).read_all(), strict=False).items["T1"].title == "renamed"

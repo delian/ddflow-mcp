@@ -170,7 +170,8 @@ def _update_item(repo: Path, log, cfg, who, item: str, edit: ItemEdit) -> O.Outc
     def moved(event, _asked: Asked) -> bool:
         # who is bound to which tree, and whether that item is still open
         binds = edit.worktree is not None and (
-            event.kind in _BINDINGS or event.kind.endswith((".removed", ".completed", ".abandoned"))
+            event.kind in _BINDINGS
+            or event.kind.endswith((".removed", ".completed", ".abandoned", ".reopened"))
         )
         return asks_git and (event.subject == item or binds)
 

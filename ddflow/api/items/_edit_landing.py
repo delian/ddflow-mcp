@@ -39,9 +39,10 @@ def _landing_fields(
         fields.update(got)
     if paths is not None:
         restriction = _landed_paths_fields(repo, it2, paths, fields, asked)
-        if isinstance(restriction, O.Outcome):
-            return restriction
-        fields.update(restriction)
+        if not isinstance(restriction, O.Outcome):
+            fields.update(restriction)
+        elif restriction.exit != O.NOTHING or not fields:
+            return restriction  # "no change to the restriction" never drops the other edits
     return None
 
 
