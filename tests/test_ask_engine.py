@@ -6,6 +6,7 @@ never record an answer; a bot answers only what the operator marked bot-answerab
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 from pathlib import Path
@@ -24,8 +25,23 @@ from ddflow.services.ask import engine as E
 ROOT = Path(__file__).resolve().parents[1]
 T0 = 1_800_000_000.0
 
-#: An import of the engine package in any spelling; `services.asked` is another module.
-ASK_ENGINE = re.compile(r"services(?:\.|\s+import\s+\(?\s*(?:\w+(?:\s+as\s+\w+)?\s*,\s*)*)ask\b")
+
+def _imports_the_engine(source: str) -> bool:
+    """Does ``source`` import, reach by attribute or name in a string `services.ask`?
+
+    Read from the syntax tree, so no spelling of an import hides it, and `services.asked`
+    (the probe memo) is another module."""
+    names: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names += [f"{node.module or ''}.{a.name}" for a in node.names]
+        elif isinstance(node, ast.Attribute):
+            names.append(ast.unparse(node))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            names.append(node.value)
+    return any(re.search(r"\bservices\.ask\b", n) for n in names)
 
 
 @pytest.fixture(autouse=True)
@@ -143,7 +159,11 @@ def test_a_bot_answers_only_what_is_marked_bot_answerable(log):
     [
         ("from ..services.ask import engine", True),
         ("from ..services import ask", True),
-        ("from ..services import (\n    completion as c,\n    ask,\n)", True),
+        ("from ..services import(ask)", True),
+        ("from ..services import (\n    completion as c,  # keep\n    ask,\n)", True),
+        ("from ..services import completion, \\\n    ask", True),
+        ("import ddflow.services.ask.engine as E", True),
+        ("x = services.ask.engine.answer", True),
         ('importlib.import_module("ddflow.services.ask.engine")', True),
         ("from ..services.asked import Asked", False),
         ("from ..services import asked", False),
@@ -151,8 +171,7 @@ def test_a_bot_answers_only_what_is_marked_bot_answerable(log):
     ],
 )
 def test_the_engine_import_guard_names_the_module_not_a_prefix(source, imports_it):
-    """`services.asked` (the probe memo) is not the engine (B7946f8a872)."""
-    assert bool(ASK_ENGINE.search(source)) is imports_it
+    assert _imports_the_engine(source) is imports_it
 
 
 def test_no_mcp_or_api_module_can_record_an_answer():
@@ -171,7 +190,7 @@ def test_no_mcp_or_api_module_can_record_an_answer():
         if not target.exists():
             continue
         for p in target.rglob("*.py") if target.is_dir() else [target]:
-            assert not ASK_ENGINE.search(p.read_text(encoding="utf-8")), p
+            assert not _imports_the_engine(p.read_text(encoding="utf-8")), p
 
 
 # -- digest ---------------------------------------------------------------------------------
