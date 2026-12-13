@@ -24,6 +24,23 @@ def _tree_at(repo: Path, where: Path) -> tuple[Any, bool, str]:
     return here, same, W.store_path(repo, here.path) if same else ""
 
 
+def _named(repo: Path, path: str) -> Path:
+    """The tree ``--worktree`` names: a relative path is read from the repository."""
+    where = Path(path).expanduser()
+    return where if where.is_absolute() else repo / where
+
+
+def _ask_rebind(repo: Path, log, cfg, st, it, path: str, asked: Asked) -> None:
+    """Every git answer a rebind of ``it`` to ``path`` can need, whatever refuses it now:
+    a live lease that refuses here may have lapsed by the decision under the lock, and no
+    event says so."""
+    _rebind_target(repo, cfg, st, it, path, log.agent_id, asked)
+    here, same_repo, _ = asked.get(("tree", _named(repo, path)), (None, False, ""))
+    if here is not None and same_repo:
+        L._clone_field(log, log.agent_id)  # the rebind's claim names the clone
+        _fork_of(log, cfg, it, here.branch, asked)
+
+
 def _rebind_target(repo: Path, cfg, st, it, path: str, me: str, asked: Asked):
     """(stored path, branch) to rebind ``it`` to, or the refusal.
 
@@ -38,9 +55,7 @@ def _rebind_target(repo: Path, cfg, st, it, path: str, me: str, asked: Asked):
     if not path.strip():
         # Not "here": an empty `$WT` would otherwise rebind to wherever the shell is.
         return O.refused("item.updated", "--worktree is empty: name the tree.", id=it.id)
-    where = Path(path).expanduser()
-    if not where.is_absolute():
-        where = repo / where
+    where = _named(repo, path)
     here, same_repo, stored = ask(asked, ("tree", where), lambda: _tree_at(repo, where))
     if here is None or not same_repo:  # `W.current` is None for a detached HEAD too
         return O.refused(

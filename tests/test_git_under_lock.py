@@ -348,3 +348,24 @@ def test_a_restriction_that_changes_nothing_does_not_drop_a_rebind(
     got = update(repo, "T1", ItemEdit(worktree=str(tree), landed_paths=paths), agent=A)
     assert got.exit == 0, got.data
     assert got.data["branch"] == "side"
+
+
+def test_a_lease_that_lapses_before_the_decision_rebinds_without_git_under_the_lock(
+    repo, under_lock, monkeypatch, tmp_path
+):
+    """Time alone turns the refusal into a rebind, with no event to ask again for."""
+    monkeypatch.chdir(repo)
+    _init(repo)
+    tree = _claimed_with_a_tree(repo, tmp_path, A)
+    real, asked_at = REBIND.CLOCK.wall, []
+
+    class Lapsing:
+        def wall(self) -> float:
+            asked_at.append(None)
+            return real() + (10**7 if len(asked_at) > 1 else 0)
+
+    monkeypatch.setattr(REBIND, "CLOCK", Lapsing())
+    under_lock.clear()
+    got = update(repo, "T1", ItemEdit(worktree=str(tree)), agent="agent-b")
+    assert got.exit == 0, got.data
+    assert under_lock == []

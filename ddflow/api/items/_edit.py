@@ -39,7 +39,7 @@ from ...services.logview import (
 from ..record_update import item_set, update_record
 from ._after import AfterState, overtaken_waiters
 from ._edit_landing import _landing_fields
-from ._edit_rebind import _fork_of, _rebind, _rebind_target
+from ._edit_rebind import _ask_rebind, _rebind, _rebind_target
 
 
 @dataclass
@@ -158,10 +158,7 @@ def _ask_git(repo: Path, log, cfg, st, item: str, edit: ItemEdit) -> Asked:
             rebinding=edit.worktree is not None,
         )
     if edit.worktree is not None:
-        target = _rebind_target(repo, cfg, st, it, edit.worktree, log.agent_id, asked)
-        if not isinstance(target, O.Outcome):
-            L._clone_field(log, log.agent_id)  # the rebind's claim names the clone
-            _fork_of(log, cfg, it, target[1], asked)
+        _ask_rebind(repo, log, cfg, st, it, edit.worktree, asked)
     return asked
 
 
