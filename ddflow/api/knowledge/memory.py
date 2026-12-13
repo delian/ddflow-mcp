@@ -12,6 +12,7 @@ from ...core import ids as IDS
 from ...core import outcome as O
 from ...core.redact import SUPERSEDED_MARKER
 from ...services import searchcore as SC
+from ...services.logview import transaction_state, used_now, view_events
 from .._base import _load
 from .lessons import _store
 
@@ -66,9 +67,9 @@ def memory_add(
         # always-present `tags: []` made correcting a fact by `--id` wipe its tags
         # (cross-family critic).
         data["tags"] = csv_list(tags)
-    with log.transaction():
-        minted = IDS.confirm(cfg, "memory", minted, used=IDS.used_now(log), hash_parts=(text,))
-        prior_events, redacted_now = _prior_memory_state(log, mid)
+    with transaction_state(log):
+        minted = IDS.confirm(cfg, "memory", minted, used=used_now(log), hash_parts=(text,))
+        prior_events, redacted_now = _prior_memory_state(log, mid) if id else ([], set())
         log.append("memory.recorded", mid, data | IDS.key_field(minted))
         if id:  # a superseding add (an explicit --id): redact every prior event the LIVE log sees
             for prior in prior_events:
@@ -96,7 +97,7 @@ def _prior_memory_state(log, mid: str) -> tuple[list, set[str]]:
     redacted, both read from the log NOW, so the set is fresh for the process holding the lock."""
     mem_events: list = []
     redacted: set[str] = set()
-    for e in log.read_all():
+    for e in view_events(log):
         if e.subject != mid:
             continue
         if e.kind == "memory.recorded":

@@ -11,7 +11,7 @@ import ddflow.api._dedupe as DD
 from ...config import csv_list
 from ...core import ids as IDS
 from ...core import outcome as O
-from ...core.model import fold
+from ...services.logview import transaction_state, used_now
 from .._base import _load
 
 VERDICTS = ("CONFIRMED", "REFUTED", "THEORETICAL")
@@ -93,20 +93,19 @@ def research_add(repo: Path, finding: Finding, *, agent: str = "") -> O.Outcome:
         return chk.refusal
     if chk.extension:
         return DD.extend(log, cfg, chk, "research.recorded")
-    with log.transaction():
+    with transaction_state(log) as now:
         # Asked again under the log's lock: another agent may have filed this id (as
         # research or as anything else) since `st` was read. Only a NAMED id can collide
-        # (`auto_id` is time-salted), so only an explicit --id pays for this re-read and
-        # re-fold while the lock is held.
+        # (`auto_id` is time-salted), so only an explicit --id is asked again.
         if finding.id:
-            raced = _research_id_taken(fold(log.read_all(), strict=False), rid, finding)
+            raced = _research_id_taken(now, rid, finding)
             if raced is not None:
                 return raced
         minted = IDS.confirm(
             cfg,
             "research",
             minted,
-            used=IDS.used_now(log),
+            used=used_now(log),
             hash_parts=(finding.question, finding.claim),
         )
         log.append(

@@ -10,8 +10,8 @@ import ddflow.api._dedupe as DD
 from ...core import globspec as GS
 from ...core import ids as IDS
 from ...core import outcome as O
-from ...core.model import fold
 from ...services import reprobundle as RB
+from ...services.logview import transaction_state, used_now
 from .._base import _load
 from .bug_list import (  # noqa: F401
     BUG_SEVERITIES,
@@ -128,7 +128,7 @@ def bug_found(  # noqa: PLR0913 -- BACKLOG B179: a BugDraft record, as task_add'
         # title, severity or scope goes with it (a merge: an empty field never blanks one).
         target = chk.extension["target"]
         held = st.bugs.get(target)  # the target may be another kind of record
-        with log.transaction():
+        with transaction_state(log):
             if extra and held is not None:
                 log.append("bug.found", target, dict(extra))
             out = DD.extend(log, cfg, chk, "bug.found")
@@ -152,19 +152,18 @@ def bug_found(  # noqa: PLR0913 -- BACKLOG B179: a BugDraft record, as task_add'
     # What the reply then SAYS about the task -- claim it now, it is queued, ask -- is the
     # `[bugs].on_found` knob's business (B-bugs-fix-now), decided from `fix_task` here.
     fix: dict[str, Any] = {"fix_task": "", "filed": False}
-    with log.transaction():
+    with transaction_state(log) as st:
         RB.stored_later(repo, unstored, repro)
         # Decided from the log as it is NOW, under the lock: a task another process filed
         # (or claimed) since `_load` must be seen, or it is filed twice -- a second
         # definition of a live id, over its holder.
-        st = fold(log.read_all(), strict=False)
         prior = st.bugs.get(bid)
         dangling = prior is not None and prior.open and bool(prior.fix_task)
         dangling = dangling and not _live(st, prior.fix_task)  # type: ignore[union-attr]
         filing = cfg.bugs.file_task and not no_task and (prior is None or dangling)
         fix_id = _fix_task_id(st, cfg, bid, item) if filing else ""
         linked = {"fix_task": fix_id} if fix_id else {}
-        minted = IDS.confirm(cfg, "bug", minted, used=IDS.used_now(log), hash_parts=(summary, item))
+        minted = IDS.confirm(cfg, "bug", minted, used=used_now(log), hash_parts=(summary, item))
         log.append(
             "bug.found",
             bid,

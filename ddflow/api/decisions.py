@@ -29,6 +29,7 @@ from ..services import searchcore as SC
 from ..services.approvals import view as AV
 from ..services.export.query import ExportError, _cutoff
 from ..services.guidance.kinds import governing, overlapping_live, unreconciled_with
+from ..services.logview import transaction_state, used_now
 from ._base import _load
 
 
@@ -178,12 +179,12 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
         # What this author could see (B0dcccd8594): see `Decision.saw`.
         "saw": [d.id for d in overlapping_live(st, csv_list(draft.globs), exclude=did)],
     }
-    with log.transaction():
+    with transaction_state(log):
         minted = IDS.confirm(
             cfg,
             "decision",
             minted,
-            used=IDS.used_now(log),
+            used=used_now(log),
             hash_parts=(draft.title, draft.decision),
         )
         log.append("decision.recorded", did, fields | IDS.key_field(minted) | chk.fields)

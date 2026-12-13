@@ -8,6 +8,7 @@ a live lease when its globs or resources change.
 
 from __future__ import annotations
 
+import copy
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -30,6 +31,7 @@ from ...services import waiting as WG
 from ...services.choices import overlay
 from ...services.leases import expired_overlap as EO
 from ...services.leases.common import pinned_fold
+from ...services.logview import log_view, transaction_state, view_state
 from ..lifecycle.claim import _worktree_held_by
 from ..record_update import item_set, update_record
 from ._after import AfterState, overtaken_waiters
@@ -105,21 +107,29 @@ def update(repo: Path, item: str, edit: ItemEdit, *, agent: str = "") -> O.Outco
     log, cfg, who = _items._open(
         repo, agent
     )  # no fold: the one below, under the lock, is the plan's
-    # Planned from a fold taken INSIDE the lock (B518cb79124): `plan_edit`'s coordination
-    # checks -- a line move for claimed or forked work, a parent move under a claimed
-    # item, a dependency cycle -- must judge the log as it is when the edit appends. A
-    # concurrent claim or move between the caller's snapshot and the append is refused
+    # Planned from a fold brought up to date INSIDE the lock (B518cb79124): `plan_edit`'s
+    # coordination checks -- a line move for claimed or forked work, a parent move under a
+    # claimed item, a dependency cycle -- must judge the log as it is when the edit appends.
+    # A concurrent claim or move between the caller's snapshot and the append is refused
     # here instead of recorded against a state that no longer is.
-    with log.transaction():
+    with log_view():
+        # A record that is not an item has a writer of its own, which takes the lock itself:
+        # asked here, so that nothing folds the whole log while this door holds it.
+        if view_state(log).items.get(item) is None:
+            other = update_record(repo, item, edit, agent=agent)
+            if other is not None:
+                return other
+        return _update_item(repo, log, cfg, who, item, edit)
+
+
+def _update_item(repo: Path, log, cfg, who, item: str, edit: ItemEdit) -> O.Outcome:
+    """`update` of an item, decided and appended under the events lock."""
+    with transaction_state(log):
         st = L._fold(log)
         if ID.rehome_pre_upgrade_leases(log, cfg, st, who.source):  # B205, as `_load` did
             st = L._fold(log)
         overlay(cfg, st)  # recorded flow choices fill in where no config layer set the knob
         it = st.items.get(item)
-        if it is None:
-            other = update_record(repo, item, edit, agent=agent)
-            if other is not None:
-                return other
         if it is None or it.removed:
             gone = " (it was removed from the queue)" if it is not None else ""
             return O.failed("item.updated", f"no such item {item!r}{gone}", id=item)
@@ -330,7 +340,7 @@ def _update_and_rebind(
     and the rebind re-acquired over the new holder (critic). And no write lands unless
     every one does: a refused field edit rebinds nothing, a refused rebind sets no field.
     """
-    with log.transaction():
+    with transaction_state(log):
         st = L._fold(log)
         it = st.items[item]
         target = _rebind_target(repo, cfg, st, it, path, log.agent_id)
@@ -475,6 +485,9 @@ def _record_update(
     """
     globs = fields.get("globs")
     resources = fields.get("resources")
+    # The answer compares the item as it WAS with what was written: a read after an append
+    # may bring the held State forward in place (`services.logview`).
+    it = copy.deepcopy(it)
     view = AfterState(log, state)
     with log.transaction():
         # Judged on the fold the caller took under this same lock: nothing is appended before

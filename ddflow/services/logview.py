@@ -11,7 +11,7 @@ the lock if that is where the caller stands: slower, never stale.
 The held State is private to one scope (a `ContextVar`: no thread shares it). `view_state`
 hands out the SAME object each time, brought forward in place with its leases put back as
 folded: ask again after anything may have been appended, and do not keep the old answer to
-compare with the new one.
+compare with the new one (copy the record you will compare against).
 """
 
 from __future__ import annotations
@@ -19,13 +19,17 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import copy
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
+from ..core.events import Event
+from ..core.ids import taken
 from ..core.model import State, adopted_ids, extend, fold
 from ..infra.log import EventLog
 from ..infra.log._catchup import Cursor, appended, capture
+
+T = TypeVar("T")
 
 #: The open scope's views, one per project root; None outside any scope.
 _VIEWS: contextvars.ContextVar[dict[Path, _View] | None] = contextvars.ContextVar(
@@ -113,6 +117,46 @@ def transaction_state(log: EventLog) -> Iterator[State]:
         view_state(log)  # the whole read, before the lock
         with log.transaction():
             yield view_state(log)
+
+
+@contextlib.contextmanager
+def screened_transaction(
+    log: EventLog, screen: Callable[[State], T], bears_on: Callable[[Event, T], bool]
+) -> Iterator[tuple[State, T]]:
+    """`transaction_state` for a door whose check is too dear to run under the lock.
+
+    ``screen(state)`` runs outside the lock. Under it, the events appended since are applied
+    and, when none of them ``bears_on`` what ``screen`` answered, that answer stands. Else the
+    lock is let go and the screen runs again, at most `[lease].fold_retries` times; the last
+    try screens under the lock, so the write is always judged on the log it lands on (the
+    rule of `EventLog.decide_then_append`). Yields (state as of now, the screen's answer);
+    ``screen`` must be safe to run more than once."""
+    with log_view():
+        attempt = 0
+        while True:
+            state = view_state(log)
+            view = _current(log)
+            assert view is not None  # inside `log_view`
+            count = len(view.events)
+            judged = screen(state)
+            with log.transaction():
+                state = view_state(log)
+                # a view rebuilt meanwhile says nothing about what is new: screen again
+                if _current(log) is view and not any(
+                    bears_on(e, judged) for e in view.events[count:]
+                ):
+                    yield state, judged
+                    return
+                if attempt >= log._fold_retry_budget():
+                    yield state, screen(state)
+                    return
+            attempt += 1
+
+
+def used_now(log: EventLog) -> Callable[[], dict[str, str]]:
+    """Every id taken as of NOW (`core.ids.taken`), for `ids.confirm` under the log's lock:
+    lazy, and inside `transaction_state` it reads only what was appended."""
+    return lambda: taken(view_state(log), view_events(log))
 
 
 def _current(log: EventLog) -> _View | None:

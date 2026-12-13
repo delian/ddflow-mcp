@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -21,7 +23,17 @@ from ...services import items as IT
 from ...services import leases as L
 from ...services import phase_close as PC
 from ...services import phase_complete as PCC
+from ...services.logview import screened_transaction
 from ._edit import _bad_line
+
+#: The event families of the records the duplicate check reads.
+_RECORD_FAMILIES = frozenset(
+    {"task", "phase", "bug", "lesson", "research", "decision", "memory", "record"}
+)
+#: `<family>.updated` fields that change none of a record's words.
+_SCHEDULING_FIELDS = frozenset(
+    {"priority", "globs", "needs", "needs_apply", "tags", "resources", "line", "inherit"}
+)
 
 
 def phase_complete(repo: Path, item: str, *, approval: str = "", agent: str = "") -> O.Outcome:
@@ -69,6 +81,39 @@ def phase_close(
         return PC.close_worked(
             log, now, repo, item, base=base, cfg=cfg, dry_run=dry_run, agent=agent
         )
+
+
+def _changes_a_record(event) -> bool:
+    """Does ``event`` file a record the duplicate check reads, or change one's words? An
+    update of scheduling fields only does not."""
+    if event.kind.partition(".")[0] not in _RECORD_FAMILIES and event.kind != "item.resolved":
+        return False
+    if not event.kind.endswith(".updated"):
+        return True
+    fields = event.data.get("fields", event.data)
+    return not set(fields) <= _SCHEDULING_FIELDS
+
+
+@contextlib.contextmanager
+def _screened(log, record, answer, check: Callable[[], DD.Checked]) -> Iterator[DD.Checked]:
+    """The events lock, held for an add whose duplicate check already ran outside it.
+
+    The check reads the index and every record, which on a big log takes seconds. It runs
+    again only when something appended since bears on its answer -- a record filed or
+    reworded, or anything about one it named (a claim on the one it would extend) -- so
+    what another agent filed, edited or claimed meanwhile is still seen. ``check`` is the
+    door's own `DD.check_add` (on the log as it is when called), so it runs more than once."""
+
+    def bears_on(event, chk: DD.Checked) -> bool:
+        if _changes_a_record(event):
+            return True
+        named = {record.rid, answer.target if answer else "", *(r["id"] for r in chk.shown)}
+        if chk.extension:
+            named.add(chk.extension["target"])
+        return event.subject in named
+
+    with screened_transaction(log, lambda _st: check(), bears_on) as (_st, chk):
+        yield chk
 
 
 def _intake_freeze(st, cfg, item: str) -> tuple[O.Outcome | None, str]:
@@ -141,7 +186,10 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
     bad = IT.unknown_needs(st, csv_list(needs)) if not allow_unknown_needs else ""
     if bad:
         return O.failed("phase.added", bad, id=item)
-    with log.transaction():
+    record = DD.Record(kind="phase", event_kind="phase.added", rid=item, title=title, body=body)
+    with _screened(
+        log, record, answer, lambda: DD.check_add(repo, log, cfg, L._fold(log), record, answer)
+    ) as chk:
         st = L._fold(log)
         taken = IT.taken(st, item, readd=readd)
         if taken:
@@ -149,16 +197,6 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
         freeze_refusal, freeze_warn = _intake_freeze(st, cfg, item)
         if freeze_refusal is not None:
             return freeze_refusal
-        # Inside the transaction, against the log as it is NOW: a record another agent
-        # filed since `_load` is seen.
-        chk = DD.check_add(
-            repo,
-            log,
-            cfg,
-            st,
-            DD.Record(kind="phase", event_kind="phase.added", rid=item, title=title, body=body),
-            answer,
-        )
         if chk.refusal is not None:
             return chk.refusal
         if chk.extension:
@@ -362,26 +400,24 @@ def task_add(
     wanted, bad = _wanted_lines(st, cfg, draft.line, draft.lines, draft.port_of)
     if bad:
         return O.failed("task.added", bad, id=item)
-    with log.transaction():
+    record = DD.Record(
+        kind="task",
+        event_kind="task.added",
+        rid=item,
+        title=draft.title,
+        body=draft.body,
+        item=draft.parent,
+    )
+    with _screened(
+        log,
+        record,
+        draft.answer,
+        lambda: DD.check_add(repo, log, cfg, L._fold(log), record, draft.answer),
+    ) as chk:
         st = L._fold(log)
         taken = IT.taken(st, item, readd=draft.readd)
         if taken:
             return O.refused("task.added", taken, id=item)
-        chk = DD.check_add(
-            repo,
-            log,
-            cfg,
-            st,
-            DD.Record(
-                kind="task",
-                event_kind="task.added",
-                rid=item,
-                title=draft.title,
-                body=draft.body,
-                item=draft.parent,
-            ),
-            draft.answer,
-        )
         if chk.refusal is not None:
             return chk.refusal
         if chk.extension:

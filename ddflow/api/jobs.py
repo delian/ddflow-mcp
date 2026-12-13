@@ -18,6 +18,7 @@ from ..core.model import fold
 from ..infra import worktree as W
 from ..services import jobs as J
 from ..services.lanes import unit as UNIT
+from ..services.logview import transaction_state, used_now
 from ._base import _load
 
 #: Where launched jobs write their output: under `.ddflow/local/`, which `init` ignores.
@@ -77,8 +78,8 @@ def _record(log, cfg, st, item: str, command: str, pid: int, log_path: str, cwd:
     parts = (item, command, str(pid))
     minted = IDS.mint(cfg, st, "job", events=log.read_all, hash_parts=parts)
     jid = minted.id
-    with log.transaction():
-        minted = IDS.confirm(cfg, "job", minted, used=IDS.used_now(log), hash_parts=parts)
+    with transaction_state(log):
+        minted = IDS.confirm(cfg, "job", minted, used=used_now(log), hash_parts=parts)
         log.append(
             "job.started",
             jid,

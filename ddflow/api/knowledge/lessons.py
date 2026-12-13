@@ -16,6 +16,7 @@ from ...core.plain import plain as _plain
 from ...infra.store import Store
 from ...services import inventory as INV
 from ...services import searchcore as SC
+from ...services.logview import transaction_state, used_now
 from .._base import _load
 
 
@@ -123,9 +124,9 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
         return chk.refusal
     if chk.extension:
         return DD.extend(log, cfg, chk, "lesson.recorded", st=st, globs=csv_list(draft.globs))
-    with log.transaction():
+    with transaction_state(log):
         minted = IDS.confirm(
-            cfg, "lesson", minted, used=IDS.used_now(log), hash_parts=(draft.title, draft.rule)
+            cfg, "lesson", minted, used=used_now(log), hash_parts=(draft.title, draft.rule)
         )
         log.append("lesson.recorded", lid, data | IDS.key_field(minted) | chk.fields)
         DD.after_add(log, cfg, lid, chk)
