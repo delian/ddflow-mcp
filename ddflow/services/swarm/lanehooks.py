@@ -29,7 +29,6 @@ import json
 import os
 import shlex
 import shutil
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,6 +38,7 @@ from ...config import Config
 from ...infra import git as G
 from ...infra import proc as P
 from ...infra.fsio import replace_text, rmtree_owned, scratch_dir
+from ...infra.paths import launch_parent, launch_python
 from .. import approval, harnessreg
 from ..approvals.canon import Canon
 from ..lane_driver import Result, unavailable
@@ -268,8 +268,12 @@ def check_argv(
     repo: Path, agent: str, worktree: Path | None = None, harness: str = ""
 ) -> list[str]:
     """The command every lane hook runs: the lane's own identity, the project root and, when the
-    lane's harness is known, which descriptor's `lane_denied_tools` apply to it."""
-    return [sys.executable, "-m", "ddflow.services.swarm.lanehooks_check", "--repo", str(repo),
+    lane's harness is known, which descriptor's `lane_denied_tools` apply to it.
+
+    It runs in the lane's worktree and must not import that tree's ddflow (bug Bdd1a984d38):
+    `-P` keeps the working directory off the path, and PYTHONPATH names the durable tree."""
+    return ["env", f"PYTHONPATH={launch_parent()}", launch_python(), "-P", "-m",
+            "ddflow.services.swarm.lanehooks_check", "--repo", str(repo),
             f"--agent={agent}", *(["--worktree", str(worktree)] if worktree else []),
             *([f"--harness={harness}"] if harness else [])]  # fmt: skip
 

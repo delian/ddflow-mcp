@@ -91,14 +91,22 @@ def command_line(
     recorded paths back out of the line, for `doctor` and `hooks status`.
     ``extra`` is appended to the arguments in every branch (`"$@"` for a git hook);
     ``refresh`` is the command the one-line notice names.
+
+    No branch of the line may import code from the directory the hook RUNS in: in a linked
+    worktree of ddflow that is the branch's unmerged code writing the shared log (bug
+    Bdd1a984d38). `-m` puts the working directory ahead of PYTHONPATH, hence `-P`; and agent
+    shells export `PYTHONPATH=:` (the working directory again), so the recorded script and
+    the one on PATH get it cleared, and `-m` gets the package's parent ahead of it.
     """
 
     run = "exec " if exec_ else ""
+    # Before `exec`, as below: empty reads as unset, so an install's own path is what counts.
+    clean = f"PYTHONPATH= {run}"
     tail = f" {extra}" if extra else ""
     script = shutil.which("ddflow")
     if script and not _running_from_source():
         probe = f'[ -x "{script}" ]'
-        recorded = f'{run}"{script}" {args}{tail}'
+        recorded = f'{clean}"{script}" {args}{tail}'
     else:
         pkg_parent = str(launch_parent())
         probe = f'[ -x "{launch_python()}" ] && [ -f "{pkg_parent}/ddflow/__init__.py" ]'
@@ -106,7 +114,7 @@ def command_line(
         # literally named `VAR=x`.
         recorded = (
             f'PYTHONPATH="{pkg_parent}${{PYTHONPATH:+:$PYTHONPATH}}" '
-            f'{run}"{launch_python()}" -m ddflow {args}{tail}'
+            f'{run}"{launch_python()}" -P -m ddflow {args}{tail}'
         )
     note = shlex.quote(
         "ddflow: not found (the launcher recorded in this hook no longer exists and none "
@@ -115,7 +123,7 @@ def command_line(
     miss = f"echo {note} >&2" + ("; exit 0" if exec_ else "")
     return (
         f"if {probe}; then {recorded}; "
-        f"elif command -v ddflow >/dev/null 2>&1; then {run}ddflow {args}{tail}; "
+        f"elif command -v ddflow >/dev/null 2>&1; then {clean}ddflow {args}{tail}; "
         f"else {miss}; fi"
     )
 
@@ -308,7 +316,7 @@ def redirect_note(line: str | None = None) -> str:
     installed `ddflow` script).
     """
 
-    if line is not None and "PYTHONPATH=" not in line:
+    if line is not None and " -m ddflow " not in line:
         return ""
     forced = os.environ.get(LAUNCH_ROOT_ENV)
     if forced and not (Path(forced) / "ddflow" / "__init__.py").is_file():

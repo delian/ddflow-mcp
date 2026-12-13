@@ -21,17 +21,21 @@ from .._base import _load
 
 def launchers() -> list[dict]:
     """The ways to start THIS ddflow, tried in order at run time (no shell): the launcher found at
-    install time, then `ddflow` on PATH. A missing ddflow is skipped, never a failed turn."""
+    install time, then `ddflow` on PATH. A missing ddflow is skipped, never a failed turn.
+
+    None of them imports from the directory the plugin runs in (bug Bdd1a984d38): `-P` for
+    `-m`, and an empty PYTHONPATH where no package parent is named, as in `command_line`."""
+    bare = {"PYTHONPATH": ""}
     script = which("ddflow")
     if script and not running_from_source():
-        first = {"argv": [script]}
+        first = {"argv": [script], "env": bare}
     else:
         first = {
-            "argv": [str(launch_python()), "-m", "ddflow"],
+            "argv": [str(launch_python()), "-P", "-m", "ddflow"],
             "env": {"PYTHONPATH": str(launch_parent())},
         }
     # every candidate ends in the subcommand: the plugin appends `<event> --harness <id>`
-    return [{**c, "argv": [*c["argv"], "hooks", "run"]} for c in (first, {"argv": ["ddflow"]})]
+    return [{**c, "argv": [*c["argv"], "hooks", "run"]} for c in (first, {"argv": ["ddflow"], "env": bare})]
 
 
 def consent_data(h: Harness, cfg) -> str:

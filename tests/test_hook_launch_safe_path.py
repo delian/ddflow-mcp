@@ -1,0 +1,173 @@
+"""Installed hooks run the primary checkout's / installed ddflow, never the code of the
+directory they happen to run in (bug Bdd1a984d38).
+
+`python -m` puts the working directory ahead of PYTHONPATH, and agent shells export
+`PYTHONPATH=:` (the working directory again), so a hook fired in a linked worktree of
+ddflow ran the branch's unmerged code against the shared event log. Every test here
+stands in a directory holding a `ddflow` package that leaves a marker when imported:
+the hook line must not import it.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from ddflow.api.setup import hooks_plugin as HP
+from ddflow.services import enforce as E
+from ddflow.services.enforce import hooks as H
+from ddflow.services.swarm import lanehooks as LH
+
+ROOT = Path(__file__).resolve().parents[1]
+#: What agent shells here export: two empty entries, each meaning the working directory.
+CWD_FIRST = ":"
+
+
+def _poison(tree: Path) -> Path:
+    """A `ddflow` package in `tree` whose import leaves a marker; returns the marker."""
+    pkg = tree / "ddflow"
+    pkg.mkdir(parents=True)
+    marker = tree / "branch-code-ran"
+    body = f"open({str(marker)!r}, 'w').close()\nprint('BRANCH CODE')\n"
+    (pkg / "__init__.py").write_text(body)
+    (pkg / "__main__.py").write_text("")
+    return marker
+
+
+@pytest.fixture
+def lane(tmp_path: Path) -> tuple[Path, Path]:
+    tree = tmp_path / "lane"
+    tree.mkdir()
+    return tree, _poison(tree)
+
+
+def _env(**extra: str) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONSAFEPATH")}
+    return {**env, **extra}
+
+
+def _sh(line: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["sh", "-c", line], cwd=cwd, env=env, capture_output=True, text=True, timeout=120
+    )
+
+
+def _fake_installed(bindir: Path) -> Path:
+    """A console script as an install writes one: no working directory on its path of its
+    own, so whatever it imports comes from PYTHONPATH, then the installation."""
+    bindir.mkdir(parents=True)
+    exe = bindir / "ddflow"
+    exe.write_text(
+        f"#!{sys.executable}\nimport sys\nsys.path.append({str(ROOT)!r})\n"
+        "import ddflow\nprint(ddflow.__file__)\n"
+    )
+    exe.chmod(0o755)
+    return exe
+
+
+@pytest.mark.parametrize("inherited", [None, CWD_FIRST], ids=["no-pythonpath", "cwd-pythonpath"])
+def test_the_source_checkout_line_ignores_the_working_directory(lane, inherited):
+    tree, marker = lane
+    env = _env() if inherited is None else _env(PYTHONPATH=inherited)
+    done = _sh(E.command_line("--version"), tree, env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not marker.exists(), "the hook ran the code of the tree it stood in"
+    assert done.stdout.startswith("ddflow ")
+
+
+@pytest.mark.parametrize("exec_", [False, True], ids=["plain", "exec"])
+def test_the_installed_script_line_ignores_a_cwd_pythonpath(lane, tmp_path, monkeypatch, exec_):
+    tree, marker = lane
+    exe = _fake_installed(tmp_path / "bin")
+    monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(H, "_running_from_source", lambda: False)
+    line = E.command_line("--version", exec_=exec_)
+    assert str(exe) in line and "-m ddflow" not in line
+    done = _sh(line, tree, _env(PYTHONPATH=CWD_FIRST))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not marker.exists(), done.stdout
+
+
+def test_the_path_fallback_ignores_a_cwd_pythonpath(lane, tmp_path, monkeypatch):
+    tree, marker = lane
+    monkeypatch.setattr(H, "launch_python", lambda: str(tmp_path / "gone" / "python3"))
+    exe = _fake_installed(tmp_path / "bin")
+    env = _env(PYTHONPATH=CWD_FIRST, PATH=f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
+    done = _sh(E.command_line("--version"), tree, env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert str(exe.parent) not in done.stdout and "ddflow" in done.stdout
+    assert not marker.exists(), done.stdout
+
+
+def test_an_installed_script_line_is_not_called_a_redirected_one(tmp_path, monkeypatch):
+    exe = _fake_installed(tmp_path / "bin")
+    monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(H, "_running_from_source", lambda: False)
+    monkeypatch.setattr(H, "redirected_from", lambda: tmp_path / "worktree")
+    monkeypatch.delenv("DDFLOW_LAUNCH_ROOT", raising=False)
+    assert E.redirect_note(E.command_line("hooks check-commit")) == ""
+    monkeypatch.setattr(H, "_running_from_source", lambda: True)
+    assert "NOTE:" in E.redirect_note(E.command_line("hooks check-commit"))
+
+
+def test_a_commit_in_a_worktree_holding_ddflow_source_does_not_run_it(repo, tmp_path):
+    """End to end: the installed git hooks, a linked worktree, a real commit."""
+
+    def git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["git", "-C", str(cwd), *args],
+            env=_env(PYTHONPATH=CWD_FIRST),
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+
+    (repo / "a.txt").write_text("a\n")
+    git(repo, "add", "a.txt")
+    git(repo, "commit", "-q", "-m", "seed")
+    E.install(repo)
+    tree = tmp_path / "wt"
+    git(repo, "worktree", "add", "-q", str(tree), "-b", "lane")
+    marker = _poison(tree)
+    (tree / "b.txt").write_text("b\n")
+    git(tree, "add", "b.txt")
+    git(tree, "commit", "-q", "-m", "work")
+    assert not marker.exists(), "the installed git hook ran the worktree's unmerged code"
+
+
+def test_the_harness_plugin_launchers_ignore_the_working_directory(lane, tmp_path):
+    tree, marker = lane
+    exe = _fake_installed(tmp_path / "bin")
+    for launcher in HP.launchers():
+        env = _env(PYTHONPATH=CWD_FIRST, PATH=f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
+        done = subprocess.run(
+            [*launcher["argv"], "--help"],
+            cwd=tree,
+            env={**env, **launcher.get("env", {})},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert not marker.exists(), f"{launcher} ran the code of the tree it stood in"
+
+
+def test_the_lane_hook_argv_ignores_the_working_directory(lane, tmp_path):
+    tree, marker = lane
+    argv = LH.check_argv(tmp_path, "lane-x")
+    done = subprocess.run(
+        argv,
+        cwd=tree,
+        env=_env(PYTHONPATH=CWD_FIRST),
+        input="{}",
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert not marker.exists(), done.stdout + done.stderr
+    assert "No module named" not in done.stderr, done.stderr
