@@ -183,6 +183,36 @@ def test_a_partly_observed_process_does_not_defeat_the_throttle(log, clock):
     assert _kinds(log) == ["controller.started", "controller.heartbeat"]
 
 
+def test_a_partial_observation_neither_wipes_nor_flips_the_record(log, clock):
+    """A call that could not read the host (or pid) keeps what is known, in either order."""
+    CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    blind = CT.bind(
+        PO.Instance("sess-native", "boot-1", "", "", 0, ""),
+        clone="c1",
+        harness="alpha",
+        lane="a-lane",
+    )
+    for _ in range(3):
+        CT.beat(log, blind, every_s=600, via="hook", clock=clock)
+        CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    assert _kinds(log) == ["controller.started"]
+    clock.advance(601)
+    got = CT.beat(log, blind, every_s=600, via="hook", clock=clock)
+    assert (got.host, got.pid, got.start) == ("box", 4242, "100")
+
+
+def test_a_reboot_forgets_the_old_process(log, clock):
+    CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    rebooted = CT.bind(
+        PO.Instance("sess-native", "boot-2", "", "box", 0, ""),
+        clone="c1",
+        harness="alpha",
+        lane="a-lane",
+    )
+    got = CT.beat(log, rebooted, every_s=600, via="hook", clock=clock)
+    assert (got.boot_id, got.pid, got.start) == ("boot-2", 0, "")
+
+
 def test_a_reboot_is_news_even_with_no_known_pid(log, clock):
     CT.beat(log, _declared(pid=0, start=""), every_s=600, via="hook", clock=clock)
     got = CT.beat(log, _declared(boot="boot-2", pid=0, start=""), every_s=600, via="h", clock=clock)

@@ -115,21 +115,26 @@ def _str(d: dict[str, Any], key: str, was: str = "") -> str:
     return value if isinstance(value, str) and value else was
 
 
-def _process(d: dict[str, Any]) -> dict[str, Any]:
+def _process(d: dict[str, Any], c: Controller) -> dict[str, Any]:
+    """The process facts after ``d``: what it did not observe stays as it was, except across a
+    reboot, after which the old pid and start time mean nothing."""
+    boot = _str(d, "boot_id")
+    kept = not (boot and c.boot_id and boot != c.boot_id)
     pid = d.get("pid")
+    pid = pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else 0
     return {
-        "boot_id": _str(d, "boot_id"),
-        "pidns": _str(d, "pidns"),
-        "host": _str(d, "host"),
-        "pid": pid if isinstance(pid, int) and not isinstance(pid, bool) else 0,
-        "start": _str(d, "start"),
+        "boot_id": boot or c.boot_id,
+        "pidns": _str(d, "pidns", c.pidns if kept else ""),
+        "host": _str(d, "host", c.host),
+        "pid": pid or (c.pid if kept else 0),
+        "start": _str(d, "start", c.start if kept else ""),
     }
 
 
 def _seen(c: Controller, d: dict[str, Any], at: float) -> Controller:
     lane = _str(d, "lane")
     lanes = c.lanes if not lane or lane in c.lanes else (*c.lanes, lane)
-    return replace(c, lanes=lanes, seen_at=max(c.seen_at, at), **_process(d))
+    return replace(c, lanes=lanes, seen_at=max(c.seen_at, at), **_process(d, c))
 
 
 def _step(c: Controller | None, ev: Event) -> Controller | None:
@@ -192,15 +197,18 @@ def _facts(b: Binding, via: str) -> dict[str, Any]:
 
 
 def _news(c: Controller, b: Binding) -> bool:
-    """Whether ``b`` says something the record does not: another process life, or a new lane.
-    A declared session's pid is whatever process launched this call, another one each time,
-    so for it only another boot or host is another life."""
-    now = (PV.clean(b.boot_id), PV.clean(b.host))
-    moved = bool(b.boot_id or b.host) and now != (c.boot_id, c.host)
-    if b.source == "harness" and b.pid > 0:
-        moved = moved or (PV.clean(b.pidns), b.pid, PV.clean(b.start)) != (c.pidns, c.pid, c.start)
+    """Whether ``b`` observed something the record does not have: another process life, or a new
+    lane. What a call did not observe is never news. A declared session's pid is whatever process
+    launched this call, another one each time, so for it only another boot or host is another
+    life."""
+    seen: list[tuple[object, object]] = [
+        (PV.clean(b.boot_id), c.boot_id),
+        (PV.clean(b.host), c.host),
+    ]
+    if b.source == "harness":
+        seen += [(PV.clean(b.pidns), c.pidns), (b.pid, c.pid), (PV.clean(b.start), c.start)]
     lane = PV.clean(b.lane)
-    return moved or bool(lane and lane not in c.lanes)
+    return any(now and now != was for now, was in seen) or bool(lane and lane not in c.lanes)
 
 
 def _write(log: Any, b: Binding, via: str, due: float | None) -> Controller:
