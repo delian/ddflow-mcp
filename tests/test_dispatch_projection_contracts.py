@@ -592,9 +592,12 @@ def test_deeply_nested_audit_record_returns_bounded_unavailable(repo, monkeypatc
     from ddflow.core.events import Event
 
     original_from_json = Event.from_json
+    reads = 0
 
     def decode_deep_record(line):
+        nonlocal reads
         if line.startswith('{"a":'):
+            reads += 1
             raise RecursionError("deeply nested audit record")
         return original_from_json(line)
 
@@ -611,3 +614,21 @@ def test_deeply_nested_audit_record_returns_bounded_unavailable(repo, monkeypatc
     assert result.exit == 2
     assert result.data["state"] == "blocked"
     assert result.data["next_check_s"] > 0
+
+    with pytest.raises(ValueError):
+        api._audit_locations(log)
+    before_appended = reads
+    size = log.shard.stat().st_size
+    assert pause_api._appended_events(log.shard, 0, size, limit=size) is None
+    assert reads > before_appended
+
+
+def test_zero_budget_owned_nudge_stays_suppressed():
+    owned = [{"verb": "NUDGE", "lane": "worker-a", "mode": "auto"}]
+    assert projection._allowed_resume_moves(owned, [], {"wait": "auto"}, set()) == []
+    assert projection._render([], []) == "nothing to start now"
+
+    adoptable = [{"verb": "NUDGE", "lane": "worker-b", "mode": "auto"}]
+    assert (
+        projection._allowed_resume_moves(adoptable, [], {"wait": "auto"}, {"worker-b"}) == adoptable
+    )

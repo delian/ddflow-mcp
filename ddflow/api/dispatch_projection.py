@@ -393,9 +393,9 @@ def _allowed_resume_moves(move_rows, actions, action_modes=None, advisory_lanes=
             ):
                 return False
             if not actions:
-                # Adoptable lanes retain advisory-only overload/stall hints even when
-                # there is no executable automatic park/wait for them.
-                return True
+                # Adoptable lanes retain advisory-only overload/stall hints; an owned
+                # lane needs a corresponding admitted automatic wait instead.
+                return move.get("lane") in (advisory_lanes or ())
             if any(
                 row.get("verb") == "wait"
                 and row.get("mode") == "auto"

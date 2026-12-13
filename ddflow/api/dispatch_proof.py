@@ -11,6 +11,17 @@ from ..core.events import Event
 from ..infra import fsio as FS
 from ..services.dispatch import actions as ACT
 
+# One unreadable record becomes each caller's bounded unavailable result. JSONDecodeError
+# is already a ValueError; deep decoding failures belong here rather than escaping readers.
+_UNREADABLE_RECORD_ERRORS = (
+    AttributeError,
+    KeyError,
+    TypeError,
+    UnicodeDecodeError,
+    ValueError,
+    RecursionError,
+)
+
 
 def _audit_locations(log, locate) -> dict[str, dict[str, Any]]:
     """One cold authoritative pass which also retains exact byte locations."""
@@ -32,7 +43,7 @@ def _audit_locations(log, locate) -> dict[str, dict[str, Any]]:
                 continue
             try:
                 event = Event.from_json(record.decode("utf-8"))
-            except (AttributeError, KeyError, TypeError, UnicodeDecodeError, ValueError) as error:
+            except _UNREADABLE_RECORD_ERRORS as error:
                 offset += len(terminated)
                 raise ValueError("authoritative shard contains an unparseable record") from error
             if event.kind == "dispatch.acted" and event.id and event.id != event.compute_id():
@@ -75,7 +86,7 @@ def _audit_is_proven(log, fingerprint: str, locator: Any, audit_window, read_rec
         if record is None or DG.content_digest(record) != locator.get("digest"):
             return False
         event = Event.from_json(record.decode("utf-8"))
-    except (KeyError, TypeError, ValueError, UnicodeDecodeError, AttributeError):
+    except _UNREADABLE_RECORD_ERRORS:
         return False
     return (
         event.kind == "dispatch.acted"

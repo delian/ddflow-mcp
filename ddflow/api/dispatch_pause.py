@@ -15,6 +15,7 @@ from ..core.events import Event
 from ..infra import fsio as FS
 from ..services import lane_iolog_chain as TAIL
 from ..services.dispatch import actions as ACT
+from .dispatch_proof import _UNREADABLE_RECORD_ERRORS
 from .dispatch_proof import (
     _audit_locations as _collect_audit_locations,
 )
@@ -255,8 +256,8 @@ def _appended_events(
     """Parse one bounded appended window, or None when its prefix must be rebuilt."""
     if type(offset) is not int or type(size) is not int or min(offset, size) < 0 or size <= offset:
         return None
-    # A legitimate audit can exceed the small reservation cap; appended scans
-    # use the separately configured derived-artifact budget, never an unbounded read.
+    # An audit can exceed the reservation cap; appended reads use
+    # the configured derived-artifact budget to stay bounded.
     if size - offset > limit:
         return None
     try:
@@ -280,14 +281,7 @@ def _appended_events(
             if event.id and event.compute_id() != event.id:
                 return None
             events.append(event)
-        except (
-            AttributeError,
-            KeyError,
-            TypeError,
-            UnicodeDecodeError,
-            ValueError,
-            json.JSONDecodeError,
-        ):
+        except _UNREADABLE_RECORD_ERRORS:
             return None
     return events
 
