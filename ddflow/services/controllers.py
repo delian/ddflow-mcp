@@ -33,10 +33,6 @@ HEARTBEAT = "controller.heartbeat"
 ENDED = "controller.ended"
 HANDED_OFF = "controller.handed_off"
 
-#: The lanes a record names (the newest are kept) and the longest authored reason.
-_LANES_KEPT = 16
-_REASON_CAP = 300
-
 
 class RegistryError(ValueError):
     """A request the registry cannot honour; the message says why."""
@@ -119,12 +115,12 @@ def _str(d: dict[str, Any], key: str, was: str = "") -> str:
     return value if isinstance(value, str) and value else was
 
 
-def _process(d: dict[str, Any], c: Controller) -> dict[str, Any]:
+def _process(d: dict[str, Any]) -> dict[str, Any]:
     pid = d.get("pid")
     return {
         "boot_id": _str(d, "boot_id"),
         "pidns": _str(d, "pidns"),
-        "host": _str(d, "host", c.host),
+        "host": _str(d, "host"),
         "pid": pid if isinstance(pid, int) and not isinstance(pid, bool) else 0,
         "start": _str(d, "start"),
     }
@@ -132,8 +128,8 @@ def _process(d: dict[str, Any], c: Controller) -> dict[str, Any]:
 
 def _seen(c: Controller, d: dict[str, Any], at: float) -> Controller:
     lane = _str(d, "lane")
-    lanes = c.lanes if not lane or lane in c.lanes else (*c.lanes, lane)[-_LANES_KEPT:]
-    return replace(c, lanes=lanes, seen_at=max(c.seen_at, at), **_process(d, c))
+    lanes = c.lanes if not lane or lane in c.lanes else (*c.lanes, lane)
+    return replace(c, lanes=lanes, seen_at=max(c.seen_at, at), **_process(d))
 
 
 def _step(c: Controller | None, ev: Event) -> Controller | None:
@@ -200,7 +196,7 @@ def _news(c: Controller, b: Binding) -> bool:
     A declared session's pid is whatever process launched this call, another one each time,
     so for it only another boot or host is another life."""
     now = (PV.clean(b.boot_id), PV.clean(b.host))
-    moved = b.pid > 0 and now != (c.boot_id, c.host)
+    moved = bool(b.boot_id or b.host) and now != (c.boot_id, c.host)
     if b.source == "harness" and b.pid > 0:
         moved = moved or (PV.clean(b.pidns), b.pid, PV.clean(b.start)) != (c.pidns, c.pid, c.start)
     lane = PV.clean(b.lane)
@@ -259,4 +255,4 @@ def end(log: Any, cid: str, *, reason: str = "") -> Controller | None:
     with log_view_of(log), log.decide_then_append(lambda: _running(log, cid)) as cur:
         if cur is None:
             return None
-        return _step(cur, log.append(ENDED, cid, {"reason": PV.clean(reason, cap=_REASON_CAP)}))
+        return _step(cur, log.append(ENDED, cid, {"reason": PV.clean(reason)}))

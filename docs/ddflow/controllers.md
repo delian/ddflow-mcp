@@ -33,6 +33,18 @@ controller; `controller.handed_off` is how one controller names its successor.
 | `controller.ended` | the session said it is over |
 | `controller.handed_off` | it handed its role to another running controller; never revived |
 
-The event log is the only truth. Each record carries the harness, the clone, the host and the
-process (boot id, pid namespace, pid, start time), so whether a controller is still running,
-and whether it is one's own on this machine, can be decided later.
+The event log is the only truth. A registry entry (the fold of one controller's events) carries
+the harness, the clone, the host and the process (boot id, pid namespace, pid, start time), so
+whether a controller is still running, and whether it is one's own on this machine, can be
+decided later. The start record names who it is; the later records carry only what changed.
+
+## Ports and adapters
+
+| piece | layer | reaches the outside through |
+| --- | --- | --- |
+| `core/handlers/controller.py` | core | nothing (pure) |
+| `services/controllers.py` | service | the `log_store` port for events, the `Clock` port (`adapters.clock`, fake `FakeClock`) for the throttle, the `digest` port for the id |
+
+The service reads no environment and no process table: the caller observes the session (with
+`infra.procowner`, which is where `DDFLOW_COORDINATOR` and the harness's session files are
+resolved) and passes the `Instance` in. No new port family is added.

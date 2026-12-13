@@ -158,6 +158,43 @@ def test_the_registry_names_every_lane_a_controller_called_from(log, clock):
     assert _kinds(log) == ["controller.started", "controller.heartbeat"]
 
 
+def _lane(n, **over):
+    return CT.bind(_instance("sess-native", **over), clone="c1", harness="alpha", lane=f"lane-{n}")
+
+
+def test_many_lanes_settle(log, clock):
+    """However many lanes one session calls from, each is news once and then the throttle holds."""
+    for _ in range(3):
+        for n in range(40):
+            CT.beat(log, _lane(n), every_s=600, via="hook", clock=clock)
+    assert len(_kinds(log)) == 40
+
+
+def test_a_partly_observed_process_does_not_defeat_the_throttle(log, clock):
+    CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    partial = CT.bind(
+        PO.Instance("sess-native", "boot-2", "pid:[1]", "", 4242, "100"),
+        clone="c1",
+        harness="alpha",
+        lane="a-lane",
+    )
+    for _ in range(4):
+        CT.beat(log, partial, every_s=600, via="hook", clock=clock)
+    assert _kinds(log) == ["controller.started", "controller.heartbeat"]
+
+
+def test_a_reboot_is_news_even_with_no_known_pid(log, clock):
+    CT.beat(log, _declared(pid=0, start=""), every_s=600, via="hook", clock=clock)
+    got = CT.beat(log, _declared(boot="boot-2", pid=0, start=""), every_s=600, via="h", clock=clock)
+    assert got.boot_id == "boot-2"
+
+
+def test_a_harness_the_call_could_not_detect_keeps_the_id():
+    """The harness is not part of the identity: one hook may detect it and the next not."""
+    unknown = CT.bind(_instance("sess-native"), clone="c1", harness="", lane="a-lane")
+    assert CT.controller_id(unknown) == CT.controller_id(_discovered())
+
+
 def test_authored_text_is_one_bounded_line(log):
     c = CT.register(log, _discovered(), via="hook")
     CT.end(log, c.id, reason="two\nlines " + "y" * 5000)
