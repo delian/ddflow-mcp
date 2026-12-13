@@ -50,9 +50,9 @@ from ...core.handlers.asks import (
     same_command_request,
     status,
 )
-from ...core.model import fold
 from ..actors import Actor, require
 from ..approval import Verdict, token_hash
+from ..logview import transaction_state, view_state
 
 DENIED = "denied"
 ANSWERED_WORD = ANSWERED  #: the outcome of a free-text answer; the text itself is `text`
@@ -99,7 +99,8 @@ def digest_of(content: str | bytes) -> str:
 
 
 def _state(log):
-    return fold(log.read_all(), strict=False)
+    """The log's state now; inside `transaction_state` only what was appended is read."""
+    return view_state(log)
 
 
 def _check_request(kind, subject, text, digest, content, bot_answerable, actor) -> str:
@@ -245,7 +246,7 @@ def answer(  # noqa: PLR0913 -- one keyword per facet of an answer; all keyword-
             f"({actor.source}). An agent can ask and read; the operator answers from their own "
             "terminal or in chat (`ddflow approvals ask ID`, then `ddflow approvals attest ID`)."
         )
-    with log.transaction():  # checked under the log's lock: two answers must not both land
+    with transaction_state(log):  # checked under the log's lock: two answers must not both land
         state = _state(log)
         row = get(state, ask_id)
         if row is None:
@@ -311,7 +312,7 @@ def _check_answerable(row, actor, outcome, digest, code, text, now) -> None:
 
 def withdraw(log, ask_id: str, *, actor: Actor, now: float | None = None) -> None:
     """The asker (or an approver) takes a still-open ask back. Recorded as the actor."""
-    with log.transaction():
+    with transaction_state(log):
         row = get(_state(log), ask_id)
         if row is None or status(row, now) != PENDING:
             raise AskRefused(f"{ask_id} is not pending")
@@ -327,7 +328,7 @@ def revoke(log, ask_id: str, *, actor: Actor) -> None:
     why = require(actor, CAP_APPROVE)
     if actor.source not in ANSWER_SOURCES or why:
         raise AskRefused(why or f"revoking is a person's act, and {actor.id} acts as an agent")
-    with log.transaction():
+    with transaction_state(log):
         row = get(_state(log), ask_id)
         if row is None or row["state"] != ANSWERED or row["outcome"] != APPROVED:
             raise AskRefused(f"{ask_id} is not an approved approval: nothing to revoke")
@@ -356,7 +357,7 @@ def record_policy(
     `approvals log` and `doctor` surface it). ``consume`` False records the answer WITHOUT its
     spend: a rule whose effect lands later records the spend with [`consume_policy`] once it has
     (the pins rule, Bebbcb8261c)."""
-    with log.transaction():
+    with transaction_state(log):
         asked = request(log, cfg, subject=subject, digest=digest, text=text, command=command)
         answered = {
             "id": asked.id,
@@ -407,7 +408,7 @@ def consume_policy(
 def sweep(log, now: float | None = None) -> list[str]:
     """Write the audit mark for every pending ask whose time has run out; return their ids."""
     done: list[str] = []
-    with log.transaction():
+    with transaction_state(log):
         for row in list(asks_of(_state(log)).values()):
             if status(row, now) == EXPIRED and row["state"] == PENDING:
                 log.append("ask.expired", row["id"], {"id": row["id"], "by": "sweep"})
