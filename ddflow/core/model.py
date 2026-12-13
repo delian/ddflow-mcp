@@ -277,7 +277,7 @@ def _foreign_family(kind: str) -> bool:
     branch's hook wrote `commit.authored` and every trigger and schedule stopped). A new
     VERB of a family handled here can change such a record, so it is not foreign.
     """
-    if kind in HANDLERS:
+    if not isinstance(kind, str) or kind in HANDLERS:  # a damaged line names no family
         return False
     family = kind.partition(".")[0]
     return not any(k.partition(".")[0] == family for k in HANDLERS)

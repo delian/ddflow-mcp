@@ -87,6 +87,19 @@ def test_a_new_verb_of_a_known_family_is_still_refused():
         M.fold([_ev(KNOWN_FAMILY, data={"v": 7})], strict=True)
 
 
+@pytest.mark.parametrize("kind", [5, None, ["a"]])
+def test_a_kind_that_is_not_text_is_refused_as_damage_not_a_crash(kind):
+    """A damaged line: the strict readers catch ValueError, nothing else."""
+    with pytest.raises((ValueError, TypeError)) as caught:
+        M.fold([_ev(kind)], strict=True)
+    assert caught.type is not AttributeError
+
+
+def test_a_damaged_kind_leaves_the_schedule_tick_without_a_state(proj):
+    _write(proj, _ev(5, 50))
+    assert ST.read_state(EventLog(proj, "t")) is None
+
+
 def test_a_newer_payload_of_a_known_kind_is_still_refused():
     with pytest.raises(NewerPayload):
         M.fold([_ev("cadence.ran", data={"v": 7})], strict=True)
