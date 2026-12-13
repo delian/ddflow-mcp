@@ -304,3 +304,15 @@ def test_b9eba9b5c33_past_the_cap_a_climbing_operand_is_refused(cmd):
 
 def test_b9eba9b5c33_pushd_n_after_the_double_dash_is_a_directory_name():
     assert _path_refused(f"cd {P} && pushd -- -n && rm -rf ../events")
+
+
+@pytest.mark.parametrize("cmd", ["find -delete", "find -L -name '*.json' -delete"])
+def test_b9eba9b5c33_a_find_with_no_start_path_starts_where_the_line_moved(cmd):
+    assert _path_refused(f"cd {P}/events && {cmd}")
+    assert _from(cmd) is None
+
+
+@pytest.mark.parametrize("wrapper", ["env", "sudo", "nohup", "timeout 5"])
+def test_b9eba9b5c33_a_cd_run_by_another_program_does_not_move_the_shell(wrapper):
+    assert _from(f"{wrapper} cd {P}; mv a b") is None
+    assert _path_refused(f"command cd {P}; mv events b")

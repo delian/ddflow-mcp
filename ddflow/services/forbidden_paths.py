@@ -216,9 +216,22 @@ def _first_operand(head: list[str]) -> int:
     return len(head) - len(_args(head)) + 1
 
 
+def _with_start(head: list[str]) -> list[str]:
+    if head[0].rsplit("/", 1)[-1] != "find":
+        return head
+    i = 1
+    while i < len(head) and head[i] in {"-H", "-L", "-P"}:
+        i += 1
+    if i < len(head) and not head[i].startswith(("-", "(", "!")):
+        return head
+    return [*head[:i], ".", *head[i:]]
+
+
 def _anchored(head: list[str], cwd: str) -> list[str]:
     """`head` with each relative path operand that lands inside `.ddflow` from `cwd` spelt in
-    full (B9eba9b5c33). A word that names `.ddflow` itself is judged as written."""
+    full (B9eba9b5c33). A word that names `.ddflow` itself is judged as written. A `find`
+    with no start path gets the `.` it starts at."""
+    head = _with_start(head)
     first = _first_operand(head)
     name = head[0].rsplit("/", 1)[-1]
     end = head.index("--") if "--" in head else len(head)  # after it, every word is an operand

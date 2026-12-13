@@ -95,6 +95,9 @@ PRIMARY = "@primary"
 #: The builtins that move the shell, and the most directories one line is followed through.
 _MOVES = frozenset({"cd", "pushd"})
 _MAX_PLACES = 64
+#: The wrappers that run their command in the shell itself; any other one starts a program,
+#: and a `cd` run by it moves nothing here.
+_OUTSIDE = _WRAPPERS - {"builtin", "command", "time"}
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", ";;"})
 
@@ -504,7 +507,7 @@ def _moved(words: list[str], places: tuple[str, ...]) -> tuple[str, ...]:
     need no reading. Past `_MAX_PLACES` the line is read as `ANYWHERE`, where every relative
     operand counts as inside the log."""
     head = _head(words)
-    if not head or head[0] not in _MOVES:
+    if not head or head[0] not in _MOVES or _OUTSIDE.intersection(words[: -len(head)]):
         return places
     end = head.index("--") if "--" in head else len(head)
     if head[0] == "pushd" and "-n" in head[1:end]:
