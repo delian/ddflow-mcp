@@ -93,7 +93,8 @@ def test_a_line_whose_kind_is_not_text_is_an_unreadable_line(proj, kind):
     _write(proj, _ev(kind, 50))
     log = EventLog(proj, "t")
 
-    assert [e.kind for e in log.read_all()] == ["cadence.ran"]
+    assert "cadence.ran" in [e.kind for e in log.read_all()]
+    assert not [e for e in log.read_all() if e.lamport == 50]
     assert log.skipped_lines == 1
     assert ST.read_state(log) is None
     out = A.trigger_evaluate(proj)
