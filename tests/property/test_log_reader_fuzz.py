@@ -78,12 +78,9 @@ def _assert_case(name, log, state, events, model):
         assert log.skipped_lines >= 1, name
     elif name == "unknown_kind":
         assert state.skipped_kinds.get("mystery.no_handler") == 1, name
-        try:
-            model.fold(events, strict=True)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"{name}: unknown kind must refuse the strict fold")
+        # a family nothing here handles: the strict fold counts it too (B6ce33bb0b4); a new
+        # verb of a known family is still refused (tests/test_foreign_kinds.py)
+        assert model.fold(events, strict=True).skipped_kinds == {"mystery.no_handler": 1}, name
     elif name == "huge_field":
         assert len(events) == 1, name  # a huge field is valid: read, not lost
     elif name == "duplicate_id":
