@@ -24,6 +24,9 @@ from ddflow.services.ask import engine as E
 ROOT = Path(__file__).resolve().parents[1]
 T0 = 1_800_000_000.0
 
+#: An import of the engine package in any spelling; `services.asked` is another module.
+ASK_ENGINE = re.compile(r"services(?:\.|\s+import\s+\(?\s*(?:\w+(?:\s+as\s+\w+)?\s*,\s*)*)ask\b")
+
 
 @pytest.fixture(autouse=True)
 def _a_person(monkeypatch):
@@ -135,6 +138,23 @@ def test_a_bot_answers_only_what_is_marked_bot_answerable(log):
     assert not E.verdict(_state(log), "a", d, T0).ok
 
 
+@pytest.mark.parametrize(
+    ("source", "imports_it"),
+    [
+        ("from ..services.ask import engine", True),
+        ("from ..services import ask", True),
+        ("from ..services import (\n    completion as c,\n    ask,\n)", True),
+        ('importlib.import_module("ddflow.services.ask.engine")', True),
+        ("from ..services.asked import Asked", False),
+        ("from ..services import asked", False),
+        ("from ..services import completion\nask = 1", False),
+    ],
+)
+def test_the_engine_import_guard_names_the_module_not_a_prefix(source, imports_it):
+    """`services.asked` (the probe memo) is not the engine (B7946f8a872)."""
+    assert bool(ASK_ENGINE.search(source)) is imports_it
+
+
 def test_no_mcp_or_api_module_can_record_an_answer():
     """Structural: only the engine writes `ask.answered`, and no agent-facing module imports it."""
     writers = [
@@ -151,9 +171,7 @@ def test_no_mcp_or_api_module_can_record_an_answer():
         if not target.exists():
             continue
         for p in target.rglob("*.py") if target.is_dir() else [target]:
-            assert "services.ask" not in p.read_text(encoding="utf-8").replace(
-                "services import ask", "services.ask"
-            ), p
+            assert not ASK_ENGINE.search(p.read_text(encoding="utf-8")), p
 
 
 # -- digest ---------------------------------------------------------------------------------
