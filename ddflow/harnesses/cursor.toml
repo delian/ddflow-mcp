@@ -61,6 +61,9 @@ dir = ".cursor/agents"
 [worktrees]
 dir = "~/.cursor/worktrees"
 
+[env]
+home_vars = ["CURSOR_CONFIG_DIR"]
+
 [detect]
 process_names = ["agent", "cursor-agent"]
 client_names = ["Cursor"]
@@ -282,3 +285,10 @@ s = "documented"
 src = "https://docs.grok.com/build/agents-window/hooks"
 d = "2026-12-01"
 note = "preToolUse deny reply {\"permission\": \"deny\", \"user_message\", \"agent_message\"}, read on the page cursor.com/docs/hooks redirects to, which describes the Agents Window; CLI coverage not verified; not observed to block a live client"
+
+[facts."env.home_vars"]
+s = "verified"
+src = "probes/agents/cursor/out (container probe 2026-11-27, this descriptor's [mcp].note)"
+d = "2026-11-27"
+note = "it moves cli-config.json, not mcp.json"
+ver = "2026.11.22-e9042b2"

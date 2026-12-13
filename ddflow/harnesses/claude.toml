@@ -70,6 +70,7 @@ stop = "AskUserQuestion / operator approval"
 ".claude/commands/implement.md" = "commands/claude/implement.md"
 
 [env]
+home_vars = ["CLAUDE_CONFIG_DIR"]
 session_id = ["CLAUDE_CODE_SESSION_ID"]
 pid = ["CLAUDE_PID"]
 sessions_dir = "~/.claude/sessions"
@@ -362,3 +363,9 @@ s = "documented"
 src = "https://code.claude.com/docs/en/headless and /agent-sdk/user-input, read 2026-12-10"
 d = "2026-12-10"
 note = "AskUserQuestion needs a person or a permission host: a -p run denies it in dontAsk mode, removes it with --permission-prompts none, and it is not available in subagents. Not probed on a live lane. The lane guard denies it with the command that does reach the operator"
+
+[facts."env.home_vars"]
+s = "documented"
+src = "https://code.claude.com/docs/en/env-vars (read 2026-12-13: CLAUDE_CONFIG_DIR takes an absolute path; project settings cannot set it)"
+d = "2026-12-13"
+note = "not run on a real install"

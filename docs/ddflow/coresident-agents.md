@@ -10,7 +10,7 @@ each point is a child task.
 | 1 | Capacity: slots count every consumer | `HYB-co-capacity` | this page, below |
 | 2 | Plugin and hook scope: a user-run session is a user | `HYB-co-hook-scope` | section 2 below |
 | 3 | Visibility: user-run sessions as read-only external rows | `HYB-co-visibility` | section 3 below |
-| 4 | Isolation: lane HOME vs the user's HOME | `HYB-co-isolation` | open |
+| 4 | Isolation: lane HOME vs the user's HOME | `HYB-co-isolation` | section 4 below |
 | 5, 6 | Lease arbitration, the user's own approvals | `HYB-co-ownership-approvals` | needs `CM-controller-registry` |
 
 ## 1. Capacity
@@ -135,3 +135,35 @@ Layers: `adapters/procscan.py` is the `ProcTable` port and its default adapter (
 reads the process table; page `docs/ddflow/adapters/procscan.md`, fake `FakeProcTable`, conformance
 `tests/test_adapter_procscan.py`); `services/lanes/external.py` is pure over its snapshot;
 `api/lane_views.py` composes it with the lane registry and the lease table.
+
+## 4. Isolation
+
+A lane runs with a private HOME under `.ddflow/local/lanes/<name>`, so an agent's config, session
+store and login default to the lane's own directory. A variable that MOVES one of them would undo
+that, so a lane does not inherit it from `[lanes] pass_env`:
+
+- the XDG base directories (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`,
+  `XDG_CACHE_HOME`);
+- every harness's own variables, from its descriptor: `[mcp] home_env` and `[env] home_vars`
+  (all harnesses, not only the one launched: a lane may start another agent). A project override
+  can add names, never remove a shipped one.
+
+The launch reports what it held back (the `prep_notes` of the `lane.launched` note). A person who
+wants to share one on purpose names it in `[lanes] share_home_vars` as well as in `pass_env`; the
+knob is operator-only, so a committed project file cannot widen it. What ddflow itself sets for a
+lane (its temp root and cache under `[tmp]`, its private MCP home) is unaffected, and login files
+are copied only with a person's consent (`[lanes] auth`).
+
+The user's session needs nothing: lane homes are inside the git-ignored `.ddflow/local`, which no
+harness searches, and a lane's own files are written there, not into the project.
+
+Not covered:
+
+- lanes are started as one-shot runs and set no server port; an agent server you point ddflow at
+  (`[lanes] http_url`, operator-only) is used as configured;
+- `ddflow lanes pty <lane> --cmd ...` and the `pty` transport run a command you choose with your
+  own `HOME`; they are a terminal, not an isolated agent lane;
+- a harness whose descriptor names no home variable is held to the XDG set only. Add
+  `[env] home_vars` in `.ddflow/harnesses.d/<id>.toml`;
+- an agent may read instruction files from the directories above its working directory.
+

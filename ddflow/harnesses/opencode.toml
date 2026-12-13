@@ -59,6 +59,9 @@ wait = "background process + ddflow wait"
 persist = "printed ddflow next + cadence"
 stop = "Ask and stop"
 
+[env]
+home_vars = ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR", "OPENCODE_DB"]
+
 [detect]
 process_names = ["opencode"]
 
@@ -273,3 +276,9 @@ s = "unverified"
 src = "Kilo-Org/kilocode packages/opencode/src/cli/cmd/run.ts (an opencode fork), read 2026-12-10"
 d = "2026-12-10"
 note = "opencode is not installed here. Its fork denies the question permission in every non-interactive run; assumed the same here, and the lane guard denies it either way"
+
+[facts."env.home_vars"]
+s = "unverified"
+src = "https://opencode.ai/docs/cli/ (read 2026-12-13) names OPENCODE_DB only"
+d = "2026-12-13"
+note = "the config variables are not on the pages read; holding back a name the agent ignores costs nothing"

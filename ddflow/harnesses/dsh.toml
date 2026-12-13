@@ -33,6 +33,7 @@ stop = "Stop"
 dir = ".agents/skills"
 
 [env]
+home_vars = ["DSH_HOME"]
 session_id = ["DSH_SESSION_ID"]
 
 [verified]
@@ -58,3 +59,8 @@ unverified = [
   "behaviour under a real model",
 ]
 
+[facts."env.home_vars"]
+s = "documented"
+src = "this descriptor's [mcp].note"
+d = "2026-12-13"
+note = "not re-read on a real install"

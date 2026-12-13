@@ -510,6 +510,7 @@ scope = "none"
 job_unit = "auto"
 job_park = true
 pass_env = ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"]
+share_home_vars = []
 http_url = ""
 http_user = ""
 http_password_env = "DDFLOW_LANE_HTTP_PASSWORD"

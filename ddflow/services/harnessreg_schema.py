@@ -215,6 +215,9 @@ class Env:
     session_id: tuple[str, ...] = ()  #: environment variables that carry the session id
     pid: tuple[str, ...] = ()  #: environment variables that carry the harness process id
     sessions_dir: str = ""  #: the dir of one `<pid>.json` per live session (sessionId, procStart)
+    #: Variables that move this agent's config, data or session store away from HOME
+    #: (``CLAUDE_CONFIG_DIR``): a lane does not inherit them (``[mcp].home_env`` counts too).
+    home_vars: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

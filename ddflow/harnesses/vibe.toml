@@ -32,6 +32,9 @@ dir = ".vibe/skills"
 [subagents]
 dir = ".vibe/agents"
 
+[env]
+home_vars = ["VIBE_HOME"]
+
 [detect]
 process_names = ["vibe"]
 
@@ -140,3 +143,9 @@ s = "unverified"
 src = "https://docs.mistral.ai/vibe/code/cli/hooks"
 d = "2026-12-01"
 note = "deny = decision_deny: the reply the page names ({\"decision\": \"deny\", \"reason\"}); not observed to block a live client"
+
+[facts."env.home_vars"]
+s = "documented"
+src = "this descriptor's [mcp].note"
+d = "2026-12-13"
+note = "not run"

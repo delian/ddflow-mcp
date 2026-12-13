@@ -52,6 +52,7 @@ from ..swarm import lanehooks as LH
 from . import auth as AU
 from . import endpoint as E
 from . import home_config as HC
+from . import isolation as ISO
 from . import mcp_timeout as MT
 from . import opencode as OC
 from .auth import AuthError
@@ -540,7 +541,8 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         autonomy=(getattr(t, "autonomy", "") or h.headless.autonomy),
     )
     opts = lane_options(r.cfg)
-    pass_env = tuple(dict.fromkeys((*opts.pop("pass_env"), "PATH")))  # the binary needs PATH
+    env_in = ISO.inherited(r.cfg, r.repo, opts.pop("pass_env"))
+    pass_env = tuple(dict.fromkeys((*env_in.names, "PATH")))  # the binary needs PATH
     spec = spec_from_headless(
         r.agent,
         hl,
@@ -576,6 +578,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
             rules_note,
             hooks.note,
             login_note,
+            env_in.note,
             spill_note(r.repo, r.cfg, r.harness),
         )
         if n
