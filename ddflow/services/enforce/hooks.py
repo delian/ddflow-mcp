@@ -104,8 +104,8 @@ def command_line(
     No branch of the line may import code from the directory the hook RUNS in: in a linked
     worktree of ddflow that is the branch's unmerged code writing the shared log (bug
     Bdd1a984d38). `-m` puts the working directory ahead of PYTHONPATH, hence `-P`; and agent
-    shells export `PYTHONPATH=:` (the working directory again), so the recorded script gets
-    `script_pythonpath`, the one on PATH nothing, and `-m` the package's parent ahead of it.
+    shells export `PYTHONPATH=:` (the working directory again), so nothing inherited is kept:
+    `-m` gets the package's parent, the recorded script `script_pythonpath`, PATH's nothing.
     """
 
     run = "exec " if exec_ else ""
@@ -123,10 +123,7 @@ def command_line(
         probe = f'[ -x "{launch_python()}" ] && [ -f "{pkg_parent}/ddflow/__init__.py" ]'
         # The environment prefix goes BEFORE `exec`: `exec VAR=x cmd` runs a command
         # literally named `VAR=x`.
-        recorded = (
-            f'PYTHONPATH="{pkg_parent}${{PYTHONPATH:+:$PYTHONPATH}}" '
-            f'{run}"{launch_python()}" -P -m ddflow {args}{tail}'
-        )
+        recorded = f'PYTHONPATH="{pkg_parent}" {run}"{launch_python()}" -P -m ddflow {args}{tail}'
     note = shlex.quote(
         "ddflow: not found (the launcher recorded in this hook no longer exists and none "
         f"is on PATH), so this check was skipped. Install ddflow, then run: {refresh}"

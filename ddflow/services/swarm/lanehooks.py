@@ -271,9 +271,14 @@ def check_argv(
     lane's harness is known, which descriptor's `lane_denied_tools` apply to it.
 
     It runs in the lane's worktree and must not import that tree's ddflow (bug Bdd1a984d38):
-    `-P` keeps the working directory off the path, and PYTHONPATH names the durable tree."""
-    return ["env", f"PYTHONPATH={launch_parent()}", launch_python(), "-P", "-m",
-            "ddflow.services.swarm.lanehooks_check", "--repo", str(repo),
+    `-E -P` keeps the working directory and every PYTHONPATH off the path, and the bootstrap
+    names the durable tree (an argv, so no shell and no `env` program is needed)."""
+    boot = (
+        f"import runpy, sys; sys.path.insert(0, {str(launch_parent())!r}); "
+        "runpy.run_module('ddflow.services.swarm.lanehooks_check', "
+        "run_name='__main__', alter_sys=True)"
+    )
+    return [launch_python(), "-E", "-P", "-c", boot, "--repo", str(repo),
             f"--agent={agent}", *(["--worktree", str(worktree)] if worktree else []),
             *([f"--harness={harness}"] if harness else [])]  # fmt: skip
 

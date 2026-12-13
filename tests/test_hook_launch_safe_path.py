@@ -80,6 +80,29 @@ def test_the_source_checkout_line_ignores_the_working_directory(lane, inherited)
     assert done.stdout.startswith("ddflow ")
 
 
+@pytest.mark.parametrize("which", ["source-line", "lane-argv", "script-line"])
+def test_no_launcher_runs_a_sitecustomize_from_the_working_directory(
+    lane, tmp_path, monkeypatch, which
+):
+    """Python imports `sitecustomize` from any path entry at startup, so an inherited
+    `PYTHONPATH=:` behind the package's parent still ran the branch's files."""
+    tree, _ = lane
+    marker = tree / "sitecustomize-ran"
+    (tree / "sitecustomize.py").write_text(f"open({str(marker)!r}, 'w').close()\n")
+    env = _env(PYTHONPATH=CWD_FIRST)
+    if which == "lane-argv":
+        argv = LH.check_argv(tmp_path, "lane-x")
+        subprocess.run(argv, cwd=tree, env=env, input="{}", text=True, timeout=120, check=True)
+    else:
+        if which == "script-line":
+            exe = _fake_installed(tmp_path / "bin")
+            monkeypatch.setenv("PATH", f"{exe.parent}{os.pathsep}{os.environ['PATH']}")
+            monkeypatch.setattr(H, "_running_from_source", lambda: False)
+        done = _sh(E.command_line("--version"), tree, env)
+        assert done.returncode == 0, done.stdout + done.stderr
+    assert not marker.exists()
+
+
 @pytest.mark.parametrize("exec_", [False, True], ids=["plain", "exec"])
 def test_the_installed_script_line_ignores_a_cwd_pythonpath(lane, tmp_path, monkeypatch, exec_):
     tree, marker = lane
@@ -195,6 +218,7 @@ def test_the_harness_plugin_launchers_ignore_the_working_directory(lane, tmp_pat
 def test_the_lane_hook_argv_ignores_the_working_directory(lane, tmp_path):
     tree, marker = lane
     argv = LH.check_argv(tmp_path, "lane-x")
+    assert argv[0] != "env", "a harness runs this argv directly, `env` or not"
     done = subprocess.run(
         argv,
         cwd=tree,
