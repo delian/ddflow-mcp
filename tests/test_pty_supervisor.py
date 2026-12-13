@@ -59,10 +59,14 @@ def until(pred, what: str, timeout: float = 60.0):
 
 
 def frames(work: Path) -> list[dict]:
-    path = work / IO.FILE
-    if not path.exists():
+    """The frames written so far. A last line with no newline is still being written: the next
+    read has it. A rotation may move the file away between two looks."""
+    try:
+        text = (work / IO.FILE).read_text()
+    except FileNotFoundError:
         return []
-    return [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
+    lines = text.split("\n")[:-1]
+    return [json.loads(x) for x in lines if x.strip()]
 
 
 def text_out(work: Path) -> str:
@@ -74,6 +78,17 @@ def started(repo, cfg, tmp_path, body, lane="lane-a", **kw):
     assert got.ok, got.reason
     assert got.work is not None
     return got.work
+
+
+def test_frames_leaves_the_line_still_being_written_to_the_next_read(tmp_path):
+    """The supervisor appends while a test reads: a torn last line is not a frame yet
+    (B20580b2b59). A damaged line that IS complete still fails."""
+    log = tmp_path / IO.FILE
+    log.write_text('{"dir": "out", "data": "a"}\n{"dir": "o')
+    assert [f["data"] for f in frames(tmp_path)] == ["a"]
+    log.write_text('{"dir": "o\n')
+    with pytest.raises(json.JSONDecodeError):
+        frames(tmp_path)
 
 
 def alive(pid: int) -> bool:
@@ -386,15 +401,32 @@ time.sleep(30)
 """
 
 
-def test_a_client_that_never_reads_cannot_block_the_lane_and_is_dropped(repo, tmp_path, request):
+#: Holds the child's output until the test says so (`touch`), for at most 60 s.
+WAIT_FOR_GO = """
+for _ in range(1200):
+    if os.path.exists({go!r}):
+        break
+    time.sleep(0.05)
+else:
+    sys.exit("never told to go")
+"""
+
+
+@pytest.mark.parametrize("attach_delay_s", [0.0, 3.0], ids=["prompt", "late-attach"])
+def test_a_client_that_never_reads_cannot_block_the_lane_and_is_dropped(
+    repo, tmp_path, request, attach_delay_s
+):
     cfg = configured(repo, "client_buffer_bytes = 65536\n")
-    work = started(repo, cfg, tmp_path, "time.sleep(1.5)\n" + FLOOD)  # the client attaches first
+    go = tmp_path / "attached"
+    work = started(repo, cfg, tmp_path, WAIT_FOR_GO.format(go=str(go)) + FLOOD)
     request.node.work_dirs.append(work)
     sock = SP.socket_path(work)
+    time.sleep(attach_delay_s)  # a loaded host attaches late
     link = CL.connect(sock, 5)
     assert CL._hello(
         link, CL.Hello(name="deaf", replay=0), 5
     ).ok  # attached, then never reads again
+    go.touch()  # the flood starts only now, however late the attach was
     until(
         lambda: "flood done" in text_out(work), "the lane to finish writing despite the deaf client"
     )
