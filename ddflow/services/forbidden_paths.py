@@ -26,6 +26,8 @@ from .forbidden_discard import Refusal, _args, _head
 PROTECTED = ".ddflow"
 #: The lift name of the whole path guard (`DDFLOW_HOOKS_ALLOW=ddflow-dir`).
 LIFT = "ddflow-dir"
+#: The place of a shell that may stand in any directory (too many moves to follow).
+ANYWHERE = "/.ddflow/events"
 
 #: Commands whose arguments are paths they move, empty or destroy.
 _DESTROYERS = frozenset({"mv", "unlink", "shred", "truncate"})
@@ -188,7 +190,10 @@ def _in_a_worktree(parts: list[str]) -> bool:
 
 
 def _resolved(word: str, cwd: str) -> str:
-    """`word` as `cwd` sees it when that is a protected place, else `word` as written."""
+    """`word` as `cwd` sees it when that is a protected place, else `word` as written. From
+    `ANYWHERE` no `..` leads out: the word may be the log itself."""
+    if cwd == ANYWHERE:
+        return ANYWHERE
     full = posixpath.normpath(posixpath.join(cwd, word))
     parts = full.split("/")
     return full if PROTECTED in parts and not _in_a_worktree(parts) else word

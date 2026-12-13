@@ -294,3 +294,9 @@ def test_b9eba9b5c33_an_option_value_is_not_a_path(cmd):
 
 def test_b9eba9b5c33_an_attached_option_value_does_not_hide_the_next_path():
     assert _path_refused(f"cd {P}/local && git clean -fd -ebuildcache ../events")
+
+
+@pytest.mark.parametrize("cmd", ["rm -rf ../../events", "mv ../../events /tmp/x"])
+def test_b9eba9b5c33_past_the_cap_a_climbing_operand_is_refused(cmd):
+    moves = "; ".join(f"cd /tmp/d{n}" for n in range(63))
+    assert _path_refused(f"{moves}; cd {INSIDE}/local/lane; {cmd}")
