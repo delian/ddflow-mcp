@@ -372,3 +372,17 @@ def test_b9eba9b5c33_a_scoped_clean_of_scratch_stays_allowed():
     assert _from("git clean -fd .", scratch) is None
     assert _from("git clean -fd build", scratch) is None
     assert _path_refused("git clean -fd ../../../events", scratch)
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        f"cd {P}/events && rm -f shard.jsonl",
+        f"cd {P}/events && git clean -fd",
+        f"cd {P} && git clean -fd .",
+        f"cd {P} && rm -rf events",
+        f"rm -f {P}/events/shard.jsonl",
+    ],
+)
+def test_b9eba9b5c33_a_lanes_own_log_is_protected_after_a_move(cmd):
+    assert _path_refused(cmd, LANE)

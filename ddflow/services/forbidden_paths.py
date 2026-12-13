@@ -114,13 +114,18 @@ def _climbs_out(word: str) -> bool:
     return left_at is not None and depth <= left_at
 
 
+def _innermost(parts: list[str]) -> int:
+    """The index of the last `.ddflow`: a lane's tree has its own, below the outer one."""
+    return len(parts) - 1 - parts[::-1].index(PROTECTED)
+
+
 def _log_part(word: str) -> bool:
     """Whether `word` is `.ddflow` itself or lies in its event log (`.ddflow/events/...`), not
     the scratch under it (`.ddflow/local`, `.ddflow/worktrees`) that clean-ups remove."""
     parts = _parts(word)
     if PROTECTED not in parts:
         return _climbs_out(word)
-    after = parts[parts.index(PROTECTED) + 1 :]
+    after = parts[_innermost(parts) + 1 :]
     return not after or after[0] == _EVENTS
 
 
@@ -186,7 +191,7 @@ def _entry(head: list[str]) -> str:
 def _in_a_worktree(parts: list[str]) -> bool:
     """Whether the path lies in a tree under `.ddflow/worktrees/` and not in that tree's own
     `.ddflow`: ordinary code, where every lane works."""
-    last = len(parts) - 1 - parts[::-1].index(PROTECTED)
+    last = _innermost(parts)
     return parts[last + 1 : last + 2] == ["worktrees"] and len(parts) > last + 2
 
 
