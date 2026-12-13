@@ -7,7 +7,6 @@ never record an answer; a bot answers only what the operator marked bot-answerab
 from __future__ import annotations
 
 import ast
-import importlib.util
 import re
 import subprocess
 from pathlib import Path
@@ -27,17 +26,9 @@ ROOT = Path(__file__).resolve().parents[1]
 T0 = 1_800_000_000.0
 
 
-def _dynamic_import(call: ast.Call) -> str:
-    """The module `import_module(name, package)` names, both constants, in any argument form."""
-    if not ast.unparse(call.func).endswith("import_module"):
-        return ""
-    given = dict(zip(("name", "package"), call.args, strict=False))
-    given |= {k.arg: k.value for k in call.keywords}
-    got = {k: v.value for k, v in given.items() if isinstance(v, ast.Constant)}
-    name, package = got.get("name"), got.get("package")
-    if not isinstance(name, str) or not isinstance(package, str) or not name.startswith("."):
-        return ""  # an absolute name is a string constant, matched as one
-    return importlib.util.resolve_name(name, package)
+#: The engine's name in a dotted chain, or relative to a package (`import_module(".ask", ...)`,
+#: whatever the call is named and however its arguments are passed). `asked` is not it.
+_ENGINE_NAME = re.compile(r"(\bservices\.|^\.+)ask\b")
 
 
 def _imports_the_engine(source: str) -> bool:
@@ -59,14 +50,12 @@ def _imports_the_engine(source: str) -> bool:
             aliases |= full
         elif isinstance(node, ast.Attribute):
             chains.append(ast.unparse(node))
-        elif isinstance(node, ast.Call):
-            names.append(_dynamic_import(node))
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             names.append(node.value)
     for chain in chains:
         root, _, rest = chain.partition(".")
         names.append(f"{aliases.get(root, root)}.{rest}")
-    return any(re.search(r"\bservices\.ask\b", n) for n in names)
+    return any(_ENGINE_NAME.search(n) for n in names)
 
 
 @pytest.fixture(autouse=True)
@@ -197,6 +186,7 @@ def test_a_bot_answers_only_what_is_marked_bot_answerable(log):
         ("from ddflow import services as svc\nsvc.ask.engine.answer()", True),
         ('importlib.import_module(".asked", "ddflow.services")', False),
         ("from ddflow import services as svc\nsvc.asked.ask()", False),
+        ('from importlib import import_module as load\nload(".ask", "ddflow.services")', True),
         ("from ..services.asked import Asked", False),
         ("from ..services import asked", False),
         ("from ..services import completion\nask = 1", False),
