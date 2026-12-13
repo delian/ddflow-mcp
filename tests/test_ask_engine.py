@@ -199,6 +199,13 @@ def test_a_bot_answers_only_what_is_marked_bot_answerable(log):
             "def b():\n    import json as svc",
             True,
         ),
+        # Deliberately conservative: scopes are not followed, so a name bound to `services`
+        # anywhere in a module counts wherever it reaches `.ask`. It errs by failing loudly.
+        (
+            "def a():\n    import ddflow.services as svc\n"
+            "def b():\n    import json as svc\n    svc.ask.engine",
+            True,
+        ),
         ("from ..services.asked import Asked", False),
         ("from ..services import asked", False),
         ("from ..services import completion\nask = 1", False),
