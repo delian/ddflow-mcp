@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -330,7 +331,7 @@ def redirect_note(line: str | None = None) -> str:
     installed `ddflow` script).
     """
 
-    if line is not None and " -m ddflow " not in line:
+    if line is not None and not re.search(r"PYTHONPATH=\S", line):
         return ""
     forced = os.environ.get(LAUNCH_ROOT_ENV)
     if forced and not (Path(forced) / "ddflow" / "__init__.py").is_file():

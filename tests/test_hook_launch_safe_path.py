@@ -198,6 +198,8 @@ def test_a_dash_m_wrapper_does_not_import_the_working_directory(
         )
     else:
         done = _sh(E.command_line("--version"), tree, env)
+    # a launcher that failed before importing anything would leave no marker either
+    assert done.returncode == 0 and "ddflow" in done.stdout, done.stdout + done.stderr
     assert not marker.exists(), done.stdout + done.stderr
 
 
@@ -210,6 +212,14 @@ def test_an_installed_script_line_is_not_called_a_redirected_one(tmp_path, monke
     assert E.redirect_note(E.command_line("hooks check-commit")) == ""
     monkeypatch.setattr(H, "_running_from_source", lambda: True)
     assert "NOTE:" in E.redirect_note(E.command_line("hooks check-commit"))
+
+
+def test_a_line_that_names_a_bad_launch_root_is_warned_about(tmp_path, monkeypatch):
+    """A script that needs its package named embeds that path: a root holding no ddflow
+    gets the warning, as an `-m` line does."""
+    _as_installed(monkeypatch, _exe(tmp_path / "bin", "#!/bin/sh\nexit 1\n"))
+    monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(tmp_path / "nothing"))
+    assert "WARNING" in E.redirect_note(E.command_line("hooks check-commit"))
 
 
 def test_a_commit_in_a_worktree_holding_ddflow_source_does_not_run_it(repo, tmp_path):
