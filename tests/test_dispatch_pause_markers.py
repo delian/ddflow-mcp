@@ -334,7 +334,7 @@ def test_applied_resume_reports_checkpoint_failure_without_actions(repo, monkeyp
 
     flags = [ev.data["paused"] for ev in log.read_all() if ev.kind == "dispatch.paused"]
     assert flags == [*before_flags, False]
-    assert result.exit == 0
+    assert result.exit == 2
     assert "Dispatch resumed" in result.data["text"]
     assert "pause checkpoint" in result.data["text"]
     assert result.data["starts"] == [] and result.data["moves"] == []

@@ -229,7 +229,9 @@ def test_legacy_steering_obeys_off_modes_and_action_budget(repo, monkeypatch):
 
     def projected(actions):
         monkeypatch.setattr(
-            dispatch_api, "_stream", lambda _read: {"actions": actions, "peers": []}
+            dispatch_api,
+            "_stream",
+            lambda _read: {"actions": actions, "peers": [], "unchanged": False},
         )
         read = SimpleNamespace(
             log=EventLog(repo, "controller"),
