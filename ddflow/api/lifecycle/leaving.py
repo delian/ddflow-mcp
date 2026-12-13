@@ -43,6 +43,7 @@ from ...services import leases as L
 from ...services import orchestrator as ORCH
 from ...services import pause_note as HO
 from ...services.lanes import exit_report as XR
+from ...services.logview import transaction_state
 from .._base import _load_fresh
 from ._common import _require
 from .author import _author_model
@@ -156,7 +157,7 @@ def _record(
     owing = HO.owed(fold(log.read_all(), strict=False), cfg, it.id, CLOCK.wall())
     step = next_step.strip() or HO.default_next(it.id, owing)
     lease = it.lease
-    with log.transaction():
+    with transaction_state(log):
         if keep is not None and (row := keep()) is not None:
             return {"stopped": row}
         log.append(

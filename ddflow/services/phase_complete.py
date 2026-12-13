@@ -18,7 +18,7 @@ from typing import Any
 
 from ..core import outcome as O
 from ..core.digest import content_digest
-from ..core.model import State, fold
+from ..core.model import State
 from . import approval as AP
 from .approvals import consume as CN
 from .approvals.canon import Canon
@@ -26,6 +26,7 @@ from .approvals.canon import Canon
 # The importer's own predicate, not a second copy of it: "a phase the IMPORTER wrote" is the
 # one set `phase close` may close, and so the one set this command must leave to it.
 from .importer import _is_imported_phase
+from .logview import transaction_state
 
 # The shared resolve-and-settle guard, not a second copy of `phase close`'s (r-reuse-core).
 from .phase_guard import resolve_phase, settled_tasks
@@ -106,10 +107,9 @@ def complete_phase(
 def complete(log, cfg, phase_id: str, *, approval: str = "", agent: str = "") -> O.Outcome:
     """The transaction around `complete_phase`: fold fresh, then check, gate and write.
 
-    Folding INSIDE the transaction, like `phase_close`: a task another agent closed since the
+    Judged on the log as it is INSIDE the transaction, like `phase_close`: a task another agent closed since the
     caller loaded is then seen, so the check, the approval digest and the write cannot
     disagree.
     """
-    with log.transaction():
-        now = fold(log.read_all(), strict=False)
+    with transaction_state(log) as now:
         return complete_phase(log, cfg, now, phase_id, approval=approval, agent=agent)
