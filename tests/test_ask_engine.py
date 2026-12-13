@@ -35,27 +35,31 @@ def _imports_the_engine(source: str) -> bool:
     """Does ``source`` import `services.ask`, or reach it by attribute or module-name string?
 
     Read from the syntax tree, so no layout of an import hides it, a renamed parent package
-    is followed, and `services.asked` (the probe memo) is another module. Computed names
-    (`getattr(services, "ask")`) are reflection, which no source check can follow."""
+    is followed, and `services.asked` (the probe memo) is another module. A tripwire for an
+    import someone writes, not a sandbox: computed names (`getattr(services, "ask")`) are
+    reflection, which no source check can follow."""
     names: list[str] = []
-    aliases: dict[str, str] = {}
+    aliases: dict[str, set[str]] = {}  # every target a name has anywhere in the module
     chains: list[str] = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.Import):
             names += [a.name for a in node.names]
-            aliases |= {a.asname: a.name for a in node.names if a.asname}
+            for a in node.names:
+                if a.asname:
+                    aliases.setdefault(a.asname, set()).add(a.name)
         elif isinstance(node, ast.ImportFrom):
             # `from . import ask` names a sibling: no `.` is put before a module-less name
             full = {a.asname or a.name: f"{node.module or 'package'}.{a.name}" for a in node.names}
             names += full.values()
-            aliases |= full
+            for local, target in full.items():
+                aliases.setdefault(local, set()).add(target)
         elif isinstance(node, ast.Attribute):
             chains.append(ast.unparse(node))
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             names.append(node.value)
     for chain in chains:
         root, _, rest = chain.partition(".")
-        names.append(f"{aliases.get(root, root)}.{rest}")
+        names += [f"{target}.{rest}" for target in aliases.get(root, {root})]
     return any(_ENGINE_NAME.search(n) for n in names)
 
 
@@ -189,6 +193,12 @@ def test_a_bot_answers_only_what_is_marked_bot_answerable(log):
         ("from ddflow import services as svc\nsvc.asked.ask()", False),
         ('from importlib import import_module as load\nload(".ask", "ddflow.services")', True),
         ("from . import ask", False),
+        ('importlib.import_module(".ask.engine", "ddflow.services")', True),
+        (
+            "def a():\n    import ddflow.services as svc\n    svc.ask.engine\n"
+            "def b():\n    import json as svc",
+            True,
+        ),
         ("from ..services.asked import Asked", False),
         ("from ..services import asked", False),
         ("from ..services import completion\nask = 1", False),
