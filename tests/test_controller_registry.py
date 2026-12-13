@@ -295,6 +295,17 @@ def test_a_harness_the_call_could_not_detect_keeps_the_id():
     assert CT.controller_id(unknown) == CT.controller_id(_discovered())
 
 
+def test_a_harness_detected_later_is_recorded_and_kept(log, clock):
+    def b(harness):
+        return CT.bind(_instance("sess-native"), clone="c1", harness=harness, lane="a-lane")
+
+    CT.beat(log, b(""), every_s=600, via="hook", clock=clock)
+    assert CT.beat(log, b("alpha"), every_s=600, via="hook", clock=clock).harness == "alpha"
+    assert CT.beat(log, b(""), every_s=600, via="hook", clock=clock).harness == "alpha"
+    assert [c.harness for c in CT.registry(log.read_all()).values()] == ["alpha"]
+    assert _kinds(log) == ["controller.started", "controller.heartbeat"]
+
+
 def test_authored_text_is_one_bounded_line(log):
     c = CT.register(log, _discovered(), via="hook")
     CT.end(log, c.id, reason="two\nlines " + "y" * 5000)

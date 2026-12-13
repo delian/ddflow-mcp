@@ -156,7 +156,8 @@ def _seen(c: Controller, d: dict[str, Any], at: float, lanes_kept: int) -> Contr
     lanes = c.lanes
     if lane and lane not in lanes:
         lanes = (*lanes, lane)[-max(1, lanes_kept) :]
-    return replace(c, lanes=lanes, seen_at=max(c.seen_at, at), **_process(d, c))
+    harness = c.harness or _str(d, "harness")  # detected on a later call than the first
+    return replace(c, harness=harness, lanes=lanes, seen_at=max(c.seen_at, at), **_process(d, c))
 
 
 def _step(c: Controller | None, ev: Event, lanes_kept: int) -> Controller | None:
@@ -209,6 +210,7 @@ def registry(events: Sequence[Event], *, lanes_kept: int = LANES_KEPT) -> dict[s
 def _facts(b: Binding, via: str) -> dict[str, Any]:
     return {
         "lane": PV.clean(b.lane),
+        "harness": PV.clean(b.harness),
         "boot_id": PV.clean(b.boot_id),
         "pidns": PV.clean(b.pidns),
         "host": PV.clean(b.host),
@@ -231,8 +233,9 @@ def _news(c: Controller, b: Binding, lanes_kept: int) -> bool:
     if b.source == "harness":
         seen += [(PV.clean(b.pidns), c.pidns), (b.pid, c.pid), (PV.clean(b.start), c.start)]
     lane = PV.clean(b.lane)
-    new_lane = bool(lane and lane not in c.lanes and len(c.lanes) < lanes_kept)
-    return new_lane or any(now and now != was for now, was in seen)
+    fresh = bool(lane and lane not in c.lanes and len(c.lanes) < lanes_kept)
+    fresh = fresh or bool(PV.clean(b.harness) and not c.harness)
+    return fresh or any(now and now != was for now, was in seen)
 
 
 def _write(log: Any, b: Binding, via: str, due: float | None, lanes_kept: int) -> Controller:
@@ -253,7 +256,6 @@ def _write(log: Any, b: Binding, via: str, due: float | None, lanes_kept: int) -
                 "source": b.source,
                 "ref": PV.clean(b.ref),
                 "clone": PV.clean(b.clone),
-                "harness": PV.clean(b.harness),
                 "role": PV.clean(b.role),
             }
             ev = log.append(STARTED, cid, data)

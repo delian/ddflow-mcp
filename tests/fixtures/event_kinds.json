@@ -274,6 +274,7 @@
   "controller.heartbeat": {
    "fields": {
     "boot_id": ["str"],
+    "harness": ["str"],
     "host": ["str"],
     "lane": ["str"],
     "pid": ["int"],

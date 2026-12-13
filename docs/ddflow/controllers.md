@@ -49,7 +49,7 @@ Once a record is full, a new lane is written with the next due heartbeat rather 
 | piece | layer | reaches the outside through |
 | --- | --- | --- |
 | `core/handlers/controller.py` | core | nothing (pure) |
-| `services/controllers.py` | service | the `log_store` port for events, the `Clock` port (`adapters.clock`, fake `FakeClock`) for the throttle, the `digest` port for the id |
+| `services/controllers.py` | service | an `EventLog` (`infra.log`): the append-lock decide-then-append, which the narrower `log_store` port does not offer; the `Clock` port (`adapters.clock`, fake `FakeClock`) for the throttle, the `digest` port for the id |
 
 The service reads no environment and no process table: the caller observes the session (with
 `infra.procowner`, which is where `DDFLOW_COORDINATOR` and the harness's session files are

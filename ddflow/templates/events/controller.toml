@@ -11,8 +11,8 @@ exempt = "a machine record of who is running: ids and process facts, no authored
 [[kind]]
 name = "controller.heartbeat"
 doc = "A registered control session gave a sign of life (throttled; at once from a new process or lane)."
-fields = { "boot_id" = ["str"], "host" = ["str"], "lane" = ["str"], "pid" = ["int"], "pidns" = ["str"], "start" = ["str"], "via" = ["str"] }
-lookup = { "boot_id" = "the kernel's boot id", "host" = "a host name, compared", "lane" = "a lane (agent) id", "pidns" = "a pid namespace id", "start" = "a process start time", "via" = "the calling component's name" }
+fields = { "boot_id" = ["str"], "harness" = ["str"], "host" = ["str"], "lane" = ["str"], "pid" = ["int"], "pidns" = ["str"], "start" = ["str"], "via" = ["str"] }
+lookup = { "boot_id" = "the kernel's boot id", "harness" = "a harness id", "host" = "a host name, compared", "lane" = "a lane (agent) id", "pidns" = "a pid namespace id", "start" = "a process start time", "via" = "the calling component's name" }
 exempt = "a machine record of a sign of life: ids and process facts, no authored text"
 
 [[kind]]
