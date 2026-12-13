@@ -223,6 +223,12 @@ def _values(head: list[str]) -> set[int]:
     return taken
 
 
+def _value_in_word(name: str, word: str) -> bool:
+    """Whether `word` is a long option that carries its value (`--reference=FILE`)."""
+    flag, eq, _ = word.partition("=")
+    return bool(eq) and flag in _VALUE_FLAGS.get(name, ("", set()))[1]
+
+
 def _first_operand(head: list[str]) -> int:
     """The index of the first word that may be a path: after `git`'s subcommand, else 1."""
     if head[0].rsplit("/", 1)[-1] != "git":
@@ -243,9 +249,9 @@ def _attached(name: str, word: str, cwd: str) -> str:
     return word if full == got[2] else got[1] + full
 
 
-def _with_start(head: list[str]) -> list[str]:
-    """`head` with the `.` a `find` with no start path, or a `git clean` with no pathspec,
-    works on."""
+def _with_start(head: list[str], cwd: str) -> list[str]:
+    """`head` with the `.` a `find` with no start path works on, or a `git clean` with no
+    pathspec where `cwd` is the log (scratch under `.ddflow` stays cleanable)."""
     name = head[0].rsplit("/", 1)[-1]
     if name == "git" and _args(head)[:1] == ["clean"]:
         taken = _values(head)
@@ -253,7 +259,7 @@ def _with_start(head: list[str]) -> list[str]:
         named = any(
             i not in taken and not w.startswith("-") for i, w in enumerate(head) if i >= first
         )
-        return head if named else [*head, "."]
+        return head if named or not _log_part(cwd) else [*head, "."]
     if name != "find":
         return head
     i = 1
@@ -268,7 +274,7 @@ def _anchored(head: list[str], cwd: str) -> list[str]:
     """`head` with each relative path operand that lands inside `.ddflow` from `cwd` spelt in
     full (B9eba9b5c33). A word that names `.ddflow` itself is judged as written. A `find`
     with no start path gets the `.` it starts at."""
-    head = _with_start(head)
+    head = _with_start(head, cwd)
     first = _first_operand(head)
     name = head[0].rsplit("/", 1)[-1]
     taken = _values(head)
@@ -291,7 +297,10 @@ def refusal(words: list[str], lifted: set[str], places: tuple[str, ...] = ()) ->
         return None
     for read in (head, *(_anchored(head, p) for p in places)):
         taken = _values(read)
-        entry = _entry([w for i, w in enumerate(read) if i not in taken])
+        name = read[0].rsplit("/", 1)[-1]
+        entry = _entry(
+            [w for i, w in enumerate(read) if i not in taken and not _value_in_word(name, w)]
+        )
         if entry and entry not in lifted:
             return Refusal(entry, " ".join(words)[:200], _INSTEAD, True, path_guard=True)
     return None

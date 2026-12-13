@@ -347,3 +347,21 @@ def test_b9eba9b5c33_a_value_spelt_like_the_log_is_not_a_path(cmd):
 
 def test_b9eba9b5c33_a_value_is_not_read_as_the_next_option():
     assert _path_refused(f"cd {P} && mv -S -S events /tmp/gone")
+
+
+@pytest.mark.parametrize("where", [f"{P}/local/tmp/x", f"{P}/worktrees/item"])
+def test_b9eba9b5c33_a_bare_clean_of_scratch_stays_allowed(where):
+    assert _from("git clean -fd", f"{REPO}/{where}") is None
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        f"truncate --reference={P}/local/ref /tmp/log",
+        f"shred --random-source={P}/local/seed /tmp/log",
+        f"mv --suffix={P} /tmp/a /tmp/b",
+    ],
+)
+def test_b9eba9b5c33_a_value_in_the_option_word_is_not_a_path(cmd):
+    assert _from(cmd) is None
+    assert _path_refused(f"mv --target-directory={P} /tmp/a")
