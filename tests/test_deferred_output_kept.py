@@ -144,3 +144,18 @@ def test_the_excerpt_keeps_the_reasons_and_takes_its_own_files_section():
     cfg.ci.tail_chars = 150
     short = R.excerpt(text, ["tests/test_a.py::test_run"], cfg)
     assert "the-reason-of-a" in short and len(short) <= 150
+
+
+def test_a_longer_path_that_ends_like_the_wanted_file_is_not_that_file():
+    from ddflow.config import Config
+    from ddflow.services.ci import deferred_report as R
+
+    text = (
+        "=================================== FAILURES ===================================\n"
+        "______________________________ test_x ______________________________\n"
+        "E   assert 1 == 2  real-failure\n"
+        "______________________________ test_x ______________________________\n"
+        "see my_tests/test_run.py:3  other-failure\n"
+    )
+    got = R.excerpt(text, ["tests/test_run.py::test_x"], Config())
+    assert "real-failure" in got

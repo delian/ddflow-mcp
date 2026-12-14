@@ -8,6 +8,7 @@ redacted and bounded by `[ci].tail_chars`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -35,12 +36,13 @@ def _sections(output: str, ids: Sequence[str], cfg: Config) -> list[str]:
     (`test_x`, `TestK.test_x`) or by the whole id; where two files share a name, a section that
     mentions one of the wanted files wins over one that mentions none."""
     titles = {i.partition("::")[2].replace("::", ".") or i for i in ids} | set(ids)
-    files = {i.partition("::")[0] for i in ids}
+    # a whole path, so `tests/test_a.py` is not found inside `my_tests/test_a.py`
+    paths = [re.compile(rf"(?<![\w.-]){re.escape(i.partition('::')[0])}(?![\w-])") for i in ids]
     every = replace(caps_of(cfg), tails=CI_MAX_TAILS_RANGE[1])
     found: dict[str, list[tuple[bool, str]]] = {}
     for s in failure_tails(output, every):
         if (name := s["test"]) in titles:
-            here = any(f in s["tail"] for f in files)
+            here = any(p.search(s["tail"]) for p in paths)
             found.setdefault(name, []).append((here, f"--- {name} ---\n{s['tail']}"))
     return [
         text
