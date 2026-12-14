@@ -11,6 +11,7 @@ Read-only: it writes no event and moves no reader's cursor.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -112,21 +113,26 @@ def _section(ident: str, ctx: DeltaContext) -> dict[str, Any]:
 def _trim(sections: list[dict], rows: int, cap: int) -> list[dict]:
     """The sections as sent: the headline plus ``rows`` detail lines, data lists at ``cap``."""
     return [
-        {**s, "data": _capped(s["data"], cap), "lines": s["lines"][: rows + 1]} for s in sections
+        s
+        if s.get("whole")
+        else {**s, "data": _capped(s["data"], cap), "lines": s["lines"][: rows + 1]}
+        for s in sections
     ]
 
 
-def _render_delta(since: str, sections: list[dict], rows: int | None, lift: str) -> str:
+def _render_delta(
+    since: str, sections: list[dict], rows: int | None, lift: str, heading: str = "#"
+) -> str:
     """``rows`` detail lines per section (None: all of them); the first line is the headline.
     ``lift`` names what shows the rest."""
-    lines = [f"# since {since}"]  # no age: the same question renders the same text
+    lines = [f"{heading} since {since}"]  # no age: the same question renders the same text
     for s in sections:
         if s["status"] == "unavailable":
             lines.append(f"{s['title']}: unavailable ({s['reason']})")
             continue
         head, *detail = s["lines"] or ["nothing"]
         lines.append(f"{s['title']}: {head}")
-        shown = detail if rows is None else detail[:rows]
+        shown = detail if rows is None or s.get("whole") else detail[:rows]
         lines.extend(f"  {d}" for d in shown)
         if rows and len(detail) > len(shown):
             lines.append(f"  +{len(detail) - len(shown)} more ({lift})")
@@ -134,12 +140,21 @@ def _render_delta(since: str, sections: list[dict], rows: int | None, lift: str)
 
 
 def delta_report(
-    repo: Path, *, since: str = "", sections: str = "", full: bool = False, agent: str = ""
+    repo: Path,
+    *,
+    since: str = "",
+    sections: str = "",
+    full: bool = False,
+    agent: str = "",
+    arrange: Callable[[list[dict]], list[dict]] | None = None,
+    heading: str = "#",
 ) -> O.Outcome:
     """What changed since ``since`` (default ``[delta].since``), section by section.
 
     Each section's data lists are cut at ``[delta].data_rows`` and its lines at
-    ``[delta].rows``; ``full`` lifts both, where ``[output].allow_full`` lets it."""
+    ``[delta].rows``; ``full`` lifts both, where ``[output].allow_full`` lets it. ``arrange``
+    orders, drops or adds sections before the text is made (the periodic status report); a
+    section marked ``whole`` is never cut. ``heading`` starts the first line."""
     log, cfg, st = _load(repo, agent)
     now = CLOCK.wall()
     try:
@@ -159,9 +174,11 @@ def delta_report(
         full=full,
     )
     built = [_section(ident, ctx) for ident in dict.fromkeys(wanted or SECTIONS)]
+    if arrange:
+        built = arrange(built)
     stamp = clock.iso_at(start, timespec="seconds")
     lift = "--full" if cfg.output.allow_full else "[delta].rows"
-    text = _render_delta(stamp, built, None if full else cfg.delta.rows, lift)
+    text = _render_delta(stamp, built, None if full else cfg.delta.rows, lift, heading)
     data: dict[str, Any] = {
         "since": stamp,
         "now": clock.iso_at(now, timespec="seconds"),

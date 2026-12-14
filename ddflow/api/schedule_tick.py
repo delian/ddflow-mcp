@@ -11,9 +11,11 @@ dispatch (`STAGES`); wake-up delivery and bound moments register theirs the same
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.registry import Registry
 from ..config import Config
 from ..core import clock
 from ..core import outcome as O
@@ -27,6 +29,12 @@ from ..services import watches as _watch  # registers the watch stage
 from ..services.ci import deferred_run as DR
 from ._base import _load
 from .schedule import trigger_evaluate
+
+#: What else the automatic call starts, `(repo, cfg, state, log)`: registered by modules that
+#: import this one (the periodic status report), so none is imported from here.
+AUTOMATIC: Registry[Callable[[Path, Config, State, EventLog], None]] = Registry(
+    "automatic call", order="registered"
+)
 
 
 def _has_triggers(repo: Path) -> bool:
@@ -121,7 +129,11 @@ def lazy(
             return
         log, cfg, st = loaded or _load(repo, agent)
         DR.rebuild_if_on(cfg, DR.store_for(repo), st.items, now=CLOCK.wall())  # a lost store
-        if cfg.scheduler.tick != "lazy" or not _worth_ticking(Path(repo), cfg, st):
+        if cfg.scheduler.tick != "lazy":
+            return
+        for name in AUTOMATIC:  # each starts its own work detached and never raises
+            AUTOMATIC[name](Path(repo), cfg, st, log)
+        if not _worth_ticking(Path(repo), cfg, st):
             return
         env = ST.TickEnv(Path(repo), cfg, log, CLOCK, via=via)
 

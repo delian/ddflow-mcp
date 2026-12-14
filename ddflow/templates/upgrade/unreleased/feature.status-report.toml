@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "status-report"
+why = "Following a long run meant asking for status again and again; the operator wants a report on the progress of the work by itself (D-periodic-status-report)."
+effect = "While a lane or job runs, ddflow builds a status report every hour from the delta sections, without a model: waiting items first, progress always. ON BY DEFAULT ([status_report].enabled). `ddflow schedule tick` (your cron, systemd or harness timer) or a detached pass from brief/merge/complete delivers it through [wake].sink, else the next brief shows it once per agent. A due report also starts the safe recovery pass. `ddflow status-report` reads it on demand. ddflow installs no timer."
+impact = "additive"
