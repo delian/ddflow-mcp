@@ -22,7 +22,14 @@ from .regression import _half_node_id_why
 
 
 def _landing_for(
-    repo: Path, cfg, st, item: str, landed: str, tests: list[str], verify_regression: bool
+    repo: Path,
+    cfg,
+    st,
+    item: str,
+    landed: str,
+    tests: list[str],
+    verify_regression: bool,
+    mutation: dict[str, str] | None = None,
 ) -> tuple[tuple[str, str] | None, str]:
     """The checked landing pair, or ``(None, why it cannot prove the close)``."""
     if not landed.strip():
@@ -38,7 +45,7 @@ def _landing_for(
             f"{'; '.join(loose)} could not be checked and would close the bug unverified."
         )
     if verify_regression and (
-        why := _failure_attribution_why(repo, cfg, st.bugs[item], landing, tests)
+        why := _failure_attribution_why(repo, cfg, st.bugs[item], landing, tests, mutation=mutation)
     ):
         return None, why
     return landing, ""
@@ -103,15 +110,24 @@ def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
 
 
 def _failure_attribution_why(
-    repo: Path, cfg, bug: Any, landing: tuple[str, str], tests: list[str]
+    repo: Path,
+    cfg,
+    bug: Any,
+    landing: tuple[str, str],
+    tests: list[str],
+    *,
+    mutation: dict[str, str] | None = None,
 ) -> str:
     """Refuse a red-to-green transition that belongs to a different failure.
 
     File kinds cannot tell a helper repair from an expectation edit. A regression test
     introduced after the report has no captured assertion and keeps the ordinary check.
+    A supplied mutation is the established proof when a flaky test did not fail at filing
+    (`regression_testfix`): it replaces this reconstructed-original comparison, never the
+    fail-first or mutation checks themselves.
     """
     reported_sha = _reported_sha(repo, bug)
-    if not reported_sha:
+    if not reported_sha or mutation:
         return ""
     after, before = landing
     for test in tests:

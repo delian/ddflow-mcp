@@ -84,7 +84,8 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
     own and no landing, so the pre-fix source is otherwise unknowable. The test must FAIL on
     the commit's first parent and PASS on the commit. If the bug filing captured a failing
     assertion, the parent must show that SAME assertion, not merely fail for some unrelated
-    reason (B-landed-check-wrong-commit). The fix task, now pointless, is ended naming the
+    reason (B-landed-check-wrong-commit). An explicit mutation keeps the established
+    flaky-test mutation proof instead. The fix task, now pointless, is ended naming the
     commit (unless somebody else holds it or another open bug needs it).
 
     `fix_commit` names a repair on the reporting item's unmerged branch. Run the test
@@ -220,7 +221,9 @@ def _verified_close(
     check that the regression test fails without the fix (B-bugfix-verified)."""
     if fix_commit:
         return _verified_branch_close(repo, cfg, st, item, tests, fix_commit)
-    landing, why = _landing_for(repo, cfg, st, item, landed, tests, verify_regression)
+    landing, why = _landing_for(
+        repo, cfg, st, item, landed, tests, verify_regression, mutation=mutation
+    )
     if why:
         return O.refused("bug.fixed", why, id=item), "", {}, landing
     verified, verify_ev = _verify_regression(
