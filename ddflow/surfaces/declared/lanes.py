@@ -84,7 +84,13 @@ COMMANDS: tuple[Command, ...] = (
             if a.get("view") == "foreign"
             else _api().lanes(
                 repo,
-                view="coordinator" if a.get("coordinator") else (a.get("view") or "state"),
+                view=(
+                    "coordinator"
+                    if a.get("coordinator")
+                    else "lease"
+                    if a.get("view") == "locks"
+                    else (a.get("view") or "state")
+                ),
                 lane=_target(a),
                 agent=agent,
                 show_all=bool(a.get("all")),
@@ -155,8 +161,8 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "view",
-                help="state (default), brief, advise, lead, fleet, resume, ended, owners, adopt, log, pty or approve <template>.",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template> (auth:<harness> / revoke-auth:<harness>: login pass-through; plugin:<harness> / revoke-plugin:<harness>: current plugin bytes; project-plugin:<harness> / revoke-project-plugin:<harness>: the project hook plugin template)",
+                help="state (default), brief, advise, lead, fleet, resume, ended, locks, owners, adopt, log, pty or approve <template>.",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, locks, owners, adopt <lane>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template> (auth:<harness> / revoke-auth:<harness>: login pass-through; plugin:<harness> / revoke-plugin:<harness>: current plugin bytes; project-plugin:<harness> / revoke-project-plugin:<harness>: the project hook plugin template)",
                 positional=True,
                 nargs="?",
                 choices=(
@@ -168,6 +174,7 @@ COMMANDS: tuple[Command, ...] = (
                     "lead",
                     "approve",
                     "coordinator",
+                    "locks",
                     "ended",
                     "directive",
                     "owners",
