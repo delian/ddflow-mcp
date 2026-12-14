@@ -156,3 +156,26 @@ def test_the_controllers_view_lists_them_and_marks_ones_own(project):
     assert code == 0, out + err
     [mine] = _registry(project)
     assert mine in out and "control-east" in out and "mine" in out
+
+
+def test_a_client_known_only_by_its_mcp_connection_can_see_and_retire_itself(repo, monkeypatch):
+    import ddflow.surfaces.cli  # noqa: F401  (registers the command table, as `ddflow mcp` does)
+    from ddflow.surfaces.mcp import Server
+
+    monkeypatch.setenv("DDFLOW_CONTROLLERS_RECORD", "on")
+    monkeypatch.delenv("DDFLOW_COORDINATOR", raising=False)
+    monkeypatch.setenv("DDFLOW_LANE_OWNER_SESSIONS_DIR", str(repo / "no-sessions"))
+    run_cli(repo, "init", agent="lane-a")
+    srv = Server(repo)
+
+    def call(name, **arguments):
+        msg = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": name, "arguments": arguments}}  # fmt: skip
+        return srv.handle(msg)["result"]["content"][0]["text"]
+
+    call("ddflow_task", action="add", id="T1", title="t", globs="f.py")
+    [mine] = _registry(repo).values()
+    assert mine.source == "mcp"
+    assert "mine" in call("ddflow_lanes", view="controllers")
+    call("ddflow_lanes", view="retire", text="done")
+    assert _registry(repo)[mine.id].state == "ended"

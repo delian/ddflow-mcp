@@ -32,6 +32,10 @@ from .waves_auto import own_appends
 SIDECAR = Path("local") / "controllers.json"
 _SIDECAR_KEPT = 64  # entries, newest kept: one per (controller, lane) seen on this machine
 _SCOPE = contextvars.ContextVar("ddflow_controllers_scope", default=None)
+#: The MCP client of the call being served: a view or a retire inside it is that connection's.
+_CLIENT: contextvars.ContextVar[Mapping[str, Any] | None] = contextvars.ContextVar(
+    "ddflow_controllers_client", default=None
+)
 
 
 def _connection() -> str:
@@ -42,6 +46,7 @@ def _connection() -> str:
 
 def _binding(cfg: Config, log: Any, client: Mapping[str, Any] | None) -> CT.Binding | None:
     """What binds the caller's controller id; None for a person at a shell."""
+    client = client or _CLIENT.get()
     return CT.bind(
         OW.current_instance(cfg),
         clone=log.clone_id(),
@@ -145,13 +150,17 @@ def beating(
                 counts=lambda ev: not ev.kind.startswith("controller."),
                 scope=_SCOPE,
             )
-    if counter is None:
-        yield
-        return
-    with counter as appended:
-        yield
-    if appended[0]:
-        touch(repo, cfg=cfg, log=log, client=client, via=via)
+    served = _CLIENT.set(client)
+    try:
+        if counter is None:
+            yield
+            return
+        with counter as appended:
+            yield
+        if appended[0]:
+            touch(repo, cfg=cfg, log=log, client=client, via=via)
+    finally:
+        _CLIENT.reset(served)
 
 
 def scope_of(ctx: Any):
