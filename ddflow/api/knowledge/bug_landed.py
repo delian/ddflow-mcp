@@ -69,6 +69,7 @@ def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
     missing or deliberately suppressed is NOT silently interpreted as a newly introduced test.
     """
     from ...services import ci as CI
+    from ...services import testrunner as TR
     from ...services import testselect as TS
 
     filename = test.split("::", 1)[0]
@@ -87,8 +88,11 @@ def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
             cfg=cfg,
             code_root=repo,
         )
+    if TR.reader_for(command, cfg).not_found(ev):
+        return None  # The module existed; this particular regression node did not.
     if outcome != "failed":
-        return _Observation()
+        reason = ev.get("reason") or f"{test} ran {outcome}, not red, at {sha[:12]}"
+        return _Observation(unavailable=reason)
     reason = (ev.get("failed_reasons") or {}).get(test, "")
     details = (ev.get("failed_details") or {}).get(test)
     return _Observation(
@@ -112,14 +116,15 @@ def _failure_attribution_why(
     after, before = landing
     for test in tests:
         reported = _assertion_at(repo, cfg, reported_sha, test)
-        if reported is not None and reported.unavailable:
+        if reported is None:
+            continue
+        if not reported.failed:
+            reason = reported.unavailable or f"{test} did not fail there today"
             return (
                 f"--landed: the reported failure at {reported_sha[:12]} cannot be checked "
-                f"({reported.unavailable}); {test} must not be presumed new. Use "
+                f"({reason}); {test} must not be presumed new. Use "
                 "--skip-regression-verify --verify-reason '<why this attribution was reviewed>'."
             )
-        if reported is None or not reported.failed:
-            continue
         candidate = _assertion_at(repo, cfg, before, test)
         if (
             reported.complete

@@ -78,6 +78,7 @@ def _history(
     kind: str = "sidecar",
     traceback: bool = True,
     long_failure: bool = False,
+    new_node: bool = False,
 ) -> str:
     """Build a real repair, then optionally make the same pin stale and re-record it."""
     _cli(repo, "init")
@@ -87,12 +88,18 @@ def _history(
     )
     tests = repo / "tests"
     tests.mkdir()
-    (tests / "test_setup_pin.py").write_text(_pin_source(kind, long_failure))
+    if new_node:
+        (tests / "test_setup_pin.py").write_text("def test_existing_cover():\n    assert True\n")
+    else:
+        (tests / "test_setup_pin.py").write_text(_pin_source(kind, long_failure))
     _set_expectation(repo, kind, "new transcript\n", long_failure)
     (tests / "helpers.py").write_text(HELPER.format(value="old transcript\n"))
     _commit(repo, "the original failing transcript pin")
     _cli(repo, "bug", "found", "--id", "B1", "--summary", "the transcript behaviour is wrong")
 
+    if new_node:
+        (tests / "test_setup_pin.py").write_text(_pin_source(kind))
+        _commit(repo, "add the regression node to an existing module")
     (tests / "helpers.py").write_text(HELPER.format(value="new transcript\n"))
     _commit(repo, "repair the transcript behaviour")
     repair = W.rev(repo, "HEAD")
@@ -113,6 +120,15 @@ def _history(
 def test_a_test_helper_repair_is_an_eligible_landing(repo):
     """Tests can import executable helpers not named like pytest modules."""
     repair = _history(repo, re_record=False)
+
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+
+    assert out.exit == OK, out.reason
+    assert out.data["regression_verified"] == "verified", out.data
+
+
+def test_a_new_node_in_an_existing_module_keeps_the_ordinary_landing_check(repo):
+    repair = _history(repo, re_record=False, new_node=True)
 
     out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
 
@@ -159,6 +175,16 @@ def test_an_unavailable_report_commit_cannot_be_read_as_a_new_test(repo, monkeyp
     assert out.exit == REFUSED, out
     assert "reported failure" in out.reason, out.reason
     assert not [e for e in EventLog(repo).read_all() if e.kind == "bug.fixed"]
+
+
+def test_a_present_but_nonfailing_original_is_not_a_missing_test(tmp_path, monkeypatch):
+    monkeypatch.setattr(BL, "_reported_sha", lambda _repo, _bug: "a" * 40)
+    monkeypatch.setattr(BL, "_assertion_at", lambda *_args: BL._Observation())
+
+    why = BL._failure_attribution_why(tmp_path, None, object(), ("b" * 40, "a" * 40), [TEST])
+
+    assert "cannot be checked" in why, why
+    assert "--skip-regression-verify" in why, why
 
 
 @pytest.mark.parametrize("kind", ["sidecar", "outside-tests", "literal"])
