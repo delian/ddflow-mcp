@@ -5,6 +5,8 @@ title = "Kilo"
 delta = "kilo-cline.md"
 
 [mcp]
+# home_vars read in source, not run: Kilo-Org/kilocode packages/core/src/flag/flag.ts (2026-12-13)
+home_vars = ["KILO_CONFIG", "KILO_CONFIG_CONTENT", "KILO_CONFIG_DIR", "KILO_DB", "KILO_TUI_CONFIG"]
 path = ".kilo/kilo.json"
 shape = "opencode"
 note = "Kilo's CLI is an opencode fork and reads opencode's shape: `mcp`, NOT `mcpServers`. It was mcpServers until a probe against Kilo 7.2.20 listed that file as 'No MCP servers configured': valid JSON, silently ignored."

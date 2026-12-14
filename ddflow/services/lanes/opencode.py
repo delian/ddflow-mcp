@@ -47,6 +47,7 @@ from ..lane_headless import ProcessHeadless
 from ..swarm import conformance as cf
 from ..swarm import lanehooks as LH
 from . import endpoint as E
+from . import isolation as ISO
 from . import mcp_timeout
 
 TRANSPORT = "opencode-process"
@@ -370,7 +371,11 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
         instr,
     )
     opts = lane_options(cfg or Config())
-    pass_env = tuple(dict.fromkeys((*opts.pop("pass_env"), "PATH")))  # the binary needs PATH
+    try:
+        env_in = ISO.inherited(cfg or Config(), repo, opts.pop("pass_env"))
+    except harnessreg.DescriptorError as e:  # which variables to hold back is then unknown
+        return unavailable(f"a harness descriptor cannot be read ({e}): fix that file, then re-run")
+    pass_env = tuple(dict.fromkeys((*env_in.names, "PATH")))  # the binary needs PATH
     spec = LaunchSpec(
         name=agent,
         argv=argv,
@@ -397,7 +402,12 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
         ep,
         home,
         tuple(
-            n for n in (TS.gap(cfg or Config(), b.name, TR.is_system(repo, cfg or Config())),) if n
+            n
+            for n in (
+                env_in.note,
+                TS.gap(cfg or Config(), b.name, TR.is_system(repo, cfg or Config())),
+            )
+            if n
         ),
     )
 

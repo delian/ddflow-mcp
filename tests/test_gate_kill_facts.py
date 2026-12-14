@@ -122,16 +122,38 @@ def test_the_gate_command_is_not_left_blocking_signals(repo, tmp_path):
             ["pgrep", "-P", str(p.pid)], capture_output=True, text=True, check=False
         ).stdout.split()
         assert kids, "the run has no child"
+        read = 0
         for pid in kids:
-            status = Path(f"/proc/{pid}/status").read_text()
+            try:
+                status = Path(f"/proc/{pid}/status").read_text()
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # a short-lived helper left after pgrep listed it
+            read += 1
             blk = int(
                 next(ln for ln in status.splitlines() if ln.startswith("SigBlk")).split()[1], 16
             )
             for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
                 assert not blk & (1 << (int(s) - 1)), f"child {pid} blocks {s.name}"
+        assert read, f"every listed child had left before it could be read: {kids}"
     finally:
         os.killpg(p.pid, signal.SIGKILL)
         p.communicate(timeout=30)
+
+
+def test_a_child_that_exits_before_it_is_read_is_skipped(repo, tmp_path, monkeypatch):
+    """Bkillfactsprocrace: pgrep also lists short-lived children, gone before /proc is read."""
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    real = subprocess.run
+
+    def with_a_child_that_left(args, *a, **kw):
+        done = real(args, *a, **kw)
+        if args[0] == "pgrep":
+            done.stdout = f"{gone.pid}\n{done.stdout}"
+        return done
+
+    monkeypatch.setattr(subprocess, "run", with_a_child_that_left)
+    test_the_gate_command_is_not_left_blocking_signals(repo, tmp_path)
 
 
 def test_with_the_knob_off_the_kill_carries_no_facts(repo, tmp_path):

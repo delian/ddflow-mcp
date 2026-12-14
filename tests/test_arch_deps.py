@@ -268,7 +268,6 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.services.review_keys",
         "ddflow.services.roborev",
         "ddflow.services.search",
-        "ddflow.services.selfupgrade",
         "ddflow.services.sessions._record",
         "ddflow.services.shardmarks",
         "ddflow.services.slots",

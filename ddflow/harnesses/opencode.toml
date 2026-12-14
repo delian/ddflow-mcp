@@ -5,6 +5,8 @@ title = "opencode"
 delta = "opencode.md"
 
 [mcp]
+# home_vars OPENCODE_DB documented at https://opencode.ai/docs/cli/ (2026-12-13), the others unverified
+home_vars = ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR", "OPENCODE_DB"]
 path = "opencode.json"
 shape = "opencode"
 note = "`command` is ONE array including the arguments, and `enabled` is explicit."
