@@ -179,6 +179,22 @@ def test_the_default_window_is_the_knob(repo):
     assert 2 * 86400 - 60 < age < 2 * 86400 + 60
 
 
+def test_a_since_longer_than_history_means_everything(repo):
+    """Beeee35ee73: a huge duration crashed formatting a date before year 1."""
+    run_cli(repo, "init")
+    out = DR.delta_report(repo, since="99999999d", sections="bugs")
+    assert out.exit == 0, out.reason
+    assert out.data["since"].startswith("1970-01-01")
+
+
+def test_a_since_in_the_future_is_a_failure(repo):
+    """Beeee35ee73: it rendered a negative age instead."""
+    run_cli(repo, "init")
+    out = DR.delta_report(repo, since="2999-01-01")
+    assert out.exit == 1
+    assert "future" in out.reason
+
+
 def test_a_bad_since_is_a_failure(repo):
     _seed(repo)
     out = DR.delta_report(repo, since="yesterday-ish")

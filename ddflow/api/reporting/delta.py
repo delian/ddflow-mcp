@@ -56,19 +56,22 @@ class _OneRead:
 
 def _parse_since(text: str, now: float) -> float:
     """``text`` as epoch seconds: a duration back from ``now``, or a date or time (UTC when it
-    names no zone). ``ValueError`` when it is neither."""
+    names no zone). A duration longer than the calendar means from the epoch. ``ValueError``
+    when it is neither, or lies in the future."""
     text = (text or "").strip()
     try:
-        return now - clock.parse_duration(text)
+        start = now - clock.parse_duration(text)
     except ValueError:
-        pass
-    try:
-        return clock.parse_ts(text).timestamp()
-    except ValueError:
-        raise ValueError(
-            f"since {text!r}: give a duration such as 90m or 24h, or a date or time such as "
-            "2026-12-14 or 2026-12-14T09:00Z"
-        ) from None
+        try:
+            start = clock.parse_ts(text).timestamp()
+        except ValueError:
+            raise ValueError(
+                f"since {text!r}: give a duration such as 90m or 24h, or a date or time such "
+                "as 2026-12-14 or 2026-12-14T09:00Z"
+            ) from None
+    if start > now:
+        raise ValueError(f"since {text!r} is in the future")
+    return max(start, 0.0)
 
 
 def _capped(data: dict[str, Any], cap: int) -> dict[str, Any]:
