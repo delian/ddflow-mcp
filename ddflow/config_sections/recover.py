@@ -51,9 +51,15 @@ class RecoverConfig:
         doc="Minimum positive behind-count for safe stale-backlog abandonment. 0 allows it for any positive branch-behind count that has no code-bearing behind work or merge-ready commits. This changes drift policy only; it does not allow dirty/unmeasurable/adopted/live trees, unowned hosts or a cap bypass.",
         check=int_at_least(0),
     )
+    owners: str = knob(
+        "own",
+        doc="Whose dead lanes the automatic recovery pass may free: 'own' (default) only those this coding agent owned on this clone; 'any' any agent's. In both, the owner must be provably dead on this host and pid namespace and have its agent on record; other lapsed leases are only proposed. `recover --apply`, run by a person or agent, is not narrowed by it.",
+        choices=("own", "any"),
+        strictest=("own", "only this coding agent's own dead lanes are freed"),
+    )
     trigger_max_actions: int = knob(
         25,
-        doc="The automatic recovery pass that a session start and `brief` start in the background: how many actions one pass applies at most (default 25). It applies only job_end, record_unavailable and requeue, and never touches a lease, tree or branch. The rest wait for a later pass. 0 turns the automatic pass off. `enabled`, `auto` and the recovery.stop file apply to it too.",
+        doc="The automatic recovery pass that a session start and `brief` start in the background: how many actions one pass applies at most (default 25). It applies job_end, record_unavailable and requeue, and expires the lapsed lease of a clean tree whose lane `owners` allows; it changes no tree or branch. The rest wait for a later pass. 0 turns the automatic pass off. `enabled`, `auto` and the recovery.stop file apply to it too.",
         check=int_at_least(0),
     )
     trigger_interval_s: int = knob(
