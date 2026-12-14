@@ -33,8 +33,10 @@ LOCK = "status-report.lock"
 #: How many ids of waits that are over are kept, so one that leaves and returns is not news.
 #: The ids still waiting are all kept, however many.
 REMEMBERED = 500
-#: What ends a report the brief had to cut: a command that shows the same time again.
-CUT = "\n(cut; all of it: {})\n"
+#: The id of the user's own section, which `delta` does not have.
+CHECKLIST = "checklist"
+#: What ends a report the brief had to cut: the commands that show the cut parts again.
+CUT = "\n(cut; {})\n"
 
 
 @dataclass(frozen=True)
@@ -140,11 +142,19 @@ def take_unread(repo: Path, agent: str) -> dict[str, Any]:
     return unread
 
 
-def _again(since: float | None) -> str:
-    """The command that shows what a cut report said: the log keeps it, the state may not."""
+def _again(cfg: Config, since: float | None) -> str:
+    """The commands that show what a cut report said: the log keeps the changes and the config
+    the checklist, while the kept state may be replaced by the next report."""
     if since is None:
-        return "ddflow status-report"
-    return f"ddflow delta --since {clock.iso_at(since, timespec='seconds')}"
+        return "all of it: ddflow status-report"
+    text = f"changes: ddflow delta --since {clock.iso_at(since, timespec='seconds')}"
+    names = [n.strip() for n in cfg.status_report.sections]
+    wanted = ",".join(n for n in names if n and n != CHECKLIST)
+    if wanted:
+        text += f" --sections {wanted}"
+    if cfg.status_report.checklist:
+        text += "; checklist: ddflow config --filter status_report.checklist"
+    return text
 
 
 def brief_block(
@@ -165,7 +175,7 @@ def brief_block(
         return ""
     text += "\n"
     if limit and len(text) > limit:
-        cut = CUT.format(_again(_number(unread.get("since"))))
+        cut = CUT.format(_again(cfg, _number(unread.get("since"))))
         head = text[: max(limit - len(cut), 0)].rsplit("\n", 1)[0]
         text = head + cut if head else text[:limit]
     return text

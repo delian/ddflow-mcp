@@ -43,7 +43,7 @@ from .delta_sections import SECTIONS
 VERB = "status-report"
 #: The log of the detached pass, beside its state.
 LOG = "status-report.log"
-CHECKLIST = "checklist"
+CHECKLIST = SS.CHECKLIST
 HEADING = "# status report"
 
 
@@ -268,7 +268,7 @@ def stage(env: ST.TickEnv, rep: ST.TickReport) -> None:
         out = periodic_report(env.repo, if_due=True, agent=env.log.agent_id, deliver=True)
         if out.exit == O.OK:
             rep.stages["status_report"] = f"sent ({out.data['due']}): {out.data['delivered']}"
-        elif out.exit == O.FAIL:
+        elif out.exit == O.FAIL or "sections" in out.data:  # not the quiet "not due"
             rep.notes.append(f"status report: {out.reason}")
     except ST.NONFATAL as exc:  # a tick never raises
         ST.SF.raise_if_fatal(exc)

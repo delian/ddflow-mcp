@@ -317,7 +317,7 @@ def test_the_report_in_a_brief_is_cut_to_its_room(repo):
     run_cli(repo, "schedule", "tick")
     block = SS.brief_block(repo, Config.load(repo), "lead")
     assert block.startswith("# status report") and len(block) < 260
-    assert "(cut; all of it: ddflow delta --since " in block
+    assert "(cut; changes: ddflow delta --since " in block
 
 
 def test_a_failed_detached_pass_exits_with_its_failure(repo, monkeypatch):
@@ -365,17 +365,35 @@ def test_an_idle_project_does_not_start_the_hour_by_being_called(repo, monkeypat
     assert started == [] and SS.load(repo)["armed_at"] == start + 2 * HOUR
 
 
-def test_the_cut_names_a_command_that_shows_what_was_cut(repo):
+def test_the_cut_names_the_commands_that_show_what_was_cut(repo):
     _seed(repo)
-    _set(repo, "status_report.brief_chars", "200")
+    _set(repo, "status_report.brief_chars", "300")
+    _set(repo, "status_report.sections", '["progress", "checklist", "lanes"]')
+    _set(repo, "status_report.checklist", '["is the GPU free?"]')
     _backdate(repo, 2 * HOUR)
     run_cli(repo, "schedule", "tick")
     since = clock.iso_at(SS.load(repo)["unread"]["since"], timespec="seconds")
     block = SS.brief_block(repo, Config.load(repo), "lead")
-    command = block.strip().splitlines()[-1].split("all of it: ")[1].rstrip(")")
-    assert command == f"ddflow delta --since {since}"
-    code, out, err = run_cli(repo, *command.split()[1:])
-    assert code == 0 and since in out and "Progress:" in out, (out, err)
+    assert len(block) <= 300
+    hint = block.strip().splitlines()[-1].removeprefix("(cut; ").removesuffix(")")
+    changes, checklist = (part.split(": ", 1)[1] for part in hint.split("; "))
+    assert changes == f"ddflow delta --since {since} --sections progress,lanes"
+    code, out, err = run_cli(repo, *changes.split()[1:])
+    assert code == 0 and since in out and out.index("Progress:") < out.index("Lanes"), (out, err)
+    code, out, err = run_cli(repo, *checklist.split()[1:])
+    assert code == 0 and "is the GPU free?" in out, (out, err)
+
+
+def test_an_explicit_tick_says_why_an_unreadable_report_was_not_sent(repo):
+    _seed(repo)
+    _backdate(repo, 2 * HOUR)
+    assert "status report:" not in run_cli(repo, "schedule", "tick", "--dry-run")[1]
+    _set(repo, "status_report.sections", '["nope"]')
+    _code, out, err = run_cli(repo, "schedule", "tick")
+    assert "status report: every requested section is unavailable" in out, (out, err)
+    assert "sent (" not in out
+    _set(repo, "status_report.enabled", "false")
+    assert "status report:" not in run_cli(repo, "schedule", "tick")[1]
 
 
 def test_a_sent_report_does_not_hold_back_the_next_urgent_one(repo):
