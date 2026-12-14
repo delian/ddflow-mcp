@@ -92,6 +92,12 @@ def _here(session: str, pid: int, start: str, *, kind: type[Instance] = Instance
     return kind(session, boot_id(), pid_namespace(), hostname(), pid, start)
 
 
+def probe() -> Instance:
+    """This very process, as the point other instances are judged from (`verdict`)."""
+    pid = P.current_pid()
+    return _here("", pid, proc_start(pid))
+
+
 def declared_parent(session: str) -> Instance | None:
     """Bind a declaration to its observable parent, or to the declaring process without one.
     PID 0/1 may be a container launcher or a reaper: using this declaring process keeps the

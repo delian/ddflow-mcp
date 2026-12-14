@@ -39,6 +39,7 @@ from ..services import leases as L
 from ..services import mergequeue as MQ
 from ..services import recovery_guards as _guards
 from ..services import treefence as TF
+from ..services.lanes import owner as OW
 from ..services.lanes.chain_writes import prepare_terminal_ledger
 from ..services.leases.common import record_expiry_attempt as _record_expiry_attempt
 from ..services.leases.common import record_resume as _record_resume
@@ -356,6 +357,18 @@ def _fence_problem(repo: Path, log, a, cfg, *, st) -> str:
     )
 
 
+def _owner_moved(log, a) -> str:
+    """For an expiry allowed by a lane's owner record (the automatic pass): why it no longer
+    is, when the lane got another record since the plan (an adoption changes no lease)."""
+    want = a.evidence.get("owner_record")
+    if not want:
+        return ""
+    rec = OW.latest(view_events(log)).get(a.evidence.get("holder"))
+    if rec is not None and rec.event == want:
+        return ""
+    return "the lane's owner changed since the recovery scan"
+
+
 def _decision_state(log):
     """Preserve the verified mark while merging legacy/new attempt evidence."""
     mark = log.mark()
@@ -377,7 +390,7 @@ def _expire(repo: Path, log, a, cfg, agent: str = "", *, clock: Clock | None = N
     """Expire only the exact expired lease and unchanged tree named by the plan."""
     config = _config(repo, cfg)
     with log_view(), log.decide_then_append(lambda: _decision_state(log)) as snapshot:
-        if changed := _fence_problem(repo, log, a, config, st=snapshot):
+        if changed := _owner_moved(log, a) or _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
         if blocked := _attempt_stop(log, a.item, cfg, agent, state=snapshot, clock=clock):
             return {"item": a.item, "applied": False, **blocked}
