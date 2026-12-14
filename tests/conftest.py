@@ -181,6 +181,14 @@ def _no_ambient_harness_marker(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(var, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_controller_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[controllers].record`` (default on) registers the control session behind every call
+    that wrote, and the suite's calls run under the real harness session of whoever runs it: it
+    would add events to unrelated tests. tests/test_controller_wiring.py turns it back on."""
+    monkeypatch.setenv("DDFLOW_CONTROLLERS_RECORD", "off")
+
+
 CALLER_IDENTITY_VARS = (
     "DDFLOW_AGENT",
     "DDFLOW_SESSION_ID",

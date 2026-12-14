@@ -12,7 +12,8 @@ than duplicating `XA-spawn-lineage` and `AD-lane-chain-ledger`).
 `ddflow claim` writes one `lane.owned` event (`[lane_owner] record_on_claim`): the lane, the
 owning control session, its process instance (host, boot id, pid namespace, pid and process
 start time), the coding agent it is (`harness`, from the owner process's name or the harness's
-session variable, "" when neither says), the clone and an epoch. ddflow discovers the session through the harness descriptor. If the
+session variable, "" when neither says), the clone, the session's controller id
+(`controllers.md`) and an epoch. ddflow discovers the session through the harness descriptor. If the
 harness offers no session discovery, set `DDFLOW_COORDINATOR` in the environment before
 launching ddflow or its MCP server. ddflow uses that declared id and checks the launch parent's
 process start time. With no usable launch parent (PID 0/1, as in some container process

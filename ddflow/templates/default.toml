@@ -171,6 +171,13 @@ session_on_phrase = "continue on"
 check_quota = true
 quota_pause_at = 0.95
 
+[controllers]
+record = true
+heartbeat_s = 900
+lanes_kept = 16
+reason_chars = 300
+role = "control"
+
 [daemon]
 enabled = false
 restart_max = 3

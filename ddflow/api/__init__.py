@@ -55,6 +55,9 @@ from .arch_deps import archdeps
 from .briefing import agent_brief, brief_role
 from .cirun import ci_tool
 from .completion import completion_verdict
+from .controllers import controllers_view as lanes_controllers
+from .controllers import handoff as lanes_handoff
+from .controllers import retire as lanes_retire
 from .decisions import (
     decision_add,
     decision_applicable,
@@ -348,7 +351,10 @@ __all__ = [
     "lane_foreign_id",
     "lanes",
     "lanes_adopt",
+    "lanes_controllers",
+    "lanes_handoff",
     "lanes_owners",
+    "lanes_retire",
     "lanes_watch",
     "lesson_add",
     "lesson_search",

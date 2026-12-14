@@ -51,25 +51,26 @@ def moves_waves(ev) -> bool:
 
 
 @contextlib.contextmanager
-def _own_appends(root, who):
+def own_appends(root, who, counts=moves_waves, scope=_SCOPE):
     """Counts the events THIS process appends for the caller while the block runs.
 
     Counted by the append hook, not by shard size: a shard is keyed by agent name, so a
     second PROCESS using the same name grows it too, and that is not this command's write
-    (Bc5d4aafb98, rule r-read-verbs-read-only)."""
+    (Bc5d4aafb98, rule r-read-verbs-read-only). ``scope`` is the caller's own context
+    variable: two counters nest only when each has one."""
     seen = [0]
     token = object()
 
     def hook(wlog, ev, _start, _end):
-        if _SCOPE.get() is token and wlog.root == root and ev.agent == who and moves_waves(ev):
+        if scope.get() is token and wlog.root == root and ev.agent == who and counts(ev):
             seen[0] += 1
 
     APPEND_HOOKS.append(hook)
-    reset = _SCOPE.set(token)
+    reset = scope.set(token)
     try:
         yield seen
     finally:
-        _SCOPE.reset(reset)
+        scope.reset(reset)
         with contextlib.suppress(ValueError):
             APPEND_HOOKS.remove(hook)
 
@@ -89,7 +90,7 @@ def keep_stamped(repo: Path, cfg, log, agent: str = ""):
             and not PATHS.running_from_linked_worktree_against(repo)
         )
         # the identity derives lazily and may fail: resolved HERE, inside the guard
-        counter = _own_appends(log.root, log.agent_id) if on else None
+        counter = own_appends(log.root, log.agent_id) if on else None
     except Exception:  # stamping must never break the command it follows
         on, counter = False, None
     if not on:
