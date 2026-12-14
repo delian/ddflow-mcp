@@ -38,7 +38,7 @@ from ...services.wake import sinks as WAKE
 from .. import schedule_tick as TICK
 from .._base import _load
 from .delta import delta_report
-from .delta_sections import SECTIONS
+from .delta_sections import SECTIONS, DeltaContext
 
 VERB = "status-report"
 #: The log of the detached pass, beside its state.
@@ -93,10 +93,13 @@ def _checklist(items: list[str]) -> dict[str, Any]:
     }
 
 
-def _build(repo: Path, cfg: Config, since: float, agent: str) -> O.Outcome:
+def _build(repo: Path, cfg: Config, since: float, agent: str, waiting: list[str]) -> O.Outcome:
+    """The report; ``waiting`` gets the ids that wait for a person in the snapshot it was built
+    from, so one that arrives during the build is neither missed nor sent twice."""
     ids, built_ids = _template(cfg)
 
-    def arrange(sections: list[dict]) -> list[dict]:
+    def arrange(sections: list[dict], ctx: DeltaContext) -> list[dict]:
+        waiting[:] = SS.waiting_ids(ctx.st, cfg, ctx.now)
         by = {s["id"]: s for s in sections if s["id"] in built_ids}
         if CHECKLIST in ids:
             by[CHECKLIST] = _checklist(cfg.status_report.checklist)
@@ -115,12 +118,12 @@ def _build(repo: Path, cfg: Config, since: float, agent: str) -> O.Outcome:
 
 
 def _make(
-    repo: Path, cfg: Config, st: State, log: EventLog, now: float, seen: Snapshot, agent: str
+    repo: Path, cfg: Config, now: float, seen: Snapshot, agent: str, waiting: list[str]
 ) -> O.Outcome:
     """Build the report that is due or asked for."""
     starts = [t for t in (SS.base_time(seen.state), SS.unread_since(seen.state)) if t is not None]
     since = min(*starts, now) if starts else now - cfg.status_report.interval_s
-    out = _build(repo, cfg, since, agent)
+    out = _build(repo, cfg, since, agent, waiting)
     if out.exit == O.FAIL:
         return out
     data = {k: out.data[k] for k in ("since", "now", "sections", "needs_person", "text")}
@@ -147,7 +150,8 @@ def periodic_report(
                 SS.save(repo, {**seen.state, "armed_at": now})
             why = "disabled" if not cfg.status_report.enabled else "not due"
             return O.nothing(VERB, why)
-        out = _make(repo, cfg, st, log, now, seen, agent)
+        waiting: list[str] = []
+        out = _make(repo, cfg, now, seen, agent, waiting)
         if out.exit == O.FAIL or not (if_due or deliver):
             return out
         # `start` looks for crashed work itself and keeps every [recover] rule
@@ -156,7 +160,7 @@ def periodic_report(
         )
         if out.exit != O.OK:  # the clock and the unread report wait for a readable one
             return out
-        state = SS.sent(seen.state, now, seen.waiting)
+        state = SS.sent(seen.state, now, waiting)
         state.pop("unread", None)  # this one covers it
         if deliver:
             sink = _wake(repo, cfg, log, out.data["text"])

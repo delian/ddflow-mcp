@@ -396,6 +396,22 @@ def test_an_explicit_tick_says_why_an_unreadable_report_was_not_sent(repo):
     assert "status report:" not in run_cli(repo, "schedule", "tick")[1]
 
 
+def test_a_wait_that_arrives_while_the_report_is_built_is_not_sent_twice(repo, monkeypatch):
+    _seed(repo)
+    _backdate(repo, 2 * HOUR)
+    real = SR.delta_report
+
+    def asked_meanwhile(*args, **kwargs):
+        _ask(repo)
+        monkeypatch.setattr(SR, "delta_report", real)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(SR, "delta_report", asked_meanwhile)
+    first = SR.periodic_report(repo, if_due=True, deliver=True)
+    assert "approvals" in first.data["needs_person"]
+    assert SR.periodic_report(repo, if_due=True, deliver=True).exit == O.NOTHING
+
+
 def test_a_sent_report_does_not_hold_back_the_next_urgent_one(repo):
     _seed(repo)
     state = {"tried_at": CLOCK.wall()}

@@ -146,7 +146,7 @@ def delta_report(
     sections: str = "",
     full: bool = False,
     agent: str = "",
-    arrange: Callable[[list[dict]], list[dict]] | None = None,
+    arrange: Callable[[list[dict], DeltaContext], list[dict]] | None = None,
     heading: str = "#",
 ) -> O.Outcome:
     """What changed since ``since`` (default ``[delta].since``), section by section.
@@ -175,7 +175,7 @@ def delta_report(
     )
     built = [_section(ident, ctx) for ident in dict.fromkeys(wanted or SECTIONS)]
     if arrange:
-        built = arrange(built)
+        built = arrange(built, ctx)
     stamp = clock.iso_at(start, timespec="seconds")
     lift = "--full" if cfg.output.allow_full else "[delta].rows"
     text = _render_delta(stamp, built, None if full else cfg.delta.rows, lift, heading)
