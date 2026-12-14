@@ -142,6 +142,7 @@ def test_a_long_matching_failure_still_allows_the_actual_repair(repo):
     out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
 
     assert out.exit == OK, out.reason
+    assert out.data["regression_verified"] == "verified", out.data
 
 
 def test_suppressed_assertion_text_does_not_disable_attribution(repo):
