@@ -30,7 +30,6 @@ The invariants, each pinned by `tests/test_ask_engine.py`:
 
 from __future__ import annotations
 
-import contextvars
 import hmac
 import secrets
 from collections.abc import Callable
@@ -51,6 +50,7 @@ from ...core.handlers.asks import (
     same_command_request,
     status,
 )
+from .. import controllers as CT
 from ..actors import Actor, require
 from ..approval import Verdict, token_hash
 from ..logview import transaction_state, view_state
@@ -102,12 +102,6 @@ def digest_of(content: str | bytes) -> str:
 def _state(log):
     """The log's state now; inside `transaction_state` only what was appended is read."""
     return view_state(log)
-
-
-#: Set around a command by the layer that keeps the controller registry: records the caller.
-ANNOUNCE: contextvars.ContextVar[Callable[[], object] | None] = contextvars.ContextVar(
-    "ddflow_ask_announce", default=None
-)
 
 
 def _check_request(kind, subject, text, digest, content, bot_answerable, actor) -> str:
@@ -187,7 +181,7 @@ def request(  # noqa: PLR0913 -- one keyword per facet of an ask; all keyword-on
         data["canon"] = canon
     if command is not None:
         data.update(_command_fields(command, kind))
-    if announce := ANNOUNCE.get():  # who asks is on record before the ask is
+    if announce := CT.ANNOUNCE.get():  # who asks is on record before the ask is
         announce()
     log.append("ask.requested", ask_id, data)
     return Requested(ask_id, code)

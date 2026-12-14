@@ -15,7 +15,8 @@ can be asked of it later.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import contextvars
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -42,6 +43,12 @@ HANDED_OFF = "controller.handed_off"
 class RegistryError(ValueError):
     """A request the registry cannot honour; the message says why."""
 
+
+#: Set around a command (`api/controllers.beating`): records the caller's controller now. What
+#: appends something a watcher attributes by controller calls it first.
+ANNOUNCE: contextvars.ContextVar[Callable[[], object] | None] = contextvars.ContextVar(
+    "ddflow_controller_announce", default=None
+)
 
 #: The role of a person's own agent session, which answers its own approvals.
 USER = "user"
