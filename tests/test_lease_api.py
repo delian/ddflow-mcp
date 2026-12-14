@@ -50,6 +50,12 @@ def test_grace_extends_a_lapsed_lease_but_never_a_recorded_expiry():
     assert not recorded.live(1050.0, GRACE), "a recorded expiry ends the lease at once"
 
 
+@pytest.mark.parametrize(("name", "kw", "now", "clock_expired", "live0"), TABLE)
+def test_expiry_is_owed_only_for_a_lapse_not_on_record(name, kw, now, clock_expired, live0):
+    lease = Lease(holder="a", acquired_at=1000.0, renewed_at=1000.0, **{"ttl_s": 100, **kw})
+    assert lease.expiry_owed(now) is (clock_expired and not lease.expired_at), name
+
+
 def _claimed(repo):
     run_cli(repo, "init")
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "a.py")
