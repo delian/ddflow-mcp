@@ -514,6 +514,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         search=search,
         record=record_item,
         file_bug=lambda plan: suite_run.file_bug(plan, agent),
+        absorb=lambda failing, suspects: suite_run.absorb(failing, suspects, agent),
         bug_cap=cfg.ci.full_suite_bug_max,
         force=run,
     )
@@ -531,6 +532,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         "covered": list(result.covered),
         "items": dict(result.verdict.items) if result.verdict else {},
         "bugs": [b.title for b in result.bugs],
+        "sighted": suite_run.sighted,
         "output_log": suite_run.log,
         **info,
     }
