@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import run_cli
@@ -19,6 +20,8 @@ from helpers import git as _git
 from test_ci_gate import _project
 
 from ddflow.api import cirun as A
+from ddflow.infra import worktree as W
+from ddflow.services.tree_owner import foreign_tree_owner
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -137,3 +140,31 @@ def test_a_tree_left_behind_the_branch_is_not_a_pass(repo, monkeypatch, leave, c
     proc = _ddflow(tree, "second", *command)
     assert proc.returncode != 0, (proc.stdout, proc.stderr)
     assert _gate(repo).get("outcome") != "passed", _gate(repo)
+
+
+def test_a_conflict_with_the_base_stays_a_failure(repo, monkeypatch):
+    """A merge that never reached a tree has no tested commit: its own verdict stands."""
+    _setup(repo, monkeypatch, "[worktree]\nauto_sync = false\n")  # let ci meet it
+    assert _ddflow(repo, "second", "claim", "T1").returncode == 0
+    tree = Path(json.loads(_ddflow(repo, "second", "show", "T1").stdout)["worktree"])
+    tree = tree if tree.is_absolute() else repo / tree
+    _commit(tree, {"w.txt": "branch\n"}, "T1 work")
+    _commit(repo, {"w.txt": "main\n"}, "main edit")
+    proc = _ddflow(repo, "second", "gate", "run", "T1", "ci")
+    assert proc.returncode == 1, (proc.stdout, proc.stderr)
+    assert _gate(repo)["outcome"] == "failed", _gate(repo)
+
+
+@pytest.mark.parametrize(("last", "owner"), [("lease", ""), ("adoption", "b")])
+def test_the_last_binding_of_a_tree_says_whose_it_is(repo, last, owner):
+    """A claim's binding counts until another identity adopts the tree after it."""
+    tree = repo.parent / "bound-tree"
+    _git(repo, "worktree", "add", "-q", "-b", "bound", str(tree))
+    stored = W.store_path(repo, tree.resolve())
+    events = [
+        SimpleNamespace(kind="worktree.adopted", agent="b", data={"path": stored}),
+        SimpleNamespace(kind="lease.acquired", agent="a", data={"worktree": stored}),
+    ]
+    if last == "adoption":
+        events.reverse()
+    assert foreign_tree_owner(repo, tree, "a", events) == owner

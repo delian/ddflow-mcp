@@ -161,9 +161,11 @@ def _branch_tip(repo: Path, st, item: str) -> str:
 
 def _hold_to_the_branch(repo: Path, tip: str, res: CI.Result) -> None:
     """A verdict about a commit without the item's branch head is unavailable
-    (Bci-tested-base). A run that reached no tree (a conflict) keeps its own verdict."""
+    (Bci-tested-base)."""
+    if res.status not in ("passed", "failed"):
+        return
     tested = res.run.get("tested_sha", "")
-    if (res.ok or (res.status == "failed" and tested)) and (why := untested(repo, tip, tested)):
+    if why := untested(repo, tip, tested, failed=res.status == "failed"):
         res.status, res.reason = "unavailable", why
 
 

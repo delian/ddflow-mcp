@@ -12,10 +12,15 @@ from pathlib import Path
 from ...adapters import git as G
 
 
-def untested(repo: Path, head: str, tested: str) -> str:
+def untested(repo: Path, head: str, tested: str, *, failed: bool = False) -> str:
     """Why a run of ``tested`` says nothing about ``head``; "" when ``tested`` holds it (or
-    there is no head to hold). A commit git cannot compare is not shown to hold it."""
-    if not head or (tested and G.run(repo, "merge-base", "--is-ancestor", head, tested).ok):
+    there is no head to hold). A commit git cannot compare is not shown to hold it. A
+    ``failed`` run that reached no tree (a conflict) keeps its own verdict."""
+    if (
+        not head
+        or (failed and not tested)
+        or (tested and G.run(repo, "merge-base", "--is-ancestor", head, tested).ok)
+    ):
         return ""
     what = tested[:12] or "an unknown commit"
     return (

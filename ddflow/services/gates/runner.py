@@ -464,8 +464,10 @@ def _run_command_gate_uncached(
     # A verdict about a commit without this tree's HEAD (Bci-tested-base) is not one: never
     # a pass, and never cached.
     run = ev.get("ci_run")
-    if run and outcome != "unavailable" and (why := untested(cwd, head, run.get("tested_sha", ""))):
-        outcome, ev["reason"] = "unavailable", why
+    if run and outcome != "unavailable":
+        tested = run.get("tested_sha", "")
+        if why := untested(cwd, head, tested, failed=outcome == "failed"):
+            outcome, ev["reason"] = "unavailable", why
     _keep_cut_failing_ids(gdef, cwd, out, ev)
     if rc_key:
         ev["cache_key"] = rc_key[:16]  # which code, command and environment this result is about
