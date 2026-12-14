@@ -24,13 +24,19 @@ def _unseen(repo: Path, cfg, agent: str) -> list[IB.Message]:
     return [m for m in pending if m.reason == W.REASON]
 
 
+def _entry_of(repo: Path, agent: str) -> REG.Entry | None:
+    """The supervised lane that writes as ``agent``: its own name, or the holder it records."""
+    e = REG.read(repo, agent)
+    if e is not None and e.holder in ("", agent):
+        return e
+    return next((x for x in REG.entries(repo) if x.holder == agent), None)
+
+
 def _waiting_lane(repo: Path, st, log, agent: str) -> REG.Entry | None:
     """``agent``'s registry entry when it is a lane that ended its run with its item still open:
     one that was stopped, crashed, ran out of quota or finished is not waiting on anyone."""
-    e = REG.read(repo, agent)
-    if e is None or e.holder not in ("", agent) or e.state not in (REG.ENDED, REG.FAILED):
-        return None
-    if REG.live(e, CLOCK.wall()):
+    e = _entry_of(repo, agent)
+    if e is None or e.state not in (REG.ENDED, REG.FAILED) or REG.live(e, CLOCK.wall()):
         return None
     ended = EN.ended_by_lane(log.read_all()).get(e.lane, ("", {}))[1]
     item = st.items.get(e.item)
@@ -58,9 +64,9 @@ def _resume(repo: Path, cfg, e: REG.Entry, messages: list[IB.Message]) -> str:
     return f"lane {e.lane} ended waiting and was not resumed ({why}); once that is fixed: {again}"
 
 
-def ring(repo: Path, *, lane: str = "", agent: str = "") -> list[str]:
+def ring(repo: Path, *, asker: str = "", agent: str = "") -> list[str]:
     """Send every owed message, then resume the ended lanes that have not seen theirs (only
-    ``lane`` when named). Returns one line per resume tried. Never raises for a full disk or an
+    ``asker``'s when named). Returns one line per resume tried. Never raises for a full disk or an
     unreadable inbox: the caller's answer is already in the log."""
     repo = Path(repo)
     try:
@@ -68,11 +74,11 @@ def ring(repo: Path, *, lane: str = "", agent: str = "") -> list[str]:
         W.notify(repo, cfg, st)
         if not (cfg.wake.approval and cfg.wake.resume_ended):
             return []
-        askers = [lane] if lane else sorted({n.agent for n in W.owed(st, cfg)})
+        askers = [asker] if asker else sorted({n.agent for n in W.owed(st, cfg)})
         lines = []
-        for asker in askers:
-            messages = _unseen(repo, cfg, asker)
-            entry = _waiting_lane(repo, st, log, asker) if messages else None
+        for who in askers:
+            messages = _unseen(repo, cfg, who)
+            entry = _waiting_lane(repo, st, log, who) if messages else None
             if entry is not None:
                 lines.append(_resume(repo, cfg, entry, messages))
         return lines
@@ -83,6 +89,7 @@ def ring(repo: Path, *, lane: str = "", agent: str = "") -> list[str]:
 def after_end(repo: Path, e: REG.Entry) -> bool:
     """The supervisor's call once lane ``e`` ended: whether it was resumed for an ask answered
     while it ran and that it never saw."""
-    ring(repo, lane=e.lane, agent=e.holder or e.lane)
+    who = e.holder or e.lane
+    ring(repo, asker=who, agent=who)
     now = REG.read(repo, e.lane)
     return now is not None and now.resumes > e.resumes

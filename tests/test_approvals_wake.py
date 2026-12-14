@@ -5,6 +5,7 @@ Temporary repositories and fake lanes (an agent name is a lane); no agent, no ne
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -196,3 +197,42 @@ def test_a_full_inbox_is_tried_again(proj):
     assert _ring(proj) == []
     IB.take(proj, "lane-a")
     assert [n.outcome for n in _ring(proj)] == ["denied"]
+
+
+def test_a_waiting_loop_tells_every_ask_as_it_runs_out(proj, monkeypatch):
+    """Two asks that expire apart: the watch must not stop looking after the first."""
+    from ddflow.services.approvals import wake as W
+
+    _file(proj)
+    now = [CLOCK.wall()]
+    monkeypatch.setattr(CLOCK, "wall", lambda: now[0])
+    E.request(
+        EventLog(proj, "lane-a"),
+        Config(),
+        subject="T1",
+        digest="e" * 64,
+        ttl_s=2 * Config().agent.ask_ttl_s,
+    )
+    watch = W.ExpiryWatch(proj, _state(proj), "lane-a", lambda: (Config(), _state(proj)))
+    now[0] += Config().agent.ask_ttl_s + 1
+    watch.tick()
+    assert len(_inbox(proj)) == 1
+    now[0] += Config().agent.ask_ttl_s
+    watch.tick()
+    assert len(_inbox(proj)) == 2
+
+
+def test_a_send_that_died_half_way_is_sent_again(proj):
+    from ddflow.services.approvals import wake as W
+
+    filed = _file(proj)
+    E.answer(
+        EventLog(proj, "boss"), Config(), filed.id, "denied", actor=_person(), digest=filed.digest
+    )
+    marker = proj / W.MARKERS / f"{filed.id}-denied"
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    assert _ring(proj) == [], "another caller may be sending it right now"
+    os.utime(marker, (0, 0))
+    assert [n.outcome for n in _ring(proj)] == ["denied"]
+    assert _ring(proj) == []

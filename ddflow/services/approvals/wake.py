@@ -6,7 +6,11 @@ running out are all the same thing here, also when no command of the asker's was
 message itself is a lane inbox message (reason ``approval``), which the asker reads at its next
 `wait`, `watch`, `heartbeat` or `brief`. It names the request and what to do next, never an
 answer's text. One marker file per ask and outcome, under the gitignored ``.ddflow/local``, keeps
-it to one message; a refused send drops the marker again, so it is retried."""
+it to one message; a refused send drops the marker again, so it is retried.
+
+Ports and adapters: no new port. Time is read through `adapters.clock`; the files are this
+service's own local store beside the inbox, under the project's `.ddflow/local`. This module
+derives and sends (services); `api/ask_wake` adds the resume (api)."""
 
 from __future__ import annotations
 
@@ -29,12 +33,15 @@ from ...core.handlers.asks import (
     status,
 )
 from ...core.slug import safe_filename
+from ...infra.tomlcfg import atomic_write
 from .. import inbox as IB
 from .question import record_of
 
 REASON = "approval"
 MARKERS = Path(".ddflow") / "local" / "asknotify"
 REVOKED = "revoked"
+#: A marker still empty after this many seconds is a send that died half way, not one under way.
+_STALE_CLAIM_S = 60.0
 
 
 @dataclass(frozen=True)
@@ -135,10 +142,15 @@ def owed(st, cfg, *, agent: str = "", now: float | None = None) -> list[Notice]:
 
 
 def _claim_marker(repo: Path, note: Notice) -> Path | None:
-    """The marker of this message, made now; None when it exists (the message was sent)."""
+    """This caller's claim to send the message: an empty marker, made exclusively. None when it
+    was sent (the marker says so) or another caller is sending it now."""
     path = Path(repo) / MARKERS / safe_filename(f"{note.ask}-{note.outcome}", repl="_", max=120)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
+        with contextlib.suppress(FileNotFoundError):
+            found = path.stat()
+            if not found.st_size and CLOCK.wall() - found.st_mtime > _STALE_CLAIM_S:
+                path.unlink()
         path.open("x").close()
     except OSError:  # it exists, or nothing can be written: an inbox would not take it either
         return None
@@ -163,32 +175,40 @@ def notify(repo: Path, cfg, st, *, agent: str = "", now: float | None = None) ->
             max_pending=cfg.lease.inbox_max_pending,
             ttl_s=cfg.lease.inbox_ttl_s,
         )
-        if msg is None:
-            with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError):
+            if msg is None:
                 marker.unlink()
-        else:
+            else:
+                atomic_write(marker, "sent")
+        if msg is not None:
             sent.append(note)
     return sent
 
 
+def _next_due(st, agent: str) -> float:
+    """When ``agent``'s earliest still-pending ask runs out (inf: it has none)."""
+    now = CLOCK.wall()
+    return min(
+        (
+            clock.epoch(r["expires_at"], default=0.0)
+            for r in asks_of(st).values()
+            if r["requested_by"] == agent and status(r, now) == PENDING
+        ),
+        default=float("inf"),
+    )
+
+
 class ExpiryWatch:
     """For a waiting loop: an ask that runs out appends no event, so the loop asks here. The
-    state is read again only once the asker's earliest pending ask is due, once."""
+    state is read again only when the asker's next pending ask is due."""
 
     def __init__(self, repo: Path, st, agent: str, load) -> None:
         self._repo, self._agent, self._load = repo, agent, load
-        self._due = min(
-            (
-                clock.epoch(r["expires_at"], default=0.0)
-                for r in asks_of(st).values()
-                if r["requested_by"] == agent and status(r, CLOCK.wall()) == PENDING
-            ),
-            default=float("inf"),
-        )
+        self._due = _next_due(st, agent)
 
     def tick(self) -> None:
         if CLOCK.wall() < self._due:
             return
-        self._due = float("inf")
         cfg, st = self._load()
         notify(self._repo, cfg, st, agent=self._agent)
+        self._due = _next_due(st, self._agent)

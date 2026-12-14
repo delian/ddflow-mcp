@@ -122,8 +122,9 @@ def test_a_lane_somebody_stopped_is_not_resumed(proj, tmp_path, monkeypatch):
         },
     )
     filed = _file(proj, lane)
-    assert AA.approvals_approve(proj, filed.id, digest=filed.digest[:12]).exit == 0
-    assert len(_starts(tmp_path)) == 1
+    out = AA.approvals_approve(proj, filed.id, digest=filed.digest[:12])
+    assert out.exit == 0 and "resume" not in out.data["text"], out.data
+    assert REG.read(proj, lane).resumes == 0 and len(_starts(tmp_path)) == 1
 
 
 #: Run by the fake agent's FIRST start, before it replays: it files an ask and the operator's
