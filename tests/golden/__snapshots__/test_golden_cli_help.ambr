@@ -1114,6 +1114,18 @@
   
   '''
 # ---
+# name: test_help[ddflow delta]
+  '''
+  usage: ddflow delta [-h] [--since SINCE] [--sections SECTIONS] [--full]
+  
+  options:
+    -h, --help           show this help message and exit
+    --since SINCE        a duration back (90m, 24h) or a date or time; default [delta].since
+    --sections SECTIONS  only these sections, comma separated, in this order
+    --full               print every detail line, not [delta].rows per section
+  
+  '''
+# ---
 # name: test_help[ddflow deps]
   '''
   usage: ddflow deps [-h] [--item ITEM] [--phase PHASE] [--state STATE] [--tag TAG] [--depth DEPTH] [--up] [--down] [--critical] [--mermaid] [--no-bugs] [--wave WAVE] [--max-rows MAX_ROWS]
@@ -4937,13 +4949,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,scan,pair,tokens,spawn,stacks,submodules,sync,tree,deps,verify-filed,watch,waves,work} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,scan,pair,tokens,spawn,stacks,submodules,sync,tree,deps,verify-filed,watch,waves,work} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,scan,pair,tokens,spawn,stacks,submodules,sync,tree,deps,verify-filed,watch,waves,work}
+    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,scan,pair,tokens,spawn,stacks,submodules,sync,tree,deps,verify-filed,watch,waves,work}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -5073,6 +5085,8 @@
                           binding first
       checkpoint          commit the event shards alone, mid-task, so a clone or pull sees the log
       constellation       the manifest of sibling projects: list, add, edit, remove, history, sync
+      delta               what changed since a time: approvals, main, lanes, recovery, jobs,
+                          progress, new bugs, cost
       dispatch            the dispatcher's plan: what to start now, in order, on which lane (advise
                           only)
       suggest             send a bounded change to the lease holder of an item, as a suggestion
@@ -5197,6 +5211,7 @@
     'ddflow decision search',
     'ddflow decision show',
     'ddflow decision supersede',
+    'ddflow delta',
     'ddflow deps',
     'ddflow digest',
     'ddflow dispatch',

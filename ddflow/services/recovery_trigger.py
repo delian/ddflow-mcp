@@ -84,8 +84,7 @@ def _lapsed(st: State, cfg: Config, now: float) -> list[Item]:
         if it.lease is not None
         and not it.removed
         and not it.terminal
-        and not it.lease.expired_at
-        and not it.lease.live(now, cfg.lease.grace_s)
+        and it.lease.expiry_owed(now, cfg.lease.grace_s)
     ]
 
 

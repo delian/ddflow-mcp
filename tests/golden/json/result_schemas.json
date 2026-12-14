@@ -3090,6 +3090,39 @@
   },
   "array_schema": null
  },
+ "ddflow_delta": {
+  "command": "delta",
+  "schema": "delta@1",
+  "shape": "object",
+  "payload": [
+   "since",
+   "now",
+   "sections",
+   "needs_person",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "delta@1"
+    },
+    "since": {},
+    "now": {},
+    "sections": {},
+    "needs_person": {},
+    "text": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_dispatch": {
   "command": "dispatch",
   "schema": "dispatch@1",
