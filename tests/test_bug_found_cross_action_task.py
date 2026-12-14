@@ -11,8 +11,8 @@ from ddflow.surfaces.mcp import Server
 from ddflow.surfaces.tools import family_schema
 
 
-def test_bug_found_refuses_file_tasks_task_argument_and_writes_nothing(repo):
-    """A task binding belongs to file-tasks (or found's item), never to an ignored argument."""
+def test_bug_found_warns_when_file_tasks_task_argument_is_ignored(repo):
+    """The member still runs, and the reply names the argument its action never read."""
     run_cli(repo, "init")
 
     reply = Server(repo).handle(
@@ -34,11 +34,11 @@ def test_bug_found_refuses_file_tasks_task_argument_and_writes_nothing(repo):
 
     result = reply["result"]
     text = "\n".join(block["text"] for block in result["content"])
-    assert result.get("isError"), text
-    assert "unknown argument(s): task" in text, text
+    assert not result.get("isError"), text
+    assert "`task`" in text and "not read" in text and "file_tasks" in text, text
     state = fold(EventLog(repo, "reader").read_all(), strict=False)
-    assert "B-cross-action-task" not in state.bugs
-    assert "fix-B-cross-action-task" not in state.items
+    assert state.bugs["B-cross-action-task"].fix_task == "fix-B-cross-action-task"
+    assert "fix-B-cross-action-task" in state.items
 
 
 @pytest.mark.parametrize(
@@ -54,10 +54,10 @@ def test_bug_found_refuses_file_tasks_task_argument_and_writes_nothing(repo):
         ("ddflow_memory", {"action": "similar", "text": "x", "sources": "rules"}, "sources"),
     ],
 )
-def test_family_route_refuses_an_argument_only_another_action_reads(family, args, dropped):
-    """The union advertises names; only the selected action's declaration makes them readable."""
-    refusal = family_schema.route(family, args)
+def test_family_route_warns_about_an_argument_only_another_action_reads(family, args, dropped):
+    """Compatibility keeps the route; its warning says what the selected action did not read."""
+    routed = family_schema.route(family, args)
 
-    assert isinstance(refusal, str), refusal
-    assert refusal.startswith(f"{family} action={args['action']}")
-    assert f"unknown argument(s): {dropped}" in refusal, refusal
+    assert not isinstance(routed, str), routed
+    assert f"`{dropped}`" in routed.warning, routed.warning
+    assert "not read" in routed.warning, routed.warning
