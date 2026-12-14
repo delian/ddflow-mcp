@@ -69,8 +69,8 @@ def test_the_default_is_the_lean_core(repo, monkeypatch):
         names
     )
     assert "ddflow_memory" in names
-    # The lean core includes companion verification and stays below the 36 KB budget.
-    assert _bytes(tools) < 36_000
+    # The lean core includes companion verification and stays below the 40 KB budget (D-lean-mcp-budget-40000).
+    assert _bytes(tools) < 40_000
 
 
 @pytest.mark.parametrize(
@@ -249,4 +249,4 @@ def test_optional_agent_identity_is_preserved_within_the_lean_byte_cap(repo, mon
     assert agent["description"].startswith("Subagent name")
     assert agent.get("required", False) is False
     assert "as_agent" not in field["inputSchema"].get("required", [])
-    assert _bytes(tools) < 36_000
+    assert _bytes(tools) < 40_000

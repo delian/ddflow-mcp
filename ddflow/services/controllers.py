@@ -253,9 +253,12 @@ def _news(c: Controller, b: Binding, lanes_kept: int) -> bool:
     return fresh or any(now and now != was for now, was in seen)
 
 
-def _write(log: Any, b: Binding, via: str, due: float | None, lanes_kept: int) -> Controller:
-    """Register ``b``, or beat for it when it has news or its last sign of life is older than
-    ``due`` (None: only registration and news)."""
+def _write(
+    log: Any, b: Binding, via: str, fresh: tuple[float, float] | None, lanes_kept: int
+) -> Controller:
+    """Register ``b``, or beat for it when it has news or its last sign of life is outside the
+    ``fresh`` window (older, or ahead of a clock since stepped back; None: only registration
+    and news)."""
     cid = controller_id(b)
     with (
         log_view_of(log),
@@ -274,7 +277,7 @@ def _write(log: Any, b: Binding, via: str, due: float | None, lanes_kept: int) -
                 "role": PV.clean(b.role),
             }
             ev = log.append(STARTED, cid, data)
-        elif _news(cur, b, lanes_kept) or (due is not None and cur.seen_at <= due):
+        elif _news(cur, b, lanes_kept) or (fresh and not fresh[0] < cur.seen_at <= fresh[1]):
             ev = log.append(HEARTBEAT, cid, _facts(b, via))
         else:
             return cur
@@ -299,7 +302,8 @@ def beat(
 ) -> Controller:
     """A sign of life of ``b``: written at most once in ``every_s`` seconds, at once when its
     process or lane is new, and as a registration when the controller is not running."""
-    return _write(log, b, via, clock.wall() - every_s, lanes_kept)
+    now = clock.wall()
+    return _write(log, b, via, (now - every_s, now + every_s), lanes_kept)
 
 
 def _running(log: Any, cid: str, lanes_kept: int) -> Controller | None:
@@ -323,3 +327,35 @@ def end(
             return None
         data = {"reason": PV.clean(reason, cap=reason_chars)}
         return _step(cur, log.append(ENDED, cid, data), lanes_kept)
+
+
+def _successor(log: Any, cid: str, to: str, lanes_kept: int) -> Controller | None:
+    """``cid``'s record while it can still hand off to ``to``; None when ``cid`` is over."""
+    mine = _running(log, cid, lanes_kept)
+    if mine is None:  # a repeated hand-off is a no-op, whatever became of the successor
+        return None
+    nxt = registry(view_events(log), lanes_kept=lanes_kept).get(to)
+    if to == cid or nxt is None or nxt.state != "running":
+        raise RegistryError(f"no other running controller {PV.clean(to)!r} to hand off to")
+    return mine
+
+
+def hand_off(
+    log: Any,
+    cid: str,
+    to: str,
+    *,
+    reason: str = "",
+    reason_chars: int = REASON_CHARS,
+    lanes_kept: int = LANES_KEPT,
+) -> Controller | None:
+    """Record that ``cid`` passed its role to the running controller ``to``; None when ``cid``
+    was already over. A handed-off controller is never revived."""
+    with (
+        log_view_of(log),
+        log.decide_then_append(lambda: _successor(log, cid, to, lanes_kept)) as cur,
+    ):
+        if cur is None:
+            return None
+        data = {"to": to, "reason": PV.clean(reason, cap=reason_chars)}
+        return _step(cur, log.append(HANDED_OFF, cid, data), lanes_kept)

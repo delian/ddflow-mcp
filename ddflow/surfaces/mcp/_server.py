@@ -13,7 +13,7 @@ from typing import Any
 
 from ddflow.core import agentname as AN
 
-from ...api import tmp_scope
+from ...api import controllers, tmp_scope
 from ...api.harness import HR
 from ...config import Config
 from ...core import outcome as O
@@ -116,6 +116,11 @@ class Server(_Handlers):
         #: every subagent of one harness reports the same `clientInfo.name`, so using
         #: it as an id would reproduce the exact collapse above while looking specific.
         self.client_info: dict[str, Any] = {}
+        #: The connection this `Server` serves, and the client that opened it, when another
+        #: process holds them (an offload worker, a shim's worker): what binds the
+        #: controller. Empty means this process's own.
+        self.connection = ""
+        self.controller_client: dict[str, Any] = {}
         #: What it declared it can answer (`roots`, `elicitation`, `sampling`), same source.
         self.client_caps: dict[str, Any] = {}
         self._client_learned = False
@@ -209,7 +214,7 @@ class Server(_Handlers):
         return per_call or self.agent, per_call, args, bad
 
     def _invoke(self, spec, args, agent, per_call, params):
-        with _identity().via_mcp(), self._stamped(agent), self._tmp(agent):
+        with _identity().via_mcp(), self._stamped(agent), self._tmp(agent), self._beating(agent):
             result = self._invoke_marked(spec, args, agent, per_call, params)
             answered()  # what the scopes do on exit (wave stamping) must not hold the answer back
         if spec.get("lifecycle"):
@@ -223,6 +228,11 @@ class Server(_Handlers):
     def _stamped(self, agent):
         """Stamping `wave:N` by default (`[waves].auto_stamp`) after a call that wrote."""
         return _waves_auto().scope_for(self.repo, agent)
+
+    def _beating(self, agent):
+        """Registering the connection's controller (`[controllers]`) after a call that wrote."""
+        client = self.controller_client or self.client_info or {"name": "mcp"}
+        return controllers.scope_for(self.repo, agent, client, self.connection)
 
     def _invoke_marked(self, spec, args, agent, per_call, params):
         """Run a tool's typed `api`; the connection facts it needs are passed in."""
