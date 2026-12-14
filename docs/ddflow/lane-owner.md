@@ -11,7 +11,8 @@ than duplicating `XA-spawn-lineage` and `AD-lane-chain-ledger`).
 
 `ddflow claim` writes one `lane.owned` event (`[lane_owner] record_on_claim`): the lane, the
 owning control session, its process instance (host, boot id, pid namespace, pid and process
-start time) and an epoch. ddflow discovers the session through the harness descriptor. If the
+start time), the coding agent it is (`harness`, from the owner process's name or the harness's
+session variable, "" when neither says), the clone and an epoch. ddflow discovers the session through the harness descriptor. If the
 harness offers no session discovery, set `DDFLOW_COORDINATOR` in the environment before
 launching ddflow or its MCP server. ddflow uses that declared id and checks the launch parent's
 process start time. With no usable launch parent (PID 0/1, as in some container process
@@ -51,6 +52,18 @@ A lane whose owner is dead and which holds no unfinished lease is a finished lan
 not owner-event recording is enabled.
 `services.lanes.owner.orphans(...)` is the same list as a short Python read, the seam the
 session-start resume (`resume-lanes.md`) builds on.
+
+## Which dead lanes the automatic pass frees
+
+The background recovery pass (`[recover].trigger_max_actions`, started by a session start and
+`brief`) expires a lapsed lease on a clean tree only when the lane's latest owner record, no
+older than the claim, proves its process dead on this host and pid namespace and names its
+coding agent. With `[recover].owners = "own"` (the default) that agent and clone must be this
+one's; with `"any"` any agent's. Every other lapsed lease is only proposed: the pass lists it
+with the reason in `.ddflow/local/recovery-trigger.log`, and `ddflow recover --all --plan`
+shows it. A live peer, another host or pid namespace, an owner known only as a launch parent and
+a lane with no record or no agent on record are never taken. Explicit `ddflow recover --apply`
+is not narrowed by the knob.
 
 ## Take an orphan
 
