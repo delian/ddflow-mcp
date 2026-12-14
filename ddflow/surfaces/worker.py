@@ -58,6 +58,7 @@ def server_handler(repo: Path) -> Handler:
         if conn.get("protocol"):
             srv.protocol = conn["protocol"]
         srv.client_info = dict(conn.get("client_info") or {})
+        srv.connection = str(conn.get("connection") or "")  # outlives this worker
         srv.notify = notify
         lim = ifacesnap.limits(srv)
         announce = bool(lim.get("announce"))  # behind the shim a changed interface is announced

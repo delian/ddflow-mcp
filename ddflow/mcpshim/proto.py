@@ -2,7 +2,7 @@
 
 The worker is a child process of the shim (D-soft-upgrade-architecture); the shim owns the
 client's connection and forwards each MCP message as a `req` frame carrying the connection's
-state (protocol, client_info, agent, called_from), so the worker is stateless per request and
+state (protocol, client_info, connection, agent, called_from), so the worker is stateless per request and
 can be replaced under a live connection.
 
 Frames (every one has `t`, the kind):
