@@ -29,7 +29,6 @@ Transport is injectable (``runner``) so tests need neither a network nor an inst
 
 from __future__ import annotations
 
-import os
 import shlex
 import sys
 from collections.abc import Callable
@@ -46,6 +45,7 @@ from ..infra.log import running_version
 from . import install_info as II
 from . import upgrade_notice as UN
 from .approvals import relayed as RL
+from .hoststate import state_home
 
 #: Seconds the installer may take before it is stopped (a hung index must not hang a session).
 INSTALL_TIMEOUT_S = 600.0
@@ -102,8 +102,7 @@ def _state() -> LocalStore:
     """The previous version belongs to the INSTALL, not to a project: it lives in the user's
     state directory (``$XDG_STATE_HOME/ddflow``, default ``~/.local/state/ddflow``), so a global
     tool upgraded from any directory can be rolled back from any directory."""
-    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return LocalStore(Path(base) / "ddflow")
+    return LocalStore(state_home() / "ddflow")
 
 
 def previous_version() -> str:
