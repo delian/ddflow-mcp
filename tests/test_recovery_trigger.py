@@ -231,6 +231,20 @@ def test_no_lease_is_measured_or_changed(repo, monkeypatch):
     assert _ends(log) == ["J1"]
 
 
+def test_a_recorded_expiry_is_not_owed_again(repo):
+    """A lapsed claim is owed until its expiry is on record; after that it is settled, or
+    every later start would spawn a pass and record the expiry again."""
+    log = _init(repo)
+    assert LC.claim(repo, "T1", agent="gone").exit == 0
+    cfg = Config.load(repo)
+    later = time.time() + 10_000_000.0
+    assert RTR.pending(repo, fold(log.read_all(), strict=False), cfg, later)
+    log.append("lease.expired", "T1", {})
+    st = fold(log.read_all(), strict=False)
+    assert st.items["T1"].lease is not None
+    assert not RTR.pending(repo, st, cfg, later)
+
+
 def test_an_entry_a_live_integrator_holds_is_not_planned(repo):
     _init(repo)
     entry, _added = MQ.add(repo, "T1", agent="a", keep_history=5)

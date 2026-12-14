@@ -149,6 +149,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_delta": [
+  "ddflow_view action=delta",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_digest": [
   "ddflow_view action=digest",
   "0.2.8",

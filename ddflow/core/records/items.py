@@ -78,6 +78,11 @@ class Lease:
         """
         return not self.expired_at and not self.expired(now, grace_s)
 
+    def expiry_owed(self, now: float, grace_s: int = 0) -> bool:
+        """Lapsed by the clock with no expiry on record yet: recovery still has to record it.
+        Not the opposite of `live`, which a recorded expiry ends too."""
+        return not self.expired_at and not self.live(now, grace_s)
+
     def remaining_s(self, now: float) -> float:
         return (self.renewed_at + self.ttl_s) - now
 
