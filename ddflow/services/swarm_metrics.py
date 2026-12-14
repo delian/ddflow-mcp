@@ -79,21 +79,22 @@ def _review_s(facts: Facts, items: set[str]) -> float:
     )
 
 
-def _cost_usd(events: Sequence[Event], items: set[str]) -> tuple[float, int]:
-    """(sum of ``cost_usd`` recorded on events of ``items``, events that carried one)."""
+def recorded_cost(events: Sequence[Event]) -> tuple[float, int]:
+    """(sum of the ``cost_usd`` recorded on ``events``, how many carried one). 0 carried means
+    the cost is unknown, never that it was zero."""
     total, n = 0.0, 0
     for ev in events:
         d = ev.data if isinstance(ev.data, dict) else {}
         ev_d = d.get("evidence") if isinstance(d.get("evidence"), dict) else {}
         v = d.get("cost_usd", ev_d.get("cost_usd"))
-        if (
-            ev.subject in items
-            and isinstance(v, int | float)
-            and not isinstance(v, bool)
-            and v >= 0
-        ):
+        if isinstance(v, int | float) and not isinstance(v, bool) and v >= 0:
             total, n = total + float(v), n + 1
     return total, n
+
+
+def _cost_usd(events: Sequence[Event], items: set[str]) -> tuple[float, int]:
+    """`recorded_cost` of the events of ``items``."""
+    return recorded_cost([ev for ev in events if ev.subject in items])
 
 
 def _rework(ctx: Context, merged: list[Span], window_s: float) -> dict:

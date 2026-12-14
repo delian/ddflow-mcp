@@ -186,6 +186,12 @@ research_task_asks = false
 task_names_bug_related = true
 kinds = ["bug", "task", "phase", "lesson", "decision", "research", "memory", "rule"]
 
+[delta]
+since = "24h"
+sections = ""
+rows = 5
+data_rows = 10
+
 [digest]
 escalate_after = "1h, 24h"
 escalate_after_red_main = "6h"
