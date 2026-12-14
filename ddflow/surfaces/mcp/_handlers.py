@@ -73,6 +73,7 @@ class _Call:
     allow_older: Any
     retired: dict[str, str]
     used: Any
+    warning: str = ""
 
 
 class _Handlers:
@@ -233,7 +234,17 @@ class _Handlers:
             reply = self._call_api(
                 mid,
                 _Call(
-                    name, spec, args, agent, per_call, params, modern, allow_older, retired, used
+                    name,
+                    spec,
+                    args,
+                    agent,
+                    per_call,
+                    params,
+                    modern,
+                    allow_older,
+                    retired,
+                    used,
+                    routed.warning if routed else "",
                 ),
             )
             return _TASKS.job_reply(self, reply, agent) if task_mode == "job" else reply
@@ -415,6 +426,8 @@ class _Handlers:
         """Run a tool's typed `api` and shape its reply, footers last."""
         name, spec, args, agent = call.name, call.spec, call.args, call.agent
         if name in _codeskew.FRESH_WRITES and (fresh := self._fresh(call, wait_s)):
+            if call.warning:
+                fresh["content"].append({"type": "text", "text": call.warning})
             return _ok(mid, fresh)
         try:
             if call.allow_older is not None:
@@ -471,6 +484,8 @@ class _Handlers:
             out["content"].append({"type": "text", "text": tiered})
         if call.retired:
             out["content"].append({"type": "text", "text": deprecation_note(name, call.retired)})
+        if call.warning:
+            out["content"].append({"type": "text", "text": call.warning})
         for alias in self._notices.fresh(call.used):
             out["content"].append({"type": "text", "text": f"note: {alias.notice()}"})
         for note in (
