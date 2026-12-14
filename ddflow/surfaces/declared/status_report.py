@@ -25,10 +25,8 @@ COMMANDS: tuple[Command, ...] = (
         tier="all",
         help_group="Reading the queue",
         description=(
-            "The status report built from the [status_report] template (sections and your "
-            "checklist), covering the time since the last one; what waits on a person first. "
-            "With if_due (for a harness timer or scheduled task) exit 2 unless the interval "
-            "passed or something new waits."
+            "The [status_report] sections and checklist since the last report; waiting on a "
+            "person first. if_due: for a timer, exit 2 when not due."
         ),
         wire_shape=(["status-report"], {}),
         call=lambda repo, a, agent: _api().reporting.periodic_report(
@@ -40,7 +38,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "if_due",
                 type="boolean",
-                help="Only when due.",
+                help="",
                 cli_help="only when the interval passed or something new waits for a person",
             ),
         ),
