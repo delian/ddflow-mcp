@@ -16,6 +16,7 @@ from ...services import gates as G
 from ...services.logview import log_view
 from .._base import _load
 from .bug_fix_source import _branch_fix_sources, _fixing_item, _has_landing_pair
+from .bug_landed import _landing, _landing_for
 from .bug_lint import _close_lint_exempt, _is_node_id
 from .bugs import _unknown_bug
 from .dup_closure import open_duplicates
@@ -28,7 +29,6 @@ from .fix_task_drop import (  # noqa: F401 -- re-exported by the package
     _fix_task_snapshot,
 )
 from .regression import (
-    _half_node_id_why,
     _missing_tests,
     _named_tests,
     _owns_unlanded_fix,
@@ -82,8 +82,11 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
     `landed` (B256be593f0): a commit already on the base that holds the fix, for a fix task
     claimed AFTER its fix reached the base by some other commit -- it has no branch of its
     own and no landing, so the pre-fix source is otherwise unknowable. The test must FAIL on
-    the commit's first parent and PASS on the commit; the fix task, now pointless, is ended
-    naming the commit (unless somebody else holds it or another open bug needs it).
+    the commit's first parent and PASS on the commit. If the bug filing captured a failing
+    assertion, the parent must show that SAME assertion, not merely fail for some unrelated
+    reason (B-landed-check-wrong-commit). An explicit mutation keeps the established
+    flaky-test mutation proof instead. The fix task, now pointless, is ended naming the
+    commit (unless somebody else holds it or another open bug needs it).
 
     `fix_commit` names a repair on the reporting item's unmerged branch. Run the test
     on that commit's first parent and on the current branch head. This proves defects
@@ -218,7 +221,9 @@ def _verified_close(
     check that the regression test fails without the fix (B-bugfix-verified)."""
     if fix_commit:
         return _verified_branch_close(repo, cfg, st, item, tests, fix_commit)
-    landing, why = _landing_for(repo, cfg, landed, tests, verify_regression)
+    landing, why = _landing_for(
+        repo, cfg, st, item, landed, tests, verify_regression, mutation=mutation
+    )
     if why:
         return O.refused("bug.fixed", why, id=item), "", {}, landing
     verified, verify_ev = _verify_regression(
@@ -309,26 +314,6 @@ def _branch_proof_conflict(fix_commit, landed, lint_exempt, mutation, verify_reg
     return ""
 
 
-def _landing_for(
-    repo: Path, cfg, landed: str, tests: list[str], verify_regression: bool
-) -> tuple[tuple[str, str] | None, str]:
-    """`_landing` of ``--landed`` (none given: no landing, no refusal), plus the rule that
-    every named test must be a node id it can run on the two trees; ``(None, refusal)``."""
-    if not landed.strip():
-        return None, _half_node_id_why(tests) if verify_regression else ""
-    landing, why = _landing(repo, cfg, landed)
-    if why:
-        return None, f"--landed: {why}"
-    loose = [t for t in tests if not _is_node_id(t)]
-    if verify_regression and loose:
-        return None, (
-            "--landed checks each test on the commit's first parent and on the commit, which "
-            "needs pytest node ids (path/to/test_x.py::test_name) in --regression-test; "
-            f"{'; '.join(loose)} could not be checked and would close the bug unverified."
-        )
-    return landing, ""
-
-
 def _missing_fix_source(rec) -> dict[str, str]:
     """Why an open bug's pre-fix source does not exist, and how to give it one (Bb49d834e90).
 
@@ -416,22 +401,6 @@ def _lint_exempt_close(  # noqa: PLR0913 -- one keyword per close facet, all key
         landing=landing,
         record=partial(_record_fixed, chain_ledger=cfg.lanes.chain_ledger),
     )
-
-
-def _landing(repo: Path, cfg, ref: str) -> tuple[tuple[str, str] | None, str]:
-    """``((sha, its first parent), "")`` of a commit named by ``--landed``, else
-    ``(None, why it cannot be used)``: it must exist, be on the base (a commit on some side
-    branch has not landed anywhere), and have a parent to be the pre-fix source."""
-    sha = W.rev(repo, ref.strip())
-    if not sha:
-        return None, f"{ref.strip()!r} names no commit in this repository"
-    base = cfg.worktree.base_ref or W.default_branch(repo)
-    if not W.git(repo, "merge-base", "--is-ancestor", sha, base).ok:
-        return None, f"{sha[:12]} is not on {base!r}: a fix has landed only once it is there"
-    parent = W.rev(repo, f"{sha}^1")
-    if not parent:
-        return None, f"{sha[:12]} has no parent, so there is no source from before the fix"
-    return (sha, parent), ""
 
 
 def _capture_lesson(repo: Path, log, cfg, st, bug: str, title: str, rule: str) -> dict[str, Any]:
