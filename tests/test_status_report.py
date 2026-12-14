@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import importlib
 
+import pytest
 from conftest import run_cli
 from helpers import tool_json
 
 from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.config import Config
 from ddflow.core import clock
+from ddflow.core import outcome as O
 from ddflow.infra.log import EventLog
 from ddflow.services import status_report as SS
 from ddflow.surfaces.mcp import Server
@@ -262,18 +264,12 @@ def test_reading_the_report_writes_no_event(repo):
     assert len(EventLog(repo, "holder").read_all()) == before
 
 
-def test_a_waiting_item_without_a_sink_does_not_stop_the_hour_from_starting(repo, monkeypatch):
+def test_a_waiting_item_at_the_first_look_still_starts_the_hour(repo, monkeypatch):
     _seed(repo)
     _ask(repo)
-    started = []
-    monkeypatch.setattr(SR, "spawn", lambda repo, agent: started.append(agent) or True)
+    monkeypatch.setattr(SR, "spawn", lambda repo, agent: True)
     ST.lazy(repo, via="brief", agent="lead")
-    assert started == [] and SS.load(repo).get("armed_at")
-    state = SS.load(repo)
-    state["armed_at"] -= 2 * HOUR
-    SS.save(repo, state)
-    ST.lazy(repo, via="brief", agent="lead")
-    assert len(started) == 1
+    assert SS.load(repo).get("armed_at")
 
 
 def test_reading_on_demand_leaves_the_periodic_clock_and_the_unread_report(repo):
@@ -304,3 +300,58 @@ def test_the_report_in_a_brief_is_cut_to_its_room(repo):
     block = SS.brief_block(repo, Config.load(repo), "lead")
     assert block.startswith("# status report") and len(block) < 260
     assert "(cut: ddflow status-report)" in block
+
+
+def test_a_failed_detached_pass_exits_with_its_failure(repo, monkeypatch):
+    _seed(repo)
+    _backdate(repo, 2 * HOUR)
+    monkeypatch.setattr(SR, "_build", lambda *a: O.failed("delta", "boom"))
+    assert SR.main([str(repo), "lead"]) == O.FAIL
+
+
+def test_a_wait_without_a_sink_is_built_at_once_for_the_brief(repo, monkeypatch):
+    _seed(repo)
+    SR.periodic_report(repo, deliver=True)  # the clock runs, nothing waits yet
+    _ask(repo)
+    started = []
+    monkeypatch.setattr(SR, "spawn", lambda repo, agent: started.append(agent) or True)
+    ST.lazy(repo, via="brief", agent="lead")
+    assert len(started) == 1
+
+
+def test_a_sent_report_does_not_hold_back_the_next_urgent_one(repo):
+    _seed(repo)
+    state = {"tried_at": CLOCK.wall()}
+    assert "tried_at" not in SS.sent(state, CLOCK.wall(), ["Q1"])
+
+
+def test_many_waits_are_never_news_twice(repo):
+    many = [f"w{n}" for n in range(SS.REMEMBERED + 1)]
+    state = SS.sent({}, 1000.0, many)
+    assert _due(Config(), state, 1001.0, waiting=many).due == ""
+    gone = SS.sent(state, 1002.0, ["new"])
+    assert len(gone["waiting"]) <= SS.REMEMBERED + 1
+
+
+@pytest.mark.parametrize("limit", [1, 10, 200])
+def test_the_cut_never_exceeds_its_room(repo, limit):
+    _seed(repo)
+    SS.save(repo, {"unread": {"text": "# status report\n" + "x\n" * 500, "seen": []}})
+    assert len(SS.brief_block(repo, Config.load(repo), "lead", room=limit)) <= limit
+
+
+def test_an_unread_report_is_merged_into_the_next(repo):
+    _seed(repo)
+    _backdate(repo, 3 * HOUR)
+    first = SR.periodic_report(repo, deliver=True)
+    state = SS.load(repo)
+    state["last_at"] -= 2 * HOUR  # the next one is due, the first one still unread
+    SS.save(repo, state)
+    second = SR.periodic_report(repo, if_due=True, deliver=True)
+    assert second.data["since"] == first.data["since"]
+    assert "# status report" in SS.take_unread(repo, "lead")
+    state = SS.load(repo)
+    state["last_at"] -= 2 * HOUR
+    SS.save(repo, state)
+    third = SR.periodic_report(repo, if_due=True, deliver=True)
+    assert third.data["since"] != first.data["since"]  # somebody read it

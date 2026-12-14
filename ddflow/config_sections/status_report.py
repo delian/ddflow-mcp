@@ -54,6 +54,6 @@ class StatusReportConfig:
     )
     retry_s: int = knob(
         600,
-        doc="Seconds before an automatic call starts another detached report pass while the report it started is still due (default 600).",
+        doc="Least seconds between two attempts of an automatic call to start a report pass that has not reported yet, failed starts included (default 600).",
         check=int_at_least(0),
     )

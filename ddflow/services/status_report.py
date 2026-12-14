@@ -29,8 +29,11 @@ from .digest import queue as DQ
 
 STATE = "status-report.json"
 LOCK = "status-report.lock"
-#: How many ids of already reported waits are kept, so one that leaves and returns is not news.
+#: How many ids of waits that are over are kept, so one that leaves and returns is not news.
+#: The ids still waiting are all kept, however many.
 REMEMBERED = 500
+#: What ends a report the brief had to cut.
+CUT = "\n(cut: ddflow status-report)\n"
 
 
 @dataclass(frozen=True)
@@ -103,9 +106,20 @@ def locked(repo: Path) -> Iterator[bool]:
 
 
 def sent(state: dict[str, Any], now: float, waiting: list[str]) -> dict[str, Any]:
-    """``state`` after a report made at ``now`` that listed ``waiting``."""
-    known = list(dict.fromkeys([*(state.get("waiting") or ()), *waiting]))
-    return {**state, "last_at": now, "waiting": known[-REMEMBERED:]}
+    """``state`` after a report made at ``now`` that listed ``waiting``: the pending attempt
+    is settled, so the next urgent report is not held back by it."""
+    current = set(waiting)
+    over = [i for i in state.get("waiting") or () if i not in current]
+    kept = {k: v for k, v in state.items() if k != "tried_at"}
+    return {**kept, "last_at": now, "waiting": [*over[-REMEMBERED:], *waiting]}
+
+
+def unread_since(state: dict[str, Any]) -> float | None:
+    """When the report nobody has read yet starts, so the next one covers it too."""
+    unread = state.get("unread")
+    if not isinstance(unread, dict) or unread.get("seen"):
+        return None
+    return _number(unread.get("since"))
 
 
 def take_unread(repo: Path, agent: str) -> str:
@@ -138,6 +152,10 @@ def brief_block(
     except OSError:
         return ""  # a brief never fails on its extras
     limit = min((n for n in (knobs.brief_chars, room) if n > 0), default=0)
-    if text and limit and len(text) > limit:
-        text = text[:limit].rsplit("\n", 1)[0] + "\n(cut: ddflow status-report)\n"
-    return text + "\n" if text else ""
+    if not text:
+        return ""
+    text += "\n"
+    if limit and len(text) > limit:
+        head = text[: max(limit - len(CUT), 0)].rsplit("\n", 1)[0]
+        text = head + CUT if head else text[:limit]
+    return text

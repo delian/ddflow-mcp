@@ -5,6 +5,12 @@ own checklist, moves what waits on a person to the front, and covers the time si
 report, so missed ones merge (D-periodic-status-report). The schedule tick delivers it: inline
 for `ddflow schedule tick` (a harness timer, cron or systemd), detached from the automatic
 calls, through `[wake].sink` when one is set and else in the next brief.
+
+Ports and adapters: no new port. Reused: `adapters.clock` (due times), `services.jobs.launch`
+(the detached process), `services.wake.sinks` (the outward delivery, the operator's `[wake]`),
+`services.recovery_trigger` and, for the state file and its flock, `services.status_report`
+over `infra.fsio`. New: that service (when it is due), this use case, the declared
+`surfaces/declared/status_report.py` and the `[status_report]` knobs.
 """
 
 from __future__ import annotations
@@ -112,8 +118,8 @@ def _make(
     repo: Path, cfg: Config, st: State, log: EventLog, now: float, seen: Snapshot, agent: str
 ) -> O.Outcome:
     """Build the report that is due or asked for."""
-    base = SS.base_time(seen.state)
-    since = min(base, now) if base is not None else now - cfg.status_report.interval_s
+    starts = [t for t in (SS.base_time(seen.state), SS.unread_since(seen.state)) if t is not None]
+    since = min(*starts, now) if starts else now - cfg.status_report.interval_s
     out = _build(repo, cfg, since, agent)
     if out.exit == O.FAIL:
         return out
@@ -147,12 +153,13 @@ def periodic_report(
             cfg.status_report.recover and RTR.start(repo, st=st, cfg=cfg, agent=log.agent_id)
         )
         state = SS.sent(seen.state, now, seen.waiting)
-        state.pop("unread", None)
+        state.pop("unread", None)  # this one covers it
         if deliver:
             sink = _wake(repo, cfg, log, out.data["text"])
             out.data["delivered"] = sink or "kept for the next brief"
             if not sink:
-                state["unread"] = {"text": out.data["text"], "seen": []}
+                since = clock.parse_ts(out.data["since"]).timestamp()
+                state["unread"] = {"text": out.data["text"], "since": since, "seen": []}
         SS.save(repo, state)
     return out
 
@@ -186,13 +193,13 @@ def main(argv: list[str] | None = None) -> int:
     repo, agent = args
     out = periodic_report(Path(repo), if_due=True, agent=agent, deliver=True)
     sys.stdout.write(f"{out.exit} {out.data.get('delivered', out.reason)}\n")
-    return 0
+    return O.FAIL if out.exit == O.FAIL else 0
 
 
 def lazy(repo: Path, cfg: Config, st: State, log: EventLog) -> None:
     """The automatic call: start a detached pass when a report is due. Never builds it here (it
-    takes seconds) and never raises. A new wait sends early only where a sink can carry it: the
-    brief already shows what waits."""
+    takes seconds) and never raises. A new wait is sent before the interval, through the sink
+    or to a later brief."""
     try:
         if not cfg.status_report.enabled or is_measuring():
             return
@@ -202,11 +209,11 @@ def lazy(repo: Path, cfg: Config, st: State, log: EventLog) -> None:
             with SS.locked(repo) as held:
                 if held:
                     SS.save(repo, {**SS.load(repo), "armed_at": now})
-        early = cfg.status_report.urgent and bool(cfg.wake.sink)
+        early = cfg.status_report.urgent  # a new wait is sent before the interval
         if not early and (base is None or now - base < cfg.status_report.interval_s):
             return  # nothing more to measure: the digest behind a wait costs a fold's work
         seen = _look(repo, cfg, st, now)
-        if not seen.due.due or (seen.due.due == "waiting" and not cfg.wake.sink):
+        if not seen.due.due:
             return
         with SS.locked(repo) as held:
             if not held:
