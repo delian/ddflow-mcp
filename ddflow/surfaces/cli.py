@@ -32,6 +32,7 @@ from ..api import loops as _loops
 from ..api import progress as _progress
 from ..api import surf_setup as SS
 from ..api.cmdlog import cmdlog, repo_root
+from ..api.controllers import scope_of as controller_scope_of
 from ..api.guard_launch import guard_foreign_launch
 from ..api.refs import provide_upgrade_vocabulary
 from ..api.tmp_scope import scope_of as tmp_scope_of
@@ -324,8 +325,9 @@ def _run(args: argparse.Namespace) -> int:
                 "ddflow: nothing to override (no skew); --allow-older-version ignored",
                 file=sys.stderr,
             )
-    # Stamping `wave:N` by default (`[waves].auto_stamp`): after a command that wrote.
-    with tmp_scope_of(ctx), scope_of(ctx, getattr(args, "cmd", "")):
+    # Stamping `wave:N` (`[waves].auto_stamp`) and the controller registry (`[controllers]`),
+    # both only after a command that wrote.
+    with tmp_scope_of(ctx), scope_of(ctx, getattr(args, "cmd", "")), controller_scope_of(ctx):
         with tolerating_conflicts(parsed_path(args) in CONFLICT_SAFE):
             return int(args.fn(args, ctx))
 

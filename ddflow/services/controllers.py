@@ -323,3 +323,33 @@ def end(
             return None
         data = {"reason": PV.clean(reason, cap=reason_chars)}
         return _step(cur, log.append(ENDED, cid, data), lanes_kept)
+
+
+def _successor(log: Any, cid: str, to: str, lanes_kept: int) -> Controller | None:
+    """``cid``'s record while it can still hand off to ``to``; None when ``cid`` is over."""
+    known = registry(view_events(log), lanes_kept=lanes_kept)
+    nxt = known.get(to)
+    if to == cid or nxt is None or nxt.state != "running":
+        raise RegistryError(f"no other running controller {PV.clean(to)!r} to hand off to")
+    return _running(log, cid, lanes_kept)
+
+
+def hand_off(
+    log: Any,
+    cid: str,
+    to: str,
+    *,
+    reason: str = "",
+    reason_chars: int = REASON_CHARS,
+    lanes_kept: int = LANES_KEPT,
+) -> Controller | None:
+    """Record that ``cid`` passed its role to the running controller ``to``; None when ``cid``
+    was already over. A handed-off controller is never revived."""
+    with (
+        log_view_of(log),
+        log.decide_then_append(lambda: _successor(log, cid, to, lanes_kept)) as cur,
+    ):
+        if cur is None:
+            return None
+        data = {"to": to, "reason": PV.clean(reason, cap=reason_chars)}
+        return _step(cur, log.append(HANDED_OFF, cid, data), lanes_kept)

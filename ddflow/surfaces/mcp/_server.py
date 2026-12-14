@@ -13,7 +13,7 @@ from typing import Any
 
 from ddflow.core import agentname as AN
 
-from ...api import tmp_scope
+from ...api import controllers, tmp_scope
 from ...api.harness import HR
 from ...config import Config
 from ...core import outcome as O
@@ -209,7 +209,7 @@ class Server(_Handlers):
         return per_call or self.agent, per_call, args, bad
 
     def _invoke(self, spec, args, agent, per_call, params):
-        with _identity().via_mcp(), self._stamped(agent), self._tmp(agent):
+        with _identity().via_mcp(), self._stamped(agent), self._tmp(agent), self._beating(agent):
             result = self._invoke_marked(spec, args, agent, per_call, params)
             answered()  # what the scopes do on exit (wave stamping) must not hold the answer back
         if spec.get("lifecycle"):
@@ -223,6 +223,10 @@ class Server(_Handlers):
     def _stamped(self, agent):
         """Stamping `wave:N` by default (`[waves].auto_stamp`) after a call that wrote."""
         return _waves_auto().scope_for(self.repo, agent)
+
+    def _beating(self, agent):
+        """Registering the connection's controller (`[controllers]`) after a call that wrote."""
+        return controllers.scope_for(self.repo, agent, self.client_info or {"name": "mcp"})
 
     def _invoke_marked(self, spec, args, agent, per_call, params):
         """Run a tool's typed `api`; the connection facts it needs are passed in."""
