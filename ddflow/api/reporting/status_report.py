@@ -204,14 +204,24 @@ def lazy(repo: Path, cfg: Config, st: State, log: EventLog) -> None:
         if not cfg.status_report.enabled or is_measuring():
             return
         now = CLOCK.wall()
-        base = SS.base_time(SS.load(repo))
+        state = SS.load(repo)
+        base = SS.base_time(state)
         if base is None:
             with SS.locked(repo) as held:
                 if held:
                     SS.save(repo, {**SS.load(repo), "armed_at": now})
-        early = cfg.status_report.urgent  # a new wait is sent before the interval
-        if not early and (base is None or now - base < cfg.status_report.interval_s):
-            return  # nothing more to measure: the digest behind a wait costs a fold's work
+        if base is None or now - base < cfg.status_report.interval_s:
+            # only a new wait can be due: looking costs the operator queue, so not every call
+            looked = state.get("looked_at")
+            gap = cfg.scheduler.tick_min_interval_s
+            if not cfg.status_report.urgent or (
+                isinstance(looked, int | float) and 0 <= now - looked < gap
+            ):
+                return
+            with SS.locked(repo) as held:
+                if not held:
+                    return
+                SS.save(repo, {**SS.load(repo), "looked_at": now})
         seen = _look(repo, cfg, st, now)
         if not seen.due.due:
             return

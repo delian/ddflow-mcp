@@ -23,7 +23,8 @@ merge into one.
   hour starts at the first call that sees work;
 - at once when a new item waits for a person (`urgent`).
 
-"At once" means at the next call that notices it. ddflow has no daemon: with no timer, that
+"At once" means at the next call that notices it (the automatic calls look at most once per
+`[scheduler].tick_min_interval_s`). ddflow has no daemon: with no timer, that
 is the next `brief`, session start, `merge`, `complete` or `schedule tick`. Those start the
 report; with no `[wake].sink` you read it at a brief after that one.
 
@@ -47,7 +48,8 @@ A timer finds nothing to send between two reports, so it may run more often than
 `[wake].max_payload_chars`, secrets masked); otherwise, or when the sink fails, it is kept for
 the next brief. The automatic calls (`brief`, `merge`, `complete`, session start) never build it
 themselves, since it can take tens of seconds on a large log: they start a detached process,
-and the report appears at a later brief. A report nobody read is covered again by the next one.
+and the report appears at a later brief. A report nobody read is covered again by the next one; once any
+agent has read it, the next one starts where it ended.
 Its output is in `.ddflow/local/status-report.log`.
 `[scheduler] tick = "off"` stops that automatic start.
 

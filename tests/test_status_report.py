@@ -355,3 +355,15 @@ def test_an_unread_report_is_merged_into_the_next(repo):
     SS.save(repo, state)
     third = SR.periodic_report(repo, if_due=True, deliver=True)
     assert third.data["since"] != first.data["since"]  # somebody read it
+
+
+def test_automatic_calls_look_for_new_waits_at_most_once_per_tick_interval(repo, monkeypatch):
+    _seed(repo)
+    SR.periodic_report(repo, deliver=True)
+    looked = []
+    real = SS.waiting_ids
+    monkeypatch.setattr(SS, "waiting_ids", lambda *a: looked.append(1) or real(*a))
+    monkeypatch.setattr(SR, "spawn", lambda repo, agent: True)
+    for _ in range(3):
+        ST.lazy(repo, via="brief", agent="lead")
+    assert len(looked) == 1
