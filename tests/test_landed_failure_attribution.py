@@ -155,6 +155,21 @@ def test_suppressed_assertion_text_does_not_disable_attribution(repo):
     assert not [e for e in EventLog(repo).read_all() if e.kind == "bug.fixed"]
 
 
+def test_mutation_does_not_excuse_a_different_landed_failure(repo):
+    re_record = _history(repo, re_record=True)
+    mutation = {
+        "file": "tests/helpers.py",
+        "old": "return 'new transcript\\n'",
+        "new": "return 'old transcript\\n'",
+    }
+
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=re_record, mutation=mutation)
+
+    assert out.exit == REFUSED, out
+    assert "different failure" in out.reason, out.reason
+    assert not [e for e in EventLog(repo).read_all() if e.kind == "bug.fixed"]
+
+
 def test_a_bounded_output_tail_cannot_hide_a_failure_difference(repo):
     re_record = _history(repo, re_record=True, kind="literal", long_failure=True)
 

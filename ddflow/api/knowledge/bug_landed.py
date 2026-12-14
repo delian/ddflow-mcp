@@ -67,6 +67,7 @@ class _Observation:
     """One historical run, distinct from a test that did not exist in that tree."""
 
     failed: bool = False
+    passed: bool = False
     text: str = ""
     complete: bool = False
     unavailable: str = ""
@@ -96,6 +97,8 @@ def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
         )
     if TR.reader_for(command, cfg).not_found(ev):
         return None  # The module existed; this particular regression node did not.
+    if outcome == "passed":
+        return _Observation(passed=True)
     if outcome != "failed":
         reason = ev.get("reason") or f"{test} ran {outcome}, not red, at {sha[:12]}"
         return _Observation(unavailable=reason)
@@ -121,17 +124,16 @@ def _failure_attribution_why(
 
     File kinds cannot tell a helper repair from an expectation edit. A regression test
     introduced after the report has no captured assertion and keeps the ordinary check.
-    A supplied mutation is the established proof when a flaky test did not fail at filing
-    (`regression_testfix`): it replaces this reconstructed-original comparison, never the
-    fail-first or mutation checks themselves.
+    The established mutation route covers a flaky test that passes when rerun at filing,
+    but never suppresses comparison of a usable reported failure (`regression_testfix`).
     """
     reported_sha = _reported_sha(repo, bug)
-    if not reported_sha or mutation:
+    if not reported_sha:
         return ""
     after, before = landing
     for test in tests:
         reported = _assertion_at(repo, cfg, reported_sha, test)
-        if reported is None:
+        if reported is None or (reported.passed and mutation):
             continue
         if not reported.failed:
             reason = reported.unavailable or f"{test} did not fail there today"
