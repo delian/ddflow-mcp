@@ -6,10 +6,15 @@ declares its own control session: nothing depends on the harness that runs pytes
 
 from __future__ import annotations
 
+import json
+import time
+
 import pytest
 from conftest import run_cli
 
+from ddflow.adapters.fakes.clock import FakeClock
 from ddflow.api import controllers as CA
+from ddflow.config import Config
 from ddflow.infra import paths as PATHS
 from ddflow.infra.log import EventLog
 from ddflow.services import controllers as CT
@@ -264,3 +269,83 @@ def test_the_shim_names_one_connection_for_all_its_requests(tmp_path):
     one, two = Shim(tmp_path, ["unused"]), Shim(tmp_path, ["unused"])
     assert one.conn()["connection"] == one.conn()["connection"] != ""
     assert one.conn()["connection"] != two.conn()["connection"]
+
+
+def test_a_malformed_throttle_file_is_replaced_not_obeyed(project):
+    _write(project, 1)
+    [cid] = _registry(project)
+    path = project / CA.SIDECAR
+    path.write_text(json.dumps({f"{cid} lane-a": 1, "other": []}), encoding="utf-8")
+    _write(project, 2)
+    stamp, facts = json.loads(path.read_text(encoding="utf-8"))[f"{cid} lane-a"]
+    assert stamp > 0 and facts
+
+
+def test_a_clock_stepped_back_does_not_stall_the_heartbeat(project, monkeypatch):
+    _write(project, 1)
+    monkeypatch.setattr(CA, "CLOCK", FakeClock(wall=time.time() - 10_000))
+    CA.touch(project, agent="lane-a", via="cli")  # in this process, under the stepped clock
+    assert [e.kind for e in _events(project)] == ["controller.started", "controller.heartbeat"]
+
+
+def test_a_handoff_repeated_after_the_successor_left_is_still_a_no_op(project, monkeypatch):
+    _write(project, 1)
+    [old] = _registry(project)
+    monkeypatch.setenv("DDFLOW_COORDINATOR", "control-west")
+    _write(project, 2)
+    [new] = [c for c in _registry(project) if c != old]
+    log = EventLog(project, "lane-a")
+    assert CT.hand_off(log, old, new).state == "handed_off"
+    CT.end(log, new)
+    assert CT.hand_off(log, old, new) is None
+
+
+def test_a_command_that_wrote_and_then_failed_still_registers(project):
+    cfg = Config.load(project)
+    log = EventLog(project, "lane-a")
+    with pytest.raises(RuntimeError), CA.beating(project, cfg, log):
+        log.append("session.note", "s", {"text": "x"})
+        raise RuntimeError("after the write")
+    assert len(_registry(project)) == 1
+
+
+def test_the_throttle_file_is_local_state_under_ddflow(project):
+    _write(project, 1)
+    assert (project / ".ddflow" / "local" / "controllers.json").is_file()
+    assert not (project / "local").exists()
+
+
+def test_an_evicted_throttle_entry_does_not_append_again(project, monkeypatch):
+    monkeypatch.setattr(CA, "_SIDECAR_KEPT", 1)
+    for lane in ("lane-a", "lane-b", "lane-a", "lane-b"):
+        CA.touch(project, agent=lane, via="cli")
+    before = len(_events(project))
+    CA.touch(project, agent="lane-a", via="cli")  # its entry was evicted: the log decides
+    assert len(_events(project)) == before
+
+
+def test_a_registry_that_cannot_be_written_never_fails_the_caller(project, monkeypatch):
+    def boom(*a, **k):
+        raise OSError("read-only store")
+
+    monkeypatch.setattr(CT, "beat", boom)
+    assert CA.touch(project, agent="lane-a", via="session-start") is None
+
+
+def test_an_unwritable_throttle_file_does_not_fail_the_command(project):
+    (project / CA.SIDECAR).mkdir(parents=True)
+    _write(project, 1)  # asserts exit 0
+    assert len(_registry(project)) == 1
+
+
+def test_the_worker_role_is_recorded(project, monkeypatch):
+    monkeypatch.setenv("DDFLOW_CONTROLLERS_ROLE", "worker")
+    _write(project, 1)
+    assert [c.role for c in _registry(project).values()] == ["worker"]
+
+
+def test_a_full_record_takes_a_new_lane_only_with_a_due_heartbeat(project, monkeypatch):
+    monkeypatch.setenv("DDFLOW_CONTROLLERS_LANES_KEPT", "1")
+    _write(project, 1)
+    _write(project, 2, agent="lane-b")
+    assert [c.lanes for c in _registry(project).values()] == [("lane-a",)]

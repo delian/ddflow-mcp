@@ -28,9 +28,10 @@ from ..services.logview import view_events
 from .firstcall import harness_of
 from .waves_auto import own_appends
 
-#: Where the throttle remembers what it last recorded, under `.ddflow/` (git-ignored).
-SIDECAR = Path("local") / "controllers.json"
+#: Where the throttle remembers what it last recorded, from the repository root (git-ignored).
+SIDECAR = Path(".ddflow") / "local" / "controllers.json"
 _SIDECAR_KEPT = 64  # entries, newest kept: one per (controller, lane) seen on this machine
+_ENTRY_FIELDS = 2  # [stamp, facts]
 _SCOPE = contextvars.ContextVar("ddflow_controllers_scope", default=None)
 #: The MCP client of the call being served: a view or a retire inside it is that connection's.
 _CLIENT: contextvars.ContextVar[Mapping[str, Any] | None] = contextvars.ContextVar(
@@ -68,11 +69,18 @@ def _binding(cfg: Config, log: Any, client: Mapping[str, Any] | None) -> CT.Bind
 
 
 def _sidecar(path: Path) -> dict[str, Any]:
+    """The throttle's entries; anything not ``[stamp, facts]`` is a miss, not a failure."""
     try:
         got = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return got if isinstance(got, dict) else {}
+    if not isinstance(got, dict):
+        return {}
+    return {
+        k: v
+        for k, v in got.items()
+        if isinstance(v, list) and len(v) == _ENTRY_FIELDS and isinstance(v[0], int | float)
+    }
 
 
 def _save(path: Path, seen: dict[str, Any]) -> None:
@@ -108,7 +116,7 @@ def _touch(
     key, facts, now = f"{CT.controller_id(b)} {b.lane}", _facts(b), CLOCK.wall()
     seen = _sidecar(path)
     last = seen.get(key)
-    if last and last[1] == facts and now - last[0] < every:
+    if last and last[1] == facts and 0 <= now - last[0] < every:  # a stepped-back clock: due
         return None
     got = CT.beat(
         log, b, every_s=every, via=via, clock=CLOCK, lanes_kept=cfg.controllers.lanes_kept
@@ -167,9 +175,11 @@ def beating(
             yield
             return
         with counter as appended:
-            yield
-        if appended[0]:
-            touch(repo, cfg=cfg, log=log, client=client, via=via)
+            try:
+                yield
+            finally:  # a command that wrote and then failed was still active
+                if appended[0]:
+                    touch(repo, cfg=cfg, log=log, client=client, via=via)
     finally:
         _CLIENT.reset(served)
         _CONNECTION.reset(held)
