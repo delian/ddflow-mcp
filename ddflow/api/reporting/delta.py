@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ...adapters import proc as P
 from ...adapters.clock import DEFAULT as CLOCK
 from ...core import clock
 from ...core import outcome as O
@@ -30,6 +31,7 @@ _SOURCE_ERRORS = (
     ArithmeticError,
     RuntimeError,
     ImportError,
+    P.SubprocessError,
 )
 
 

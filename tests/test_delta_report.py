@@ -7,10 +7,12 @@ report (D-periodic-status-report) needs the same content as data it can template
 from __future__ import annotations
 
 import importlib
+import os
 
 from conftest import run_cli
 from helpers import tool_json
 
+from ddflow.adapters import proc as P
 from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.core import clock
 from ddflow.core import recovery_plan as RP
@@ -155,6 +157,17 @@ def test_a_section_that_cannot_be_read_says_so_and_the_rest_answer(repo, monkeyp
     assert "no such luck" in by["lanes"]["reason"]
     assert by["bugs"]["status"] == "ok"
     assert "Lanes: unavailable" in out.data["text"]
+
+
+def test_a_process_failure_in_a_section_is_unavailable_too(repo, monkeypatch):
+    _seed(repo)
+
+    def boom(ctx):
+        raise P.CalledProcessError(1, ["git"])
+
+    monkeypatch.setitem(DR.SECTIONS, "lanes", ("Lanes", boom))
+    by = _sections(DR.delta_report(repo, since="1h", sections="lanes"))
+    assert by["lanes"]["status"] == "unavailable"
 
 
 def test_the_default_window_is_the_knob(repo):
@@ -302,3 +315,12 @@ def test_data_lists_are_cut_and_counted_and_full_lifts_it(repo):
     full = _sections(DR.delta_report(repo, since="1h", sections="bugs", full=True))["bugs"]
     assert len(full["data"]["new"]) == 5
     assert "new_more" not in full["data"]
+
+
+def test_a_running_job_is_not_counted_as_ended(repo):
+    """Only a process that is over is "ended unrecorded"; a live one is neither that nor failed."""
+    _seed(repo)
+    code, out, err = run_cli(repo, "job", "add", "X", "--pid", str(os.getpid()), agent="holder")
+    assert code == 0, (out, err)
+    jobs = _sections(DR.delta_report(repo, since="1h", sections="jobs"))["jobs"]["data"]
+    assert (jobs["unrecorded"], jobs["failed"]) == ([], [])
