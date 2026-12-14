@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
+
 from ddflow.api import cirun
 from ddflow.api._base import _load
 from ddflow.services import deferred as D
@@ -178,3 +180,27 @@ def test_a_long_namesake_section_does_not_crowd_out_the_others():
     cfg.ci.tail_chars = 400
     got = R.excerpt(text, ["tests/test_run.py::test_x"], cfg)
     assert "real-failure" in got and len(got) <= 400
+
+
+@pytest.mark.parametrize(
+    ("title", "wanted"),
+    [
+        ("ERROR at setup of test_x", "tests/test_a.py::test_x"),
+        ("ERROR at teardown of TestK.test_x", "tests/test_a.py::TestK::test_x"),
+        ("ERROR collecting tests/test_a.py", "tests/test_a.py"),
+    ],
+)
+def test_the_section_of_an_error_is_the_tests_own(title, wanted):
+    from ddflow.config import Config
+    from ddflow.services.ci import deferred_report as R
+
+    text = (
+        "==================================== ERRORS ====================================\n"
+        f"_______________________ {title} _______________________\n"
+        "E   RuntimeError: setup-marker\n"
+        "=================================== FAILURES ===================================\n"
+        "______________________________ test_other ______________________________\n"
+        "E   assert 0\n" + "noise after it\n" * 500
+    )
+    got = R.excerpt(text, [wanted], Config())
+    assert "setup-marker" in got and "noise after it" not in got

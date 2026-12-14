@@ -8,6 +8,7 @@ redacted and bounded by `[ci].tail_chars`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -21,6 +22,8 @@ from . import outlog as OL
 
 #: The run-log "gate" name of the deferred run's logs (`.ddflow/runs/_ci/<KIND>-<time>-<pid>.log`).
 RUN_KIND = "ci-deferred-output"
+#: What pytest puts before the test's name in the title of an error's section.
+_ERROR_TITLE = re.compile(r"^ERROR (?:at (?:setup|teardown) of |collecting )")
 
 
 def keep(repo: Path, cfg: Config, outcome: str, output: str) -> str:
@@ -39,7 +42,7 @@ def _sections(output: str, ids: Sequence[str], cfg: Config) -> list[str]:
     return [
         f"--- {s['test']} ---\n{s['tail']}"
         for s in failure_tails(output, every)
-        if s["test"] in titles
+        if _ERROR_TITLE.sub("", s["test"]) in titles
     ]
 
 
