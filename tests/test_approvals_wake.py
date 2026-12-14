@@ -5,7 +5,6 @@ Temporary repositories and fake lanes (an agent name is a lane); no agent, no ne
 from __future__ import annotations
 
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -222,17 +221,28 @@ def test_a_waiting_loop_tells_every_ask_as_it_runs_out(proj, monkeypatch):
     assert len(_inbox(proj)) == 2
 
 
-def test_a_send_that_died_half_way_is_sent_again(proj):
+def test_a_send_that_died_before_its_marker_is_sent_again(proj, monkeypatch):
     from ddflow.services.approvals import wake as W
 
     filed = _file(proj)
     E.answer(
         EventLog(proj, "boss"), Config(), filed.id, "denied", actor=_person(), digest=filed.digest
     )
-    marker = proj / W.MARKERS / f"{filed.id}-denied"
-    marker.parent.mkdir(parents=True)
-    marker.touch()
-    assert _ring(proj) == [], "another caller may be sending it right now"
-    os.utime(marker, (0, 0))
+
+    def die(*_a, **_k):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(IB, "send", die)
+        with pytest.raises(KeyboardInterrupt):
+            _ring(proj)
     assert [n.outcome for n in _ring(proj)] == ["denied"]
-    assert _ring(proj) == []
+    assert _ring(proj) == [] and (proj / W.MARKERS / f"{filed.id}-denied").exists()
+
+
+def test_an_agent_cannot_send_a_message_that_looks_like_a_settled_ask(proj):
+    code, _out, err = run_cli(
+        proj, "session", "message", "--to", "lane-a", "--text", "approved", "--reason", "approval"
+    )
+    assert code != 0 and "invalid choice" in err
+    assert not _inbox(proj)

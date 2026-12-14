@@ -5,8 +5,9 @@ answer given by any channel, a withdrawal, a sibling that superseded the request
 running out are all the same thing here, also when no command of the asker's was running. The
 message itself is a lane inbox message (reason ``approval``), which the asker reads at its next
 `wait`, `watch`, `heartbeat` or `brief`. It names the request and what to do next, never an
-answer's text. One marker file per ask and outcome, under the gitignored ``.ddflow/local``, keeps
-it to one message; a refused send drops the marker again, so it is retried.
+answer's text. One marker file per ask and outcome, under the gitignored ``.ddflow/local``,
+written after the send and under one lock, keeps it to one message: a refused or interrupted send
+leaves no marker, so it is sent again.
 
 Ports and adapters: no new port. Time is read through `adapters.clock`; the files are this
 service's own local store beside the inbox, under the project's `.ddflow/local`. This module
@@ -14,7 +15,6 @@ derives and sends (services); `api/ask_wake` adds the resume (api)."""
 
 from __future__ import annotations
 
-import contextlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,6 +33,7 @@ from ...core.handlers.asks import (
     status,
 )
 from ...core.slug import safe_filename
+from ...infra.fsio import file_lock
 from ...infra.tomlcfg import atomic_write
 from .. import inbox as IB
 from .question import record_of
@@ -40,8 +41,6 @@ from .question import record_of
 REASON = "approval"
 MARKERS = Path(".ddflow") / "local" / "asknotify"
 REVOKED = "revoked"
-#: A marker still empty after this many seconds is a send that died half way, not one under way.
-_STALE_CLAIM_S = 60.0
 
 
 @dataclass(frozen=True)
@@ -141,47 +140,45 @@ def owed(st, cfg, *, agent: str = "", now: float | None = None) -> list[Notice]:
     return [n for _at, n in sorted(out, key=lambda x: x[0])]
 
 
-def _claim_marker(repo: Path, note: Notice) -> Path | None:
-    """This caller's claim to send the message: an empty marker, made exclusively. None when it
-    was sent (the marker says so) or another caller is sending it now."""
-    path = Path(repo) / MARKERS / safe_filename(f"{note.ask}-{note.outcome}", repl="_", max=120)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with contextlib.suppress(FileNotFoundError):
-            found = path.stat()
-            if not found.st_size and CLOCK.wall() - found.st_mtime > _STALE_CLAIM_S:
-                path.unlink()
-        path.open("x").close()
-    except OSError:  # it exists, or nothing can be written: an inbox would not take it either
-        return None
-    return path
+def _marker(repo: Path, note: Notice) -> Path:
+    return Path(repo) / MARKERS / safe_filename(f"{note.ask}-{note.outcome}", repl="_", max=120)
+
+
+def unsent(repo: Path, notes: list[Notice]) -> list[Notice]:
+    """The ones no message has carried yet."""
+    return [n for n in notes if not _marker(repo, n).exists()]
+
+
+def mark(repo: Path, note: Notice) -> None:
+    """``note`` reached its asker (or was carried to it by other means)."""
+    atomic_write(_marker(repo, note), "sent")
 
 
 def notify(repo: Path, cfg, st, *, agent: str = "", now: float | None = None) -> list[Notice]:
-    """Put every owed message in its asker's inbox, once; the ones sent by THIS call."""
+    """Put every owed message in its asker's inbox, once; the ones sent by THIS call. Raises
+    OSError when the local store cannot be written."""
+    notes = owed(st, cfg, agent=agent, now=now)
+    if not notes:
+        return []
+    folder = Path(repo) / MARKERS
+    folder.mkdir(parents=True, exist_ok=True)
     sent = []
-    for note in owed(st, cfg, agent=agent, now=now):
-        marker = _claim_marker(repo, note)
-        if marker is None:
-            continue
-        msg, _why = IB.send(
-            repo,
-            note.agent,
-            note.text,
-            reason=REASON,
-            sender="ddflow",
-            item=note.item,
-            max_chars=cfg.lease.inbox_max_chars,
-            max_pending=cfg.lease.inbox_max_pending,
-            ttl_s=cfg.lease.inbox_ttl_s,
-        )
-        with contextlib.suppress(OSError):
-            if msg is None:
-                marker.unlink()
-            else:
-                atomic_write(marker, "sent")
-        if msg is not None:
-            sent.append(note)
+    with file_lock(folder / "send.lock"):  # two callers must not both send one notice
+        for note in unsent(repo, notes):
+            msg, _why = IB.send(
+                repo,
+                note.agent,
+                note.text,
+                reason=REASON,
+                sender="ddflow",
+                item=note.item,
+                max_chars=cfg.lease.inbox_max_chars,
+                max_pending=cfg.lease.inbox_max_pending,
+                ttl_s=cfg.lease.inbox_ttl_s,
+            )
+            if msg is not None:
+                mark(repo, note)
+                sent.append(note)
     return sent
 
 

@@ -4,6 +4,7 @@ Temporary repository, the FAKE agent of test_spawn_resume: no real agent, model 
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _wait import scaled, wait_until
+from conftest import run_cli
 from test_spawn_resume import (
     SESSION_REC,
     _clean_env,  # noqa: F401  (autouse fixture)
@@ -19,7 +21,7 @@ from test_spawn_resume import (
     _run_to_end,
     _starts,
 )
-from test_spawn_run import _stop_all
+from test_spawn_run import _stop_all, lane_holder
 
 from ddflow.api import approvals_answer as AA
 from ddflow.api.approvals_question import approvals_question
@@ -70,6 +72,24 @@ def test_an_answer_resumes_the_lane_that_ended_waiting(proj, tmp_path, verb):
     assert not IB.pending(proj, lane), "the resume carried the message: nothing is left to repeat"
 
 
+def test_a_lane_that_parked_its_item_and_ended_is_resumed(proj, tmp_path):
+    """What ddflow itself tells a headless lane to do when nobody answers: `ddflow pause` with
+    the ask on record, then end. The answer comes later and has to re-invoke it."""
+    lane = _run_to_end(proj)
+    filed = _file(proj, lane)
+    code, out, err = run_cli(
+        proj, "pause", "X-1", "--note", f"waits for the operator: {filed.id}",
+        "--next", f"ddflow wait --approval {filed.id}", agent=lane,
+    )  # fmt: skip
+    assert code == 0, (out, err)
+    for var in ("DDFLOW_AGENT",):
+        assert var not in os.environ
+    assert AA.approvals_approve(proj, filed.id, digest=filed.digest[:12]).exit == 0
+    second = _resumed(proj, tmp_path, lane)
+    assert filed.id in second["prompt"]
+    assert lane_holder(proj, "X-1") == lane, "the resume takes the parked item again"
+
+
 def test_an_answered_question_resumes_the_lane_without_the_answer_in_its_prompt(proj, tmp_path):
     lane = _run_to_end(proj)
     q = approvals_question(proj, "Which port?", item="X-1", agent=lane).data["id"]
@@ -100,6 +120,16 @@ def test_a_refused_resume_is_said_and_the_message_stays(proj, tmp_path):
     assert "max_resumes" in REG.read(proj, lane).detail
 
 
+def test_a_full_inbox_still_gets_the_ended_lane_resumed(proj, tmp_path):
+    lane = _run_to_end(proj)
+    for i in range(Config().lease.inbox_max_pending):
+        IB.send(proj, lane, f"noise {i}")
+    filed = _file(proj, lane)
+    assert AA.approvals_approve(proj, filed.id, digest=filed.digest[:12]).exit == 0
+    assert filed.id in _resumed(proj, tmp_path, lane)["prompt"]
+    assert len(IB.pending(proj, lane)) == Config().lease.inbox_max_pending, "noise is not taken"
+
+
 def test_resume_can_be_turned_off(proj, tmp_path):
     lane = _run_to_end(proj)
     path = proj / ".ddflow" / "config.toml"
@@ -123,7 +153,7 @@ def test_a_lane_somebody_stopped_is_not_resumed(proj, tmp_path, monkeypatch):
     )
     filed = _file(proj, lane)
     out = AA.approvals_approve(proj, filed.id, digest=filed.digest[:12])
-    assert out.exit == 0 and "resume" not in out.data["text"], out.data
+    assert out.exit == 0 and "is not resumed for an answer" in out.data["text"], out.data
     assert REG.read(proj, lane).resumes == 0 and len(_starts(tmp_path)) == 1
 
 

@@ -6,7 +6,7 @@ it and the clock, so it does not matter which channel the person answered throug
 
 ## How it reaches the lane
 
-One inbox message of reason `approval` per ask and outcome. It names the request and the next
+One inbox message of reason `approval` per ask and outcome (only ddflow sends that reason). It names the request and the next
 command, never an answer's text. A lane reads it at its next `wait`, `watch`, `heartbeat` or
 `brief` -- the same on every harness. A standing rule's answer to the lane's own call, a request the
 lane withdrew itself and an approval it already spent send nothing.
@@ -18,7 +18,12 @@ inbox. It is resumed (`ddflow spawn resume`, same session, identity and worktree
 when the answer is given, or at the end of its run if the answer landed while it was still running.
 Every refusal of a resume applies (`[spawn].enabled`, `max_resumes`, template approval, caps); it
 is reported to whoever answered, in the lane's registry entry, and the message stays pending. A lane
-that was stopped, crashed or hit a quota is not resumed for an answer.
+that was stopped, crashed or hit a quota is not resumed for an answer: whoever answered is told so,
+with the command. A resume made this way counts against `max_resumes` like any other.
+
+An expiry appends no event. A running lane notices it in its own `wait` or `watch`; an ended lane
+is resumed for it by the control session's `ddflow wait --asks`, or by the next command that
+settles any ask.
 
 An agent ddflow did not start (a harness's own subagent) cannot be resumed by ddflow: its
 controller resumes it under the same identity, and it reads the message then.

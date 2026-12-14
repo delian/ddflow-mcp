@@ -38,7 +38,7 @@ def test_b5278c75c3c_session_reason_invalid_choice_points_to_text(repo):
 
     assert code != 0
     assert "invalid choice" in err
-    assert "(choose from 'message', 'ready', 'merge_offer', 'yield', 'approval')" in err
+    assert "(choose from 'message', 'ready', 'merge_offer', 'yield')" in err
     assert HINT in err
 
 
@@ -55,7 +55,7 @@ def test_b69949df6ea_reason_help_choices_and_runtime_share_one_enumeration():
     command = next(c for c in COMMANDS if c.path == ("session", "message"))
     reason = next(p for p in command.params if p.name == "reason")
 
-    assert IB.REASONS == ("message", "ready", "merge_offer", "yield", "approval")
+    assert IB.REASONS == ("message", "ready", "merge_offer", "yield")
     assert tuple(reason.choices) == IB.REASONS
     assert all(kind in reason.help for kind in IB.REASONS)
     assert "free text" in reason.help.lower()

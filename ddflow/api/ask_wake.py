@@ -32,21 +32,20 @@ def _entry_of(repo: Path, agent: str) -> REG.Entry | None:
     return next((x for x in REG.entries(repo) if x.holder == agent), None)
 
 
-def _waiting_lane(repo: Path, st, log, agent: str) -> REG.Entry | None:
-    """``agent``'s registry entry when it is a lane that ended its run with its item still open:
-    one that was stopped, crashed, ran out of quota or finished is not waiting on anyone."""
-    e = _entry_of(repo, agent)
-    if e is None or e.state not in (REG.ENDED, REG.FAILED) or REG.live(e, CLOCK.wall()):
+def _stopped(repo: Path, st, log, e: REG.Entry) -> str | None:
+    """How ``e``'s last run ended, when it has ended and its item is still open; else None."""
+    if e.state not in (REG.ENDED, REG.FAILED) or REG.live(e, CLOCK.wall()):
         return None
-    ended = EN.ended_by_lane(log.read_all()).get(e.lane, ("", {}))[1]
     item = st.items.get(e.item)
-    open_item = item is not None and item.is_work and not item.terminal
-    return e if ended.get("class") in (EN.UNFINISHED, EN.NO_RESULT) and open_item else None
+    if item is None or not item.is_work or item.terminal:
+        return None
+    return str(EN.ended_by_lane(log.read_all()).get(e.lane, ("", {}))[1].get("class") or "")
 
 
-def _resume(repo: Path, cfg, e: REG.Entry, messages: list[IB.Message]) -> str:
-    """Resume ``e`` with what became of its asks; the line that says what happened."""
-    told = " ".join(m.text for m in messages)
+def _resume(repo: Path, cfg, e: REG.Entry, messages: list[IB.Message], late: list[W.Notice]) -> str:
+    """Resume ``e`` with what became of its asks (``late``: what its full inbox could not take);
+    the line that says what happened."""
+    told = " ".join([*(m.text for m in messages), *(n.text for n in late)])
     task = f"You ended while waiting on the operator. {told} Then continue and finish the item."
     got = spawn_run.resume(repo, e.lane, task=task, agent=e.master)
     again = f"ddflow spawn resume {e.lane}"
@@ -56,18 +55,39 @@ def _resume(repo: Path, cfg, e: REG.Entry, messages: list[IB.Message]) -> str:
             e.holder or e.lane,
             ttl_s=cfg.lease.inbox_ttl_s,
             retain_s=cfg.lease.inbox_retain_s,
-            only=W.REASON,
+            ids=frozenset(m.id for m in messages),  # not one that arrived meanwhile
         )
+        for note in late:
+            W.mark(repo, note)
         return f"resumed lane {e.lane} on {e.item}: it ended waiting and now has the outcome"
     why = " ".join(str(got.reason or "refused").split())[:200]
     REG.update(repo, e.lane, detail=f"its ask was settled; the resume was refused ({why}): {again}")
     return f"lane {e.lane} ended waiting and was not resumed ({why}); once that is fixed: {again}"
 
 
+def _wake_lane(repo: Path, cfg, st, log, who: str) -> str:
+    """Resume the ended lane ``who`` writes as if it has not seen an outcome; "" when there is
+    nothing to say."""
+    messages = _unseen(repo, cfg, who)
+    late = W.unsent(repo, W.owed(st, cfg, agent=who))
+    if not (messages or late):
+        return ""
+    e = _entry_of(repo, who)
+    ended = None if e is None else _stopped(repo, st, log, e)
+    if ended is None:
+        return ""
+    if ended not in (EN.UNFINISHED, EN.NO_RESULT):  # stopped, crashed, out of quota: not ours
+        return (
+            f"lane {e.lane} ended {ended or 'unknown'} and is not resumed for an answer: "
+            f"when that is settled, ddflow spawn resume {e.lane}"
+        )
+    return _resume(repo, cfg, e, messages, late)
+
+
 def ring(repo: Path, *, asker: str = "", agent: str = "") -> list[str]:
     """Send every owed message, then resume the ended lanes that have not seen theirs (only
-    ``asker``'s when named). Returns one line per resume tried. Never raises for a full disk or an
-    unreadable inbox: the caller's answer is already in the log."""
+    ``asker``'s when named). Returns one line per lane spoken of. Never raises for a full disk or
+    an unreadable inbox: the caller's answer is already in the log."""
     repo = Path(repo)
     try:
         log, cfg, st = _load(repo, agent)
@@ -75,13 +95,7 @@ def ring(repo: Path, *, asker: str = "", agent: str = "") -> list[str]:
         if not (cfg.wake.approval and cfg.wake.resume_ended):
             return []
         askers = [asker] if asker else sorted({n.agent for n in W.owed(st, cfg)})
-        lines = []
-        for who in askers:
-            messages = _unseen(repo, cfg, who)
-            entry = _waiting_lane(repo, st, log, who) if messages else None
-            if entry is not None:
-                lines.append(_resume(repo, cfg, entry, messages))
-        return lines
+        return [line for who in askers if (line := _wake_lane(repo, cfg, st, log, who))]
     except (OSError, ValueError) as exc:
         return [f"the asker could not be woken: {exc}; `ddflow wait --asks` retries"]
 
