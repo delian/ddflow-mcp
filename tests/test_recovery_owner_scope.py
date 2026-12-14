@@ -283,3 +283,16 @@ def test_a_proposed_lease_keeps_its_resume_route_and_is_retried_only_each_interv
     assert "`ddflow recover`" in LC.brief(repo, agent="op").data["brief"]
     plan = RP.recover(repo, plan=True, agent="op").data["found"]
     assert [(a["item"], bool(a["command"])) for a in plan] == [("T1", True)]
+
+
+@pytest.mark.parametrize("owners", ["own", "any"])
+def test_an_owner_process_that_cannot_be_read_is_not_proven_dead(repo, monkeypatch, owners):
+    log = _lapsed(repo, owners=f'"{owners}"')
+    me = PO.probe()
+    _own_record(log, pid=me.pid, start=me.start)
+    real = PO.proc_start
+    # hidepid: the process is there, its /proc entry is refused
+    monkeypatch.setattr(PO, "proc_start", lambda pid: "" if pid == me.pid else real(pid))
+    report = _pass(repo)
+    assert not _expired(log), report
+    assert "not proven dead" in report["proposed"][0]["why"]

@@ -193,6 +193,9 @@ def verdict(rec: Instance, here: Instance | None) -> tuple[str, str]:
     if not Path("/proc/self").exists():
         return "unknown", "no /proc to check the process in"
     now = proc_start(rec.pid)
+    if not now and rec.pid > 0 and P.pid_exists(rec.pid):
+        # Refused (hidepid, another user's process) is not gone: no proof of death.
+        return "unknown", f"process {rec.pid} exists but cannot be read"
     if not now or _zombie(rec.pid):
         return "dead", f"process {rec.pid} has exited"
     if rec.start and now != rec.start:
