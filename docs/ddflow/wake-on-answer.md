@@ -43,5 +43,5 @@ told by that machine's next command once the events have reached it.
 
 ## Ports and adapters
 
-No new port: the event log, the inbox (`services/inbox`), the lane registry and `spawn resume` are
-reused. Layers: `services/approvals/wake` derives and sends; `api/ask_wake` resumes.
+No new port: the event log, the clock (`adapters/clock`), the inbox (`services/inbox`), the lane
+registry and `spawn resume` are reused. Layers: `services/approvals/wake` derives and sends; `api/ask_wake` resumes.
