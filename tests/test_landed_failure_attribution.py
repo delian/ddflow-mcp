@@ -18,6 +18,8 @@ from conftest import run_cli
 from test_bug_regression_verified import OK, REFUSED, _commit
 
 from ddflow import api
+from ddflow.api.knowledge import bug_landed as BL
+from ddflow.infra import proc as P
 from ddflow.infra import worktree as W
 from ddflow.infra.log import EventLog
 
@@ -30,24 +32,32 @@ def _cli(repo: Path, *args: str) -> None:
     assert code == OK, (args, out, err)
 
 
-def _pin_source(kind: str) -> str:
+def _pin_source(kind: str, long_failure: bool = False) -> str:
     expected = {
         "sidecar": "Path(__file__).with_suffix('.txt').read_text()",
         "outside-tests": "(Path(__file__).parents[1] / 'expected_setup_pin.txt').read_text()",
         "literal": "'new transcript\\n'",
     }[kind]
-    return (
+    header = (
         "from pathlib import Path\n\n"
         "from helpers import transcript\n\n\n"
         "def test_the_transcript_pin():\n"
-        f"    assert transcript() == {expected}\n"
     )
+    if long_failure:
+        return (
+            f"{header}    expected = {expected}\n"
+            "    bad = [] if transcript() == expected else [f'origin: {transcript()}']\n"
+            "    bad += [f'identical tail {i}' for i in range(50)] if bad else []\n"
+            "    if bad:\n"
+            "        raise AssertionError('\\n'.join(bad))\n"
+        )
+    return header + f"    assert transcript() == {expected}\n"
 
 
-def _set_expectation(repo: Path, kind: str, value: str) -> None:
+def _set_expectation(repo: Path, kind: str, value: str, long_failure: bool = False) -> None:
     if kind == "literal":
         (repo / "tests" / "test_setup_pin.py").write_text(
-            _pin_source(kind).replace("new transcript", value.strip())
+            _pin_source(kind, long_failure).replace("new transcript", value.strip())
         )
         return
     target = repo / "tests" / "test_setup_pin.txt"
@@ -56,7 +66,19 @@ def _set_expectation(repo: Path, kind: str, value: str) -> None:
     target.write_text(value)
 
 
-def _history(repo: Path, *, re_record: bool, kind: str = "sidecar", traceback: bool = True) -> str:
+def _assert_green(repo: Path) -> None:
+    run = P.capture([sys.executable, "-m", "pytest", "-q", TEST], cwd=repo, timeout=60)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+def _history(
+    repo: Path,
+    *,
+    re_record: bool,
+    kind: str = "sidecar",
+    traceback: bool = True,
+    long_failure: bool = False,
+) -> str:
     """Build a real repair, then optionally make the same pin stale and re-record it."""
     _cli(repo, "init")
     options = "-q" if traceback else "-q --tb=no"
@@ -65,8 +87,8 @@ def _history(repo: Path, *, re_record: bool, kind: str = "sidecar", traceback: b
     )
     tests = repo / "tests"
     tests.mkdir()
-    (tests / "test_setup_pin.py").write_text(_pin_source(kind))
-    _set_expectation(repo, kind, "new transcript\n")
+    (tests / "test_setup_pin.py").write_text(_pin_source(kind, long_failure))
+    _set_expectation(repo, kind, "new transcript\n", long_failure)
     (tests / "helpers.py").write_text(HELPER.format(value="old transcript\n"))
     _commit(repo, "the original failing transcript pin")
     _cli(repo, "bug", "found", "--id", "B1", "--summary", "the transcript behaviour is wrong")
@@ -74,13 +96,17 @@ def _history(repo: Path, *, re_record: bool, kind: str = "sidecar", traceback: b
     (tests / "helpers.py").write_text(HELPER.format(value="new transcript\n"))
     _commit(repo, "repair the transcript behaviour")
     repair = W.rev(repo, "HEAD")
+    if long_failure:
+        _assert_green(repo)
     if not re_record:
         return repair
 
-    _set_expectation(repo, kind, "old transcript\n")
+    _set_expectation(repo, kind, "old transcript\n", long_failure)
     _commit(repo, "an independent change makes the pin stale again")
-    _set_expectation(repo, kind, "new transcript\n")
+    _set_expectation(repo, kind, "new transcript\n", long_failure)
     _commit(repo, "re-record the transcript expectation")
+    if long_failure:
+        _assert_green(repo)
     return W.rev(repo, "HEAD")
 
 
@@ -94,6 +120,14 @@ def test_a_test_helper_repair_is_an_eligible_landing(repo):
     assert out.data["regression_verified"] == "verified", out.data
 
 
+def test_a_long_matching_failure_still_allows_the_actual_repair(repo):
+    repair = _history(repo, re_record=False, kind="literal", long_failure=True)
+
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=repair)
+
+    assert out.exit == OK, out.reason
+
+
 def test_suppressed_assertion_text_does_not_disable_attribution(repo):
     """A current --tb=no preference cannot turn a captured old failure into a new test."""
     re_record = _history(repo, re_record=True, traceback=False)
@@ -102,6 +136,28 @@ def test_suppressed_assertion_text_does_not_disable_attribution(repo):
 
     assert out.exit == REFUSED, out
     assert "different failure" in out.reason, out.reason
+    assert not [e for e in EventLog(repo).read_all() if e.kind == "bug.fixed"]
+
+
+def test_a_bounded_output_tail_cannot_hide_a_failure_difference(repo):
+    re_record = _history(repo, re_record=True, kind="literal", long_failure=True)
+
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=re_record)
+
+    assert out.exit == REFUSED, out
+    assert "different failure" in out.reason, out.reason
+    assert not [e for e in EventLog(repo).read_all() if e.kind == "bug.fixed"]
+
+
+def test_an_unavailable_report_commit_cannot_be_read_as_a_new_test(repo, monkeypatch):
+    re_record = _history(repo, re_record=True)
+    missing = {"tree": {"tree_sha": "0" * 40}}
+    monkeypatch.setattr(BL.RB, "read", lambda _repo, _link: missing)
+
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=re_record)
+
+    assert out.exit == REFUSED, out
+    assert "reported failure" in out.reason, out.reason
     assert not [e for e in EventLog(repo).read_all() if e.kind == "bug.fixed"]
 
 

@@ -8,6 +8,7 @@ of this bug's repair (B-landed-check-wrong-commit).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ from ...infra import worktree as W
 from ...services import gates as G
 from ...services import reprobundle as RB
 from ...services.gates.baseline_red_match import _same_failure
-from ...services.testrunner.pytest_runner import _TESTS_FAILED
+from ...services.gates.baseline_sig import failure_sig
 from .bug_lint import _is_node_id
 from .regression import _half_node_id_why
 
@@ -51,13 +52,50 @@ def _reported_sha(repo: Path, bug: Any) -> str:
     return str((bundle.get("tree") or {}).get("tree_sha") or "")
 
 
-def _assertion_at(repo: Path, cfg, sha: str, test: str) -> tuple[bool, str]:
-    """Whether pytest ran ``test`` red on ``sha``, and its retained assertion text."""
-    status, ev = G.verify_regression_test(repo, cfg, tree=repo, base=sha, after=sha, tests=[test])
-    if status != G.REGRESSION_FAILS_ON_FIX or ev.get("fix_exit") != _TESTS_FAILED:
-        return False, ""
-    text = "\n".join(line for line in ev.get("fix_output_tail", []) if str(line).startswith("E "))
-    return True, text
+@dataclass(frozen=True)
+class _Observation:
+    """One historical run, distinct from a test that did not exist in that tree."""
+
+    failed: bool = False
+    text: str = ""
+    complete: bool = False
+    unavailable: str = ""
+
+
+def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
+    """The whole failure evidence for ``test`` on ``sha``; None when its file is absent.
+
+    Read the runner's full parsed reasons/details, not its short presentation tail. Anything
+    missing or deliberately suppressed is NOT silently interpreted as a newly introduced test.
+    """
+    from ...services import ci as CI
+    from ...services import testselect as TS
+
+    filename = test.split("::", 1)[0]
+    with CI.merge_tree(repo, sha, "") as (tree, why):
+        if tree is None:
+            return _Observation(unavailable=why)
+        if not (tree / filename).is_file():
+            return None
+        defn = G.load_gates(repo, cfg).get("unit_tests")
+        command = TS.run_command(defn.command if defn else "", [test], tree)
+        if not command:
+            return _Observation(unavailable="no runnable pytest command")
+        outcome, ev = G.run_command_gate(
+            G.GateDef(id="regression_check", title="regression test", command=command),
+            tree,
+            cfg=cfg,
+            code_root=repo,
+        )
+    if outcome != "failed":
+        return _Observation()
+    reason = (ev.get("failed_reasons") or {}).get(test, "")
+    details = (ev.get("failed_details") or {}).get(test)
+    return _Observation(
+        failed=True,
+        text=failure_sig(ev, test),
+        complete=bool(failure_sig(ev, test)) and ("..." not in reason or bool(details)),
+    )
 
 
 def _failure_attribution_why(
@@ -73,18 +111,30 @@ def _failure_attribution_why(
         return ""
     after, before = landing
     for test in tests:
-        reported_failed, reported = _assertion_at(repo, cfg, reported_sha, test)
-        if not reported_failed:
+        reported = _assertion_at(repo, cfg, reported_sha, test)
+        if reported is not None and reported.unavailable:
+            return (
+                f"--landed: the reported failure at {reported_sha[:12]} cannot be checked "
+                f"({reported.unavailable}); {test} must not be presumed new. Use "
+                "--skip-regression-verify --verify-reason '<why this attribution was reviewed>'."
+            )
+        if reported is None or not reported.failed:
             continue
-        candidate_failed, candidate = _assertion_at(repo, cfg, before, test)
-        if reported and candidate_failed and candidate and _same_failure(candidate, reported):
+        candidate = _assertion_at(repo, cfg, before, test)
+        if (
+            reported.complete
+            and candidate is not None
+            and candidate.complete
+            and candidate.failed
+            and _same_failure(candidate.text, reported.text)
+        ):
             continue
         return (
             f"--landed: {after[:12]} addresses a different failure for {test} than the one "
-            f"reported at {reported_sha[:12]}, or its first parent leaves no comparable "
-            "assertion. Missing text (for example --tb=no) does not make this a new test. "
-            "Name the commit that repaired the reported failure, or use "
-            "--skip-regression-verify --verify-reason '<why this attribution was reviewed>'."
+            f"reported at {reported_sha[:12]}, or leaves incomplete failure evidence. "
+            "Suppressed or truncated text does not make this a new test. Name the commit "
+            "that repaired the reported failure, or use --skip-regression-verify "
+            "--verify-reason '<why this attribution was reviewed>'."
         )
     return ""
 
