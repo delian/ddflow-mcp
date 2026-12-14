@@ -29,8 +29,6 @@ from ddflow.services.export import select as export_select
 from ddflow.surfaces import mcp
 from ddflow.surfaces.context import Ctx
 
-ALWAYS = True  # scans the source as text: no import closure reaches it (Bc2e84ec92f)
-
 HOST = "box"
 
 
@@ -459,25 +457,6 @@ def test_agent_marker_answers_the_same_for_every_caller(monkeypatch, requested, 
     assert export_select._is_agent(requested, False) == want
     assert ID.is_agent(requested, False) == want
     assert ID.is_agent(requested, True) == "the MCP surface"
-
-
-def test_only_services_identity_defines_or_reads_the_agent_marker():
-    """A private copy of the rule drifts: the harness variable, the function name and the
-    marker table each appear only in services/identity (and its two re-exports)."""
-    root = Path(__file__).resolve().parents[1] / "ddflow"
-    reexports = {"services/approval.py", "services/reviewer_trust.py"}
-    for token, allowed in (
-        # `config_sections/bugs.py` names the variable only as a pattern in `[bugs].repro_env`,
-        # the list of variables a reproduction bundle RECORDS (B6307b787dd): data about the
-        # environment, not a read of the agent marker, so it is no second copy of the rule.
-        ("CLAUDECODE", {"services/identity.py", "config_sections/bugs.py"}),
-        ("def agent_marker", {"services/identity.py"}),
-        ("HARNESS_MARKERS", {"services/identity.py"} | reexports),
-    ):
-        homes = {
-            p.relative_to(root).as_posix() for p in root.rglob("*.py") if token in p.read_text()
-        }
-        assert homes <= allowed, (token, homes - allowed)
 
 
 # -- the pre-upgrade rehome path: the lines the mutation sample found surviving ----------

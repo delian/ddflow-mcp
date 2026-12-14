@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 from estimator_guard import _planning_estimate_references
 
+from ddflow.infra import proc as P
+
 ALWAYS = True  # scans the whole package source: no import closure reaches it (Bc2e84ec92f)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,7 +93,7 @@ def _removal_callers(root: Path) -> list[str]:
             continue
         tree = ast.parse(path.read_text())
         if _calls_remove(tree, *_bound_names(tree)):
-            found.append(str(path.relative_to(root)))
+            found.append(path.relative_to(root).as_posix())
     return found
 
 
@@ -204,3 +206,43 @@ def test_no_rule_or_decision_specific_matcher_or_tokenizer_remains(path) -> None
         text = source.read_text("utf-8")
         left = [w for w in _FORBIDDEN[path] if re.search(rf"\b{re.escape(w)}\b", text)]
         assert not left, (path, left)
+
+
+def test_no_module_spells_a_bookkeeping_pathspec_itself():
+    root = Path(__file__).resolve().parent.parent / "ddflow"
+    spelled = [
+        str(p.relative_to(root))
+        for p in root.rglob("*.py")
+        if p.name != "bookkeeping.py" and "(exclude).ddflow" in p.read_text("utf-8")
+    ]
+    assert spelled == []
+
+
+def test_only_services_identity_defines_or_reads_the_agent_marker():
+    """A private copy of the rule drifts: the harness variable, the function name and the
+    marker table each appear only in services/identity (and its two re-exports)."""
+    root = Path(__file__).resolve().parents[1] / "ddflow"
+    reexports = {"services/approval.py", "services/reviewer_trust.py"}
+    for token, allowed in (
+        # `config_sections/bugs.py` names the variable only as a pattern in `[bugs].repro_env`,
+        # the list of variables a reproduction bundle RECORDS (B6307b787dd): data about the
+        # environment, not a read of the agent marker, so it is no second copy of the rule.
+        ("CLAUDECODE", {"services/identity.py", "config_sections/bugs.py"}),
+        ("def agent_marker", {"services/identity.py"}),
+        ("HARNESS_MARKERS", {"services/identity.py"} | reexports),
+    ):
+        homes = {
+            p.relative_to(root).as_posix() for p in root.rglob("*.py") if token in p.read_text()
+        }
+        assert homes <= allowed, (token, homes - allowed)
+
+
+def test_every_entry_of_the_timeout_table_has_a_reader():
+    """An entry nothing reads is a number that changes nothing when edited."""
+    from pathlib import Path
+
+    src = "\n".join(p.read_text() for p in Path(P.__file__).parents[1].rglob("*.py"))
+    dead = [
+        k for k in P.TIMEOUTS if f'TIMEOUTS["{k}"]' not in src.replace("P.TIMEOUTS", "TIMEOUTS")
+    ]
+    assert not dead, f"TIMEOUTS entries nothing reads: {dead}"

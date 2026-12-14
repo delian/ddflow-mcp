@@ -17,8 +17,6 @@ from ddflow.services import enforce, ports
 from ddflow.services import gates as GT
 from ddflow.services.gates import evidence as EV
 
-ALWAYS = True  # scans the source as text: no import closure reaches it (Bc2e84ec92f)
-
 
 @pytest.fixture
 def work(tmp_path: Path) -> Path:
@@ -173,16 +171,6 @@ def test_each_bookkeeping_set_is_the_one_in_core():
 )
 def test_is_state(path, ours):
     assert BK.is_state(path) is ours
-
-
-def test_no_module_spells_a_bookkeeping_pathspec_itself():
-    root = Path(__file__).resolve().parent.parent / "ddflow"
-    spelled = [
-        str(p.relative_to(root))
-        for p in root.rglob("*.py")
-        if p.name != "bookkeeping.py" and "(exclude).ddflow" in p.read_text("utf-8")
-    ]
-    assert spelled == []
 
 
 # -- a half-listed merge is never clean --------------------------------------------------

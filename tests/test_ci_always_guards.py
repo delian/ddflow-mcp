@@ -52,7 +52,7 @@ _ROOT = r"(?:\b(?:PKG|PACKAGE|ROOT)|Path\((?:PKG|PACKAGE|ROOT)\)|\(\w+ / \"ddflo
 # Bc2e84ec92f: ANY receiver. The first form matched only a root named PKG/PACKAGE/ROOT, so a scan
 # through `root` or `pkg` (the lease-API guard) was in no tier and main went red four times.
 SCANS_THE_PACKAGE = re.compile(
-    r"\.rglob\(\s*[\"'][^\"'\n]*\.py[\"']|\.glob\(\s*[\"']\*\*/[^\"'\n]*\.py[\"']"
+    r"\.rglob\(\s*[\"'][^\"'\n]*\*[^\"'\n]*\.py[\"']|\.glob\(\s*[\"']\*\*/[^\"'\n]*\*[^\"'\n]*\.py[\"']"
     rf"|\bos\.walk\(\s*{_ROOT}|\b_pkg_py_files\("  # log_cache_support's package walk
 )
 
