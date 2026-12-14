@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "delta.data_rows"
+new = '10'
+why = "Rows of each list the data of `ddflow delta` carries before counting the rest; keeps the --json and MCP answer small."
+impact = "additive"
