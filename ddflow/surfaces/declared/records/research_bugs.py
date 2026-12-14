@@ -6,7 +6,6 @@ from ._shared import (
     ANSWER_FLAG_EXEMPT,
     ANSWER_PARAMS,
     Command,
-    O,
     Param,
     _answer,
     _api,
@@ -16,32 +15,6 @@ from ._shared import (
     file_tasks_call,
     importlib,
 )
-
-
-def _bug_found_call(repo, a: dict, agent: str):
-    """Refuse file-tasks' binding argument rather than filing while silently dropping it."""
-    if a.get("task"):
-        return O.failed(
-            "bug.found",
-            "`task` belongs to `bug file-tasks`; use `item` with `bug found`, or pass "
-            "the bug id and `task` to `bug file-tasks`",
-        )
-    return _api().bug_found(
-        repo,
-        summary=a.get("summary", "") or "",
-        item=a.get("item", "") or "",
-        id=a.get("id", "") or "",
-        title=a.get("title", "") or "",
-        severity=a.get("severity", "") or "",
-        scope=a.get("scope", "") or "",
-        globs=a.get("globs", "") or "",
-        tags=a.get("tags", "") or "",
-        no_task=bool(a.get("no_task")),
-        answer=_answer(a),
-        agent=agent,
-        evidence=a.get("evidence", "") or "",
-    )
-
 
 COMMANDS: tuple[Command, ...] = (
     Command(
@@ -151,7 +124,21 @@ COMMANDS: tuple[Command, ...] = (
         description="Report a bug the moment you find it, BEFORE fixing it. Recording it first "
         "makes the fix accountable: `ddflow_bug_fixed` refuses to close one without "
         "a regression test.",
-        call=_bug_found_call,
+        call=lambda repo, a, agent: _api().bug_found(
+            repo,
+            summary=a.get("summary", "") or "",
+            item=a.get("item", "") or "",
+            id=a.get("id", "") or "",
+            title=a.get("title", "") or "",
+            severity=a.get("severity", "") or "",
+            scope=a.get("scope", "") or "",
+            globs=a.get("globs", "") or "",
+            tags=a.get("tags", "") or "",
+            no_task=bool(a.get("no_task")),
+            answer=_answer(a),
+            agent=agent,
+            evidence=a.get("evidence", "") or "",
+        ),
         payload=("id", "offer", "fix_task", "fix_task_filed", "glob_warnings"),
         params=(
             Param(
