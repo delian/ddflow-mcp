@@ -136,23 +136,33 @@ def _other_process(c: Controller, pidns: str, pid: int) -> bool:
     return c.source == "harness" and bool(pid and c.pid and pid != c.pid)
 
 
+def _pid(d: dict[str, Any]) -> int:
+    """The observed pid; 0 when none was."""
+    pid = d.get("pid")
+    return pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else 0
+
+
+def _kept(seen: str, was: str, forget: bool) -> str:
+    """The observed value, or the recorded one unless it belongs to what is now gone."""
+    return seen or ("" if forget else was)
+
+
 def _process(d: dict[str, Any], c: Controller) -> dict[str, Any]:
     """The process facts after ``d``: what it did not observe stays as it was, unless ``d``
     shows another process, of which the old facts are not."""
     boot, pidns, host = _str(d, "boot_id"), _str(d, "pidns"), _str(d, "host")
-    pid = d.get("pid")
-    pid = pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else 0
+    pid, start = _pid(d), _str(d, "start")
     elsewhere = _moved(c, boot, host)
-    start = _str(d, "start")
     unpaired = bool(not pid and c.pid and start and start != c.start)  # a start of no known pid
     other = elsewhere or unpaired or _other_process(c, pidns, pid)
+    repid = bool(pid and c.pid and pid != c.pid)
     return {
-        "boot_id": boot or ("" if elsewhere else c.boot_id),
-        "pidns": pidns or ("" if elsewhere else c.pidns),
-        "host": host or ("" if elsewhere else c.host),
+        "boot_id": _kept(boot, c.boot_id, elsewhere),
+        "pidns": _kept(pidns, c.pidns, elsewhere),
+        "host": _kept(host, c.host, elsewhere),
         "pid": pid or (0 if other else c.pid),
         # A start time is one pid's: another pid never inherits it, whoever's session it is.
-        "start": _str(d, "start", "" if other or (pid and c.pid and pid != c.pid) else c.start),
+        "start": _kept(start, c.start, other or repid),
     }
 
 
