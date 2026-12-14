@@ -197,7 +197,8 @@ for longer, is relayed again, so no ask waits on a session that is gone. A perso
 brief's pending line still lists such an ask; `approvals ask` then says why it is not relayed.
 
 Not covered: a session is only as identified as its agent name. Two sessions writing under one
-agent name in one tree are one agent to the lease.
+agent name in one tree are one agent to the lease; where two controllers have used one name, the
+one seen last is taken as its owner.
 
 Ports and adapters: the predicates are in `services/controllers.py` over the controller registry
 fold; `api/controllers.py` binds them to the caller; `services/clientharness.py` names a client's

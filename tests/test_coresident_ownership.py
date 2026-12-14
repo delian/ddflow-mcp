@@ -7,6 +7,12 @@ is; the user's approvals and questions go to that user, never through the contro
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from conftest import run_cli
 
@@ -126,3 +132,45 @@ def test_a_user_session_silent_past_the_window_no_longer_keeps_its_asks(pair):
         assert (got is not None) is kept
     mine = pair.controller(USER)
     assert CT.keeps_asks(known, "kilo-user", mine, now=seen, quiet_s=3600) is None
+
+
+def _known(**writers):
+    """A registry of controllers that all wrote as agent `shared`: id=(role, seen_at)."""
+    fields = dict(source="declared", clone="c", harness="", state="running", lanes=("shared",),
+                  boot_id="", pidns="", host="", pid=0, start="", started_at=0.0)  # fmt: skip
+    return {
+        cid: CT.Controller(id=cid, ref=cid, role=role, seen_at=seen, **fields)
+        for cid, (role, seen) in writers.items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("writers", "kept", "says"),
+    [
+        # the user's session wrote under the name last: it is the user's, though mine did once
+        ({"mine": ("control", 100), "theirs": ("user", 200)}, True, "user-run session"),
+        # a lane took the name over from a user session that is still open: a lane's again
+        ({"theirs": ("user", 100), "lane": ("control", 200)}, False, "another session"),
+        ({"theirs": ("user", 100), "mine": ("control", 200)}, False, "your own session"),
+    ],
+)
+def test_a_shared_agent_name_is_judged_by_its_newest_writer(writers, kept, says):
+    known = _known(**writers)
+    got = CT.keeps_asks(known, "shared", "mine", now=210, quiet_s=3600)
+    assert (got is not None) is kept
+    assert says in CT.whose(known, "shared", "mine")
+
+
+def test_a_watch_already_running_keeps_a_users_later_question(pair):
+    with ThreadPoolExecutor(1) as pool:
+        watch = pool.submit(
+            subprocess.run,
+            [sys.executable, "-m", "ddflow", "--repo", str(pair.repo), "--agent", "lane-a",
+             "wait", "--asks", "all", "--timeout", "25", "--poll", "0.5"],
+            env={**os.environ, "DDFLOW_COORDINATOR": "control-east"},
+            capture_output=True, text=True, timeout=200,
+        )  # fmt: skip
+        time.sleep(6)  # the watch has read the log; the user's session appears only now
+        ask = pair.question(USER, "Which port should the service use?")
+        done = watch.result()
+    assert done.returncode == 2 and ask not in done.stdout.split("--token")[0], done.stdout

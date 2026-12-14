@@ -235,13 +235,13 @@ def _wrote_as(known: Mapping[str, Controller], lane: str) -> list[Controller]:
 
 def whose(known: Mapping[str, Controller], lane: str, mine: str) -> str:
     """Whose agent ``lane`` is, for a message to the caller (controller ``mine``); "" when no
-    controller on record wrote as it."""
+    controller on record wrote as it. An agent name two controllers used is the newest one's."""
     got = _wrote_as(known, lane)
     if not got:
         return ""
-    if any(c.id == mine for c in got):
-        return f"an agent of your own session (controller {mine})"
     c = got[0]
+    if c.id == mine:
+        return f"an agent of your own session (controller {mine})"
     if c.role == USER:
         return f"a user-run session's agent (controller {c.id}): its user decides when it lets go"
     # a launched lane is recorded as 'control' today (CM-ctl-worker-role): name no kind
@@ -251,12 +251,15 @@ def whose(known: Mapping[str, Controller], lane: str, mine: str) -> str:
 def keeps_asks(
     known: Mapping[str, Controller], lane: str, mine: str, *, now: float, quiet_s: float
 ) -> Controller | None:
-    """The user-run session that keeps ``lane``'s approvals and questions to itself: not the
-    caller's (``mine``), and seen within ``quiet_s`` (0: none keeps any)."""
+    """The user-run session that keeps ``lane``'s approvals and questions to itself: the newest
+    writer of that name, not the caller (``mine``), and seen within ``quiet_s`` (0: none keeps
+    any). A sign of life ahead of the clock proves nothing."""
     got = _wrote_as(known, lane)
-    if quiet_s <= 0 or any(c.id == mine for c in got):
+    if quiet_s <= 0 or not got:
         return None
-    return next((c for c in got if c.role == USER and 0 <= now - c.seen_at <= quiet_s), None)
+    c = got[0]
+    keeps = c.id != mine and c.role == USER and 0 <= now - c.seen_at <= quiet_s
+    return c if keeps else None
 
 
 def _facts(b: Binding, via: str) -> dict[str, Any]:
