@@ -140,7 +140,8 @@ def test_a_dead_resumed_runs_end_counts_only_its_own_events(proj, monkeypatch):
     lane = _run_to_end(proj)  # its stream reported 42 tokens
     REG.update(
         proj, lane, state=REG.RUNNING, supervisor_pid=DEAD, supervisor_start="1", lane_pid=DEAD,
-        ended_at=0.0, started_at=CLOCK.wall(), events_offset=REG.events_size(proj, lane),
+        ended_at=0.0, started_at=CLOCK.wall(),
+        events_offset=REG.events_path(proj, lane).stat().st_size,
     )  # fmt: skip
     row = {"seq": 1, "event": "usage", "fields": {"tokens": 7}}
     REG.append_event(proj, lane, row, max_bytes=10**6)
@@ -177,3 +178,26 @@ def test_a_run_settled_during_a_slow_claim_starts_nothing(proj, tmp_path, monkey
     out = SR.run(proj, template="cl", item="X-1", agent="master")
     assert out.exit == 3 and "changed" in out.reason, out.reason
     assert _starts(tmp_path) == [] and _lease(proj) == {}
+
+
+def test_a_second_settle_of_a_never_started_run_writes_no_second_end(proj, monkeypatch):
+    """A settler that died between writing the end and marking the entry: the retry only marks."""
+    lane = _run_to_end(proj)
+    _stuck(proj, lane, monkeypatch)
+    stuck = REG.read(proj, lane).to_dict()
+    assert SR.stop(proj, lane, "master").exit == 0
+    REG.update(proj, lane, state=REG.STARTING, resumes=stuck["resumes"])
+    monkeypatch.setattr(J, "alive", lambda pid: False)
+    assert SR.stop(proj, lane, "master").exit == 0
+    assert len(_ends(proj, lane)) == 2 and REG.read(proj, lane).state == REG.FAILED
+
+
+def test_a_live_orphaned_agent_is_named_as_the_persons_step(proj, monkeypatch):
+    lane = _run_to_end(proj)
+    REG.update(
+        proj, lane, state=REG.RUNNING, supervisor_pid=DEAD, supervisor_start="1",
+        lane_pid=DEAD + 1, ended_at=0.0,
+    )  # fmt: skip
+    monkeypatch.setattr(J, "alive", lambda pid: pid == DEAD + 1)
+    out = SR.resume(proj, lane, agent="master")
+    assert out.exit == 3 and "a person ends that process" in out.reason, out.reason

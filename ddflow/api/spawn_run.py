@@ -309,19 +309,22 @@ def _start(
 def _overtaken(repo: Path, item: str, lane: str, holder: str) -> O.Outcome:
     """The lane's entry is no longer the one this call admitted (a `spawn stop` settled it while
     the claim ran): start nothing, and free the claim unless another run of the lane is live."""
+    why = f"lane {lane} changed while its claim ran; nothing was started"
     now = REG.read(repo, lane)
     if now is None or now.state not in REG.LIVE_STATES:
-        release(repo, item, note=f"spawn {lane} did not start", agent=holder)
-    why = f"lane {lane} changed while its claim ran; nothing was started"
+        if kept := SET.free(repo, item, holder, lane, holder):
+            why += f"; {kept}"
     return _refused([R.Refusal("changed", why, f"ddflow spawn status {lane}")])
 
 
 def _roll_back(repo: Path, before: REG.Entry, admitted: REG.Entry) -> bool:
     """Put the ended entry back after a resume that started nothing, and drop a stop queued for
     it (a later resume must not read it). False when the entry changed meanwhile."""
-    REG.clear_stop(repo, before.lane)
     was = {k: v for k, v in before.to_dict().items() if k not in ("lane", "repo")}
-    return REG.update_if_current(repo, before.lane, admitted, **was) is not None
+    if REG.update_if_current(repo, before.lane, admitted, **was) is None:
+        return False  # someone else's entry now: its queued stop is theirs
+    REG.clear_stop(repo, before.lane)
+    return True
 
 
 def supervisor_argv(repo: Path, lane: str) -> list[str]:

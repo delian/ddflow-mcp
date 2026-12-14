@@ -133,7 +133,7 @@ A stop asked while the supervisor is still starting is QUEUED: a marker file `.d
 
 Only what ddflow itself started is ever signalled: the one pid is the supervisor the registry
 (`.ddflow/local/lanes/<lane>.json`) names, re-proven by its kernel start time just before the signal. An
-unknown lane, an ended lane, a lane whose supervisor is gone or whose pid has been reused by another
+unknown lane, an ended lane, a lane whose supervisor is gone while its agent still runs or whose pid has been reused by another
 process and a lane with no recorded start time are REFUSED (exit 3) with the next call, and nothing is
 signalled: no process is found by a name or pattern, and nothing else is ever killed. The one knob is
 the existing `lanes.stop_grace_s` (`ddflow config lanes.stop_grace_s 30`, 0 stops at once); there is no new
