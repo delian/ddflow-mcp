@@ -17,6 +17,8 @@ import pytest
 
 from ddflow.infra import tomlcfg as TC
 
+ALWAYS = True  # scans the source as text: no import closure reaches it (Bc2e84ec92f)
+
 CASES = [
     (0, "", "a.b", "1", "[a]\nb = 1\n"),
     (1, "a = 1\n", "s.k", '"v"', 'a = 1\n\n[s]\nk = "v"\n'),
