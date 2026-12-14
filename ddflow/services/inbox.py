@@ -10,6 +10,7 @@ A message has a REASON -- why the receiver is being woken -- from `REASONS`:
 * ``ready``       something the receiver was waiting for can start now;
 * ``merge_offer`` another lane offers to finish this lane's item at the merge queue;
 * ``yield``       the receiver holds files someone needs;
+* ``approval``    an approval or question the receiver filed was settled (RA-answered-wake);
 * ``message``     free text from the coordinator or another lane.
 
 Messages are UNTRUSTED data (the sender may be any agent, and its text may be anything).
@@ -183,7 +184,7 @@ def pending(repo: Path, agent: str, *, ttl_s: float = 0.0) -> list[Message]:
 
 
 def _take(
-    repo: Path, agent: str, *, ttl_s: float, retain_s: float, require_retain: bool
+    repo: Path, agent: str, *, ttl_s: float, retain_s: float, require_retain: bool, only: str = ""
 ) -> tuple[list[Message], list[Message]]:
     """(delivered, retention-deferred) from ONE pending snapshot.
 
@@ -192,7 +193,7 @@ def _take(
     brief, which may cut text: a failed retained copy leaves that exact snapshot pending
     and reports it separately instead of pretending it was delivered.
     """
-    got = pending(repo, agent, ttl_s=ttl_s)
+    got = [m for m in pending(repo, agent, ttl_s=ttl_s) if not only or m.reason == only]
     if retain_s > 0:
         delivered(repo, agent, retain_s=retain_s)  # prune stale retained copies here too
     dst_dir = _delivered_dir(repo, agent)
@@ -223,9 +224,13 @@ def take(
     ttl_s: float = 0.0,
     retain_s: float = 0.0,
     require_retain: bool = False,
+    only: str = "",
 ) -> list[Message]:
-    """The delivered messages from `_take`, with legacy best-effort retention by default."""
-    return _take(repo, agent, ttl_s=ttl_s, retain_s=retain_s, require_retain=require_retain)[0]
+    """The delivered messages from `_take`, with legacy best-effort retention by default.
+    ``only`` delivers the messages of that reason and leaves the others pending."""
+    return _take(
+        repo, agent, ttl_s=ttl_s, retain_s=retain_s, require_retain=require_retain, only=only
+    )[0]
 
 
 def delivered(repo: Path, agent: str, *, retain_s: float = 0.0) -> list[Message]:
@@ -267,8 +272,8 @@ def _attr(v: str) -> str:
 
 def wake_reason(msgs: list[Message]) -> str:
     """The reason that wakes: the most urgent of the messages (yield, then merge_offer,
-    ready, message), "" for none."""
-    order = ("yield", "merge_offer", "ready", "message")
+    approval, ready, message), "" for none."""
+    order = ("yield", "merge_offer", "approval", "ready", "message")
     have = {m.reason for m in msgs}
     return next((r for r in order if r in have), "")
 

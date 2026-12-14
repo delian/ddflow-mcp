@@ -13,6 +13,7 @@ from ...core import outcome as O
 from ...core.clock import WAIT_MAX_S  # noqa: F401  (re-exported by lifecycle/__init__)
 from ...core.defaults import DEFAULT_WAIT_TIMEOUT_S  # noqa: F401  (re-exported by lifecycle/__init__)
 from ...services import inbox as IB
+from ...services.approvals import wake as AW
 from ...services import waits as WT
 from ...services import watch as WK
 from ...services.leases import expired_overlap as EO
@@ -334,6 +335,7 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
         return _finish(st, cfg, v, data, bool(got), lease, waited)
 
     v = _judge(st, cfg, me, item, phase, kind, want, repo, lease, time.time())
+    AW.notify(repo, cfg, st, agent=me)  # an ask of ours that ran out sends no event
     if (
         v["status"] != "blocked"
         or timeout == 0
@@ -377,7 +379,10 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
             repo,
             agent,
             time,
-            wake_check=lambda: IB.has_pending(repo, me, ttl_s=inbox_ttl_s),
+            wake_check=lambda: (
+                bool(AW.notify(repo, cfg, st, agent=me))
+                or IB.has_pending(repo, me, ttl_s=inbox_ttl_s)
+            ),
         ):
             was = v
             v = _judge(st, cfg, me, item, phase, kind, want, repo, lease, time.time())

@@ -39,7 +39,7 @@ from ..services.lanes import registry as REG
 from ..services.lanes import reoffer as RO
 from ..services.lanes import watchdog as WD
 from ..services.swarm import score
-from . import spawn_run
+from . import ask_wake, spawn_run
 from ._base import _load, _load_fresh
 from .lane_backend import record_session
 from .lifecycle.heartbeat import release
@@ -370,7 +370,10 @@ def supervise(repo: Path, lane: str) -> int:
         detail=end_failed
         or f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept",
     )  # fmt: skip
-    _reoffer(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
+    # an ask answered while the lane ran and it never saw: resume it for that (RA-answered-wake)
+    ask_wake.ring(repo, lane=lane, agent=e.holder or lane)
+    if getattr(REG.read(repo, lane), "resumes", e.resumes) == e.resumes:
+        _reoffer(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
     return O.OK
 
 

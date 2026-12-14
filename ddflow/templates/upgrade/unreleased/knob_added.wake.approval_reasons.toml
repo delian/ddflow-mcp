@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "wake.approval_reasons"
+new = "[\"approved\", \"denied\", \"answered\", \"withdrawn\", \"revoked\", \"expired\", \"superseded\"]"
+why = "Which outcomes of an ask send that message (RA-answered-wake)."
+impact = "additive"

@@ -11,6 +11,7 @@ from typing import Any
 from ..core import outcome as O
 from ..core.defaults import DEFAULT_WAIT_TIMEOUT_S
 from ..services import inbox as IB
+from ..services.approvals import wake as AW
 from ..services import jobs as J
 from ..services import leasekeep as LK
 from ..services import waits as WT
@@ -174,6 +175,7 @@ def watch(  # noqa: PLR0913 -- one keyword per facet of the target and the wait
     seen_mark, checked = None, started
     renew()  # a lease close to expiry is renewed before the first sleep, not after it
     while True:
+        AW.notify(repo, cfg, st, agent=me)  # an ask of ours that ran out sends no event
         found = _probe(t, st)
         if found is not None:
             return O.ok("watch", **done({"matched": True, **found}, "ready"))

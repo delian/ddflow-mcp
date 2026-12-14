@@ -10,7 +10,6 @@ from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
-from ..services import inbox as IB
 from ..services.approvals import question as Q
 from ..services.lanes import registry as REG
 from ._base import _load
@@ -108,17 +107,8 @@ def resume_call(repo: Path, row: dict[str, Any]) -> str:
 
 
 def answered(repo: Path, cfg, row: dict[str, Any]) -> str:
-    """After a person answered ``row``: wake the asker through its inbox (the id only, never the
-    answer) and say who carries on. An inbox that refuses changes nothing: the answer is in the
-    log and the wait reads it there."""
-    IB.send(
-        repo,
-        row["requested_by"],
-        f"Your question {row['id']} was answered: `{read_command(row['id'])}` hands it to you.",
-        sender="ddflow",
-        item=str(Q.record_of(row).get("item") or ""),
-        max_chars=cfg.lease.inbox_max_chars,
-        max_pending=cfg.lease.inbox_max_pending,
-        ttl_s=cfg.lease.inbox_ttl_s,
-    )
-    return f"Next: {resume_call(repo, row)}"
+    """After a person answered ``row``: wake the asker (`ask_wake.ring`: a message without the
+    answer, a resume for an ended lane) and say who carries on."""
+    from .ask_wake import ring
+
+    return "\n".join([*ring(repo), f"Next: {resume_call(repo, row)}"])

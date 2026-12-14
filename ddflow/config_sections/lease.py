@@ -10,7 +10,7 @@ from ._docs import declare, int_at_least, knob
 
 #: The one wake-kind enumeration for inbox runtime, CLI and MCP. Display order puts the
 #: ordinary free-text kind first; wake urgency is independent (`services.inbox.wake_reason`).
-REASONS = ("message", "ready", "merge_offer", "yield")
+REASONS = ("message", "ready", "merge_offer", "yield", "approval")
 
 
 @declare("lease")

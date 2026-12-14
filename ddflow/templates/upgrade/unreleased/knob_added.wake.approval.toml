@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "wake.approval"
+new = "true"
+why = "The agent that filed an approval or question is told what became of it, by an inbox message of reason approval (RA-answered-wake)."
+impact = "additive"
