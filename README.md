@@ -533,8 +533,8 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=4afe9ceefaad -->
-<details><summary>All 125 commands</summary>
+<!-- ddflow:begin README/commands sha=c44972430207 -->
+<details><summary>All 126 commands</summary>
 
 | Command | What it does |
 |---|---|
@@ -655,6 +655,7 @@ needs a line written by hand here.
 | `ddflow tokens` | see `ddflow tokens --help` |
 | `ddflow spawn` | plan a worker agent (--plan: starts nothing) or start one from an approved template, detached (--run)… |
 | `ddflow stacks` | show the stack this repository resolves to and its build, smoke, lock-check and test commands |
+| `ddflow status-report` | the periodic status report now, or only when it is due |
 | `ddflow submodules` | git submodules: which exist, which are unusable in a tree, which an item's globs cross |
 | `ddflow sync` | merge the item's recorded base into its branch when that is safe; --check only measures |
 | `ddflow tree` | the dependency tree of phases, tasks and bugs: --item ID --up\|--down, --critical, --phase P; text, --json or… |
@@ -799,7 +800,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=fcf038685de2 -->
+<!-- ddflow:begin README/tools sha=c46632a02b1e -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families, plus `ddflow_companions`
@@ -822,10 +823,10 @@ drift. The groups are the ones `ddflow help` prints.
 - `ddflow_decision` (5 actions): `add` (was `ddflow_decision_add`), `list` (was `ddflow_decision_list`), `applicable` (was `ddflow_decision_applicable`), `supersede` (was `ddflow_decision_supersede`), `show` (was `ddflow_decision_show`)
 - `ddflow_session` (11 actions): `note` (was `ddflow_session_note`), `end` (was `ddflow_session_end`), `prompt` (was `ddflow_session_prompt`), `start` (was `ddflow_session_start`), `ask` (was `ddflow_session_ask`), `asks` (was `ddflow_session_asks`), `withdraw` (was `ddflow_session_withdraw`), `message` (was `ddflow_session_message`), `inbox` (was `ddflow_session_inbox`), `work` (was `ddflow_work_path`), `assign`
 - `ddflow_lease` (10 actions): `abandon` (was `ddflow_abandon`), `release` (was `ddflow_release`), `wait` (was `ddflow_wait`), `block` (was `ddflow_block`), `unblock` (was `ddflow_unblock`), `suggest` (was `ddflow_suggest`), `pause` (was `ddflow_pause`), `stop` (was `ddflow_stop`), `probe` (was `ddflow_probe`), `watch` (was `ddflow_watch`)
-- `ddflow_job` (4 actions): `run` (was `ddflow_job_run`), `add` (was `ddflow_job_add`), `list` (was `ddflow_job_list`), `end` (was `ddflow_job_end`)
+- `ddflow_job` (5 actions): `run` (was `ddflow_job_run`), `add` (was `ddflow_job_add`), `list` (was `ddflow_job_list`), `end` (was `ddflow_job_end`), `status_report` (was `ddflow_status_report`)
 - `ddflow_rule` (7 actions): `add` (was `ddflow_rule_add`), `list` (was `ddflow_rule_list`), `search` (was `ddflow_rule_search`), `edit` (was `ddflow_rule_edit`), `remove` (was `ddflow_rule_remove`), `sync` (was `ddflow_rule_sync`), `show` (was `ddflow_rule_show`)
 
-<details><summary>All 166 MCP tools by their own name (the flat list): 35 in the `core` tier, 58 more in `standard`, 73 more in `all`</summary>
+<details><summary>All 167 MCP tools by their own name (the flat list): 35 in the `core` tier, 58 more in `standard`, 74 more in `all`</summary>
 
 | Group | Tool | Tier | What it does |
 |---|---|---|---|
@@ -969,6 +970,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Looking at it | `ddflow_render` | standard | Regenerate the human-readable markdown views (queue, lessons, the one-paragraph lessons summary, research)… |
 | Looking at it | `ddflow_show` | core | Everything known about one item (state, needs, globs, lease, worktree, every gate's outcome with evidence)… |
 | Looking at it | `ddflow_status` | core | The state of the whole project in one answer: how many tasks are done and which, what is in flight and who… |
+| Looking at it | `ddflow_status_report` | all | The [status_report] sections and checklist since the last report; waiting on a person first. |
 | Looking at it | `ddflow_verify` | standard | Re-check a done task's claims; fails if one does not hold. |
 | Looking at it | `ddflow_verify_filed` | all | Read back the records a report claims were filed; name each gap. |
 | Looking at it | `ddflow_vigil` | all | One compact health snapshot in one pass: open bugs by severity + fixed in the window, stale pins, active… |
