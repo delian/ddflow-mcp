@@ -16,9 +16,9 @@ from ...services import leasekeep as LK
 from ...services import testselect as TS
 from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
+from ...services.gates.branch_held import untested
 from ...services.gates.reviewers import run_watching_git
 from ...services.gates.suite_shape import _runs_nested_ci
-from ...services.gates.tested_head import untested
 from ...services.logview import log_view, view_state
 from .. import tmp_scope
 from .._base import _load

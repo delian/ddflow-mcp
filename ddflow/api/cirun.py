@@ -26,9 +26,9 @@ from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
 from ..services.gates import runner as GR
 from ..services.gates import suite_shape as SS
+from ..services.gates.branch_held import untested
 from ..services.gates.defs import GateDef
 from ..services.gates.handrecord import CI_RUN
-from ..services.gates.tested_head import untested
 from ..services.red_proof_exec import _ignores_paths
 from ..services.schedule import record_count_cadence
 from ._base import _load

@@ -8,6 +8,7 @@ gate (before the result cache keeps it), `gate run ci` (against the item's branc
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from ...adapters import git as G
 
@@ -27,3 +28,19 @@ def untested(repo: Path, head: str, tested: str, *, failed: bool = False) -> str
         f"ci tested {what}, which does not contain {head[:12]}: nothing was verified about "
         "that commit, so this is not a pass"
     )
+
+
+def hold_ci_run(cwd: Path, outcome: str, ev: dict[str, Any]) -> str:
+    """``outcome`` of a command gate run in ``cwd``, or ``unavailable`` (with the reason in
+    ``ev``) when the ci run it reports tested a commit without the HEAD of ``cwd``."""
+    run = ev.get("ci_run")
+    if not run or outcome == "unavailable":
+        return outcome
+    head = G.run(cwd, "rev-parse", "HEAD")
+    why = untested(
+        cwd, head.out.strip() if head.ok else "", run.get("tested_sha", ""),
+        failed=outcome == "failed",
+    )  # fmt: skip
+    if why:
+        outcome, ev["reason"] = "unavailable", why
+    return outcome
