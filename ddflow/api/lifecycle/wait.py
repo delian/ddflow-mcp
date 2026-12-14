@@ -377,7 +377,7 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
     # lapsed the very claim the wait was for.
     keep_alive = _keep_alive(log, cfg, st)
     inbox_ttl_s = cfg.lease.inbox_ttl_s
-    asks = AW.ExpiryWatch(repo, st, me, lambda: _load(repo, agent)[1:])
+    asks = AW.ExpiryWatch(st, me, AW.telling(repo, me, lambda: _load(repo, agent)[1:]))
     try:
         for cfg, st in _poll(
             log,

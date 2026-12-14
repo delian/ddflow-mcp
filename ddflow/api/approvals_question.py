@@ -100,7 +100,8 @@ def resume_call(repo: Path, row: dict[str, Any]) -> str:
         )
     if REG.live(e, CLOCK.wall()):
         return f"{asker} is running and reads it with `{read_command(ask_id)}`"
-    task = f"The operator answered question {ask_id}: run `{read_command(ask_id)}`, then continue."
+    what = "question" if row["type"] == "question" else "approval request"
+    task = f"The operator answered {what} {ask_id}: run `{read_command(ask_id)}`, then continue."
     return (
         f"lane {asker} has ended: its controller ({e.master or 'the session that started it'}) or "
         f"you resume it with `ddflow spawn resume {shlex.quote(e.lane)} --task {shlex.quote(task)}`"

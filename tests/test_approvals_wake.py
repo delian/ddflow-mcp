@@ -212,7 +212,8 @@ def test_a_waiting_loop_tells_every_ask_as_it_runs_out(proj, monkeypatch):
         digest="e" * 64,
         ttl_s=2 * Config().agent.ask_ttl_s,
     )
-    watch = W.ExpiryWatch(proj, _state(proj), "lane-a", lambda: (Config(), _state(proj)))
+    act = W.telling(proj, "lane-a", lambda: (Config(), _state(proj)))
+    watch = W.ExpiryWatch(_state(proj), "lane-a", act)
     now[0] += Config().agent.ask_ttl_s + 1
     watch.tick()
     assert len(_inbox(proj)) == 1

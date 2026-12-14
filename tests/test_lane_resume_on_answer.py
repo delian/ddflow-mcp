@@ -198,3 +198,40 @@ def test_an_answer_landing_while_the_lane_runs_resumes_it_when_it_ends(proj, tmp
     wait_until(lambda: len(_starts(tmp_path)) == 2 and _ended(proj, lane), scaled(60))
     assert len(_starts(tmp_path)) == 2
     assert "approved" in _starts(tmp_path)[1]["prompt"]
+
+
+def test_the_control_sessions_watch_resumes_a_lane_whose_ask_ran_out(proj, tmp_path, monkeypatch):
+    from ddflow.adapters.clock import DEFAULT as CLOCK
+    from ddflow.api import lifecycle as L
+
+    lane = _run_to_end(proj)
+    filed = _file(proj, lane)
+    later = CLOCK.wall() + Config().agent.ask_ttl_s + 1
+    monkeypatch.setattr(CLOCK, "wall", lambda: later)
+    L.wait(proj, asks="all", agent="master", timeout_s=0)
+    second = _resumed(proj, tmp_path, lane)
+    assert filed.id in second["prompt"] and "expired" in second["prompt"]
+
+
+def test_attesting_the_chat_answer_resumes_the_ended_lane(proj, tmp_path, monkeypatch):
+    """The control session's route: the answer is attested, not typed at a terminal."""
+    from ddflow.api import approvals_harness as AH
+    from ddflow.services.approvals import harness as H
+
+    lane = _run_to_end(proj)
+    filed = _file(proj, lane)
+
+    def attested(log, cfg, ask_id, **_kw):
+        from ddflow.services.actors import resolve_actor
+        from ddflow.services.ask import engine as E
+
+        E.answer(
+            EventLog(proj, "boss"), cfg, ask_id, "approved",
+            actor=resolve_actor(cfg, "operator"), digest=filed.digest,
+        )  # fmt: skip
+        return True, f"{ask_id} approved"
+
+    monkeypatch.setattr(H, "attest", attested)
+    out = AH.approvals_attest(proj, filed.id)
+    assert out.exit == 0 and f"resumed lane {lane}" in out.data["text"], out.data
+    assert filed.id in _resumed(proj, tmp_path, lane)["prompt"]

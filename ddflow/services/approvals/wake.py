@@ -183,29 +183,41 @@ def notify(repo: Path, cfg, st, *, agent: str = "", now: float | None = None) ->
 
 
 def _next_due(st, agent: str) -> float:
-    """When ``agent``'s earliest still-pending ask runs out (inf: it has none)."""
+    """When the earliest still-pending ask (of ``agent``, else of anyone) runs out; inf: none."""
     now = CLOCK.wall()
     return min(
         (
             clock.epoch(r["expires_at"], default=0.0)
             for r in asks_of(st).values()
-            if r["requested_by"] == agent and status(r, now) == PENDING
+            if (not agent or r["requested_by"] == agent) and status(r, now) == PENDING
         ),
         default=float("inf"),
     )
 
 
 class ExpiryWatch:
-    """For a waiting loop: an ask that runs out appends no event, so the loop asks here. The
-    state is read again only when the asker's next pending ask is due."""
+    """For a waiting loop: an ask that runs out appends no event, so the loop asks here. When
+    the next pending ask is due, ``act`` is called once; it returns the state it read."""
 
-    def __init__(self, repo: Path, st, agent: str, load) -> None:
-        self._repo, self._agent, self._load = repo, agent, load
+    def __init__(self, st, agent: str, act) -> None:
+        self._agent, self._act = agent, act
         self._due = _next_due(st, agent)
 
     def tick(self) -> None:
-        if CLOCK.wall() < self._due:
-            return
-        cfg, st = self._load()
-        notify(self._repo, cfg, st, agent=self._agent)
-        self._due = _next_due(st, self._agent)
+        if CLOCK.wall() >= self._due:
+            self._due = _next_due(self._act(), self._agent)
+
+    def see(self, st) -> None:
+        """Take a newer state: an ask filed since the watch began has its own due time."""
+        self._due = min(self._due, _next_due(st, self._agent))
+
+
+def telling(repo: Path, agent: str, load):
+    """The `ExpiryWatch` action of a lane's own wait: read the log again and send what is owed."""
+
+    def act():
+        cfg, st = load()
+        notify(repo, cfg, st, agent=agent)
+        return st
+
+    return act

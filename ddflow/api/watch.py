@@ -175,7 +175,7 @@ def watch(  # noqa: PLR0913 -- one keyword per facet of the target and the wait
     seen_mark, checked = None, started
     renew()  # a lease close to expiry is renewed before the first sleep, not after it
     AW.notify(repo, cfg, st, agent=me)  # an ask of ours that already ran out sends no event
-    asks = AW.ExpiryWatch(repo, st, me, lambda: _load(repo, agent)[1:])
+    asks = AW.ExpiryWatch(st, me, AW.telling(repo, me, lambda: _load(repo, agent)[1:]))
     while True:
         found = _probe(t, st)
         if found is not None:
