@@ -357,6 +357,39 @@ def test_a_failed_run_older_than_the_kept_fires_is_still_reported(repo):
     assert sorted(f["outcome"] for f in jobs["failed"]) == ["interrupted", "unavailable"]
 
 
+def test_a_fix_followed_by_a_reopen_is_still_counted(repo):
+    run_cli(repo, "init")
+    log = EventLog(repo, "holder")
+    log.append("bug.found", "Bx", {"summary": "boom", "severity": "low"})
+    log.append("bug.fixed", "Bx", {"regression_test": "t"})
+    log.append("bug.reopened", "Bx", {"reason": "came back"})
+    bugs = _sections(DR.delta_report(repo, since="1h", sections="bugs"))["bugs"]["data"]
+    assert bugs["fixed"] == ["Bx"]
+    assert bugs["open_by_severity"]["low"] == 1
+
+
+def test_an_occurrence_that_later_ran_is_not_failed_by_its_cadence_record(repo):
+    run_cli(repo, "init")
+    log = EventLog(repo, "holder")
+    for outcome in ("failed", "ran"):
+        log.append("schedule.fire.finished", "nightly", {"key": "k1", "outcome": outcome})
+        ok = outcome == "ran"
+        evidence = {"key": "k1", "outcome": "ok" if ok else outcome}
+        log.append("cadence.ran", "nightly", {"evidence": evidence, "result": outcome})
+    jobs = _sections(DR.delta_report(repo, since="1h", sections="jobs"))["jobs"]["data"]
+    assert jobs["failed"] == []
+
+
+def test_a_failed_job_stays_listed_after_its_id_is_started_again(repo):
+    run_cli(repo, "init")
+    log = EventLog(repo, "holder")
+    log.append("job.started", "J", {"pid": os.getpid()})
+    log.append("job.ended", "J", {"exit_code": 3, "note": "broke"})
+    log.append("job.started", "J", {"pid": os.getpid()})
+    jobs = _sections(DR.delta_report(repo, since="1h", sections="jobs"))["jobs"]["data"]
+    assert [(f["job"], f["outcome"]) for f in jobs["failed"]] == [("J", "exit 3")]
+
+
 def test_a_running_job_is_not_counted_as_ended(repo):
     """Only a process that is over is "ended unrecorded"; a live one is neither that nor failed."""
     _seed(repo)

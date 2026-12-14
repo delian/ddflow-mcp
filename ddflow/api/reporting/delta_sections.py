@@ -229,11 +229,13 @@ def _recovery(ctx: DeltaContext) -> DeltaPart:
 def _failed_runs(ctx: DeltaContext) -> list[dict[str, Any]]:
     """Scheduled occurrences and background jobs that did not succeed since ``since``."""
     failed: dict[tuple[str, str], dict[str, Any]] = {}
+    finished: set[tuple[str, str]] = set()
     # from the events: `State.schedule_fires` keeps only each job's last few fires
     for e in ctx.recent:
         if e.kind != "schedule.fire.finished":
             continue
         run = (e.subject, str(e.data.get("key", "")))
+        finished.add(run)
         outcome = str(e.data.get("outcome", ""))
         if outcome not in _FAILED_FIRES:
             failed.pop(run, None)  # the last word on an occurrence wins
@@ -248,6 +250,9 @@ def _failed_runs(ctx: DeltaContext) -> list[dict[str, Any]]:
     for jid, runs in ctx.st.cadences.items():
         for record in runs:
             run = JDS.run_of(record)
+            # an occurrence with a fire outcome was settled above
+            if (jid, run.key) in finished:
+                continue
             if not run.ok and ctx.after(str(record.get("at", ""))):
                 failed.setdefault(
                     (jid, run.key),
@@ -260,15 +265,17 @@ def _failed_runs(ctx: DeltaContext) -> list[dict[str, Any]]:
                     },
                 )
     out = list(failed.values())
-    for j in ctx.st.jobs.values():
-        if j.ended_at and j.exit_code != 0 and ctx.after(j.ended_at):
+    # from the events too: a job id started again replaces its record in the state
+    for e in ctx.recent:
+        code = e.data.get("exit_code")
+        if e.kind == "job.ended" and code != 0:
             out.append(
                 {
-                    "job": j.id,
+                    "job": e.subject,
                     "kind": "background",
-                    "outcome": f"exit {j.exit_code}" if j.exit_code is not None else "unknown",
-                    "at": j.ended_at,
-                    "reason": ctx.quote(j.note),
+                    "outcome": f"exit {code}" if code is not None else "unknown",
+                    "at": e.ts,
+                    "reason": ctx.quote(e.data.get("note")),
                 }
             )
     return sorted(out, key=lambda f: f["at"], reverse=True)
@@ -367,7 +374,8 @@ def _bugs(ctx: DeltaContext) -> DeltaPart:
     ]
     counts = dict.fromkeys(order, 0)
     counts.update(Counter(r["severity"] for r in rows))
-    fixed = [b.id for b in ctx.st.bugs.values() if not b.open and ctx.after(b.fixed_at)]
+    # from the events: a later reopen clears the record's `fixed_at`
+    fixed = _ids(ctx.recent, ("bug.fixed",))
     data = {
         "new": rows,
         "new_by_severity": counts,
