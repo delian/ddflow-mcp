@@ -235,3 +235,17 @@ def test_attesting_the_chat_answer_resumes_the_ended_lane(proj, tmp_path, monkey
     out = AH.approvals_attest(proj, filed.id)
     assert out.exit == 0 and f"resumed lane {lane}" in out.data["text"], out.data
     assert filed.id in _resumed(proj, tmp_path, lane)["prompt"]
+
+
+def test_the_watch_reports_an_approval_whose_ended_lane_could_not_be_resumed(proj):
+    from ddflow.api import lifecycle as L
+
+    lane = _run_to_end(proj)
+    path = proj / ".ddflow" / "config.toml"
+    path.write_text(path.read_text().replace("[spawn]", "[spawn]\nmax_resumes = 0"))
+    filed = _file(proj, lane)
+    first = L.wait(proj, asks="all", agent="master", timeout_s=0)
+    assert [a["id"] for a in first.data["asks"]] == [filed.id]
+    assert AA.approvals_approve(proj, filed.id, digest=filed.digest[:12]).exit == 0
+    again = L.wait(proj, token=first.data["wake"]["token"], agent="master", timeout_s=0)
+    assert [(a["id"], a["kind"]) for a in again.data["asks"]] == [(filed.id, "answered")]
