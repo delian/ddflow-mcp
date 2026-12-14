@@ -21,6 +21,15 @@ scratch tree that could not be made) is in the run's output, `deferred.log` and 
 event (stage `deferred`, status `unavailable`). The lazy tick starts that retry once the backoff
 ends whenever a request has waited past `[ci].full_suite_max_wait_s`, outside the tick's stage budget.
 
+**What it keeps of the output.** A run that did not pass writes its whole output to
+`.ddflow/runs/_ci/ci-deferred-output-<time>-<pid>.log` (`[ci].keep_log`, redacted and bounded like
+the other ci logs; `ddflow ci log` lists it). The path is in the run's result (`output_log`), in the
+covered items' gate notes and in every bug the run files. Each bug's evidence also carries the
+failure text of its own tests (their reasons and failure sections, or the end of the output for a
+runner that has neither; at most `[ci].tail_chars` characters, redacted), the head tested and the
+load average, so a load flake can be told from a real red. These bugs carry no repro bundle: it
+would describe the filing process, not the failed suite.
+
 `ddflow ci deferred` lists what awaits a run; `ddflow ci deferred --run` (MCP: `ddflow_ci`
 action `deferred`, `full`) runs it now.
 
