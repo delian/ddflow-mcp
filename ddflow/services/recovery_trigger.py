@@ -15,8 +15,10 @@ switch, `[recover].auto`, the circuit breaker and the recovery flock hold here t
 
 Ports and adapters: this is a service and adds no port. It reuses `adapters.clock` for time,
 `infra.fsio` for the flocks and the stamp, and the services `jobs` (the detached launcher,
-which owns the process, and the job probes), `gates.running`, `mergequeue`, `recovery` and,
-for the one tree a lapsed lease names, the lease scanner's measurement.
+which owns the process, and the job probes), `gates.running`, `mergequeue` and `recovery`;
+`adapters.env`, the harness variables that name the coding agent; and, only for the tree of a
+lapsed lease its owner record allows, the lease scanner's git measurement (services over
+`infra.worktree`), with `lanes.owner_scope` (services) judging over `infra.procowner`.
 """
 
 from __future__ import annotations

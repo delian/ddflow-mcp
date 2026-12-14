@@ -17,10 +17,12 @@ import pytest
 from conftest import run_cli
 
 from ddflow.api import lifecycle as LC
+from ddflow.api import reporting as RP
 from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra import procowner as PO
 from ddflow.infra.log import EventLog
+from ddflow.services import leases as L
 from ddflow.services import recovery as SR
 from ddflow.services import recovery_trigger as RTR
 from ddflow.services.lanes import owner as OW
@@ -242,3 +244,31 @@ def test_the_harness_of_an_owner_without_a_process_name(environ, expected):
     gone = PO.Instance("s", "b", "n", "h", _dead_pid(), "1")
     assert OS.harness_of(gone, environ) == expected
     assert OS.harness_of(None, environ) == ""
+
+
+def test_a_claim_renewed_after_the_pass_folded_the_log_is_not_expired(repo):
+    log = _lapsed(repo)
+    _own_record(log)
+    cfg = Config.load(repo)
+    st = fold(log.read_all(), strict=False)
+    assert L.renew(EventLog(repo, LANE), "T1")
+    actions, _ = RTR.plan(repo, cfg, st, log=log, harness="claude")
+    rows = SR.apply(repo, log, "op", actions, cfg=cfg)
+    assert not _expired(log)
+    assert all(not r["applied"] for r in rows), rows
+
+
+def test_a_proposed_lease_keeps_its_resume_route_and_is_retried_only_each_interval(
+    repo, monkeypatch
+):
+    log = _lapsed(repo)  # no owner record: only proposed
+    started = []
+    monkeypatch.setattr(RTR, "spawn", lambda *a, **k: started.append(a) or True)
+    st = fold(log.read_all(), strict=False)
+    cfg = Config.load(repo)
+    assert RTR.start(repo, st=st, cfg=cfg, agent="op") is True
+    assert RTR.start(repo, st=st, cfg=cfg, agent="op") is False
+    assert _pass(repo)["applied"] == []
+    assert "`ddflow recover`" in LC.brief(repo, agent="op").data["brief"]
+    plan = RP.recover(repo, plan=True, agent="op").data["found"]
+    assert [(a["item"], bool(a["command"])) for a in plan] == [("T1", True)]
