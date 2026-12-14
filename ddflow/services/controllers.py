@@ -149,7 +149,7 @@ def _process(d: dict[str, Any], c: Controller) -> dict[str, Any]:
     return {
         "boot_id": boot or ("" if elsewhere else c.boot_id),
         "pidns": pidns or ("" if elsewhere else c.pidns),
-        "host": host or c.host,
+        "host": host or ("" if elsewhere else c.host),
         "pid": pid or (0 if other else c.pid),
         # A start time is one pid's: another pid never inherits it, whoever's session it is.
         "start": _str(d, "start", "" if other or (pid and c.pid and pid != c.pid) else c.start),

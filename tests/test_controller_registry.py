@@ -290,6 +290,19 @@ def test_a_new_start_time_without_a_pid_never_pairs_with_the_old_pid(log, clock,
     assert len(log.read_all()) == before  # and saying it again is not news
 
 
+def test_a_host_unread_at_a_reboot_is_not_kept_from_the_old_life(log, clock):
+    CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+
+    def seen(boot, pidns, host, pid, start):
+        here = PO.Instance("sess-native", boot, pidns, host, pid, start)
+        b = CT.bind(here, clone="c1", harness="alpha", lane="a-lane")
+        return CT.beat(log, b, every_s=600, via="hook", clock=clock)
+
+    assert seen("boot-2", "pid:[2]", "", 500, "200").host == ""  # box was the old boot's
+    got = seen("", "", "box-2", 0, "")
+    assert (got.host, got.boot_id, got.pid, got.start) == ("box-2", "boot-2", 500, "200")
+
+
 def test_a_pid_and_its_start_time_stay_a_pair(log, clock):
     CT.beat(log, _declared(), every_s=600, via="hook", clock=clock)
     clock.advance(601)
