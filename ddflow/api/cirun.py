@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.git import GitError
 from ..core import outcome as O
 from ..core.globs import match
 from ..infra import worktree as W
@@ -48,13 +49,15 @@ def _item_here(st, ref: str, called_from: Path | None, repo: Path) -> str:
         return ref
     if called_from is None:
         return ""
-    here = W.current(called_from)
-    if here is None:
-        return ""
+    # not `W.current`: an item's tree is still its own when detached
+    top = W.git(called_from, "rev-parse", "--show-toplevel")
+    here = Path(top.out).resolve() if top.ok else None
+    if here is None or here == repo.resolve() or _standing_head(repo, here) is None:
+        return ""  # no tree, the primary, or another repository put at a recorded path
     # Only a run of THIS tree's own commit is a run for its item (the CLI passes HEAD's sha).
-    if ref not in ("", "HEAD") and W.rev(repo, ref) != W.rev(here.path, "HEAD"):
+    if ref not in ("", "HEAD") and W.rev(repo, ref) != W.rev(here, "HEAD"):
         return ""
-    stored = W.store_path(repo, here.path)
+    stored = W.store_path(repo, here)
     for it in st.items.values():
         if not it.removed and it.lease is not None and (it.worktree or "") == stored:
             return it.id
@@ -149,6 +152,21 @@ def _record_gate(repo: Path, item: str, res: CI.Result, agent: str, called_from,
         called_from=called_from,
     )
     return "" if out.ok else out.reason
+
+
+def _standing_head(repo: Path, called_from: Path) -> str | None:
+    """HEAD of the tree of ``repo`` that ``called_from`` lies in, on a branch or detached
+    (`W.current` reports no detached tree: B-ci-run-detached-head-tests-main); None when it
+    lies in none (another repository too), "" when git cannot read it or its HEAD."""
+    try:
+        if W.repo_root(called_from).resolve() != W.repo_root(repo).resolve():
+            return None
+    except GitError:  # git cannot open it: a registered tree of ``repo`` still has no known HEAD
+        here = called_from.resolve()
+        listed = W.list_worktrees(repo)  # empty: the registry could not be read, not "none"
+        trees = (Path(t["worktree"]).resolve() for t in listed if "worktree" in t)
+        return "" if not listed or any(here.is_relative_to(t) for t in trees) else None
+    return W.rev(called_from, "HEAD") or ""
 
 
 def _branch_tip(repo: Path, st, item: str) -> str:
@@ -357,8 +375,11 @@ def run(
             f"--timeout {timeout_s} is outside 1..{cfg.gates.max_run_timeout_s} seconds "
             f"([gates].max_run_timeout_s bounds a per-run timeout)",
         )
-    if ref in ("", "HEAD") and called_from is not None and (here := W.current(called_from)):
-        ref = W.rev(here.path, "HEAD") or ref  # the tree the caller stands in, not the primary's
+    if ref in ("", "HEAD") and called_from is not None:  # the caller's tree, not the primary
+        if (head := _standing_head(repo, called_from)) == "":
+            why = f"the HEAD of {called_from} cannot be read, so it was not tested"
+            return O.nothing("ci.run", why, status="unavailable")
+        ref = head or ref
     item = _item_here(st, ref, called_from, repo)
     if ref in st.items:  # an item id names its branch, or the commit it landed as
         ref, why = _item_ref(repo, st.items[ref])
