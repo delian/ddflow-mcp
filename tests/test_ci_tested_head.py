@@ -20,6 +20,7 @@ from helpers import git as _git
 from test_ci_gate import _project
 
 from ddflow.api import cirun as A
+from ddflow.api import surf_setup as SS
 from ddflow.infra import worktree as W
 from ddflow.services.tree_owner import foreign_tree_owner
 
@@ -168,3 +169,16 @@ def test_the_last_binding_of_a_tree_says_whose_it_is(repo, last, owner):
     if last == "adoption":
         events.reverse()
     assert foreign_tree_owner(repo, tree, "a", events) == owner
+
+
+@pytest.mark.parametrize("named", ["primary", "tree"])
+def test_in_a_gate_the_cwd_replaces_only_the_primary(repo, monkeypatch, named):
+    """The gate's own tree wins over the swap to the primary, not over a named linked tree."""
+    one, two = repo.parent / "one", repo.parent / "two"
+    for tree in (one, two):
+        _git(repo, "worktree", "add", "-q", "-b", tree.name, str(tree))
+    monkeypatch.setenv(A.IN_GATE_ENV, "integration")
+    monkeypatch.chdir(one)
+    called_from = repo if named == "primary" else two
+    got = SS.caller_tree(repo, called_from, named == "primary", "a", [])
+    assert got.resolve() == (one if named == "primary" else two).resolve()

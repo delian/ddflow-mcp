@@ -54,7 +54,8 @@ def caller_tree(repo: Path, called_from: Path, foreign: bool, agent: str, events
 
     A gate's command takes the tree the gate started it in, whoever made that tree: swapping
     it for the primary tested main and recorded the branch passed (Bci-tested-base)."""
-    if ENV.get("DDFLOW_RUNNING_GATE") and _same_repo(Path.cwd(), repo):
+    in_gate = ENV.get("DDFLOW_RUNNING_GATE") and W.current(called_from) is None
+    if in_gate and _same_repo(Path.cwd(), repo):
         return Path.cwd()
     if foreign or W.current(called_from) is not None:
         return called_from
