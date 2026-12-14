@@ -12,6 +12,7 @@ from helpers import git as _git
 from test_ci_tested_head import _ddflow, _gate, _setup
 
 from ddflow.api import cirun as A
+from ddflow.infra import worktree as W
 
 
 def _detached(repo: Path, monkeypatch) -> tuple[Path, str]:
@@ -85,3 +86,24 @@ def test_an_items_own_detached_tree_keeps_its_head_and_is_held_to_the_branch(
     body = json.loads(proc.stdout)
     assert body["sha"] == head, body
     assert _gate(repo).get("outcome") == outcome, (_gate(repo), body)
+
+
+def test_an_unreadable_tree_registry_is_not_answered_from_the_primary(repo, monkeypatch):
+    tree, _ = _detached(repo, monkeypatch)
+    (tree / ".git").write_text("gitdir: /nowhere\n")
+    monkeypatch.setattr(W, "list_worktrees", lambda _repo: [])
+    out = A.ci_tool(repo, action="run", ref="HEAD", agent="a", called_from=tree)
+    assert out.exit == 2, (out.exit, out.reason, out.data)
+
+
+def test_another_repository_at_an_items_path_is_not_that_item(repo, monkeypatch):
+    _setup(repo, monkeypatch)
+    assert _ddflow(repo, "second", "claim", "T1").returncode == 0
+    tree = Path(json.loads(_ddflow(repo, "second", "show", "T1").stdout)["worktree"])
+    tree = tree if tree.is_absolute() else repo / tree
+    tree.rename(tree.with_name("moved"))
+    _git(repo, "init", "-q", str(tree))
+    _commit(tree, {"o.txt": "o\n"}, "other work")
+    out = A.ci_tool(repo, action="run", ref="HEAD", agent="second", called_from=tree)
+    assert "recorded" not in out.data, out.data
+    assert not _gate(repo), _gate(repo)

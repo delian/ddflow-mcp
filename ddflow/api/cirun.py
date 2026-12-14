@@ -52,8 +52,8 @@ def _item_here(st, ref: str, called_from: Path | None, repo: Path) -> str:
     # not `W.current`: an item's tree is still its own when detached
     top = W.git(called_from, "rev-parse", "--show-toplevel")
     here = Path(top.out).resolve() if top.ok else None
-    if here is None or here == repo.resolve():
-        return ""
+    if here is None or here == repo.resolve() or _standing_head(repo, here) is None:
+        return ""  # no tree, the primary, or another repository put at a recorded path
     # Only a run of THIS tree's own commit is a run for its item (the CLI passes HEAD's sha).
     if ref not in ("", "HEAD") and W.rev(repo, ref) != W.rev(here, "HEAD"):
         return ""
@@ -163,8 +163,9 @@ def _standing_head(repo: Path, called_from: Path) -> str | None:
             return None
     except GitError:  # git cannot open it: a registered tree of ``repo`` still has no known HEAD
         here = called_from.resolve()
-        trees = (Path(t["worktree"]).resolve() for t in W.list_worktrees(repo) if "worktree" in t)
-        return "" if any(here.is_relative_to(t) for t in trees) else None
+        listed = W.list_worktrees(repo)  # empty: the registry could not be read, not "none"
+        trees = (Path(t["worktree"]).resolve() for t in listed if "worktree" in t)
+        return "" if not listed or any(here.is_relative_to(t) for t in trees) else None
     return W.rev(called_from, "HEAD") or ""
 
 
