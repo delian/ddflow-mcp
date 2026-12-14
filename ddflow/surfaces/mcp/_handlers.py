@@ -76,6 +76,13 @@ class _Call:
     warning: str = ""
 
 
+def _member_reply(mid: Any, call: _Call, out: dict[str, Any]) -> dict[str, Any]:
+    """Attach an ignored-argument warning to success, empty and failure replies alike."""
+    if call.warning:
+        out.setdefault("content", []).append({"type": "text", "text": call.warning})
+    return _ok(mid, out)
+
+
 class _Handlers:
     """The JSON-RPC method handlers `_METHODS` dispatches to; `Server` inherits them."""
 
@@ -369,21 +376,22 @@ class _Handlers:
         code = exit_for(exc)
         if code == REFUSED:
             if (stale := _upgrade.refusal(self, exc)) is not None:
-                return _ok(mid, stale)
-            return _ok(mid, _text(str(exc), meta={"exit": REFUSED}))
+                return _member_reply(mid, call, stale)
+            return _member_reply(mid, call, _text(str(exc), meta={"exit": REFUSED}))
         if declared_exit(exc) is None and isinstance(exc, (KeyError, TypeError, ValueError)):
             bad = _text(f"bad arguments: {exc}", error=True)
-            return _ok(mid, _codeskew.append_note(bad, name, args))
+            return _member_reply(mid, call, _codeskew.append_note(bad, name, args))
         if code is None:
             if (stale := _codeskew.refusal(name, args, exc)) is not None:
-                return _ok(mid, stale)  # a stale server's mixed modules, not an internal error
+                # A stale server's mixed modules, not an internal error.
+                return _member_reply(mid, call, stale)
             return None
         if getattr(exc, "busy", False):  # nothing was written: say when to repeat the call
             meta = {"exit": code, "busy": True, "retry_in_s": exc.retry_in_s, "holder": exc.holder}
-            return _ok(mid, _text(str(exc), meta=meta))
+            return _member_reply(mid, call, _text(str(exc), meta=meta))
         failed = code not in (OK, NOTHING)  # 2 is "nothing", not an error
         body = f"{type(exc).__name__}: {exc}"  # as the CLI prints it
-        return _ok(mid, _text(body, error=failed, meta={"exit": code}))
+        return _member_reply(mid, call, _text(body, error=failed, meta={"exit": code}))
 
     def _fresh(self, call: _Call, busy_s: float = 0.0) -> dict[str, Any] | None:
         """A write a stale server hands to a fresh process (`mcp_codeskew.fresh_write`), as
@@ -426,9 +434,7 @@ class _Handlers:
         """Run a tool's typed `api` and shape its reply, footers last."""
         name, spec, args, agent = call.name, call.spec, call.args, call.agent
         if name in _codeskew.FRESH_WRITES and (fresh := self._fresh(call, wait_s)):
-            if call.warning:
-                fresh["content"].append({"type": "text", "text": call.warning})
-            return _ok(mid, fresh)
+            return _member_reply(mid, call, fresh)
         try:
             if call.allow_older is not None:
                 self._override_skew(call.allow_older, agent)
@@ -484,8 +490,6 @@ class _Handlers:
             out["content"].append({"type": "text", "text": tiered})
         if call.retired:
             out["content"].append({"type": "text", "text": deprecation_note(name, call.retired)})
-        if call.warning:
-            out["content"].append({"type": "text", "text": call.warning})
         for alias in self._notices.fresh(call.used):
             out["content"].append({"type": "text", "text": f"note: {alias.notice()}"})
         for note in (
@@ -497,7 +501,7 @@ class _Handlers:
         ):
             if note:
                 out["content"].append({"type": "text", "text": note})
-        return _ok(mid, out)
+        return _member_reply(mid, call, out)
 
     def _m_resources_list(self, msg: dict[str, Any], modern: bool) -> dict[str, Any] | None:
         declared = _api().record_resource_listing()  # the kinds that declare a resource
