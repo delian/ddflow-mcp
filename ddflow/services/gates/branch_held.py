@@ -30,6 +30,20 @@ def untested(repo: Path, head: str, tested: str, *, failed: bool = False) -> str
     )
 
 
+def off_branch(repo: Path, branch: str, tip: str, tested: str, *, failed: bool = False) -> str:
+    """`untested` for an item that records ``branch``, whose head is ``tip``. A branch git
+    cannot resolve (``tip`` "") is not nothing to hold: what it holds is unknown, so no run is
+    shown to have tested it (B-ci-branch-guard-skips-unresolved-branch)."""
+    if tip:
+        return untested(repo, tip, tested, failed=failed)
+    if failed and not tested:
+        return ""
+    return (
+        f"the item's branch {branch} cannot be resolved: nothing was verified about it, "
+        "so this is not a pass"
+    )
+
+
 def hold_ci_run(cwd: Path, head: str, outcome: str, ev: dict[str, Any]) -> str:
     """``outcome`` of a command gate run in ``cwd``, or ``unavailable`` (with the reason in
     ``ev``) when the ci run it reports tested a commit without ``head``, the HEAD of ``cwd``

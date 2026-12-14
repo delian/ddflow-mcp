@@ -1466,6 +1466,34 @@
       continuation.quota_pause_at = 0.95   [default]
           The fraction of a quota window at which continuation stops (the quota
           decision's pause line).
+      controllers.record = True   [default]
+          Whether a ddflow call that wrote, and the session-start hook, register the
+          control session that made it and record its sign of life (`controller.*`
+          events: a stable id per harness session, declared coordinator or MCP
+          connection, the lanes it called from, host and process). A read-only command
+          writes nothing. Off records nothing; `ddflow lanes controllers` then shows
+          only what is already on record.
+      controllers.heartbeat_s = 900   [default]
+          A registered controller records at most one sign of life in this many
+          seconds; a new lane, a reboot or a new process is recorded at once. The
+          throttle is kept in the git-ignored `.ddflow/local/controllers.json`, so a
+          call inside the window does not read the event log. 0 records one after
+          every call that wrote.
+      controllers.lanes_kept = 16   [default]
+          How many lane names (the newest) one controller's record keeps.
+      controllers.reason_chars = 300   [default]
+          Most characters kept of the reason given to `ddflow lanes retire` or `ddflow
+          lanes handoff`. Secrets are redacted before it is stored.
+      controllers.role = 'control'   [default]
+          What the session that makes these calls is: 'control' (default: it manages
+          lanes), 'user' (a person's own agent session, which answers its own
+          approvals) or 'worker' (a managed lane's session). Recorded when the
+          controller registers. Set it per run with DDFLOW_CONTROLLERS_ROLE. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'worker', the strictest (a session that manages and
+          approves nothing); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
       daemon.enabled = False   [default]
           Persist the future explicit daemon-enable intent. Off by default. DM-record
           writes only record/config events; neither registering a daemon kind nor

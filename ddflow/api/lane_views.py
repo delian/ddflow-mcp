@@ -488,6 +488,7 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
         "log": {},
         "parked": [],
         "controller": None,
+        "controllers": [],
         "handle": None,
         "chain": None,
         "cursor": None,

@@ -50,7 +50,7 @@ from .baseline import (  # noqa: F401
 )
 from .baseline_red import bug_id, candidate_ids, leaked_by_env, on_base, reason_text  # noqa: F401
 from .baseline_sig import echo_within, failure_sig, is_container_repr, uncompared_why  # noqa: F401
-from .branch_held import hold_ci_run, untested  # noqa: F401
+from .branch_held import hold_ci_run, off_branch, untested  # noqa: F401
 from .deferred_outcome import (  # noqa: F401
     RED_PROOF_GATE,
     awaits_deferred_run,

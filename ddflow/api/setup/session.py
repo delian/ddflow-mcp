@@ -28,6 +28,7 @@ from ...services import sessions as S
 from ...services import upgrade_check as UC
 from ...services import upgrade_notice as UN
 from ...services import upgrade_start as US
+from .. import controllers as CA
 from .._base import _load
 from ..knowledge.self_assessment import auto_file
 from ..lifecycle import brief
@@ -277,6 +278,8 @@ def _session_start(repo: Path, agent: str, stdin: str = "", *, dry_run: bool = F
     """
 
     parts = [SESSION_START_HEADER]
+    if not dry_run:  # a control session is on record from its first moment
+        CA.touch(repo, agent=agent, via="session-start")
     try:
         parts += _lifecycle_lines(repo, agent, stdin, dry_run=dry_run)
     except Exception as exc:  # never fail a session start

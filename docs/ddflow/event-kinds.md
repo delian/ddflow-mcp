@@ -103,7 +103,8 @@ records, newest first.
 control session became a lane's owner at an epoch. Payload: `lane`, `epoch`, `via` (`claim`,
 `heartbeat` or `adopt`), `session`, `boot_id`, `pidns`, `host`, `pid`, `start` (the owner's process life),
 `prev_epoch` and `prev_session`, plus `harness` (the owning coding agent, "" when it cannot be told)
-and `clone` (the owner's clone id). Written by `ddflow claim` and `ddflow lanes adopt`; read by
+and `clone` (the owner's clone id) and `controller` (the id the controller registry mints for that
+session, "" when `[controllers] record` is off; see `controllers.md`). Written by `ddflow claim` and `ddflow lanes adopt`; read by
 `ddflow lanes owners` and the stale-owner fence. See `lane-owner.md`.
 
 ## Lane resume decisions
