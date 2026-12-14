@@ -10,6 +10,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from ...adapters.env import DEFAULT as ENV
 from ...core import clock
 from ...infra import git as G
 from ...infra import proc as P
@@ -84,10 +85,11 @@ def script_pythonpath(script: str) -> str:
     """The only PYTHONPATH an installed console script is run with: nothing inherited. "" when
     the script finds its package by itself; the package's directory when it does not (`pip
     install --target`). Asked by running it, at install time: a directory's name does not say
-    whether the script's interpreter looks in it."""
-    env = {**os.environ, "PYTHONPATH": "", SAFE_PATH: "1"}
+    whether the script's interpreter looks in it. Only a script that RAN and failed gets the
+    directory; one that could not be run says nothing either way."""
+    env = {**ENV.snapshot(), "PYTHONPATH": "", SAFE_PATH: "1"}
     done = P.capture([script, "--version"], env=env, timeout=P.TIMEOUTS["probe"])
-    return "" if done.ran and done.returncode == 0 else str(launch_parent())
+    return str(launch_parent()) if done.ran and done.returncode != 0 else ""
 
 
 def command_line(

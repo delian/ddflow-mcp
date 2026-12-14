@@ -164,6 +164,14 @@ def test_a_script_that_needs_its_package_named_gets_it(lane, tmp_path, monkeypat
     assert not marker.exists() and not (tree / "pwned").exists()
 
 
+def test_a_probe_that_could_not_run_names_nothing(tmp_path, monkeypatch):
+    """No answer is not "needs its package named": that would put a site-packages directory
+    ahead of the standard library on a normal install merely probed on a bad day."""
+    exe = _exe(tmp_path / "bin", "#!/nonexistent/python3\n")
+    _as_installed(monkeypatch, exe)
+    assert f'then PYTHONSAFEPATH=1 PYTHONPATH= "{exe}"' in E.command_line("--version")
+
+
 def test_a_script_that_finds_its_package_gets_no_pythonpath(tmp_path, monkeypatch):
     """Ahead of the standard library a site-packages directory could shadow it."""
     exe = _fake_installed(tmp_path / "bin")
