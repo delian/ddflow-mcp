@@ -229,17 +229,22 @@ def _recovery(ctx: DeltaContext) -> DeltaPart:
 def _failed_runs(ctx: DeltaContext) -> list[dict[str, Any]]:
     """Scheduled occurrences and background jobs that did not succeed since ``since``."""
     failed: dict[tuple[str, str], dict[str, Any]] = {}
-    for jid, fires in ctx.st.schedule_fires.items():
-        for f in fires:
-            at = str(f.get("finished_at") or f.get("at") or "")
-            if f.get("state") in _FAILED_FIRES and ctx.after(at):
-                failed[(jid, str(f.get("key", "")))] = {
-                    "job": jid,
-                    "kind": "scheduled",
-                    "outcome": f["state"],
-                    "at": at,
-                    "reason": ctx.quote(f.get("reason")),
-                }
+    # from the events: `State.schedule_fires` keeps only each job's last few fires
+    for e in ctx.recent:
+        if e.kind != "schedule.fire.finished":
+            continue
+        run = (e.subject, str(e.data.get("key", "")))
+        outcome = str(e.data.get("outcome", ""))
+        if outcome not in _FAILED_FIRES:
+            failed.pop(run, None)  # the last word on an occurrence wins
+            continue
+        failed[run] = {
+            "job": e.subject,
+            "kind": "scheduled",
+            "outcome": outcome,
+            "at": e.ts,
+            "reason": ctx.quote(e.data.get("reason")),
+        }
     for jid, runs in ctx.st.cadences.items():
         for record in runs:
             run = JDS.run_of(record)

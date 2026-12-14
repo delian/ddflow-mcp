@@ -346,6 +346,17 @@ def test_data_lists_are_cut_and_counted_and_full_lifts_it(repo):
     assert "new_more" not in full["data"]
 
 
+def test_a_failed_run_older_than_the_kept_fires_is_still_reported(repo):
+    """Bug: State keeps only each job's last FIRES_KEPT fires; the window must not."""
+    run_cli(repo, "init")
+    log = EventLog(repo, "holder")
+    outcomes = ["interrupted", "unavailable"] + ["ran"] * 21
+    for n, outcome in enumerate(outcomes):
+        log.append("schedule.fire.finished", "nightly", {"key": f"k{n}", "outcome": outcome})
+    jobs = _sections(DR.delta_report(repo, since="1h", sections="jobs"))["jobs"]["data"]
+    assert sorted(f["outcome"] for f in jobs["failed"]) == ["interrupted", "unavailable"]
+
+
 def test_a_running_job_is_not_counted_as_ended(repo):
     """Only a process that is over is "ended unrecorded"; a live one is neither that nor failed."""
     _seed(repo)
