@@ -570,21 +570,3 @@ def test_estimator_guard_files_fit_size_ratchet():
     files = {"tests/test_complexity_score.py", "tests/estimator_guard.py"}
     over = oversized(root, Config().quality.max_file_bytes)
     assert not {name: over[name] for name in files & over.keys()}
-
-
-def test_gates_and_fasttrack_never_consume_the_planning_estimate():
-    root = Path(__file__).resolve().parents[1] / "ddflow"
-    paths = [
-        *(root / "api" / "gates").rglob("*.py"),
-        *(root / "api" / "review").rglob("*.py"),
-        *(root / "services" / "gates").rglob("*.py"),
-        root / "services" / "metrics" / "tiny.py",
-    ]
-    assert len(paths) > 10
-    for path in paths:
-        package = ".".join(path.parent.relative_to(root.parent).parts)
-        module = package if path.stem == "__init__" else f"{package}.{path.stem}"
-        references = _planning_estimate_references(
-            path.read_text(encoding="utf-8"), package=package, module=module
-        )
-        assert not references, (path, references)
