@@ -11,6 +11,7 @@ The slow call is held by a file the test creates, so nothing here asserts on tim
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import queue
@@ -66,7 +67,6 @@ def test_both_tokened_calls_beat_before_either_is_answered(repo, tmp_path, shim)
         env=env,
     )
     lines: queue.Queue = queue.Queue()
-    threading.Thread(target=lambda: [lines.put(x) for x in proc.stdout], daemon=True).start()
 
     def send(mid: int, method: str, params: dict) -> None:
         frame = {"jsonrpc": "2.0", "id": mid, "method": method, "params": params}
@@ -91,7 +91,9 @@ def test_both_tokened_calls_beat_before_either_is_answered(repo, tmp_path, shim)
                 assert "error" not in frame, frame
                 answered.add(frame["id"])
 
-    try:
+    try:  # from here on the child is stopped whatever fails, the reader's start included
+        reader = threading.Thread(target=lambda: [lines.put(x) for x in proc.stdout], daemon=True)
+        reader.start()
         client = {"name": "probe", "version": "1"}
         send(0, "initialize", {"protocolVersion": "2025-06-18", "clientInfo": client})
         read_until(lambda: 0 in answered)
@@ -111,10 +113,19 @@ def test_both_tokened_calls_beat_before_either_is_answered(repo, tmp_path, shim)
         release.touch()
         read_until(lambda: answered == {0, 1, 2})
     finally:
+        _stop(proc, release)
+
+
+def _stop(proc: subprocess.Popen, release: Path) -> None:
+    """Release the held call and reap the child; no step's failure skips the reaping or
+    replaces the test's own failure."""
+    with contextlib.suppress(OSError):
         release.touch()
+    with contextlib.suppress(OSError):  # a dead child: close() flushes into a broken pipe
         proc.stdin.close()
-        try:
-            proc.wait(20)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+    try:
+        proc.wait(20)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(5)
