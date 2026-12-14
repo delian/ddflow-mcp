@@ -33,12 +33,13 @@ def keep(repo: Path, cfg: Config, outcome: str, output: str) -> str:
 
 def _sections(output: str, ids: Sequence[str], cfg: Config) -> list[str]:
     """The failure sections of ``ids``. A section is titled by the test's name inside its file
-    (`test_x`, `TestK.test_x`) or by the whole id; where two files share a name, a section that
-    mentions one of the wanted files wins over one that mentions none."""
+    (`test_x`, `TestK.test_x`) or by the whole id; where two files share a name, a section located
+    in one of the wanted files wins over one located in none (which keeps them all)."""
     titles = {i.partition("::")[2].replace("::", ".") or i for i in ids} | set(ids)
-    # a whole path: not inside `my_tests/`, `vendor/tests/` or `test_a.py.orig`
+    # pytest's own location line, `path:line:` at the start of a line: a file merely named
+    # elsewhere (`vendor/tests/`, `test_a.py.orig`, `test_a.py~`) is not it
     paths = [
-        re.compile(rf"(?<![\w./-]){re.escape(i.partition('::')[0])}(?![\w/-]|\.\w)") for i in ids
+        re.compile(rf"^(?:\./)?{re.escape(i.partition('::')[0])}:\d+", re.MULTILINE) for i in ids
     ]
     every = replace(caps_of(cfg), tails=CI_MAX_TAILS_RANGE[1])
     found: dict[str, list[tuple[bool, str]]] = {}
