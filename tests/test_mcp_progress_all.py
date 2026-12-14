@@ -79,37 +79,33 @@ def test_progress_from_two_threads_reaches_the_client_in_order(repo):
 
     srv = mcp.Server(repo, called_from=repo)
     sent: list[int] = []
-    first_held, release_first, callers_done, second_sent = (threading.Event() for _ in range(4))
+    first_held, release_first, second_entered, second_sent = (threading.Event() for _ in range(4))
 
     def notify(frame: dict) -> None:
         n = frame["params"]["progress"]
         if n == 1:
             first_held.set()
-            release_first.wait(10)  # the first sender is held up while the second one counts
+            release_first.wait(30)  # outlasts every bounded step taken while it is held
+        else:
+            second_entered.set()
+            time.sleep(0.2)  # a late delivery: only waiting for it sees it
         sent.append(n)
         if n == 2:
             second_sent.set()
 
     srv.notify = notify
     say = srv._progress({"_meta": {"progressToken": "t"}})
-    drain = say._drain_deferred
-
-    def scheduled_late() -> None:  # a loaded host: the writer runs well after the callers
-        callers_done.wait(10)
-        time.sleep(0.2)
-        drain()
-
-    say._drain_deferred = scheduled_late
     ts = [threading.Thread(target=say, args=("x",), daemon=True) for _ in range(2)]
     ts[0].start()
     assert first_held.wait(10)
     ts[1].start()
-    ts[1].join(10)
+    ts[1].join(5)
     assert not ts[1].is_alive(), "a caller must not wait on a busy sink"
+    # A window in which a writer that does not honour the lock would overtake frame 1.
+    assert not second_entered.wait(0.5), "frame 2 was sent while frame 1 was still being sent"
     release_first.set()
     ts[0].join(10)
     assert not ts[0].is_alive()
-    callers_done.set()
     assert second_sent.wait(10), "the queued frame was never delivered"
     assert sent == [1, 2]
 
