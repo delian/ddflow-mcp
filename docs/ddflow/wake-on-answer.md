@@ -7,7 +7,8 @@ it and the clock, so it does not matter which channel the person answered throug
 ## How it reaches the lane
 
 One inbox message of reason `approval` per ask and outcome (only ddflow sends that reason). It names the request and the next
-command, never an answer's text. A lane reads it at its next `wait`, `watch`, `heartbeat` or
+command, never an answer's text. The marker that keeps
+it to one is written after the send, so a process that dies between the two sends it again. A lane reads it at its next `wait`, `watch`, `heartbeat` or
 `brief` -- the same on every harness. A standing rule's answer to the lane's own call, a request the
 lane withdrew itself and an approval it already spent send nothing.
 
