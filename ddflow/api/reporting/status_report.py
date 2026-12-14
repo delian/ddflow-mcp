@@ -196,6 +196,31 @@ def main(argv: list[str] | None = None) -> int:
     return O.FAIL if out.exit == O.FAIL else 0
 
 
+def _take_look(repo: Path, cfg: Config, now: float) -> bool:
+    """Is it this automatic call's turn to see what is due? Looking costs the operator queue,
+    so it happens at most once per `[scheduler].tick_min_interval_s` among all callers, decided
+    on the state read under the lock. Also starts the hour of a project that has none."""
+    with SS.locked(repo) as held:
+        if not held:
+            return False
+        state = SS.load(repo)
+        base = SS.base_time(state)
+        if base is None:
+            state = {**state, "armed_at": now}
+        looked = state.get("looked_at")
+        gap = cfg.scheduler.tick_min_interval_s
+        early = base is None or now - base < cfg.status_report.interval_s
+        # abs: the caller that got in first may have read its clock after this one did
+        due_look = not (isinstance(looked, int | float) and abs(now - looked) < gap) and (
+            cfg.status_report.urgent or not early  # before the interval only a new wait can be due
+        )
+        if due_look:
+            state = {**state, "looked_at": now}
+        if due_look or base is None:
+            SS.save(repo, state)
+    return due_look
+
+
 def lazy(repo: Path, cfg: Config, st: State, log: EventLog) -> None:
     """The automatic call: start a detached pass when a report is due. Never builds it here (it
     takes seconds) and never raises. A new wait is sent before the interval, through the sink
@@ -204,24 +229,8 @@ def lazy(repo: Path, cfg: Config, st: State, log: EventLog) -> None:
         if not cfg.status_report.enabled or is_measuring():
             return
         now = CLOCK.wall()
-        state = SS.load(repo)
-        base = SS.base_time(state)
-        if base is None:
-            with SS.locked(repo) as held:
-                if held:
-                    SS.save(repo, {**SS.load(repo), "armed_at": now})
-        if base is None or now - base < cfg.status_report.interval_s:
-            # only a new wait can be due: looking costs the operator queue, so not every call
-            looked = state.get("looked_at")
-            gap = cfg.scheduler.tick_min_interval_s
-            if not cfg.status_report.urgent or (
-                isinstance(looked, int | float) and 0 <= now - looked < gap
-            ):
-                return
-            with SS.locked(repo) as held:
-                if not held:
-                    return
-                SS.save(repo, {**SS.load(repo), "looked_at": now})
+        if not _take_look(repo, cfg, now):
+            return
         seen = _look(repo, cfg, st, now)
         if not seen.due.due:
             return

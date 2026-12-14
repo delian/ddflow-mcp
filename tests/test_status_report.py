@@ -6,6 +6,7 @@ checkout under test.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 
 import pytest
@@ -64,6 +65,7 @@ def _backdate(repo, seconds):
     """Put the report's clock ``seconds`` into the past, as if it last spoke then."""
     state = SS.load(repo)
     state["last_at"] = CLOCK.wall() - seconds
+    state.pop("looked_at", None)  # as long ago as the report itself
     SS.save(repo, state)
 
 
@@ -364,6 +366,35 @@ def test_automatic_calls_look_for_new_waits_at_most_once_per_tick_interval(repo,
     real = SS.waiting_ids
     monkeypatch.setattr(SS, "waiting_ids", lambda *a: looked.append(1) or real(*a))
     monkeypatch.setattr(SR, "spawn", lambda repo, agent: True)
+    for _ in range(3):
+        ST.lazy(repo, via="brief", agent="lead")
+    assert len(looked) == 1
+
+
+def test_a_look_another_caller_just_took_is_seen_under_the_lock(repo, monkeypatch):
+    _seed(repo)
+    SR.periodic_report(repo, deliver=True)
+    looked = []
+    monkeypatch.setattr(SS, "waiting_ids", lambda *a: looked.append(1) or [])
+    real = SS.locked
+
+    @contextlib.contextmanager
+    def after_another(path):
+        SS.save(path, {**SS.load(path), "looked_at": CLOCK.wall()})  # it got in first
+        with real(path) as held:
+            yield held
+
+    monkeypatch.setattr(SS, "locked", after_another)
+    ST.lazy(repo, via="brief", agent="lead")
+    assert looked == []
+
+
+def test_an_idle_project_past_its_interval_is_not_looked_at_on_every_call(repo, monkeypatch):
+    _seed(repo, claim=False)
+    SR.periodic_report(repo, deliver=True)
+    _backdate(repo, 2 * HOUR)
+    looked = []
+    monkeypatch.setattr(SS, "waiting_ids", lambda *a: looked.append(1) or [])
     for _ in range(3):
         ST.lazy(repo, via="brief", agent="lead")
     assert len(looked) == 1
