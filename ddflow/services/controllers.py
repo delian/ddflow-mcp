@@ -121,8 +121,11 @@ def _str(d: dict[str, Any], key: str, was: str = "") -> str:
 
 
 def _moved(c: Controller, boot: str, host: str) -> bool:
-    """Whether an observed boot or host says another machine life than the record's."""
-    return any(now and was and now != was for now, was in ((boot, c.boot_id), (host, c.host)))
+    """Whether an observed boot or host says another machine life than the record's. Two known
+    boot ids decide alone (a host can be renamed); otherwise the host name does."""
+    if boot and c.boot_id:
+        return boot != c.boot_id
+    return bool(host and c.host and host != c.host)
 
 
 def _other_process(c: Controller, pidns: str, pid: int) -> bool:

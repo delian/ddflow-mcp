@@ -268,6 +268,17 @@ def test_another_host_forgets_the_old_process(log, clock):
     assert got.boot_id == ""  # nor is the old machine's boot the new one's
 
 
+def test_the_same_boot_under_another_host_name_is_not_another_machine(log, clock):
+    CT.beat(log, _discovered(), every_s=600, via="hook", clock=clock)
+    rebooted = PO.Instance("sess-native", "boot-2", "pid:[2]", "", 500, "200")
+    CT.beat(log, CT.bind(rebooted, clone="c1", harness="alpha", lane="a-lane"),
+            every_s=600, via="h", clock=clock)  # fmt: skip
+    renamed = PO.Instance("sess-native", "boot-2", "", "box-2", 0, "")
+    b = CT.bind(renamed, clone="c1", harness="alpha", lane="a-lane")
+    got = CT.beat(log, b, every_s=600, via="hook", clock=clock)
+    assert (got.host, got.pid, got.start, got.pidns) == ("box-2", 500, "200", "pid:[2]")
+
+
 def test_a_pid_and_its_start_time_stay_a_pair(log, clock):
     CT.beat(log, _declared(), every_s=600, via="hook", clock=clock)
     clock.advance(601)

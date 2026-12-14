@@ -22,7 +22,9 @@ The id (`C-` and twelve hex digits) is derived from the clone and from what bind
 
 Nothing that changes with a restart or a context compaction is part of it, so the same session
 keeps its id. A harness that gives a resumed conversation a new session id gets a new
-controller; `controller.handed_off` is how one controller names its successor.
+controller; `controller.handed_off` is how one controller names its successor. The registry
+reads that kind, but the service has no writer for it yet: the wiring task adds it with the
+call that rotates a controller.
 
 ## Events
 
