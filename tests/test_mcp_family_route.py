@@ -145,28 +145,19 @@ def test_a_required_argument_given_only_under_its_old_spelling_is_given(inited, 
     assert fam == _call(inited, "ddflow_gate_status", item="T-none")
 
 
-def test_an_argument_another_action_advertises_is_not_unknown(inited):
-    # B34e7a7001f: the family union advertises `sources` (a recall argument), so a call that
-    # sends it to `action=similar` is not refused as "unknown argument: sources".
-    text, _err = _call(inited, "ddflow_memory", action="similar", text="x", sources="decisions")
-    assert "unknown argument" not in text
+def test_an_argument_another_action_advertises_is_refused_for_this_action(inited):
+    # Be5b960e9fa: the union advertising a name does not make the selected action read it.
+    text, err = _call(inited, "ddflow_memory", action="similar", text="x", sources="decisions")
+    assert err and "unknown argument(s): sources" in text, text
 
 
-def test_bug_fixed_takes_the_no_task_argument_the_family_advertises(inited):
-    # Bab813498a3: `no_task` is a `bug found` argument the `ddflow_bug` family union
-    # advertises, so a call that sends it to `action=fixed` routes to the member rather
-    # than being refused as "unknown argument: no_task" (the member ignores it; `fixed`
-    # files no task). The refusal was already removed by 46f383622 (B34e7a7001f): the
-    # family routing now knows every argument ANY action advertises.
+def test_bug_fixed_refuses_the_no_task_argument_only_found_reads(inited):
+    # Be5b960e9fa: accepting no_task here would drop it without any effect.
     from ddflow.surfaces.tools import family_schema
 
     routed = family_schema.route(
         "ddflow_bug", {"action": "fixed", "id": "B-no-such", "no_task": True}
     )
-    # On the unfixed router this is the refusal "unknown argument(s): no_task", a string.
-    assert not isinstance(routed, str), routed
-    assert routed.tool == "ddflow_bug_fixed"
-    # End to end: the routed call reaches the member's own answer, never an
-    # unknown-argument error, under the family tool name the schema advertises no_task.
-    text, _err = _call(inited, "ddflow_bug", action="fixed", id="B-no-such", no_task=True)
-    assert "unknown argument" not in text
+    assert isinstance(routed, str) and "unknown argument(s): no_task" in routed, routed
+    text, err = _call(inited, "ddflow_bug", action="fixed", id="B-no-such", no_task=True)
+    assert err and "unknown argument(s): no_task" in text, text
