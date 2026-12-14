@@ -111,6 +111,7 @@ def record_unavailable(log, why: str, output_log: str) -> None:
                 "status": "unavailable",
                 "ok": False,
                 "checks": [{"id": "deferred_full", "ok": False, "detail": detail}],
+                **({"output_log": output_log} if output_log else {}),
             },
         )
     except (OSError, ValueError):  # a record is a convenience; the run's verdict is the act

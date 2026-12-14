@@ -57,13 +57,14 @@ def excerpt(output: str, ids: Sequence[str], cfg: Config) -> str:
             if row["id"] in wanted and row.get("why")
         )
     )
-    body = "\n".join(_sections(output, ids, cfg))
-    if not body:
-        body = "--- end of the output ---\n" + OL.tail_of(output, cfg)
+    sections = _sections(output, ids, cfg)
+    if not sections:
+        sections = ["--- end of the output ---\n" + OL.tail_of(output, cfg)]
     red = redactor("log", cfg)
     head = red.text(reasons).text[:limit]
     room = limit - len(head) - 1
-    tail = red.text(body).text[-room:] if room > 0 else ""
+    share = (room + 1) // len(sections) - 1  # each keeps its own end: none crowds out another
+    tail = "\n".join(red.text(s).text[-share:] for s in sections) if share > 0 else ""
     return "\n".join(filter(None, (head, tail)))
 
 

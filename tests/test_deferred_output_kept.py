@@ -93,6 +93,7 @@ def test_a_run_that_could_not_tell_keeps_its_output_too(repo):
     assert out.data["output_log"] == log.relative_to(repo).as_posix()
     results = [e for e in _load(repo, "")[0].read_all() if e.kind == "ci.result"]
     assert out.data["output_log"] in results[-1].data["checks"][0]["detail"]
+    assert results[-1].data["output_log"] == out.data["output_log"]
 
 
 def test_a_passing_run_keeps_no_log_by_default(repo):
@@ -159,3 +160,21 @@ def test_a_namesake_section_never_costs_the_real_failure():
     )
     got = R.excerpt(text, ["tests/test_run.py::test_x"], Config())
     assert "real-failure" in got and "other-failure" in got
+
+
+def test_a_long_namesake_section_does_not_crowd_out_the_others():
+    from ddflow.config import Config
+    from ddflow.services.ci import deferred_report as R
+
+    text = (
+        "=================================== FAILURES ===================================\n"
+        "______________________________ test_x ______________________________\n"
+        "E   assert 1 == 2  real-failure\n"
+        "______________________________ test_x ______________________________\n"
+        + "E   a long traceback of the namesake\n"
+        * 40
+    )
+    cfg = Config()
+    cfg.ci.tail_chars = 400
+    got = R.excerpt(text, ["tests/test_run.py::test_x"], cfg)
+    assert "real-failure" in got and len(got) <= 400
