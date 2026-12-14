@@ -21,6 +21,7 @@ from ...core.handlers.asks import (
     ANSWERED,
     APPROVED,
     EXPIRED,
+    PENDING,
     QUESTION,
     SUPERSEDED,
     WITHDRAWN,
@@ -169,3 +170,25 @@ def notify(repo: Path, cfg, st, *, agent: str = "", now: float | None = None) ->
             sent.append(note)
     return sent
 
+
+class ExpiryWatch:
+    """For a waiting loop: an ask that runs out appends no event, so the loop asks here. The
+    state is read again only once the asker's earliest pending ask is due, once."""
+
+    def __init__(self, repo: Path, st, agent: str, load) -> None:
+        self._repo, self._agent, self._load = repo, agent, load
+        self._due = min(
+            (
+                clock.epoch(r["expires_at"], default=0.0)
+                for r in asks_of(st).values()
+                if r["requested_by"] == agent and status(r, CLOCK.wall()) == PENDING
+            ),
+            default=float("inf"),
+        )
+
+    def tick(self) -> None:
+        if CLOCK.wall() < self._due:
+            return
+        self._due = float("inf")
+        cfg, st = self._load()
+        notify(self._repo, cfg, st, agent=self._agent)

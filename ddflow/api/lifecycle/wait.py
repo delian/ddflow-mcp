@@ -13,9 +13,9 @@ from ...core import outcome as O
 from ...core.clock import WAIT_MAX_S  # noqa: F401  (re-exported by lifecycle/__init__)
 from ...core.defaults import DEFAULT_WAIT_TIMEOUT_S  # noqa: F401  (re-exported by lifecycle/__init__)
 from ...services import inbox as IB
-from ...services.approvals import wake as AW
 from ...services import waits as WT
 from ...services import watch as WK
+from ...services.approvals import wake as AW
 from ...services.leases import expired_overlap as EO
 from .._base import _load
 from ._common import _require
@@ -161,6 +161,13 @@ def _from_token(token: str, item: str, phase: str, kind: str, lease: str, globs,
         {k: v for k, v in named if v} | ({"globs": GS.parse(globs)} if globs else {})
     )
     return item, phase, kind, lease, globs, notify, resume
+
+
+def _rung(repo: Path, asks: AW.ExpiryWatch, me: str, ttl_s: float) -> bool:
+    """Whether the inbox holds something, after putting in what an ask of ours that just ran out
+    owes."""
+    asks.tick()
+    return IB.has_pending(repo, me, ttl_s=ttl_s)
 
 
 def _wake_data(repo: Path, me: str, cfg, v: dict[str, Any], resume: str):
@@ -370,6 +377,7 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
     # lapsed the very claim the wait was for.
     keep_alive = _keep_alive(log, cfg, st)
     inbox_ttl_s = cfg.lease.inbox_ttl_s
+    asks = AW.ExpiryWatch(repo, st, me, lambda: _load(repo, agent)[1:])
     try:
         for cfg, st in _poll(
             log,
@@ -379,10 +387,7 @@ def wait(  # noqa: PLR0913 -- one keyword per wait facet, all keyword-only
             repo,
             agent,
             time,
-            wake_check=lambda: (
-                bool(AW.notify(repo, cfg, st, agent=me))
-                or IB.has_pending(repo, me, ttl_s=inbox_ttl_s)
-            ),
+            wake_check=lambda: _rung(repo, asks, me, inbox_ttl_s),
         ):
             was = v
             v = _judge(st, cfg, me, item, phase, kind, want, repo, lease, time.time())

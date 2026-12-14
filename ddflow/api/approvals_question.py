@@ -13,6 +13,7 @@ from ..core import outcome as O
 from ..services.approvals import question as Q
 from ..services.lanes import registry as REG
 from ._base import _load
+from .ask_wake import ring
 
 KIND = "approvals.question"
 
@@ -109,6 +110,4 @@ def resume_call(repo: Path, row: dict[str, Any]) -> str:
 def answered(repo: Path, cfg, row: dict[str, Any]) -> str:
     """After a person answered ``row``: wake the asker (`ask_wake.ring`: a message without the
     answer, a resume for an ended lane) and say who carries on."""
-    from .ask_wake import ring
-
     return "\n".join([*ring(repo), f"Next: {resume_call(repo, row)}"])

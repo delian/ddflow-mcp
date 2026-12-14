@@ -78,3 +78,11 @@ def ring(repo: Path, *, lane: str = "", agent: str = "") -> list[str]:
         return lines
     except (OSError, ValueError) as exc:
         return [f"the asker could not be woken: {exc}; `ddflow wait --asks` retries"]
+
+
+def after_end(repo: Path, e: REG.Entry) -> bool:
+    """The supervisor's call once lane ``e`` ended: whether it was resumed for an ask answered
+    while it ran and that it never saw."""
+    ring(repo, lane=e.lane, agent=e.holder or e.lane)
+    now = REG.read(repo, e.lane)
+    return now is not None and now.resumes > e.resumes

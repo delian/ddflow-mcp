@@ -72,9 +72,7 @@ def _ring(repo, agent="", now=None):
 def test_an_answered_ask_leaves_an_inbox_message_for_its_requester(proj):
     filed = _file(proj)
     assert not _inbox(proj)
-    code, out, err = run_cli(
-        proj, "approvals", "approve", filed.id, "--digest", filed.digest[:12]
-    )
+    code, out, err = run_cli(proj, "approvals", "approve", filed.id, "--digest", filed.digest[:12])
     assert code == 0, (out, err)
     text = _one(proj)
     assert filed.id in text and "approved" in text and f"--approval {filed.id}" in text
