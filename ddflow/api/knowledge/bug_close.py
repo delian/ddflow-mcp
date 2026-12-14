@@ -38,6 +38,20 @@ from .regression import (
 )
 
 
+def _already_fixed(item: str, st) -> O.Outcome | None:
+    """The refusal to close a fixed bug again, shared by every close variant."""
+    rec = st.bugs.get(item)
+    if rec is None or rec.resolution != "fixed":
+        return None
+    return O.refused(
+        "bug.fixed",
+        f"bug {item} is already closed as fixed at {rec.fixed_at} (regression test: "
+        f"{rec.regression_test or 'none recorded'}); reopen it with `ddflow bug reopen "
+        f"{item} --reason <why>` before recording another fix.",
+        id=item,
+    )
+
+
 def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
     repo: Path,
     item: str,
@@ -106,15 +120,9 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
         except ValueError as e:
             return O.failed("bug.fixed", str(e), id=item)
     log, cfg, st = _load(repo, agent)
-    rec = st.bugs.get(item)
-    if rec is not None and rec.resolution == "fixed":
-        return O.refused(
-            "bug.fixed",
-            f"bug {item} is already closed as fixed at {rec.fixed_at} (regression test: "
-            f"{rec.regression_test or 'none recorded'}); reopen it with `ddflow bug reopen "
-            f"{item} --reason <why>` before recording another fix.",
-            id=item,
-        )
+    closed = _already_fixed(item, st)
+    if closed is not None:
+        return closed
     tests, regression_test = _named_tests(regression_test)
     if lint_exempt:
         return _lint_exempt_close(
