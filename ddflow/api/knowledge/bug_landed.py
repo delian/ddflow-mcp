@@ -13,8 +13,11 @@ from pathlib import Path
 from typing import Any
 
 from ...infra import worktree as W
+from ...services import ci as CI
 from ...services import gates as G
 from ...services import reprobundle as RB
+from ...services import testrunner as TR
+from ...services import testselect as TS
 from ...services.gates.baseline_red_match import _same_failure
 from ...services.gates.baseline_sig import failure_sig
 from .bug_lint import _is_node_id
@@ -75,10 +78,6 @@ def _assertion_at(repo: Path, cfg, sha: str, test: str) -> _Observation | None:
     Read the runner's full parsed reasons/details, not its short presentation tail. Anything
     missing or deliberately suppressed is NOT silently interpreted as a newly introduced test.
     """
-    from ...services import ci as CI
-    from ...services import testrunner as TR
-    from ...services import testselect as TS
-
     filename = test.split("::", 1)[0]
     with CI.merge_tree(repo, sha, "") as (tree, why):
         if tree is None:
