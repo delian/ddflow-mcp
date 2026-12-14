@@ -751,6 +751,7 @@
    "fields": {
     "boot_id": ["str"],
     "clone": ["str"],
+    "controller": ["str"],
     "epoch": ["int"],
     "harness": ["str"],
     "host": ["str"],

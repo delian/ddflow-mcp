@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "controllers.record"
+new = 'true'
+why = "Calls that wrote and the session-start hook now record the control session behind them (controller.* events), so a session with no lease is still known. false records nothing."
+impact = "additive"

@@ -40,6 +40,16 @@ def _why(a) -> str:
     return _park_args(a)[0]
 
 
+def _controller(repo, a, agent):
+    """`lanes controllers`, `retire` and `handoff`: the registry of control sessions."""
+    view, reason = a.get("view"), a.get("reason") or a.get("text") or ""
+    if view == "controllers":
+        return _api().lanes_controllers(repo, agent=agent, show_all=bool(a.get("all")))
+    if view == "retire":
+        return _api().lanes_retire(repo, reason=reason, agent=agent)
+    return _api().lanes_handoff(repo, a.get("lane") or "", reason=reason, agent=agent)
+
+
 def _owner(repo, a, agent):
     """`lanes owners` and `lanes adopt` (RS-owner-epoch) answer for themselves."""
     if a.get("view") == "owners":
@@ -56,6 +66,7 @@ COMMANDS: tuple[Command, ...] = (
             "Show each lane's harness, item, heartbeat and state. all=true includes silent lanes. "
             "Use brief (prompt), advise (moves), lead (ETA, asks), fleet, resume, coordinator, "
             "ended, owners (mine, peers, orphans), or adopt (lane + epoch). "
+            "controllers lists control sessions; retire ends yours, handoff passes it to lane=id. "
             "directive records a launch prompt. log reads lane I/O. view=pty shows, sends or stops. "
             "parked lists work. park/discard use lane=item and optional restore conditions in text. "
             "assign records the lane's ordered item IDs in text and optional handle in agent_id. "
@@ -63,7 +74,9 @@ COMMANDS: tuple[Command, ...] = (
             "approve records template, login, or plugin consent. Starts no agent."
         ),
         call=lambda repo, a, agent: (
-            _owner(repo, a, agent)
+            _controller(repo, a, agent)
+            if a.get("view") in ("controllers", "retire", "handoff")
+            else _owner(repo, a, agent)
             if a.get("view") in ("owners", "adopt")
             else _api().lane_assign(
                 repo,
@@ -151,6 +164,7 @@ COMMANDS: tuple[Command, ...] = (
             "log",
             "parked",
             "controller",
+            "controllers",
             "handle",
             "chain",
             "cursor",
@@ -161,8 +175,8 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "view",
-                help="state (default), brief, advise, lead, fleet, resume, ended, locks, owners, adopt, log, pty or approve <template>.",
-                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, locks, owners, adopt <lane>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template> (auth:<harness> / revoke-auth:<harness>: login pass-through; plugin:<harness> / revoke-plugin:<harness>: current plugin bytes; project-plugin:<harness> / revoke-project-plugin:<harness>: the project hook plugin template)",
+                help="state (default), brief, advise, lead, fleet, resume, ended, locks, owners, adopt, controllers, retire, handoff, log, pty or approve <template>.",
+                cli_help="state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no lane: the RESUME LANES plan), ended, locks, owners, adopt <lane>, controllers (--all: the ended too), retire, handoff <controller id>, log <lane>, pty <lane>, parked, park <item>, discard <item> or approve <template> (auth:<harness> / revoke-auth:<harness>: login pass-through; plugin:<harness> / revoke-plugin:<harness>: current plugin bytes; project-plugin:<harness> / revoke-project-plugin:<harness>: the project hook plugin template)",
                 positional=True,
                 nargs="?",
                 choices=(
@@ -179,6 +193,9 @@ COMMANDS: tuple[Command, ...] = (
                     "directive",
                     "owners",
                     "adopt",
+                    "controllers",
+                    "retire",
+                    "handoff",
                     "assign",
                     "foreign",
                     "log",
@@ -302,7 +319,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "reason",
                 help="",
-                cli_help="with park or discard: why (recorded; a discard needs one); with approve: a note recorded with the approval",
+                cli_help="with park, discard, retire or handoff: why (recorded; a discard needs one); with approve: a note recorded with the approval",
                 cli_only=True,
                 default="",
             ),
