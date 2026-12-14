@@ -22,6 +22,8 @@ from ddflow.infra.log import EventLog
 from ddflow.services import actors as A
 from ddflow.services.ask import engine as E
 
+ALWAYS = True  # scans the source as text: no import closure reaches it (Bc2e84ec92f)
+
 ROOT = Path(__file__).resolve().parents[1]
 T0 = 1_800_000_000.0
 

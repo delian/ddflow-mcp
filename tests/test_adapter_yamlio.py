@@ -16,6 +16,8 @@ import pytest
 from ddflow.adapters.fakes.yamlio import FakeYamlIo
 from ddflow.adapters.yamlio import DEFAULT, YamlError, YamlIo, YamlLibIo
 
+ALWAYS = True  # scans the source as text: no import closure reaches it (Bc2e84ec92f)
+
 DATA = {
     "mcp_servers": {
         "ddflow": {"command": "/x/ddflow-mcp", "args": ["--agent=l", "/w"], "env": {"A": "b"}}

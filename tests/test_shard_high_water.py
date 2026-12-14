@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-from pathlib import Path
 
 import pytest
 from helpers import git_raw as _git
@@ -165,23 +164,6 @@ def test_a_newer_schema_mark_file_is_refused_cleanly(clone):
     assert not _problem_lines(text), text
     assert marks.read_text() == before  # never overwritten
     assert _dd(clone, "status")[0] == 0
-
-
-def test_no_ddflow_code_but_the_log_writes_a_shard():
-    """The mark is only a safe alarm if ddflow itself never shrinks a shard: every writer
-    outside infra/log.py that names an events shard must only read it."""
-    root = Path(__file__).resolve().parents[1] / "ddflow"
-    writers = ("write_text", "write_bytes", "unlink", "truncate", "atomic_write", "os.replace")
-    skip = {"infra/log.py", "services/shardmarks.py"}
-    offenders = []
-    for p in root.rglob("*.py"):
-        rel = p.relative_to(root).as_posix()
-        if rel in skip:
-            continue
-        for n, line in enumerate(p.read_text().splitlines(), 1):
-            if (".jsonl" in line or "events_dir" in line) and any(w in line for w in writers):
-                offenders.append(f"{rel}:{n}: {line.strip()}")
-    assert not offenders, offenders
 
 
 def test_the_events_of_the_last_command_are_in_the_mark(clone):

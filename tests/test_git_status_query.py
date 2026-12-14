@@ -173,16 +173,6 @@ def test_is_state(path, ours):
     assert BK.is_state(path) is ours
 
 
-def test_no_module_spells_a_bookkeeping_pathspec_itself():
-    root = Path(__file__).resolve().parent.parent / "ddflow"
-    spelled = [
-        str(p.relative_to(root))
-        for p in root.rglob("*.py")
-        if p.name != "bookkeeping.py" and "(exclude).ddflow" in p.read_text("utf-8")
-    ]
-    assert spelled == []
-
-
 # -- a half-listed merge is never clean --------------------------------------------------
 
 

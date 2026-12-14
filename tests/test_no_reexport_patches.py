@@ -14,6 +14,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+ALWAYS = True  # scans the source as text: no import closure reaches it (Bc2e84ec92f)
+
 _ROOT = Path(__file__).resolve().parents[1]
 _LOG_INIT = _ROOT / "ddflow" / "infra" / "log" / "__init__.py"
 _TESTS = _ROOT / "tests"
