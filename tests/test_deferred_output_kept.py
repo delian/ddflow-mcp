@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import subprocess
 
-import pytest
-
 from ddflow.api import cirun
 from ddflow.api._base import _load
 from ddflow.services import deferred as D
@@ -125,7 +123,7 @@ def test_the_excerpt_is_this_files_failure_section_and_is_bounded():
     assert 0 < len(long) <= cfg.ci.tail_chars
 
 
-def test_the_excerpt_keeps_the_reasons_and_takes_its_own_files_section():
+def test_the_excerpt_keeps_the_reasons_first():
     from ddflow.config import Config
     from ddflow.services.ci import deferred_report as R
 
@@ -135,30 +133,18 @@ def test_the_excerpt_keeps_the_reasons_and_takes_its_own_files_section():
         + "filler\n"
         * 30
         + "tests/test_a.py:3: AssertionError: marker-of-file-a\n"
-        "______________________________ test_run ______________________________\n"
-        "tests/test_b.py:4: AssertionError: marker-of-file-b\n"
         "=========================== short test summary info ============================\n"
         "FAILED tests/test_a.py::test_run - the-reason-of-a\n"
     )
     cfg = Config()
-    got = R.excerpt(text, ["tests/test_a.py::test_run"], cfg)
-    assert "marker-of-file-a" in got and "marker-of-file-b" not in got
+    assert "marker-of-file-a" in R.excerpt(text, ["tests/test_a.py::test_run"], cfg)
     cfg.ci.tail_chars = 150
     short = R.excerpt(text, ["tests/test_a.py::test_run"], cfg)
     assert "the-reason-of-a" in short and len(short) <= 150
 
 
-@pytest.mark.parametrize(
-    "other",
-    [
-        "my_tests/test_run.py:3",
-        "vendor/tests/test_run.py:3",
-        "tests/test_run.py.orig:3",
-        "tests/test_run.py~:3",
-        "see tests/test_run.py:3",  # named in passing: no location line
-    ],
-)
-def test_a_longer_path_that_holds_the_wanted_file_is_not_that_file(other):
+def test_a_namesake_section_never_costs_the_real_failure():
+    """Pytest titles a section by the test's name, not its file: both namesakes are kept."""
     from ddflow.config import Config
     from ddflow.services.ci import deferred_report as R
 
@@ -167,24 +153,9 @@ def test_a_longer_path_that_holds_the_wanted_file_is_not_that_file(other):
         "______________________________ test_x ______________________________\n"
         "E   assert 1 == 2  real-failure\n"
         "______________________________ test_x ______________________________\n"
-        f"{other}  other-failure\n"
-    )
-    got = R.excerpt(text, ["tests/test_run.py::test_x"], Config())
-    assert "real-failure" in got  # no section names the wanted file, so none is dropped
-
-
-@pytest.mark.parametrize("here", ["tests/test_run.py:4:", "./tests/test_run.py:4:"])
-def test_the_section_located_in_the_wanted_file_wins_over_its_namesake(here):
-    from ddflow.config import Config
-    from ddflow.services.ci import deferred_report as R
-
-    text = (
-        "=================================== FAILURES ===================================\n"
-        "______________________________ test_x ______________________________\n"
+        "vendor/tests/test_run.py:3: in test_x\n"
+        "tests/test_run.py:8: in use_it\n"
         "E   assert 3 == 4  other-failure\n"
-        "______________________________ test_x ______________________________\n"
-        "E   assert 1 == 2  real-failure\n"
-        f"{here} AssertionError\n"
     )
     got = R.excerpt(text, ["tests/test_run.py::test_x"], Config())
-    assert "real-failure" in got and "other-failure" not in got
+    assert "real-failure" in got and "other-failure" in got

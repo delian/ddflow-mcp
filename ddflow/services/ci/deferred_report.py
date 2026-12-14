@@ -8,7 +8,6 @@ redacted and bounded by `[ci].tail_chars`.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -32,26 +31,15 @@ def keep(repo: Path, cfg: Config, outcome: str, output: str) -> str:
 
 
 def _sections(output: str, ids: Sequence[str], cfg: Config) -> list[str]:
-    """The failure sections of ``ids``. A section is titled by the test's name inside its file
-    (`test_x`, `TestK.test_x`) or by the whole id; where two files share a name, a section located
-    in one of the wanted files wins over one located in none (which keeps them all)."""
+    """The failure sections titled with a name of ``ids``: the test's name inside its file
+    (`test_x`, `TestK.test_x`) or the whole id. A title carries no file, so a namesake's section
+    is kept too: guessing whose it is from the paths it mentions could drop the real failure."""
     titles = {i.partition("::")[2].replace("::", ".") or i for i in ids} | set(ids)
-    # pytest's own location line, `path:line:` at the start of a line: a file merely named
-    # elsewhere (`vendor/tests/`, `test_a.py.orig`, `test_a.py~`) is not it
-    paths = [
-        re.compile(rf"^(?:\./)?{re.escape(i.partition('::')[0])}:\d+", re.MULTILINE) for i in ids
-    ]
     every = replace(caps_of(cfg), tails=CI_MAX_TAILS_RANGE[1])
-    found: dict[str, list[tuple[bool, str]]] = {}
-    for s in failure_tails(output, every):
-        if (name := s["test"]) in titles:
-            here = any(p.search(s["tail"]) for p in paths)
-            found.setdefault(name, []).append((here, f"--- {name} ---\n{s['tail']}"))
     return [
-        text
-        for rows in found.values()
-        for here, text in rows
-        if here or not any(other for other, _ in rows)
+        f"--- {s['test']} ---\n{s['tail']}"
+        for s in failure_tails(output, every)
+        if s["test"] in titles
     ]
 
 
