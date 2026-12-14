@@ -13,11 +13,10 @@ from ...core.events import parse_changelog
 from ...core.model import fold
 from ...infra import worktree as W
 from ...services import gates as G
-from ...services import reprobundle as RB
-from ...services.gates.baseline_red_match import _same_failure
 from ...services.logview import log_view
 from .._base import _load
 from .bug_fix_source import _branch_fix_sources, _fixing_item, _has_landing_pair
+from .bug_landed import _landing, _landing_for
 from .bug_lint import _close_lint_exempt, _is_node_id
 from .bugs import _unknown_bug
 from .dup_closure import open_duplicates
@@ -30,7 +29,6 @@ from .fix_task_drop import (  # noqa: F401 -- re-exported by the package
     _fix_task_snapshot,
 )
 from .regression import (
-    _half_node_id_why,
     _missing_tests,
     _named_tests,
     _owns_unlanded_fix,
@@ -313,76 +311,6 @@ def _branch_proof_conflict(fix_commit, landed, lint_exempt, mutation, verify_reg
     return ""
 
 
-def _landing_for(
-    repo: Path, cfg, st, item: str, landed: str, tests: list[str], verify_regression: bool
-) -> tuple[tuple[str, str] | None, str]:
-    """`_landing` of ``--landed`` (none given: no landing, no refusal), plus the rules that
-    every test is a runnable node id and the parent shows the reported failure; ``(None, why)``."""
-    if not landed.strip():
-        return None, _half_node_id_why(tests) if verify_regression else ""
-    landing, why = _landing(repo, cfg, landed)
-    if why:
-        return None, f"--landed: {why}"
-    loose = [t for t in tests if not _is_node_id(t)]
-    if verify_regression and loose:
-        return None, (
-            "--landed checks each test on the commit's first parent and on the commit, which "
-            "needs pytest node ids (path/to/test_x.py::test_name) in --regression-test; "
-            f"{'; '.join(loose)} could not be checked and would close the bug unverified."
-        )
-    if verify_regression and (
-        why := _failure_attribution_why(repo, cfg, st.bugs[item], landing, tests)
-    ):
-        return None, why
-    return landing, ""
-
-
-def _reported_sha(repo: Path, bug: Any) -> str:
-    """The commit the bug's reproduction bundle was collected in, or "" for an old record."""
-    bundle = RB.read(repo, bug.repro)
-    if not isinstance(bundle, dict):
-        return ""
-    return str((bundle.get("tree") or {}).get("tree_sha") or "")
-
-
-def _assertion_at(repo: Path, cfg, sha: str, test: str) -> str:
-    """The pytest assertion text of ``test`` failing on ``sha`` ("" if it did not leave one)."""
-    status, ev = G.verify_regression_test(repo, cfg, tree=repo, base=sha, after=sha, tests=[test])
-    if status != G.REGRESSION_FAILS_ON_FIX:
-        return ""
-    return "\n".join(line for line in ev.get("fix_output_tail", []) if str(line).startswith("E "))
-
-
-def _failure_attribution_why(
-    repo: Path, cfg, bug: Any, landing: tuple[str, str], tests: list[str]
-) -> str:
-    """Refuse a red-to-green transition that belongs to a different failure.
-
-    B-landed-check-wrong-commit: a stale pin can go red and green repeatedly. Where the bug
-    filing captured a failing assertion, the landed commit's parent must fail the SAME way;
-    file-kind heuristics cannot tell a helper repair from an expectation edit. A regression
-    test introduced after the report has no captured assertion and keeps the ordinary check.
-    """
-    reported_sha = _reported_sha(repo, bug)
-    if not reported_sha:
-        return ""
-    after, before = landing
-    for test in tests:
-        reported = _assertion_at(repo, cfg, reported_sha, test)
-        if not reported:
-            continue
-        candidate = _assertion_at(repo, cfg, before, test)
-        if candidate and _same_failure(candidate, reported):
-            continue
-        return (
-            f"--landed: {after[:12]} addresses a different failure for {test} than the one "
-            f"reported at {reported_sha[:12]}; its first parent does not show the same "
-            "assertion. Name the commit that repaired the reported failure, or use "
-            "--skip-regression-verify --verify-reason '<why this attribution was reviewed>'."
-        )
-    return ""
-
-
 def _missing_fix_source(rec) -> dict[str, str]:
     """Why an open bug's pre-fix source does not exist, and how to give it one (Bb49d834e90).
 
@@ -470,22 +398,6 @@ def _lint_exempt_close(  # noqa: PLR0913 -- one keyword per close facet, all key
         landing=landing,
         record=partial(_record_fixed, chain_ledger=cfg.lanes.chain_ledger),
     )
-
-
-def _landing(repo: Path, cfg, ref: str) -> tuple[tuple[str, str] | None, str]:
-    """``((sha, its first parent), "")`` of a commit named by ``--landed``, else
-    ``(None, why it cannot be used)``: it must exist, be on the base (a commit on some side
-    branch has not landed anywhere), and have a parent to be the pre-fix source."""
-    sha = W.rev(repo, ref.strip())
-    if not sha:
-        return None, f"{ref.strip()!r} names no commit in this repository"
-    base = cfg.worktree.base_ref or W.default_branch(repo)
-    if not W.git(repo, "merge-base", "--is-ancestor", sha, base).ok:
-        return None, f"{sha[:12]} is not on {base!r}: a fix has landed only once it is there"
-    parent = W.rev(repo, f"{sha}^1")
-    if not parent:
-        return None, f"{sha[:12]} has no parent, so there is no source from before the fix"
-    return (sha, parent), ""
 
 
 def _capture_lesson(repo: Path, log, cfg, st, bug: str, title: str, rule: str) -> dict[str, Any]:
