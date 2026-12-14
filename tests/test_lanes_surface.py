@@ -62,6 +62,14 @@ def test_advise_over_mcp_names_the_blocker(busy):
     assert stall["lanes"] == ["waiter"] and stall["command"] == "ddflow wait --item Y"
 
 
+def test_the_family_locks_view_returns_lease_holders(busy):
+    """B9508563ee4: the family's advertised locks view has a real lanes implementation."""
+    result = rpc_call(Server(busy), "ddflow_view", action="lanes", view="locks")
+    body = tool_json(result)
+    assert body.get("view") == "lease", body
+    assert "holder" in body["text"] and " X " in body["text"]
+
+
 def test_brief_of_an_unknown_lane_fails_and_names_the_lanes(busy):
     code, _, err = run_cli(busy, "lanes", "brief", "nobody")
     assert code == 1 and "holder" in err

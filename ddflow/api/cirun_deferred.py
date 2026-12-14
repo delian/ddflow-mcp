@@ -3,7 +3,8 @@ tell, and the bug of each failing test file (split from `api.cirun`, which runs 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..services import deferred as D
@@ -11,6 +12,7 @@ from ..services import repro_facts as RF
 from ..services.ci import deferred_report as DRP
 from ..services.gates.deferred_outcome import awaits_deferred_run
 from ..services.gates.handrecord import CI_RUN
+from ..services.logview import transaction_state
 from ._base import _load
 from ._dedupe import Answer
 from .gates import Evidence, record
@@ -27,6 +29,8 @@ class SuiteRun:
     runner: object = None
     output: str = ""
     log: str = ""
+    #: The open bugs this run added a sighting to instead of filing anew.
+    sighted: list[str] = field(default_factory=list)
 
     def keep(self, outcome: str, ev: dict, output: str) -> None:
         """Hold ``output`` and, per `[ci].keep_log`, write it to its durable log."""
@@ -35,6 +39,39 @@ class SuiteRun:
             outcome = "unavailable"  # `run_full` will not take a run of no test for a pass
         self.log = DRP.keep(self.repo, self.cfg, outcome, output)
         ev["output_log"] = self.log
+
+    def _evidence(self, ids: Sequence[str]) -> str:
+        load = RF.machine(self.repo)["load_avg"]
+        return DRP.evidence(
+            self.cfg, head=self.head, log=self.log, output=self.output, ids=ids, load=load
+        )
+
+    def absorb(self, failing: Sequence[str], suspects: Sequence[str], agent: str) -> Sequence[str]:
+        """Record a sighting on the open bug of each failing file that already has one
+        (B20cd96b7d1) and return the ids of the files that have none."""
+        by_file: dict[str, list[str]] = {}
+        for test_id in failing:
+            by_file.setdefault(self.runner.file_of(test_id), []).append(test_id)
+        log, _cfg, st = _load(self.repo, agent)
+        found: dict[str, list[str]] = {}
+        for name, ids in by_file.items():
+            if bug := D.open_bug_of(name, st.bugs.values(), self.runner.file_of):
+                found.setdefault(bug.id, []).extend(ids)
+        seen = f"seen again; suspects: {', '.join(suspects) or 'unknown'}\n"
+        texts = {bid: seen + self._evidence(ids) for bid, ids in found.items()}
+        done: set[str] = set()
+        with transaction_state(log) as now:
+            for bid, ids in found.items():
+                bug = now.bugs.get(bid)
+                if bug is None or not bug.open:
+                    continue  # closed while the run was reported: this failure is a new one
+                data: dict = {"found_evidence": texts[bid]}
+                if bug.test_ids:
+                    data["test_ids"] = list(dict.fromkeys([*bug.test_ids, *ids]))
+                log.append("bug.found", bid, data)
+                self.sighted.append(bid)
+                done.update(ids)
+        return [i for i in failing if i not in done]
 
     def file_bug(self, plan: D.BugPlan, agent: str) -> None:
         """File the bug of one failing test file, with what the output said about it."""
@@ -47,14 +84,8 @@ class SuiteRun:
             answer=Answer(relation="new"),
             agent=agent,
             item=plan.suspects[0] if len(plan.suspects) == 1 else "",
-            evidence=DRP.evidence(
-                self.cfg,
-                head=self.head,
-                log=self.log,
-                output=self.output,
-                ids=plan.ids,
-                load=RF.machine(self.repo)["load_avg"],
-            ),
+            evidence=self._evidence(plan.ids),
+            test_ids=list(plan.ids),
             # a bundle would describe the filing process's last commands, never the failed suite
             repro_capture="off",
         )
