@@ -57,6 +57,9 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
 ) -> O.Outcome:
     """Close a bug. Refuses without the test that would catch it again.
 
+    A bug already closed as fixed is refused rather than closed again; an explicit
+    `bug reopen` is required before recording another fix.
+
     `lint_exempt` (Bee3becc481): the reason a CI-filed lint or static-scan bug (a `ruff
     format --check` failure: its check id is not a pytest node id) has no regression test to
     name. It closes without one, as `regression_verified = "exempt-lint"` with the reason; any
@@ -103,6 +106,15 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
         except ValueError as e:
             return O.failed("bug.fixed", str(e), id=item)
     log, cfg, st = _load(repo, agent)
+    rec = st.bugs.get(item)
+    if rec is not None and rec.resolution == "fixed":
+        return O.refused(
+            "bug.fixed",
+            f"bug {item} is already closed as fixed at {rec.fixed_at} (regression test: "
+            f"{rec.regression_test or 'none recorded'}); reopen it with `ddflow bug reopen "
+            f"{item} --reason <why>` before recording another fix.",
+            id=item,
+        )
     tests, regression_test = _named_tests(regression_test)
     if lint_exempt:
         return _lint_exempt_close(
