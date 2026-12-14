@@ -192,6 +192,16 @@ def test_nothing_readable_is_could_not_run_not_success(repo):
     assert DR.delta_report(repo, since="1h", sections="cost,bugs").exit == 0
 
 
+def test_the_text_for_a_fixed_since_does_not_move_with_the_clock(repo, monkeypatch):
+    """Two surfaces read the clock at different moments and must answer alike."""
+    _seed(repo)
+    first = DR.delta_report(repo, since="2020-01-01", sections="bugs")
+    later = CLOCK.wall() + 3600
+    monkeypatch.setattr(CLOCK, "wall", lambda: later)
+    second = DR.delta_report(repo, since="2020-01-01", sections="bugs")
+    assert first.data["text"] == second.data["text"]
+
+
 def test_a_since_longer_than_history_means_everything(repo):
     """Beeee35ee73: a huge duration crashed formatting a date before year 1."""
     run_cli(repo, "init")

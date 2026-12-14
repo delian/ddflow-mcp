@@ -116,12 +116,10 @@ def _trim(sections: list[dict], rows: int, cap: int) -> list[dict]:
     ]
 
 
-def _render_delta(
-    since: str, age_s: float, sections: list[dict], rows: int | None, lift: str
-) -> str:
+def _render_delta(since: str, sections: list[dict], rows: int | None, lift: str) -> str:
     """``rows`` detail lines per section (None: all of them); the first line is the headline.
     ``lift`` names what shows the rest."""
-    lines = [f"# since {since} ({clock.fmt_age(age_s, 'h', places=1)} ago)"]
+    lines = [f"# since {since}"]  # no age: the same question renders the same text
     for s in sections:
         if s["status"] == "unavailable":
             lines.append(f"{s['title']}: unavailable ({s['reason']})")
@@ -163,7 +161,7 @@ def delta_report(
     built = [_section(ident, ctx) for ident in dict.fromkeys(wanted or SECTIONS)]
     stamp = clock.iso_at(start, timespec="seconds")
     lift = "--full" if cfg.output.allow_full else "[delta].rows"
-    text = _render_delta(stamp, now - start, built, None if full else cfg.delta.rows, lift)
+    text = _render_delta(stamp, built, None if full else cfg.delta.rows, lift)
     data: dict[str, Any] = {
         "since": stamp,
         "now": clock.iso_at(now, timespec="seconds"),

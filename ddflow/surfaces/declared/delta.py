@@ -30,7 +30,8 @@ COMMANDS: tuple[Command, ...] = (
             "by severity, changed rules and decisions, and cost (unavailable when unmeasured). "
             "A section that cannot be read says unavailable. Read-only."
         ),
-        wire_shape=(["delta"], {}),
+        # a fixed window: the two surfaces read the clock at different moments
+        wire_shape=(["delta", "--since", "2020-01-01"], {"since": "2020-01-01"}),
         call=lambda repo, a, agent: _api().reporting.delta_report(
             repo,
             since=a.get("since") or "",
