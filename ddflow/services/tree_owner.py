@@ -11,6 +11,7 @@ standing in it is called by default -- is not the caller, and that identity has 
 to the log: somebody has been working there under that name. Then the command is
 answered as from the primary (`Ctx.called_from`): a claim makes a tree of its own, and
 gate run, merge, review and tests take the item's tree or branch, not the parent's.
+The identity whose claim last bound the tree is its owner too.
 A tree is also someone's when an identity ADOPTED it (`worktree.adopted` names the tree's
 path and the adopter): a parent that always passes `--agent` never writes under the
 derived name, but its own adoption says whose tree this is (B-declared-tree-owner).
@@ -56,11 +57,16 @@ def foreign_tree_owner(repo: Path, called_from: Path, agent: str, events: Iterab
     stored = W.store_path(repo, here.path)
     adopter = ""
     inferred = ""
+    leased = ""  # who was last bound to this tree by a claim
     for e in events:
+        if e.kind == "lease.acquired" and e.data.get("worktree") == stored:
+            leased = e.agent
         if e.kind == "worktree.adopted" and e.data.get("path") == stored:
             if e.agent == agent:
                 return ""  # the caller adopted this very tree before: it is theirs
             adopter = adopter or e.agent
         elif not inferred and e.agent in own:
             inferred = e.agent
-    return adopter or inferred
+    # A claim that rebinds an item's own tree records no adoption: its holder is not a
+    # visitor in the tree of whoever made it (Bci-tested-base).
+    return "" if leased == agent else adopter or inferred

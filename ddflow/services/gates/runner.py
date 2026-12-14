@@ -37,6 +37,7 @@ from .regression_env import isolate_regression_code_roots
 from .suite_shape import _runs_nested_ci, _runs_whole_suite
 from .test_durations import capture_test_durations  # noqa: F401
 from .testcmd import suggested_test_command, summary_lines
+from .tested_head import untested
 
 #: Where `gate run` keeps each run's full output, under the primary's `.ddflow/`.
 #: Machine-local: the directory ignores itself, so no project's .gitignore has to know.
@@ -403,6 +404,7 @@ def _run_command_gate_uncached(
     # override the ambient shell but yield to the gate's deliberate env override. Compiling
     # every import has a cost, and installers may record this temporary prefix; setting the
     # gate override to empty accepts that stale-cache hazard knowingly.
+    head = W.rev(cwd, "HEAD") if gdef.id == "ci" else ""  # before the run can move it
     with fsio.scratch_dir("ddflow-pyc-", ignore_cleanup_errors=True) as no_cache:
         full_env = {
             **child_env(conf),  # minus the caller's identity (`[gates].scrub_env`)
@@ -459,6 +461,11 @@ def _run_command_gate_uncached(
         # Only a FAILURE is worth the git calls: a pass under drift is main's command
         # passing here, which is what the gate asks, and an unavailable already says so.
         outcome = _account_for_drift(gdef, cwd, p.code, out, ev)
+    # A verdict about a commit without this tree's HEAD (Bci-tested-base) is not one: never
+    # a pass, and never cached.
+    run = ev.get("ci_run")
+    if run and outcome != "unavailable" and (why := untested(cwd, head, run.get("tested_sha", ""))):
+        outcome, ev["reason"] = "unavailable", why
     _keep_cut_failing_ids(gdef, cwd, out, ev)
     if rc_key:
         ev["cache_key"] = rc_key[:16]  # which code, command and environment this result is about

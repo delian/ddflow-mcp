@@ -18,6 +18,7 @@ from ...services.gates import kill_facts as KF
 from ...services.gates import measured as R
 from ...services.gates.reviewers import run_watching_git
 from ...services.gates.suite_shape import _runs_nested_ci
+from ...services.gates.tested_head import untested
 from ...services.logview import log_view, view_state
 from .. import tmp_scope
 from .._base import _load
@@ -355,6 +356,10 @@ def _execute(  # noqa: PLR0913 -- everything `run` resolved, handed on whole
     stale = _superseded_run(repo, agent, item, gate, started_on, started_at, cwd, result, ev)
     if stale:
         return O.refused("gate.run", stale, id=item, gate=gate, outcome="", evidence=ev)
+    # The tree the command ran in must hold the item's branch (Bci-tested-base).
+    if gate == "ci" and result != "unavailable" and "branch_head" in ran_in:
+        if why := untested(cwd, ran_in["branch_head"], ran_in["head"]):
+            result, ev["reason"] = "unavailable", why
 
     _account_flakes(repo, cfg, it, gate, gdef, cwd, result, ev, run_resolved, rerun_failed)
     result, red = baseline_apply(
