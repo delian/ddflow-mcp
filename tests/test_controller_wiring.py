@@ -179,3 +179,20 @@ def test_a_client_known_only_by_its_mcp_connection_can_see_and_retire_itself(rep
     assert "mine" in call("ddflow_lanes", view="controllers")
     call("ddflow_lanes", view="retire", text="done")
     assert _registry(repo)[mine.id].state == "ended"
+
+
+def test_the_owner_record_of_a_claim_carries_the_controller_id(project):
+    _write(project, 1)
+    code, out, err = run_cli(project, "claim", "T1", agent="lane-a")
+    assert code == 0, out + err
+    [mine] = _registry(project)
+    owned = _events(project, "lane.owned")
+    assert owned and {e.data["controller"] for e in owned} == {mine}
+
+
+def test_an_owner_record_names_no_controller_while_the_registry_is_off(project, monkeypatch):
+    monkeypatch.setenv("DDFLOW_CONTROLLERS_RECORD", "off")
+    _write(project, 1)
+    code, out, err = run_cli(project, "claim", "T1", agent="lane-a")
+    assert code == 0, out + err
+    assert {e.data["controller"] for e in _events(project, "lane.owned")} == {""}
