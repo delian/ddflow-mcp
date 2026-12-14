@@ -48,3 +48,14 @@ def test_a_tree_whose_head_cannot_be_read_is_not_answered_from_the_primary(repo,
     out = A.ci_tool(repo, action="run", ref="HEAD", agent="a", called_from=tree)
     assert out.exit == 2, (out.exit, out.reason, out.data)
     assert out.data["status"] == "unavailable", out.data
+
+
+def test_another_repository_is_not_the_callers_tree(repo, monkeypatch):
+    """A repository nested in (or beside) this one has no commit of it to test."""
+    _setup(repo, monkeypatch)
+    other = repo / "vendor"
+    _git(repo, "init", "-q", str(other))
+    _commit(other, {"o.txt": "o\n"}, "other work")
+    out = A.ci_tool(repo, action="run", ref="HEAD", agent="a", called_from=other)
+    assert out.exit == 0, (out.reason, out.data)
+    assert out.data["sha"] == _git(repo, "rev-parse", "HEAD").strip(), out.data

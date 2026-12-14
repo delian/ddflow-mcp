@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.git import GitError
 from ..core import outcome as O
 from ..core.globs import match
 from ..infra import worktree as W
@@ -151,11 +152,14 @@ def _record_gate(repo: Path, item: str, res: CI.Result, agent: str, called_from,
     return "" if out.ok else out.reason
 
 
-def _standing_head(called_from: Path) -> str | None:
-    """HEAD of the tree ``called_from`` lies in, on a branch or detached (`W.current` reports
-    no detached tree: B-ci-run-detached-head-tests-main); None when it lies in none, "" when
-    git cannot read its HEAD."""
-    if not W.git(called_from, "rev-parse", "--show-toplevel").ok:
+def _standing_head(repo: Path, called_from: Path) -> str | None:
+    """HEAD of the tree of ``repo`` that ``called_from`` lies in, on a branch or detached
+    (`W.current` reports no detached tree: B-ci-run-detached-head-tests-main); None when it
+    lies in none (another repository too), "" when git cannot read its HEAD."""
+    try:
+        if W.repo_root(called_from).resolve() != W.repo_root(repo).resolve():
+            return None
+    except GitError:
         return None
     return W.rev(called_from, "HEAD") or ""
 
@@ -367,7 +371,7 @@ def run(
             f"([gates].max_run_timeout_s bounds a per-run timeout)",
         )
     if ref in ("", "HEAD") and called_from is not None:  # the caller's tree, not the primary
-        if (head := _standing_head(called_from)) == "":
+        if (head := _standing_head(repo, called_from)) == "":
             why = f"the HEAD of {called_from} cannot be read, so it was not tested"
             return O.nothing("ci.run", why, status="unavailable")
         ref = head or ref
