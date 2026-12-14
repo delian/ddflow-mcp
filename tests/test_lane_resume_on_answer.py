@@ -86,7 +86,7 @@ def test_a_lane_that_parked_its_item_and_ended_is_resumed(proj, tmp_path):
         assert var not in os.environ
     assert AA.approvals_approve(proj, filed.id, digest=filed.digest[:12]).exit == 0
     second = _resumed(proj, tmp_path, lane)
-    assert filed.id in second["prompt"]
+    assert f"{filed.id} (gate.skip.failed_review) is approved: re-run" in second["prompt"]
     assert lane_holder(proj, "X-1") == lane, "the resume takes the parked item again"
 
 

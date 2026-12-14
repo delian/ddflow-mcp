@@ -196,8 +196,7 @@ def _wait_asks(
     (on_progress or (lambda _msg: None))(f"watching for asks (up to {round(timeout)}s)")
     keep_alive = _keep_alive(log, cfg, st)
     for _cfg, st in _poll(log, started + timeout, poll, keep_alive, repo, agent, CLOCK):
-        expiry.tick()
-        new, resume = look(st)
+        new, resume = look(expiry.tick() or st)
         if new:
             break
     return result(new, resume, CLOCK.monotonic() - started)

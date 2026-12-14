@@ -102,12 +102,13 @@ def send(
     max_chars: int = 2000,
     max_pending: int = 50,
     ttl_s: float = 0.0,
+    event: bool = False,
 ) -> tuple[Message | None, str]:
     """Put a message in ``to``'s inbox. (the message, why not): a refusal says why and
     stores nothing. A full inbox refuses rather than dropping an older message."""
     if not to or not to.strip():
         return None, "a message needs a receiver (--to AGENT)"
-    if reason not in REASONS + EVENT_REASONS:
+    if reason not in (REASONS + EVENT_REASONS if event else REASONS):  # event: ddflow's own
         return None, f"reason must be one of {', '.join(REASONS)}"
     d = _dir(repo, to)
     if len(pending(repo, to, ttl_s=ttl_s)) >= max_pending:

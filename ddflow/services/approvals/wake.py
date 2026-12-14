@@ -6,8 +6,8 @@ running out are all the same thing here, also when no command of the asker's was
 message itself is a lane inbox message (reason ``approval``), which the asker reads at its next
 `wait`, `watch`, `heartbeat` or `brief`. It names the request and what to do next, never an
 answer's text. One marker file per ask and outcome, under the gitignored ``.ddflow/local``,
-written after the send and under one lock, keeps it to one message: a refused or interrupted send
-leaves no marker, so it is sent again.
+written after the send and under one lock, keeps concurrent callers to one message. Delivery is at
+least once: a refused or interrupted send leaves no marker, so it is sent again.
 
 Ports and adapters: no new port. Time is read through `adapters.clock`; the files are this
 service's own local store beside the inbox, under the project's `.ddflow/local`. This module
@@ -170,6 +170,7 @@ def notify(repo: Path, cfg, st, *, agent: str = "", now: float | None = None) ->
                 note.agent,
                 note.text,
                 reason=REASON,
+                event=True,
                 sender="ddflow",
                 item=note.item,
                 max_chars=cfg.lease.inbox_max_chars,
@@ -203,9 +204,13 @@ class ExpiryWatch:
         self._agent, self._act = agent, act
         self._due = _next_due(st, agent)
 
-    def tick(self) -> None:
-        if CLOCK.wall() >= self._due:
-            self._due = _next_due(self._act(), self._agent)
+    def tick(self):
+        """The state ``act`` read, when it ran; else None."""
+        if CLOCK.wall() < self._due:
+            return None
+        st = self._act()
+        self._due = _next_due(st, self._agent)
+        return st
 
     def see(self, st) -> None:
         """Take a newer state: an ask filed since the watch began has its own due time."""

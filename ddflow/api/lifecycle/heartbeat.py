@@ -4,7 +4,6 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
-import contextlib
 import time
 from pathlib import Path
 from typing import Any
@@ -375,8 +374,19 @@ def _inbox(repo: Path, cfg, agent: str, *, consume: bool) -> dict[str, Any]:
 def _heard(repo: Path, cfg, st, agent: str) -> dict[str, Any]:
     """The heartbeat's inbox delivery, after putting in what an ask of ours that ran out owes
     (no event says so)."""
-    with contextlib.suppress(OSError):
+    try:
         AW.notify(repo, cfg, st, agent=agent)
+    except OSError as exc:  # said, never dropped: a lane waiting on this must not wait blind
+        lost = IB.Message(
+            to=agent,
+            reason=AW.REASON,
+            text=f"The outcome of an ask of yours could not be delivered ({exc}). Run "
+            "`ddflow wait --asks mine` or `ddflow approvals list` to read it.",
+            sender="ddflow",
+        )
+        got = _inbox(repo, cfg, agent, consume=True).get("wake") or {}
+        messages = [*got.get("messages", []), *IB.view([lost])]
+        return {"wake": {"reason": got.get("reason") or AW.REASON, "messages": messages}}
     return _inbox(repo, cfg, agent, consume=True)
 
 

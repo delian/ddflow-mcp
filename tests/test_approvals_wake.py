@@ -247,3 +247,24 @@ def test_an_agent_cannot_send_a_message_that_looks_like_a_settled_ask(proj):
     )
     assert code != 0 and "invalid choice" in err
     assert not _inbox(proj)
+
+
+def test_the_api_door_refuses_the_internal_reason_too(proj):
+    from ddflow.api.knowledge import sessions as S
+
+    out = S.session_message(proj, "lane-a", "approved", reason="approval")
+    assert out.exit != 0 and "reason must be one of" in str(out.reason)
+    assert not _inbox(proj)
+
+
+def test_a_heartbeat_says_when_a_notice_could_not_be_delivered(proj):
+    assert run_cli(proj, "claim", "T1", "--no-worktree", agent="lane-a")[0] == 0
+    filed = _file(proj)
+    marks = proj / ".ddflow" / "local" / "asknotify"
+    marks.parent.mkdir(parents=True, exist_ok=True)
+    marks.write_text("a file where the marker folder belongs")
+    assert AA.approvals_approve(proj, filed.id, digest=filed.digest[:12]).exit == 0
+    beat = L.heartbeat(proj, "T1", agent="lane-a")
+    assert beat.exit == 0
+    said = json.dumps(beat.data.get("wake") or {})
+    assert "could not be delivered" in said and "ddflow wait --asks" in said
