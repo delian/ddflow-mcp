@@ -199,8 +199,9 @@ def run_pass(
 ) -> dict[str, Any]:
     """One bounded pass. ``planned`` names every candidate as ``effect:item``, ``applied`` holds
     the rows of the ones attempted, ``left`` counts those not applied, ``proposed`` the lapsed
-    leases it will not take and why (at most ``trigger_max_actions``), ``stopped`` says why the
-    pass did less than it could. ``harness`` is the coding agent the pass acts for (None: the
+    leases it will not take and why (at most ``trigger_max_actions``; ``proposed_more`` counts the
+    rest, all of which `recover --all --plan` names), ``stopped`` says why the pass did less than
+    it could. ``harness`` is the coding agent the pass acts for (None: the
     one it runs under). ``dry_run`` appends nothing."""
     clock = clock or CLOCK
     cfg = Config.load(repo)
@@ -209,6 +210,7 @@ def run_pass(
         "applied": [],
         "left": 0,
         "proposed": [],
+        "proposed_more": 0,
         "stopped": "",
     }
     with trigger_lock(repo) as held:
@@ -231,6 +233,7 @@ def run_pass(
             deadline=deadline,
         )
         report["proposed"] = proposed[: cfg.recover.trigger_max_actions]
+        report["proposed_more"] = len(proposed) - len(report["proposed"])
         report["planned"] = [f"{a.evidence['effect']}:{a.item}" for a in actions]
         report["left"] = len(actions)
         if dry_run:

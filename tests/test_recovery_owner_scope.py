@@ -126,15 +126,26 @@ def test_any_also_takes_another_harness(repo):
 def test_an_unknown_value_means_own(repo):
     log = _lapsed(repo, owners='"all"')
     _own_record(log, harness="codex")
-    _pass(repo)
+    report = _pass(repo)
     assert not _expired(log)
+    assert [p["item"] for p in report["proposed"]] == ["T1"]
 
 
 def test_a_pass_under_no_known_harness_takes_nothing_under_own(repo):
     log = _lapsed(repo)
     _own_record(log)
-    _pass(repo, harness="")
+    report = _pass(repo, harness="")
     assert not _expired(log)
+    assert [p["item"] for p in report["proposed"]] == ["T1"]
+
+
+def test_the_report_counts_the_proposals_it_cuts(repo):
+    log = _lapsed(repo, trigger_max_actions=1)
+    log.append("task.added", "T2", {"parent": "P1", "title": "u", "globs": ["doc/*"]})
+    assert LC.claim(repo, "T2", agent="other", no_worktree=True).exit == 0
+    time.sleep(2.2)
+    report = _pass(repo)
+    assert (len(report["proposed"]), report["proposed_more"]) == (1, 1), report
 
 
 @pytest.mark.parametrize("owners", ["own", "any"])
