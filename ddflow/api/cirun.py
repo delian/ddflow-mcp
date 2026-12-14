@@ -26,6 +26,7 @@ from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
 from ..services.gates import runner as GR
 from ..services.gates import suite_shape as SS
+from ..services.gates.branch_held import untested
 from ..services.gates.defs import GateDef
 from ..services.gates.handrecord import CI_RUN
 from ..services.red_proof_exec import _ignores_paths
@@ -148,6 +149,24 @@ def _record_gate(repo: Path, item: str, res: CI.Result, agent: str, called_from,
         called_from=called_from,
     )
     return "" if out.ok else out.reason
+
+
+def _branch_tip(repo: Path, st, item: str) -> str:
+    """The head a run for ``item`` must hold, "" for none (merged, a phase, no branch)."""
+    it = st.items.get(item)
+    if it is None or not it.branch or it.merged_sha or it.kind == "phase":
+        return ""
+    return W.rev(repo, it.branch) or ""
+
+
+def _hold_to_the_branch(repo: Path, tip: str, res: CI.Result) -> None:
+    """A verdict about a commit without the item's branch head is unavailable
+    (Bci-tested-base)."""
+    if res.status not in ("passed", "failed"):
+        return
+    tested = res.run.get("tested_sha", "")
+    if why := untested(repo, tip, tested, failed=res.status == "failed"):
+        res.status, res.reason = "unavailable", why
 
 
 def _keep_output(repo: Path, cfg, res: CI.Result, item: str, log_to: Path | None) -> str:
@@ -346,6 +365,7 @@ def run(
         if why:
             return O.nothing("ci.run", why, status="unavailable")
     in_ci_gate = os.environ.get(IN_GATE_ENV) == "ci"
+    tip = _branch_tip(repo, st, item)  # before the run: a later commit is another run's
     try:
         res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full,
                        klass=_suite_class(st, item))  # fmt: skip
@@ -355,6 +375,7 @@ def run(
         # A nested CI run can report its own interruption. An arbitrary shell exit 130
         # cannot prove that any signal was delivered.
         return O.nothing("ci.run", "CI was interrupted before a verdict", status="unavailable")
+    _hold_to_the_branch(repo, tip, res)
     if res.output:  # the printed and recorded tail is `[ci].tail_chars` long
         res.output_tail = OL.tail_of(res.output, cfg)
     data = res.as_data()
