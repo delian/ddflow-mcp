@@ -24,12 +24,15 @@ class SuiteRun:
     repo: Path
     cfg: object
     head: str
+    runner: object = None
     output: str = ""
     log: str = ""
 
     def keep(self, outcome: str, ev: dict, output: str) -> None:
         """Hold ``output`` and, per `[ci].keep_log`, write it to its durable log."""
         self.output = output
+        if outcome == "passed" and self.runner and self.runner.ran_nothing(output):
+            outcome = "unavailable"  # `run_full` will not take a run of no test for a pass
         self.log = DRP.keep(self.repo, self.cfg, outcome, output)
         ev["output_log"] = self.log
 

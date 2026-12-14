@@ -204,3 +204,13 @@ def test_the_section_of_an_error_is_the_tests_own(title, wanted):
     )
     got = R.excerpt(text, [wanted], Config())
     assert "setup-marker" in got and "noise after it" not in got
+
+
+def test_a_pass_that_ran_no_test_keeps_its_output(repo):
+    """Exit 0 with a plan of zero tests is no pass: unavailable, and the output says why."""
+    _repo(repo, "echo '1..0'\necho '# skipped-all-marker'\n")
+    out = cirun.deferred(repo, run=True)
+    assert out.data["state"] == "unavailable", out.data
+    (log,) = _logs(repo)
+    assert "skipped-all-marker" in log.read_text("utf-8")
+    assert out.data["output_log"] == log.relative_to(repo).as_posix()

@@ -464,7 +464,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         return O.nothing(
             "ci.deferred", "the unit_tests command is narrowed, not a whole suite", **info
         )
-    suite_run = SuiteRun(repo, cfg, head)
+    suite_run = SuiteRun(repo, cfg, head, runner)
 
     def execute(cmd: str, env):
         with merge_tree(repo, head, "") as (tree, why):
