@@ -59,3 +59,11 @@ def test_another_repository_is_not_the_callers_tree(repo, monkeypatch):
     out = A.ci_tool(repo, action="run", ref="HEAD", agent="a", called_from=other)
     assert out.exit == 0, (out.reason, out.data)
     assert out.data["sha"] == _git(repo, "rev-parse", "HEAD").strip(), out.data
+
+
+def test_a_tree_git_cannot_open_is_not_answered_from_the_primary(repo, monkeypatch):
+    tree, _ = _detached(repo, monkeypatch)
+    (tree / ".git").write_text("gitdir: /nowhere\n")
+    out = A.ci_tool(repo, action="run", ref="HEAD", agent="a", called_from=tree / "sub")
+    assert out.exit == 2, (out.exit, out.reason, out.data)
+    assert out.data["status"] == "unavailable", out.data

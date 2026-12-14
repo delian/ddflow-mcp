@@ -155,12 +155,13 @@ def _record_gate(repo: Path, item: str, res: CI.Result, agent: str, called_from,
 def _standing_head(repo: Path, called_from: Path) -> str | None:
     """HEAD of the tree of ``repo`` that ``called_from`` lies in, on a branch or detached
     (`W.current` reports no detached tree: B-ci-run-detached-head-tests-main); None when it
-    lies in none (another repository too), "" when git cannot read its HEAD."""
+    lies in none (another repository too), "" when git cannot read it or its HEAD."""
     try:
         if W.repo_root(called_from).resolve() != W.repo_root(repo).resolve():
             return None
-    except GitError:
-        return None
+    except GitError:  # a `.git` above it that git cannot open is a tree, its HEAD unknown
+        here = called_from.resolve()
+        return "" if any((d / ".git").exists() for d in (here, *here.parents)) else None
     return W.rev(called_from, "HEAD") or ""
 
 
