@@ -20,6 +20,7 @@ from _cli_helpers import run_cli
 
 from ddflow.api.setup import hooks_plugin as HP
 from ddflow.services import enforce as E
+from ddflow.services import launchers as LA
 from ddflow.services.enforce import hooks as H
 from ddflow.services.swarm import lanehooks as LH
 
@@ -162,6 +163,24 @@ def test_a_script_that_needs_its_package_named_gets_it(lane, tmp_path, monkeypat
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout.strip() == str(vendor / "ddflow" / "__init__.py")
     assert not marker.exists() and not (tree / "pwned").exists()
+
+
+def test_a_removed_package_root_falls_back_to_path(tmp_path, monkeypatch):
+    """The script is still there but the root it needs is gone: the line must take the
+    PATH fallback, not run a script that cannot import, and `doctor` must see it."""
+    vendor = tmp_path / "vendor"
+    (vendor / "ddflow").mkdir(parents=True)
+    (vendor / "ddflow" / "__init__.py").write_text("")
+    exe = _exe(tmp_path / "bin", "#!/bin/sh\nexit 1\n")
+    _as_installed(monkeypatch, exe)
+    monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(vendor))
+    line = E.command_line("hooks check-commit")
+    (vendor / "ddflow" / "__init__.py").unlink()
+    healthy = _exe(tmp_path / "other", "#!/bin/sh\necho fallback\n")
+    env = _env(PATH=f"{healthy.parent}{os.pathsep}{os.environ['PATH']}")
+    done = _sh(line, tmp_path, env)
+    assert done.stdout.strip() == "fallback", done.stdout + done.stderr
+    assert LA.check_command("x", line, "fix")
 
 
 def test_a_probe_that_could_not_run_names_nothing(tmp_path, monkeypatch):

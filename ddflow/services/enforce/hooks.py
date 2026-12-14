@@ -117,6 +117,12 @@ def command_line(
         path = script_pythonpath(script)
         named = shlex.quote(path) if path else ""
         recorded = f'{safe}{named} {run}"{script}" {args}{tail}'
+        if path:  # the root it needs gone = take the fallback, as the source branch does
+            root = f"{path}/ddflow/__init__.py"
+            word = shlex.quote(root)  # `services.launchers` reads the double-quoted form
+            if word == root:
+                word = '"' + root + '"'
+            probe += f" && [ -f {word} ]"
     else:
         pkg_parent = str(launch_parent())
         probe = f'[ -x "{launch_python()}" ] && [ -f "{pkg_parent}/ddflow/__init__.py" ]'
