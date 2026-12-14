@@ -165,22 +165,61 @@ def test_a_script_that_needs_its_package_named_gets_it(lane, tmp_path, monkeypat
     assert not marker.exists() and not (tree / "pwned").exists()
 
 
-def test_a_removed_package_root_falls_back_to_path(tmp_path, monkeypatch):
-    """The script is still there but the root it needs is gone: the line must take the
-    PATH fallback, not run a script that cannot import, and `doctor` must see it."""
-    vendor = tmp_path / "vendor"
+def _root_dependent(tmp_path, monkeypatch, name: str) -> Path:
+    """An "installed" script that works only while the package root `name` is named to it."""
+    vendor = tmp_path / name
     (vendor / "ddflow").mkdir(parents=True)
     (vendor / "ddflow" / "__init__.py").write_text("")
-    exe = _exe(tmp_path / "bin", "#!/bin/sh\nexit 1\n")
+    exe = _exe(tmp_path / "bin", '#!/bin/sh\n[ -n "$PYTHONPATH" ] && echo script\n')
     _as_installed(monkeypatch, exe)
     monkeypatch.setenv("DDFLOW_LAUNCH_ROOT", str(vendor))
+    return vendor
+
+
+ROOT_NAMES = ["vendor", "v $(touch pwned) $HOME `x`"]
+
+
+@pytest.mark.parametrize("name", ROOT_NAMES)
+def test_a_removed_package_root_falls_back_to_path(tmp_path, monkeypatch, name):
+    """The script is still there but the root it needs is gone: the line must take the
+    PATH fallback, not run a script that cannot import, and `doctor` must see it."""
+    vendor = _root_dependent(tmp_path, monkeypatch, name)
     line = E.command_line("hooks check-commit")
-    (vendor / "ddflow" / "__init__.py").unlink()
     healthy = _exe(tmp_path / "other", "#!/bin/sh\necho fallback\n")
     env = _env(PATH=f"{healthy.parent}{os.pathsep}{os.environ['PATH']}")
+    assert _sh(line, tmp_path, env).stdout.strip() == "script"
+    assert not LA.check_command("x", line, "fix")
+    (vendor / "ddflow" / "__init__.py").unlink()
     done = _sh(line, tmp_path, env)
     assert done.stdout.strip() == "fallback", done.stdout + done.stderr
     assert LA.check_command("x", line, "fix")
+    assert not (tmp_path / "pwned").exists()
+
+
+@pytest.mark.parametrize("name", ROOT_NAMES)
+def test_a_plugin_launcher_with_a_removed_root_reaches_path(tmp_path, monkeypatch, name):
+    """The plugin moves on only when a candidate cannot start, so the root-dependent one
+    must itself hand over to the `ddflow` on PATH."""
+    vendor = _root_dependent(tmp_path, monkeypatch, name)
+    monkeypatch.setattr(HP, "which", lambda _n: str(tmp_path / "bin" / "ddflow"))
+    monkeypatch.setattr(HP, "running_from_source", lambda: False)
+    first = HP.launchers()[0]
+    healthy = _exe(tmp_path / "other", "#!/bin/sh\necho fallback $*\n")
+    path = f"{healthy.parent}{os.pathsep}{os.environ['PATH']}"
+
+    def run() -> str:
+        return subprocess.run(
+            [*first["argv"], "stop"],
+            cwd=tmp_path,
+            env={**_env(PATH=path), **first["env"]},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        ).stdout.strip()
+
+    assert run() == "script"
+    (vendor / "ddflow" / "__init__.py").unlink()
+    assert run() == "fallback hooks run stop"
 
 
 def test_a_probe_that_could_not_run_names_nothing(tmp_path, monkeypatch):

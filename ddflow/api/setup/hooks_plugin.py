@@ -18,6 +18,15 @@ from ...services.install_info import running_from_source
 from ...services.swarm import projectplugin as PP
 from .._base import _load
 
+#: Run a script that needs its package root named while that root is there, else the `ddflow`
+#: on PATH: the plugin tries the next candidate only when one cannot START.
+_WHILE_ROOT = (
+    "import os, sys; root, script, *args = sys.argv[1:]; "
+    "live = os.path.isfile(os.path.join(root, 'ddflow', '__init__.py')); "
+    "os.environ['PYTHONPATH'] = root if live else ''; exe = script if live else 'ddflow'; "
+    "os.execvp(exe, [exe, *args])"
+)
+
 
 def launchers() -> list[dict]:
     """The ways to start THIS ddflow, tried in order at run time (no shell): the launcher found at
@@ -28,7 +37,9 @@ def launchers() -> list[dict]:
     script = which("ddflow")
     if script and not running_from_source():
         path = E.script_pythonpath(script)
-        first = {"argv": [script], "env": {"PYTHONPATH": path, "PYTHONSAFEPATH": "1"}}
+        argv = [str(launch_python()), "-E", "-P", "-c", _WHILE_ROOT, path, script]
+        first = {"argv": argv if path else [script], "env": {"PYTHONSAFEPATH": "1"}}
+        first["env"]["PYTHONPATH"] = path
     else:
         first = {
             "argv": [str(launch_python()), "-P", "-m", "ddflow"],
