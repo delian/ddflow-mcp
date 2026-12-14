@@ -24,10 +24,8 @@ from ddflow.infra.log import EventLog
 
 try:
     from ddflow.api.knowledge import bug_landed as BL
-except ModuleNotFoundError as exc:
+except ImportError:
     # The unfixed tree lacks this module; the regression must still reach its assertion.
-    if exc.name != "ddflow.api.knowledge.bug_landed":
-        raise
     BL = None
 
 TEST = "tests/test_setup_pin.py::test_the_transcript_pin"
