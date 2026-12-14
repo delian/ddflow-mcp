@@ -1,8 +1,9 @@
 """The pre-tool check a lane's private hook runs: may THIS lane write THESE paths (SW-lane-hooks).
 
 One matcher, ``core.globs`` (the one `check-commit` uses); this module reads the lane's own live
-lease and nothing else. The hook calls it as ``python -m ddflow.services.swarm.lanehooks_check
---repo R --agent LANE`` with the harness's tool-call JSON on stdin; exit 2 refuses the call and
+lease and nothing else. The hook runs it as ``__main__`` through `lanehooks.check_argv`'s
+``python -E -P -c`` bootstrap (never ``-m``: that imports the lane worktree's ddflow), with
+``--repo R --agent LANE`` and the harness's tool-call JSON on stdin; exit 2 refuses the call and
 puts the reason on stderr (the exit-2 block mode of the command-hook dialects, and what the
 plugin template turns into a throw). It reads `.ddflow/local/lease-snapshot.json`
 (`enforce.hooksnap`), never the event log, for the lease and path decisions; only a refused shell
