@@ -55,6 +55,11 @@ Nothing that changes with a restart or a context compaction is part of it, so th
 keeps its id. A harness that gives a resumed conversation a new session id gets a new
 controller; `ddflow lanes handoff` is how one controller names its successor.
 
+The `mcp` connection is named by the process that holds it open and handed to every process that
+serves one of its calls (the worker of a long tool, the workers behind the shim), so they are one
+controller. The owner record of a claim names a controller only for a `harness` or `declared`
+session; for a connection-only client it is empty.
+
 ## Events
 
 | kind | when |

@@ -25,7 +25,7 @@ from ..services import controllers as CT
 from ..services import identity as ID
 from ..services.lanes import owner as OW
 from ..services.logview import view_events
-from . import firstcall as FC
+from .firstcall import harness_of
 from .waves_auto import own_appends
 
 #: Where the throttle remembers what it last recorded, under `.ddflow/` (git-ignored).
@@ -36,6 +36,9 @@ _SCOPE = contextvars.ContextVar("ddflow_controllers_scope", default=None)
 _CLIENT: contextvars.ContextVar[Mapping[str, Any] | None] = contextvars.ContextVar(
     "ddflow_controllers_client", default=None
 )
+_CONNECTION: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "ddflow_controller_connection", default=""
+)
 
 
 def _connection() -> str:
@@ -44,15 +47,22 @@ def _connection() -> str:
     return f"{PO.boot_id()}:{pid}:{PO.proc_start(pid)}"
 
 
+def connection_id(declared: str = "") -> str:
+    """The connection's name: ``declared`` by the process that holds it open (a server that
+    hands a call to another process, a shim before its workers), else this call's, else this
+    process's own."""
+    return declared or _CONNECTION.get() or _connection()
+
+
 def _binding(cfg: Config, log: Any, client: Mapping[str, Any] | None) -> CT.Binding | None:
     """What binds the caller's controller id; None for a person at a shell."""
     client = client or _CLIENT.get()
     return CT.bind(
         OW.current_instance(cfg),
         clone=log.clone_id(),
-        harness=FC.harness_of(client or {}),
+        harness=harness_of(client or {}),
         lane=log.agent_id,
-        connection=_connection() if client else "",
+        connection=connection_id() if client else "",
         role=cfg.controllers.role,
     )
 
@@ -138,6 +148,7 @@ def beating(
     log: Any,
     *,
     client: Mapping[str, Any] | None = None,
+    connection: str = "",
     via: str = "cli",
 ) -> Iterator[None]:
     """Around a command: when it appended events, register or beat its controller."""
@@ -150,7 +161,7 @@ def beating(
                 counts=lambda ev: not ev.kind.startswith("controller."),
                 scope=_SCOPE,
             )
-    served = _CLIENT.set(client)
+    served, held = _CLIENT.set(client), _CONNECTION.set(connection)
     try:
         if counter is None:
             yield
@@ -161,6 +172,7 @@ def beating(
             touch(repo, cfg=cfg, log=log, client=client, via=via)
     finally:
         _CLIENT.reset(served)
+        _CONNECTION.reset(held)
 
 
 def scope_of(ctx: Any):
@@ -171,12 +183,17 @@ def scope_of(ctx: Any):
         return contextlib.nullcontext()
 
 
-def scope_for(repo: Path, agent: str = "", client: Mapping[str, Any] | None = None):
+def scope_for(
+    repo: Path,
+    agent: str = "",
+    client: Mapping[str, Any] | None = None,
+    connection: str = "",
+):
     """`beating` for the MCP server, which holds no config or log yet."""
     with contextlib.suppress(Exception):  # a project that cannot load runs the call as before
         cfg = Config.load(repo)
         log = ID.open_log(repo, cfg, agent)[0]
-        return beating(repo, cfg, log, client=client, via="mcp")
+        return beating(repo, cfg, log, client=client, connection=connection, via="mcp")
     return contextlib.nullcontext()
 
 

@@ -196,3 +196,71 @@ def test_an_owner_record_names_no_controller_while_the_registry_is_off(project, 
     code, out, err = run_cli(project, "claim", "T1", agent="lane-a")
     assert code == 0, out + err
     assert {e.data["controller"] for e in _events(project, "lane.owned")} == {""}
+
+
+def _connection_only(repo, monkeypatch) -> None:
+    """A client with no harness session and no declared name: its connection is its identity."""
+    import ddflow.surfaces.cli  # noqa: F401  (registers the command table, as `ddflow mcp` does)
+
+    monkeypatch.setenv("DDFLOW_CONTROLLERS_RECORD", "on")
+    monkeypatch.delenv("DDFLOW_COORDINATOR", raising=False)
+    monkeypatch.setenv("DDFLOW_LANE_OWNER_SESSIONS_DIR", str(repo / "no-sessions"))
+    run_cli(repo, "init", agent="lane-a")
+
+
+def _tool(name, **arguments):
+    return {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": arguments}}  # fmt: skip
+
+
+def test_a_call_in_an_offload_worker_is_the_connections_controller(repo, monkeypatch):
+    from ddflow.surfaces.mcp import Server
+    from ddflow.surfaces.mcp._offload import _offload
+
+    _connection_only(repo, monkeypatch)
+    srv = Server(repo)
+    srv.client_info = {"name": "claude-code"}
+
+    def call(name, **arguments):
+        return srv.handle(_tool(name, **arguments))["result"]["content"][0]["text"]
+
+    frames: list = []
+    with (repo / ".ddflow" / "config.toml").open("a") as out:
+        out.write('[gate.unit_tests]\ncommand = "true"\ncwd = "repo"\n')
+    _write(repo, 1)  # a person at a shell: no controller
+    assert _events(repo) == []
+    gate = _tool("ddflow_gate", action="run", id="T1", gate="unit_tests")
+    worker = _offload(srv, gate, frames.append, 0)
+    worker.join(120)
+    assert _events(repo), frames  # the worker wrote, and so registered a controller
+    call("ddflow_task", action="add", id="T2", title="u", globs="g.py")  # the parent writes too
+    [mine] = _registry(repo).values()
+    assert mine.harness == "claude"
+    assert "mine" in call("ddflow_lanes", view="controllers")
+    call("ddflow_lanes", view="retire", text="done")
+    assert _registry(repo)[mine.id].state == "ended"
+
+
+def test_a_replaced_shim_worker_keeps_the_connections_controller(repo, monkeypatch):
+    from ddflow.api import controllers as api
+    from ddflow.surfaces import worker
+
+    _connection_only(repo, monkeypatch)
+    conn = {"connection": "shim:one", "client_info": {"name": "claude-code"}}
+    handle = worker.server_handler(repo)
+    add = _tool("ddflow_task", action="add", id="T1", title="t", globs="f.py")
+    handle(conn, add, lambda frame: None)
+    # the next request is served by a replacement worker: another process
+    monkeypatch.setattr(api, "_connection", lambda: "another-process")
+    seen = handle(conn, _tool("ddflow_lanes", view="controllers"), lambda frame: None)
+    [mine] = _registry(repo).values()
+    assert mine.ref == "shim:one"
+    assert "mine" in seen["result"]["content"][0]["text"]
+
+
+def test_the_shim_names_one_connection_for_all_its_requests(tmp_path):
+    from ddflow.mcpshim.shim import Shim
+
+    one, two = Shim(tmp_path, ["unused"]), Shim(tmp_path, ["unused"])
+    assert one.conn()["connection"] == one.conn()["connection"] != ""
+    assert one.conn()["connection"] != two.conn()["connection"]

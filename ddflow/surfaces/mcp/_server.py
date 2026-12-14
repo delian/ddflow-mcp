@@ -116,6 +116,11 @@ class Server(_Handlers):
         #: every subagent of one harness reports the same `clientInfo.name`, so using
         #: it as an id would reproduce the exact collapse above while looking specific.
         self.client_info: dict[str, Any] = {}
+        #: The connection this `Server` serves, and the client that opened it, when another
+        #: process holds them (an offload worker, a shim's worker): what binds the
+        #: controller. Empty means this process's own.
+        self.connection = ""
+        self.controller_client: dict[str, Any] = {}
         #: What it declared it can answer (`roots`, `elicitation`, `sampling`), same source.
         self.client_caps: dict[str, Any] = {}
         self._client_learned = False
@@ -226,7 +231,8 @@ class Server(_Handlers):
 
     def _beating(self, agent):
         """Registering the connection's controller (`[controllers]`) after a call that wrote."""
-        return controllers.scope_for(self.repo, agent, self.client_info or {"name": "mcp"})
+        client = self.controller_client or self.client_info or {"name": "mcp"}
+        return controllers.scope_for(self.repo, agent, client, self.connection)
 
     def _invoke_marked(self, spec, args, agent, per_call, params):
         """Run a tool's typed `api`; the connection facts it needs are passed in."""
