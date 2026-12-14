@@ -380,8 +380,8 @@ def _heard(repo: Path, cfg, st, agent: str) -> dict[str, Any]:
         lost = IB.Message(
             to=agent,
             reason=AW.REASON,
-            text=f"The outcome of an ask of yours could not be delivered ({exc}). Run "
-            "`ddflow wait --asks mine` or `ddflow approvals list` to read it.",
+            text=f"ddflow could not record the delivery of an ask's outcome ({exc}). If no "
+            "message here says it, run `ddflow wait --asks mine` or `ddflow approvals list`.",
             sender="ddflow",
         )
         got = _inbox(repo, cfg, agent, consume=True).get("wake") or {}

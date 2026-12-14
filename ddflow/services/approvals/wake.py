@@ -6,8 +6,9 @@ running out are all the same thing here, also when no command of the asker's was
 message itself is a lane inbox message (reason ``approval``), which the asker reads at its next
 `wait`, `watch`, `heartbeat` or `brief`. It names the request and what to do next, never an
 answer's text. One marker file per ask and outcome, under the gitignored ``.ddflow/local``,
-written after the send and under one lock, keeps concurrent callers to one message. Delivery is at
-least once: a refused or interrupted send leaves no marker, so it is sent again.
+written after the send and under one lock, keeps it to one message: a refused or interrupted send
+leaves no marker, so it is sent again, and a send whose marker was not written is found in the
+inbox (pending or delivered) and not repeated.
 
 Ports and adapters: no new port. Time is read through `adapters.clock`; the files are this
 service's own local store beside the inbox, under the project's `.ddflow/local`. This module
@@ -154,6 +155,14 @@ def mark(repo: Path, note: Notice) -> None:
     atomic_write(_marker(repo, note), "sent")
 
 
+def _in_inbox(repo: Path, cfg, note: Notice) -> bool:
+    """Whether the inbox already holds this notice, pending or delivered. Its text names the ask
+    and the outcome, so it identifies both."""
+    body = IB.message_body(note.text, cfg.lease.inbox_max_chars)
+    held = [*IB.pending(repo, note.agent), *IB.delivered(repo, note.agent)]
+    return any(m.reason == REASON and m.text == body for m in held)
+
+
 def notify(repo: Path, cfg, st, *, agent: str = "", now: float | None = None) -> list[Notice]:
     """Put every owed message in its asker's inbox, once; the ones sent by THIS call. Raises
     OSError when the local store cannot be written."""
@@ -165,6 +174,9 @@ def notify(repo: Path, cfg, st, *, agent: str = "", now: float | None = None) ->
     sent = []
     with file_lock(folder / "send.lock"):  # two callers must not both send one notice
         for note in unsent(repo, notes):
+            if _in_inbox(repo, cfg, note):  # sent, and its marker was not written
+                mark(repo, note)
+                continue
             msg, _why = IB.send(
                 repo,
                 note.agent,

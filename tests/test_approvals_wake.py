@@ -241,6 +241,30 @@ def test_a_send_that_died_before_its_marker_is_sent_again(proj, monkeypatch):
     assert _ring(proj) == [] and (proj / W.MARKERS / f"{filed.id}-denied").exists()
 
 
+@pytest.mark.parametrize("read_first", [False, True])
+def test_a_marker_that_could_not_be_written_does_not_repeat_the_message(
+    proj, monkeypatch, read_first
+):
+    from ddflow.services.approvals import wake as W
+
+    filed = _file(proj)
+    E.answer(
+        EventLog(proj, "boss"), Config(), filed.id, "denied", actor=_person(), digest=filed.digest
+    )
+
+    def full(*_a, **_k):
+        raise OSError("no space left")
+
+    with monkeypatch.context() as m:
+        m.setattr(W, "mark", full)
+        with pytest.raises(OSError):
+            _ring(proj)
+    if read_first:
+        IB.take(proj, "lane-a")
+    assert _ring(proj) == [] and len(_inbox(proj)) == (0 if read_first else 1)
+    assert (proj / W.MARKERS / f"{filed.id}-denied").exists()
+
+
 def test_an_agent_cannot_send_a_message_that_looks_like_a_settled_ask(proj):
     code, _out, err = run_cli(
         proj, "session", "message", "--to", "lane-a", "--text", "approved", "--reason", "approval"
@@ -267,4 +291,4 @@ def test_a_heartbeat_says_when_a_notice_could_not_be_delivered(proj):
     beat = L.heartbeat(proj, "T1", agent="lane-a")
     assert beat.exit == 0
     said = json.dumps(beat.data.get("wake") or {})
-    assert "could not be delivered" in said and "ddflow wait --asks" in said
+    assert "could not record the delivery" in said and "ddflow wait --asks" in said
