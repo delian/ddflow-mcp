@@ -1,0 +1,65 @@
+"""What the deferred whole-suite run keeps of its suite's output (B7867ff2a79).
+
+The whole output goes to a durable log (`outlog.keep`, under `[ci].keep_log`), and each bug the
+run files carries the failure text of its own tests, so a load flake can be told from a real red
+after the scratch tree is gone. The bug lives in the committed event log, so the excerpt is
+redacted and bounded by `[ci].tail_chars`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from ...config import Config
+from ...config_sections.ci import CI_MAX_TAILS_RANGE, CI_TAIL_CHARS_RANGE
+from ..flakes import caps_of, failed_tests, failure_tails
+from ..redact_report import redactor
+from . import outlog as OL
+
+#: The run-log "gate" name of the deferred run's logs (`.ddflow/runs/_ci/<KIND>-<time>-<pid>.log`).
+RUN_KIND = "ci-deferred-output"
+
+
+def keep(repo: Path, cfg: Config, outcome: str, output: str) -> str:
+    """The log of this run's whole output when `[ci].keep_log` asks for it, else ""."""
+    if not OL.wanted(cfg, outcome == "passed", output):
+        return ""
+    return OL.keep(repo, cfg, output, kind=RUN_KIND)
+
+
+def excerpt(output: str, ids: Sequence[str], cfg: Config) -> str:
+    """What the output says about ``ids``: their one-line reasons and failure sections; when it
+    has neither (a runner whose format has none), its end."""
+    lo, hi = CI_TAIL_CHARS_RANGE
+    limit = min(hi, max(lo, int(cfg.ci.tail_chars)))
+    wanted = set(ids)
+    names = {i.rsplit("::", 1)[-1] for i in wanted}
+    parts = [
+        f"{row['id']}: {row['why']}"
+        for row in failed_tests(output)
+        if row["id"] in wanted and row.get("why")
+    ]
+    every = replace(caps_of(cfg), tails=CI_MAX_TAILS_RANGE[1])
+    sections = [
+        f"--- {s['test']} ---\n{s['tail']}"
+        for s in failure_tails(output, every)
+        if s["test"].rsplit(".", 1)[-1] in names
+    ]
+    if not sections:
+        sections = ["--- end of the output ---\n" + OL.tail_of(output, cfg)]
+    text = "\n".join([*dict.fromkeys(parts), *sections])
+    return redactor("log", cfg).text(text).text[-limit:]
+
+
+def evidence(
+    cfg: Config, *, head: str, log: str, output: str, ids: Sequence[str], load: Any
+) -> str:
+    """The `found_evidence` of a bug the deferred run files for ``ids``."""
+    where = f"full output: {log}" if log else "no output log ([ci].keep_log off or unwritable)"
+    return (
+        f"deferred whole-suite run (CI-main-deferred-full) on {head[:12]}; {where} "
+        f"(machine-local); load average {load}\n{excerpt(output, ids, cfg)}"
+    )

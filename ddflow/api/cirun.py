@@ -26,16 +26,14 @@ from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
 from ..services.gates import runner as GR
 from ..services.gates import suite_shape as SS
-from ..services.gates.deferred_outcome import awaits_deferred_run
 from ..services.gates.defs import GateDef
 from ..services.gates.handrecord import CI_RUN
 from ..services.red_proof_exec import _ignores_paths
 from ..services.schedule import record_count_cadence
 from ._base import _load
-from ._dedupe import Answer
 from .ci import lease_tick, status
+from .cirun_deferred import SuiteRun, record_deferred_outcome, record_unavailable
 from .gates import Evidence, record
-from .knowledge import bug_found
 
 #: Set by `gate run` in the environment of the command it runs: the gate that will record
 #: the outcome itself, so a nested `ddflow ci run` must not record it a second time.
@@ -430,63 +428,6 @@ def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:
     )
 
 
-def record_deferred_outcome(
-    repo: Path, item: str, state: str, verdict, agent: str = "", sha: str = ""
-) -> None:
-    """Record what the scheduled run settled for ``item``: its `ci` gate becomes passed or failed
-    (it was a deferred partial), on evidence only a ddflow run can write (`ran_by`). An item still
-    awaiting keeps its partial. ``sha`` is the landing the run settled (its request's), stamped
-    into the scope so a re-landing is never read as settled by a run of the earlier one."""
-    if state not in (D.PASSED, D.FAILED):
-        return
-    note = f"deferred whole-suite run: {verdict.why or state}"
-    if state == D.FAILED and verdict.failing:
-        note += f"; failing: {', '.join(verdict.failing[:8])}"
-    gates = ["ci"]
-    held = _load(repo, agent)[2].items.get(item)
-    if held is not None and awaits_deferred_run(held, "unit_tests"):
-        gates.append("unit_tests")  # the gate that left its whole suite to this run too
-    for gate in gates:
-        record(
-            repo,
-            item,
-            gate,
-            outcome=state,
-            reason="" if state == D.PASSED else note,
-            evidence=Evidence(
-                note=note,
-                ran_by=CI_RUN,
-                ci_scope={
-                    "scope": "deferred-run",
-                    "covered": True,
-                    **({"sha": sha} if sha else {}),
-                },
-                exit_code=0 if state == D.PASSED else 1,
-            ),
-            agent=agent,
-        )
-
-
-def _record_unavailable(log, result) -> None:
-    """Record why a deferred run could not tell (a `ci.result` of stage ``deferred``, status
-    ``unavailable``, never a main-red record): without it the reason lived in one process's output."""
-    try:
-        log.append(
-            "ci.result",
-            "ci",
-            {
-                "stage": "deferred",
-                "status": "unavailable",
-                "ok": False,
-                "checks": [
-                    {"id": "deferred_full", "ok": False, "detail": (result.why or "")[:300]}
-                ],
-            },
-        )
-    except (OSError, ValueError):  # a record is a convenience; the run's verdict is the act
-        return
-
-
 def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     """The `ddflow_ci` action `deferred`: the merges awaiting the scheduled whole-suite run and,
     with ``run`` (or when one is due), the run itself (CI-main-deferred-full). The suite is the
@@ -524,6 +465,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             "ci.deferred", "the unit_tests command is narrowed, not a whole suite", **info
         )
     outputs: list[str] = []
+    suite_run = SuiteRun(repo, cfg, head)
 
     def execute(cmd: str, env):
         with merge_tree(repo, head, "") as (tree, why):
@@ -541,7 +483,8 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
                 cfg=cfg,
                 keep_output=lambda out: outputs.append(out) or "",
             )
-            return outcome, ev, "".join(outputs)
+            suite_run.keep(outcome, ev, "".join(outputs))
+            return outcome, ev, suite_run.output
 
     def search(failing):
         oldest = D.covered(pending, is_ancestor)
@@ -557,19 +500,6 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     def record_item(item: str, state: str, verdict) -> None:
         record_deferred_outcome(repo, item, state, verdict, agent, landed.get(item, ""))
 
-    def file_bug(plan: D.BugPlan) -> None:
-        bug_found(
-            repo,
-            id="",
-            title=plan.title,
-            summary=f"{plan.title}. Failing ids: {', '.join(plan.ids)}",
-            severity="high",
-            answer=Answer(relation="new"),
-            agent=agent,
-            item=plan.suspects[0] if len(plan.suspects) == 1 else "",
-            evidence="deferred whole-suite run (CI-main-deferred-full)",
-        )
-
     result = DR.tick(
         now=now,
         store=store,
@@ -583,7 +513,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         execute=execute,
         search=search,
         record=record_item,
-        file_bug=file_bug,
+        file_bug=lambda plan: suite_run.file_bug(plan, agent),
         bug_cap=cfg.ci.full_suite_bug_max,
         force=run,
     )
@@ -601,10 +531,11 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         "covered": list(result.covered),
         "items": dict(result.verdict.items) if result.verdict else {},
         "bugs": [b.title for b in result.bugs],
+        "output_log": suite_run.log,
         **info,
     }
     if state == D.UNAVAILABLE:
-        _record_unavailable(_log, result)  # the reason survives the run
+        record_unavailable(_log, result.why, suite_run.log)  # the reason survives the run
     # Exit codes mean what they say: a run that failed is 1, one that could not tell is 2.
     if state == D.FAILED:
         return O.failed("ci.deferred", result.why or "the deferred whole-suite run failed", **data)

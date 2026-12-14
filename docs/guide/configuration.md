@@ -91,7 +91,8 @@ in the gate and pass without it (Bdee1274a70). A name no knob reads is the proje
 is deleted when it ends, so the step of a multi-step command that failed first used to leave no
 trace. `[ci].keep_log` is `off | failed | always` (default `failed`): the COMPLETE output of the run
 is written to `.ddflow/runs/<item>/ci-output-<time>-<pid>.log` (`_ci` for a run with no item;
-`ci-merge-output-...` for the after-merge check), by the same writer as the gate run logs, so
+`ci-merge-output-...` for the after-merge check, `ci-deferred-output-...` for the scheduled
+whole-suite run), by the same writer as the gate run logs, so
 only the newest 10 per item and kind are kept and the directory is machine-local and never
 committed. The text is redacted like the other logs and bounded by `[ci].log_max_bytes` (default
 5000000: a longer output keeps its first and last half with a line saying what was left out). The
