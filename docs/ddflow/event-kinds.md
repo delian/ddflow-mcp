@@ -102,7 +102,8 @@ records, newest first.
 `lane.owned` (same file, fold in `core/handlers/lane.py`, writers `services/lanes/owner.py`): a
 control session became a lane's owner at an epoch. Payload: `lane`, `epoch`, `via` (`claim`,
 `heartbeat` or `adopt`), `session`, `boot_id`, `pidns`, `host`, `pid`, `start` (the owner's process life),
-`prev_epoch` and `prev_session`. Written by `ddflow claim` and `ddflow lanes adopt`; read by
+`prev_epoch` and `prev_session`, plus `harness` (the owning coding agent, "" when it cannot be told)
+and `clone` (the owner's clone id). Written by `ddflow claim` and `ddflow lanes adopt`; read by
 `ddflow lanes owners` and the stale-owner fence. See `lane-owner.md`.
 
 ## Lane resume decisions

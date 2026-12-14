@@ -750,7 +750,9 @@
   "lane.owned": {
    "fields": {
     "boot_id": ["str"],
+    "clone": ["str"],
     "epoch": ["int"],
+    "harness": ["str"],
     "host": ["str"],
     "lane": ["str"],
     "launch_parent": ["bool"],
