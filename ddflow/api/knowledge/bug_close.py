@@ -8,16 +8,14 @@ from typing import Any
 
 import ddflow.api._dedupe as DD
 
-from ...core import globs as GL
 from ...core import outcome as O
-from ...core.bookkeeping import SELF_MANAGED
 from ...core.events import parse_changelog
 from ...core.model import fold
 from ...infra import worktree as W
-from ...services import changes as CH
 from ...services import gates as G
+from ...services import reprobundle as RB
+from ...services.gates.baseline_red_match import _same_failure
 from ...services.logview import log_view
-from ...services.testrunner.testfiles import is_test_file
 from .._base import _load
 from .bug_fix_source import _branch_fix_sources, _fixing_item, _has_landing_pair
 from .bug_lint import _close_lint_exempt, _is_node_id
@@ -86,10 +84,10 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
     `landed` (B256be593f0): a commit already on the base that holds the fix, for a fix task
     claimed AFTER its fix reached the base by some other commit -- it has no branch of its
     own and no landing, so the pre-fix source is otherwise unknowable. The test must FAIL on
-    the commit's first parent and PASS on the commit, and the landing must change code or
-    executable tests -- not only re-record expectation data (B-landed-check-wrong-commit).
-    The fix task, now pointless, is ended naming the commit (unless somebody else holds it
-    or another open bug needs it).
+    the commit's first parent and PASS on the commit. If the bug filing captured a failing
+    assertion, the parent must show that SAME assertion, not merely fail for some unrelated
+    reason (B-landed-check-wrong-commit). The fix task, now pointless, is ended naming the
+    commit (unless somebody else holds it or another open bug needs it).
 
     `fix_commit` names a repair on the reporting item's unmerged branch. Run the test
     on that commit's first parent and on the current branch head. This proves defects
@@ -224,7 +222,7 @@ def _verified_close(
     check that the regression test fails without the fix (B-bugfix-verified)."""
     if fix_commit:
         return _verified_branch_close(repo, cfg, st, item, tests, fix_commit)
-    landing, why = _landing_for(repo, cfg, landed, tests, verify_regression)
+    landing, why = _landing_for(repo, cfg, st, item, landed, tests, verify_regression)
     if why:
         return O.refused("bug.fixed", why, id=item), "", {}, landing
     verified, verify_ev = _verify_regression(
@@ -316,10 +314,10 @@ def _branch_proof_conflict(fix_commit, landed, lint_exempt, mutation, verify_reg
 
 
 def _landing_for(
-    repo: Path, cfg, landed: str, tests: list[str], verify_regression: bool
+    repo: Path, cfg, st, item: str, landed: str, tests: list[str], verify_regression: bool
 ) -> tuple[tuple[str, str] | None, str]:
-    """`_landing` of ``--landed`` (none given: no landing, no refusal), plus the rule that
-    every named test must be a node id it can run on the two trees; ``(None, refusal)``."""
+    """`_landing` of ``--landed`` (none given: no landing, no refusal), plus the rules that
+    every test is a runnable node id and the parent shows the reported failure; ``(None, why)``."""
     if not landed.strip():
         return None, _half_node_id_why(tests) if verify_regression else ""
     landing, why = _landing(repo, cfg, landed)
@@ -332,40 +330,57 @@ def _landing_for(
             "needs pytest node ids (path/to/test_x.py::test_name) in --regression-test; "
             f"{'; '.join(loose)} could not be checked and would close the bug unverified."
         )
-    if verify_regression and (why := _landed_repair_why(repo, cfg, landing)):
+    if verify_regression and (
+        why := _failure_attribution_why(repo, cfg, st.bugs[item], landing, tests)
+    ):
         return None, why
     return landing, ""
 
 
-def _landed_repair_why(repo: Path, cfg, landing: tuple[str, str]) -> str:
-    """Refuse a re-record whose red-to-green transition proves no behavioural repair.
-
-    B-landed-check-wrong-commit: a repeatedly stale pin goes red before, and green after,
-    each unrelated re-record. Only its executable changes distinguish those from a repair.
-    A reviewed data-only repair still has the recorded ``--skip-regression-verify`` route.
-    """
-    after, before = landing
-    changed = CH.changed_paths(repo, before, tip=after, include=("committed",), fork=False)
-    if changed is None:
-        return f"--landed: git could not say what {after[:12]} changed, so it cannot be verified"
-    material = [p for p in changed if not p.startswith(SELF_MANAGED)]
-    if not material:
-        return f"--landed: {after[:12]} changes nothing outside ddflow's bookkeeping"
-    globs = list(cfg.lessons.test_file_globs)
-    expectation_only = all(
-        not is_test_file(p)
-        and p.rsplit("/", 1)[-1] != "conftest.py"
-        and any(GL.match(p, glob, bare_any_depth=True) for glob in globs)
-        for p in material
-    )
-    if not expectation_only:
+def _reported_sha(repo: Path, bug: Any) -> str:
+    """The commit the bug's reproduction bundle was collected in, or "" for an old record."""
+    bundle = RB.read(repo, bug.repro)
+    if not isinstance(bundle, dict):
         return ""
-    return (
-        f"--landed: {after[:12]} changes only test expectation data ({', '.join(material)}), "
-        "which can turn a stale pin green without repairing the reported behaviour. Name "
-        "the commit that changed code or executable tests, or use --skip-regression-verify "
-        "--verify-reason '<why the data-only change was reviewed as the fix>'."
-    )
+    return str((bundle.get("tree") or {}).get("tree_sha") or "")
+
+
+def _assertion_at(repo: Path, cfg, sha: str, test: str) -> str:
+    """The pytest assertion text of ``test`` failing on ``sha`` ("" if it did not leave one)."""
+    status, ev = G.verify_regression_test(repo, cfg, tree=repo, base=sha, after=sha, tests=[test])
+    if status != G.REGRESSION_FAILS_ON_FIX:
+        return ""
+    return "\n".join(line for line in ev.get("fix_output_tail", []) if str(line).startswith("E "))
+
+
+def _failure_attribution_why(
+    repo: Path, cfg, bug: Any, landing: tuple[str, str], tests: list[str]
+) -> str:
+    """Refuse a red-to-green transition that belongs to a different failure.
+
+    B-landed-check-wrong-commit: a stale pin can go red and green repeatedly. Where the bug
+    filing captured a failing assertion, the landed commit's parent must fail the SAME way;
+    file-kind heuristics cannot tell a helper repair from an expectation edit. A regression
+    test introduced after the report has no captured assertion and keeps the ordinary check.
+    """
+    reported_sha = _reported_sha(repo, bug)
+    if not reported_sha:
+        return ""
+    after, before = landing
+    for test in tests:
+        reported = _assertion_at(repo, cfg, reported_sha, test)
+        if not reported:
+            continue
+        candidate = _assertion_at(repo, cfg, before, test)
+        if candidate and _same_failure(candidate, reported):
+            continue
+        return (
+            f"--landed: {after[:12]} addresses a different failure for {test} than the one "
+            f"reported at {reported_sha[:12]}; its first parent does not show the same "
+            "assertion. Name the commit that repaired the reported failure, or use "
+            "--skip-regression-verify --verify-reason '<why this attribution was reviewed>'."
+        )
+    return ""
 
 
 def _missing_fix_source(rec) -> dict[str, str]:
