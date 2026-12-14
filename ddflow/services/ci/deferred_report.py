@@ -30,28 +30,48 @@ def keep(repo: Path, cfg: Config, outcome: str, output: str) -> str:
     return OL.keep(repo, cfg, output, kind=RUN_KIND)
 
 
+def _sections(output: str, ids: Sequence[str], cfg: Config) -> list[str]:
+    """The failure sections of ``ids``. A section is titled by the test's name inside its file
+    (`test_x`, `TestK.test_x`) or by the whole id; where two files share a name, a section that
+    mentions one of the wanted files wins over one that mentions none."""
+    titles = {i.partition("::")[2].replace("::", ".") or i for i in ids} | set(ids)
+    files = {i.partition("::")[0] for i in ids}
+    every = replace(caps_of(cfg), tails=CI_MAX_TAILS_RANGE[1])
+    found: dict[str, list[tuple[bool, str]]] = {}
+    for s in failure_tails(output, every):
+        if (name := s["test"]) in titles:
+            here = any(f in s["tail"] for f in files)
+            found.setdefault(name, []).append((here, f"--- {name} ---\n{s['tail']}"))
+    return [
+        text
+        for rows in found.values()
+        for here, text in rows
+        if here or not any(other for other, _ in rows)
+    ]
+
+
 def excerpt(output: str, ids: Sequence[str], cfg: Config) -> str:
-    """What the output says about ``ids``: their one-line reasons and failure sections; when it
-    has neither (a runner whose format has none), its end."""
+    """What the output says about ``ids``: their one-line reasons, then their failure sections;
+    with no section (a runner whose format has none), the end of the output. At most
+    `[ci].tail_chars` characters, the reasons kept first."""
     lo, hi = CI_TAIL_CHARS_RANGE
     limit = min(hi, max(lo, int(cfg.ci.tail_chars)))
     wanted = set(ids)
-    names = {i.rsplit("::", 1)[-1] for i in wanted}
-    parts = [
-        f"{row['id']}: {row['why']}"
-        for row in failed_tests(output)
-        if row["id"] in wanted and row.get("why")
-    ]
-    every = replace(caps_of(cfg), tails=CI_MAX_TAILS_RANGE[1])
-    sections = [
-        f"--- {s['test']} ---\n{s['tail']}"
-        for s in failure_tails(output, every)
-        if s["test"].rsplit(".", 1)[-1] in names
-    ]
-    if not sections:
-        sections = ["--- end of the output ---\n" + OL.tail_of(output, cfg)]
-    text = "\n".join([*dict.fromkeys(parts), *sections])
-    return redactor("log", cfg).text(text).text[-limit:]
+    reasons = "\n".join(
+        dict.fromkeys(
+            f"{row['id']}: {row['why']}"
+            for row in failed_tests(output)
+            if row["id"] in wanted and row.get("why")
+        )
+    )
+    body = "\n".join(_sections(output, ids, cfg))
+    if not body:
+        body = "--- end of the output ---\n" + OL.tail_of(output, cfg)
+    red = redactor("log", cfg)
+    head = red.text(reasons).text[:limit]
+    room = limit - len(head) - 1
+    tail = red.text(body).text[-room:] if room > 0 else ""
+    return "\n".join(filter(None, (head, tail)))
 
 
 def evidence(

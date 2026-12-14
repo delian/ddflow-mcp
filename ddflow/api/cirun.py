@@ -464,7 +464,6 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         return O.nothing(
             "ci.deferred", "the unit_tests command is narrowed, not a whole suite", **info
         )
-    outputs: list[str] = []
     suite_run = SuiteRun(repo, cfg, head)
 
     def execute(cmd: str, env):
@@ -477,6 +476,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             if runner is not None and _ignores_paths(gate, tree, runner):
                 # the head's config leaves tests out: a pass would settle merges on a partial run
                 return "unavailable", {"reason": "the test config of the head ignores tests"}, ""
+            outputs: list[str] = []  # of this run of the command alone
             outcome, ev = GR.run_command_gate(
                 gate,
                 tree,

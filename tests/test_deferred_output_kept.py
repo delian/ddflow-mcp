@@ -121,3 +121,26 @@ def test_the_excerpt_is_this_files_failure_section_and_is_bounded():
     assert "second-marker" in got and "first-marker" not in got
     long = R.excerpt("x" * 100_000, ["nothing::here"], cfg)
     assert 0 < len(long) <= cfg.ci.tail_chars
+
+
+def test_the_excerpt_keeps_the_reasons_and_takes_its_own_files_section():
+    from ddflow.config import Config
+    from ddflow.services.ci import deferred_report as R
+
+    text = (
+        "=================================== FAILURES ===================================\n"
+        "______________________________ test_run ______________________________\n"
+        + "filler\n"
+        * 30
+        + "tests/test_a.py:3: AssertionError: marker-of-file-a\n"
+        "______________________________ test_run ______________________________\n"
+        "tests/test_b.py:4: AssertionError: marker-of-file-b\n"
+        "=========================== short test summary info ============================\n"
+        "FAILED tests/test_a.py::test_run - the-reason-of-a\n"
+    )
+    cfg = Config()
+    got = R.excerpt(text, ["tests/test_a.py::test_run"], cfg)
+    assert "marker-of-file-a" in got and "marker-of-file-b" not in got
+    cfg.ci.tail_chars = 150
+    short = R.excerpt(text, ["tests/test_a.py::test_run"], cfg)
+    assert "the-reason-of-a" in short and len(short) <= 150
