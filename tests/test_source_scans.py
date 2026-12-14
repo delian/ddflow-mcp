@@ -19,6 +19,28 @@ ALWAYS = True  # scans the whole package source: no import closure reaches it (B
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def _spoken(sources) -> set[str]:
+    """The string literals of ``sources`` that are not a dict KEY: a key declares a kind or looks
+    one up (`HANDLERS`, the history verbs), it never emits it."""
+    said: set[str] = set()
+    for source in sources:
+        nodes = list(ast.walk(ast.parse(source)))
+        keys = {id(k) for n in nodes if isinstance(n, ast.Dict) for k in n.keys}
+        said |= {
+            n.value
+            for n in nodes
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in keys
+        }
+    return said
+
+
+#: kinds that are declared and that nothing emits, each with why it may stay
+_UNEMITTED = {
+    "reviewer.approved": "legacy: read from old logs, replaced by `approval.granted`",
+    "bug.reported_upstream": "no emitter: filed as a bug of its own",
+}
+
+
 def test_every_declared_event_kind_can_actually_be_emitted():
     """A vocabulary with no way to say the words.
 
@@ -26,30 +48,14 @@ def test_every_declared_event_kind_can_actually_be_emitted():
     registry and handled by the fold, and no command emitted any of them — so three
     legitimate states of a work item were unreachable.
 
-    The allowlist is EMPTY, and that is the point: `log.compacted` used to sit in it as
-    "reserved for a compaction pass", and reserving a word for years is how a vocabulary
-    acquires terms nothing means. B6 removed the kind, so every kind the registry
-    declares is now a kind some command can actually emit.
+    A kind goes on `_UNEMITTED` only with a reason that survives being read aloud a year
+    later; "we might implement it" was not one (B6, which removed `log.compacted`).
     """
-    import pathlib as _p
-
     from ddflow.core.model import HANDLERS
 
-    # The WHOLE package, recursively. This used to name seven modules by path, which
-    # (a) went stale the moment the package was layered and (b) would have reported a
-    # kind as dead if the only thing emitting it moved to an eighth module. Scanning
-    # everything cannot be wrong about where the code is.
-    pkg = _p.Path(__file__).resolve().parents[1] / "ddflow"
-    src = "".join(f.read_text("utf-8") for f in pkg.rglob("*.py") if "__pycache__" not in str(f))
-    # Empty ON PURPOSE. Adding a kind here needs a reason that survives being read
-    # aloud a year later; "we might implement it" was not one (B6).
-    allowed_unemitted: set[str] = set()
-    dead = [
-        k
-        for k in sorted(HANDLERS)
-        if k not in allowed_unemitted and not k.startswith("gate.") and f'"{k}"' not in src
-    ]
-    assert not dead, f"event kinds nothing can emit: {dead}"
+    said = _spoken(f.read_text("utf-8") for f in (ROOT / "ddflow").rglob("*.py"))
+    dead = {k for k in HANDLERS if not k.startswith("gate.") and k not in said}
+    assert dead == set(_UNEMITTED), f"event kinds nothing can emit: {sorted(dead)}"
 
 
 def _bound_names(tree) -> tuple[set[str], set[str]]:
@@ -246,3 +252,11 @@ def test_every_entry_of_the_timeout_table_has_a_reader():
         k for k in P.TIMEOUTS if f'TIMEOUTS["{k}"]' not in src.replace("P.TIMEOUTS", "TIMEOUTS")
     ]
     assert not dead, f"TIMEOUTS entries nothing reads: {dead}"
+
+
+def test_a_declaration_is_not_an_emission():
+    """Bb68a3d5496: the registry's own keys satisfied the scan, so no kind was ever dead."""
+    registry = 'HANDLERS = {"item.never": h, "item.sent": h}\n'
+    emitter = 'log.append("item.sent", i)\n'
+    assert _spoken([registry, emitter]) >= {"item.sent"}
+    assert "item.never" not in _spoken([registry, emitter])
