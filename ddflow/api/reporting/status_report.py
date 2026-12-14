@@ -133,11 +133,17 @@ def _make(
 
 
 def periodic_report(
-    repo: Path, *, if_due: bool = False, agent: str = "", deliver: bool = False
+    repo: Path,
+    *,
+    if_due: bool = False,
+    agent: str = "",
+    deliver: bool = False,
+    detached: bool = False,
 ) -> O.Outcome:
     """The status report now. ``if_due``: only when the interval passed or something new waits
     on a person (exit 2 otherwise). ``deliver``: send it through `[wake].sink`, or keep it for
-    the next brief. Either one is a PERIODIC report: it moves the clock and starts the recovery
+    the next brief (``detached``: nobody reads this process's stdout, so a sink that only
+    prints there is not used). Either one is a PERIODIC report: it moves the clock and starts the recovery
     pass for crashed work. Without them it is only read, and changes nothing."""
     log, cfg, st = _load(repo, agent)
     with SS.locked(repo) as held:
@@ -163,7 +169,7 @@ def periodic_report(
         state = SS.sent(seen.state, now, waiting)
         state.pop("unread", None)  # this one covers it
         if deliver:
-            sink = _wake(repo, cfg, log, out.data["text"])
+            sink = _wake(repo, cfg, log, out.data["text"], detached)
             out.data["delivered"] = sink or "kept for the next brief"
             if not sink:
                 since = clock.parse_ts(out.data["since"]).timestamp()
@@ -172,9 +178,10 @@ def periodic_report(
     return out
 
 
-def _wake(repo: Path, cfg: Config, log: EventLog, text: str) -> str:
-    """The sink that took the report, "" when none is set or it failed (recorded by `wake`)."""
-    if not cfg.wake.sink:
+def _wake(repo: Path, cfg: Config, log: EventLog, text: str, detached: bool) -> str:
+    """The sink that took the report, "" when none is set, none can be reached from here or it
+    failed (recorded by `wake`)."""
+    if not cfg.wake.sink or (detached and cfg.wake.sink in WAKE.STDOUT_SINKS):
         return ""
     out = WAKE.wake(log, cfg, repo, VERB, VERB, text)
     return cfg.wake.sink if out.exit == 0 else ""
@@ -199,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write("usage: <repo> <agent>\n")
         return 2
     repo, agent = args
-    out = periodic_report(Path(repo), if_due=True, agent=agent, deliver=True)
+    out = periodic_report(Path(repo), if_due=True, agent=agent, deliver=True, detached=True)
     sys.stdout.write(f"{out.exit} {out.data.get('delivered', out.reason)}\n")
     # "not due" and "another is at it" are quiet; a report nobody could read is not a success
     unread = out.exit == O.NOTHING and "sections" in out.data

@@ -219,6 +219,20 @@ def test_a_configured_wake_sink_delivers_it(repo, tmp_path):
     assert not SS.load(repo).get("unread")
 
 
+@pytest.mark.parametrize("sink", ["watch", "monitor"])
+def test_a_detached_pass_keeps_the_report_when_the_sink_is_only_its_own_stdout(repo, sink, capsys):
+    _seed(repo)
+    _set(repo, "wake.sink", sink)
+    _backdate(repo, 2 * HOUR)
+    assert SR.main([str(repo), "lead"]) == 0  # its stdout is a log nobody watches
+    assert "# status report" not in capsys.readouterr().out
+    assert "# status report" in SS.brief_block(repo, Config.load(repo), "lead")
+    _backdate(repo, 2 * HOUR)
+    code, out, err = run_cli(repo, "schedule", "tick")  # here the caller reads stdout
+    assert code == 0 and "# status report" in out, (out, err)
+    assert "unread" not in SS.load(repo)
+
+
 def test_a_due_report_from_a_lazy_call_runs_detached(repo, monkeypatch):
     _seed(repo)
     started = []

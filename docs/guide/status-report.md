@@ -49,7 +49,8 @@ A timer finds nothing to send between two reports, so it may run more often than
 `[wake].max_payload_chars`, secrets masked); otherwise, or when the sink fails, it is kept for
 the next brief. The automatic calls (`brief`, `merge`, `complete`, session start) never build it
 themselves, since it can take tens of seconds on a large log: they start a detached process,
-and the report appears at a later brief. A report nobody read is covered again by the next one; once any
+and the report appears at a later brief. Nobody reads that process's stdout, so the `watch` and
+`monitor` sinks are not used by it. A report nobody read is covered again by the next one; once any
 agent has read it, the next one starts where it ended.
 Its output is in `.ddflow/local/status-report.log`.
 `[scheduler] tick = "off"` stops that automatic start.
