@@ -1996,14 +1996,14 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--approval APPROVAL] [--coordinator] [--all] [--item ITEM] [--text TEXT_OR_ITEMS] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--backend BACKEND] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--reason REASON] [--restore RESTORE] [--cmd CMD] [--attach] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,assign,foreign,log,pty,parked,park,discard}] [lane]
+  usage: ddflow lanes [-h] [--approval APPROVAL] [--coordinator] [--all] [--item ITEM] [--text TEXT_OR_ITEMS] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--backend BACKEND] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--reason REASON] [--restore RESTORE] [--cmd CMD] [--attach] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,locks,ended,directive,owners,adopt,assign,foreign,log,pty,parked,park,discard}] [lane]
   
   positional arguments:
-    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,assign,foreign,log,pty,parked,park,discard}
+    {state,brief,advise,fleet,resume,lead,approve,coordinator,locks,ended,directive,owners,adopt,assign,foreign,log,pty,parked,park,discard}
                           state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no
-                          lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty
-                          <lane>, parked, park <item>, discard <item> or approve <template>
-                          (auth:<harness> / revoke-auth:<harness>: login pass-through;
+                          lane: the RESUME LANES plan), ended, locks, owners, adopt <lane>, log
+                          <lane>, pty <lane>, parked, park <item>, discard <item> or approve
+                          <template> (auth:<harness> / revoke-auth:<harness>: login pass-through;
                           plugin:<harness> / revoke-plugin:<harness>: current plugin bytes; project-
                           plugin:<harness> / revoke-project-plugin:<harness>: the project hook
                           plugin template)
