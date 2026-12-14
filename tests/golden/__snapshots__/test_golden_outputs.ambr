@@ -7077,6 +7077,43 @@
       spawn.brief_chars = 4000   [default]
           Characters of the task brief a plan quotes in its text form (the JSON form
           carries it whole). 0 quotes none.
+      status_report.enabled = True   [default]
+          Whether ddflow builds a periodic status report while lanes or jobs are
+          running (default true). false stops every delivery; `ddflow status-report`
+          still answers when asked.
+      status_report.interval_s = 3600   [default]
+          Seconds between two periodic status reports while work runs (default 3600,
+          at least 60). Reports missed while nothing called ddflow merge into ONE
+          covering the time since the last.
+      status_report.while_idle = False   [default]
+          Whether the report also comes every interval with no live lease and no
+          running job (default false).
+      status_report.urgent = True   [default]
+          Whether a new item waiting for a person (an approval, a question, an
+          operator queue entry) sends a report without waiting for the interval
+          (default true). Waiting items are always listed first.
+      status_report.sections = []   [default]
+          The sections of the report, in order: any of approvals, digest, main, lanes,
+          recovery, jobs, progress, bugs, changes, cost (as in `ddflow delta`) and
+          checklist. Empty (default) means all of them. Leave one out to remove it. A
+          section that waits on a person is moved to the front. An unknown name is
+          reported as an unavailable section.
+      status_report.checklist = []   [default]
+          Your own lines to check, printed with every report as "[ ] text" (default
+          none). Shown at the end unless `sections` places "checklist".
+      status_report.recover = True   [default]
+          Whether a due report also starts the safe recovery pass for crashed or
+          interrupted work (default true), under the same [recover] rules as at
+          session start.
+      status_report.in_brief = True   [default]
+          Whether `ddflow brief` shows the latest undelivered report once per agent
+          (default true). The fallback delivery when no [wake].sink is set.
+      status_report.brief_chars = 2000   [default]
+          The report is cut to this many characters in the brief (default 2000); 0
+          does not cut.
+      status_report.retry_s = 600   [default]
+          Least seconds between two attempts of an automatic call to start a report
+          pass that has not reported yet, failed starts included (default 600).
       store.stale_index_days = 7.0   [default]
           How long an index built by OTHER code (a different fingerprint, or the pre-
           fingerprint `index.db`) is kept after its last write before a rebuild
