@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "recover.owners"
+new = '"own"'
+why = "An automatic pass that frees dead lanes must not take another coding agent's work unless told to."
+effect = "own (default): the pass expires clean lapsed leases only of this agent's provably dead lanes on this clone; any: of every agent's."
+impact = "additive"

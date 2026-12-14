@@ -44,6 +44,7 @@ from ...infra import procowner as PO
 from .. import harnessreg as HR
 from .. import sessions as S
 from ..logview import log_view_of, view_events
+from . import owner_scope as OS
 
 KIND = "lane.owned"
 _COORDINATOR_ENV = "DDFLOW_COORDINATOR"
@@ -72,6 +73,8 @@ class Owned:
     event: str
     launch_parent: bool = False
     launch_parent_pidns: str = ""
+    harness: str = ""  #: the coding agent, "" when not on record
+    clone: str = ""
 
     @property
     def instance(self) -> PO.Instance:
@@ -109,6 +112,8 @@ def _owned(e: Event) -> Owned:
         event=e.id,
         launch_parent=d.get("launch_parent") is True,
         launch_parent_pidns=str(d.get("launch_parent_pidns") or ""),
+        harness=str(d.get("harness") or ""),
+        clone=str(d.get("clone") or ""),
     )
 
 
@@ -212,7 +217,12 @@ def _write(
         epoch = cur.epoch
     else:
         epoch = (cur.epoch if cur else 0) + 1
-    ev = log.append(KIND, lane, _data(lane, here, epoch, via, cur))
+    harness = OS.harness_of(here, ENV.snapshot())
+    if not harness and cur is not None and _same_process(cur, here):
+        harness = cur.harness
+    data = _data(lane, here, epoch, via, cur)
+    data |= {"harness": PV.clean(harness), "clone": PV.clean(log.clone_id())}
+    ev = log.append(KIND, lane, data)
     return _owned(ev)
 
 
