@@ -23,6 +23,7 @@ from ..infra import paths as PATHS
 from ..infra import procowner as PO
 from ..services import controllers as CT
 from ..services import identity as ID
+from ..services.ask import engine as ASK
 from ..services.clientharness import harness_of
 from ..services.lanes import owner as OW
 from ..services.logview import view_events
@@ -175,12 +176,18 @@ def beating(
         if counter is None:
             yield
             return
+
+        def record() -> object:
+            return touch(repo, cfg=cfg, log=log, client=client, via=via)
+
         with counter as appended:
+            announced = ASK.ANNOUNCE.set(record)  # an ask never precedes its asker's record
             try:
                 yield
             finally:  # a command that wrote and then failed was still active
+                ASK.ANNOUNCE.reset(announced)
                 if appended[0]:
-                    touch(repo, cfg=cfg, log=log, client=client, via=via)
+                    record()
     finally:
         _CLIENT.reset(served)
         _CONNECTION.reset(held)

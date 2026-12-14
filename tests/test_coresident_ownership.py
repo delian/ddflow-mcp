@@ -174,3 +174,12 @@ def test_a_watch_already_running_keeps_a_users_later_question(pair):
         ask = pair.question(USER, "Which port should the service use?")
         done = watch.result()
     assert done.returncode == 2 and ask not in done.stdout.split("--token")[0], done.stdout
+
+
+def test_a_sessions_first_ask_is_never_on_record_before_the_session_is(pair):
+    # a watch that polls between the two would relay a user's question as nobody's
+    ask = pair.question(USER, "Which port should the service use?")
+    events = [e for e in EventLog(pair.repo, "probe").read_all() if e.agent == "kilo-user"]
+    kinds = [e.kind for e in events]
+    assert ask in [e.subject for e in events]
+    assert kinds.index("controller.started") < kinds.index("ask.requested"), kinds
