@@ -164,11 +164,13 @@ def delta_report(
     stamp = clock.iso_at(start, timespec="seconds")
     lift = "--full" if cfg.output.allow_full else "[delta].rows"
     text = _render_delta(stamp, now - start, built, None if full else cfg.delta.rows, lift)
-    return O.ok(
-        "delta",
-        since=stamp,
-        now=clock.iso_at(now, timespec="seconds"),
-        sections=built if full else _trim(built, cfg.delta.rows, cfg.delta.data_rows),
-        needs_person=[s["id"] for s in built if s["needs_person"]],
-        text=text,
-    )
+    data: dict[str, Any] = {
+        "since": stamp,
+        "now": clock.iso_at(now, timespec="seconds"),
+        "sections": built if full else _trim(built, cfg.delta.rows, cfg.delta.data_rows),
+        "needs_person": [s["id"] for s in built if s["needs_person"]],
+        "text": text,
+    }
+    if all(s["status"] == "unavailable" for s in built):
+        return O.nothing("delta", "every requested section is unavailable", **data)
+    return O.ok("delta", **data)

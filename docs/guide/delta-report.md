@@ -66,3 +66,6 @@ It folds the log once and reads the events once for all sections. The `recovery`
 at worktrees with the same bound as the other read-only views
 (`[lease].scan_view_trees_max`), so a tree past the bound reads as unmeasured. On a large log
 and many worktrees the fold and the lane ledger dominate and the call takes tens of seconds.
+
+The exit code is 2 (could not run) when every requested section is unavailable, and 0
+when at least one answered.

@@ -179,6 +179,19 @@ def test_the_default_window_is_the_knob(repo):
     assert 2 * 86400 - 60 < age < 2 * 86400 + 60
 
 
+def test_nothing_readable_is_could_not_run_not_success(repo):
+    """B33d16087bc: it exited 0 when no requested section could be read."""
+    run_cli(repo, "init")
+    out = DR.delta_report(repo, since="1h", sections="cost,nosuch")
+    assert out.exit == 2
+    assert "unavailable" in out.reason
+    assert [s["status"] for s in out.data["sections"]] == ["unavailable"] * 2
+    code, text, err = run_cli(repo, "delta", "--since", "1h", "--sections", "cost")
+    assert code == 2, err
+    assert "Cost: unavailable" in text + err
+    assert DR.delta_report(repo, since="1h", sections="cost,bugs").exit == 0
+
+
 def test_a_since_longer_than_history_means_everything(repo):
     """Beeee35ee73: a huge duration crashed formatting a date before year 1."""
     run_cli(repo, "init")
