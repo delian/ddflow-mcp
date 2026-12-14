@@ -136,8 +136,8 @@ def test_a_user_session_silent_past_the_window_no_longer_keeps_its_asks(pair):
 
 def _known(**writers):
     """A registry of controllers that all wrote as agent `shared`: id=(role, seen_at)."""
-    fields = dict(source="declared", clone="c", harness="", state="running", lanes=("shared",),
-                  boot_id="", pidns="", host="", pid=0, start="", started_at=0.0)  # fmt: skip
+    fields = {"source": "declared", "clone": "c", "harness": "", "state": "running", "lanes": ("shared",),
+                  "boot_id": "", "pidns": "", "host": "", "pid": 0, "start": "", "started_at": 0.0}  # fmt: skip
     return {
         cid: CT.Controller(id=cid, ref=cid, role=role, seen_at=seen, **fields)
         for cid, (role, seen) in writers.items()
