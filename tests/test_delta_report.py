@@ -9,11 +9,14 @@ from __future__ import annotations
 import importlib
 
 from conftest import run_cli
+from helpers import tool_json
 
 from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.core import clock
 from ddflow.core import recovery_plan as RP
 from ddflow.infra.log import EventLog
+from ddflow.surfaces.mcp import Server
+from ddflow.surfaces.tools.family_schema import family_listing
 
 DR = importlib.import_module("ddflow.api.reporting.delta")
 
@@ -36,6 +39,15 @@ def _bug(repo, severity, summary):
         repo, "bug", "found", "--summary", summary, "--severity", severity, "--no-task"
     )
     assert code == 0, (out, err)
+
+
+def _rpc(method, **params):
+    return {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+
+
+def _view(repo, **arguments):
+    reply = Server(repo).handle(_rpc("tools/call", name="ddflow_view", arguments=arguments))
+    return tool_json(reply["result"])
 
 
 def _seed(repo):
@@ -202,9 +214,24 @@ def test_the_cli_and_mcp_answer_it(repo):
     assert code == 0, (out, err)
     assert '"new_by_severity"' in out
 
-    from ddflow.surfaces.mcp import TOOLS
+    # MCP: the listed door is the `ddflow_view` action; no tool of its own is listed.
+    body = _view(repo, action="delta", since="1h", sections="bugs")
+    assert [s["id"] for s in body["sections"]] == ["bugs"]
+    listed = {t["name"]: t for t in family_listing()}
+    assert "ddflow_delta" not in listed
+    assert "delta" in listed["ddflow_view"]["inputSchema"]["properties"]["action"]["enum"]
 
-    assert "ddflow_delta" in TOOLS
+
+def test_the_cut_hint_offers_full_only_where_full_can_lift_it(repo):
+    _seed(repo)
+    for n in range(8):
+        _bug(repo, "low", f"bug number {n}")
+    assert "more (--full)" in DR.delta_report(repo, since="1h").data["text"]
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.write_text(cfg.read_text("utf-8") + "\n[output]\nallow_full = false\n", "utf-8")
+    text = DR.delta_report(repo, since="1h", full=True).data["text"]
+    assert "more ([delta].rows)" in text
+    assert "--full" not in text
 
 
 def test_what_needs_a_person_is_listed_first(repo, monkeypatch):

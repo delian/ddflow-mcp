@@ -14,6 +14,9 @@ Over MCP it is `ddflow_view action=delta` (tool `ddflow_delta`), with `since`, `
 `--since` is a duration back from now (`90m`, `24h`, `7d`) or a date or time; a time without a
 zone is read as UTC. It writes no event and does not move the `ddflow changes` cursor.
 
+It reads the project's event log, worktrees and job logs on the machine where ddflow runs (the
+MCP server's checkout); a source that cannot be read there is `unavailable` with its reason.
+
 ## Sections
 
 In the default order. "Now" sections describe the present and ignore `since`.

@@ -11,7 +11,6 @@ Read-only: it writes no event and moves no reader's cursor.
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +30,6 @@ _SOURCE_ERRORS = (
     ArithmeticError,
     RuntimeError,
     ImportError,
-    subprocess.SubprocessError,
 )
 
 
@@ -113,8 +111,11 @@ def _trim(sections: list[dict], rows: int, cap: int) -> list[dict]:
     ]
 
 
-def _render_delta(since: str, age_s: float, sections: list[dict], rows: int | None) -> str:
-    """``rows`` detail lines per section (None: all of them); the first line is the headline."""
+def _render_delta(
+    since: str, age_s: float, sections: list[dict], rows: int | None, lift: str
+) -> str:
+    """``rows`` detail lines per section (None: all of them); the first line is the headline.
+    ``lift`` names what shows the rest."""
     lines = [f"# since {since} ({clock.fmt_age(age_s, 'h', places=1)} ago)"]
     for s in sections:
         if s["status"] == "unavailable":
@@ -125,7 +126,7 @@ def _render_delta(since: str, age_s: float, sections: list[dict], rows: int | No
         shown = detail if rows is None else detail[:rows]
         lines.extend(f"  {d}" for d in shown)
         if rows and len(detail) > len(shown):
-            lines.append(f"  +{len(detail) - len(shown)} more (--full)")
+            lines.append(f"  +{len(detail) - len(shown)} more ({lift})")
     return "\n".join(lines) + "\n"
 
 
@@ -156,7 +157,8 @@ def delta_report(
     )
     built = [_section(ident, ctx) for ident in dict.fromkeys(wanted or SECTIONS)]
     stamp = clock.iso_at(start, timespec="seconds")
-    text = _render_delta(stamp, now - start, built, None if full else cfg.delta.rows)
+    lift = "--full" if cfg.output.allow_full else "[delta].rows"
+    text = _render_delta(stamp, now - start, built, None if full else cfg.delta.rows, lift)
     return O.ok(
         "delta",
         since=stamp,
