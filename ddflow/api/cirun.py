@@ -151,6 +151,15 @@ def _record_gate(repo: Path, item: str, res: CI.Result, agent: str, called_from,
     return "" if out.ok else out.reason
 
 
+def _standing_head(called_from: Path) -> str | None:
+    """HEAD of the tree ``called_from`` lies in, on a branch or detached (`W.current` reports
+    no detached tree: B-ci-run-detached-head-tests-main); None when it lies in none, "" when
+    git cannot read its HEAD."""
+    if not W.git(called_from, "rev-parse", "--show-toplevel").ok:
+        return None
+    return W.rev(called_from, "HEAD") or ""
+
+
 def _branch_tip(repo: Path, st, item: str) -> str:
     """The head a run for ``item`` must hold, "" for none (merged, a phase, no branch)."""
     it = st.items.get(item)
@@ -357,8 +366,11 @@ def run(
             f"--timeout {timeout_s} is outside 1..{cfg.gates.max_run_timeout_s} seconds "
             f"([gates].max_run_timeout_s bounds a per-run timeout)",
         )
-    if ref in ("", "HEAD") and called_from is not None and (here := W.current(called_from)):
-        ref = W.rev(here.path, "HEAD") or ref  # the tree the caller stands in, not the primary's
+    if ref in ("", "HEAD") and called_from is not None:  # the caller's tree, not the primary
+        if (head := _standing_head(called_from)) == "":
+            why = f"the HEAD of {called_from} cannot be read, so it was not tested"
+            return O.nothing("ci.run", why, status="unavailable")
+        ref = head or ref
     item = _item_here(st, ref, called_from, repo)
     if ref in st.items:  # an item id names its branch, or the commit it landed as
         ref, why = _item_ref(repo, st.items[ref])

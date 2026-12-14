@@ -1,0 +1,50 @@
+"""Bug B-ci-run-detached-head-tests-main: `ci run` from a DETACHED worktree tests that tree's
+HEAD, never the primary's."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from helpers import commit as _commit
+from helpers import git as _git
+from test_ci_tested_head import _ddflow, _setup
+
+from ddflow.api import cirun as A
+
+
+def _detached(repo: Path, monkeypatch) -> tuple[Path, str]:
+    """A linked tree of no item, detached, one commit ahead of main."""
+    _setup(repo, monkeypatch)
+    tree = repo.parent / "detached-tree"
+    _git(repo, "worktree", "add", "-q", "--detach", str(tree))
+    _commit(tree, {"sub/w.txt": "w\n"}, "detached work")
+    head = _git(tree, "rev-parse", "HEAD").strip()
+    assert head != _git(repo, "rev-parse", "HEAD").strip()
+    return tree, head
+
+
+@pytest.mark.parametrize("args", [("--ref", "HEAD"), ()])
+@pytest.mark.parametrize("sub", ["", "sub"])
+def test_a_detached_tree_is_tested_at_its_own_head(repo, monkeypatch, args, sub):
+    tree, head = _detached(repo, monkeypatch)
+    proc = _ddflow(tree / sub, "a", "ci", "run", *args)
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
+    assert json.loads(proc.stdout)["sha"] == head, proc.stdout
+
+
+@pytest.mark.parametrize("ref", ["HEAD", ""])
+def test_the_tool_tests_the_detached_tree_it_was_called_from(repo, monkeypatch, ref):
+    tree, head = _detached(repo, monkeypatch)
+    out = A.ci_tool(repo, action="run", ref=ref, agent="a", called_from=tree)
+    assert out.exit == 0, (out.reason, out.data)
+    assert out.data["sha"] == head, out.data
+
+
+def test_a_tree_whose_head_cannot_be_read_is_not_answered_from_the_primary(repo, monkeypatch):
+    tree, _ = _detached(repo, monkeypatch)
+    _git(tree, "symbolic-ref", "HEAD", "refs/heads/unborn")
+    out = A.ci_tool(repo, action="run", ref="HEAD", agent="a", called_from=tree)
+    assert out.exit == 2, (out.exit, out.reason, out.data)
+    assert out.data["status"] == "unavailable", out.data
