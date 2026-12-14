@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1169 knobs across 105 sections, every one documented in place and listed, with its default
+1170 knobs across 105 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -174,8 +174,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=859a67440561 -->
-<details><summary>All 1169 knobs across 105 sections</summary>
+<!-- ddflow:begin README/knobs sha=97bee73df7dd -->
+<details><summary>All 1170 knobs across 105 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -959,6 +959,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `recover.breaker_failures` | `3` |  |
 | `recover.breaker_window_s` | `3600` |  |
 | `recover.abandon_stale_behind` | `0` |  |
+| `recover.owners` | `"own"` | `own` \| `any` |
 | `recover.trigger_max_actions` | `25` |  |
 | `recover.trigger_interval_s` | `300` |  |
 | `recover.trigger_budget_s` | `120` |  |
