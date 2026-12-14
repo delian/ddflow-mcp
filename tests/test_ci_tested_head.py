@@ -182,3 +182,17 @@ def test_in_a_gate_the_cwd_replaces_only_the_primary(repo, monkeypatch, named):
     called_from = repo if named == "primary" else two
     got = SS.caller_tree(repo, called_from, named == "primary", "a", [])
     assert got.resolve() == (one if named == "primary" else two).resolve()
+
+
+def test_a_gate_command_that_moves_head_is_judged_by_the_head_it_started_on(repo, monkeypatch):
+    _setup(repo, monkeypatch)
+    main = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    with (repo / ".ddflow" / "config.toml").open("a") as cfg:
+        cfg.write(f'[gate.ci]\ncommand = "git checkout -q --detach {main} && ddflow ci run"\n')
+    assert _ddflow(repo, "second", "claim", "T1").returncode == 0
+    tree = Path(json.loads(_ddflow(repo, "second", "show", "T1").stdout)["worktree"])
+    tree = tree if tree.is_absolute() else repo / tree
+    _commit(tree, {"w.txt": "w\n"}, "T1 work")
+    proc = _ddflow(repo, "second", "gate", "run", "T1", "ci")
+    assert proc.returncode != 0, (proc.stdout, proc.stderr)
+    assert _gate(repo).get("outcome") != "passed", _gate(repo)
