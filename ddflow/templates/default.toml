@@ -177,6 +177,7 @@ heartbeat_s = 900
 lanes_kept = 16
 reason_chars = 300
 role = "control"
+user_asks_s = 3600
 
 [daemon]
 enabled = false

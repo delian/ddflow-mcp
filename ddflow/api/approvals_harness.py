@@ -13,6 +13,7 @@ from ..core.model import fold
 from ..services.approvals import harness as H
 from ..services.approvals import question as Q
 from . import approvals_question as AQ
+from . import controllers as CA
 from ._base import _load
 
 
@@ -24,6 +25,8 @@ def approvals_ask(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         return O.failed("approvals.ask", f"no ask {ask_id}")
     if not cfg.approvals.accept_harness:
         return O.refused("approvals.ask", "the harness channel is off ([approvals].accept_harness)")
+    if theirs := CA.users_own(cfg, _log, {row["requested_by"]}):
+        return O.refused("approvals.ask", _users(row, theirs[row["requested_by"]]))
     if row["min_level"] > H.LEVEL:
         if not H.chat_t3(cfg):
             return O.refused("approvals.ask", H.t3_refusal(row))
@@ -49,6 +52,17 @@ def approvals_ask(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         f"in their own chat:\n" + json.dumps(body, indent=2)
     )
     return O.ok("approvals.ask", id=ask_id, input=body, text=text)
+
+
+def _users(row, cid: str) -> str:
+    """Why another session does not relay a user-run session's ask."""
+    how = "answer" if row["type"] == Q.QUESTION else "approve"
+    return (
+        f"{row['id']} was asked by a user-run session (controller {cid}): its own user answers it "
+        f"there, so it is not relayed from this session. A person can still answer it with "
+        f"`ddflow approvals {how} {row['id']}`; it is relayed once that session has been silent "
+        "for [controllers].user_asks_s."
+    )
 
 
 def _question_text(row, body) -> str:

@@ -15,7 +15,7 @@ can be asked of it later.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -41,6 +41,10 @@ HANDED_OFF = "controller.handed_off"
 
 class RegistryError(ValueError):
     """A request the registry cannot honour; the message says why."""
+
+
+#: The role of a person's own agent session, which answers its own approvals.
+USER = "user"
 
 
 @dataclass(frozen=True)
@@ -220,6 +224,39 @@ def registry(events: Sequence[Event], *, lanes_kept: int = LANES_KEPT) -> dict[s
             if got is not None:
                 out[ev.subject] = got
     return out
+
+
+def _wrote_as(known: Mapping[str, Controller], lane: str) -> list[Controller]:
+    """The running controllers that wrote as ``lane``, newest sign of life first."""
+    name = PV.clean(lane)
+    got = [c for c in known.values() if c.state == "running" and name in c.lanes]
+    return sorted(got, key=lambda c: c.seen_at, reverse=True)
+
+
+def whose(known: Mapping[str, Controller], lane: str, mine: str) -> str:
+    """Whose agent ``lane`` is, for a message to the caller (controller ``mine``); "" when no
+    controller on record wrote as it."""
+    got = _wrote_as(known, lane)
+    if not got:
+        return ""
+    if any(c.id == mine for c in got):
+        return f"an agent of your own session (controller {mine})"
+    c = got[0]
+    if c.role == USER:
+        return f"a user-run session's agent (controller {c.id}): its user decides when it lets go"
+    kind = "a ddflow lane" if c.role == "worker" else "an agent of another control session"
+    return f"{kind} (controller {c.id})"
+
+
+def keeps_asks(
+    known: Mapping[str, Controller], lane: str, mine: str, *, now: float, quiet_s: float
+) -> Controller | None:
+    """The user-run session that keeps ``lane``'s approvals and questions to itself: not the
+    caller's (``mine``), and seen within ``quiet_s`` (0: none keeps any)."""
+    got = _wrote_as(known, lane)
+    if quiet_s <= 0 or any(c.id == mine for c in got):
+        return None
+    return next((c for c in got if c.role == USER and now - c.seen_at <= quiet_s), None)
 
 
 def _facts(b: Binding, via: str) -> dict[str, Any]:

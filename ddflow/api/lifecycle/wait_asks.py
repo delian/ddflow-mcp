@@ -18,6 +18,7 @@ from ...services.approvals import question as Q
 from ...services.approvals import view as V
 from ...services.lanes import registry as REG
 from ...services.spawn import notify as NT
+from .. import controllers as CA
 from .._base import _load, events_of
 from ..approvals_question import lane_entry, resume_call
 from .wait_approval import _bounded, _call_cap, _keep_alive, _poll
@@ -70,16 +71,19 @@ def _next(repo: Path, row: dict[str, Any], kind: str) -> str:
 
 
 def _open_asks(
-    repo: Path, st, cfg, me: str, which: str, now: float, seen: set[str]
+    repo: Path, st, cfg, log, which: str, now: float, seen: set[str]
 ) -> list[dict[str, Any]]:
     """The asks that need ``me``, oldest first: those of the lanes it started (``mine``), or of
     every agent (``all``). An asker whose owner is unknown (its registry entry unreadable, or
     pruned after it ended, and no launch directive) is shown rather than lost; one whose record
-    names another session is not."""
+    names another session is not. Neither lists what a user-run session keeps to its own user."""
+    me = log.agent_id
     holders = {lz.holder for lz in st.active_leases(now, cfg.lease.grace_s).values()}
     rows = [(r, k) for r in asks_of(st).values() if (k := _kind(repo, r, holders, now, seen))]
     rows = [(r, k) for r, k in rows if k != "expired" or not _settled(st, r)]
     rows = [(r, k) for r, k in rows if r["requested_by"] != me]
+    theirs = CA.users_own(cfg, log, {r["requested_by"] for r, _ in rows})
+    rows = [(r, k) for r, k in rows if r["requested_by"] not in theirs]
     if which == MINE and rows:
         agents = {r["requested_by"] for r, _ in rows}
         masters = NT.masters_of(repo, events_of(st) or (), agents)
@@ -156,10 +160,10 @@ def _wait_asks(
         return O.failed("wait", bad, **_body([], 0.0, token))
     log, cfg, st = _load(repo, agent)
     timeout, _capped = _bounded(timeout_s, max_s, _call_cap(cfg))
-    me, seen = log.agent_id, set(carried.get("seen", []))
+    seen = set(carried.get("seen", []))
 
     def look(st) -> tuple[list[dict[str, Any]], str]:
-        rows = _open_asks(repo, st, cfg, me, which, CLOCK.wall(), seen)
+        rows = _open_asks(repo, st, cfg, log, which, CLOCK.wall(), seen)
         marks = sorted({r["mark"] for r in rows} | _kept(st, seen))
         return [r for r in rows if r["mark"] not in seen], WK.encode_wait(
             {"asks": which, "seen": marks}

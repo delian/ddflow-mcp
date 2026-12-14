@@ -26,6 +26,9 @@ merge and complete.
 
 ## The control session
 
+A user-run session's own asks are not reported or relayed here: its user answers them there
+([coresident-agents.md](coresident-agents.md), section 5).
+
 - **Learn of it at once:** run `ddflow wait --asks mine --max-s 3600` in the background. It exits when
   a lane this session started has a new question or approval, and prints the next command for each. It
   also reports, for a question or approval it had already told you was open, that it was answered

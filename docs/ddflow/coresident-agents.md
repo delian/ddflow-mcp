@@ -11,7 +11,7 @@ each point is a child task.
 | 2 | Plugin and hook scope: a user-run session is a user | `HYB-co-hook-scope` | section 2 below |
 | 3 | Visibility: user-run sessions as read-only external rows | `HYB-co-visibility` | section 3 below |
 | 4 | Isolation: lane HOME vs the user's HOME | `HYB-co-isolation` | section 4 below |
-| 5, 6 | Lease arbitration, the user's own approvals | `HYB-co-ownership-approvals` | needs `CM-controller-registry` |
+| 5, 6 | Lease arbitration, the user's own approvals | `HYB-co-ownership-approvals` | section 5 below |
 
 ## 1. Capacity
 
@@ -171,3 +171,34 @@ Not covered:
 Ports and adapters: `services/lanes/isolation.py` is service-layer logic. It reads the launcher's
 environment through the existing `env` port and the harness descriptors through the harness
 registry (`services/harnessreg`); it adds no port and no I/O of its own.
+
+## 5. Leases decide, and a user answers their own questions
+
+**Say which session is a person's own.** Start that agent with `DDFLOW_CONTROLLERS_ROLE=user`
+(and its own `DDFLOW_AGENT`, so it is not the same agent as anything else in the tree). Its
+controller registers with that role at its first write; `ddflow lanes controllers` shows it. The
+role is recorded at registration and is not guessed: without it the session counts as a control
+session. A session ddflow cannot identify (no harness session, declared coordinator or MCP
+connection) is no controller, and nothing below applies to it.
+
+**Leases.** The user's agent and the lanes use the same `claim`, `heartbeat` and `release`, and the
+lease is the only arbiter between them. Both sides are told whose the other is:
+
+- a refused `claim` adds `<agent> is a user-run session's agent (controller C-...)`, or names the
+  lane or control session that holds it;
+- the holder's `heartbeat` marks each waiting agent the same way.
+
+**Approvals and questions.** A user-run session has a person, so its asks go to that person and no
+other session relays them: `ddflow wait --asks` does not report them and `ddflow approvals ask`
+refuses them elsewhere. This lasts while the session was seen within `[controllers].user_asks_s`
+(an hour by default; `0` relays them like any other). A session that retired, or has been silent
+for longer, is relayed again, so no ask waits on a session that is gone. A person's own
+`ddflow approvals pending`, `approve` and `answer` see and answer everything at all times. The
+brief's pending line still lists such an ask; `approvals ask` then says why it is not relayed.
+
+Not covered: a session is only as identified as its agent name. Two sessions writing under one
+agent name in one tree are one agent to the lease.
+
+Ports and adapters: the predicates are in `services/controllers.py` over the controller registry
+fold; `api/controllers.py` binds them to the caller; `services/clientharness.py` names a client's
+harness (moved below `api`). The clock port times the quiet window. No new port.

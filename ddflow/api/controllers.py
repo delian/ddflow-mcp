@@ -9,7 +9,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +23,9 @@ from ..infra import paths as PATHS
 from ..infra import procowner as PO
 from ..services import controllers as CT
 from ..services import identity as ID
+from ..services.clientharness import harness_of
 from ..services.lanes import owner as OW
 from ..services.logview import view_events
-from .firstcall import harness_of
 from .waves_auto import own_appends
 
 #: Where the throttle remembers what it last recorded, from the repository root (git-ignored).
@@ -214,6 +214,33 @@ def _caller(repo: Path, agent: str) -> tuple[Config, Any, str]:
     log = ID.open_log(repo, cfg, agent)[0]
     b = _binding(cfg, log, None)
     return cfg, log, CT.controller_id(b) if b else ""
+
+
+def _standing(cfg: Config, log: Any) -> tuple[dict[str, CT.Controller], str]:
+    """(the registry, the caller's controller id or "")."""
+    known = CT.registry(view_events(log), lanes_kept=cfg.controllers.lanes_kept)
+    b = _binding(cfg, log, None)
+    return known, CT.controller_id(b) if b else ""
+
+
+def whose_agent(cfg: Config, log: Any, agent: str) -> str:
+    """Whose ``agent`` is, as the registry knows it; "" when it does not."""
+    if not cfg.controllers.record:
+        return ""
+    known, mine = _standing(cfg, log)
+    return CT.whose(known, agent, mine)
+
+
+def users_own(cfg: Config, log: Any, askers: Iterable[str]) -> dict[str, str]:
+    """{asker: controller id} of the askers whose own user answers them (`CT.keeps_asks`): no
+    other session relays those."""
+    wanted, quiet = set(askers), cfg.controllers.user_asks_s
+    if not wanted or quiet <= 0:
+        return {}
+    known, mine = _standing(cfg, log)
+    now = CLOCK.wall()
+    got = {a: CT.keeps_asks(known, a, mine, now=now, quiet_s=quiet) for a in wanted}
+    return {a: c.id for a, c in got.items() if c is not None}
 
 
 def _row(c: CT.Controller, mine: str, now: float) -> dict[str, Any]:
