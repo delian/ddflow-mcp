@@ -12,16 +12,15 @@ from pathlib import Path
 import pytest
 from estimator_guard import _planning_estimate_references
 
-from ddflow.infra import proc as P
-
 ALWAYS = True  # scans the whole package source: no import closure reaches it (Bc2e84ec92f)
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def _spoken(sources) -> set[str]:
-    """The string literals of ``sources`` that are not a dict KEY: a key declares a kind or looks
-    one up (`HANDLERS`, the history verbs), it never emits it."""
+    """The string literals of ``sources`` that are not a dict KEY, so the registry and the
+    history verbs do not count. A read (`ev.kind == "x"`) still does: this proves a kind is
+    spoken outside its tables, not that a command emits it (Bb68a3d5496 holds that)."""
     said: set[str] = set()
     for source in sources:
         nodes = list(ast.walk(ast.parse(source)))
@@ -37,7 +36,7 @@ def _spoken(sources) -> set[str]:
 #: kinds that are declared and that nothing emits, each with why it may stay
 _UNEMITTED = {
     "reviewer.approved": "legacy: read from old logs, replaced by `approval.granted`",
-    "bug.reported_upstream": "no emitter: filed as a bug of its own",
+    "bug.reported_upstream": "no emitter: open bug B128a101465",
 }
 
 
@@ -97,7 +96,7 @@ def _removal_callers(root: Path) -> list[str]:
     for path in sorted(root.rglob("*.py")):
         if path.name == "worktree.py":
             continue
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text("utf-8"))
         if _calls_remove(tree, *_bound_names(tree)):
             found.append(path.relative_to(root).as_posix())
     return found
@@ -131,7 +130,7 @@ def test_no_ddflow_code_but_the_log_writes_a_shard():
         rel = p.relative_to(root).as_posix()
         if rel in skip:
             continue
-        for n, line in enumerate(p.read_text().splitlines(), 1):
+        for n, line in enumerate(p.read_text("utf-8").splitlines(), 1):
             if (".jsonl" in line or "events_dir" in line) and any(w in line for w in writers):
                 offenders.append(f"{rel}:{n}: {line.strip()}")
     assert not offenders, offenders
@@ -143,7 +142,7 @@ def test_no_mcp_tool_carries_the_approvals_verbs():
     mcp_side = [root / "ddflow/surfaces/mcp.py", *(root / "ddflow/surfaces/tools").rglob("*.py")]
     for p in mcp_side:
         if p.exists():
-            text = p.read_text()
+            text = p.read_text("utf-8")
             assert "approvals_answer" not in text and "ddflow_approvals" not in text, p
     from ddflow.surfaces.declared import approvals as D
 
@@ -238,16 +237,18 @@ def test_only_services_identity_defines_or_reads_the_agent_marker():
         ("HARNESS_MARKERS", {"services/identity.py"} | reexports),
     ):
         homes = {
-            p.relative_to(root).as_posix() for p in root.rglob("*.py") if token in p.read_text()
+            p.relative_to(root).as_posix()
+            for p in root.rglob("*.py")
+            if token in p.read_text("utf-8")
         }
         assert homes <= allowed, (token, homes - allowed)
 
 
 def test_every_entry_of_the_timeout_table_has_a_reader():
     """An entry nothing reads is a number that changes nothing when edited."""
-    from pathlib import Path
+    from ddflow.infra import proc as P
 
-    src = "\n".join(p.read_text() for p in Path(P.__file__).parents[1].rglob("*.py"))
+    src = "\n".join(p.read_text("utf-8") for p in Path(P.__file__).parents[1].rglob("*.py"))
     dead = [
         k for k in P.TIMEOUTS if f'TIMEOUTS["{k}"]' not in src.replace("P.TIMEOUTS", "TIMEOUTS")
     ]
