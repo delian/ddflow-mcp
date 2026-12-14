@@ -234,9 +234,11 @@ def _plan_recovery(
     return O.ok("recover", **data)
 
 
-def _recovery_facts(repo, item, log, cfg, st, *, clock=None):
+def _recovery_facts(repo, item, log, cfg, st, *, clock=None, view: bool = False):
     """Collect plan inputs once from the already-loaded repository context."""
-    recoveries = [r for r in L.scan(log, cfg, repo, state=st) if not item or r.item == item]
+    recoveries = [
+        r for r in L.scan(log, cfg, repo, state=st, view=view) if not item or r.item == item
+    ]
     dead = [plain(m) for m in RUN.dead_runs(repo, item)]
     jobs = [r for r in SR.job_rows(st, JOBS) if not item or r["item"] == item]
     queue = [
@@ -251,6 +253,30 @@ def _recovery_facts(repo, item, log, cfg, st, *, clock=None):
         kill_switch=SR.kill_switch(repo, cfg, log, clock=_recover_clock(clock)),
     )
     return facts, recoveries
+
+
+def plan_actions(repo, log, cfg, st, agent, *, item: str = "", clock=None, view: bool = False):
+    """``(facts, recoveries, actions)``: the recovery triage over an already folded log, the
+    one `recover --plan` and `delta` both read. Changes nothing. ``view`` bounds the git work
+    per tree (`[lease].scan_view_trees_max`), for a read that will never act on the rows."""
+    facts, recoveries = _recovery_facts(repo, item, log, cfg, st, clock=clock, view=view)
+    limits = RP.Limits(
+        max_attempts=cfg.recover.max_attempts,
+        abandon_stale_behind=cfg.recover.abandon_stale_behind,
+    )
+    actions = SR.constrain_actions(
+        SR.operator_plan(
+            RP.triage(facts, _recover_clock(clock).wall(), limits),
+            log,
+            cfg,
+            agent,
+            state=st,
+            clock=_recover_clock(clock),
+        ),
+        cfg,
+        repo,
+    )
+    return facts, recoveries, actions
 
 
 def _apply_result(data: dict[str, Any], global_pause: bool, stop_reason: str):
@@ -353,23 +379,7 @@ def recover(
         return _sweep_view(repo, item, apply, agent, clock=clock)
 
     log, cfg, st = _load(repo, agent)
-    facts, recoveries = _recovery_facts(repo, item, log, cfg, st, clock=clock)
-    limits = RP.Limits(
-        max_attempts=cfg.recover.max_attempts,
-        abandon_stale_behind=cfg.recover.abandon_stale_behind,
-    )
-    actions = SR.constrain_actions(
-        SR.operator_plan(
-            RP.triage(facts, _recover_clock(clock).wall(), limits),
-            log,
-            cfg,
-            agent,
-            state=st,
-            clock=_recover_clock(clock),
-        ),
-        cfg,
-        repo,
-    )
+    facts, recoveries, actions = plan_actions(repo, log, cfg, st, agent, item=item, clock=clock)
     # Observe-only fences for effects; constructing them never performs a recovery action.
     SR.fence_actions(repo, st, actions, recoveries)
     salvageable = [r for r in recoveries if needs_salvage(r)]

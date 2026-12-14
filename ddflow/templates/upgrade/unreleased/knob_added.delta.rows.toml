@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "delta.rows"
+new = '5'
+why = "Detail lines per section in the text of `ddflow delta`; the data is never cut."
+impact = "additive"
