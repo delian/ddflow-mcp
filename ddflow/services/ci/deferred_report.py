@@ -36,8 +36,10 @@ def _sections(output: str, ids: Sequence[str], cfg: Config) -> list[str]:
     (`test_x`, `TestK.test_x`) or by the whole id; where two files share a name, a section that
     mentions one of the wanted files wins over one that mentions none."""
     titles = {i.partition("::")[2].replace("::", ".") or i for i in ids} | set(ids)
-    # a whole path, so `tests/test_a.py` is not found inside `my_tests/test_a.py`
-    paths = [re.compile(rf"(?<![\w.-]){re.escape(i.partition('::')[0])}(?![\w-])") for i in ids]
+    # a whole path: not inside `my_tests/`, `vendor/tests/` or `test_a.py.orig`
+    paths = [
+        re.compile(rf"(?<![\w./-]){re.escape(i.partition('::')[0])}(?![\w/-]|\.\w)") for i in ids
+    ]
     every = replace(caps_of(cfg), tails=CI_MAX_TAILS_RANGE[1])
     found: dict[str, list[tuple[bool, str]]] = {}
     for s in failure_tails(output, every):
