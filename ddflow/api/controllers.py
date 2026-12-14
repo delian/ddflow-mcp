@@ -223,12 +223,13 @@ def _standing(cfg: Config, log: Any) -> tuple[dict[str, CT.Controller], str]:
     return known, CT.controller_id(b) if b else ""
 
 
-def whose_agent(cfg: Config, log: Any, agent: str) -> str:
-    """Whose ``agent`` is, as the registry knows it; "" when it does not."""
-    if not cfg.controllers.record:
-        return ""
+def whose_agents(cfg: Config, log: Any, agents: Iterable[str]) -> dict[str, str]:
+    """{agent: whose it is} for those the registry knows; one read of the log for them all."""
+    wanted = set(agents)
+    if not wanted or not cfg.controllers.record:
+        return {}
     known, mine = _standing(cfg, log)
-    return CT.whose(known, agent, mine)
+    return {a: w for a in wanted if (w := CT.whose(known, a, mine))}
 
 
 def users_own(cfg: Config, log: Any, askers: Iterable[str]) -> dict[str, str]:

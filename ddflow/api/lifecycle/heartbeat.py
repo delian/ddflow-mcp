@@ -92,7 +92,7 @@ def heartbeat(
             "lease.renewed",
             id=item,
             renewed=True,
-            waiters=[_named(cfg, log, w) for w in _waiters(repo, item)],
+            waiters=_named(cfg, log, _waiters(repo, item)),
             globs_withheld=withheld,
             new_reports=_new_report_count(st, item),
             yield_requested=_yield_request(log, cfg, item),
@@ -355,10 +355,10 @@ def _waiters(repo: Path, item: str) -> list[dict[str, Any]]:
         return []  # advisory: a waiter's bad file must never stop a holder releasing
 
 
-def _named(cfg, log, waiter: dict[str, Any]) -> dict[str, Any]:
-    """The waiter with whose agent it is, when the registry knows."""
-    whose = CA.whose_agent(cfg, log, waiter["agent"])
-    return {**waiter, "whose": whose} if whose else waiter
+def _named(cfg, log, waiters: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each waiter with whose agent it is, when the registry knows."""
+    whose = CA.whose_agents(cfg, log, [w["agent"] for w in waiters])
+    return [{**w, "whose": whose[w["agent"]]} if w["agent"] in whose else w for w in waiters]
 
 
 def _inbox(repo: Path, cfg, agent: str, *, consume: bool) -> dict[str, Any]:

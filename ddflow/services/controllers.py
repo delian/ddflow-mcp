@@ -244,8 +244,8 @@ def whose(known: Mapping[str, Controller], lane: str, mine: str) -> str:
     c = got[0]
     if c.role == USER:
         return f"a user-run session's agent (controller {c.id}): its user decides when it lets go"
-    kind = "a ddflow lane" if c.role == "worker" else "an agent of another control session"
-    return f"{kind} (controller {c.id})"
+    # a launched lane is recorded as 'control' today (CM-ctl-worker-role): name no kind
+    return f"an agent of another session (controller {c.id}, role {c.role})"
 
 
 def keeps_asks(
@@ -256,7 +256,7 @@ def keeps_asks(
     got = _wrote_as(known, lane)
     if quiet_s <= 0 or any(c.id == mine for c in got):
         return None
-    return next((c for c in got if c.role == USER and now - c.seen_at <= quiet_s), None)
+    return next((c for c in got if c.role == USER and 0 <= now - c.seen_at <= quiet_s), None)
 
 
 def _facts(b: Binding, via: str) -> dict[str, Any]:

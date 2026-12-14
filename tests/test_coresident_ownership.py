@@ -67,6 +67,7 @@ def test_a_user_refused_by_a_lanes_lease_is_told_whose_it_is(pair):
     code, text = pair.run(USER, "claim", "T1")
     assert code == 3, text
     assert pair.controller(CONTROL) in text and "user-run" not in text
+    assert "another session" in text and "control session" not in text  # a lane reads as one too
 
 
 def test_the_holder_is_told_that_a_user_is_waiting(pair):
@@ -119,7 +120,8 @@ def test_a_user_session_silent_past_the_window_no_longer_keeps_its_asks(pair):
     pair.question(USER, "Which port should the service use?")
     known = CT.registry(EventLog(pair.repo, "probe").read_all())
     seen = max(c.seen_at for c in known.values() if c.role == CT.USER)
-    for later, kept in ((60, True), (3601, False)):
+    # a last sign of life ahead of the clock (stepped back since) proves nothing
+    for later, kept in ((60, True), (3601, False), (-60, False)):
         got = CT.keeps_asks(known, "kilo-user", "", now=seen + later, quiet_s=3600)
         assert (got is not None) is kept
     mine = pair.controller(USER)

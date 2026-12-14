@@ -528,7 +528,7 @@ def _acquire(  # noqa: PLR0913, PLR0917 -- the claim's own fields
         own = prior if prior is not None and prior.holder == exc.holder else None
         lapsed = own is not None and not own.live(time.time(), cfg.lease.grace_s)
         if exc.holder and exc.holder != log.agent_id and not lapsed:
-            if whose := CA.whose_agent(cfg, log, exc.holder):
+            if whose := CA.whose_agents(cfg, log, [exc.holder]).get(exc.holder):
                 reason += f"\n\n{exc.holder} is {whose}."
             _join_line(
                 repo,
