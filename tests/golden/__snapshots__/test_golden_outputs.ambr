@@ -1535,6 +1535,21 @@
           other rules by its own check; `rule edit` does not run the add-only check
           because its id already names the record. Rules are never offered as
           candidates.
+      delta.since = '24h'   [default]
+          The window `ddflow delta` reads when no --since is given: a duration back
+          from now (90m, 24h, 7d) or a date or time (2026-12-14, 2026-12-14T09:00Z).
+      delta.sections = ''   [default]
+          Which sections `ddflow delta` reports and in what order, comma separated:
+          approvals, digest, main, lanes, recovery, jobs, progress, bugs, changes,
+          cost. Empty means all of them in that order. An unknown name is reported as
+          an unavailable section, never dropped.
+      delta.rows = 5   [default]
+          How many detail lines each section of the text prints before '+N more' (see
+          data_rows for the data). 0 prints the headline of each section only.
+      delta.data_rows = 10   [default]
+          How many rows of each list the data of `ddflow delta` carries (--json and
+          MCP), the rest counted in `<key>_more`; lists are ordered by importance. 0
+          lifts the cut, as --full does (unless [output].allow_full is false).
       digest.escalate_after = '1h, 24h'   [default]
           Two ages, comma separated. An operator-queue entry is a 'nudge' when it
           appears, 'needs' once it has waited the first age and 'urgent' once it has
