@@ -169,6 +169,22 @@ def test_a_user_reorders_removes_and_adds_their_own_checklist(repo):
     assert SR.periodic_report(repo).data["sections"][0]["status"] == "unavailable"
 
 
+def test_a_report_with_no_readable_section_is_not_a_success_and_moves_nothing(repo, monkeypatch):
+    _seed(repo)
+    SR.periodic_report(repo, deliver=True)  # an unread report waits
+    _set(repo, "status_report.sections", '["nope"]')
+    _backdate(repo, 2 * HOUR)
+    before = SS.load(repo)
+    started = []
+    monkeypatch.setattr(SR.RTR, "start", lambda *a, **k: started.append(1) or True)
+    assert SR.periodic_report(repo).exit == O.NOTHING
+    out = SR.periodic_report(repo, if_due=True, deliver=True)
+    assert out.exit == O.NOTHING and "unavailable" in out.reason
+    assert out.data["sections"][0]["status"] == "unavailable"
+    assert SS.load(repo) == before  # the clock and the unread report stay
+    assert started  # a typo in the template does not stop the recovery pass
+
+
 # -- delivery -------------------------------------------------------------------------------------
 
 

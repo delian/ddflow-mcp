@@ -15,7 +15,8 @@ operator queue with its count, main, lanes, recoverable work, due and failed job
 new bugs, changed rules and decisions, cost) covering the time since the last report. Progress
 is always in it, changed or not. A value nobody measured reads `unavailable`, never zero. A
 section that waits on a person is moved to the front. Reports missed while nothing called ddflow
-merge into one.
+merge into one. When no requested section can be read (only unknown names in `sections`), the
+command exits 2, nothing is delivered, and the clock and the unread report stay as they were.
 
 ## When it is due
 

@@ -124,6 +124,8 @@ def _make(
     if out.exit == O.FAIL:
         return out
     data = {k: out.data[k] for k in ("since", "now", "sections", "needs_person", "text")}
+    if out.exit != O.OK:  # no section could be read: never a report that was made
+        return O.nothing(VERB, out.reason, due=seen.due.due, **data)
     return O.ok(VERB, due=seen.due.due, **data)
 
 
@@ -152,6 +154,8 @@ def periodic_report(
         out.data["recovery_started"] = bool(
             cfg.status_report.recover and RTR.start(repo, st=st, cfg=cfg, agent=log.agent_id)
         )
+        if out.exit != O.OK:  # the clock and the unread report wait for a readable one
+            return out
         state = SS.sent(seen.state, now, seen.waiting)
         state.pop("unread", None)  # this one covers it
         if deliver:
