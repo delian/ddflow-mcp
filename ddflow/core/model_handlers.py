@@ -22,6 +22,7 @@ from .events import (
 from .handlers.agentsmoke import AGENTSMOKE_HANDLERS
 from .handlers.approvals import APPROVAL_HANDLERS
 from .handlers.batch import BATCH_HANDLERS
+from .handlers.controller import CONTROLLER_HANDLERS
 from .handlers.defs import DEF_HANDLERS
 from .handlers.exports import (
     _h_export_acknowledged,
@@ -243,6 +244,7 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     **SUGGESTION_HANDLERS,
     # first writer: api/mergequeue_add.py (`queue add --release`)
     **LANE_HANDLERS,
+    **CONTROLLER_HANDLERS,
     **LANERELEASE_HANDLERS,
     **PAUSE_HANDLERS,
     # first writer: services/schedule_tick.py (the lazy tick claims, then runs, a due job)
