@@ -8,12 +8,16 @@ from typing import Any
 
 import ddflow.api._dedupe as DD
 
+from ...core import globs as GL
 from ...core import outcome as O
+from ...core.bookkeeping import SELF_MANAGED
 from ...core.events import parse_changelog
 from ...core.model import fold
 from ...infra import worktree as W
+from ...services import changes as CH
 from ...services import gates as G
 from ...services.logview import log_view
+from ...services.testrunner.testfiles import is_test_file
 from .._base import _load
 from .bug_fix_source import _branch_fix_sources, _fixing_item, _has_landing_pair
 from .bug_lint import _close_lint_exempt, _is_node_id
@@ -82,8 +86,10 @@ def bug_fixed(  # noqa: PLR0913 -- one keyword per close facet, all keyword-only
     `landed` (B256be593f0): a commit already on the base that holds the fix, for a fix task
     claimed AFTER its fix reached the base by some other commit -- it has no branch of its
     own and no landing, so the pre-fix source is otherwise unknowable. The test must FAIL on
-    the commit's first parent and PASS on the commit; the fix task, now pointless, is ended
-    naming the commit (unless somebody else holds it or another open bug needs it).
+    the commit's first parent and PASS on the commit, and the landing must change code or
+    executable tests -- not only re-record expectation data (B-landed-check-wrong-commit).
+    The fix task, now pointless, is ended naming the commit (unless somebody else holds it
+    or another open bug needs it).
 
     `fix_commit` names a repair on the reporting item's unmerged branch. Run the test
     on that commit's first parent and on the current branch head. This proves defects
@@ -326,7 +332,40 @@ def _landing_for(
             "needs pytest node ids (path/to/test_x.py::test_name) in --regression-test; "
             f"{'; '.join(loose)} could not be checked and would close the bug unverified."
         )
+    if verify_regression and (why := _landed_repair_why(repo, cfg, landing)):
+        return None, why
     return landing, ""
+
+
+def _landed_repair_why(repo: Path, cfg, landing: tuple[str, str]) -> str:
+    """Refuse a re-record whose red-to-green transition proves no behavioural repair.
+
+    B-landed-check-wrong-commit: a repeatedly stale pin goes red before, and green after,
+    each unrelated re-record. Only its executable changes distinguish those from a repair.
+    A reviewed data-only repair still has the recorded ``--skip-regression-verify`` route.
+    """
+    after, before = landing
+    changed = CH.changed_paths(repo, before, tip=after, include=("committed",), fork=False)
+    if changed is None:
+        return f"--landed: git could not say what {after[:12]} changed, so it cannot be verified"
+    material = [p for p in changed if not p.startswith(SELF_MANAGED)]
+    if not material:
+        return f"--landed: {after[:12]} changes nothing outside ddflow's bookkeeping"
+    globs = list(cfg.lessons.test_file_globs)
+    expectation_only = all(
+        not is_test_file(p)
+        and p.rsplit("/", 1)[-1] != "conftest.py"
+        and any(GL.match(p, glob, bare_any_depth=True) for glob in globs)
+        for p in material
+    )
+    if not expectation_only:
+        return ""
+    return (
+        f"--landed: {after[:12]} changes only test expectation data ({', '.join(material)}), "
+        "which can turn a stale pin green without repairing the reported behaviour. Name "
+        "the commit that changed code or executable tests, or use --skip-regression-verify "
+        "--verify-reason '<why the data-only change was reviewed as the fix>'."
+    )
 
 
 def _missing_fix_source(rec) -> dict[str, str]:
