@@ -17,6 +17,8 @@ from ddflow.services import enforce, ports
 from ddflow.services import gates as GT
 from ddflow.services.gates import evidence as EV
 
+ALWAYS = True  # scans the source as text: no import closure reaches it (Bc2e84ec92f)
+
 
 @pytest.fixture
 def work(tmp_path: Path) -> Path:

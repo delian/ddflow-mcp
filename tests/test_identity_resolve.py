@@ -29,6 +29,8 @@ from ddflow.services.export import select as export_select
 from ddflow.surfaces import mcp
 from ddflow.surfaces.context import Ctx
 
+ALWAYS = True  # scans the source as text: no import closure reaches it (Bc2e84ec92f)
+
 HOST = "box"
 
 

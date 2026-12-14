@@ -9,6 +9,8 @@ import pytest
 from ddflow.infra import git as G
 from ddflow.infra import proc as P
 
+ALWAYS = True  # scans the source as text: no import closure reaches it (Bc2e84ec92f)
+
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX")
 
 

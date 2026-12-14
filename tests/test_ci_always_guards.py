@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ddflow.config import Config
 from ddflow.services import ci_scope
+from ddflow.services.ci import tree_guards
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,6 +30,8 @@ GUARDS = (
     "tests/test_verify_docs.py",  # 2026-11-21: a driver doc edited without its packaged copy
     "tests/test_tier_hint.py",  # 2026-11-21: the same edit, the advisory text
     "tests/test_session_start_budget.py",  # the session-start token ceiling
+    "tests/test_lease_guard.py",  # Bc2e84ec92f: the lease-API scan
+    "tests/test_source_scans.py",  # Bc2e84ec92f: scans moved out of files too dear to run always
 )
 
 
@@ -46,15 +49,17 @@ ALWAYS = True
 # test this change reaches ran" while main went red (GR-identity added a site to a table that
 # test_approvals_sites guards). Such a file declares `ALWAYS = True`.
 _ROOT = r"(?:\b(?:PKG|PACKAGE|ROOT)|Path\((?:PKG|PACKAGE|ROOT)\)|\(\w+ / \"ddflow\"\))"
+# Bc2e84ec92f: ANY receiver. The first form matched only a root named PKG/PACKAGE/ROOT, so a scan
+# through `root` or `pkg` (the lease-API guard) was in no tier and main went red four times.
 SCANS_THE_PACKAGE = re.compile(
-    rf"{_ROOT}\.(?:rglob\(\s*[\"']\*\.py[\"']|glob\(\s*[\"']\*\*/\*\.py[\"'])"
+    r"\.rglob\(\s*[\"'][^\"'\n]*\.py[\"']|\.glob\(\s*[\"']\*\*/[^\"'\n]*\.py[\"']"
     rf"|\bos\.walk\(\s*{_ROOT}|\b_pkg_py_files\("  # log_cache_support's package walk
 )
 
 #: scanners that stay out of the always set, each with its reason
 EXEMPT = {
     "tests/test_remedy_texts.py": "two tests of about 2 minutes each: too dear to run on every item",
-    "tests/test_ask_engine.py": "one scan inside a large behavioural file; its scan is a ratchet on ask sites only",
+    "tests/test_testscope_reads.py": "indexes tests/ to check the reads selector on past incidents; over a minute",
 }
 
 
@@ -68,7 +73,8 @@ def _scanners() -> list[str]:
 
 
 def test_every_test_that_scans_the_package_source_always_runs():
-    ran = set(ci_scope.always_tests(Config(), ROOT))
+    # a tree guard runs in every selected ci too, in a stage of its own
+    ran = set(ci_scope.always_tests(Config(), ROOT)) | set(tree_guards.files(Config(), ROOT))
     missing = [t for t in _scanners() if t not in ran and t not in EXEMPT]
     assert not missing, (
         f"these tests read the whole package source, so no import closure reaches them: add "
