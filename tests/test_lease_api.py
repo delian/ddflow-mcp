@@ -48,6 +48,9 @@ def test_grace_extends_a_lapsed_lease_but_never_a_recorded_expiry():
     recorded.ttl_s = 0  # what the fold does on `lease.expired`
     assert not recorded.expired(1050.0, GRACE), "the clock still calls it inside its grace"
     assert not recorded.live(1050.0, GRACE), "a recorded expiry ends the lease at once"
+    assert not lapsed.expiry_owed(1150.0, GRACE)  # nothing is owed inside the grace
+    assert lapsed.expiry_owed(1300.0, GRACE)
+    assert not recorded.expiry_owed(1300.0, GRACE)  # already on record
 
 
 @pytest.mark.parametrize(("name", "kw", "now", "clock_expired", "live0"), TABLE)
