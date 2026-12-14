@@ -15,6 +15,7 @@ from ...infra import worktree as W
 from ...services import gates as G
 from ...services import reprobundle as RB
 from ...services.gates.baseline_red_match import _same_failure
+from ...services.testrunner.pytest_runner import _TESTS_FAILED
 from .bug_lint import _is_node_id
 from .regression import _half_node_id_why
 
@@ -50,12 +51,13 @@ def _reported_sha(repo: Path, bug: Any) -> str:
     return str((bundle.get("tree") or {}).get("tree_sha") or "")
 
 
-def _assertion_at(repo: Path, cfg, sha: str, test: str) -> str:
-    """The pytest assertion text of ``test`` failing on ``sha`` ("" if it did not leave one)."""
+def _assertion_at(repo: Path, cfg, sha: str, test: str) -> tuple[bool, str]:
+    """Whether pytest ran ``test`` red on ``sha``, and its retained assertion text."""
     status, ev = G.verify_regression_test(repo, cfg, tree=repo, base=sha, after=sha, tests=[test])
-    if status != G.REGRESSION_FAILS_ON_FIX:
-        return ""
-    return "\n".join(line for line in ev.get("fix_output_tail", []) if str(line).startswith("E "))
+    if status != G.REGRESSION_FAILS_ON_FIX or ev.get("fix_exit") != _TESTS_FAILED:
+        return False, ""
+    text = "\n".join(line for line in ev.get("fix_output_tail", []) if str(line).startswith("E "))
+    return True, text
 
 
 def _failure_attribution_why(
@@ -71,16 +73,17 @@ def _failure_attribution_why(
         return ""
     after, before = landing
     for test in tests:
-        reported = _assertion_at(repo, cfg, reported_sha, test)
-        if not reported:
+        reported_failed, reported = _assertion_at(repo, cfg, reported_sha, test)
+        if not reported_failed:
             continue
-        candidate = _assertion_at(repo, cfg, before, test)
-        if candidate and _same_failure(candidate, reported):
+        candidate_failed, candidate = _assertion_at(repo, cfg, before, test)
+        if reported and candidate_failed and candidate and _same_failure(candidate, reported):
             continue
         return (
             f"--landed: {after[:12]} addresses a different failure for {test} than the one "
-            f"reported at {reported_sha[:12]}; its first parent does not show the same "
-            "assertion. Name the commit that repaired the reported failure, or use "
+            f"reported at {reported_sha[:12]}, or its first parent leaves no comparable "
+            "assertion. Missing text (for example --tb=no) does not make this a new test. "
+            "Name the commit that repaired the reported failure, or use "
             "--skip-regression-verify --verify-reason '<why this attribution was reviewed>'."
         )
     return ""

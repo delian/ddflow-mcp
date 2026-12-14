@@ -56,10 +56,13 @@ def _set_expectation(repo: Path, kind: str, value: str) -> None:
     target.write_text(value)
 
 
-def _history(repo: Path, *, re_record: bool, kind: str = "sidecar") -> str:
+def _history(repo: Path, *, re_record: bool, kind: str = "sidecar", traceback: bool = True) -> str:
     """Build a real repair, then optionally make the same pin stale and re-record it."""
     _cli(repo, "init")
-    _cli(repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest -q")
+    options = "-q" if traceback else "-q --tb=no"
+    _cli(
+        repo, "config", "--set", "gate.unit_tests.command", f"{sys.executable} -m pytest {options}"
+    )
     tests = repo / "tests"
     tests.mkdir()
     (tests / "test_setup_pin.py").write_text(_pin_source(kind))
@@ -89,6 +92,17 @@ def test_a_test_helper_repair_is_an_eligible_landing(repo):
 
     assert out.exit == OK, out.reason
     assert out.data["regression_verified"] == "verified", out.data
+
+
+def test_suppressed_assertion_text_does_not_disable_attribution(repo):
+    """A current --tb=no preference cannot turn a captured old failure into a new test."""
+    re_record = _history(repo, re_record=True, traceback=False)
+
+    out = api.bug_fixed(repo, "B1", regression_test=TEST, landed=re_record)
+
+    assert out.exit == REFUSED, out
+    assert "different failure" in out.reason, out.reason
+    assert not [e for e in EventLog(repo).read_all() if e.kind == "bug.fixed"]
 
 
 @pytest.mark.parametrize("kind", ["sidecar", "outside-tests", "literal"])
