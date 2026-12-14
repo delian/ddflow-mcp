@@ -349,3 +349,14 @@ def test_a_full_record_takes_a_new_lane_only_with_a_due_heartbeat(project, monke
     _write(project, 1)
     _write(project, 2, agent="lane-b")
     assert [c.lanes for c in _registry(project).values()] == [("lane-a",)]
+
+
+def test_a_retire_that_cannot_rewrite_the_throttle_file_still_succeeds(project):
+    _write(project, 1)
+    [mine] = _registry(project)
+    path = project / CA.SIDECAR
+    path.unlink()
+    path.mkdir()
+    code, out, err = run_cli(project, "lanes", "retire", agent="lane-a")
+    assert code == 0, out + err
+    assert _registry(project)[mine].state == "ended"

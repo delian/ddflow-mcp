@@ -146,7 +146,8 @@ def _forget(log: Any, cid: str) -> None:
     """Drop a retired controller from the throttle, so its next writing call registers again."""
     path = log.root / SIDECAR
     seen = _sidecar(path)
-    _save(path, {k: v for k, v in seen.items() if not k.startswith(f"{cid} ")})
+    with contextlib.suppress(OSError):  # a cache: the recorded retire or hand-off stands
+        _save(path, {k: v for k, v in seen.items() if not k.startswith(f"{cid} ")})
 
 
 @contextlib.contextmanager
