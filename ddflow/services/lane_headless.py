@@ -27,6 +27,7 @@ from .approvals._harness_scan import OPERATOR_HOME_ENV, operator_home
 from .ci.suite_scope import NO_EXPAND, systemd_available
 from .engines import limit_detect, render_argv, stream_map
 from .engines.safety import DEFAULT, EngineError
+from .hoststate import HOST_STATE_ENV, state_home
 from .lane_driver import (
     Lane,
     LaneEvent,
@@ -270,6 +271,10 @@ def _prepare(spec: LaunchSpec, private: list[Path]):
     # the lane's HOME is private, so the operator's is named apart: what a `~` transcript root means
     if operator := operator_home():
         env[OPERATOR_HOME_ENV] = operator
+    try:  # host-wide locks stay the host's (`hoststate`)
+        env[HOST_STATE_ENV] = str(state_home())
+    except RuntimeError as e:  # a lane would lock under its private HOME, seen by nobody
+        return failed(f"cannot start a lane: {e}")
     env["HOME"] = str(home)  # last: nothing in the spec may point the lane back at the real home
     if spec.home_env:
         env[spec.home_env] = str(home)

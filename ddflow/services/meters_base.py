@@ -18,11 +18,11 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from ..adapters import env as ENV
 from ..adapters import toml as TOML
 from ..config import Config
 from ..core import clock
 from ..infra import paths
+from .hoststate import state_home
 from .quota import PERCENT_LIMIT, WINDOWS
 
 OK = "ok"
@@ -143,9 +143,8 @@ def sources() -> dict[str, Any]:
 
 
 def state_dir() -> Path:
-    """The user's state directory for ddflow: `$XDG_STATE_HOME/ddflow`, else the default."""
-    base = ENV.DEFAULT.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(base) / "ddflow"
+    """The user's state directory for ddflow (`hoststate`): one per host, in a lane too."""
+    return state_home() / "ddflow"
 
 
 def _windows(names: Sequence[str], now: float) -> dict[str, float]:
