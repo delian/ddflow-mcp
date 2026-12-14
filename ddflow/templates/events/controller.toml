@@ -1,0 +1,31 @@
+# Event kinds owned by the controller registry: the control sessions of one clone. The subject
+# of each is the controller id.
+
+[[kind]]
+name = "controller.started"
+doc = "A control session registered, or came back after it had ended."
+fields = { "boot_id" = ["str"], "clone" = ["str"], "harness" = ["str"], "host" = ["str"], "lane" = ["str"], "pid" = ["int"], "pidns" = ["str"], "ref" = ["str"], "role" = ["str"], "source" = ["str"], "start" = ["str"], "via" = ["str"] }
+lookup = { "boot_id" = "the kernel's boot id", "clone" = "the clone's identity suffix", "harness" = "a harness id", "host" = "a host name, compared", "lane" = "a lane (agent) id", "pidns" = "a pid namespace id", "ref" = "a session id, declared name or connection id", "role" = "a word of the closed role vocabulary", "source" = "a word of the closed source vocabulary", "start" = "a process start time", "via" = "the calling component's name" }
+exempt = "a machine record of who is running: ids and process facts, no authored text"
+
+[[kind]]
+name = "controller.heartbeat"
+doc = "A registered control session gave a sign of life (throttled; at once from a new process or lane)."
+fields = { "boot_id" = ["str"], "harness" = ["str"], "host" = ["str"], "lane" = ["str"], "pid" = ["int"], "pidns" = ["str"], "start" = ["str"], "via" = ["str"] }
+lookup = { "boot_id" = "the kernel's boot id", "harness" = "a harness id", "host" = "a host name, compared", "lane" = "a lane (agent) id", "pidns" = "a pid namespace id", "start" = "a process start time", "via" = "the calling component's name" }
+exempt = "a machine record of a sign of life: ids and process facts, no authored text"
+
+[[kind]]
+name = "controller.ended"
+doc = "A control session said it is over. A later call of the same session registers it again."
+fields = { "reason" = ["str"] }
+text = ["reason"]
+exempt = "why one control session ended: tied to that session's own id, never a second copy of a record"
+
+[[kind]]
+name = "controller.handed_off"
+doc = "A control session handed its role to another running one (rotation); it is not revived."
+fields = { "reason" = ["str"], "to" = ["str"] }
+text = ["reason"]
+lookup = { "to" = "a controller id" }
+exempt = "one handover between two control sessions: tied to their ids, never a second copy of a record"
