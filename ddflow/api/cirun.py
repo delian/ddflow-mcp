@@ -159,9 +159,10 @@ def _standing_head(repo: Path, called_from: Path) -> str | None:
     try:
         if W.repo_root(called_from).resolve() != W.repo_root(repo).resolve():
             return None
-    except GitError:  # a `.git` above it that git cannot open is a tree, its HEAD unknown
+    except GitError:  # git cannot open it: a registered tree of ``repo`` still has no known HEAD
         here = called_from.resolve()
-        return "" if any((d / ".git").exists() for d in (here, *here.parents)) else None
+        trees = (Path(t["worktree"]).resolve() for t in W.list_worktrees(repo) if "worktree" in t)
+        return "" if any(here.is_relative_to(t) for t in trees) else None
     return W.rev(called_from, "HEAD") or ""
 
 
