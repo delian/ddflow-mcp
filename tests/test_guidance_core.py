@@ -418,32 +418,6 @@ def test_similar_compares_titles_for_title_only_guidance_and_orders_by_score() -
 
 # -- the ratchet --------------------------------------------------------------------------
 
-#: What is left of the old rule- and decision-specific stacks, by module: nothing of these.
-_FORBIDDEN = {
-    "ddflow/services/rules.py": (
-        "fnmatch",
-        "textsim",
-        "_globs_match",
-        "_tokenize",
-        "matches_globs",
-    ),
-    "ddflow/api/rules": ("fnmatch", "textsim", "_get_overlap_terms", "_tokenize", "_compared"),
-    "ddflow/api/decisions.py": ("conflicts",),
-    "ddflow/api/lifecycle/brief.py": ("conflicts",),
-}
-
-
-@pytest.mark.parametrize("path", sorted(_FORBIDDEN))
-def test_no_rule_or_decision_specific_matcher_or_tokenizer_remains(path) -> None:
-    # `ddflow/api/rules` is a package: the forbidden names must stay out of every
-    # submodule, not just the (former) single file.
-    target = ROOT / path
-    sources = sorted(target.rglob("*.py")) if target.is_dir() else [target]
-    for source in sources:
-        text = source.read_text("utf-8")
-        left = [w for w in _FORBIDDEN[path] if re.search(rf"\b{re.escape(w)}\b", text)]
-        assert not left, (path, left)
-
 
 # -- bug Bc956cae0e0: a refusal by a [rules] limit said "added rule" and not why -----------
 

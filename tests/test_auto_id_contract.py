@@ -19,6 +19,8 @@ from ddflow.core.ids import auto_id
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 
+ALWAYS = True  # scans the source as text: no import closure reaches it (Bc2e84ec92f)
+
 ROOT = Path(__file__).resolve().parent.parent
 TEXT = "claim refuses a worktree that already exists on disk instead of adopting it"
 
