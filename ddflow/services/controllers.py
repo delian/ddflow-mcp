@@ -143,7 +143,9 @@ def _process(d: dict[str, Any], c: Controller) -> dict[str, Any]:
     pid = d.get("pid")
     pid = pid if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 else 0
     elsewhere = _moved(c, boot, host)
-    other = elsewhere or _other_process(c, pidns, pid)
+    start = _str(d, "start")
+    unpaired = bool(not pid and c.pid and start and start != c.start)  # a start of no known pid
+    other = elsewhere or unpaired or _other_process(c, pidns, pid)
     return {
         "boot_id": boot or ("" if elsewhere else c.boot_id),
         "pidns": pidns or ("" if elsewhere else c.pidns),

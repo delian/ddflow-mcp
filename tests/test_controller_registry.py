@@ -279,6 +279,17 @@ def test_the_same_boot_under_another_host_name_is_not_another_machine(log, clock
     assert (got.host, got.pid, got.start, got.pidns) == ("box-2", 500, "200", "pid:[2]")
 
 
+@pytest.mark.parametrize("recorded", ["100", ""])
+def test_a_new_start_time_without_a_pid_never_pairs_with_the_old_pid(log, clock, recorded):
+    CT.beat(log, _discovered(start=recorded), every_s=600, via="hook", clock=clock)
+    unpaired = _discovered(pid=0, start="200")
+    got = CT.beat(log, unpaired, every_s=600, via="hook", clock=clock)
+    assert (got.pid, got.start) == (0, "200")
+    before = len(log.read_all())
+    CT.beat(log, unpaired, every_s=600, via="hook", clock=clock)
+    assert len(log.read_all()) == before  # and saying it again is not news
+
+
 def test_a_pid_and_its_start_time_stay_a_pair(log, clock):
     CT.beat(log, _declared(), every_s=600, via="hook", clock=clock)
     clock.advance(601)
