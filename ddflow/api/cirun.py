@@ -49,13 +49,15 @@ def _item_here(st, ref: str, called_from: Path | None, repo: Path) -> str:
         return ref
     if called_from is None:
         return ""
-    here = W.current(called_from)
-    if here is None:
+    # not `W.current`: an item's tree is still its own when detached
+    top = W.git(called_from, "rev-parse", "--show-toplevel")
+    here = Path(top.out).resolve() if top.ok else None
+    if here is None or here == repo.resolve():
         return ""
     # Only a run of THIS tree's own commit is a run for its item (the CLI passes HEAD's sha).
-    if ref not in ("", "HEAD") and W.rev(repo, ref) != W.rev(here.path, "HEAD"):
+    if ref not in ("", "HEAD") and W.rev(repo, ref) != W.rev(here, "HEAD"):
         return ""
-    stored = W.store_path(repo, here.path)
+    stored = W.store_path(repo, here)
     for it in st.items.values():
         if not it.removed and it.lease is not None and (it.worktree or "") == stored:
             return it.id

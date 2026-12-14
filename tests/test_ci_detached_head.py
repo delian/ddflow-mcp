@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from helpers import commit as _commit
 from helpers import git as _git
-from test_ci_tested_head import _ddflow, _setup
+from test_ci_tested_head import _ddflow, _gate, _setup
 
 from ddflow.api import cirun as A
 
@@ -67,3 +67,21 @@ def test_a_tree_git_cannot_open_is_not_answered_from_the_primary(repo, monkeypat
     out = A.ci_tool(repo, action="run", ref="HEAD", agent="a", called_from=tree / "sub")
     assert out.exit == 2, (out.exit, out.reason, out.data)
     assert out.data["status"] == "unavailable", out.data
+
+
+@pytest.mark.parametrize("args", [("--ref", "HEAD"), ()])
+@pytest.mark.parametrize(("at", "outcome"), [("HEAD", "passed"), ("HEAD~1", "unavailable")])
+def test_an_items_own_detached_tree_keeps_its_head_and_is_held_to_the_branch(
+    repo, monkeypatch, args, at, outcome
+):
+    _setup(repo, monkeypatch)
+    assert _ddflow(repo, "second", "claim", "T1").returncode == 0
+    tree = Path(json.loads(_ddflow(repo, "second", "show", "T1").stdout)["worktree"])
+    tree = tree if tree.is_absolute() else repo / tree
+    _commit(tree, {"w.txt": "w\n"}, "T1 work")
+    _git(tree, "checkout", "-q", "--detach", at)
+    head = _git(tree, "rev-parse", "HEAD").strip()
+    proc = _ddflow(tree, "second", "ci", "run", *args)
+    body = json.loads(proc.stdout)
+    assert body["sha"] == head, body
+    assert _gate(repo).get("outcome") == outcome, (_gate(repo), body)
