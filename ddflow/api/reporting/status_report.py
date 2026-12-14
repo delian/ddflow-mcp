@@ -196,13 +196,14 @@ def main(argv: list[str] | None = None) -> int:
     return O.FAIL if out.exit == O.FAIL else 0
 
 
-def _take_look(repo: Path, cfg: Config, now: float) -> bool:
+def _take_look(repo: Path, cfg: Config) -> bool:
     """Is it this automatic call's turn to see what is due? Looking costs the operator queue,
     so it happens at most once per `[scheduler].tick_min_interval_s` among all callers, decided
     on the state read under the lock. Also starts the hour of a project that has none."""
     with SS.locked(repo) as held:
         if not held:
             return False
+        now = CLOCK.wall()  # under the lock: a wait for it must not leave a stale time
         state = SS.load(repo)
         base = SS.base_time(state)
         if base is None:
@@ -210,7 +211,7 @@ def _take_look(repo: Path, cfg: Config, now: float) -> bool:
         looked = state.get("looked_at")
         gap = cfg.scheduler.tick_min_interval_s
         early = base is None or now - base < cfg.status_report.interval_s
-        # abs: the caller that got in first may have read its clock after this one did
+        # abs: a clock stepped back must not stop the looking for good
         due_look = not (isinstance(looked, int | float) and abs(now - looked) < gap) and (
             cfg.status_report.urgent or not early  # before the interval only a new wait can be due
         )
@@ -228,9 +229,9 @@ def lazy(repo: Path, cfg: Config, st: State, log: EventLog) -> None:
     try:
         if not cfg.status_report.enabled or is_measuring():
             return
-        now = CLOCK.wall()
-        if not _take_look(repo, cfg, now):
+        if not _take_look(repo, cfg):
             return
+        now = CLOCK.wall()
         seen = _look(repo, cfg, st, now)
         if not seen.due.due:
             return

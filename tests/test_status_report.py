@@ -398,3 +398,31 @@ def test_an_idle_project_past_its_interval_is_not_looked_at_on_every_call(repo, 
     for _ in range(3):
         ST.lazy(repo, via="brief", agent="lead")
     assert len(looked) == 1
+
+
+def test_a_caller_delayed_before_the_lock_does_not_look_again(repo, monkeypatch):
+    _seed(repo)
+    SR.periodic_report(repo, deliver=True)
+    looked = []
+    monkeypatch.setattr(SS, "waiting_ids", lambda *a: looked.append(1) or [])
+    start = CLOCK.wall()
+    ticks = [start]
+
+    class Slow:
+        def wall(self):
+            return ticks[0]
+
+    monkeypatch.setattr(SR, "CLOCK", Slow())
+    real = SS.locked
+
+    @contextlib.contextmanager
+    def after_another(path):
+        # this caller was held up for over one interval while another one looked
+        ticks[0] = start + Config.load(path).scheduler.tick_min_interval_s + 5
+        SS.save(path, {**SS.load(path), "looked_at": ticks[0]})
+        with real(path) as held:
+            yield held
+
+    monkeypatch.setattr(SS, "locked", after_another)
+    ST.lazy(repo, via="brief", agent="lead")
+    assert looked == []
