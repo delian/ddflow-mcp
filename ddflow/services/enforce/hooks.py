@@ -10,12 +10,18 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...adapters.env import DEFAULT as ENV
 from ...core import clock
 from ...infra import git as G
 from ...infra import proc as P
 from ...infra.fsio import Managed, NewerContent, RegionError, replace_text
-from ...infra.paths import LAUNCH_ROOT_ENV, launch_parent, launch_python, redirected_from
+from ...infra.paths import (
+    LAUNCH_ROOT_ENV,
+    SAFE_PATH,
+    launch_parent,
+    launch_python,
+    redirected_from,
+    script_pythonpath,
+)
 from ..backups import make_backup
 from ..install_info import running_from_source
 from .precommit import (
@@ -74,22 +80,6 @@ def _invocation() -> str:
     so the commit was blocked for entirely the wrong reason.
     """
     return command_line("hooks check-commit", exec_=True, extra='"$@"')
-
-
-#: What keeps `-m` off the working directory where no `-P` can be passed: a console script, or
-#: a hand-written wrapper that ends in `python -m ddflow`.
-SAFE_PATH = "PYTHONSAFEPATH"
-
-
-def script_pythonpath(script: str) -> str:
-    """The only PYTHONPATH an installed console script is run with: nothing inherited. "" when
-    the script finds its package by itself; the package's directory when it does not (`pip
-    install --target`). Asked by running it, at install time: a directory's name does not say
-    whether the script's interpreter looks in it. Only a script that RAN and failed gets the
-    directory; one that could not be run says nothing either way."""
-    env = {**ENV.snapshot(), "PYTHONPATH": "", SAFE_PATH: "1"}
-    done = P.capture([script, "--version"], env=env, timeout=P.TIMEOUTS["probe"])
-    return str(launch_parent()) if done.ran and done.returncode != 0 else ""
 
 
 def command_line(
