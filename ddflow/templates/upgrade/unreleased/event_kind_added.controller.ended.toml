@@ -1,0 +1,5 @@
+[[change]]
+kind = "event_kind_added"
+key = "controller.ended"
+why = "Records a control session saying it is over."
+impact = "additive"
