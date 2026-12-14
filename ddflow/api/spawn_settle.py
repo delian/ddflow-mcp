@@ -1,7 +1,9 @@
-"""``spawn stop`` on a lane whose supervisor AND agent are both gone: settle its end (B9026090c5d)."""
+"""``spawn stop`` on a lane whose processes are gone: settle its end. Either its supervisor AND
+agent died (B9026090c5d), or no supervisor was ever recorded: the start crashed (Bd32f14f505)."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -11,6 +13,7 @@ from ..services import jobs as J
 from ..services.lanes import ended as EN
 from ..services.lanes import registry as REG
 from ._base import _load
+from .lifecycle.heartbeat import release
 
 
 def agent_alive(e: REG.Entry | None) -> bool:
@@ -23,20 +26,48 @@ def agent_dead(e: REG.Entry) -> bool:
     return bool(e.lane_pid) and not J.alive(e.lane_pid)
 
 
-def _changed(now: REG.Entry, judged: REG.Entry) -> bool:
+def never_ran(e: REG.Entry) -> bool:
+    """No supervisor was ever recorded, so no agent was started."""
+    return e.state == REG.STARTING and not e.supervisor_pid and not e.lane_pid
+
+
+def launcher_alive(repo: Path, e: REG.Entry | None, agent: str) -> bool:
+    """The job that was to run a never-recorded supervisor still runs (it may register late)."""
+    if e is None or not never_ran(e) or not e.log:
+        return False
+    _log, _cfg, st = _load(repo, agent)
+    return any(
+        j.log == e.log and _at(j.started_at) >= e.started_at and J.status(j).state == "running"
+        for j in st.jobs.values()  # an earlier run's job shares the log: it is not this run's
+    )
+
+
+def _at(ts: str) -> float:
+    """The epoch seconds of an event's timestamp (0 when it has none)."""
+    return datetime.fromisoformat(ts).timestamp() if ts else 0.0
+
+
+def _changed(repo: Path, now: REG.Entry, judged: REG.Entry, agent: str) -> bool:
     """The lane is not the dead run that was judged: another identity, or something alive."""
     key = lambda x: (x.supervisor_pid, x.supervisor_start, x.lane_pid, x.started_at)  # noqa: E731
-    return key(now) != key(judged) or REG.supervisor_alive(now) or not agent_dead(now)
+    if key(now) != key(judged) or REG.supervisor_alive(now):
+        return True
+    return launcher_alive(repo, now, agent) if never_ran(judged) else not agent_dead(now)
 
 
-def settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
-    """Settle a lane whose supervisor AND agent are both gone (B9026090c5d): write its one
-    ``lane.ended`` from the stream the supervisor kept (its session, usage and whether the agent
-    settled; the exit code died with the supervisor, so the class is read as unchecked), record the
-    session for a resume and mark the registry entry ended. Nothing is signalled."""
-    lane = e.lane
-    log, cfg, _st = _load(repo, agent)
-    rows, whole = REG.read_events_checked(repo, lane)
+def _ended_since(events: list, lane: str, since: float) -> bool:
+    """This run already has its end record (never a second end for one run)."""
+    got = EN.ended_by_lane(events).get(lane)
+    return got is not None and _at(got[0]) >= since
+
+
+def _run_status(repo: Path, e: REG.Entry) -> tuple[NS, list, str]:
+    """(the run's end status, its canonical events, the sentence why), from what was kept."""
+    if never_ran(e):
+        why = "settled by spawn stop: no supervisor was ever recorded, so no agent ran"
+        status = NS(state="failed", exit_code=None, session=e.session, events=0, detail=why)
+        return status, [], why
+    rows, whole = REG.read_events_checked(repo, e.lane, e.events_offset)
     events = [
         NS(event=str(r.get("event", "")), fields=r.get("fields") or {}, seq=r.get("seq", 0))
         for r in rows
@@ -53,6 +84,19 @@ def settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
         + ("" if whole else "; the stream file was only partly readable")
     )
     status = NS(state="exited", exit_code=None, session=session, events=len(events), detail=why)
+    return status, events, why
+
+
+def settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
+    """Settle a lane whose processes are gone: write its run's one ``lane.ended`` (from the stream
+    the supervisor kept: session, usage, whether the agent settled; the exit code died with the
+    supervisor, so the class is read as unchecked; a run that never started is `launch_failed`),
+    record the session for a resume and mark the registry entry ended or failed. A resume that
+    never started is not counted. Nothing is signalled."""
+    lane = e.lane
+    never = never_ran(e)
+    log, cfg, _st = _load(repo, agent)
+    status, events, why = _run_status(repo, e)
     data = None
     try:
         # one settler at a time: the check and the append are one step under the lane's own lock
@@ -61,29 +105,36 @@ def settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
             if now is None or now.state not in REG.LIVE_STATES:
                 why = f"ended: lane {lane} was settled by another stop"
                 return O.refused("spawn.stop", why, lane={}, text=why)
-            if _changed(now, e):
+            if _changed(repo, now, e, agent):
                 why = (
                     f"changed: lane {lane} is running again (a resume started a new run since "
                     f"this stop judged it) -- next: ddflow spawn status {lane}"
                 )
                 return O.refused("spawn.stop", why, lane={}, text=why)
-            if lane not in EN.ended_by_lane(log.read_all()):  # never a second end for one lane
+            if not _ended_since(log.read_all(), lane, e.started_at):
                 data = EN.record(
                     log.append, cfg, lane=lane, item=e.item, status=status, harness=e.harness,
                     route=e.route, usage=EN.usage_of(events, cfg.lanes.end_model_patterns),
-                    detail=why,
+                    signals=("launch_failed",) if never else (), detail=why,
                 )  # fmt: skip
             REG.clear_stop(repo, lane)
             REG.update(
-                repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(), session=session, detail=why
-            )
+                repo, lane, state=REG.FAILED if never else REG.ENDED, ended_at=CLOCK.wall(),
+                session=status.session, detail=why,
+                resumes=max(0, e.resumes - 1) if never else e.resumes,
+            )  # fmt: skip
     except (TimeoutError, REG.LockTimeout) as exc:  # busy through every retry: nothing half-done
         msg = (
             f"lane {lane} stays unsettled: the end could not be written ({exc}) "
             f"-- next: ddflow spawn stop {lane}"
         )
         return O.failed("spawn.stop", msg)
-    text = f"settled lane {lane}: {why}\n  next: ddflow spawn resume {lane}"
+    text = f"settled lane {lane}: {why}"
+    if never and e.item:  # as a failed start does: the item is free again (a resume re-claims)
+        release(repo, e.item, note=f"spawn {lane} did not start", agent=e.holder or lane)
+    text += f"\n  next: ddflow spawn resume {lane}"
+    if never and not status.session:
+        text = f"settled lane {lane}: {why}\n  next: ddflow spawn --run --template {e.template} --item {e.item}"
     return O.ok(
         "spawn.stop", text=text,
         lane={"id": lane, "settled": True, "class": (data or {}).get("class", "")},
