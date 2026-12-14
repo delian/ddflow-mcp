@@ -81,7 +81,8 @@ interval_s = 1800
 | `retry_s` | `600` | wait before starting another detached pass for the same due report |
 
 `[delta].rows` and `[delta].data_rows` bound each section here too. The checklist is never cut
-except by `brief_chars` and the wake payload limit.
+except by `brief_chars` and the wake payload limit. A report cut in the brief ends with the
+`ddflow delta --since` command that shows the same time again.
 
 ## Ports and adapters
 

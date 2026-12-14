@@ -197,20 +197,24 @@ def main(argv: list[str] | None = None) -> int:
     repo, agent = args
     out = periodic_report(Path(repo), if_due=True, agent=agent, deliver=True)
     sys.stdout.write(f"{out.exit} {out.data.get('delivered', out.reason)}\n")
-    return O.FAIL if out.exit == O.FAIL else 0
+    # "not due" and "another is at it" are quiet; a report nobody could read is not a success
+    unread = out.exit == O.NOTHING and "sections" in out.data
+    return out.exit if out.exit == O.FAIL or unread else 0
 
 
-def _take_look(repo: Path, cfg: Config) -> bool:
+def _take_look(repo: Path, cfg: Config, st: State) -> bool:
     """Is it this automatic call's turn to see what is due? Looking costs the operator queue,
     so it happens at most once per `[scheduler].tick_min_interval_s` among all callers, decided
-    on the state read under the lock. Also starts the hour of a project that has none."""
+    on the state read under the lock. Also starts the hour of a project that has none, at the
+    first call that sees work."""
     with SS.locked(repo) as held:
         if not held:
             return False
         now = CLOCK.wall()  # under the lock: a wait for it must not leave a stale time
         state = SS.load(repo)
         base = SS.base_time(state)
-        if base is None:
+        arm = base is None and (cfg.status_report.while_idle or SS.working(st, cfg, now))
+        if arm:
             state = {**state, "armed_at": now}
         looked = state.get("looked_at")
         gap = cfg.scheduler.tick_min_interval_s
@@ -221,7 +225,7 @@ def _take_look(repo: Path, cfg: Config) -> bool:
         )
         if due_look:
             state = {**state, "looked_at": now}
-        if due_look or base is None:
+        if due_look or arm:
             SS.save(repo, state)
     return due_look
 
@@ -233,7 +237,7 @@ def lazy(repo: Path, cfg: Config, st: State, log: EventLog) -> None:
     try:
         if not cfg.status_report.enabled or is_measuring():
             return
-        if not _take_look(repo, cfg):
+        if not _take_look(repo, cfg, st):
             return
         now = CLOCK.wall()
         seen = _look(repo, cfg, st, now)

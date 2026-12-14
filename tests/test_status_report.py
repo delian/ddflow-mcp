@@ -317,7 +317,7 @@ def test_the_report_in_a_brief_is_cut_to_its_room(repo):
     run_cli(repo, "schedule", "tick")
     block = SS.brief_block(repo, Config.load(repo), "lead")
     assert block.startswith("# status report") and len(block) < 260
-    assert "(cut: ddflow status-report)" in block
+    assert "(cut; all of it: ddflow delta --since " in block
 
 
 def test_a_failed_detached_pass_exits_with_its_failure(repo, monkeypatch):
@@ -335,6 +335,47 @@ def test_a_wait_without_a_sink_is_built_at_once_for_the_brief(repo, monkeypatch)
     monkeypatch.setattr(SR, "spawn", lambda repo, agent: started.append(agent) or True)
     ST.lazy(repo, via="brief", agent="lead")
     assert len(started) == 1
+
+
+def test_an_unreadable_detached_pass_does_not_exit_zero(repo):
+    _seed(repo)
+    _set(repo, "status_report.sections", '["nope"]')
+    _backdate(repo, 2 * HOUR)
+    assert SR.main([str(repo), "lead"]) == O.NOTHING
+    _set(repo, "status_report.sections", "[]")
+    assert SR.main([str(repo), "lead"]) == 0
+    assert SR.main([str(repo), "lead"]) == 0  # not due now: an ordinary quiet pass
+
+
+def test_an_idle_project_does_not_start_the_hour_by_being_called(repo, monkeypatch):
+    _seed(repo, claim=False)
+    started = []
+    monkeypatch.setattr(SR, "spawn", lambda repo, agent: started.append(agent) or True)
+    ST.lazy(repo, via="brief", agent="lead")
+    assert "armed_at" not in SS.load(repo)
+    start = CLOCK.wall()
+
+    class Later:
+        def wall(self):
+            return start + 2 * HOUR
+
+    monkeypatch.setattr(SR, "CLOCK", Later())
+    monkeypatch.setattr(SS, "working", lambda *a: True)  # work starts two hours later
+    ST.lazy(repo, via="brief", agent="lead")
+    assert started == [] and SS.load(repo)["armed_at"] == start + 2 * HOUR
+
+
+def test_the_cut_names_a_command_that_shows_what_was_cut(repo):
+    _seed(repo)
+    _set(repo, "status_report.brief_chars", "200")
+    _backdate(repo, 2 * HOUR)
+    run_cli(repo, "schedule", "tick")
+    since = clock.iso_at(SS.load(repo)["unread"]["since"], timespec="seconds")
+    block = SS.brief_block(repo, Config.load(repo), "lead")
+    command = block.strip().splitlines()[-1].split("all of it: ")[1].rstrip(")")
+    assert command == f"ddflow delta --since {since}"
+    code, out, err = run_cli(repo, *command.split()[1:])
+    assert code == 0 and since in out and "Progress:" in out, (out, err)
 
 
 def test_a_sent_report_does_not_hold_back_the_next_urgent_one(repo):
@@ -367,7 +408,7 @@ def test_an_unread_report_is_merged_into_the_next(repo):
     SS.save(repo, state)
     second = SR.periodic_report(repo, if_due=True, deliver=True)
     assert second.data["since"] == first.data["since"]
-    assert "# status report" in SS.take_unread(repo, "lead")
+    assert "# status report" in SS.take_unread(repo, "lead")["text"]
     state = SS.load(repo)
     state["last_at"] -= 2 * HOUR
     SS.save(repo, state)

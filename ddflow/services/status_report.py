@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import Config
+from ..core import clock
 from ..core.measuring import is_measuring
 from ..core.model import State
 from ..infra import fsio
@@ -32,8 +33,8 @@ LOCK = "status-report.lock"
 #: How many ids of waits that are over are kept, so one that leaves and returns is not news.
 #: The ids still waiting are all kept, however many.
 REMEMBERED = 500
-#: What ends a report the brief had to cut.
-CUT = "\n(cut: ddflow status-report)\n"
+#: What ends a report the brief had to cut: a command that shows the same time again.
+CUT = "\n(cut; all of it: {})\n"
 
 
 @dataclass(frozen=True)
@@ -122,21 +123,28 @@ def unread_since(state: dict[str, Any]) -> float | None:
     return _number(unread.get("since"))
 
 
-def take_unread(repo: Path, agent: str) -> str:
-    """The undelivered report, once per agent; "" when there is none for this one."""
+def take_unread(repo: Path, agent: str) -> dict[str, Any]:
+    """The undelivered report, once per agent; {} when there is none for this one."""
     unread = load(repo).get("unread")
     if not isinstance(unread, dict) or agent in (unread.get("seen") or ()):
-        return ""
+        return {}
     with locked(repo) as held:
         if not held:
-            return ""  # a report is being written: the next brief shows it
+            return {}  # a report is being written: the next brief shows it
         state = load(repo)
         unread = state.get("unread")
         if not isinstance(unread, dict) or agent in (unread.get("seen") or ()):
-            return ""
+            return {}
         unread["seen"] = [*(unread.get("seen") or ()), agent]
         save(repo, state)
-    return str(unread.get("text") or "")
+    return unread
+
+
+def _again(since: float | None) -> str:
+    """The command that shows what a cut report said: the log keeps it, the state may not."""
+    if since is None:
+        return "ddflow status-report"
+    return f"ddflow delta --since {clock.iso_at(since, timespec='seconds')}"
 
 
 def brief_block(
@@ -148,14 +156,16 @@ def brief_block(
     if dry_run or is_measuring() or not (knobs.enabled and knobs.in_brief):
         return ""
     try:
-        text = take_unread(repo, agent)
+        unread = take_unread(repo, agent)
     except OSError:
         return ""  # a brief never fails on its extras
+    text = str(unread.get("text") or "")
     limit = min((n for n in (knobs.brief_chars, room) if n > 0), default=0)
     if not text:
         return ""
     text += "\n"
     if limit and len(text) > limit:
-        head = text[: max(limit - len(CUT), 0)].rsplit("\n", 1)[0]
-        text = head + CUT if head else text[:limit]
+        cut = CUT.format(_again(_number(unread.get("since"))))
+        head = text[: max(limit - len(cut), 0)].rsplit("\n", 1)[0]
+        text = head + cut if head else text[:limit]
     return text
