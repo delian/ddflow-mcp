@@ -310,20 +310,29 @@ def _overtaken(repo: Path, item: str, lane: str, holder: str) -> O.Outcome:
     """The lane's entry is no longer the one this call admitted (a `spawn stop` settled it while
     the claim ran): start nothing, and free the claim unless another run of the lane is live."""
     why = f"lane {lane} changed while its claim ran; nothing was started"
-    now = REG.read(repo, lane)
-    if now is None or now.state not in REG.LIVE_STATES:
-        if kept := SET.free(repo, item, holder, lane, holder):
-            why += f"; {kept}"
+    try:
+        with REG.locked(repo, lane):  # no resume is admitted between the look and the release
+            now = REG.read(repo, lane)
+            if now is None or now.state not in REG.LIVE_STATES:
+                if kept := SET.free(repo, item, holder, lane, holder):
+                    why += f"; {kept}"
+    except REG.LockTimeout:
+        why += f"; its claim was not released: ddflow recover --item {item} --plan"
     return _refused([R.Refusal("changed", why, f"ddflow spawn status {lane}")])
 
 
 def _roll_back(repo: Path, before: REG.Entry, admitted: REG.Entry) -> bool:
     """Put the ended entry back after a resume that started nothing, and drop a stop queued for
     it (a later resume must not read it). False when the entry changed meanwhile."""
-    was = {k: v for k, v in before.to_dict().items() if k not in ("lane", "repo")}
-    if REG.update_if_current(repo, before.lane, admitted, **was) is None:
-        return False  # someone else's entry now: its queued stop is theirs
-    REG.clear_stop(repo, before.lane)
+    try:
+        with REG.locked(repo, before.lane):  # the entry and its marker change as one step
+            now = REG.read(repo, before.lane)
+            if now is None or now.to_dict() != admitted.to_dict():
+                return False  # someone else's entry now: its queued stop is theirs
+            REG.clear_stop(repo, before.lane)
+            REG.write(before)
+    except REG.LockTimeout:
+        return False
     return True
 
 
@@ -437,8 +446,11 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
             ]
         )
     holder = e.holder or lane
+    admitted = None
     try:
         got = claim(repo, e.item, agent=holder, note=f"spawn resume {lane} by {log.agent_id}")
+        if got.exit == O.OK:  # the start grace counts from here: a claim can be slow
+            admitted = REG.update_if_current(repo, lane, entry, started_at=CLOCK.wall())
     except BaseException:  # nothing started: the lane stays resumable, the error stays the caller's
         _roll_back(repo, e, entry)
         raise
@@ -449,7 +461,6 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
         return O.refused(
             "spawn.resume", f"the claim was refused: {reason}", refused=[], text=reason
         )
-    admitted = REG.update_if_current(repo, lane, entry, started_at=CLOCK.wall())
     if admitted is None:
         return _overtaken(repo, e.item, lane, holder)
     job = _detach(repo, admitted, log.agent_id)

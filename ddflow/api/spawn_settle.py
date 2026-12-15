@@ -137,6 +137,9 @@ def settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
                     signals=("launch_failed",) if never else (), detail=why,
                 )  # fmt: skip
             REG.clear_stop(repo, lane)
+            # as a failed start does, the item is freed (a resume re-claims) BEFORE the entry
+            # stops reading live: once it does, a resume's new claim has the same holder
+            kept = free(repo, e.item, e.holder or lane, lane, agent) if never and e.item else ""
             REG.update(
                 repo, lane, state=REG.FAILED if never else REG.ENDED, ended_at=CLOCK.wall(),
                 session=status.session, detail=why,
@@ -149,9 +152,8 @@ def settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
         )
         return O.failed("spawn.stop", msg)
     text = f"settled lane {lane}: {why}"
-    if never and e.item:  # as a failed start does: the item is free again (a resume re-claims)
-        if kept := free(repo, e.item, e.holder or lane, lane, agent):
-            text += f"\n  {kept}"
+    if kept:
+        text += f"\n  {kept}"
     if never and not status.session:  # no session to resume: a fresh run
         text += f"\n  next: ddflow spawn --run --template {e.template} --item {e.item}"
     else:

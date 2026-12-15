@@ -27,6 +27,7 @@ from test_spawn_stop import _ended as _ends
 
 from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.api import spawn_run as SR
+from ddflow.api import spawn_settle as SET
 from ddflow.infra.log import EventLog
 from ddflow.services import jobs as J
 from ddflow.services.lanes import ended as EN
@@ -201,3 +202,37 @@ def test_a_live_orphaned_agent_is_named_as_the_persons_step(proj, monkeypatch):
     monkeypatch.setattr(J, "alive", lambda pid: pid == DEAD + 1)
     out = SR.resume(proj, lane, agent="master")
     assert out.exit == 3 and "a person ends that process" in out.reason, out.reason
+
+
+def test_a_failed_admission_write_after_the_claim_rolls_the_resume_back(proj, monkeypatch):
+    lane = _run_to_end(proj)
+    before = REG.read(proj, lane).to_dict()
+    real = REG.update_if_current
+    calls = []
+
+    def full_disk(*a, **k):
+        calls.append(a)
+        if len(calls) == 2:  # the admission, then the refresh after the claim
+            raise OSError("no space left")
+        return real(*a, **k)
+
+    monkeypatch.setattr(REG, "update_if_current", full_disk)
+    with pytest.raises(OSError, match="no space"):
+        SR.resume(proj, lane, agent="master")
+    assert REG.read(proj, lane).to_dict() == before
+
+
+def test_the_claim_is_freed_while_the_settled_lane_still_reads_live(proj, monkeypatch):
+    """Freed any later, a resume admitted in between would lose its new claim."""
+    lane = _run_to_end(proj)
+    _stuck(proj, lane, monkeypatch)
+    seen = []
+    real = SET.free
+
+    def spy(*a):
+        seen.append(REG.read(proj, lane).state)
+        return real(*a)
+
+    monkeypatch.setattr(SET, "free", spy)
+    assert SR.stop(proj, lane, "master").exit == 0
+    assert seen == [REG.STARTING] and _lease(proj) == {}
