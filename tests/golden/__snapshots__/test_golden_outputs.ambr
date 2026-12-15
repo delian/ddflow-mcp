@@ -7915,6 +7915,12 @@
           delivered once by the schedule tick). Empty (the default) wakes nobody: set
           it with `ddflow config wake.subscriptions '{coordinator: [approval,
           main_red, gate_end], agent: [gate_end, lease_released]}'`.
+      wake.new_ask = True   [default]
+          Tell the control session that a lane filed a new approval or question: an
+          inbox message of reason 'approval' to the agent that started the lane and to
+          every `subscriptions` entry listing `approval`; a subscriber is also woken
+          through `sink` (never the stdout sinks 'watch' and 'monitor', which a filing
+          does not write).
       wake.approval = True   [default]
           Tell the agent that filed an approval or question what became of it, with an
           inbox message of reason 'approval' it reads at its next wait, watch,
