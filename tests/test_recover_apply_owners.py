@@ -102,9 +102,12 @@ def test_a_user_run_sessions_agent_is_skipped_even_of_the_same_harness(repo, mon
     assert "user-run session" in out.data["skipped"][0]["note"]
 
 
-def test_the_callers_own_agent_name_is_always_its_lane(repo, monkeypatch):
+def test_the_callers_own_agent_name_is_its_lane_once_a_record_names_an_agent(repo, monkeypatch):
     log = _lapsed(repo)
     out = _apply(repo, monkeypatch, harness="", agent=LANE)
+    assert not _expired(log) and out.data["skipped"]  # no record: no proof, even by name
+    _record(log, harness="codex")
+    out = _apply(repo, monkeypatch, harness="claude", agent=LANE)
     assert _expired(log), out.data
 
 

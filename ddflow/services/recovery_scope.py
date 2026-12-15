@@ -33,17 +33,17 @@ def mode(cfg: Any, asked: str = "") -> str:
 
 def _why(rec: Any, holder: str, caller: str, mine: OS.Me) -> str:
     """Why a lane held by ``holder`` is not the caller's, or "" when it is."""
-    if holder and holder == caller:
-        return ""
     if rec is None or not rec.harness:
         return "no coding agent on record for the lane, so no proof it is yours"
+    if not rec.clone or rec.clone != mine.clone:
+        return "claimed from another clone, or from one not on record"
+    if holder and holder == caller:
+        return ""
     if rec.harness != mine.harness:
         return (
             f"owned by {PV.clean(rec.harness)}, not by this agent "
             f"({PV.clean(mine.harness) or 'unknown'})"
         )
-    if not rec.clone or rec.clone != mine.clone:
-        return "claimed from another clone, or from one not on record"
     return ""
 
 
@@ -79,7 +79,7 @@ def partition(
         holder = a.evidence.get("holder") or (item.lease.holder if item and item.lease else "")
         other = CT.user_run(known, holder, controller) if holder else None
         why = (
-            f"a user-run session's agent (controller {other.id}): its user decides when it lets go"
+            f"a user-run session's agent (controller {PV.clean(other.id)}): its user decides when it lets go"
             if other is not None
             else _why(owners.get(holder), holder, caller, mine)
         )
@@ -90,7 +90,7 @@ def partition(
                     "holder": holder,
                     "effect": effect,
                     "why": why,
-                    "widen": "--owners any or [recover].owners = any",
+                    "widen": '--owners any or [recover].owners = "any"',
                 }
             )
         else:
@@ -105,7 +105,7 @@ def rows(skipped: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
             "item": s["item"],
             "applied": False,
             "skipped": True,
-            "note": f"skipped, not your lane ({s['holder'] or 'no holder'}): {s['why']}; "
+            "note": f"skipped, not your lane ({PV.clean(s['holder']) or 'no holder'}): {s['why']}; "
             f"widen with {s['widen']}",
         }
         for s in skipped

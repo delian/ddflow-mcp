@@ -222,6 +222,7 @@ def _sweep_view(
                 paused=True,
                 applied=apply,
                 applied_rows=applied_rows,
+                skipped=_skipped(applied_rows),
                 coordination=stop_status["coordination"],
                 plan_actions=plan_actions,
                 operator_actions=_operator_rows(plan_actions),
