@@ -91,7 +91,6 @@ _SUBMODULE_OF = {
     "_implement_without_commits": "_vet",
     "_vet_claims": "_vet",
     "_author_model_on_reviewer_gate": "_vet",
-    "_family_of_name_or_value": "_vet",
     "_reviewed_sha_check": "_vet",
     "_roborev_reviewer": "_vet",
     "_docs_gate_export": "_vet",
