@@ -7878,6 +7878,24 @@
           delivered once by the schedule tick). Empty (the default) wakes nobody: set
           it with `ddflow config wake.subscriptions '{coordinator: [approval,
           main_red, gate_end], agent: [gate_end, lease_released]}'`.
+      wake.approval = True   [default]
+          Tell the agent that filed an approval or question what became of it, with an
+          inbox message of reason 'approval' it reads at its next wait, watch,
+          heartbeat or brief. The message names the request and the next command,
+          never an answer's text. A standing rule's answer to the agent's own call, a
+          request it withdrew itself and an approval it already spent send nothing.
+      wake.approval_reasons = ['approved', 'denied', 'answered', 'withdrawn', 'revoked', 'expired', 'superseded']   [default]
+          Which outcomes send that message: approved, denied, answered (a question),
+          withdrawn, revoked, expired, superseded.
+      wake.approval_window_s = 86400   [default]
+          Only an ask settled within this many seconds is still told to its asker, so
+          an old log is not replayed as news.
+      wake.resume_ended = True   [default]
+          Resume a supervised lane (`ddflow spawn resume`) that ended with its item
+          unfinished and has not seen the outcome of its ask: when the answer lands,
+          when the lane ends after it, and while `ddflow wait --asks` runs. Every
+          refusal of a resume (spawn.enabled, max_resumes, template approval, caps)
+          still applies and is reported.
       watch.allowed_hosts = []   [default]
           Host names an `http` watch may fetch from (exact names, e.g. `pypi.org`,
           `api.github.com`). Empty (the default): no http watch reads anything and

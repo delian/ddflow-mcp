@@ -39,7 +39,7 @@ from ..services.lanes import registry as REG
 from ..services.lanes import reoffer as RO
 from ..services.lanes import watchdog as WD
 from ..services.swarm import score
-from . import spawn_run
+from . import ask_wake, spawn_run
 from ._base import _load, _load_fresh
 from .lane_backend import record_session
 from .lifecycle.heartbeat import release
@@ -207,6 +207,13 @@ def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) ->
         )
 
 
+def _follow_up(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) -> None:
+    """An ended lane is resumed for an ask answered while it ran that it never saw
+    (RA-answered-wake); else it is answered if it ended asking the absent user."""
+    if not ask_wake.after_end(repo, e):
+        _reoffer(repo, lane, e, data, events, cap)
+
+
 def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any = None) -> None:
     """Start the silence and wall bounds' thread: when one fires the lane is stopped with the
     `idle_timeout` signal and the sentence goes to the end record (only if that stop WON)."""
@@ -370,7 +377,7 @@ def supervise(repo: Path, lane: str) -> int:
         detail=end_failed
         or f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept",
     )  # fmt: skip
-    _reoffer(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
+    _follow_up(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
     return O.OK
 
 

@@ -21,6 +21,7 @@ from ...services import leases as L
 from ...services import recall as RC
 from ...services import session_note_report as FNR
 from ...services import waits as WT
+from ...services.approvals import wake as AW
 from ...services.cleanup import stranded_text
 from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
@@ -97,7 +98,7 @@ def heartbeat(
             yield_requested=_yield_request(log, cfg, item),
             recall=_recheck(log, st, cfg, item),
             drift=_drift(repo, st, cfg, item),
-            **_inbox(repo, cfg, cfg.agent.id or log.agent_id, consume=True),
+            **_heard(repo, cfg, st, cfg.agent.id or log.agent_id),
         )
     return O.nothing(
         "lease.renewed",
@@ -368,6 +369,25 @@ def _inbox(repo: Path, cfg, agent: str, *, consume: bool) -> dict[str, Any]:
         return {"wake": got} if got else {}
     except (OSError, ValueError, TypeError, AttributeError):
         return {}
+
+
+def _heard(repo: Path, cfg, st, agent: str) -> dict[str, Any]:
+    """The heartbeat's inbox delivery, after putting in what an ask of ours that ran out owes
+    (no event says so)."""
+    try:
+        AW.notify(repo, cfg, st, agent=agent)
+    except OSError as exc:  # said, never dropped: a lane waiting on this must not wait blind
+        lost = IB.Message(
+            to=agent,
+            reason=AW.REASON,
+            text=f"ddflow could not record the delivery of an ask's outcome ({exc}). If no "
+            "message here says it, run `ddflow wait --asks mine` or `ddflow approvals list`.",
+            sender="ddflow",
+        )
+        got = _inbox(repo, cfg, agent, consume=True).get("wake") or {}
+        messages = [*got.get("messages", []), *IB.view([lost])]
+        return {"wake": {"reason": got.get("reason") or AW.REASON, "messages": messages}}
+    return _inbox(repo, cfg, agent, consume=True)
 
 
 def _commit_events(log, cfg, reason: str, door: str = "complete") -> dict[str, str]:

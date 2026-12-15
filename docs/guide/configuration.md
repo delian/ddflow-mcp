@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1175 knobs across 106 sections, every one documented in place and listed, with its default
+1179 knobs across 106 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -174,8 +174,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=da96279017c9 -->
-<details><summary>All 1175 knobs across 106 sections</summary>
+<!-- ddflow:begin README/knobs sha=bc07dcbaba84 -->
+<details><summary>All 1179 knobs across 106 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1320,6 +1320,10 @@ README, so that a new knob never pushes the front door past its line limit.
 | `wake.steer` | `""` |  |
 | `wake.max_payload_chars` | `2000` |  |
 | `wake.subscriptions` | `{}` |  |
+| `wake.approval` | `true` |  |
+| `wake.approval_reasons` | (long: see `ddflow config --explain`) |  |
+| `wake.approval_window_s` | `86400` |  |
+| `wake.resume_ended` | `true` |  |
 | `watch.allowed_hosts` | `[]` |  |
 | `watch.allowed_commands` | `[]` |  |
 | `watch.timeout_s` | `10` |  |
