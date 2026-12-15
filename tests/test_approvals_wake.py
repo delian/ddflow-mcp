@@ -265,6 +265,51 @@ def test_a_marker_that_could_not_be_written_does_not_repeat_the_message(
     assert (proj / W.MARKERS / f"{filed.id}-denied").exists()
 
 
+def _deny(proj, filed):
+    E.answer(
+        EventLog(proj, "boss"), Config(), filed.id, "denied", actor=_person(), digest=filed.digest
+    )
+
+
+def _lose_the_marker(proj, monkeypatch):
+    """One notify whose send succeeds and whose marker write fails."""
+    from ddflow.services.approvals import wake as W
+
+    def full(*_a, **_k):
+        raise OSError("no space left")
+
+    with monkeypatch.context() as m:
+        m.setattr(W, "mark", full)
+        with pytest.raises(OSError):
+            _ring(proj)
+
+
+def test_an_expired_unread_message_does_not_count_as_delivered(proj, monkeypatch):
+    monkeypatch.setenv("DDFLOW_LEASE_INBOX_TTL_S", "60")
+    _deny(proj, _file(proj))
+    _lose_the_marker(proj, monkeypatch)
+    later = CLOCK.wall() + 120
+    monkeypatch.setattr(CLOCK, "wall", lambda: later)
+    assert [n.outcome for n in _ring(proj)] == ["denied"]
+
+
+def test_a_tiny_cap_never_swallows_another_asks_notice(proj, monkeypatch):
+    monkeypatch.setenv("DDFLOW_LEASE_INBOX_MAX_CHARS", "8")
+    _deny(proj, _file(proj))
+    _lose_the_marker(proj, monkeypatch)
+    second = _file(proj, target="rubber_duck")
+    _deny(proj, second)
+    assert second.id in [n.ask for n in _ring(proj)]
+
+
+def test_a_changed_cap_still_finds_the_message_that_was_sent(proj, monkeypatch):
+    monkeypatch.setenv("DDFLOW_LEASE_INBOX_MAX_CHARS", "90")
+    _deny(proj, _file(proj))
+    _lose_the_marker(proj, monkeypatch)
+    monkeypatch.setenv("DDFLOW_LEASE_INBOX_MAX_CHARS", "2000")
+    assert _ring(proj) == [] and len(_inbox(proj)) == 1
+
+
 def test_an_agent_cannot_send_a_message_that_looks_like_a_settled_ask(proj):
     code, _out, err = run_cli(
         proj, "session", "message", "--to", "lane-a", "--text", "approved", "--reason", "approval"

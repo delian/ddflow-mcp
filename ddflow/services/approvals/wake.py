@@ -156,11 +156,15 @@ def mark(repo: Path, note: Notice) -> None:
 
 
 def _in_inbox(repo: Path, cfg, note: Notice) -> bool:
-    """Whether the inbox already holds this notice, pending or delivered. Its text names the ask
-    and the outcome, so it identifies both."""
-    body = IB.message_body(note.text, cfg.lease.inbox_max_chars)
-    held = [*IB.pending(repo, note.agent), *IB.delivered(repo, note.agent)]
-    return any(m.reason == REASON and m.text == body for m in held)
+    """Whether the inbox already holds this notice, pending (unexpired) or delivered. Its first
+    clause names the ask and the outcome; a message cut inside that clause identifies neither, so
+    it never counts: a repeat is harmless, a swallowed notice is not."""
+    head = note.text.partition(":")[0]
+    held = [
+        *IB.pending(repo, note.agent, ttl_s=cfg.lease.inbox_ttl_s),
+        *IB.delivered(repo, note.agent),
+    ]
+    return any(m.reason == REASON and m.text.startswith(head) for m in held)
 
 
 def notify(repo: Path, cfg, st, *, agent: str = "", now: float | None = None) -> list[Notice]:
