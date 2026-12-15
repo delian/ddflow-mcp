@@ -4,6 +4,7 @@ Temporary repositories and fake lanes (an agent name is a lane); no agent, no ne
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 
@@ -125,3 +126,55 @@ def test_a_full_inbox_does_not_break_the_filing_and_is_recorded(proj):
     assert filed.new
     kinds = [(e.kind, e.subject) for e in EventLog(proj, "probe").read_all()]
     assert ("wake.failed", filed.id) in kinds
+
+
+def test_the_master_is_woken_through_the_sink_without_subscribing(proj, tmp_path, monkeypatch):
+    steer = tmp_path / "steer.txt"
+    monkeypatch.setenv("DDFLOW_WAKE_SINK", "steer")
+    monkeypatch.setenv("DDFLOW_WAKE_STEER", str(steer))
+    filed = _file(proj)
+    line = steer.read_text()
+    assert line.startswith("boss approval ") and filed.id in line
+
+
+def test_one_readers_failure_does_not_silence_the_others(proj, monkeypatch):
+    from ddflow.services import attention_asks as AT
+
+    monkeypatch.setenv("DDFLOW_WAKE_SUBSCRIPTIONS", '{"alpha": ["approval"]}')
+    real = AT.IB.send
+
+    def send(repo, to, *a, **k):
+        if to == "alpha":
+            raise OSError("no space left")
+        return real(repo, to, *a, **k)
+
+    monkeypatch.setattr(AT.IB, "send", send)
+    filed = _file(proj)
+    assert filed.new and len(_heard(proj)) == 1
+    failed = [e for e in EventLog(proj, "probe").read_all() if e.kind == "wake.failed"]
+    assert [e.data["to"] for e in failed] == ["alpha"]
+
+
+def test_a_log_that_cannot_record_the_failure_still_files(proj, monkeypatch):
+    from ddflow.services import attention_asks as AT
+
+    def full(*_a, **_k):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(AT.IB, "send", full)
+    real = EventLog.append
+
+    def append(self, kind, *a, **k):
+        if kind == "wake.failed":
+            raise OSError("read-only")
+        return real(self, kind, *a, **k)
+
+    monkeypatch.setattr(EventLog, "append", append)
+    assert _file(proj).new
+
+
+@pytest.mark.parametrize(
+    "module", ["approvals.question", "approvals.request", "approvals.wake", "attention_asks"]
+)
+def test_each_module_of_the_wake_imports_first(module):
+    subprocess.run([sys.executable, "-c", f"import ddflow.services.{module}"], check=True)

@@ -63,10 +63,18 @@ the operator, never the text of the ask.
   the background, still lists everything open and is the wake on a harness that re-invokes a
   session when a background command exits.
 - A harness that cannot be woken shows it at the next `brief`, `wait` or `heartbeat`.
-- A subscriber on a machine with a wake sink is also woken through `[wake].sink`: `command`,
+- On a machine with a wake sink, each of them is also woken through `[wake].sink`: `command`,
   `steer` or `inbox`. The stdout sinks `watch` and `monitor` are skipped, because a filing runs
   inside the MCP server, whose stdout is the protocol.
 
 Sent once per ask: filing the same request again returns the first ask and says nothing. A send
 that fails is recorded as `wake.failed`; the ask stays listed by `wait --asks`. Turn it off with
 `[wake].new_ask = false`. A standing rule's own answer files no open ask, so it sends nothing.
+
+Cost and concurrency: one short inbox file and at most one sink run per ask and reader. Filings
+from several lanes at once write separate inbox files, and the `steer` sink appends one line. The
+alternative, a second watcher process that polls for new asks, was not taken.
+
+Ports and adapters: no new port. `services/attention_asks` calls the lane inbox
+(`services/inbox`), the lane registry (`services/spawn/notify`) and the wake port
+(`services/wake/sinks`), whose `command` sink runs through the command runner.

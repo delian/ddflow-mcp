@@ -71,7 +71,7 @@ class WakeConfig:
     )
     new_ask: bool = knob(
         True,
-        doc="Tell the control session that a lane filed a new approval or question: an inbox message of reason 'approval' to the agent that started the lane and to every `subscriptions` entry listing `approval`; a subscriber is also woken through `sink` (never the stdout sinks 'watch' and 'monitor', which a filing does not write).",
+        doc="Tell the control session that a lane filed a new approval or question: an inbox message of reason 'approval' to the agent that started the lane and to every `subscriptions` entry listing `approval`, each also woken through `sink` when one is set (never the stdout sinks 'watch' and 'monitor', which a filing does not write).",
     )
     approval: bool = knob(
         True,

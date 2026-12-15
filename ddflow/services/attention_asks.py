@@ -3,9 +3,9 @@
 Called once, by whatever filed a NEW ask. Its readers: the lane's master (who started it) and
 every agent `[wake].subscriptions` lists under ``approval``. Each gets a lane inbox message of
 reason ``approval``, which wakes a `wait` or `watch` that is running and is listed at the next
-`brief`, `wait` or `heartbeat` otherwise. A subscriber is also woken through the machine's
-`[wake].sink`, when that sink is not a line on this process's own stdout (a filing runs inside
-the MCP server, whose stdout is the protocol). The message names the request and the next
+`brief`, `wait` or `heartbeat` otherwise, and is woken through the machine's `[wake].sink` when
+one is set that is not a line on this process's own stdout (a filing runs inside the MCP
+server, whose stdout is the protocol). The message names the request and the next
 command, never its text. `wait --asks` stays the list of everything still open.
 
 Ports and adapters: no new port. The lane inbox, the lane registry (`spawn.notify.masters_of`)
@@ -13,6 +13,7 @@ and the `wake` sinks are reused; this module is a service and starts nothing its
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +27,6 @@ from .wake import sinks as SINKS
 
 #: The `[wake].subscriptions` event key.
 EVENT = "approval"
-#: Sinks that write to this process's stdout: never from inside a filing.
-_STDOUT_SINKS = ("watch", "monitor")
 
 
 def _text(row: dict[str, Any]) -> str:
@@ -46,6 +45,13 @@ def _subscribers(cfg: Config) -> set[str]:
     return {str(a) for a, events in subs.items() if isinstance(events, list) and EVENT in events}
 
 
+def _failed(log, ask: str, to: str, why: str) -> None:
+    """Record a send that did not happen. A log that cannot be written loses the record only:
+    the ask itself is already in it, and `wait --asks` lists it."""
+    with contextlib.suppress(OSError):
+        log.append("wake.failed", ask, {"reason": EVENT, "to": to, "why": why[:200]})
+
+
 def _tell(log, cfg: Config, repo: Path, row: dict[str, Any], to: str) -> None:
     ask = row["id"]
     _msg, why = IB.send(
@@ -61,7 +67,11 @@ def _tell(log, cfg: Config, repo: Path, row: dict[str, Any], to: str) -> None:
         ttl_s=cfg.lease.inbox_ttl_s,
     )
     if why:
-        log.append("wake.failed", ask, {"reason": EVENT, "to": to, "why": why[:200]})
+        _failed(log, ask, to, why)
+    sink = cfg.wake.sink
+    twice = sink == "inbox" and cfg.wake.inbox_agent == to
+    if sink and sink not in SINKS.STDOUT_SINKS and not twice:
+        SINKS.wake(log, cfg, repo, to, EVENT, _text(row))
 
 
 def announce(log, cfg: Config, ask_id: str) -> None:
@@ -76,14 +86,13 @@ def announce(log, cfg: Config, ask_id: str) -> None:
         if row is None or row["bot_answerable"] or not row["requested_by"]:
             return
         asker = row["requested_by"]
-        subscribed = _subscribers(cfg)
         master = NT.masters_of(repo, events, {asker}).get(asker, "")
-        readers = subscribed | ({master} if master not in ("", NT.UNREADABLE) else set())
-        for to in sorted(readers - {asker}):
-            _tell(log, cfg, repo, row, to)
-            sink = cfg.wake.sink
-            twice = sink == "inbox" and cfg.wake.inbox_agent == to
-            if to in subscribed and sink and sink not in _STDOUT_SINKS and not twice:
-                SINKS.wake(log, cfg, repo, to, EVENT, _text(row))
+        readers = _subscribers(cfg) | ({master} if master not in ("", NT.UNREADABLE) else set())
     except (OSError, ValueError) as exc:
-        log.append("wake.failed", ask_id, {"reason": EVENT, "why": str(exc)[:200]})
+        _failed(log, ask_id, "", str(exc))
+        return
+    for to in sorted(readers - {asker}):  # one reader's failure silences no other
+        try:
+            _tell(log, cfg, repo, row, to)
+        except (OSError, ValueError) as exc:
+            _failed(log, ask_id, to, str(exc))
