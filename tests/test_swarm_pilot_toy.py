@@ -634,3 +634,24 @@ def test_baseline_and_three_lanes_full_toy_phase(tmp_path):
     assert rep["before"]["merged"] == rep["after"]["merged"] == 12
     assert rep["compare"]["targets"]["cost"] is None
     assert rep["compare"]["rework_points"] == 0
+
+
+def test_a_failed_author_declaration_stops_the_claim_and_is_retried(tmp_path, monkeypatch):
+    """A claimant is declared once; a failed declaration is an error, never cached as done."""
+    sb = _sandbox(tmp_path, items=T.ITEMS[:1], min_samples=1)
+    real, calls = sb._run, []
+
+    def run(argv, agent, as_json):
+        if argv[:2] == ("session", "start"):
+            calls.append(agent)
+            if len(calls) == 1:
+                return 1, "", "disk full"
+        return real(argv, agent, as_json)
+
+    monkeypatch.setattr(sb, "_run", run)
+    with pytest.raises(RuntimeError, match=r"could not declare its author model.*disk full"):
+        sb.ddflow("claim", T.ITEMS[0].id, agent="toy-x")
+    code, out, err = sb.ddflow("claim", T.ITEMS[0].id, agent="toy-x")
+    assert code == 0, err or out
+    assert sb.ddflow("claim", T.ITEMS[0].id, agent="toy-x")[0] == 0  # declared once
+    assert calls == ["toy-x", "toy-x"]

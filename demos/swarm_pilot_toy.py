@@ -221,9 +221,14 @@ class Sandbox:
     def _declare(self, agent: str) -> None:
         """A claimant states its author model once (`[lease].claim_needs_author`): a stub lane
         declares the stub model it completes with, as a launched lane's launcher does."""
-        if agent not in self._declared:
-            self._declared.add(agent)
-            self._run(("session", "start", "--model", AUTHOR_MODEL), agent, False)
+        if agent in self._declared:
+            return
+        code, out, err = self._run(("session", "start", "--model", AUTHOR_MODEL), agent, False)
+        if code:  # not cached: a later claim retries, and this one stops the run with the cause
+            raise RuntimeError(
+                f"{agent} could not declare its author model: exit {code}: {err or out}"
+            )
+        self._declared.add(agent)
 
     def _run(self, argv: tuple[str, ...], agent: str, as_json: bool) -> tuple[int, str, str]:
         cmd = [sys.executable, "-P", "-m", "ddflow", "--repo", str(self.repo), "--agent", agent]
