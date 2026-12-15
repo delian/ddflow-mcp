@@ -80,3 +80,5 @@ def test_the_declared_model_gives_the_author_for_the_review_tier(tmp_path, tree)
     _hook_session(log, "lane-7")
     st = fold(log.read_all(), strict=False)
     assert _author(st, Config(), "lane-7") == "SERVED-MODEL-ID"
+    assert LN.declared_model(tpl(family=""), NS(endpoint=None, model="")) == ""
+    assert LN.declared_model(tpl(family="", model="m"), NS(endpoint=None, model="")) == "m"

@@ -305,10 +305,11 @@ def _watch_head(req: Request, handle: Any) -> None:
 
 def declared_model(t: T.Template, prep: Any) -> str:
     """The author model the launcher chose for the lane: what the harness was told to serve
-    (the route's endpoint model, which a template model overrides), else the template's own
-    model, else its family -- never "" (an unknown author, B0275e90828)."""
+    (``endpoint.model`` / ``prep.model``: the route's served model, already overridden by the
+    template's own ``model``), else the template's model, else its family name. "" only when the
+    template names none of them: an honest unknown, as a hand-started session without a model."""
     ep = getattr(prep, "endpoint", None)
-    return str(getattr(ep, "model", "") or getattr(prep, "model", "") or t.model or t.family)
+    return str(getattr(ep, "model", "") or getattr(prep, "model", "") or t.model or t.family or "")
 
 
 def _declare_author(req: Request, t: T.Template, prep: Any) -> None:
