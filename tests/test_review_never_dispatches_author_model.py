@@ -98,6 +98,7 @@ def test_the_identifying_reviewer_prefers_a_sibling_over_an_unrecognised_model(r
     results = [mk("unk", "mystery-model-x", ""), mk("sib", SIBLING, "moonshot")]
     assert _identifying_reviewer(results, AUTHOR, cfg).reviewer == "sib"
     own = [mk("own", AUTHOR, "moonshot"), mk("sib", SIBLING, "moonshot")]
+    assert _identifying_reviewer(own, AUTHOR, cfg).reviewer == "sib"  # even unfiltered
     kept = _without_author_model(own, AUTHOR, cfg)
     assert _identifying_reviewer(kept, AUTHOR, cfg).reviewer == "sib"
     # only the author's own result left: nothing may name the pass
