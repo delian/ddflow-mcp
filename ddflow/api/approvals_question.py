@@ -26,11 +26,13 @@ def _own_item(st, cfg, agent: str) -> str:
     return mine[0] if len(mine) == 1 else ""
 
 
-def read_command(ask_id: str) -> str:
-    return f"ddflow wait --approval {ask_id}"
+def read_command(ask_id: str, wait_s: int = 0) -> str:
+    """The wait that reads the answer; ``wait_s`` (``agent.ask_wait_s``) bounds one call so the
+    harness's shell limit does not kill it."""
+    return f"ddflow wait --approval {ask_id}" + (f" --timeout {wait_s}" if wait_s else "")
 
 
-def park_advice(ask_id: str, item: str) -> str:
+def park_advice(ask_id: str, item: str, wait_s: int = 0) -> str:
     """What an asker does when nobody answers: park with the question on record, then end."""
     if not item:
         return (
@@ -39,7 +41,7 @@ def park_advice(ask_id: str, item: str) -> str:
         )
     return (
         f"if nobody answers, park and end, never guess: `ddflow pause {shlex.quote(item)} --note "
-        f"'waits for the operator: question {ask_id}' --next '{read_command(ask_id)}'`"
+        f"'waits for the operator: question {ask_id}' --next '{read_command(ask_id, wait_s)}'`"
     )
 
 
@@ -78,9 +80,9 @@ def approvals_question(
         id=got.id,
         new=got.new,
         item=item,
-        next=read_command(got.id),
+        next=read_command(got.id, cfg.agent.ask_wait_s),
         text=f"question {got.id} {word}: a person answers it, never an agent. Its answer comes "
-        f"from `{read_command(got.id)} --timeout 300`; {park_advice(got.id, item)}",
+        f"from `{read_command(got.id, cfg.agent.ask_wait_s)}`; {park_advice(got.id, item, cfg.agent.ask_wait_s)}",
     )
 
 

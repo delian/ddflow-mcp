@@ -52,6 +52,7 @@ class Facts:
     lessons: list[Lesson] = field(default_factory=list)
     rules: list[str] = field(default_factory=list)  # the rules charter, a line per rule
     decisions_all: int = 0  # how many decisions govern the item, shown or not
+    ask_wait_s: int = 90  # `agent.ask_wait_s`: the `--timeout` of a lane's wait for an answer
     lean_note: str = ""  # the closing line of a LEAN brief (services.launchbrief)
 
 
@@ -86,6 +87,7 @@ def _variables(f: Facts, n_dec: int, n_les: int, lesson_note: str = "") -> dict[
         "base": f.base,
         "lease_s": f.lease_s,
         "heartbeat_s": f.heartbeat_s,
+        "ask_wait_s": f.ask_wait_s,
         "note": f.note,
         "extra": f.extra,
         "rules_text": "\n".join(f.rules),

@@ -197,7 +197,8 @@ def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) ->
                 detail=f"unfinished: it asked for confirmation ({RO.excerpt(RO.last_text(events))!r}); {e.resumes} re-offer(s) did not settle it: answer it with spawn resume {lane} --task <answer>",
             )  # fmt: skip
         return
-    got = spawn_run.resume(repo, lane, task=RO.ANSWER, agent=e.holder or lane)
+    wait_s = _load(repo, "")[1].agent.ask_wait_s
+    got = spawn_run.resume(repo, lane, task=RO.answer(wait_s), agent=e.holder or lane)
     if getattr(got, "exit", None) != O.OK:  # a refused resume must not hide the pending ask
         why = (getattr(got, "reason", "") or "refused")[:200]
         REG.update(
