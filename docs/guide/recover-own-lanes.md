@@ -40,3 +40,14 @@ about a skipped lane changes; `ddflow recover --all --plan` still lists it.
 `--owners own` forces the default when the knob is `any`. An unknown value means `own`.
 
 The automatic pass keeps its extra rule: it also needs the owner provably dead on this host.
+
+## Ports and adapters
+
+No new port. The scope decision is a service (`services/recovery_scope.py`) that only reads: the
+event log through the existing `OW.latest` owner records, the controller registry
+(`services/controllers.py`, via `api/controllers.standing`), the clone and process identity
+through `owner_scope.me`, and the harness the caller runs under through
+`recovery_trigger.current_harness` (the `adapters.env` snapshot). It takes no clock and does no
+IO of its own; the apply stays in `services.recovery`, under its flock and kill switch. The CLI
+option and the MCP parameter are one declaration (`surfaces/declared/reporting.py`), so every
+coding agent and a remote MCP client see the same behaviour.

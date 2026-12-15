@@ -177,7 +177,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "owners",
-                help="With --apply: whose lanes it acts on, own (only the lanes this coding agent owns on this clone; the default, from [recover].owners) or any (also other agents' lanes). A lane with no coding agent on record, another agent's, or a user-run session's is skipped and named, never taken.",
+                help="With --apply: whose lanes it acts on, own (only the lanes this coding agent owns on this clone; the default, from [recover].owners) or any (also other agents' lanes). Under own, a lane with no coding agent on record, another agent's, or a user-run session's is skipped and named, never taken.",
                 default="",
                 cli_help="",
             ),
