@@ -15,6 +15,9 @@ import re
 import shlex
 from pathlib import Path
 
+from ...config import Config
+from ...config_sections.agent import ASK_WAIT_MAX_S
+from ...infra import worktree as W
 from .. import agent_brief as AB
 from .. import prompts as P
 
@@ -136,11 +139,32 @@ def _render(
     return ""
 
 
+def _configured_wait(repo: Path | None) -> int:
+    """The effective ``agent.ask_wait_s`` for ``repo`` (else this process's repo): every layer
+    (file, local, environment) read, the shipped default when none can be read."""
+    try:
+        root = repo if repo is not None else W.repo_root(Path.cwd())
+    except (W.GitError, OSError):
+        root = None  # no repository: the environment layer still applies
+    try:
+        return Config.load(root).agent.ask_wait_s
+    except (OSError, ValueError):
+        return Config().agent.ask_wait_s
+
+
 def route(
-    ask_id: str | None = None, *, repo: Path | None = None, overrides: dict[str, str] | None = None
+    ask_id: str | None = None,
+    *,
+    repo: Path | None = None,
+    overrides: dict[str, str] | None = None,
+    wait_s: int | None = None,
 ) -> str:
-    """The sentence a refusal ends with: how the operator's answer reaches this command."""
+    """The sentence a refusal ends with: how the operator's answer reaches this command.
+
+    ``wait_s`` is the ``--timeout`` of the wait it names (``agent.ask_wait_s``; the default
+    when a caller has no config): under a harness's shell limit, so the wait is not killed."""
     ask = clean_id(ask_id)
+    wait_s = min(max(_configured_wait(repo) if wait_s is None else wait_s, 1), ASK_WAIT_MAX_S)
     # No ask yet: the way to file one is `--approval request`, so the text says that.
     section = "route" if ask != PLACEHOLDER else "route_new"
     text = _render(
@@ -150,6 +174,7 @@ def route(
         ident=ask,
         need="request" if section == "route_new" else ask,
         ask_id=ask,
+        ask_wait_s=str(wait_s),
     ) or _FALLBACK.format(id=ask)
     return _name_repo(text, repo) if repo is not None else text
 

@@ -15,7 +15,7 @@ like an approval, so every view that lists asks shows it. Only a person can answ
    MCP: `ddflow_session action=ask text=... options=[...]`. Without options the operator answers
    in free text; with options there are two to four. `--item` defaults to the one item the lane holds.
    Asking the same again returns the same id. `--key` makes that hold after the answer was delivered.
-2. Wait: `ddflow wait --approval ID --timeout 300` (MCP: `ddflow_wait approval=ID`). Exit 0 prints
+2. Wait: `ddflow wait --approval ID --timeout 90` (`agent.ask_wait_s`; keep it under a harness's shell limit, Kilo kills one at 120 s) (MCP: `ddflow_wait approval=ID`). Exit 0 prints
    the answer; JSON and MCP carry it in `answer`. An answer is handed over once, to the agent that
    asked or to the one that now holds the item. `ddflow approvals show ID` still shows it later.
 3. Nobody answers after three waits: the wait prints a `ddflow pause` command that records the

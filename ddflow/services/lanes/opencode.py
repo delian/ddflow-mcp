@@ -157,13 +157,14 @@ def select(
     return unavailable(f"none of {list(binaries)} is installed (PATH, {list(extra_dirs)})")
 
 
-def instructions(agent: str, item: str, worktree: Path) -> str:
+def instructions(agent: str, item: str, worktree: Path, *, ask_wait_s: int = 90) -> str:
     return _tpl.DEFAULT.render_from(
         paths.package_dir() / "templates",
         "harness/opencode/instructions.md.j2",
         agent=agent,
         item=item,
         worktree=str(worktree),
+        ask_wait_s=ask_wait_s,
     )
 
 
@@ -355,24 +356,28 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
                        allow_unverified=allow_unverified)  # fmt: skip
     if not isinstance(hooks, LH.Prepared):
         return hooks
+    conf = cfg or Config()
     try:
-        tmp_env = TR.lane_env(repo, cfg or Config(), agent)
+        tmp_env = TR.lane_env(repo, conf, agent)
     except TR.TmpError as e:
         return unavailable(str(e))
     ep = E.prepare(cat, route, b.name, home, model, require_tools=require_tools,
                    allow_unverified_harness=allow_unverified)  # fmt: skip
     if isinstance(ep, Result):
         return ep
-    instr = write_instructions(home, instructions(agent, item, worktree))
+    instr = write_instructions(
+        home,
+        instructions(agent, item, worktree, ask_wait_s=conf.agent.ask_wait_s),
+    )
     eff = _effective_mcp(b.name, descriptor)
     _merge_config(
         ep.config,
         mcp_entry(repo, agent, mcp_command, worktree=worktree, harness=b.name, mcp=eff),
         instr,
     )
-    opts = lane_options(cfg or Config())
+    opts = lane_options(conf)
     try:
-        env_in = ISO.inherited(cfg or Config(), repo, opts.pop("pass_env"))
+        env_in = ISO.inherited(conf, repo, opts.pop("pass_env"))
     except harnessreg.DescriptorError as e:  # which variables to hold back is then unknown
         return unavailable(f"a harness descriptor cannot be read ({e}): fix that file, then re-run")
     pass_env = tuple(dict.fromkeys((*env_in.names, "PATH")))  # the binary needs PATH
@@ -392,7 +397,7 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
         home=home,
         pass_env=pass_env,
         stream_rules=stream_map.parse_rules(list(STREAM_RULES)),
-        io_log=IV.for_launch(repo, cfg or Config(), agent),
+        io_log=IV.for_launch(repo, conf, agent),
         **opts,
     )
     return LanePrep(
@@ -405,7 +410,7 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
             n
             for n in (
                 env_in.note,
-                TS.gap(cfg or Config(), b.name, TR.is_system(repo, cfg or Config())),
+                TS.gap(conf, b.name, TR.is_system(repo, conf)),
             )
             if n
         ),

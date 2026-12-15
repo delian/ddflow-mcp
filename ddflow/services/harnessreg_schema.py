@@ -134,6 +134,10 @@ class Mcp:
     tool_timeout_unit: str = ""
     tool_timeout_s: int = 0
     tool_timeout_note: str = ""
+    #: How long the agent's own SHELL tool lets one command run before killing it, in seconds
+    #: (0 = not declared). A lane's `ddflow wait` must finish inside the shortest one:
+    #: `agent.ask_wait_s` stays under every declared value (B-park-advice-wait-over-shell-timeout).
+    shell_timeout_s: int = 0
 
 
 @dataclass(frozen=True)

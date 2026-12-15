@@ -22,6 +22,7 @@ actors = {}
 default_role = "agent"
 operator_role = "operator"
 ask_ttl_s = 86400
+ask_wait_s = 90
 ask_code_length = 8
 token_ttl_h = 168
 token_max_ttl_h = 720

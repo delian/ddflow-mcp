@@ -147,6 +147,17 @@ def test_prepare_writes_only_lane_private_files(tmp_path, tree):
     assert SECRET not in cfgp.read_text() and "{env:LAN_ENDPOINT_KEY}" in cfgp.read_text()
 
 
+def test_prepare_writes_the_configured_ask_wait_into_the_lane_instructions(tmp_path, tree):
+    """B-park-advice-wait-over-shell-timeout: the opencode-family path honours agent.ask_wait_s."""
+    from ddflow.config import Config
+
+    cfg = Config()
+    cfg.agent.ask_wait_s = 47
+    lp = prep(tmp_path, tree, cfg=cfg)
+    doc = json.loads(lp.endpoint.config.read_text())
+    assert "--timeout 47" in Path(doc["instructions"][0]).read_text()
+
+
 def test_spec_identity_key_by_name_and_no_shell(tmp_path, tree):
     _repo, wt, home = tree
     lp = prep(tmp_path, tree)

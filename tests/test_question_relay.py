@@ -111,7 +111,7 @@ def test_the_cli_files_a_question_and_names_the_next_commands(project):
     assert code == 0, err
     got = json.loads(out)
     assert got["new"] and got["item"] == "ONE"
-    assert got["next"] == f"ddflow wait --approval {got['id']}"
+    assert got["next"] == f"ddflow wait --approval {got['id']} --timeout 90"
     row = _row(project, got["id"])
     assert row["type"] == "question" and row["options"] == ["80", "8080"]
     assert row["requested_by"] == "lane-a" and row["subject"] == "ONE"
