@@ -201,6 +201,14 @@ def test_a_mysql_executable_comment_edit_is_never_inert(repo):
     assert CSX.text_kind(old, old.replace("41", "42"), syn, st.directive) == ""
 
 
+def test_a_mariadb_executable_comment_edit_is_never_inert(repo):
+    """B-inert-mysql-executable-comment: MariaDB also executes versioned /*M! ... */ comments."""
+    st = CSX.settings(_cfg_with(repo, inert_languages=["sql;.sql;--;/*|*/"]))
+    syn = CSX.syntax_for("a.sql", st.syntaxes)
+    old = "/*M!100100 SET @answer = 41 */\nSELECT @answer;\n"
+    assert CSX.text_kind(old, old.replace("41", "42"), syn, st.directive) == ""
+
+
 def test_a_sphinx_setup_docstring_edit_is_not_trivial_in_python(repo):
     cfg = _with_ci(Config.load(repo))
     old = 'def f():\n    """\n    .. testsetup::\n\n        x = 1\n    """\n    return 1\n'
