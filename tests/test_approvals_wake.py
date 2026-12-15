@@ -141,6 +141,9 @@ def test_a_superseding_approval_is_offered_only_while_it_can_be_used(proj, how):
     assert first.id in note.text
     assert (f"--approval {first.id}" in note.text) is (how == "live")
     assert ("run the gated command again" in note.text) is (how != "live")
+    if how == "live":  # the lane it is offered to can spend it
+        mine = Canon(verb=VERB, agent="lane-b", item="T1", target="critic", state="s1")
+        assert CN.spend(EventLog(proj, "lane-b"), mine, first.id, cfg=Config()).ok
 
 
 def test_an_expired_ask_is_told_once_without_any_answer(proj):
