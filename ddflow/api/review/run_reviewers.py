@@ -176,6 +176,11 @@ def _order_cross_family_first(revs, author_model: str, cfg, say, gate: str = "")
     return ordered
 
 
+def _is_own(r, author_model: str, cfg) -> bool:
+    """Is reviewer/result ``r`` the author's own weights? One test for dispatch and the pass."""
+    return GD.is_author_model(r.model, author_model, cfg.agent.families)
+
+
 def _drop_author_model(
     revs, author_model: str, cfg, say, unavailable: str = ""
 ) -> tuple[list, str]:
@@ -190,7 +195,7 @@ def _drop_author_model(
     if not author_model or GD.family_name_of(author_model, cfg.agent.families):
         # A bare family names no weights: a same-family reviewer is tier `model`, not the author.
         return revs, unavailable
-    kept = [r for r in revs if not GD.is_author_model(r.model, author_model, cfg.agent.families)]
+    kept = [r for r in revs if not _is_own(r, author_model, cfg)]
     if len(kept) != len(revs):
         gone = ", ".join(r.name for r in revs if r not in kept)
         say(f"→ left out (the author's own model, never its own reviewer): {gone}")
@@ -217,10 +222,7 @@ def _without_author_model(results, author_model: str, cfg) -> list:
     list is empty and the gate is unavailable. A bare family names no weights."""
     if not author_model or GD.family_name_of(author_model, cfg.agent.families):
         return results
-    outside = [
-        r for r in results if not GD.is_author_model(r.model, author_model, cfg.agent.families)
-    ]
-    return outside
+    return [r for r in results if not _is_own(r, author_model, cfg)]
 
 
 def _same_family_other_model(tied, author_model: str, cfg) -> Any:
