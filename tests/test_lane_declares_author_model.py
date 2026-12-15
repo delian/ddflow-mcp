@@ -8,6 +8,7 @@ unknown author. The launcher writes a ``session.started`` for the lane agent nam
 # ruff: noqa: F811
 from __future__ import annotations
 
+import json
 import sqlite3
 import sys
 from pathlib import Path
@@ -144,3 +145,4 @@ def test_any_log_failure_is_an_audit_note_not_a_lost_lane(tmp_path, tree):
     r.release()
     PR.resolve("claude", repo).cleanup(home)
     assert "author_undeclared OperationalError" in log.rows[0][1]["text"]
+    assert "OperationalError" in json.loads(r.decision_note)["author_undeclared"]
