@@ -183,7 +183,7 @@ def test_the_route_names_the_repo_the_request_was_filed_under():
     text = H.route(GOOD, repo=wt)
     assert f"`ddflow approvals ask {GOOD} --repo {repo_arg}`" in text
     assert f"`ddflow approvals attest {GOOD} --repo {repo_arg}`" in text
-    assert f"`ddflow wait --approval {GOOD} --repo {repo_arg}`" in text
+    assert f"`ddflow wait --approval {GOOD} --timeout 90 --repo {repo_arg}`" in text
     # without a repo the route keeps naming none: the default checkout needs no flag
     assert "--repo" not in H.route(GOOD)
 

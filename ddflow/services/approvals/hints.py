@@ -16,6 +16,7 @@ import shlex
 from pathlib import Path
 
 from .. import agent_brief as AB
+from ...config import Config
 from .. import prompts as P
 
 NAME = "approvals"
@@ -137,10 +138,18 @@ def _render(
 
 
 def route(
-    ask_id: str | None = None, *, repo: Path | None = None, overrides: dict[str, str] | None = None
+    ask_id: str | None = None,
+    *,
+    repo: Path | None = None,
+    overrides: dict[str, str] | None = None,
+    wait_s: int | None = None,
 ) -> str:
-    """The sentence a refusal ends with: how the operator's answer reaches this command."""
+    """The sentence a refusal ends with: how the operator's answer reaches this command.
+
+    ``wait_s`` is the ``--timeout`` of the wait it names (``agent.ask_wait_s``; the default
+    when a caller has no config): under a harness's shell limit, so the wait is not killed."""
     ask = clean_id(ask_id)
+    wait_s = wait_s if wait_s else Config().agent.ask_wait_s
     # No ask yet: the way to file one is `--approval request`, so the text says that.
     section = "route" if ask != PLACEHOLDER else "route_new"
     text = _render(
@@ -150,6 +159,7 @@ def route(
         ident=ask,
         need="request" if section == "route_new" else ask,
         ask_id=ask,
+        ask_wait_s=str(wait_s),
     ) or _FALLBACK.format(id=ask)
     return _name_repo(text, repo) if repo is not None else text
 

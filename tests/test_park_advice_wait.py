@@ -120,3 +120,11 @@ def test_an_ordinary_approval_still_pending_retries_with_the_same_bound():
     v = {"status": "waiting", "why": "nobody has answered"}
     assert _timeouts(WA._approval_advice(v, "A1", 40)) == [40]
     assert _timeouts(WA._approval_outcome(v, {}, 3.0, "A1", 40).reason) == [40]
+
+
+@pytest.mark.parametrize("ask_id", [None, "Qabcdef0123"])
+def test_an_operator_refusal_route_bounds_its_wait(ask_id):
+    from ddflow.services.approvals import hints
+
+    assert _timeouts(hints.route(ask_id)) == [Config().agent.ask_wait_s]
+    assert _timeouts(hints.route(ask_id, wait_s=45)) == [45]
