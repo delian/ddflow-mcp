@@ -316,7 +316,7 @@ def _declare_author(req: Request, t: T.Template, prep: Any) -> None:
     """`_write_author`, but a failure is an audit note, never a lost lane handle."""
     try:
         _write_author(req, t, prep)
-    except (OSError, ValueError, TypeError, AttributeError) as e:
+    except (OSError, ValueError, TypeError, AttributeError, RuntimeError, LookupError) as e:
         with contextlib.suppress(Exception):
             _audit(req, f"lane.author_undeclared {type(e).__name__}: {str(e)[:200]}")
 
@@ -324,7 +324,11 @@ def _declare_author(req: Request, t: T.Template, prep: Any) -> None:
 def _write_author(req: Request, t: T.Template, prep: Any) -> None:
     """Write the lane's own ``session.started`` naming the model and family the launcher chose,
     as the LANE's agent (the launching controller is another identity). Hook sessions the
-    harness opens later name no author and do not hide it (`names_no_author`)."""
+    harness opens later name no author and do not hide it (`names_no_author`).
+
+    Ports and adapters: the store is the event-log port already reached through ``req.log`` (no
+    new port; a fake log with ``append`` suffices), the session id comes from the existing
+    ``services.sessions.new_session_id``, and this is service-layer code beside ``_audit``."""
     log = req.log
     if log is None:
         return

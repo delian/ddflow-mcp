@@ -109,3 +109,37 @@ def test_a_log_that_cannot_be_reopened_as_the_lane_writes_nothing_under_the_wron
     PR.resolve("claude", repo).cleanup(home)
     assert [k for k, _ in log.rows] == ["session.note", "session.note"]  # undeclared, audited
     assert "author_undeclared" in log.rows[0][1]["text"]
+
+
+def test_the_family_is_written_when_the_harness_serves_no_model(tmp_path, tree):
+    from types import SimpleNamespace as NS
+
+    repo, wt, _ = tree
+    log = EventLog(repo, "lane-7")
+    req = NS(log=log, agent="lane-7", cfg=Config(), worktree=wt)
+    LN._write_author(req, tpl(family="moonshot"), NS(endpoint=None, model=""))
+    assert open_session_model(fold(log.read_all(), strict=False), "lane-7") == "moonshot"
+
+
+def test_any_log_failure_is_an_audit_note_not_a_lost_lane(tmp_path, tree):
+    class Dying:
+        agent_id = "lane-7"
+
+        def __init__(self):
+            self.rows = []
+
+        def append(self, kind, subject, data=None):
+            if kind == "session.started":
+                raise RuntimeError("store failed")
+            self.rows.append((kind, data))
+
+    repo, _, home = tree
+    descriptor(repo)
+    streams(repo)
+    log = Dying()
+    r = LN.launch(request(tmp_path, tree, log=log))
+    assert isinstance(r, LN.Launched), r
+    r.driver.stop(r.handle)
+    r.release()
+    PR.resolve("claude", repo).cleanup(home)
+    assert "author_undeclared RuntimeError" in log.rows[0][1]["text"]
