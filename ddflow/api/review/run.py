@@ -79,6 +79,7 @@ from .run_combined import (  # noqa: F401  (legacy aliases; the service resolves
 )
 from .run_reviewers import (  # noqa: F401  (the names this module's callers and tests still read here)
     _TIER_RANK,
+    _drop_author_model,
     _empty_diff_report,
     _failing_reviewer,
     _fam,
@@ -88,6 +89,7 @@ from .run_reviewers import (  # noqa: F401  (the names this module's callers and
     _order_cross_family_first,
     _round_stop,
     _shed_degraded,
+    _without_author_model,
 )
 from .scope import _cite_grant, _mark_partial_retry, _scope
 from .tier import _tier_evidence
@@ -401,11 +403,12 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     dispatch = RV.ReviewerDispatch()
     selected = dispatch.select(RV.load_reviewers(repo), gate, gates.get(gate))
     revs, no_reviewers = _ready_reviewers(selected, st, gate, cfg, say)
+    author_model, _ = _author_model(st, agent, "", cfg)
+    revs, no_reviewers = _drop_author_model(revs, author_model, cfg, say, no_reviewers)
     if no_reviewers:
         return unavailable(no_reviewers, how="")
 
     it = st.items.get(item)
-    author_model, _ = _author_model(st, agent, "", cfg)
     revs = _order_cross_family_first(revs, author_model, cfg, say, gate=gate)
     sargs: dict[str, Any] = {
         "item": item,
@@ -525,9 +528,10 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         results.append(res)
         _say_result(say, res, delta_kept)
         _note_degraded(res, r, gate, cfg.review.degraded_cooldown_s, extra_evidence, say)
-        if enough(res, results):
+        if enough(res, _without_author_model(results, author_model, cfg)):
             break
 
+    results = _without_author_model(results, author_model, cfg)
     if not results:
         why = extra_evidence.get("failover", {}).get("reason") or f"No reviewer ran for {gate!r}."
         return unavailable(why, how=how, evidence=extra_evidence)

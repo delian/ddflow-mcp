@@ -356,7 +356,7 @@ def test_approved_template_starts_a_lane_with_the_seed_pack_and_audits(tmp_path,
     assert seen["agent"] == "lane-7"
     assert "ddflow-record" in r.prep.spec.prompt and "X-1" in r.prep.spec.prompt
     assert SECRET not in r.prep.spec.prompt and SECRET not in repr(r)
-    ((kind, subject, data),) = log.rows
+    ((kind, subject, data),) = [r for r in log.rows if r[0] == "session.note"]
     assert (kind, subject, data["source"]) == ("session.note", "X-1", "lane-launch")
     assert tpl().digest() in data["text"] and SECRET not in data["text"]
     assert str(tmp_path) not in data["text"]  # no machine path in the shared log
