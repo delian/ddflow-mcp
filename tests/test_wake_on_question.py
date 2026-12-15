@@ -177,4 +177,39 @@ def test_a_log_that_cannot_record_the_failure_still_files(proj, monkeypatch):
     "module", ["approvals.question", "approvals.request", "approvals.wake", "attention_asks"]
 )
 def test_each_module_of_the_wake_imports_first(module):
-    subprocess.run([sys.executable, "-c", f"import ddflow.services.{module}"], check=True)
+    subprocess.run(
+        [sys.executable, "-c", f"import ddflow.services.{module}"],
+        check=True,
+        cwd=Path(__file__).resolve().parents[1],
+    )
+
+
+def test_an_inbox_that_fails_still_gets_the_sink_wake(proj, tmp_path, monkeypatch):
+    from ddflow.services import attention_asks as AT
+
+    steer = tmp_path / "steer.txt"
+    monkeypatch.setenv("DDFLOW_WAKE_SINK", "steer")
+    monkeypatch.setenv("DDFLOW_WAKE_STEER", str(steer))
+
+    def full(*_a, **_k):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(AT.IB, "send", full)
+    filed = _file(proj)
+    assert filed.id in steer.read_text()
+
+
+def test_a_value_error_while_recording_the_failure_still_files(proj, monkeypatch):
+    from ddflow.services import attention_asks as AT
+
+    def odd(*_a, **_k):
+        raise ValueError("odd")
+
+    monkeypatch.setattr(AT.IB, "send", odd)
+    real = EventLog.append
+    monkeypatch.setattr(
+        EventLog,
+        "append",
+        lambda self, kind, *a, **k: odd() if kind == "wake.failed" else real(self, kind, *a, **k),
+    )
+    assert AQ.approvals_question(proj, "port?", item="T1", agent="lane-a").data["new"]

@@ -48,24 +48,27 @@ def _subscribers(cfg: Config) -> set[str]:
 def _failed(log, ask: str, to: str, why: str) -> None:
     """Record a send that did not happen. A log that cannot be written loses the record only:
     the ask itself is already in it, and `wait --asks` lists it."""
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, ValueError):
         log.append("wake.failed", ask, {"reason": EVENT, "to": to, "why": why[:200]})
 
 
 def _tell(log, cfg: Config, repo: Path, row: dict[str, Any], to: str) -> None:
     ask = row["id"]
-    _msg, why = IB.send(
-        repo,
-        to,
-        _text(row),
-        reason="approval",
-        event=True,
-        sender="ddflow",
-        item=str(record_of(row).get("item") or ""),
-        max_chars=cfg.lease.inbox_max_chars,
-        max_pending=cfg.lease.inbox_max_pending,
-        ttl_s=cfg.lease.inbox_ttl_s,
-    )
+    try:
+        _msg, why = IB.send(
+            repo,
+            to,
+            _text(row),
+            reason="approval",
+            event=True,
+            sender="ddflow",
+            item=str(record_of(row).get("item") or ""),
+            max_chars=cfg.lease.inbox_max_chars,
+            max_pending=cfg.lease.inbox_max_pending,
+            ttl_s=cfg.lease.inbox_ttl_s,
+        )
+    except (OSError, ValueError) as exc:  # the sink is a separate way to reach them
+        why = str(exc)
     if why:
         _failed(log, ask, to, why)
     sink = cfg.wake.sink
