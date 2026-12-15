@@ -418,10 +418,10 @@ def read_events_checked(
             f.seek(max(start, size - MAX_EVENTS_READ))
             raw = f.read()
     except FileNotFoundError:
-        return [], True
+        return [], not start
     except OSError:
         return [], False
-    whole = size - start <= MAX_EVENTS_READ
+    whole = 0 <= size - start <= MAX_EVENTS_READ
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:

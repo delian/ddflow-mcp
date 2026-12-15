@@ -187,7 +187,7 @@ def test_a_second_settle_of_a_never_started_run_writes_no_second_end(proj, monke
     _stuck(proj, lane, monkeypatch)
     stuck = REG.read(proj, lane).to_dict()
     assert SR.stop(proj, lane, "master").exit == 0
-    REG.update(proj, lane, state=REG.STARTING, resumes=stuck["resumes"])
+    REG.update(proj, lane, state=REG.STARTING, resumes=stuck["resumes"], ended_at=0.0)
     monkeypatch.setattr(J, "alive", lambda pid: False)
     assert SR.stop(proj, lane, "master").exit == 0
     assert len(_ends(proj, lane)) == 2 and REG.read(proj, lane).state == REG.FAILED
@@ -236,3 +236,10 @@ def test_the_claim_is_freed_while_the_settled_lane_still_reads_live(proj, monkey
     monkeypatch.setattr(SET, "free", spy)
     assert SR.stop(proj, lane, "master").exit == 0
     assert seen == [REG.STARTING] and _lease(proj) == {}
+
+
+def test_an_events_offset_past_the_file_is_not_a_whole_read(tmp_path):
+    assert REG.read_events_checked(tmp_path, "l-1") == ([], True)
+    assert REG.read_events_checked(tmp_path, "l-1", 10) == ([], False)
+    REG.append_event(tmp_path, "l-1", {"seq": 1, "event": "settled"}, max_bytes=10**6)
+    assert REG.read_events_checked(tmp_path, "l-1", 10_000) == ([], False)
