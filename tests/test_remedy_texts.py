@@ -481,15 +481,11 @@ def test_the_suspended_zcode_note_names_a_resume_command_that_exists():
     build_parser().parse_args(["harness", "resume", "glm"])
 
 
-@pytest.mark.parametrize("kind,verb", [("question", "answer"), ("approval", "approve")])
-def test_user_run_ask_remedy_names_the_real_verb(kind, verb):
-    """B76b4826013: the user-run-session refusal built `ddflow approvals {how} ID` from a
-    placeholder, which the ratchet read as the non-command `approvals`. The text now names
-    the whole command, and it resolves."""
-    from ddflow.api import approvals_harness as AH
-    from ddflow.services.approvals import question as Q
-
-    row = {"id": "A1", "type": Q.QUESTION if kind == "question" else "approval"}
-    text = AH._users(row, "ctl")
-    assert f"`ddflow approvals {verb} A1`" in text, text
-    assert not _unresolved(text), text
+def test_approvals_harness_source_names_only_real_commands():
+    """B76b4826013: `_users` built `ddflow approvals {how} ID` from a placeholder; the
+    source ratchet reads `{how}` as `<x>` and the span as the non-command `approvals`.
+    The rendered text was right, so only the SOURCE shape is guarded: this scans that
+    module's string literals and fails on the placeholder form."""
+    path = PACKAGE / "api" / "approvals_harness.py"
+    found = _occurrences("api/approvals_harness.py", path.read_text("utf-8"), _cli_leaves())
+    assert not found, found
