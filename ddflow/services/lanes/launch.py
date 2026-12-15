@@ -312,6 +312,15 @@ def declared_model(t: T.Template, prep: Any) -> str:
 
 
 def _declare_author(req: Request, t: T.Template, prep: Any) -> None:
+    """`_write_author`, but a failure is an audit note, never a lost lane handle."""
+    try:
+        _write_author(req, t, prep)
+    except Exception as e:
+        with contextlib.suppress(Exception):
+            _audit(req, f"lane.author_undeclared {type(e).__name__}: {str(e)[:200]}")
+
+
+def _write_author(req: Request, t: T.Template, prep: Any) -> None:
     """Write the lane's own ``session.started`` naming the model and family the launcher chose,
     as the LANE's agent (the launching controller is another identity). Hook sessions the
     harness opens later name no author and do not hide it (`names_no_author`)."""
@@ -445,11 +454,7 @@ def launch(req: Request) -> Launched | Refused:
         ext.cleanup(req.home)
         return Refused((f"{h.status}: {h.detail}",))
     _watch_head(req, h)
-    try:
-        _declare_author(req, t, prep)
-    except Exception as e:  # the lane runs: say so in the audit, never lose the handle
-        with contextlib.suppress(Exception):
-            _audit(req, f"lane.author_undeclared {type(e).__name__}: {str(e)[:200]}")
+    _declare_author(req, t, prep)
     note = json.dumps(
         {
             "template": t.name,
