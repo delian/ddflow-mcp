@@ -364,7 +364,10 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
                    allow_unverified_harness=allow_unverified)  # fmt: skip
     if isinstance(ep, Result):
         return ep
-    instr = write_instructions(home, instructions(agent, item, worktree))
+    instr = write_instructions(
+        home,
+        instructions(agent, item, worktree, ask_wait_s=(cfg or Config()).agent.ask_wait_s),
+    )
     eff = _effective_mcp(b.name, descriptor)
     _merge_config(
         ep.config,

@@ -291,7 +291,9 @@ def _wait_approval(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
         answer, advice = None, _approval_advice(v, approval)
         if question:
             v, answer = WQ._deliver(log, v, approval, me)
-            advice = WQ._advice(v, approval, WQ._item_of(asked), answer)
+            advice = WQ._advice(
+                v, approval, WQ._item_of(asked), answer, cfg.agent.ask_wait_s
+            )
         data = empty_v(v)
         data.update(
             waited_s=round(waited),

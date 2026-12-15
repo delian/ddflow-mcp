@@ -77,3 +77,32 @@ def test_a_filed_question_bounds_the_wait_in_next_and_in_text(repo, monkeypatch)
     out = approvals_question(repo, "Which port?", agent="lane-a")
     assert out.data["next"].endswith("--timeout 40"), out.data
     assert "--timeout 40`" in out.data["text"]
+
+
+def test_an_unanswered_wait_retries_with_the_same_bound():
+    from ddflow.api.lifecycle import wait_question as WQ
+
+    v = {"status": "waiting", "why": ""}
+    text = WQ._advice(v, "Q1", "ITEM", None, 40)
+    assert text.count("--timeout 40") == 2, text  # the retry and the park's next command
+
+
+def test_the_opencode_prepare_path_uses_the_configured_wait():
+    import inspect
+
+    from ddflow.services.lanes import opencode as OC
+
+    assert "ask_wait_s=(cfg or Config()).agent.ask_wait_s" in inspect.getsource(OC.prepare)
+
+
+@pytest.mark.parametrize(("setting", "want"), [(None, 90), ("40", 40)])
+def test_the_agent_brief_renders_the_configured_wait(repo, setting, want):
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "a.py")
+    if setting:
+        assert run_cli(repo, "config", "--set", "agent.ask_wait_s", setting)[0] == 0
+    code, out, err = run_cli(repo, "brief", "--for-agent", "sub-1", "T1")
+    assert code == 0, err
+    assert _timeouts(out) == [want], out[-600:]
