@@ -15,9 +15,9 @@ import re
 import shlex
 from pathlib import Path
 
-from .. import agent_brief as AB
 from ...config import Config
 from ...infra import worktree as W
+from .. import agent_brief as AB
 from .. import prompts as P
 
 NAME = "approvals"

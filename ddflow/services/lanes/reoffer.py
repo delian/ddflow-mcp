@@ -13,6 +13,7 @@ from typing import Any
 from ...config import Config
 from . import ended as EN
 
+
 def answer(wait_s: int | None = None) -> str:
     """What a lane that asked is told. It names the sanctioned route for a real operator need.
     ``wait_s`` is ``agent.ask_wait_s`` (default: the config default), under every harness's shell
