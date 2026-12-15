@@ -403,9 +403,9 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
     selected = dispatch.select(RV.load_reviewers(repo), gate, gates.get(gate))
     revs, no_reviewers = _ready_reviewers(selected, st, gate, cfg, say)
     author_model, _ = _author_model(st, agent, "", cfg)
-    revs, own_only = _drop_author_model(revs, author_model, cfg, say)
-    if no_reviewers or own_only:
-        return unavailable(no_reviewers or own_only, how="")
+    revs, no_reviewers = _drop_author_model(revs, author_model, cfg, say, no_reviewers)
+    if no_reviewers:
+        return unavailable(no_reviewers, how="")
 
     it = st.items.get(item)
     revs = _order_cross_family_first(revs, author_model, cfg, say, gate=gate)

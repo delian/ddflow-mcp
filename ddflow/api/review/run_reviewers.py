@@ -176,17 +176,20 @@ def _order_cross_family_first(revs, author_model: str, cfg, say, gate: str = "")
     return ordered
 
 
-def _drop_author_model(revs, author_model: str, cfg, say) -> tuple[list, str]:
+def _drop_author_model(
+    revs, author_model: str, cfg, say, unavailable: str = ""
+) -> tuple[list, str]:
     """`revs` without the reviewers that ARE the author's own weights (bug B6bb635dc70,
     D-reviewer-independence-soft): the author's own model never reviews, however the id is
     spelled, so it is neither called nor can it pass the gate; a different model of the
     same family stays (tier `model`). Only a declared author model drops anything: with
     the author unknown nothing is known to be its own (other tasks decide that case).
-    Returns (kept, reason): the reason is set only when the author's own model was ALL
+    Returns (kept, reason): ``unavailable`` (why dispatch already has no reviewer) passes
+    through; otherwise the reason is set only when the author's own model was ALL
     that was left, so the gate is unavailable and says why."""
     if not author_model or GD.family_name_of(author_model, cfg.agent.families):
         # A bare family names no weights: a same-family reviewer is tier `model`, not the author.
-        return revs, ""
+        return revs, unavailable
     kept = [r for r in revs if not GD.is_author_model(r.model, author_model, cfg.agent.families)]
     if len(kept) != len(revs):
         gone = ", ".join(r.name for r in revs if r not in kept)
@@ -196,7 +199,7 @@ def _drop_author_model(revs, author_model: str, cfg, say) -> tuple[list, str]:
             f"no reviewer left that is not the author's own model ({author_model}): "
             "the author never reviews itself (D-reviewer-independence-soft)"
         )
-    return kept, ""
+    return kept, unavailable
 
 
 def _heard_first(r) -> tuple[int, int]:
@@ -205,6 +208,26 @@ def _heard_first(r) -> tuple[int, int]:
     nothing about the change, and naming it over a PARTIAL peer that found a finding would
     misstate coverage and hide the finding (bug B-review-worst-reviewer-misstates-coverage)."""
     return (0 if getattr(r, "status", None) in (RV.REVIEWED, RV.PARTIAL) else 1, r.status)
+
+
+def _without_author_model(results, author_model: str, cfg) -> list:
+    """``results`` minus the author's own model (bug B6bb635dc70): it never names the gate's
+    pass. Dispatch leaves it out; this keeps a result that slipped in (a retry, a failover)
+    from being named. A bare family names no weights, and an empty list falls back whole."""
+    if not author_model or GD.family_name_of(author_model, cfg.agent.families):
+        return results
+    outside = [
+        r for r in results if not GD.is_author_model(r.model, author_model, cfg.agent.families)
+    ]
+    return outside or results
+
+
+def _same_family_other_model(tied, author_model: str, cfg) -> Any:
+    """The first tied reviewer of tier `model` (the author's family, another model), else None."""
+    for r in tied:
+        if GD.review_tier(cfg, author_model, r.model, r.family) == "model":
+            return r
+    return None
 
 
 def _identifying_reviewer(results, author_model: str, cfg) -> Any:
@@ -218,13 +241,7 @@ def _identifying_reviewer(results, author_model: str, cfg) -> Any:
     `complete` resolves it (`[agent].family`, else the session model). The reviewer's
     family is resolved as `review_tier` resolves it (declared family, else its model).
     """
-    # The author's own model never names the gate's pass (bug B6bb635dc70); dispatch leaves
-    # it out, this keeps a result that slipped in (a retry, a failover) from being named.
-    if author_model and not GD.family_name_of(author_model, cfg.agent.families):
-        outside = [
-            r for r in results if not GD.is_author_model(r.model, author_model, cfg.agent.families)
-        ]
-        results = outside or results
+    results = _without_author_model(results, author_model, cfg)
     best = min(results, key=_heard_first)
     tied = [r for r in results if r.status == best.status]
     cross = [r for r in tied if GD.review_tier(cfg, author_model, r.model, r.family) == "family"]
@@ -232,9 +249,8 @@ def _identifying_reviewer(results, author_model: str, cfg) -> Any:
         return cross[0]
     # No outside-family reviewer: a different model of the author's family (tier `model`)
     # is the better witness than a model no map recognises (tier `none`).
-    sibling = [r for r in tied if GD.review_tier(cfg, author_model, r.model, r.family) == "model"]
-    if sibling:
-        return sibling[0]
+    if sibling := _same_family_other_model(tied, author_model, cfg):
+        return sibling
     # When the author cannot be named here (`[agent].family` and the session model are
     # both empty) `review_tier` returns `none` for every reviewer, so `cross` is empty
     # and the first tied reviewer would be the author's own family when the lane also
