@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from ._docs import declare, int_at_least, int_between, knob
+from ._docs import declare, int_between, knob
 
 #: Model-name tokens -> pretraining family, used to answer the one question the
 #: review stack rests on: "is this reviewer independent of the author?"

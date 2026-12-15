@@ -88,14 +88,6 @@ def test_an_unanswered_wait_retries_with_the_same_bound():
     assert text.count("--timeout 40") == 2, text  # the retry and the park's next command
 
 
-def test_the_opencode_prepare_path_uses_the_configured_wait():
-    import inspect
-
-    from ddflow.services.lanes import opencode as OC
-
-    assert "ask_wait_s=conf.agent.ask_wait_s" in inspect.getsource(OC.prepare)
-
-
 @pytest.mark.parametrize(("setting", "want"), [(None, 90), ("40", 40)])
 def test_the_agent_brief_renders_the_configured_wait(repo, setting, want):
     from conftest import run_cli

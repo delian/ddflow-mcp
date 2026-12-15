@@ -375,7 +375,7 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
         mcp_entry(repo, agent, mcp_command, worktree=worktree, harness=b.name, mcp=eff),
         instr,
     )
-    opts = lane_optionsconf
+    opts = lane_options(conf)
     try:
         env_in = ISO.inherited(conf, repo, opts.pop("pass_env"))
     except harnessreg.DescriptorError as e:  # which variables to hold back is then unknown
