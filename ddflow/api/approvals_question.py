@@ -26,8 +26,10 @@ def _own_item(st, cfg, agent: str) -> str:
     return mine[0] if len(mine) == 1 else ""
 
 
-def read_command(ask_id: str) -> str:
-    return f"ddflow wait --approval {ask_id}"
+def read_command(ask_id: str, wait_s: int = 0) -> str:
+    """The wait that reads the answer; ``wait_s`` (``agent.ask_wait_s``) bounds one call so the
+    harness's shell limit does not kill it."""
+    return f"ddflow wait --approval {ask_id}" + (f" --timeout {wait_s}" if wait_s else "")
 
 
 def park_advice(ask_id: str, item: str) -> str:
@@ -80,7 +82,7 @@ def approvals_question(
         item=item,
         next=read_command(got.id),
         text=f"question {got.id} {word}: a person answers it, never an agent. Its answer comes "
-        f"from `{read_command(got.id)} --timeout 300`; {park_advice(got.id, item)}",
+        f"from `{read_command(got.id, cfg.agent.ask_wait_s)}`; {park_advice(got.id, item)}",
     )
 
 

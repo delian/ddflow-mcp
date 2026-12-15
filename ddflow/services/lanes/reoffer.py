@@ -12,17 +12,27 @@ from typing import Any
 
 from . import ended as EN
 
-#: What a lane that asked is told. It names the sanctioned route for a real operator need.
-ANSWER = (
+#: The wait a lane is told to run: below the shortest harness shell limit (Kilo: 120 s). Equals the
+#: `agent.ask_wait_s` default; the supervisor passes the configured value to `answer`.
+DEFAULT_WAIT_S = 90
+
+
+def answer(wait_s: int = DEFAULT_WAIT_S) -> str:
+    """What a lane that asked is told. It names the sanctioned route for a real operator need."""
+    return _ANSWER.format(wait=int(wait_s))
+
+
+_ANSWER = (
     "Proceed: this run is headless, nobody can answer, and every mutation in your own worktree "
     "for your claimed item (ddflow sync, commit, gates, merge, complete) is pre-authorised. "
     "Never end your turn to ask. Anything outside that (a push, another repo, a destructive "
     "act, a choice only a person can make) is not authorised: ask with ddflow approvals question "
     '"<the decision>" (--option A --option B for a choice), then ddflow wait --approval ID '
-    "--timeout 300 at most three times (the one place a long wait is allowed); only if still "
+    "--timeout {wait} at most three times (a short wait fits every harness's shell limit); if still "
     "unanswered after that, park with the ddflow pause command the question printed and end: "
-    "that is the one exception to never ending. Continue the item now."
+    "that is the one exception to never ending, and your answer will wake you. Continue the item now."
 )
+ANSWER = answer()
 
 #: A model's last prose that hands the turn back to a user (a structural heuristic, not a knob).
 #: STRONG forms are requests even when the sentence negates; WEAK forms state a need, so a

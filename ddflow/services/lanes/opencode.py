@@ -157,13 +157,14 @@ def select(
     return unavailable(f"none of {list(binaries)} is installed (PATH, {list(extra_dirs)})")
 
 
-def instructions(agent: str, item: str, worktree: Path) -> str:
+def instructions(agent: str, item: str, worktree: Path, *, ask_wait_s: int = 90) -> str:
     return _tpl.DEFAULT.render_from(
         paths.package_dir() / "templates",
         "harness/opencode/instructions.md.j2",
         agent=agent,
         item=item,
         worktree=str(worktree),
+        ask_wait_s=ask_wait_s,
     )
 
 
