@@ -45,7 +45,7 @@ def _crashed_with_work(repo: Path, *, work: bool = True) -> Path:
 
 def test_apply_leaves_a_tree_holding_work_alone_and_claim_force_adopts_it(repo, monkeypatch):
     wt = _crashed_with_work(repo)
-    rec = RP.recover(repo, apply=True, agent="op")
+    rec = RP.recover(repo, apply=True, agent="op", owners="any")
     assert [(r.item, r.salvageable) for r in rec.data["_render"]["found"]] == [("T1", True)]
     lease = fold(EventLog(repo, "r").read_all()).items["T1"].lease
     assert lease is not None and lease.holder == "crashed" and not lease.expired_at
@@ -78,7 +78,7 @@ def test_the_recovery_help_says_what_apply_and_claim_do(repo):
 def test_apply_expires_a_lease_whose_tree_it_measured_empty(repo, monkeypatch):
     """roborev job 1463 #1: the other half of what the help promises."""
     _crashed_with_work(repo, work=False)
-    rec = RP.recover(repo, apply=True, agent="op")
+    rec = RP.recover(repo, apply=True, agent="op", owners="any")
     assert [(r.item, r.salvageable) for r in rec.data["_render"]["found"]] == [("T1", False)]
     lease = fold(EventLog(repo, "r").read_all()).items["T1"].lease
     assert lease is not None and lease.expired_at, "the expiry is RECORDED, not dropped"
@@ -96,7 +96,7 @@ def test_a_plain_claim_after_apply_says_the_expiry_is_recorded_and_the_agent_rou
     names the agent's route (`--approval request`, never `--force`, which claim drops for
     agents) and says what the record says: nothing to salvage (Bbb8c158254)."""
     _crashed_with_work(repo, work=False)
-    RP.recover(repo, apply=True, agent="op")
+    RP.recover(repo, apply=True, agent="op", owners="any")
     out = LC.claim(repo, "T1", agent="next")
     assert out.exit == 3, "a recorded expiry is still taken back deliberately (the help)"
     flat = " ".join(out.reason.split())

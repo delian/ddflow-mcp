@@ -216,7 +216,7 @@ def test_plain_apply_when_disabled_keeps_lease_and_emits_stop_reason(repo, monke
     cfg = _recover_cfg(repo, enabled=False)
     monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
 
-    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+    result = REPORTING.recover(repo, apply=True, agent="guard-test", owners="any")
 
     assert result.exit == 3
     assert result.data["paused"] is True
@@ -245,7 +245,7 @@ def test_cleanup_failure_keeps_committed_expiry(repo, monkeypatch):
         raise OSError("cleanup log unavailable")
 
     monkeypatch.setattr(REPORTING, "record_item_removed", fail_record)
-    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+    result = REPORTING.recover(repo, apply=True, agent="guard-test", owners="any")
 
     assert result.exit == 1, result.data
     assert result.data["cleanup_error"].startswith("failed:")
@@ -275,7 +275,7 @@ def test_gone_orphan_cleanup_runs_under_owned_recovery_lock(repo, monkeypatch):
 
     monkeypatch.setattr(SR, "pass_lock", owned_pass)
     monkeypatch.setattr(REPORTING, "record_item_removed", observe)
-    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+    result = REPORTING.recover(repo, apply=True, agent="guard-test", owners="any")
 
     assert result.exit == 0, result.data
     assert seen == [True]
@@ -295,7 +295,7 @@ def test_gone_orphan_cleanup_does_not_escape_refusal(repo, monkeypatch, contenti
         yield contention == "stop"
 
     monkeypatch.setattr(SR, "pass_lock", contested_pass)
-    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+    result = REPORTING.recover(repo, apply=True, agent="guard-test", owners="any")
 
     expected = (
         "recovery.stop present in .ddflow/local"
@@ -334,7 +334,9 @@ def test_early_circuit_refusal_uses_the_same_clock(repo, monkeypatch):
     cfg = _recover_cfg(repo, breaker_failures=1, grace_s=100, breaker_window_s=300)
     monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
 
-    result = REPORTING.recover(repo, apply=True, agent="guard-test", clock=FakeClock(wall=250))
+    result = REPORTING.recover(
+        repo, apply=True, agent="guard-test", owners="any", clock=FakeClock(wall=250)
+    )
 
     assert result.exit == 3, result.data
     assert result.data["paused"] is True
@@ -352,7 +354,7 @@ def test_plain_apply_flock_contention_is_refused(repo, monkeypatch):
         yield False
 
     monkeypatch.setattr(SR, "pass_lock", busy)
-    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+    result = REPORTING.recover(repo, apply=True, agent="guard-test", owners="any")
 
     assert result.exit == 3
     assert result.data["paused"] is True
@@ -379,7 +381,7 @@ def test_plain_apply_reuses_loaded_snapshot_when_item_arrives(repo, monkeypatch)
     LC.claim(repo, "T-new", agent="old-owner")
     monkeypatch.setattr(L.time, "time", lambda: datetime.now(UTC).timestamp() + 500)
 
-    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+    result = REPORTING.recover(repo, apply=True, agent="guard-test", owners="any")
 
     assert seen and all(state is st for state in seen)
     assert result.exit in {0, 2}, result.data
@@ -399,7 +401,7 @@ def test_plain_apply_mid_pass_stop_has_real_cause(repo, monkeypatch):
         yield True
 
     monkeypatch.setattr(SR, "pass_lock", stop_after_precheck)
-    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+    result = REPORTING.recover(repo, apply=True, agent="guard-test", owners="any")
 
     assert result.exit == 3, result.data
     assert result.data["paused"] is True
@@ -475,7 +477,7 @@ def test_plain_apply_propose_and_zero_cap_never_expire(repo, monkeypatch):
     log, _action, _claimed = _expired_plan(repo, monkeypatch)
     cfg = _recover_cfg(repo, auto="propose")
     monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
-    proposed = REPORTING.recover(repo, apply=True, agent="guard-test")
+    proposed = REPORTING.recover(repo, apply=True, agent="guard-test", owners="any")
     assert proposed.exit == 0
     assert proposed.data["paused"] is False
     assert (
@@ -495,7 +497,7 @@ def test_plain_apply_propose_and_zero_cap_never_expire(repo, monkeypatch):
         "_load",
         lambda _repo, _agent: (log, capped_cfg, fold(log.read_all())),
     )
-    capped = REPORTING.recover(repo, apply=True, agent="guard-test")
+    capped = REPORTING.recover(repo, apply=True, agent="guard-test", owners="any")
     assert capped.exit == 0
     assert any(row["cls"] == "operator" for row in capped.data.get("plan_actions", []))
     assert not any(e.kind in {"lease.expired", "recovery.resumed"} for e in log.read_all())
@@ -514,14 +516,14 @@ def test_plain_apply_expires_a_clean_expired_lease_instead_of_abandoning(
     cfg = _recover_cfg(repo, abandon_stale_behind=behind_limit)
     monkeypatch.setattr(REPORTING, "_load", lambda _repo, _agent: (log, cfg, fold(log.read_all())))
 
-    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+    result = REPORTING.recover(repo, apply=True, agent="guard-test", owners="any")
     assert result.exit == 0, result.reason
     assert any(event.kind == "lease.expired" for event in log.read_all())
     assert fold(log.read_all()).items["T1"].lease.expired_at
     assert not fold(log.read_all()).items["T1"].terminal
     assert sum(event.kind == "recovery.resumed" for event in log.read_all()) == 1
 
-    REPORTING.recover(repo, apply=True, agent="guard-test")
+    REPORTING.recover(repo, apply=True, agent="guard-test", owners="any")
     assert SR.attempt_counts(log) == {"T1": 1}
 
 

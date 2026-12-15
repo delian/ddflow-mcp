@@ -160,13 +160,13 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "apply",
                 type="boolean",
-                help="Act on the advice: release the leases and remove the worktrees reported as holding nothing. Only a tree MEASURED as having no uncommitted and no unmerged work is touched; 'could not tell' is not 'empty'. With --all: run the plan's SAFE_AUTO actions (record unwitnessed gate `unavailable` and job ends, requeue orphaned merge-queue entries), never PROPOSE or OPERATOR.",
+                help="Act on the advice: release the leases and remove the worktrees reported as holding nothing. Only a tree MEASURED as holding no work is touched. With --all: run the plan's SAFE_AUTO actions (gate `unavailable` and job end records, requeue), never PROPOSE or OPERATOR. Only your own lanes unless --owners any.",
                 cli_help="",
             ),
             Param(
                 "all",
                 type="boolean",
-                help="Sweep beyond leases: orphaned gate-run markers whose process is gone, unended jobs whose process already exited, and merge-queue entries left running.",
+                help="Sweep beyond leases: dead gate runs, unended jobs, orphaned merge-queue entries.",
                 cli_help="",
             ),
             Param(
@@ -177,7 +177,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "owners",
-                help="With --apply: whose lanes it acts on, own (only the lanes this coding agent owns on this clone; the default, from [recover].owners) or any (also other agents' lanes). Under own, a lane with no coding agent on record, another agent's, or a user-run session's is skipped and named, never taken.",
+                help="With --apply: own (default) or any agent's lanes; skipped ones are named.",
                 default="",
                 cli_help="",
             ),
