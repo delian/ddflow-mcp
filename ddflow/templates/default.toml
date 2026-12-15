@@ -557,6 +557,7 @@ auto_resume = "advise"
 park_report_s = 86400
 
 [lease]
+claim_needs_author = true
 ttl_s = 1800
 heartbeat_s = 300
 renew_long_commands = true
