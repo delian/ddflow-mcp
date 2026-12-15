@@ -64,6 +64,20 @@ def _operator_actions(actions) -> dict:
     }
 
 
+def _operator_rows(rows) -> dict:
+    """`_operator_actions` over plan rows already rendered as dicts."""
+    return {
+        r["item"]: r["evidence"]["operator_action"]
+        for r in rows
+        if "operator_action" in r["evidence"]
+    }
+
+
+def _skipped(rows) -> list:
+    """The rows of an apply that were skipped as not the caller's lane."""
+    return [r for r in rows if r.get("skipped")]
+
+
 def _recover_clock(clock=None):
     """Select the caller's clock, preserving the established default when omitted."""
     return CLOCK if clock is None else clock
@@ -210,11 +224,7 @@ def _sweep_view(
                 applied_rows=applied_rows,
                 coordination=stop_status["coordination"],
                 plan_actions=plan_actions,
-                operator_actions={
-                    r["item"]: r["evidence"]["operator_action"]
-                    for r in plan_actions
-                    if "operator_action" in r["evidence"]
-                },
+                operator_actions=_operator_rows(plan_actions),
                 stop_reason=paused_reason,
             )
     # Every entry a person must look at before ddflow acts: a tree git could not
@@ -222,11 +232,7 @@ def _sweep_view(
     # tree clean of dirty files whose branch holds unmerged commits is NOT here: it is
     # auto-released/resumed, never parked (B4e7c440b3d).
     salvageable = [r for r in found if needs_salvage(r)]
-    operator_actions = {
-        r["item"]: r["evidence"]["operator_action"]
-        for r in plan_actions
-        if "operator_action" in r["evidence"]
-    }
+    operator_actions = _operator_rows(plan_actions)
     data: dict[str, Any] = {
         "found": [absolutise(repo, plain(r)) for r in found],
         "count": len(found),
@@ -238,7 +244,7 @@ def _sweep_view(
         "harness": harness,
         "released": released,
         "applied_rows": applied_rows,
-        "skipped": [r for r in applied_rows if r.get("skipped")],
+        "skipped": _skipped(applied_rows),
         "plan_actions": plan_actions,
         "operator_actions": operator_actions,
         "_render": {"found": found, "salvageable": salvageable, "harness": harness},
@@ -377,7 +383,7 @@ def _apply_recovery(
         "plan_actions": [a.as_dict() for a in actions],
         "operator_actions": _operator_actions(actions),
         "applied_rows": applied_rows,
-        "skipped": [r for r in applied_rows if r.get("skipped")],
+        "skipped": _skipped(applied_rows),
         "paused": facts.kill_switch or stop_status.get("paused", False),
         "stop_reason": stop_reason,
         "coordination": stop_status.get("coordination", ""),
