@@ -25,8 +25,10 @@ def _shortest_declared_shell_limit() -> int:
 
 
 def test_the_descriptors_declare_a_shell_limit_and_the_knob_stays_under_it():
+    declared = {h.id: h.mcp.shell_timeout_s for h in harnessreg.load()}
+    for name in ("kilo", "opencode"):  # the shell-tool harnesses that kill a long command
+        assert declared.get(name), f"{name} declares no [mcp].shell_timeout_s"
     limit = _shortest_declared_shell_limit()
-    assert limit == 120
     assert 0 < Config().agent.ask_wait_s <= ASK_WAIT_MAX_S < limit
 
 
@@ -139,3 +141,11 @@ def test_an_operator_refusal_route_follows_the_effective_config(repo, monkeypatc
     assert _timeouts(hints.route("Qabcdef0123", repo=repo)) == [40]
     monkeypatch.setenv("DDFLOW_AGENT_ASK_WAIT_S", "35")
     assert _timeouts(hints.route("Qabcdef0123", repo=repo)) == [35]
+
+
+@pytest.mark.parametrize("asked", [300, 111, 0, -5])
+def test_the_reoffer_answer_clamps_a_wait_outside_the_envelope(asked):
+    from ddflow.services.lanes import reoffer
+
+    got = _timeouts(reoffer.answer(asked))
+    assert got and 1 <= got[0] <= ASK_WAIT_MAX_S, got

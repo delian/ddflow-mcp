@@ -11,14 +11,16 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from ...config import Config
+from ...config_sections.agent import ASK_WAIT_MAX_S
 from . import ended as EN
 
 
 def answer(wait_s: int | None = None) -> str:
     """What a lane that asked is told. It names the sanctioned route for a real operator need.
     ``wait_s`` is ``agent.ask_wait_s`` (default: the config default), under every harness's shell
-    limit."""
-    return _ANSWER.format(wait=int(Config().agent.ask_wait_s if wait_s is None else wait_s))
+    limit; a value outside 1..ASK_WAIT_MAX_S is clamped into it."""
+    wait = int(Config().agent.ask_wait_s if wait_s is None else wait_s)
+    return _ANSWER.format(wait=min(max(wait, 1), ASK_WAIT_MAX_S))
 
 
 _ANSWER = (
