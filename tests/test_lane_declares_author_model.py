@@ -73,6 +73,8 @@ def test_kilo_shaped_prep_and_the_family_fallback():
     kimi = NS(endpoint=NS(model="moonshotai/Kimi-K3.1-Pro"), model="")
     assert LN.declared_model(t, kimi) == "moonshotai/Kimi-K3.1-Pro"
     assert LN.declared_model(t, NS(endpoint=None, model="")) == "moonshot"
+    assert LN.declared_model(tpl(family=""), NS(endpoint=None, model="")) == ""
+    assert LN.declared_model(tpl(family="", model="m"), NS(endpoint=None, model="")) == "m"
 
 
 def test_the_declared_model_gives_the_author_for_the_review_tier(tmp_path, tree):
@@ -80,5 +82,3 @@ def test_the_declared_model_gives_the_author_for_the_review_tier(tmp_path, tree)
     _hook_session(log, "lane-7")
     st = fold(log.read_all(), strict=False)
     assert _author(st, Config(), "lane-7") == "SERVED-MODEL-ID"
-    assert LN.declared_model(tpl(family=""), NS(endpoint=None, model="")) == ""
-    assert LN.declared_model(tpl(family="", model="m"), NS(endpoint=None, model="")) == "m"
