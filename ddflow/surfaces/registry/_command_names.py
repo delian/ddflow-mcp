@@ -1,7 +1,7 @@
-"""CLI command words that are not the name of the tool that serves them.
+"""Result schema names for CLI commands and selecting MCP tool calls.
 
-`command_for_path` names one result alike on both surfaces: a CLI command's schema name
-is the MCP tool that serves it.
+`command_for_path` and `command_for_call` name one result alike on both surfaces: usually
+the MCP tool that serves it, or the logical operation a declared selector chooses.
 """
 
 from __future__ import annotations
@@ -47,6 +47,20 @@ CLI_VERB_COMMANDS: dict[tuple[tuple[str, ...], str], str] = {
 #: Positional kinds of the generic `list` command that another declared tool serves.
 CLI_LIST_KIND_COMMANDS = {"decision": "decision_list"}
 
+#: Result schema names of logical operations selected within another tool. A reopen is not
+#: an invalidation merely because `ddflow_bug_invalid` serves both commands.
+SELECTOR_COMMAND_NAMES: dict[tuple[str, str], str] = {
+    ("ddflow_bug_invalid", "reopen"): "bug_reopen",
+}
+
+
+def command_for_call(tool: str, args: Mapping[str, object]) -> str:
+    """The schema name of a tool call, including a logical operation its selector chooses."""
+    for selected, name in SELECTOR_COMMAND_NAMES.items():
+        if selected[0] == tool and args.get(selected[1], False) is True:
+            return name
+    return command_name(tool)
+
 
 def command_for_path(
     path: tuple[str, ...],
@@ -54,11 +68,11 @@ def command_for_path(
     covering: Mapping[str, tuple[str, ...]],
     args: argparse.Namespace | None = None,
 ) -> str:
-    """The schema name of a CLI command: the name of the MCP tool that serves it, so the two
-    surfaces tag one result alike. ``routed`` maps a path a selector serves to its tool
-    (``task list`` -> ``ddflow_list``), ``covering`` a one-word command a differently named
-    tool covers (``init`` -> ``ddflow_setup``), ``args`` the parsed line for a flag that picks the
-    tool; anything else is its words joined by ``_``."""
+    """The schema name of a CLI command, so both surfaces tag one result alike. ``routed``
+    maps a path a selector serves to its tool (``task list`` -> ``ddflow_list``), with any
+    logical name in ``SELECTOR_COMMAND_NAMES``; ``covering`` maps a one-word command a
+    differently named tool covers (``init`` -> ``ddflow_setup``). ``args`` is the parsed line
+    for a flag that picks the tool; anything else is its words joined by ``_``."""
     for (where, dest), name in CLI_FLAG_COMMANDS.items():
         if where == path and args is not None and getattr(args, dest, False) is True:
             return name
@@ -71,7 +85,7 @@ def command_for_path(
     if path in CLI_COMMAND_NAMES:
         return CLI_COMMAND_NAMES[path]
     if path in routed:
-        return command_name(routed[path][0])
+        return SELECTOR_COMMAND_NAMES.get(routed[path], command_name(routed[path][0]))
     if len(path) == 1 and path[0] in covering:
         return command_name(covering[path[0]][0])
     return "_".join(path).replace("-", "_")
