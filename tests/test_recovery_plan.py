@@ -280,7 +280,7 @@ def test_plan_flags_the_work_and_apply_never_touches_it(repo):
     assert code == 0
     rows = json.loads(out)
     assert any(r["cls"] == "propose" and "ddflow claim T1" in r["command"] for r in rows)
-    rec = RP.recover(repo, all=True, apply=True, agent="op")
+    rec = RP.recover(repo, all=True, apply=True, agent="op", owners="any")
     assert rec.exit == 0, rec.reason
     # The proposed claim must be REPORTED and NOT performed. The T1 row has to be
     # there (a silent empty report is not a report), and NO row may report an applied
@@ -305,7 +305,7 @@ def test_apply_records_a_clean_expiry_and_the_kill_switch_stops_apply_only(repo)
     (repo / ".ddflow" / "local").mkdir(parents=True, exist_ok=True)
     stop = repo / ".ddflow" / "local" / "recovery.stop"
     stop.write_text("operator pulled the emergency brake\n")
-    refused = RP.recover(repo, all=True, apply=True, agent="op")
+    refused = RP.recover(repo, all=True, apply=True, agent="op", owners="any")
     assert refused.exit == 3
     # The switch did more than refuse: the SAFE_AUTO expiry itself did NOT land.
     lease = fold(EventLog(repo, "r").read_all()).items["T1"].lease
@@ -314,7 +314,7 @@ def test_apply_records_a_clean_expiry_and_the_kill_switch_stops_apply_only(repo)
     code, out, _ = run_cli(repo, "recover", "--all", "--plan", "--json")
     assert code == 0 and out
     stop.unlink()
-    rec = RP.recover(repo, all=True, apply=True, agent="op")
+    rec = RP.recover(repo, all=True, apply=True, agent="op", owners="any")
     assert rec.exit == 0, rec.reason
     lease = fold(EventLog(repo, "r").read_all()).items["T1"].lease
     assert lease is not None and lease.expired_at
@@ -338,7 +338,7 @@ def test_a_job_whose_log_has_the_exit_is_ended_by_apply(repo):
     _code, out, _ = run_cli(repo, "recover", "--all", "--plan", "--json")
     rows = json.loads(out)
     assert any(r["cls"] == "safe_auto" and r["command"] == "ddflow job end J1" for r in rows)
-    rec = RP.recover(repo, all=True, apply=True, agent="op")
+    rec = RP.recover(repo, all=True, apply=True, agent="op", owners="any")
     assert rec.exit == 0, rec.reason
     job = fold_all(EventLog(repo, "r").read_all()).jobs["J1"]
     assert job.ended_at and job.exit_code == 0
@@ -380,7 +380,7 @@ def test_recover_flags_and_repairs_a_stale_flag_base_ref(repo):
         and r["evidence"].get("stale_base_ref") == "--local"
         for r in rows
     )
-    rec = RP_API.recover(repo, all=True, apply=True, agent="op")
+    rec = RP_API.recover(repo, all=True, apply=True, agent="op", owners="any")
     assert rec.exit == 0, rec.reason
     assert "--local" not in (wt / ".ddflow" / "config.toml").read_text()
 
@@ -423,7 +423,7 @@ def test_plan_for_unmeasurable_expired_lease_offers_release_then_claim_without_f
     assert t1["command"] == "ddflow release T1 && ddflow claim T1", t1["command"]
 
     # `recover --apply` leaves the unmeasurable entry untouched.
-    rec = RP_API.recover(repo, all=True, apply=True, agent="op")
+    rec = RP_API.recover(repo, all=True, apply=True, agent="op", owners="any")
     assert rec.exit == 0, rec.reason
     lease = fold(EventLog(repo, "r").read_all()).items["T1"].lease
     assert lease is not None and lease.holder == "crashed" and not lease.expired_at
