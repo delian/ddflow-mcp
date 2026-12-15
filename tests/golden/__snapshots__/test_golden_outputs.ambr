@@ -686,23 +686,37 @@
           How many seconds before the end of its use window `ddflow approvals log`
           starts to say an approved-but-unspent request will expire unused (default
           600).
-      approvals.policy = []   [default]
-          Standing auto-approval rules switched ON (default none; D-RA-Q8, D-RA-4).
-          Each id names a rule registered in code (`ddflow approvals log` lists what
-          fired): `skip_after_unavailable` (an agent may skip a failed review gate
-          whose reviewer was recorded unavailable `policy_unavailable_runs` times),
-          `accept_baseline_red` (an agent may accept a partial that ddflow measured
-          baseline-red), `complete_unavailable` (an agent may complete an item whose
-          unmet condition is an unavailable tool/gate) `claim_unavailable` (an agent
-          may claim an item held by a vanished holder) and `pins_regenerate` (an agent
-          may re-record ONE generated pin recipe named in `policy_pin_recipes`, once
-          per recipe and work item; it also needs `pins.regenerate` in
-          `standing_verbs`, which is off by default, and it never answers `--approval
-          request`). Every rule auto-approves only while the standing window
-          `standing_window_s` is open, at most `policy_max_uses` times per item and
-          target, and every use is recorded as an approval answered by `policy:<id>`,
-          never by a person. An agent's edit of this knob is a `config.set`, which
-          needs a person's approval.
+      approvals.policy = ['skip_exhausted_rounds_triaged']   [default]
+          Standing auto-approval rules switched ON (default
+          `["skip_exhausted_rounds_triaged"]`; D-RA-Q8, D-RA-4, D-skip-at-round-cap-
+          default). Each id names a rule registered in code (`ddflow approvals log`
+          lists what fired): `skip_exhausted_rounds_triaged` (on by default: an agent
+          may skip a FAILED review gate -- recorded `skipped`, never passed -- only
+          when ddflow verifies that the gate's review rounds used equal
+          `[review].max_rounds` (a positive cap), no finding of the latest round is
+          untriaged, every confirmed finding is fixed (a later delta round, or a
+          commit on the item's branch named with a test node in its triage probe and a
+          passing `unit_tests` gate) or filed as a live bug or task, no HIGH or
+          critical confirmed finding is left unfixed, and the skip gives a reason;
+          every use notifies the operator), `skip_after_unavailable` (an agent may
+          skip a failed review gate whose reviewer was recorded unavailable
+          `policy_unavailable_runs` times), `accept_baseline_red` (an agent may accept
+          a partial that ddflow measured baseline-red), `complete_unavailable` (an
+          agent may complete an item whose unmet condition is an unavailable
+          tool/gate) `claim_unavailable` (an agent may claim an item held by a
+          vanished holder) and `pins_regenerate` (an agent may re-record ONE generated
+          pin recipe named in `policy_pin_recipes`, once per recipe and work item; it
+          also needs `pins.regenerate` in `standing_verbs`, which is off by default,
+          and it never answers `--approval request`). Every rule auto-approves only
+          while the standing window `standing_window_s` is open, at most
+          `policy_max_uses` times per item and target, and every use is recorded as an
+          approval answered by `policy:<id>`, never by a person. Every automatic skip
+          of a review gate files one bug per confirmed finding nobody fixed or filed
+          and one task per group of untriaged findings, deduplicated and linked to the
+          gate's re-run follow-up. Upgrade-safe: a project or machine layer that sets
+          this list explicitly keeps exactly its own list (an empty list turns every
+          rule off). An agent's edit of this knob, of any other `[approvals]` setting,
+          or one that lowers `[review].max_rounds`, needs a person's approval.
       approvals.policy_max_uses = 1   [default]
           How many times one standing rule may approve the SAME item and target
           (default 1): the cap is counted per item+target, so a backlog of DISTINCT
@@ -752,25 +766,26 @@
           3600, one hour; capped at 86400, 24 hours -- a value above it is refused).
           The operator pre-authorises the generic T2 class for this bounded time so
           overnight pile-ups proceed unattended: every standing rule
-          (`skip_after_unavailable`, `accept_baseline_red`, `complete_unavailable`,
-          `claim_unavailable`) auto-approves only while the window is outstanding, and
-          the instant it lapses auto-approval stops and a person is asked again.
-          `standing_verbs` scopes which generic verbs the window covers. An agent's
-          edit of this knob is a `config.set`, which needs a person's approval.
+          (`skip_exhausted_rounds_triaged`, `skip_after_unavailable`,
+          `accept_baseline_red`, `complete_unavailable`, `claim_unavailable`) auto-
+          approves only while the window is outstanding, and the instant it lapses
+          auto-approval stops and a person is asked again. `standing_verbs` scopes
+          which generic verbs the window covers. An agent's edit of this knob is a
+          `config.set`, which needs a person's approval.
       approvals.standing_verbs = ['complete.force', 'claim.force', 'gate.skip.failed_review', 'approve.partial']   [default]
           The generic T2 verbs the standing window pre-authorises (default the whole
           generic T2 class: complete.force, claim.force, gate.skip.failed_review,
           approve.partial). Scopes which verbs a standing rule may cover: a standing
           rule whose verb is not listed never fires. Every standing rule is window-
-          gated -- `skip_after_unavailable`, `accept_baseline_red`,
-          `complete_unavailable` and `claim_unavailable` all fire only while the
-          window is outstanding, so auto-approval of the whole class stops the instant
-          it lapses. `pins.regenerate` is also accepted here, off by default: it
-          scopes the standing rule `pins_regenerate` (it has a standing window of its
-          own: its uses never open or extend the window of the generic rules). A site
-          without a standing rule has none, so listing one of its verbs here does
-          nothing. An agent's edit of this knob is a `config.set`, which needs a
-          person's approval.
+          gated -- `skip_exhausted_rounds_triaged`, `skip_after_unavailable`,
+          `accept_baseline_red`, `complete_unavailable` and `claim_unavailable` all
+          fire only while the window is outstanding, so auto-approval of the whole
+          class stops the instant it lapses. `pins.regenerate` is also accepted here,
+          off by default: it scopes the standing rule `pins_regenerate` (it has a
+          standing window of its own: its uses never open or extend the window of the
+          generic rules). A site without a standing rule has none, so listing one of
+          its verbs here does nothing. An agent's edit of this knob is a `config.set`,
+          which needs a person's approval.
       approvals.accept_chat_for_t3 = False   [default]
           Let a person approve a tier-3 act (such as trusting a command reviewer) by
           TYPING `approve ID DIGEST` in the agent's chat (default false;

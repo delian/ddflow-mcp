@@ -174,7 +174,7 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=a48a41366270 -->
+<!-- ddflow:begin README/knobs sha=7e24883f3dd5 -->
 <details><summary>All 1193 knobs across 107 sections</summary>
 
 | Knob | Default | Values |
@@ -214,7 +214,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `approvals.accept_harness` | `true` |  |
 | `approvals.transcript_dirs` | `[]` |  |
 | `approvals.expiry_warn_s` | `600` |  |
-| `approvals.policy` | `[]` |  |
+| `approvals.policy` | `["skip_exhausted_rounds_triaged"]` |  |
 | `approvals.policy_max_uses` | `1` |  |
 | `approvals.policy_pin_recipes` | (long: see `ddflow config --explain`) |  |
 | `approvals.policy_unavailable_runs` | `3` |  |
