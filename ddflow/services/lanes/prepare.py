@@ -103,6 +103,9 @@ class Prep:
     endpoint: E.Prepared | None
     home: Path
     notes: tuple[str, ...] = ()
+    #: The model the lane was told to serve ("" = the agent's own default): what the launcher
+    #: declares as the lane's author (B0275e90828).
+    model: str = ""
 
     @property
     def level(self) -> str:
@@ -583,7 +586,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         )
         if n
     )
-    return Prep(b, spec, hooks, None, home, notes)
+    return Prep(b, spec, hooks, None, home, notes, _route_values(ep, key, r)["model"])
 
 
 def cleanup(home: Path) -> str:

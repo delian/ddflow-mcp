@@ -41,6 +41,7 @@ from ..swarm import lanehooks as LH
 from ..swarm import score
 from ..swarm import seedpack as SP
 from ..swarm.score_config import Weights
+from ..sessions import new_session_id
 from . import capacity as CAPACITY
 from . import ended as EN
 from . import endpoint as EP
@@ -302,6 +303,37 @@ def _watch_head(req: Request, handle: Any) -> None:
     io.set_anchor(note, float(req.cfg.lane_io.anchor_interval_s))
 
 
+def declared_model(t: T.Template, prep: Any) -> str:
+    """The author model the launcher chose for the lane: what the harness was told to serve
+    (the route's endpoint model, which a template model overrides), else the template's own
+    model, else its family -- never "" (an unknown author, B0275e90828)."""
+    ep = getattr(prep, "endpoint", None)
+    return str(getattr(ep, "model", "") or getattr(prep, "model", "") or t.model or t.family)
+
+
+def _declare_author(req: Request, t: T.Template, prep: Any) -> None:
+    """Write the lane's own ``session.started`` naming the model and family the launcher chose,
+    as the LANE's agent (the launching controller is another identity). Hook sessions the
+    harness opens later name no author and do not hide it (`names_no_author`)."""
+    log = req.log
+    if log is None:
+        return
+    lane_log = log
+    if getattr(log, "agent_id", req.agent) != req.agent and hasattr(log, "root"):
+        lane_log = type(log)(log.root, req.agent, log_cfg=log.log_cfg)
+    sid = new_session_id(req.cfg)
+    lane_log.append(
+        "session.started",
+        sid,
+        {
+            "model": declared_model(t, prep),
+            "family": t.family,
+            "tool": "launcher",
+            "cwd": str(req.worktree),
+        },
+    )
+
+
 def _audit(req: Request, text: str) -> None:
     if req.log is not None:
         req.log.append(
@@ -413,6 +445,11 @@ def launch(req: Request) -> Launched | Refused:
         ext.cleanup(req.home)
         return Refused((f"{h.status}: {h.detail}",))
     _watch_head(req, h)
+    try:
+        _declare_author(req, t, prep)
+    except Exception as e:  # the lane runs: say so in the audit, never lose the handle
+        with contextlib.suppress(Exception):
+            _audit(req, f"lane.author_undeclared {type(e).__name__}: {str(e)[:200]}")
     note = json.dumps(
         {
             "template": t.name,
