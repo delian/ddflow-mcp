@@ -103,6 +103,7 @@ def _recover_call(repo, a, agent):
             all=bool(a.get("all")),
             plan=bool(a.get("plan")),
             agent=agent,
+            owners=a.get("owners", "") or "",
         ),
         "recover",
         a,
@@ -159,19 +160,25 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "apply",
                 type="boolean",
-                help="Act on the advice: release the leases and remove the worktrees reported as holding nothing. Only a tree MEASURED as having no uncommitted and no unmerged work is touched; 'could not tell' is not 'empty'. With --all: run the plan's SAFE_AUTO actions (record unwitnessed gate `unavailable` and job ends, requeue orphaned merge-queue entries), never PROPOSE or OPERATOR.",
+                help="Act on the advice: release the leases and remove the worktrees reported as holding nothing. Only a tree MEASURED as holding no work is touched. With --all: run the plan's SAFE_AUTO actions (gate `unavailable` and job end records, requeue), never PROPOSE or OPERATOR. Only your own lanes unless --owners any.",
                 cli_help="",
             ),
             Param(
                 "all",
                 type="boolean",
-                help="Sweep beyond leases: orphaned gate-run markers whose process is gone, unended jobs whose process already exited, and merge-queue entries left running.",
+                help="Sweep beyond leases: dead gate runs, unended jobs, orphaned merge-queue entries.",
                 cli_help="",
             ),
             Param(
                 "plan",
                 type="boolean",
                 help="The triage, dry run: per item the class (SAFE_AUTO/PROPOSE/OPERATOR), the evidence, the exact command and the recovery attempt count. --json emits it as rows.",
+                cli_help="",
+            ),
+            Param(
+                "owners",
+                help="With --apply: own (default) or any agent's lanes; skipped ones are named.",
+                default="",
                 cli_help="",
             ),
             Param(

@@ -3060,7 +3060,7 @@
 # ---
 # name: test_help[ddflow recover]
   '''
-  usage: ddflow recover [-h] [--item ITEM] [--apply] [--all] [--plan] [--adopt] [--reason REASON] [--full] [--cursor CURSOR]
+  usage: ddflow recover [-h] [--item ITEM] [--apply] [--all] [--plan] [--owners OWNERS] [--adopt] [--reason REASON] [--full] [--cursor CURSOR]
   
   options:
     -h, --help       show this help message and exit
@@ -3068,6 +3068,7 @@
     --apply
     --all
     --plan
+    --owners OWNERS
     --adopt
     --reason REASON
     --full           print everything: lift the default output caps ([output] max_rows, max_chars)

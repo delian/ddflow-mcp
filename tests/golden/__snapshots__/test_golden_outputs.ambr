@@ -5657,16 +5657,17 @@
           or merge-ready commits. This changes drift policy only; it does not allow
           dirty/unmeasurable/adopted/live trees, unowned hosts or a cap bypass.
       recover.owners = 'own'   [default]
-          Whose dead lanes the automatic recovery pass may free: 'own' (default) only
-          those this coding agent owned on this clone; 'any' any agent's. In both, the
-          owner must be provably dead on this host and pid namespace and have its
-          agent on record; other lapsed leases are only proposed. `recover --apply`,
-          run by a person or agent, is not narrowed by it. An unrecognised value in a
-          config file is warned about, reported by `doctor` and falls back to 'own',
-          the strictest (only this coding agent's own dead lanes are freed); `config
-          --set`, `ddflow_configure` and the environment refuse it, and so does
-          loading ddflow's own source tree, where the file and the code are one
-          commit.
+          Whose lanes recovery may act on: 'own' (default) only those this coding
+          agent owns on this clone; 'any' any agent's. The automatic pass also needs
+          the owner provably dead on this host and pid namespace; other lapsed leases
+          are only proposed. The explicit `recover --apply` (CLI and MCP) follows it
+          too: a lane with no coding agent on record, another agent's or a user-run
+          session's is skipped and named. `recover --apply --owners any` widens one
+          call. An unrecognised value in a config file is warned about, reported by
+          `doctor` and falls back to 'own', the strictest (only this coding agent's
+          own dead lanes are freed); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
       recover.trigger_max_actions = 25   [default]
           The automatic recovery pass that a session start and `brief` start in the
           background: how many actions one pass applies at most (default 25). It
