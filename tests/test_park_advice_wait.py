@@ -172,3 +172,19 @@ def test_the_refusal_route_says_the_wait_is_bounded_and_to_repeat_it():
 
     assert "blocks until it is answered" not in hints.route("Qabcdef0123")
     assert "again" in hints.route("Qabcdef0123")
+
+
+def test_the_refusal_route_clamps_an_explicit_zero_wait_to_the_floor():
+    from ddflow.services.approvals import hints
+
+    assert _timeouts(hints.route("Qabcdef0123", wait_s=0)) == [1]
+
+
+def test_the_refusal_route_survives_a_removed_working_directory(tmp_path, monkeypatch):
+    from ddflow.services.approvals import hints
+
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    assert _timeouts(hints.route("Qabcdef0123")) == [Config().agent.ask_wait_s]
