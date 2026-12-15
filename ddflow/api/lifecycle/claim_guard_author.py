@@ -38,7 +38,7 @@ def _refuse_unknown_author(ctx: ClaimContext) -> O.Outcome | None:
         f"the author model of {ctx.me} is unknown, so review could not tell its own model from "
         f"an independent one. Declare it once, under this identity: `ddflow session start "
         f"--model <your model id>` (MCP: ddflow_session action=start model=<id>; a bare family "
-        f"such as `claude` is enough when the id is not known to you), or set "
+        f"name of [agent].families is enough when the id is not known to you), or set "
         f"`[agent].family` (DDFLOW_AGENT_FAMILY) for the harness. Then claim again. "
         f"`[lease].claim_needs_author = false` turns this check off.",
         id=ctx.item,
