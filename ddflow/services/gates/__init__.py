@@ -185,6 +185,7 @@ from .reviewers import (  # noqa: F401
     family_for,
     family_name_of,
     family_of,
+    family_of_name_or_value,
     git_state,
     git_state_change,
     independence_level,

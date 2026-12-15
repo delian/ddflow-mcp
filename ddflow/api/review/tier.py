@@ -19,15 +19,12 @@ def _author(st, cfg, agent: str) -> str:
     family: a declaration outlives later sessions and may be old, the config is current.
     Nothing here is written to the log but the resulting tier."""
     declared, family = open_session_model(st, agent), cfg.agent.family
-    if not declared or (family and _family(cfg, declared) != _family(cfg, family)):
+    if not declared or (
+        family
+        and GR.family_of_name_or_value(declared, cfg) != GR.family_of_name_or_value(family, cfg)
+    ):
         return family
     return declared
-
-
-def _family(cfg, model: str) -> str:
-    """``model``'s family, a bare family name recognised as itself."""
-    named = GR.family_name_of(model, cfg.agent.families)
-    return named or GR.family_of(model, cfg).strip().lower()
 
 
 def _tier_evidence(st, cfg, agent: str, best, results=None) -> dict[str, Any]:
