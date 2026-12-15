@@ -57,11 +57,16 @@ def approvals_ask(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
 
 def _users(row, cid: str) -> str:
     """Why another session does not relay a user-run session's ask."""
-    how = "answer" if row["type"] == Q.QUESTION else "approve"
+    rid = row["id"]
+    cmd = (
+        f"`ddflow approvals answer {rid}`"
+        if row["type"] == Q.QUESTION
+        else f"`ddflow approvals approve {rid}`"
+    )
     return (
-        f"{row['id']} was asked by a user-run session (controller {cid}): its own user answers it "
+        f"{rid} was asked by a user-run session (controller {cid}): its own user answers it "
         f"there, so it is not relayed from this session. A person can still answer it with "
-        f"`ddflow approvals {how} {row['id']}`; it is relayed once that session has been silent "
+        f"{cmd}; it is relayed once that session has been silent "
         "for [controllers].user_asks_s."
     )
 
