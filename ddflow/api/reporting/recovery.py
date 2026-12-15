@@ -93,7 +93,6 @@ def _scoped(log, cfg, st, agent, actions, owners=""):
         cfg=cfg,
         st=st,
         harness=RTR.current_harness(cfg),
-        caller=agent,
         known=known,
         controller=mine,
         asked=owners,

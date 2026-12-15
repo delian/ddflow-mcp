@@ -8,9 +8,8 @@ The rule is one function, `ddflow/services/recovery_scope.py`, over the lane own
 
 ## What counts as yours
 
-A lane is yours when its owner record (`lane.owned`) names a coding agent and this clone, and
-either that agent is the one you run under or the lane's holder is your own agent name
-(`--agent`, `DDFLOW_AGENT`).
+A lane is yours when its owner record (`lane.owned`) names the coding agent you run under and
+this clone. The lane's name proves nothing: another agent can use the same name.
 
 It is **skipped**, never taken, when:
 

@@ -2,8 +2,8 @@
 
 AR-owner-scope narrowed the automatic pass; the explicit command follows the same default.
 Under ``[recover].owners = "own"`` (or ``--owners own``) a lease-bound effect (``expire``,
-``resume``) is applied only to a lane the caller owns: the lane the caller's agent name holds,
-or one whose owner record names the caller's coding agent on this clone. A lane with no coding
+``resume``) is applied only to a lane the caller owns: one whose owner record names the caller's
+coding agent on this clone (the lane's name proves nothing). A lane with no coding
 agent on record, another agent's, or a user-run session's agent (`controllers.user_run`) is
 skipped, and each skip says why. ``"any"`` widens it. Effects that bind no lease (job ends, gate
 outcomes, requeues) are not lane-owned and pass. No side effects: the caller applies and shows.
@@ -31,14 +31,12 @@ def mode(cfg: Any, asked: str = "") -> str:
     return "any" if got == "any" else "own"
 
 
-def _why(rec: Any, holder: str, caller: str, mine: OS.Me) -> str:
-    """Why a lane held by ``holder`` is not the caller's, or "" when it is."""
+def _why(rec: Any, mine: OS.Me) -> str:
+    """Why the lane whose owner record is ``rec`` is not the caller's, or "" when it is."""
     if rec is None or not rec.harness:
         return "no coding agent on record for the lane, so no proof it is yours"
     if not rec.clone or rec.clone != mine.clone:
         return "claimed from another clone, or from one not on record"
-    if holder and holder == caller:
-        return ""
     if rec.harness != mine.harness:
         return (
             f"owned by {PV.clean(rec.harness)}, not by this agent "
@@ -54,7 +52,6 @@ def partition(
     cfg: Any,
     st: State,
     harness: str,
-    caller: str,
     known: Mapping[str, CT.Controller],
     controller: str = "",
     asked: str = "",
@@ -81,7 +78,7 @@ def partition(
         why = (
             f"a user-run session's agent (controller {PV.clean(other.id)}): its user decides when it lets go"
             if other is not None
-            else _why(owners.get(holder), holder, caller, mine)
+            else _why(owners.get(holder), mine)
         )
         if why:
             skipped.append(
