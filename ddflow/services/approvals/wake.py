@@ -88,7 +88,20 @@ def _needless(st, row: dict[str, Any], outcome: str, item: str) -> bool:
     return False
 
 
-def _text(row: dict[str, Any], outcome: str) -> str:
+def _usable(row: dict[str, Any] | None, now: float) -> bool:
+    """Whether the approval ``row`` would still admit a command of an agent it was not answered
+    for: what `consume` refuses, and a standing rule's answer to another call, do not."""
+    if row is None or row["state"] != ANSWERED or row["outcome"] != APPROVED or row["policy"]:
+        return False
+    answered = clock.epoch(row["answered_at"], default=0.0)
+    if row["use_ttl_s"] > 0 and now > answered + row["use_ttl_s"]:
+        return False
+    return row["used"] < row["uses"]
+
+
+def _text(row: dict[str, Any], outcome: str, winner: dict[str, Any] | None = None) -> str:
+    """The message of one outcome; ``winner`` is the ask that superseded ``row``, when it can
+    still be used."""
     ask = row["id"]
     if row["type"] == QUESTION:
         if outcome == ANSWERED:
@@ -100,11 +113,10 @@ def _text(row: dict[str, Any], outcome: str) -> str:
     if outcome == APPROVED:
         return f"{head}: re-run the gated command with --approval {ask}."
     if outcome == SUPERSEDED:
-        winner = row.get("superseded_by", "")
-        return (
-            f"{head} by {winner}, which covers the same command and was approved: re-run it with "
-            f"--approval {winner}."
-        )
+        by = f"{head} by {row.get('superseded_by', '')}, which covers the same command"
+        if winner is None:
+            return f"{by} and is not yours to use: run the gated command again if still needed."
+        return f"{by} and was approved: re-run it with --approval {winner['id']}."
     if outcome == EXPIRED:
         return f"{head}: nobody answered in time. Run the gated command again to file a new one."
     if outcome == WITHDRAWN:
@@ -137,7 +149,19 @@ def owed(st, cfg, *, agent: str = "", now: float | None = None) -> list[Notice]:
             row["subject"] if row["subject"] in st.items else ""
         )
         if not _needless(st, row, outcome, item):
-            out.append((at, Notice(row["id"], asker, outcome, item, _text(row, outcome))))
+            winner = rows.get(row.get("superseded_by", ""))
+            out.append(
+                (
+                    at,
+                    Notice(
+                        row["id"],
+                        asker,
+                        outcome,
+                        item,
+                        _text(row, outcome, winner if _usable(winner, now) else None),
+                    ),
+                )
+            )
     return [n for _at, n in sorted(out, key=lambda x: x[0])]
 
 
