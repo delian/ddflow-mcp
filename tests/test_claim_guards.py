@@ -39,6 +39,7 @@ def test_the_builtin_guards_are_found_by_convention_in_run_order():
         "submodules",
         "queued",
         "reserved",
+        "author",  # REV-unknown-author-fail-closed: a claim names its author model
         # the feature seams, registered now, passive until their task lands
         "limit",
         "quota",
