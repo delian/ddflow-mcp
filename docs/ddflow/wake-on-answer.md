@@ -51,3 +51,22 @@ told by that machine's next command once the events have reached it.
 
 No new port: the event log, the clock (`adapters/clock`), the inbox (`services/inbox`), the lane
 registry and `spawn resume` are reused. Layers: `services/approvals/wake` derives and sends; `api/ask_wake` resumes.
+
+## The other direction: the control session hears of a new ask
+
+When a lane files a new approval or question, the agent that started the lane (its registry entry
+or launch directive) and every agent `[wake].subscriptions` lists under `approval` get an inbox
+message of reason `approval`. It names the asker, the request and the two commands that put it to
+the operator, never the text of the ask.
+
+- A control session blocked in `wait` or `watch` wakes on it. `ddflow wait --asks mine`, run in
+  the background, still lists everything open and is the wake on a harness that re-invokes a
+  session when a background command exits.
+- A harness that cannot be woken shows it at the next `brief`, `wait` or `heartbeat`.
+- A subscriber on a machine with a wake sink is also woken through `[wake].sink`: `command`,
+  `steer` or `inbox`. The stdout sinks `watch` and `monitor` are skipped, because a filing runs
+  inside the MCP server, whose stdout is the protocol.
+
+Sent once per ask: filing the same request again returns the first ask and says nothing. A send
+that fails is recorded as `wake.failed`; the ask stays listed by `wait --asks`. Turn it off with
+`[wake].new_ask = false`. A standing rule's own answer files no open ask, so it sends nothing.

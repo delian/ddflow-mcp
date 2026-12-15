@@ -17,6 +17,7 @@ from typing import Any
 from ...config import Config
 from ...core import provenance as P
 from ...core.handlers.asks import ANSWERED, APPROVED, PENDING, WITHDRAWN, asks_of, status
+from .. import attention_asks as AT
 from ..ask import engine as E
 from ..logview import log_view, view_state
 
@@ -143,7 +144,8 @@ def file(
             options=opts,
             now=now,
         )
-        return Filed(asked.id, True, PENDING)
+    AT.announce(log, cfg, asked.id)  # outside the append lock: it writes inboxes
+    return Filed(asked.id, True, PENDING)
 
 
 #: Structured question tools demand choices and let the person type instead of choosing. These two
