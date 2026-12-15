@@ -34,7 +34,8 @@ def waiting(rows: list, head: str) -> str:
     lines = [head]
     for w in rows:
         what = w["item"] or (f"anything in {w['phase']}" if w["phase"] else "anything ready")
-        lines.append(f"  {w['agent']} — for {what}, {clock.fmt_age(w['waiting_s'])} so far")
+        whose = f" ({w['whose']})" if w.get("whose") else ""
+        lines.append(f"  {w['agent']}{whose} — for {what}, {clock.fmt_age(w['waiting_s'])} so far")
     return "\n" + "\n".join(lines)
 
 

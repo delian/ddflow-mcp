@@ -38,7 +38,7 @@ from ...services.wake import sinks as WAKE
 from .. import schedule_tick as TICK
 from .._base import _load
 from .delta import delta_report
-from .delta_sections import SECTIONS, DeltaContext
+from .delta_sections import SECTIONS, DeltaContext, left_to_users
 
 VERB = "status-report"
 #: The log of the detached pass, beside its state.
@@ -57,16 +57,17 @@ class Snapshot:
     due: SS.Due
 
 
-def _look(repo: Path, cfg: Config, st: State, now: float) -> Snapshot:
-    busy, waiting = SS.working(st, cfg, now), SS.waiting_ids(st, cfg, now)
+def _look(repo: Path, cfg: Config, log: EventLog, st: State, now: float) -> Snapshot:
+    leave = left_to_users(cfg, log, st, now)
+    busy, waiting = SS.working(st, cfg, now), SS.waiting_ids(st, cfg, now, leave)
     state = SS.load(repo)
     due = SS.decide(cfg, state, now, working=busy, waiting=waiting)
     return Snapshot(busy, waiting, state, due)
 
 
 def snapshot(repo: Path, *, agent: str = "") -> Snapshot:
-    _log, cfg, st = _load(repo, agent)
-    return _look(repo, cfg, st, CLOCK.wall())
+    log, cfg, st = _load(repo, agent)
+    return _look(repo, cfg, log, st, CLOCK.wall())
 
 
 def _template(cfg: Config) -> tuple[list[str], list[str]]:
@@ -93,13 +94,15 @@ def _checklist(items: list[str]) -> dict[str, Any]:
     }
 
 
-def _build(repo: Path, cfg: Config, since: float, agent: str, waiting: list[str]) -> O.Outcome:
+def _build(
+    repo: Path, cfg: Config, since: float, agent: str, waiting: list[str], relayed: bool
+) -> O.Outcome:
     """The report; ``waiting`` gets the ids that wait for a person in the snapshot it was built
     from, so one that arrives during the build is neither missed nor sent twice."""
     ids, built_ids = _template(cfg)
 
     def arrange(sections: list[dict], ctx: DeltaContext) -> list[dict]:
-        waiting[:] = SS.waiting_ids(ctx.st, cfg, ctx.now)
+        waiting[:] = SS.waiting_ids(ctx.st, cfg, ctx.now, ctx.leave)
         by = {s["id"]: s for s in sections if s["id"] in built_ids}
         if CHECKLIST in ids:
             by[CHECKLIST] = _checklist(cfg.status_report.checklist)
@@ -114,16 +117,23 @@ def _build(repo: Path, cfg: Config, since: float, agent: str, waiting: list[str]
         agent=agent,
         arrange=arrange,
         heading=HEADING,
+        relayed=relayed,
     )
 
 
 def _make(
-    repo: Path, cfg: Config, now: float, seen: Snapshot, agent: str, waiting: list[str]
+    repo: Path,
+    cfg: Config,
+    now: float,
+    seen: Snapshot,
+    agent: str,
+    waiting: list[str],
+    relayed: bool,
 ) -> O.Outcome:
     """Build the report that is due or asked for."""
     starts = [t for t in (SS.base_time(seen.state), SS.unread_since(seen.state)) if t is not None]
     since = min(*starts, now) if starts else now - cfg.status_report.interval_s
-    out = _build(repo, cfg, since, agent, waiting)
+    out = _build(repo, cfg, since, agent, waiting, relayed)
     if out.exit == O.FAIL:
         return out
     data = {k: out.data[k] for k in ("since", "now", "sections", "needs_person", "text")}
@@ -150,14 +160,14 @@ def periodic_report(
         if not held:
             return O.nothing(VERB, "another report is being made")
         now = CLOCK.wall()
-        seen = _look(repo, cfg, st, now)
+        seen = _look(repo, cfg, log, st, now)
         if if_due and not seen.due.due:
             if seen.due.arm:
                 SS.save(repo, {**seen.state, "armed_at": now})
             why = "disabled" if not cfg.status_report.enabled else "not due"
             return O.nothing(VERB, why)
         waiting: list[str] = []
-        out = _make(repo, cfg, now, seen, agent, waiting)
+        out = _make(repo, cfg, now, seen, agent, waiting, if_due or deliver)
         if out.exit == O.FAIL or not (if_due or deliver):
             return out
         # `start` looks for crashed work itself and keeps every [recover] rule
@@ -251,7 +261,7 @@ def lazy(repo: Path, cfg: Config, st: State, log: EventLog) -> None:
         if not _take_look(repo, cfg, st):
             return
         now = CLOCK.wall()
-        seen = _look(repo, cfg, st, now)
+        seen = _look(repo, cfg, log, st, now)
         if not seen.due.due:
             return
         with SS.locked(repo) as held:

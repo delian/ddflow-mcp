@@ -20,7 +20,7 @@ from ...adapters.clock import DEFAULT as CLOCK
 from ...core import clock
 from ...core import outcome as O
 from .._base import _load
-from .delta_sections import SECTIONS, DeltaContext, DeltaPart
+from .delta_sections import SECTIONS, DeltaContext, DeltaPart, left_to_users
 
 #: What reading a source can raise; anything else is a programming error and surfaces.
 _SOURCE_ERRORS = (
@@ -148,13 +148,15 @@ def delta_report(
     agent: str = "",
     arrange: Callable[[list[dict], DeltaContext], list[dict]] | None = None,
     heading: str = "#",
+    relayed: bool = False,
 ) -> O.Outcome:
     """What changed since ``since`` (default ``[delta].since``), section by section.
 
     Each section's data lists are cut at ``[delta].data_rows`` and its lines at
     ``[delta].rows``; ``full`` lifts both, where ``[output].allow_full`` lets it. ``arrange``
     orders, drops or adds sections before the text is made (the periodic status report); a
-    section marked ``whole`` is never cut. ``heading`` starts the first line."""
+    section marked ``whole`` is never cut. ``heading`` starts the first line. ``relayed``: the
+    text is delivered to whoever reads next, so a user-run session's asks are left to it."""
     log, cfg, st = _load(repo, agent)
     now = CLOCK.wall()
     try:
@@ -172,6 +174,7 @@ def delta_report(
         since=start,
         agent=agent,
         full=full,
+        leave=left_to_users(cfg, log, st, now) if relayed else frozenset(),
     )
     built = [_section(ident, ctx) for ident in dict.fromkeys(wanted or SECTIONS)]
     if arrange:

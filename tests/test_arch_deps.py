@@ -142,7 +142,6 @@ BASELINE: dict[str, tuple[str, ...]] = {
         "ddflow.api.briefing",
         "ddflow.api.chore",
         "ddflow.api.cirun",
-        "ddflow.api.firstcall",
         "ddflow.api.healthwatch",
         "ddflow.api.items._edit",
         "ddflow.api.items._resolve",

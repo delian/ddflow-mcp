@@ -1,7 +1,6 @@
 ["env", "<all>", "ddflow/adapters/env.py", 1]
 ["env", "<all>", "ddflow/adapters/git.py", 1]
 ["env", "<all>", "ddflow/api/briefing.py", 1]
-["env", "<all>", "ddflow/api/firstcall.py", 1]
 ["env", "<all>", "ddflow/config/_core.py", 1]
 ["env", "<all>", "ddflow/infra/paths.py", 1]
 ["env", "<all>", "ddflow/services/companions/probe.py", 1]

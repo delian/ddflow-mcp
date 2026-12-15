@@ -34,6 +34,7 @@ from ...services.approvals import view as V
 from ...services.digest import queue as DQ
 from ...services.digest.entry import Facts
 from ...services.lanes import states as LS
+from .. import controllers as CA
 from ..knowledge.bug_list import BUG_SEVERITIES
 from ..lifecycle.planning import plan_for
 from .recovery import plan_actions
@@ -68,6 +69,8 @@ class DeltaContext:
     since: float
     agent: str = ""
     full: bool = False
+    #: Askers whose pending asks this report does not carry (`left_to_users`).
+    leave: frozenset[str] = frozenset()
 
     @cached_property
     def events(self) -> list:
@@ -123,10 +126,19 @@ def _listed(ctx: DeltaContext, ids: list[str]) -> str:
     return (", ".join(ids[:cap]) or "none") + more if ids else "none"
 
 
+def left_to_users(cfg: Any, log: Any, st: Any, now: float) -> frozenset[str]:
+    """The askers a text delivered to whoever reads next leaves out: a user-run session's
+    pending asks go to its own user."""
+    askers = {r["requested_by"] for r in V.waiting_for_a_person(st, now)}
+    return frozenset(CA.users_own(cfg, log, askers, for_caller=False))
+
+
 def _approvals(ctx: DeltaContext) -> DeltaPart:
     rows = []
     lines = []
     for r in V.waiting_for_a_person(ctx.st, ctx.now):
+        if r["requested_by"] in ctx.leave:
+            continue
         question = not r["verb"]
         rows.append(
             {
@@ -150,11 +162,14 @@ def _approvals(ctx: DeltaContext) -> DeltaPart:
 
 def _digest(ctx: DeltaContext) -> DeltaPart:
     queue = DQ.build(ctx.st, ctx.cfg, ctx.now, Facts(main=ctx.main_state))
-    owners = Counter(e.owner for e in queue.entries)
-    severity = Counter(e.severity for e in queue.entries)
-    mine = queue.for_operator()
+    waiting = V.waiting_for_a_person(ctx.st, ctx.now)
+    left = {r["id"] for r in waiting if r["requested_by"] in ctx.leave}
+    entries = [e for e in queue.entries if e.id.partition(":")[2] not in left]
+    owners = Counter(e.owner for e in entries)
+    severity = Counter(e.severity for e in entries)
+    mine = [e for e in queue.for_operator() if e.id.partition(":")[2] not in left]
     data = {
-        "total": len(queue.entries),
+        "total": len(entries),
         "operator": len(mine),
         "lead": owners.get("lead", 0),
         "by_severity": dict(severity),

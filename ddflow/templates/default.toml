@@ -177,6 +177,7 @@ heartbeat_s = 900
 lanes_kept = 16
 reason_chars = 300
 role = "control"
+user_asks_s = 3600
 
 [daemon]
 enabled = false
@@ -1359,6 +1360,7 @@ command_timeout_s = 30.0
 steer = ""
 max_payload_chars = 2000
 subscriptions = {}
+new_ask = true
 approval = true
 approval_reasons = ["approved", "denied", "answered", "withdrawn", "revoked", "expired", "superseded"]
 approval_window_s = 86400

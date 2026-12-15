@@ -46,6 +46,7 @@ from ...services.guidance import charter as CH
 from ...services.guidance import inject as GI
 from ...services.guidance.kinds import unreconciled_with
 from ...views import markdown as render_md
+from .. import controllers as CA
 from .. import resume_lanes as RL
 from .._base import _load, events_of
 from ..reporting.records import _planning_estimate_block, new_reports
@@ -233,10 +234,12 @@ def _refuted_line(st) -> str:
     )
 
 
-def _operator_lines(st, cfg, *, agent: str = "") -> str:
+def _operator_lines(st, cfg, log) -> str:
     """What waits on or is flagged for the OPERATOR: gates passed on refutation, approval
-    requests (RA-cli)."""
-    pending = V.pending_line(st, cfg=cfg, now=time.time(), agent=agent)
+    requests (RA-cli). Not what another, user-run session keeps to its own user."""
+    askers = {r["requested_by"] for r in V.waiting_for_a_person(st)}
+    theirs = CA.users_own(cfg, log, askers)
+    pending = V.pending_line(st, cfg=cfg, now=time.time(), agent=log.agent_id, leave=theirs)
     return _refuted_line(st) + ("\n" + pending if pending else "")
 
 
@@ -526,7 +529,7 @@ def brief(
     # threshold (silent while it is unknown -- B-gap-spend is the feed).
     if hint := LROT2.brief_hint(cfg):
         text += "\n" + hint
-    text += _operator_lines(st, cfg, agent=log.agent_id)
+    text += _operator_lines(st, cfg, log)
     if notice := _upgrade_notices(repo, log, cfg, st, agent):
         text = notice + "\n\n" + text
     if item and item in st.items:
