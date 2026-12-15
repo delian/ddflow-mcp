@@ -15,7 +15,8 @@ can be asked of it later.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import contextvars
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -41,6 +42,16 @@ HANDED_OFF = "controller.handed_off"
 
 class RegistryError(ValueError):
     """A request the registry cannot honour; the message says why."""
+
+
+#: Set around a command (`api/controllers.beating`): records the caller's controller now. What
+#: appends something a watcher attributes by controller calls it first.
+ANNOUNCE: contextvars.ContextVar[Callable[[], object] | None] = contextvars.ContextVar(
+    "ddflow_controller_announce", default=None
+)
+
+#: The role of a person's own agent session, which answers its own approvals.
+USER = "user"
 
 
 @dataclass(frozen=True)
@@ -220,6 +231,42 @@ def registry(events: Sequence[Event], *, lanes_kept: int = LANES_KEPT) -> dict[s
             if got is not None:
                 out[ev.subject] = got
     return out
+
+
+def _wrote_as(known: Mapping[str, Controller], lane: str) -> list[Controller]:
+    """The running controllers that wrote as ``lane``, newest sign of life first."""
+    name = PV.clean(lane)
+    got = [c for c in known.values() if c.state == "running" and name in c.lanes]
+    return sorted(got, key=lambda c: c.seen_at, reverse=True)
+
+
+def whose(known: Mapping[str, Controller], lane: str, mine: str) -> str:
+    """Whose agent ``lane`` is, for a message to the caller (controller ``mine``); "" when no
+    controller on record wrote as it. An agent name two controllers used is the newest one's."""
+    got = _wrote_as(known, lane)
+    if not got:
+        return ""
+    c = got[0]
+    if c.id == mine:
+        return f"an agent of your own session (controller {mine})"
+    if c.role == USER:
+        return f"a user-run session's agent (controller {c.id}): its user decides when it lets go"
+    # a launched lane is recorded as 'control' today (CM-ctl-worker-role): name no kind
+    return f"an agent of another session (controller {c.id}, role {c.role})"
+
+
+def keeps_asks(
+    known: Mapping[str, Controller], lane: str, mine: str, *, now: float, quiet_s: float
+) -> Controller | None:
+    """The user-run session that keeps ``lane``'s approvals and questions to itself: the newest
+    writer of that name, not the caller (``mine``), and seen within ``quiet_s`` (0: none keeps
+    any). A sign of life ahead of the clock proves nothing."""
+    got = _wrote_as(known, lane)
+    if quiet_s <= 0 or not got:
+        return None
+    c = got[0]
+    keeps = c.id != mine and c.role == USER and 0 <= now - c.seen_at <= quiet_s
+    return c if keeps else None
 
 
 def _facts(b: Binding, via: str) -> dict[str, Any]:

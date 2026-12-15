@@ -13,7 +13,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
-from collections.abc import Iterator
+from collections.abc import Container, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -80,9 +80,14 @@ def working(st: State, cfg: Config, now: float) -> bool:
     return any(not j.ended_at and JOBS.status(j).state == "running" for j in st.jobs.values())
 
 
-def waiting_ids(st: State, cfg: Config, now: float) -> list[str]:
-    asks = [r["id"] for r in V.waiting_for_a_person(st, now)]
-    queue = [e.id for e in DQ.build(st, cfg, now).for_operator()]
+def waiting_ids(st: State, cfg: Config, now: float, leave: Container[str] = ()) -> list[str]:
+    """What waits on a person; ``leave``: askers whose asks are their own user's news."""
+    rows = V.waiting_for_a_person(st, now)
+    left = {r["id"] for r in rows if r["requested_by"] in leave}
+    asks = [r["id"] for r in rows if r["id"] not in left]
+    queue = [
+        e.id for e in DQ.build(st, cfg, now).for_operator() if e.id.partition(":")[2] not in left
+    ]
     return list(dict.fromkeys([*asks, *queue]))
 
 

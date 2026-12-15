@@ -37,6 +37,7 @@ controller only: there is no verb that ends or moves somebody else's.
 | `controllers.lanes_kept` | 16 | lane names one record keeps, the newest |
 | `controllers.reason_chars` | 300 | characters kept of a retire or handoff reason (secrets redacted) |
 | `controllers.role` | control | `control`, `user` or `worker`, recorded at registration |
+| `controllers.user_asks_s` | 3600 | how long after its last sign of life a `user` session keeps its asks from other sessions' relays; 0: it does not ([coresident-agents.md](coresident-agents.md)) |
 
 Launchers do not yet set `DDFLOW_CONTROLLERS_ROLE=worker` for the lanes they start, so a
 managed lane's session is recorded with the default role.
