@@ -234,6 +234,13 @@ def standing(cfg: Config, log: Any) -> tuple[dict[str, CT.Controller], str]:
     return _standing(cfg, log)
 
 
+def caller_harness(cfg: Config, log: Any) -> str:
+    """The coding agent the caller is, as its controller binding tells it (the process, else an
+    MCP client's name); "" when it cannot be told."""
+    b = _binding(cfg, log, None)
+    return b.harness if b else ""
+
+
 def whose_agents(cfg: Config, log: Any, agents: Iterable[str]) -> dict[str, str]:
     """{agent: whose it is} for those the registry knows; one read of the log for them all."""
     wanted = set(agents)

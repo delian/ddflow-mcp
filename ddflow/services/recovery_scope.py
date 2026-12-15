@@ -31,10 +31,12 @@ def mode(cfg: Any, asked: str = "") -> str:
     return "any" if got == "any" else "own"
 
 
-def _why(rec: Any, mine: OS.Me) -> str:
+def _why(rec: Any, mine: OS.Me, lease: Any) -> str:
     """Why the lane whose owner record is ``rec`` is not the caller's, or "" when it is."""
     if rec is None or not rec.harness:
         return "no coding agent on record for the lane, so no proof it is yours"
+    if lease is not None and rec.at < lease.acquired_at:
+        return "the owner record is older than the claim: it names a past owner"
     if not rec.clone or rec.clone != mine.clone:
         return "claimed from another clone, or from one not on record"
     if rec.harness != mine.harness:
@@ -78,7 +80,7 @@ def partition(
         why = (
             f"a user-run session's agent (controller {PV.clean(other.id)}): its user decides when it lets go"
             if other is not None
-            else _why(owners.get(holder), mine)
+            else _why(owners.get(holder), mine, item.lease if item else None)
         )
         if why:
             skipped.append(

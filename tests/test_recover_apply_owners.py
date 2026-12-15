@@ -141,3 +141,19 @@ def test_an_unknown_value_means_own():
             owners = "everyone"
 
     assert RS.mode(Cfg) == "own" and RS.mode(Cfg, "any") == "any"
+
+
+def test_an_owner_record_older_than_the_claim_names_a_past_owner(repo, monkeypatch):
+    import dataclasses
+
+    log = _lapsed(repo)
+    _record(log)
+    real = OW.latest
+    monkeypatch.setattr(
+        OW,
+        "latest",
+        lambda events: {k: dataclasses.replace(v, at=1.0) for k, v in real(events).items()},
+    )
+    out = _apply(repo, monkeypatch)
+    assert not _expired(log)
+    assert "older than the claim" in out.data["skipped"][0]["note"]
