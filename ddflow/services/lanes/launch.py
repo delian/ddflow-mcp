@@ -312,11 +312,26 @@ def declared_model(t: T.Template, prep: Any) -> str:
     return str(getattr(ep, "model", "") or getattr(prep, "model", "") or t.model or t.family or "")
 
 
+class _Failures(contextlib.AbstractContextManager):
+    """Swallow any ordinary ``Exception`` of the block and keep it (``BaseException``s such as
+    KeyboardInterrupt pass through), so a failure can be reported without a broad ``except``."""
+
+    def __init__(self) -> None:
+        self.errors: list[Exception] = []
+
+    def __exit__(self, kind: Any, exc: Any, tb: Any) -> bool:
+        if isinstance(exc, Exception):
+            self.errors.append(exc)
+            return True
+        return False
+
+
 def _declare_author(req: Request, t: T.Template, prep: Any) -> None:
-    """`_write_author`, but a failure is an audit note, never a lost lane handle."""
-    try:
+    """`_write_author`, but ANY failure is an audit note, never a lost lane handle."""
+    failed = _Failures()
+    with failed:
         _write_author(req, t, prep)
-    except (OSError, ValueError, TypeError, AttributeError, RuntimeError, LookupError) as e:
+    for e in failed.errors:
         with contextlib.suppress(Exception):
             _audit(req, f"lane.author_undeclared {type(e).__name__}: {str(e)[:200]}")
 

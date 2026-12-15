@@ -8,6 +8,7 @@ unknown author. The launcher writes a ``session.started`` for the lane agent nam
 # ruff: noqa: F811
 from __future__ import annotations
 
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -130,7 +131,7 @@ def test_any_log_failure_is_an_audit_note_not_a_lost_lane(tmp_path, tree):
 
         def append(self, kind, subject, data=None):
             if kind == "session.started":
-                raise RuntimeError("store failed")
+                raise sqlite3.OperationalError("database is locked")
             self.rows.append((kind, data))
 
     repo, _, home = tree
@@ -142,4 +143,4 @@ def test_any_log_failure_is_an_audit_note_not_a_lost_lane(tmp_path, tree):
     r.driver.stop(r.handle)
     r.release()
     PR.resolve("claude", repo).cleanup(home)
-    assert "author_undeclared RuntimeError" in log.rows[0][1]["text"]
+    assert "author_undeclared OperationalError" in log.rows[0][1]["text"]
