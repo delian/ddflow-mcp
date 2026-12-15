@@ -10,16 +10,14 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from ...config import Config
 from . import ended as EN
 
-#: The wait a lane is told to run: below the shortest harness shell limit (Kilo: 120 s). Equals the
-#: `agent.ask_wait_s` default; the supervisor passes the configured value to `answer`.
-DEFAULT_WAIT_S = 90
-
-
-def answer(wait_s: int = DEFAULT_WAIT_S) -> str:
-    """What a lane that asked is told. It names the sanctioned route for a real operator need."""
-    return _ANSWER.format(wait=int(wait_s))
+def answer(wait_s: int | None = None) -> str:
+    """What a lane that asked is told. It names the sanctioned route for a real operator need.
+    ``wait_s`` is ``agent.ask_wait_s`` (default: the config default), under every harness's shell
+    limit."""
+    return _ANSWER.format(wait=int(Config().agent.ask_wait_s if wait_s is None else wait_s))
 
 
 _ANSWER = (
