@@ -105,6 +105,8 @@ def test_a_person_and_an_approved_agent_may_lower_it(repo):
         ("approvals.transcript_dirs", '["/tmp/x"]'),
         ("approvals.policy", '["skip_exhausted_rounds_triaged"]'),
         ("approvals.policy", "[]"),
+        ("approvals.policy_unfixed_severities", '["critical"]'),
+        ("approvals.policy_test_gate", '"ci"'),
     ],
 )
 def test_every_approvals_setting_needs_a_person(repo, key, raw):

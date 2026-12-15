@@ -201,6 +201,35 @@ def test_a_high_finding_only_filed_is_unresolved(proj):
     assert not _gate(proj, _cfg()).ok
 
 
+def test_the_unfixed_severities_are_configurable(proj):
+    """`[approvals].policy_unfixed_severities` tightens the rule: a filed MEDIUM finding is
+    enough by default, not once medium is listed."""
+    assert run_cli(proj, "task", "add", "FOLLOW1", "--title", "follow up", "--globs", "f.py",
+                   "--new")[0] == 0  # fmt: skip
+    log = EventLog(proj, "reviewer")
+    found = [_finding(1), _finding(2)]
+    _round(log, found)
+    _round(log, found)
+    _triage(log, found[0], "refuted")
+    _triage(log, found[1], "confirmed", probe="filed as FOLLOW1")
+    st, cfg = _state(proj), _cfg()
+    it = st.items["T1"]
+    assert RD.exhausted_rounds_problem(st, cfg, it, GATE, {}, REASON) == ""
+    cfg.approvals.policy_unfixed_severities = ["medium"]
+    assert "medium finding(s) not fixed" in RD.exhausted_rounds_problem(
+        st, cfg, it, GATE, {}, REASON
+    )
+
+
+def test_the_test_gate_is_configurable(proj):
+    log = _fixed_by_commit(proj)
+    log.append("gate.passed", "T1", {"gate": "ci", "reason": "suite green"})
+    cfg = _cfg(proj)
+    assert not _gate(proj, cfg).ok
+    cfg.approvals.policy_test_gate = "ci"
+    assert _gate(proj, cfg).ok
+
+
 @pytest.mark.parametrize("severity", ["HIGH", "critical"])
 def test_a_severe_finding_fixed_by_a_commit_with_a_passing_test_is_answered(proj, severity):
     assert run_cli(proj, "claim", "T1", agent="bot")[0] == 0

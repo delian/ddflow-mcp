@@ -8,8 +8,8 @@ triage verdicts and the live queue -- never from what an agent says:
 - ``refuted``: shown false;
 - ``fixed``: confirmed and answered by the code -- a later delta round or a complete clean
   full round did not raise it again (`failed_review._cleared_after_delta`), or its triage
-  probe names a commit on the item's branch AND a test node, and the item's `unit_tests`
-  gate passed on record;
+  probe names a commit on the item's branch AND a test node, and the item's
+  `[approvals].policy_test_gate` (default `unit_tests`) passed on record;
 - ``filed``: confirmed and tracked as live work (the probe names a bug or task that exists,
   `failed_review._filed`);
 - ``open``: confirmed and none of the above -- the quality debt a skip leaves.
@@ -32,10 +32,6 @@ from . import failed_review as FR
 from .rounds import rounds_used
 
 UNTRIAGED, REFUTED, FIXED, FILED, OPEN = "untriaged", "refuted", "fixed", "filed", "open"
-#: The severities a skip may never leave unfixed (filing is not enough for them).
-SEVERE = ("high", "critical")
-#: The gate whose recorded pass shows the named test passing.
-TEST_GATE = "unit_tests"
 _SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
 _TEST = re.compile(r"[\w./-]+\.py::[\w\[\]:.-]+")
 
@@ -51,9 +47,9 @@ class Finding:
     verdict: str
     state: str
 
-    @property
-    def severe(self) -> bool:
-        return self.severity in SEVERE
+    def severe(self, cfg: Config) -> bool:
+        """Is this a severity the rule never leaves unfixed (`policy_unfixed_severities`)?"""
+        return self.severity in {s.strip().lower() for s in cfg.approvals.policy_unfixed_severities}
 
 
 def _branch(it) -> str:
@@ -62,9 +58,9 @@ def _branch(it) -> str:
 
 def fixed_by_commit(it, probe: str, cfg: Config, ancestor: Ancestor | None = None) -> bool:
     """Does ``probe`` name a fix commit ddflow can find on ``it``'s branch, plus a test node,
-    with the item's `unit_tests` gate passed on record? Fails closed: no project root, no
+    with the item's `policy_test_gate` passed on record? Fails closed: no project root, no
     branch, no test named or git unable to tell is no fix."""
-    if not probe or cfg.root is None or it.gate_outcome(TEST_GATE) != "passed":
+    if not probe or cfg.root is None or it.gate_outcome(cfg.approvals.policy_test_gate) != "passed":
         return False
     branch = _branch(it)
     if not branch or not _TEST.search(probe):
@@ -178,6 +174,7 @@ def exhausted_rounds_problem(
         return f"{len(left)} finding(s) untriaged"
     if left := [f for f in rows if f.state == OPEN]:
         return f"{len(left)} confirmed finding(s) neither fixed nor filed"
-    if left := [f for f in rows if f.severe and f.verdict == "confirmed" and f.state != FIXED]:
-        return f"{len(left)} HIGH or critical confirmed finding(s) not fixed"
+    if left := [f for f in rows if f.severe(cfg) and f.verdict == "confirmed" and f.state != FIXED]:
+        severities = "/".join(cfg.approvals.policy_unfixed_severities)
+        return f"{len(left)} confirmed {severities} finding(s) not fixed (filing is not enough)"
     return ""
