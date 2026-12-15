@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from ._docs import declare, int_at_least, knob
+from ._docs import declare, int_at_least, int_between, knob
 
 #: Model-name tokens -> pretraining family, used to answer the one question the
 #: review stack rests on: "is this reviewer independent of the author?"
@@ -221,6 +221,10 @@ def _capability_verbs() -> dict[str, list[str]]:
     }  # fmt: skip
 
 
+#: The most `agent.ask_wait_s` may be: below the shortest declared harness shell limit (120 s).
+ASK_WAIT_MAX_S = 110
+
+
 @declare("agent")
 @dataclass
 class AgentConfig:
@@ -316,8 +320,8 @@ class AgentConfig:
     )
     ask_wait_s: int = knob(
         90,
-        doc="The `--timeout` (seconds) of the `ddflow wait --approval ID` a lane is told to run for the answer to its question. It must stay under the shortest shell-command limit of any harness a lane runs in (Kilo kills a shell command at 120 s), or the harness kills the wait; a lane waits that long up to three times, then parks, and the answer wakes an ended lane. Default 90. Change it for the project (`ddflow config --set agent.ask_wait_s 50`), for this machine (add --local), per run (DDFLOW_AGENT_ASK_WAIT_S), or over MCP with `ddflow_configure`.",
-        check=int_at_least(1),
+        doc="The `--timeout` (seconds) of the `ddflow wait --approval ID` a lane is told to run for the answer to its question. It must stay under the shortest shell-command limit of any harness a lane runs in (Kilo kills a shell command at 120 s), or the harness kills the wait; a lane waits that long up to three times, then parks, and the answer wakes an ended lane. Default 90, at most 110 (below every harness's declared `[mcp].shell_timeout_s`). Change it for the project (`ddflow config --set agent.ask_wait_s 50`), for this machine (add --local), per run (DDFLOW_AGENT_ASK_WAIT_S), or over MCP with `ddflow_configure`.",
+        check=int_between(1, ASK_WAIT_MAX_S),
     )
     ask_code_length: int = knob(
         8,

@@ -13,6 +13,7 @@ note = "`command` is ONE array including the arguments, and `enabled` is explici
 tool_timeout_key = "timeout"
 tool_timeout_unit = "ms"
 tool_timeout_s = 900
+shell_timeout_s = 120  # the bash tool kills a command after 120000 ms by default (probed by the operator on Kilo; opencode is the same engine)
 tool_timeout_note = "mcp.<name>.timeout (ms). SOURCE Kilo-Org/kilocode main packages/opencode/src/mcp/index.ts (read 2026-12-08): default 30000, used for connect and tool listing and attached to every tool as McpTool.timeout; the callTool site that consumes it was not read, so that it bounds a tool CALL is UNVERIFIED (not probed on a live lane)."
 
 [instructions]

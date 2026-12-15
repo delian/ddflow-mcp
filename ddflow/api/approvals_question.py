@@ -80,7 +80,7 @@ def approvals_question(
         id=got.id,
         new=got.new,
         item=item,
-        next=read_command(got.id),
+        next=read_command(got.id, cfg.agent.ask_wait_s),
         text=f"question {got.id} {word}: a person answers it, never an agent. Its answer comes "
         f"from `{read_command(got.id, cfg.agent.ask_wait_s)}`; {park_advice(got.id, item)}",
     )

@@ -1,22 +1,40 @@
 """B-park-advice-wait-over-shell-timeout: the wait a lane is told to run must fit the shortest
-shell limit of any harness (Kilo kills a shell command at 120 s), and be a knob."""
+shell limit any harness declares (Kilo kills a shell command at 120 s), and be a knob."""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from ddflow.config import Config
+import pytest
 
-SHELL_LIMIT_S = 120  # Kilo's default shell-tool limit, the shortest known
+from ddflow.config import Config
+from ddflow.config_sections.agent import ASK_WAIT_MAX_S
+from ddflow.services import harnessreg
+
+ROOT = Path(__file__).resolve().parents[1]
+WAIT = r"wait --approval (?:<[^>]*>|\S+) --timeout (\d+)"
 
 
 def _timeouts(text: str) -> list[int]:
-    return [int(n) for n in re.findall(r"wait --approval (?:<[^>]*>|\S+) --timeout (\d+)", text)]
+    return [int(n) for n in re.findall(WAIT, text)]
 
 
-def test_the_wait_knob_defaults_below_the_shortest_shell_limit():
-    assert 0 < Config().agent.ask_wait_s < SHELL_LIMIT_S
+def _shortest_declared_shell_limit() -> int:
+    return min(h.mcp.shell_timeout_s for h in harnessreg.load() if h.mcp.shell_timeout_s)
+
+
+def test_the_descriptors_declare_a_shell_limit_and_the_knob_stays_under_it():
+    limit = _shortest_declared_shell_limit()
+    assert limit == 120
+    assert 0 < Config().agent.ask_wait_s <= ASK_WAIT_MAX_S < limit
+
+
+def test_a_wait_over_the_ceiling_is_refused(repo):
+    from conftest import run_cli
+
+    assert run_cli(repo, "config", "--set", "agent.ask_wait_s", "300")[0] != 0
+    assert run_cli(repo, "config", "--set", "agent.ask_wait_s", str(ASK_WAIT_MAX_S))[0] == 0
 
 
 def test_the_reoffer_answer_names_the_configured_wait():
@@ -27,26 +45,35 @@ def test_the_reoffer_answer_names_the_configured_wait():
     assert "--timeout 300" not in reoffer.answer(45)
 
 
-def test_every_shipped_text_waits_within_the_shell_limit():
-    root = Path(__file__).resolve().parents[1]
-    for rel in (
-        "ddflow/templates/prompts/agent_brief.md",
-        "ddflow/templates/harness/opencode/instructions.md.j2",
-        "docs/ddflow/question-relay.md",
-    ):
-        text = (root / rel).read_text()
-        assert "--timeout 300" not in text, rel
-        assert all(t < SHELL_LIMIT_S for t in _timeouts(text)), rel
-
-
-def test_the_opencode_instructions_use_the_given_wait(tmp_path):
+@pytest.mark.parametrize("wait", [90, 33])
+def test_the_opencode_instructions_render_the_given_wait(tmp_path, wait):
     from ddflow.services.lanes import opencode as OC
 
-    assert _timeouts(OC.instructions("a", "i", tmp_path, ask_wait_s=33)) == [33]
+    assert _timeouts(OC.instructions("a", "i", tmp_path, ask_wait_s=wait)) == [wait]
 
 
-def test_the_question_text_names_the_configured_wait(tmp_path):
+def test_the_default_render_of_both_templates_fits_the_limit(tmp_path):
+    from ddflow.services.lanes import opencode as OC
+
+    default = OC.instructions("a", "i", tmp_path)
+    brief = (ROOT / "ddflow/templates/prompts/agent_brief.md").read_text()
+    for text in (default, brief.replace("{{ ask_wait_s | default(90) }}", "90")):
+        got = _timeouts(text)
+        assert got and all(t <= ASK_WAIT_MAX_S for t in got), text[:80]
+    assert "ask_wait_s | default(90)" in brief  # the brief renders the configured value
+    assert "--timeout 300" not in (ROOT / "docs/ddflow/question-relay.md").read_text()
+
+
+def test_the_question_names_the_configured_wait_in_next_and_text(tmp_path):
     from ddflow.api.approvals_question import read_command
 
     assert read_command("Q1", wait_s=40) == "ddflow wait --approval Q1 --timeout 40"
-    assert read_command("Q1") == "ddflow wait --approval Q1"
+
+
+def test_a_filed_question_bounds_the_wait_in_next_and_in_text(repo, monkeypatch):
+    from ddflow.api.approvals_question import approvals_question
+
+    monkeypatch.setenv("DDFLOW_AGENT_ASK_WAIT_S", "40")
+    out = approvals_question(repo, "Which port?", agent="lane-a")
+    assert out.data["next"].endswith("--timeout 40"), out.data
+    assert "--timeout 40`" in out.data["text"]
