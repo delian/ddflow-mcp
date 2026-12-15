@@ -321,16 +321,20 @@ def _overtaken(repo: Path, item: str, lane: str, holder: str) -> O.Outcome:
     return _refused([R.Refusal("changed", why, f"ddflow spawn status {lane}")])
 
 
-def _roll_back(repo: Path, before: REG.Entry, admitted: REG.Entry) -> bool:
-    """Put the ended entry back after a resume that started nothing, and drop a stop queued for
-    it (a later resume must not read it). False when the entry changed meanwhile."""
+def _roll_back(repo: Path, before: REG.Entry, admitted: REG.Entry, claimed_by: str = "") -> bool:
+    """Put the ended entry back after a resume that started nothing, give back the claim it took
+    (``claimed_by``) and drop a stop queued for it, only while the entry is still this call's. False
+    when it changed meanwhile or its lock stayed busy: nothing is written, and `spawn stop` settles
+    a lane left `starting` with no process."""
     try:
-        with REG.locked(repo, before.lane):  # the entry and its marker change as one step
+        with REG.locked(repo, before.lane):  # no other run is admitted while this is undone
             now = REG.read(repo, before.lane)
             if now is None or now.to_dict() != admitted.to_dict():
-                return False  # someone else's entry now: its queued stop is theirs
-            REG.clear_stop(repo, before.lane)
+                return False  # someone else's entry now: its claim and queued stop are theirs
+            if claimed_by:  # as a failed start does
+                SET.free(repo, before.item, claimed_by, before.lane, claimed_by)
             REG.write(before)
+            REG.clear_stop(repo, before.lane)  # last: a write that fails keeps the stop
     except REG.LockTimeout:
         return False
     return True
@@ -452,14 +456,15 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
         if got.exit == O.OK:  # the start grace counts from here: a claim can be slow
             admitted = REG.update_if_current(repo, lane, entry, started_at=CLOCK.wall())
     except BaseException:  # nothing started: the lane stays resumable, the error stays the caller's
-        if got is not None and got.exit == O.OK:  # as a failed start does: the claim is given back
-            SET.free(repo, e.item, holder, lane, holder)
-        _roll_back(repo, e, entry)
+        _roll_back(repo, e, entry, holder if got is not None and got.exit == O.OK else "")
         raise
     if got.exit != O.OK:
         reason = got.reason or "the claim was refused"
         if not _roll_back(repo, e, entry):
-            reason += "; the registry rollback also changed: inspect spawn status before retrying"
+            reason += (
+                "; the registry entry was not rolled back (it changed, or its lock stayed busy): "
+                f"ddflow spawn status {lane} names the next call"
+            )
         return O.refused(
             "spawn.resume", f"the claim was refused: {reason}", refused=[], text=reason
         )

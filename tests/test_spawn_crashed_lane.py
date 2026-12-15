@@ -243,3 +243,37 @@ def test_an_events_offset_past_the_file_is_not_a_whole_read(tmp_path):
     assert REG.read_events_checked(tmp_path, "l-1", 10) == ([], False)
     REG.append_event(tmp_path, "l-1", {"seq": 1, "event": "settled"}, max_bytes=10**6)
     assert REG.read_events_checked(tmp_path, "l-1", 10_000) == ([], False)
+
+
+def test_a_failed_admission_of_an_overtaken_resume_keeps_the_newer_runs_claim(proj, monkeypatch):
+    """Settled and re-admitted while the write was failing: that claim is no longer this call's."""
+    lane = _run_to_end(proj)
+    real = REG.update_if_current
+    calls = []
+
+    def overtaken(*a, **k):
+        calls.append(a)
+        if len(calls) == 2:  # another resume owns the entry now, then this write fails
+            REG.update(proj, lane, detail="a newer resume")
+            raise OSError("no space left")
+        return real(*a, **k)
+
+    monkeypatch.setattr(REG, "update_if_current", overtaken)
+    with pytest.raises(OSError, match="no space"):
+        SR.resume(proj, lane, agent="master")
+    assert REG.read(proj, lane).detail == "a newer resume" and _lease(proj)["holder"] == lane
+
+
+def test_a_rollback_that_cannot_write_keeps_the_queued_stop(proj, monkeypatch):
+    lane = _run_to_end(proj)
+    before = REG.read(proj, lane)
+    admitted = REG.update(proj, lane, state=REG.STARTING)
+    assert REG.request_stop(proj, lane)
+
+    def full_disk(*a, **k):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(REG, "write", full_disk)
+    with pytest.raises(OSError):
+        SR._roll_back(proj, before, admitted)
+    assert REG.stop_requested(proj, lane)
