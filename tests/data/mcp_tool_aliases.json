@@ -654,6 +654,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_status_report": [
+  "ddflow_job action=status_report",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_stop": [
   "ddflow_lease action=stop",
   "0.2.8",

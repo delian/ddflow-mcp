@@ -1179,6 +1179,18 @@ wait_timeout_s = 600
 wait_poll_s = 5
 brief_chars = 4000
 
+[status_report]
+enabled = true
+interval_s = 3600
+while_idle = false
+urgent = true
+sections = []
+checklist = []
+recover = true
+in_brief = true
+brief_chars = 2000
+retry_s = 600
+
 [store]
 stale_index_days = 7.0
 index_touch_s = 86400.0
