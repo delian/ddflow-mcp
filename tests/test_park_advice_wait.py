@@ -128,3 +128,14 @@ def test_an_operator_refusal_route_bounds_its_wait(ask_id):
 
     assert _timeouts(hints.route(ask_id)) == [Config().agent.ask_wait_s]
     assert _timeouts(hints.route(ask_id, wait_s=45)) == [45]
+
+
+def test_an_operator_refusal_route_follows_the_effective_config(repo, monkeypatch):
+    from conftest import run_cli
+
+    from ddflow.services.approvals import hints
+
+    assert run_cli(repo, "config", "--set", "agent.ask_wait_s", "40")[0] == 0
+    assert _timeouts(hints.route("Qabcdef0123", repo=repo)) == [40]
+    monkeypatch.setenv("DDFLOW_AGENT_ASK_WAIT_S", "35")
+    assert _timeouts(hints.route("Qabcdef0123", repo=repo)) == [35]
