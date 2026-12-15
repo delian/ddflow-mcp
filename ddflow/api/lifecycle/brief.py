@@ -33,6 +33,7 @@ from ...services import recovery_trigger as RTR
 from ...services import searchcore as SC
 from ...services import shardmarks as SM
 from ...services import skills as SK
+from ...services import status_report as SREP
 from ...services import unpushed as UNP
 from ...services import upgrade_check as UC
 from ...services import upgrade_notice as UN
@@ -406,6 +407,14 @@ def brief(
     if unknown := _unknown_phase(st, phase):  # as `next` refuses it (Bc2acd426f4)
         return O.failed("brief", unknown, phase=phase, text="")
     inbox_text = IB.brief_block(repo, cfg, log.agent_id, dry_run=dry_run)
+    # the undelivered periodic report: it counts against the brief's budget, at most half of it
+    status_text = SREP.brief_block(
+        repo,
+        cfg,
+        log.agent_id,
+        room=Budget(cfg.session.brief_max_tokens, "tokens").chars // 2,
+        dry_run=dry_run,
+    )
     p = plan_for(repo, log, cfg, st, purpose="view", phase=phase)
     # What THIS agent holds comes before what anyone may take (B226d8db6e8): the top
     # ready item was headed "Current" for an agent that had just claimed another one --
@@ -470,6 +479,7 @@ def brief(
     prepended = (
         inbox_text
         + paused_text
+        + status_text
         + (lanes_text + reports_block + (undecided + "\n" if undecided else "") + contest_text)
     )
     # The charter is clamped to the room the prepended blocks leave, as the view's budget is.
@@ -532,7 +542,7 @@ def brief(
     # What the agent may have wrong about the code: the base moved, or the task text is older.
     text = drift_block(repo, cfg, st, log.read_all(), item, dry_run=dry_run) + text
     text = MW.brief_block(repo, cfg, st) + text
-    text = inbox_text + paused_text + text  # delivery and queue warnings come first
+    text = inbox_text + paused_text + status_text + text  # delivery and queue warnings come first
     return O.ok(
         "brief",
         brief=text,
