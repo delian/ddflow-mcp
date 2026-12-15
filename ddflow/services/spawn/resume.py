@@ -48,8 +48,9 @@ def refusals(
                 "unsettled",
                 f"lane {lane} is {entry.state} but its supervisor is not live: its last run is "
                 "unsettled, so an older end record cannot admit another agent",
-                f"ddflow spawn status {lane}; recover/reap the orphaned agent and settle the "
-                "current attempt before resume",
+                f"ddflow spawn status {lane}; if the agent pid it names still runs, a person ends "
+                f"that process (ddflow signals only its own supervisor); then ddflow spawn stop "
+                f"{lane} settles the run and ddflow spawn resume {lane} continues it",
             )
         )
         return out

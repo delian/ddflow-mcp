@@ -39,9 +39,11 @@ def judge(
     known: str = "",
     starting: bool = False,
     agent_alive: bool = True,
+    launcher_alive: bool = False,
 ) -> Verdict:
     """May ``lane`` be stopped, and which pid carries the signal. ``starting``: the lane is still
-    inside its start grace (``registry.live``), so a missing pid means "not yet", not "never"."""
+    inside its start grace (``registry.live``), so a missing pid means "not yet", not "never".
+    ``launcher_alive``: the job that was to run its supervisor still runs, however long it takes."""
     if entry is None:
         return Verdict(
             "unknown_lane",
@@ -55,8 +57,10 @@ def judge(
             f"ddflow spawn status {lane}",
         )
     if not entry.supervisor_pid:
-        if starting:  # registered a moment ago: the supervisor reads the marker as it starts
+        if starting or launcher_alive:  # the supervisor reads the marker as it starts
             return Verdict(queued=True)
+        if entry.state == REG.STARTING and not entry.lane_pid:  # it never ran: end it (Bd32f14f505)
+            return Verdict(settle=True)
         return Verdict(
             "not_started",
             f"lane {lane} never recorded a supervisor: its start failed",
