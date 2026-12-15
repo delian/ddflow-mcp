@@ -176,6 +176,29 @@ def _order_cross_family_first(revs, author_model: str, cfg, say, gate: str = "")
     return ordered
 
 
+def _drop_author_model(revs, author_model: str, cfg, say) -> tuple[list, str]:
+    """`revs` without the reviewers that ARE the author's own weights (bug B6bb635dc70,
+    D-reviewer-independence-soft): the author's own model never reviews, however the id is
+    spelled, so it is neither called nor can it pass the gate; a different model of the
+    same family stays (tier `model`). Only a declared author model drops anything: with
+    the author unknown nothing is known to be its own (other tasks decide that case).
+    Returns (kept, reason): the reason is set only when the author's own model was ALL
+    that was left, so the gate is unavailable and says why."""
+    if not author_model or GD.family_name_of(author_model, cfg.agent.families):
+        # A bare family names no weights: a same-family reviewer is tier `model`, not the author.
+        return revs, ""
+    kept = [r for r in revs if not GD.is_author_model(r.model, author_model, cfg.agent.families)]
+    if len(kept) != len(revs):
+        gone = ", ".join(r.name for r in revs if r not in kept)
+        say(f"→ left out (the author's own model, never its own reviewer): {gone}")
+    if revs and not kept:
+        return kept, (
+            f"no reviewer left that is not the author's own model ({author_model}): "
+            "the author never reviews itself (D-reviewer-independence-soft)"
+        )
+    return kept, ""
+
+
 def _heard_first(r) -> tuple[int, int]:
     """A reviewer's rank as the identifying pass: one that heard part of the diff (REVIEWED
     or PARTIAL) outranks one that could not run (UNAVAILABLE/ERROR) -- the latter says
@@ -195,11 +218,23 @@ def _identifying_reviewer(results, author_model: str, cfg) -> Any:
     `complete` resolves it (`[agent].family`, else the session model). The reviewer's
     family is resolved as `review_tier` resolves it (declared family, else its model).
     """
+    # The author's own model never names the gate's pass (bug B6bb635dc70); dispatch leaves
+    # it out, this keeps a result that slipped in (a retry, a failover) from being named.
+    if author_model and not GD.family_name_of(author_model, cfg.agent.families):
+        outside = [
+            r for r in results if not GD.is_author_model(r.model, author_model, cfg.agent.families)
+        ]
+        results = outside or results
     best = min(results, key=_heard_first)
     tied = [r for r in results if r.status == best.status]
     cross = [r for r in tied if GD.review_tier(cfg, author_model, r.model, r.family) == "family"]
     if cross:
         return cross[0]
+    # No outside-family reviewer: a different model of the author's family (tier `model`)
+    # is the better witness than a model no map recognises (tier `none`).
+    sibling = [r for r in tied if GD.review_tier(cfg, author_model, r.model, r.family) == "model"]
+    if sibling:
+        return sibling[0]
     # When the author cannot be named here (`[agent].family` and the session model are
     # both empty) `review_tier` returns `none` for every reviewer, so `cross` is empty
     # and the first tied reviewer would be the author's own family when the lane also
