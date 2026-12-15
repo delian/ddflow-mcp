@@ -129,7 +129,7 @@ def test_recover_apply_never_replays_the_log_under_the_lock(repo, monkeypatch):
     time.sleep(2.2)
 
     replays = _Replays(repo, monkeypatch)
-    done = REPORTING.recover(repo, apply=True, agent="guard-test")
+    done = REPORTING.recover(repo, apply=True, agent="guard-test", owners="any")
     assert done.exit == 0, done.reason
     said = str(done.data)
     monkeypatch.undo()

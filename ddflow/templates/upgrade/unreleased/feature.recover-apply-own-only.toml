@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "recover-apply-own-only"
+why = "The operator limited recovery to the caller's own lanes: the automatic pass already was (AR-owner-scope), the explicit command was not (HYB-recover-apply-own-only)."
+effect = "`ddflow recover --apply` (and `--all --apply`, and the MCP tool) now expires or resumes only lanes the caller's coding agent owns on this clone. A lane with no coding agent on record, another agent's, or a user-run session's agent is skipped, named with why, and left as it was. Widen one call with `--owners any`, or set [recover].owners = \"any\". Before, it acted on every clean expired lease."
+impact = "breaking"

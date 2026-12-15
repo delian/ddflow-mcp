@@ -479,3 +479,13 @@ def test_the_suspended_zcode_note_names_a_resume_command_that_exists():
     assert text.split("\n\n", 2)[1].startswith("> **SUSPENDED")
     assert "ddflow harness resume glm" in text
     build_parser().parse_args(["harness", "resume", "glm"])
+
+
+def test_approvals_harness_source_names_only_real_commands():
+    """B76b4826013: `_users` built `ddflow approvals {how} ID` from a placeholder; the
+    source ratchet reads `{how}` as `<x>` and the span as the non-command `approvals`.
+    The rendered text was right, so only the SOURCE shape is guarded: this scans that
+    module's string literals and fails on the placeholder form."""
+    path = PACKAGE / "api" / "approvals_harness.py"
+    found = _occurrences("api/approvals_harness.py", path.read_text("utf-8"), _cli_leaves())
+    assert not found, found
