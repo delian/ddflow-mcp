@@ -99,3 +99,11 @@ def test_the_agent_brief_renders_the_configured_wait(repo, setting, want):
     code, out, err = run_cli(repo, "brief", "--for-agent", "sub-1", "T1")
     assert code == 0, err
     assert _timeouts(out) == [want], out[-600:]
+
+
+def test_an_ordinary_approval_still_pending_retries_with_the_same_bound():
+    from ddflow.api.lifecycle import wait_approval as WA
+
+    v = {"status": "waiting", "why": "nobody has answered"}
+    assert _timeouts(WA._approval_advice(v, "A1", 40)) == [40]
+    assert _timeouts(WA._approval_outcome(v, {}, 3.0, "A1", 40).reason) == [40]
