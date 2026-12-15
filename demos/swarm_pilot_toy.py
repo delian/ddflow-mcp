@@ -28,6 +28,8 @@ PHASE = "TOY"
 MANIFEST = ".ddflow/local/swarm-pilot.json"
 #: Every agent the harness writes as starts with this, so a stray event names its source.
 AGENT_PREFIX = "toy-"
+#: The model a stub lane declares and completes with (no real model runs in the pilot).
+AUTHOR_MODEL = "stub-no-model"
 LEAD = f"{AGENT_PREFIX}lead"
 CALL_TIMEOUT_S = 300.0
 #: Slots for the fleet the harness runs, and the sample floor of a full toy phase.
@@ -174,6 +176,7 @@ class Sandbox:
         self.repo = apart_from_host(repo)
         self.home = apart_from_host(self.repo.parent / f"{self.repo.name}.home")
         self.env = clean_env(self.home)
+        self._declared: set[str] = set()
 
     @classmethod
     def open(cls, path: Path) -> Sandbox:
@@ -211,6 +214,23 @@ class Sandbox:
             raise Refused(f"{argv[0]!r} is not a pilot verb")
         if "--force" in argv:
             raise Refused("--force would skew the figures: a pilot item completes on its gates")
+        if argv[0] == "claim":
+            self._declare(agent)
+        return self._run(argv, agent, as_json)
+
+    def _declare(self, agent: str) -> None:
+        """A claimant states its author model once (`[lease].claim_needs_author`): a stub lane
+        declares the stub model it completes with, as a launched lane's launcher does."""
+        if agent in self._declared:
+            return
+        code, out, err = self._run(("session", "start", "--model", AUTHOR_MODEL), agent, False)
+        if code:  # not cached: a later claim retries, and this one stops the run with the cause
+            raise RuntimeError(
+                f"{agent} could not declare its author model: exit {code}: {err or out}"
+            )
+        self._declared.add(agent)
+
+    def _run(self, argv: tuple[str, ...], agent: str, as_json: bool) -> tuple[int, str, str]:
         cmd = [sys.executable, "-P", "-m", "ddflow", "--repo", str(self.repo), "--agent", agent]
         p = subprocess.run(
             [*cmd, *(["--json"] if as_json else []), *argv],

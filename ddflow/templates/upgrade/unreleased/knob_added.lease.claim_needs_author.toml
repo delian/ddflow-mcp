@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lease.claim_needs_author"
+new = 'true'
+why = "Operator decision REV-unknown-author-fail-closed: a claim is refused when the claiming agent's author model is unknown, so review can always tell the author's own model from an independent reviewer. Lanes the launcher starts declare their model themselves; any other agent declares one with `ddflow session start --model <id>` (a bare family name is enough) or sets [agent].family."
+impact = "breaking"

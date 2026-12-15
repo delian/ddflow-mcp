@@ -147,6 +147,14 @@ def _no_first_call_start(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _claims_need_no_author(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`[lease].claim_needs_author` (default on) refuses a claim by an agent that declared no
+    model; the suite's many tests claim as bare names. tests/test_claim_needs_author.py turns
+    it back on."""
+    monkeypatch.setenv("DDFLOW_LEASE_CLAIM_NEEDS_AUTHOR", "false")
+
+
+@pytest.fixture(autouse=True)
 def _no_baseline_measure(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[baseline].measure`` (default auto) starts a detached whole-suite run when a gate judged
     a failure on a sha with no record; a test that fails a gate must not leave one running.

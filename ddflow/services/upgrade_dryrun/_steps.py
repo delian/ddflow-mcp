@@ -510,6 +510,12 @@ class _RehearsalSteps:
         }
         return replies
 
+    def declare_authors(self, repo: Path, *agents: str) -> list[str]:
+        """Each rehearsal agent declares a stub author model (`[lease].claim_needs_author`);
+        failures are problems, so a refusal is not read as lease contention."""
+        run = lambda w: self.ddflow(self.new, repo, "session", "start", "--model", "stub", agent=w)  # noqa: E731
+        return [f"{w} could not declare its author model" for w in agents if run(w).returncode]
+
     def step_agents(self) -> bool:
         a, b = self.opt.agents
         repo = self.clone("agents")
@@ -533,6 +539,7 @@ class _RehearsalSteps:
             "dry/a.txt",
             agent=a,
         )
+        problems += self.declare_authors(repo, a, b)
         claimed = self.ddflow(self.new, repo, "claim", "DRY-1", agent=a)
         refused = self.ddflow(self.new, repo, "claim", "DRY-1", agent=b)
         if add.returncode != 0 or claimed.returncode != 0:
