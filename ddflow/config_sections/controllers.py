@@ -44,3 +44,8 @@ class ControllersConfig:
         choices=("control", "user", "worker"),
         strictest=("worker", "a session that manages and approves nothing"),
     )
+    user_asks_s: int = knob(
+        3600,
+        doc="How long after its last sign of life a user-run session (role 'user') keeps its approvals and questions to itself: another session's `wait --asks` does not report them and its `approvals ask` refuses them. 0 relays them like any other. A person's `approvals pending`, `approve` and `answer` always see them.",
+        check=int_at_least(0),
+    )

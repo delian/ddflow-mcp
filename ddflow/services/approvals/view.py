@@ -6,6 +6,7 @@ the person-only verbs (approve, deny, revoke) live in `surfaces/commands/approva
 from __future__ import annotations
 
 import time
+from collections.abc import Container
 from typing import Any
 
 from ...core import clock
@@ -89,13 +90,20 @@ def _answer_form(r: dict[str, Any]) -> str:
 
 
 def pending_line(
-    state, shown: int = 3, *, cfg=None, now: float | None = None, agent: str = ""
+    state,
+    shown: int = 3,
+    *,
+    cfg=None,
+    now: float | None = None,
+    agent: str = "",
+    leave: Container[str] = (),
 ) -> str:
     """One line for the brief and the status when a request waits for the operator, or "".
+    ``leave``: askers whose requests are not this reader's to relay.
 
     Carries each request's DIGEST and answer form: the notice an MCP/chat surface renders for
     a remote operator says what to answer with, not only that an answer is wanted."""
-    rows = waiting_for_a_person(state)
+    rows = [r for r in waiting_for_a_person(state) if r["requested_by"] not in leave]
     expiring = (
         AU.expiring_brief(state, cfg, now=now, agent=agent)
         if cfg is not None and now is not None

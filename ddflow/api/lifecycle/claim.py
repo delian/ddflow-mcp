@@ -32,6 +32,7 @@ from ...services.guidance import inject as GI
 from ...services.guidance import retrieve as RT
 from ...services.lanes import owner as OW
 from ...services.leaseclock import localize
+from .. import controllers as CA
 from .._base import _load
 from ..reporting import new_reports
 from ._claim_helpers import _apply_port, _Bound
@@ -527,6 +528,8 @@ def _acquire(  # noqa: PLR0913, PLR0917 -- the claim's own fields
         own = prior if prior is not None and prior.holder == exc.holder else None
         lapsed = own is not None and not own.live(time.time(), cfg.lease.grace_s)
         if exc.holder and exc.holder != log.agent_id and not lapsed:
+            if whose := CA.whose_agents(cfg, log, [exc.holder]).get(exc.holder):
+                reason += f"\n\n{exc.holder} is {whose}."
             _join_line(
                 repo,
                 cfg,

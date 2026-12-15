@@ -9,7 +9,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -23,9 +23,9 @@ from ..infra import paths as PATHS
 from ..infra import procowner as PO
 from ..services import controllers as CT
 from ..services import identity as ID
+from ..services.clientharness import harness_of
 from ..services.lanes import owner as OW
 from ..services.logview import view_events
-from .firstcall import harness_of
 from .waves_auto import own_appends
 
 #: Where the throttle remembers what it last recorded, from the repository root (git-ignored).
@@ -175,12 +175,18 @@ def beating(
         if counter is None:
             yield
             return
+
+        def record() -> object:
+            return touch(repo, cfg=cfg, log=log, client=client, via=via)
+
         with counter as appended:
+            announced = CT.ANNOUNCE.set(record)  # an ask never precedes its asker's record
             try:
                 yield
             finally:  # a command that wrote and then failed was still active
+                CT.ANNOUNCE.reset(announced)
                 if appended[0]:
-                    touch(repo, cfg=cfg, log=log, client=client, via=via)
+                    record()
     finally:
         _CLIENT.reset(served)
         _CONNECTION.reset(held)
@@ -214,6 +220,38 @@ def _caller(repo: Path, agent: str) -> tuple[Config, Any, str]:
     log = ID.open_log(repo, cfg, agent)[0]
     b = _binding(cfg, log, None)
     return cfg, log, CT.controller_id(b) if b else ""
+
+
+def _standing(cfg: Config, log: Any) -> tuple[dict[str, CT.Controller], str]:
+    """(the registry, the caller's controller id or "")."""
+    known = CT.registry(view_events(log), lanes_kept=cfg.controllers.lanes_kept)
+    b = _binding(cfg, log, None)
+    return known, CT.controller_id(b) if b else ""
+
+
+def whose_agents(cfg: Config, log: Any, agents: Iterable[str]) -> dict[str, str]:
+    """{agent: whose it is} for those the registry knows; one read of the log for them all."""
+    wanted = set(agents)
+    if not wanted or not cfg.controllers.record:
+        return {}
+    known, mine = _standing(cfg, log)
+    return {a: w for a in wanted if (w := CT.whose(known, a, mine))}
+
+
+def users_own(
+    cfg: Config, log: Any, askers: Iterable[str], *, for_caller: bool = True
+) -> dict[str, str]:
+    """{asker: controller id} of the askers whose own user answers them (`CT.keeps_asks`): no
+    other session relays those. ``for_caller``: the reader is the caller, whose own session's
+    asks are not left out; False for a text anyone may read later."""
+    wanted, quiet = set(askers), cfg.controllers.user_asks_s
+    if not wanted or quiet <= 0:
+        return {}
+    known, mine = _standing(cfg, log)
+    now = CLOCK.wall()
+    reader = mine if for_caller else ""
+    got = {a: CT.keeps_asks(known, a, reader, now=now, quiet_s=quiet) for a in wanted}
+    return {a: c.id for a, c in got.items() if c is not None}
 
 
 def _row(c: CT.Controller, mine: str, now: float) -> dict[str, Any]:

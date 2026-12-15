@@ -1494,6 +1494,12 @@
           approves nothing); `config --set`, `ddflow_configure` and the environment
           refuse it, and so does loading ddflow's own source tree, where the file and
           the code are one commit.
+      controllers.user_asks_s = 3600   [default]
+          How long after its last sign of life a user-run session (role 'user') keeps
+          its approvals and questions to itself: another session's `wait --asks` does
+          not report them and its `approvals ask` refuses them. 0 relays them like any
+          other. A person's `approvals pending`, `approve` and `answer` always see
+          them.
       daemon.enabled = False   [default]
           Persist the future explicit daemon-enable intent. Off by default. DM-record
           writes only record/config events; neither registering a daemon kind nor
@@ -7915,6 +7921,12 @@
           delivered once by the schedule tick). Empty (the default) wakes nobody: set
           it with `ddflow config wake.subscriptions '{coordinator: [approval,
           main_red, gate_end], agent: [gate_end, lease_released]}'`.
+      wake.new_ask = True   [default]
+          Tell the control session that a lane filed a new approval or question: an
+          inbox message of reason 'approval' to the agent that started the lane and to
+          every `subscriptions` entry listing `approval`, each also woken through
+          `sink` when one is set (never the stdout sinks 'watch' and 'monitor', which
+          a filing does not write).
       wake.approval = True   [default]
           Tell the agent that filed an approval or question what became of it, with an
           inbox message of reason 'approval' it reads at its next wait, watch,

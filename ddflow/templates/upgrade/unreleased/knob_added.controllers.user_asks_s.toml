@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "controllers.user_asks_s"
+new = '3600'
+why = "A user-run session's approvals and questions stay with its own user for this long after it was last seen."
+impact = "additive"

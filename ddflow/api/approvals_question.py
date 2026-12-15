@@ -10,6 +10,7 @@ from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
+from ..services import attention_asks as AT
 from ..services.approvals import question as Q
 from ..services.lanes import registry as REG
 from ._base import _load
@@ -65,6 +66,8 @@ def approvals_question(
         )  # fmt: skip
     except Q.AskRefused as exc:
         return O.refused(KIND, str(exc))
+    if got.new:  # after `Q.file`, so outside its append lock: this writes inboxes
+        AT.announce(log, cfg, got.id)
     word = "filed" if got.new else f"was already asked ({got.state})"
     if got.delivered:  # used once already: read it, it is not handed over again
         show = f"ddflow approvals show {got.id}"

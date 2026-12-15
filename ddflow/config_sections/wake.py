@@ -69,6 +69,10 @@ class WakeConfig:
         factory=dict,
         doc="Who is woken for which event (CO-wake-events), as `{agent: [event...]}`; the event keys are `gate_end`, `approval`, `main_red`, `lease_released`, `suite_finished`, and `schedule_alert` (a finding of the schedule doctor, delivered once by the schedule tick). Empty (the default) wakes nobody: set it with `ddflow config wake.subscriptions '{coordinator: [approval, main_red, gate_end], agent: [gate_end, lease_released]}'`.",
     )
+    new_ask: bool = knob(
+        True,
+        doc="Tell the control session that a lane filed a new approval or question: an inbox message of reason 'approval' to the agent that started the lane and to every `subscriptions` entry listing `approval`, each also woken through `sink` when one is set (never the stdout sinks 'watch' and 'monitor', which a filing does not write).",
+    )
     approval: bool = knob(
         True,
         doc="Tell the agent that filed an approval or question what became of it, with an inbox message of reason 'approval' it reads at its next wait, watch, heartbeat or brief. The message names the request and the next command, never an answer's text. A standing rule's answer to the agent's own call, a request it withdrew itself and an approval it already spent send nothing.",

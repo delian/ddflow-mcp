@@ -34,6 +34,7 @@ from ..config import Config
 from ..core import clock
 from ..core import digest as D
 from ..core.handlers.asks import asks_of
+from . import attention_asks as AT
 from .approvals import consume as CN
 from .approvals import request as R
 from .approvals.canon import Canon
@@ -189,6 +190,7 @@ def file(log, cfg: Config, state, agent: str, batch: Batch, reason: str) -> R.Fi
             canon=canon.json(),
         ),
     )
+    AT.announce(log, cfg, asked.id)
     return R.Filed(asked.id, True, canon.digest())
 
 
