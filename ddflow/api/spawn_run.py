@@ -331,10 +331,10 @@ def _roll_back(repo: Path, before: REG.Entry, admitted: REG.Entry, claimed_by: s
             now = REG.read(repo, before.lane)
             if now is None or now.to_dict() != admitted.to_dict():
                 return False  # someone else's entry now: its claim and queued stop are theirs
+            REG.write(before)  # first: a write that fails keeps the claim and the queued stop
+            REG.clear_stop(repo, before.lane)
             if claimed_by:  # as a failed start does
                 SET.free(repo, before.item, claimed_by, before.lane, claimed_by)
-            REG.write(before)
-            REG.clear_stop(repo, before.lane)  # last: a write that fails keeps the stop
     except REG.LockTimeout:
         return False
     return True

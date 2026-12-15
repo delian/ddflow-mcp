@@ -133,14 +133,14 @@ def settle(repo: Path, e: REG.Entry, agent: str) -> O.Outcome:
                     signals=("launch_failed",) if never else (), detail=why,
                 )  # fmt: skip
             REG.clear_stop(repo, lane)
-            # as a failed start does, the item is freed (a resume re-claims) BEFORE the entry
-            # stops reading live: once it does, a resume's new claim has the same holder
-            kept = free(repo, e.item, e.holder or lane, lane, agent) if never and e.item else ""
             REG.update(
                 repo, lane, state=REG.FAILED if never else REG.ENDED, ended_at=CLOCK.wall(),
                 session=status.session, detail=why,
                 resumes=max(0, now.resumes - 1) if never else now.resumes,
             )  # fmt: skip
+            # as a failed start does, the item is freed (a resume re-claims). Still under the lock:
+            # a resume admitted later claims under the same holder and must keep that claim
+            kept = free(repo, e.item, e.holder or lane, lane, agent) if never and e.item else ""
     except (TimeoutError, REG.LockTimeout) as exc:  # busy through every retry: nothing half-done
         msg = (
             f"lane {lane} stays unsettled: the end could not be written ({exc}) "

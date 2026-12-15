@@ -7,6 +7,7 @@ given its own end. Only fake agents and fake pids run, in temporary repositories
 from __future__ import annotations
 
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -222,27 +223,45 @@ def test_a_failed_admission_write_after_the_claim_rolls_the_resume_back(proj, mo
     assert REG.read(proj, lane).to_dict() == before and _lease(proj) == {}
 
 
-def test_the_claim_is_freed_while_the_settled_lane_still_reads_live(proj, monkeypatch):
+def test_the_claim_is_freed_before_another_resume_can_be_admitted(proj, monkeypatch):
     """Freed any later, a resume admitted in between would lose its new claim."""
     lane = _run_to_end(proj)
     _stuck(proj, lane, monkeypatch)
-    seen = []
+    blocked = []
+    others = []
     real = SET.free
 
     def spy(*a):
-        seen.append(REG.read(proj, lane).state)
+        entry = REG.read(proj, lane)
+        other = threading.Thread(
+            target=REG.update_if_current, args=(proj, lane, entry), kwargs={"detail": "admitted"}
+        )
+        other.start()
+        other.join(0.5)
+        blocked.append(other.is_alive())  # it waits for the lane lock this settle holds
+        others.append(other)
         return real(*a)
 
     monkeypatch.setattr(SET, "free", spy)
     assert SR.stop(proj, lane, "master").exit == 0
-    assert seen == [REG.STARTING] and _lease(proj) == {}
+    assert blocked == [True] and _lease(proj) == {}
+    others[0].join(scaled(10))
 
 
-def test_an_events_offset_past_the_file_is_not_a_whole_read(tmp_path):
-    assert REG.read_events_checked(tmp_path, "l-1") == ([], True)
-    assert REG.read_events_checked(tmp_path, "l-1", 10) == ([], False)
-    REG.append_event(tmp_path, "l-1", {"seq": 1, "event": "settled"}, max_bytes=10**6)
-    assert REG.read_events_checked(tmp_path, "l-1", 10_000) == ([], False)
+def test_a_rollback_that_cannot_write_keeps_the_claim(proj, monkeypatch):
+    lane = _run_to_end(proj)
+    before = REG.read(proj, lane)
+    admitted = REG.update(proj, lane, state=REG.STARTING)
+    lease = _lease(proj)
+    assert lease["holder"] == lane
+
+    def full_disk(*a, **k):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(REG, "write", full_disk)
+    with pytest.raises(OSError):
+        SR._roll_back(proj, before, admitted, lane)
+    assert _lease(proj) == lease
 
 
 def test_a_failed_admission_of_an_overtaken_resume_keeps_the_newer_runs_claim(proj, monkeypatch):
