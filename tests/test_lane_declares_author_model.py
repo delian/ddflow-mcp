@@ -57,6 +57,7 @@ def test_launch_declares_the_routes_served_model_for_the_lane(tmp_path, tree):
     started = [e for e in log.read_all() if e.kind == "session.started" and e.subject != "h-1"]
     assert [e.agent for e in started] == ["lane-7"]
     assert started[0].data["family"] == "deepseek"
+    assert started[0].data["model"] == "SERVED-MODEL-ID" and started[0].data["tool"] == "launcher"
 
 
 def test_the_template_model_wins_and_the_family_is_the_last_resort(tmp_path, tree):
@@ -82,3 +83,28 @@ def test_the_declared_model_gives_the_author_for_the_review_tier(tmp_path, tree)
     _hook_session(log, "lane-7")
     st = fold(log.read_all(), strict=False)
     assert _author(st, Config(), "lane-7") == "SERVED-MODEL-ID"
+
+
+def test_a_log_that_cannot_be_reopened_as_the_lane_writes_nothing_under_the_wrong_agent(
+    tmp_path, tree
+):
+    class Opaque:
+        agent_id = "controller"
+
+        def __init__(self):
+            self.rows = []
+
+        def append(self, kind, subject, data=None):
+            self.rows.append((kind, data))
+
+    repo, _, home = tree
+    descriptor(repo)
+    streams(repo)
+    log = Opaque()
+    r = LN.launch(request(tmp_path, tree, log=log))
+    assert isinstance(r, LN.Launched), r
+    r.driver.stop(r.handle)
+    r.release()
+    PR.resolve("claude", repo).cleanup(home)
+    assert [k for k, _ in log.rows] == ["session.note", "session.note"]  # undeclared, audited
+    assert "author_undeclared" in log.rows[0][1]["text"]

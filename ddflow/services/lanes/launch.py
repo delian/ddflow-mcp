@@ -316,7 +316,7 @@ def _declare_author(req: Request, t: T.Template, prep: Any) -> None:
     """`_write_author`, but a failure is an audit note, never a lost lane handle."""
     try:
         _write_author(req, t, prep)
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, TypeError, AttributeError) as e:
         with contextlib.suppress(Exception):
             _audit(req, f"lane.author_undeclared {type(e).__name__}: {str(e)[:200]}")
 
@@ -329,7 +329,9 @@ def _write_author(req: Request, t: T.Template, prep: Any) -> None:
     if log is None:
         return
     lane_log = log
-    if getattr(log, "agent_id", req.agent) != req.agent and hasattr(log, "root"):
+    if getattr(log, "agent_id", req.agent) != req.agent:
+        if not (hasattr(log, "root") and hasattr(log, "log_cfg")):
+            raise ValueError("the log cannot be reopened as the lane's agent")  # never misattribute
         lane_log = type(log)(log.root, req.agent, log_cfg=log.log_cfg)
     sid = new_session_id(req.cfg)
     lane_log.append(
