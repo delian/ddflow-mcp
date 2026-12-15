@@ -14,10 +14,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from approvals_policy_support import _a_person_fixture  # noqa: F401
 from conftest import run_cli
 
+from ddflow.api.gates import skip_findings as SKF
 from ddflow.config import Config
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
-from ddflow.api.gates import skip_findings as SKF
 
 GATE = "critic"
 

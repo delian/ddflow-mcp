@@ -85,6 +85,24 @@ def _latest_findings(it, gate: str) -> list[dict] | None:
     return list(found) if is_triageable(found) else None
 
 
+def _state_of(it, cfg, runs, digest, tri, latest, known, ancestor) -> str:
+    """One finding's state (module docstring); "" for an untriaged finding of an earlier
+    round that the latest round no longer carries."""
+    verdict = tri.get("verdict", "")
+    probe = str(tri.get("probe") or "")
+    if verdict == "refuted":
+        return REFUTED
+    if verdict == "confirmed":
+        if FR._cleared_after_delta(runs, digest) or fixed_by_commit(it, probe, cfg, ancestor):
+            return FIXED
+        return FILED if FR._filed(probe, known) else OPEN
+    return UNTRIAGED if latest else ""
+
+
+def _text(f: Mapping, tri: Mapping, key: str) -> str:
+    return str(f.get(key) or tri.get(key) or "")
+
+
 def findings(
     st, cfg: Config, it, gate: str, *, ancestor: Ancestor | None = None
 ) -> list[Finding] | None:
@@ -112,26 +130,15 @@ def findings(
     for digest, f in seen.items():
         tri = mine.get(digest, {})
         verdict = tri.get("verdict", "")
-        probe = str(tri.get("probe") or "")
-        if verdict == "refuted":
-            state = REFUTED
-        elif verdict == "confirmed":
-            if FR._cleared_after_delta(runs, digest) or fixed_by_commit(it, probe, cfg, ancestor):
-                state = FIXED
-            elif FR._filed(probe, known):
-                state = FILED
-            else:
-                state = OPEN
-        elif digest in now:
-            state = UNTRIAGED
-        else:
+        state = _state_of(it, cfg, runs, digest, tri, digest in now, known, ancestor)
+        if not state:
             continue  # an earlier round's finding the latest round re-reviewed away
         out.append(
             Finding(
                 digest=digest,
-                title=str(f.get("title") or tri.get("title") or f.get("location") or "a finding"),
-                severity=str(f.get("severity") or tri.get("severity") or "").strip().lower(),
-                location=str(f.get("location") or tri.get("location") or ""),
+                title=_text(f, tri, "title") or _text(f, tri, "location") or "a finding",
+                severity=_text(f, tri, "severity").strip().lower(),
+                location=_text(f, tri, "location"),
                 verdict=verdict,
                 state=state,
             )

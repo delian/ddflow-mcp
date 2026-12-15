@@ -162,3 +162,13 @@ def file_after_policy_skip(repo: Path, cfg, item: str, gate: str, *, agent: str 
     if held:
         parts.append(f"already filed: {', '.join(held)}")
     return "; ".join(parts)
+
+
+def after_record(
+    repo: Path, cfg, item: str, gate: str, outcome: str, evidence: dict | None, *, agent: str = ""
+) -> str:
+    """The filing note for a just-recorded ``outcome`` of ``gate``: only a standing rule's
+    skip files anything (`is_policy_skip`); every other record returns ""."""
+    if outcome != "skipped" or not is_policy_skip(evidence):
+        return ""
+    return file_after_policy_skip(repo, cfg, item, gate, agent=agent)

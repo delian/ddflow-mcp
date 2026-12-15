@@ -29,8 +29,8 @@ from ...core.records.gates import COVERAGE_GAP_OUTCOMES, GateOutcome
 from .. import gate_accept as GA
 from .. import pins as PN
 from ..ask import engine as E
-from ..gates.defs import required_gates
 from ..gates import review_debt as RD
+from ..gates.defs import required_gates
 from ..gates.failed_gate import skipped_after_failure
 from . import request as R
 from . import sites
