@@ -5,6 +5,7 @@ unknown author. The launcher writes a ``session.started`` for the lane agent nam
 (and family) it launched; hook sessions do not hide it (B14b9e58413). Only the fake agent runs.
 """
 
+# ruff: noqa: F811
 from __future__ import annotations
 
 import sys

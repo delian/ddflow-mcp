@@ -35,13 +35,13 @@ from ...config import Config
 from .. import lane_iolog_view as IV
 from .. import modelreg
 from ..lane_driver import LaneHandle, Result, driver_for
+from ..sessions import new_session_id
 from ..swarm import conformance_io as CIO
 from ..swarm import dispatch as D
 from ..swarm import lanehooks as LH
 from ..swarm import score
 from ..swarm import seedpack as SP
 from ..swarm.score_config import Weights
-from ..sessions import new_session_id
 from . import capacity as CAPACITY
 from . import ended as EN
 from . import endpoint as EP
