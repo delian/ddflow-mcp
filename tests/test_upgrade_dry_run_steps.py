@@ -108,6 +108,30 @@ def test_the_gates_step_names_the_exit_and_the_stderr_of_a_failed_merge(
     assert "nothing to merge here" in check.detail
 
 
+def test_the_agents_step_names_an_agent_whose_author_declaration_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused declaration must not pass as lease contention (`[lease].claim_needs_author`)."""
+    ok = DR.P.Captured(returncode=0)
+    root = project(tmp_path, confirm_free=True)
+    rehearsal = DR.Rehearsal(options(tmp_path, root))
+    rehearsal.clone = lambda which: root
+    monkeypatch.setattr(DR.Rehearsal, "apply_in", lambda *a, **k: ok)
+    b = rehearsal.opt.agents[1]
+
+    def answer(self, cmd, repo, *args, agent="", **k):
+        return (
+            DR.P.Captured(returncode=1) if args[:2] == ("session", "start") and agent == b else ok
+        )
+
+    monkeypatch.setattr(DR.Rehearsal, "ddflow", answer)
+
+    rehearsal.step_agents()
+
+    check = next(c for c in rehearsal.report.checks if c.name == "two agents, one task")
+    assert f"{b} could not declare its author model" in check.detail
+
+
 def test_the_apply_step_describes_what_held_in_a_clean_rehearsal(clean) -> None:
     """From a real, WHOLE rehearsal (the module fixture): step 4's detail lists what held --
     the records unchanged, the hand edit kept, the second apply a no-op, the restore exact.
