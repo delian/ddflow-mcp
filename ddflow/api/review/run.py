@@ -528,7 +528,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         results.append(res)
         _say_result(say, res, delta_kept)
         _note_degraded(res, r, gate, cfg.review.degraded_cooldown_s, extra_evidence, say)
-        if enough(res, results):
+        if enough(res, _without_author_model(results, author_model, cfg)):
             break
 
     results = _without_author_model(results, author_model, cfg)
