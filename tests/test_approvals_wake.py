@@ -116,20 +116,31 @@ def test_a_bulk_approval_tells_the_requester_of_a_superseded_request(proj):
     assert second.id in text and first.id in text and "superseded" in text
 
 
-@pytest.mark.parametrize("how", ["spent", "standing_rule"])
-def test_a_superseding_approval_that_cannot_be_reused_is_not_offered(proj, how):
+@pytest.mark.parametrize("how", ["live", "spent", "revoked", "stale", "standing_rule"])
+def test_a_superseding_approval_is_offered_only_while_it_can_be_used(proj, how):
+    from ddflow.services.approvals import consume as CN
+    from ddflow.services.approvals import wake as W
+
     first = _file(proj, "lane-a")
     canon = Canon(verb=VERB, agent="lane-a", item="T1", target="critic", state="s1")
     R.file(EventLog(proj, "lane-b"), Config(), _state(proj), canon, reason="needed", dedupe=False)
     assert AA.approvals_approve(proj, first.id, digest=first.digest[:12]).exit == 0
+    now = CLOCK.wall()
+    if how == "spent":
+        assert CN.spend(EventLog(proj, "lane-a"), canon, first.id, cfg=Config()).ok
+    if how == "revoked":
+        assert AA.approvals_revoke(proj, first.id).exit == 0
+    if how == "stale":
+        now += Config().approvals.use_ttl_s + 1
     st = _state(proj)
-    row = asks_of(st)[first.id]
-    row.update({"used": row["uses"]} if how == "spent" else {"policy": True})
-    from ddflow.services.approvals import wake as W
-
-    (note,) = [n for n in W.owed(st, Config(), agent="lane-b") if n.outcome == "superseded"]
-    assert first.id in note.text and "--approval" not in note.text
-    assert "run the gated command again" in note.text
+    if how == "standing_rule":  # a rule's answer belongs to the call that made it
+        asks_of(st)[first.id]["policy"] = True
+    (note,) = [
+        n for n in W.owed(st, Config(), agent="lane-b", now=now) if n.outcome == "superseded"
+    ]
+    assert first.id in note.text
+    assert (f"--approval {first.id}" in note.text) is (how == "live")
+    assert ("run the gated command again" in note.text) is (how != "live")
 
 
 def test_an_expired_ask_is_told_once_without_any_answer(proj):
