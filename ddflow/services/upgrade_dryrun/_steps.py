@@ -510,11 +510,20 @@ class _RehearsalSteps:
         }
         return replies
 
-    def declare_authors(self, repo: Path, *agents: str) -> None:
+    def declare_authors(self, repo: Path, *agents: str) -> list[str]:
         """A claim needs its author declared (`[lease].claim_needs_author`): each rehearsal agent
-        states a stub model, as a launched lane's launcher does."""
-        for who in agents:
+        states a stub model, as a launched lane's launcher does. The agents whose declaration
+        failed, as problems: a second agent refused for an unknown author would otherwise pass
+        as lease contention."""
+        out = [
             self.ddflow(self.new, repo, "session", "start", "--model", "dry-run-stub", agent=who)
+            for who in agents
+        ]
+        return [
+            f"{who} could not declare its author model (exit {p.returncode})"
+            for who, p in zip(agents, out, strict=True)
+            if p.returncode != O.OK
+        ]
 
     def step_agents(self) -> bool:
         a, b = self.opt.agents
@@ -539,7 +548,7 @@ class _RehearsalSteps:
             "dry/a.txt",
             agent=a,
         )
-        self.declare_authors(repo, a, b)
+        problems += self.declare_authors(repo, a, b)
         claimed = self.ddflow(self.new, repo, "claim", "DRY-1", agent=a)
         refused = self.ddflow(self.new, repo, "claim", "DRY-1", agent=b)
         if add.returncode != 0 or claimed.returncode != 0:
