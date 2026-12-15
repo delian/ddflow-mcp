@@ -26,6 +26,7 @@ from ..services.approvals import state as PS
 from ..services.approvals import view as V
 from ..services.approvals.canon import Canon, UnknownVerb
 from ._base import _load, events_of
+from .ask_wake import ring
 
 PS.register(GS.VERB, GS.provider)
 PS.register("config.set", CS.config_set_provider)
@@ -219,7 +220,8 @@ def approvals_withdraw(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome
         V.withdraw(log, ask_id, actor=actor)
     except V.AskRefused as exc:
         return O.refused("approvals.withdraw", str(exc))
-    return O.ok("approvals.withdraw", id=ask_id, text=f"{ask_id} withdrawn")
+    text = "\n".join([f"{ask_id} withdrawn", *ring(repo, agent=agent)])
+    return O.ok("approvals.withdraw", id=ask_id, text=text)
 
 
 def _more_hint(cfg, limit: int, locked_cap: int, total: int, *, for_warnings: bool = False) -> str:

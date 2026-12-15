@@ -1359,6 +1359,10 @@ command_timeout_s = 30.0
 steer = ""
 max_payload_chars = 2000
 subscriptions = {}
+approval = true
+approval_reasons = ["approved", "denied", "answered", "withdrawn", "revoked", "expired", "superseded"]
+approval_window_s = 86400
+resume_ended = true
 
 [watch]
 allowed_hosts = []

@@ -14,6 +14,7 @@ from ..services.approvals import harness as H
 from ..services.approvals import question as Q
 from . import approvals_question as AQ
 from ._base import _load
+from .ask_wake import ring
 
 
 def approvals_ask(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
@@ -79,6 +80,8 @@ def approvals_attest(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         row = asks_of(st).get(ask_id) or asks_of(_load(repo, agent)[2]).get(ask_id) or {}
         if row.get("type") == Q.QUESTION:
             message += "\n" + AQ.answered(repo, cfg, row)
+        else:
+            message = "\n".join([message, *ring(repo)])
         return O.ok("approvals.attest", id=ask_id, text=message)
     if message.startswith(H.WAITING):  # not answered yet: come back, not a refusal
         return O.nothing("approvals.attest", message, id=ask_id)
@@ -128,6 +131,7 @@ def approvals_attest_all(repo: Path, *, agent: str = "") -> O.Outcome:
             text="\n".join(lines),
         )
     if attested:
+        lines.extend(ring(repo))
         return O.ok("approvals.attest", id=attested, text="\n".join(lines))
     return O.nothing(
         "approvals.attest",
