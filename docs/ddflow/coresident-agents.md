@@ -190,11 +190,13 @@ lease is the only arbiter between them. Both sides are told whose the other is:
 
 **Approvals and questions.** A user-run session has a person, so its asks go to that person and no
 other session relays them: `ddflow wait --asks` does not report them and `ddflow approvals ask`
-refuses them elsewhere. This lasts while the session was seen within `[controllers].user_asks_s`
+refuses them elsewhere, and another session's brief leaves them out of its pending line. This lasts while the session was seen within `[controllers].user_asks_s`
 (an hour by default; `0` relays them like any other). A session that retired, or has been silent
 for longer, is relayed again, so no ask waits on a session that is gone. A person's own
-`ddflow approvals pending`, `approve` and `answer` see and answer everything at all times. The
-brief's pending line still lists such an ask; `approvals ask` then says why it is not relayed.
+`ddflow approvals pending`, `approve` and `answer` see and answer everything at all times. So do
+`status`, `delta` and `status-report` when somebody asks for them. A periodic status report that
+is delivered (sent, or kept for the next brief) leaves a user-run session's asks out, and they
+send none early.
 
 Not covered: a session is only as identified as its agent name. Two sessions writing under one
 agent name in one tree are one agent to the lease; where two controllers have used one name, the

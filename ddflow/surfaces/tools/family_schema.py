@@ -62,11 +62,12 @@ _BLURB = {
 
 
 class Routed(NamedTuple):
-    """A family call resolved to its member: the tool, its arguments, and a display name."""
+    """A family call resolved to its member, with any dropped-argument warning."""
 
     tool: str
     args: dict[str, Any]
     display: str
+    warning: str = ""
 
 
 def member_props(tool: str) -> dict[str, tuple[str, str, bool]]:
@@ -273,7 +274,14 @@ def route(name: str, args: dict[str, Any]) -> Routed | str | None:
     if (pinned := family.pinned.get(action)) is not None:
         rest[pinned[1]] = True
     routed = Routed(tool, rest, f"{name} action={action}")
-    return _problem(routed, family) or routed
+    return _problem(routed, family) or routed._replace(warning=_ignored_note(routed, family))
+
+
+def _known(routed: Routed) -> set[str]:
+    """Arguments the selected member itself accepts, including old spellings."""
+    known = set(member_props(routed.tool))
+    known |= set(TOOLS[routed.tool].get("deprecated") or {})
+    return known | set(TOOLS[routed.tool].get("arg_aliases") or {})
 
 
 def _problem(routed: Routed, family: Family) -> str:
@@ -283,9 +291,7 @@ def _problem(routed: Routed, family: Family) -> str:
     distrust the schema; B34e7a7001f), each said with the action it was asked of."""
     if missing := missing_required(routed):
         return f"{routed.display}: missing required argument(s): {', '.join(missing)}"
-    known = set(member_props(routed.tool))
-    known |= set(TOOLS[routed.tool].get("deprecated") or {})
-    known |= set(TOOLS[routed.tool].get("arg_aliases") or {})
+    known = _known(routed)
     known |= set(_union(family, frozenset())) - {
         OP
     }  # B34e7a7001f: an argument ANY action advertises is known
@@ -295,6 +301,20 @@ def _problem(routed: Routed, family: Family) -> str:
             f"Known: {', '.join(sorted(OP if k == ACTION else k for k in known))}"
         )
     return ""
+
+
+def _ignored_note(routed: Routed, family: Family) -> str:
+    """Name cross-action arguments the selected member will not read, and their owners."""
+    ignored = sorted(set(routed.args) - _known(routed))
+    if not ignored:
+        return ""
+    named = []
+    for arg in ignored:
+        owners = sorted(
+            action for action, tool in family.actions().items() if arg in member_props(tool)
+        )
+        named.append(f"`{arg}` (declared by {', '.join(owners)})")
+    return f"note: {routed.display}: not read by this action and ignored: {'; '.join(named)}."
 
 
 provide(tools=named_tools(TOOLS))  # what `doctor` checks tool names against

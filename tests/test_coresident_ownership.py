@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from conftest import run_cli
 
+from ddflow.api.reporting import status_report as SR
 from ddflow.infra.log import EventLog
 from ddflow.services import controllers as CT
 from ddflow.services import waits as WT
@@ -183,3 +184,29 @@ def test_a_sessions_first_ask_is_never_on_record_before_the_session_is(pair):
     kinds = [e.kind for e in events]
     assert ask in [e.subject for e in events]
     assert kinds.index("controller.started") < kinds.index("ask.requested"), kinds
+
+
+def test_the_briefs_pending_line_leaves_a_users_ask_to_the_user(pair):
+    theirs = pair.question(USER, "Which port should the service use?")
+    text = pair.ok(CONTROL, "brief")
+    assert theirs not in text and "wait for the operator" not in text, text
+    assert theirs in pair.ok(USER, "brief")  # the asker's own session still shows it
+    ours = pair.question(CONTROL, "Which colour should the report be?")
+    text = pair.ok(CONTROL, "brief")
+    assert ours in text and theirs not in text and "1 question(s) wait" in text, text
+    pair.env.setenv("DDFLOW_CONTROLLERS_USER_ASKS_S", "0")
+    assert theirs in pair.ok(CONTROL, "brief")
+
+
+def test_a_delivered_status_report_does_not_carry_a_users_ask(pair):
+    theirs = pair.question(USER, "Which port should the service use?")
+    ours = pair.question(CONTROL, "Which colour should the report be?")
+    for who in (CONTROL, USER):  # whoever's turn delivers it: the next brief may be anyone's
+        pair.env.setenv("DDFLOW_COORDINATOR", who[0])
+        pair.env.setenv("DDFLOW_CONTROLLERS_ROLE", who[1])
+        out = SR.periodic_report(pair.repo, agent=who[2], deliver=True)
+        text = out.data["text"]
+        assert ours in text and theirs not in text and "service use" not in text, text
+    assert theirs in pair.ok(CONTROL, "status-report")  # asked for by hand it lists everything
+    waiting = " ".join(SR.snapshot(pair.repo, agent="lane-a").waiting)
+    assert ours in waiting and theirs not in waiting  # nor is it news that sends one early

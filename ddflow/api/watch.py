@@ -15,6 +15,7 @@ from ..services import jobs as J
 from ..services import leasekeep as LK
 from ..services import waits as WT
 from ..services import watch as W
+from ..services.approvals import wake as AW
 from ._base import _load
 
 
@@ -173,6 +174,8 @@ def watch(  # noqa: PLR0913 -- one keyword per facet of the target and the wait
 
     seen_mark, checked = None, started
     renew()  # a lease close to expiry is renewed before the first sleep, not after it
+    AW.notify(repo, cfg, st, agent=me)  # an ask of ours that already ran out sends no event
+    asks = AW.ExpiryWatch(st, me, AW.telling(repo, me, lambda: _load(repo, agent)[1:]))
     while True:
         found = _probe(t, st)
         if found is not None:
@@ -188,6 +191,7 @@ def watch(  # noqa: PLR0913 -- one keyword per facet of the target and the wait
         # Never sleep past a renewal: a long poll would let the lease lapse mid-wait.
         time.sleep(min(poll, left, max(1.0, cfg.lease.heartbeat_s / 2)))
         renew()
+        asks.tick()
         if IB.has_pending(repo, me, ttl_s=cfg.lease.inbox_ttl_s):
             # A message, offer or yield ends the wait early, with the token to go on.
             return O.ok("watch", **done({"matched": False, "timed_out": False}, "message"))

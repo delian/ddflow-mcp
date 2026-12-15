@@ -31,6 +31,8 @@ _MEASURED_KEYS = {
     # `now` is wall-clock at each call; the two surfaces run at different moments.
     "ddflow_paths": frozenset({"now"}),
     "ddflow_delta": frozenset({"now"}),
+    # built over "since the last report", which each surface reads at its own moment
+    "ddflow_status_report": frozenset({"now", "since", "sections", "text"}),
 }
 _MEASURED = "\x00measured"
 

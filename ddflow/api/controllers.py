@@ -238,15 +238,19 @@ def whose_agents(cfg: Config, log: Any, agents: Iterable[str]) -> dict[str, str]
     return {a: w for a in wanted if (w := CT.whose(known, a, mine))}
 
 
-def users_own(cfg: Config, log: Any, askers: Iterable[str]) -> dict[str, str]:
+def users_own(
+    cfg: Config, log: Any, askers: Iterable[str], *, for_caller: bool = True
+) -> dict[str, str]:
     """{asker: controller id} of the askers whose own user answers them (`CT.keeps_asks`): no
-    other session relays those."""
+    other session relays those. ``for_caller``: the reader is the caller, whose own session's
+    asks are not left out; False for a text anyone may read later."""
     wanted, quiet = set(askers), cfg.controllers.user_asks_s
     if not wanted or quiet <= 0:
         return {}
     known, mine = _standing(cfg, log)
     now = CLOCK.wall()
-    got = {a: CT.keeps_asks(known, a, mine, now=now, quiet_s=quiet) for a in wanted}
+    reader = mine if for_caller else ""
+    got = {a: CT.keeps_asks(known, a, reader, now=now, quiet_s=quiet) for a in wanted}
     return {a: c.id for a, c in got.items() if c is not None}
 
 

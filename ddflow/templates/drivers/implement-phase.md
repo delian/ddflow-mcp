@@ -174,6 +174,9 @@ lease themselves while they run, so never write a shell heartbeat loop: it dies 
 time limit anyway, and a heartbeat for a finished or released item renews nothing
 (`ddflow doctor` lists such loops with their pids).
 
+An inbox message of reason `approval` means an approval or question you filed was settled: do what
+it says (re-run the gated command with `--approval ID`, or take another route if denied).
+
 `claim` prints the globs it recorded -- check them. `--globs` takes a comma list, a
 JSON array, or several flags; the claim's globs become the item's.
 

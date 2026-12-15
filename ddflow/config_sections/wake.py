@@ -10,6 +10,22 @@ from dataclasses import dataclass
 
 from ._docs import declare, int_at_least, knob
 
+#: How an approval or question can be settled: what `[wake].approval_reasons` may name.
+ASK_OUTCOMES = (
+    "approved",
+    "denied",
+    "answered",
+    "withdrawn",
+    "revoked",
+    "expired",
+    "superseded",
+)
+
+
+def _outcomes(v: object) -> str:
+    ok = isinstance(v, list) and all(isinstance(x, str) and x in ASK_OUTCOMES for x in v)
+    return "" if ok else f"must be a list of {', '.join(ASK_OUTCOMES)}"
+
 
 def _positive_seconds(v: object) -> str:
     """The `check=` of a timeout in seconds: a finite number above zero."""
@@ -52,4 +68,22 @@ class WakeConfig:
     subscriptions: dict = knob(
         factory=dict,
         doc="Who is woken for which event (CO-wake-events), as `{agent: [event...]}`; the event keys are `gate_end`, `approval`, `main_red`, `lease_released`, `suite_finished`, and `schedule_alert` (a finding of the schedule doctor, delivered once by the schedule tick). Empty (the default) wakes nobody: set it with `ddflow config wake.subscriptions '{coordinator: [approval, main_red, gate_end], agent: [gate_end, lease_released]}'`.",
+    )
+    approval: bool = knob(
+        True,
+        doc="Tell the agent that filed an approval or question what became of it, with an inbox message of reason 'approval' it reads at its next wait, watch, heartbeat or brief. The message names the request and the next command, never an answer's text. A standing rule's answer to the agent's own call, a request it withdrew itself and an approval it already spent send nothing.",
+    )
+    approval_reasons: list = knob(
+        factory=lambda: list(ASK_OUTCOMES),
+        doc="Which outcomes send that message: approved, denied, answered (a question), withdrawn, revoked, expired, superseded.",
+        check=_outcomes,
+    )
+    approval_window_s: int = knob(
+        86400,
+        doc="Only an ask settled within this many seconds is still told to its asker, so an old log is not replayed as news.",
+        check=int_at_least(1),
+    )
+    resume_ended: bool = knob(
+        True,
+        doc="Resume a supervised lane (`ddflow spawn resume`) that ended with its item unfinished and has not seen the outcome of its ask: when the answer lands, when the lane ends after it, and while `ddflow wait --asks` runs. Every refusal of a resume (spawn.enabled, max_resumes, template approval, caps) still applies and is reported.",
     )

@@ -15,6 +15,7 @@ from ..services.approvals import answer as AN
 from ..services.approvals import view as V
 from . import approvals_question as AQ
 from ._base import _load
+from .ask_wake import ring
 
 
 def _not_a_person(kind: str, who: str, what: str) -> O.Outcome:
@@ -50,7 +51,12 @@ def _answer(
         AN.answer(log, cfg, ask_id, outcome, actor=actor, digest=shown)
     except AN.AskRefused as exc:
         return O.refused(kind, str(exc))
-    return O.ok(kind, id=ask_id, outcome=outcome, text=f"{ask_id} {outcome} by {actor.id}")
+    return O.ok(
+        kind,
+        id=ask_id,
+        outcome=outcome,
+        text="\n".join([f"{ask_id} {outcome} by {actor.id}", *ring(repo)]),
+    )
 
 
 def approvals_approve(repo: Path, ask_id: str, *, digest: str = "", agent: str = "") -> O.Outcome:
@@ -194,6 +200,8 @@ def approvals_approve_bulk(
 
     lines = [f"{ask_id} approved by {actor.id}" for ask_id in approved]
     lines.extend(f"{ask_id} superseded by {winner}" for ask_id, winner in superseded.items())
+    if approved:
+        lines.extend(ring(repo))
     if not approved and not refused:
         return O.ok(
             "approvals.approve", id=[], outcome=AN.APPROVED, text="no approval requests pending"
@@ -227,7 +235,8 @@ def approvals_revoke(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         AN.revoke(log, ask_id, actor=actor)
     except AN.AskRefused as exc:
         return O.refused("approvals.revoke", str(exc))
-    return O.ok("approvals.revoke", id=ask_id, text=f"{ask_id} revoked by {actor.id}")
+    text = "\n".join([f"{ask_id} revoked by {actor.id}", *ring(repo)])
+    return O.ok("approvals.revoke", id=ask_id, text=text)
 
 
 def digest_chars(repo: Path, agent: str = "") -> int:
