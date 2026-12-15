@@ -149,3 +149,26 @@ def test_the_reoffer_answer_clamps_a_wait_outside_the_envelope(asked):
 
     got = _timeouts(reoffer.answer(asked))
     assert got and 1 <= got[0] <= ASK_WAIT_MAX_S, got
+
+
+@pytest.mark.parametrize("asked", [300, 111])
+def test_the_refusal_route_clamps_a_wait_outside_the_envelope(asked):
+    from ddflow.services.approvals import hints
+
+    got = _timeouts(hints.route("Qabcdef0123", wait_s=asked))
+    assert got and 1 <= got[0] <= ASK_WAIT_MAX_S, got
+
+
+def test_the_refusal_route_reads_the_environment_outside_a_repository(tmp_path, monkeypatch):
+    from ddflow.services.approvals import hints
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DDFLOW_AGENT_ASK_WAIT_S", "40")
+    assert _timeouts(hints.route("Qabcdef0123")) == [40]
+
+
+def test_the_refusal_route_says_the_wait_is_bounded_and_to_repeat_it():
+    from ddflow.services.approvals import hints
+
+    assert "blocks until it is answered" not in hints.route("Qabcdef0123")
+    assert "again" in hints.route("Qabcdef0123")

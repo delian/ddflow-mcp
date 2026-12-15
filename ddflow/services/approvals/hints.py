@@ -16,6 +16,7 @@ import shlex
 from pathlib import Path
 
 from ...config import Config
+from ...config_sections.agent import ASK_WAIT_MAX_S
 from ...infra import worktree as W
 from .. import agent_brief as AB
 from .. import prompts as P
@@ -143,8 +144,11 @@ def _configured_wait(repo: Path | None) -> int:
     (file, local, environment) read, the shipped default when none can be read."""
     try:
         root = repo if repo is not None else W.repo_root(Path.cwd())
+    except W.GitError:
+        root = None  # no repository: the environment layer still applies
+    try:
         return Config.load(root).agent.ask_wait_s
-    except (W.GitError, OSError, ValueError):
+    except (OSError, ValueError):
         return Config().agent.ask_wait_s
 
 
@@ -160,7 +164,7 @@ def route(
     ``wait_s`` is the ``--timeout`` of the wait it names (``agent.ask_wait_s``; the default
     when a caller has no config): under a harness's shell limit, so the wait is not killed."""
     ask = clean_id(ask_id)
-    wait_s = wait_s or _configured_wait(repo)
+    wait_s = min(max(wait_s or _configured_wait(repo), 1), ASK_WAIT_MAX_S)
     # No ask yet: the way to file one is `--approval request`, so the text says that.
     section = "route" if ask != PLACEHOLDER else "route_new"
     text = _render(
