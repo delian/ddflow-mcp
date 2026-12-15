@@ -188,6 +188,7 @@ from .records import (
     DEFAULT_LEASE_TTL_S,
     DONE,
     GATE_OUTCOMES,
+    IMPORTED_MODEL,
     LINK_RELATIONS,
     OPEN,
     OUTCOME_MARK,
@@ -216,6 +217,7 @@ from .records import (
     _clashing,
     _overlaps,
     _span,
+    names_no_author,
     work_kind,
 )
 from .upcasters import NewerPayload, upcast

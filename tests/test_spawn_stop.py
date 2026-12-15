@@ -208,10 +208,12 @@ def test_a_starting_lane_with_no_supervisor_yet_gets_a_marker_not_a_signal(proj)
     assert REG.stop_requested(proj, "start-1")
 
 
-def test_a_registered_lane_whose_start_grace_passed_is_refused(proj):
+def test_a_registered_lane_whose_start_grace_passed_is_settled_not_queued(proj):
+    """It was refused (`not_started`) with no other route: nothing could ever end it (Bd32f14f505)."""
     REG.write(REG.Entry(lane="dead-1", repo=str(proj), started_at=1.0))  # long ago, no pid
     code, _g, raw = spawn(proj, "stop", "dead-1")
-    assert code == 3 and "not_started" in raw
+    assert code == 0, raw
+    assert REG.read(proj, "dead-1").state == REG.FAILED
     assert not REG.stop_requested(proj, "dead-1")
 
 

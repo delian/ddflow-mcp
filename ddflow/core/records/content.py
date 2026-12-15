@@ -474,11 +474,30 @@ class ResearchNote:
     item: str = ""
 
 
+#: The "model" of the sessions `ddflow import` writes: a placeholder, not an author.
+IMPORTED_MODEL = "(imported)"
+
+
+def names_no_author(sid: str, data: dict[str, Any]) -> bool:
+    """Is this ``session.started`` silent about who writes? An import, or one that ddflow or a
+    harness hook wrote on its own without a model: it must not hide the agent's declared one
+    (B14b9e58413). A session started by hand without a model is not silent: it says "a new
+    author, model unknown"."""
+    model = data.get("model")
+    if model:
+        return model == IMPORTED_MODEL
+    hooked = sid.startswith("h-") or data.get("tool") == "hook"
+    return bool(hooked or any(data.get(k) for k in ("implicit", "resumed", "mailbox")))
+
+
 @dataclass
 class Session:
     id: str
     agent: str = ""
     model: str = ""
+    #: Some start of it speaks about the author (not `names_no_author`), so it can supersede
+    #: an older declaration.
+    speaks: bool = False
     started_at: str = ""
     ended_at: str = ""
     prompts: list[dict[str, Any]] = field(default_factory=list)

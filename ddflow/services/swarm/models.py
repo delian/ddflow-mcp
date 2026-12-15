@@ -9,6 +9,7 @@ from collections.abc import Sequence
 
 from ...core import progress as PR
 from ...core.events import Event
+from ...core.model import names_no_author
 
 
 def _models(events: Sequence[Event]) -> dict[str, list[tuple[float, str]]]:
@@ -16,8 +17,10 @@ def _models(events: Sequence[Event]) -> dict[str, list[tuple[float, str]]]:
     out: dict[str, list[tuple[float, str]]] = {}
     for ev in events:
         d = ev.data if isinstance(ev.data, dict) else {}
-        if ev.kind == "session.started":  # a model-less session is a marker: it ends the old one
+        if ev.kind == "session.started":
             m = d.get("model") if isinstance(d.get("model"), str) else ""
+            if names_no_author(ev.subject, d):
+                continue
             out.setdefault(ev.agent, []).append((PR.epoch(ev.ts), m))
     for rows in out.values():
         rows.sort(key=lambda r: r[0])  # stable: equal times keep log order

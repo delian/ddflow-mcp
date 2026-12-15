@@ -10,23 +10,29 @@ import importlib
 from pathlib import Path
 
 from ..config import Config
-from ..core.model import Item, State
+from ..core.model import IMPORTED_MODEL, Item, State
 from ..infra.gitbatch import RepoFacts
 from .leases.model import Recovery
 
 
 def open_session_model(st: State, agent: str) -> str:
-    """The model ``agent`` declared on its most recent session, OPEN or ENDED, or "".
+    """The model ``agent`` last declared, on any of its sessions, OPEN or ENDED, or "".
 
     Only this agent's: another agent's session names another author, and borrowing its
     model would judge reviewer independence against the wrong family. A session names an
     agent, not an item. The declaration is the record, not its liveness (the driver's
-    close step ends a session, and a completion afterwards must still see the model);
-    the agent's LATEST session (by started_at) speaks last, and a newer model-less one
-    supersedes older declarations. One definition, shared by `complete`, `gate record`'s
-    author-family vet and what `recover` advises.
+    close step ends a session, and a completion afterwards must still see the model).
+    The newest session (by started_at) that speaks about the author wins: the sessions
+    hooks open on every call say nothing (`core.records.names_no_author`, B14b9e58413),
+    a later one started by hand without a model makes the author unknown. One definition,
+    shared by `complete`, review dispatch, `gate record`'s author-family vet and what
+    `recover` advises.
     """
-    own = [s for s in st.sessions.values() if s.agent == agent]
+    own = [
+        s
+        for s in st.sessions.values()
+        if s.agent == agent and s.model != IMPORTED_MODEL and (s.model or s.speaks)
+    ]
     return max(own, key=lambda s: s.started_at).model if own else ""
 
 

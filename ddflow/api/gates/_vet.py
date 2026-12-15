@@ -165,8 +165,8 @@ def _author_model_on_reviewer_gate(st, cfg, log, gate: str, gdef, model: str) ->
     author = cfg.agent.family or _session_model(st, log.agent_id)
     if not author:
         return ""
-    fam = _family_of_name_or_value(model, cfg)
-    author_fam = _family_of_name_or_value(author, cfg)
+    fam = G.family_of_name_or_value(model, cfg)
+    author_fam = G.family_of_name_or_value(author, cfg)
     if not fam or fam != author_fam:
         # An unrecognised `[agent].family` resolves to "" on BOTH legs -- nothing a map
         # knows to compare -- yet the operator's own spelling still IS the author: the
@@ -190,14 +190,6 @@ def _author_model_on_reviewer_gate(st, cfg, log, gate: str, gdef, model: str) ->
         f"--model`). Pass the model that reviewed, or --reviewer-model {model} to state "
         f"that this reviewer really is of that family (it will not count as independent)."
     )
-
-
-def _family_of_name_or_value(model: str, cfg) -> str:
-    """`model`'s family with a bare family name recognised as itself: the author and the
-    typed reviewer model are judged by the same resolution (DX-author-family). One
-    canonical form for both legs, so a configured value 'DeepSeek' and a family_for
-    answer 'deepseek' are one family, however they were spelled."""
-    return G.family_name_of(model, cfg.agent.families) or G.family_of(model, cfg).strip().lower()
 
 
 def _prior_landing_check(repo, cfg, it, where, full: str, head: str) -> tuple[str, str]:
@@ -320,7 +312,7 @@ def _roborev_reviewer(
         ev["roborev"] = {"verified": False, "why": why}
         return typed, f"NOTE: {why}."
     verified = {"verified": True, "job": rv.job, "agent": rv.agent, "model": rv.model}
-    family = _family_of_name_or_value(rv.reviewer, cfg)
+    family = G.family_of_name_or_value(rv.reviewer, cfg)
     if family and family != "unknown":
         verified["family"] = family
     ev["roborev"] = verified

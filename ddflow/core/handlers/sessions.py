@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..events import Event, version_key
-from ..records import Session, State
+from ..records import Session, State, names_no_author
 
 
 def _session(st: State, ev: Event) -> Session:
@@ -20,6 +20,7 @@ def _h_session_started(st: State, ev: Event) -> None:
     session.started, and replacing the object would drop an event that IS in the log."""
     s = _session(st, ev)
     s.model = ev.data.get("model", "") or s.model
+    s.speaks = s.speaks or not names_no_author(ev.subject, ev.data)
     s.started_at = s.started_at or ev.ts
     if ev.data.get("resumed"):  # a prompt on an ended session reopens it
         s.ended_at, s.how, s.last_active = "", "", ""

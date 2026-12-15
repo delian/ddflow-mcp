@@ -74,6 +74,7 @@ class Entry:
     task: str = ""  #: the resume's task text (the supervisor sends it as the prompt)
     harness: str = ""  #: the harness the lane started on (a resume must stay on it)
     resumes: int = 0  #: how many times this lane was resumed (spawn.max_resumes caps it)
+    events_offset: int = 0  #: bytes of the events file earlier runs wrote (this run follows them)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -395,8 +396,18 @@ def append_event(repo: Path | str, lane: str, row: dict[str, Any], *, max_bytes:
     return True
 
 
-def read_events_checked(repo: Path | str, lane: str) -> tuple[list[dict[str, Any]], bool]:
-    """(every event row of the lane's file, whether the read was WHOLE): False when the file
+def events_size(repo: Path | str, lane: str) -> int:
+    """Bytes the lane's events file holds now (0: no file, or it cannot be read)."""
+    try:
+        return events_path(repo, lane).stat().st_size
+    except OSError:
+        return 0
+
+
+def read_events_checked(
+    repo: Path | str, lane: str, start: int = 0
+) -> tuple[list[dict[str, Any]], bool]:
+    """(every event row of the lane's file from byte ``start``, whether the read was WHOLE): False when the file
     could not be read, is past ``MAX_EVENTS_READ`` (only its tail was read) or holds a row that is
     not one JSON object per line (a torn append). No file is an empty, whole read."""
     p = events_path(repo, lane)
@@ -404,13 +415,13 @@ def read_events_checked(repo: Path | str, lane: str) -> tuple[list[dict[str, Any
         with p.open("rb") as f:
             f.seek(0, 2)
             size = f.tell()
-            f.seek(max(0, size - MAX_EVENTS_READ))
+            f.seek(max(start, size - MAX_EVENTS_READ))
             raw = f.read()
     except FileNotFoundError:
-        return [], True
+        return [], not start
     except OSError:
         return [], False
-    whole = size <= MAX_EVENTS_READ
+    whole = 0 <= size - start <= MAX_EVENTS_READ
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
