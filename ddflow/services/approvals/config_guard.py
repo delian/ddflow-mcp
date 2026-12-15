@@ -36,6 +36,10 @@ APPROVAL_SENSITIVE_KEYS = (
     "merge.require_gates",
     "premerge.enabled",
 )
+#: `[approvals]` knobs judged by direction elsewhere (tightening stays free): every OTHER key of
+#: the section, known or not, needs a person to change (D-skip-at-round-cap-default: a standing
+#: rule ships on, so the section that scopes it is a person's).
+_APPROVALS_DIRECTED = frozenset({"accept_harness", ON, FORBID})
 FORBIDDEN_COMMANDS = "hooks.forbidden_commands"
 #: `merge.when_main_red`, loosest first.
 _RED_RANK = {"allow": 0, "warn": 1, "promiscuous": 2, "hold": 3}
@@ -229,12 +233,57 @@ def _human_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
     )
 
 
+def _approvals_changed(prev: dict[str, Any], now: dict[str, Any]) -> list[str]:
+    """Every other `[approvals]` key whose value differs (one not in
+    `APPROVAL_SENSITIVE_KEYS` and not judged by direction), an unknown one too; a section that
+    is not a table at all is a change of the whole section."""
+    before, after = prev.get("approvals", _MISSING), now.get("approvals", _MISSING)
+    if not _differs(before, after):
+        return []
+    if any(v is not _MISSING and not isinstance(v, dict) for v in (before, after)):
+        return ["approvals"]
+    old = before if isinstance(before, dict) else {}
+    new = after if isinstance(after, dict) else {}
+    listed = {k.partition(".")[2] for k in APPROVAL_SENSITIVE_KEYS if k.startswith("approvals.")}
+    return [
+        f"approvals.{k}"
+        for k in sorted(set(old) | set(new))
+        if k not in listed
+        and k not in _APPROVALS_DIRECTED
+        and _differs(old.get(k, _MISSING), new.get(k, _MISSING))
+    ]
+
+
+def _rounds_refusal(prev: dict[str, Any], now: dict[str, Any]) -> str:
+    """`[review].max_rounds` lowered (D-skip-at-round-cap-default): the round-cap skip rule
+    answers once the cap is reached, so a lower cap reaches it sooner. 0 is unlimited, the
+    highest budget; a value whose direction cannot be told counts as lowering."""
+    before, after = _value(prev, "review", "max_rounds"), _value(now, "review", "max_rounds")
+    if not _differs(before, after):
+        return ""
+
+    def budget(v: object) -> float | None:
+        if type(v) is not int or v < 0:
+            return None
+        return float("inf") if v == 0 else float(v)
+
+    old, new = budget(before), budget(after)
+    if old is not None and new is not None and new >= old:
+        return ""
+    return (
+        "lowering [review.max_rounds] needs the operator: the standing round-cap skip rule "
+        "answers once the cap is reached. Raising it is allowed; when the direction cannot be "
+        "established the edit is refused. Re-run with `--approval request`, then spend the "
+        "answered ID."
+    )
+
+
 def agent_problem(prev: dict[str, Any], now: dict[str, Any]) -> str:
     """Why an AGENT may not turn ``prev`` into ``now`` without a person's approval, or "".
     Judged on the parsed files, so no spelling of an edit walks past it."""
     if changed := [
         k for k in APPROVAL_SENSITIVE_KEYS if _differs(_dotted(prev, k), _dotted(now, k))
-    ]:
+    ] + _approvals_changed(prev, now):
         return (
             f"refusing agent config edit of {', '.join(changed)}: these settings need a "
             "person's approval; re-run with `--approval request`, then spend the answered ID."
@@ -308,6 +357,7 @@ def _loosening(prev: dict[str, Any], now: dict[str, Any]) -> str:
         )
         or _mode_refusal(prev, now)
         or _red_refusal(prev, now)
+        or _rounds_refusal(prev, now)
         or _boolean_refusal(
             prev,
             now,

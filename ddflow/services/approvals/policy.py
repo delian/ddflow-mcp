@@ -2,7 +2,9 @@
 decided in advance, within a cap, and every use is on the record.
 
 Rules are registered HERE, in code, each for ONE verb with a named predicate over facts ddflow
-computes: a rule can never name an arbitrary command. They ship OFF (`[approvals].policy = []`).
+computes: a rule can never name an arbitrary command. They ship OFF, except
+`skip_exhausted_rounds_triaged` (D-skip-at-round-cap-default), which the packaged defaults switch
+on: it answers only what ddflow verified itself, and an explicit project setting wins.
 A use is recorded as a request answered by `policy:<id>` (never a person) and spent at once
 (`engine.record_policy`), so `approvals log` and `doctor` show it; past `policy_max_uses` for the
 same item and target the rule steps aside and a person is asked as before.
@@ -28,6 +30,7 @@ from .. import gate_accept as GA
 from .. import pins as PN
 from ..ask import engine as E
 from ..gates.defs import required_gates
+from ..gates import review_debt as RD
 from ..gates.failed_gate import skipped_after_failure
 from . import request as R
 from . import sites
@@ -47,6 +50,11 @@ class Rule:
     doc: str
     #: (item, target, cfg) -> does the rule's condition hold NOW
     when: Callable[[Any, str, Config], bool]
+    #: A rule that also reads the folded state, the canonical command and the agent's
+    #: reason: (state, item, canon, cfg, reason) -> "" when every condition holds, else why not.
+    verify: Callable[[Any, Any, Canon, Config, str], str] | None = None
+    #: Every use notifies the operator (`approvals log`, `doctor`), not only the record.
+    notify: bool = False
 
 
 def _claim_unavailable(it, target: str, cfg: Config) -> bool:
@@ -118,6 +126,24 @@ def _unavailable_unmet_only(it, target: str, cfg: Config) -> bool:
     )
 
 
+#: The round-cap skip rule (D-skip-at-round-cap-default): on in the packaged defaults.
+ROUND_CAP_RULE_ID = "skip_exhausted_rounds_triaged"
+
+
+def _at_round_cap(it, gate: str, cfg: Config) -> bool:
+    """`skip_exhausted_rounds_triaged`'s cheap precondition: the gate's review budget is
+    exactly spent (rounds used == a positive [review].max_rounds). The rest is `verify`."""
+    cap = cfg.review.max_rounds
+    return cap > 0 and RD.rounds_used(it, gate) == cap
+
+
+def _exhausted_and_triaged(state, it, canon: Canon, cfg: Config, reason: str) -> str:
+    """Everything else the rule needs, verified from the records (`review_debt`): a plain
+    skip with a reason, 0 untriaged, every confirmed finding fixed or filed, no HIGH or
+    critical one left unfixed."""
+    return RD.exhausted_rounds_problem(state, cfg, it, canon.target, canon.args, reason)
+
+
 #: The verb of the pins rule. Its canon names the RECIPE in `item` (`--only <recipe>`), not a work
 #: item, so the rule resolves the work item itself (`_acting_item`) and `when` reads the recipe.
 PINS_VERB = "pins.regenerate"
@@ -164,6 +190,15 @@ RULES: dict[str, Rule] = {
             "gate.skip.failed_review",
             "skip a failed review gate whose reviewer was recorded unavailable several times",
             _unavailable_enough,
+        ),
+        Rule(
+            ROUND_CAP_RULE_ID,
+            "gate.skip.failed_review",
+            "skip a failed review gate whose review rounds are exactly spent, every finding "
+            "triaged and every confirmed one fixed or filed (none HIGH left unfixed); notifies",
+            _at_round_cap,
+            verify=_exhausted_and_triaged,
+            notify=True,
         ),
         Rule(
             "accept_baseline_red",
@@ -386,8 +421,20 @@ def _rule_stamp(
             continue
         if used(state, rule_id, canon.subject(), work) >= cfg.approvals.policy_max_uses:
             continue
-        if rule.when(it, target, cfg):
-            return _approved(log, cfg, canon, reason, rule_id, work_item=work, consume=consume)
+        if not rule.when(it, target, cfg):
+            continue
+        if rule.verify is not None and rule.verify(state, it, canon, cfg, reason):
+            continue
+        return _approved(
+            log,
+            cfg,
+            canon,
+            reason,
+            rule_id,
+            notify=1 if rule.notify else 0,
+            work_item=work,
+            consume=consume,
+        )
     return None
 
 

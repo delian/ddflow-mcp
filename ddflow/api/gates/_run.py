@@ -47,6 +47,7 @@ from ._execute import (  # noqa: F401  (the names this module's callers and test
     _rerun_failed_tests,
     _superseded_run,
 )
+from . import skip_findings as SKF
 from ._query import _order_gate, _recorded_since, _resolve
 from ._run_refuse import (  # noqa: F401 -- re-exported: callers keep importing these from `_run`
     _mark_or_refuse_twin,
@@ -719,4 +720,13 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
             None, [warning, SF.record_side_effect(log, st, cfg, item, gate, result == "skipped")]
         )
     )
+    if result == "skipped" and SKF.is_policy_skip(ev):
+        # D-skip-at-round-cap-default: a standing rule's skip moves the findings it left open
+        # into the queue, linked to the re-run follow-up filed just above.
+        warning = " ".join(
+            filter(
+                None,
+                [warning, SKF.file_after_policy_skip(repo, cfg, item, gate, agent=log.agent_id)],
+            )
+        )
     return O.ok("gate.record", id=item, gate=gate, outcome=result, ahead=ordered, warning=warning)

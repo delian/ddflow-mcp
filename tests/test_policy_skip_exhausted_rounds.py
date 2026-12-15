@@ -1,0 +1,351 @@
+"""D-skip-at-round-cap-default: the standing rule `skip_exhausted_rounds_triaged` answers an
+agent's skip of a failed review gate ONLY when ddflow itself verifies every condition -- the
+review budget is spent (rounds used == [review].max_rounds), no finding of the latest round is
+untriaged, every confirmed finding is fixed (a later delta round, or a fix commit on the item's
+branch with a named test and a passing unit_tests gate) or filed as live work, no HIGH or
+critical confirmed finding is left unfixed, and the agent gave a reason. Any condition that
+fails leaves the request pending for a person. It ships ON in the packaged defaults, and an
+explicit project setting wins."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from approvals_policy_support import _a_person_fixture  # noqa: F401
+from conftest import run_cli
+
+from ddflow.config import Config
+from ddflow.core.handlers.asks import asks_of
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services.approvals import consume as C
+from ddflow.services.approvals import gate_skip as GS
+from ddflow.services.approvals import policy as PO
+from ddflow.services.gates import failed_review as GO
+from ddflow.services.gates import review_debt as RD
+
+RULE = "skip_exhausted_rounds_triaged"
+GATE = "critic"
+REASON = "2 of 2 rounds used; 0 untriaged; 2 refuted"
+
+
+def _state(repo):
+    return fold(EventLog(repo, "bot").read_all(), strict=False)
+
+
+def _finding(n: int, severity: str = "MEDIUM") -> dict:
+    return {
+        "digest": f"d{n:04d}",
+        "title": f"finding {n}",
+        "severity": severity,
+        "location": f"a.py:{n}",
+    }
+
+
+def _round(log, findings, kind="full", outcome="failed"):
+    log.append(
+        f"gate.{outcome}",
+        "T1",
+        {
+            "gate": GATE,
+            "reason": "review found issues",
+            "evidence": {
+                "review_kind": kind,
+                "status": "REVIEWED",
+                "reviewed_head": "h" * 40,
+                "chunk_findings": list(findings),
+            },
+        },
+    )
+
+
+def _triage(log, f, verdict, probe="tests/test_x.py::test_x shows it"):
+    log.append(
+        "review.triaged",
+        "T1",
+        {
+            "gate": GATE,
+            "digest": f["digest"],
+            "verdict": verdict,
+            "probe": probe,
+            "finding": 1,
+            "severity": f["severity"],
+            "title": f["title"],
+        },
+    )
+
+
+@pytest.fixture(name="proj")
+def _proj_fixture(repo):
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "t.py")[0] == 0
+    return repo
+
+
+def _cfg(repo=None, *, rounds: int = 2, policy=(RULE,)) -> Config:
+    cfg = Config.load(repo) if repo is not None else Config()
+    cfg.review.max_rounds = rounds
+    cfg.approvals.policy = list(policy)
+    cfg.approvals.policy_max_uses = 1
+    return cfg
+
+
+def _two_refuted_rounds(repo, findings=None):
+    log = EventLog(repo, "reviewer")
+    found = findings or [_finding(1), _finding(2)]
+    _round(log, found)
+    _round(log, found)
+    for f in found:
+        _triage(log, f, "refuted")
+    return log, found
+
+
+def _gate(repo, cfg, *, reason=REASON, outcome="skipped"):
+    log = EventLog(repo, "bot")
+    it = _state(repo).items["T1"]
+    why = GO.unresolved_review_failure(it, GATE)
+    canon = GS.canon_for(it, GATE, "T1", why, log.agent_id, outcome)
+    return C.operator_gate(log, cfg, canon, reason=reason)
+
+
+def test_the_rule_is_registered_for_the_review_skip_verb():
+    rule = PO.RULES[RULE]
+    assert rule.verb == "gate.skip.failed_review"
+
+
+def test_the_rule_ships_on_in_the_packaged_defaults():
+    assert RULE in Config().approvals.policy
+
+
+def test_an_explicit_project_setting_wins_over_the_shipped_default(proj):
+    cfgfile = proj / ".ddflow" / "config.toml"
+    cfgfile.write_text(cfgfile.read_text() + '\n[approvals]\npolicy = ["skip_after_unavailable"]\n')
+    assert RULE not in Config.load(proj).approvals.policy
+
+
+def test_every_condition_met_auto_approves_exactly_once_and_notifies(proj):
+    _two_refuted_rounds(proj)
+    cfg = _cfg()
+    got = _gate(proj, cfg)
+    assert got.ok, got.message
+    assert got.stamp["via"] == "policy" and got.stamp["policy"] == RULE
+    row = asks_of(_state(proj))[got.ask_id]
+    assert row["answered_by"] == f"policy:{RULE}" and row["human"] is False
+    assert row["notify"], row  # the operator is always told
+    again = _gate(proj, cfg)
+    assert not again.ok  # policy_max_uses = 1: a person is asked
+
+
+def test_rounds_short_of_the_cap_leave_it_to_a_person(proj):
+    _two_refuted_rounds(proj)
+    assert not _gate(proj, _cfg(rounds=3)).ok
+
+
+def test_rounds_past_the_cap_leave_it_to_a_person(proj):
+    """Rounds past the cap were a person's extension (D-review-rounds-4-r2): the verified
+    case is exactly rounds used == max_rounds."""
+    _two_refuted_rounds(proj)
+    assert not _gate(proj, _cfg(rounds=1)).ok
+
+
+def test_an_unlimited_budget_is_never_exhausted(proj):
+    _two_refuted_rounds(proj)
+    assert not _gate(proj, _cfg(rounds=0)).ok
+
+
+def test_an_untriaged_finding_leaves_it_to_a_person(proj):
+    log = EventLog(proj, "reviewer")
+    found = [_finding(1), _finding(2)]
+    _round(log, found)
+    _round(log, found)
+    _triage(log, found[0], "refuted")
+    assert not _gate(proj, _cfg()).ok
+
+
+def test_a_confirmed_finding_neither_fixed_nor_filed_leaves_it_to_a_person(proj):
+    log = EventLog(proj, "reviewer")
+    found = [_finding(1), _finding(2)]
+    _round(log, found)
+    _round(log, found)
+    _triage(log, found[0], "refuted")
+    _triage(log, found[1], "confirmed", probe="it is real")
+    assert not _gate(proj, _cfg()).ok
+
+
+def test_a_confirmed_finding_filed_as_live_work_is_answered(proj):
+    assert run_cli(proj, "task", "add", "FOLLOW1", "--title", "follow up", "--globs", "f.py",
+                   "--new")[0] == 0  # fmt: skip
+    log = EventLog(proj, "reviewer")
+    found = [_finding(1), _finding(2)]
+    _round(log, found)
+    _round(log, found)
+    _triage(log, found[0], "refuted")
+    _triage(log, found[1], "confirmed", probe="filed as FOLLOW1")
+    assert _gate(proj, _cfg()).ok
+
+
+def test_a_high_finding_only_filed_is_unresolved(proj):
+    assert run_cli(proj, "task", "add", "FOLLOW1", "--title", "follow up", "--globs", "f.py",
+                   "--new")[0] == 0  # fmt: skip
+    log = EventLog(proj, "reviewer")
+    found = [_finding(1), _finding(2, "HIGH")]
+    _round(log, found)
+    _round(log, found)
+    _triage(log, found[0], "refuted")
+    _triage(log, found[1], "confirmed", probe="filed as FOLLOW1")
+    assert not _gate(proj, _cfg()).ok
+
+
+@pytest.mark.parametrize("severity", ["HIGH", "critical"])
+def test_a_severe_finding_fixed_by_a_commit_with_a_passing_test_is_answered(proj, severity):
+    assert run_cli(proj, "claim", "T1", agent="bot")[0] == 0
+    tree = proj / ".ddflow" / "worktrees" / "T1"
+    (tree / "t.py").write_text("x = 1\n")
+    subprocess.run(["git", "-C", str(tree), "add", "t.py"], check=True)
+    subprocess.run(["git", "-C", str(tree), "commit", "-qm", "fix"], check=True)
+    sha = subprocess.run(
+        ["git", "-C", str(tree), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    log = EventLog(proj, "reviewer")
+    found = [_finding(1), _finding(2, severity)]
+    _round(log, found)
+    _round(log, found)
+    _triage(log, found[0], "refuted")
+    _triage(log, found[1], "confirmed", probe=f"fixed in {sha[:10]}, tests/test_t.py::test_fix")
+    cfg = _cfg(proj)
+    assert not _gate(proj, cfg).ok  # no passing unit_tests on record yet
+    log.append("gate.passed", "T1", {"gate": "unit_tests", "reason": "suite green"})
+    assert _gate(proj, cfg).ok
+
+
+def test_a_fix_commit_that_is_not_on_the_branch_is_no_fix(proj):
+    assert run_cli(proj, "claim", "T1", agent="bot")[0] == 0
+    log = EventLog(proj, "reviewer")
+    found = [_finding(1, "HIGH")]
+    _round(log, found)
+    _round(log, found)
+    _triage(log, found[0], "confirmed", probe="fixed in deadbeefcafe, tests/test_t.py::test_fix")
+    log.append("gate.passed", "T1", {"gate": "unit_tests", "reason": "suite green"})
+    assert not _gate(proj, _cfg(proj)).ok
+
+
+def test_a_confirmed_finding_a_later_delta_round_cleared_is_answered(proj):
+    log = EventLog(proj, "reviewer")
+    f1, f2 = _finding(1, "HIGH"), _finding(2)
+    _round(log, [f1, f2])
+    _triage(log, f1, "confirmed", probe="tests/test_x.py::test_x fixes it")
+    _triage(log, f2, "refuted")
+    log.append(
+        "gate.failed",
+        "T1",
+        {
+            "gate": GATE,
+            "reason": "delta",
+            "evidence": {
+                "review_kind": "delta",
+                "status": "REVIEWED",
+                "reviewed_head": "i" * 40,
+                "delta_raised": [f2["digest"]],
+                "chunk_findings": [f2],
+            },
+        },
+    )
+    assert _gate(proj, _cfg()).ok
+
+
+@pytest.mark.parametrize("reason", ["", "   "])
+def test_an_empty_reason_leaves_it_to_a_person(proj, reason):
+    _two_refuted_rounds(proj)
+    assert not _gate(proj, _cfg(), reason=reason).ok
+
+
+def test_a_hand_recorded_outcome_is_not_a_skip(proj):
+    """The rule answers a plain skip (which records `skipped`), never a hand-recorded
+    pass or unavailable over the failed review."""
+    _two_refuted_rounds(proj)
+    assert not _gate(proj, _cfg(), outcome="passed").ok
+    assert not _gate(proj, _cfg(), outcome="unavailable").ok
+
+
+def test_the_rule_steps_aside_when_it_is_not_in_the_policy(proj):
+    _two_refuted_rounds(proj)
+    assert not _gate(proj, _cfg(policy=())).ok
+
+
+def test_unreadable_findings_leave_it_to_a_person(proj):
+    log = EventLog(proj, "reviewer")
+    bad = [{"title": "no digest"}]
+    _round(log, bad)
+    _round(log, bad)
+    assert not _gate(proj, _cfg()).ok
+
+
+def test_the_problem_names_the_failing_condition(proj):
+    _two_refuted_rounds(proj)
+    st = _state(proj)
+    it = st.items["T1"]
+    assert RD.exhausted_rounds_problem(st, _cfg(), it, GATE, {}, REASON) == ""
+    assert "rounds" in RD.exhausted_rounds_problem(st, _cfg(rounds=3), it, GATE, {}, REASON)
+    assert "reason" in RD.exhausted_rounds_problem(st, _cfg(), it, GATE, {}, "")
+    assert "skip" in RD.exhausted_rounds_problem(
+        st, _cfg(), it, GATE, {"outcome": "passed"}, REASON
+    )
+
+
+def test_a_failed_round_with_no_numbered_findings_leaves_it_to_a_person(proj):
+    _round(EventLog(proj, "reviewer"), [])
+    _round(EventLog(proj, "reviewer"), [])
+    assert not _gate(proj, _cfg()).ok
+
+
+def _fixed_by_commit(proj, severity="HIGH"):
+    """T1 claimed, a fix committed on its branch, the confirmed finding's probe naming that
+    commit and a test: the case a further delta round would clear, past the cap."""
+    assert run_cli(proj, "claim", "T1", agent="bot")[0] == 0
+    tree = proj / ".ddflow" / "worktrees" / "T1"
+    (tree / "t.py").write_text("x = 1\n")
+    subprocess.run(["git", "-C", str(tree), "add", "t.py"], check=True)
+    subprocess.run(["git", "-C", str(tree), "commit", "-qm", "fix"], check=True)
+    sha = subprocess.run(
+        ["git", "-C", str(tree), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    log = EventLog(proj, "reviewer")
+    found = [_finding(1), _finding(2, severity)]
+    _round(log, found)
+    _round(log, found)
+    _triage(log, found[0], "refuted")
+    _triage(log, found[1], "confirmed", probe=f"fixed in {sha[:10]}, tests/test_t.py::test_fix")
+    return log
+
+
+def test_an_agent_skip_at_the_cap_records_skipped_end_to_end(proj):
+    """Through the real `gate skip` route: a confirmed finding fixed past the cap (no round
+    left to clear it) is the gated case; the agent's skip is recorded SKIPPED (never passed),
+    carrying the policy stamp."""
+    log = _fixed_by_commit(proj)
+    log.append("gate.passed", "T1", {"gate": "unit_tests", "reason": "suite green"})
+    cfgfile = proj / ".ddflow" / "config.toml"
+    text = cfgfile.read_text().replace("[review]\n", "[review]\nmax_rounds = 2\n", 1)
+    if "max_rounds = 2" not in text:
+        text += "\n[review]\nmax_rounds = 2\n"
+    cfgfile.write_text(text + f'\n[approvals]\npolicy = ["{RULE}"]\n')
+    code, out, err = run_cli(proj, "gate", "skip", "T1", GATE, "--reason", REASON, agent="bot")
+    assert code == 0, (out, err)
+    it = _state(proj).items["T1"]
+    assert it.gate_outcome(GATE) == "skipped"
+    run = [r for r in it.runs_of(GATE) if r.outcome == "skipped"][-1]
+    assert run.evidence["approval"]["approved_by"] == f"policy:{RULE}"
+
+
+def test_without_the_passing_tests_an_agent_skip_is_refused_end_to_end(proj):
+    _fixed_by_commit(proj)
+    cfgfile = proj / ".ddflow" / "config.toml"
+    cfgfile.write_text(cfgfile.read_text() + f'\n[approvals]\npolicy = ["{RULE}"]\n')
+    code, out, err = run_cli(proj, "gate", "skip", "T1", GATE, "--reason", REASON, agent="bot")
+    assert code == 3, (out, err)
+    assert _state(proj).items["T1"].gate_outcome(GATE) == "failed"

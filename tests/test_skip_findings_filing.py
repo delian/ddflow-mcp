@@ -1,0 +1,146 @@
+"""D-skip-at-round-cap-default: every AUTOMATIC skip of a failed review gate (a standing
+rule's answer, recorded `via = policy`) moves its open findings into the queue: one bug per
+confirmed finding nobody fixed or filed, one task per group of untriaged findings, each
+deduplicated and linked to the gate-skip re-run task. A person's own skip files nothing."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from approvals_policy_support import _a_person_fixture  # noqa: F401
+from conftest import run_cli
+
+from ddflow.config import Config
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.api.gates import skip_findings as SKF
+
+GATE = "critic"
+
+
+def _state(repo):
+    return fold(EventLog(repo, "bot").read_all(), strict=False)
+
+
+def _f(n, severity="MEDIUM"):
+    return {"digest": f"d{n:04d}", "title": f"finding {n}", "severity": severity,
+            "location": f"a.py:{n}"}  # fmt: skip
+
+
+def _round(log, findings):
+    log.append(
+        "gate.failed",
+        "T1",
+        {
+            "gate": GATE,
+            "reason": "review found issues",
+            "evidence": {
+                "review_kind": "full",
+                "status": "REVIEWED",
+                "reviewed_head": "h" * 40,
+                "chunk_findings": list(findings),
+            },
+        },
+    )
+
+
+def _triage(log, f, verdict, probe="tests/test_x.py::test_x"):
+    log.append("review.triaged", "T1", {"gate": GATE, "digest": f["digest"], "verdict": verdict,
+               "probe": probe, "finding": 1, "severity": f["severity"], "title": f["title"]})  # fmt: skip
+
+
+@pytest.fixture(name="proj")
+def _proj_fixture(repo):
+    """T1's critic: three unavailable runs (so `skip_after_unavailable` answers), then a
+    failed round with one confirmed-but-unfixed finding, one refuted, two untriaged."""
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "t.py")[0] == 0
+    for _ in range(3):
+        assert run_cli(repo, "gate", "record", "T1", GATE, "--outcome", "unavailable",
+                       "--reason", "reviewer down")[0] == 0  # fmt: skip
+    log = EventLog(repo, "reviewer")
+    found = [_f(1, "HIGH"), _f(2), _f(3), _f(4)]
+    _round(log, found)
+    _triage(log, found[0], "confirmed", probe="real: a.py:1 drops the lock")
+    _triage(log, found[1], "refuted")
+    cfgfile = repo / ".ddflow" / "config.toml"
+    cfgfile.write_text(
+        cfgfile.read_text() + '\n[approvals]\npolicy = ["skip_after_unavailable"]\n'
+        "policy_max_uses = 5\n"
+    )
+    return repo
+
+
+def _filed_bugs(st):
+    return {
+        b: bug
+        for b, bug in st.bugs.items()
+        if any(t.startswith("review-finding:") for t in bug.tags)
+    }
+
+
+def _filed_tasks(st):
+    return {
+        i: it
+        for i, it in st.items.items()
+        if not it.removed and any(t.startswith("review-untriaged:") for t in it.tags)
+    }
+
+
+def _related(st, rid):
+    links = st.links.get(rid)
+    return (
+        {e["target"] for e in links.link_entries.values() if e["relation"] == "related"}
+        if links
+        else set()
+    )
+
+
+def test_an_automatic_skip_files_a_bug_per_unfixed_finding_and_a_task_per_untriaged_group(proj):
+    code, out, err = run_cli(proj, "gate", "skip", "T1", GATE, "--reason", "reviewer down x3",
+                             agent="bot")  # fmt: skip
+    assert code == 0, (out, err)
+    st = _state(proj)
+    gskip = [i for i, it in st.items.items() if it.followup_of == "T1" and not it.removed]
+    assert len(gskip) == 1, gskip
+    bugs = _filed_bugs(st)
+    assert len(bugs) == 1, bugs
+    ((bid, bug),) = bugs.items()
+    assert "review-finding:d0001" in bug.tags and bug.severity == "high"
+    assert gskip[0] in _related(st, bid)
+    tasks = _filed_tasks(st)
+    assert len(tasks) == 1, tasks
+    ((tid, task),) = tasks.items()
+    assert "#3" in task.body or "finding 3" in task.body
+    assert "finding 4" in task.body
+    assert gskip[0] in _related(st, tid)
+    assert "filed the findings" in out + err
+
+
+def test_filing_twice_files_nothing_new(proj):
+    assert run_cli(proj, "gate", "skip", "T1", GATE, "--reason", "r", agent="bot")[0] == 0
+    before = _state(proj)
+    note = SKF.file_after_policy_skip(proj, Config.load(proj), "T1", GATE, agent="bot")
+    after = _state(proj)
+    assert set(_filed_bugs(after)) == set(_filed_bugs(before))
+    assert set(_filed_tasks(after)) == set(_filed_tasks(before))
+    assert "already" in note
+
+
+def test_a_person_skip_files_nothing(proj):
+    assert run_cli(proj, "gate", "skip", "T1", GATE, "--reason", "my call")[0] == 0
+    st = _state(proj)
+    assert not _filed_bugs(st) and not _filed_tasks(st)
+
+
+def test_a_finding_already_filed_is_not_filed_again(proj):
+    assert run_cli(proj, "task", "add", "FOLLOW1", "--title", "follow up", "--globs", "f.py",
+                   "--new")[0] == 0  # fmt: skip
+    log = EventLog(proj, "reviewer")
+    _triage(log, _f(1, "HIGH"), "confirmed", probe="filed as FOLLOW1")
+    assert run_cli(proj, "gate", "skip", "T1", GATE, "--reason", "r", agent="bot")[0] == 0
+    assert not _filed_bugs(_state(proj))

@@ -1,0 +1,164 @@
+"""The quality debt an AUTOMATIC review skip leaves, moved into the queue
+(D-skip-at-round-cap-default).
+
+A standing rule (`policy:<id>`: `skip_exhausted_rounds_triaged`, `skip_after_unavailable`, the
+retry threshold) that answers an agent's skip of a failed review gate sets the gate aside, not
+its findings. Right after such a skip is recorded, this files:
+
+- one bug per confirmed finding nobody fixed or filed (`review_debt.OPEN`), tagged
+  `review-finding:<digest>` so a later skip never files it twice;
+- one task per group of untriaged findings (the latest round's, per gate), tagged
+  `review-untriaged:<key>` with the group's key;
+
+each linked `related` to the gate's re-run follow-up (`gskip-...`) when one is open. A person's
+own skip files nothing: the operator decided over those findings."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from ...core.digest import content_digest
+from ...infra.log import EventLog
+from ...services.gates import review_debt as RD
+from ...services.gates import skip_followup as SF
+from ...services.items import TaskDraft, add_task
+from ...services.logview import transaction_state
+from .._base import _load
+from .._dedupe import Answer
+
+FINDING_TAG = "review-finding"
+UNTRIAGED_TAG = "review-untriaged"
+_BUG_SEVERITIES = ("low", "medium", "high", "critical")
+#: How many untriaged findings a task body lists by title (the rest are counted).
+_LISTED = 20
+
+
+def is_policy_skip(evidence: dict | None) -> bool:
+    """Was this skip answered by a standing rule rather than a person?"""
+    stamp = (evidence or {}).get("approval")
+    return isinstance(stamp, dict) and stamp.get("via") == "policy"
+
+
+def _tag(prefix: str, key: str) -> str:
+    return f"{prefix}:{key[:16]}"
+
+
+def _bug_held(st, tag: str) -> str:
+    for bid, bug in st.bugs.items():
+        if tag in (bug.tags or []) and bug.resolution != "invalid":
+            return bid
+    return ""
+
+
+def _task_held(st, tag: str) -> str:
+    for iid, it in st.items.items():
+        if tag in (it.tags or []) and not it.removed:
+            return iid
+    return ""
+
+
+def _link(log: EventLog, subject: str, target: str, agent: str) -> None:
+    if target:
+        log.append(
+            "link.recorded",
+            subject,
+            {"relation": "related", "target": target, "by": agent,
+             "reason": "filed by an automatic review skip"},
+        )  # fmt: skip
+
+
+def _file_bug(repo: Path, item: str, gate: str, f: RD.Finding, gskip: str, agent: str) -> str:
+    from ..knowledge.bugs import bug_found  # lazy: the knowledge family is large
+
+    where = f" at {f.location}" if f.location else ""
+    out = bug_found(
+        repo,
+        title=f"{item} {gate}: {f.title}"[:200],
+        summary=(
+            f"Confirmed {gate} review finding on {item}{where}, neither fixed nor filed when "
+            f"{gate} was skipped automatically by a standing approval rule: {f.title}. "
+            f"Finding digest {f.digest}." + (f" Re-run follow-up: {gskip}." if gskip else "")
+        ),
+        severity=f.severity if f.severity in _BUG_SEVERITIES else "",
+        item=item,
+        tags=[FINDING_TAG, _tag(FINDING_TAG, f.digest)],
+        answer=Answer(relation="new"),
+        agent=agent,
+        repro_capture="off",
+    )
+    return str(out.data.get("id", "")) if out.ok else ""
+
+
+def _file_untriaged(
+    log: EventLog, cfg, item: str, gate: str, rows: list[RD.Finding], gskip: str, key: str
+) -> str:
+    tag = _tag(UNTRIAGED_TAG, key)
+    tid = f"untriaged-{item}-{gate}-{key[:8]}"
+    listed = "; ".join(
+        f"{f.severity.upper() or '?'} {f.title}" + (f" ({f.location})" if f.location else "")
+        for f in rows[:_LISTED]
+    )
+    more = f"; and {len(rows) - _LISTED} more" if len(rows) > _LISTED else ""
+    with transaction_state(log) as st:
+        if held := _task_held(st, tag):
+            return held
+        it = st.items.get(item)
+        draft = TaskDraft(
+            tid,
+            parent=SF._parent_phase(st, it) if it is not None else "",
+            title=f"Triage {len(rows)} untriaged {gate} finding(s) left by the skip of {item}",
+            needs=[],
+            globs=list(it.globs) if it is not None else [],
+            body=(
+                f"{gate} on {item} was skipped automatically by a standing approval rule with "
+                f"{len(rows)} finding(s) of its latest round untriaged: {listed}{more}. Triage "
+                f"each (`ddflow review triage {item} --gate {gate} --finding N`), fix or file "
+                "every confirmed one." + (f" Re-run follow-up: {gskip}." if gskip else "")
+            ),
+            tags=[UNTRIAGED_TAG, tag, "no-deps"],
+            priority=cfg.schedule.bug_priority,
+            extra={"related": gskip} if gskip else {},
+        )
+        added = add_task(
+            log, st, cfg, draft,
+            dedupe="generated by an automatic review skip: keyed by its findings' digests",
+        )  # fmt: skip
+    return tid if added.ok else ""
+
+
+def file_after_policy_skip(repo: Path, cfg, item: str, gate: str, *, agent: str = "") -> str:
+    """File the open findings of ``item``'s just-skipped ``gate``; returns the note for the
+    skip's output ("" when there was nothing to file)."""
+    log, _cfg, st = _load(repo, agent)
+    it = st.items.get(item)
+    if it is None:
+        return ""
+    rows = RD.findings(st, cfg, it, gate)
+    if not rows:
+        return ""
+    gskip = SF.open_followup(st, item, gate)
+    filed: list[str] = []
+    held: list[str] = []
+    for f in (r for r in rows if r.state == RD.OPEN):
+        if bid := _bug_held(st, _tag(FINDING_TAG, f.digest)):
+            held.append(bid)
+            continue
+        if bid := _file_bug(repo, item, gate, f, gskip, agent or log.agent_id):
+            _link(log, bid, gskip, agent or log.agent_id)
+            filed.append(bid)
+    untriaged = [r for r in rows if r.state == RD.UNTRIAGED]
+    if untriaged:
+        key = content_digest(
+            json.dumps([item, gate, sorted(r.digest for r in untriaged)], separators=(",", ":"))
+        )
+        if tid := _task_held(st, _tag(UNTRIAGED_TAG, key)):
+            held.append(tid)
+        elif tid := _file_untriaged(log, cfg, item, gate, untriaged, gskip, key):
+            filed.append(tid)
+    parts = []
+    if filed:
+        parts.append(f"filed the findings this automatic skip left open: {', '.join(filed)}")
+    if held:
+        parts.append(f"already filed: {', '.join(held)}")
+    return "; ".join(parts)
