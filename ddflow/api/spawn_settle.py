@@ -3,12 +3,12 @@ agent died (B9026090c5d), or no supervisor was ever recorded: the start crashed 
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace as NS
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
+from ..core.clock import iso_at
 from ..services import jobs as J
 from ..services.lanes import ended as EN
 from ..services.lanes import registry as REG
@@ -36,15 +36,11 @@ def launcher_alive(repo: Path, e: REG.Entry | None, agent: str) -> bool:
     if e is None or not never_ran(e) or not e.log:
         return False
     _log, _cfg, st = _load(repo, agent)
+    since = iso_at(e.started_at)  # the log's own form: timestamps compare as text
     return any(
-        j.log == e.log and _at(j.started_at) >= e.started_at and J.status(j).state == "running"
+        j.log == e.log and j.started_at >= since and J.status(j).state == "running"
         for j in st.jobs.values()  # an earlier run's job shares the log: it is not this run's
     )
-
-
-def _at(ts: str) -> float:
-    """The epoch seconds of an event's timestamp (0 when it has none)."""
-    return datetime.fromisoformat(ts).timestamp() if ts else 0.0
 
 
 def free(repo: Path, item: str, holder: str, lane: str, agent: str) -> str:
@@ -77,7 +73,7 @@ def _changed(repo: Path, now: REG.Entry, judged: REG.Entry, agent: str) -> bool:
 def _ended_since(events: list, lane: str, since: float) -> bool:
     """This run already has its end record (never a second end for one run)."""
     got = EN.ended_by_lane(events).get(lane)
-    return got is not None and _at(got[0]) >= since
+    return got is not None and got[0] >= iso_at(since)
 
 
 def _run_status(repo: Path, e: REG.Entry) -> tuple[NS, list, str]:
