@@ -35,6 +35,7 @@ from ...config import Config
 from .. import lane_iolog_view as IV
 from .. import modelreg
 from ..lane_driver import LaneHandle, Result, driver_for
+from ..sessions import new_session_id
 from ..swarm import conformance_io as CIO
 from ..swarm import dispatch as D
 from ..swarm import lanehooks as LH
@@ -302,6 +303,71 @@ def _watch_head(req: Request, handle: Any) -> None:
     io.set_anchor(note, float(req.cfg.lane_io.anchor_interval_s))
 
 
+def declared_model(t: T.Template, prep: Any) -> str:
+    """The author model the launcher chose for the lane: what the harness was told to serve
+    (``endpoint.model`` / ``prep.model``: the route's served model, already overridden by the
+    template's own ``model``), else the template's model, else its family name. "" only when the
+    template names none of them: an honest unknown, as a hand-started session without a model."""
+    ep = getattr(prep, "endpoint", None)
+    return str(getattr(ep, "model", "") or getattr(prep, "model", "") or t.model or t.family or "")
+
+
+class _Failures(contextlib.AbstractContextManager):
+    """Swallow any ordinary ``Exception`` of the block and keep it (``BaseException``s such as
+    KeyboardInterrupt pass through), so a failure can be reported without a broad ``except``."""
+
+    def __init__(self) -> None:
+        self.errors: list[Exception] = []
+
+    def __exit__(self, kind: Any, exc: Any, tb: Any) -> bool:
+        if isinstance(exc, Exception):
+            self.errors.append(exc)
+            return True
+        return False
+
+
+def _declare_author(req: Request, t: T.Template, prep: Any) -> str:
+    """`_write_author`, but ANY failure is an audit note, never a lost lane handle. Returns
+    the failure (``Type: text``) or "": the launch's decision note carries it too, for the
+    case where the store that failed cannot take the audit note either."""
+    failed = _Failures()
+    with failed:
+        _write_author(req, t, prep)
+    for e in failed.errors:
+        with contextlib.suppress(Exception):
+            _audit(req, f"lane.author_undeclared {type(e).__name__}: {str(e)[:200]}")
+    return "; ".join(f"{type(e).__name__}: {str(e)[:200]}" for e in failed.errors)
+
+
+def _write_author(req: Request, t: T.Template, prep: Any) -> None:
+    """Write the lane's own ``session.started`` naming the model and family the launcher chose,
+    as the LANE's agent (the launching controller is another identity). Hook sessions the
+    harness opens later name no author and do not hide it (`names_no_author`).
+
+    Ports and adapters: the store is the event-log port already reached through ``req.log`` (no
+    new port; a fake log with ``append`` suffices), the session id comes from the existing
+    ``services.sessions.new_session_id``, and this is service-layer code beside ``_audit``."""
+    log = req.log
+    if log is None:
+        return
+    lane_log = log
+    if getattr(log, "agent_id", req.agent) != req.agent:
+        if not (hasattr(log, "root") and hasattr(log, "log_cfg")):
+            raise ValueError("the log cannot be reopened as the lane's agent")  # never misattribute
+        lane_log = type(log)(log.root, req.agent, log_cfg=log.log_cfg)
+    sid = new_session_id(req.cfg)
+    lane_log.append(
+        "session.started",
+        sid,
+        {
+            "model": declared_model(t, prep),
+            "family": t.family,
+            "tool": "launcher",
+            "cwd": str(req.worktree),
+        },
+    )
+
+
 def _audit(req: Request, text: str) -> None:
     if req.log is not None:
         req.log.append(
@@ -363,6 +429,28 @@ def _prompt(req: Request, cfg: Config) -> tuple[Any, str]:
     return seed, prompt
 
 
+def _decision_note(req: Request, prep: Any, seed: Any, undeclared: str) -> str:
+    """The ``lane.launched`` note: what was admitted and how it was prepared (no secrets)."""
+    t = req.template
+    return json.dumps(
+        {
+            "template": t.name,
+            "digest": t.digest(),
+            "harness": f"{prep.binary.name} {prep.binary.version or 'unread'}",
+            "family": t.family,
+            "agent": req.agent,
+            "hooks": prep.level,
+            "budget_usd": t.budget_usd,
+            "budget_stop_enabled": req.cfg.swarm.budget_stop_enabled,
+            "seed_dropped": list(seed.dropped),
+            **({"author_undeclared": undeclared} if undeclared else {}),
+            **({"resumed_session": req.session} if req.session else {}),
+            **({"prep_notes": list(prep.notes)} if getattr(prep, "notes", ()) else {}),
+        },
+        sort_keys=True,
+    )
+
+
 def launch(req: Request) -> Launched | Refused:
     t, cfg = req.template, req.cfg
     if not cfg.swarm.launch_enabled:
@@ -413,22 +501,8 @@ def launch(req: Request) -> Launched | Refused:
         ext.cleanup(req.home)
         return Refused((f"{h.status}: {h.detail}",))
     _watch_head(req, h)
-    note = json.dumps(
-        {
-            "template": t.name,
-            "digest": t.digest(),
-            "harness": f"{prep.binary.name} {prep.binary.version or 'unread'}",
-            "family": t.family,
-            "agent": req.agent,
-            "hooks": prep.level,
-            "budget_usd": t.budget_usd,
-            "budget_stop_enabled": cfg.swarm.budget_stop_enabled,
-            "seed_dropped": list(seed.dropped),
-            **({"resumed_session": req.session} if req.session else {}),
-            **({"prep_notes": list(prep.notes)} if getattr(prep, "notes", ()) else {}),
-        },
-        sort_keys=True,
-    )
+    undeclared = _declare_author(req, t, prep)
+    note = _decision_note(req, prep, seed, undeclared)
     try:
         _audit(req, f"lane.launched {note}")
     except Exception as e:  # the lane runs: report it, never lose the handle
