@@ -219,7 +219,7 @@ def test_a_failed_admission_write_after_the_claim_rolls_the_resume_back(proj, mo
     monkeypatch.setattr(REG, "update_if_current", full_disk)
     with pytest.raises(OSError, match="no space"):
         SR.resume(proj, lane, agent="master")
-    assert REG.read(proj, lane).to_dict() == before
+    assert REG.read(proj, lane).to_dict() == before and _lease(proj) == {}
 
 
 def test_the_claim_is_freed_while_the_settled_lane_still_reads_live(proj, monkeypatch):

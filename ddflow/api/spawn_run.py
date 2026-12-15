@@ -446,12 +446,14 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
             ]
         )
     holder = e.holder or lane
-    admitted = None
+    got = admitted = None
     try:
         got = claim(repo, e.item, agent=holder, note=f"spawn resume {lane} by {log.agent_id}")
         if got.exit == O.OK:  # the start grace counts from here: a claim can be slow
             admitted = REG.update_if_current(repo, lane, entry, started_at=CLOCK.wall())
     except BaseException:  # nothing started: the lane stays resumable, the error stays the caller's
+        if got is not None and got.exit == O.OK:  # as a failed start does: the claim is given back
+            SET.free(repo, e.item, holder, lane, holder)
         _roll_back(repo, e, entry)
         raise
     if got.exit != O.OK:
