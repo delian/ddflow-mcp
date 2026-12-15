@@ -157,3 +157,45 @@ def test_an_owner_record_older_than_the_claim_names_a_past_owner(repo, monkeypat
     out = _apply(repo, monkeypatch)
     assert not _expired(log)
     assert "older than the claim" in out.data["skipped"][0]["note"]
+
+
+def _partition(repo: Path, monkeypatch, actions, **kw):
+    from ddflow.api import controllers as CA
+    from ddflow.config import Config
+    from ddflow.services import identity as ID
+
+    cfg = Config.load(repo)
+    log = ID.open_log(repo, cfg, "op")[0]
+    st = fold(log.read_all(), strict=False)
+    return RS.partition(
+        actions, log=log, cfg=cfg, st=st, harness="claude", known=CA.standing(cfg, log)[0], **kw
+    )
+
+
+def test_every_lane_mutating_safe_effect_is_scoped_and_proposals_are_left_alone(repo, monkeypatch):
+    from ddflow.core import recovery_plan as RP
+
+    log = _lapsed(repo)
+    _record(log, harness="codex")
+    acts = [
+        RP.Action("T1", RP.SAFE_AUTO, "c", "r", evidence={"effect": e, "holder": LANE})
+        for e in ("abandon_stale_backlog", "repair_base_ref", "expire")
+    ]
+    acts.append(
+        RP.Action("T1", RP.PROPOSE, "c", "r", evidence={"effect": "resume", "holder": LANE})
+    )
+    acts.append(RP.Action("J", RP.SAFE_AUTO, "c", "r", evidence={"effect": "job_end"}))
+    kept, skipped = _partition(repo, monkeypatch, acts)
+    assert [a.evidence["effect"] for a in kept] == ["resume", "job_end"]
+    assert [s["effect"] for s in skipped] == ["abandon_stale_backlog", "repair_base_ref", "expire"]
+
+
+def test_an_allowed_expiry_carries_its_owner_record_for_revalidation(repo, monkeypatch):
+    from ddflow.core import recovery_plan as RP
+
+    log = _lapsed(repo)
+    _record(log)
+    act = RP.Action("T1", RP.SAFE_AUTO, "c", "r", evidence={"effect": "expire", "holder": LANE})
+    kept, skipped = _partition(repo, monkeypatch, [act])
+    assert kept == [act] and skipped == []
+    assert act.evidence["owner_record"]

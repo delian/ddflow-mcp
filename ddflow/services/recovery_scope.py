@@ -5,7 +5,7 @@ Under ``[recover].owners = "own"`` (or ``--owners own``) a lease-bound effect (`
 ``resume``) is applied only to a lane the caller owns: one whose owner record names the caller's
 coding agent on this clone (the lane's name proves nothing). A lane with no coding
 agent on record, another agent's, or a user-run session's agent (`controllers.user_run`) is
-skipped, and each skip says why. ``"any"`` widens it. Effects that bind no lease (job ends, gate
+skipped, and each skip says why. ``"any"`` widens it. Effects that bind no lane (job ends, gate
 outcomes, requeues) are not lane-owned and pass. No side effects: the caller applies and shows.
 """
 
@@ -15,13 +15,14 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from ..core import provenance as PV
+from ..core import recovery_plan as RP
 from ..core.model import State
 from . import controllers as CT
 from .lanes import owner as OW
 from .lanes import owner_scope as OS
 
 #: The recovery effects that act on a lane's lease.
-LANE_EFFECTS = ("expire", "resume")
+LANE_EFFECTS = ("expire", "resume", "abandon_stale_backlog", "repair_base_ref", "cleanup")
 CHOICES = ("own", "any")
 
 
@@ -45,6 +46,12 @@ def _why(rec: Any, mine: OS.Me, lease: Any) -> str:
             f"({PV.clean(mine.harness) or 'unknown'})"
         )
     return ""
+
+
+def _lane_bound(a: Any) -> bool:
+    """Whether ``a`` is an effect `apply` would run on a lane's lease, tree or branch. Only
+    SAFE_AUTO actions run; PROPOSE and OPERATOR ones are shown, never done."""
+    return a.cls == RP.SAFE_AUTO and a.evidence.get("effect") in LANE_EFFECTS
 
 
 def partition(
@@ -71,7 +78,7 @@ def partition(
     kept, skipped = [], []
     for a in actions:
         effect = a.evidence.get("effect")
-        if effect not in LANE_EFFECTS:
+        if not _lane_bound(a):
             kept.append(a)
             continue
         item = st.items.get(a.item)
@@ -93,6 +100,8 @@ def partition(
                 }
             )
         else:
+            if effect == "expire" and holder in owners:
+                a.evidence["owner_record"] = owners[holder].event  # revalidated under the log lock
             kept.append(a)
     return kept, skipped
 
