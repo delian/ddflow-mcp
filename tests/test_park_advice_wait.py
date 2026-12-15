@@ -85,7 +85,7 @@ def test_an_unanswered_wait_retries_with_the_same_bound():
 
     v = {"status": "waiting", "why": ""}
     text = WQ._advice(v, "Q1", "ITEM", None, 40)
-    assert text.count("--timeout 40") == 2, text  # the retry and the park's next command
+    assert _timeouts(text) == [40, 40], text  # the retry and the park next command
 
 
 @pytest.mark.parametrize(("setting", "want"), [(None, 90), ("40", 40)])
