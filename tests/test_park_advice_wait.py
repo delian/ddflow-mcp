@@ -61,7 +61,8 @@ def test_the_default_render_of_both_templates_fits_the_limit(tmp_path):
         got = _timeouts(text)
         assert got and all(t <= ASK_WAIT_MAX_S for t in got), text[:80]
     assert "ask_wait_s | default(90)" in brief  # the brief renders the configured value
-    assert "--timeout 300" not in (ROOT / "docs/ddflow/question-relay.md").read_text()
+    docs = _timeouts((ROOT / "docs/ddflow/question-relay.md").read_text())
+    assert docs and all(t <= ASK_WAIT_MAX_S for t in docs), docs
 
 
 def test_the_question_names_the_configured_wait_in_next_and_text(tmp_path):
@@ -92,7 +93,7 @@ def test_the_opencode_prepare_path_uses_the_configured_wait():
 
     from ddflow.services.lanes import opencode as OC
 
-    assert "ask_wait_s=(cfg or Config()).agent.ask_wait_s" in inspect.getsource(OC.prepare)
+    assert "ask_wait_s=conf.agent.ask_wait_s" in inspect.getsource(OC.prepare)
 
 
 @pytest.mark.parametrize(("setting", "want"), [(None, 90), ("40", 40)])
