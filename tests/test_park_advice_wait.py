@@ -188,3 +188,12 @@ def test_the_refusal_route_survives_a_removed_working_directory(tmp_path, monkey
     monkeypatch.chdir(gone)
     gone.rmdir()
     assert _timeouts(hints.route("Qabcdef0123")) == [Config().agent.ask_wait_s]
+
+
+@pytest.mark.parametrize("ask_id", [None, "Qabcdef0123"])
+def test_the_refusal_route_keeps_its_re_run_instruction_intact(ask_id):
+    from ddflow.services.approvals import hints
+
+    text = hints.route(ask_id)
+    assert "not yours. Re-run this command" in text or "re-run this command" in text, text
+    assert ".-run" not in text
