@@ -89,6 +89,7 @@ from .run_reviewers import (  # noqa: F401  (the names this module's callers and
     _order_cross_family_first,
     _round_stop,
     _shed_degraded,
+    _without_author_model,
 )
 from .scope import _cite_grant, _mark_partial_retry, _scope
 from .tier import _tier_evidence
@@ -530,6 +531,7 @@ def _review_gate(  # noqa: PLR0913 -- what to diff is one of commit | branch | t
         if enough(res, results):
             break
 
+    results = _without_author_model(results, author_model, cfg)
     if not results:
         why = extra_evidence.get("failover", {}).get("reason") or f"No reviewer ran for {gate!r}."
         return unavailable(why, how=how, evidence=extra_evidence)

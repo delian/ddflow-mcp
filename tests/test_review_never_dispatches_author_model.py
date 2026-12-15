@@ -90,7 +90,7 @@ def test_a_sibling_model_of_the_authors_family_still_reviews_as_tier_model(repo,
 def test_the_identifying_reviewer_prefers_a_sibling_over_an_unrecognised_model(repo, tmp_path):
     from types import SimpleNamespace as NS
 
-    from ddflow.api.review.run_reviewers import _identifying_reviewer
+    from ddflow.api.review.run_reviewers import _identifying_reviewer, _without_author_model
     from ddflow.services.review.model import REVIEWED
 
     cfg = Config.load(repo, env={})
@@ -98,4 +98,7 @@ def test_the_identifying_reviewer_prefers_a_sibling_over_an_unrecognised_model(r
     results = [mk("unk", "mystery-model-x", ""), mk("sib", SIBLING, "moonshot")]
     assert _identifying_reviewer(results, AUTHOR, cfg).reviewer == "sib"
     own = [mk("own", AUTHOR, "moonshot"), mk("sib", SIBLING, "moonshot")]
-    assert _identifying_reviewer(own, AUTHOR, cfg).reviewer == "sib"
+    kept = _without_author_model(own, AUTHOR, cfg)
+    assert _identifying_reviewer(kept, AUTHOR, cfg).reviewer == "sib"
+    # only the author's own result left: nothing may name the pass
+    assert _without_author_model(own[:1], AUTHOR, cfg) == []

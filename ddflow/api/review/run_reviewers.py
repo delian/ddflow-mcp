@@ -213,13 +213,14 @@ def _heard_first(r) -> tuple[int, int]:
 def _without_author_model(results, author_model: str, cfg) -> list:
     """``results`` minus the author's own model (bug B6bb635dc70): it never names the gate's
     pass. Dispatch leaves it out; this keeps a result that slipped in (a retry, a failover)
-    from being named. A bare family names no weights, and an empty list falls back whole."""
+    from being named or passing the gate: when only the author's own result is left the
+    list is empty and the gate is unavailable. A bare family names no weights."""
     if not author_model or GD.family_name_of(author_model, cfg.agent.families):
         return results
     outside = [
         r for r in results if not GD.is_author_model(r.model, author_model, cfg.agent.families)
     ]
-    return outside or results
+    return outside
 
 
 def _same_family_other_model(tied, author_model: str, cfg) -> Any:
@@ -241,7 +242,6 @@ def _identifying_reviewer(results, author_model: str, cfg) -> Any:
     `complete` resolves it (`[agent].family`, else the session model). The reviewer's
     family is resolved as `review_tier` resolves it (declared family, else its model).
     """
-    results = _without_author_model(results, author_model, cfg)
     best = min(results, key=_heard_first)
     tied = [r for r in results if r.status == best.status]
     cross = [r for r in tied if GD.review_tier(cfg, author_model, r.model, r.family) == "family"]
