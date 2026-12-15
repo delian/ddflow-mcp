@@ -315,7 +315,7 @@ def _declare_author(req: Request, t: T.Template, prep: Any) -> None:
     """`_write_author`, but a failure is an audit note, never a lost lane handle."""
     try:
         _write_author(req, t, prep)
-    except Exception as e:
+    except (OSError, ValueError) as e:
         with contextlib.suppress(Exception):
             _audit(req, f"lane.author_undeclared {type(e).__name__}: {str(e)[:200]}")
 
