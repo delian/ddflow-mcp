@@ -18,6 +18,7 @@ from ddflow.api import approvals as AP
 from ddflow.api import approvals_answer as AA
 from ddflow.api import lifecycle as L
 from ddflow.config import Config
+from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.services import approval as MARK
@@ -113,6 +114,22 @@ def test_a_bulk_approval_tells_the_requester_of_a_superseded_request(proj):
     assert AA.approvals_approve(proj, first.id, digest=first.digest[:12]).exit == 0
     text = _one(proj, "lane-b")
     assert second.id in text and first.id in text and "superseded" in text
+
+
+@pytest.mark.parametrize("how", ["spent", "standing_rule"])
+def test_a_superseding_approval_that_cannot_be_reused_is_not_offered(proj, how):
+    first = _file(proj, "lane-a")
+    canon = Canon(verb=VERB, agent="lane-a", item="T1", target="critic", state="s1")
+    R.file(EventLog(proj, "lane-b"), Config(), _state(proj), canon, reason="needed", dedupe=False)
+    assert AA.approvals_approve(proj, first.id, digest=first.digest[:12]).exit == 0
+    st = _state(proj)
+    row = asks_of(st)[first.id]
+    row.update({"used": row["uses"]} if how == "spent" else {"policy": True})
+    from ddflow.services.approvals import wake as W
+
+    (note,) = [n for n in W.owed(st, Config(), agent="lane-b") if n.outcome == "superseded"]
+    assert first.id in note.text and "--approval" not in note.text
+    assert "run the gated command again" in note.text
 
 
 def test_an_expired_ask_is_told_once_without_any_answer(proj):
