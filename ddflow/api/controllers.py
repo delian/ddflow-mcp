@@ -229,6 +229,11 @@ def _standing(cfg: Config, log: Any) -> tuple[dict[str, CT.Controller], str]:
     return known, CT.controller_id(b) if b else ""
 
 
+def standing(cfg: Config, log: Any) -> tuple[dict[str, CT.Controller], str]:
+    """(the registry, the caller's controller id or ""): what a scope decision asks of it."""
+    return _standing(cfg, log)
+
+
 def whose_agents(cfg: Config, log: Any, agents: Iterable[str]) -> dict[str, str]:
     """{agent: whose it is} for those the registry knows; one read of the log for them all."""
     wanted = set(agents)

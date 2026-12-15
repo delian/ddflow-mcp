@@ -53,7 +53,7 @@ class RecoverConfig:
     )
     owners: str = knob(
         "own",
-        doc="Whose dead lanes the automatic recovery pass may free: 'own' (default) only those this coding agent owned on this clone; 'any' any agent's. In both, the owner must be provably dead on this host and pid namespace and have its agent on record; other lapsed leases are only proposed. `recover --apply`, run by a person or agent, is not narrowed by it.",
+        doc="Whose lanes recovery may act on: 'own' (default) only those this coding agent owns on this clone; 'any' any agent's. The automatic pass also needs the owner provably dead on this host and pid namespace; other lapsed leases are only proposed. The explicit `recover --apply` (CLI and MCP) follows it too: a lane with no coding agent on record, another agent's or a user-run session's is skipped and named. `recover --apply --owners any` widens one call.",
         choices=("own", "any"),
         strictest=("own", "only this coding agent's own dead lanes are freed"),
     )

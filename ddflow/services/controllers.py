@@ -406,3 +406,13 @@ def hand_off(
             return None
         data = {"to": to, "reason": PV.clean(reason, cap=reason_chars)}
         return _step(cur, log.append(HANDED_OFF, cid, data), lanes_kept)
+
+
+def user_run(known: Mapping[str, Controller], lane: str, mine: str) -> Controller | None:
+    """The running user-run session (role ``user``) other than ``mine`` whose agent ``lane``
+    is, or None. What `whose` words as "a user-run session's agent": a person decides when it
+    lets go, so nobody else's recovery takes it."""
+    for c in _wrote_as(known, lane):
+        if c.id != mine and c.role == USER:
+            return c
+    return None

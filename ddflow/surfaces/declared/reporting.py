@@ -103,6 +103,7 @@ def _recover_call(repo, a, agent):
             all=bool(a.get("all")),
             plan=bool(a.get("plan")),
             agent=agent,
+            owners=a.get("owners", "") or "",
         ),
         "recover",
         a,
@@ -172,6 +173,12 @@ COMMANDS: tuple[Command, ...] = (
                 "plan",
                 type="boolean",
                 help="The triage, dry run: per item the class (SAFE_AUTO/PROPOSE/OPERATOR), the evidence, the exact command and the recovery attempt count. --json emits it as rows.",
+                cli_help="",
+            ),
+            Param(
+                "owners",
+                help="With --apply: whose lanes it acts on, own (only the lanes this coding agent owns on this clone; the default, from [recover].owners) or any (also other agents' lanes). A lane with no coding agent on record, another agent's, or a user-run session's is skipped and named, never taken.",
+                default="",
                 cli_help="",
             ),
             Param(

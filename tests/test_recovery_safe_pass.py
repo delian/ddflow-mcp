@@ -124,7 +124,7 @@ def test_plain_sweep_never_expires_the_current_claim(repo, monkeypatch, change):
         return old_expire(*args, **kwargs)
 
     monkeypatch.setattr(L, "expire", change_scan_then_expire)
-    result = REPORTING.recover(repo, apply=True, agent="recovery-test")
+    result = REPORTING.recover(repo, apply=True, agent="recovery-test", owners="any")
 
     holder = "old-owner" if change == "renewed" else "new-owner"
     assert result.exit == 0, result.reason
@@ -177,7 +177,7 @@ def test_empty_lease_worktree_uses_the_item_tree_snapshot(repo, monkeypatch, rou
         rows = SR.apply(repo, log, "recovery-test", [action])
         assert rows[0]["applied"] is True, rows
     else:
-        result = REPORTING.recover(repo, apply=True, agent="recovery-test")
+        result = REPORTING.recover(repo, apply=True, agent="recovery-test", owners="any")
         assert result.exit == 0, result.reason
     current = fold(log.read_all()).items["T1"].lease
     assert current.expired_at
