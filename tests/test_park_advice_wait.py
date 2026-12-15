@@ -57,12 +57,25 @@ def test_the_default_render_of_both_templates_fits_the_limit(tmp_path):
 
     default = OC.instructions("a", "i", tmp_path)
     brief = (ROOT / "ddflow/templates/prompts/agent_brief.md").read_text()
-    for text in (default, brief.replace("{{ ask_wait_s | default(90) }}", "90")):
+    assert "{{ ask_wait_s }}" in brief  # the brief renders the configured value
+    for text in (default, brief.replace("{{ ask_wait_s }}", "90")):
         got = _timeouts(text)
         assert got and all(t <= ASK_WAIT_MAX_S for t in got), text[:80]
-    assert "ask_wait_s | default(90)" in brief  # the brief renders the configured value
     docs = _timeouts((ROOT / "docs/ddflow/question-relay.md").read_text())
     assert docs and all(t <= ASK_WAIT_MAX_S for t in docs), docs
+
+
+@pytest.mark.parametrize(
+    "template", ["prompts/agent_brief.md", "harness/opencode/instructions.md.j2"]
+)
+def test_the_wait_expression_is_plain_so_the_stdlib_fallback_renders_it(template):
+    """The stdlib renderer (no Jinja2) takes only a plain `{{ name }}`: a filter such as
+    `| default(90)` makes it raise, so every production render path supplies the value."""
+    import re
+
+    text = (ROOT / "ddflow/templates" / template).read_text()
+    assert re.search(r"{{\s*ask_wait_s\s*}}", text)
+    assert not re.search(r"{{\s*ask_wait_s\s*\|", text)
 
 
 def test_the_question_names_the_configured_wait_in_next_and_text(tmp_path):
