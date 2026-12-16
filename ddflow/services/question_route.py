@@ -36,31 +36,55 @@ def _label(opt: Any) -> str:
     return Q.flat(str(opt))
 
 
+def _desc(opt: Any) -> str:
+    return Q.flat(str(opt.get("description") or "")) if isinstance(opt, dict) else ""
+
+
+def _listed(opts: list[Any], *, describe: bool) -> str:
+    """The options as one line of text: ``label (description)``, or the bare labels."""
+    parts = [
+        f"{_label(o)} ({_desc(o)})" if describe and _desc(o) else _label(o)
+        for o in opts
+        if _label(o)
+    ]
+    return "; ".join(parts)
+
+
 def extract(args: Any) -> tuple[str, list[str], str] | None:
     """(text, options, recommended) of a question tool's arguments, or None when it asks nothing.
-    Several questions become one text; options are kept only for a single question."""
+    A single single-choice question keeps its options as the answer choices (their descriptions
+    join the text). Several questions, or a multi-select one, become a free-text question whose
+    text lists every question and its options: ddflow's choices are exactly one of 2 to 4."""
     if not isinstance(args, dict):
         return None
     qs = args.get("questions")
     if not isinstance(qs, list):
         qs = [args]
-    texts, options = [], []
+    found = []  # (text, raw options, multi)
     for q in qs:
         if not isinstance(q, dict):
             continue
         t = Q.flat(str(q.get("question") or q.get("prompt") or q.get("text") or ""))
         if t:
-            texts.append(t)
-            options = [_label(o) for o in q.get("options") or [] if _label(o)]
-    if not texts:
+            found.append((t, q.get("options") or [], bool(q.get("multiSelect"))))
+    if not found:
         return None
-    if len(texts) > 1:
-        options = []
-        text = " ".join(f"({i}) {t}" for i, t in enumerate(texts, 1))
-    else:
-        text = texts[0]
-    options, rec = Q.split_recommended(options)
-    return text, options, rec
+    if len(found) == 1 and not found[0][2]:
+        t, opts, _ = found[0]
+        described = any(_desc(o) for o in opts)  # bare labels are the choices themselves
+        text = t + (f" Options: {_listed(opts, describe=True)}." if described else "")
+        options, rec = Q.split_recommended([_label(o) for o in opts if _label(o)])
+        return text, options, rec
+    parts = []
+    for n, (t, opts, multi) in enumerate(found, 1):
+        more = (
+            f" Options{' (any number)' if multi else ''}: {_listed(opts, describe=True)}."
+            if opts
+            else ""
+        )
+        parts.append((f"({n}) " if len(found) > 1 else "") + t + more)
+    _, rec = Q.split_recommended([_label(o) for o in found[0][1] if _label(o)])
+    return " ".join(parts), [], rec if len(found) == 1 else ""
 
 
 def key_of(text: str, options: list[str], item: str = "") -> str:

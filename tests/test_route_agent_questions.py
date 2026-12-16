@@ -81,11 +81,18 @@ def test_each_intercepting_harness_declares_its_question_tool():
 
 
 def test_extract_reads_the_common_shapes():
-    assert QR.extract(CLAUDE["tool_input"]) == ("Which store?", ["sqlite", "postgres"], "sqlite")
+    text, options, rec = QR.extract(CLAUDE["tool_input"])
+    assert (options, rec) == (["sqlite", "postgres"], "sqlite")
+    assert (
+        text == "Which store? Options: sqlite (Recommended) (x); postgres (y)."
+    )  # descriptions kept
     assert QR.extract(KILO["args"]) == ("Which store?", ["sqlite", "postgres"], "")
     assert QR.extract({"question": "free?"}) == ("free?", [], "")
     two = QR.extract({"questions": [{"question": "a"}, {"question": "b", "options": ["x", "y"]}]})
-    assert two == ("(1) a (2) b", [], "")
+    assert two == ("(1) a (2) b Options: x; y.", [], "")
+    multi = {"questions": [{"question": "Which?", "multiSelect": True, "options": ["a", "b"]}]}
+    # multi-select cannot be a single choice: free text that lists every option
+    assert QR.extract(multi) == ("Which? Options (any number): a; b.", [], "")
     assert QR.extract({}) is None and QR.extract("x") is None
 
 
@@ -100,7 +107,7 @@ def test_the_lane_hook_files_the_question_and_refuses_the_call(repo, harness, mo
     rows = [r for r in _asks(repo).values() if r["type"] == Q.QUESTION]
     assert len(rows) == 1 and rows[0]["requested_by"] == "lane-a"
     assert rows[0]["id"] in err and f"ddflow wait --approval {rows[0]['id']}" in err
-    assert Q.record_of(rows[0])["text"] == "Which store?"
+    assert Q.record_of(rows[0])["text"].startswith("Which store?")
     # the same call again is the same question
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({**payload, "cwd": str(repo)})))
     assert LC.main(["--repo", str(repo), "--agent", "lane-a", f"--harness={harness}"]) == LC.REFUSE
