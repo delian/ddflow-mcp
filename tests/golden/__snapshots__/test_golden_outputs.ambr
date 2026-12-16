@@ -3020,11 +3020,15 @@
           project by editing this list; [] turns the guard off. Every refusal is
           recorded as a session note (source forbidden-command) that `ddflow report`
           lists.
-      hooks.allowed_commands = ['ddflow review --force --reason']   [default]
+      hooks.allowed_commands = ['ddflow review --force --reason', 'ddflow cleanup --force']   [default]
           Commands exempt from forbidden_commands, in the same word-sequence form: the
-          one `--force` ddflow itself documents, `ddflow review --force --reason
-          "..."` for an extra review round. A command matching an entry here is
-          allowed even when it also matches a forbidden one.
+          `--force` verbs ddflow itself declares and gates, `ddflow review --force
+          --reason "..."` for an extra review round and `ddflow cleanup --force` (it
+          saves a worktree's work, then removes it; an open item's tree still needs
+          the operator's approval). A command matching an entry here is allowed even
+          when it also matches a forbidden one. An entry that starts `ddflow <verb>`
+          matches only when <verb> is the subcommand that runs, never a word elsewhere
+          on the line.
       hooks.shell_tools = []   [default]
           Extra tool names, beside the built-in shell tools and the `[hooks]
           shell_tools` each harness descriptor declares, whose `command` the lane

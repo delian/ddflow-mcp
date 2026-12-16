@@ -785,17 +785,22 @@
 # ---
 # name: test_help[ddflow cleanup]
   '''
-  usage: ddflow cleanup [-h] [--apply] [--item ITEM]
+  usage: ddflow cleanup [-h] [--apply] [--item ITEM] [--force] [--approval APPROVAL]
   
   options:
-    -h, --help   show this help message and exit
-    --apply      perform the safe actions listed below (default: report only)
-    --item ITEM  With apply, dispose only this finished item's worktree and branch.
+    -h, --help           show this help message and exit
+    --apply              perform the safe actions listed below (default: report only)
+    --item ITEM          Only this item's worktree (or the name of a tree no item claims): alone,
+                         what removing it would lose.
+    --force              remove trees --apply leaves alone, after saving what they hold under
+                         .ddflow/local/salvage/
+    --approval APPROVAL  with --item --force on an OPEN item's tree: 'request' asks the operator in
+                         chat; then the approval id they answered
   
   Each ddflow worktree, branch and ci scratch tree is classified:
     merged        fully on the base (or only a landed item's merge/pin leftovers): safe to remove
     unmerged      commits nobody landed; for a DONE item --apply merges them, else you decide
-    dirty         uncommitted edits: they exist nowhere else, so a person looks
+    dirty         uncommitted edits: they exist nowhere else, so --apply leaves them
     unreadable    git could not measure it: never removed on a guess
     held          a live lease holds it: an agent is working there
     adopted       an agent harness's own tree: the harness removes it
@@ -806,10 +811,21 @@
   Without --apply nothing changes. --apply removes the merged trees and merged branches,
   lands the unmerged commits of items the queue calls done, and prunes dead scratch trees; it
   re-checks every lease under the log lock and never touches a dirty tree, a held or an
-  unreadable one. A dirty tree of a finished item with nothing else to keep: save what it holds
-  (git -C <tree> diff HEAD > keep.patch, plus the untracked files), then a person removes the
-  tree outside the agent's hooks. See docs/guide/parallelism.md, 'What `ddflow cleanup` reports
-  and does'.
+  unreadable one.
+  A tree --apply leaves alone (uncommitted or untracked files, unmerged commits, submodules, a
+  lock, a broken link to the repository, an unfinished merge or rebase) is listed with exactly
+  what its removal would lose and the call that removes it:
+    ddflow cleanup --item <id>            that one tree: what would be lost; changes nothing
+    ddflow cleanup --item <id> --force    save it, then remove the tree
+    ddflow cleanup --force                the same for every tree an agent may force
+  Before removal ddflow saves what exists nowhere else under .ddflow/local/salvage/<tree>-<time>/
+  (uncommitted.patch, files/, commits.bundle and a ref, MANIFEST.json) and prints the path. A
+  branch with unmerged commits is kept. An agent forces by itself when the item is done,
+  abandoned or removed; a tree of an OPEN item (or of no item) that holds work needs the
+  operator: --force --approval request files the question, they answer in chat, then
+  --force --approval <id>. A tree a live lease holds, one a live process works in, an adopted
+  one and one with another worktree nested inside stay, whatever is passed.
+  See docs/guide/parallelism.md, 'What `ddflow cleanup` reports and does'.
   
   '''
 # ---
@@ -5037,7 +5053,8 @@
       recover             find crashed agents' work; --all --plan triages it (exit 2 = nothing)
       progress            work actually done, aggregated from the log
       loops               circular references and runtime loops (exit 2 = none)
-      cleanup             classify ddflow worktrees/branches; --apply lands the safe ones
+      cleanup             classify ddflow worktrees/branches; --apply lands the safe ones, --force
+                          the rest
       doctor              integrity + health check
       rebuild             re-derive the index from the log
       render              regenerate the human-readable views
