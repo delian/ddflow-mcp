@@ -95,7 +95,8 @@ def extract(args: Any) -> tuple[str, list[str], str] | None:
     found = _asked(args)
     if not found:
         return None
-    if len(found) == 1 and not found[0][2]:
+    n = len(_labels(found[0][1]))
+    if len(found) == 1 and not found[0][2] and (n == 0 or Q.MIN_OPTIONS <= n <= Q.MAX_OPTIONS):
         return _single(found[0])
     return _as_free_text(found)
 
@@ -125,7 +126,7 @@ def route(repo: Path, agent: str, tool: str, args: Any, cfg: Config) -> str:
         item = own_item(view_state(log), cfg, agent)
     try:
         filed = Q.file(
-            log, cfg, agent=agent, text=text, options=options if len(options) >= Q.MIN_OPTIONS else [],
+            log, cfg, agent=agent, text=text, options=options,
             recommend=rec, item=item, key=key_of(text, options, item), now=CLOCK.wall(),
         )  # fmt: skip
     except Q.AskRefused as exc:
