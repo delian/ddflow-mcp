@@ -146,29 +146,42 @@ def _row_problems(row: dict[str, Any], members: tuple[str, ...]) -> list[str]:
     return out
 
 
+def _family_problems(transport: str, members: tuple[str, ...], mine: list[dict]) -> list[str]:
+    out = [p for r in mine for p in _row_problems(r, members)]
+    keys = [(str(r.get("kind")), str(r.get("field"))) for r in mine]
+    out += [
+        f"{transport}: {f} has more than one {k} row"
+        for k, f in sorted(set(keys))
+        if keys.count((k, f)) > 1
+    ]
+    desc = {str(r.get("field")): r for r in mine if r.get("kind") == DESCRIPTOR}
+    found = differences(members)
+    out += [
+        f"{transport}: unlisted difference {f}: {found[f]}" for f in sorted(set(found) - set(desc))
+    ]
+    out += [
+        f"{transport}: listed difference {f} is gone: remove its row"
+        for f in sorted(set(desc) - set(found))
+    ]
+    out += [
+        f"{transport}: {f} is listed as {desc[f].get('values')}, the descriptors say {found[f]}"
+        for f in sorted(set(desc) & set(found))
+        if dict(desc[f].get("values", {})) != found[f]
+    ]
+    return out
+
+
 def problems(family: str | None = None) -> list[str]:
     """What is wrong between the shipped descriptors and the data file, [] when they agree: a
-    difference the file does not list, a listed one that is gone, one listed with another value,
-    and a row that lacks what its verdict needs."""
+    difference the file does not list, a listed one that is gone, one listed with another value
+    or twice, and a row that lacks what its verdict needs."""
     out: list[str] = []
     listed = rows()
-    for transport, members in families().items():
-        if family not in (None, transport):
-            continue
-        mine = [r for r in listed if r.get("family") == transport]
-        for r in mine:
-            out.extend(_row_problems(r, members))
-        desc = {str(r.get("field")): r for r in mine if r.get("kind") == DESCRIPTOR}
-        found = differences(members)
-        for field in sorted(set(found) - set(desc)):
-            out.append(f"{transport}: unlisted difference {field}: {found[field]}")
-        for field in sorted(set(desc) - set(found)):
-            out.append(f"{transport}: listed difference {field} is gone: remove its row")
-        for field in sorted(set(desc) & set(found)):
-            if dict(desc[field].get("values", {})) != found[field]:
-                out.append(f"{transport}: {field} is listed as {desc[field].get('values')}, "
-                           f"the descriptors say {found[field]}")  # fmt: skip
-    known = set(families())
+    known = families()
+    for transport, members in known.items():
+        if family in (None, transport):
+            mine = [r for r in listed if r.get("family") == transport]
+            out.extend(_family_problems(transport, members, mine))
     out.extend(
         f"{r.get('field')}: family {r.get('family')!r} is no lane-extension family"
         for r in listed

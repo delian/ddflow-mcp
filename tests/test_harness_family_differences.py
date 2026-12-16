@@ -68,6 +68,24 @@ def test_a_listed_difference_that_disappeared_is_named(monkeypatch):
     assert len(gone) == len([r for r in _rows(F.DESCRIPTOR).values() if r["family"] == transport])
 
 
+def test_a_field_listed_twice_is_named_even_when_the_last_row_is_right(monkeypatch):
+    listed = F.rows()
+    for kind in (F.DESCRIPTOR, F.BEHAVIOUR):
+        good = next(r for r in listed if r["kind"] == kind)
+        stale = dict(good, values=dict.fromkeys(good["values"], "an older value"))
+        monkeypatch.setattr(
+            F, "rows", lambda stale=stale: [stale, *listed]
+        )  # the right row is last
+        assert f"{good['family']}: {good['field']} has more than one {kind} row" in F.problems()
+
+
+def test_the_same_name_as_a_descriptor_row_and_a_behaviour_row_is_two_rows(monkeypatch):
+    listed = F.rows()
+    first = next(r for r in listed if r["kind"] == F.DESCRIPTOR)
+    monkeypatch.setattr(F, "rows", lambda: [*listed, dict(first, kind=F.BEHAVIOUR)])
+    assert not [p for p in F.problems() if "more than one" in p]
+
+
 def test_values_that_differ_only_by_the_members_own_name_are_one_convention():
     assert F._agree({"kilo": ".kilo/skills", "opencode": ".opencode/skills"})
     assert F._agree({"kilo": '["KILO_DB"]', "opencode": '["OPENCODE_DB"]'})
