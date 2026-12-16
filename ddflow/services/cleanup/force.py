@@ -77,7 +77,9 @@ def command(label: str, *, approval: bool = False) -> str:
 
 
 def _base(root: Path, cfg: Config, item: Any) -> str:
-    return (item.base if item is not None else "") or cfg.worktree.base_ref or W.default_branch(root)
+    return (
+        (item.base if item is not None else "") or cfg.worktree.base_ref or W.default_branch(root)
+    )
 
 
 def target_of(repo: Path, cfg: Config, state: Any, label: str) -> Target | None:
@@ -201,7 +203,8 @@ def _note(log: EventLog, cfg: Config, loss: LS.Loss, saved: SV.Saved, proof: dic
             cfg,
         )
         log.append("session.note", sid, {"text": text, "item": loss.item, "source": SOURCE})
-    except Exception:  # noqa: BLE001 -- a note that could not be written undoes nothing
+    except (OSError, ValueError, KeyError, RuntimeError):
+        # a note that could not be written undoes nothing: the tree is gone and recorded
         return
 
 
@@ -228,7 +231,9 @@ def force(
     state = localize(state, log, time.time())
     loss = measure(repo, cfg, state, target, callers=callers)
     if loss.blockers:
-        return Forced(REFUSED, f"cannot remove {loss.path}: " + "; ".join(loss.blockers), _row(loss))
+        return Forced(
+            REFUSED, f"cannot remove {loss.path}: " + "; ".join(loss.blockers), _row(loss)
+        )
     proof, why, pending = authorise(log, cfg, loss, approval=approval, agent=agent)
     if proof is None:
         return Forced(REFUSED, why, _row(loss))
@@ -246,6 +251,22 @@ def force(
             f"nothing was removed: {loss.path} changed while it was being saved{kept}; run again",
             _row(again, saved),
         )
+    return _remove(repo, cfg, log, target, loss, saved, proof, pending)
+
+
+def _remove(
+    repo: Path,
+    cfg: Config,
+    log: EventLog,
+    target: Target,
+    loss: LS.Loss,
+    saved: SV.Saved,
+    proof: dict[str, Any],
+    pending: str,
+) -> Forced:
+    """Step 5: the guarded removal of a tree already authorised and saved."""
+    root = W.repo_root(repo)
+    assert target.tree is not None
     relock = loss.locked is not None and W.git(root, "worktree", "unlock", loss.path).ok
     wt = W.Worktree(
         item=loss.item or loss.name, path=target.tree, branch=target.branch, base=loss.base

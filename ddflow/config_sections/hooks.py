@@ -33,7 +33,7 @@ class HooksConfig:
     )
     allowed_commands: list[str] = knob(
         factory=lambda: ["ddflow review --force --reason", "ddflow cleanup --force"],
-        doc='Commands exempt from forbidden_commands, in the same word-sequence form: the `--force` verbs ddflow itself declares and gates, `ddflow review --force --reason "..."` for an extra review round and `ddflow cleanup --force` (it saves a worktree\'s work, then removes it; an open item\'s tree still needs the operator\'s approval). A command matching an entry here is allowed even when it also matches a forbidden one. An entry that starts `ddflow <verb>` matches only when <verb> is the subcommand that runs, never a word elsewhere on the line.',
+        doc="Commands exempt from forbidden_commands, in the same word-sequence form: the `--force` verbs ddflow itself declares and gates, `ddflow review --force --reason \"...\"` for an extra review round and `ddflow cleanup --force` (it saves a worktree's work, then removes it; an open item's tree still needs the operator's approval). A command matching an entry here is allowed even when it also matches a forbidden one. An entry that starts `ddflow <verb>` matches only when <verb> is the subcommand that runs, never a word elsewhere on the line.",
     )
     shell_tools: list[str] = knob(
         factory=list,

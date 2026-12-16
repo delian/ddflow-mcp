@@ -64,7 +64,9 @@ def _git(tree: Path, *args: str) -> None:
         raise SalvageError(f"git {' '.join(args[:2])} in {tree} failed: {(r.err or r.out).strip()}")
 
 
-def _save_work(tree: Path, dest: Path, names: list[str], tracked: bool, skip: set[str]) -> list[str]:
+def _save_work(
+    tree: Path, dest: Path, names: list[str], tracked: bool, skip: set[str]
+) -> list[str]:
     """The patch and the file copies of one repository (the tree, or a submodule in it)."""
     parts: list[str] = []
     if tracked:
@@ -113,7 +115,9 @@ def _restore_notes(loss: Loss, saved: Saved) -> list[str]:
     if "files/" in saved.parts:
         notes.append("files/ holds each changed or untracked file as it was: copy them back")
     if saved.ref:
-        notes.append(f"the commits stay reachable at {saved.ref}; commits.bundle is the same, as a file")
+        notes.append(
+            f"the commits stay reachable at {saved.ref}; commits.bundle is the same, as a file"
+        )
     if "tree/" in saved.parts:
         notes.append("tree/ is the whole directory beyond caches, as it was")
     return notes

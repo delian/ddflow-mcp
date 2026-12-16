@@ -102,7 +102,9 @@ def item(
     data: dict[str, Any] = {"item": label, "performed": [], "trees": [], "forced": force}
     target = CF.target_of(repo, cfg, state, label)
     if target is None:
-        return O.refused(KIND, f"Unknown item {label}: no item and no ddflow worktree has that name.", **data)
+        return O.refused(
+            KIND, f"Unknown item {label}: no item and no ddflow worktree has that name.", **data
+        )
     if target.tree is None or not target.tree.exists():
         return O.nothing(KIND, f"No worktree of {label} remains: nothing to remove.", **data)
     callers = _callers(called_from)

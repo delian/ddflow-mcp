@@ -462,7 +462,7 @@ def allowed(entry: str, words: list[str]) -> bool:
     if not matches(entry, words, ordered=False):
         return False
     want = entry.split()
-    if len(want) < 2 or want[0] != "ddflow" or want[1].startswith("-"):
+    if want[0] != "ddflow" or not want[1:] or want[1].startswith("-"):
         return True
     head = _head(words)
     return any(

@@ -222,6 +222,19 @@ def _unlisted_claimed(
     return sorted(p for p in out if _key(p) != _key(str(root)))
 
 
+def _trees_with_owner(
+    root: Path, cfg: Config, by_branch: dict[str, Item], by_path: dict[str, Item]
+) -> list[tuple[str, str, Item | None]]:
+    """``(path, branch, item)`` of every tree the survey looks at: `our_trees`, then the
+    claimed ones it cannot show (branch "")."""
+    trees = list(our_trees(root, cfg))
+    trees += [(p, "") for p in _unlisted_claimed(root, cfg, by_path, {_key(p) for p, _ in trees})]
+    return [
+        (path, branch, (by_branch.get(branch) if branch else None) or by_path.get(_key(path)))
+        for path, branch in trees
+    ]
+
+
 def unclaimed_trees(repo: Path, cfg: Config, state: State) -> list[str]:
     """Paths of our worktrees that no item claims, by branch or by normalised path. The
     tree-side orphan detector, without the git measuring ``survey`` does."""
@@ -341,15 +354,12 @@ def survey(repo: Path, cfg: Config, state: State) -> Plan:
     by_branch, by_path = _claimed_by(root, state)
     seen_branches: set[str] = set()
 
-    trees = list(our_trees(root, cfg))
-    trees += [(p, "") for p in _unlisted_claimed(root, cfg, by_path, {_key(p) for p, _ in trees})]
-    for path, branch in trees:
+    for path, branch, item in _trees_with_owner(root, cfg, by_branch, by_path):
         t = TreeState(name=Path(path).name, path=path, branch=branch)
-        item = (by_branch.get(branch) if branch else None) or by_path.get(_key(path))
         if item:
             t.item, t.item_state = item.id, _state_of(item)
-        # a detached tree's branch still belongs to it: not a branch "with no worktree"
-        seen_branches.update(b for b in (branch, item.branch if item else "") if b)
+            seen_branches.add(item.branch)  # a detached tree's branch is still its own
+        seen_branches.add(branch)
         wt = W.Worktree(item=t.item or t.name, path=Path(path), branch=branch, base=base)
         unknown = _measure(t, wt)
 

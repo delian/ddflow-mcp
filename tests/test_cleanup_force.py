@@ -189,9 +189,7 @@ def _with_submodule(repo: Path, tmp: Path) -> None:
     _g(repo, "commit", "-qm", "add a submodule")
 
 
-def test_a_tree_with_an_initialised_submodule_needs_force_and_its_edits_are_saved(
-    proj, tmp_path
-):
+def test_a_tree_with_an_initialised_submodule_needs_force_and_its_edits_are_saved(proj, tmp_path):
     tree = _claimed(proj)
     _with_submodule(proj, tmp_path)
     _g(tree, "merge", "-q", "main")  # the tree gains the submodule, level with main
@@ -228,7 +226,9 @@ def test_a_broken_gitdir_link_is_repaired_measured_saved_and_removed(proj):
     _apply_keeps(proj, tree)  # cleanup: unreadable, never touched
     row = _row(_dry(proj, tree))
     assert row["readable"] is False and row["verdict"] == "force"
-    assert (tree / ".git").read_text() == "gitdir: /nonexistent/elsewhere\n", "a dry run repairs nothing"
+    assert (tree / ".git").read_text() == "gitdir: /nonexistent/elsewhere\n", (
+        "a dry run repairs nothing"
+    )
     out = _forced(proj)
     assert out.exit == 0 and not tree.exists(), out.reason
     assert "+only here" in (_saved(out) / "uncommitted.patch").read_text()
@@ -568,6 +568,7 @@ def test_cleanup_force_is_a_declared_gated_verb():
 
 def test_nothing_tells_a_person_to_act_outside_the_hooks(proj):
     code, out, err = run_cli(proj, "cleanup", "--help")
+    assert code == 0
     help_text = " ".join((out + err).split())
     guide = (Path(__file__).resolve().parents[1] / "docs" / "guide" / "parallelism.md").read_text()
     start = guide.index("**What `ddflow cleanup` reports and does.**")

@@ -138,7 +138,9 @@ class Loss:
                 f"git cannot read it ({self.unreadable_why[:120]}): {self.files} file(s); {how}"
             )
         if self.unmerged > 0:
-            out.append(f"{self.unmerged} unmerged commit(s) not on {self.base} (head {self.head[:12]})")
+            out.append(
+                f"{self.unmerged} unmerged commit(s) not on {self.base} (head {self.head[:12]})"
+            )
         elif self.unmerged < 0 and self.readable:
             out.append(f"commits that could not be counted against {self.base}")
         for label, names in (
@@ -269,8 +271,9 @@ def _submodules(tree: Path) -> list[str]:
     listed = W.git(tree, "submodule", "status")
     out = []
     for line in listed.out.splitlines() if listed.ok else ():
-        if line[:1] != "-" and len(line.split()) >= 2:  # `-` marks one never initialised
-            out.append(line[1:].split()[1])
+        words = line[1:].split()  # "<mark><sha> <path> [(describe)]"
+        if line[:1] != "-" and words[1:]:  # `-` marks one never initialised
+            out.append(words[1])
     return sorted(out)
 
 
