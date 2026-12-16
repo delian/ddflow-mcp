@@ -265,13 +265,30 @@ def _in_progress(tree: Path) -> str:
     return ""
 
 
+def _repositories_inside(tree: Path) -> list[str]:
+    """Every directory below ``tree`` that holds a repository of its own, read from the files
+    alone: what is left to ask when git cannot list the submodules."""
+    out = []
+    for folder, dirs, names in fsio.walk(tree):
+        here = Path(folder)
+        if here != tree and (".git" in dirs or ".git" in names):
+            out.append(here.relative_to(tree).as_posix())
+            dirs[:] = []  # its inside is its own to measure
+            continue
+        dirs[:] = sorted(d for d in dirs if d != ".git" and d not in W.CACHES)
+    return sorted(out)
+
+
 def _submodules(tree: Path) -> list[str]:
-    """The initialised submodules: the ones whose own repository a removal deletes."""
+    """The initialised submodules: the ones whose own repository a removal deletes. A git
+    that cannot list them never means there are none: the directories answer instead."""
     if not (tree / ".gitmodules").exists():
         return []
     listed = W.git(tree, "submodule", "status")
+    if not listed.ok:
+        return _repositories_inside(tree)
     out = []
-    for line in listed.out.splitlines() if listed.ok else ():
+    for line in listed.out.splitlines():
         words = line[1:].split()  # "<mark><sha> <path> [(describe)]"
         if line[:1] != "-" and words[1:]:  # `-` marks one never initialised
             out.append(words[1])

@@ -205,6 +205,54 @@ def test_a_tree_with_an_initialised_submodule_needs_force_and_its_edits_are_save
     assert "+edited in the submodule" in patch
 
 
+def _tree_with_submodule(proj, tmp_path) -> Path:
+    tree = _claimed(proj)
+    _with_submodule(proj, tmp_path)
+    _g(tree, "merge", "-q", "main")
+    _g(tree, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q")
+    return tree
+
+
+def test_an_ignored_file_and_a_local_commit_inside_a_submodule_are_saved(proj, tmp_path):
+    tree = _tree_with_submodule(proj, tmp_path)
+    sm = tree / "sm"
+    _g(sm, "config", "user.email", "t@example.com")
+    _g(sm, "config", "user.name", "T")
+    (sm / ".gitignore").write_text("*.env\n")
+    _g(sm, "add", "-A")
+    _g(sm, "commit", "-qm", "only in this submodule")
+    (sm / "secret.env").write_text("KEY=2\n")
+    _finish(proj)
+    out = _forced(proj)
+    assert out.exit == 0 and not tree.exists(), out.reason
+    kept = _saved(out) / "submodules" / "sm"
+    assert (kept / "files" / "secret.env").read_text() == "KEY=2\n"
+    assert (kept / "commits.bundle").exists()
+
+
+def test_an_open_items_submodule_work_needs_the_approval(proj, tmp_path):
+    tree = _tree_with_submodule(proj, tmp_path)
+    (tree / "sm" / "s.txt").write_text("s\nhalf done\n")
+    _finish(proj, how="open")
+    assert _row(_dry(proj, tree))["verdict"] == "approval"
+    assert _forced(proj).exit == REFUSED and tree.exists()
+
+
+def test_submodules_are_still_found_when_git_cannot_list_them(proj, tmp_path, monkeypatch):
+    from ddflow.services.cleanup import loss as LS
+
+    tree = _tree_with_submodule(proj, tmp_path)
+    real = LS.W.git
+
+    def git(cwd, *args, **kw):
+        if args[:1] == ("submodule",):
+            return real(cwd, "submodule", "no-such-verb")  # git's own failure
+        return real(cwd, *args, **kw)
+
+    monkeypatch.setattr(LS.W, "git", git)
+    assert LS._submodules(tree) == ["sm"]
+
+
 def test_a_locked_worktree_is_named_as_locked_and_force_takes_the_lock_off(proj):
     tree = _claimed(proj)
     _g(proj, "worktree", "lock", "--reason", "on a usb stick", str(tree))
