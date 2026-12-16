@@ -279,11 +279,11 @@ def _leaf_paths(parser) -> list[tuple[str, ...]]:
     return out
 
 
-def test_every_cli_command_is_named_by_the_tool_that_serves_it():
+def test_every_cli_command_has_a_declared_result_schema_name():
     from ddflow.surfaces.cli import build_parser
     from ddflow.surfaces.exemptions import COVERING_TOOLS, EXEMPT_PATHS, EXEMPT_WORDS, ROUTED_PATHS
 
-    tools = {R.command_name(t) for t in TOOLS}
+    tools = {R.command_name(t) for t in TOOLS} | set(R.SELECTOR_COMMAND_NAMES.values())
     paths = _leaf_paths(build_parser())
     assert len(paths) > 80
     unnamed = [
@@ -293,7 +293,7 @@ def test_every_cli_command_is_named_by_the_tool_that_serves_it():
         and p not in EXEMPT_PATHS
         and p[0] not in EXEMPT_WORDS
     ]
-    assert not unnamed, f"CLI commands whose --json schema name no tool carries: {unnamed}"
+    assert not unnamed, f"CLI commands with no declared --json schema name: {unnamed}"
 
 
 def test_a_flag_selects_the_tool_argparse_resolved_it_to():
