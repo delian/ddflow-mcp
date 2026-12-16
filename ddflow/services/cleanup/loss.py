@@ -107,6 +107,8 @@ class Loss:
         """OPERATOR Q71df8d9fc1: an agent forces by itself when the item is done or abandoned;
         a tree of an open item (or of no item) that holds work, or that someone locked, is the
         operator's to give up."""
+        if self.processes_unknown and self.needs_force:
+            return True  # nobody could look for a process working in it: never on a rule
         return not self.finished and (self.holds_work or self.locked is not None)
 
     @property
@@ -245,16 +247,32 @@ _GITLINK = "160000 "
 LOCAL_ONLY = ("HEAD", "--all", "--not", "--remotes")
 
 
+def _raise(exc: OSError) -> None:
+    raise exc
+
+
+def _listed(tree: Path, *, whole: bool = False) -> list[Path]:
+    """`work_files` for a measurement: a directory that cannot be listed is named as itself,
+    so the count and the digest still stand; the save that follows raises on it."""
+    try:
+        return work_files(tree, whole=whole)
+    except OSError:
+        return [tree]
+
+
 def work_files(tree: Path, *, whole: bool = False) -> list[Path]:
     """Every file of ``tree`` beyond caches and git's own link, for a tree git cannot read.
     A repository of its own below the tree is content: its `.git` directory comes too, since
     its commits live nowhere else. ``whole``: ``tree`` is such content itself, so its own
-    `.git` is kept as well."""
+    `.git` is kept as well. A link to a directory is a file here (never followed), and a
+    directory that cannot be listed raises its OSError: nothing is left out in silence."""
     out: list[Path] = []
-    for folder, dirs, names in fsio.walk(tree):
-        top = not whole and Path(folder) == tree
+    for folder, dirs, names in fsio.walk(tree, onerror=_raise):
+        here = Path(folder)
+        top = not whole and here == tree
         dirs[:] = sorted(d for d in dirs if not (top and d == ".git") and d not in W.CACHES)
-        out.extend(Path(folder) / n for n in sorted(names) if not (top and n == ".git"))
+        out.extend(here / d for d in dirs if (here / d).is_symlink())
+        out.extend(here / n for n in sorted(names) if not (top and n == ".git"))
     return out
 
 
@@ -264,9 +282,9 @@ def fingerprint(tree: Path, names: list[str] | None = None) -> list[str]:
     files: list[Path] = []
     for name in sorted(names) if names is not None else ():
         at = tree / name.rstrip("/")
-        files.extend(work_files(at, whole=True) if at.is_dir() and not at.is_symlink() else [at])
+        files.extend(_listed(at, whole=True) if at.is_dir() and not at.is_symlink() else [at])
     if names is None:
-        files = work_files(tree)
+        files = _listed(tree)
     out = []
     for f in files:
         try:
@@ -394,13 +412,26 @@ def _own(path: str, own: tuple[str, ...]) -> bool:
     return name == ".ddflow" or name.startswith(".ddflow/") or name in own
 
 
+def _unlisted(tree: Path) -> str:
+    """git's own warning that it could not open a directory of ``tree`` ("" when it could)."""
+    err = W.git(tree, "status", "--porcelain", "--ignored").err
+    return next((ln.strip() for ln in err.splitlines() if "could not open directory" in ln), "")
+
+
 def _measure(loss: Loss, tree: Path, own: tuple[str, ...] = ()) -> None:
     foreign = not_its_own(tree)
     work = W.tree_work(tree, loss.base) if not foreign else None
     if work is None or not work.readable:
         loss.readable, loss.unreadable_why = False, foreign or work.msg
         loss.unmerged = -1
-        loss.files = len(work_files(tree))
+        loss.files = len(_listed(tree))
+        loss.content = fingerprint(tree)
+        return
+    closed = _unlisted(tree)
+    if closed:  # git lists nothing below a directory it cannot open: its status is not whole
+        loss.readable, loss.unreadable_why = False, closed
+        loss.unmerged = work.ahead
+        loss.files = len(_listed(tree))
         loss.content = fingerprint(tree)
         return
     loss.unmerged = work.ahead

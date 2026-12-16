@@ -378,6 +378,47 @@ def test_a_host_with_no_process_table_says_so_instead_of_saying_no_process(proj)
     assert not seen.processes_unknown and not any("process table" in x for x in seen.lines())
 
 
+def test_an_agent_does_not_force_a_tree_no_process_table_could_clear(proj, monkeypatch):
+    from ddflow.adapters import procscan
+
+    tree = _claimed(proj)
+    (tree / "a.py").write_text("edited\n")
+    _finish(proj)  # finished: with a process table an agent forces this by itself
+    monkeypatch.setattr(procscan.SystemProcTable, "available", lambda self: False)
+    monkeypatch.setattr(procscan.SystemProcTable, "snapshot", lambda self: [])
+    assert _row(_dry(proj, tree))["verdict"] == "approval"
+    out = _forced(proj)
+    assert out.exit == REFUSED and tree.exists(), out.reason
+
+
+def test_a_link_to_a_directory_inside_an_untracked_folder_is_saved_as_a_link(proj, tmp_path):
+    tree = _claimed(proj)
+    (tree / "notes").mkdir()
+    (tree / "notes" / "n.txt").write_text("n\n")
+    (tree / "notes" / "link").symlink_to(tmp_path, target_is_directory=True)
+    _finish(proj)
+    out = _forced(proj)
+    assert out.exit == 0 and not tree.exists(), out.reason
+    kept = _saved(out) / "files" / "notes" / "link"
+    assert kept.is_symlink() and kept.readlink() == tmp_path
+
+
+def test_a_folder_that_cannot_be_listed_keeps_the_tree(proj):
+    tree = _claimed(proj)
+    closed = tree / "notes" / "closed"
+    closed.mkdir(parents=True)
+    (closed / "n.txt").write_text("n\n")
+    _finish(proj)
+    closed.chmod(0)
+    try:
+        if os.access(closed, os.R_OK):
+            pytest.skip("this user reads a mode-0 directory")
+        out = _forced(proj)
+        assert out.exit == 1 and tree.exists(), out.reason
+    finally:
+        closed.chmod(0o755)
+
+
 # -- who may force --------------------------------------------------------------------------
 
 
