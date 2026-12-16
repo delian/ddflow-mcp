@@ -106,10 +106,10 @@ def key_of(text: str, options: list[str], item: str = "") -> str:
     return "tool-" + digest_of(blob)[:16]
 
 
-def own_item(log: EventLog, cfg: Config, agent: str) -> str:
-    """The one item ``agent`` holds a live lease on, or "" (what `approvals question` defaults to)."""
-    with log_view():
-        live = view_state(log).active_leases(CLOCK.wall(), cfg.lease.grace_s)
+def own_item(st: Any, cfg: Config, agent: str) -> str:
+    """The one item ``agent`` holds a live lease on in state ``st``, or "": what a question
+    defaults its item to (`approvals question` and the routed tool call share it)."""
+    live = st.active_leases(CLOCK.wall(), cfg.lease.grace_s)
     mine = [i for i, lz in live.items() if lz.holder == agent]
     return mine[0] if len(mine) == 1 else ""
 
@@ -121,7 +121,8 @@ def route(repo: Path, agent: str, tool: str, args: Any, cfg: Config) -> str:
         return f"ddflow: the {tool} call asked nothing; ask the operator with `ddflow approvals question`."
     text, options, rec = got
     log = EventLog(repo, agent, log_cfg=cfg.log)
-    item = own_item(log, cfg, agent)
+    with log_view():
+        item = own_item(view_state(log), cfg, agent)
     try:
         filed = Q.file(
             log, cfg, agent=agent, text=text, options=options if len(options) >= Q.MIN_OPTIONS else [],

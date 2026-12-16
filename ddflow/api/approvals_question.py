@@ -11,6 +11,7 @@ from typing import Any
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
 from ..services import attention_asks as AT
+from ..services import question_route as QR
 from ..services.approvals import question as Q
 from ..services.lanes import registry as REG
 from ._base import _load
@@ -21,9 +22,7 @@ KIND = "approvals.question"
 
 def _own_item(st, cfg, agent: str) -> str:
     """The one item ``agent`` holds a live lease on, or ""."""
-    live = st.active_leases(CLOCK.wall(), cfg.lease.grace_s)
-    mine = [i for i, lz in live.items() if lz.holder == agent]
-    return mine[0] if len(mine) == 1 else ""
+    return QR.own_item(st, cfg, agent)
 
 
 def read_command(ask_id: str, wait_s: int = 0) -> str:
