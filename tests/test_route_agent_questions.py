@@ -261,3 +261,10 @@ def test_the_log_filters_questions_by_their_verb(repo):
     assert code == 0 and "question" in log and "lane-a" in log, log + err
     code, log, err = run_cli(repo, "approvals", "log", "--verb", "complete")
     assert "lane-a" not in log
+
+
+def test_a_recommended_label_keeps_both_choices_of_a_two_option_call():
+    got = QR.extract(
+        {"questions": [{"question": "Ship?", "options": ["hold", "ship (recommended)"]}]}
+    )
+    assert got == ("Ship?", ["hold", "ship"], "ship")
