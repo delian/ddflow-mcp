@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -64,6 +65,7 @@ def dispose_tree(
     forced_by: str = "",
     landed_tip: str = "",
     only_finished: bool = False,
+    mover: Callable[[], str] | None = None,
 ) -> Disposal:
     """THE removal of a worktree (B-uni-tree-lifecycle): merge, the PR flow, cleanup and
     onboarding all end here, so every one is guarded, serialised with the claims and logged.
@@ -80,6 +82,9 @@ def dispose_tree(
       commits up to that commit): not forced, so git refuses a file written after the caller's check itself.
     * ``only_finished``: ``item`` is removed here because it is finished with, so it is re-read
       under the same lock and refused unless still finished and unleased.
+    * ``mover`` (`cleanup --force`): the tree is not deleted but MOVED by this call, which
+      answers "" or why it could not; the tree must be gone from its path afterwards, or
+      nothing is recorded. It runs where the deletion would, under the same guard.
     * **Logged**: a removal that worked appends `worktree.removed` for every item still bound to
       this path, read afresh after the removal (B5e83fb22cb): an item rebound to another tree
       meanwhile, ``item`` included, keeps its newer binding.
@@ -107,7 +112,11 @@ def dispose_tree(
         had_branch = bool(wt.branch) and W.branch_exists(root, wt.branch)
         # A tree already gone (an earlier call removed it but could not record it: the log
         # stayed locked) is only recorded, so a retry repairs the fold instead of failing in git.
-        if wt.path.exists():
+        if wt.path.exists() and mover is not None:
+            why = mover()
+            if why or wt.path.exists():
+                return Disposal("failed", why or f"{wt.path} is still there: nothing recorded")
+        elif wt.path.exists():
             r = W.remove(repo, cfg, wt, force=bool(forced_by), landed_tip=landed_tip)
             if not r.ok:
                 return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")

@@ -44,4 +44,4 @@ def test_the_guide_has_the_cleanup_table_and_the_forced_route():
     for kind in CLASSES:
         assert f"`{kind}`" in text, kind
     assert "ddflow cleanup --item P1.T4 --force" in text
-    assert "`uncommitted.patch`" in text and "`commits.bundle`" in text
+    assert "`tree/`" in text and "`gitdir/`" in text and "salvage_keep_days" in text

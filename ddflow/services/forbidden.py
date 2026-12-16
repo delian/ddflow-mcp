@@ -129,11 +129,11 @@ _FLAG_INSTEAD = (
     "timeout or python -m launcher is fine), and `ddflow cleanup [--item <id>] --force` to "
     "remove a worktree after its work is saved"
 )
-#: A forced `git worktree remove` loses what the tree holds; ddflow's own verb saves it first.
+#: A forced `git worktree remove` loses what the tree holds; ddflow's own verb moves it.
 _WORKTREE_INSTEAD = (
-    "to remove a worktree that holds work, `ddflow cleanup --item <id>` says what would be "
-    "lost and `ddflow cleanup --item <id> --force` saves it under .ddflow/local/salvage/ and "
-    "removes the tree (MCP: ddflow_task action=cleanup item=<id> force=true)"
+    "to remove a worktree that holds work, `ddflow cleanup --item <id>` says what it holds "
+    "and `ddflow cleanup --item <id> --force` moves the whole tree into .ddflow/local/salvage/ "
+    "(MCP: ddflow_task action=cleanup item=<id> force=true)"
 )
 #: ddflow's global options that take a value: the word after one is not the subcommand.
 _DDFLOW_VALUED = frozenset({"--repo", "--agent", "--reason"})

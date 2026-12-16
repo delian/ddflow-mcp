@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1196 knobs across 107 sections, every one documented in place and listed, with its default
+1198 knobs across 107 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -184,8 +184,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=1f84b790f552 -->
-<details><summary>All 1196 knobs across 107 sections</summary>
+<!-- ddflow:begin README/knobs sha=1fbcbad05181 -->
+<details><summary>All 1198 knobs across 107 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1373,6 +1373,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `worktree.dispose_finished` | `true` |  |
 | `worktree.sweep_min_age_s` | `3600` |  |
 | `worktree.removal_wait_s` | `600.0` |  |
+| `worktree.salvage_dir` | `".ddflow/local/salvage"` |  |
+| `worktree.salvage_keep_days` | `30` |  |
 | `worktree.sweep_interval_s` | `900` |  |
 | `worktree.stash_retries` | `4` |  |
 | `worktree.stash_retry_pause_s` | `0.25` |  |

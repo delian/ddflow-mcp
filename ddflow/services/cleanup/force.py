@@ -1,5 +1,6 @@
-"""`cleanup --force`: remove a worktree `--apply` leaves alone, after saving what it holds
-(CLN-force-any-worktree).
+"""`cleanup --force`: take away a worktree `--apply` leaves alone, by moving it whole into the
+salvage folder (CLN-force-any-worktree; OPERATOR Q8640ad2bcd: one rename, so nothing is
+deleted without being saved).
 
 The order is fixed, and each step can stop the removal:
 
@@ -7,13 +8,15 @@ The order is fixed, and each step can stop the removal:
    works in, one the caller stands in and one with a worktree nested inside are refused,
    whoever asks and whatever is passed;
 2. **authorise** (OPERATOR Q71df8d9fc1): an agent forces by itself when the item is done,
-   abandoned or removed; a tree of an open item (or of none) that holds work is the gated verb
-   `cleanup.force`, an operator approval bound to the tree as it was measured. A person's own
-   `--force` needs none;
-3. **save** (`salvage.save`): the diff, the files and the commits, under `.ddflow/local/`;
-4. **re-measure**: a tree that changed while it was being saved is kept;
-5. **remove** through `dispose_tree`, the one guarded removal: the leases are read again
-   under the log's lock, and `worktree.removed` is recorded.
+   abandoned or removed; every other tree is the gated verb `cleanup.force`, an operator
+   approval bound to the tree as it was shown. A person's own `--force` needs none;
+3. **move** through `dispose_tree`, the one guarded removal: under the log's lock the leases
+   are read again (and, for a finished item, that it is still finished); then `salvage.move`
+   renames the tree and git's directory for it into the salvage folder, and only when the
+   tree is gone from its path is `worktree.removed` recorded.
+
+There is no step that lists what to save: the directory goes as it is. A call that finds the
+tree already gone but still recorded (the record timed out last time) only records it.
 """
 
 from __future__ import annotations
@@ -25,7 +28,6 @@ from typing import Any
 
 from ...config import Config
 from ...core import clock as CK
-from ...infra import fsio
 from ...infra import worktree as W
 from ...infra.container import default_worktree_root
 from ...infra.log import EventLog
@@ -151,11 +153,12 @@ def canon_of(log: Any, loss: LS.Loss) -> Canon:
 
 def refusal(loss: LS.Loss, *, by_agent: bool) -> str:
     """The refusal of a tree only the operator gives up, with the next call."""
-    whose = (
-        f"item {loss.item} is {loss.item_state or 'open'}, not done or abandoned"
-        if loss.item
-        else "no item claims it, so nothing says its work is finished with"
-    )
+    if loss.finished:  # only a host with no process table brings a finished item here
+        whose = "this host shows no process table, so nobody could look for a process in it"
+    elif loss.item:
+        whose = f"item {loss.item} is {loss.item_state or 'open'}, not done or abandoned"
+    else:
+        whose = "no item claims it, so nothing says its work is finished with"
     label = loss.item or loss.name
     nxt = (
         f"{command(label, approval=True)} (the operator answers in chat), then the same with "
@@ -164,7 +167,8 @@ def refusal(loss: LS.Loss, *, by_agent: bool) -> str:
         else command(label)
     )
     return (
-        f"cannot remove {loss.path}: {whose}, and it would lose: {'; '.join(loss.lines())}. "
+        f"cannot remove {loss.path}: {whose}. It holds: "
+        f"{'; '.join(loss.lines()) or 'nothing git shows'}. "
         f"That is the operator's to give up: {nxt}."
     )
 
@@ -191,15 +195,6 @@ def authorise(
     return (d.stamp, "", "") if d.ok else (None, d.message, "")
 
 
-def _repair(loss: LS.Loss) -> bool:
-    """Point a broken `.git` file back at the registration git still keeps for this tree."""
-    try:
-        fsio.atomic_write(Path(loss.path) / ".git", f"gitdir: {loss.repair}\n")
-    except OSError:
-        return False
-    return True
-
-
 def _note(log: EventLog, cfg: Config, loss: LS.Loss, saved: SV.Saved, proof: dict) -> None:
     """The forced removal as a session note, so `ddflow report` lists it. Best effort."""
     try:
@@ -208,7 +203,7 @@ def _note(log: EventLog, cfg: Config, loss: LS.Loss, saved: SV.Saved, proof: dic
             f"cleanup --force removed worktree {loss.path} "
             f"(item {loss.item or 'none'}, {loss.item_state or 'unclaimed'}; allowed by "
             f"{proof.get('by') or proof.get('ask') or 'approval'}); "
-            f"saved: {saved.dir or 'nothing to save'}",
+            f"moved to: {saved.dir}",
             cfg,
         )
         log.append("session.note", sid, {"text": text, "item": loss.item, "source": SOURCE})
@@ -235,7 +230,7 @@ def force(
     agent: str = "",
     callers: tuple[Path | None, ...] = (),
 ) -> Forced:
-    """Remove ``target``'s tree in the module's five steps; see the module text."""
+    """Move ``target``'s tree into the salvage folder in the module's three steps."""
     root = W.repo_root(repo)
     state = localize(state, log, CK.now_utc().timestamp())
     loss = measure(repo, cfg, state, target, callers=callers)
@@ -246,75 +241,45 @@ def force(
     proof, why, pending = authorise(log, cfg, loss, approval=approval, agent=agent)
     if proof is None:
         return Forced(REFUSED, why, _row(loss))
-    # the approval is of the tree as the operator was shown it: a repair below changes what
-    # is measured, never which request the approval answered
-    asked = canon_of(log, loss)
-    if not loss.readable and loss.repair and _repair(loss):
-        loss = measure(repo, cfg, state, target, callers=callers)
-        if loss.blockers:  # readable now, and it shows what no one may remove
-            return Forced(
-                REFUSED, f"cannot remove {loss.path}: " + "; ".join(loss.blockers), _row(loss)
-            )
-    try:
-        saved = SV.save(root, loss)
-    except SV.SalvageError as exc:
-        return Forced(FAILED, f"nothing was removed: {exc}", _row(loss))
-    again = measure(repo, cfg, state, target, callers=callers)
-    if again.blockers or again.digest() != loss.digest():
-        kept = f" (what was saved so far is in {saved.dir})" if saved.dir else ""
-        return Forced(
-            FAILED,
-            f"nothing was removed: {loss.path} changed while it was being saved{kept}; run again",
-            _row(again, saved),
-        )
-    return _remove(repo, cfg, log, target, loss, saved, proof, (asked, pending))
-
-
-def _remove(
-    repo: Path,
-    cfg: Config,
-    log: EventLog,
-    target: Target,
-    loss: LS.Loss,
-    saved: SV.Saved,
-    proof: dict[str, Any],
-    approved: tuple[Canon, str],
-) -> Forced:
-    """Step 5: the guarded removal of a tree already authorised and saved."""
-    root = W.repo_root(repo)
     assert target.tree is not None
-    relock = loss.locked is not None and W.git(root, "worktree", "unlock", loss.path).ok
+    saved = SV.Saved()
+
+    def mover() -> str:
+        try:
+            got = SV.move(
+                root,
+                target.tree,
+                home=SV.home(root, cfg.worktree.salvage_dir),
+                admin=LS.registration(root, target.tree),
+                facts={**loss.row(), "from": loss.path, "base": loss.base},
+            )
+        except SV.SalvageError as exc:
+            return f"nothing was removed: {exc}"
+        saved.dir, saved.ref, saved.parts = got.dir, got.ref, got.parts
+        return ""
+
     wt = W.Worktree(
         item=loss.item or loss.name, path=target.tree, branch=target.branch, base=loss.base
     )
-    # late-bound: honours monkeypatch of the package attr, as `apply` does
     by_rule = proof.get("by") == "rule" and target.item is not None
+    # late-bound: honours monkeypatch of the package attr, as `apply` does
     disposed = sys.modules[__package__].dispose_tree(
         repo,
         cfg,
         log,
         wt,
-        forced_by=f"{VERB}: saved at {saved.dir or 'nothing to save'}",
+        mover=mover,
         # allowed because the item is finished with: re-read under the lock, so an item
-        # reopened while its tree was being saved keeps the tree
+        # reopened meanwhile keeps its tree
         **({"item": target.item, "only_finished": True} if by_rule else {}),
     )
-    if disposed.removed and target.tree.exists():
-        where = f" (what was saved is in {saved.dir})" if saved.dir else ""
-        return Forced(
-            FAILED,
-            f"{loss.path} is still there: some of it could not be deleted{where}",
-            _row(loss, saved),
-        )
     if not disposed.removed:
-        if relock:  # the lock was someone's statement: put it back on a tree that stays
-            W.git(root, "worktree", "lock", "--reason", loss.locked or "", loss.path)
         outcome = REFUSED if disposed.outcome == "refused" else FAILED
-        return Forced(outcome, f"kept {loss.path}: {disposed.why}", _row(loss, saved))
+        where = f" (the tree is in {saved.dir})" if saved.dir else ""
+        return Forced(outcome, f"kept {loss.path}: {disposed.why}{where}", _row(loss, saved))
     note = ""
-    asked, pending = approved
     if pending:
-        spent = CN.spend(log, asked, pending, cfg=cfg)
+        spent = CN.spend(log, canon_of(log, loss), pending, cfg=cfg)
         if not spent.ok:
             note = f" (the approval {pending} could not be recorded as used: {spent.message})"
     _note(log, cfg, loss, saved, proof)
@@ -323,5 +288,26 @@ def _remove(
         if disposed.branch_left
         else ""
     )
-    where = f"saved {saved.dir}" if saved.dir else "nothing to save"
-    return Forced(REMOVED, f"removed worktree {loss.name} ({where}){left}{note}", _row(loss, saved))
+    return Forced(
+        REMOVED,
+        f"removed worktree {loss.name} (moved to {saved.dir}){left}{note}",
+        _row(loss, saved),
+    )
+
+
+def settle(repo: Path, cfg: Config, log: EventLog, target: Target) -> Forced:
+    """A tree that is gone from its path while its item still records it (an earlier removal
+    could not write its record): write the record now. Nothing is moved; the guard still
+    reads the leases under the lock."""
+    assert target.tree is not None and target.item is not None
+    wt = W.Worktree(
+        item=target.item.id, path=target.tree, branch=target.branch, base=target.item.base or ""
+    )
+    disposed = sys.modules[__package__].dispose_tree(repo, cfg, log, wt)
+    row = {"name": target.tree.name, "path": str(target.tree), "item": target.item.id}
+    if disposed.removed:
+        return Forced(
+            REMOVED, f"recorded that the worktree of {target.item.id} is gone ({target.tree})", row
+        )
+    outcome = REFUSED if disposed.outcome == "refused" else FAILED
+    return Forced(outcome, f"{target.tree} is gone but not recorded: {disposed.why}", row)

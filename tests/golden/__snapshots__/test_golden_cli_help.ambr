@@ -814,18 +814,21 @@
   re-checks every lease under the log lock and never touches a dirty tree, a held or an
   unreadable one.
   A tree --apply leaves alone (uncommitted or untracked files, unmerged commits, submodules, a
-  lock, a broken link to the repository, an unfinished merge or rebase) is listed with exactly
-  what its removal would lose and the call that removes it:
-    ddflow cleanup --item <id>            that one tree: what would be lost; changes nothing
-    ddflow cleanup --item <id> --force    save it, then remove the tree
+  lock, a broken link to the repository, an unfinished merge or rebase) is listed with what
+  it holds and the call that removes it:
+    ddflow cleanup --item <id>            that one tree: what it holds; changes nothing
+    ddflow cleanup --item <id> --force    move the tree into the salvage folder
     ddflow cleanup --force                the same for every tree an agent may force
-  Before removal ddflow saves what exists nowhere else under .ddflow/local/salvage/<tree>-<time>/
-  (uncommitted.patch, files/, commits.bundle and a ref, MANIFEST.json) and prints the path. A
-  branch with unmerged commits is kept. An agent forces by itself when the item is done,
-  abandoned or removed; a tree of an OPEN item (or of no item) that holds work needs the
-  operator: --force --approval request files the question, they answer in chat, then
+  --force deletes nothing: it MOVES the whole tree, with one rename, to
+  .ddflow/local/salvage/<tree>-<time>/ (tree/, git's own directory for it as gitdir/, a ref on
+  its commit, MANIFEST.json) and prints the path; [worktree].salvage_dir names another place.
+  A branch with unmerged commits is kept. An agent forces by itself when the item is done,
+  abandoned or removed; any other tree (an OPEN item's, or no item's) needs the operator:
+  --force --approval request files the question, they answer in chat, then
   --force --approval <id>. A tree a live lease holds, one a live process works in, an adopted
   one and one with another worktree nested inside stay, whatever is passed.
+  Salvage folders are listed with their age; --apply removes one older than
+  [worktree].salvage_keep_days (default 30; 0 keeps them all).
   See docs/guide/parallelism.md, 'What `ddflow cleanup` reports and does'.
   
   '''

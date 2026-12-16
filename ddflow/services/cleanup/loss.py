@@ -1,10 +1,12 @@
-"""What removing one worktree would lose, measured and changed by nothing (CLN-force-any-worktree).
+"""What one worktree holds, measured and changed by nothing (CLN-force-any-worktree).
 
-`assess` is the first half of `cleanup --force`: every fact a forced removal has to answer
-for, read from git, the leases and the process table. `Loss.lines` is what the first call
-prints; `Loss.blockers` what no force overrides (a live lease, a live process, a worktree
-nested inside); `Loss.verdict` who may force. It imports nothing from the rest of the package
-but `model`, so `salvage` and `force` build on it without a cycle.
+`assess` is the first half of `cleanup --force`: what the first call prints (`Loss.lines`),
+what no force overrides (`Loss.blockers`: a live lease, a live process, a worktree nested
+inside) and who may force (`Loss.verdict`). It is read from git, the leases and the process
+table, and it is a REPORT: the forced removal moves the whole directory (`salvage.move`), so
+nothing a measurement here cannot see is lost by it, and the rule for who may force does not
+depend on it either (an agent needs the operator for every tree of an unfinished item). It
+imports nothing from the rest of the package but `model`.
 """
 
 from __future__ import annotations
@@ -15,7 +17,6 @@ from typing import Any
 
 from ...adapters import proc, procscan
 from ...core.digest import content_digest
-from ...infra import fsio
 from ...infra import worktree as W
 from .model import _key, _Protected
 
@@ -49,10 +50,6 @@ class Loss:
     registered: bool = True
     readable: bool = True
     unreadable_why: str = ""
-    #: The registration whose link a broken `.git` file can be pointed back at ("" = none).
-    repair: str = ""
-    #: Files beyond caches in a tree git cannot read (everything is copied, nothing is diffed).
-    files: int = 0
     head: str = ""
     detached: bool = False
     uncommitted: list[str] = field(default_factory=list)
@@ -62,9 +59,6 @@ class Loss:
     unmerged: int = 0
     in_progress: str = ""
     submodules: list[str] = field(default_factory=list)
-    #: Per submodule holding commits no remote of it has (on any branch, tag or its stash),
-    #: one sentence. Such commits are work although the tree's own status shows none.
-    submodule_work: list[str] = field(default_factory=list)
     #: None: not locked. A string: the lock's reason ("" when it gave none).
     locked: str | None = None
     nested: list[str] = field(default_factory=list)
@@ -80,36 +74,26 @@ class Loss:
     not_ours: str = ""
     #: Porcelain status lines, for the digest only.
     status: list[str] = field(default_factory=list, repr=False)
-    #: Size and change time of every file a removal would lose, and each submodule's head and
-    #: status, for the digest only: an edit that leaves the status lines alone still moves it.
-    content: list[str] = field(default_factory=list, repr=False)
 
     @property
     def holds_work(self) -> bool:
-        """Anything that exists nowhere else: unknown counts as work. Ignored files are saved
-        with the rest but do not count: every tree holds some (a `.env`, a tool's state), and
-        `--apply` has always removed a tree that holds nothing else."""
-        return bool(
-            not self.readable
-            or self.uncommitted
-            or self.untracked
-            or self.unmerged != 0
-            or self.submodule_work
-        )
+        """What git shows it holding beyond its base: unknown counts as work. Ignored files
+        do not count: every tree holds some (a `.env`, a tool's state), and `--apply` has
+        always removed a tree that holds nothing else."""
+        return bool(not self.readable or self.uncommitted or self.untracked or self.unmerged != 0)
 
     @property
     def needs_force(self) -> bool:
-        """`--apply` alone cannot remove it: it holds work, or git refuses the plain removal."""
+        """`--apply` alone does not remove it: it holds work, or git refuses the plain removal."""
         return bool(self.holds_work or self.submodules or self.locked is not None)
 
     @property
     def needs_approval(self) -> bool:
         """OPERATOR Q71df8d9fc1: an agent forces by itself when the item is done or abandoned;
-        a tree of an open item (or of no item) that holds work, or that someone locked, is the
-        operator's to give up."""
-        if self.processes_unknown and self.needs_force:
-            return True  # nobody could look for a process working in it: never on a rule
-        return not self.finished and (self.holds_work or self.locked is not None)
+        every other tree (an open item's, or one no item claims) is the operator's to give up,
+        WHATEVER a measurement shows in it: the rule must not rest on what git can see. So is
+        a tree on a host that shows no process table: nobody could look for a process in it."""
+        return not self.finished or self.processes_unknown
 
     @property
     def blockers(self) -> list[str]:
@@ -128,8 +112,8 @@ class Loss:
             )
         if self.nested:
             out.append(
-                f"another worktree is nested inside it, and removing {self.path} would delete "
-                f"its files: {', '.join(self.nested[:_SHOWN])}; remove the nested one first"
+                f"another worktree is nested inside it, and moving {self.path} would take "
+                f"its files along: {', '.join(self.nested[:_SHOWN])}; remove the nested one first"
             )
         return out
 
@@ -142,17 +126,13 @@ class Loss:
         return APPROVAL if self.needs_approval else FORCE
 
     def lines(self) -> list[str]:
-        """What would be lost, one fact per line; [] when nothing would."""
+        """What it holds that its base does not, one fact per line; [] when git shows nothing.
+        A forced removal moves all of it, listed here or not, into the salvage folder."""
         out: list[str] = []
         if not self.readable:
-            how = (
-                "its link to the repository is broken and is repaired first, then it is "
-                "measured and saved like any other tree"
-                if self.repair
-                else "every file beyond caches is copied as it is"
-            )
             out.append(
-                f"git cannot read it ({self.unreadable_why[:120]}): {self.files} file(s); {how}"
+                f"git cannot read it ({self.unreadable_why[:120]}): what it holds is unknown, "
+                f"and the whole directory is moved as it is"
             )
         if self.unmerged > 0:
             out.append(
@@ -171,9 +151,8 @@ class Loss:
             out.append(f"an unfinished {self.in_progress}")
         if self.submodules:
             out.append(f"{len(self.submodules)} initialised submodule(s): {_some(self.submodules)}")
-        out.extend(self.submodule_work)
         if self.locked is not None:
-            out.append(f"it is locked ({self.locked or 'no reason given'}): the lock is taken off")
+            out.append(f"it is locked ({self.locked or 'no reason given'}): the lock goes with it")
         if self.detached and self.readable:
             out.append("HEAD is detached: no branch names its commits")
         if out and self.processes_unknown:
@@ -183,8 +162,7 @@ class Loss:
         return out
 
     def digest(self) -> str:
-        """The tree as it was measured: what an approval is of, and what must not have moved
-        between the save and the removal."""
+        """The tree as the operator was shown it: what an approval is of."""
         return content_digest(
             "\n".join(
                 [
@@ -192,10 +170,9 @@ class Loss:
                     self.head,
                     str(self.unmerged),
                     self.in_progress,
-                    "readable" if self.readable else f"unreadable:{self.files}",
+                    "readable" if self.readable else "unreadable",
                     "" if self.locked is None else f"locked:{self.locked}",
                     *sorted(self.status),
-                    *self.content,
                 ]
             )
         )
@@ -209,7 +186,6 @@ class Loss:
             "item": self.item,
             "item_state": self.item_state,
             "readable": self.readable,
-            "files": self.files,
             "head": self.head,
             "uncommitted": list(self.uncommitted),
             "untracked": list(self.untracked),
@@ -220,7 +196,7 @@ class Loss:
             "locked": self.locked,
             "nested": list(self.nested),
             "processes": list(self.processes),
-            "lost": self.lines(),
+            "holds": self.lines(),
             "blockers": self.blockers,
             "verdict": self.verdict,
             "saved": "",
@@ -243,87 +219,6 @@ def _inside(path: Path, where: str) -> bool:
 
 #: The index mode of a submodule's entry.
 _GITLINK = "160000 "
-#: The commits a repository holds that none of its remotes has, as `git rev-list` arguments.
-LOCAL_ONLY = ("HEAD", "--all", "--not", "--remotes")
-
-
-def _raise(exc: OSError) -> None:
-    raise exc
-
-
-def _listed(tree: Path, *, whole: bool = False) -> list[Path]:
-    """`work_files` for a measurement: a directory that cannot be listed is named as itself,
-    so the count and the digest still stand; the save that follows raises on it."""
-    try:
-        return work_files(tree, whole=whole)
-    except OSError:
-        return [tree]
-
-
-def work_files(tree: Path, *, whole: bool = False) -> list[Path]:
-    """Every file of ``tree`` beyond caches and git's own link, for a tree git cannot read.
-    A repository of its own below the tree is content: its `.git` directory comes too, since
-    its commits live nowhere else. ``whole``: ``tree`` is such content itself, so its own
-    `.git` is kept as well. A link to a directory is a file here (never followed), and a
-    directory that cannot be listed raises its OSError: nothing is left out in silence."""
-    out: list[Path] = []
-    for folder, dirs, names in fsio.walk(tree, onerror=_raise):
-        here = Path(folder)
-        top = not whole and here == tree
-        dirs[:] = sorted(d for d in dirs if not (top and d == ".git") and d not in W.CACHES)
-        out.extend(here / d for d in dirs if (here / d).is_symlink())
-        out.extend(here / n for n in sorted(names) if not (top and n == ".git"))
-    return out
-
-
-def fingerprint(tree: Path, names: list[str] | None = None) -> list[str]:
-    """``path size change-time`` of each file under ``names`` (None: every work file of
-    ``tree``), a directory read through. A file that cannot be read says so, never nothing."""
-    files: list[Path] = []
-    for name in sorted(names) if names is not None else ():
-        at = tree / name.rstrip("/")
-        files.extend(_listed(at, whole=True) if at.is_dir() and not at.is_symlink() else [at])
-    if names is None:
-        files = _listed(tree)
-    out = []
-    for f in files:
-        try:
-            st = f.lstat()
-            out.append(f"{f.relative_to(tree).as_posix()} {st.st_size} {st.st_mtime_ns}")
-        except OSError as exc:
-            out.append(f"{f.relative_to(tree).as_posix()} ?{type(exc).__name__}")
-    return out
-
-
-def _submodule_commits(tree: Path, sub: str) -> str:
-    """The sentence for commits only this copy of the submodule holds ("" when none). A count
-    git could not give is work that could not be ruled out, never zero."""
-    n = W.git(tree / sub, "rev-list", "--count", *LOCAL_ONLY)
-    count = n.out.strip()
-    if not n.ok or not count.isdigit():
-        return f"submodule {sub}: commits that could not be counted"
-    return f"submodule {sub}: {count} commit(s) no remote of it has" if int(count) else ""
-
-
-def _submodule_state(tree: Path, sub: str) -> list[str]:
-    """One submodule as the digest sees it: its head, every ref, its status lines and its
-    files."""
-    at = tree / sub
-    refs = W.git(at, "for-each-ref", "--format=%(refname) %(objectname)").out.splitlines()
-    return [*_submodule_work_state(at, sub), *(f"{sub} ref {r}" for r in sorted(refs))]
-
-
-def _submodule_work_state(at: Path, sub: str) -> list[str]:
-    work = W.tree_work(at)
-    head = W.git(at, "rev-parse", "--verify", "HEAD").out.strip()
-    if not work.readable:
-        return [f"submodule {sub} {head} unreadable", *fingerprint(at)]
-    entries = [e for e in work.entries if not W.is_cache(e.path)]
-    return [
-        f"submodule {sub} {head}",
-        *sorted(e.line() for e in entries),
-        *(f"{sub}/{line}" for line in fingerprint(at, [e.path for e in entries])),
-    ]
 
 
 def registration(root: Path, tree: Path) -> str:
@@ -363,30 +258,12 @@ def _in_progress(tree: Path) -> str:
     return ""
 
 
-def _repositories_inside(tree: Path) -> list[str]:
-    """Every directory below ``tree`` that holds a repository of its own, read from the files
-    alone: what is left to ask when git cannot list the submodules."""
-    out = []
-    for folder, dirs, names in fsio.walk(tree):
-        here = Path(folder)
-        if here != tree and (".git" in dirs or ".git" in names):
-            out.append(here.relative_to(tree).as_posix())
-            dirs[:] = []  # its inside is its own to measure
-            continue
-        dirs[:] = sorted(d for d in dirs if d != ".git" and d not in W.CACHES)
-    return sorted(out)
-
-
 def _submodules(tree: Path) -> list[str]:
-    """The initialised submodules: the ones whose own repository a removal deletes. They are
-    read from the index (a gitlink whose directory holds a repository), never from
-    `.gitmodules`, which an uncommitted edit can remove. A git that cannot list them never
-    means there are none: the directories answer instead."""
+    """The submodules the tree's index names and its directory holds: git refuses the plain
+    removal of a tree with one. For the report only; a forced removal lists nothing."""
     listed = W.git(tree, "ls-files", "--stage")
-    if not listed.ok:
-        return _repositories_inside(tree)
     out = []
-    for line in listed.out.splitlines():
+    for line in listed.out.splitlines() if listed.ok else ():
         meta, _, path = line.partition("\t")  # "<mode> <sha> <stage>\t<path>"
         if meta.startswith(_GITLINK) and path and (tree / path / ".git").exists():
             out.append(path)
@@ -412,27 +289,12 @@ def _own(path: str, own: tuple[str, ...]) -> bool:
     return name == ".ddflow" or name.startswith(".ddflow/") or name in own
 
 
-def _unlisted(tree: Path) -> str:
-    """git's own warning that it could not open a directory of ``tree`` ("" when it could)."""
-    err = W.git(tree, "status", "--porcelain", "--ignored").err
-    return next((ln.strip() for ln in err.splitlines() if "could not open directory" in ln), "")
-
-
 def _measure(loss: Loss, tree: Path, own: tuple[str, ...] = ()) -> None:
     foreign = not_its_own(tree)
     work = W.tree_work(tree, loss.base) if not foreign else None
     if work is None or not work.readable:
         loss.readable, loss.unreadable_why = False, foreign or work.msg
         loss.unmerged = -1
-        loss.files = len(_listed(tree))
-        loss.content = fingerprint(tree)
-        return
-    closed = _unlisted(tree)
-    if closed:  # git lists nothing below a directory it cannot open: its status is not whole
-        loss.readable, loss.unreadable_why = False, closed
-        loss.unmerged = work.ahead
-        loss.files = len(_listed(tree))
-        loss.content = fingerprint(tree)
         return
     loss.unmerged = work.ahead
     kept = [
@@ -447,13 +309,6 @@ def _measure(loss: Loss, tree: Path, own: tuple[str, ...] = ()) -> None:
     loss.detached = not W.git(tree, "symbolic-ref", "-q", "HEAD").ok
     loss.in_progress = _in_progress(tree)
     loss.submodules = _submodules(tree)
-    inside = set(loss.submodules)
-    loss.content = fingerprint(tree, [e.path for e in kept if e.path.rstrip("/") not in inside])
-    for sub in loss.submodules:
-        loss.content += _submodule_state(tree, sub)
-        held = _submodule_commits(tree, sub)
-        if held:
-            loss.submodule_work.append(held)
 
 
 def _place(loss: Loss, root: Path, here: Path, ours: Path | None) -> None:
@@ -492,7 +347,7 @@ def assess(
     ours: Path | None = None,
     own: tuple[str, ...] = (),
 ) -> Loss:
-    """Measure ``tree``. Reads only: nothing is repaired, saved or removed here. ``ours`` is
+    """Measure ``tree``. Reads only: nothing is moved or removed here. ``ours`` is
     ddflow's worktree root (where an unregistered directory may still be ddflow's); ``own``
     the ignored files ddflow itself copied into the tree."""
     tree = Path(tree)
@@ -504,8 +359,6 @@ def assess(
         loss.finished = bool(item.terminal or item.removed)
     _place(loss, root, here, ours)
     _measure(loss, tree, own)
-    if not loss.readable:
-        loss.repair = registration(root, tree)
     loss.processes = live_processes(here, table)
     loss.processes_unknown = not (procscan.DEFAULT if table is None else table).available()
     loss.standing = any(w is not None and _inside(here, str(w)) for w in callers)

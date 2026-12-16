@@ -1,175 +1,269 @@
-"""Save what a worktree holds and nothing else does, before it is removed (CLN-force-any-worktree).
+"""Where `cleanup --force` puts a worktree: moved whole, never deleted (CLN-force-any-worktree).
 
-`save` writes one folder under the git-ignored `.ddflow/local/salvage/`:
+OPERATOR Q8640ad2bcd: "move the whole worktree into .ddflow/local/salvage/ with one rename, so
+nothing is deleted without being saved". `move` makes one folder under the git-ignored salvage
+directory (`[worktree].salvage_dir`):
 
-* ``uncommitted.patch``: `git diff --binary HEAD`, staged and unstaged together;
-* ``files/``: every uncommitted, untracked and ignored (beyond caches) file as it was on disk,
-  so a conflicted or binary file does not depend on the patch applying;
-* ``commits.bundle``: the commits not on the base, and a ref under `refs/ddflow/salvage/`
-  that keeps them reachable in the repository;
-* ``submodules/<path>/``: the same three for each initialised submodule, whose own repository
-  a removal deletes;
-* ``tree/``: a tree git cannot read at all, copied whole beyond caches;
-* ``MANIFEST.json``: what was measured and how to put each part back.
+* ``tree/``: the worktree itself, renamed there. Nothing in it is listed, read or judged first,
+  so there is nothing a listing could miss: files git ignores, a repository in an untracked
+  folder, a link, a folder nobody may open all come along;
+* ``gitdir/``: git's own directory for the worktree, renamed there too. It holds the index, an
+  unfinished merge or rebase, the lock, and the repositories of the tree's submodules;
+* ``refs/ddflow/salvage/<folder>``: a ref on the commit the tree stood on, so it stays
+  reachable in the repository whatever happens to its branch;
+* ``MANIFEST.json``: what the tree was, where it came from and how to look at it again.
 
-A part that could not be written raises `SalvageError`: the caller removes nothing.
+A rename is all or nothing and needs one filesystem. A tree that cannot be renamed there stays
+exactly where it was and `SalvageError` says why; nothing is copied instead, since a copy is a
+listing again. `entries` and `prune` are the retention rule: a folder older than
+`[worktree].salvage_keep_days` is removed by `cleanup --apply`, with its ref.
 """
 
 from __future__ import annotations
 
+import errno
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ...core import clock as CK
 from ...core.flow import safe_name
 from ...infra import fsio
 from ...infra import worktree as W
-from .loss import LOCAL_ONLY, Loss, work_files
 
-#: Where the saved folders live, relative to the repository root.
-SALVAGE_DIR = ".ddflow/local/salvage"
 REF_PREFIX = "refs/ddflow/salvage/"
+MANIFEST = "MANIFEST.json"
+_SHA = re.compile(r"[0-9a-f]{40,64}")
+_DAY_S = 86400
 
 
 class SalvageError(RuntimeError):
-    """A part of the tree could not be saved: nothing may be removed."""
+    """The tree could not be moved: it is where it was, and nothing may be recorded."""
 
 
 @dataclass
 class Saved:
-    """Where the tree's work went: ``dir`` is "" when there was nothing to save."""
+    """Where the tree went: ``dir`` is the salvage folder, ``ref`` the ref on its commit."""
 
     dir: str = ""
     ref: str = ""
     parts: list[str] = field(default_factory=list)
 
 
-def _copy(src: Path, dst: Path) -> None:
-    """One path as it is on disk: a link as a link, a directory with what it holds."""
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    if src.is_symlink():
-        dst.symlink_to(src.readlink())
-    elif src.is_dir():
-        for inner in work_files(src, whole=True):
-            _copy(inner, dst / inner.relative_to(src))
-    elif src.exists():
-        fsio.copy_file(src, dst)
+def home(root: Path, salvage_dir: str) -> Path:
+    """The salvage directory: `[worktree].salvage_dir`, relative to the repository root."""
+    return root / salvage_dir
 
 
-def _git(tree: Path, *args: str) -> None:
-    r = W.git(tree, *args)
-    if not r.ok:
-        raise SalvageError(f"git {' '.join(args[:2])} in {tree} failed: {(r.err or r.out).strip()}")
+def _head(root: Path, admin: Path | None) -> str:
+    """The commit the tree stands on, read from git's own directory for it and never from the
+    tree ("" when git keeps no directory for it, or its branch has no commit yet)."""
+    if admin is None:
+        return ""
+    try:
+        text = (admin / "HEAD").read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise SalvageError(f"{admin}/HEAD could not be read: {exc}") from exc
+    if _SHA.fullmatch(text):
+        return text
+    name = text.removeprefix("ref:").strip()
+    found = W.git(root, "rev-parse", "--verify", "-q", f"{name}^{{commit}}")
+    return found.out.strip() if found.ok else ""
 
 
-def _save_work(
-    tree: Path, dest: Path, names: list[str], tracked: bool, skip: set[str]
-) -> list[str]:
-    """The patch and the file copies of one repository (the tree, or a submodule in it)."""
-    parts: list[str] = []
-    if tracked:
-        dest.mkdir(parents=True, exist_ok=True)
-        patch = dest / "uncommitted.patch"
-        _git(tree, "diff", "--binary", "--no-color", f"--output={patch}", "HEAD")
-        parts.append("uncommitted.patch")
-    for name in names:
-        if name.rstrip("/") in skip:
+def _why(exc: OSError, what: Path, dest: Path) -> str:
+    if exc.errno == errno.EXDEV:
+        return (
+            f"{what} is on another filesystem than the salvage folder {dest.parent}, and a "
+            f"tree is moved with one rename, never copied: set `worktree.salvage_dir` to a "
+            f"directory on the same filesystem as the worktrees and the repository "
+            f"(`ddflow config --set worktree.salvage_dir <dir>`)"
+        )
+    return f"{what} could not be moved to {dest}: {exc}"
+
+
+def _relink(dest: Path, common: str) -> bool:
+    """Point the moved tree and git's moved directory at each other, so `git status` in
+    ``tree/`` answers again. A convenience: the files are saved whether or not it works."""
+    tree, gitdir = dest / "tree", dest / "gitdir"
+    try:
+        fsio.atomic_write(gitdir / "gitdir", f"{tree / '.git'}\n")
+        if common:
+            fsio.atomic_write(gitdir / "commondir", f"{common}\n")
+        link = tree / ".git"
+        if link.is_symlink() or link.is_dir():
+            return False  # not a worktree's link file: left as it is
+        fsio.atomic_write(link, f"gitdir: {gitdir}\n")
+    except OSError:
+        return False
+    return True
+
+
+def _manifest(dest: Path, facts: dict[str, Any], **more: Any) -> None:
+    body = {
+        **facts,
+        **more,
+        "restore": [
+            "tree/ is the worktree as it was, moved here whole: nothing was left out",
+            "gitdir/ is git's directory for it: its index, an unfinished merge or rebase, and "
+            "the repositories of its submodules under gitdir/modules/",
+            "`git status` and `git diff` inside tree/ answer when `relinked` is true",
+            "the commit it stood on stays reachable in the repository at `ref`",
+        ],
+    }
+    fsio.atomic_write(dest / MANIFEST, json.dumps(body, indent=2) + "\n")
+
+
+def move(
+    root: Path,
+    tree: Path,
+    *,
+    home: Path,
+    admin: str = "",
+    facts: dict[str, Any] | None = None,
+    now: str = "",
+) -> Saved:
+    """Rename ``tree``, and git's directory ``admin`` for it, into a new folder under ``home``.
+    Raises `SalvageError` with the tree where it was; returns only once it is gone from there."""
+    tree, admin_dir = Path(tree), Path(admin) if admin else None
+    head = _head(root, admin_dir)  # before anything is made: an unreadable HEAD stops here
+    stamp = now or CK.now_iso(timespec="seconds")
+    name = f"{safe_name(tree.name)}-{CK.compact_at()[:15]}Z"
+    try:
+        fsio.ensure_ignored_dir(home, comment="worktrees moved here by `ddflow cleanup --force`")
+        dest, serial = home / name, 1
+        while dest.exists():
+            serial += 1
+            dest = home / f"{name}-{serial}"
+        dest.mkdir(parents=True)
+    except OSError as exc:
+        raise SalvageError(f"the salvage folder under {home} could not be made: {exc}") from exc
+    saved = Saved(dir=str(dest))
+    if head:
+        saved.ref = REF_PREFIX + dest.name
+        kept = W.git(root, "update-ref", saved.ref, head)
+        if not kept.ok:
+            _undo(root, dest, saved.ref)
+            raise SalvageError(
+                f"no ref could be put on {head[:12]}: {(kept.err or kept.out).strip()}"
+            )
+    common = W.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    try:
+        _manifest(dest, facts or {}, saved_at=stamp, ref=saved.ref, head=head, relinked=False)
+        if admin_dir is not None:
+            _rename(admin_dir, dest / "gitdir")
+            saved.parts.append("gitdir/")
+        try:
+            _rename(tree, dest / "tree")
+        except SalvageError:
+            if admin_dir is not None:  # put git's directory back: the tree is as it was
+                (dest / "gitdir").rename(admin_dir)
+            raise
+    except (OSError, SalvageError) as exc:
+        left = "" if _undo(root, dest, saved.ref) else f" (what was made stays in {dest})"
+        raise SalvageError(f"{exc}{left}") from exc
+    saved.parts.append("tree/")
+    relinked = admin_dir is not None and _relink(dest, common.out.strip() if common.ok else "")
+    try:
+        _manifest(dest, facts or {}, saved_at=stamp, ref=saved.ref, head=head, relinked=relinked)
+    except OSError:
+        pass  # the first manifest stands; the tree is moved and that is what counts
+    return saved
+
+
+def _rename(what: Path, dest: Path) -> None:
+    try:
+        what.rename(dest)
+    except OSError as exc:
+        raise SalvageError(_why(exc, what, dest)) from exc
+    if what.exists() or not (dest.exists() or dest.is_symlink()):
+        raise SalvageError(f"{what} was not moved to {dest}")
+
+
+def _undo(root: Path, dest: Path, ref: str) -> bool:
+    """Take back a folder that received nothing: only its manifest may be in it."""
+    if ref:
+        W.git(root, "update-ref", "-d", ref)
+    try:
+        (dest / MANIFEST).unlink(missing_ok=True)
+        dest.rmdir()
+    except OSError:
+        return False
+    return True
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One salvage folder, as the retention rule sees it."""
+
+    name: str
+    path: str
+    item: str
+    #: Whole days since it was saved; None when its manifest does not say (never "old").
+    age_days: int | None
+    keep_days: int
+    #: Older than the rule allows: `cleanup --apply` removes it.
+    due: bool
+
+    def row(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "path": self.path,
+            "item": self.item,
+            "age_days": self.age_days,
+            "keep_days": self.keep_days,
+            "due": self.due,
+        }
+
+    def render(self) -> str:
+        age = "of unknown age" if self.age_days is None else f"{self.age_days} day(s) old"
+        if self.due:
+            rule = f"older than {self.keep_days} day(s): --apply removes it"
+        elif self.keep_days and self.age_days is not None:
+            rule = f"kept until it is {self.keep_days} day(s) old"
+        else:
+            rule = "kept"
+        return f"salvage  {self.name}  {age}; {rule}  ({self.path})"
+
+
+def _saved_at(folder: Path) -> tuple[str, float | None]:
+    """(item, when it was saved as a timestamp): from the folder's manifest only. A folder
+    whose manifest cannot be read has no age, so no rule ever removes it."""
+    try:
+        body = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
+        at = CK.parse_ts(str(body["saved_at"])).timestamp()
+    except (OSError, ValueError, KeyError, TypeError):
+        return "", None
+    return str(body.get("item") or ""), at
+
+
+def entries(home: Path, keep_days: int, *, now: float | None = None) -> list[Entry]:
+    """Every folder `move` made under ``home``, oldest name first. ``keep_days`` 0 keeps all."""
+    now = CK.now_utc().timestamp() if now is None else now
+    out = []
+    for folder in sorted(home.iterdir()) if home.is_dir() else ():
+        if not folder.is_dir() or not (folder / MANIFEST).exists():
+            continue  # not one of ours (recovery keeps its patch files here too)
+        item, at = _saved_at(folder)
+        age = None if at is None else max(0, int((now - at) // _DAY_S))
+        due = bool(keep_days and age is not None and age > keep_days)
+        out.append(Entry(folder.name, str(folder), item, age, keep_days, due))
+    return out
+
+
+def prune(root: Path, home: Path, keep_days: int, *, now: float | None = None) -> list[str]:
+    """Remove every salvage folder the rule calls due, and its ref. One line per folder."""
+    done = []
+    for e in entries(home, keep_days, now=now):
+        if not e.due:
             continue
         try:
-            _copy(tree / name, dest / "files" / name.rstrip("/"))
+            fsio.rmtree(e.path, ignore_errors=False)
         except OSError as exc:
-            raise SalvageError(f"could not copy {tree / name}: {exc}") from exc
-    if names:
-        parts.append("files/")
-    return parts
-
-
-def _bundle(tree: Path, dest: Path, spec: list[str]) -> None:
-    dest.mkdir(parents=True, exist_ok=True)
-    _git(tree, "bundle", "create", str(dest / "commits.bundle"), *spec)
-    if not (dest / "commits.bundle").is_file():
-        raise SalvageError(f"git wrote no bundle for {tree}")
-
-
-def _save_submodule(tree: Path, sub: str, dest: Path) -> list[str]:
-    at = tree / sub
-    work = W.tree_work(at)
-    if not work.readable:
-        raise SalvageError(f"submodule {sub} could not be measured: {work.msg}")
-    names = [e.path for e in work.entries if not W.is_cache(e.path)]
-    tracked = any(not e.untracked and not e.ignored for e in work.entries)
-    parts = _save_work(at, dest, names, tracked, set())
-    # every commit this copy alone holds: on any branch, tag or the stash, not only on HEAD
-    local = list(LOCAL_ONLY)
-    ahead = W.git(at, "rev-list", "--count", *local)
-    if not ahead.ok or not ahead.out.strip().isdigit():
-        raise SalvageError(
-            f"submodule {sub}: its commits could not be counted: {(ahead.err or ahead.out).strip()}"
-        )
-    if int(ahead.out.strip()) > 0:
-        _bundle(at, dest, local)
-        parts.append("commits.bundle")
-    return [f"submodules/{sub}/{p}" for p in parts]
-
-
-def _restore_notes(loss: Loss, saved: Saved) -> list[str]:
-    notes = []
-    if "uncommitted.patch" in saved.parts:
-        notes.append(f"git checkout {loss.head or '<head>'} && git apply uncommitted.patch")
-    if "files/" in saved.parts:
-        notes.append("files/ holds each changed or untracked file as it was: copy them back")
-    if saved.ref:
-        notes.append(
-            f"the commits stay reachable at {saved.ref}; commits.bundle is the same, as a file"
-        )
-    if "tree/" in saved.parts:
-        notes.append("tree/ is the whole directory beyond caches, as it was")
-    return notes
-
-
-def save(root: Path, loss: Loss, *, now: str = "") -> Saved:
-    """Write everything ``loss`` names that exists nowhere else; see the module text."""
-    tree = Path(loss.path)
-    if not (loss.holds_work or loss.submodules or loss.ignored):
-        return Saved()
-    stamp = now or CK.now_utc().strftime("%Y%m%dT%H%M%SZ")
-    home = fsio.ensure_ignored_dir(root / SALVAGE_DIR, comment="work saved by `ddflow cleanup`")
-    name = f"{safe_name(loss.name)}-{stamp}"
-    dest = home / name
-    serial = 1
-    while dest.exists():
-        serial += 1
-        dest = home / f"{name}-{serial}"
-    saved = Saved(dir=str(dest))
-    try:
-        dest.mkdir(parents=True)
-        if not loss.readable:
-            for src in work_files(tree):
-                _copy(src, dest / "tree" / src.relative_to(tree))
-            saved.parts.append("tree/")
-        else:
-            names = [*loss.uncommitted, *loss.untracked, *loss.ignored]
-            saved.parts += _save_work(
-                tree, dest, names, bool(loss.uncommitted), set(loss.submodules)
-            )
-            if loss.unmerged != 0 and loss.head:
-                spec = [f"{loss.base}..HEAD"] if loss.unmerged > 0 else ["HEAD"]
-                _bundle(tree, dest, spec)
-                saved.parts.append("commits.bundle")
-                saved.ref = REF_PREFIX + dest.name
-                _git(root, "update-ref", saved.ref, loss.head)
-            for sub in loss.submodules:
-                saved.parts += _save_submodule(tree, sub, dest / "submodules" / sub)
-        manifest = {
-            **{k: v for k, v in loss.row().items() if k not in ("saved", "ref")},
-            "base": loss.base,
-            "saved_at": stamp,
-            "parts": saved.parts,
-            "ref": saved.ref,
-            "restore": _restore_notes(loss, saved),
-        }
-        fsio.atomic_write(dest / "MANIFEST.json", json.dumps(manifest, indent=2) + "\n")
-    except OSError as exc:
-        raise SalvageError(f"could not save {tree} to {dest}: {exc}") from exc
-    return saved
+            done.append(f"kept salvage {e.name}: it could not be removed: {exc}")
+            continue
+        W.git(root, "update-ref", "-d", REF_PREFIX + e.name)
+        done.append(f"removed salvage {e.name} ({e.age_days} day(s) old, kept {keep_days})")
+    return done

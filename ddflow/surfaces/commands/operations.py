@@ -25,12 +25,12 @@ def _print_orphans(orphans: list[str]) -> None:
 
 
 def _loss_text(data: dict) -> str:
-    """One tree's report: what its removal would lose and the call that makes it."""
+    """One tree's report: what it holds and the call that removes it."""
     lines = []
     for row in data.get("trees") or []:
         state = f"item {row['item']} is {row['item_state']}" if row["item"] else "no item claims it"
         lines.append(f"{row['path']}  [{state}]")
-        lines += [f"  would be lost: {fact}" for fact in row["lost"]] or ["  nothing would be lost"]
+        lines += [f"  holds: {fact}" for fact in row["holds"]] or ["  git shows nothing in it"]
         if row.get("hint"):
             lines.append(f"  -> {row['hint']}")
     return "\n".join(lines)
@@ -81,14 +81,16 @@ def cmd_cleanup(a, c: Ctx) -> int:
     if plan.needs_human:
         print(
             f"\n{len(plan.needs_human)} tree(s) hold UNCOMMITTED work or could not be read, "
-            f"and --apply never touches them. Each row says what its removal would lose."
+            f"and --apply never touches them. Each row says what the tree holds."
         )
+    for kept in out.data["_render"].get("salvage") or []:
+        print("  " + kept.render())
     _print_orphans(orphans)
     if not a.apply and not a.force:
         print(
             f"\n{out.data['actionable']} safe action(s) available. Re-run with --apply "
             f"to perform them; a tree that holds work is excluded from --apply, and its row "
-            f"names the --force call that saves and removes it."
+            f"names the --force call that moves it into the salvage folder."
         )
         return OK
     return _performed(out, c)

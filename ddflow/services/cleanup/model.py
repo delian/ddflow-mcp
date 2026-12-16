@@ -33,7 +33,7 @@ class TreeState:
     #: What a forced removal would lose, one fact per line (`loss.Loss.lines`); who may force
     #: it: "force" (an agent), "approval" (the operator), "refused" (nobody); and the next
     #: call. Set by the report for a tree `--apply` leaves alone; off the wire when empty.
-    lost: list[str] = field(default_factory=list, metadata={"omit_empty": True})
+    holds: list[str] = field(default_factory=list, metadata={"omit_empty": True})
     force: str = field(default="", metadata={"omit_empty": True})
     force_hint: str = field(default="", metadata={"omit_empty": True})
 
@@ -50,8 +50,8 @@ class TreeState:
             facts.append(f"item {self.item} is {self.item_state or 'unknown'}")
         line = " ".join(bits) + (f"  [{', '.join(facts)}]" if facts else "")
         line += f"\n    -> {self.done or self.action}" if (self.done or self.action) else ""
-        for fact in self.lost:
-            line += f"\n       would be lost: {fact}"
+        for fact in self.holds:
+            line += f"\n       holds: {fact}"
         return line + (f"\n    -> {self.force_hint}" if self.force_hint else "")
 
 

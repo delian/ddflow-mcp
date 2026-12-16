@@ -29,13 +29,12 @@ def _callers(called_from: Path | None) -> tuple[Path | None, ...]:
 def hint(loss: LS.Loss, label: str) -> str:
     """The next call for a tree `--apply` leaves alone, by who may make it."""
     if loss.verdict == LS.FORCE:
-        saves = "saved under .ddflow/local/salvage/ first" if loss.holds_work else "nothing to save"
-        return f"to remove it ({saves}): {CF.command(label)}"
+        return f"to remove it (moved whole into the salvage folder): {CF.command(label)}"
     if loss.verdict == LS.APPROVAL:
         return (
             f"only the operator gives this up: {CF.command(label, approval=True)} asks them in "
-            f"chat, then the same with `--approval <id>` removes it (saved under "
-            f".ddflow/local/salvage/ first)"
+            f"chat, then the same with `--approval <id>` removes it (moved whole into the "
+            f"salvage folder)"
         )
     if loss.verdict == LS.REFUSED:
         return "stays, whatever is passed: " + "; ".join(loss.blockers)
@@ -53,7 +52,7 @@ def annotate(repo: Path, cfg: Any, state: Any, plan: Any, called_from: Path | No
         loss = CF.measure(repo, cfg, state, target, callers=callers)
         if not loss.needs_force:
             continue  # nothing held back: `--apply` removes it
-        t.lost, t.force, t.force_hint = loss.lines(), loss.verdict, hint(loss, target.label)
+        t.holds, t.force, t.force_hint = loss.lines(), loss.verdict, hint(loss, target.label)
 
 
 def sweep(
@@ -86,7 +85,7 @@ def sweep(
                 failures.append(f"{t.name}: {got.why}")
         if got.removed:
             t.kind, t.action, t.done = "removed", "", got.why
-            t.lost, t.force, t.force_hint = [], "", ""
+            t.holds, t.force, t.force_hint = [], "", ""
     return done, failures
 
 
@@ -109,23 +108,32 @@ def item(
         return O.refused(
             KIND, f"Unknown item {label}: no item and no ddflow worktree has that name.", **data
         )
-    if target.tree is None or not target.tree.exists():
+    if target.tree is None:
         return O.nothing(KIND, f"No worktree of {label} remains: nothing to remove.", **data)
+    if not target.tree.exists() and not target.tree.is_symlink():
+        if not force or target.item is None or not target.item.worktree:
+            return O.nothing(KIND, f"No worktree of {label} remains: nothing to remove.", **data)
+        # gone from its path, still recorded: an earlier removal could not write its record
+        return _answer(CF.settle(repo, cfg, log, target), data)
     callers = _callers(called_from)
     if not force:
         loss = CF.measure(repo, cfg, state, target, callers=callers)
         row = loss.row()
         row["hint"] = hint(loss, target.label) or (
-            f"`ddflow cleanup --item {target.label} --apply` removes it once the item is "
-            f"finished WITHOUT saving the ignored file(s) above; {CF.command(target.label)} "
-            "saves them under .ddflow/local/salvage/ first"
+            f"`ddflow cleanup --item {target.label} --apply` deletes it once the item is "
+            f"finished, the ignored file(s) above included; {CF.command(target.label)} moves "
+            "the whole tree into the salvage folder instead"
             if loss.lines()
-            else f"nothing would be lost: `ddflow cleanup --item {target.label} --apply` once "
-            "the item is finished, or the same with --force"
+            else f"git shows nothing in it beyond its base: `ddflow cleanup --item "
+            f"{target.label} --apply` once the item is finished, or the same with --force"
         )
         data["trees"] = [row]
         return O.ok(KIND, **data)
     got = CF.force(repo, cfg, log, state, target, approval=approval, agent=agent, callers=callers)
+    return _answer(got, data)
+
+
+def _answer(got: CF.Forced, data: dict[str, Any]) -> O.Outcome:
     data["trees"] = [got.row]
     if got.removed:
         data["performed"] = [got.why]

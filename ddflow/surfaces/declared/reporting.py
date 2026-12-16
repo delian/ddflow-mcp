@@ -40,18 +40,21 @@ _CLEANUP_EPILOG = (
     "re-checks every lease under the log lock and never touches a dirty tree, a held or an\n"
     "unreadable one.\n"
     "A tree --apply leaves alone (uncommitted or untracked files, unmerged commits, submodules, a\n"
-    "lock, a broken link to the repository, an unfinished merge or rebase) is listed with exactly\n"
-    "what its removal would lose and the call that removes it:\n"
-    "  ddflow cleanup --item <id>            that one tree: what would be lost; changes nothing\n"
-    "  ddflow cleanup --item <id> --force    save it, then remove the tree\n"
+    "lock, a broken link to the repository, an unfinished merge or rebase) is listed with what\n"
+    "it holds and the call that removes it:\n"
+    "  ddflow cleanup --item <id>            that one tree: what it holds; changes nothing\n"
+    "  ddflow cleanup --item <id> --force    move the tree into the salvage folder\n"
     "  ddflow cleanup --force                the same for every tree an agent may force\n"
-    "Before removal ddflow saves what exists nowhere else under .ddflow/local/salvage/<tree>-<time>/\n"
-    "(uncommitted.patch, files/, commits.bundle and a ref, MANIFEST.json) and prints the path. A\n"
-    "branch with unmerged commits is kept. An agent forces by itself when the item is done,\n"
-    "abandoned or removed; a tree of an OPEN item (or of no item) that holds work needs the\n"
-    "operator: --force --approval request files the question, they answer in chat, then\n"
+    "--force deletes nothing: it MOVES the whole tree, with one rename, to\n"
+    ".ddflow/local/salvage/<tree>-<time>/ (tree/, git's own directory for it as gitdir/, a ref on\n"
+    "its commit, MANIFEST.json) and prints the path; [worktree].salvage_dir names another place.\n"
+    "A branch with unmerged commits is kept. An agent forces by itself when the item is done,\n"
+    "abandoned or removed; any other tree (an OPEN item's, or no item's) needs the operator:\n"
+    "--force --approval request files the question, they answer in chat, then\n"
     "--force --approval <id>. A tree a live lease holds, one a live process works in, an adopted\n"
     "one and one with another worktree nested inside stay, whatever is passed.\n"
+    "Salvage folders are listed with their age; --apply removes one older than\n"
+    "[worktree].salvage_keep_days (default 30; 0 keeps them all).\n"
     "See docs/guide/parallelism.md, 'What `ddflow cleanup` reports and does'."
 )
 
@@ -61,8 +64,8 @@ def cleanup_payload(data: dict) -> tuple[str, ...]:
     if "item" in data:
         return ("item", "performed", "trees") if "trees" in data else ("item", "performed")
     if data.get("forced"):  # a forced sweep: what went and, for each kept tree, its next call
-        return "trees", "stale_branches", "orphan_blobs", "performed", "forced"
-    return "trees", "stale_branches", "orphan_blobs"
+        return "trees", "stale_branches", "orphan_blobs", "salvage", "performed", "forced"
+    return "trees", "stale_branches", "orphan_blobs", "salvage"
 
 
 def _text(out, a) -> str:
@@ -268,8 +271,8 @@ COMMANDS: tuple[Command, ...] = (
         # Every byte here is in tools/list at session start, which has no room left
         # (tests/test_session_start_budget.py): the report itself names each next call.
         description=(
-            "Report worktrees and branches; apply removes the safe ones, force saves and "
-            "removes the rest."
+            "Report worktrees and branches; apply removes the safe ones, force moves "
+            "the rest to salvage."
         ),
         params=(
             Param(
@@ -281,13 +284,13 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "item",
                 help="Only this item's tree.",
-                cli_help="only this item's worktree (or the directory name of a tree no item claims): alone, what removing it would lose; with --apply, dispose a finished item's clean tree",
+                cli_help="only this item's worktree (or the directory name of a tree no item claims): alone, what it holds; with --apply, dispose a finished item's clean tree",
             ),
             Param(
                 "force",
                 type="boolean",
-                help="Save its work, then remove it.",
-                cli_help="remove trees --apply leaves alone, after saving what they hold under .ddflow/local/salvage/",
+                help="Move it into salvage.",
+                cli_help="remove trees --apply leaves alone by moving each whole into .ddflow/local/salvage/",
                 listed_in_family=False,
             ),
             Param(

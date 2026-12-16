@@ -98,9 +98,14 @@ def _row(out) -> dict:
 
 
 def _saved(out) -> Path:
+    """The salvage folder a forced removal names; its `tree/` is the worktree, moved whole."""
     (row,) = out.data["trees"]
     assert row["saved"], out.data
     return Path(row["saved"])
+
+
+def _moved(out) -> Path:
+    return _saved(out) / "tree"
 
 
 def _apply_keeps(repo, tree: Path) -> None:
@@ -126,26 +131,29 @@ def _forced(repo, item="T1", agent="bot", **kw):
 # -- one test per class ---------------------------------------------------------------------
 
 
-def test_dirty_tree_is_listed_then_removed_with_its_diff_saved(proj):
+def test_dirty_tree_is_listed_then_moved_whole_into_salvage(proj):
     tree = _claimed(proj)
     (tree / "a.py").write_text("one\nedited\n")
     _finish(proj)
     _apply_keeps(proj, tree)
     row = _row(_dry(proj, tree))
     assert row["uncommitted"] == ["a.py"] and row["verdict"] == "force"
-    assert any("a.py" in line for line in row["lost"])
+    assert any("a.py" in line for line in row["holds"])
     out = _forced(proj)
     assert out.exit == 0, out.reason
     assert not tree.exists()
     saved = _saved(out)
-    assert saved.is_relative_to(proj / ".ddflow" / "local")
-    assert "+edited" in (saved / "uncommitted.patch").read_text()
-    assert (saved / "files" / "a.py").read_text() == "one\nedited\n"
-    assert json.loads((saved / "MANIFEST.json").read_text())["item"] == "T1"
+    assert saved.is_relative_to(proj / ".ddflow" / "local" / "salvage")
+    assert (saved / "tree" / "a.py").read_text() == "one\nedited\n"
+    manifest = json.loads((saved / "MANIFEST.json").read_text())
+    assert manifest["item"] == "T1" and manifest["from"] == str(tree)
+    # the moved tree is still a checkout git can read: its diff is one command away
+    assert _g(saved / "tree", "diff", "--name-only", _row(out)["ref"]) == "a.py"
+    assert str(tree) not in _g(proj, "worktree", "list", "--porcelain")
     assert _state(proj).items["T1"].worktree == "", "the fold still points at the removed tree"
 
 
-def test_untracked_files_are_copied_before_the_tree_goes(proj):
+def test_untracked_files_go_with_the_tree(proj):
     tree = _claimed(proj)
     (tree / "notes").mkdir()
     (tree / "notes" / "idea.txt").write_text("keep me\n")
@@ -156,12 +164,11 @@ def test_untracked_files_are_copied_before_the_tree_goes(proj):
     assert sorted(row["untracked"]) == ["notes/", "raw.bin"]
     out = _forced(proj)
     assert out.exit == 0 and not tree.exists(), out.reason
-    saved = _saved(out)
-    assert (saved / "files" / "notes" / "idea.txt").read_text() == "keep me\n"
-    assert (saved / "files" / "raw.bin").read_bytes() == b"\x00\xff\x00"
+    assert (_moved(out) / "notes" / "idea.txt").read_text() == "keep me\n"
+    assert (_moved(out) / "raw.bin").read_bytes() == b"\x00\xff\x00"
 
 
-def test_unmerged_commits_of_a_finished_item_are_bundled_and_the_branch_is_kept(proj):
+def test_unmerged_commits_of_a_finished_item_keep_their_branch_and_a_ref(proj):
     tree = _claimed(proj)
     head = _commit(tree)
     _finish(proj)
@@ -170,27 +177,26 @@ def test_unmerged_commits_of_a_finished_item_are_bundled_and_the_branch_is_kept(
     assert row["unmerged"] == 1 and row["verdict"] == "force"
     out = _forced(proj)
     assert out.exit == 0 and not tree.exists(), out.reason
-    saved = _saved(out)
-    listed = git_proc(proj, "bundle", "list-heads", str(saved / "commits.bundle"))
-    assert listed.returncode == 0 and head in listed.stdout, listed.stderr
-    assert _g(proj, "rev-parse", "ddflow/T1") == head, "the branch keeps the commits too"
+    assert _g(proj, "rev-parse", "ddflow/T1") == head, "the branch keeps the commits"
+    assert _row(out)["ref"].startswith("refs/ddflow/salvage/")
     assert _g(proj, "rev-parse", _row(out)["ref"]) == head
+    assert (_moved(out) / "b.py").read_text() == "work\n"
 
 
-def test_a_locked_worktree_is_named_as_locked_and_force_takes_the_lock_off(proj):
+def test_a_locked_worktree_is_named_as_locked_and_its_lock_goes_with_it(proj):
     tree = _claimed(proj)
     _g(proj, "worktree", "lock", "--reason", "on a usb stick", str(tree))
     _finish(proj)
     _apply_keeps(proj, tree)  # git: cannot remove a locked working tree
     row = _row(_dry(proj, tree))
     assert row["locked"] == "on a usb stick"
-    assert any("locked" in line for line in row["lost"])
+    assert any("locked" in line for line in row["holds"])
     out = _forced(proj)
     assert out.exit == 0 and not tree.exists(), out.reason
     assert str(tree) not in _g(proj, "worktree", "list", "--porcelain")
 
 
-def test_a_broken_gitdir_link_is_repaired_measured_saved_and_removed(proj):
+def test_a_broken_gitdir_link_needs_no_repair_the_tree_is_moved_as_it_is(proj):
     tree = _claimed(proj)
     (tree / "a.py").write_text("one\nonly here\n")
     _finish(proj)
@@ -198,16 +204,14 @@ def test_a_broken_gitdir_link_is_repaired_measured_saved_and_removed(proj):
     _apply_keeps(proj, tree)  # cleanup: unreadable, never touched
     row = _row(_dry(proj, tree))
     assert row["readable"] is False and row["verdict"] == "force"
-    assert (tree / ".git").read_text() == "gitdir: /nonexistent/elsewhere\n", (
-        "a dry run repairs nothing"
-    )
     out = _forced(proj)
     assert out.exit == 0 and not tree.exists(), out.reason
-    assert "+only here" in (_saved(out) / "uncommitted.patch").read_text()
+    assert (_moved(out) / "a.py").read_text() == "one\nonly here\n"
+    assert (_saved(out) / "gitdir" / "HEAD").exists(), "git's own directory for the tree came too"
     assert str(tree) not in _g(proj, "worktree", "list", "--porcelain")
 
 
-def test_a_missing_gitdir_file_is_repaired_too(proj):
+def test_a_missing_gitdir_file_is_no_obstacle_either(proj):
     tree = _claimed(proj)
     (tree / "new.txt").write_text("n\n")
     _finish(proj)
@@ -215,10 +219,11 @@ def test_a_missing_gitdir_file_is_repaired_too(proj):
     _apply_keeps(proj, tree)
     out = _forced(proj)
     assert out.exit == 0 and not tree.exists(), out.reason
-    assert (_saved(out) / "files" / "new.txt").read_text() == "n\n"
+    assert (_moved(out) / "new.txt").read_text() == "n\n"
+    assert str(tree) not in _g(proj, "worktree", "list", "--porcelain")
 
 
-def test_a_directory_git_no_longer_registers_is_copied_whole_and_removed(proj):
+def test_a_directory_git_no_longer_registers_is_moved_whole(proj):
     tree = _claimed(proj)
     (tree / "a.py").write_text("one\nonly here\n")
     (tree / "__pycache__").mkdir()
@@ -229,12 +234,13 @@ def test_a_directory_git_no_longer_registers_is_copied_whole_and_removed(proj):
     assert str(tree) not in _g(proj, "worktree", "list", "--porcelain")
     _apply_keeps(proj, tree)  # cleanup never sees it: git does not list it
     row = _row(_dry(proj, tree))
-    assert row["readable"] is False and row["files"] >= 1
+    assert row["readable"] is False
     out = _forced(proj)
     assert out.exit == 0 and not tree.exists(), out.reason
     saved = _saved(out)
     assert (saved / "tree" / "a.py").read_text() == "one\nonly here\n"
-    assert not (saved / "tree" / "__pycache__").exists(), "a cache is not work"
+    assert (saved / "tree" / "__pycache__" / "x.pyc").exists(), "the whole directory, caches too"
+    assert not (saved / "gitdir").exists(), "git kept no directory for it"
 
 
 def test_a_half_removed_tree_is_not_measured_as_the_primary_checkout(proj):
@@ -276,9 +282,8 @@ def test_a_tree_left_in_the_middle_of_a_merge(proj):
     assert row["in_progress"] == "merge" and row["unmerged"] == 1
     out = _forced(proj)
     assert out.exit == 0 and not tree.exists(), out.reason
-    saved = _saved(out)
-    assert "<<<<<<<" in (saved / "files" / "a.py").read_text(), "the conflicted file as it was"
-    assert (saved / "commits.bundle").exists()
+    assert "<<<<<<<" in (_moved(out) / "a.py").read_text(), "the conflicted file as it was"
+    assert (_saved(out) / "gitdir" / "MERGE_HEAD").exists(), "the merge's own state came too"
 
 
 def test_a_tree_left_in_the_middle_of_a_rebase_is_seen_although_head_is_detached(proj):
@@ -295,6 +300,7 @@ def test_a_tree_left_in_the_middle_of_a_rebase_is_seen_although_head_is_detached
     out = _forced(proj)
     assert out.exit == 0 and not tree.exists(), out.reason
     assert _g(proj, "rev-parse", "ddflow/T1") == mine, "the branch the rebase started from is kept"
+    assert _g(proj, "rev-parse", _row(out)["ref"]), "the detached HEAD's commit stays reachable"
 
 
 def test_an_outer_tree_is_refused_while_a_worktree_is_nested_in_it(proj):
@@ -413,7 +419,7 @@ def test_an_open_items_unmerged_commits_need_the_operators_approval(proj):
     out = _forced(proj, approval=ask)
     assert out.exit == 0 and not tree.exists(), out.reason
     assert asks_of(_state(proj))[ask]["used"] == 1
-    assert (_saved(out) / "commits.bundle").exists()
+    assert (_moved(out) / "b.py").exists()
     assert _g(proj, "rev-parse", "ddflow/T1") == head
 
 
@@ -429,7 +435,7 @@ def test_an_approval_is_of_the_tree_as_it_was_shown(proj):
     assert asks_of(_state(proj))[ask]["used"] == 0
 
 
-def test_an_approval_of_an_unreadable_tree_is_spent_although_the_repair_changed_the_measure(proj):
+def test_an_approval_of_an_unreadable_tree_is_spent(proj):
     tree = _claimed(proj)
     _commit(tree)
     _finish(proj, how="open")
@@ -443,37 +449,6 @@ def test_an_approval_of_an_unreadable_tree_is_spent_although_the_repair_changed_
     assert asks_of(_state(proj))[ask]["used"] == 1
 
 
-def test_an_edit_that_leaves_the_status_alone_still_needs_a_new_approval(proj):
-    tree = _claimed(proj)
-    (tree / "a.py").write_text("half done\n")
-    _finish(proj, how="open")
-    ask = _ask_id(_forced(proj, approval="request").reason)
-    _approve(proj, ask)
-    (tree / "a.py").write_text("half done, and more the operator never saw\n")
-    out = _forced(proj, approval=ask)
-    assert out.exit == REFUSED and tree.exists(), out.reason
-
-
-def test_a_file_edited_while_the_tree_is_saved_stops_the_removal(proj, monkeypatch):
-    from ddflow.services.cleanup import salvage as SV
-
-    tree = _claimed(proj)
-    (tree / "notes").mkdir()
-    (tree / "notes" / "n.txt").write_text("first\n")
-    _finish(proj)
-    real = SV.save
-
-    def save_then_edit(root, loss, **kw):
-        got = real(root, loss, **kw)
-        (tree / "notes" / "n.txt").write_text("second, written after the copy\n")
-        return got
-
-    monkeypatch.setattr(SV, "save", save_then_edit)
-    out = _forced(proj)
-    assert out.exit == 1 and tree.exists(), out.reason
-    assert "changed while it was being saved" in out.reason
-
-
 def test_an_open_items_uncommitted_files_need_the_approval_too(proj):
     tree = _claimed(proj)
     (tree / "a.py").write_text("half done\n")
@@ -482,13 +457,21 @@ def test_an_open_items_uncommitted_files_need_the_approval_too(proj):
     assert _forced(proj).exit == REFUSED and tree.exists()
 
 
+def test_an_agent_needs_the_approval_for_any_tree_of_an_open_item(proj):
+    """Whatever git shows: the rule does not depend on what a measurement can see."""
+    tree = _claimed(proj)
+    _finish(proj, how="open")  # nothing uncommitted, nothing unmerged
+    out = _forced(proj)
+    assert out.exit == REFUSED and "--approval request" in out.reason and tree.exists()
+
+
 def test_a_person_forces_an_open_items_tree_without_an_approval(proj):
     tree = _claimed(proj)
     _commit(tree)
     _finish(proj, how="open")
     out = _forced(proj, agent="")
     assert out.exit == 0 and not tree.exists(), out.reason
-    assert (_saved(out) / "commits.bundle").exists()
+    assert (_moved(out) / "b.py").exists()
 
 
 def test_the_primary_checkout_and_a_strangers_directory_are_never_removed(proj, tmp_path):
@@ -499,7 +482,7 @@ def test_the_primary_checkout_and_a_strangers_directory_are_never_removed(proj, 
         assert got.verdict == "refused" and got.blockers, where
 
 
-def test_ignored_files_are_saved_but_do_not_make_a_tree_need_force(proj):
+def test_ignored_files_go_with_the_tree_but_do_not_make_it_need_force(proj):
     (proj / ".gitignore").write_text("*.env\n")
     _g(proj, "add", "-A")
     _g(proj, "commit", "-qm", "ignore env files")
@@ -508,12 +491,11 @@ def test_ignored_files_are_saved_but_do_not_make_a_tree_need_force(proj):
     _finish(proj, how="open")
     row = _row(_dry(proj, tree))
     assert row["ignored"] == ["secret.env"] and row["verdict"] == "clean"
-    assert "nothing would be lost" not in row["hint"] and "--force" in row["hint"], row["hint"]
+    assert "--force" in row["hint"] and "ignored" in row["hint"], row["hint"]
     (tree / "a.py").write_text("edited\n")
     out = _forced(proj, agent="")
     assert out.exit == 0 and not tree.exists(), out.reason
-    assert (_saved(out) / "files" / "secret.env").read_text() == "KEY=1\n"
-    assert not (_saved(out) / "files" / ".ddflow").exists(), "ddflow's own folder is not work"
+    assert (_moved(out) / "secret.env").read_text() == "KEY=1\n"
 
 
 def test_force_on_an_unknown_item_or_one_with_no_tree_changes_nothing(proj):
@@ -536,16 +518,16 @@ def test_force_without_item_removes_what_an_agent_may_and_names_the_rest(proj):
     out = api.cleanup(proj, agent="bot")  # the first call: nothing changes, both are listed
     assert done.exists() and kept.exists()
     rows = {t["name"]: t for t in out.data["trees"]}
-    assert any("a.py" in line for line in rows[done.name]["lost"])
-    assert any("1 unmerged commit" in line for line in rows[kept.name]["lost"])
+    assert any("a.py" in line for line in rows[done.name]["holds"])
+    assert any("1 unmerged commit" in line for line in rows[kept.name]["holds"])
     out = api.cleanup(proj, force=True, agent="bot")
     assert not done.exists() and kept.exists()
     text = "\n".join(out.data["performed"])
-    assert f"removed worktree {done.name}" in text and "saved" in text
+    assert f"removed worktree {done.name}" in text and ".ddflow/local/salvage/" in text
     assert "ddflow cleanup --item T2" in text and "--approval request" in text
 
 
-def test_a_sweep_that_could_not_save_a_tree_fails_and_keeps_it(proj, monkeypatch):
+def test_a_sweep_that_could_not_move_a_tree_fails_and_keeps_it(proj, monkeypatch):
     from ddflow.services.cleanup import salvage as SV
 
     tree = _claimed(proj)
@@ -555,7 +537,7 @@ def test_a_sweep_that_could_not_save_a_tree_fails_and_keeps_it(proj, monkeypatch
     def no_room(*a, **kw):
         raise SV.SalvageError("no space left")
 
-    monkeypatch.setattr(SV, "save", no_room)
+    monkeypatch.setattr(SV, "move", no_room)
     out = api.cleanup(proj, force=True, agent="bot")
     assert out.exit == 1 and tree.exists(), out
     assert "no space left" in out.reason and tree.name in out.reason
@@ -570,7 +552,7 @@ def test_the_cli_refuses_then_forces_and_names_where_it_saved(proj):
     _finish(proj)
     code, out, err = run_cli(proj, "cleanup", "--item", "T1", agent="bot")
     assert code == 0 and tree.exists()
-    assert "would be lost" in out and "a.py" in out and "--item T1 --force" in out
+    assert "holds:" in out and "a.py" in out and "--item T1 --force" in out
     code, out, err = run_cli(proj, "cleanup", "--item", "T1", FORCE, agent="bot")
     assert code == 0 and not tree.exists(), out + err
     assert ".ddflow/local/salvage/" in out

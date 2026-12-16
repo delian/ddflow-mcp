@@ -42,6 +42,7 @@ from ..services import testscope as TSC
 from ..services import testselect as TS
 from ..services import workers as WK
 from ..services.cadence import DueContext, due_all, first_runs
+from ..services.cleanup import salvage as SV
 from ..services.gates import load_gates, parallel_test_advice
 from ..services.roadmap_review.due import PASS_NAMES as ROADMAP_PASSES
 from ..services.schedule import COUNT_PASSES, done_counts, record_count_cadence
@@ -93,10 +94,11 @@ def cleanup(
 ) -> O.Outcome:
     """Classify every ddflow worktree and branch; with `apply`, land the safe ones.
 
-    A tree holding work is reported, with what its removal would lose, and never touched by
-    `apply`. `force` removes it after saving that work under `.ddflow/local/salvage/`
-    (`api.cleanup_force`): by itself for a finished item's tree, with the operator's
-    `approval` for an open item's. A tree a live lease or a live process holds stays.
+    A tree holding work is reported, with what it holds, and never touched by `apply`.
+    `force` moves it whole into the salvage folder (`api.cleanup_force`): by itself for a
+    finished item's tree, with the operator's `approval` for any other. A tree a live lease
+    or a live process holds stays. The salvage folders are listed with their age, and `apply`
+    removes one older than `[worktree].salvage_keep_days`.
     """
 
     if force and apply:
@@ -123,17 +125,21 @@ def cleanup(
     plan = CL.survey(repo, cfg, st)
     if not force:
         _force_annotate(repo, cfg, st, plan, called_from)
+    root = W.repo_root(repo)
+    salvage = SV.home(root, cfg.worktree.salvage_dir)
+    kept = SV.entries(salvage, cfg.worktree.salvage_keep_days)
     data: dict[str, Any] = {
         "trees": [plain(t) for t in plan.trees],
         "stale_branches": [plain(t) for t in plan.stale_branches],
         "orphan_blobs": EC.orphan_blobs(repo),
+        "salvage": [e.row() for e in kept],
         "needs_human": len(plan.needs_human),
         "actionable": len(plan.actionable),
         "applied": apply,
         "performed": [],
-        "_render": {"plan": plan},
+        "_render": {"plan": plan, "salvage": kept},
     }
-    if not plan.trees and not plan.stale_branches:
+    if not plan.trees and not plan.stale_branches and not kept:
         return O.nothing(
             "cleanup", "Nothing to clean up: no ddflow worktrees or branches remain.", **data
         )
@@ -143,6 +149,10 @@ def cleanup(
         # Re-plained: a tree claimed mid-sweep changed kind, and the rows must say so.
         data["trees"] = [plain(t) for t in plan.trees]
         data["stale_branches"] = [plain(t) for t in plan.stale_branches]
+        # outside every lock: deleting a moved tree takes as long as deleting any tree
+        data["performed"] += SV.prune(root, salvage, cfg.worktree.salvage_keep_days)
+        left = SV.entries(salvage, cfg.worktree.salvage_keep_days)
+        data["salvage"], data["_render"]["salvage"] = [e.row() for e in left], left
     if force:
         data["forced"] = True
         data["performed"], failures = _force_sweep(
