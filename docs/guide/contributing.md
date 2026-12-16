@@ -700,7 +700,7 @@ environment:
 | Route | What is checked |
 |---|---|
 | a gate's `command` | its program is on the lane's PATH (a path or a shell line is not judged: could not tell) |
-| a `[[reviewer]]` | its key is usable from the lane, by the rules of the review itself (variable, then key file, owner-only); on a reviewer gate its model is independent of the lane's author; a keyless OpenAI-compatible endpoint answers and serves the model |
+| a `[[reviewer]]` | its key is usable from the lane, by the rules of the review itself (variable, then key file, owner-only); on a reviewer gate its model is independent of the lane's author; a keyless OpenAI-compatible endpoint answers and serves the model (asked from the launcher: could not tell when the lane's proxy variables differ from the launcher's) |
 | a `cli` companion | it is on the lane's PATH; its `lane_probe` passes; on a reviewer gate the model its config names (`model_file`, `model_key`) is independent of the author, and a tool that names none is could not tell; a `command` reviewer is checked with its own `env` over the lane's |
 
 A reviewer gate is one that declares `reviewer = "different_family"`, or a shipped review

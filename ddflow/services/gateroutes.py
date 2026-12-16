@@ -55,6 +55,9 @@ class Context:
     env: Mapping[str, str]
     cwd: Path
     author: str = ""  #: the author's model; "" when nobody declared one
+    #: The environment the probes themselves are sent from, when it is not ``env`` (a lane is
+    #: checked from its launcher). None: the same one.
+    probed_from: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -153,12 +156,33 @@ def _key_gap(rev: Any, ctx: Context) -> str:
     return f"{got.reason}, from that environment (a key variable is passed with [lanes].pass_env)"
 
 
-def _endpoint(rev: Any, probes: Probes) -> tuple[str, str]:
+#: The variables that route a program's requests (the proxy convention, either case): a probe
+#: sent under other values than the review will run with says nothing about the review.
+_PROXY_VARS = ("http_proxy", "https_proxy", "all_proxy", "no_proxy")
+
+
+def _routed_alike(ctx: Context) -> bool:
+    """Whether a request from where the probes are sent takes the road one from ``ctx`` would."""
+    if ctx.probed_from is None:
+        return True
+
+    def roads(env: Mapping[str, str]) -> dict[str, str]:
+        return {n: env.get(n) or env.get(n.upper()) or "" for n in _PROXY_VARS}
+
+    return roads(ctx.env) == roads(ctx.probed_from)
+
+
+def _endpoint(rev: Any, ctx: Context, probes: Probes) -> tuple[str, str]:
     """(status, why) of a reviewer's endpoint: answers and serves the model, or not, or not asked."""
     if rev.kind != _LISTS_MODELS or not rev.base_url:
         return UNKNOWN, f"a {rev.kind} reviewer's endpoint is not probed before the run"
     if rev.api_key_env or rev.api_key_file:
         return UNKNOWN, "a keyed endpoint is not probed before the run"
+    if not _routed_alike(ctx):
+        return UNKNOWN, (
+            "its endpoint is not probed: the proxy variables it would be reached with differ "
+            "from the launcher's, so an answer from here would not be its answer"
+        )
     try:
         served = probes.models(rev.base_url, probes.endpoint_timeout_s)
     except (OSError, ValueError) as e:  # an endpoint that cannot be asked is not a verdict
@@ -206,7 +230,7 @@ def _reviewer_route(
             return route(status, why)
     if rev.kind == "command":
         return route(OK)
-    return route(*_endpoint(rev, probes))
+    return route(*_endpoint(rev, ctx, probes))
 
 
 def _declared_model(c: Any, ctx: Context) -> tuple[str, str]:

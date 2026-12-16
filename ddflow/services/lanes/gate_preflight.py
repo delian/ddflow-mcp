@@ -109,15 +109,17 @@ def check(
     if mode == OFF:
         return Verdict()
     probes = probes or GR.Probes(run_timeout_s=float(cfg.companions.tool_probe_timeout_s))
+    launcher = ENV.DEFAULT.snapshot()
     try:
         found = GR.resolve(
             gates,
             load_gates(repo, cfg),
             cfg,
             GR.Context(
-                env=preview_env(prep.spec, ENV.DEFAULT.snapshot()),
+                env=preview_env(prep.spec, launcher),
                 cwd=Path(worktree),
                 author=author,
+                probed_from=launcher,
             ),
             reviewers=load_reviewers(repo),
             companions=CO.load(repo),

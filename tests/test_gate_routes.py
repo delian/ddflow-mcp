@@ -604,3 +604,31 @@ def test_a_reviewer_the_review_itself_would_refuse_is_unavailable_not_could_not_
     assert got.status == GR.UNAVAILABLE and "no base_url" in got.line()
     local.write_text(base + 'base_url = "http://reviewer.invalid/v1"\n')
     assert resolved(repo, ["madeup_review"], {}, pr=served)["madeup_review"].status == GR.OK
+
+
+def test_an_endpoint_reached_by_another_road_than_the_probe_takes_is_could_not_tell(tmp_path):
+    """Twelfth review (roborev job 7577): the probe is sent by the launcher, with its proxy
+    variables; a lane that has others would reach the endpoint another way, so the launcher's
+    answer, yes or no, is not the lane's."""
+    repo = project(tmp_path, REVIEW_GATE, reviewers=REVIEWER)
+    cfg = Config.load(repo)
+
+    def asked(lane_env, launcher_env, served):
+        return GR.resolve(
+            ["madeup_review"],
+            load_gates(repo, cfg),
+            cfg,
+            GR.Context(env=lane_env, cwd=repo, author=AUTHOR, probed_from=launcher_env),
+            reviewers=load_reviewers(repo),
+            probes=probes(served=served),
+        )[0]
+
+    proxied = {"HTTPS_PROXY": "http://proxy.invalid:3128"}
+    for served in (["deepseek-chat"], []):  # neither a yes nor a no from the launcher counts
+        got = asked({}, proxied, served)
+        assert got.status == GR.UNKNOWN and "proxy" in got.line()
+        assert asked(proxied, {}, served).status == GR.UNKNOWN
+    # the same road, however the variable is spelt: the launcher's answer is the lane's
+    same = asked({"https_proxy": "http://proxy.invalid:3128"}, proxied, ["deepseek-chat"])
+    assert same.status == GR.OK
+    assert asked({}, {}, []).status == GR.UNAVAILABLE
