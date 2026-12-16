@@ -62,8 +62,9 @@ SYNTAXES: tuple[Syntax, ...] = (
 
 #: A comment a tool reads, in any language: lint and type-check suppressions, formatter switches,
 #: compiler and build directives, encoding cookies, bundler and coverage hints.
+# B-inert-mysql-executable-comment: MySQL and MariaDB execute /*! and /*M! comments.
 DIRECTIVE = re.compile(
-    r"noqa|output:|test(?:setup|cleanup|output)|(?:/\*|//)\s*(?:globals?|exported)\b|@vitest|@jest|@jsx|<reference|<amd-|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
+    r"/\*M?!|noqa|output:|test(?:setup|cleanup|output)|(?:/\*|//)\s*(?:globals?|exported)\b|@vitest|@jest|@jsx|<reference|<amd-|type:|pragma|pylint|nosec|fmt:|isort:|ruff:|mypy:|pyright:|coding[:=]|flake8|bandit"
     r"|nolint|eslint|prettier|clang-|cppcheck|rustfmt|clippy|go:|\+build|@ts-|@flow|jshint"
     r"|istanbul|lcov_excl|gcovr_excl|c8 |webpack|sourceMappingURL|#\s*(?:include|define|if|region|line|undef|error|warning)|safety:|scalastyle|noinspection|@formatter|v8 ignore|nosonar|coverage|checkstyle|spotbugs|sonar|codeql|swift-tools|gofmt|staticcheck|lint|(?://|/\*)\s*line\b|/\*:|fall(?:s|ing)?[\s_-]*thr(?:ough|u)|@\w+\s*\{|\$Flow\w+|rubocop|-\*-|typed:"  # `@x {`: JSDoc types
     r"|#\s*[a-z]+(?:_[a-z]+)+:\s*\S+\s*$"  # a magic comment the interpreter reads
