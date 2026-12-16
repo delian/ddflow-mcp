@@ -128,6 +128,44 @@ def process_stat(pid: int) -> tuple[str, int, str] | None:
         return None
 
 
+def home_and_cwd(pid: int, timeout_s: float, *, procfs: Path = Path("/proc")) -> tuple[str, str]:
+    """(``HOME`` in the environment ``pid`` was started with, its working directory), each ""
+    when it cannot be read (another user's process, or the process is gone): where a process
+    lives, for a caller that must know whose it is before anything signals it. Without a
+    procfs (macOS, some containers) the environment is not readable and the working directory
+    comes from `lsof`, which may take ``timeout_s`` (the caller's own budget)."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return "", ""
+    if pid <= 0:
+        return "", ""
+    if not procfs.is_dir():
+        return "", _cwd_by_lsof(pid, timeout_s)
+    home = cwd = ""
+    try:
+        for entry in (procfs / str(pid) / "environ").read_bytes().split(b"\0"):
+            if entry.startswith(b"HOME="):
+                home = os.fsdecode(entry[5:])
+                break
+    except OSError:
+        pass
+    try:
+        cwd = str((procfs / str(pid) / "cwd").readlink())
+    except OSError:
+        pass
+    return home, cwd
+
+
+def _cwd_by_lsof(pid: int, timeout_s: float) -> str:
+    """The working directory of ``pid`` from `lsof -a -d cwd -p <pid> -Fn` (its `n<path>` line);
+    "" when lsof is absent, fails or names none."""
+    got = capture(["lsof", "-a", "-d", "cwd", "-p", str(pid), "-Fn"], timeout=timeout_s)
+    if not got.ran or got.returncode != 0:
+        return ""
+    return next((ln[1:] for ln in got.stdout.splitlines() if ln.startswith("n/")), "")
+
+
 def alive(pid: int) -> bool:
     """Whether pid names a live process rather than a zombie or an absent process."""
     if pid <= 0:
