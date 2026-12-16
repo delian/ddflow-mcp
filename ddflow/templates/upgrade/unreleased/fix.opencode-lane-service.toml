@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "headless-standalone-flag-and-lane-end-command"
+why = "opencode 2.x keeps one background server per HOME (`opencode serve --service`) that outlives the command that started it; a lane has a private HOME, so such a service was the lane's own and nothing ended it (bug B2da8e409cc)."
+effect = "A descriptor's [headless] may name standalone_flag (with standalone_since) and lane_end_argv (with lane_end_since, lane_end_when, lane_end_timeout_s). The opencode-family lane passes the flag to a binary whose read version has it and, at cleanup, runs the agent's own end command under the lane HOME when the named path exists there. The shipped opencode descriptor sets --standalone and `opencode service stop` from version 2; Kilo sets neither and launches as before. A binary whose version could not be read is not given the flag and the launch says so. An existing descriptor or override without the keys loads and behaves as before."
+impact = "additive"

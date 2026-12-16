@@ -271,9 +271,77 @@ def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
     where = (head.dir_flag, "{dir}") if head.dir_flag and not opencode_v2 else ()
     # the task text is a private file (the closed placeholder list has no prompt); the file flag
     # takes a list, so it comes last and the one-line message first (run --help of both)
-    return (b.path, *head.argv[1:], MESSAGE, head.output_flag, head.output_format,
+    # a private server that ends with the run, for a version that has the flag (B2da8e409cc)
+    private = head.standalone_args(b.version, b.read)
+    return (b.path, *head.argv[1:], *private, MESSAGE, head.output_flag, head.output_format,
             head.model_flag, "{model}", *where, *auto,
             head.file_flag, "{prompt_file}")  # fmt: skip
+
+
+def _headless(name: str, descriptor: Any = None) -> Any:
+    desc = descriptor if descriptor is not None else harnessreg.get(name)
+    head = getattr(desc, "headless", None)
+    return None if head is None or head.none else head
+
+
+def service_note(b: Binary, *, descriptor: Any = None) -> str:
+    """What the launch reports when the private-server flag could not be decided: the descriptor
+    names one from a version on, and this binary's version was not read. "" otherwise."""
+    head = _headless(b.name, descriptor)
+    if head is None or not head.standalone_flag or not head.standalone_since or b.read:
+        return ""
+    return (
+        f"{b.name}: its version could not be read, so {head.standalone_flag} (from "
+        f"{head.standalone_since}) was not passed: the run may use or start a background "
+        "service that outlives the lane"
+    )
+
+
+def end_lane(
+    home: Path,
+    names: tuple[str, ...] = BINARIES,
+    *,
+    find: Callable[[tuple[str, ...]], Binary | Result] | None = None,
+    run: Callable[..., Any] = P.capture,
+) -> str:
+    """Run each family member's own end-of-lane command (``[headless] lane_end_argv``) under
+    ``home``, where its ``lane_end_when`` shows there is something to end; "" when nothing was
+    due. The agent's own stop is used, never a signal from here. Only ``HOME`` and ``PATH`` are
+    handed over: a directory variable of the person's own session must not make their service
+    the one that is stopped. What could not run is said, never dropped."""
+    home, said = Path(home), []
+    for name in names:
+        head = _headless(name)
+        if head is None or not head.lane_end_argv:
+            continue
+        if head.lane_end_when and not (home / head.lane_end_when).exists():
+            continue  # this lane registered nothing: there is nothing of its own to end
+        what = " ".join(head.lane_end_argv)
+        b = (find or select)((name,))
+        if isinstance(b, Result):
+            said.append(f"`{what}` not run: {b.detail}")
+            continue
+        argv = head.lane_end_for(b.version, b.read)
+        if not argv:
+            said.append(
+                f"`{what}` not run: {b.describe()} is not a version that has it "
+                f"(from {head.lane_end_since})"
+            )
+            continue
+        got = run(
+            [b.path, *argv[1:]],
+            timeout=head.lane_end_timeout_s,
+            cwd=str(home),
+            env={"HOME": str(home), "PATH": os.environ.get("PATH", os.defpath)},
+        )
+        if got.ran and got.returncode == 0:
+            said.append(f"`{what}` ended the lane's {name} service")
+        elif got.ran:
+            tail = (got.stderr or got.stdout).strip().splitlines()[-1:]
+            said.append(f"`{what}` failed (exit {got.returncode}): {' '.join(tail)}"[:300])
+        else:
+            said.append(f"`{what}` not run: {got.error}"[:300])
+    return "; ".join(said)
 
 
 def lane_argv(b: Binary, *, descriptor: Any = None) -> tuple[str, ...] | Result:
@@ -411,6 +479,7 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
             for n in (
                 env_in.note,
                 TS.gap(conf, b.name, TR.is_system(repo, conf)),
+                service_note(b, descriptor=descriptor),
             )
             if n
         ),
@@ -418,8 +487,10 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
 
 
 def cleanup(home: Path) -> str:
-    """Remove the hook files and the git hook ``prepare`` installed (the home itself is the caller's)."""
-    return LH.remove(Path(home))
+    """End what the agent left running under ``home`` (its own end-of-lane command), then remove
+    the hook files and the git hook ``prepare`` installed (the home itself is the caller's)."""
+    ended = end_lane(Path(home)) if Path(home).is_dir() else ""
+    return "; ".join(n for n in (ended, LH.remove(Path(home))) if n)
 
 
 class OpenCodeLane(ProcessHeadless):

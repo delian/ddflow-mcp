@@ -128,6 +128,51 @@ class Headless:
     #: Fixed, NON-secret values a route lane sets (copilot COPILOT_PROVIDER_TYPE = openai).
     lane_env: dict[str, str] = field(default_factory=dict)
     exit_codes: dict[str, str] = field(default_factory=dict)  #: code -> meaning
+    #: Flag giving a run a PRIVATE server that ends with it, where the agent otherwise uses a
+    #: shared background service that outlives the run; absent = no such service.
+    standalone_flag: str = ""
+    #: First version with the flag ("2", "2.4"); absent = all. Older or unread: not passed.
+    standalone_since: str = ""
+    #: The agent's OWN command ending what a lane left running, run under the lane HOME at
+    #: cleanup; first word = the binary. Absent = the run's end ends the agent.
+    lane_end_argv: tuple[str, ...] = ()
+    lane_end_since: str = ""  #: first version with the command; absent = all
+    #: Path under the lane HOME that exists only while there is something to end: the command
+    #: runs only when it exists. Absent = always.
+    lane_end_when: str = ""
+    lane_end_timeout_s: int = 30
+
+    def standalone_args(self, version: str, read: bool = True) -> tuple[str, ...]:
+        """The private-server flag for ``version``; () when absent, older or unread."""
+        ok = self.standalone_flag and _applies(self.standalone_since, version, read)
+        return (self.standalone_flag,) if ok else ()
+
+    def lane_end_for(self, version: str, read: bool = True) -> tuple[str, ...]:
+        """The end-of-lane command for ``version``; () as above."""
+        ok = self.lane_end_argv and _applies(self.lane_end_since, version, read)
+        return self.lane_end_argv if ok else ()
+
+
+#: Dotted whole numbers: the first one in a version line (``opencode v2.4.1``), or a ``*_since``.
+_VERSION = re.compile(r"\d+(?:\.\d+)*")
+
+
+def version_at_least(version: str, since: str) -> bool | None:
+    """Is ``version`` (a version line) at or after ``since`` ("2.4"), as numbers? No ``since``
+    is True; a version holding no number is None."""
+    if not since:
+        return True
+    found = _VERSION.search(version or "")
+    if found is None:
+        return None
+    want = tuple(int(n) for n in since.split("."))
+    have = tuple(int(n) for n in found.group().split("."))
+    return (have + (0,) * len(want))[: len(want)] >= want
+
+
+def _applies(since: str, version: str, read: bool) -> bool:
+    """No condition, or a READ version that meets it."""
+    return not since or (bool(read) and version_at_least(version, since) is True)
 
 
 @dataclass(frozen=True)
@@ -331,11 +376,44 @@ def _check_headless_table(name: str, table: dict, where: str) -> None:
         return
     if table.get("autonomy") == "":
         raise DescriptorError(f"{where}: headless.autonomy must name an [autonomy].profiles id")
-    for key in ("dir_flag", "file_flag", "prompt_flag"):
+    for key in ("dir_flag", "file_flag", "prompt_flag", "standalone_flag"):
         val = table.get(key)
         if val not in (None, "") and not (isinstance(val, str) and _FLAG.fullmatch(val)):
             raise DescriptorError(f"{where}: headless.{key} must be one flag word such as --dir")
     _check_route_env(table, where)
+    _check_agent_service(table, where)
+
+
+#: A ``*_since`` key and the fact it conditions.
+_SINCE_OF = {"standalone_since": "standalone_flag", "lane_end_since": "lane_end_argv"}
+
+
+def _check_agent_service(table: dict, where: str) -> None:
+    """The private-server flag and the end-of-lane command."""
+
+    def bad(key: str, why: str) -> DescriptorError:
+        return DescriptorError(f"{where}: headless.{key} {why}")
+
+    for key, fact in (*_SINCE_OF.items(), ("lane_end_when", "lane_end_argv")):
+        if table.get(key) and not table.get(fact):
+            raise bad(key, f"needs headless.{fact}")
+    for key in _SINCE_OF:
+        val = table.get(key)
+        if val not in (None, "") and not (isinstance(val, str) and _VERSION.fullmatch(val)):
+            raise bad(key, "must be a dotted version number such as 2 or 2.4")
+    end = table.get("lane_end_argv")
+    if end not in (None, []) and not (
+        isinstance(end, list) and len(end) > 1 and all(isinstance(w, str) and w for w in end)
+    ):
+        raise bad("lane_end_argv", "must be the binary and at least one more word")
+    when = table.get("lane_end_when")
+    if when not in (None, "") and (
+        not isinstance(when, str) or when.startswith(("/", "~")) or ".." in when.split("/")
+    ):
+        raise bad("lane_end_when", "must be a path inside the lane home")
+    timeout = table.get("lane_end_timeout_s")
+    if timeout is not None and (type(timeout) is not int or timeout < 1):
+        raise bad("lane_end_timeout_s", "must be a whole number above 0")
 
 
 #: An environment variable name a descriptor may route a value into.
