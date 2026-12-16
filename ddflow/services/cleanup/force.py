@@ -19,12 +19,13 @@ The order is fixed, and each step can stop the removal:
 from __future__ import annotations
 
 import sys
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ...config import Config
+from ...core import clock as CK
+from ...infra import fsio
 from ...infra import worktree as W
 from ...infra.container import default_worktree_root
 from ...infra.log import EventLog
@@ -187,7 +188,7 @@ def authorise(
 def _repair(loss: LS.Loss) -> bool:
     """Point a broken `.git` file back at the registration git still keeps for this tree."""
     try:
-        (Path(loss.path) / ".git").write_text(f"gitdir: {loss.repair}\n", encoding="utf-8")
+        fsio.atomic_write(Path(loss.path) / ".git", f"gitdir: {loss.repair}\n")
     except OSError:
         return False
     return True
@@ -230,7 +231,7 @@ def force(
 ) -> Forced:
     """Remove ``target``'s tree in the module's five steps; see the module text."""
     root = W.repo_root(repo)
-    state = localize(state, log, time.time())
+    state = localize(state, log, CK.now_utc().timestamp())
     loss = measure(repo, cfg, state, target, callers=callers)
     if loss.blockers:
         return Forced(

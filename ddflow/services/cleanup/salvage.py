@@ -18,7 +18,6 @@ A part that could not be written raises `SalvageError`: the caller removes nothi
 from __future__ import annotations
 
 import json
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -50,7 +49,7 @@ def _copy(src: Path, dst: Path) -> None:
     """One path as it is on disk: a link as a link, a directory with what it holds."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     if src.is_symlink():
-        dst.symlink_to(os.readlink(src))
+        dst.symlink_to(src.readlink())
     elif src.is_dir():
         for inner in work_files(src):
             _copy(inner, dst / inner.relative_to(src))
@@ -164,7 +163,7 @@ def save(root: Path, loss: Loss, *, now: str = "") -> Saved:
             "ref": saved.ref,
             "restore": _restore_notes(loss, saved),
         }
-        (dest / "MANIFEST.json").write_text(json.dumps(manifest, indent=2) + "\n", "utf-8")
+        fsio.atomic_write(dest / "MANIFEST.json", json.dumps(manifest, indent=2) + "\n")
     except OSError as exc:
         raise SalvageError(f"could not save {tree} to {dest}: {exc}") from exc
     return saved

@@ -263,12 +263,11 @@ COMMANDS: tuple[Command, ...] = (
         epilog=_CLEANUP_EPILOG,
         tool="ddflow_cleanup",
         summary="classify ddflow worktrees/branches; --apply lands the safe ones, --force the rest",
+        # Every byte here is in tools/list at session start, which has no room left
+        # (tests/test_session_start_budget.py): the report itself names each next call.
         description=(
-            "Report worktrees and branches, and what removing each would lose. With apply, remove "
-            "merged trees and branches and land commits for done items, keeping dirty trees. With "
-            "item and apply, clean only that finished item. With force (and item for one tree), "
-            "save a tree's work under .ddflow/local/salvage/ and remove it; an open item's tree "
-            "also needs approval. Held trees stay."
+            "Report worktrees and branches; apply removes the safe ones, force saves and "
+            "removes the rest."
         ),
         params=(
             Param(
@@ -279,19 +278,21 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "item",
-                help="Only this item's worktree: alone, what removing it would lose.",
+                help="Only this item's tree.",
                 cli_help="only this item's worktree (or the directory name of a tree no item claims): alone, what removing it would lose; with --apply, dispose a finished item's clean tree",
             ),
             Param(
                 "force",
                 type="boolean",
-                help="Save what the tree holds under .ddflow/local/salvage/, then remove it.",
+                help="Save its work, then remove it.",
                 cli_help="remove trees --apply leaves alone, after saving what they hold under .ddflow/local/salvage/",
+                listed_in_family=False,
             ),
             Param(
                 "approval",
-                help="An agent's route: 'request' asks the operator, then the approval id they answered.",
+                help="'request', then the id.",
                 cli_help="with --item --force on an OPEN item's tree: 'request' asks the operator in chat; then the approval id they answered",
+                listed_in_family=False,
             ),
         ),
         call=lambda repo, a, agent, called_from=None: _api().cleanup(

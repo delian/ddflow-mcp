@@ -107,6 +107,10 @@ def collect_force_merge(st, cfg, now, facts):
     return _entries(st, cfg, now, "force_merge")
 
 
+def collect_force_cleanup(st, cfg, now, facts):
+    return _entries(st, cfg, now, "force_cleanup")
+
+
 def collect_phase_complete(st, cfg, now, facts):
     return _entries(st, cfg, now, "phase_complete")
 

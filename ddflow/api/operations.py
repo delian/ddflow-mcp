@@ -46,8 +46,10 @@ from ..services.gates import load_gates, parallel_test_advice
 from ..services.roadmap_review.due import PASS_NAMES as ROADMAP_PASSES
 from ..services.schedule import COUNT_PASSES, done_counts, record_count_cadence
 from ..services.schedule import calendar as schedule_calendar
-from . import cleanup_force as CLF
 from ._base import _load
+from .cleanup_force import annotate as _force_annotate
+from .cleanup_force import item as _force_item
+from .cleanup_force import sweep as _force_sweep
 from .lifecycle.claim import _tree_of
 from .pin_files import pins_regenerate  # noqa: F401 -- `pins`' sibling: the MCP tool calls it here
 from .schedule_run import record_run
@@ -113,14 +115,14 @@ def cleanup(
     if item is not None and apply:
         return _cleanup_finished(repo, item, apply=apply, called_from=called_from, agent=agent)
     if item is not None:
-        return CLF.item(
+        return _force_item(
             repo, item, force=force, approval=approval, called_from=called_from, agent=agent
         )
     log, cfg, _ = _load(repo, agent)
     st = Store(repo, cfg).ensure(log)
     plan = CL.survey(repo, cfg, st)
     if not force:
-        CLF.annotate(repo, cfg, st, plan, called_from)
+        _force_annotate(repo, cfg, st, plan, called_from)
     data: dict[str, Any] = {
         "trees": [plain(t) for t in plan.trees],
         "stale_branches": [plain(t) for t in plan.stale_branches],
@@ -143,7 +145,7 @@ def cleanup(
         data["stale_branches"] = [plain(t) for t in plan.stale_branches]
     if force:
         data["forced"] = True
-        data["performed"] = CLF.sweep(
+        data["performed"] = _force_sweep(
             repo, cfg, log, st, plan, agent=agent, called_from=called_from
         )
         data["trees"] = [plain(t) for t in plan.trees]

@@ -9,13 +9,13 @@ but `model`, so `salvage` and `force` build on it without a cycle.
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ...adapters import procscan
+from ...adapters import proc, procscan
 from ...core.digest import content_digest
+from ...infra import fsio
 from ...infra import worktree as W
 from .model import _key, _Protected
 
@@ -222,7 +222,7 @@ def _inside(path: Path, where: str) -> bool:
 def work_files(tree: Path) -> list[Path]:
     """Every file of ``tree`` beyond caches and git's own link, for a tree git cannot read."""
     out: list[Path] = []
-    for folder, dirs, names in os.walk(tree):
+    for folder, dirs, names in fsio.walk(tree):
         dirs[:] = sorted(d for d in dirs if d != ".git" and d not in W.CACHES)
         out.extend(Path(folder) / n for n in sorted(names) if n != ".git")
     return out
@@ -253,7 +253,7 @@ def live_processes(tree: Path, table: procscan.ProcTable | None = None) -> list[
     return [
         f"pid {p.pid} ({p.comm})"
         for p in table.snapshot()
-        if p.cwd and p.pid != os.getpid() and _inside(tree, p.cwd)
+        if p.cwd and p.pid != proc.current_pid() and _inside(tree, p.cwd)
     ]
 
 
