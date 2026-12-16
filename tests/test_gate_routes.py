@@ -166,6 +166,11 @@ def test_a_probe_that_could_not_run_is_unknown_never_ok_and_never_unavailable(tm
     assert got.status == GR.UNKNOWN
 
 
+def test_a_probe_the_shell_could_not_find_is_unavailable(tmp_path):
+    got, _ = tool_gate(tmp_path, CR.CommandRun("unavailable", kind=CR.NOT_FOUND, reason="127"))
+    assert got.status == GR.UNAVAILABLE
+
+
 def test_exit_zero_without_the_required_output_is_unavailable(tmp_path):
     extra = "lane_probe_output = 'agents: ok'\n"
     said_no, _ = tool_gate(tmp_path, CR.CommandRun("ran", code=0, out="agents: warn"), extra)

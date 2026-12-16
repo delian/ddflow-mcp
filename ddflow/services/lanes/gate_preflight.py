@@ -47,8 +47,13 @@ def gate_ids(state: Any, item: str, cfg: Config) -> list[str]:
 
 def share_stores(prep: Any, repo: Path, gates: list[str]) -> Any:
     """``prep`` with the store variables of the tools serving ``gates`` in its launch; a
-    variable the launch already fixes stays as it is."""
-    stores = GR.tool_env(CO.load(repo), gates, ENV.DEFAULT.snapshot(), operator_home())
+    variable the launch already fixes stays as it is, and so does everything when the registry
+    cannot be read."""
+    try:
+        tools = CO.load(repo)
+    except (OSError, ValueError):  # an unreadable registry: `check` says so, nothing is shared
+        return prep
+    stores = GR.tool_env(tools, gates, ENV.DEFAULT.snapshot(), operator_home())
     spec = prep.spec
     fresh = {k: v for k, v in stores.items() if k not in spec.fixed_env}
     if not fresh:
@@ -72,17 +77,24 @@ def check(
     if mode == OFF:
         return Verdict()
     probes = probes or GR.Probes(run_timeout_s=float(cfg.companions.tool_probe_timeout_s))
-    found = GR.resolve(
-        gates,
-        load_gates(repo, cfg),
-        cfg,
-        GR.Context(
-            env=preview_env(prep.spec, ENV.DEFAULT.snapshot()), cwd=Path(worktree), author=author
-        ),
-        reviewers=load_reviewers(repo),
-        companions=CO.load(repo),
-        probes=probes,
-    )
+    try:
+        found = GR.resolve(
+            gates,
+            load_gates(repo, cfg),
+            cfg,
+            GR.Context(
+                env=preview_env(prep.spec, ENV.DEFAULT.snapshot()),
+                cwd=Path(worktree),
+                author=author,
+            ),
+            reviewers=load_reviewers(repo),
+            companions=CO.load(repo),
+            probes=probes,
+        )
+    except (OSError, ValueError) as e:  # a gate, reviewer or companion file that cannot be read
+        return Verdict(
+            notes=(f"gate preflight: could not tell: the gate configuration cannot be read: {e}",)
+        )
     down = [g for g in found if g.status == GR.UNAVAILABLE]
     unsure = [g for g in found if g.status == GR.UNKNOWN]
     notes = tuple(f"gate preflight: could not tell: {g.line()}" for g in unsure)

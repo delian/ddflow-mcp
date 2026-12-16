@@ -197,3 +197,16 @@ def test_the_knob_takes_its_three_values(mode):
     cfg = Config()
     cfg.lanes.gate_preflight = mode
     assert cfg.lanes.gate_preflight == mode
+
+
+def test_a_configuration_that_cannot_be_read_is_could_not_tell_and_the_lane_still_starts(
+    tmp_path, tree, monkeypatch
+):
+    req, _, runner = lane(
+        tmp_path, tree, monkeypatch, pipeline=["implement", "madeup_review"], mode="refuse"
+    )
+    (tree[0] / ".ddflow" / "companions.toml").write_text(TOOL.replace('"cli"', '"neither"'))
+    r = LN.launch(req)
+    assert isinstance(r, LN.Launched), r
+    notes = " | ".join(json.loads(r.decision_note)["prep_notes"])
+    assert "could not tell" in notes and "cannot be read" in notes and runner.asked == []

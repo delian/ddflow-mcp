@@ -202,7 +202,7 @@ def _probe(c: Any, ctx: Context, probes: Probes) -> tuple[str, str]:
     line = CR.Declared(shlex.join(c.lane_probe), f"companion {c.id} lane_probe")
     done = probes.runner.run(line, cwd=ctx.cwd, env=dict(ctx.env), timeout_s=probes.run_timeout_s)
     if not done.ran:
-        if done.kind == CR.MISSING:
+        if done.kind in (CR.MISSING, CR.NOT_FOUND):
             return (
                 UNAVAILABLE,
                 f"{done.missing or c.lane_probe[0]} is not on the PATH it would run with",
