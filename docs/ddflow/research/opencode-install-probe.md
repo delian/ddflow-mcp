@@ -109,7 +109,11 @@ What ddflow does (both, as descriptor data any harness can declare):
 2. `[headless] lane_end_argv = ["opencode", "service", "stop"]`, `lane_end_since = "2"`,
    `lane_end_when = ".local/state/opencode/service.json"`: at cleanup the agent's own stop runs
    under the lane HOME, only when the lane home holds a registration. It ends a service the
-   agent started inside the lane. ddflow sends no signal itself.
+   agent started inside the lane. ddflow sends no signal itself. Because the stop signals the
+   pid the registration names, `lane_end_pid_key = "pid"` makes ddflow check that process
+   first: it must be alive and live in the lane home (its HOME or working directory); a
+   stale registration whose number another process took is left alone and reported. What
+   could not be ended is written to the lane's final detail and the supervisor's log.
 
 Kilo 7.8.40 (`kilo --help`, `kilo run --help`): no `--standalone`, no `service` command, no
 background service; `kilo serve` is a foreground server a person starts. Its descriptor declares

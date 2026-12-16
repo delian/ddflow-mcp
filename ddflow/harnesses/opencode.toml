@@ -80,6 +80,7 @@ standalone_since = "2"
 lane_end_argv = ["opencode", "service", "stop"]
 lane_end_since = "2"
 lane_end_when = ".local/state/opencode/service.json"
+lane_end_pid_key = "pid"
 lane_end_timeout_s = 30
 
 [autonomy]
@@ -125,7 +126,7 @@ d = "2026-12-16"
 ver = "2.4.1"
 probe = "opencode service --help; opencode service stop --help"
 by = "impl-opencode-2, fix-B2da8e409cc"
-note = "opencode's own way to end its background server; there is no command to send to a headless run (/exit belongs to the interactive client). Run under the lane HOME at cleanup, only when lane_end_when exists there, so a lane that registered no service runs nothing and the person's own service (another HOME or XDG_STATE_HOME) is never the one stopped. It covers a service the agent started inside the lane (a tool call running `opencode debug config` or `opencode api`). The command exists and the registration path are read; the coordinator reports stopping the probe's leftover service with opencode's own stop command (2026-12-16, that process is gone); it was not run on a lane's service. READ IN SOURCE (packages/client/src/effect/service.ts): stop signals the pid named in the registration file (SIGTERM, then SIGKILL after about 5 s), compared only with a second read of that file, so a stale file can name another process (their own deviation note O89). lane_end_since = 2: opencode 1.x has no service command"
+note = "opencode's own way to end its background server; there is no command to send to a headless run (/exit belongs to the interactive client). Run under the lane HOME at cleanup, only when lane_end_when exists there, so a lane that registered no service runs nothing and the person's own service (another HOME or XDG_STATE_HOME) is never the one stopped. It covers a service the agent started inside the lane (a tool call running `opencode debug config` or `opencode api`). The command exists and the registration path are read; the coordinator reports stopping the probe's leftover service with opencode's own stop command (2026-12-16, that process is gone); it was not run on a lane's service. READ IN SOURCE (packages/client/src/effect/service.ts): stop signals the pid named in the registration file (SIGTERM, then SIGKILL after about 5 s), compared only with a second read of that file, so a stale file can name another process (their own deviation note O89): lane_end_pid_key = pid makes ddflow run the command only when that pid is a live process whose HOME or working directory is inside the lane home, and say so when it is not (the service changes to its HOME at start, server-process.ts; read in source, not observed). lane_end_since = 2: opencode 1.x has no service command"
 
 [facts."headless.dir_flag"]
 s = "verified"

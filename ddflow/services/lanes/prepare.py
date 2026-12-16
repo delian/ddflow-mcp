@@ -123,6 +123,15 @@ class Extension:
     conformance: Callable[..., cf.Report]
 
 
+#: How an ``Extension.cleanup`` report starts a part saying something of the lane was NOT ended.
+NOT_ENDED = OC.NOT_ENDED
+
+
+def not_ended(report: str) -> str:
+    """The parts of a cleanup ``report`` that say something was left running, "" when none."""
+    return "; ".join(p for p in report.split("; ") if p.startswith(NOT_ENDED))
+
+
 #: The special-case prepares by harness id (opencode and kilo); a harness not here is generic.
 EXTENSIONS: Registry[Extension] = Registry("lane prepare extension", replace=True)
 

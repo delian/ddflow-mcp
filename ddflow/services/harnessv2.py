@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..adapters.tools import version_at_least as _at_least
+
 
 class DescriptorError(ValueError):
     """A descriptor that is malformed; the message names the file and the field."""
@@ -140,6 +142,9 @@ class Headless:
     #: Path under the lane HOME that exists only while there is something to end: the command
     #: runs only when it exists. Absent = always.
     lane_end_when: str = ""
+    #: Key of the JSON file ``lane_end_when`` holding the pid the command signals: it then runs
+    #: only when that process is alive and lives in the lane home (HOME or cwd).
+    lane_end_pid_key: str = ""
     lane_end_timeout_s: int = 30
 
     def standalone_args(self, version: str, read: bool = True) -> tuple[str, ...]:
@@ -153,21 +158,15 @@ class Headless:
         return self.lane_end_argv if ok else ()
 
 
-#: Dotted whole numbers: the first one in a version line (``opencode v2.4.1``), or a ``*_since``.
+#: A ``*_since`` value: dotted whole numbers.
 _VERSION = re.compile(r"\d+(?:\.\d+)*")
 
 
 def version_at_least(version: str, since: str) -> bool | None:
-    """Is ``version`` (a version line) at or after ``since`` ("2.4"), as numbers? No ``since``
-    is True; a version holding no number is None."""
-    if not since:
-        return True
-    found = _VERSION.search(version or "")
-    if found is None:
-        return None
-    want = tuple(int(n) for n in since.split("."))
-    have = tuple(int(n) for n in found.group().split("."))
-    return (have + (0,) * len(want))[: len(want)] >= want
+    """Is ``version`` (a version line) at or after ``since`` ("2.4")? The one comparison of
+    ``adapters.tools`` (a pre-release is before its release); no ``since`` is True, a version
+    holding no number is None."""
+    return _at_least(version or "", since) if since else True
 
 
 def _applies(since: str, version: str, read: bool) -> bool:
@@ -402,6 +401,7 @@ _SERVICE_RULES: dict[str, tuple[str, Any, str]] = {
         lambda v: isinstance(v, str) and v[:1] not in "/~" and ".." not in v.split("/"),
         "must be a path inside the lane home",
     ),
+    "lane_end_pid_key": ("lane_end_when", lambda v: isinstance(v, str), "must be a JSON key"),
     "lane_end_timeout_s": ("", lambda v: type(v) is int and v > 0, "must be a whole number > 0"),
 }
 

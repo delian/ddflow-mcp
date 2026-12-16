@@ -365,9 +365,9 @@ def supervise(repo: Path, lane: str) -> int:
         sys.stderr.write(f"spawn: {end_failed}; `ddflow spawn stop {lane}` settles it\n")
     _release_if_transient(repo, e, lane, data)
     driver.stop(handle)  # reaps and removes the private files
-    ext = PR.resolve(t.harness, repo)
-    if not isinstance(ext, Result):
-        ext.cleanup(Path(e.home))
+    left = cleanup_report(PR.resolve(t.harness, repo), Path(e.home))
+    if left:  # the lane ended, but something of it may still run: said, never dropped
+        sys.stderr.write(f"spawn: {left}\n")
     r.release()
     REG.clear_stop(repo, lane)
     if end_failed:  # stays unsettled on purpose: `spawn stop` settles it from the stream
@@ -376,10 +376,20 @@ def supervise(repo: Path, lane: str) -> int:
     REG.update(
         repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(),
         detail=end_failed
-        or f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept",
+        or f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept"
+        + (f"; {left}" if left else ""),
     )  # fmt: skip
     _follow_up(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
     return O.OK
+
+
+def cleanup_report(ext: Any, home: Path) -> str:
+    """Clean the lane's home up and return what could NOT be ended ("" when all was): the parts
+    of the extension's report that say so, or that no cleanup ran because the harness's lane
+    extension could not be resolved."""
+    if isinstance(ext, Result):
+        return f"{PR.NOT_ENDED}lane cleanup not run: {ext.detail}"[:300]
+    return PR.not_ended(ext.cleanup(home) or "")[:300]
 
 
 def main(argv: list[str] | None = None) -> int:

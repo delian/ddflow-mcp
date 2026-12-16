@@ -16,6 +16,7 @@ The stub binary below stands for the agent: no real agent, model, network or HOM
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 import re
 import subprocess
@@ -119,6 +120,8 @@ def _run(argv: tuple[str, ...], home: Path) -> subprocess.CompletedProcess:
         ("1.19.0", "2", False),
         ("10.0.0", "2", True),  # numbers, not text: 10 is after 2
         ("7.8.40", "", True),  # no `since`: every version has it
+        ("opencode v2.0.0-rc.1", "2", False),  # a pre-release is before its release
+        ("2.4.1+build.7", "2.4.1", True),
         ("", "2", None),  # an unread version decides nothing
         ("nightly", "2", None),
         ("", "", True),
@@ -137,6 +140,7 @@ def test_the_reference_member_declares_its_private_server_flag_and_its_end_comma
     assert head.standalone_flag.startswith("--") and head.standalone_since
     assert head.lane_end_argv[0] == harness and len(head.lane_end_argv) > 1
     assert head.lane_end_since and head.lane_end_when and head.lane_end_timeout_s > 0
+    assert head.lane_end_pid_key, "the stop signals a registered pid: it must be checked first"
     facts = HR.get(harness).facts
     for key in ("headless.standalone_flag", "headless.lane_end_argv"):
         assert facts[key]["s"] == "verified" and facts[key]["ver"] and facts[key]["probe"], key
@@ -163,6 +167,7 @@ def test_a_member_without_a_background_service_declares_neither():
         ("lane_end_when", '"../service.json"'),
         ("lane_end_argv", '["only-the-binary"]'),
         ("lane_end_timeout_s", "0"),
+        ("lane_end_pid_key", "7"),
     ],
 )
 def test_a_malformed_value_is_refused_by_name(field, bad):
@@ -180,6 +185,7 @@ def test_a_malformed_value_is_refused_by_name(field, bad):
         ("standalone_since", "standalone_flag"),
         ("lane_end_since", "lane_end_argv"),
         ("lane_end_when", "lane_end_argv"),
+        ("lane_end_pid_key", "lane_end_when"),
     ],
 )
 def test_a_condition_without_the_fact_it_conditions_is_refused(dependent, needs):
@@ -216,6 +222,7 @@ def test_an_unread_version_is_reported_and_a_read_one_is_not():
     flag = _head(harness).standalone_flag
     note = OC.service_note(OC.Binary(harness, "/x/a", "", False))
     assert flag in note and "version" in note
+    assert flag in OC.service_note(OC.Binary(harness, "/x/a", "nightly", True))  # read, no number
     assert OC.service_note(OC.Binary(harness, "/x/a", "2.4.1", True)) == ""
     assert OC.service_note(OC.Binary(harness, "/x/a", "1.19.0", True)) == ""
 
@@ -257,17 +264,30 @@ def test_a_run_of_a_version_without_the_flag_still_starts(tmp_path):
 # ---- the end of the lane --------------------------------------------------------------------
 
 
-def _registered(home: Path, harness: str) -> Path:
-    reg = home / _head(harness).lane_end_when
+@pytest.fixture
+def service(tmp_path):
+    """A live process that is the lane's own (its cwd is the lane home), standing for the
+    registered service; it is ended with the test."""
+    home = tmp_path / "home"
+    home.mkdir()
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], cwd=home)
+    yield home, proc.pid
+    proc.kill()
+    proc.wait()
+
+
+def _registered(home: Path, harness: str, pid: int) -> Path:
+    head = _head(harness)
+    reg = home / head.lane_end_when
     reg.parent.mkdir(parents=True, exist_ok=True)
-    reg.write_text("{}")
+    reg.write_text(json.dumps({head.lane_end_pid_key: pid, "url": "http://127.0.0.1:1"}))
     return reg
 
 
-def test_cleanup_runs_the_end_command_under_the_lane_home(tmp_path, monkeypatch):
+def test_cleanup_runs_the_end_command_under_the_lane_home(tmp_path, monkeypatch, service):
     harness = _declaring()
-    home = tmp_path / "home"
-    reg = _registered(home, harness)
+    home, pid = service
+    reg = _registered(home, harness, pid)
     exe = _stub(tmp_path, harness, "2.4.1")
     monkeypatch.setenv(OC.ENV_PATTERN.format(harness.upper()), str(exe))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "the-persons-own-state"))
@@ -276,6 +296,7 @@ def test_cleanup_runs_the_end_command_under_the_lane_home(tmp_path, monkeypatch)
     # the person's own state directory is not handed over: their service is never the one stopped
     assert (home / "stop-calls").read_text().splitlines() == ["-"]
     assert " ".join(_head(harness).lane_end_argv[1:]) in out
+    assert PR.not_ended(out) == ""
 
 
 def test_cleanup_runs_nothing_when_the_lane_registered_no_service(tmp_path, monkeypatch):
@@ -288,30 +309,75 @@ def test_cleanup_runs_nothing_when_the_lane_registered_no_service(tmp_path, monk
     assert not (home / "stop-calls").exists()
 
 
-def test_cleanup_does_not_run_the_end_command_on_a_version_without_it(tmp_path, monkeypatch):
+def test_a_registration_naming_a_process_that_is_not_the_lanes_is_never_stopped(
+    tmp_path, monkeypatch
+):
+    """The agent's stop signals the pid its registration names; a stale file can name a process
+    that took the number since. This test's own process stands for it: not the lane's."""
     harness = _declaring()
     home = tmp_path / "home"
-    reg = _registered(home, harness)
+    reg = _registered(home, harness, os.getpid())
+    exe = _stub(tmp_path, harness, "2.4.1")
+    monkeypatch.setenv(OC.ENV_PATTERN.format(harness.upper()), str(exe))
+    out = OC.end_lane(home)
+    assert reg.exists() and not (home / "stop-calls").exists()
+    assert PR.not_ended(out) and str(os.getpid()) in out
+
+
+@pytest.mark.parametrize("content", ["{}", "not json", '{"pid": "x"}', '{"pid": -4}'])
+def test_a_registration_that_names_no_process_runs_nothing_and_says_so(
+    tmp_path, monkeypatch, content
+):
+    harness = _declaring()
+    home = tmp_path / "home"
+    reg = home / _head(harness).lane_end_when
+    reg.parent.mkdir(parents=True)
+    reg.write_text(content)
+    exe = _stub(tmp_path, harness, "2.4.1")
+    monkeypatch.setenv(OC.ENV_PATTERN.format(harness.upper()), str(exe))
+    out = OC.end_lane(home)
+    assert not (home / "stop-calls").exists() and PR.not_ended(out)
+
+
+def test_a_registration_whose_process_is_gone_has_nothing_to_end(tmp_path, monkeypatch):
+    harness = _declaring()
+    home = tmp_path / "home"
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    _registered(home, harness, gone.pid)
+    exe = _stub(tmp_path, harness, "2.4.1")
+    monkeypatch.setenv(OC.ENV_PATTERN.format(harness.upper()), str(exe))
+    out = OC.end_lane(home)
+    assert not (home / "stop-calls").exists()
+    assert PR.not_ended(out) == "" and "gone" in out
+
+
+def test_cleanup_does_not_run_the_end_command_on_a_version_without_it(
+    tmp_path, monkeypatch, service
+):
+    harness = _declaring()
+    home, pid = service
+    reg = _registered(home, harness, pid)
     exe = _stub(tmp_path, harness, "1.19.0")
     monkeypatch.setenv(OC.ENV_PATTERN.format(harness.upper()), str(exe))
     out = OC.end_lane(home)
     assert reg.exists() and not (home / "stop-calls").exists()
-    assert "not run" in out and "1.19.0" in out
+    assert "not run" in out and "1.19.0" in out and PR.not_ended(out)
 
 
-def test_an_end_command_that_could_not_run_is_said_not_hidden(tmp_path):
+def test_an_end_command_that_could_not_run_is_said_not_hidden(service):
     harness = _declaring()
-    home = tmp_path / "home"
-    _registered(home, harness)
+    home, pid = service
+    _registered(home, harness, pid)
     gone = OC.unavailable(f"none of ['{harness}'] is installed")
     out = OC.end_lane(home, find=lambda names: gone)
-    assert "not run" in out and harness in out
+    assert "not run" in out and harness in out and PR.not_ended(out)
 
 
-def test_a_failing_end_command_is_reported_with_its_exit_code(tmp_path, monkeypatch):
+def test_a_failing_end_command_is_reported_with_its_exit_code(tmp_path, monkeypatch, service):
     harness = _declaring()
-    home = tmp_path / "home"
-    _registered(home, harness)
+    home, pid = service
+    _registered(home, harness, pid)
     exe = tmp_path / "bin-bad" / harness
     exe.parent.mkdir()
     exe.write_text(
@@ -320,4 +386,25 @@ def test_a_failing_end_command_is_reported_with_its_exit_code(tmp_path, monkeypa
     exe.chmod(0o755)
     monkeypatch.setenv(OC.ENV_PATTERN.format(harness.upper()), str(exe))
     out = OC.end_lane(home)
-    assert "exit 7" in out and "boom" in out
+    assert "exit 7" in out and "boom" in out and PR.not_ended(out)
+
+
+# ---- the supervisor says what cleanup could not end ------------------------------------------
+
+
+def test_the_supervisor_reports_what_cleanup_left_and_a_cleanup_it_could_not_run(tmp_path):
+    from ddflow.api import spawn_supervise as S
+
+    class Ext:
+        def __init__(self, text):
+            self.text = text
+
+        def cleanup(self, home):
+            return self.text
+
+    left = f"{PR.NOT_ENDED}`x service stop` failed (exit 7): boom"
+    assert S.cleanup_report(Ext(f"{left}; removed 3 hook file(s)"), tmp_path) == left
+    assert S.cleanup_report(Ext("removed 3 hook file(s)"), tmp_path) == ""
+    assert S.cleanup_report(Ext(""), tmp_path) == ""
+    missing = S.cleanup_report(OC.unavailable("no descriptor for harness 'x'"), tmp_path)
+    assert "cleanup not run" in missing and "no descriptor" in missing

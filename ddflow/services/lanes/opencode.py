@@ -37,6 +37,7 @@ from .. import lane_iolog_view as IV
 from .. import tmproot as TR
 from .. import tmpspill as TS
 from ..engines import stream_map
+from ..harnessv2 import version_at_least
 from ..lane_driver import (
     LaunchSpec,
     Result,
@@ -58,6 +59,8 @@ MESSAGE = "Do the task described in the attached file."
 BINARIES = ("opencode", "kilo")
 #: OpenCode removed --dir by this major version; --worktree creates a tree instead.
 OPENCODE_WITHOUT_DIR_MAJOR = 2
+#: How a cleanup report starts a part that says something of the lane was NOT ended.
+NOT_ENDED = "not ended: "
 #: Machine-local override per binary: ``DDFLOW_<NAME>_BIN`` names the executable (never committed).
 ENV_PATTERN = "DDFLOW_{}_BIN"
 #: Directories searched after PATH (kilo installs under the user's local bin).
@@ -287,15 +290,38 @@ def _headless(name: str, descriptor: Any = None) -> Any:
 
 def service_note(b: Binary, *, descriptor: Any = None) -> str:
     """What the launch reports when the private-server flag could not be decided: the descriptor
-    names one from a version on, and this binary's version was not read. "" otherwise."""
+    names one from a version on, and this binary's version was not read or holds no number.
+    "" otherwise (a version known to be older simply has no such service)."""
     head = _headless(b.name, descriptor)
-    if head is None or not head.standalone_flag or not head.standalone_since or b.read:
+    if head is None or not head.standalone_flag or not head.standalone_since:
+        return ""
+    if b.read and version_at_least(b.version, head.standalone_since) is not None:
         return ""
     return (
         f"{b.name}: its version could not be read, so {head.standalone_flag} (from "
         f"{head.standalone_since}) was not passed: the run may use or start a background "
         "service that outlives the lane"
     )
+
+
+def _not_the_lanes(home: Path, reg: Path, key: str) -> tuple[bool, str]:
+    """(nothing to end, why the end command must not run): the registration names, under
+    ``key``, the process the agent's stop will signal. It must be a live process that lives in
+    the lane home (its HOME or cwd): a stale file can name a process that took the number since.
+    ("", "") lets the command run."""
+    try:
+        pid = json.loads(reg.read_text("utf-8"))[key]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False, f"{reg} names no process under {key!r}"
+    if type(pid) is not int or pid <= 0:
+        return False, f"{reg} names no process under {key!r}"
+    if not P.alive(pid):
+        return True, f"the process {reg.name} names ({pid}) is gone: nothing to end"
+    root = str(home.resolve())
+    inside = [w for w in P.home_and_cwd(pid) if w == root or w.startswith(root + os.sep)]
+    if not inside:
+        return False, f"process {pid} named by {reg} does not live in the lane home"
+    return False, ""
 
 
 def end_lane(
@@ -307,42 +333,49 @@ def end_lane(
 ) -> str:
     """Run each family member's own end-of-lane command (``[headless] lane_end_argv``) under
     ``home``, where its ``lane_end_when`` shows there is something to end; "" when nothing was
-    due. The agent's own stop is used, never a signal from here. Only ``HOME`` and ``PATH`` are
-    handed over: a directory variable of the person's own session must not make their service
-    the one that is stopped. What could not run is said, never dropped."""
+    due. The agent's own stop is used, never a signal from here, and only for a registered
+    process that is the lane's (``lane_end_pid_key``). Only ``HOME`` and ``PATH`` are handed
+    over: a directory variable of the person's own session must not make their service the one
+    that is stopped. What could not be ended starts with ``NOT_ENDED``, never dropped."""
     home, said = Path(home), []
     for name in names:
         head = _headless(name)
         if head is None or not head.lane_end_argv:
             continue
-        if head.lane_end_when and not (home / head.lane_end_when).exists():
+        reg = home / head.lane_end_when
+        if head.lane_end_when and not reg.exists():
             continue  # this lane registered nothing: there is nothing of its own to end
-        what = " ".join(head.lane_end_argv)
-        b = (find or select)((name,))
-        if isinstance(b, Result):
-            said.append(f"`{what}` not run: {b.detail}")
-            continue
-        argv = head.lane_end_for(b.version, b.read)
-        if not argv:
-            said.append(
-                f"`{what}` not run: {b.describe()} is not a version that has it "
-                f"(from {head.lane_end_since})"
-            )
-            continue
-        got = run(
-            [b.path, *argv[1:]],
-            timeout=head.lane_end_timeout_s,
-            cwd=str(home),
-            env={"HOME": str(home), "PATH": ENV.DEFAULT.get("PATH") or os.defpath},
-        )
-        if got.ran and got.returncode == 0:
-            said.append(f"`{what}` ended the lane's {name} service")
-        elif got.ran:
-            tail = (got.stderr or got.stdout).strip().splitlines()[-1:]
-            said.append(f"`{what}` failed (exit {got.returncode}): {' '.join(tail)}"[:300])
-        else:
-            said.append(f"`{what}` not run: {got.error}"[:300])
+        said.append(_end_one(home, name, head, reg, find or select, run))
     return "; ".join(said)
+
+
+def _end_one(home: Path, name: str, head: Any, reg: Path, find: Any, run: Any) -> str:
+    what = " ".join(head.lane_end_argv)
+    if head.lane_end_pid_key:
+        nothing, why = _not_the_lanes(home, reg, head.lane_end_pid_key)
+        if why:
+            return why if nothing else f"{NOT_ENDED}`{what}` not run: {why}"
+    b = find((name,))
+    if isinstance(b, Result):
+        return f"{NOT_ENDED}`{what}` not run: {b.detail}"
+    argv = head.lane_end_for(b.version, b.read)
+    if not argv:
+        return (
+            f"{NOT_ENDED}`{what}` not run: {b.describe()} is not a version that has it "
+            f"(from {head.lane_end_since})"
+        )
+    got = run(
+        [b.path, *argv[1:]],
+        timeout=head.lane_end_timeout_s,
+        cwd=str(home),
+        env={"HOME": str(home), "PATH": ENV.DEFAULT.get("PATH") or os.defpath},
+    )
+    if got.ran and got.returncode == 0:
+        return f"`{what}` ended the lane's {name} service"
+    if got.ran:
+        tail = (got.stderr or got.stdout).strip().splitlines()[-1:]
+        return f"{NOT_ENDED}`{what}` failed (exit {got.returncode}): {' '.join(tail)}"[:300]
+    return f"{NOT_ENDED}`{what}` not run: {got.error}"[:300]
 
 
 def lane_argv(b: Binary, *, descriptor: Any = None) -> tuple[str, ...] | Result:

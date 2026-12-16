@@ -128,6 +128,25 @@ def process_stat(pid: int) -> tuple[str, int, str] | None:
         return None
 
 
+def home_and_cwd(pid: int) -> tuple[str, str]:
+    """(``HOME`` in the environment ``pid`` was started with, its working directory), each ""
+    when it cannot be read (no /proc, another user's process, or the process is gone): where a
+    process lives, for a caller that must know whose it is before anything signals it."""
+    home = cwd = ""
+    try:
+        for entry in Path(f"/proc/{int(pid)}/environ").read_bytes().split(b"\0"):
+            if entry.startswith(b"HOME="):
+                home = os.fsdecode(entry[5:])
+                break
+    except (OSError, ValueError):
+        pass
+    try:
+        cwd = os.readlink(f"/proc/{int(pid)}/cwd")
+    except (OSError, ValueError):
+        pass
+    return home, cwd
+
+
 def alive(pid: int) -> bool:
     """Whether pid names a live process rather than a zombie or an absent process."""
     if pid <= 0:
