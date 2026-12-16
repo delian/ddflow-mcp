@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ...adapters import env as ENV
 from ...adapters import templates as _tpl
 from ...config import Config
 from ...infra import fsio, paths
@@ -332,7 +333,7 @@ def end_lane(
             [b.path, *argv[1:]],
             timeout=head.lane_end_timeout_s,
             cwd=str(home),
-            env={"HOME": str(home), "PATH": os.environ.get("PATH", os.defpath)},
+            env={"HOME": str(home), "PATH": ENV.DEFAULT.get("PATH") or os.defpath},
         )
         if got.ran and got.returncode == 0:
             said.append(f"`{what}` ended the lane's {name} service")
