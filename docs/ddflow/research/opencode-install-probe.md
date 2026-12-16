@@ -137,4 +137,7 @@ private HOME whose config ddflow writes without that key, so a lane does not ins
 (source, not observed). The person's own config has `"autoupdate": true`: their own interactive
 sessions can replace the shared binary. ddflow reads the version at every launch and the two
 keys above are conditional on it; a note when the version differs from the one the facts were
-read on is task OC-fact-version-drift-note.
+read on is task OC-fact-version-drift-note. Operator decision (answer to Q1dca95bf9f,
+2026-12-16): "Detect only: lanes run whatever version is installed, ddflow reports when it
+differs from the version its facts were read on (task OC-fact-version-drift-note); nothing is
+pinned". So ddflow writes no `autoupdate` key into a lane's config and refuses no version.
