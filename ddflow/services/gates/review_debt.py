@@ -29,7 +29,7 @@ from ...adapters import git as GIT
 from ...config import Config
 from ...core import blobref as B
 from .. import logblobs as LB
-from . import failed_review as FR
+from .failed_review import _cleared_after_delta, _filed, _filing_ids, _findings_payload
 from .rounds import rounds_used
 from .stale_head import tested_head
 
@@ -79,7 +79,7 @@ def _latest_findings(it, gate: str) -> list[dict] | None:
     for run in reversed(it.runs_of(gate)):
         ev = LB.full(run.evidence or {})
         if "review_kind" in ev or "chunk_findings" in ev:
-            return FR._findings_payload(ev)
+            return _findings_payload(ev)
     return []
 
 
@@ -91,9 +91,9 @@ def _state_of(it, cfg, runs, digest, tri, latest, known, ancestor) -> str:
     if verdict == "refuted":
         return REFUTED
     if verdict == "confirmed":
-        if FR._cleared_after_delta(runs, digest) or fixed_by_commit(it, probe, cfg, ancestor):
+        if _cleared_after_delta(runs, digest) or fixed_by_commit(it, probe, cfg, ancestor):
             return FIXED
-        return FILED if FR._filed(probe, known) else OPEN
+        return FILED if _filed(probe, known) else OPEN
     return UNTRIAGED if latest else ""
 
 
@@ -116,12 +116,12 @@ def classify_findings(
         found = LB.full(run.evidence or {}).get("chunk_findings")
         if isinstance(found, B.Unavailable):
             return None
-        for f in FR._findings_payload(run.evidence or {}) or []:
+        for f in _findings_payload(run.evidence or {}) or []:
             seen.setdefault(f["digest"], f)
     for f in latest:
         seen.setdefault(f["digest"], f)
     now = {f["digest"] for f in latest}
-    known = FR._filing_ids(st)
+    known = _filing_ids(st)
     out: list[ReviewFinding] = []
     for digest, f in seen.items():
         tri = mine.get(digest, {})
