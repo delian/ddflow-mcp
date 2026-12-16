@@ -464,16 +464,20 @@ class ReviewResult:
 # -- configuration ---------------------------------------------------------------------
 
 
-def load_reviewers(root: Path) -> list[Reviewer]:
+def load_reviewers(root: Path, *, committed: Path | None = None) -> list[Reviewer]:
     """Read ``[[reviewer]]`` blocks from ``.ddflow/config.toml``.
 
     Reviewers live in the same file as everything else so a project has ONE place to
     configure. ``.ddflow/reviewers.toml`` is also read if present, for operators who
     prefer to split it; entries merge by name, with the dedicated file winning.
+
+    ``committed`` reads the committed layer from another checkout of ``root`` (a linked
+    worktree being written, `tomlcfg.config_paths`); the machine-local layer stays ``root``'s.
     """
 
+    paths = tomlcfg.config_paths(root, "reviewers.toml", committed=committed)
     blocks = tomlcfg.overlay_array(
-        tomlcfg.config_paths(root, "reviewers.toml"),
+        paths,
         "reviewer",
         Reviewer,
         key="name",
@@ -482,7 +486,7 @@ def load_reviewers(root: Path) -> list[Reviewer]:
         # skipped by older code, instead of failing every review (B6f757e18cf).
         lenient=not _is_code_tree(root),
     )
-    review_keys.refuse_shared_key_files(root, tomlcfg.config_paths(root, "reviewers.toml"))
+    review_keys.refuse_shared_key_files(root, paths)
     # The project's own family map, not just the shipped one. `resolved_family` had no
     # Config in scope, so it always used `FAMILY_HINTS` while `reviewer_independence`
     # used `[agent].families` — a project that taught the map its in-house model name

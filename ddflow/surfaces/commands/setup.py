@@ -362,7 +362,11 @@ def cmd_config(a, c: Ctx) -> int:
         print(refused.reason, file=sys.stderr)
         return refused.exit
     out = A.configure(
-        c.repo, edit, agent=c.requested_agent, approval=getattr(a, "approval", "") or ""
+        c.repo,
+        edit,
+        agent=c.requested_agent,
+        approval=getattr(a, "approval", "") or "",
+        where=c._start,
     )
     if out.exit != OK:  # failed (1), nothing (2) or refused (3): never collapsed into 0
         print(out.reason, file=sys.stderr)
@@ -373,8 +377,10 @@ def cmd_config(a, c: Ctx) -> int:
         f"\n  added to .gitattributes: {ln}" for ln in out.data.get("gitattributes_added", [])
     )
     if key:
-        where = f"   (in {out.data['path']}, not committed)" if out.data.get("local") else ""
-        note = out.data.get("shadow_note", "")
+        # The file written is always named: a write that landed in another checkout than the
+        # caller meant read as a success (B542ea15064).
+        where = f"   (in {out.data['path']}{', not committed' if out.data.get('local') else ''})"
+        note = out.data.get("tree_note", "") + out.data.get("shadow_note", "")
         c.out(
             f"{out.data['key']} = {out.data['literal']}{where}{note}{added}",
             out.body(
@@ -393,7 +399,11 @@ def cmd_config(a, c: Ctx) -> int:
         )
         return OK
     if a.append_toml:
-        c.out(f"appended to {out.data['path']}{added}", out.body(("path", "gitattributes_added")))
+        note = out.data.get("tree_note", "")
+        c.out(
+            f"appended to {out.data['path']}{note}{added}",
+            out.body(("path", "gitattributes_added")),
+        )
         return OK
     if c.json:
         emit_json(out.body("rows"))
@@ -573,6 +583,7 @@ def cmd_hooks(a, c: Ctx) -> int:
         msg_file=getattr(a, "msg_file", "") or "",
         agent=c.requested_agent,
         gemini=bool(getattr(a, "gemini", False)) or harness == "gemini",
+        where=c._start,
     )
     if a.hooks_cmd in ("check-commit", "check-msg"):
         # The MESSAGE is the product here, and it goes to stderr because a commit hook's

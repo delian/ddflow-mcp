@@ -312,7 +312,7 @@ COMMANDS: tuple[Command, ...] = (
                 help="harness_facts: only the unverified leads and the sections left out.",
             ),
         ),
-        call=lambda repo, a, agent: (
+        call=lambda repo, a, agent, called_from=None: (
             _api().model_show(repo, a.get("model", "") or "")
             if a.get("action") == "model_show"
             else _api().model_list(repo, a.get("family", "") or "")
@@ -344,8 +344,12 @@ COMMANDS: tuple[Command, ...] = (
                 event=a.get("event", "") or "",
                 stdin=a.get("stdin", "") or "",
                 dry_run=bool(a.get("dry_run")),
+                # Install/uninstall write the settings file of the checkout the server
+                # serves: the primary, or the linked worktree it was started in.
+                where=called_from,
             )
         ),
+        wants_called_from=True,
         # The FACTS. `message` is the prose rendering of them and stays OUT of the JSON
         # body. `session_hook` was ADDED deliberately with the SessionStart hook -- a
         # wire change of its own, not part of the migration this comment once guarded

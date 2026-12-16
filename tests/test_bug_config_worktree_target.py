@@ -1,0 +1,280 @@
+"""Bug B542ea15064: `ddflow config KEY VALUE [--approval ID]` run in a linked worktree wrote
+the PRIMARY checkout's `.ddflow/config.toml`, left the worktree's tracked copy alone, spent the
+single-use approval and did not name the file it wrote.
+
+The committed layer reaches the project through the caller's branch, so it is written in the
+checkout the command runs in; the machine-local layer stays the primary's shared one. An
+approval binds the checkout it was asked for, and is not spent on a write that is refused.
+Every guard on an agent's edit holds in a worktree exactly as in the primary."""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from pathlib import Path
+
+import pytest
+from conftest import run_cli
+from helpers import git_quiet
+
+from ddflow.core.handlers.asks import asks_of
+from ddflow.core.model import fold
+from ddflow.infra import worktree as W
+from ddflow.infra.log import EventLog
+from ddflow.services import approval as AP
+from ddflow.services import configwrite as CW
+from ddflow.services.approvals import class_states as APCS
+from ddflow.surfaces import mcp
+
+OK, FAILED, REFUSED = 0, 1, 3
+KEY = "gates.task_pipeline"
+LOOSE = "implement,merge"  # drops unit_tests from the shipped pipeline: an operator's change
+SEED = "[review]\nmax_rounds = 4\n"
+
+
+@pytest.fixture(autouse=True)
+def _a_person(monkeypatch):
+    for var in ("DDFLOW_AGENT", *AP.HARNESS_MARKERS):
+        monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture
+def proj(repo):
+    """An adopted project whose committed config is tracked, so a worktree has its own copy."""
+    assert run_cli(repo, "init")[0] == OK
+    _committed(repo).write_text(SEED, "utf-8")
+    git_quiet(repo, "add", "-f", ".ddflow/config.toml")
+    git_quiet(repo, "commit", "-qm", "config")
+    return repo
+
+
+@pytest.fixture
+def tree(proj):
+    """A linked worktree of ``proj``, as `ddflow claim` makes for an item."""
+    path = proj.parent / "lane"
+    git_quiet(proj, "worktree", "add", "-q", "-b", "lane", str(path))
+    return path
+
+
+def _committed(root: Path) -> Path:
+    return root / ".ddflow" / "config.toml"
+
+
+def _data(root: Path) -> dict:
+    return tomllib.loads(_committed(root).read_text("utf-8"))
+
+
+def _asks(repo):
+    return asks_of(fold(EventLog(repo, "probe").read_all(), strict=False))
+
+
+def _spend(where, approval, *, key=KEY, value=LOOSE, agent="bot"):
+    return run_cli(where, "config", "--set", key, value, "--approval", approval, agent=agent)
+
+
+def _request(where, **kw) -> str:
+    code, _o, err = _spend(where, "request", **kw)
+    assert code == REFUSED, err
+    return re.search(r"approval (Q[0-9a-f]+)", err)[1]
+
+
+def _answer(repo, ask_id):
+    digest = _asks(repo)[ask_id]["digest"]
+    code, _o, err = run_cli(repo, "approvals", "approve", ask_id, "--digest", digest[:12])
+    assert code == OK, err
+
+
+def _unspent(repo, ask_id) -> bool:
+    return not _asks(repo)[ask_id]["consumed"]
+
+
+# -- where the committed layer is written ------------------------------------------------
+
+
+def test_a_committed_write_in_a_linked_worktree_lands_in_that_worktree(proj, tree):
+    code, out, err = run_cli(tree, "config", "--set", "lease.ttl_s", "77")
+    assert code == OK, out + err
+    assert _data(tree)["lease"]["ttl_s"] == 77
+    assert _committed(proj).read_text("utf-8") == SEED, "the primary's file was written"
+    assert str(_committed(tree).resolve()) in out, f"the file written is not named: {out!r}"
+
+
+def test_the_primary_checkout_still_writes_its_own_file(proj, tree):
+    code, out, err = run_cli(proj, "config", "--set", "lease.ttl_s", "77")
+    assert code == OK, out + err
+    assert _data(proj)["lease"]["ttl_s"] == 77
+    assert _committed(tree).read_text("utf-8") == SEED
+    assert str(_committed(proj).resolve()) in out
+
+
+def test_an_append_in_a_linked_worktree_lands_in_that_worktree(proj, tree):
+    code, out, err = run_cli(tree, "config", "--append-toml", "[lease]\nttl_s = 77\n")
+    assert code == OK, out + err
+    assert _data(tree)["lease"]["ttl_s"] == 77
+    assert _committed(proj).read_text("utf-8") == SEED
+    assert str(_committed(tree).resolve()) in out
+
+
+def test_a_machine_local_key_from_a_worktree_stays_in_the_shared_local_layer(proj, tree):
+    """The machine-local layer is one per machine, read from the primary by every lane."""
+    code, out, err = run_cli(tree, "config", "--set", "schedule.max_parallel_tasks", "3")
+    assert code == OK, out + err
+    local = proj / ".ddflow" / "local" / "config.toml"
+    assert tomllib.loads(local.read_text("utf-8"))["schedule"]["max_parallel_tasks"] == 3
+    assert not (tree / ".ddflow" / "local" / "config.toml").exists()
+    assert _committed(tree).read_text("utf-8") == SEED
+
+
+def test_the_mcp_route_writes_the_checkout_it_was_called_from(proj, tree):
+    reply = mcp.Server(proj, called_from=tree).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_configure",
+                "arguments": {"set": "lease.ttl_s", "value": "77"},
+            },
+        }
+    )
+    assert reply["result"]["_meta"]["exit"] == OK, reply
+    assert _data(tree)["lease"]["ttl_s"] == 77
+    assert _committed(proj).read_text("utf-8") == SEED
+    assert str(_committed(tree).resolve()) in str(reply)
+
+
+# -- the approval --------------------------------------------------------------------------
+
+
+def test_an_approval_spent_in_a_worktree_writes_the_worktree_and_names_the_file(proj, tree):
+    ask = _request(tree)
+    _answer(proj, ask)
+    code, out, err = _spend(tree, ask)
+    assert code == OK, out + err
+    assert _data(tree)["gates"]["task_pipeline"] == LOOSE
+    assert _committed(proj).read_text("utf-8") == SEED, "the primary's file was written"
+    assert str(_committed(tree).resolve()) in out, f"the file written is not named: {out!r}"
+    assert not _unspent(proj, ask)
+
+
+def test_an_approval_for_a_worktree_is_not_spent_in_the_primary(proj, tree):
+    ask = _request(tree)
+    _answer(proj, ask)
+    code, out, err = _spend(proj, ask)
+    assert code == REFUSED, out + err
+    assert _committed(proj).read_text("utf-8") == SEED
+    assert _committed(tree).read_text("utf-8") == SEED
+    assert _unspent(proj, ask), "the approval was spent on a write that did not land"
+    # It is still good for the checkout it was asked for.
+    assert _spend(tree, ask)[0] == OK
+    assert _data(tree)["gates"]["task_pipeline"] == LOOSE
+
+
+def test_an_approval_for_the_primary_is_not_spent_in_a_worktree(proj, tree):
+    ask = _request(proj)
+    _answer(proj, ask)
+    code, out, err = _spend(tree, ask)
+    assert code == REFUSED, out + err
+    assert _committed(tree).read_text("utf-8") == SEED
+    assert _unspent(proj, ask)
+    assert _spend(proj, ask)[0] == OK
+    assert _data(proj)["gates"]["task_pipeline"] == LOOSE
+
+
+def test_the_request_names_the_checkout_it_binds(proj, tree):
+    ask = _request(tree)
+    code, out, err = run_cli(proj, "approvals", "show", ask)
+    assert code == OK, err
+    assert W.store_path(proj, tree) in out, out
+
+
+def test_the_digest_binds_the_checkout_and_the_primary_digest_is_unchanged():
+    primary = APCS.config_set_state("a.b", "1", "file")
+    assert APCS.config_set_state("a.b", "1", "file", tree="") == primary
+    one = APCS.config_set_state("a.b", "1", "file", tree="../lane")
+    other = APCS.config_set_state("a.b", "1", "file", tree="../other")
+    assert len({primary, one, other}) == 3
+
+
+def test_an_approval_is_not_spent_on_a_write_that_is_refused(proj, tree):
+    """The write is judged before the approval is spent: a refused write leaves it unspent."""
+    ask = _request(tree)
+    _answer(proj, ask)
+    broken = SEED + "<<<<<<< ours\n"
+    _committed(tree).write_text(broken, "utf-8")
+    code, out, err = _spend(tree, ask)
+    assert code != OK, out + err
+    assert _committed(tree).read_text("utf-8") == broken
+    assert _unspent(proj, ask), "the approval was spent on a write that did not land"
+    _committed(tree).write_text(SEED, "utf-8")
+    assert _spend(tree, ask)[0] == OK
+    assert _data(tree)["gates"]["task_pipeline"] == LOOSE
+
+
+def test_no_request_is_filed_for_a_write_that_could_never_land(proj, tree):
+    before = set(_asks(proj))
+    code, _o, err = _spend(tree, "request", key="review.max_rounds", value="banana")
+    assert code != OK, err
+    assert set(_asks(proj)) == before, "the operator was asked to approve an invalid write"
+
+
+# -- the guards hold in a worktree as in the primary --------------------------------------
+
+
+@pytest.mark.parametrize("where", ["primary", "worktree"])
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("review.max_rounds", "1"),
+        ("approvals.policy", '["skip_exhausted_rounds_triaged"]'),
+        ("approvals.auto_approve_after_retries", "1"),
+        (KEY, LOOSE),
+    ],
+)
+def test_an_agent_needs_the_operator_for_a_guarded_edit_in_either_checkout(
+    proj, tree, where, key, value
+):
+    root = proj if where == "primary" else tree
+    code, out, err = run_cli(root, "config", "--set", key, value, agent="bot")
+    assert code == REFUSED, out + err
+    assert "needs the operator" in err or "need a person's approval" in err, err
+    assert _committed(proj).read_text("utf-8") == SEED
+    assert _committed(tree).read_text("utf-8") == SEED
+
+
+@pytest.mark.parametrize("where", ["primary", "worktree"])
+def test_an_agent_append_cannot_lower_the_round_cap_in_either_checkout(proj, tree, where):
+    root = proj if where == "primary" else tree
+    code, out, err = run_cli(
+        root, "config", "--append-toml", "[approvals]\npolicy = []\n", agent="bot"
+    )
+    assert code == REFUSED, out + err
+    assert _committed(root).read_text("utf-8") == SEED
+
+
+def test_the_writer_judges_a_worktree_write_as_it_judges_the_primary(proj, tree):
+    """`apply_edit` with ``tree``: the same refusal, and nothing written anywhere."""
+    edit = CW.SetPairs([("review.max_rounds", CW.Spelled("1"))])
+    in_primary = CW.apply_edit(proj, edit, person=False, agent="bot")
+    in_tree = CW.apply_edit(proj, edit, person=False, agent="bot", tree=tree)
+    assert isinstance(in_primary.error, CW.KeyRefused)
+    assert isinstance(in_tree.error, CW.KeyRefused)
+    assert "review.max_rounds" in in_tree.error
+    assert _committed(tree).read_text("utf-8") == SEED
+    raised = CW.apply_edit(
+        proj, CW.SetPairs([("review.max_rounds", CW.Spelled("5"))]), agent="bot", tree=tree
+    )
+    assert raised.error == "" and raised.path == _committed(tree)
+    assert _data(tree)["review"]["max_rounds"] == 5
+    assert _committed(proj).read_text("utf-8") == SEED
+
+
+@pytest.mark.parametrize("where", ["primary", "worktree"])
+def test_an_agent_cannot_write_a_command_reviewer_in_either_checkout(proj, tree, where):
+    """Reviewer trust is judged on the file being written, not on the primary's copy."""
+    root = proj if where == "primary" else tree
+    block = '[[reviewer]]\nname = "sly"\nkind = "command"\ncommand = "true"\ngates = ["critic"]\n'
+    code, out, err = run_cli(root, "config", "--append-toml", block, agent="bot")
+    assert code != OK, out + err
+    assert "command-capable" in err, err
+    assert _committed(root).read_text("utf-8") == SEED

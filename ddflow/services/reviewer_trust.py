@@ -84,15 +84,18 @@ def digest(rev: Any) -> str:
     return _digests(rev)[0]
 
 
-def snapshot(repo: Path) -> dict[str, ReviewerIdentity] | None:
-    """The current reviewer identities by name, or None if they cannot be loaded."""
+def snapshot(repo: Path, *, committed: Path | None = None) -> dict[str, ReviewerIdentity] | None:
+    """The current reviewer identities by name, or None if they cannot be loaded.
+
+    ``committed``: the checkout whose committed layer is read instead of ``repo``'s (a linked
+    worktree being written), under ``repo``'s machine-local layer."""
 
     from .review import load_reviewers  # deferred: review -> gates -> reviewer_trust
 
     try:
         return {
             r.name: ReviewerIdentity(*_digests(r), r.kind, _executable(r))
-            for r in load_reviewers(Path(repo))
+            for r in load_reviewers(Path(repo), committed=committed)
         }
     except Exception:
         return None
@@ -134,7 +137,15 @@ def _log(repo: Path, agent: str):
     return ID.open_log(repo, Config.load(repo), agent)[0]
 
 
-def write(repo: Path, path: Path, text: str, *, person: bool = False, agent: str = "") -> None:
+def write(
+    repo: Path,
+    path: Path,
+    text: str,
+    *,
+    person: bool = False,
+    agent: str = "",
+    committed: Path | None = None,
+) -> None:
     """Write one config file as a tool, requiring a person for executable reviewers.
 
     Judged on the EFFECTIVE reviewers before and after, not on the text written: a
@@ -147,14 +158,20 @@ def write(repo: Path, path: Path, text: str, *, person: bool = False, agent: str
     Fails CLOSED when the reviewers cannot be read before or after: a guard that saw
     "no reviewers" whenever the files did not load would wave through exactly the write
     it exists to stop (roborev).
+
+    ``committed`` is the checkout ``path`` is committed in when that is a linked worktree of
+    ``repo``: the reviewers are then judged as THAT tree's committed files give them (under
+    ``repo``'s machine-local layer), so a command reviewer written into a worktree's config is
+    seen exactly as one written into the primary's (B542ea15064). The record still goes to
+    ``repo``'s shared log.
     """
     repo, path = Path(repo), Path(path)
-    before = snapshot(repo)
+    before = snapshot(repo, committed=committed)
     if before is None:
         raise ReviewerRefused(_unreadable("before"))
     saved = path.read_bytes() if path.exists() else None
     TC.atomic_write(path, text)
-    after = snapshot(repo)
+    after = snapshot(repo, committed=committed)
     changed = {} if after is None else {n: v for n, v in after.items() if before.get(n) != v}
     commands = sorted(n for n, identity in changed.items() if identity.executable)
 

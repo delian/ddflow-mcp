@@ -183,7 +183,7 @@ def skipped_fields(
     return out
 
 
-def config_paths(root: Path, own: str) -> tuple[Path, ...]:
+def config_paths(root: Path, own: str, *, committed: Path | None = None) -> tuple[Path, ...]:
     """The files every configurable surface here reads, in precedence order (later wins).
 
     `.ddflow/config.toml` first so a project has ONE obvious place to configure, then
@@ -194,7 +194,14 @@ def config_paths(root: Path, own: str) -> tuple[Path, ...]:
     """
     # The machine-local layer last, so it wins: .ddflow/local/ is git-ignored, and holds
     # what belongs to whoever runs this checkout (their reviewers, their companions).
-    return tuple(layer_path(root, layer, f) for layer in LAYERS for f in ("config.toml", own))
+    # ``committed``: the checkout whose COMMITTED layer is read, when it is not ``root`` -- a
+    # linked worktree's tracked files under the primary's machine-local layer, which is what
+    # that branch's config means on this machine once it lands.
+    return tuple(
+        layer_path(root if layer == "local" or committed is None else committed, layer, f)
+        for layer in LAYERS
+        for f in ("config.toml", own)
+    )
 
 
 @contextlib.contextmanager

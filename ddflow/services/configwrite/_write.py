@@ -249,8 +249,17 @@ def apply_edit(
     person: bool = False,
     approved: bool = False,
     agent: str = "",
+    tree: Path | None = None,
 ) -> EditResult:
     """The one way ddflow changes a config file: ``edit`` applied to ``layer``'s file.
+
+    ``repo`` is the primary checkout. ``tree`` is the checkout whose COMMITTED file is
+    written when that is a linked worktree of it (`infra.worktree.files_tree`): a committed
+    file reaches the project through the caller's branch, so writing the primary's copy from
+    a worktree dirtied the primary and left that branch with nothing (B542ea15064). The
+    machine-local layer is one per machine and is always ``repo``'s. Every judgement is the
+    one a write in the primary gets: the result is judged from its text, against ``repo``'s
+    gate table and local layer, and reviewer trust reads the tree being written.
 
     ``layer`` is `"file"` (the committed `.ddflow/config.toml`, which every clone gets) or
     `"local"` (the git-ignored `.ddflow/local/config.toml`: this machine's endpoints, hosts
@@ -273,7 +282,9 @@ def apply_edit(
     # The operator's write: their own shell, or an agent spending their approval.
     operator = person or approved or not agent_marker(agent)
     own = edit.own if isinstance(edit, Block) and layer == "local" and edit.own else "config.toml"
-    path = TC.layer_path(repo, layer, own)
+    # The committed layer lives in the caller's checkout; the local one never does.
+    home = Path(tree) if tree is not None and layer != "local" else repo
+    path = TC.layer_path(home, layer, own)
     if layer == "local":
         # Even for a dry run: the lock below creates the directory anyway, and a `local/`
         # that exists without its own `*` ignore is one `git add` from committing whatever
@@ -295,10 +306,17 @@ def apply_edit(
                 # agent's `kind = "command"` reviewer is undone and refused, and any
                 # reviewer whose identity a tool created or changed is recorded, to count
                 # only after a person approves it.
-                RT.write(repo, path, text, person=person, agent=agent)
+                RT.write(
+                    repo,
+                    path,
+                    text,
+                    person=person,
+                    agent=agent,
+                    committed=home if home.resolve() != repo.resolve() else None,
+                )
             except RT.ReviewerRefused as exc:
                 return EditResult(ReviewerRefusal(str(exc)), text)
     added: list[str] = []
     if layer == "file" and own == "config.toml" and not dry_run:
-        added = SF.sync_attributes(repo)
+        added = SF.sync_attributes(home)
     return EditResult("", text, path, added)
