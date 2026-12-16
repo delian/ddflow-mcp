@@ -141,9 +141,13 @@ def _moved(repo: Path, globs: Sequence[str], since: str, base: str) -> tuple[tup
     return tuple((old, new or "deleted") for old, new in sorted((got or {}).items()))
 
 
-def _fold_order(ev: Any) -> tuple[int, str]:
-    """Where the fold applies the event among those of one instant (`Event.sort_key`)."""
-    return getattr(ev, "lamport", 0), str(getattr(ev, "agent", ""))
+def _fold_order(ev: Any) -> tuple[int, str, str]:
+    """Where the fold applies the event among those of one instant: `Event.sort_key` itself,
+    the id included; the same three fields for a row that is not an `Event`."""
+    key = getattr(ev, "sort_key", None)
+    if callable(key):
+        return key()
+    return getattr(ev, "lamport", 0), str(getattr(ev, "agent", "")), str(getattr(ev, "id", ""))
 
 
 def _review_stamp(events: Iterable[Any], item: str, how: str, at: str) -> dict[str, str]:

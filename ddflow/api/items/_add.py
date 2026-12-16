@@ -195,6 +195,7 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
         return O.failed("phase.added", bad, id=item)
     record = DD.Record(kind="phase", event_kind="phase.added", rid=item, title=title, body=body)
     written = WA.stamp(repo)  # git, asked before the events lock
+    onto = _stamps_onto(repo, st, answer, written)
     with _screened(
         log, record, answer, lambda: DD.check_add(repo, log, cfg, L._fold(log), record, answer)
     ) as chk:
@@ -209,8 +210,9 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
             return chk.refusal
         if chk.extension:
             return DD.extend(
-                log, cfg, chk, "phase.added", st=st, globs=GS.parse(globs), written=written
-            )
+                log, cfg, chk, "phase.added", st=st, globs=GS.parse(globs),
+                written=_stamp_onto(onto, st, chk.extension["target"]),
+            )  # fmt: skip
         log.append(
             "phase.added",
             item,
@@ -357,6 +359,25 @@ def _written(repo: Path, base: IT.TaskDraft) -> IT.TaskDraft:
     return replace(base, extra={**base.extra, WA.WRITTEN_AT: written}) if written else base
 
 
+def _stamps_onto(repo: Path, st, answer, default: dict[str, str]) -> dict[str, dict[str, str]]:
+    """``{an item's base: the stamp taken on it}`` for an add the duplicate screen may answer
+    ONTO an existing item, whose globs it then widens: ``""`` is the default branch (``default``,
+    already asked), and the item the answer names adds its own base when it is bound to one.
+    Git, asked before the events lock."""
+    stamps = {"": default} if default else {}
+    onto = st.items.get(getattr(answer, "target", "") or "")
+    if onto is not None and onto.base:
+        stamps[onto.base] = WA.stamp(repo, onto.base)
+    return stamps
+
+
+def _stamp_onto(stamps: dict[str, dict[str, str]], st, target: str) -> dict[str, str]:
+    """The stamp for widening ``target``, read under the lock: the one taken on the base it has
+    NOW, else none (a base nobody asked git about is not asked here, and nothing is claimed)."""
+    it = st.items.get(target)
+    return (stamps.get(it.base) or {}) if it is not None else {}
+
+
 def _task_draft(draft: TaskDraft | str, legacy: dict[str, Any]) -> TaskDraft:
     """Normalize the legacy item/keyword call through the one input record."""
     if isinstance(draft, str):
@@ -420,6 +441,7 @@ def task_add(
     if bad:
         return O.failed("task.added", bad, id=item)
     base = _written(repo, base)
+    onto = _stamps_onto(repo, st, draft.answer, base.extra.get(WA.WRITTEN_AT) or {})
     record = DD.Record(
         kind="task",
         event_kind="task.added",
@@ -443,7 +465,7 @@ def task_add(
         if chk.extension:
             return DD.extend(
                 log, cfg, chk, "task.added", st=st, globs=GS.parse(draft.globs),
-                written=base.extra.get(WA.WRITTEN_AT),
+                written=_stamp_onto(onto, st, chk.extension["target"]),
             )  # fmt: skip
         plan = None
         adopted: list[str] = []
