@@ -13,7 +13,7 @@ One reader for every harness's hook: it sees the command line and a directory, n
 from __future__ import annotations
 
 import itertools
-import os
+import posixpath
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -60,13 +60,13 @@ def run_dirs(lead: list[str], head: list[str], places: Sequence[str]) -> list[st
         elif w.startswith(("-C", *_REPO_OPTIONS)):
             return None
         i += 2 if w in GIT_VALUED else 1
-    return [os.path.join(p, *chain) for p in places]
+    return [posixpath.join(p, *chain) for p in places]
 
 
 def _parts(path: str) -> list[str]:
     """`path` normalised (no `.`, `..` or doubled `/`) as case-folded components: a
     case-insensitive file system, or `--icase-pathspecs`, reads `.DDFLOW/Events` as the log."""
-    return [p.casefold() for p in os.path.normpath(path).split(os.sep) if p]
+    return [p.casefold() for p in posixpath.normpath(path).split("/") if p]
 
 
 def _names_a_log(parts: list[str]) -> bool:
@@ -77,7 +77,7 @@ def _names_a_log(parts: list[str]) -> bool:
 def _top(place: str) -> str:
     """The top of the checkout holding `place`, or '' when git cannot say (no such directory,
     not a checkout)."""
-    if not os.path.isdir(place):
+    if not Path(place).is_dir():
         return ""
     r = git.run(place, "rev-parse", "--show-toplevel")
     return r.out.strip() if r.ok else ""
@@ -86,7 +86,7 @@ def _top(place: str) -> str:
 def _reaches_from(spec: str, place: str, tops: list[str]) -> bool:
     """Whether `spec`, read by a git running in `place`, can reach a log: that of the checkout
     at `place` or of any of `tops` (the checkout the guard protects)."""
-    here = os.path.realpath(place)
+    here = str(Path(place).resolve())
     top = _top(here)
     if spec.startswith(_TOP):
         if not top:
@@ -96,11 +96,11 @@ def _reaches_from(spec: str, place: str, tops: list[str]) -> bool:
         return True  # other magic selects a set (`:!x`, `:(glob)`), not one path
     if opaque(spec):
         return True
-    parts = _parts(os.path.join(here, spec))
+    parts = _parts(posixpath.join(here, spec))
     if _names_a_log(parts):
         return True
     for t in filter(None, (top, *tops)):
-        log = _parts(os.path.join(os.path.realpath(t), *_LOG))
+        log = _parts(posixpath.join(str(Path(t).resolve()), *_LOG))
         if log[: len(parts)] == parts:  # the path is the log's directory or one above it
             return True
     return False
