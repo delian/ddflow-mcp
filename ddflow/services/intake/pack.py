@@ -16,7 +16,7 @@ from ...config_sections.intake import PACK_SECTIONS, QUICK_SECTIONS
 from ...core import textsim
 from ...core.model import State
 from . import sections as S
-from .context import EMPTY, UNAVAILABLE, Ctx, Section, Unavailable
+from .context import EMPTY, UNAVAILABLE, Ctx, Section, Unavailable, cut
 
 QUICK, STANDARD = "quick", "standard"
 #: Sections whose lines are a fixed list, not ranked rows: they print no counts.
@@ -42,11 +42,12 @@ def depth_of(cfg, asked: str = "") -> str:
 
 
 def wanted(cfg, depth: str, only: list[str] | None = None) -> list[str]:
-    """The sections to build, in `PACK_SECTIONS` order: the project's, the depth's, the call's."""
+    """The sections to build, in `PACK_SECTIONS` order: the project's, the depth's, the
+    call's (``None``: no narrowing; an empty list is none of them)."""
     names = [s for s in PACK_SECTIONS if s in cfg.intake.sections]
     if depth == QUICK:
         names = [s for s in names if s in QUICK_SECTIONS]
-    return [s for s in names if s in only] if only else names
+    return names if only is None else [s for s in names if s in only]
 
 
 def _run(name: str, ctx: Ctx) -> Section:
@@ -89,15 +90,17 @@ def fit(head: str, secs: list[Section], limit: int) -> str:
     text = render(head, secs)
     while len(text) > limit:
         rowed = [s for s in secs if s.lines]
+        tailed = [s for s in reversed(secs) if s.tail]
         if rowed:
             sec = max(rowed, key=lambda s: len(s.lines))
             sec.lines.pop()
-            sec.rows.pop()
-        else:
-            sec = next((s for s in reversed(secs) if s.tail), None)
-            if sec is None:
-                return text[: max(0, limit - 1)] + "…"
+            if len(sec.rows) > len(sec.lines):  # a row and its line go together
+                sec.rows.pop()
+        elif tailed:
+            sec = tailed[0]
             sec.tail = []
+        else:  # the headings alone are over the budget: the last resort, and it says so
+            return text[: limit - 1] + "…" if limit > 1 else text[: max(0, limit)]
         sec.left_out += 1
         text = render(head, secs)
     return text
@@ -136,9 +139,11 @@ def build(  # noqa: PLR0913 -- one keyword per knob a call may override
     secs = [_run(name, ctx) for name in wanted(cfg, depth, only)]
     digest = textsim.digest(text)
     head = f"plan request {digest}: depth {depth}, floor {floor:g} (a read; `ddflow show <id>`)"
-    body = fit(head, secs, ik.max_chars if max_chars is None else int(max_chars))
+    limit = ik.max_chars if max_chars is None else int(max_chars)
+    body = fit(head, secs, limit)
     return {
-        "request": {"hash": digest, "text": text},
+        # The request is the caller's own text: quoted within the budget, never whole.
+        "request": {"hash": digest, "text": cut(text, limit)},
         "depth": depth,
         "floor": floor,
         "sections": [s.as_dict() for s in secs],

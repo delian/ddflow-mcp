@@ -192,20 +192,21 @@ def bugs(ctx: Ctx) -> Section:
 
 
 def _dir(glob: str) -> str:
-    """The directory a glob writes in: its literal head, without the file."""
+    """The directory a glob or a path writes in: the literal head up to its last `/`
+    (`src/pay/*.py` and `src/pay/refund.py` are both `src/pay`), `.` for one with no
+    directory part, the path itself when it ends in `/`. A literal directory written
+    without the slash cannot be told from a file and reads as its parent."""
     head = glob
     for mark in ("*", "?", "["):
         head = head.split(mark, 1)[0]
-    if "/" not in head:
-        return "." if head == glob and "." in head else head or "."
-    return head.rsplit("/", 1)[0]
+    return head.rsplit("/", 1)[0] if "/" in head else "."
 
 
 def code(ctx: Ctx) -> Section:
     """Where the neighbours write, who holds a live lease there and what is in flight.
     From the log alone (declared globs, landed paths, leases): no git history walk."""
     by: dict[str, dict[str, set[str]]] = {}
-    for it, _s in [*ctx.neighbours, *ctx.done_hits[: ctx.cfg.intake.neighbours]]:
+    for it, _s in [*ctx.neighbours, *ctx.done_hits]:
         holder = ctx.held_by(it)
         for path in [*it.globs, *it.landed_paths]:
             slot = by.setdefault(_dir(path), {"items": set(), "holders": set(), "in_flight": set()})

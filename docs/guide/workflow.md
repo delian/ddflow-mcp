@@ -209,7 +209,8 @@ X"); `--phase` and `--tag` narrow the overlap; `--section`, `--rows`, `--max-cha
 `why_words`, `prefix_chars`, `neighbours`, `lint_items`, `recent_days` and
 `deep_at_tasks`. The relevance floor is its
 own knob and not `[dedupe].show_floor`: a request paraphrases its neighbours, it does
-not duplicate them. The command is CLI-only in this version.
+not duplicate them. The command is CLI-only in this version: its MCP form is a separate item (PRQ-mcp), an
+action of a listed family, so that this read adds no tool and no session-start bytes.
 
 ## From plan mode to the queue
 

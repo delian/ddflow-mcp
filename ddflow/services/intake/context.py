@@ -58,7 +58,9 @@ class Section:
 def cut(text: str, limit: int) -> str:
     """``text`` on one line, at most ``limit`` characters."""
     flat = " ".join(str(text).split())
-    return flat if len(flat) <= limit else flat[: max(1, limit - 1)].rstrip() + "…"
+    if len(flat) <= limit:
+        return flat
+    return flat[: limit - 1].rstrip() + "…" if limit > 1 else flat[: max(0, limit)]
 
 
 @dataclass

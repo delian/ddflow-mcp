@@ -368,7 +368,7 @@ def test_one_load_and_one_fold_answer_every_section(project, monkeypatch):
         out = _pack(project)
     assert out.ok
     assert len(folds) - base_folds == 1, folds
-    assert len(reads) - base_reads <= max(1, base_reads), reads
+    assert len(reads) - base_reads <= base_reads, reads
     records = len(bare[2].items) + len(bare[2].bugs) + len(bare[2].lessons)
     # Each record is tokenised at most once for the pack's index and once by the retrieval
     # call; a row shown adds one more. Linear, with no pass per section.
@@ -408,9 +408,9 @@ def test_every_number_is_a_knob_with_the_shipped_default():
     assert cfg.relevance_floor == 0.2
     assert cfg.deep_at_tasks == 8
     assert cfg.sections == list(SECTIONS)
-    assert cfg.section_rows >= 1 and cfg.neighbours >= 1 and cfg.line_chars >= 20
-    assert cfg.recent_days >= 0 and cfg.lint_items >= 1
-    assert cfg.why_words >= 1 and cfg.prefix_chars >= 2
+    assert (cfg.section_rows, cfg.neighbours, cfg.line_chars) == (5, 24, 72)
+    assert (cfg.recent_days, cfg.lint_items) == (30, 2000)
+    assert (cfg.why_words, cfg.prefix_chars) == (2, 3)
 
 
 def test_the_knobs_are_settable_and_checked_from_the_cli(repo):
@@ -448,3 +448,63 @@ def test_plan_request_is_no_mcp_tool():
 
     cmd = next(c for c in plan.COMMANDS if c.path == ("plan", "request"))
     assert cmd.tool == "" and cmd.reason
+
+
+# ------------------------------------------------------------------ review round 1
+
+
+def test_cut_never_exceeds_its_limit():
+    from ddflow.services.intake.context import cut
+
+    assert [len(cut("abcdef", n)) for n in (0, 1, 2, 6, 9)] == [0, 1, 2, 6, 6]
+
+
+def test_an_empty_section_filter_is_no_section_not_every_section():
+    from ddflow.services.intake import pack as PK
+
+    cfg = Config()
+    assert PK.wanted(cfg, "standard", []) == []
+    assert PK.wanted(cfg, "standard", None) == list(SECTIONS)
+
+
+def test_a_glob_or_path_is_grouped_under_its_directory():
+    from ddflow.services.intake.sections import _dir
+
+    assert [_dir(g) for g in ("src/pay/*.py", "src/pay/refund.py", "src/**")] == [
+        "src/pay",
+        "src/pay",
+        "src",
+    ]
+    assert [_dir(g) for g in ("test_*.py", "Makefile", "*.py", "setup.py")] == [".", ".", ".", "."]
+
+
+def test_needs_past_the_row_cap_are_counted_and_still_set_the_wave(project):
+    log = EventLog(project, "agent-test")
+    _task(log, "PAY-late", "Chargeback of a refund", parent="P-pay", tags=["wave:6"])
+    out = _pack(project, REQUEST + " after PAY-ledger and PAY-late", rows=1)
+    sec = _section(out, "placement")
+    assert len(sec["needs"]) == 1 and sec["needs_left_out"] >= 1
+    assert sec["wave"] == "wave:7", "every proposed need counts, shown or not"
+    assert "left out:" in out.data["text"].split("needs:")[1].splitlines()[0]
+
+
+def test_the_request_text_in_the_data_is_bounded_too(project):
+    out = _pack(project, REQUEST + " and more" * 2000, max_chars=400)
+    assert len(out.data["request"]["text"]) <= 400
+
+
+def test_the_code_section_counts_every_done_hit_it_does_not_show(project):
+    log = EventLog(project, "agent-test")
+    for i in range(6):
+        _task(
+            log,
+            f"PAY-d{i}",
+            f"Refund a card payment variant {i}",
+            parent="P-pay",
+            globs=[f"lib{i}/x.py"],
+        )
+        log.append("item.completed", f"PAY-d{i}", {})
+    (project / ".ddflow").mkdir(exist_ok=True)
+    (project / ".ddflow" / "config.toml").write_text("[intake]\nneighbours = 1\n")
+    sec = _section(_pack(project, rows=2), "code")
+    assert len(sec["rows"]) == 2 and sec["left_out"] >= 5

@@ -152,14 +152,15 @@ def _wave(ctx: Ctx, needs: list[dict]) -> str:
     return f"wave:{top + 1}"
 
 
-def _tags(ctx: Ctx, needs: list[dict]) -> list[str]:
+def _tags(ctx: Ctx, needs: list[dict]) -> tuple[list[str], dict[str, int]]:
+    """The neighbours' tags, most used first and cut to the row cap, with how many
+    neighbours carry each: the count is shown, and the agent judges what is shared."""
     near = [it for it, _s in ctx.neighbours]
     count = Counter(
         t for it in near for t in dict.fromkeys(it.tags) if not _POSITIONAL.fullmatch(t)
     )
-    share = 2 if len(near) > 1 else 1
-    tags = [t for t, n in sorted(count.items(), key=lambda kv: (-kv[1], kv[0])) if n >= share]
-    return [*tags[: ctx.rows], *([] if needs else [NO_DEPS])]
+    tags = [t for t, _n in sorted(count.items(), key=lambda kv: (-kv[1], kv[0]))][: ctx.rows]
+    return [*tags, *([] if needs else [NO_DEPS])], {t: count[t] for t in tags}
 
 
 def _priority(ctx: Ctx, phase: str, tags: list[str]) -> dict:
@@ -177,7 +178,8 @@ def placement(ctx: Ctx) -> Section:
     phases = _phases(ctx)
     needs = _needs(ctx)
     wave = _wave(ctx, needs)
-    tags = _tags(ctx, needs)
+    tags, carried = _tags(ctx, needs)
+    said = [f"{t} ({carried[t]} of {len(ctx.neighbours)})" if t in carried else t for t in tags]
     priority = _priority(ctx, phases[0]["id"] if phases else "", tags)
     new_phase = None
     tail = []
@@ -189,12 +191,15 @@ def placement(ctx: Ctx) -> Section:
             f"(intake freeze {new_phase['freeze']}, {new_phase['open_tasks']} open of "
             f"{new_phase['freeze_at']}{frozen})"
         )
-    named = ", ".join(f"{n['id']} ({n['why']})" for n in needs[: ctx.rows]) or "none proposed"
+    shown, more = needs[: ctx.rows], len(needs) - len(needs[: ctx.rows])
+    named = ", ".join(f"{n['id']} ({n['why']})" for n in shown) or "none proposed"
+    if more:
+        named += f"; left out: {more} (the wave counts them; --rows {len(needs)})"
     median = priority["phase_median"]
     tail += [
         f"needs: {named}",
         f"wave: {wave or 'unknown (a proposed need carries no wave tag)'}; "
-        f"tags: {', '.join(tags) or 'none shared'}; priority: band {priority['band']}"
+        f"tags: {', '.join(said) or 'none'}; priority: band {priority['band']}"
         + (f", phase median {median}" if median is not None else ""),
     ]
     rows = phases[: ctx.rows]
@@ -210,7 +215,8 @@ def placement(ctx: Ctx) -> Section:
         extra={
             "phases": rows,
             "new_phase": new_phase,
-            "needs": needs,
+            "needs": shown,
+            "needs_left_out": more,
             "wave": wave,
             "tags": tags,
             "priority": priority,
