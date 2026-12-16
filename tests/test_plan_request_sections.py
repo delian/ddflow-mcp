@@ -145,3 +145,43 @@ def test_an_ordinary_word_that_is_an_item_id_is_not_a_named_need(project):
     _task(log, "gateway", "Rotate the signing keys", tags=["wave:9"])
     sec = _section(_pack(project), "placement")
     assert "gateway" not in [n["id"] for n in sec["needs"]] and sec["wave"] == "wave:1"
+
+
+def _knobs(repo, text):
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    (repo / ".ddflow" / "config.toml").write_text(f"[intake]\n{text}\n")
+
+
+def test_no_knob_is_dead(project):
+    """Each `[intake]` knob of the pack, set in the config FILE, changes what one call returns."""
+    _knobs(project, "lint_items = 1")
+    gaps = _section(_pack(project), "gaps")
+    assert gaps["status"] == "unavailable" and "lint_items" in gaps["reason"]
+    assert gaps["intake"]["open_tasks"] == 3, "the freeze state survives an unavailable lint"
+    _knobs(project, "line_chars = 20\nwhy_words = 1\nprefix_chars = 2")
+    out = _pack(project)
+    rows = _section(out, "open")["rows"]
+    assert all(len(r["title"]) <= 20 and len(r["why"]) == 1 for r in rows)
+    assert len(_section(out, "ids")["free"]) == 2
+    _knobs(project, 'depth = "quick"')
+    assert "bugs" not in [s["name"] for s in _pack(project).data["sections"]]
+    assert "bugs" in [s["name"] for s in _pack(project, depth="standard").data["sections"]]
+    _knobs(project, 'sections = ["open", "ids"]')
+    assert [s["name"] for s in _pack(project).data["sections"]] == ["open", "ids"]
+    _knobs(project, "max_chars = 300\nsection_rows = 1")
+    out = _pack(project)
+    assert len(out.data["text"]) <= 300 and len(_section(out, "open")["rows"]) <= 1
+
+
+def test_a_fixed_bug_stays_for_recent_days_only(project):
+    EventLog(project, "agent-test").append("bug.fixed", "B1", {"regression_test": "t"})
+    assert _section(_pack(project), "bugs")["rows"][0]["state"] == "fixed"
+    _knobs(project, "recent_days = 0")
+    assert _ids(_pack(project), "bugs") == []
+
+
+def test_an_empty_project_gets_a_pack_of_empty_sections(repo):
+    out = _pack(repo, "anything at all")
+    assert out.ok and out.data["unavailable"] == ["direction", "milestone"]
+    assert _section(out, "placement")["new_phase"]["proposal"] is True
+    assert _section(out, "gaps")["status"] == "empty"
