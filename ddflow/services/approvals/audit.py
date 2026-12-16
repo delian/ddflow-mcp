@@ -44,7 +44,7 @@ def rows(
     now = time.time() if now is None else now
     out = []
     for r in _commands(state):
-        if (verb and r["verb"] != verb) or (agent and r["requested_by"] != agent):
+        if (verb and (r["verb"] or r["type"]) != verb) or (agent and r["requested_by"] != agent):
             continue
         if clock.epoch(r["requested_at"], default=0.0) < since:
             continue

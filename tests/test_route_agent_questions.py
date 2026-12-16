@@ -230,3 +230,23 @@ def test_a_repeat_after_the_answer_was_handed_over_points_at_show(repo):
     code, msg = LC.denied_tool_verdict(CLAUDE, "claude", repo=repo, agent="lane-a")
     assert code == LC.REFUSE and f"ddflow approvals show {row['id']}" in msg
     assert "ddflow wait --approval" not in msg
+
+
+def test_an_mcp_reason_without_a_recommendation_is_refused_not_dropped(repo):
+    from ddflow.api.approvals_question import approvals_question
+
+    run_cli(repo, "init")
+    out = approvals_question(
+        repo, "Which?", options=["a", "b"], reason="b is safer", agent="lane-a"
+    )
+    assert out.exit != 0 and "recommended one too" in out.reason
+    assert not _asks(repo)
+
+
+def test_the_log_filters_questions_by_their_verb(repo):
+    run_cli(repo, "init")
+    LC.denied_tool_verdict(CLAUDE, "claude", repo=repo, agent="lane-a")
+    code, log, err = run_cli(repo, "approvals", "log", "--verb", "question")
+    assert code == 0 and "question" in log and "lane-a" in log, log + err
+    code, log, err = run_cli(repo, "approvals", "log", "--verb", "complete")
+    assert "lane-a" not in log

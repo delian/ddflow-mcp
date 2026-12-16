@@ -63,7 +63,9 @@ def approvals_question(
     me = log.agent_id
     options, marked = Q.split_recommended(options or [])  # "(Recommended)" on an option
     recommend = recommend or marked
-    why = why or (reason if recommend else "")  # the MCP face has no `why`: its `reason` is it
+    why = (
+        why or reason
+    )  # the MCP face has no `why`: its `reason` is it (refused without a recommendation)
     if item and item not in st.items:
         return O.failed(KIND, f"no item {item}")
     item = item or _own_item(st, cfg, me)
