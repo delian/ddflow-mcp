@@ -58,8 +58,10 @@ def finding_bug_id(item: str, gate: str, digest: str) -> str:
 
 
 def _bug_held(st, tag: str) -> str:
+    """The LIVE bug already filed for this finding: a closed one (fixed or invalid) holds
+    nothing while the finding itself is still confirmed and open."""
     for bid, bug in st.bugs.items():
-        if tag in (bug.tags or []) and bug.resolution != "invalid":
+        if tag in (bug.tags or []) and bug.open:
             return bid
     return ""
 
@@ -186,7 +188,7 @@ def _file_open(repo, log, st, out: _Filing, item, gate, rows, gskip, agent) -> N
         if bid := _bug_held(st, _tag(FINDING_TAG, _key(item, gate, f.digest))):
             out.held.append(bid)
             continue
-        # A closed-invalid bug under the finding's id would swallow the re-report (a re-report
+        # A closed bug under the finding's id would swallow the re-report (a re-report
         # never reopens a closed bug): the still-open finding gets a fresh, live bug.
         fresh = _free_id(st.bugs, finding_bug_id(item, gate, f.digest))
         bid, why = _file_bug(repo, item, gate, f, gskip, agent, fresh)
