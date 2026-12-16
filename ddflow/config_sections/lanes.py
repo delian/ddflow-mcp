@@ -178,6 +178,15 @@ class LanesConfig:
         factory=lambda: ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"],
         doc="Environment variable NAMES a launched lane inherits from the launching process, besides its own private home and the key names its launch spec lists. Everything else is dropped, so the operator's credentials and settings do not reach the lane.",
     )
+    gate_preflight: str = knob(
+        "refuse",
+        doc="What a launch does when a gate of the lane's item would be unavailable FOR THAT LANE. Before a lane starts, every gate of its item's pipeline is resolved in the lane's own environment (its private home, the variables `pass_env` lets through): the program a command gate runs, each configured reviewer (key readable, model independent of the lane's author, endpoint serving it) and each command-line companion that lists the gate (on the lane's PATH, its `lane_probe` passing). 'refuse' (the default) starts no lane while a gate has declared routes and none works, and names each gate, route and reason; 'warn' starts it and puts the same lines in the launch note; 'off' checks nothing. A gate ddflow could not judge (a probe that timed out, a keyed endpoint) is named as 'could not tell' and never refuses. A gate added to the configuration is checked like a shipped one.",
+        choices=("refuse", "warn", "off"),
+        strictest=(
+            "refuse",
+            "no lane starts with a gate it cannot run, so no work ends unreviewed",
+        ),
+    )
     share_home_vars: list[str] = knob(
         factory=list,
         doc="Variables that move an agent's config, data or session store (the XDG base directories, and each harness's own home variables such as the ones its descriptor names) that a lane MAY inherit when `pass_env` lists them. Empty (the default): none, so a lane never reads or writes the files of your own agent sessions; the launch says which ones it held back. Operator-only: a committed project file cannot set it.",
