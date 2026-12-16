@@ -455,3 +455,45 @@ def test_a_tool_that_serves_a_gate_no_reviewer_policy_covers_needs_no_model(tmp_
     got = resolved(repo, ["madeup_think", "madeup_review"], env)
     assert got["madeup_think"].status == GR.OK
     assert got["madeup_review"].status == GR.OK  # independence is off: no model is asked
+
+
+def test_a_command_gate_is_looked_for_on_the_path_its_own_env_gives_it(tmp_path):
+    """Fifth review (roborev job 7569): a gate runs with its own `env` over the environment,
+    so that is where its program is, or is not."""
+    own = bin_dir(tmp_path, "madeup-checker")
+    gate = '[gate.madeup]\ncommand = "madeup-checker --strict"\n'
+    given = project(tmp_path, gate + f'env = {{ PATH = "{own}" }}\n')
+    elsewhere = {"PATH": str(tmp_path / "nothing-here")}
+    assert resolved(given, ["madeup"], elsewhere)["madeup"].status == GR.OK
+    hidden = project(tmp_path, gate + f'env = {{ PATH = "{tmp_path / "nothing-here"}" }}\n')
+    assert resolved(hidden, ["madeup"], {"PATH": own})["madeup"].status == GR.UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    "kind, variable", [("anthropic", "ANTHROPIC_API_KEY"), ("gemini", "GEMINI_API_KEY")]
+)
+def test_a_reviewer_that_names_no_key_is_asked_for_the_variable_of_its_kind(
+    tmp_path, kind, variable
+):
+    """Fifth review (roborev job 7569): the review asks for its client's own variable when the
+    reviewer names none; without it the review cannot run, and the check said nothing."""
+    rev = (
+        f'[[reviewer]]\nname = "r1"\nkind = "{kind}"\nmodel = "deepseek-chat"\n'
+        'family = "deepseek"\ngates = ["madeup_review"]\n'
+    )
+    repo = project(tmp_path, REVIEW_GATE, reviewers=rev)
+    got = resolved(repo, ["madeup_review"], {"PATH": "/usr/bin"})["madeup_review"]
+    assert got.status == GR.UNAVAILABLE and variable in got.line()
+    (repo / ".ddflow" / "reviewers.toml").write_text(rev + f'api_key_env = "{variable}"\n')
+    there = resolved(repo, ["madeup_review"], {variable: "k"})["madeup_review"]
+    assert there.status == GR.UNKNOWN  # the key is there; its endpoint is not probed
+
+
+def test_a_reviewer_of_a_kind_no_client_speaks_is_unavailable(tmp_path):
+    rev = REVIEWER + 'kind = "madeupwire"\n'
+    repo = project(tmp_path, REVIEW_GATE, reviewers=rev)
+    got = resolved(repo, ["madeup_review"], {}, pr=probes(served=["deepseek-chat"]))
+    assert (
+        got["madeup_review"].status == GR.UNAVAILABLE
+        and "madeupwire" in got["madeup_review"].line()
+    )

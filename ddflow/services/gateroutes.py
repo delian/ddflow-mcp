@@ -29,6 +29,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from ..adapters.reviewer_clients import CLIENTS
 from ..config import Config
 from ..infra import tomlcfg
 from . import cmdrunner as CR
@@ -115,10 +116,11 @@ def _program(line: str, ctx: Context) -> tuple[str, str, str]:
 
 
 def _command_route(gdef: GateDef, ctx: Context) -> list[Route]:
-    """The program a command gate runs: on the context's PATH, not there, or not judged."""
+    """The program a command gate runs: on the PATH it runs with (the gate's own ``env`` over
+    the context's, as its run lays them), not there, or not judged."""
     if not gdef.is_command_gate:
         return []
-    status, program, why = _program(gdef.command, ctx)
+    status, program, why = _program(gdef.command, replace(ctx, env={**ctx.env, **gdef.env}))
     return [Route(COMMAND, program, status, why)]
 
 
@@ -143,7 +145,9 @@ def _key_gap(rev: Any, ctx: Context) -> str:
     the rules of the review itself (`review_keys.resolve_key`), asked of the context's
     environment and home. Names and paths only; the value is never kept."""
     name = str(rev.api_key_env or "")
-    got = review_keys.resolve_key(name, str(rev.api_key_file or ""), name, environ=ctx.env)
+    # the variable its kind's client asks for when the reviewer names none, as the review does
+    default = getattr(CLIENTS.get(rev.kind), "key_env", "") or name
+    got = review_keys.resolve_key(name, str(rev.api_key_file or ""), default, environ=ctx.env)
     if got or not got.reason:
         return ""
     return f"{got.reason}, from that environment (a key variable is passed with [lanes].pass_env)"
@@ -186,6 +190,8 @@ def _reviewer_route(
         status, _, why = _program(rev.command, ctx)
         if status != OK:
             return route(status, why)
+    elif rev.kind not in CLIENTS:
+        return route(UNAVAILABLE, f"no reviewer client of kind {rev.kind!r} is registered")
     elif not str(rev.model).strip():
         return route(UNAVAILABLE, "it names no model")
     if gap := _key_gap(rev, ctx):
