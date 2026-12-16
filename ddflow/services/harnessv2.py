@@ -402,7 +402,7 @@ _SERVICE_RULES: dict[str, tuple[str, Any, str]] = {
         "must be a path inside the lane home",
     ),
     "lane_end_pid_key": ("lane_end_when", lambda v: isinstance(v, str), "must be a JSON key"),
-    "lane_end_timeout_s": ("", lambda v: type(v) is int and v > 0, "must be a whole number > 0"),
+    "lane_end_timeout_s": ("lane_end_argv", lambda v: type(v) is int and v > 0, "must be > 0"),
 }
 
 

@@ -197,6 +197,15 @@ def test_a_condition_without_the_fact_it_conditions_is_refused(dependent, needs)
     assert dependent  # each dependent key is present in the shipped file (the test above)
 
 
+def test_an_orphaned_end_timeout_is_refused_by_its_own_name():
+    harness = _declaring()
+    raw = (ROOT / f"ddflow/harnesses/{harness}.toml").read_text("utf-8")
+    for key in ("lane_end_argv", "lane_end_since", "lane_end_when", "lane_end_pid_key"):
+        raw = re.sub(rf"(?m)^{key} = .*\n", "", raw, count=1)
+    with pytest.raises(DescriptorError, match="lane_end_timeout_s needs"):
+        HR.parse(raw, harness)
+
+
 # ---- the launch -----------------------------------------------------------------------------
 
 
