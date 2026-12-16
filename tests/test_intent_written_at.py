@@ -545,3 +545,27 @@ def test_an_edit_of_the_intent_alone_is_a_review_of_the_description(repo):
     assert state(repo).items["T"].written_at == stamp
     f = _measure(repo)
     assert (f.how, f.since, f.event, f.touching) == ("recorded", moved, "edit", 0)
+
+
+# --- review finding (roborev job 7613) ------------------------------------------------------
+
+
+def test_the_same_definition_filed_again_at_the_same_instant_does_not_move_the_start(repo):
+    """Merged logs, or a coarse clock: the second filing carries the first one's time and a
+    later commit. The filing that is the review is the first, as the fold has it."""
+    first = _filed(repo)
+    later = _land(repo, "mine/b.py")
+    events = _events(repo)
+    [added] = [e for e in events if e.kind == "task.added" and e.subject == "T"]
+    twin = dataclasses.replace(
+        added,
+        agent="other-clone",
+        lamport=added.lamport + 1000,
+        data={**added.data, "written_at": {"base": "main", "sha": later}},
+    )
+    events = [*events, twin]
+    st = fold(events, strict=False)
+    assert st.items["T"].written_at == {"base": "main", "sha": first}
+    f = FR.measure(repo, st, events, "T")
+    assert f is not None
+    assert (f.how, f.since, f.touching, f.files) == ("recorded", first, 1, ("mine/b.py",))
