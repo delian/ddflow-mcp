@@ -182,7 +182,6 @@ def test_an_old_event_without_the_stamp_folds_as_it_always_did():
     )  # fmt: skip
     a, b = dataclasses.asdict(old.items["T"]), dataclasses.asdict(new.items["T"])
     assert b.pop("written_at") == {"base": "main", "sha": "a" * 40} and not a.pop("written_at")
-    assert (a.pop("written_by"), b.pop("written_by")) == ("", "filed")  # folded state, not wire
     assert a == b  # old reads new: the stamp is one more key; every field an old reader has agrees
 
 
