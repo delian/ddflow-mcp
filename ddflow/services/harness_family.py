@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import tomllib
 from typing import Any
 
+from ..adapters import toml as TOML
 from ..infra import paths
 from . import harnessreg
+from .lanes import prepare as PR
 
 #: The data file, under the package's templates.
 FILE = "harness_family_differences.toml"
@@ -38,8 +39,6 @@ ABSENT = "(not given)"
 def families() -> dict[str, tuple[str, ...]]:
     """transport -> the harnesses the lane-extension registry launches with it, for every
     transport that has more than one."""
-    from .lanes import prepare as PR  # the registry lives with the extensions (no cycle at import)
-
     by: dict[str, list[str]] = {}
     for name in PR.EXTENSIONS.names():
         by.setdefault(PR.EXTENSIONS[name].transport, []).append(name)
@@ -124,8 +123,7 @@ def differences(members: tuple[str, ...]) -> dict[str, dict[str, str]]:
 
 def rows() -> list[dict[str, Any]]:
     """The listed differences, as the data file gives them."""
-    text = (paths.package_dir() / "templates" / FILE).read_text(encoding="utf-8")
-    return list(tomllib.loads(text).get("difference", []))
+    return list(TOML.TomlLibIo().read(paths.templates_dir() / FILE).get("difference", []))
 
 
 def _row_problems(row: dict[str, Any], members: tuple[str, ...]) -> list[str]:
