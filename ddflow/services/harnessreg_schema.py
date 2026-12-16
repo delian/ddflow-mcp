@@ -183,6 +183,9 @@ class Hooks:
     #: tool names a managed lane may never call (the lane guard refuses them, over every descriptor):
     #: a tool that ends the turn on a promise the headless run cannot keep, such as a scheduled wakeup
     lane_denied_tools: tuple[str, ...] = ()
+    #: the harness's own question tools (also listed in `lane_denied_tools` so the hook sees the
+    #: call): a lane's call is filed as a ddflow question instead of only refused
+    question_tools: tuple[str, ...] = ()
     session_id: str = ""  #: stdin field that carries the session id
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> native name
     #: Harness unit for a hook timeout (rows' values stay in seconds until emission).

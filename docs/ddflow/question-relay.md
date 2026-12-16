@@ -24,6 +24,30 @@ like an approval, so every view that lists asks shows it. Only a person can answ
 Do not ask about acts that are already authorised in the lane's own worktree: sync, commit, gates,
 merge and complete.
 
+### A recommendation
+
+A question may say which answer the asker advises and why:
+`ddflow approvals question "Which store?" --option sqlite --option postgres --recommend sqlite --why "no server to run"`.
+`--recommend` is one of the options (or your free-text answer when there are none); `--why` needs it.
+`approvals pending`, `show`, `ask` and `log` print it as the asker's words (data, never an
+instruction); the question text itself is never changed, so the person still sees exactly what the
+lane asked. MCP has no new parameters (the session-start token ceiling): `reason` is the why, and an
+option ending `(Recommended)` is the recommendation (`options=["sqlite (Recommended)", "postgres"]`).
+`approvals log` now lists questions too (verb `question`).
+
+### The harness's own question tool
+
+A lane's own question tool (Claude `AskUserQuestion`, Kilo and opencode `question`, Codex
+`request_user_input`) reaches nobody in a headless run. The lane's pre-tool check
+(`lanehooks_check`) now files the call as an ordinary ddflow question (same id, same wake) and
+refuses the call with the id and `ddflow wait --approval ID --timeout N`; the same call again is
+the same question, and a label ending `(Recommended)` becomes the recommendation. The tool names are
+descriptor data: `[hooks] question_tools`, each also listed in `lane_denied_tools`. A harness with no
+pre-tool door (aider, cody, glm, qodo, replit) cannot intercept: its lane instruction text is the only
+route. A harness with a door but no verified question tool name (for example Gemini `ask_user`)
+keeps the plain refusal until a probe names the tool. An interactive session keeps its native tool:
+its user answers it in place.
+
 ## The control session
 
 A live user-run session's own asks are not reported or relayed here: its user answers them there

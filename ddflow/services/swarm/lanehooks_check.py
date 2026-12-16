@@ -7,7 +7,9 @@ lease and nothing else. The hook runs it as ``__main__`` through `lanehooks.chec
 puts the reason on stderr (the exit-2 block mode of the command-hook dialects, and what the
 plugin template turns into a throw). It reads `.ddflow/local/lease-snapshot.json`
 (`enforce.hooksnap`), never the event log, for the lease and path decisions; only a refused shell
-command reads and appends one audit session note (best effort, the refusal stands if that fails). It FAILS OPEN: a crash or an unreadable lease allows the
+command appends one audit session note (best effort, the refusal stands if that fails), and only
+a harness's own question tool (`[hooks] question_tools`) reads the log (the lane's item) and
+appends the question it files (`services.question_route`; if that fails the plain refusal holds). It FAILS OPEN: a crash or an unreadable lease allows the
 call with one fixed line, because a guard that fails closed on its own bug stops every lane.
 
 A call that carries a file path is judged against the lease; a shell command is judged against
@@ -38,6 +40,7 @@ from ...infra import worktree as W
 from ...infra.log import EventLog
 from ...services import forbidden as FB
 from ...services import harnessreg
+from ...services import question_route as QR
 from ...services.leases.lifecycle import acquire_files
 from ...services.leases.model import LeaseError
 
@@ -77,13 +80,22 @@ def lane_denied_tools(harness: str = "") -> frozenset[str]:
     return frozenset(t.lower() for t in d.hooks.lane_denied_tools) if d and d.hooks else frozenset()
 
 
-def denied_tool_verdict(payload: Any, harness: str = "") -> tuple[int, str]:
-    """(REFUSE, reason) when the call names a tool a lane of ``harness`` may not use, else (0, "")."""
+def denied_tool_verdict(
+    payload: Any, harness: str = "", *, repo: Path | None = None, agent: str = ""
+) -> tuple[int, str]:
+    """(REFUSE, reason) when the call names a tool a lane of ``harness`` may not use, else (0, "").
+    The harness's own question tool (`[hooks] question_tools`) is filed as a ddflow question first
+    when the lane's ``repo`` and ``agent`` are known (HYB-route-agent-questions)."""
     if not isinstance(payload, dict):
         return 0, ""
     tool = str(payload.get("tool_name") or payload.get("toolName") or payload.get("tool") or "")
     if not tool or tool.lower() not in lane_denied_tools(harness):
         return 0, ""
+    if repo is not None and agent and tool.lower() in QR.question_tools(harness):
+        try:
+            return REFUSE, QR.route(repo, agent, tool, tool_args(payload), Config.load(repo))
+        except _FAIL_OPEN:  # filing failed: the plain refusal below still holds the tool back
+            pass
     return REFUSE, (
         f"ddflow lane: the {tool} tool is not available to a lane: a headless run does not "
         "resume on it, so the item would be stranded. Stay in the run: wait with `ddflow wait` "
@@ -463,7 +475,7 @@ def main(argv: list[str] | None = None) -> int:
         repo = Path(a.repo)
         cfg = Config.load(repo)
         paths = paths_of(payload, cfg.locks.write_tools)
-        code, msg = denied_tool_verdict(payload, a.harness)
+        code, msg = denied_tool_verdict(payload, a.harness, repo=repo, agent=a.agent)
         if code == 0:
             code, msg = verdict(repo, a.agent, paths, cwd, Path(a.worktree) if a.worktree else None)
         if code == 0:  # a refused path needs no second reason; a note (allowed) stays beside it

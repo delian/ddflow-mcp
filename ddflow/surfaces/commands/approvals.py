@@ -73,6 +73,7 @@ def cmd_approvals_request(a, c: Ctx) -> int:
 def cmd_approvals_question(a, c: Ctx) -> int:
     out = AQ.approvals_question(
         c.repo, a.text, options=a.options or [], item=a.item or "", key=a.key or "",
+        recommend=getattr(a, "recommend", "") or "", why=getattr(a, "why", "") or "",
         agent=c.requested_agent,
     )  # fmt: skip
     return _finish(c, out, "question")

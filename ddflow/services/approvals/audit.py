@@ -17,6 +17,7 @@ from ...core.handlers.asks import ANSWERED, asks_of
 from ..ask import engine as E
 from . import harness as H
 from . import policy as PO
+from . import question as Q
 from . import relayed as RL
 from . import sites
 from . import why as WH
@@ -26,7 +27,8 @@ _SECONDS_PER_MINUTE = 60
 
 def _commands(state) -> list[dict[str, Any]]:
     return sorted(
-        (r for r in asks_of(state).values() if r["verb"]), key=lambda r: r["requested_at"]
+        (r for r in asks_of(state).values() if r["verb"] or r["type"] == "question"),
+        key=lambda r: r["requested_at"],
     )
 
 
@@ -42,14 +44,14 @@ def rows(
     now = time.time() if now is None else now
     out = []
     for r in _commands(state):
-        if (verb and r["verb"] != verb) or (agent and r["requested_by"] != agent):
+        if (verb and (r["verb"] or r["type"]) != verb) or (agent and r["requested_by"] != agent):
             continue
         if clock.epoch(r["requested_at"], default=0.0) < since:
             continue
         out.append(
             {
                 "id": r["id"],
-                "verb": r["verb"],
+                "verb": r["verb"] or r["type"],
                 "agent": r["requested_by"],
                 "requested_at": r["requested_at"],
                 "answered_at": r["answered_at"] if r["state"] == ANSWERED else "",
@@ -65,6 +67,7 @@ def rows(
                 "uses": r["uses"],
                 "spent_by": [c["by"] for c in r["consumed"]],
                 "notify": r["notify"],
+                **({"recommended": adv} if (adv := Q.recommendation(r)) else {}),
                 **WH.tag(r, cfg),
             }
         )
@@ -77,6 +80,7 @@ def line(r: dict[str, Any]) -> str:
     note = "  NOTIFIED" if r.get("notify") else ""
     note += f"  [{r['class']}{' automatic' if r['automatic'] else ''}]" if "class" in r else ""
     note += "  ANOMALY" if r.get("anomaly") else ""
+    note += f"  recommended: {r['recommended']}" if r.get("recommended") else ""
     return (
         f"{r['requested_at'][:19]}  {r['id']}  {r['verb']:<24} {r['agent']:<14} "
         f"{r['status']}{' ' + r['outcome'] if r['outcome'] else ''}{who}{spent}{note}  {r['digest']}"

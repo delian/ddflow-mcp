@@ -124,7 +124,14 @@ def _pending_line(r: dict[str, Any], now: float) -> str:
         if r["type"] == "question"
         else f"{r['id']}  {r['verb']}  for {r['requested_by']}  ({_pending_status(r, now)})"
     )
-    return f"{first}\n  digest : {r['digest']}\n  answer : {form}"
+    advice = Q.recommendation(r) if r["type"] == "question" else ""
+    rec = (
+        "\n  recommended: "
+        + fence("recommended", r["id"], advice, Origin(AGENT, r["requested_by"]))
+        if advice
+        else ""
+    )
+    return f"{first}\n  digest : {r['digest']}\n  answer : {form}{rec}"
 
 
 def _row(r: dict[str, Any], now: float) -> dict[str, Any]:
@@ -153,6 +160,10 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         options = " | ".join(row["options"])
         tail += "\n  options : " + fence(
             "options", ask_id, options, Origin(AGENT, row["requested_by"])
+        )
+    if question and (advice := Q.recommendation(row)):  # the asker's words: fenced like its text
+        tail += "\n  recommended: " + fence(
+            "recommended", ask_id, advice, Origin(AGENT, row["requested_by"])
         )
     if row["state"] == "answered":
         outcome = "answered" if question else row["outcome"]  # a chosen option is lane text

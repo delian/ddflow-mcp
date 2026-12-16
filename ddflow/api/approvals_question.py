@@ -11,6 +11,7 @@ from typing import Any
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
 from ..services import attention_asks as AT
+from ..services import question_route as QR
 from ..services.approvals import question as Q
 from ..services.lanes import registry as REG
 from ._base import _load
@@ -21,9 +22,7 @@ KIND = "approvals.question"
 
 def _own_item(st, cfg, agent: str) -> str:
     """The one item ``agent`` holds a live lease on, or ""."""
-    live = st.active_leases(CLOCK.wall(), cfg.lease.grace_s)
-    mine = [i for i, lz in live.items() if lz.holder == agent]
-    return mine[0] if len(mine) == 1 else ""
+    return QR.own_item(st, cfg, agent)
 
 
 def read_command(ask_id: str, wait_s: int = 0) -> str:
@@ -52,19 +51,27 @@ def approvals_question(
     options: list[str] | None = None,
     item: str = "",
     key: str = "",
+    recommend: str = "",
+    why: str = "",
+    reason: str = "",
     agent: str = "",
 ) -> O.Outcome:
     """File ``text`` for the operator and return its id at once; `wait --approval ID` then
     returns the answer. The same question again returns the same id."""
     log, cfg, st = _load(repo, agent)
     me = log.agent_id
+    options, marked = Q.split_recommended(options or [])  # "(Recommended)" on an option
+    recommend = recommend or marked
+    why = (
+        why or reason
+    )  # the MCP face has no `why`: its `reason` is it (refused without a recommendation)
     if item and item not in st.items:
         return O.failed(KIND, f"no item {item}")
     item = item or _own_item(st, cfg, me)
     try:
         got = Q.file(
-            log, cfg, agent=me, text=text, options=options or [], item=item, key=key,
-            now=CLOCK.wall(),
+            log, cfg, agent=me, text=text, options=options, item=item, key=key,
+            recommend=recommend, why=why, now=CLOCK.wall(),
         )  # fmt: skip
     except Q.AskRefused as exc:
         return O.refused(KIND, str(exc))

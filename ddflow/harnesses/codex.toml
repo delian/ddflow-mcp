@@ -28,6 +28,8 @@ style = "claude"
 file = ".codex/hooks.json"
 emitter = "plain"
 block = "exit2"
+lane_denied_tools = ["request_user_input", "request_user_input_async"]
+question_tools = ["request_user_input", "request_user_input_async"]
 session_id = "session_id"
 inject = ["session_start", "prompt"]
 
