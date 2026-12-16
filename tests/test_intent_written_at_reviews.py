@@ -459,3 +459,23 @@ def test_the_definition_added_again_after_a_rewrite_brings_its_own_stamp(repo):
     # with no rewrite in between, the first filing's stamp stays (job 7603)
     it = fold(sorted([*events, twin], key=Event.sort_key), strict=False).items["T"]
     assert (it.written_at["sha"], it.written_by) == (first, "filed")
+
+
+# --- review finding (roborev job 7637) ------------------------------------------------------
+
+
+def test_a_stamped_twin_of_an_unstamped_filing_does_not_move_the_start(repo):
+    """The first filing recorded no commit (an older ddflow): it is measured by its time. The
+    same definition filed again later with a stamp is no review, and that stays so."""
+    tip = _adopted(repo)
+    log = EventLog(repo, "old")
+    log.append("phase.added", "P", {"title": "phase"})
+    data = {"title": "t", "parent": "P", "globs": ["mine/*.py"], "body": ""}
+    log.append("task.added", "T", data)
+    later = _land(repo, "mine/b.py")
+    twin = {**data, "written_at": {"base": "main", "sha": later}}
+    EventLog(repo, "other-clone").append("task.added", "T", twin)
+    it = state(repo).items["T"]
+    assert not it.contested and (it.written_at, it.written_by) == ({}, "filed")
+    f = _measure(repo)
+    assert (f.how, f.since, f.touching, f.files) == ("filed", tip, 1, ("mine/b.py",))
