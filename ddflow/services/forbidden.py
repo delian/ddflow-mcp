@@ -61,7 +61,7 @@ from .forbidden_discard import (  # noqa: F401  (the names this module's callers
     _uncommitted_events,
     is_primary,
 )
-from .forbidden_discard_paths import moves_unreadably
+from .forbidden_discard_paths import MOVES, moves_unreadably
 from .forbidden_paths import ANYWHERE, merge_short_flags
 from .forbidden_paths import refusal as path_refusal
 from .forbidden_shell import (  # noqa: F401  (the names this module's callers and tests still read here)
@@ -94,7 +94,6 @@ ENV_ALLOW = "DDFLOW_HOOKS_ALLOW"
 PRIMARY = "@primary"
 
 #: The builtins that move the shell, and the most directories one line is followed through.
-_MOVES = frozenset({"cd", "pushd"})
 _MAX_PLACES = 64
 #: The wrappers that run their command in the shell itself; any other one starts a program,
 #: and a `cd` run by it moves nothing here.
@@ -509,7 +508,7 @@ def _moved(words: list[str], places: tuple[str, ...]) -> tuple[str, ...]:
     need no reading. Past `_MAX_PLACES` the line is read as `ANYWHERE`, where every relative
     operand counts as inside the log."""
     head = _head(words)
-    if not head or head[0] not in _MOVES or _OUTSIDE.intersection(words[: -len(head)]):
+    if not head or head[0] not in MOVES or _OUTSIDE.intersection(words[: -len(head)]):
         return places
     end = head.index("--") if "--" in head else len(head)
     if head[0] == "pushd" and "-n" in head[1:end]:

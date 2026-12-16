@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..adapters import git
 from .forbidden_discard_paths import GIT_VALUED as _GIT_VALUED
-from .forbidden_discard_paths import reach_events, run_dirs
+from .forbidden_discard_paths import checkout_top, reach_events, run_dirs
 
 _WRAPPERS = frozenset(
     {
@@ -335,10 +335,10 @@ def _uncommitted_events(cwd: str | Path) -> bool:
     """Whether the checkout at `cwd` holds an event shard git has not committed (new or
     appended); False when there is none, or when git could not tell (B-fails-safe to NOT
     refuse: a transient git error must not block a command the operator relies on)."""
-    top = git.run(cwd or Path.cwd(), "rev-parse", "--show-toplevel")
-    if not top.ok or not top.out.strip():
+    top = checkout_top(cwd or Path.cwd())
+    if not top:
         return False
-    entries = git.status(top.out.strip(), ".ddflow/events", untracked="all")
+    entries = git.status(top, ".ddflow/events", untracked="all")
     if entries is None:
         return False
     return any(e.path.endswith(".jsonl") for e in entries)

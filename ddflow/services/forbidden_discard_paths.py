@@ -31,7 +31,7 @@ _TOP = ":(top)"
 #: git's global options that move it to another repository or work tree than `-C` names.
 _REPO_OPTIONS = ("--git-d", "--work-t")  # read by prefix: any spelling fails closed
 #: The shell builtins that move it to another directory.
-_MOVES = frozenset({"cd", "pushd"})
+MOVES = frozenset({"cd", "pushd"})
 _REPO_ENV = ("GIT_DIR=", "GIT_WORK_TREE=")
 #: A wrapper's own change of directory (`env -C dir`, `env --chdir=dir`, `sudo -D dir`).
 _WRAPPER_CHDIR = ("-C", "-D", "--chdir")
@@ -52,7 +52,7 @@ def opaque(word: str) -> bool:
 def moves_unreadably(head: list[str]) -> bool:
     """Whether the command `head` is a `cd`/`pushd` to a directory the line does not name:
     no target (home), `-` (the previous one), or a word the shell expands (`cd "$D/.."`)."""
-    if not head or head[0] not in _MOVES:
+    if not head or head[0] not in MOVES:
         return False
     targets = [w for w in head[1:] if w == "-" or not w.startswith(("-", "+"))]
     return not targets or any(w == "-" or opaque(w) for w in targets)
@@ -94,7 +94,7 @@ def _names_a_log(parts: list[str]) -> bool:
     return parts[-1:] == [_LOG[0]] or _LOG in itertools.pairwise(parts)
 
 
-def _top(place: str) -> str:
+def checkout_top(place: str | Path) -> str:
     """The top of the checkout holding `place`, or '' when git cannot say (no such directory,
     not a checkout)."""
     if not Path(place).is_dir():
@@ -142,10 +142,10 @@ def reach_events(
     dirs = run_dirs(lead, head, places or (str(cwd),))
     if dirs is None:
         return True
-    guarded = _top(str(cwd))
+    guarded = checkout_top(cwd)
     for d in dict.fromkeys(dirs):
         here = str(Path(d).resolve())
-        top = _top(here)
+        top = checkout_top(here)
         logs = [_parts(posixpath.join(str(Path(t).resolve()), *_LOG)) for t in (top, guarded) if t]
         if any(_reaches_from(s, here, top, logs) for s in specs):
             return True
