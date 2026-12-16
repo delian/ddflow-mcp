@@ -135,7 +135,7 @@ max_rounds = 4
 degraded_cooldown_s = 60
 [approvals]
 standing_window_s = 86400
-policy = ["complete_unavailable", "claim_unavailable", "skip_after_unavailable", "accept_baseline_red"]
+policy = ["complete_unavailable", "claim_unavailable", "skip_after_unavailable", "accept_baseline_red", "skip_exhausted_rounds_triaged"]
 auto_approve_after_retries = 2
 [lanes]
 release_mode = "auto"
