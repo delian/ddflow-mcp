@@ -9,9 +9,9 @@ the `[intake]` knobs, build. A read: no event is appended, no item or lease is m
 
 from __future__ import annotations
 
-import time
 from pathlib import Path
 
+from ..adapters.clock import DEFAULT as CLOCK
 from ..config import csv_list
 from ..config_sections.intake import PACK_SECTIONS
 from ..core import outcome as O
@@ -22,7 +22,7 @@ KIND = "plan.request"
 DEPTHS = (PK.QUICK, PK.STANDARD)
 
 
-def plan_request(
+def plan_request_pack(
     repo: Path,
     text: str,
     *,
@@ -71,7 +71,7 @@ def plan_request(
         cfg,
         st,
         text,
-        now=time.time(),
+        now=CLOCK.wall(),
         depth=depth,
         only=only or None,
         phase=phase,

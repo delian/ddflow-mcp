@@ -125,7 +125,7 @@ COMMANDS: tuple[Command, ...] = (
             "(PRQ-mcp), an action of a listed family, so that this read adds no tool, no "
             "parameter and no session-start bytes."
         ),
-        call=lambda repo, a, agent: _api().plan_request(
+        call=lambda repo, a, agent: _api().plan_request_pack(
             repo,
             a["text"],
             depth=a.get("depth") or "",

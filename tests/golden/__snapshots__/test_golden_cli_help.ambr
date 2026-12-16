@@ -2753,12 +2753,38 @@
   
   '''
 # ---
-# name: test_help[ddflow plan]
+# name: test_help[ddflow plan request]
   '''
-  usage: ddflow plan [-h] {check,apply,confirm,lint} ...
+  usage: ddflow plan request [-h] [--depth {quick,standard}] [--phase PHASE] [--tag TAG] [--section SECTION] [--max-chars MAX_CHARS] [--rows ROWS] [--floor FLOOR] text
   
   positional arguments:
-    {check,apply,confirm,lint}
+    text                  The request, in the operator's words.
+  
+  options:
+    -h, --help            show this help message and exit
+    --depth {quick,standard}
+                          quick: overlap, guidance and placement; standard: every section (default:
+                          [intake].depth).
+    --phase PHASE         Only overlap under this phase id.
+    --tag TAG             Only overlap carrying this tag, e.g. wave:3.
+    --section SECTION     Only this section (repeatable, or comma-separated); default:
+                          [intake].sections.
+    --max-chars MAX_CHARS
+                          Character budget of the pack (default: [intake].max_chars).
+    --rows ROWS           Most rows a section shows (default: [intake].section_rows).
+    --floor FLOOR         Text score at or above which a record overlaps (default:
+                          [intake].relevance_floor).
+  
+  '''
+# ---
+# name: test_help[ddflow plan]
+  '''
+  usage: ddflow plan [-h] {request,check,apply,confirm,lint} ...
+  
+  positional arguments:
+    {request,check,apply,confirm,lint}
+      request             for a request that has no item yet: what exists, what is planned, what
+                          governs and where new work would sit, in one read
       check               check a proposed plan before filing it (globs, cycles, collisions)
       apply               file a checked plan as PROPOSED tasks, in one step (dry run unless
                           --apply)
@@ -5329,6 +5355,7 @@
     'ddflow plan check',
     'ddflow plan confirm',
     'ddflow plan lint',
+    'ddflow plan request',
     'ddflow pr',
     'ddflow pr checks',
     'ddflow pr status',

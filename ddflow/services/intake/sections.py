@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
-from datetime import datetime
 
 from ...config_sections.intake import PACK_SECTIONS
+from ...core import clock as CL
 from ...core import textsim
 from .. import waves as WV
 from ..guidance import retrieve as RT
@@ -28,7 +28,6 @@ AGENT_PART = (
     ("estimates", "the size of each task"),
     ("decisions", "the judgement on each overlap, and the questions for the operator"),
 )
-_DAY_S = 86400.0
 
 
 def relation(ctx: Ctx, it, score: float) -> str:
@@ -159,13 +158,8 @@ def _recent(ctx: Ctx, bug) -> bool:
     if bug.open:
         return True
     days = ctx.cfg.intake.recent_days
-    if not days or not bug.fixed_at:
-        return False
-    try:
-        fixed = datetime.fromisoformat(bug.fixed_at.replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return False
-    return ctx.now - fixed <= days * _DAY_S
+    fixed = CL.epoch(bug.fixed_at) if days and bug.fixed_at else 0.0
+    return bool(fixed) and ctx.now - fixed <= CL.parse_duration(f"{days}d")
 
 
 def bugs(ctx: Ctx) -> Section:

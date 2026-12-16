@@ -104,9 +104,9 @@ def project(repo):
 
 
 def _pack(repo, text=REQUEST, **kw):
-    from ddflow.api.plan_request import plan_request
+    from ddflow.api.plan_request import plan_request_pack
 
-    return plan_request(repo, text, **kw)
+    return plan_request_pack(repo, text, **kw)
 
 
 def _section(out, name):

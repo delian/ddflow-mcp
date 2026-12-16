@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1196 knobs across 107 sections, every one documented in place and listed, with its default
+1209 knobs across 107 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -174,8 +174,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=81fa363861f7 -->
-<details><summary>All 1196 knobs across 107 sections</summary>
+<!-- ddflow:begin README/knobs sha=5dcac7f3f951 -->
+<details><summary>All 1209 knobs across 107 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -580,6 +580,19 @@ README, so that a new knob never pushes the front door past its line limit.
 | `inflight.stale_s` | `86400` |  |
 | `intake.freeze` | `"warn"` | `warn` \| `enforce` \| `off` |
 | `intake.freeze_at` | `1500` |  |
+| `intake.request_pack` | `"on"` | `on` \| `off` |
+| `intake.depth` | `"auto"` | `auto` \| `quick` \| `standard` |
+| `intake.sections` | (long: see `ddflow config --explain`) |  |
+| `intake.max_chars` | `6000` |  |
+| `intake.section_rows` | `5` |  |
+| `intake.line_chars` | `72` |  |
+| `intake.why_words` | `2` |  |
+| `intake.prefix_chars` | `3` |  |
+| `intake.relevance_floor` | `0.2` |  |
+| `intake.neighbours` | `24` |  |
+| `intake.lint_items` | `2000` |  |
+| `intake.recent_days` | `30` |  |
+| `intake.deep_at_tasks` | `8` |  |
 | `lane_io.enabled` | `true` |  |
 | `lane_io.max_bytes` | `4194304` |  |
 | `lane_io.max_segments` | `4` |  |

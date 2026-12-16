@@ -21,6 +21,18 @@ from .context import EMPTY, UNAVAILABLE, Ctx, Section, Unavailable
 QUICK, STANDARD = "quick", "standard"
 #: Sections whose lines are a fixed list, not ranked rows: they print no counts.
 _LISTS = ("agent_part",)
+#: What a section may fail with and still leave the pack standing: bad data in a record
+#: (a value, a key, a type), an unreadable file, a fault its own code raised. Anything
+#: else (a KeyboardInterrupt, a MemoryError) is not a section's to swallow.
+FAULTS = (
+    ArithmeticError,
+    AttributeError,
+    LookupError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+)
 
 
 def depth_of(cfg, asked: str = "") -> str:
@@ -38,11 +50,13 @@ def wanted(cfg, depth: str, only: list[str] | None = None) -> list[str]:
 
 
 def _run(name: str, ctx: Ctx) -> Section:
+    """One section, or `unavailable` with why: a section's fault must not cost the others,
+    and it must never read as an empty section."""
     try:
         return S.BUILDERS[name](ctx)
     except Unavailable as exc:
         return Section(name, UNAVAILABLE, str(exc))
-    except Exception as exc:
+    except FAULTS as exc:
         return Section(name, UNAVAILABLE, f"{type(exc).__name__}: {exc}")
 
 
