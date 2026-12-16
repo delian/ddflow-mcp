@@ -20,8 +20,8 @@ from ..infra.log import EventLog
 from . import attention_asks as AT
 from . import harnessreg
 from .approvals import question as Q
-from .logview import log_view, view_state
 from .ask.engine import digest_of
+from .logview import log_view, view_state
 
 
 def question_tools(harness: str) -> frozenset[str]:
