@@ -1,0 +1,3 @@
+# Where the members of one lane-extension family differ (OC-kilo-diff-check). Data, not prose:
+# ddflow/services/harness_family.py derives the descriptor differences and refuses one that is
+# not listed here, a listed one that is gone, and one listed with another value.
