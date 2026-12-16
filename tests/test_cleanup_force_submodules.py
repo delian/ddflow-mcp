@@ -135,3 +135,40 @@ def test_a_repository_of_its_own_in_an_untracked_folder_is_saved_with_its_histor
     kept = _saved(out) / "files" / "vendor"
     assert (kept / "v.txt").read_text() == "v\n"
     assert _g(kept, "rev-parse", "HEAD") == head, "the commits of the inner repository came too"
+
+
+def _side_commit(sm: Path, name="side.txt") -> None:
+    """A commit on a branch of the submodule that is not checked out: its HEAD, and so the
+    tree's own status, stay where they were."""
+    _g(sm, "config", "user.email", "t@example.com")
+    _g(sm, "config", "user.name", "T")
+    start = _g(sm, "rev-parse", "HEAD")
+    _g(sm, "checkout", "-q", "-B", "side")
+    (sm / name).write_text("only on side\n")
+    _g(sm, "add", "-A")
+    _g(sm, "commit", "-qm", f"side work {name}")
+    _g(sm, "checkout", "-q", "--detach", start)
+
+
+def test_an_open_items_submodule_side_branch_needs_the_approval(proj, tmp_path):
+    tree = _tree_with_submodule(proj, tmp_path)
+    _side_commit(tree / "sm")
+    assert _g(tree, "status", "--porcelain") == "", "fixture: the tree's own status shows nothing"
+    _finish(proj, how="open")
+    row = _row(_dry(proj, tree))
+    assert row["verdict"] == "approval", row
+    assert any("no remote of it has" in line for line in row["lost"])
+    assert _forced(proj).exit == REFUSED and tree.exists()
+
+
+def test_a_submodule_ref_that_moves_after_the_approval_needs_a_new_one(proj, tmp_path):
+    from test_cleanup_force import _approve, _ask_id
+
+    tree = _tree_with_submodule(proj, tmp_path)
+    _side_commit(tree / "sm")
+    _finish(proj, how="open")
+    ask = _ask_id(_forced(proj, approval="request").reason)
+    _approve(proj, ask)
+    _side_commit(tree / "sm", "more.txt")
+    out = _forced(proj, approval=ask)
+    assert out.exit == REFUSED and tree.exists(), out.reason

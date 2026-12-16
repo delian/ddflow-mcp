@@ -25,7 +25,7 @@ from ...core import clock as CK
 from ...core.flow import safe_name
 from ...infra import fsio
 from ...infra import worktree as W
-from .loss import Loss, work_files
+from .loss import LOCAL_ONLY, Loss, work_files
 
 #: Where the saved folders live, relative to the repository root.
 SALVAGE_DIR = ".ddflow/local/salvage"
@@ -101,7 +101,7 @@ def _save_submodule(tree: Path, sub: str, dest: Path) -> list[str]:
     tracked = any(not e.untracked and not e.ignored for e in work.entries)
     parts = _save_work(at, dest, names, tracked, set())
     # every commit this copy alone holds: on any branch, tag or the stash, not only on HEAD
-    local = ["HEAD", "--all", "--not", "--remotes"]
+    local = list(LOCAL_ONLY)
     ahead = W.git(at, "rev-list", "--count", *local)
     if not ahead.ok or not ahead.out.strip().isdigit():
         raise SalvageError(

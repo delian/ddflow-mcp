@@ -62,6 +62,9 @@ class Loss:
     unmerged: int = 0
     in_progress: str = ""
     submodules: list[str] = field(default_factory=list)
+    #: Per submodule holding commits no remote of it has (on any branch, tag or its stash),
+    #: one sentence. Such commits are work although the tree's own status shows none.
+    submodule_work: list[str] = field(default_factory=list)
     #: None: not locked. A string: the lock's reason ("" when it gave none).
     locked: str | None = None
     nested: list[str] = field(default_factory=list)
@@ -86,7 +89,13 @@ class Loss:
         """Anything that exists nowhere else: unknown counts as work. Ignored files are saved
         with the rest but do not count: every tree holds some (a `.env`, a tool's state), and
         `--apply` has always removed a tree that holds nothing else."""
-        return bool(not self.readable or self.uncommitted or self.untracked or self.unmerged != 0)
+        return bool(
+            not self.readable
+            or self.uncommitted
+            or self.untracked
+            or self.unmerged != 0
+            or self.submodule_work
+        )
 
     @property
     def needs_force(self) -> bool:
@@ -160,6 +169,7 @@ class Loss:
             out.append(f"an unfinished {self.in_progress}")
         if self.submodules:
             out.append(f"{len(self.submodules)} initialised submodule(s): {_some(self.submodules)}")
+        out.extend(self.submodule_work)
         if self.locked is not None:
             out.append(f"it is locked ({self.locked or 'no reason given'}): the lock is taken off")
         if self.detached and self.readable:
@@ -229,6 +239,10 @@ def _inside(path: Path, where: str) -> bool:
     return here == path or path in here.parents
 
 
+#: The commits a repository holds that none of its remotes has, as `git rev-list` arguments.
+LOCAL_ONLY = ("HEAD", "--all", "--not", "--remotes")
+
+
 def work_files(tree: Path, *, whole: bool = False) -> list[Path]:
     """Every file of ``tree`` beyond caches and git's own link, for a tree git cannot read.
     A repository of its own below the tree is content: its `.git` directory comes too, since
@@ -261,9 +275,25 @@ def fingerprint(tree: Path, names: list[str] | None = None) -> list[str]:
     return out
 
 
+def _submodule_commits(tree: Path, sub: str) -> str:
+    """The sentence for commits only this copy of the submodule holds ("" when none). A count
+    git could not give is work that could not be ruled out, never zero."""
+    n = W.git(tree / sub, "rev-list", "--count", *LOCAL_ONLY)
+    count = n.out.strip()
+    if not n.ok or not count.isdigit():
+        return f"submodule {sub}: commits that could not be counted"
+    return f"submodule {sub}: {count} commit(s) no remote of it has" if int(count) else ""
+
+
 def _submodule_state(tree: Path, sub: str) -> list[str]:
-    """One submodule as the digest sees it: its head, its status lines and its files."""
+    """One submodule as the digest sees it: its head, every ref, its status lines and its
+    files."""
     at = tree / sub
+    refs = W.git(at, "for-each-ref", "--format=%(refname) %(objectname)").out.splitlines()
+    return [*_submodule_work_state(at, sub), *(f"{sub} ref {r}" for r in sorted(refs))]
+
+
+def _submodule_work_state(at: Path, sub: str) -> list[str]:
     work = W.tree_work(at)
     head = W.git(at, "rev-parse", "--verify", "HEAD").out.strip()
     if not work.readable:
@@ -388,6 +418,9 @@ def _measure(loss: Loss, tree: Path, own: tuple[str, ...] = ()) -> None:
     loss.content = fingerprint(tree, [e.path for e in kept if e.path.rstrip("/") not in inside])
     for sub in loss.submodules:
         loss.content += _submodule_state(tree, sub)
+        held = _submodule_commits(tree, sub)
+        if held:
+            loss.submodule_work.append(held)
 
 
 def _place(loss: Loss, root: Path, here: Path, ours: Path | None) -> None:
