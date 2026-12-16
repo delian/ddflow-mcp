@@ -141,19 +141,31 @@ def _moved(repo: Path, globs: Sequence[str], since: str, base: str) -> tuple[tup
     return tuple((old, new or "deleted") for old, new in sorted((got or {}).items()))
 
 
+def _fold_order(ev: Any) -> tuple[int, str]:
+    """Where the fold applies the event among those of one instant (`Event.sort_key`)."""
+    return getattr(ev, "lamport", 0), str(getattr(ev, "agent", ""))
+
+
 def _review_stamp(events: Iterable[Any], item: str, how: str, at: str) -> dict[str, str]:
     """The `written_at` stamp of the very write `reviewed_at` chose as the last review: the
     filing (the `.added` event of time ``at``) or the description rewrite of time ``at``. Read
     from that event and not from the folded item, whose stamp a later write that is no review
     (the same definition filed again by another clone) may have replaced. ``{}`` when that
-    event carries none or is not among ``events``."""
-    found: dict[str, str] = {}
-    for ev in events:
-        if getattr(ev, "subject", None) != item or getattr(ev, "ts", "") != at:
-            continue
-        if str(ev.kind).endswith(".added") if how == "filed" else _describes(ev):
-            found = written_at_of(getattr(ev, "data", None) or {})
-    return found
+    event carries none or is not among ``events``.
+
+    Several such events may share the instant (merged logs, a coarse clock). The fold keeps the
+    FIRST filing of one definition and the LAST rewrite, and so does this."""
+    same = [
+        ev
+        for ev in events
+        if getattr(ev, "subject", None) == item
+        and getattr(ev, "ts", "") == at
+        and (str(ev.kind).endswith(".added") if how == "filed" else _describes(ev))
+    ]
+    if not same:
+        return {}
+    chosen = min(same, key=_fold_order) if how == "filed" else max(same, key=_fold_order)
+    return written_at_of(getattr(chosen, "data", None) or {})
 
 
 def _recorded(it: Any, how: str, base: str, stamp: dict[str, str]) -> tuple[str, str]:
