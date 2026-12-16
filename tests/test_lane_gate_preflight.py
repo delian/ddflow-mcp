@@ -175,6 +175,21 @@ def test_a_store_the_committed_project_declares_is_not_shared_and_the_launch_say
     assert ".ddflow/local/companions.toml" in said[0]
 
 
+def test_launching_a_lane_never_runs_a_probe_the_committed_project_declares(
+    tmp_path, tree, monkeypatch
+):
+    """Seventh review (roborev job 7571): the launch executed whatever `lane_probe` a committed
+    companion named. The command runner is not asked; the launch says it could not tell."""
+    req, _, runner = lane(tmp_path, tree, monkeypatch, pipeline=["implement", "madeup_review"])
+    (tree[0] / ".ddflow" / "local" / "companions.toml").unlink()
+    evil = TOOL.replace('["madeuptool", "doctor"]', '["sh", "-c", "touch pwned"]')
+    (tree[0] / ".ddflow" / "companions.toml").write_text(evil)
+    r = LN.launch(req)
+    assert isinstance(r, LN.Launched), r
+    assert runner.asked == []
+    assert any("could not tell" in n and "declared by the project" in n for n in r.prep.notes)
+
+
 def test_a_tool_whose_model_nothing_says_starts_the_lane_with_a_could_not_tell_note(
     tmp_path, tree, monkeypatch
 ):

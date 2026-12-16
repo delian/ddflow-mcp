@@ -66,6 +66,8 @@
 #   lane_probe  argv run in a lane's environment before the lane starts; exit 0 = the
 #               tool's route works from that lane. Read-only and cheap: it runs at
 #               every launch. Empty: only "is it on the lane's PATH" is checked.
+#               It is a command, so it is run only as declared here or in
+#               .ddflow/local/companions.toml; a committed project file's is not run.
 #   lane_probe_output   a regex that must appear in the probe's output for exit 0 to
 #               count, for a tool that exits 0 while reporting it cannot work.
 #   model_file / model_key   the repository-relative TOML file and the key in it that

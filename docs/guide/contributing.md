@@ -686,7 +686,9 @@ is left alone, so the field cannot hand a key or token to a lane. A store is you
 so these two fields are honoured from the shipped registry and from
 `.ddflow/local/companions.toml` only: declare your tool's store there. A committed
 `.ddflow/companions.toml` that names one is not followed, and the launch note says so. The
-other fields feed the check below.
+same holds for `lane_probe`: it is a command, so the launch runs it only as the shipped
+registry or `.ddflow/local/companions.toml` declares it; a committed one is looked for on the
+PATH and reported as could not tell. The other fields feed the check below.
 
 ### Gate routes: checked before a lane starts
 

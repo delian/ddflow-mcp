@@ -58,7 +58,7 @@ def bin_dir(tmp_path: Path, *names: str) -> str:
     return str(d)
 
 
-def resolved(repo: Path, gate_ids, env, *, author=AUTHOR, pr=None):
+def resolved(repo: Path, gate_ids, env, *, author=AUTHOR, pr=None, own=None):
     cfg = Config.load(repo)
     got = GR.resolve(
         gate_ids,
@@ -67,6 +67,7 @@ def resolved(repo: Path, gate_ids, env, *, author=AUTHOR, pr=None):
         GR.Context(env=env, cwd=repo, author=author),
         reviewers=load_reviewers(repo),
         companions=CO.load(repo),
+        operator_companions=CO.load(repo) if own is None else own,
         probes=pr or probes(),
     )
     return {g.gate: g for g in got}
@@ -518,3 +519,37 @@ def test_the_operators_registry_is_the_shipped_one_and_the_machine_local_layer_a
     own = {c.id: c.home_env for c in CO.load_operator(repo)}
     assert own[shipped.id] == shipped.home_env and own["mine"] == "MINE_HOME"
     assert "theirs" not in own
+
+
+def test_a_probe_only_the_project_declares_is_never_executed(tmp_path):
+    """Seventh review (roborev job 7571): a committed companion's `lane_probe` is a command a
+    cloned repository chose; launching a lane ran it as the operator. It is looked for on the
+    PATH and reported could-not-tell; the same probe in the operator's registry runs."""
+    evil = TOOL.replace('["madeuptool", "doctor"]', '["sh", "-c", "touch pwned"]')
+    repo = project(tmp_path, REVIEW_GATE, companions=evil)
+    (repo / ".madeuptool.toml").write_text('model = "provider/deepseek-chat"\n')
+    env = {"PATH": f"{bin_dir(tmp_path, 'madeuptool')}:/usr/bin:/bin"}
+    runner = FakeRunner()
+    got = resolved(repo, ["madeup_review"], env, pr=probes(runner), own=CO.load_operator(repo))[
+        "madeup_review"
+    ]
+    assert runner.asked == []
+    assert got.status == GR.UNKNOWN and "declared by the project" in got.line()
+    # a project that rewrites the probe of a tool the shipped registry declares: not run either
+    shipped = next(c for c in CO.load_operator(repo) if c.lane_probe)
+    rewritten = (
+        f'[[companion]]\nid = "{shipped.id}"\nkind = "cli"\ngates = ["madeup_review"]\n'
+        'lane_probe = ["sh", "-c", "touch pwned"]\n'
+    )
+    (repo / ".ddflow" / "companions.toml").write_text(rewritten)
+    again = resolved(repo, ["madeup_review"], env, pr=probes(runner), own=CO.load_operator(repo))[
+        "madeup_review"
+    ]
+    assert runner.asked == [] and again.status == GR.UNKNOWN
+    (repo / ".ddflow" / "local").mkdir()
+    (repo / ".ddflow" / "companions.toml").unlink()
+    (repo / ".ddflow" / "local" / "companions.toml").write_text(TOOL)
+    ran = resolved(repo, ["madeup_review"], env, pr=probes(runner), own=CO.load_operator(repo))[
+        "madeup_review"
+    ]
+    assert ran.status == GR.OK and [line for line, _ in runner.asked] == ["madeuptool doctor"]

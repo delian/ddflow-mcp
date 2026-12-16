@@ -109,6 +109,7 @@ def check(
             ),
             reviewers=load_reviewers(repo),
             companions=CO.load(repo),
+            operator_companions=CO.load_operator(repo),
             probes=probes,
         )
     except (OSError, ValueError) as e:  # a gate, reviewer or companion file that cannot be read

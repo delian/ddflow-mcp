@@ -259,9 +259,18 @@ def _probe(c: Any, ctx: Context, probes: Probes) -> tuple[str, str]:
     return OK, ""
 
 
-def _companion_route(c: Any, independent: bool, cfg: Config, ctx: Context, probes: Probes) -> Route:
-    """One companion that lists the gate. A command-line tool is probed in the context; an MCP
-    server is an AID to the agent, and a launched lane's private config registers ddflow's alone."""
+def _probe_key(c: Any) -> tuple[str, tuple[str, ...], str]:
+    """What makes a probe the same probe: the tool, the line run and the output asked of it."""
+    return str(c.id), tuple(c.lane_probe), str(c.lane_probe_output)
+
+
+def _companion_route(
+    c: Any, independent: bool, cfg: Config, ctx: Context, probes: Probes, may_run: bool
+) -> Route:
+    """One companion that lists the gate. A command-line tool is looked for on the context's
+    PATH and, when its probe is one the operator's own registry declares (``may_run``), probed
+    there; a probe only the project declares is never executed. An MCP server is an AID to the
+    agent, and a launched lane's private config registers ddflow's alone."""
 
     def route(status: str, why: str = "", aid: bool = False) -> Route:
         return Route(COMPANION, c.id, status, why, aid)
@@ -275,6 +284,12 @@ def _companion_route(c: Any, independent: bool, cfg: Config, ctx: Context, probe
     if status == UNAVAILABLE and c.install:
         why += f" (install: {c.install})"
     if status == OK and c.lane_probe:
+        if not may_run:
+            return route(
+                UNKNOWN,
+                "its lane_probe is declared by the project and is not run before a lane starts; "
+                "declare the companion in .ddflow/local/companions.toml to have it probed",
+            )
         status, why = _probe(c, ctx, probes)
     if status != OK:
         return route(status, why)
@@ -316,12 +331,19 @@ def resolve(
     *,
     reviewers: Iterable[Any] = (),
     companions: Iterable[Any] = (),
+    operator_companions: Iterable[Any] = (),
     probes: Probes | None = None,
 ) -> list[GateRoutes]:
     """Every gate of ``gate_ids`` with its routes, checked in ``ctx``. A gate with no definition
-    is reported unknown (its id is configured and nothing defines it), never skipped."""
+    is reported unknown (its id is configured and nothing defines it), never skipped.
+
+    ``companions`` is every declared tool; ``operator_companions`` the ones the shipped registry
+    and the machine-local layer declare. A tool's probe is executed only when it is one of
+    theirs, line for line; any other is could-not-tell."""
     probes = probes or Probes()
     reviewers, companions = list(reviewers), list(companions)
+    # the probes that may be EXECUTED: the registry is project-writable, a probe is a command
+    own = {_probe_key(c) for c in operator_companions}
     out: list[GateRoutes] = []
     for gate in dict.fromkeys(gate_ids):
         gdef = gates.get(gate)
@@ -337,7 +359,7 @@ def resolve(
                 if r.enabled and gate in r.gates
             ]
             routes += [
-                _companion_route(c, independent, cfg, ctx, probes)
+                _companion_route(c, independent, cfg, ctx, probes, _probe_key(c) in own)
                 for c in companions
                 if gate in c.gates
             ]
