@@ -83,3 +83,23 @@ def test_a_changed_shebang_is_code(repo):
     old = "#!/bin/sh\nfalse\necho ok\n"
     new = old.replace("/bin/sh", "/bin/sh -e")
     assert _project_kind(repo, "sh;.sh;#", "check.sh", old, new) == ""
+
+
+def test_a_cpp_computed_root_directory_walk_reads_a_changed_code_file(repo):
+    """B-inert-cpp-source-walk: a source scan must survive a comment-only edit's selection."""
+    _commit(repo, "src/lib.cpp", "// comment\nint answer() { return 42; }\n")
+    _commit(
+        repo,
+        "tests/source_test.cpp",
+        "#include <filesystem>\n"
+        "void source_files_compile() {\n"
+        "    const auto root = std::filesystem::current_path();\n"
+        "    for (const auto &entry : std::filesystem::directory_iterator(root)) {\n"
+        "        (void)entry;\n"
+        "    }\n"
+        "}\n",
+    )
+
+    picked, cut = DO.tests_reading(_cfg(repo), repo, ["src/lib.cpp"])
+
+    assert "tests/source_test.cpp" in picked, (picked, cut)

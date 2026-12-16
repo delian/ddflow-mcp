@@ -395,7 +395,9 @@ def tests_reading(
     return picked, {t: w for t, w in cut.items() if t not in picked}
 
 
-_LISTS = re.compile(r"glob|walk|listdir|iterdir|scandir|read_?dir", re.I)  #: a directory listing
+_LISTS = re.compile(
+    r"glob|walk|listdir|iterdir|directory_iterator|scandir|read_?dir", re.I
+)  #: a directory listing
 _WALKS = re.compile(rf"{_LISTS.pattern}|find\(|\bls\b", re.I)
 #: A walk that starts at the root itself; a bare "." elsewhere (`git add .`) reads nothing.
 _ROOT_WALK = re.compile(
@@ -404,8 +406,9 @@ _ROOT_WALK = re.compile(
 
 
 #: A root a non-Python test computes: what it lists from there cannot be read off its source.
+# B-inert-cpp-source-walk: current_path is the C++ spelling of this computed root.
 _COMPUTED_ROOT = re.compile(
-    r"Getwd|__dirname|process\.cwd|current_dir|CARGO_MANIFEST_DIR|import\.meta"
+    r"Getwd|__dirname|process\.cwd|current_dir|current_path|CARGO_MANIFEST_DIR|import\.meta"
 )
 
 
