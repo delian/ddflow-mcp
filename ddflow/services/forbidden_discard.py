@@ -25,7 +25,8 @@ _EVENT_DISCARD_INSTEAD = (
     "commit the event log first: ddflow commits `.ddflow/events` at merge, complete, release "
     "and stop (`[log].commit_events`), so finish at one of those doors, or WIP-commit the "
     "shards yourself, before discarding tracked changes they may hold; or name the paths: a "
-    "`git checkout`/`git restore` whose every pathspec lies outside `.ddflow/events` passes"
+    "`git checkout`/`git restore` whose every pathspec lies outside `.ddflow/events` passes, "
+    "written out (no variable or glob, in the path or in a `cd`/`-C` before it)"
 )
 
 
@@ -40,8 +41,9 @@ _PATH_JUDGED = frozenset({"checkout", "restore", "switch"})
 _REVISION = re.compile(r"[\w./-]*@\{[^{}*?\[\s]*\}[~^\d]*")
 #: `git restore`'s options whose next word is the tree to restore from.
 _RESTORE_SOURCE = frozenset({"-s", "--source"})
-#: Any unambiguous abbreviation of `--pathspec-from-file`, which git accepts.
-_SPECS_FROM_FILE = "--pathspec-fr"
+#: Any abbreviation of `--pathspec-from-file` git may accept (`--pathspec-file-nul` only goes
+#: with it).
+_SPECS_FROM_FILE = "--pathspec-f"
 
 
 #: `git checkout` flags whose value (the NEXT word) is a branch name, not a path. `-t`/`-l`

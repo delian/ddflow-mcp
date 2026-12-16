@@ -224,6 +224,13 @@ REFUSED = [
     "git restore --pathspec-from-file=- README.md",
     "git restore --pathspec-fr=specs.txt README.md",
     "git checkout --pathspec-from-file=specs.txt --pathspec-file-nul",
+    "git checkout --pathspec-f=specs.txt",
+    "git restore --pathspec-fro specs.txt README.md",
+    "git --work-t={root} checkout -- README.md",
+    'cd "$D/.." && git checkout -- README.md',
+    "cd - && git checkout -- events",
+    "cd && git restore README.md",
+    "pushd $D && git restore README.md",
     # a forced branch switch discards the tree whatever it names
     "git checkout -f",
     "git checkout -f main",
@@ -266,7 +273,13 @@ def test_a_discard_aimed_at_the_primary_from_a_worktree_is_refused(repo):
         r = _check(cmd, wt)
         assert r is not None and r.data_aware, cmd
     # where git runs is not on the line: it may be this repository's primary
-    for cmd in ('git -C "$D" checkout -- .', 'cd "$D" && git checkout -- .', "git -C $D restore x"):
+    for cmd in (
+        'git -C "$D" checkout -- .',
+        'cd "$D" && git checkout -- .',
+        "git -C $D restore x",
+        'cd "$D/.." && git checkout -- .ddflow/events/shard.jsonl',
+        f"git --work-tree={repo} checkout -- .ddflow/events/shard.jsonl",
+    ):
         r = _check(cmd, wt)
         assert r is not None and r.data_aware, cmd
     # the same line naming a path outside the log, or the worktree's own tree, passes

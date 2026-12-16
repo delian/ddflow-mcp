@@ -61,6 +61,7 @@ from .forbidden_discard import (  # noqa: F401  (the names this module's callers
     _uncommitted_events,
     is_primary,
 )
+from .forbidden_discard_paths import moves_unreadably
 from .forbidden_paths import ANYWHERE, merge_short_flags
 from .forbidden_paths import refusal as path_refusal
 from .forbidden_shell import (  # noqa: F401  (the names this module's callers and tests still read here)
@@ -488,12 +489,13 @@ def _data_refusal(
     lifted: set[str] | None = None,
     env: dict[str, str] | None = None,
     places: tuple[str, ...] = (),
+    adrift: bool = False,
 ) -> Refusal | None:
     """The data-aware refusals (not list entries): a data-losing git form, a kill of a gate
     run, a pytest that would run the whole suite (lifted by `DDFLOW_HOOKS_ALLOW=pytest`), an
     install from a worktree into the shared `.venv` (`DDFLOW_HOOKS_ALLOW=shared-venv`)."""
     return (
-        _discard_refusal(words, cwd, places, ANYWHERE in places)
+        _discard_refusal(words, cwd, places, adrift or ANYWHERE in places)
         or _gate_kill_refusal(words, cwd)
         or path_refusal(words, lifted or set(), places)
         or (None if "pytest" in (lifted or ()) else _pytest_refusal(words))
@@ -560,15 +562,18 @@ def check(
     cmds = _commands(command)
     places: tuple[str, ...] = (str(cwd or Path.cwd()),)
     nested = len(cmds) > len(_split(command))  # a derived command's place in the line is unknown
+    adrift = False  # a `cd "$D"` came before: where the shell stands is not on the line
     for words in cmds if nested else ():
         places = _moved(words, places)
+        adrift = adrift or moves_unreadably(_head(words))
     for words in cmds:
         places = places if nested else _moved(words, places)
+        adrift = adrift or moves_unreadably(_head(words))
         if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):
             continue
         if r := _listed_refusal(words, entries, lifted, lambda: is_primary_here(cmds, cwd)):
             return r
-        if r := _data_refusal(words, cwd or Path.cwd(), lifted, env, places):
+        if r := _data_refusal(words, cwd or Path.cwd(), lifted, env, places, adrift):
             return r
     return None
 

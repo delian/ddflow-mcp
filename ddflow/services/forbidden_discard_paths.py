@@ -29,7 +29,9 @@ _EXTGLOB_LEADERS = ("@", "!", "+")
 #: The pathspec magic that only anchors the path at the top of the checkout.
 _TOP = ":(top)"
 #: git's global options that move it to another repository or work tree than `-C` names.
-_REPO_OPTIONS = ("--git-dir", "--work-tree")
+_REPO_OPTIONS = ("--git-d", "--work-t")  # read by prefix: any spelling fails closed
+#: The shell builtins that move it to another directory.
+_MOVES = frozenset({"cd", "pushd"})
 _REPO_ENV = ("GIT_DIR=", "GIT_WORK_TREE=")
 #: A wrapper's own change of directory (`env -C dir`, `env --chdir=dir`, `sudo -D dir`).
 _WRAPPER_CHDIR = ("-C", "-D", "--chdir")
@@ -47,23 +49,21 @@ def opaque(word: str) -> bool:
     return word.endswith(_EXTGLOB_LEADERS)
 
 
-def _unreadable(place: str, start: str) -> bool:
-    """Whether `place`, a directory a `cd` on the line led to from `start`, was written with a
-    word the shell expands (`cd "$D"`, `cd ~/x`): the part of it that `start` does not explain."""
-    own = place[len(start) :] if place.startswith(start) else place
-    return any(opaque(part) for part in own.split("/") if part)
+def moves_unreadably(head: list[str]) -> bool:
+    """Whether the command `head` is a `cd`/`pushd` to a directory the line does not name:
+    no target (home), `-` (the previous one), or a word the shell expands (`cd "$D/.."`)."""
+    if not head or head[0] not in _MOVES:
+        return False
+    targets = [w for w in head[1:] if w == "-" or not w.startswith(("-", "+"))]
+    return not targets or any(w == "-" or opaque(w) for w in targets)
 
 
 def run_dirs(lead: list[str], head: list[str], places: Sequence[str]) -> list[str] | None:
     """The directories git may run in: each of `places` (where the shell may stand) followed
     through the command's `-C` chain. None when the line does not say: a `--git-dir` or
-    `--work-tree`, a `GIT_DIR=`/`GIT_WORK_TREE=` assignment, a `cd` to a directory
-    the shell expands, a wrapper that changes directory
-    or feeds it more words (`xargs`),
-    a `-C` whose value is missing, attached (`-Cdir`) or not a plain path. `lead` is the words
+    `--work-tree`, a `GIT_DIR=`/`GIT_WORK_TREE=` assignment, a wrapper that
+    changes directory or feeds it more words (`xargs`), a `-C` whose value is missing, attached (`-Cdir`) or not a plain path. `lead` is the words
     in front of the command word (assignments, wrappers), `head` the command from `git` on."""
-    if any(_unreadable(p, places[0]) for p in places[1:]):
-        return None  # a `cd "$D"`: where the shell stands is not on the line
     if any(w.startswith(_REPO_ENV) or w.startswith(_WRAPPER_CHDIR) for w in lead):
         return None
     if _STDIN_ARGS in lead:
