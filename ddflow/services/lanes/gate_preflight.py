@@ -19,6 +19,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from ...adapters import env as ENV
 from ...config import Config
 from .. import companions as CO
 from .. import gateroutes as GR
@@ -47,7 +48,7 @@ def gate_ids(state: Any, item: str, cfg: Config) -> list[str]:
 def share_stores(prep: Any, repo: Path, gates: list[str]) -> Any:
     """``prep`` with the store variables of the tools serving ``gates`` in its launch; a
     variable the launch already fixes stays as it is."""
-    stores = GR.tool_env(CO.load(repo), gates, operator_home=operator_home())
+    stores = GR.tool_env(CO.load(repo), gates, ENV.DEFAULT.snapshot(), operator_home())
     spec = prep.spec
     fresh = {k: v for k, v in stores.items() if k not in spec.fixed_env}
     if not fresh:
@@ -75,7 +76,9 @@ def check(
         gates,
         load_gates(repo, cfg),
         cfg,
-        GR.Context(env=preview_env(prep.spec), cwd=Path(worktree), author=author),
+        GR.Context(
+            env=preview_env(prep.spec, ENV.DEFAULT.snapshot()), cwd=Path(worktree), author=author
+        ),
         reviewers=load_reviewers(repo),
         companions=CO.load(repo),
         probes=probes,

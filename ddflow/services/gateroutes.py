@@ -22,7 +22,6 @@ each tool that serves one of its gates (the companion's ``home_env`` and ``home_
 
 from __future__ import annotations
 
-import os
 import re
 import shlex
 from collections.abc import Callable, Iterable, Mapping
@@ -311,13 +310,12 @@ def resolve(
 def tool_env(
     companions: Iterable[Any],
     gate_ids: Iterable[str],
-    environ: Mapping[str, str] | None = None,
+    environ: Mapping[str, str],
     operator_home: str = "",
 ) -> dict[str, str]:
     """The variables that point a lane at the operator's own store of each command-line tool
-    serving one of ``gate_ids``: the operator's own value of the companion's ``home_env`` when
+    serving one of ``gate_ids``: the launcher's own value (``environ``) of the companion's ``home_env`` when
     set, else ``home_dir`` under ``operator_home``. A tool that declares neither gets nothing."""
-    environ = os.environ if environ is None else environ
     wanted = set(gate_ids)
     out: dict[str, str] = {}
     for c in companions:

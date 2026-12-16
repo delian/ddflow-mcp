@@ -260,7 +260,7 @@ def _prepare(spec: LaunchSpec, private: list[Path]):
         return failed(f"cannot prepare the launch: {e}")
     if r.missing:
         return failed(f"key environment variable(s) not set: {', '.join(r.missing)}")
-    env = _given_env(spec, r.env, os.environ)
+    env = _given_env(spec, r.env, {n: os.environ[n] for n in spec.pass_env if n in os.environ})
     identity = _identity(spec.cwd, env)
     if isinstance(identity, Result):
         return identity
@@ -277,11 +277,11 @@ def _prepare(spec: LaunchSpec, private: list[Path]):
 
 
 def _given_env(
-    spec: LaunchSpec, rendered: Mapping[str, str], environ: Mapping[str, str]
+    spec: LaunchSpec, rendered: Mapping[str, str], inherited: Mapping[str, str]
 ) -> dict[str, str]:
-    """What a lane inherits (``pass_env``) and is given (its fixed variables, the key variables
-    ``rendered`` from their source names, its secrets), later ones winning."""
-    env = {n: environ[n] for n in spec.pass_env if n in environ}
+    """What a lane is given on top of what it ``inherited`` (``pass_env``): its fixed variables,
+    the key variables ``rendered`` from their source names and its secrets, later ones winning."""
+    env = dict(inherited)
     env.update(spec.fixed_env)
     env.update(rendered)
     env.update(spec.secret_env)
@@ -296,15 +296,15 @@ def _private_home(env: dict[str, str], spec: LaunchSpec, home: Path) -> None:
         env[spec.home_env] = str(home)
 
 
-def preview_env(spec: LaunchSpec, environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The environment a lane started from ``spec`` would hand its children, without starting
-    it and without writing a file: what a check made BEFORE the launch must judge (a tool's
-    route, a key variable). The same two steps as the start itself; left out are the git
-    identity and the host-state variables, which no gate route reads. It holds the lane's
-    secrets, so it is passed to a child process and never printed or stored."""
-    environ = os.environ if environ is None else environ
+def preview_env(spec: LaunchSpec, environ: Mapping[str, str]) -> dict[str, str]:
+    """The environment a lane started from ``spec`` by a launcher whose environment is
+    ``environ`` would hand its children, without starting it and without writing a file: what a
+    check made BEFORE the launch must judge (a tool's route, a key variable). The same two steps
+    as the start itself; left out are the git identity and the host-state variables, which no
+    gate route reads. It holds the lane's secrets, so it is passed to a child process and never
+    printed or stored."""
     keys = {child: environ[src] for child, src in spec.env.items() if src in environ}
-    env = _given_env(spec, keys, environ)
+    env = _given_env(spec, keys, {n: environ[n] for n in spec.pass_env if n in environ})
     if spec.home is not None:
         _private_home(env, spec, spec.home)
     return env
