@@ -11,7 +11,7 @@ import json
 import threading
 from typing import Any
 
-from ...adapters.http import HttpClient, HttpError, default_client
+from ...adapters.http import HttpClient, HttpConnectionError, HttpError, default_client
 from ...infra import proc as P
 from ...infra.container import rewrite_localhost
 from .model import WELL_KNOWN_ENDPOINTS
@@ -89,17 +89,20 @@ def _client() -> HttpClient:
 
 
 def served_models(base_url: str, timeout_s: float = 4.0) -> list[str] | None:
-    """Model ids served at ``base_url``: a list when the endpoint ANSWERED the question ([] when
-    nothing listens there, it refused the request or it lists none), ``None`` when that could
-    not be told: it did not answer in time, or what it sent is not a models document. A caller
-    that refuses on "nothing serves this" must not refuse on ``None``.
+    """Model ids served at ``base_url``: a list when that is KNOWN ([] when nothing listens
+    there, or it lists none), ``None`` when it could not be told: it did not answer in time, it
+    answered with a failing status (a server need not list its models to complete a chat), or
+    what it sent is not a models document. A caller that refuses on "nothing serves this" must
+    not refuse on ``None``.
     """
 
     url = rewrite_localhost(base_url).rstrip("/") + "/models"
     try:
         resp = _client().request("GET", url, timeout=timeout_s, on_connect=_attach_to_running)
-    except HttpError as e:
-        return None if isinstance(e, TimeoutError) or getattr(e, "timed_out", False) else []
+    except HttpConnectionError as e:
+        return None if e.timed_out else []  # nothing answered: late, or not at all
+    except HttpError:
+        return None  # something answered, and not with its models
     try:
         body = json.loads(resp.body.decode("utf-8", "replace"))
     except ValueError:

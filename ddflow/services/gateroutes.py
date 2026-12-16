@@ -223,7 +223,8 @@ def _reviewer_route(
         return route(UNAVAILABLE, f"no reviewer client of kind {rev.kind!r} is registered")
     elif not str(rev.model).strip() or not str(rev.base_url).strip():
         return route(UNAVAILABLE, "it names no base_url or no model")
-    if gap := _key_gap(rev, ctx):
+    # a command reviewer's run reads no key of ddflow's: its line and its own variables are all
+    if rev.kind != "command" and (gap := _key_gap(rev, ctx)):
         return route(UNAVAILABLE, gap)
     if independent:
         status, why = _independence(cfg, ctx, rev.model, rev.family)

@@ -60,6 +60,11 @@ def test_a_command_reviewer_is_checked_with_the_variables_its_review_runs_with(t
     got = resolved(repo, ["madeup_review"], lane_env)["madeup_review"]
     assert got.status == GR.OK, got.line()
     assert "k" not in got.line().split()
+    # sixteenth review (roborev job 7587): the command's run reads no key of ddflow's, so a
+    # key variable nobody set does not make an installed command reviewer unavailable
+    keyless = f'env = {{ PATH = "{own}" }}\n'
+    (repo / ".ddflow" / "local" / "reviewers.toml").write_text(rev + keyless)
+    assert resolved(repo, ["madeup_review"], lane_env)["madeup_review"].status == GR.OK
 
 
 def test_a_working_tool_whose_model_nothing_says_is_could_not_tell_on_a_reviewer_gate(tmp_path):

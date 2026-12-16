@@ -336,6 +336,8 @@ def test_served_models_tells_no_answer_in_time_and_a_malformed_body_from_nothing
     assert served(error=HTTP.HttpConnectionError("slow", timed_out=True)) is None
     assert served(body=b"[]") is None  # valid JSON that is not a models document
     assert served(body=b"not json") is None
+    # it answered, and lists no models: a server need not, to complete a chat (job 7587)
+    assert served(error=HTTP.HttpStatusError(404, {}, b"", "not found")) is None
     monkeypatch.setattr(RT, "_client", lambda: _Client(body=b"[]"))
     assert RT.probe_endpoint("http://reviewer.invalid/v1") == []  # the old callers still get a list
 
