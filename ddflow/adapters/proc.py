@@ -128,23 +128,46 @@ def process_stat(pid: int) -> tuple[str, int, str] | None:
         return None
 
 
-def home_and_cwd(pid: int) -> tuple[str, str]:
+#: How long the no-procfs working-directory probe may take.
+CWD_PROBE_TIMEOUT_S = 10.0
+
+
+def home_and_cwd(pid: int, *, procfs: Path = Path("/proc")) -> tuple[str, str]:
     """(``HOME`` in the environment ``pid`` was started with, its working directory), each ""
-    when it cannot be read (no /proc, another user's process, or the process is gone): where a
-    process lives, for a caller that must know whose it is before anything signals it."""
+    when it cannot be read (another user's process, or the process is gone): where a process
+    lives, for a caller that must know whose it is before anything signals it. Without a
+    procfs (macOS, some containers) the environment is not readable and the working directory
+    comes from `lsof`."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return "", ""
+    if pid <= 0:
+        return "", ""
+    if not procfs.is_dir():
+        return "", _cwd_by_lsof(pid)
     home = cwd = ""
     try:
-        for entry in Path(f"/proc/{int(pid)}/environ").read_bytes().split(b"\0"):
+        for entry in (procfs / str(pid) / "environ").read_bytes().split(b"\0"):
             if entry.startswith(b"HOME="):
                 home = os.fsdecode(entry[5:])
                 break
-    except (OSError, ValueError):
+    except OSError:
         pass
     try:
-        cwd = str(Path(f"/proc/{int(pid)}/cwd").readlink())
-    except (OSError, ValueError):
+        cwd = str((procfs / str(pid) / "cwd").readlink())
+    except OSError:
         pass
     return home, cwd
+
+
+def _cwd_by_lsof(pid: int) -> str:
+    """The working directory of ``pid`` from `lsof -a -d cwd -p <pid> -Fn` (its `n<path>` line);
+    "" when lsof is absent, fails or names none."""
+    got = capture(["lsof", "-a", "-d", "cwd", "-p", str(pid), "-Fn"], timeout=CWD_PROBE_TIMEOUT_S)
+    if not got.ran or got.returncode != 0:
+        return ""
+    return next((ln[1:] for ln in got.stdout.splitlines() if ln.startswith("n/")), "")
 
 
 def alive(pid: int) -> bool:

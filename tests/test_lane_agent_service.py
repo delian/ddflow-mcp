@@ -19,6 +19,7 @@ import dataclasses
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -305,7 +306,7 @@ def test_cleanup_runs_the_end_command_under_the_lane_home(tmp_path, monkeypatch,
     # the person's own state directory is not handed over: their service is never the one stopped
     assert (home / "stop-calls").read_text().splitlines() == ["-"]
     assert " ".join(_head(harness).lane_end_argv[1:]) in out
-    assert PR.not_ended(out) == ""
+    assert PR.not_ended(out) == ()
 
 
 def test_cleanup_runs_nothing_when_the_lane_registered_no_service(tmp_path, monkeypatch):
@@ -358,7 +359,7 @@ def test_a_registration_whose_process_is_gone_has_nothing_to_end(tmp_path, monke
     monkeypatch.setenv(OC.ENV_PATTERN.format(harness.upper()), str(exe))
     out = OC.end_lane(home)
     assert not (home / "stop-calls").exists()
-    assert PR.not_ended(out) == "" and "gone" in out
+    assert PR.not_ended(out) == () and "gone" in out
 
 
 def test_cleanup_does_not_run_the_end_command_on_a_version_without_it(
@@ -405,15 +406,65 @@ def test_the_supervisor_reports_what_cleanup_left_and_a_cleanup_it_could_not_run
     from ddflow.api import spawn_supervise as S
 
     class Ext:
-        def __init__(self, text):
-            self.text = text
+        def __init__(self, report):
+            self.report = report
 
         def cleanup(self, home):
-            return self.text
+            return self.report
 
-    left = f"{PR.NOT_ENDED}`x service stop` failed (exit 7): boom"
-    assert S.cleanup_report(Ext(f"{left}; removed 3 hook file(s)"), tmp_path) == left
-    assert S.cleanup_report(Ext("removed 3 hook file(s)"), tmp_path) == ""
+    # the diagnostic holds the separator of the prose: it is kept whole, not split on it
+    left = f"{OC.NOT_ENDED}`x service stop` failed (exit 7): dial failed; retry unavailable"
+    report = OC.CleanupReport((left, "removed 3 hook file(s)"), (left,))
+    assert S.cleanup_report(Ext(report), tmp_path) == left
+    assert S.cleanup_report(Ext(OC.CleanupReport(("removed 3 hook file(s)",))), tmp_path) == ""
+    assert S.cleanup_report(Ext("a plain line from another extension"), tmp_path) == ""
     assert S.cleanup_report(Ext(""), tmp_path) == ""
     missing = S.cleanup_report(OC.unavailable("no descriptor for harness 'x'"), tmp_path)
     assert "cleanup not run" in missing and "no descriptor" in missing
+
+
+def test_a_failure_line_holding_the_separator_is_kept_whole(tmp_path, monkeypatch, service):
+    harness = _declaring()
+    home, pid = service
+    _registered(home, harness, pid)
+    exe = tmp_path / "bin-bad" / harness
+    exe.parent.mkdir()
+    exe.write_text(
+        "#!/bin/sh\n[ \"$1\" = --version ] && { echo 'x v2.4.1'; exit 0; }\n"
+        "echo 'dial failed; retry unavailable' >&2; exit 7\n"
+    )
+    exe.chmod(0o755)
+    monkeypatch.setenv(OC.ENV_PATTERN.format(harness.upper()), str(exe))
+    (left,) = PR.not_ended(OC.cleanup(home))
+    assert left.endswith("dial failed; retry unavailable") and left.startswith(OC.NOT_ENDED)
+
+
+# ---- a host without a procfs (macOS) ----------------------------------------------------------
+
+needs_lsof = pytest.mark.skipif(shutil.which("lsof") is None, reason="lsof is not installed")
+
+
+@needs_lsof
+def test_without_a_procfs_the_working_directory_still_says_whose_a_process_is(tmp_path, service):
+    home, pid = service
+    assert OC.P.home_and_cwd(pid, procfs=tmp_path / "no-procfs") == ("", str(home.resolve()))
+    mine = OC.P.home_and_cwd(os.getpid(), procfs=tmp_path / "no-procfs")
+    assert mine == ("", os.getcwd())
+    assert OC.P.home_and_cwd(0, procfs=tmp_path / "no-procfs") == ("", "")
+
+
+@needs_lsof
+def test_without_a_procfs_the_lanes_service_is_ended_and_a_foreign_process_is_not(
+    tmp_path, monkeypatch, service
+):
+    harness = _declaring()
+    home, pid = service
+    real = OC.P.home_and_cwd
+    monkeypatch.setattr(OC.P, "home_and_cwd", lambda p: real(p, procfs=tmp_path / "no-procfs"))
+    exe = _stub(tmp_path, harness, "2.4.1")
+    monkeypatch.setenv(OC.ENV_PATTERN.format(harness.upper()), str(exe))
+    reg = _registered(home, harness, pid)
+    assert PR.not_ended(OC.end_lane(home)) == () and not reg.exists()
+    reg = _registered(home, harness, os.getpid())
+    assert PR.not_ended(OC.end_lane(home)) and reg.exists()
+    assert (home / "stop-calls").read_text().splitlines() == ["-"]  # one stop, the lane's

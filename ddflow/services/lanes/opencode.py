@@ -59,8 +59,22 @@ MESSAGE = "Do the task described in the attached file."
 BINARIES = ("opencode", "kilo")
 #: OpenCode removed --dir by this major version; --worktree creates a tree instead.
 OPENCODE_WITHOUT_DIR_MAJOR = 2
-#: How a cleanup report starts a part that says something of the lane was NOT ended.
+#: How a cleanup report's text starts a part that says something of the lane was NOT ended.
 NOT_ENDED = "not ended: "
+
+
+class CleanupReport(str):
+    """What a cleanup did, as the one line it always was, with the parts that say something of
+    the lane was NOT ended kept apart (``not_ended``): a caller reads those, never the prose."""
+
+    not_ended: tuple[str, ...] = ()
+
+    def __new__(cls, parts: tuple[str, ...] = (), not_ended: tuple[str, ...] = ()) -> CleanupReport:
+        self = super().__new__(cls, "; ".join(p for p in parts if p))
+        self.not_ended = tuple(not_ended)
+        return self
+
+
 #: Machine-local override per binary: ``DDFLOW_<NAME>_BIN`` names the executable (never committed).
 ENV_PATTERN = "DDFLOW_{}_BIN"
 #: Directories searched after PATH (kilo installs under the user's local bin).
@@ -330,14 +344,14 @@ def end_lane(
     *,
     find: Callable[[tuple[str, ...]], Binary | Result] | None = None,
     run: Callable[..., Any] = P.capture,
-) -> str:
+) -> CleanupReport:
     """Run each family member's own end-of-lane command (``[headless] lane_end_argv``) under
-    ``home``, where its ``lane_end_when`` shows there is something to end; "" when nothing was
-    due. The agent's own stop is used, never a signal from here, and only for a registered
+    ``home``, where its ``lane_end_when`` shows there is something to end; empty when nothing
+    was due. The agent's own stop is used, never a signal from here, and only for a registered
     process that is the lane's (``lane_end_pid_key``). Only ``HOME`` and ``PATH`` are handed
     over: a directory variable of the person's own session must not make their service the one
-    that is stopped. What could not be ended starts with ``NOT_ENDED``, never dropped."""
-    home, said = Path(home), []
+    that is stopped. What could not be ended is in the report's ``not_ended``, never dropped."""
+    home, said, left = Path(home), [], []
     for name in names:
         head = _headless(name)
         if head is None or not head.lane_end_argv:
@@ -345,23 +359,28 @@ def end_lane(
         reg = home / head.lane_end_when
         if head.lane_end_when and not reg.exists():
             continue  # this lane registered nothing: there is nothing of its own to end
-        said.append(_end_one(home, name, head, reg, find or select, run))
-    return "; ".join(said)
+        ended, text = _end_one(home, name, head, reg, find or select, run)
+        text = text[:300] if ended else f"{NOT_ENDED}{text}"[:300]
+        said.append(text)
+        if not ended:
+            left.append(text)
+    return CleanupReport(tuple(said), tuple(left))
 
 
-def _end_one(home: Path, name: str, head: Any, reg: Path, find: Any, run: Any) -> str:
+def _end_one(home: Path, name: str, head: Any, reg: Path, find: Any, run: Any) -> tuple[bool, str]:
+    """(nothing of the lane is left by this member, what happened)."""
     what = " ".join(head.lane_end_argv)
     if head.lane_end_pid_key:
         nothing, why = _not_the_lanes(home, reg, head.lane_end_pid_key)
         if why:
-            return why if nothing else f"{NOT_ENDED}`{what}` not run: {why}"
+            return nothing, why if nothing else f"`{what}` not run: {why}"
     b = find((name,))
     if isinstance(b, Result):
-        return f"{NOT_ENDED}`{what}` not run: {b.detail}"
+        return False, f"`{what}` not run: {b.detail}"
     argv = head.lane_end_for(b.version, b.read)
     if not argv:
-        return (
-            f"{NOT_ENDED}`{what}` not run: {b.describe()} is not a version that has it "
+        return False, (
+            f"`{what}` not run: {b.describe()} is not a version that has it "
             f"(from {head.lane_end_since})"
         )
     got = run(
@@ -371,11 +390,11 @@ def _end_one(home: Path, name: str, head: Any, reg: Path, find: Any, run: Any) -
         env={"HOME": str(home), "PATH": ENV.DEFAULT.get("PATH") or os.defpath},
     )
     if got.ran and got.returncode == 0:
-        return f"`{what}` ended the lane's {name} service"
+        return True, f"`{what}` ended the lane's {name} service"
     if got.ran:
         tail = (got.stderr or got.stdout).strip().splitlines()[-1:]
-        return f"{NOT_ENDED}`{what}` failed (exit {got.returncode}): {' '.join(tail)}"[:300]
-    return f"{NOT_ENDED}`{what}` not run: {got.error}"[:300]
+        return False, f"`{what}` failed (exit {got.returncode}): {' '.join(tail)}"
+    return False, f"`{what}` not run: {got.error}"
 
 
 def lane_argv(b: Binary, *, descriptor: Any = None) -> tuple[str, ...] | Result:
@@ -520,11 +539,11 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
     )
 
 
-def cleanup(home: Path) -> str:
+def cleanup(home: Path) -> CleanupReport:
     """End what the agent left running under ``home`` (its own end-of-lane command), then remove
     the hook files and the git hook ``prepare`` installed (the home itself is the caller's)."""
-    ended = end_lane(Path(home)) if Path(home).is_dir() else ""
-    return "; ".join(n for n in (ended, LH.remove(Path(home))) if n)
+    ended = end_lane(Path(home)) if Path(home).is_dir() else CleanupReport()
+    return CleanupReport((str(ended), LH.remove(Path(home))), ended.not_ended)
 
 
 class OpenCodeLane(ProcessHeadless):

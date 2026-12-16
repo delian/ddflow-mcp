@@ -384,12 +384,12 @@ def supervise(repo: Path, lane: str) -> int:
 
 
 def cleanup_report(ext: Any, home: Path) -> str:
-    """Clean the lane's home up and return what could NOT be ended ("" when all was): the parts
-    of the extension's report that say so, or that no cleanup ran because the harness's lane
-    extension could not be resolved."""
+    """Clean the lane's home up and return what could NOT be ended ("" when all was): what the
+    extension's report names so, or that no cleanup ran because the harness's lane extension
+    could not be resolved."""
     if isinstance(ext, Result):
-        return f"{PR.NOT_ENDED}lane cleanup not run: {ext.detail}"[:300]
-    return PR.not_ended(ext.cleanup(home) or "")[:300]
+        return f"lane cleanup not run: {ext.detail}"[:300]
+    return "; ".join(PR.not_ended(ext.cleanup(home)))[:600]
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -112,8 +112,11 @@ What ddflow does (both, as descriptor data any harness can declare):
    agent started inside the lane. ddflow sends no signal itself. Because the stop signals the
    pid the registration names, `lane_end_pid_key = "pid"` makes ddflow check that process
    first: it must be alive and live in the lane home (its HOME or working directory); a
-   stale registration whose number another process took is left alone and reported. What
-   could not be ended is written to the lane's final detail and the supervisor's log.
+   stale registration whose number another process took is left alone and reported. Where
+   there is no procfs (macOS) the working directory is read with `lsof` and the environment
+   is not read; a process whose place cannot be read is not the lane's, so nothing is
+   stopped and that is reported. What could not be ended is a structured part of the
+   cleanup report, written to the lane's final detail and the supervisor's log.
 
 Kilo 7.8.40 (`kilo --help`, `kilo run --help`): no `--standalone`, no `service` command, no
 background service; `kilo serve` is a foreground server a person starts. Its descriptor declares
