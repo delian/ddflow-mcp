@@ -26,7 +26,7 @@ from __future__ import annotations
 import contextlib
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +45,7 @@ from ..swarm.score_config import Weights
 from . import capacity as CAPACITY
 from . import ended as EN
 from . import endpoint as EP
+from . import gate_preflight as GP
 from . import launch_template as T
 from . import opencode as OC
 from . import prepare as PR
@@ -151,6 +152,7 @@ class Request:
     log: Any = None  #: an event log to write the audit note to; None writes none
     session: str = ""  #: re-invoke this agent session ([headless].resume_flag); "" = a fresh run
     resume_prompt: str = ""  #: the prompt a resumed session gets instead of the item's seed
+    gate_probes: Any = None  #: `gateroutes.Probes` for the gate preflight; None = the real ones
 
 
 def _check_template(t: T.Template, cfg: Config, root: Path | None = None) -> list[str]:
@@ -376,7 +378,8 @@ def _audit(req: Request, text: str) -> None:
 
 
 def _prepare(req: Request, ext: PR.Extension, binary: OC.Binary, prompt: str) -> Any:
-    """The lane prepared in its private home, or ``Refused`` (the files written are removed).
+    """The lane prepared in its private home and its gates checked there (`_gates_checked`), or
+    ``Refused`` (the files written are removed).
 
     A route whose tool_call is only `unverified` must still launch: refusing it here leaves the
     operator-run probe that verifies tool calling (endpoint.probe_plan) with no lane to set up
@@ -414,7 +417,28 @@ def _prepare(req: Request, ext: PR.Extension, binary: OC.Binary, prompt: str) ->
         return Refused(
             (f"hook level {prep.level!r} is below the template's min_hooks {t.min_hooks!r}",)
         )
-    return prep
+    return _gates_checked(req, ext, prep)
+
+
+def _gates_checked(req: Request, ext: PR.Extension, prep: Any) -> Any:
+    """``prep`` pointed at the operator's store of each gate tool and with the gate preflight's
+    notes, or ``Refused`` naming every gate that would be unavailable for this lane
+    (``[lanes] gate_preflight``; the lane's files are removed). Before anything is started."""
+    gates = GP.gate_ids(req.state, req.item, req.cfg, req.repo)
+    prep = GP.share_stores(prep, req.repo, gates)
+    verdict = GP.check(
+        prep,
+        req.repo,
+        req.worktree,
+        gates,
+        req.cfg,
+        author=declared_model(req.template, prep),
+        probes=req.gate_probes,
+    )
+    if verdict.refusal:
+        ext.cleanup(req.home)
+        return Refused(verdict.refusal)
+    return replace(prep, notes=(*getattr(prep, "notes", ()), *verdict.notes))
 
 
 def _prompt(req: Request, cfg: Config) -> tuple[Any, str]:
