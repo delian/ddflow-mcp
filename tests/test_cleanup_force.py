@@ -432,6 +432,28 @@ def test_a_tree_a_live_process_stands_in_stays_refused(proj):
     assert _forced(proj).exit == 0 and not tree.exists()
 
 
+def test_a_host_with_no_process_table_says_so_instead_of_saying_no_process(proj):
+    from ddflow.services.cleanup import loss as LS
+
+    class NoTable:
+        def available(self):
+            return False
+
+        def own_uid(self):
+            return 0
+
+        def snapshot(self):
+            return []
+
+    tree = _claimed(proj)
+    (tree / "a.py").write_text("edited\n")
+    ours = proj / ".ddflow" / "worktrees"
+    blind = LS.assess(proj, tree, base="main", ours=ours, table=NoTable())
+    assert blind.processes_unknown and any("no process table" in x for x in blind.lines())
+    seen = LS.assess(proj, tree, base="main", ours=ours)
+    assert not seen.processes_unknown and not any("process table" in x for x in seen.lines())
+
+
 # -- who may force --------------------------------------------------------------------------
 
 

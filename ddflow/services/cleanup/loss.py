@@ -66,6 +66,8 @@ class Loss:
     locked: str | None = None
     nested: list[str] = field(default_factory=list)
     processes: list[str] = field(default_factory=list)
+    #: The host gave no process table: "no live process" was not looked for, never found.
+    processes_unknown: bool = False
     #: "held", "stranded" or "adopted" with its sentence, when the tree is someone's.
     protected: str = ""
     protected_why: str = ""
@@ -159,6 +161,10 @@ class Loss:
             out.append(f"it is locked ({self.locked or 'no reason given'}): the lock is taken off")
         if self.detached and self.readable:
             out.append("HEAD is detached: no branch names its commits")
+        if out and self.processes_unknown:
+            out.append(
+                "this host shows no process table: a process working in it could not be looked for"
+            )
         return out
 
     def digest(self) -> str:
@@ -388,6 +394,7 @@ def assess(
     if not loss.readable:
         loss.repair = registration(root, tree)
     loss.processes = live_processes(here, table)
+    loss.processes_unknown = not (procscan.DEFAULT if table is None else table).available()
     loss.standing = any(w is not None and _inside(here, str(w)) for w in callers)
     if guard is not None:
         loss.protected, loss.protected_why = guard.why(str(tree), branch)
