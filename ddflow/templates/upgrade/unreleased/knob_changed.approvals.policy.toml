@@ -1,0 +1,7 @@
+[[change]]
+kind = "knob_changed"
+key = "approvals.policy"
+old = "[]"
+new = '["skip_exhausted_rounds_triaged"]'
+why = "Operator decision D-skip-at-round-cap-default: a review skip at the round cap that ddflow can verify as fully triaged no longer waits for a person, for every project."
+effect = "The standing rule skip_exhausted_rounds_triaged is on by default. It auto-approves an agent's skip of a failed review gate (recorded skipped, never passed) only when ddflow verifies that rounds used equal [review].max_rounds, no finding of the latest round is untriaged, every confirmed finding is fixed or filed, no HIGH or critical one is left unfixed, and the skip has a reason. It stays inside the standing window, at most policy_max_uses times per item and gate, and notifies the operator. Every automatic review skip now files one bug per confirmed finding nobody fixed or filed and one task per group of untriaged findings, linked to the gskip re-run task. An agent's edit that lowers [review].max_rounds or changes any [approvals] setting now needs a person's approval. A project or machine layer that already sets [approvals].policy keeps exactly its own list: add skip_exhausted_rounds_triaged to it to opt in, or set policy = [] to turn every rule off."

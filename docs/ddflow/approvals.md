@@ -67,9 +67,10 @@ rule, retry rule or none) with the evidence, marks standing-rule answers `automa
 them) and flags an approval whose proof does not hold as an anomaly;
 `ddflow gate list --overrides` and `ddflow doctor` surface the same.
 
-## Standing rules (off by default)
+## Standing rules (off by default, but one)
 
-`[approvals].policy` lists rules you switch on. Each is capped (`policy_max_uses` per item and
+`[approvals].policy` lists rules you switch on. One ships on: `skip_exhausted_rounds_triaged`
+(next section). Each is capped (`policy_max_uses` per item and
 target), bounded by the standing window (`standing_window_s`, at most 24 hours, over
 `standing_verbs`), recorded as `policy:<rule>` and never as you, and reported in `approvals log` and
 `doctor`. They cover T2 only: a rule is never applied to a verb that needs more than L1.
@@ -107,6 +108,45 @@ approval for you): "let agents regenerate the generated pin files without asking
 (over MCP: `ddflow_configure` with the same key and value); change the list with
 `approvals.policy_pin_recipes`. Each use is `policy:pins_regenerate` in `ddflow approvals log` and
 `doctor`. The rule has a standing window of its own (`standing_window_s`, opened by its first use and extended by each later one): its uses never open or extend the window of `complete.force` and the other rules, and the window choice in a chat answer is not offered for it.
+
+## The round-cap review skip (on by default)
+
+`skip_exhausted_rounds_triaged` (decision D-skip-at-round-cap-default) lets an agent skip a FAILED
+review gate without asking you, only when ddflow verifies every condition from its own records:
+
+- the gate's review rounds used equal `[review].max_rounds` (a positive cap; a round past the cap
+  was your extension and stays yours to settle);
+- the newest failure on record is a review round that numbered its findings (a hand-recorded
+  failure after it stays yours), every failed round's findings can be read back, and no
+  finding of any round is left untriaged;
+- every confirmed finding is fixed or filed. Fixed: a later delta round did not raise it again,
+  or a clause of its triage probe opens with `fixed in <sha>` (any word before it, such as
+  `not yet`, makes it prose, never a claim) and the probe names a test node, the commit is new on the item (its base does not have it), the test is a
+  collectable definition (not a comment, a string, a nested helper or a shadowed one) at the head the item's
+  `policy_test_gate` (default `unit_tests`) last passed at, and that head contains the commit.
+  Filed: the probe names a live bug or task (a finished task or a closed bug tracks nothing);
+- no confirmed finding of a severity in `policy_unfixed_severities` (default high and critical) is
+  left unfixed: filing is not enough for those (a finding counts at the worst severity any round
+  gave it);
+- the skip is a plain skip (recorded `skipped`, never a hand-recorded pass or unavailable) and gives
+  a reason.
+
+Any condition that fails leaves the request for you. It stays inside the standing window, at most
+`policy_max_uses` times per item and gate, is recorded as `policy:skip_exhausted_rounds_triaged`, and
+notifies you in `approvals log` and `doctor`.
+
+Every automatic review skip, by this rule, `skip_after_unavailable` or the retry threshold, files
+the findings it left open: one bug per confirmed finding nobody fixed or filed (tagged
+`review-finding:<digest>`), one task per group of untriaged findings (tagged
+`review-untriaged:<key>`), each linked to the gate's `gskip-...` re-run task and never filed twice.
+Your own skip files nothing.
+
+So an agent cannot reach the cap sooner, an agent's config edit that lowers `[review].max_rounds`
+(0 is unlimited, the highest budget) or changes any `[approvals]` setting needs your approval;
+raising the cap and the tightening directions (`accept_harness = false`, `forbid_chat_for_t3 = true`)
+stay free. A project or machine layer that already sets `policy` keeps exactly its own list (lists
+replace, see above): add `skip_exhausted_rounds_triaged` to it to opt in, or set `policy = []` to
+turn every rule off.
 
 ## Limits, stated plainly
 

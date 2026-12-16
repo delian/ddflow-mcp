@@ -97,6 +97,9 @@ WRITERS_EXEMPT: dict[str, str] = {
     "for a writer that ran its own check first (rule add: rules and every other kind)",
     "services/gates/skip_followup.py:_file": "a generated gate-skip follow-up; its (item, gate) "
     "is its own dedupe key",
+    "api/gates/skip_findings.py:_file_untriaged": "a generated task for the untriaged findings an "
+    "automatic review skip left: tagged and keyed by the digest of (item, gate, finding digests), "
+    "so the same group is never filed twice (D-skip-at-round-cap-default)",
     "api/metrics.py:_file_research": "generated contention research tasks: the id is deterministic "
     "per (glob, refusing-kind) signature, so `items.add_task` refuses a repeat through its "
     "`dedupe` reason (nothing is filed twice)",

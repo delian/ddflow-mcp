@@ -36,11 +36,13 @@ from ddflow.services.approvals.canon import Canon
 from ddflow.services.ask import engine as E
 
 
-def test_the_rules_ship_off_and_ask_a_person(proj):
+def test_the_rules_ship_off_but_the_verified_round_cap_rule_and_ask_a_person(proj):
+    """Only `skip_exhausted_rounds_triaged` ships on (D-skip-at-round-cap-default); it does not
+    answer this skip (no review round reached a reviewer), so a person is asked."""
     log = EventLog(proj, "bot")
     got = C.operator_gate(log, Config(), _canon(proj, log), reason="r")
     assert not got.ok and got.ask_id and "requested" in got.message
-    assert Config().approvals.policy == []
+    assert Config().approvals.policy == ["skip_exhausted_rounds_triaged"]
 
 
 def test_an_enabled_rule_approves_its_verb_and_is_recorded_as_policy(proj):
@@ -79,6 +81,7 @@ def test_a_rule_approves_nothing_but_its_own_verb_and_unknown_ids_do_nothing(pro
     cfg = _cfg(policy=["accept_baseline_red", "no_such_rule"])
     assert not C.operator_gate(log, cfg, _canon(proj, log)).ok  # a skip is not an accept
     assert set(PO.RULES) == {
+        "skip_exhausted_rounds_triaged",
         "skip_after_unavailable",
         "accept_baseline_red",
         "complete_unavailable",

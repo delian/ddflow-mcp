@@ -128,7 +128,7 @@ def test_the_rule_is_registered_in_code_for_the_one_verb():
 
 
 def test_off_by_default_a_person_is_asked(proj):
-    assert Config.load(proj).approvals.policy == []
+    assert RULE not in Config.load(proj).approvals.policy
     got = _gate(proj, _cfg(proj, on=False))
     assert not got.ok and got.ask_id
     assert asks_of(_state(proj))[got.ask_id]["state"] == "pending"
