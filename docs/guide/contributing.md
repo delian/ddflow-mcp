@@ -660,6 +660,58 @@ args    = ["mcp"]
 install = "cargo install my-linter"
 ```
 
+A command-line companion (`kind = "cli"`) can also say how a **launched lane** reaches it.
+A lane runs with a private home and inherits only `[lanes].pass_env`, so a tool that keeps
+its store or its routes under your home would open an empty store there:
+
+```toml
+[[companion]]
+id         = "my-reviewer"
+kind       = "cli"
+gates      = ["my_review"]
+detect     = ["my-reviewer", "version"]
+command    = "my-reviewer"
+home_env   = "MY_REVIEWER_HOME"      # the variable that moves its store
+home_dir   = ".my-reviewer"          # that store under your home
+lane_probe = ["my-reviewer", "doctor"]            # read-only; exit 0 = it works from the lane
+lane_probe_output = "agents: ok"     # optional: must appear for exit 0 to count
+model_file = ".my-reviewer.toml"     # optional: where its reviewing model is named
+model_key  = "model"
+```
+
+With `home_env` and `home_dir` the lane is pointed at your store (your own value of the
+variable wins when it is set). The other fields feed the check below.
+
+### Gate routes: checked before a lane starts
+
+Every gate reaches something outside the agent through a *route*: the program its
+`command` names, a `[[reviewer]]` that lists it, or a command-line companion that lists
+it. Before a lane starts, each gate of its item's pipeline is resolved in the lane's own
+environment:
+
+| Route | What is checked |
+|---|---|
+| a gate's `command` | its program is on the lane's PATH |
+| a `[[reviewer]]` | its key variable or key file is readable from the lane; for a `reviewer = "different_family"` gate its model is independent of the lane's author; a keyless OpenAI-compatible endpoint answers and serves the model |
+| a `cli` companion | it is on the lane's PATH; its `lane_probe` passes; the model its config names is independent of the author where the gate asks it |
+
+A gate is **unavailable** when it has declared routes and none works, **could not tell**
+when a probe did not run (a timeout, a keyed endpoint, an undeclared author), and fine
+otherwise. A gate with no declared route is the agent's own, and an MCP companion is an
+aid to the agent, so neither ever blocks. `[lanes] gate_preflight` decides what an
+unavailable gate does: `refuse` (the default) starts no lane and names each gate, route
+and reason; `warn` starts it and writes the same lines to the launch note; `off` checks
+nothing. "Could not tell" is only ever noted.
+
+**Upgrading.** `refuse` is the default (operator decision, 2026-12-16), so a project whose
+gate tool is missing, or whose reviewers cannot be reached from a lane, sees its launches
+refused after the upgrade. The refusal names what to fix; `ddflow config --set
+lanes.gate_preflight warn` starts lanes as before.
+
+Nothing in the check names a gate: one you add with `[gate.<id>]` is resolved from its
+own `command` or `reviewer`, the reviewers and the companions that list it, like a
+shipped one.
+
 ## Testing
 
 ```sh

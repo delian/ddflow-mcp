@@ -70,6 +70,31 @@ class Companion:
     #: ``mcp`` (default) or ``cli`` — see :data:`KINDS`. Defaulting to ``mcp`` keeps
     #: every existing registry entry and every project override working unchanged.
     kind: str = "mcp"
+    #: The variable that moves this tool's OWN state directory (its store, its daemon's
+    #: runtime files), and that directory under the operator's home when the variable is
+    #: unset. A launched lane has a private HOME, so a tool that keeps state under HOME
+    #: starts an empty store there and resolves its routes from the lane's files instead of
+    #: the operator's (B38f43cf0dd). With both named, a lane is pointed at the operator's
+    #: store (`gateroutes.tool_env`). Empty (the default): the tool keeps none, or a
+    #: per-lane store is meant.
+    home_env: str = ""
+    home_dir: str = ""
+    #: The argv run in a LANE's environment before the lane starts (`gateroutes`): exit 0
+    #: means the tool's route works from there, any other exit that it does not, and a
+    #: probe that could not run or did not answer in time is "could not tell", never
+    #: either. Empty: only the tool's presence on the lane's PATH is checked. It must only
+    #: READ: it runs at every launch (roborev's `daemon status` starts a daemon; its
+    #: `doctor` does not).
+    lane_probe: list[str] = field(default_factory=list)
+    #: A regex that must appear in the probe's output for exit 0 to count, for a tool whose
+    #: exit code does not carry the verdict (the same rule as a gate's `require_output`):
+    #: absent, the route does not work from the lane.
+    lane_probe_output: str = ""
+    #: Where the model this tool reviews with is named: a repository-relative TOML file
+    #: and the key in it. With both, the launch check judges that model's independence of
+    #: the lane's author; without, the model is unknown until the tool's own record names it.
+    model_file: str = ""
+    model_key: str = ""
 
     @property
     def is_mcp(self) -> bool:

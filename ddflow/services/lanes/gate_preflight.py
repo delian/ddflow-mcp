@@ -1,0 +1,97 @@
+"""The gates of a lane's item, checked in the LANE's environment before it starts (B38f43cf0dd).
+
+Two steps, both from what the configuration declares (`gateroutes`), neither naming a gate:
+
+* ``share_stores`` adds to the lane's launch the variables that point it at the operator's own
+  store of each command-line tool serving one of its gates. A lane's HOME is private, so a tool
+  that keeps its store there opened an empty one and reviewed through the lane's agent config.
+* ``check`` resolves every gate of the item's pipeline in the environment the lane will hand
+  its children (`lane_headless.preview_env`) and says which would be unavailable there.
+  ``[lanes] gate_preflight`` decides what that does to the launch: refuse, warn or off.
+
+No model is reached: a tool's own probe and an endpoint's model list are the only calls, and
+``probes`` replaces both in a test.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
+
+from ...config import Config
+from .. import companions as CO
+from .. import gateroutes as GR
+from ..approvals._harness_scan import operator_home
+from ..gates.defs import load_gates, pipeline_for
+from ..lane_headless import preview_env
+from ..review.model import load_reviewers
+
+REFUSE, WARN, OFF = "refuse", "warn", "off"
+KNOB = "[lanes] gate_preflight"
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """``refusal``: why no lane starts (empty: it may). ``notes``: what the launch note says."""
+
+    refusal: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+
+
+def gate_ids(state: Any, item: str, cfg: Config) -> list[str]:
+    """The pipeline the lane's item runs."""
+    return pipeline_for(state.items[item], cfg)
+
+
+def share_stores(prep: Any, repo: Path, gates: list[str]) -> Any:
+    """``prep`` with the store variables of the tools serving ``gates`` in its launch; a
+    variable the launch already fixes stays as it is."""
+    stores = GR.tool_env(CO.load(repo), gates, operator_home=operator_home())
+    spec = prep.spec
+    fresh = {k: v for k, v in stores.items() if k not in spec.fixed_env}
+    if not fresh:
+        return prep
+    return replace(prep, spec=replace(spec, fixed_env={**spec.fixed_env, **fresh}))
+
+
+def check(
+    prep: Any,
+    repo: Path,
+    worktree: Path,
+    gates: list[str],
+    cfg: Config,
+    *,
+    author: str,
+    probes: GR.Probes | None = None,
+) -> Verdict:
+    """Resolve ``gates`` in the lane's environment. Unavailable gates refuse the launch
+    (``refuse``) or are noted (``warn``); a gate that could not be judged is only ever noted."""
+    mode = cfg.lanes.gate_preflight
+    if mode == OFF:
+        return Verdict()
+    probes = probes or GR.Probes(run_timeout_s=float(cfg.companions.tool_probe_timeout_s))
+    found = GR.resolve(
+        gates,
+        load_gates(repo, cfg),
+        cfg,
+        GR.Context(env=preview_env(prep.spec), cwd=Path(worktree), author=author),
+        reviewers=load_reviewers(repo),
+        companions=CO.load(repo),
+        probes=probes,
+    )
+    down = [g for g in found if g.status == GR.UNAVAILABLE]
+    unsure = [g for g in found if g.status == GR.UNKNOWN]
+    notes = tuple(f"gate preflight: could not tell: {g.line()}" for g in unsure)
+    if not down:
+        return Verdict(notes=notes)
+    lines = tuple(f"gate {g.line()}" for g in down)
+    if mode == REFUSE:
+        how = (
+            f"{len(down)} gate(s) would be unavailable for this lane; fix the route, or set "
+            f'{KNOB} = "warn" to start it anyway'
+        )
+        return Verdict(refusal=(*lines, how), notes=notes)
+    return Verdict(
+        notes=(*(f"gate preflight: unavailable for this lane: {g.line()}" for g in down), *notes)
+    )

@@ -1,0 +1,199 @@
+"""B38f43cf0dd: before a lane starts, every gate of its item is resolved in the LANE's
+environment, and the lane is pointed at the operator's store of each tool serving a gate.
+
+Two Kilo lanes ran their standards review through an empty review store of their own (a lane's
+HOME is private) and an agent config that did not know the configured model; the gate ended
+unavailable and the work unreviewed. The gates and the tool here are made up: the check is
+inherited from what a gate, a reviewer and a companion declare."""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from ddflow.config import Config
+from ddflow.services import cmdrunner as CR
+from ddflow.services import gateroutes as GR
+from ddflow.services.lanes import gate_preflight as GP
+from ddflow.services.lanes import launch as LN
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_lane_launch as LL
+
+#: The launch tests' own fixtures (a repository with a lane worktree; a hermetic git and key
+#: environment) and their launch request, so the lane here is built exactly as theirs.
+tree, _env, request = LL.tree, LL._env, LL.request
+
+TOOL = (
+    '[[companion]]\nid = "madeuptool"\nkind = "cli"\ngates = ["madeup_review"]\n'
+    'detect = ["madeuptool", "version"]\ncommand = "madeuptool"\n'
+    'lane_probe = ["madeuptool", "doctor"]\nhome_env = "MADEUPTOOL_HOME"\nhome_dir = ".madeuptool"\n'
+)
+GATES = (
+    '[gate.madeup_review]\nreviewer = "different_family"\n'
+    '[gate.madeup_check]\ncommand = "madeup-checker --strict"\n'
+)
+#: A lane binary that records the environment it was started with.
+ENV_FAKE = """#!{py}
+import json, os, sys
+if "--version" in sys.argv:
+    print("9.9.9"); sys.exit(0)
+json.dump(dict(os.environ), open({rec!r}, "w"))
+print(json.dumps({{"type": "step_start", "sessionID": "s1"}}), flush=True)
+"""
+
+
+REAL_CHECK = GP.check  # bound at import: the suite-wide fixture swaps the module's name
+
+
+@pytest.fixture(autouse=True)
+def _the_real_check(monkeypatch):
+    """conftest turns the preflight's probing off for the suite; these tests are of it."""
+    monkeypatch.setattr(GP, "check", REAL_CHECK)
+
+
+class FakeRunner:
+    def __init__(self, code=0, err=""):
+        self.code, self.err, self.asked = code, err, []
+
+    def run(self, declared, *, cwd=None, env=None, timeout_s=None):
+        self.asked.append((declared.line, dict(env or {})))
+        return CR.CommandRun("ran", code=self.code, err=self.err)
+
+
+def lane(tmp_path, tree, monkeypatch, *, pipeline, mode=None, runner=None, tool_on_path=True):
+    """A launch request for a project whose task pipeline is ``pipeline`` (made-up gates)."""
+    repo = tree[0]
+    (repo / ".ddflow").mkdir(exist_ok=True)
+    (repo / ".ddflow" / "gates.toml").write_text(GATES)
+    (repo / ".ddflow" / "companions.toml").write_text(TOOL)
+    monkeypatch.setenv("HOME", str(tmp_path / "operator"))
+    monkeypatch.delenv("MADEUPTOOL_HOME", raising=False)
+    cfg = Config()
+    cfg.swarm.launch_enabled = True
+    cfg.gates.task_pipeline = list(pipeline)
+    if mode is not None:
+        cfg.lanes.gate_preflight = mode
+    req = request(tmp_path, tree, cfg=cfg)
+    rec = tmp_path / "env.json"
+    (tmp_path / "bin" / "kilo").write_text(ENV_FAKE.format(py=sys.executable, rec=str(rec)))
+    if tool_on_path:
+        t = tmp_path / "bin" / "madeuptool"
+        t.write_text("#!/bin/sh\nexit 0\n")
+        t.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    runner = runner or FakeRunner()
+    probes = GR.Probes(runner=runner, models=lambda url, timeout_s: [])
+    if "gate_probes" in LN.Request.__dataclass_fields__:  # absent before the fix: no check ran
+        req = replace(req, gate_probes=probes)
+    return req, rec, runner
+
+
+def started_env(path: Path) -> dict:
+    """The environment the lane binary recorded once it started (bounded wait)."""
+    for _ in range(400):
+        if path.exists() and path.stat().st_size:
+            return json.loads(path.read_text())
+        time.sleep(0.05)
+    raise AssertionError("the lane never started")
+
+
+def test_a_lane_reaches_the_operators_store_of_a_tool_that_serves_one_of_its_gates(
+    tmp_path, tree, monkeypatch
+):
+    """The regression: the lane's HOME is private, and the tool's store variable points at the
+    operator's store, in the spec and in the started process."""
+    req, rec, _ = lane(tmp_path, tree, monkeypatch, pipeline=["implement", "madeup_review"])
+    r = LN.launch(req)
+    assert isinstance(r, LN.Launched), r
+    want = str(tmp_path / "operator" / ".madeuptool")
+    assert r.prep.spec.fixed_env["MADEUPTOOL_HOME"] == want
+    env = started_env(rec)
+    assert env["MADEUPTOOL_HOME"] == want
+    assert env["HOME"] == str(tree[2]) != str(tmp_path / "operator")
+
+
+def test_the_tools_probe_runs_in_the_lanes_environment_before_the_lane_starts(
+    tmp_path, tree, monkeypatch
+):
+    req, _, runner = lane(tmp_path, tree, monkeypatch, pipeline=["implement", "madeup_review"])
+    assert isinstance(LN.launch(req), LN.Launched)
+    line, env = runner.asked[0]
+    assert line == "madeuptool doctor"
+    assert env["HOME"] == str(tree[2])  # the lane's home, not the launcher's
+    assert env["MADEUPTOOL_HOME"] == str(tmp_path / "operator" / ".madeuptool")
+
+
+def test_a_launch_is_refused_naming_every_gate_that_would_be_unavailable(
+    tmp_path, tree, monkeypatch
+):
+    req, rec, _ = lane(
+        tmp_path,
+        tree,
+        monkeypatch,
+        pipeline=["implement", "madeup_review", "madeup_check"],
+        mode="refuse",
+        runner=FakeRunner(code=1, err="Model not found: p/m"),
+    )
+    r = LN.launch(req)
+    assert isinstance(r, LN.Refused), r
+    said = " | ".join(r.reasons)
+    assert "madeup_review" in said and "Model not found: p/m" in said
+    assert "madeup_check" in said and "madeup-checker" in said
+    assert "[lanes] gate_preflight" in said
+    assert not rec.exists()  # nothing was started
+
+
+def test_warn_starts_the_lane_and_names_the_gates_in_the_launch_note(tmp_path, tree, monkeypatch):
+    req, _, _ = lane(
+        tmp_path, tree, monkeypatch, pipeline=["implement", "madeup_check"], mode="warn"
+    )
+    r = LN.launch(req)
+    assert isinstance(r, LN.Launched), r
+    notes = " | ".join(json.loads(r.decision_note)["prep_notes"])
+    assert "madeup_check" in notes and "madeup-checker" in notes and "unavailable" in notes
+
+
+def test_off_checks_nothing(tmp_path, tree, monkeypatch):
+    req, _, runner = lane(
+        tmp_path,
+        tree,
+        monkeypatch,
+        pipeline=["implement", "madeup_review", "madeup_check"],
+        mode="off",
+    )
+    assert isinstance(LN.launch(req), LN.Launched)
+    assert runner.asked == []
+
+
+def test_a_probe_that_could_not_run_never_refuses_and_is_never_reported_as_working(
+    tmp_path, tree, monkeypatch
+):
+    class Stuck(FakeRunner):
+        def run(self, declared, **kw):
+            return CR.CommandRun("unavailable", kind=CR.TIMEOUT, reason="no answer in 20 s")
+
+    req, _, _ = lane(
+        tmp_path,
+        tree,
+        monkeypatch,
+        pipeline=["implement", "madeup_review"],
+        mode="refuse",
+        runner=Stuck(),
+    )
+    r = LN.launch(req)
+    assert isinstance(r, LN.Launched), r
+    notes = " | ".join(json.loads(r.decision_note)["prep_notes"])
+    assert "madeup_review" in notes and "could not tell" in notes
+
+
+@pytest.mark.parametrize("mode", ["refuse", "warn", "off"])
+def test_the_knob_takes_its_three_values(mode):
+    cfg = Config()
+    cfg.lanes.gate_preflight = mode
+    assert cfg.lanes.gate_preflight == mode

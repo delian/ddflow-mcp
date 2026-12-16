@@ -190,6 +190,18 @@ def _no_ambient_harness_marker(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_host_gate_probes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[lanes] gate_preflight`` (default refuse) resolves every gate of a lane's item before
+    the lane starts: it runs the probe of each gate tool on PATH and asks each keyless reviewer
+    endpoint for its models. The suite's launch tests must not reach the review tool or the
+    network of the host they run on, nor be refused because of what that host lacks.
+    tests/test_lane_gate_preflight.py puts the real check back with fake probes."""
+    from ddflow.services.lanes import gate_preflight
+
+    monkeypatch.setattr(gate_preflight, "check", lambda *a, **kw: gate_preflight.Verdict())
+
+
+@pytest.fixture(autouse=True)
 def _no_controller_records(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[controllers].record`` (default on) registers the control session behind every call
     that wrote, and the suite's calls run under the real harness session of whoever runs it: it
