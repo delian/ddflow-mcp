@@ -239,6 +239,17 @@ def _result_problem(
     )
 
 
+def _checkout(repo: Path, layer: str, tree: Path | None) -> tuple[Path, Path | None]:
+    """``(home, committed)`` for a write to ``layer``: the checkout holding the file, and
+    that checkout again when it is a linked worktree whose committed layer the reviewer-trust
+    guard must read instead of the primary's (else None).
+
+    The committed layer lives in the caller's checkout; the machine-local one never does."""
+    if tree is None or layer == "local" or Path(tree).resolve() == repo.resolve():
+        return repo, None
+    return Path(tree), Path(tree)
+
+
 def apply_edit(
     repo: Path,
     edit: Edit,
@@ -282,8 +293,7 @@ def apply_edit(
     # The operator's write: their own shell, or an agent spending their approval.
     operator = person or approved or not agent_marker(agent)
     own = edit.own if isinstance(edit, Block) and layer == "local" and edit.own else "config.toml"
-    # The committed layer lives in the caller's checkout; the local one never does.
-    home = Path(tree) if tree is not None and layer != "local" else repo
+    home, committed = _checkout(repo, layer, tree)
     path = TC.layer_path(home, layer, own)
     if layer == "local":
         # Even for a dry run: the lock below creates the directory anyway, and a `local/`
@@ -306,14 +316,7 @@ def apply_edit(
                 # agent's `kind = "command"` reviewer is undone and refused, and any
                 # reviewer whose identity a tool created or changed is recorded, to count
                 # only after a person approves it.
-                RT.write(
-                    repo,
-                    path,
-                    text,
-                    person=person,
-                    agent=agent,
-                    committed=home if home.resolve() != repo.resolve() else None,
-                )
+                RT.write(repo, path, text, person=person, agent=agent, committed=committed)
             except RT.ReviewerRefused as exc:
                 return EditResult(ReviewerRefusal(str(exc)), text)
     added: list[str] = []
