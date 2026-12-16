@@ -225,12 +225,16 @@ def _inside(path: Path, where: str) -> bool:
     return here == path or path in here.parents
 
 
-def work_files(tree: Path) -> list[Path]:
-    """Every file of ``tree`` beyond caches and git's own link, for a tree git cannot read."""
+def work_files(tree: Path, *, whole: bool = False) -> list[Path]:
+    """Every file of ``tree`` beyond caches and git's own link, for a tree git cannot read.
+    A repository of its own below the tree is content: its `.git` directory comes too, since
+    its commits live nowhere else. ``whole``: ``tree`` is such content itself, so its own
+    `.git` is kept as well."""
     out: list[Path] = []
     for folder, dirs, names in fsio.walk(tree):
-        dirs[:] = sorted(d for d in dirs if d != ".git" and d not in W.CACHES)
-        out.extend(Path(folder) / n for n in sorted(names) if n != ".git")
+        top = not whole and Path(folder) == tree
+        dirs[:] = sorted(d for d in dirs if not (top and d == ".git") and d not in W.CACHES)
+        out.extend(Path(folder) / n for n in sorted(names) if not (top and n == ".git"))
     return out
 
 

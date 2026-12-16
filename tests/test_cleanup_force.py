@@ -253,6 +253,23 @@ def test_submodules_are_still_found_when_git_cannot_list_them(proj, tmp_path, mo
     assert LS._submodules(tree) == ["sm"]
 
 
+def test_a_repository_of_its_own_in_an_untracked_folder_is_saved_with_its_history(proj):
+    tree = _claimed(proj)
+    inner = tree / "vendor"
+    inner.mkdir()
+    _g(inner, "init", "-q", "-b", "main")
+    (inner / "v.txt").write_text("v\n")
+    _g(inner, "add", "-A")
+    _g(inner, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", "v")
+    head = _g(inner, "rev-parse", "HEAD")
+    _finish(proj)
+    out = _forced(proj)
+    assert out.exit == 0 and not tree.exists(), out.reason
+    kept = _saved(out) / "files" / "vendor"
+    assert (kept / "v.txt").read_text() == "v\n"
+    assert _g(kept, "rev-parse", "HEAD") == head, "the commits of the inner repository came too"
+
+
 def test_a_locked_worktree_is_named_as_locked_and_force_takes_the_lock_off(proj):
     tree = _claimed(proj)
     _g(proj, "worktree", "lock", "--reason", "on a usb stick", str(tree))

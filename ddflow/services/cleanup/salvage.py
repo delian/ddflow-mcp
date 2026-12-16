@@ -51,7 +51,7 @@ def _copy(src: Path, dst: Path) -> None:
     if src.is_symlink():
         dst.symlink_to(src.readlink())
     elif src.is_dir():
-        for inner in work_files(src):
+        for inner in work_files(src, whole=True):
             _copy(inner, dst / inner.relative_to(src))
     elif src.exists():
         fsio.copy_file(src, dst)
