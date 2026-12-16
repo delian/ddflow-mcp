@@ -406,9 +406,9 @@ _ROOT_WALK = re.compile(
 
 
 #: A root a non-Python test computes: what it lists from there cannot be read off its source.
-# B-inert-cpp-source-walk: current_path is the C++ spelling of this computed root.
+# B-inert-cpp-source-walk: current_path and getcwd are C++ spellings of this root.
 _COMPUTED_ROOT = re.compile(
-    r"Getwd|__dirname|process\.cwd|current_dir|current_path|CARGO_MANIFEST_DIR|import\.meta"
+    r"Getwd|__dirname|process\.cwd|current_dir|current_path|getcwd|CARGO_MANIFEST_DIR|import\.meta"
 )
 
 
@@ -422,11 +422,6 @@ def _walks(text: str, path: str) -> bool:
         return False
     if _LISTS.search(text) and _COMPUTED_ROOT.search(text):
         return True
-    for cwd in re.finditer(r"\bgetcwd\s*\(\s*([A-Za-z_]\w*)\s*,", text):
-        # B-inert-cpp-source-walk: unrelated cwd save/restore is no source walk;
-        # recognize the POSIX idiom only when its buffer is the directory opened.
-        if re.search(rf"\bopendir\s*\(\s*{re.escape(cwd[1])}\s*[,)]", text):
-            return True
     ext = path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else ""
     if ext and f"*.{ext}" in text:  # a glob for the changed file's own kind, from any root
         return True

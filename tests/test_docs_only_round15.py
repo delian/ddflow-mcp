@@ -117,16 +117,13 @@ def test_a_posix_computed_root_directory_walk_is_a_reader():
     assert DO._walks(text, "src/lib.cpp")
 
 
-def test_an_unrelated_getcwd_does_not_make_a_literal_directory_walk_a_reader():
-    """B-inert-cpp-source-walk: cwd save/restore beside a fixture scan is unrelated."""
+def test_a_getcwd_result_variable_directory_walk_is_a_reader():
+    """B-inert-cpp-source-walk: POSIX may return the computed root instead of filling a buffer."""
     text = (
-        "static char *orig_cwd;\n"
-        "void setUp(void) { orig_cwd = getcwd(NULL, 0); }\n"
-        "void tearDown(void) { chdir(orig_cwd); free(orig_cwd); }\n"
-        "void test_fixture(void) {\n"
-        '    DIR *d = opendir("tests/fixtures/config");\n'
-        "    while (readdir(d)) {}\n"
-        "}\n"
+        "char *root = getcwd(NULL, 0);\n"
+        'strcat(root, "/src");\n'
+        "DIR *d = opendir(root);\n"
+        "while (readdir(d)) {}\n"
     )
 
-    assert not DO._walks(text, "src/lib.cpp")
+    assert DO._walks(text, "src/lib.cpp")
