@@ -527,6 +527,7 @@ scope = "none"
 job_unit = "auto"
 job_park = true
 pass_env = ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"]
+gate_preflight = "refuse"
 share_home_vars = []
 http_url = ""
 http_user = ""

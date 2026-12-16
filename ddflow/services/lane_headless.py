@@ -260,10 +260,7 @@ def _prepare(spec: LaunchSpec, private: list[Path]):
         return failed(f"cannot prepare the launch: {e}")
     if r.missing:
         return failed(f"key environment variable(s) not set: {', '.join(r.missing)}")
-    env = {n: os.environ[n] for n in spec.pass_env if n in os.environ}
-    env.update(spec.fixed_env)
-    env.update(r.env)
-    env.update(spec.secret_env)
+    env = _given_env(spec, r.env, {n: os.environ[n] for n in spec.pass_env if n in os.environ})
     identity = _identity(spec.cwd, env)
     if isinstance(identity, Result):
         return identity
@@ -275,10 +272,42 @@ def _prepare(spec: LaunchSpec, private: list[Path]):
         env[HOST_STATE_ENV] = str(state_home())
     except RuntimeError as e:  # a lane would lock under its private HOME, seen by nobody
         return failed(f"cannot start a lane: {e}")
-    env["HOME"] = str(home)  # last: nothing in the spec may point the lane back at the real home
+    _private_home(env, spec, home)
+    return r, env, values
+
+
+def _given_env(
+    spec: LaunchSpec, rendered: Mapping[str, str], inherited: Mapping[str, str]
+) -> dict[str, str]:
+    """What a lane is given on top of what it ``inherited`` (``pass_env``): its fixed variables,
+    the key variables ``rendered`` from their source names and its secrets, later ones winning."""
+    env = dict(inherited)
+    env.update(spec.fixed_env)
+    env.update(rendered)
+    env.update(spec.secret_env)
+    return env
+
+
+def _private_home(env: dict[str, str], spec: LaunchSpec, home: Path) -> None:
+    """Point ``env`` at the lane's private home. Called last: nothing in the spec may point the
+    lane back at the real home."""
+    env["HOME"] = str(home)
     if spec.home_env:
         env[spec.home_env] = str(home)
-    return r, env, values
+
+
+def preview_env(spec: LaunchSpec, environ: Mapping[str, str]) -> dict[str, str]:
+    """The environment a lane started from ``spec`` by a launcher whose environment is
+    ``environ`` would hand its children, without starting it and without writing a file: what a
+    check made BEFORE the launch must judge (a tool's route, a key variable). The same two steps
+    as the start itself; left out are the git identity and the host-state variables, which no
+    gate route reads. It holds the lane's secrets, so it is passed to a child process and never
+    printed or stored."""
+    keys = {child: environ[src] for child, src in spec.env.items() if src in environ}
+    env = _given_env(spec, keys, {n: environ[n] for n in spec.pass_env if n in environ})
+    if spec.home is not None:
+        _private_home(env, spec, spec.home)
+    return env
 
 
 class ProcessHeadless:
