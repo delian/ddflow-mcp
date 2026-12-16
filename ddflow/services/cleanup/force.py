@@ -240,8 +240,15 @@ def force(
     proof, why, pending = authorise(log, cfg, loss, approval=approval, agent=agent)
     if proof is None:
         return Forced(REFUSED, why, _row(loss))
+    # the approval is of the tree as the operator was shown it: a repair below changes what
+    # is measured, never which request the approval answered
+    asked = canon_of(log, loss)
     if not loss.readable and loss.repair and _repair(loss):
         loss = measure(repo, cfg, state, target, callers=callers)
+        if loss.blockers:  # readable now, and it shows what no one may remove
+            return Forced(
+                REFUSED, f"cannot remove {loss.path}: " + "; ".join(loss.blockers), _row(loss)
+            )
     try:
         saved = SV.save(root, loss)
     except SV.SalvageError as exc:
@@ -254,7 +261,7 @@ def force(
             f"nothing was removed: {loss.path} changed while it was being saved{kept}; run again",
             _row(again, saved),
         )
-    return _remove(repo, cfg, log, target, loss, saved, proof, pending)
+    return _remove(repo, cfg, log, target, loss, saved, proof, (asked, pending))
 
 
 def _remove(
@@ -265,7 +272,7 @@ def _remove(
     loss: LS.Loss,
     saved: SV.Saved,
     proof: dict[str, Any],
-    pending: str,
+    approved: tuple[Canon, str],
 ) -> Forced:
     """Step 5: the guarded removal of a tree already authorised and saved."""
     root = W.repo_root(repo)
@@ -284,8 +291,9 @@ def _remove(
         outcome = REFUSED if disposed.outcome == "refused" else FAILED
         return Forced(outcome, f"kept {loss.path}: {disposed.why}", _row(loss, saved))
     note = ""
+    asked, pending = approved
     if pending:
-        spent = CN.spend(log, canon_of(log, loss), pending, cfg=cfg)
+        spent = CN.spend(log, asked, pending, cfg=cfg)
         if not spent.ok:
             note = f" (the approval {pending} could not be recorded as used: {spent.message})"
     _note(log, cfg, loss, saved, proof)

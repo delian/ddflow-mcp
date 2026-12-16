@@ -433,6 +433,20 @@ def test_an_approval_is_of_the_tree_as_it_was_shown(proj):
     assert asks_of(_state(proj))[ask]["used"] == 0
 
 
+def test_an_approval_of_an_unreadable_tree_is_spent_although_the_repair_changed_the_measure(proj):
+    tree = _claimed(proj)
+    _commit(tree)
+    _finish(proj, how="open")
+    (tree / ".git").write_text("gitdir: /nowhere/at/all\n")
+    assert _row(_dry(proj, tree))["verdict"] == "approval"
+    ask = _ask_id(_forced(proj, approval="request").reason)
+    _approve(proj, ask)
+    out = _forced(proj, approval=ask)
+    assert out.exit == 0 and not tree.exists(), out.reason
+    assert "could not be recorded" not in out.reason, out.reason
+    assert asks_of(_state(proj))[ask]["used"] == 1
+
+
 def test_an_open_items_uncommitted_files_need_the_approval_too(proj):
     tree = _claimed(proj)
     (tree / "a.py").write_text("half done\n")
