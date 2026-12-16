@@ -397,3 +397,20 @@ def test_a_rewrite_the_fold_applies_before_the_filing_of_its_instant_is_no_revie
     f = FR.measure(repo, st, log, "T")
     assert f is not None
     assert (f.how, f.since, f.touching, f.files) == ("recorded", first, 1, ("mine/b.py",))
+
+
+# --- bug hunt: unavailable treated as clean -------------------------------------------------
+
+
+def test_a_recorded_commit_this_clone_does_not_have_falls_back_to_the_lookup_by_time(repo):
+    """Another clone stamped its own tip (not pushed yet, or rewritten away since): here the
+    commit does not resolve. Measuring from it lists nothing and so claimed nothing at all,
+    which reads as "no drift". The measure is the lookup by time, as before the stamp."""
+    _filed(repo)
+    _land(repo, "mine/b.py")
+    gone = {"base": "main", "sha": "d" * 40}
+    EventLog(repo, "other-clone").append("task.updated", "T", {"body": "x", "written_at": gone})
+    assert state(repo).items["T"].written_at == gone
+    f = _measure(repo)
+    assert (f.how, f.detail, f.touching, f.files) == ("edit", "", 1, ("mine/b.py",))
+    assert f.since and f.since != gone["sha"] and f.drifted

@@ -182,7 +182,10 @@ def measure(
     events = list(events)
     at, how, since = reviewed_at(it.created_at, events, item)
     recorded, event = _recorded(it, how, base)
-    if recorded:  # the write that is the last review recorded its commit: no lookup by time
+    # The write that is the last review recorded its commit: no lookup by time. Unless this
+    # clone does not have that commit (another clone's tip, not fetched or rewritten away):
+    # measuring from it lists nothing, which would read as "no drift", so the lookup stays.
+    if recorded and D.sha_time(repo, recorded):
         since, how = recorded, "recorded"
     if how == "filed" and stamp_of(it.tags):
         # a stamp no review event carries (an item filed or imported WITH the tag) is the review
