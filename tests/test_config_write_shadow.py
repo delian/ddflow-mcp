@@ -37,7 +37,8 @@ def test_the_json_body_carries_the_effective_value_and_layer(repo):
 def test_an_unshadowed_write_has_no_warning(repo):
     code, out, err = run_cli(repo, "config", KEY, "7")
     assert code == 0
-    assert "shadow" not in out + err
+    # The answer names the file written, whose path may hold any word: look for the warning.
+    assert "warning: shadowed" not in out + err
 
 
 def test_an_environment_winner_is_named_with_its_variable(repo):
