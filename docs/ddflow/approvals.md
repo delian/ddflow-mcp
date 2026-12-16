@@ -118,8 +118,9 @@ review gate without asking you, only when ddflow verifies every condition from i
   was your extension and stays yours to settle);
 - no finding of the latest round is untriaged, and the latest round numbered its findings;
 - every confirmed finding is fixed (a later delta round did not raise it again, or its triage probe
-  says `fixed in <sha>` and names a test node, and the item's `policy_test_gate`, default
-  `unit_tests`, passed on record at a head that contains that commit) or filed (the probe names a live bug or task);
+  says `fixed in <sha>` and names a test node, the commit is new on the item (its base does not
+  have it), the test is defined at the head the item's `policy_test_gate` (default `unit_tests`)
+  last passed at, and that head contains the commit) or filed (the probe names a live bug or task);
 - no confirmed finding of a severity in `policy_unfixed_severities` (default high and critical) is
   left unfixed: filing is not enough for those;
 - the skip is a plain skip (recorded `skipped`, never a hand-recorded pass or unavailable) and gives

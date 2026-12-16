@@ -272,6 +272,44 @@ def test_a_commit_named_in_prose_is_no_fix(proj):
     assert not _gate(proj, _cfg(proj)).ok
 
 
+def test_a_test_the_head_does_not_define_is_no_fix(proj):
+    log, sha = _fixed_by_commit(proj)
+    _triage(log, _finding(2, "HIGH"), "confirmed",
+            probe=f"fixed in {sha[:10]}, tests/test_t.py::test_nope")  # fmt: skip
+    _passed(log, "unit_tests", sha)
+    assert not _gate(proj, _cfg(proj)).ok
+
+
+def test_a_commit_the_base_already_had_is_no_fix(proj):
+    """The base's own commit is an ancestor of every head: naming it proves no fix."""
+    log, sha = _fixed_by_commit(proj)
+    base = _git(proj, "rev-parse", "main")
+    _triage(log, _finding(2, "HIGH"), "confirmed",
+            probe=f"fixed in {base[:10]}, tests/test_t.py::test_fix")  # fmt: skip
+    _passed(log, "unit_tests", sha)
+    assert not _gate(proj, _cfg(proj)).ok
+
+
+def test_an_earlier_rounds_untriaged_finding_still_counts(proj):
+    """A finding round 1 raised, nobody triaged, and round 2 (a delta of other code) did not
+    re-check, is still untriaged."""
+    log = EventLog(proj, "reviewer")
+    f1, f2 = _finding(1), _finding(2)
+    _round(log, [f1, f2])
+    _triage(log, f2, "refuted")
+    _round(log, [f2], kind="delta")
+    assert not _gate(proj, _cfg()).ok
+
+
+def test_an_earlier_round_whose_findings_cannot_be_read_back_fails_closed(proj):
+    log = EventLog(proj, "reviewer")
+    _round(log, [{"title": "no digest"}])
+    f2 = _finding(2)
+    _round(log, [f2])
+    _triage(log, f2, "refuted")
+    assert not _gate(proj, _cfg()).ok
+
+
 def test_a_fix_commit_git_does_not_know_is_no_fix(proj):
     assert run_cli(proj, "claim", "T1", agent="bot")[0] == 0
     head = _git(proj / ".ddflow" / "worktrees" / "T1", "rev-parse", "HEAD")
@@ -360,7 +398,9 @@ def _fixed_by_commit(proj, severity="HIGH"):
     assert run_cli(proj, "claim", "T1", agent="bot")[0] == 0
     tree = proj / ".ddflow" / "worktrees" / "T1"
     (tree / "t.py").write_text("x = 1\n")
-    _git(tree, "add", "t.py")
+    (tree / "tests").mkdir(exist_ok=True)
+    (tree / "tests" / "test_t.py").write_text("def test_fix():\n    assert True\n")
+    _git(tree, "add", "t.py", "tests/test_t.py")
     _git(tree, "commit", "-qm", "fix")
     sha = _git(tree, "rev-parse", "HEAD")
     log = EventLog(proj, "reviewer")

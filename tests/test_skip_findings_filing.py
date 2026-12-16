@@ -166,3 +166,20 @@ def test_a_filing_that_fails_is_named_never_dropped(proj, monkeypatch):
     monkeypatch.setattr(SKF, "bug_found", lambda *a, **k: O.refused("bug.found", "log busy"))
     note = SKF.file_after_policy_skip(proj, Config.load(proj), "T1", GATE, agent="bot")
     assert "COULD NOT FILE" in note and "log busy" in note
+
+
+def test_a_retry_threshold_skip_files_the_findings_too(proj):
+    """`auto-after-retries` answers as a standing rule (`via = policy`), so its automatic
+    skip files the open findings like any other."""
+    cfgfile = proj / ".ddflow" / "config.toml"
+    cfgfile.write_text(
+        cfgfile.read_text().replace('policy = ["skip_after_unavailable"]', "policy = []")
+        + "auto_approve_after_retries = 1\n"
+    )
+    first = run_cli(proj, "gate", "skip", "T1", GATE, "--reason", "r", agent="bot")
+    assert first[0] == 3, first  # refused once: the operator was asked and did not answer
+    code, out, err = run_cli(proj, "gate", "skip", "T1", GATE, "--reason", "r", agent="bot")
+    assert code == 0, (out, err)
+    run = [r for r in _state(proj).items["T1"].runs_of(GATE) if r.outcome == "skipped"][-1]
+    assert run.evidence["approval"]["approved_by"] == "policy:auto-after-retries"
+    assert len(_filed_bugs(_state(proj))) == 1 and len(_filed_tasks(_state(proj))) == 1

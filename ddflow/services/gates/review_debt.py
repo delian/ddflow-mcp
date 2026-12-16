@@ -16,7 +16,8 @@ triage verdicts and the live queue -- never from what an agent says:
 - ``open``: confirmed and none of the above -- the quality debt a skip leaves.
 
 A finding an earlier round raised that the latest round no longer carries and nobody
-triaged is not listed: the later round re-reviewed that code."""
+triaged stays ``untriaged`` unless a later round cleared it (`_cleared_after_delta`); an
+earlier round's findings that cannot be read back make the whole answer unreadable."""
 
 from __future__ import annotations
 
@@ -27,7 +28,6 @@ from typing import Any
 
 from ...adapters import git as GIT
 from ...config import Config
-from ...core import blobref as B
 from .. import logblobs as LB
 from .failed_review import _cleared_after_delta, _filed, _filing_ids, _findings_payload
 from .rounds import rounds_used
@@ -56,21 +56,35 @@ class ReviewFinding:
         return self.severity in {s.strip().lower() for s in cfg.approvals.policy_unfixed_severities}
 
 
+def _test_at(root, head: str, node: str) -> bool:
+    """Is test ``node`` (`path.py::[Class::]name[params]`) defined in ``head``'s tree?"""
+    path, _, rest = node.partition("::")
+    name = rest.rsplit("::", 1)[-1].split("[", 1)[0]
+    shown = GIT.run(root, "show", f"{head}:{path}")
+    return bool(name) and shown.ok and re.search(rf"\bdef {re.escape(name)}\(", shown.out) is not None
+
+
 def fixed_by_commit(it, probe: str, cfg: Config, ancestor: Ancestor | None = None) -> bool:
     """Does ``probe`` say `fixed in <sha>` (or `fixed by <sha>`) and name a test node, with the
-    item's `policy_test_gate` passed on record AT a head that contains that commit? The pass
-    must have run the fix: a pass recorded before it, or one that names no tested head, proves
-    nothing. Fails closed: no project root, no test named, no such form, or git unable to tell
-    is no fix."""
+    item's `policy_test_gate` passed on record AT a head that contains that commit, the commit
+    new on the item (not already on its base), and the named test defined at that head? A
+    pass recorded before the fix, one that names no tested head, a commit the base already had
+    or a test that does not exist proves nothing. Fails closed: no project root, no base, no
+    such form, or git unable to tell is no fix."""
     test_gate = cfg.approvals.policy_test_gate
-    if not probe or cfg.root is None or it.gate_outcome(test_gate) != "passed":
+    base = it.base_sha or it.base
+    if not probe or cfg.root is None or not base or it.gate_outcome(test_gate) != "passed":
         return False
     rec = it.gates.get(test_gate)
     head = tested_head(rec.evidence) if rec is not None and rec.evidence else ""
-    if not head or not _TEST.search(probe):
+    tests = _TEST.findall(probe)
+    if not head or not tests or not all(_test_at(cfg.root, head, t) for t in tests):
         return False
     check = ancestor or GIT.is_ancestor
-    return any(check(cfg.root, sha, head) is True for sha in _FIXED_IN.findall(probe))
+    return any(
+        check(cfg.root, sha, head) is True and check(cfg.root, sha, base) is False
+        for sha in _FIXED_IN.findall(probe)
+    )
 
 
 def _latest_findings(it, gate: str) -> list[dict] | None:
@@ -85,7 +99,8 @@ def _latest_findings(it, gate: str) -> list[dict] | None:
 
 def _state_of(it, cfg, runs, digest, tri, latest, known, ancestor) -> str:
     """One finding's state (module docstring); "" for an untriaged finding of an earlier
-    round that the latest round no longer carries."""
+    round that a later round cleared (`_cleared_after_delta`): an earlier round's untriaged
+    finding no later round re-checked is still untriaged."""
     verdict = tri.get("verdict", "")
     probe = str(tri.get("probe") or "")
     if verdict == "refuted":
@@ -94,7 +109,7 @@ def _state_of(it, cfg, runs, digest, tri, latest, known, ancestor) -> str:
         if _cleared_after_delta(runs, digest) or fixed_by_commit(it, probe, cfg, ancestor):
             return FIXED
         return FILED if _filed(probe, known) else OPEN
-    return UNTRIAGED if latest else ""
+    return UNTRIAGED if latest or not _cleared_after_delta(runs, digest) else ""
 
 
 def _text(f: Mapping, tri: Mapping, key: str) -> str:
@@ -113,10 +128,13 @@ def classify_findings(
     runs = it.runs_of(gate)
     seen: dict[str, dict] = {}
     for run in runs:
-        found = LB.full(run.evidence or {}).get("chunk_findings")
-        if isinstance(found, B.Unavailable):
-            return None
-        for f in _findings_payload(run.evidence or {}) or []:
+        ev = LB.full(run.evidence or {})
+        if ev.get("chunk_findings") is None:
+            continue  # a record that carries no findings (a hand record, an outage)
+        found = _findings_payload(ev)
+        if found is None:
+            return None  # findings that cannot be read back: nothing may be assumed settled
+        for f in found:
             seen.setdefault(f["digest"], f)
     for f in latest:
         seen.setdefault(f["digest"], f)
