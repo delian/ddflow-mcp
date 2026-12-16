@@ -120,7 +120,8 @@ def test_the_phase_and_tag_filters_narrow_the_bugs_too(project):
     assert _ids(_pack(project, phase="P-pay"), "bugs") == ["B1"]
 
 
-def test_the_duplicate_hunt_is_the_add_time_policy(project):
+def test_the_duplicate_hunt_is_the_add_time_policy(project, monkeypatch):
+    monkeypatch.delenv("DDFLOW_DEDUPE_ON_MATCH", raising=False)  # the suite turns it off
     log = EventLog(project, "agent-test")
     for iid, path in (("PAY-twin-a", "a/x.py"), ("PAY-twin-b", "b/x.py")):
         _task(
