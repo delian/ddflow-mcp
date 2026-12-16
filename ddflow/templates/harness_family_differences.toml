@@ -1,3 +1,339 @@
 # Where the members of one lane-extension family differ (OC-kilo-diff-check). Data, not prose:
-# ddflow/services/harness_family.py derives the descriptor differences and refuses one that is
-# not listed here, a listed one that is gone, and one listed with another value.
+# ddflow/services/harness_family.py derives the descriptor differences from the shipped
+# descriptors and refuses one that is not listed here, a listed one that is gone, and one listed
+# with another value (tests/test_harness_family_differences.py).
+#
+# family  = the lane transport whose registered harnesses are compared
+# kind    = descriptor (a value of ddflow/harnesses/<id>.toml; `field` is section.key, or the
+#           section when only some members give it) | behaviour (ddflow's own code or stores;
+#           `field` is the row's name and it has a test of its own)
+# verdict = intended | gap (owner = the item that closes it) | unverified (probe = what settles it)
+# values  = what each member has today
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "commands.dir"
+verdict = "intended"
+values = { kilo = ".kilo/command", opencode = ".opencode/commands" }
+why = "Each product's own directory name (Kilo: singular, opencode: plural); `adopt` and `inventory` read the descriptor, the lane does not use it."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "detect.client_names"
+verdict = "unverified"
+values = { kilo = "[\"kilo\"]", opencode = "" }
+why = "Kilo's MCP client name was read at an initialize handshake; the name opencode 2.4.1 sends was not (opencode-install-probe.md, Not read). Without it a running opencode is recognised by the lane's own identity, not by its client name."
+owner = "OC-supervised-trials"
+probe = "read clientInfo at the MCP initialize of the first supervised opencode lane"
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "headless.dir_flag"
+verdict = "intended"
+values = { kilo = "--dir", opencode = "" }
+why = "opencode 2.x has no --dir (2.3.0 rejected it); the lane process starts in the item worktree, which is what the flag would say. Kilo keeps --dir."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "headless.effort_flag"
+verdict = "gap"
+values = { kilo = "--variant", opencode = "" }
+why = "Kilo takes the effort as --variant; opencode 2.4.1 has no such flag (the model id takes provider/model#variant), so a spawn plan passes no effort to opencode."
+owner = "OC-descriptor-resume-effort-flags"
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "headless.lane_end_argv"
+verdict = "intended"
+values = { kilo = "", opencode = "[\"opencode\", \"service\", \"stop\"]" }
+why = "opencode's own stop for the service a lane registered; Kilo has no background service to end (fix-B2da8e409cc)."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "headless.lane_end_pid_key"
+verdict = "intended"
+values = { kilo = "", opencode = "pid" }
+why = "The key of opencode's registration that holds the pid its stop signals, checked before the stop runs."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "headless.lane_end_since"
+verdict = "intended"
+values = { kilo = "", opencode = "2" }
+why = "The first opencode version with the service command."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "headless.lane_end_when"
+verdict = "intended"
+values = { kilo = "", opencode = ".local/state/opencode/service.json" }
+why = "Where opencode registers its service under a HOME; Kilo registers none."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "headless.resume_flag"
+verdict = "gap"
+values = { kilo = "--session", opencode = "" }
+why = "Kilo resumes with --session; opencode 2.4.1 run --help lists --session too, but the descriptor does not name it, so an opencode lane cannot be resumed in its session."
+owner = "OC-descriptor-resume-effort-flags"
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "headless.standalone_flag"
+verdict = "intended"
+values = { kilo = "", opencode = "--standalone" }
+why = "opencode 2.x keeps a background server per HOME and has --standalone for a private one; Kilo 7.8.40 has neither (fix-B2da8e409cc)."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "headless.standalone_since"
+verdict = "intended"
+values = { kilo = "", opencode = "2" }
+why = "The first opencode version with --standalone; Kilo has no such flag."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "hooks.file"
+verdict = "intended"
+values = { kilo = ".kilo/plugin/", opencode = ".opencode/plugins/" }
+why = "Each product's own project plugin directory (Kilo: plugin, opencode: plugins). The LANE plugin goes to the lane home's config dir for both (lanehooks DOORS), not here."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "hooks.lane_denied_tools"
+verdict = "unverified"
+values = { kilo = "[\"schedule_wakeup\", \"question\"]", opencode = "[\"question\"]" }
+why = "Kilo has a schedule_wakeup tool that a lane must not use; whether opencode 2.4.1 offers one under any name was not read. The question tool is denied for both."
+owner = "OC-supervised-trials"
+probe = "list the tools the first supervised opencode lane is offered (its run stream), and deny what waits or schedules"
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "instructions.claude_md"
+verdict = "intended"
+values = { kilo = "yes", opencode = "fallback" }
+why = "Kilo reads CLAUDE.md beside AGENTS.md; opencode reads it only when there is no AGENTS.md. A lane gets its instructions as a private file named in its config, for both."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "instructions.reads"
+verdict = "intended"
+values = { kilo = "[\"AGENTS.md\", \"CLAUDE.md\", \"CONTEXT.md\", \".kilo/\", \".kilocode/rules/\"]", opencode = "[\"AGENTS.md\", \"CLAUDE.md\"]" }
+why = "Kilo also reads CONTEXT.md and its own rule directories; the lane instruction file does not depend on either list."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "mcp.home_vars"
+verdict = "unverified"
+values = { kilo = "[\"KILO_CONFIG\", \"KILO_CONFIG_CONTENT\", \"KILO_CONFIG_DIR\", \"KILO_DB\", \"KILO_TUI_CONFIG\"]", opencode = "[\"OPENCODE_CONFIG\", \"OPENCODE_CONFIG_CONTENT\", \"OPENCODE_CONFIG_DIR\", \"OPENCODE_DB\"]" }
+why = "Kilo has one more variable that moves its files (KILO_TUI_CONFIG, read in its source); three of opencode's four were not verified and its TUI variable, if any, was not read. A variable missing here would be inherited by a lane and point it at the person's own files."
+probe = "read the flag definitions of the installed opencode version's source (packages/core flag file) for every variable that moves config, data or state"
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "mcp.path"
+verdict = "intended"
+values = { kilo = ".kilo/kilo.json", opencode = "opencode.json" }
+why = "Each product's project config file (Kilo: .kilo/kilo.json, opencode: opencode.json at the root); the lane's own config is in its home for both."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "orchestration.dispatch"
+verdict = "intended"
+values = { kilo = "task (one ordinary implement worker per lane)", opencode = "opencode config/zen agent (one claimed item each)" }
+why = "Each driver delta's own wording of its fan-out primitive; a ddflow lane is one worker and does not fan out."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "orchestration.loop"
+verdict = "intended"
+values = { kilo = "background-subagents", opencode = "subtask" }
+why = "Kilo's loop primitive is background subagents, opencode's is a subtask (observed blocking on 1.19.0 and 2.3.0); used by a user-run control session, not by a lane."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "orchestration.persist"
+verdict = "intended"
+values = { kilo = "", opencode = "printed ddflow next + cadence" }
+why = "opencode's delta names where the wave position persists; Kilo's descriptor leaves it out. Driver prose, not read by a lane."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "orchestration.stop"
+verdict = "intended"
+values = { kilo = "question tool / operator approval", opencode = "Ask and stop" }
+why = "Each driver delta's own wording of the operator gate."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "spawn.native.abort"
+verdict = "unverified"
+values = { kilo = "unknown", opencode = "yes" }
+why = "Observed on opencode 1.19.0; not read on Kilo."
+probe = "a model-backed run on Kilo: abort a child session and time the parent"
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "spawn.native.background"
+verdict = "unverified"
+values = { kilo = "unknown", opencode = "no" }
+why = "Observed on opencode 1.19.0 and 2.3.0 (the task blocks); not read on Kilo."
+probe = "a model-backed run on Kilo with one long subagent task"
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "spawn.native.result"
+verdict = "unverified"
+values = { kilo = "unknown", opencode = "tool return into the parent turn (1.19.0)" }
+why = "Observed on opencode 1.19.0; not read on Kilo."
+probe = "a model-backed run on Kilo: where the child's result arrives"
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "spawn.native.resume"
+verdict = "unverified"
+values = { kilo = "unknown", opencode = "yes" }
+why = "Documented for opencode 1.19.0; not read on Kilo."
+probe = "kilo run -s <id> on a child session"
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "spawn.native.steer"
+verdict = "unverified"
+values = { kilo = "unknown", opencode = "yes" }
+why = "Documented for opencode 1.19.0; not read on Kilo."
+probe = "POST prompt_async to a running Kilo child session"
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "spawn.process.session"
+verdict = "intended"
+values = { kilo = "kilo run -s <id> [--fork] [--attach <url>]; kilo serve; kilo attach <url>", opencode = "opencode serve; opencode run --attach <url> / -s <id> / --fork; POST /session; GET /event" }
+why = "The same routes, written per product; opencode's lists the HTTP routes too."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "spawn.process.steer"
+verdict = "intended"
+values = { kilo = "POST /session/{id}/prompt_async queues a prompt while the session is busy", opencode = "POST /session/{id}/prompt_async" }
+why = "The same route; Kilo's text adds that the prompt is queued while the session is busy."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "subagents.dir"
+verdict = "intended"
+values = { kilo = ".kilo/agent", opencode = ".opencode/agents" }
+why = "Each product's own directory name (Kilo: agent, opencode: agents); read by `adopt` and `inventory` only."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "acp"
+verdict = "unverified"
+values = { kilo = "command = kilo acp, cwd_flag = --cwd", opencode = "(not given)" }
+why = "Kilo's ACP command and cwd flag were read on 7.8.27; opencode has an `acp` subcommand (2.4.1 --help) whose flags were not read. Not used by a process lane."
+probe = "opencode acp --help on the installed version"
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "delta"
+verdict = "intended"
+values = { kilo = "kilo-cline.md", opencode = "opencode.md" }
+why = "Each product has its own driver delta: Kilo shares one with Cline, opencode has its own."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "worktrees"
+verdict = "unverified"
+values = { kilo = "dir = .kilo/worktrees", opencode = "(not given)" }
+why = "Kilo keeps its own worktrees under .kilo/worktrees; opencode's `run --worktree` starts a git worktree whose place was not read. A ddflow lane runs in the item worktree ddflow made, never in the agent's own."
+probe = "opencode run --help; a `--worktree` run on a scratch repository"
+
+[[difference]]
+family = "opencode-process"
+kind = "behaviour"
+field = "qa_store"
+verdict = "gap"
+values = { kilo = "read: ~/.local/share/kilo/kilo.db, question tool parts", opencode = "no reader" }
+why = "A person's answer in a harness's own question tool is attested from Kilo's SQLite store only (approvals/harness.py KILO_DB, scan_kilo). A lane's question tool is denied for both, so this matters for a user-run opencode session, not for a lane."
+owner = "OC-question-answer-store"
+
+[[difference]]
+family = "opencode-process"
+kind = "behaviour"
+field = "meter_store"
+verdict = "gap"
+values = { kilo = "read: [store] row of meter_sources.toml, [quota].kilo_db", opencode = "no row: unmetered" }
+why = "The local token and cost meter reads Kilo's message store only (meters_local.read_kilo). A lane's usage comes from its run stream, not from this store."
+owner = "OC-usage-meter-store"
+
+[[difference]]
+family = "opencode-process"
+kind = "behaviour"
+field = "mcp_client_row"
+verdict = "unverified"
+values = { kilo = "list_changed honoured, verified on a probed version, ranged by min_version", opencode = "list_changed honoured, read in source, by name alone (its version is 'unknown')" }
+why = "mcpshim/clients.py: Kilo's row was probed, opencode's was read in source at an older commit and never run."
+owner = "OC-supervised-trials"
+probe = "watch tools/list being re-fetched after a list_changed in the first supervised opencode lane"
+
+[[difference]]
+family = "opencode-process"
+kind = "behaviour"
+field = "stream_rules"
+verdict = "unverified"
+values = { kilo = "read live (7.8.18, 7.8.40)", opencode = "not read on any 2.x run" }
+why = "lanes/opencode.STREAM_RULES (started, tool, usage, settled, error) were read on Kilo's `run --format json` only; opencode 2.x's stream was never read (no run against a model yet). A different shape means no session id, usage or final text for an opencode lane."
+owner = "OC-supervised-trials"
+probe = "the run stream of the first supervised opencode lane, compared rule by rule (tests/test_kilo_run_stream.py is the Kilo side)"
+
+[[difference]]
+family = "opencode-process"
+kind = "behaviour"
+field = "plugin_events"
+verdict = "unverified"
+values = { kilo = "plugin-home door verified; block on throw not observed live", opencode = "plugin-home door verified (file found as a plugin on 2.4.1); event names unverified" }
+why = "The lane's pre-tool guard is a plugin in the lane home's config dir for both (lanehooks DOORS); that opencode 2.x fires tool.execute.before and blocks on a throw was not observed."
+owner = "OC-supervised-trials"
+probe = "a supervised opencode lane that tries one denied tool: the plugin's refusal must appear in the stream"
+
+[[difference]]
+family = "opencode-process"
+kind = "behaviour"
+field = "self_update"
+verdict = "unverified"
+values = { kilo = "no autoupdate key in the lane's config; `kilo upgrade` exists, its own updater policy was not read", opencode = "no autoupdate key in the lane's config; read in source: notify only unless the config of the HOME it runs under says true" }
+why = "Operator decision 2026-12-16 (Q1dca95bf9f): detect only, nothing is pinned. ddflow writes no autoupdate key into a lane's config for either and reads the version at every launch; the report of a version other than the one the facts were read on is OC-fact-version-drift-note."
+owner = "OC-fact-version-drift-note"
+probe = "read the updater policy in Kilo's source for the installed version; for both, compare `--version` before and after the first supervised lane"

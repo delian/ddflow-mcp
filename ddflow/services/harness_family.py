@@ -95,27 +95,29 @@ def _agree(values: dict[str, str]) -> bool:
     return len({v.replace(m, SELF).replace(m.upper(), SELF) for m, v in values.items()}) == 1
 
 
+def _whole_section(section: str, flat: dict[str, dict[str, str]]) -> dict[str, str]:
+    """member -> the keys it gives in ``section`` as one text, ``ABSENT`` for none."""
+    out = {}
+    for m, f in flat.items():
+        keys = [
+            (k.partition(".")[2], v) for k, v in sorted(f.items()) if k.partition(".")[0] == section
+        ]
+        out[m] = ", ".join(f"{k} = {v}" for k, v in keys) or ABSENT
+    return out
+
+
 def differences(members: tuple[str, ...]) -> dict[str, dict[str, str]]:
     """field -> {member: value} for every field on which the shipped descriptors of ``members``
     do not agree. A section only some members give is ONE entry under the section's name
     (``ABSENT`` for those without it, the keys it holds for the others), not one per key."""
     flat = {m: flatten(h) for m in members if (h := harnessreg.get(m)) is not None}
     sections = {m: {k.partition(".")[0] for k in f if "." in k} for m, f in flat.items()}
-    partial = {
-        s for ss in sections.values() for s in ss if any(s not in o for o in sections.values())
-    }
-    out: dict[str, dict[str, str]] = {}
-    for section in sorted(partial):
-        out[section] = {
-            m: ", ".join(f"{k.partition('.')[2]} = {v}" for k, v in sorted(f.items())
-                         if k.partition(".")[0] == section) or ABSENT
-            for m, f in flat.items()
-        }  # fmt: skip
+    everywhere = set.intersection(*sections.values()) if sections else set()
+    partial = set().union(*sections.values()) - everywhere
+    out = {section: _whole_section(section, flat) for section in sorted(partial)}
     for field in sorted({k for f in flat.values() for k in f}):
-        if field.partition(".")[0] in partial:
-            continue
         values = {m: f.get(field, "") for m, f in flat.items()}
-        if not _agree(values):
+        if field.partition(".")[0] not in partial and not _agree(values):
             out[field] = values
     return out
 
