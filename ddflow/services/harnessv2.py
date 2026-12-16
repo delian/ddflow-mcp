@@ -384,36 +384,37 @@ def _check_headless_table(name: str, table: dict, where: str) -> None:
     _check_agent_service(table, where)
 
 
-#: A ``*_since`` key and the fact it conditions.
-_SINCE_OF = {"standalone_since": "standalone_flag", "lane_end_since": "lane_end_argv"}
+def _since(v: Any) -> bool:
+    return isinstance(v, str) and bool(_VERSION.fullmatch(v))
+
+
+#: The private-server flag and the end-of-lane command: key -> (the fact it needs, valid, why).
+_SERVICE_RULES: dict[str, tuple[str, Any, str]] = {
+    "standalone_since": ("standalone_flag", _since, "must be a dotted version such as 2.4"),
+    "lane_end_since": ("lane_end_argv", _since, "must be a dotted version such as 2.4"),
+    "lane_end_argv": (
+        "",
+        lambda v: isinstance(v, list) and len(v) > 1 and all(isinstance(w, str) and w for w in v),
+        "must be the binary and at least one more word",
+    ),
+    "lane_end_when": (
+        "lane_end_argv",
+        lambda v: isinstance(v, str) and v[:1] not in "/~" and ".." not in v.split("/"),
+        "must be a path inside the lane home",
+    ),
+    "lane_end_timeout_s": ("", lambda v: type(v) is int and v > 0, "must be a whole number > 0"),
+}
 
 
 def _check_agent_service(table: dict, where: str) -> None:
-    """The private-server flag and the end-of-lane command."""
-
-    def bad(key: str, why: str) -> DescriptorError:
-        return DescriptorError(f"{where}: headless.{key} {why}")
-
-    for key, fact in (*_SINCE_OF.items(), ("lane_end_when", "lane_end_argv")):
-        if table.get(key) and not table.get(fact):
-            raise bad(key, f"needs headless.{fact}")
-    for key in _SINCE_OF:
+    for key, (fact, valid, why) in _SERVICE_RULES.items():
         val = table.get(key)
-        if val not in (None, "") and not (isinstance(val, str) and _VERSION.fullmatch(val)):
-            raise bad(key, "must be a dotted version number such as 2 or 2.4")
-    end = table.get("lane_end_argv")
-    if end not in (None, []) and not (
-        isinstance(end, list) and len(end) > 1 and all(isinstance(w, str) and w for w in end)
-    ):
-        raise bad("lane_end_argv", "must be the binary and at least one more word")
-    when = table.get("lane_end_when")
-    if when not in (None, "") and (
-        not isinstance(when, str) or when.startswith(("/", "~")) or ".." in when.split("/")
-    ):
-        raise bad("lane_end_when", "must be a path inside the lane home")
-    timeout = table.get("lane_end_timeout_s")
-    if timeout is not None and (type(timeout) is not int or timeout < 1):
-        raise bad("lane_end_timeout_s", "must be a whole number above 0")
+        if val in (None, "", []):
+            continue
+        if fact and not table.get(fact):
+            raise DescriptorError(f"{where}: headless.{key} needs headless.{fact}")
+        if not valid(val):
+            raise DescriptorError(f"{where}: headless.{key} {why}")
 
 
 #: An environment variable name a descriptor may route a value into.
