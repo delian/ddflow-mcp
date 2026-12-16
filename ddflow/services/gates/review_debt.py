@@ -35,13 +35,13 @@ from .rounds import rounds_used
 from .stale_head import tested_head
 
 UNTRIAGED, REFUTED, FIXED, FILED, OPEN = "untriaged", "refuted", "fixed", "filed", "open"
-#: The explicit form a fix commit is named in, as `filed as <id>` names a filing: a bare hex
-#: word in prose ("a regression of deadbee1") is no claim that it fixed anything.
-_FIXED_IN = re.compile(r"\bfixed\s+(?:in|by)\s+([0-9a-f]{7,40})\b", re.IGNORECASE)
+#: The explicit form a fix commit is named in, as `filed as <id>` names a filing: a clause
+#: (the probe's start, or after `;`, `.`, `:` or a line break) that OPENS with `fixed in|by
+#: <sha>`. A bare hex word in prose ("a regression of deadbee1") is no claim, and neither is
+#: any word before `fixed` ("not yet fully fixed in", "partly fixed by"): no negation list to
+#: outguess, the claim is affirmative by its position alone.
+_FIXED_IN = re.compile(r"(?:^|[;.:\n])\s*fixed\s+(?:in|by)\s+([0-9a-f]{7,40})\b", re.IGNORECASE)
 _TEST = re.compile(r"[\w./-]+\.py::[\w\[\]:.-]+")
-#: A negation just before the claim ("not fixed in", "not yet fixed by", "isn't fixed in"):
-#: the triage then says the finding is NOT fixed, whatever sha follows.
-_NEGATED = re.compile(r"(?:\bnot|\bnever|n't|\bno\b)\s+(?:\w+\s+)?$", re.IGNORECASE)
 
 Ancestor = Callable[[Any, str, str], "bool | None"]
 
@@ -70,13 +70,30 @@ def _defines(source: str, parts: list[str]) -> bool:
         return False
     *classes, name = parts
     for cls in classes:
-        found = [n for n in body if isinstance(n, ast.ClassDef) and n.name == cls]
-        if not found or not cls.startswith("Test"):
+        bound = _bound(body, cls)
+        if not isinstance(bound, ast.ClassDef) or not cls.startswith("Test"):
             return False
-        body = found[0].body
-    return name.startswith("test") and any(
-        isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name for n in body
+        body = bound.body
+    return name.startswith("test") and isinstance(
+        _bound(body, name), (ast.FunctionDef, ast.AsyncFunctionDef)
     )
+
+
+def _bound(body: list[ast.stmt], name: str) -> ast.stmt | None:
+    """The statement that binds ``name`` LAST in ``body``, as Python resolves it: a later
+    `class`, `def` or assignment of the same name shadows an earlier definition."""
+    last = None
+    for n in body:
+        if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            names = {n.name}
+        elif isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            names = {t.id for t in targets if isinstance(t, ast.Name)}
+        else:
+            continue
+        if name in names:
+            last = n
+    return last
 
 
 def _test_at(root, head: str, node: str) -> bool:
@@ -88,10 +105,8 @@ def _test_at(root, head: str, node: str) -> bool:
 
 
 def _fix_shas(probe: str) -> list[str]:
-    """The shas ``probe`` affirmatively names as the fix (`fixed in|by <sha>`, not negated)."""
-    return [
-        m.group(1) for m in _FIXED_IN.finditer(probe) if not _NEGATED.search(probe[: m.start()])
-    ]
+    """The shas ``probe`` names as the fix: each clause that opens with `fixed in|by <sha>`."""
+    return _FIXED_IN.findall(probe)
 
 
 def fixed_by_commit(it, probe: str, cfg: Config, ancestor: Ancestor | None = None) -> bool:

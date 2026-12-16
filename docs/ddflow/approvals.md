@@ -120,9 +120,9 @@ review gate without asking you, only when ddflow verifies every condition from i
   failure after it stays yours), every failed round's findings can be read back, and no
   finding of any round is left untriaged;
 - every confirmed finding is fixed or filed. Fixed: a later delta round did not raise it again,
-  or its triage probe says `fixed in <sha>` (never negated: `not fixed in` names no fix) and
-  names a test node, the commit is new on the item (its base does not have it), the test is a
-  collectable definition (not a comment, a string or a nested helper) at the head the item's
+  or a clause of its triage probe opens with `fixed in <sha>` (any word before it, such as
+  `not yet`, makes it prose, never a claim) and the probe names a test node, the commit is new on the item (its base does not have it), the test is a
+  collectable definition (not a comment, a string, a nested helper or a shadowed one) at the head the item's
   `policy_test_gate` (default `unit_tests`) last passed at, and that head contains the commit.
   Filed: the probe names a live bug or task (a finished task or a closed bug tracks nothing);
 - no confirmed finding of a severity in `policy_unfixed_severities` (default high and critical) is

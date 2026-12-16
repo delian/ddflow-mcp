@@ -286,8 +286,12 @@ def test_a_commit_named_in_prose_is_no_fix(proj):
 
 
 @pytest.mark.parametrize("claim", ["not fixed in", "NOT fixed by", "never fixed in",
-                                   "not yet fixed in", "isn't fixed by"])  # fmt: skip
-def test_a_negated_fix_claim_is_no_fix(proj, claim):
+                                   "not yet fixed in", "isn't fixed by",
+                                   "not yet fully fixed in", "the cause was partly fixed in",
+                                   "confirmed; hardly anything was fixed in"])  # fmt: skip
+def test_a_fix_claim_that_does_not_open_its_clause_is_no_fix(proj, claim):
+    """Only a clause that OPENS with `fixed in <sha>` claims a fix: any word before it (a
+    negation, a hedge, however many) makes it prose, never a claim."""
     log, sha = _fixed_by_commit(proj)
     _triage(log, _finding(2, "HIGH"), "confirmed",
             probe=f"{claim} {sha[:10]}, tests/test_t.py::test_fix")  # fmt: skip
@@ -303,8 +307,9 @@ def test_a_negated_fix_claim_is_no_fix(proj, claim):
         "def helper():\n    def test_fix():\n        pass\n",
         "class Other:\n    def test_fix(self):\n        pass\n",
         "def test_fix(:\n",
+        "def test_fix():\n    pass\n\ntest_fix = None\n",
     ],
-    ids=["commented", "docstring", "nested", "other-class", "syntax-error"],
+    ids=["commented", "docstring", "nested", "other-class", "syntax-error", "rebound"],
 )
 def test_a_test_only_spelled_in_the_source_is_no_fix(proj, source):
     """The named node must be a real, collectable definition at the tested head -- not a
@@ -316,6 +321,32 @@ def test_a_test_only_spelled_in_the_source_is_no_fix(proj, source):
     head = _git(tree, "rev-parse", "HEAD")
     _passed(log, "unit_tests", head)
     assert not _gate(proj, _cfg(proj)).ok
+
+
+def test_a_test_class_shadowed_by_a_later_one_is_no_fix(proj):
+    """Python binds the LAST `class TestFix`: a method only the shadowed one had is gone."""
+    log, sha = _fixed_by_commit(proj)
+    tree = proj / ".ddflow" / "worktrees" / "T1"
+    (tree / "tests" / "test_t.py").write_text(
+        "class TestFix:\n    def test_fix(self):\n        pass\n\n"
+        "class TestFix:\n    def test_other(self):\n        pass\n"
+    )
+    _git(tree, "commit", "-qam", "shadowed")
+    head = _git(tree, "rev-parse", "HEAD")
+    _triage(log, _finding(2, "HIGH"), "confirmed",
+            probe=f"fixed in {sha[:10]}, tests/test_t.py::TestFix::test_fix")  # fmt: skip
+    _passed(log, "unit_tests", head)
+    assert not _gate(proj, _cfg(proj)).ok
+
+
+@pytest.mark.parametrize("opening", ["fixed in {sha}, ", "Refuted the rest; fixed by {sha}: ",
+                                     "partly a guess.\nFixed in {sha} with "])  # fmt: skip
+def test_a_clause_that_opens_with_the_claim_is_a_fix(proj, opening):
+    log, sha = _fixed_by_commit(proj)
+    _triage(log, _finding(2, "HIGH"), "confirmed",
+            probe=opening.format(sha=sha[:10]) + "tests/test_t.py::test_fix")  # fmt: skip
+    _passed(log, "unit_tests", sha)
+    assert _gate(proj, _cfg(proj)).ok
 
 
 def test_a_class_method_and_a_parametrized_async_test_are_found(proj):
