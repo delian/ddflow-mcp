@@ -41,6 +41,16 @@ value of a known one (exit 3, naming the key) outright, before writing. A map or
 refuses a non-string element instead of casting it (`null` is not the string `"None"`).
 A test asserts every knob carries documentation, so the reference cannot rot.
 
+**Which checkout a write lands in.** The committed `.ddflow/config.toml` reaches the project
+through a branch, so `ddflow config --set`, `--append-toml` and `ddflow_configure` write it in
+the checkout the command runs in: the primary, or the linked worktree of a claimed item. The
+answer names the file written, and a write in a worktree says that it takes effect when that
+branch lands. The machine-local `.ddflow/local/config.toml` is one per machine, read from the
+primary by every worktree, and is never written in a worktree. An agent's approval
+(`--approval ID`) binds the checkout it was asked for and is not spent on a write that is
+refused. `ddflow hooks install|uninstall --claude` (and `--gemini`, `--harness`) write an
+agent's committed settings file in the same checkout.
+
 **Config across versions (D-compat).** An older ddflow changes the keys it knows and keeps the
 rest of the file untouched. `ddflow config --set`, `--append-toml` and `ddflow_configure`
 judge the keys they WRITE strictly (an unknown one is a typo, exit 1) and everything else the

@@ -83,3 +83,47 @@ def test_a_changed_shebang_is_code(repo):
     old = "#!/bin/sh\nfalse\necho ok\n"
     new = old.replace("/bin/sh", "/bin/sh -e")
     assert _project_kind(repo, "sh;.sh;#", "check.sh", old, new) == ""
+
+
+def test_a_cpp_computed_root_directory_walk_reads_a_changed_code_file(repo):
+    """B-inert-cpp-source-walk: a source scan must survive a comment-only edit's selection."""
+    _commit(repo, "src/lib.cpp", "// comment\nint answer() { return 42; }\n")
+    _commit(
+        repo,
+        "tests/source_test.cpp",
+        "#include <filesystem>\n"
+        "void source_files_compile() {\n"
+        "    const auto root = std::filesystem::current_path();\n"
+        "    for (const auto &entry : std::filesystem::directory_iterator(root)) {\n"
+        "        (void)entry;\n"
+        "    }\n"
+        "}\n",
+    )
+
+    picked, cut = DO.tests_reading(_cfg(repo), repo, ["src/lib.cpp"])
+
+    assert "tests/source_test.cpp" in picked, (picked, cut)
+
+
+def test_a_posix_computed_root_directory_walk_is_a_reader():
+    """B-inert-cpp-source-walk: pre-C++17 tests use the same computed-root idiom."""
+    text = (
+        "char buf[4096];\n"
+        "getcwd(buf, sizeof buf);\n"
+        "DIR *dir = opendir(buf);\n"
+        "while (auto *entry = readdir(dir)) { (void)entry; }\n"
+    )
+
+    assert DO._walks(text, "src/lib.cpp")
+
+
+def test_a_getcwd_result_variable_directory_walk_is_a_reader():
+    """B-inert-cpp-source-walk: POSIX may return the computed root instead of filling a buffer."""
+    text = (
+        "char *root = getcwd(NULL, 0);\n"
+        'strcat(root, "/src");\n'
+        "DIR *d = opendir(root);\n"
+        "while (readdir(d)) {}\n"
+    )
+
+    assert DO._walks(text, "src/lib.cpp")
