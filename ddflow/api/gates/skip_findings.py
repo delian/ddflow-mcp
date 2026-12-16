@@ -203,7 +203,13 @@ def file_after_policy_skip(repo: Path, cfg, item: str, gate: str, *, agent: str 
     note, never dropped: the debt then has the operator's eye instead of no owner."""
     log, _cfg, st = _load(repo, agent)
     it = st.items.get(item)
-    rows = RD.classify_findings(st, cfg, it, gate) if it is not None else None
+    if it is None:
+        return ""
+    rows = RD.classify_findings(st, cfg, it, gate)
+    if rows is None:
+        out = _Filing()
+        out.failed.append(f"{item}'s {gate} findings cannot be read back (`ddflow review show`)")
+        return out.note()
     if not rows:
         return ""
     gskip = SF.open_followup(st, item, gate)

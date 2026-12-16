@@ -168,6 +168,18 @@ def test_a_filing_that_fails_is_named_never_dropped(proj, monkeypatch):
     assert "COULD NOT FILE" in note and "log busy" in note
 
 
+def test_findings_that_cannot_be_read_back_are_named_never_silent(proj):
+    """An automatic skip whose findings cannot be read back leaves debt nobody filed: the
+    note says so instead of reading as "nothing to file"."""
+    EventLog(proj, "reviewer").append(
+        "gate.failed", "T1", {"gate": GATE, "reason": "review found issues",
+                              "evidence": {"review_kind": "full", "chunk_findings": "garbled"}},
+    )  # fmt: skip
+    note = SKF.file_after_policy_skip(proj, Config.load(proj), "T1", GATE, agent="bot")
+    assert "COULD NOT FILE" in note and "cannot be read back" in note
+    assert not _filed_bugs(_state(proj))
+
+
 def test_a_retry_threshold_skip_files_the_findings_too(proj):
     """`auto-after-retries` answers as a standing rule (`via = policy`), so its automatic
     skip files the open findings like any other."""
