@@ -32,9 +32,10 @@ from typing import Any
 from ..config import Config
 from ..infra import tomlcfg
 from . import cmdrunner as CR
+from . import review_keys
 from .gates.defs import GateDef
 from .gates.reviewers import independence_level, is_reviewer_gate, review_tier
-from .review.transport import probe_endpoint
+from .review.transport import served_models
 
 OK, UNAVAILABLE, UNKNOWN = "ok", "unavailable", "unknown"
 COMMAND, REVIEWER, COMPANION = "command", "reviewer", "companion"
@@ -60,10 +61,10 @@ class Probes:
     """What reaches outside the process, so a test checks the rules without a tool or a network.
 
     ``runner`` runs a declared line (`cmdrunner.CommandRunner`); ``models`` lists the model ids
-    an endpoint serves (`review.transport.probe_endpoint`); the two timeouts bound them."""
+    an endpoint serves, None when it could not tell (`review.transport.served_models`); the two timeouts bound them."""
 
     runner: Any = field(default_factory=CR.CommandRunner)
-    models: Callable[[str, float], list[str]] = probe_endpoint
+    models: Callable[[str, float], list[str] | None] = served_models
     run_timeout_s: float = 20.0
     endpoint_timeout_s: float = 4.0
 
@@ -92,21 +93,33 @@ class GateRoutes:
         return f"{self.gate}: {self.why}" + (f" ({'; '.join(bad)})" if bad else "")
 
 
-def _path(ctx: Context) -> str | None:
-    return ctx.env.get("PATH")
+def _path(ctx: Context) -> str:
+    """The PATH a child of the context searches (`cmdrunner.search_path`): never the launcher's."""
+    return CR.search_path(ctx.env)
+
+
+def _program(line: str, ctx: Context) -> tuple[str, str, str]:
+    """(status, program, why) of the program ``line`` starts: a plain word is on the context's
+    PATH or it is not; anything else (a path, shell syntax, a builtin) is not judged here."""
+    program = CR.leading_program(line)
+    if not program:
+        shown = line.strip().split()[0] if line.strip() else "(empty)"
+        return (
+            UNKNOWN,
+            shown,
+            "not a plain program name: whether it can run is not judged before the run",
+        )
+    if CR.executable_missing(line, path=_path(ctx)):
+        return UNAVAILABLE, program, f"{program} is not on the PATH it would run with"
+    return OK, program, ""
 
 
 def _command_route(gdef: GateDef, ctx: Context) -> list[Route]:
-    """The program a command gate runs: on the context's PATH, or not."""
+    """The program a command gate runs: on the context's PATH, not there, or not judged."""
     if not gdef.is_command_gate:
         return []
-    missing = CR.executable_missing(gdef.command, path=_path(ctx))
-    program = missing or gdef.command.strip().split()[0]
-    if missing:
-        return [
-            Route(COMMAND, program, UNAVAILABLE, f"{missing} is not on the PATH it would run with")
-        ]
-    return [Route(COMMAND, program, OK)]
+    status, program, why = _program(gdef.command, ctx)
+    return [Route(COMMAND, program, status, why)]
 
 
 def _independence(cfg: Config, ctx: Context, model: str, family: str = "") -> tuple[str, str]:
@@ -126,22 +139,14 @@ def _independence(cfg: Config, ctx: Context, model: str, family: str = "") -> tu
 
 
 def _key_gap(rev: Any, ctx: Context) -> str:
-    """Why the reviewer's key cannot be read in the context, "" when it can or none is asked."""
-    name, file = str(rev.api_key_env or ""), str(rev.api_key_file or "")
-    if not name and not file:
+    """Why the reviewer's key cannot be used from the context, "" when it can or none is asked:
+    the rules of the review itself (`review_keys.resolve_key`), asked of the context's
+    environment and home. Names and paths only; the value is never kept."""
+    name = str(rev.api_key_env or "")
+    got = review_keys.resolve_key(name, str(rev.api_key_file or ""), name, environ=ctx.env)
+    if got or not got.reason:
         return ""
-    if name and ctx.env.get(name):
-        return ""
-    if file:
-        home = ctx.env.get("HOME", "")
-        path = Path(home + file[1:]) if file.startswith("~/") and home else Path(file)
-        if path.is_file():
-            return ""
-    said = [
-        f"its key variable {name} is not in that environment (pass it: [lanes].pass_env)"
-    ] * bool(name)
-    said += [f"its key file {file} is not found from there"] * bool(file)
-    return " and ".join(said)
+    return f"{got.reason}, from that environment (a key variable is passed with [lanes].pass_env)"
 
 
 def _endpoint(rev: Any, probes: Probes) -> tuple[str, str]:
@@ -150,7 +155,12 @@ def _endpoint(rev: Any, probes: Probes) -> tuple[str, str]:
         return UNKNOWN, f"a {rev.kind} reviewer's endpoint is not probed before the run"
     if rev.api_key_env or rev.api_key_file:
         return UNKNOWN, "a keyed endpoint is not probed before the run"
-    served = probes.models(rev.base_url, probes.endpoint_timeout_s)
+    try:
+        served = probes.models(rev.base_url, probes.endpoint_timeout_s)
+    except (OSError, ValueError) as e:  # an endpoint that cannot be asked is not a verdict
+        return UNKNOWN, f"its endpoint could not be asked ({type(e).__name__})"
+    if served is None:
+        return UNKNOWN, "its endpoint did not answer in time, or not with a model list"
     if not served:
         if (rev.launch or {}).get("command"):
             return UNKNOWN, "nothing answers at its endpoint yet; it is started on demand"
@@ -160,21 +170,25 @@ def _endpoint(rev: Any, probes: Probes) -> tuple[str, str]:
     return OK, ""
 
 
-def _reviewer_route(rev: Any, gdef: GateDef, cfg: Config, ctx: Context, probes: Probes) -> Route:
-    """One configured reviewer, checked in order: runnable, model named, key readable,
-    independent of the author (where the gate asks it), endpoint serving the model."""
+def _reviewer_route(
+    rev: Any, independent: bool, cfg: Config, ctx: Context, probes: Probes
+) -> Route:
+    """One configured reviewer, checked in order: runnable, model named, key usable,
+    independent of the author (``independent``: the gate is a reviewer gate), endpoint serving
+    the model."""
 
     def route(status: str, why: str = "") -> Route:
         return Route(REVIEWER, rev.name, status, why)
 
     if rev.kind == "command":
-        if missing := CR.executable_missing(rev.command, path=_path(ctx)):
-            return route(UNAVAILABLE, f"{missing} is not on the PATH it would run with")
+        status, _, why = _program(rev.command, ctx)
+        if status != OK:
+            return route(status, why)
     elif not str(rev.model).strip():
         return route(UNAVAILABLE, "it names no model")
     if gap := _key_gap(rev, ctx):
         return route(UNAVAILABLE, gap)
-    if gdef.reviewer == "different_family":
+    if independent:
         status, why = _independence(cfg, ctx, rev.model, rev.family)
         if status != OK:
             return route(status, why)
@@ -183,18 +197,22 @@ def _reviewer_route(rev: Any, gdef: GateDef, cfg: Config, ctx: Context, probes: 
     return route(*_endpoint(rev, probes))
 
 
-def _declared_model(c: Any, ctx: Context) -> str:
-    """The model the companion's own config names in the context's tree, "" when none does."""
+def _declared_model(c: Any, ctx: Context) -> tuple[str, str]:
+    """(the model the companion's own config names in the context's tree, why it could not be
+    read). Both "" when the companion declares no place for it or the file is not there."""
     if not (c.model_file and c.model_key):
-        return ""
+        return "", ""
     path = ctx.cwd / c.model_file
     if not path.is_file():
-        return ""
+        return "", ""
     try:
         value = tomlcfg.read_toml(path).get(c.model_key)
-    except (OSError, ValueError):
-        return ""
-    return value.strip() if isinstance(value, str) else ""
+    except (OSError, ValueError) as e:
+        return (
+            "",
+            f"its {c.model_file} cannot be read ({type(e).__name__}), so its model is unknown",
+        )
+    return (value.strip() if isinstance(value, str) else ""), ""
 
 
 def _probe(c: Any, ctx: Context, probes: Probes) -> tuple[str, str]:
@@ -224,7 +242,7 @@ def _probe(c: Any, ctx: Context, probes: Probes) -> tuple[str, str]:
     return OK, ""
 
 
-def _companion_route(c: Any, gdef: GateDef, cfg: Config, ctx: Context, probes: Probes) -> Route:
+def _companion_route(c: Any, independent: bool, cfg: Config, ctx: Context, probes: Probes) -> Route:
     """One companion that lists the gate. A command-line tool is probed in the context; an MCP
     server is an AID to the agent, and a launched lane's private config registers ddflow's alone."""
 
@@ -236,18 +254,20 @@ def _companion_route(c: Any, gdef: GateDef, cfg: Config, ctx: Context, probes: P
     program = (c.lane_probe or c.detect or [c.command])[0]
     if not program:
         return route(UNKNOWN, "it names no program to look for")
-    if missing := CR.executable_missing(shlex.quote(program), path=_path(ctx)):
-        hint = f" (install: {c.install})" if c.install else ""
-        return route(UNAVAILABLE, f"{missing} is not on the PATH it would run with{hint}")
-    status, why = _probe(c, ctx, probes) if c.lane_probe else (OK, "")
+    status, _, why = _program(shlex.quote(program), ctx)
+    if status == UNAVAILABLE and c.install:
+        why += f" (install: {c.install})"
+    if status == OK and c.lane_probe:
+        status, why = _probe(c, ctx, probes)
     if status != OK:
         return route(status, why)
-    if model := _declared_model(c, ctx):
+    model, unread = _declared_model(c, ctx)
+    if unread and independent:
+        return route(UNKNOWN, unread)
+    if model:
         ind, said = _independence(cfg, ctx, model)
-        if ind != OK and gdef.reviewer == "different_family":
+        if ind != OK and independent:
             return route(ind, said)
-        if ind == UNAVAILABLE:
-            return route(OK, f"{said}: its review adds no independence")
     return route(OK)
 
 
@@ -293,13 +313,14 @@ def resolve(
             continue
         routes = _command_route(gdef, ctx)
         if not gdef.is_command_gate and not gdef.is_human_gate:
+            independent = is_reviewer_gate(gate, gdef)
             routes += [
-                _reviewer_route(r, gdef, cfg, ctx, probes)
+                _reviewer_route(r, independent, cfg, ctx, probes)
                 for r in reviewers
                 if r.enabled and gate in r.gates
             ]
             routes += [
-                _companion_route(c, gdef, cfg, ctx, probes)
+                _companion_route(c, independent, cfg, ctx, probes)
                 for c in companions
                 if gate in c.gates and (c.default or c.lane_probe)
             ]

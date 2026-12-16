@@ -4,14 +4,17 @@ so a gate a project adds gets the same check as a shipped one."""
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
+from ddflow.adapters import http as HTTP
 from ddflow.config import Config
 from ddflow.services import cmdrunner as CR
 from ddflow.services import companions as CO
 from ddflow.services import gateroutes as GR
 from ddflow.services.gates.defs import load_gates
+from ddflow.services.review import transport as RT
 from ddflow.services.review.model import load_reviewers
 
 AUTHOR = "claude-sonnet-4"
@@ -266,3 +269,112 @@ def test_the_shipped_review_tool_shares_its_store_and_reads_its_doctor_by_check_
         assert re.search(c.lane_probe_output, DOCTOR % "ok")
         assert not re.search(c.lane_probe_output, DOCTOR % "warn")
         assert c.gates
+
+
+# --- what the first standards review of this change found (roborev job 7564) ------------------
+
+
+def test_a_command_that_is_a_path_or_shell_syntax_is_not_judged_and_never_reported_ok(tmp_path):
+    repo = project(
+        tmp_path,
+        '[gate.by_path]\ncommand = "/missing/review-tool --x"\n'
+        '[gate.by_shell]\ncommand = "cd tests && madeup-checker"\n',
+    )
+    got = resolved(repo, ["by_path", "by_shell"], {"PATH": bin_dir(tmp_path)})
+    assert got["by_path"].status == GR.UNKNOWN and got["by_shell"].status == GR.UNKNOWN
+
+
+def test_an_environment_without_a_path_searches_the_default_path_not_the_launchers(
+    tmp_path, monkeypatch
+):
+    repo = project(tmp_path, '[gate.madeup]\ncommand = "madeup-checker --strict"\n')
+    monkeypatch.setenv("PATH", bin_dir(tmp_path, "madeup-checker") + os.pathsep + os.defpath)
+    assert (
+        resolved(repo, ["madeup"], {})["madeup"].status == GR.UNAVAILABLE
+    )  # only the launcher has it
+
+
+def test_an_endpoint_that_did_not_answer_in_time_is_unknown_not_unavailable(tmp_path):
+    repo = project(tmp_path, REVIEW_GATE, reviewers=REVIEWER)
+    slow = GR.Probes(runner=FakeRunner(), models=lambda url, timeout_s: None)
+    assert resolved(repo, ["madeup_review"], {}, pr=slow)["madeup_review"].status == GR.UNKNOWN
+
+
+class _Client:
+    def __init__(self, body=b"", error=None):
+        self.body, self.error = body, error
+
+    def request(self, method, url, **kw):
+        if self.error is not None:
+            raise self.error
+        return HTTP.HttpResponse(200, {}, self.body)
+
+
+def test_served_models_tells_no_answer_in_time_and_a_malformed_body_from_nothing_there(monkeypatch):
+    def served(**kw):
+        monkeypatch.setattr(RT, "_client", lambda: _Client(**kw))
+        return RT.served_models("http://reviewer.invalid/v1")
+
+    assert served(body=b'{"data": [{"id": "m1"}, {"id": ""}, 7]}') == ["m1"]
+    assert served(body=b'{"data": []}') == []
+    assert served(error=HTTP.HttpConnectionError("refused")) == []
+    assert served(error=HTTP.HttpTimeout("slow")) is None
+    assert served(error=HTTP.HttpConnectionError("slow", timed_out=True)) is None
+    assert served(body=b"[]") is None  # valid JSON that is not a models document
+    assert served(body=b"not json") is None
+    monkeypatch.setattr(RT, "_client", lambda: _Client(body=b"[]"))
+    assert RT.probe_endpoint("http://reviewer.invalid/v1") == []  # the old callers still get a list
+
+
+def test_a_key_file_the_review_itself_would_refuse_is_unavailable_and_one_it_accepts_is_not(
+    tmp_path,
+):
+    home = tmp_path / "lanehome"
+    home.mkdir()
+    key = home / "k.key"
+    key.write_text("sk-madeup\n")
+    repo = project(tmp_path, REVIEW_GATE)
+    (repo / ".ddflow" / "local").mkdir()  # a key file is named only in the machine-local layer
+    (repo / ".ddflow" / "local" / "reviewers.toml").write_text(
+        REVIEWER + 'api_key_file = "~/k.key"\n'
+    )
+    env = {"HOME": str(home)}
+    key.chmod(0o644)
+    loose = resolved(repo, ["madeup_review"], env)["madeup_review"]
+    assert loose.status == GR.UNAVAILABLE and "chmod 600" in loose.line()
+    assert "sk-madeup" not in loose.line()
+    key.chmod(0o600)
+    assert (
+        resolved(repo, ["madeup_review"], env)["madeup_review"].status == GR.UNKNOWN
+    )  # keyed: not probed
+    assert (
+        resolved(repo, ["madeup_review"], {"HOME": str(tmp_path)})["madeup_review"].status
+        == GR.UNAVAILABLE
+    )
+
+
+def test_a_model_file_that_cannot_be_read_leaves_a_reviewer_gate_unknown(tmp_path):
+    extra = 'model_file = ".madeuptool.toml"\nmodel_key = "model"\n'
+    repo = project(tmp_path, REVIEW_GATE, companions=TOOL + extra)
+    (repo / ".madeuptool.toml").write_text("model = = broken\n")
+    got = resolved(repo, ["madeup_review"], {"PATH": bin_dir(tmp_path, "madeuptool")})
+    assert (
+        got["madeup_review"].status == GR.UNKNOWN
+        and "cannot be read" in got["madeup_review"].line()
+    )
+
+
+def test_a_shipped_reviewer_gate_that_declares_no_policy_still_asks_independence(tmp_path):
+    """`standards` declares no `reviewer` and is a reviewer gate all the same: a tool whose
+    model is the author's own does not serve it, and one of another family does."""
+    tool = TOOL.replace('gates = ["madeup_review"]', 'gates = ["standards"]')
+    tool += 'model_file = ".madeuptool.toml"\nmodel_key = "model"\n'
+    repo = project(tmp_path, companions=tool)
+    (repo / ".madeuptool.toml").write_text('model = "provider/deepseek-chat"\n')
+    env = {"PATH": bin_dir(tmp_path, "madeuptool")}
+    probe = probes(FakeRunner({"roborev": CR.CommandRun("ran", code=1)}))
+    same = resolved(repo, ["standards"], env, author="deepseek-chat", pr=probe)["standards"]
+    madeup = next(r for r in same.routes if r.name == "madeuptool")
+    assert madeup.status == GR.UNAVAILABLE and "not independent" in madeup.why
+    other = resolved(repo, ["standards"], env, pr=probe)["standards"]
+    assert next(r for r in other.routes if r.name == "madeuptool").status == GR.OK

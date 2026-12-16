@@ -691,12 +691,15 @@ environment:
 
 | Route | What is checked |
 |---|---|
-| a gate's `command` | its program is on the lane's PATH |
-| a `[[reviewer]]` | its key variable or key file is readable from the lane; for a `reviewer = "different_family"` gate its model is independent of the lane's author; a keyless OpenAI-compatible endpoint answers and serves the model |
-| a `cli` companion | it is on the lane's PATH; its `lane_probe` passes; the model its config names is independent of the author where the gate asks it |
+| a gate's `command` | its program is on the lane's PATH (a path or a shell line is not judged: could not tell) |
+| a `[[reviewer]]` | its key is usable from the lane, by the rules of the review itself (variable, then key file, owner-only); on a reviewer gate its model is independent of the lane's author; a keyless OpenAI-compatible endpoint answers and serves the model |
+| a `cli` companion | it is on the lane's PATH; its `lane_probe` passes; on a reviewer gate the model its config names is independent of the author |
+
+A reviewer gate is one that declares `reviewer = "different_family"`, or a shipped review
+gate that declares nothing (`standards`); `same_family_ok` asks no independence.
 
 A gate is **unavailable** when it has declared routes and none works, **could not tell**
-when a probe did not run (a timeout, a keyed endpoint, an undeclared author), and fine
+when a probe did not run or could not judge (a timeout, a keyed endpoint, an undeclared author, a file that cannot be read), and fine
 otherwise. A gate with no declared route is the agent's own, and an MCP companion is an
 aid to the agent, so neither ever blocks. `[lanes] gate_preflight` decides what an
 unavailable gate does: `refuse` (the default) starts no lane and names each gate, route

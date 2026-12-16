@@ -108,17 +108,20 @@ SHELL_WORDS = frozenset(
 )
 
 
-def executable_missing(command: str, path: str | None = None) -> str:
-    """The leading program of ``command`` when it is a plain word and not installed, else "".
+def search_path(env: Mapping[str, str]) -> str:
+    """The PATH a child started with ``env`` searches: its own, else the default search path
+    (never the parent's)."""
+    return env.get("PATH", os.defpath)
+
+
+def leading_program(command: str) -> str:
+    """The leading program of ``command`` when it is a plain word looked up on PATH, else "".
 
     "" means *no opinion*: an empty line, one that opens with shell syntax, a builtin or
     compound word, a path (the exec decides), or text `shlex` cannot split (the shell will
     say so). Leading ``VAR=value`` words are environment, not the program. Being sure only
     about the easy case is the point: a guess about compound shell would produce false
     UNAVAILABLEs, which stall a pipeline as surely as a false pass corrupts one.
-
-    ``path`` is the ``PATH`` the command will run under (default: this process's); an
-    environment handed to the child without a ``PATH`` leaves it the default search path.
     """
     cmd = command.strip()
     if not cmd or cmd[0] in SHELL_META:
@@ -131,6 +134,20 @@ def executable_missing(command: str, path: str | None = None) -> str:
     if not program or any(ch in SHELL_META for ch in program):
         return ""
     if program in SHELL_WORDS or "/" in program:
+        return ""
+    return program
+
+
+def executable_missing(command: str, path: str | None = None) -> str:
+    """The leading program of ``command`` when it is a plain word and not installed, else "".
+
+    "" is *no opinion* as much as "installed": `leading_program` says which lines are judged.
+
+    ``path`` is the ``PATH`` the command will run under (default: this process's); an
+    environment handed to the child without a ``PATH`` leaves it the default search path.
+    """
+    program = leading_program(command)
+    if not program:
         return ""
     return "" if shutil.which(program, path=path) else program
 
@@ -292,9 +309,7 @@ class CommandRunner:
             raise TypeError("CommandRunner.start takes a Declared operator command, not a string")
         line = declared.line
         if check_installed and (
-            missing := executable_missing(
-                line, None if env is None else env.get("PATH", os.defpath)
-            )
+            missing := executable_missing(line, None if env is None else search_path(env))
         ):
             missing_run = _unavailable(
                 line, MISSING, f"{missing!r} is not installed", missing=missing
@@ -329,9 +344,7 @@ class CommandRunner:
         suite_scope: str = "",
     ) -> CommandRun:
         if check_installed and (
-            missing := executable_missing(
-                line, None if env is None else env.get("PATH", os.defpath)
-            )
+            missing := executable_missing(line, None if env is None else search_path(env))
         ):
             return _unavailable(line, MISSING, f"{missing!r} is not installed", missing=missing)
         if self.slots is None:

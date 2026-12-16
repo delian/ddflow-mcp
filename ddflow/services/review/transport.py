@@ -88,6 +88,30 @@ def _client() -> HttpClient:
     return default_client()
 
 
+def served_models(base_url: str, timeout_s: float = 4.0) -> list[str] | None:
+    """Model ids served at ``base_url``: a list when the endpoint ANSWERED the question ([] when
+    nothing listens there, it refused the request or it lists none), ``None`` when that could
+    not be told: it did not answer in time, or what it sent is not a models document. A caller
+    that refuses on "nothing serves this" must not refuse on ``None``.
+    """
+
+    url = rewrite_localhost(base_url).rstrip("/") + "/models"
+    try:
+        resp = _client().request("GET", url, timeout=timeout_s, on_connect=_attach_to_running)
+    except HttpError as e:
+        return None if isinstance(e, TimeoutError) or getattr(e, "timed_out", False) else []
+    try:
+        body = json.loads(resp.body.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    rows = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        return None
+    return [
+        m["id"] for m in rows if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]
+    ]
+
+
 def probe_endpoint(base_url: str, timeout_s: float = 4.0) -> list[str]:
     """Model ids served at ``base_url``, or [] if nothing answers.
 
@@ -95,13 +119,7 @@ def probe_endpoint(base_url: str, timeout_s: float = 4.0) -> list[str]:
     candidate ports, and a closed port must cost milliseconds, not a stack trace.
     """
 
-    url = rewrite_localhost(base_url).rstrip("/") + "/models"
-    try:
-        resp = _client().request("GET", url, timeout=timeout_s, on_connect=_attach_to_running)
-        body = json.loads(resp.body.decode("utf-8", "replace"))
-    except (HttpError, ValueError, json.JSONDecodeError):
-        return []
-    return [m.get("id", "") for m in body.get("data", []) if m.get("id")]
+    return served_models(base_url, timeout_s) or []
 
 
 def detect(
