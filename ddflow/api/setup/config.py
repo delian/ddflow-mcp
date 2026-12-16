@@ -26,7 +26,6 @@ from ...views import default_toml as D
 from ...views import human
 from .._base import _load
 from ..knowledge import session_note
-from .adopt import files_tree
 
 
 @dataclass
@@ -184,7 +183,7 @@ def refuse_local_from_worktree(
         primary = W.repo_root(repo).resolve()
     except W.GitError:
         return None
-    tree = files_tree(primary, where)
+    tree = W.files_tree(primary, where)
     if tree == primary:
         return None
     return O.refused(
@@ -204,8 +203,49 @@ def _config_refused(why: str, **data: Any) -> O.Outcome:
     return O.refused("config", why, rows=[], text="", **data)
 
 
+@dataclass(frozen=True)
+class _Target:
+    """Where one config write lands: the layer, and the checkout holding its file."""
+
+    layer: str
+    #: The checkout written: the caller's own tree for the committed layer
+    #: (`infra.worktree.files_tree`), the primary for the machine-local one.
+    tree: Path
+    #: ``tree`` as the log stores a worktree path; "" for the primary checkout.
+    label: str
+
+
+def _target(repo: Path, layer: str, where: Path | None) -> _Target:
+    """The checkout ``layer``'s file is written in for a caller standing at ``where``.
+
+    The committed layer reaches the project through the caller's branch, so it is the
+    caller's own checkout (B542ea15064); the machine-local layer is one per machine, read
+    from the primary by every worktree, and stays there."""
+    tree = Path(repo) if layer == "local" else W.files_tree(repo, where)
+    if tree.resolve() == Path(repo).resolve():
+        return _Target(layer, Path(repo), "")
+    return _Target(layer, tree, W.store_path(repo, tree))
+
+
+def _edit_of(edit: ConfigEdit) -> CW.Edit:
+    """The writer's edit for ``edit``. What a person typed: `5` and `true` are literals
+    unless the knob declares text."""
+    if edit.set:
+        return CW.SetPairs([(edit.set, _set_value(edit.set, edit.value))])
+    return CW.AppendText(edit.append_toml)
+
+
+def _write_refused(error: str, edit: ConfigEdit) -> O.Outcome:
+    """The outcome of a write the writer refused or could not make: nothing was written."""
+    # A key that is not plain (D-plain-keys) is refused, not failed: exit 3.
+    done = O.refused if isinstance(error, CW.KeyRefused) else O.failed
+    if edit.set:
+        return done("config", error, key=edit.set, value=edit.value, rows=[], text="")
+    return done("config", error, path="", rows=[], text="")
+
+
 def _approval_stamp(
-    log, cfg, state, edit: ConfigEdit, layer: str, approval: str, marked: bool
+    log, cfg, state, edit: ConfigEdit, target: _Target, approval: str, marked: bool
 ) -> tuple[O.Outcome | None, dict[str, Any]]:
     """``(refusal, {})``, or ``(None, stamp)`` for the operator's approval of this write."""
     if not marked:
@@ -236,7 +276,12 @@ def _approval_stamp(
         agent=log.agent_id,
         item=edit.set or "append-toml",
         target=edit.value if edit.set else approval_target,
-        state=APCS.config_set_state(edit.set or "append-toml", approval_target, layer),
+        # The checkout is bound twice over: in the state digest, and as an argument the
+        # person reads in the request. An approval for one checkout is not one for another.
+        args={APCS.CONFIG_SET_TREE: target.label} if target.label else (),
+        state=APCS.config_set_state(
+            edit.set or "append-toml", approval_target, target.layer, target.label
+        ),
     )
     decision = CN.operator_gate(log, cfg, canon, approval_id=approval)
     if not decision.ok:
@@ -248,43 +293,61 @@ def _approval_stamp(
     return None, decision.stamp
 
 
+def _tree_note(target: _Target) -> str:
+    """What a committed write in a linked worktree means here: nothing, until it lands."""
+    if not target.label:
+        return ""
+    return (
+        f"\n  written in the linked worktree {target.label}: commit it on that branch; "
+        "it takes effect when the branch lands"
+    )
+
+
+def _tree_data(target: _Target) -> dict[str, str]:
+    """The worktree fields of a write's answer; none for a write in the primary."""
+    if not target.label:
+        return {}
+    return {"tree": target.label, "tree_note": _tree_note(target)}
+
+
 def _set_knob(
     repo: Path,
     edit: ConfigEdit,
     *,
     defaulted: bool,
-    layer: str,
+    target: _Target,
     person: bool,
     stamp: dict[str, Any],
     agent: str,
 ) -> O.Outcome:
-    # What a person typed: `5` and `true` are literals unless the knob declares text.
-    value = _set_value(edit.set, edit.value)
+    layer = target.layer
     res = CW.apply_edit(
         repo,
-        CW.SetPairs([(edit.set, value)]),
+        _edit_of(edit),
         layer=layer,
         person=person,
         approved=bool(stamp),
         agent=agent,
+        tree=target.tree,
     )
     if res.error:
-        # A key that is not plain (D-plain-keys) is refused, not failed: exit 3.
-        done = O.refused if isinstance(res.error, CW.KeyRefused) else O.failed
-        return done("config", res.error, key=edit.set, value=edit.value, rows=[], text="")
-    literal = CW._literal(value)
+        return _write_refused(res.error, edit)
+    literal = CW._literal(_set_value(edit.set, edit.value))
     shadow = shadow_report(repo, edit.set, layer)
-    target = str(CW.config_file(repo, local=layer == "local"))
+    # The file the writer wrote, never one computed beside it: the two disagreed (B542ea15064).
+    written = str(res.path)
     return O.ok(
         "config",
         key=edit.set,
         value=edit.value,
         literal=literal,
-        path=target,
+        path=written,
         local=layer == "local",
+        **_tree_data(target),
         rows=[],
         gitattributes_added=res.attributes_added,
-        text=f"{edit.set} = {literal}  ({target})"
+        text=f"{edit.set} = {literal}  ({written})"
+        + _tree_note(target)
         + (
             f"\n  machine-local key {edit.set}: this machine's own answer, defaulted "
             f"to the local layer; [enforce].machine_local_keys extends which keys do"
@@ -303,7 +366,7 @@ def _append_blocks(
     edit: ConfigEdit,
     *,
     defaulted: bool,
-    layer: str,
+    target: _Target,
     person: bool,
     stamp: dict[str, Any],
     agent: str,
@@ -311,25 +374,28 @@ def _append_blocks(
     # Validated BEFORE writing: an agent composing TOML gets a parse error back as a
     # readable message instead of leaving the project with a config no later command
     # can load.
+    layer = target.layer
     res = CW.apply_edit(
         repo,
-        CW.AppendText(edit.append_toml),
+        _edit_of(edit),
         layer=layer,
         person=person,
         approved=bool(stamp),
         agent=agent,
+        tree=target.tree,
     )
     if res.error:
-        done = O.refused if isinstance(res.error, CW.KeyRefused) else O.failed
-        return done("config", res.error, path="", rows=[], text="")
+        return _write_refused(res.error, edit)
     return O.ok(
         "config",
         path=str(res.path),
         appended=True,
         local=layer == "local",
+        **_tree_data(target),
         rows=[],
         gitattributes_added=res.attributes_added,
         text=f"appended to {res.path}"
+        + _tree_note(target)
         + (
             "\n  machine-local document (reviewer/companion blocks): this machine's own "
             "reviewers and endpoints, defaulted to the local layer; [enforce]."
@@ -341,8 +407,31 @@ def _append_blocks(
     )
 
 
+def _unwritable(repo: Path, edit: ConfigEdit, target: _Target, agent: str) -> O.Outcome | None:
+    """Why this write would be refused even WITH the operator's approval, or None.
+
+    Asked before an approval is requested or spent: a single-use approval must not be
+    spent on a write that then does not land, and a person must not be asked to approve one
+    that never could (B542ea15064). A dry run of the very write, so the two cannot differ."""
+    res = CW.apply_edit(
+        repo,
+        _edit_of(edit),
+        layer=target.layer,
+        approved=True,
+        agent=agent,
+        tree=target.tree,
+        dry_run=True,
+    )
+    return _write_refused(res.error, edit) if res.error else None
+
+
 def configure(
-    repo: Path, edit: ConfigEdit | None = None, *, agent: str = "", approval: str = ""
+    repo: Path,
+    edit: ConfigEdit | None = None,
+    *,
+    agent: str = "",
+    approval: str = "",
+    where: Path | None = None,
 ) -> O.Outcome:
     """Read every knob with its source, or change one.
 
@@ -351,6 +440,10 @@ def configure(
     `--approval ID` it applies the change and records the approval. A person configures
     directly and is unchanged. An append is validated against the MERGED text — see the
     module docstring for why validating what is already on disk checks nothing.
+
+    ``where`` is the caller's own location (`--repo` / `DDFLOW_REPO` / cwd): the committed
+    layer is written in that checkout, the primary or a linked worktree of it, and the
+    answer names the file. Without it (a bare in-process call) that is ``repo``.
     """
 
     edit = edit or ConfigEdit()
@@ -366,8 +459,11 @@ def configure(
         # Asked once, and only for a write: it decides both the approval route and the guards.
         marked = bool(AP.agent_marker(agent))
         stamp: dict[str, Any] = {}
+        target = _target(repo, layer, where)
         if approval:
-            refused, stamp = _approval_stamp(log, cfg, state, edit, layer, approval, marked)
+            if marked and (unwritable := _unwritable(repo, edit, target, agent)) is not None:
+                return unwritable
+            refused, stamp = _approval_stamp(log, cfg, state, edit, target, approval, marked)
             if refused is not None:  # an Outcome that refused is falsy
                 return refused
         write = _set_knob if edit.set else _append_blocks
@@ -375,7 +471,7 @@ def configure(
             repo,
             edit,
             defaulted=defaulted,
-            layer=layer,
+            target=target,
             person=not marked,
             stamp=stamp,
             agent=agent,
