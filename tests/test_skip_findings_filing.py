@@ -180,6 +180,18 @@ def test_a_finished_triage_task_does_not_hold_findings_still_untriaged(proj):
     assert live[0] in note
 
 
+def test_a_finding_bug_closed_invalid_is_refiled_live_never_merged_into_it(proj):
+    """The filed bug was closed invalid while the finding stays confirmed and open: the next
+    automatic skip files a live bug under a fresh id instead of re-reporting the closed one."""
+    assert run_cli(proj, "gate", "skip", "T1", GATE, "--reason", "r", agent="bot")[0] == 0
+    (first,) = _filed_bugs(_state(proj))
+    EventLog(proj, "bot").append("bug.invalid", first, {"reason": "not a bug"})
+    note = SKF.file_after_policy_skip(proj, Config.load(proj), "T1", GATE, agent="bot")
+    live = [b for b, bug in _filed_bugs(_state(proj)).items() if bug.open]
+    assert len(live) == 1 and live[0] != first, (live, note)
+    assert live[0] in note
+
+
 def test_findings_that_cannot_be_read_back_are_named_never_silent(proj):
     """An automatic skip whose findings cannot be read back leaves debt nobody filed: the
     note says so instead of reading as "nothing to file"."""

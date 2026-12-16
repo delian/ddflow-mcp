@@ -216,6 +216,19 @@ def test_a_high_finding_only_filed_is_unresolved(proj):
     assert not _gate(proj, _cfg()).ok
 
 
+def test_a_finding_that_escalates_to_high_in_a_later_round_counts_as_high(proj):
+    """The same finding raised MEDIUM in round 1 and HIGH at the cap is HIGH: an earlier,
+    milder record never masks the escalation, so filing it is not enough."""
+    assert run_cli(proj, "task", "add", "FOLLOW1", "--title", "follow up", "--globs", "f.py",
+                   "--new")[0] == 0  # fmt: skip
+    log = EventLog(proj, "reviewer")
+    mild, severe = _finding(1), _finding(1, "HIGH")
+    _round(log, [mild])
+    _triage(log, mild, "confirmed", probe="filed as FOLLOW1")
+    _round(log, [severe])
+    assert not _gate(proj, _cfg()).ok
+
+
 def test_the_unfixed_severities_are_configurable(proj):
     """`[approvals].policy_unfixed_severities` tightens the rule: a filed MEDIUM finding is
     enough by default, not once medium is listed."""

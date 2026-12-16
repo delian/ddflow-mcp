@@ -118,6 +118,17 @@ def _text(f: Mapping, tri: Mapping, key: str) -> str:
     return str(f.get(key) or tri.get(key) or "")
 
 
+#: Severity order, mildest first; an unknown label ranks below every known one.
+_RANK = ("low", "medium", "high", "critical")
+
+
+def _worst(*labels: object) -> str:
+    """The most severe of ``labels`` (lower-cased): one finding raised MEDIUM in one round
+    and HIGH in a later one is HIGH -- an earlier, milder record never masks escalation."""
+    named = [str(x or "").strip().lower() for x in labels]
+    return max(named, key=lambda s: _RANK.index(s) if s in _RANK else -1, default="")
+
+
 def classify_findings(
     st, cfg: Config, it, gate: str, *, ancestor: Ancestor | None = None
 ) -> list[ReviewFinding] | None:
@@ -129,6 +140,7 @@ def classify_findings(
     mine: Mapping[str, dict] = it.triage.get(gate, {})
     runs = it.runs_of(gate)
     seen: dict[str, dict] = {}
+    worst: dict[str, str] = {}
     for run in runs:
         ev = LB.full(run.evidence or {})
         if ev.get("chunk_findings") is None:
@@ -138,8 +150,10 @@ def classify_findings(
             return None  # findings that cannot be read back: nothing may be assumed settled
         for f in found:
             seen.setdefault(f["digest"], f)
+            worst[f["digest"]] = _worst(worst.get(f["digest"]), f.get("severity"))
     for f in latest:
         seen.setdefault(f["digest"], f)
+        worst[f["digest"]] = _worst(worst.get(f["digest"]), f.get("severity"))
     now = {f["digest"] for f in latest}
     known = _filing_ids(st)
     out: list[ReviewFinding] = []
@@ -153,7 +167,7 @@ def classify_findings(
             ReviewFinding(
                 digest=digest,
                 title=_text(f, tri, "title") or _text(f, tri, "location") or "a finding",
-                severity=_text(f, tri, "severity").strip().lower(),
+                severity=_worst(worst.get(digest), f.get("severity"), tri.get("severity")),
                 location=_text(f, tri, "location"),
                 verdict=verdict,
                 state=state,

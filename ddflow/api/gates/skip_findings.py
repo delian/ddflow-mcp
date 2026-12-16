@@ -73,10 +73,11 @@ def _task_held(st, tag: str) -> str:
     return ""
 
 
-def _free_id(st, base: str) -> str:
-    """``base``, or ``base-2``, ``base-3``... past ids an earlier filing already used."""
+def _free_id(taken, base: str) -> str:
+    """``base``, or ``base-2``, ``base-3``... past ids an earlier filing already used. Two
+    skips racing from the same state still pick the same id, so they land on one record."""
     n, tid = 1, base
-    while tid in st.items:
+    while tid in taken:
         n += 1
         tid = f"{base}-{n}"
     return tid
@@ -93,13 +94,14 @@ def _link(log: EventLog, subject: str, target: str, agent: str) -> None:
 
 
 def _file_bug(
-    repo: Path, item: str, gate: str, f: RD.ReviewFinding, gskip: str, agent: str
+    repo: Path, item: str, gate: str, f: RD.ReviewFinding, gskip: str, agent: str, bid: str = ""
 ) -> tuple[str, str]:
-    """``(bug id, "")`` once filed, or ``("", why not)``."""
+    """``(bug id, "")`` once filed, or ``("", why not)``; ``bid`` defaults to the finding's
+    deterministic id (`finding_bug_id`)."""
     where = f" at {f.location}" if f.location else ""
     out = bug_found(
         repo,
-        id=finding_bug_id(item, gate, f.digest),
+        id=bid or finding_bug_id(item, gate, f.digest),
         title=f"{item} {gate}: {f.title}"[:200],
         summary=(
             f"Confirmed {gate} review finding on {item}{where}, neither fixed nor filed when "
@@ -130,7 +132,7 @@ def _file_untriaged(
     with transaction_state(log) as st:
         if held := _task_held(st, tag):
             return held
-        tid = _free_id(st, f"untriaged-{item}-{gate}-{key[:8]}")
+        tid = _free_id(st.items, f"untriaged-{item}-{gate}-{key[:8]}")
         it = st.items.get(item)
         draft = TaskDraft(
             tid,
@@ -184,7 +186,10 @@ def _file_open(repo, log, st, out: _Filing, item, gate, rows, gskip, agent) -> N
         if bid := _bug_held(st, _tag(FINDING_TAG, _key(item, gate, f.digest))):
             out.held.append(bid)
             continue
-        bid, why = _file_bug(repo, item, gate, f, gskip, agent)
+        # A closed-invalid bug under the finding's id would swallow the re-report (a re-report
+        # never reopens a closed bug): the still-open finding gets a fresh, live bug.
+        fresh = _free_id(st.bugs, finding_bug_id(item, gate, f.digest))
+        bid, why = _file_bug(repo, item, gate, f, gskip, agent, fresh)
         if not bid:
             out.failed.append(why)
             continue
