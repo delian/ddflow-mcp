@@ -268,3 +268,18 @@ def test_a_recommended_label_keeps_both_choices_of_a_two_option_call():
         {"questions": [{"question": "Ship?", "options": ["hold", "ship (recommended)"]}]}
     )
     assert got == ("Ship?", ["hold", "ship"], "ship")
+
+
+def test_a_changed_recommendation_is_a_new_question_not_a_key_clash(repo):
+    run_cli(repo, "init")
+    plain = {"questions": [{"question": "Which?", "options": ["a", "b"]}]}
+    marked = {"questions": [{"question": "Which?", "options": ["a (Recommended)", "b"]}]}
+    for args in (plain, plain, marked):
+        code, msg = LC.denied_tool_verdict(
+            {"tool_name": "AskUserQuestion", "tool_input": args},
+            "claude",
+            repo=repo,
+            agent="lane-a",
+        )
+        assert code == LC.REFUSE and "was not filed" not in msg, msg
+    assert len([r for r in _asks(repo).values() if r["type"] == Q.QUESTION]) == 2

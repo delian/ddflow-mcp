@@ -101,9 +101,9 @@ def extract(args: Any) -> tuple[str, list[str], str] | None:
     return _as_free_text(found)
 
 
-def key_of(text: str, options: list[str], item: str = "") -> str:
+def key_of(text: str, options: list[str], item: str = "", rec: str = "") -> str:
     """The retry key: the same call again returns the first question."""
-    blob = json.dumps([text, options, item], ensure_ascii=False)
+    blob = json.dumps([text, options, item, *([rec] if rec else [])], ensure_ascii=False)
     return "tool-" + digest_of(blob)[:16]
 
 
@@ -127,7 +127,7 @@ def route(repo: Path, agent: str, tool: str, args: Any, cfg: Config) -> str:
     try:
         filed = Q.file(
             log, cfg, agent=agent, text=text, options=options,
-            recommend=rec, item=item, key=key_of(text, options, item), now=CLOCK.wall(),
+            recommend=rec, item=item, key=key_of(text, options, item, rec), now=CLOCK.wall(),
         )  # fmt: skip
     except Q.AskRefused as exc:
         return f"ddflow: your {tool} question was not filed: {exc}"
