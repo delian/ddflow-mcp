@@ -359,6 +359,12 @@ def _verdict(gate: str, gdef: GateDef, routes: list[Route]) -> GateRoutes:
     return GateRoutes(gate, UNAVAILABLE, "no declared route works", kept)
 
 
+def _not_there(named: Iterable[str], found: set[str]) -> list[Route]:
+    """The reviewers a gate's own order asks for that no enabled reviewer serving it is."""
+    why = "the gate's order names it, and no enabled reviewer of that name serves the gate"
+    return [Route(REVIEWER, n, UNAVAILABLE, why) for n in dict.fromkeys(named) if n not in found]
+
+
 def resolve(
     gate_ids: Iterable[str],
     gates: Mapping[str, GateDef],
@@ -392,11 +398,13 @@ def resolve(
             independent = is_reviewer_gate(gate, gdef)
             # a per-gate order names every reviewer the gate may run (`review_priority`)
             named = order.get(gate)
-            routes += [
-                _reviewer_route(r, independent, cfg, ctx, probes)
+            mine = [
+                r
                 for r in reviewers
                 if r.enabled and gate in r.gates and (named is None or r.name in named)
             ]
+            routes += [_reviewer_route(r, independent, cfg, ctx, probes) for r in mine]
+            routes += _not_there(named or (), {r.name for r in mine})
             routes += [
                 _companion_route(c, independent, cfg, ctx, probes, _probe_key(c) in own)
                 for c in companions

@@ -275,3 +275,13 @@ def test_a_reviewer_the_gates_own_order_leaves_out_does_not_serve_it(tmp_path):
     held = project(tmp_path, order + REVIEW_GATE, reviewers=REVIEWER + second)
     got = resolved(held, ["madeup_review"], {}, pr=served)["madeup_review"]
     assert got.status == GR.UNAVAILABLE and [r.name for r in got.routes] == ["r2"]
+
+
+def test_an_order_that_names_no_reviewer_there_is_does_not_leave_the_gate_to_the_agent(tmp_path):
+    """Fifteenth review (roborev job 7584): with every named reviewer missing the gate had no
+    route at all, which reads as the agent's own gate, and the lane started."""
+    order = '[review]\ngate_order = ["madeup_review=nobody"]\n'
+    repo = project(tmp_path, order + REVIEW_GATE, reviewers=REVIEWER)
+    got = resolved(repo, ["madeup_review"], {}, pr=probes(served=["deepseek-chat"]))
+    got = got["madeup_review"]
+    assert got.status == GR.UNAVAILABLE and "nobody" in got.line()
