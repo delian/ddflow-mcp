@@ -25,6 +25,12 @@ def test_cut_never_exceeds_its_limit():
     assert [len(cut("abcdef", n)) for n in (0, 1, 2, 6, 9)] == [0, 1, 2, 6, 6]
 
 
+def test_cut_never_ends_inside_a_redaction_mark():
+    from ddflow.services.intake.context import cut
+
+    assert cut("see [REDACTED:key] and the rest of it", 18) == "see…"
+
+
 def test_an_empty_section_filter_is_no_section_not_every_section():
     from ddflow.services.intake import pack as PK
 

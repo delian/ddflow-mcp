@@ -14,6 +14,7 @@ from typing import Any
 from ...core import textsim
 from ...core.model import State
 from ...core.records import WORK_KINDS, Item
+from ...core.textcut import clip
 from ...infra.store import similar_records
 from .. import similar as sim
 
@@ -58,9 +59,9 @@ class Section:
 def cut(text: str, limit: int) -> str:
     """``text`` on one line, at most ``limit`` characters."""
     flat = " ".join(str(text).split())
-    if len(flat) <= limit:
-        return flat
-    return flat[: limit - 1].rstrip() + "…" if limit > 1 else flat[: max(0, limit)]
+    if limit > 1:
+        return clip(flat, limit, keep=limit - 1, marker="…")
+    return clip(flat, max(0, limit))
 
 
 @dataclass
@@ -120,14 +121,8 @@ class Ctx:
         return not self.phase or it.id == self.phase or self.phase in self.above(it)
 
     def above(self, it: Item) -> list[str]:
-        """``it``'s ancestor chain, nearest first (a broken parent ring quits early)."""
-        out: list[str] = []
-        up = it.parent
-        while up and up not in out:
-            out.append(up)
-            parent = self.st.items.get(up)
-            up = parent.parent if parent is not None else ""
-        return out
+        """The ids of ``it``'s ancestor chain, nearest first."""
+        return [up.id for up in self.st.ancestors(it.id)]
 
     @cached_property
     def item_hits(self) -> list[tuple[Item, float]]:
