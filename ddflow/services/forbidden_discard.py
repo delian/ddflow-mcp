@@ -239,6 +239,19 @@ def _checkout_positions(rest: list[str]) -> list[str]:
     return positions
 
 
+def _checkout_paths(rest: list[str]) -> list[str]:
+    """The positionals of a `git checkout` with no ``--`` that are read as paths; none for a
+    branch switch. Every positional is read as a path: a branch name resolves to no log, and
+    the one bare word of `cd .ddflow && git checkout events` is the log (B6f25cd0579). A
+    leading revision selector (`stash@{0}`, `@{-1}`) is never a path, and one bare word that
+    is no plain path (`$BRANCH`, `HEAD^{commit}`) stays a branch switch."""
+    positions = _checkout_positions(rest)
+    if positions and _REVISION.fullmatch(positions[0]):
+        positions = positions[1:]
+    lone = len(positions) == 1 and not positions[0].startswith((".", "/"))
+    return [] if lone and opaque(positions[0]) else positions
+
+
 def _forced(rest: list[str]) -> bool:
     """Whether a `git checkout`/`git switch` carries `-f`, alone or in a cluster (`-qf`)."""
     return any(
@@ -291,14 +304,7 @@ def _git_discard(words: list[str]) -> tuple[str, list[str] | None] | None:
         # `-f`/`--force` discards regardless of target.
         if _forced(rest):
             return "checkout", None
-        positions = _checkout_positions(rest)
-        if positions and _REVISION.fullmatch(positions[0]):
-            positions = positions[1:]  # `stash@{0}`, `@{-1}`: a revision, never a path
-        # every positional is read as a path: a branch name resolves to no log, and the one
-        # bare word of `cd .ddflow && git checkout events` is the log (B6f25cd0579). One bare
-        # word that is no plain path (`$BRANCH`, `HEAD^{commit}`) stays a branch switch.
-        lone = len(positions) == 1 and not positions[0].startswith((".", "/"))
-        if positions and not (lone and opaque(positions[0])):
+        if positions := _checkout_paths(rest):
             return "checkout", positions
     if sub == "switch" and (_forced(args[1:]) or "--discard-changes" in args[1:]):
         return "switch", None
