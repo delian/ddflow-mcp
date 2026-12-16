@@ -43,7 +43,9 @@ from ..config_sections._layers import (  # noqa: F401 -- the layer paths, re-exp
     LAYERS,
     LOCAL_DIR,
     ConfigConflict,
+    layer_exists,
     layer_path,
+    pending_text,
     read_toml,
 )
 
@@ -134,7 +136,7 @@ def overlay_array(
     known = set(cls.__dataclass_fields__)
     out: dict[str, dict[str, Any]] = {}
     for path in paths:
-        if not Path(path).is_file():
+        if not layer_exists(path):
             continue
         data = read_toml(Path(path))
         for n, raw in enumerate(data.get(table) or [], 1):

@@ -310,13 +310,19 @@ def apply_edit(
         failure = failure or _result_problem(repo, edit, layer, path, prev, text, guards, operator)
         if failure:
             return EditResult(failure, text)
-        if not dry_run:
+        trust = {"person": person, "committed": committed}
+        if dry_run:
+            # Judged as the write would be, without it: a dry run that passed a write the
+            # reviewer-trust guard then refused let an approval be spent on nothing.
+            if refused := RT.refusal(repo, path, text, **trust):
+                return EditResult(ReviewerRefusal(refused), text)
+        else:
             try:
                 # The one place a tool writes config: under the reviewer-trust guard. An
                 # agent's `kind = "command"` reviewer is undone and refused, and any
                 # reviewer whose identity a tool created or changed is recorded, to count
                 # only after a person approves it.
-                RT.write(repo, path, text, person=person, agent=agent, committed=committed)
+                RT.write(repo, path, text, agent=agent, **trust)
             except RT.ReviewerRefused as exc:
                 return EditResult(ReviewerRefusal(str(exc)), text)
     added: list[str] = []

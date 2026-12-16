@@ -278,3 +278,45 @@ def test_an_agent_cannot_write_a_command_reviewer_in_either_checkout(proj, tree,
     assert code != OK, out + err
     assert "command-capable" in err, err
     assert _committed(root).read_text("utf-8") == SEED
+
+
+SLY = '[[reviewer]]\nname = "sly"\nkind = "command"\ncommand = "true"\ngates = ["critic"]\n'
+
+
+@pytest.mark.parametrize("where", ["primary", "worktree"])
+def test_no_request_is_filed_for_a_command_reviewer_an_agent_may_never_write(proj, tree, where):
+    """Reviewer trust refuses an agent's command reviewer whatever the operator approved: the
+    preflight says so, instead of asking a person and then spending the answer on nothing."""
+    root = proj if where == "primary" else tree
+    before = set(_asks(proj))
+    code, out, err = run_cli(
+        root, "config", "--append-toml", SLY, "--approval", "request", agent="bot"
+    )
+    assert code != OK, out + err
+    assert "command-capable" in err, err
+    assert set(_asks(proj)) == before
+    assert _committed(root).read_text("utf-8") == SEED
+
+
+@pytest.mark.parametrize("layer", ["file", "local"])
+def test_a_dry_run_judges_reviewer_trust_without_writing(proj, tree, layer):
+    """The dry run an approval is preflighted with refuses what the write would, on every
+    layer, with a file that does not exist yet too, and leaves nothing on disk."""
+    target = tree if layer == "file" else None
+    path = _committed(tree) if layer == "file" else proj / ".ddflow" / "local" / "config.toml"
+    before = path.read_text("utf-8") if path.exists() else None
+    dry = CW.apply_edit(
+        proj, CW.AppendText(SLY), layer=layer, approved=True, agent="bot", tree=target, dry_run=True
+    )
+    assert isinstance(dry.error, CW.ReviewerRefusal), dry
+    assert (path.read_text("utf-8") if path.exists() else None) == before
+    real = CW.apply_edit(
+        proj, CW.AppendText(SLY), layer=layer, approved=True, agent="bot", tree=target
+    )
+    assert isinstance(real.error, CW.ReviewerRefusal)
+    assert str(real.error) == str(dry.error), "the dry run and the write disagree"
+    # A person's dry run of the same block is not refused: the judgement is the write's own.
+    person = CW.apply_edit(
+        proj, CW.AppendText(SLY), layer=layer, person=True, tree=target, dry_run=True
+    )
+    assert person.error == "", person

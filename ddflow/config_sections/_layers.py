@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import contextlib
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextvars import ContextVar
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from ..adapters.toml import TomlLibIo
@@ -71,6 +72,36 @@ def tolerating_conflicts(on: bool = True) -> Iterator[None]:
         _tolerate.reset(token)
 
 
+#: Layer files read as if they already held another text (`pending_text`), by resolved path.
+_pending: ContextVar[Mapping[Path, str]] = ContextVar(
+    "ddflow_pending_config_text", default=MappingProxyType({})
+)
+
+
+@contextlib.contextmanager
+def pending_text(path: Path, text: str) -> Iterator[None]:
+    """Within the block, `read_toml` and `layer_exists` answer as if ``path`` held ``text``.
+
+    How a write is JUDGED before it is made: a guard that reads the layers from disk (which
+    reviewers are in force) sees the result without the file ever holding it, so a refused
+    write leaves no trace and an approval is not spent on one (B542ea15064)."""
+    token = _pending.set({**_pending.get(), Path(path).resolve(): text})
+    try:
+        yield
+    finally:
+        _pending.reset(token)
+
+
+def layer_exists(path: Path) -> bool:
+    """Whether the layer file ``path`` is there to read: on disk, or pending (`pending_text`)."""
+    return Path(path).resolve() in _pending.get() or Path(path).is_file()
+
+
+def _layer_text(path: Path) -> str:
+    pending = _pending.get().get(Path(path).resolve())
+    return Path(path).read_text(encoding="utf-8") if pending is None else pending
+
+
 _OURS = re.compile(r"^<<<<<<< ", re.MULTILINE)
 _SEP = re.compile(r"^=======\r?$", re.MULTILINE)
 _THEIRS = re.compile(r"^>>>>>>> ", re.MULTILINE)
@@ -86,7 +117,7 @@ def read_toml(path: Path) -> dict[str, Any]:
     """The TOML table in ``path``. Raises `ConfigConflict` when it holds merge-conflict
     markers (even where they sit inside a string and the text still parses), else whatever
     `TomlIo.loads` raises for a file that is merely malformed."""
-    text = Path(path).read_text(encoding="utf-8")
+    text = _layer_text(path)
     if has_conflict_markers(text):
         if _tolerate.get():
             return {}

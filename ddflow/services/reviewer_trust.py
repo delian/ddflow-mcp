@@ -137,6 +137,46 @@ def _log(repo: Path, agent: str):
     return ID.open_log(repo, Config.load(repo), agent)[0]
 
 
+def _judged(
+    before: dict[str, ReviewerIdentity] | None,
+    after: dict[str, ReviewerIdentity] | None,
+    person: bool,
+) -> tuple[str, dict[str, ReviewerIdentity]]:
+    """``(refusal, changed)`` for a write that takes the reviewers from ``before`` to ``after``.
+
+    Fails CLOSED when either side did not load: a guard that saw "no reviewers" whenever the
+    files did not load would wave through exactly the write it exists to stop (roborev)."""
+    if before is None or after is None:
+        return _unreadable("before" if before is None else "after"), {}
+    changed = {n: v for n, v in after.items() if before.get(n) != v}
+    commands = sorted(n for n, identity in changed.items() if identity.executable)
+    if commands and not person:
+        return (
+            f"refusing to write command-capable reviewer(s) {', '.join(commands)}: "
+            f"only a person configures a reviewer command or launch command "
+            f"(decision D-reviewer-trust-r2). Use "
+            f".ddflow/local/reviewers.toml or `ddflow reviewers add` from your own "
+            f"terminal. Nothing was written."
+        ), changed
+    return "", changed
+
+
+def refusal(
+    repo: Path, path: Path, text: str, *, person: bool = False, committed: Path | None = None
+) -> str:
+    """Why `write` would refuse to put ``text`` in ``path``, or "". Writes nothing.
+
+    The same judgement on the same reviewers, read with ``path`` pending as ``text``
+    (`tomlcfg.pending_text`) instead of written: what a dry run asks, so a write that reviewer
+    trust will refuse is refused before an approval is requested or spent for it."""
+    before = snapshot(repo, committed=committed)
+    if before is None:
+        return _unreadable("before")
+    with TC.pending_text(path, text):
+        after = snapshot(repo, committed=committed)
+    return _judged(before, after, person)[0]
+
+
 def write(
     repo: Path,
     path: Path,
@@ -155,9 +195,7 @@ def write(
     so it either lands whole or not at all; nothing can persist half-way and skip the
     check (critic).
 
-    Fails CLOSED when the reviewers cannot be read before or after: a guard that saw
-    "no reviewers" whenever the files did not load would wave through exactly the write
-    it exists to stop (roborev).
+    Fails CLOSED when the reviewers cannot be read before or after (`_judged`).
 
     ``committed`` is the checkout ``path`` is committed in when that is a linked worktree of
     ``repo``: the reviewers are then judged as THAT tree's committed files give them (under
@@ -171,9 +209,7 @@ def write(
         raise ReviewerRefused(_unreadable("before"))
     saved = path.read_bytes() if path.exists() else None
     TC.atomic_write(path, text)
-    after = snapshot(repo, committed=committed)
-    changed = {} if after is None else {n: v for n, v in after.items() if before.get(n) != v}
-    commands = sorted(n for n, identity in changed.items() if identity.executable)
+    refused, changed = _judged(before, snapshot(repo, committed=committed), person)
 
     def undo() -> None:
         if saved is None:
@@ -181,17 +217,9 @@ def write(
         else:
             TC.atomic_write(path, saved.decode("utf-8"))
 
-    if after is None or (commands and not person):
+    if refused:
         undo()
-        if after is None:
-            raise ReviewerRefused(_unreadable("after"))
-        raise ReviewerRefused(
-            f"refusing to write command-capable reviewer(s) {', '.join(commands)}: "
-            f"only a person configures a reviewer command or launch command "
-            f"(decision D-reviewer-trust-r2). Use "
-            f".ddflow/local/reviewers.toml or `ddflow reviewers add` from your own "
-            f"terminal. Nothing was written."
-        )
+        raise ReviewerRefused(refused)
     if not changed:
         return
     # The record is part of the write: a tool-written reviewer with no
