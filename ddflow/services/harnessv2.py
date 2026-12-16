@@ -145,7 +145,7 @@ class Headless:
     #: Key of the JSON file ``lane_end_when`` holding the pid the command signals: it then runs
     #: only when that process is alive and lives in the lane home (HOME or cwd).
     lane_end_pid_key: str = ""
-    lane_end_timeout_s: int = 30
+    lane_end_timeout_s: int = 0  #: required
 
     def standalone_args(self, version: str, read: bool = True) -> tuple[str, ...]:
         """The private-server flag for ``version``; () when absent, older or unread."""
@@ -165,7 +165,7 @@ _VERSION = re.compile(r"\d+(?:\.\d+)*")
 def version_at_least(version: str, since: str) -> bool | None:
     """Is ``version`` (a version line) at or after ``since`` ("2.4")? The one comparison of
     ``adapters.tools`` (a pre-release is before its release); no ``since`` is True, a version
-    holding no number is None."""
+    with no number is None."""
     return _at_least(version or "", since) if since else True
 
 
@@ -392,7 +392,7 @@ _SERVICE_RULES: dict[str, tuple[str, Any, str]] = {
     "standalone_since": ("standalone_flag", _since, "must be a dotted version such as 2.4"),
     "lane_end_since": ("lane_end_argv", _since, "must be a dotted version such as 2.4"),
     "lane_end_argv": (
-        "",
+        "lane_end_timeout_s",
         lambda v: isinstance(v, list) and len(v) > 1 and all(isinstance(w, str) and w for w in v),
         "must be the binary and at least one more word",
     ),
