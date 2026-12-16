@@ -424,7 +424,7 @@ def _gates_checked(req: Request, ext: PR.Extension, prep: Any) -> Any:
     """``prep`` pointed at the operator's store of each gate tool and with the gate preflight's
     notes, or ``Refused`` naming every gate that would be unavailable for this lane
     (``[lanes] gate_preflight``; the lane's files are removed). Before anything is started."""
-    gates = GP.gate_ids(req.state, req.item, req.cfg)
+    gates = GP.gate_ids(req.state, req.item, req.cfg, req.repo)
     prep = GP.share_stores(prep, req.repo, gates)
     verdict = GP.check(
         prep,

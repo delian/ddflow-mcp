@@ -190,6 +190,22 @@ def test_launching_a_lane_never_runs_a_probe_the_committed_project_declares(
     assert any("could not tell" in n and "declared by the project" in n for n in r.prep.notes)
 
 
+def test_a_gate_that_does_not_apply_to_the_item_is_not_asked_of_its_lane(
+    tmp_path, tree, monkeypatch
+):
+    """Eighth review (roborev job 7572): the gate status leaves out a gate whose `applies_when`
+    the item's globs cannot meet; the launch asked its route all the same and refused."""
+    req, _, _ = lane(
+        tmp_path, tree, monkeypatch, pipeline=["implement", "madeup_check"], mode="refuse"
+    )
+    assert isinstance(LN.launch(req), LN.Refused)  # the checker is not installed: it applies
+    docs_only = GATES + 'applies_when = ["docs/**"]\n'  # the item declares src/a/*.py
+    (tree[0] / ".ddflow" / "gates.toml").write_text(docs_only)
+    r = LN.launch(req)
+    assert isinstance(r, LN.Launched), r
+    assert not any("madeup_check" in n for n in r.prep.notes)
+
+
 def test_a_tool_whose_model_nothing_says_starts_the_lane_with_a_could_not_tell_note(
     tmp_path, tree, monkeypatch
 ):

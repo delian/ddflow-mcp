@@ -25,6 +25,7 @@ from .. import companions as CO
 from .. import gateroutes as GR
 from ..approvals._harness_scan import operator_home
 from ..gates.defs import load_gates, pipeline_for
+from ..gates.kinds import gate_applies
 from ..lane_headless import preview_env
 from ..review.model import load_reviewers
 
@@ -41,9 +42,18 @@ class Verdict:
     notes: tuple[str, ...] = ()
 
 
-def gate_ids(state: Any, item: str, cfg: Config) -> list[str]:
-    """The pipeline the lane's item runs."""
-    return pipeline_for(state.items[item], cfg)
+def gate_ids(state: Any, item: str, cfg: Config, repo: Path) -> list[str]:
+    """The gates the lane's item owes: its pipeline without the ones the item's own facts say
+    do not apply to it (`gate_applies`: an `applies_when` its globs cannot meet, a branch gate
+    on a phase), as the gate status leaves them out. With definitions that cannot be read the
+    whole pipeline is kept; `check` then says they cannot be read."""
+    row = state.items[item]
+    pipeline = pipeline_for(row, cfg)
+    try:
+        defs = load_gates(repo, cfg)
+    except (OSError, ValueError):
+        return pipeline
+    return [g for g in pipeline if not gate_applies(defs.get(g), row)]
 
 
 def share_stores(prep: Any, repo: Path, gates: list[str]) -> Any:

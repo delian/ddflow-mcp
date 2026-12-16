@@ -259,6 +259,13 @@ def _probe(c: Any, ctx: Context, probes: Probes) -> tuple[str, str]:
     return OK, ""
 
 
+#: Said of a probe that is not the operator's own to run.
+_PROJECT_PROBE = (
+    "its lane_probe is declared by the project and is not run before a lane starts; "
+    "declare the companion in .ddflow/local/companions.toml to have it probed"
+)
+
+
 def _probe_key(c: Any) -> tuple[str, tuple[str, ...], str]:
     """What makes a probe the same probe: the tool, the line run and the output asked of it."""
     return str(c.id), tuple(c.lane_probe), str(c.lane_probe_output)
@@ -277,19 +284,19 @@ def _companion_route(
 
     if c.is_mcp:
         return route(UNKNOWN, "an MCP server: registered per agent, not checked here", aid=True)
-    program = (c.lane_probe or c.detect or [c.command])[0]
+    runs = bool(c.lane_probe) and may_run
+    # a probe that will not be run says nothing: the tool's own program is what is looked for
+    program = ((c.lane_probe if runs else ()) or c.detect or [c.command])[0]
     if not program:
+        if c.lane_probe:
+            return route(UNKNOWN, _PROJECT_PROBE)
         return route(UNKNOWN, "it names no program to look for")
     status, _, why = _program(shlex.quote(program), ctx)
     if status == UNAVAILABLE and c.install:
         why += f" (install: {c.install})"
     if status == OK and c.lane_probe:
-        if not may_run:
-            return route(
-                UNKNOWN,
-                "its lane_probe is declared by the project and is not run before a lane starts; "
-                "declare the companion in .ddflow/local/companions.toml to have it probed",
-            )
+        if not runs:
+            return route(UNKNOWN, _PROJECT_PROBE)
         status, why = _probe(c, ctx, probes)
     if status != OK:
         return route(status, why)

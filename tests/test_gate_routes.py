@@ -553,3 +553,18 @@ def test_a_probe_only_the_project_declares_is_never_executed(tmp_path):
         "madeup_review"
     ]
     assert ran.status == GR.OK and [line for line, _ in runner.asked] == ["madeuptool doctor"]
+
+
+def test_a_project_probe_that_is_not_run_does_not_decide_whether_the_tool_is_there(tmp_path):
+    """Eighth review (roborev job 7572): the probe's own program was looked for before asking
+    whether the probe would run, so a tool that is installed read as not there."""
+    theirs = TOOL.replace('["madeuptool", "doctor"]', '["madeup-prober", "doctor"]')
+    repo = project(tmp_path, REVIEW_GATE, companions=theirs)
+    runner = FakeRunner()
+    here = {"PATH": bin_dir(tmp_path, "madeuptool")}
+    got = resolved(repo, ["madeup_review"], here, pr=probes(runner), own=[])["madeup_review"]
+    assert got.status == GR.UNKNOWN and "declared by the project" in got.line()
+    gone = {"PATH": str(tmp_path / "nothing-here")}
+    got = resolved(repo, ["madeup_review"], gone, pr=probes(runner), own=[])["madeup_review"]
+    assert got.status == GR.UNAVAILABLE and "madeuptool is not on the PATH" in got.line()
+    assert runner.asked == []
