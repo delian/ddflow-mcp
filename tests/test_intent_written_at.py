@@ -539,7 +539,9 @@ def test_an_edit_of_the_intent_alone_is_a_review_of_the_description(repo):
     _filed(repo)
     moved = _land(repo, "mine/b.py")
     stamp = {"base": "main", "sha": moved}
-    EventLog(repo, "new").append("task.updated", "T", {"intent": {"goal": "g"}, "written_at": stamp})
+    EventLog(repo, "new").append(
+        "task.updated", "T", {"intent": {"goal": "g"}, "written_at": stamp}
+    )
     assert state(repo).items["T"].written_at == stamp
     f = _measure(repo)
     assert (f.how, f.since, f.event, f.touching) == ("recorded", moved, "edit", 0)

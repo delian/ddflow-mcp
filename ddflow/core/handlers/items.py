@@ -10,7 +10,7 @@ from typing import Any
 from ..complexity import valid_lines
 from ..events import Event, changelog_of
 from ..records import ABANDONED, BLOCKED, DONE, OPEN, RUNNING, WORK_KINDS, Item, State
-from ..records.items import WRITTEN_AT, written_at_of
+from ..records.items import DESCRIPTION, WRITTEN_AT, written_at_of
 from ._common import _item
 
 
@@ -187,7 +187,7 @@ def _restamp(it: Item, d: dict[str, Any]) -> None:
     """A description edit carries the commit it was written against; one that carries none (an
     older ddflow, a route that does not stamp) ends the earlier stamp: that commit is no longer
     what the description was written against (INT-written-at). Any other edit leaves it."""
-    if any(f in d for f in ("body", "globs", "intent", WRITTEN_AT)):
+    if any(f in d for f in (*DESCRIPTION, WRITTEN_AT)):
         it.written_at = written_at_of(d)
 
 

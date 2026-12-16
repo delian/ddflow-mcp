@@ -17,15 +17,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from ...core.records.items import WRITTEN_AT, written_at_of
+from ...core.records.items import DESCRIPTION, WRITTEN_AT, written_at_of
 from ...infra import worktree as W
 from .. import drift as D
 
 __all__ = ["DESCRIPTION", "WRITTEN_AT", "describes", "of", "stamp", "stamped"]
-
-#: The fields of an item event that hold its description: an edit of one of them is a rewrite
-#: against the code of that day. `intent` is the mapping INT-fields adds.
-DESCRIPTION = ("body", "globs", "intent")
 
 
 def stamp(repo: Path, base: str = "") -> dict[str, str]:

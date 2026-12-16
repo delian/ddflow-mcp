@@ -149,6 +149,10 @@ WORK_KINDS = ("task", "doc", "research", "job")
 
 #: The payload key of the commit an item's description was written against.
 WRITTEN_AT = "written_at"
+#: The fields of an item event that hold its description: an edit of one of them is a rewrite
+#: against the code of that day. One list for the writer, the fold and `services.freshness`.
+#: `intent` is the mapping INT-fields adds.
+DESCRIPTION = ("body", "globs", "intent")
 _SHA = re.compile(r"[0-9a-f]{7,64}")
 
 

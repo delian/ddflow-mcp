@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from ..core.globs import inside
-from ..core.records.items import written_at_of
+from ..core.records.items import DESCRIPTION, written_at_of
 from ..infra import worktree as W
 from . import drift as D
 
@@ -78,14 +78,14 @@ def _may_review(ev: Any) -> bool:
 
 
 def _describes(ev: Any) -> bool:
-    """Did the event rewrite the item's description? An update of its body or globs; or an add
+    """Did the event rewrite the item's description? An update of a `DESCRIPTION` field; or an add
     answered onto it that widened the globs AND recorded the commit it was written against. An
     extension without that stamp (written by an older ddflow) was never counted as a review,
     and is not now."""
     data = getattr(ev, "data", None) or {}
     if str(ev.kind) == _EXTENDED:
         return "globs" in data and bool(written_at_of(data))
-    return str(ev.kind).endswith(".updated") and ("body" in data or "globs" in data)
+    return str(ev.kind).endswith(".updated") and any(f in data for f in DESCRIPTION)
 
 
 def reviewed_at(created_at: str, events: Iterable[Any], item: str) -> tuple[str, str, str]:
