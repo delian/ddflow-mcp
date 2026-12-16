@@ -35,7 +35,13 @@ from ..infra import tomlcfg
 from . import cmdrunner as CR
 from . import review_keys
 from .gates.defs import GateDef
-from .gates.reviewers import independence_level, is_reviewer_gate, review_tier
+from .gates.reviewers import (
+    family_of_name_or_value,
+    independence_level,
+    is_author_model,
+    is_reviewer_gate,
+    review_tier,
+)
 from .review.transport import served_models
 from .review_priority import parse_gate_order
 
@@ -138,6 +144,15 @@ def _independence(cfg: Config, ctx: Context, model: str, family: str = "") -> tu
     tier = review_tier(cfg, ctx.author, model, family)
     if tier == "family" or (tier == "model" and level != "family"):
         return OK, ""
+    # nothing established is not the same as disproved: a family nobody recognises
+    # ([agent].families) leaves it open, and the review's own check may still be met
+    theirs = family.strip() or family_of_name_or_value(model, cfg)
+    own = is_author_model(model, ctx.author, cfg.agent.families)
+    if not own and not (theirs and family_of_name_or_value(ctx.author, cfg)):
+        return UNKNOWN, (
+            f"the family of the author ({ctx.author}) or of {model or 'its model'} is not "
+            "recognised ([agent].families), so independence cannot be judged"
+        )
     return UNAVAILABLE, (
         f"{model or 'its model'} is not independent of the author ({ctx.author}) at "
         f"[agent].reviewer_independence = {level}"
@@ -340,6 +355,13 @@ def _companion_route(
     return route(*_independence(cfg, ctx, model))
 
 
+def _reviewed(gate: str, gdef: GateDef) -> bool:
+    """Whether the gate is cleared by a review at all: any reviewer policy it declares, or a
+    shipped review gate that declares none. Independence is asked only of the stricter kind
+    (`is_reviewer_gate`); a route that does not work serves neither."""
+    return bool(gdef.reviewer) or is_reviewer_gate(gate, gdef)
+
+
 def _verdict(gate: str, gdef: GateDef, routes: list[Route]) -> GateRoutes:
     """A gate is served by ONE working route. With none declared the agent performs it; an aid
     that is missing never makes a gate unavailable."""
@@ -351,7 +373,7 @@ def _verdict(gate: str, gdef: GateDef, routes: list[Route]) -> GateRoutes:
         return GateRoutes(
             gate, OK, "the agent performs it; no tool or reviewer route is declared", kept
         )
-    if not gdef.is_command_gate and not is_reviewer_gate(gate, gdef):
+    if not gdef.is_command_gate and not _reviewed(gate, gdef):
         return GateRoutes(gate, OK, "the agent performs it; its tools are aids", kept)
     if any(r.status == OK for r in serving):
         return GateRoutes(gate, OK, "a route works", kept)

@@ -290,3 +290,30 @@ def test_an_order_that_names_no_reviewer_there_is_does_not_leave_the_gate_to_the
     got = resolved(repo, ["madeup_review"], {}, pr=probes(served=["deepseek-chat"]))
     got = got["madeup_review"]
     assert got.status == GR.UNAVAILABLE and "nobody" in got.line()
+
+
+def test_a_gate_a_same_family_review_clears_still_needs_a_route_that_works(tmp_path):
+    """Seventeenth review (roborev job 7590): `same_family_ok` asks no independence; it was
+    also read as "its tools are aids", so its only reviewer being down started the lane."""
+    gate = '[gate.madeup_review]\nreviewer = "same_family_ok"\n'
+    repo = project(tmp_path, gate, reviewers=REVIEWER)
+    down = resolved(repo, ["madeup_review"], {}, author="deepseek-chat", pr=probes(served=[]))
+    assert down["madeup_review"].status == GR.UNAVAILABLE
+    up = resolved(
+        repo, ["madeup_review"], {}, author="deepseek-chat", pr=probes(served=["deepseek-chat"])
+    )
+    assert up["madeup_review"].status == GR.OK  # the author's own family is enough there
+
+
+def test_an_author_of_no_recognised_family_leaves_independence_open_not_disproved(tmp_path):
+    """Seventeenth review (roborev job 7590): nothing established read as not independent, so
+    every reviewer of a lane whose model `[agent].families` does not know was refused."""
+    other = REVIEWER.replace('"r1"', '"r2"').replace("deepseek", "qwen")
+    repo = project(tmp_path, REVIEW_GATE, reviewers=REVIEWER + other)
+    served = probes(served=["deepseek-chat", "qwen-chat"])
+    got = resolved(repo, ["madeup_review"], {}, author="madeup-model-9", pr=served)
+    got = got["madeup_review"]
+    assert got.status == GR.UNKNOWN and "not recognised" in got.line()
+    # the author's own model, and its own family, stay disproved
+    same = resolved(repo, ["madeup_review"], {}, author="deepseek-chat", pr=served)
+    assert [r.status for r in same["madeup_review"].routes] == [GR.UNAVAILABLE, GR.OK]
