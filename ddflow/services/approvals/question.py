@@ -52,6 +52,13 @@ def record_of(row: dict[str, Any]) -> dict[str, Any]:
     return got if isinstance(got, dict) else {}
 
 
+def _check_advice(options: list[str], recommend: str, why: str) -> None:
+    if recommend and options and recommend.casefold() not in {o.casefold() for o in options}:
+        raise AskRefused(f"the recommended answer {recommend!r} is none of the options")
+    if why and not recommend:
+        raise AskRefused("`why` explains a recommended answer: give the recommended one too")
+
+
 def _checked(
     cfg: Config, text: str, options: list[str], recommend: str = "", why: str = ""
 ) -> tuple[str, list[str]]:
@@ -73,10 +80,7 @@ def _checked(
         raise AskRefused(
             f"give {MIN_OPTIONS} to {MAX_OPTIONS} different options, or none for a free-text answer"
         )
-    if recommend and options and recommend.casefold() not in {o.casefold() for o in options}:
-        raise AskRefused(f"the recommended answer {recommend!r} is none of the options")
-    if why and not recommend:
-        raise AskRefused("`why` explains a recommended answer: give the recommended one too")
+    _check_advice(options, recommend, why)
     if bad := [o for o in options if o.casefold() in RESERVED]:
         raise AskRefused(f"{bad[0]!r} is ddflow's own word for an outcome: name the choice itself")
     return text, options
