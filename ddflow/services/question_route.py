@@ -50,41 +50,54 @@ def _listed(opts: list[Any], *, describe: bool) -> str:
     return "; ".join(parts)
 
 
-def extract(args: Any) -> tuple[str, list[str], str] | None:
-    """(text, options, recommended) of a question tool's arguments, or None when it asks nothing.
-    A single single-choice question keeps its options as the answer choices (their descriptions
-    join the text). Several questions, or a multi-select one, become a free-text question whose
-    text lists every question and its options: ddflow's choices are exactly one of 2 to 4."""
-    if not isinstance(args, dict):
-        return None
-    qs = args.get("questions")
+def _asked(args: Any) -> list[tuple[str, list[Any], bool]]:
+    """(text, raw options, multi-select) of each question the call carries."""
+    qs = args.get("questions") if isinstance(args, dict) else None
     if not isinstance(qs, list):
         qs = [args]
-    found = []  # (text, raw options, multi)
+    found = []
     for q in qs:
         if not isinstance(q, dict):
             continue
         t = Q.flat(str(q.get("question") or q.get("prompt") or q.get("text") or ""))
         if t:
             found.append((t, q.get("options") or [], bool(q.get("multiSelect"))))
+    return found
+
+
+def _labels(opts: list[Any]) -> list[str]:
+    return [_label(o) for o in opts if _label(o)]
+
+
+def _single(found: tuple[str, list[Any], bool]) -> tuple[str, list[str], str]:
+    t, opts, _ = found
+    described = any(_desc(o) for o in opts)  # bare labels are the choices themselves
+    text = t + (f" Options: {_listed(opts, describe=True)}." if described else "")
+    options, rec = Q.split_recommended(_labels(opts))
+    return text, options, rec
+
+
+def _as_free_text(found: list[tuple[str, list[Any], bool]]) -> tuple[str, list[str], str]:
+    parts = []
+    for n, (t, opts, multi) in enumerate(found, 1):
+        any_n = " (any number)" if multi else ""
+        more = f" Options{any_n}: {_listed(opts, describe=True)}." if opts else ""
+        parts.append((f"({n}) " if len(found) > 1 else "") + t + more)
+    rec = Q.split_recommended(_labels(found[0][1]))[1] if len(found) == 1 else ""
+    return " ".join(parts), [], rec
+
+
+def extract(args: Any) -> tuple[str, list[str], str] | None:
+    """(text, options, recommended) of a question tool's arguments, or None when it asks nothing.
+    A single single-choice question keeps its options as the answer choices (their descriptions
+    join the text). Several questions, or a multi-select one, become a free-text question whose
+    text lists every question and its options: ddflow's choices are exactly one of 2 to 4."""
+    found = _asked(args)
     if not found:
         return None
     if len(found) == 1 and not found[0][2]:
-        t, opts, _ = found[0]
-        described = any(_desc(o) for o in opts)  # bare labels are the choices themselves
-        text = t + (f" Options: {_listed(opts, describe=True)}." if described else "")
-        options, rec = Q.split_recommended([_label(o) for o in opts if _label(o)])
-        return text, options, rec
-    parts = []
-    for n, (t, opts, multi) in enumerate(found, 1):
-        more = (
-            f" Options{' (any number)' if multi else ''}: {_listed(opts, describe=True)}."
-            if opts
-            else ""
-        )
-        parts.append((f"({n}) " if len(found) > 1 else "") + t + more)
-    _, rec = Q.split_recommended([_label(o) for o in found[0][1] if _label(o)])
-    return " ".join(parts), [], rec if len(found) == 1 else ""
+        return _single(found[0])
+    return _as_free_text(found)
 
 
 def key_of(text: str, options: list[str], item: str = "") -> str:
