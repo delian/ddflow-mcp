@@ -198,10 +198,8 @@ class Config(_SectionFields):
         with_origin: bool = False,
         committed: Path | None = None,
     ) -> Config:
-        """The config of ``root``: packaged defaults, its committed file, its machine-local
-        file, the environment. ``committed`` reads the COMMITTED layer from another checkout
-        of the repository (a linked worktree whose file is being written and judged) under
-        ``root``'s machine-local layer: what that branch's config means here once it lands."""
+        # ``committed``: another checkout (a linked worktree being written) whose COMMITTED
+        # layer is read under ``root``'s machine-local one.
         cfg = cls()
         cfg.root = Path(root) if root is not None else None
         env = os.environ if env is None else env
