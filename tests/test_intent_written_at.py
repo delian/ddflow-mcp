@@ -370,3 +370,32 @@ def test_a_batch_derived_from_the_state_records_no_stamp(repo):
     assert "written_at" not in _data(repo, "task.updated", "T")[-1]
     assert state(repo).items["T"].written_at == {}
     assert _measure(repo).how == "edit"
+
+
+# --- review finding (roborev job 7602): a batch stamps each item's own base -----------------
+
+
+def test_a_batch_asks_the_tip_of_each_edited_items_own_base(repo):
+    from ddflow.api import batch as B
+
+    _filed(repo)
+    assert run_cli(repo, "task", "add", "U", "--phase", "P", "--title", "u")[0] == 0
+    _git(repo, "checkout", "-q", "-b", "develop")
+    dev = _land(repo, "mine/dev.py")
+    _git(repo, "checkout", "-q", "main")
+    main = _git(repo, "rev-parse", "main")
+    st = state(repo)
+    st.items["T"].base = "develop"  # bound to another base, as a claim on a release line binds it
+    entries = [{"id": "T", "body": "x"}, {"id": "U", "globs": ["a.py"]}, {"id": "P", "priority": 3}]
+    written = B._written_for(repo, st, entries)
+    assert written == {
+        "develop": {"base": "develop", "sha": dev},
+        "": {"base": "main", "sha": main},
+    }
+    # recorded per item: its own base's stamp, and none when the base moved since it was asked
+    assert B._stamp_of(written, st.items["T"]) == {"base": "develop", "sha": dev}
+    assert B._stamp_of(written, st.items["U"]) == {"base": "main", "sha": main}
+    st.items["T"].base = "release"
+    assert B._stamp_of(written, st.items["T"]) == {}
+    assert B._written_for(repo, st, [{"id": "P", "priority": 3}]) == {}  # no description edit
+    assert B._written_for(repo, st, lambda _st: entries) == {}  # derived: never stamped
