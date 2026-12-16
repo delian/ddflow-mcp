@@ -105,8 +105,11 @@ def gaps(ctx: Ctx) -> Section:
         band_priority=lambda iid, tags: PRI.band(cfg, iid, tags),
         similar=hunt,
     )
+    skipped = sorted({ctx.st.items[i].kind for i in scope} - set(cfg.dedupe.kinds))
     if hunt is None:  # said, never a clean result: the check did not run
         note += "; duplicates not checked ([dedupe].on_match is off)"
+    elif skipped:  # nor did it run for a kind `[dedupe].kinds` leaves out
+        note += f"; duplicates not checked for {', '.join(skipped)} ([dedupe].kinds)"
     sec = ctx.capped(
         "gaps",
         report.findings,

@@ -130,8 +130,12 @@ def test_the_duplicate_hunt_is_the_add_time_policy(project):
     (project / ".ddflow" / "config.toml").write_text(
         '[dedupe]\non_match = "ask"\nkinds = ["bug"]\n'
     )
-    rows = _section(_pack(project, rows=20), "gaps")["rows"]
+    out = _pack(project, rows=20)
+    rows = _section(out, "gaps")["rows"]
     assert not [r for r in rows if r["kind"] == "duplicate"], "tasks are not checked on add here"
+    assert "duplicates not checked for task ([dedupe].kinds)" in out.data["text"], (
+        "a kind the check leaves out is said, never a clean result"
+    )
 
 
 def test_an_item_and_a_bug_sharing_an_id_are_each_shown_once(project):
