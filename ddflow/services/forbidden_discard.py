@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..adapters import git
 from .forbidden_discard_paths import GIT_VALUED as _GIT_VALUED
-from .forbidden_discard_paths import opaque, reach_events, run_dirs
+from .forbidden_discard_paths import reach_events, run_dirs
 
 _WRAPPERS = frozenset(
     {
@@ -37,8 +37,11 @@ _GIT_DISCARD_SUBCOMMANDS = frozenset({"restore", "clean"})
 #: The discards whose pathspecs are read path by path (`forbidden_discard_paths`, B6f25cd0579);
 #: `git clean` keeps the wider rule: nothing under `.ddflow`, no `-C`.
 _PATH_JUDGED = frozenset({"checkout", "restore", "switch"})
-#: A revision written with a reflog or upstream selector (`stash@{0}`, `@{-1}`, `main@{u}~2`).
-_REVISION = re.compile(r"[\w./-]*@\{[^{}*?\[\s]*\}[~^\d]*")
+#: A revision written with a reflog, upstream or peel selector (`stash@{0}`, `@{-1}`,
+#: `main@{u}~2`, `HEAD^{commit}`): braces no shell expands, around no path.
+_REVISION = re.compile(
+    r"[\w./-]*(?:@\{[\w.:+ -]*\}|\^\{\w*\})(?:[~^]\d*|@\{[\w.:+ -]*\}|\^\{\w*\})*"
+)
 #: `git restore`'s options whose next word is the tree to restore from.
 _RESTORE_SOURCE = frozenset({"-s", "--source"})
 #: Any abbreviation of `--pathspec-from-file` git may accept (`--pathspec-file-nul` only goes
@@ -248,12 +251,10 @@ def _checkout_paths(rest: list[str]) -> list[str]:
     """The positionals of a `git checkout` with no ``--`` that are read as paths; none for a
     branch switch. Every positional is read as a path: a branch name resolves to no log, and
     the one bare word of `cd .ddflow && git checkout events` is the log (B6f25cd0579). A
-    leading revision selector (`stash@{0}`, `@{-1}`) is never a path, and one bare word that
-    is no plain path (`$BRANCH`, `HEAD^{commit}`) stays a branch switch."""
+    leading revision selector (`stash@{0}`, `@{-1}`, `HEAD^{commit}`) is never a path; every
+    other word is a pathspec, and an unreadable one (`"$F"`, even alone: it may expand to the
+    log) fails closed."""
     positions = _checkout_positions(rest)
-    if len(positions) == 1 and not positions[0].startswith((".", "/")) and opaque(positions[0]):
-        return []
-    # after a revision every word is a pathspec: an unreadable one (`"$F"`) fails closed
     return positions[1:] if positions and _REVISION.fullmatch(positions[0]) else positions
 
 

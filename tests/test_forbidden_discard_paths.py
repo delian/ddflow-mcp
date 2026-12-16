@@ -83,9 +83,10 @@ ALLOWED = [
     "cd docs && git checkout -- a.md",
     "git checkout -- README.md 2>/dev/null",
     "git restore README.md > /dev/null 2>&1",
-    # one bare word that is no plain path stays a branch switch
-    "git checkout $BRANCH",
+    # a revision selector alone is a switch, not a path
     "git checkout 'HEAD^{{commit}}'",
+    "git checkout main@{{u}}~2",
+    "git checkout feature/x",
     # an attached or long-option branch name is no `-f` and no path
     "git switch -cfeature",
     "git checkout -bfeature",
@@ -191,6 +192,9 @@ REFUSED = [
     "git checkout -- '.ddflow/@(events|other)/shard.jsonl'",
     "git checkout -- .ddflow/@(events|other)/shard.jsonl",
     "git restore .ddflow/+(events)/shard.jsonl",
+    # one unreadable word may expand to the log
+    "git checkout $F",
+    'git checkout "$F"',
     "git checkout $REV README.md",
     "git checkout $F .",
     "git checkout ./$F",
