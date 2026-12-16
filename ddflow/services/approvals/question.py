@@ -52,12 +52,15 @@ def record_of(row: dict[str, Any]) -> dict[str, Any]:
     return got if isinstance(got, dict) else {}
 
 
-def _checked(cfg: Config, text: str, options: list[str]) -> tuple[str, list[str]]:
+def _checked(
+    cfg: Config, text: str, options: list[str], recommend: str = "", why: str = ""
+) -> tuple[str, list[str]]:
     text, options = flat(text), [flat(o) for o in options]
+    recommend, why = flat(recommend), flat(why)
     limit = cfg.lease.inbox_max_chars
     if not text:
         raise AskRefused("a question needs its text: what should the operator decide?")
-    if sum(map(len, (text, *options))) > limit:
+    if sum(map(len, (text, recommend, why, *options))) > limit:
         raise AskRefused(
             f"the question is longer than {limit} characters ([lease].inbox_max_chars): ask the "
             "one decision, and keep the detail in the item or a note"
@@ -70,6 +73,10 @@ def _checked(cfg: Config, text: str, options: list[str]) -> tuple[str, list[str]
         raise AskRefused(
             f"give {MIN_OPTIONS} to {MAX_OPTIONS} different options, or none for a free-text answer"
         )
+    if recommend and options and recommend.casefold() not in {o.casefold() for o in options}:
+        raise AskRefused(f"the recommended answer {recommend!r} is none of the options")
+    if why and not recommend:
+        raise AskRefused("`why` explains a recommended answer: give the recommended one too")
     if bad := [o for o in options if o.casefold() in RESERVED]:
         raise AskRefused(f"{bad[0]!r} is ddflow's own word for an outcome: name the choice itself")
     return text, options
@@ -111,12 +118,18 @@ def file(
     options: list[str] | tuple[str, ...] = (),
     item: str = "",
     key: str = "",
+    recommend: str = "",
+    why: str = "",
     now: float,
 ) -> Filed:
     """Ask the operator ``text`` (one of ``options``, or free text). Asking the same thing again
     returns the first ask, so a retry never asks twice."""
-    text, opts = _checked(cfg, text, list(options))
+    text, opts = _checked(cfg, text, list(options), recommend, why)
     want = {"item": item, "key": flat(key), "options": opts, "text": text}
+    if recommend:  # only when given: an older question's record stays equal to a retry of it
+        want["recommend"] = flat(recommend)
+        if why:
+            want["why"] = flat(why)
     with log_view(), log.decide_then_append(lambda: asks_of(view_state(log))) as asks:
         at = now
         if row := _existing(asks.values(), agent, want, cfg, at):
@@ -166,7 +179,16 @@ def surfaced(row: dict[str, Any]) -> str:
 
 def payload(row: dict[str, Any]) -> dict[str, Any]:
     """The structured question-tool input for a question: its choices, or the stand-ins."""
-    given = [(str(o), "answer the question with this option") for o in row["options"]]
+    rec = record_of(row)
+    given = [
+        (
+            str(o),
+            f"recommended by the asker: {rec.get('why') or 'no reason given'}"
+            if rec.get("recommend", "").casefold() == str(o).casefold()
+            else "answer the question with this option",
+        )
+        for o in row["options"]
+    ]
     return {
         "questions": [
             {
@@ -177,6 +199,29 @@ def payload(row: dict[str, Any]) -> dict[str, Any]:
             }
         ]
     }
+
+
+#: A harness marks the option it suggests by a label suffix (Claude's convention).
+RECOMMENDED_MARK = "(recommended)"
+
+
+def split_recommended(options: list[str]) -> tuple[list[str], str]:
+    """``options`` without the "(Recommended)" mark, and the marked one ("" when none is)."""
+    out, rec = [], ""
+    for o in options:
+        if str(o).rstrip().lower().endswith(RECOMMENDED_MARK):
+            o = str(o).rstrip()[: -len(RECOMMENDED_MARK)].rstrip()
+            rec = rec or o
+        out.append(o)
+    return out, rec
+
+
+def recommendation(row: dict[str, Any]) -> str:
+    """The asker's "recommended X, because Y" line from the question's record, or ""."""
+    rec = record_of(row)
+    if not rec.get("recommend"):
+        return ""
+    return f"{rec['recommend']}" + (f", because {rec['why']}" if rec.get("why") else "")
 
 
 def waiting_on(state, agent: str, item: str, now: float) -> list[str]:

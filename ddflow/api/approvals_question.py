@@ -52,19 +52,25 @@ def approvals_question(
     options: list[str] | None = None,
     item: str = "",
     key: str = "",
+    recommend: str = "",
+    why: str = "",
+    reason: str = "",
     agent: str = "",
 ) -> O.Outcome:
     """File ``text`` for the operator and return its id at once; `wait --approval ID` then
     returns the answer. The same question again returns the same id."""
     log, cfg, st = _load(repo, agent)
     me = log.agent_id
+    options, marked = Q.split_recommended(options or [])  # "(Recommended)" on an option
+    recommend = recommend or marked
+    why = why or (reason if recommend else "")  # the MCP face has no `why`: its `reason` is it
     if item and item not in st.items:
         return O.failed(KIND, f"no item {item}")
     item = item or _own_item(st, cfg, me)
     try:
         got = Q.file(
-            log, cfg, agent=me, text=text, options=options or [], item=item, key=key,
-            now=CLOCK.wall(),
+            log, cfg, agent=me, text=text, options=options, item=item, key=key,
+            recommend=recommend, why=why, now=CLOCK.wall(),
         )  # fmt: skip
     except Q.AskRefused as exc:
         return O.refused(KIND, str(exc))

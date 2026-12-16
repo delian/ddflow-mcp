@@ -149,17 +149,22 @@
 # ---
 # name: test_help[ddflow approvals question]
   '''
-  usage: ddflow approvals question [-h] [--option TEXT] [--item ITEM] [--key KEY] text
+  usage: ddflow approvals question [-h] [--option TEXT] [--item ITEM] [--key KEY] [--recommend RECOMMEND] [--why WHY] text
   
   positional arguments:
-    text           the question: one decision, in plain words
+    text                  the question: one decision, in plain words
   
   options:
-    -h, --help     show this help message and exit
-    --option TEXT  one choice (repeat it, 2 to 4 times); none: the person answers in free text
-    --item ITEM    the item it is about (default: the one item you hold a lease on)
-    --key KEY      dedupe key: a retry with the same key returns the first question, even after its
-                   answer was delivered
+    -h, --help            show this help message and exit
+    --option TEXT         one choice (repeat it, 2 to 4 times); none: the person answers in free
+                          text
+    --item ITEM           the item it is about (default: the one item you hold a lease on)
+    --key KEY             dedupe key: a retry with the same key returns the first question, even
+                          after its answer was delivered
+    --recommend RECOMMEND
+                          the option you recommend (one of the --option values, or your free-text
+                          answer)
+    --why WHY             why you recommend it (with --recommend)
   
   '''
 # ---
