@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..adapters import git
 from .forbidden_discard_paths import GIT_VALUED as _GIT_VALUED
-from .forbidden_discard_paths import opaque, reach_events
+from .forbidden_discard_paths import opaque, reach_events, run_dirs
 
 _WRAPPERS = frozenset(
     {
@@ -46,7 +46,10 @@ _SPECS_FROM_FILE = "--pathspec-fr"
 
 #: `git checkout` flags whose value (the NEXT word) is a branch name, not a path. `-t`/`-l`
 #: are boolean, not valued, so a valid `git checkout -l -b feature HEAD` stays a branch switch.
-_CHECKOUT_VALUED = frozenset({"-b", "-B", "-o"})
+_CHECKOUT_VALUED = frozenset({"-b", "-B", "-o", "--orphan"})
+#: The short options of `git checkout`/`git switch` that take a value, attached or not
+#: (`-bfeature`, `-c feature`): what follows the letter in its word is the value, not flags.
+_SHORT_VALUED = "bBcCo"
 
 
 @dataclass(frozen=True)
@@ -246,24 +249,38 @@ def _checkout_paths(rest: list[str]) -> list[str]:
     leading revision selector (`stash@{0}`, `@{-1}`) is never a path, and one bare word that
     is no plain path (`$BRANCH`, `HEAD^{commit}`) stays a branch switch."""
     positions = _checkout_positions(rest)
-    if positions and _REVISION.fullmatch(positions[0]):
-        positions = positions[1:]
-    lone = len(positions) == 1 and not positions[0].startswith((".", "/"))
-    return [] if lone and opaque(positions[0]) else positions
+    if len(positions) == 1 and not positions[0].startswith((".", "/")) and opaque(positions[0]):
+        return []
+    # after a revision every word is a pathspec: an unreadable one (`"$F"`) fails closed
+    return positions[1:] if positions and _REVISION.fullmatch(positions[0]) else positions
+
+
+def _abbreviates(word: str, option: str, shortest: int) -> bool:
+    """Whether `word` is `option` or a prefix of it git accepts (`--fo` for `--force`)."""
+    return len(word) >= shortest and option.startswith(word)
 
 
 def _forced(rest: list[str]) -> bool:
-    """Whether a `git checkout`/`git switch` carries `-f`, alone or in a cluster (`-qf`)."""
-    return any(
-        w == "--force" or (w.startswith("-") and not w.startswith("--") and "f" in w[1:])
-        for w in rest
-    )
+    """Whether a `git checkout`/`git switch` discards the tree: `--force` or an abbreviation
+    of it, `--discard-changes` likewise, or `-f` alone or in a cluster (`-qf`). A cluster is
+    read up to the letter that takes a value: the `feature` of `-bfeature` is a branch name."""
+    for w in rest:
+        if w.startswith("--"):
+            if _abbreviates(w, "--force", 3) or _abbreviates(w, "--discard-changes", 4):
+                return True
+        elif w.startswith("-"):
+            flags = w[1:]
+            cut = min((flags.index(c) for c in _SHORT_VALUED if c in flags), default=len(flags))
+            if "f" in flags[:cut]:
+                return True
+    return False
 
 
 def _restore_paths(rest: list[str]) -> list[str] | None:
     """The pathspecs a `git restore` names: every word after ``--`` and every word in front of
     it that is no option (git reads those as pathspecs too; an option's value read as one, the
-    `merge` of `--conflict merge`, names no log; the tree of `-s TREE` is skipped). None when it names none: unconstrained."""
+    `merge` of `--conflict merge`, names no log; the tree of `-s TREE` is skipped). None when
+    it names none: unconstrained."""
     cut = rest.index("--") if "--" in rest else len(rest)
     named = [
         w
@@ -306,7 +323,7 @@ def _git_discard(words: list[str]) -> tuple[str, list[str] | None] | None:
             return "checkout", None
         if positions := _checkout_paths(rest):
             return "checkout", positions
-    if sub == "switch" and (_forced(args[1:]) or "--discard-changes" in args[1:]):
+    if sub == "switch" and _forced(args[1:]):
         return "switch", None
     return None
 
@@ -329,31 +346,31 @@ def _discard_refusal(
 ) -> Refusal | None:
     """A data-losing git form in the primary checkout while `.ddflow/events` holds uncommitted
     changes is a silent loss the static list cannot name (Ba34619983b): the refusal, or None.
-    It holds back only when this checkout is NOT the primary (`is_primary`, so a worktree -- other
-    than being the cwd -- is exempt), or the shards are all committed. A `git -C other`/`cd other`
-    in the line is not resolved: refusing a discard named `-C` elsewhere LOOKS primary is the safe
-    refusal, losing the events is not, and resolving each `cd`/`-C` target per command is not this
-    hook's job.
+    It holds back only when no checkout the command works in is a primary one with uncommitted
+    shards (a linked worktree is exempt).
 
     A `git checkout`/`git restore` is judged by the paths it names (B6f25cd0579): each pathspec
     is read from every place the shell may stand in (`places`; `anywhere` when those are too
     many to follow) through the command's `-C` chain, and the discard clears the guard when
-    none of them can reach a `.ddflow/events`."""
+    none of them can reach a `.ddflow/events`. The checkouts judged are the cwd's and those the
+    line names (`cd /primary && ...`, `git -C /primary ...` from a worktree). `git clean` is not
+    resolved: a `-C` elsewhere keeps refusing, judged as the cwd's checkout."""
     found = _git_discard(words)
     if found is None:
         return None
     form, specs = found
+    here = str(cwd or Path.cwd())
+    targets = [here]
     if form in _PATH_JUDGED:
         head = _head(words)
         lead = words[: len(words) - len(head)]
-        if not anywhere and not reach_events(specs, lead, head, places, cwd or Path.cwd()):
+        if not anywhere and not reach_events(specs, lead, head, places, here):
             return None
+        targets += [d for d in run_dirs(lead, head, places or (here,)) or () if Path(d).is_dir()]
     # `git clean`: paths that all stay outside ``.ddflow`` cannot lose an event line
     # (B3e73cca818); a ``git -C`` elsewhere is not resolved for it and keeps refusing.
     elif not _discard_reaches_events(specs) and not _elsewhere([words]):
         return None
-    if not is_primary(cwd or Path.cwd()):
-        return None
-    if _uncommitted_events(cwd or Path.cwd()):
+    if any(is_primary(t) and _uncommitted_events(t) for t in dict.fromkeys(targets)):
         return Refusal(form, " ".join(words)[:200], _EVENT_DISCARD_INSTEAD, True)
     return None

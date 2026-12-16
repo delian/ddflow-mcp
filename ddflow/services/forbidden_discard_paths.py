@@ -42,13 +42,23 @@ def opaque(word: str) -> bool:
     return not word.strip() or word.startswith("~") or bool(_OPAQUE.intersection(word))
 
 
+def _unreadable(place: str, start: str) -> bool:
+    """Whether `place`, a directory a `cd` on the line led to from `start`, was written with a
+    word the shell expands (`cd "$D"`, `cd ~/x`): the part of it that `start` does not explain."""
+    own = place[len(start) :] if place.startswith(start) else place
+    return any(opaque(part) for part in own.split("/") if part)
+
+
 def run_dirs(lead: list[str], head: list[str], places: Sequence[str]) -> list[str] | None:
     """The directories git may run in: each of `places` (where the shell may stand) followed
     through the command's `-C` chain. None when the line does not say: a `--git-dir` or
-    `--work-tree`, a `GIT_DIR=`/`GIT_WORK_TREE=` assignment, a wrapper that changes directory
+    `--work-tree`, a `GIT_DIR=`/`GIT_WORK_TREE=` assignment, a `cd` to a directory
+    the shell expands, a wrapper that changes directory
     or feeds it more words (`xargs`),
     a `-C` whose value is missing, attached (`-Cdir`) or not a plain path. `lead` is the words
     in front of the command word (assignments, wrappers), `head` the command from `git` on."""
+    if any(_unreadable(p, places[0]) for p in places[1:]):
+        return None  # a `cd "$D"`: where the shell stands is not on the line
     if any(w.startswith(_REPO_ENV) or w.startswith(_WRAPPER_CHDIR) for w in lead):
         return None
     if _STDIN_ARGS in lead:

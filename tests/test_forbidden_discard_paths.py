@@ -86,6 +86,14 @@ ALLOWED = [
     # one bare word that is no plain path stays a branch switch
     "git checkout $BRANCH",
     "git checkout 'HEAD^{{commit}}'",
+    # an attached or long-option branch name is no `-f` and no path
+    "git switch -cfeature",
+    "git checkout -bfeature",
+    "git checkout -b fix-foo",
+    "git switch -c feature-f",
+    "git switch --force-create feature",
+    "cd .ddflow && git checkout --orphan events",
+    "git checkout --detach",
     # a revision selector is not a pathspec
     "git checkout stash@{{0}} README.md",
     "git checkout stash@{{0}} -- README.md",
@@ -170,6 +178,16 @@ REFUSED = [
     "GIT_DIR={root}/.git git checkout -- README.md",
     "GIT_WORK_TREE={root} git checkout -- README.md",
     "env -C .ddflow git checkout -- events",
+    "git checkout HEAD@{{0}} $F",
+    'git checkout stash@{{0}} "$F"',
+    'cd "$D" && git checkout -- events',
+    "cd $D && git restore events",
+    "cd ~/src && git checkout -- README.md",
+    "git checkout --fo main",
+    "git checkout --forc main",
+    "git switch --di main",
+    "git switch --discard main",
+    "git checkout -fb feature",
     "git checkout $REV README.md",
     "git checkout $F .",
     "git checkout ./$F",
@@ -230,6 +248,25 @@ def test_discard_that_can_reach_the_log_is_still_refused(repo, cmd):
 def test_reset_hard_and_force_stay_refused_by_the_static_list(repo, cmd):
     r = _check(cmd, repo)
     assert r is not None and "forbidden_commands" in r.message()
+
+
+def test_a_discard_aimed_at_the_primary_from_a_worktree_is_refused(repo):
+    """The checkouts judged are those the line works in, not only the hook's cwd: from a linked
+    worktree, a discard that names the primary's log is the primary's loss."""
+    wt = repo.parent / "wt"
+    for cmd in (
+        f"git -C {repo} restore .ddflow/events/shard.jsonl",
+        f"git -C {repo} checkout -- .",
+        f"cd {repo} && git checkout -- .",
+        f"cd {repo} && git restore .ddflow/events",
+    ):
+        r = _check(cmd, wt)
+        assert r is not None and r.data_aware, cmd
+    # the same line naming a path outside the log, or the worktree's own tree, passes
+    assert _check(f"git -C {repo} checkout -- README.md", wt) is None
+    assert _check(f"cd {repo} && git restore docs/a.md", wt) is None
+    assert _check("git checkout -- .", wt) is None
+    assert _check(f"git -C {wt} checkout -- .", wt) is None
 
 
 def test_refusal_names_the_way_past_a_live_sessions_dirty_shard(repo):
