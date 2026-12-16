@@ -61,7 +61,9 @@ def _test_at(root, head: str, node: str) -> bool:
     path, _, rest = node.partition("::")
     name = rest.rsplit("::", 1)[-1].split("[", 1)[0]
     shown = GIT.run(root, "show", f"{head}:{path}")
-    return bool(name) and shown.ok and re.search(rf"\bdef {re.escape(name)}\(", shown.out) is not None
+    return (
+        bool(name) and shown.ok and re.search(rf"\bdef {re.escape(name)}\(", shown.out) is not None
+    )
 
 
 def fixed_by_commit(it, probe: str, cfg: Config, ancestor: Ancestor | None = None) -> bool:
