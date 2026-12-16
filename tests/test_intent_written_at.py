@@ -528,3 +528,18 @@ def test_a_phase_add_answered_onto_a_phase_stamps_the_globs_it_widens(repo):
     want = {"base": "main", "sha": moved}
     assert _data(repo, "record.extended", "P")[-1]["written_at"] == want
     assert state(repo).items["P"].written_at == want
+
+
+# --- review finding (rubber_duck round 3, agy-gemini-4-hydrogen-low) ------------------------
+
+
+def test_an_edit_of_the_intent_alone_is_a_review_of_the_description(repo):
+    """`intent` is a description field for the writer and the fold (`WA.DESCRIPTION`); freshness
+    reads the same list, so the stamp the item shows is the one it is measured from."""
+    _filed(repo)
+    moved = _land(repo, "mine/b.py")
+    stamp = {"base": "main", "sha": moved}
+    EventLog(repo, "new").append("task.updated", "T", {"intent": {"goal": "g"}, "written_at": stamp})
+    assert state(repo).items["T"].written_at == stamp
+    f = _measure(repo)
+    assert (f.how, f.since, f.event, f.touching) == ("recorded", moved, "edit", 0)
