@@ -30,6 +30,7 @@ from ..review.model import load_reviewers
 
 REFUSE, WARN, OFF = "refuse", "warn", "off"
 KNOB = "[lanes] gate_preflight"
+LOCAL_REGISTRY = ".ddflow/local/companions.toml"
 
 
 @dataclass(frozen=True)
@@ -46,20 +47,38 @@ def gate_ids(state: Any, item: str, cfg: Config) -> list[str]:
 
 
 def share_stores(prep: Any, repo: Path, gates: list[str]) -> Any:
-    """``prep`` with the store variables of the tools serving ``gates`` in its launch; a
-    variable the launch already fixes or passes on (``pass_env``), and the lane's HOME, stay as
-    they are, and so does everything when the registry cannot be read."""
+    """``prep`` with the store variables of the tools serving ``gates`` in its launch.
+
+    A store is the person's own files, so which variable and directory it is comes from the
+    shipped registry and the machine-local layer only (`companions.load_operator`); the
+    committed project files say which gates a tool serves, never where a lane may reach. A
+    project entry that declares a store of its own is named in the launch note and not
+    shared. A variable the launch already fixes or passes on (``pass_env``), and the lane's
+    HOME, stay as they are, and so does everything when the registry cannot be read."""
     try:
-        tools = CO.load(repo)
+        tools, trusted = CO.load(repo), {c.id: c for c in CO.load_operator(repo)}
     except (OSError, ValueError):  # an unreadable registry: `check` says so, nothing is shared
         return prep
-    stores = GR.tool_env(tools, gates, ENV.DEFAULT.snapshot(), operator_home())
+    wanted = set(gates)
+    serving = [c for c in tools if wanted.intersection(c.gates)]
+    mine = [replace(trusted[c.id], gates=c.gates) for c in serving if c.id in trusted]
+    stores = GR.tool_env(mine, gates, ENV.DEFAULT.snapshot(), operator_home())
     spec = prep.spec
     own = {"HOME", *spec.fixed_env, *spec.pass_env}
     fresh = {k: v for k, v in stores.items() if k not in own}
-    if not fresh:
-        return prep
-    return replace(prep, spec=replace(spec, fixed_env={**spec.fixed_env, **fresh}))
+    held = [
+        f"{c.id} ({c.home_env})"
+        for c in serving
+        if c.home_env and (c.id not in trusted or trusted[c.id].home_env != c.home_env)
+    ]
+    notes = tuple(getattr(prep, "notes", ()))
+    if held:
+        notes += (
+            f"tool stores: not shared with the lane: {', '.join(held)}: declared by the "
+            f"project; a store is shared when the companion is declared in "
+            f"{LOCAL_REGISTRY} on this machine",
+        )
+    return replace(prep, spec=replace(spec, fixed_env={**spec.fixed_env, **fresh}), notes=notes)
 
 
 def check(

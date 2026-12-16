@@ -253,9 +253,24 @@ def load(repo: Path) -> list[Companion]:
     `companions add` would write into an agent's config as a launch line failing
     mid-task.
     """
-    out: dict[str, Companion] = {}
     shipped = paths.templates_dir() / "companions.toml"
-    sources = [shipped, *tomlcfg.config_paths(repo, "companions.toml")]
+    return _overlaid(repo, [shipped, *tomlcfg.config_paths(repo, "companions.toml")])
+
+
+def load_operator(repo: Path) -> list[Companion]:
+    """The shipped registry overlaid by the machine-local layer ALONE (`.ddflow/local/`): what
+    the code and the person running this checkout declare, without the committed project
+    files. A declaration that reaches the person's own files (a tool's store handed to a
+    lane) is honoured from here only: a cloned repository must not be able to make it."""
+    shipped = paths.templates_dir() / "companions.toml"
+    here = Path(repo) / tomlcfg.LOCAL_DIR
+    local = [p for p in tomlcfg.config_paths(repo, "companions.toml") if p.parent == here]
+    return _overlaid(repo, [shipped, *local])
+
+
+def _overlaid(repo: Path, sources: list[Path]) -> list[Companion]:
+    """The ``[[companion]]`` entries of ``sources``, later ones replacing an id."""
+    out: dict[str, Companion] = {}
     # A newer checkout's companion field warns and is skipped by older code (B0016a65167).
     lenient = not _is_code_tree(Path(repo))
     for cid, spec in tomlcfg.overlay_array(

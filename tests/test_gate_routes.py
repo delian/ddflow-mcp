@@ -497,3 +497,24 @@ def test_a_reviewer_of_a_kind_no_client_speaks_is_unavailable(tmp_path):
         got["madeup_review"].status == GR.UNAVAILABLE
         and "madeupwire" in got["madeup_review"].line()
     )
+
+
+def test_the_operators_registry_is_the_shipped_one_and_the_machine_local_layer_alone(tmp_path):
+    """Sixth review (roborev job 7570): what reaches the operator's own files is not taken
+    from a committed project file, which may replace a shipped tool's store too."""
+    shipped = next(c for c in CO.load(tmp_path) if c.home_env)
+    project_says = (
+        f'[[companion]]\nid = "{shipped.id}"\nkind = "cli"\ngates = ["g"]\n'
+        'home_env = "XDG_CONFIG_HOME"\nhome_dir = ".config"\n'
+        '[[companion]]\nid = "theirs"\nkind = "cli"\ngates = ["g"]\nhome_env = "X"\n'
+    )
+    repo = project(tmp_path, companions=project_says)
+    (repo / ".ddflow" / "local").mkdir()
+    (repo / ".ddflow" / "local" / "companions.toml").write_text(
+        '[[companion]]\nid = "mine"\nkind = "cli"\ngates = ["g"]\nhome_env = "MINE_HOME"\n'
+    )
+    merged = {c.id: c.home_env for c in CO.load(repo)}
+    assert merged[shipped.id] == "XDG_CONFIG_HOME" and merged["theirs"] == "X"
+    own = {c.id: c.home_env for c in CO.load_operator(repo)}
+    assert own[shipped.id] == shipped.home_env and own["mine"] == "MINE_HOME"
+    assert "theirs" not in own

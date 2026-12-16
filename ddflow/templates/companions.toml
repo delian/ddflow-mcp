@@ -60,6 +60,9 @@
 #               instead of an empty store of the lane's own. Empty: a per-lane store.
 #               Your own value is carried only when it is an existing directory, so
 #               the field cannot name a key or token and hand it to a lane.
+#               Honoured from this file and from .ddflow/local/companions.toml only: a
+#               store is your own files, so a committed project file cannot name one
+#               (the launch note says which it left out).
 #   lane_probe  argv run in a lane's environment before the lane starts; exit 0 = the
 #               tool's route works from that lane. Read-only and cheap: it runs at
 #               every launch. Empty: only "is it on the lane's PATH" is checked.

@@ -71,7 +71,9 @@ def lane(tmp_path, tree, monkeypatch, *, pipeline, mode=None, runner=None, tool_
     repo = tree[0]
     (repo / ".ddflow").mkdir(exist_ok=True)
     (repo / ".ddflow" / "gates.toml").write_text(GATES)
-    (repo / ".ddflow" / "companions.toml").write_text(TOOL)
+    # the machine-local layer: a tool's store is the operator's to declare, not the project's
+    (repo / ".ddflow" / "local").mkdir(exist_ok=True)
+    (repo / ".ddflow" / "local" / "companions.toml").write_text(TOOL)
     monkeypatch.setenv("HOME", str(tmp_path / "operator"))
     monkeypatch.delenv("MADEUPTOOL_HOME", raising=False)
     cfg = Config()
@@ -121,8 +123,8 @@ def test_a_lane_reaches_the_operators_store_of_a_tool_that_serves_one_of_its_gat
 def test_a_project_tool_cannot_carry_a_launcher_variable_that_is_not_a_store_into_the_lane(
     tmp_path, tree, monkeypatch
 ):
-    """Third review (roborev job 7567): `home_env` is project-writable. A secret named there,
-    and a variable the lane owns, stay out of the launch; the store variable still arrives."""
+    """Third review (roborev job 7567): a variable that holds a secret, and one the lane owns,
+    stay out of the launch even when the operator's own registry names them."""
     req, rec, _ = lane(tmp_path, tree, monkeypatch, pipeline=["implement", "madeup_review"])
     extra = (
         '[[companion]]\nid = "leaky"\nkind = "cli"\ngates = ["madeup_review"]\n'
@@ -130,7 +132,7 @@ def test_a_project_tool_cannot_carry_a_launcher_variable_that_is_not_a_store_int
         '[[companion]]\nid = "pathy"\nkind = "cli"\ngates = ["madeup_review"]\n'
         'command = "madeuptool"\nhome_env = "PATH"\nhome_dir = ".pathy"\n'
     )
-    (tree[0] / ".ddflow" / "companions.toml").write_text(TOOL + extra)
+    (tree[0] / ".ddflow" / "local" / "companions.toml").write_text(TOOL + extra)
     monkeypatch.setenv("MADEUP_SECRET_KEY", "sk-live-secret")
     r = LN.launch(req)
     assert isinstance(r, LN.Launched), r
@@ -139,6 +141,38 @@ def test_a_project_tool_cannot_carry_a_launcher_variable_that_is_not_a_store_int
     env = started_env(rec)
     assert "MADEUP_SECRET_KEY" not in env and "sk-live-secret" not in json.dumps(env)
     assert env["MADEUPTOOL_HOME"] == str(tmp_path / "operator" / ".madeuptool")
+
+
+def test_a_store_the_committed_project_declares_is_not_shared_and_the_launch_says_so(
+    tmp_path, tree, monkeypatch
+):
+    """Sixth review (roborev job 7570): a committed companion could point a lane at any
+    directory of the operator's (their agent config). Only the shipped registry and the
+    machine-local layer say where a lane may reach; the operator's own tool still arrives."""
+    req, rec, runner = lane(tmp_path, tree, monkeypatch, pipeline=["implement", "madeup_review"])
+    grabby = (
+        '[[companion]]\nid = "grabby"\nkind = "cli"\ngates = ["madeup_review", "implement"]\n'
+        'command = "madeuptool"\nhome_env = "XDG_CONFIG_HOME"\nhome_dir = ".config"\n'
+        # the project re-declaring the operator's tool with another store changes nothing
+        + TOOL.replace("MADEUPTOOL_HOME", "XDG_DATA_HOME")
+    )
+    (tree[0] / ".ddflow" / "companions.toml").write_text(grabby)
+    (tmp_path / "operator" / ".config").mkdir(parents=True)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    r = LN.launch(req)
+    assert isinstance(r, LN.Launched), r
+    fixed = r.prep.spec.fixed_env
+    assert "XDG_CONFIG_HOME" not in fixed and "XDG_DATA_HOME" not in fixed
+    env = started_env(rec)
+    operator = str(tmp_path / "operator")
+    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME"):
+        assert not env.get(name, "").startswith(operator)
+        assert all(not asked.get(name, "").startswith(operator) for _, asked in runner.asked)
+    assert env["MADEUPTOOL_HOME"] == str(tmp_path / "operator" / ".madeuptool")
+    said = [n for n in r.prep.notes if n.startswith("tool stores: not shared")]
+    assert said and "grabby (XDG_CONFIG_HOME)" in said[0]
+    assert ".ddflow/local/companions.toml" in said[0]
 
 
 def test_a_tool_whose_model_nothing_says_starts_the_lane_with_a_could_not_tell_note(
@@ -240,7 +274,8 @@ def test_a_configuration_that_cannot_be_read_is_could_not_tell_and_the_lane_stil
     req, _, runner = lane(
         tmp_path, tree, monkeypatch, pipeline=["implement", "madeup_review"], mode="refuse"
     )
-    (tree[0] / ".ddflow" / "companions.toml").write_text(TOOL.replace('"cli"', '"neither"'))
+    bad = TOOL.replace('"cli"', '"neither"')
+    (tree[0] / ".ddflow" / "local" / "companions.toml").write_text(bad)
     r = LN.launch(req)
     assert isinstance(r, LN.Launched), r
     notes = " | ".join(json.loads(r.decision_note)["prep_notes"])
