@@ -88,7 +88,10 @@ home)` renders `templates/harness/opencode/provider.json.j2` to `<home>/.config/
 `LaunchSpec.env`, `model_arg(ep)` as the model. Kilo refuses `{env:NAME}` in project config, so
 the block lives only in the lane home. Facts about each harness: `models/routes/harness-provider.toml`
 (kilo 7.8.18 and opencode 1.19.0 verified offline with `debug config`; live tool-call probe unavailable until the
-operator consents). `ep.concurrency` is the cap the scheduler applies to lanes on that endpoint.
+operator consents). A harness row may carry `settings`, a table of top-level config keys every lane's
+private file gets (shipped for the whole opencode family: `share = "disabled"`, because a lane's HOME is
+private and the person's own `share` setting is not read there); a row may not set a key the block
+writes itself. `ep.concurrency` is the cap the scheduler applies to lanes on that endpoint.
 
 ## Any harness with a `[headless]` descriptor (XA-lane-generic-prepare)
 

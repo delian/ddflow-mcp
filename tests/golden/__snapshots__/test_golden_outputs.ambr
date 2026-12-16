@@ -3563,6 +3563,24 @@
           process, besides its own private home and the key names its launch spec
           lists. Everything else is dropped, so the operator's credentials and
           settings do not reach the lane.
+      lanes.gate_preflight = 'refuse'   [default]
+          What a launch does when a gate of the lane's item would be unavailable FOR
+          THAT LANE. Before a lane starts, every gate of its item's pipeline is
+          resolved in the lane's own environment (its private home, the variables
+          `pass_env` lets through): the program a command gate runs, each configured
+          reviewer (key readable, model independent of the lane's author, endpoint
+          serving it) and each command-line companion that lists the gate (on the
+          lane's PATH, its `lane_probe` passing). 'refuse' (the default) starts no
+          lane while a gate has declared routes and none works, and names each gate,
+          route and reason; 'warn' starts it and puts the same lines in the launch
+          note; 'off' checks nothing. A gate ddflow could not judge (a probe that
+          timed out, a keyed endpoint) is named as 'could not tell' and never refuses.
+          A gate added to the configuration is checked like a shipped one. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'refuse', the strictest (no lane starts with a gate it
+          cannot run, so no work ends unreviewed); `config --set`, `ddflow_configure`
+          and the environment refuse it, and so does loading ddflow's own source tree,
+          where the file and the code are one commit.
       lanes.share_home_vars = []   [default]
           Variables that move an agent's config, data or session store (the XDG base
           directories, and each harness's own home variables such as the ones its
