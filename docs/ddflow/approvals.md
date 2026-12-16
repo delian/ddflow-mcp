@@ -116,13 +116,16 @@ review gate without asking you, only when ddflow verifies every condition from i
 
 - the gate's review rounds used equal `[review].max_rounds` (a positive cap; a round past the cap
   was your extension and stays yours to settle);
-- no finding of the latest round is untriaged, and the latest round numbered its findings;
+- the newest failure on record is a review round that numbered its findings (a hand-recorded
+  failure after it stays yours), every failed round's findings can be read back, and no
+  finding of any round is left untriaged;
 - every confirmed finding is fixed (a later delta round did not raise it again, or its triage probe
   says `fixed in <sha>` and names a test node, the commit is new on the item (its base does not
   have it), the test is defined at the head the item's `policy_test_gate` (default `unit_tests`)
-  last passed at, and that head contains the commit) or filed (the probe names a live bug or task);
+  last passed at, and that head contains the commit) or filed (the probe names a live bug or task: a finished task or a closed bug tracks nothing);
 - no confirmed finding of a severity in `policy_unfixed_severities` (default high and critical) is
-  left unfixed: filing is not enough for those;
+  left unfixed: filing is not enough for those (a finding counts at the worst severity any round
+  gave it);
 - the skip is a plain skip (recorded `skipped`, never a hand-recorded pass or unavailable) and gives
   a reason.
 

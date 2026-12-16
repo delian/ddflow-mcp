@@ -347,6 +347,32 @@ def test_an_unavailable_review_run_holds_nothing_back(proj):
     assert _gate(proj, _cfg()).ok
 
 
+def test_a_hand_recorded_failure_after_the_settled_rounds_leaves_it_to_a_person(proj):
+    """The settled rounds answer THEIR failure, never a newer hand-recorded one whose cause
+    no review numbered."""
+    _two_refuted_rounds(proj)
+    EventLog(proj, "bot").append("gate.failed", "T1", {"gate": GATE, "reason": "new problem"})
+    assert not _gate(proj, _cfg()).ok
+    it = _state(proj).items["T1"]
+    assert "not a review round" in RD.exhausted_rounds_problem(_state(proj), _cfg(), it, GATE,
+                                                               {}, REASON)  # fmt: skip
+
+
+@pytest.mark.parametrize("close", ["item.completed", "item.abandoned"])
+def test_a_finding_filed_as_finished_work_is_not_filed(proj, close):
+    """`filed as X` counts only while X is live: a finished follow-up tracks nothing."""
+    assert run_cli(proj, "task", "add", "FOLLOW1", "--title", "follow up", "--globs", "f.py",
+                   "--new")[0] == 0  # fmt: skip
+    log = EventLog(proj, "reviewer")
+    found = [_finding(1), _finding(2)]
+    _round(log, found)
+    _round(log, found)
+    _triage(log, found[0], "refuted")
+    _triage(log, found[1], "confirmed", probe="filed as FOLLOW1")
+    log.append(close, "FOLLOW1", {"sha": "0" * 40} if close == "item.completed" else {})
+    assert not _gate(proj, _cfg()).ok
+
+
 def test_a_fix_commit_git_does_not_know_is_no_fix(proj):
     assert run_cli(proj, "claim", "T1", agent="bot")[0] == 0
     head = _git(proj / ".ddflow" / "worktrees" / "T1", "rev-parse", "HEAD")

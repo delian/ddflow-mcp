@@ -129,6 +129,32 @@ def _worst(*labels: object) -> str:
     return max(named, key=lambda s: _RANK.index(s) if s in _RANK else -1, default="")
 
 
+def _is_round(run) -> bool:
+    ev = LB.full(run.evidence or {})
+    return "review_kind" in ev or "chunk_findings" in ev
+
+
+def _latest_round_problem(it, gate: str) -> str:
+    """Why the failure on record is not one the numbered rounds answer: the newest record is
+    a hand-recorded failure no review numbered, or no round numbered any finding."""
+    runs = it.runs_of(gate)
+    if runs and not _is_round(runs[-1]):
+        return f"the latest {gate} failure is a hand record, not a review round"
+    if _latest_findings(it, gate) == []:
+        return f"{gate} failed with no numbered findings on record"
+    return ""
+
+
+def _live_filing_ids(st) -> frozenset[str]:
+    """`failed_review._filing_ids` narrowed to LIVE work: a finished task or a closed bug
+    tracks nothing any more, so a finding `filed as` one is not filed."""
+    return frozenset(
+        i
+        for i in _filing_ids(st)
+        if (i in st.items and not st.items[i].terminal) or (i in st.bugs and st.bugs[i].open)
+    )
+
+
 def _round_findings(run) -> list[dict] | None:
     """One recorded run's findings: [] for a run that carries none of its own (a hand record,
     an outage, a pass), None for a FAILED review round whose findings are null, absent or
@@ -164,7 +190,7 @@ def classify_findings(
         seen.setdefault(f["digest"], f)
         worst[f["digest"]] = _worst(worst.get(f["digest"]), f.get("severity"))
     now = {f["digest"] for f in latest}
-    known = _filing_ids(st)
+    known = _live_filing_ids(st)
     out: list[ReviewFinding] = []
     for digest, f in seen.items():
         tri = mine.get(digest, {})
@@ -206,8 +232,8 @@ def exhausted_rounds_problem(
     cap, used = cfg.review.max_rounds, rounds_used(it, gate)
     if cap <= 0 or used != cap:
         return f"{used} review rounds used, the cap [review].max_rounds is {cap}"
-    if _latest_findings(it, gate) == []:
-        return f"{gate} failed with no numbered findings on record"
+    if why := _latest_round_problem(it, gate):
+        return why
     rows = classify_findings(st, cfg, it, gate, ancestor=ancestor)
     if rows is None:
         return "the recorded findings cannot be read back"
