@@ -279,17 +279,18 @@ COMMANDS: tuple[Command, ...] = (
             ),
             Param(
                 "item",
-                help="Only this item's worktree (or the name of a tree no item claims): alone, what removing it would lose.",
+                help="Only this item's worktree: alone, what removing it would lose.",
+                cli_help="only this item's worktree (or the directory name of a tree no item claims): alone, what removing it would lose; with --apply, dispose a finished item's clean tree",
             ),
             Param(
                 "force",
                 type="boolean",
-                help="Save what the tree holds under .ddflow/local/salvage/, then remove it. An open item's tree also needs `approval`.",
+                help="Save what the tree holds under .ddflow/local/salvage/, then remove it.",
                 cli_help="remove trees --apply leaves alone, after saving what they hold under .ddflow/local/salvage/",
             ),
             Param(
                 "approval",
-                help="With item and force, for an open item's tree: 'request' asks the operator, then the approval id they answered.",
+                help="An agent's route: 'request' asks the operator, then the approval id they answered.",
                 cli_help="with --item --force on an OPEN item's tree: 'request' asks the operator in chat; then the approval id they answered",
             ),
         ),

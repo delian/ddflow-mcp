@@ -1217,7 +1217,7 @@
          },
          "item": {
           "type": "string",
-          "description": "Only this item's worktree (or the name of a tree no item claims): alone, what removing it would lose."
+          "description": "Only this item's worktree: alone, what removing it would lose."
          },
          "apply": {
           "type": "boolean",
@@ -1229,7 +1229,7 @@
          },
          "approval": {
           "type": "string",
-          "description": "With item and force, for an open item's tree: 'request' asks the operator, then the approval id they answered."
+          "description": "An agent's route: 'request' asks the operator, then the approval id they answered."
          },
          "append_body": {
           "type": "string",
