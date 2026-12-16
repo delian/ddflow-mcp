@@ -568,3 +568,20 @@ def test_a_project_probe_that_is_not_run_does_not_decide_whether_the_tool_is_the
     got = resolved(repo, ["madeup_review"], gone, pr=probes(runner), own=[])["madeup_review"]
     assert got.status == GR.UNAVAILABLE and "madeuptool is not on the PATH" in got.line()
     assert runner.asked == []
+
+
+def test_a_command_reviewer_is_looked_for_under_the_name_its_model_gives_it(tmp_path):
+    """Tenth review (roborev job 7575): the review writes the model into the command line
+    before it runs it; the check looked for a program called `{model}`."""
+    rev = (
+        '[[reviewer]]\nname = "r1"\nkind = "command"\ncommand = "madeup-{model} --review"\n'
+        'model = "deepseek-chat"\nfamily = "deepseek"\ngates = ["madeup_review"]\n'
+    )
+    repo = project(tmp_path, REVIEW_GATE)
+    (repo / ".ddflow" / "local").mkdir()
+    (repo / ".ddflow" / "local" / "reviewers.toml").write_text(rev)
+    there = {"PATH": bin_dir(tmp_path, "madeup-deepseek-chat")}
+    assert resolved(repo, ["madeup_review"], there)["madeup_review"].status == GR.OK
+    gone = {"PATH": str(tmp_path / "nothing-here")}
+    got = resolved(repo, ["madeup_review"], gone)["madeup_review"]
+    assert got.status == GR.UNAVAILABLE and "madeup-deepseek-chat" in got.line()

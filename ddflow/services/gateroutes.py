@@ -187,7 +187,8 @@ def _reviewer_route(
     if rev.kind == "command":
         # the review runs its command with the reviewer's own variables over the environment
         ctx = replace(ctx, env={**ctx.env, **rev.env})
-        status, _, why = _program(rev.command, ctx)
+        # ... and with its model written into the line, as `review.engine._chat_command` does
+        status, _, why = _program(rev.command.replace("{model}", rev.model), ctx)
         if status != OK:
             return route(status, why)
     elif rev.kind not in CLIENTS:
