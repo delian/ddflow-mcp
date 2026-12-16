@@ -239,6 +239,8 @@ def _inside(path: Path, where: str) -> bool:
     return here == path or path in here.parents
 
 
+#: The index mode of a submodule's entry.
+_GITLINK = "160000 "
 #: The commits a repository holds that none of its remotes has, as `git rev-list` arguments.
 LOCAL_ONLY = ("HEAD", "--all", "--not", "--remotes")
 
@@ -358,19 +360,19 @@ def _repositories_inside(tree: Path) -> list[str]:
 
 
 def _submodules(tree: Path) -> list[str]:
-    """The initialised submodules: the ones whose own repository a removal deletes. A git
-    that cannot list them never means there are none: the directories answer instead."""
-    if not (tree / ".gitmodules").exists():
-        return []
-    listed = W.git(tree, "submodule", "status")
+    """The initialised submodules: the ones whose own repository a removal deletes. They are
+    read from the index (a gitlink whose directory holds a repository), never from
+    `.gitmodules`, which an uncommitted edit can remove. A git that cannot list them never
+    means there are none: the directories answer instead."""
+    listed = W.git(tree, "ls-files", "--stage")
     if not listed.ok:
         return _repositories_inside(tree)
     out = []
     for line in listed.out.splitlines():
-        words = line[1:].split()  # "<mark><sha> <path> [(describe)]"
-        if line[:1] != "-" and words[1:]:  # `-` marks one never initialised
-            out.append(words[1])
-    return sorted(out)
+        meta, _, path = line.partition("\t")  # "<mode> <sha> <stage>\t<path>"
+        if meta.startswith(_GITLINK) and path and (tree / path / ".git").exists():
+            out.append(path)
+    return sorted(set(out))
 
 
 def not_its_own(tree: Path) -> str:

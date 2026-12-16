@@ -60,6 +60,8 @@ def cleanup_payload(data: dict) -> tuple[str, ...]:
     """Select the scoped receipt or the existing sweep report on both surfaces."""
     if "item" in data:
         return ("item", "performed", "trees") if "trees" in data else ("item", "performed")
+    if data.get("forced"):  # a forced sweep: what went and, for each kept tree, its next call
+        return "trees", "stale_branches", "orphan_blobs", "performed", "forced"
     return "trees", "stale_branches", "orphan_blobs"
 
 

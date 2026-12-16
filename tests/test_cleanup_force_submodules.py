@@ -112,8 +112,8 @@ def test_submodules_are_still_found_when_git_cannot_list_them(proj, tmp_path, mo
     real = LS.W.git
 
     def git(cwd, *args, **kw):
-        if args[:1] == ("submodule",):
-            return real(cwd, "submodule", "no-such-verb")  # git's own failure
+        if args[:1] == ("ls-files",):
+            return real(cwd, "ls-files", "--no-such-flag")  # git's own failure
         return real(cwd, *args, **kw)
 
     monkeypatch.setattr(LS.W, "git", git)
@@ -172,3 +172,15 @@ def test_a_submodule_ref_that_moves_after_the_approval_needs_a_new_one(proj, tmp
     _side_commit(tree / "sm", "more.txt")
     out = _forced(proj, approval=ask)
     assert out.exit == REFUSED and tree.exists(), out.reason
+
+
+def test_a_submodule_is_still_saved_when_gitmodules_was_deleted(proj, tmp_path):
+    tree = _tree_with_submodule(proj, tmp_path)
+    _side_commit(tree / "sm")
+    (tree / ".gitmodules").unlink()
+    _finish(proj)
+    row = _row(_dry(proj, tree))
+    assert row["submodules"] == ["sm"], row
+    out = _forced(proj)
+    assert out.exit == 0 and not tree.exists(), out.reason
+    assert (_saved(out) / "submodules" / "sm" / "commits.bundle").exists()

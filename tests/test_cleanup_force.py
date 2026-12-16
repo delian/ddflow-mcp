@@ -595,6 +595,25 @@ def test_an_mcp_call_does_what_the_cli_does(proj):
     assert body["performed"] and ".ddflow/local/salvage/" in body["trees"][0]["saved"]
 
 
+def test_an_mcp_sweep_says_what_went_and_how_to_remove_what_stayed(proj):
+    from ddflow.surfaces.mcp import Server
+    from ddflow.surfaces.tools import families as F
+
+    run_cli(proj, "task", "add", "T2", "--title", "T2 fixture", "--globs", "b.py")
+    done = _claimed(proj, "T1")
+    (done / "a.py").write_text("edited\n")
+    _finish(proj, "T1")
+    kept = _claimed(proj, "T2")
+    _commit(kept)
+    _finish(proj, "T2", how="open")
+    family, action = F.placement("ddflow_cleanup")
+    body = tool_json(rpc_call(Server(proj, "bot"), family, action=action, force=True))
+    assert not done.exists() and kept.exists(), body
+    text = "\n".join(body["performed"])
+    assert f"removed worktree {done.name}" in text and ".ddflow/local/salvage/" in text
+    assert "ddflow cleanup --item T2" in text and "--approval request" in text
+
+
 def test_the_mcp_force_adds_no_parameter_to_the_family_tool():
     from ddflow.surfaces.tools import DECLARED, TOOLS
     from ddflow.surfaces.tools import families as F
