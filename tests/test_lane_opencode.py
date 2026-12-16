@@ -219,6 +219,7 @@ def test_opencode_v2_argv_uses_process_cwd_without_a_directory_flag(tmp_path, tr
     assert lp.spec.argv == (
         "/x/opencode",
         "run",
+        "--standalone",  # a private server that ends with the run (B2da8e409cc)
         OC.MESSAGE,
         "--format",
         "json",
