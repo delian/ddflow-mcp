@@ -48,6 +48,7 @@ def repo(tmp_path_factory) -> Path:
     _git(root, "commit", "-q", "-m", "seed")
     _git(root, "worktree", "add", "-q", "--detach", str(root.parent / "wt"))
     (events / "shard.jsonl").write_text('{"id":"e1"}\n{"id":"e2"}\n')
+    (root.parent / "link").symlink_to(root, target_is_directory=True)
     return root
 
 
@@ -73,11 +74,18 @@ ALLOWED = [
     "git -C docs checkout -- a.md",
     "git -C docs -C .. checkout -- README.md",
     "git -C {root} checkout -- README.md",
+    "git -C {link} checkout -- README.md",
+    "git checkout -- {link}/README.md",
     # `git restore` names its pathspecs with or without `--`
     "git restore README.md",
     "git restore --source HEAD --staged --worktree README.md docs/a.md",
     "git restore -s HEAD~0 -- README.md",
     "cd docs && git checkout -- a.md",
+    "git checkout -- README.md 2>/dev/null",
+    "git restore README.md > /dev/null 2>&1",
+    # one bare word that is no plain path stays a branch switch
+    "git checkout $BRANCH",
+    "git checkout 'HEAD^{{commit}}'",
     # a revision selector is not a pathspec
     "git checkout stash@{{0}} README.md",
     "git checkout stash@{{0}} -- README.md",
@@ -91,7 +99,7 @@ ALLOWED = [
 
 @pytest.mark.parametrize("cmd", ALLOWED)
 def test_discard_of_named_paths_outside_the_log_passes(repo, cmd):
-    line = cmd.format(wt=repo.parent / "wt", root=repo)
+    line = cmd.format(wt=repo.parent / "wt", root=repo, link=repo.parent / "link")
     assert _check(line, repo) is None, line
 
 
@@ -162,6 +170,15 @@ REFUSED = [
     "GIT_DIR={root}/.git git checkout -- README.md",
     "GIT_WORK_TREE={root} git checkout -- README.md",
     "env -C .ddflow git checkout -- events",
+    "git checkout $REV README.md",
+    "git checkout $F .",
+    "git checkout ./$F",
+    "echo .ddflow/events | xargs git checkout --",
+    "echo .ddflow/events | xargs git checkout -- README.md",
+    "echo . | xargs git restore README.md",
+    "git checkout -- {link}",
+    "git checkout -- {link}/.ddflow/events/shard.jsonl",
+    "cd {link}/.ddflow/events && git checkout -- shard.jsonl",
     "git checkout -- $F",
     'git checkout -- "$F"',
     "git checkout -- ~/x",
@@ -200,7 +217,9 @@ REFUSED = [
 
 @pytest.mark.parametrize("cmd", REFUSED)
 def test_discard_that_can_reach_the_log_is_still_refused(repo, cmd):
-    line = cmd.format(wt=repo.parent / "wt", root=repo, parent=repo.parent)
+    line = cmd.format(
+        wt=repo.parent / "wt", root=repo, parent=repo.parent, link=repo.parent / "link"
+    )
     r = _check(line, repo)
     assert r is not None, line
     assert r.data_aware, line

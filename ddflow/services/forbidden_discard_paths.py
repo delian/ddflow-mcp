@@ -31,6 +31,8 @@ _REPO_OPTIONS = ("--git-dir", "--work-tree")
 _REPO_ENV = ("GIT_DIR=", "GIT_WORK_TREE=")
 #: A wrapper's own change of directory (`env -C dir`, `env --chdir=dir`, `sudo -D dir`).
 _WRAPPER_CHDIR = ("-C", "-D", "--chdir")
+#: The wrapper that appends words read from stdin to the command.
+_STDIN_ARGS = "xargs"
 #: git's global options that take their value as the NEXT word.
 GIT_VALUED = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"})
 
@@ -43,11 +45,14 @@ def opaque(word: str) -> bool:
 def run_dirs(lead: list[str], head: list[str], places: Sequence[str]) -> list[str] | None:
     """The directories git may run in: each of `places` (where the shell may stand) followed
     through the command's `-C` chain. None when the line does not say: a `--git-dir` or
-    `--work-tree`, a `GIT_DIR=`/`GIT_WORK_TREE=` assignment, a wrapper that changes directory,
+    `--work-tree`, a `GIT_DIR=`/`GIT_WORK_TREE=` assignment, a wrapper that changes directory
+    or feeds it more words (`xargs`),
     a `-C` whose value is missing, attached (`-Cdir`) or not a plain path. `lead` is the words
     in front of the command word (assignments, wrappers), `head` the command from `git` on."""
     if any(w.startswith(_REPO_ENV) or w.startswith(_WRAPPER_CHDIR) for w in lead):
         return None
+    if _STDIN_ARGS in lead:
+        return None  # `xargs git checkout -- a` names more paths than the line shows
     chain: list[str] = []
     rest = head[1:]
     i = 0
@@ -83,11 +88,15 @@ def _top(place: str) -> str:
     return r.out.strip() if r.ok else ""
 
 
-def _reaches_from(spec: str, place: str, tops: list[str]) -> bool:
-    """Whether `spec`, read by a git running in `place`, can reach a log: that of the checkout
-    at `place` or of any of `tops` (the checkout the guard protects)."""
-    here = str(Path(place).resolve())
-    top = _top(here)
+def _is_or_holds(parts: list[str], logs: list[list[str]]) -> bool:
+    """Whether the path of `parts` names a log, or is the directory of one of `logs` or one
+    above it."""
+    return _names_a_log(parts) or any(log[: len(parts)] == parts for log in logs)
+
+
+def _reaches_from(spec: str, here: str, top: str, logs: list[list[str]]) -> bool:
+    """Whether `spec`, read by a git running in `here` (a resolved directory of the checkout
+    at `top`, '' when git names none), can reach one of `logs` or any `.ddflow/events`."""
     if spec.startswith(_TOP):
         if not top:
             return True  # anchored at a top git cannot name
@@ -96,14 +105,9 @@ def _reaches_from(spec: str, place: str, tops: list[str]) -> bool:
         return True  # other magic selects a set (`:!x`, `:(glob)`), not one path
     if opaque(spec):
         return True
-    parts = _parts(posixpath.join(here, spec))
-    if _names_a_log(parts):
-        return True
-    for t in filter(None, (top, *tops)):
-        log = _parts(posixpath.join(str(Path(t).resolve()), *_LOG))
-        if log[: len(parts)] == parts:  # the path is the log's directory or one above it
-            return True
-    return False
+    full = posixpath.join(here, spec)
+    # as written, and with its symbolic links followed: git reads `/link/to/checkout` as the tree
+    return _is_or_holds(_parts(full), logs) or _is_or_holds(_parts(str(Path(full).resolve())), logs)
 
 
 def reach_events(
@@ -115,12 +119,19 @@ def reach_events(
 ) -> bool:
     """Whether a discard of `specs` by the git command `head` can lose an event line. True
     when it names no path (unconstrained), when where git runs cannot be read, or when any
-    pathspec, read from any place the shell may stand in, reaches a `.ddflow/events`. `places`
-    empty means the shell's place is not known beyond `cwd`."""
+    pathspec, read from any place the shell may stand in, reaches a `.ddflow/events`: that of
+    the checkout git runs in, or of the one at `cwd` the guard protects. `places` empty means
+    the shell's place is not known beyond `cwd`."""
     if not specs:
         return True
     dirs = run_dirs(lead, head, places or (str(cwd),))
     if dirs is None:
         return True
-    tops = [t for t in (_top(str(cwd)),) if t]
-    return any(_reaches_from(s, d, tops) for s in specs for d in dirs)
+    guarded = _top(str(cwd))
+    for d in dict.fromkeys(dirs):
+        here = str(Path(d).resolve())
+        top = _top(here)
+        logs = [_parts(posixpath.join(str(Path(t).resolve()), *_LOG)) for t in (top, guarded) if t]
+        if any(_reaches_from(s, here, top, logs) for s in specs):
+            return True
+    return False

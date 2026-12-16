@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..adapters import git
 from .forbidden_discard_paths import GIT_VALUED as _GIT_VALUED
-from .forbidden_discard_paths import reach_events
+from .forbidden_discard_paths import opaque, reach_events
 
 _WRAPPERS = frozenset(
     {
@@ -295,8 +295,10 @@ def _git_discard(words: list[str]) -> tuple[str, list[str] | None] | None:
         if positions and _REVISION.fullmatch(positions[0]):
             positions = positions[1:]  # `stash@{0}`, `@{-1}`: a revision, never a path
         # every positional is read as a path: a branch name resolves to no log, and the one
-        # bare word of `cd .ddflow && git checkout events` is the log (B6f25cd0579).
-        if positions:
+        # bare word of `cd .ddflow && git checkout events` is the log (B6f25cd0579). One bare
+        # word that is no plain path (`$BRANCH`, `HEAD^{commit}`) stays a branch switch.
+        lone = len(positions) == 1 and not positions[0].startswith((".", "/"))
+        if positions and not (lone and opaque(positions[0])):
             return "checkout", positions
     if sub == "switch" and (_forced(args[1:]) or "--discard-changes" in args[1:]):
         return "switch", None
