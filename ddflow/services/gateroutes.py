@@ -37,6 +37,7 @@ from . import review_keys
 from .gates.defs import GateDef
 from .gates.reviewers import independence_level, is_reviewer_gate, review_tier
 from .review.transport import served_models
+from .review_priority import parse_gate_order
 
 OK, UNAVAILABLE, UNKNOWN = "ok", "unavailable", "unknown"
 COMMAND, REVIEWER, COMPANION = "command", "reviewer", "companion"
@@ -379,6 +380,7 @@ def resolve(
     reviewers, companions = list(reviewers), list(companions)
     # the probes that may be EXECUTED: the registry is project-writable, a probe is a command
     own = {_probe_key(c) for c in operator_companions}
+    order = parse_gate_order(cfg.review.gate_order)
     out: list[GateRoutes] = []
     for gate in dict.fromkeys(gate_ids):
         gdef = gates.get(gate)
@@ -388,10 +390,12 @@ def resolve(
         routes = _command_route(gdef, ctx)
         if not gdef.is_command_gate and not gdef.is_human_gate:
             independent = is_reviewer_gate(gate, gdef)
+            # a per-gate order names every reviewer the gate may run (`review_priority`)
+            named = order.get(gate)
             routes += [
                 _reviewer_route(r, independent, cfg, ctx, probes)
                 for r in reviewers
-                if r.enabled and gate in r.gates
+                if r.enabled and gate in r.gates and (named is None or r.name in named)
             ]
             routes += [
                 _companion_route(c, independent, cfg, ctx, probes, _probe_key(c) in own)

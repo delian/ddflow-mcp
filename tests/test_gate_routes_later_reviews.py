@@ -262,3 +262,16 @@ def test_an_endpoint_reached_by_another_road_than_the_probe_takes_is_could_not_t
     same = asked({"https_proxy": "http://proxy.invalid:3128"}, proxied, ["deepseek-chat"])
     assert same.status == GR.OK
     assert asked({}, {}, []).status == GR.UNAVAILABLE
+
+
+def test_a_reviewer_the_gates_own_order_leaves_out_does_not_serve_it(tmp_path):
+    """Fourteenth review (roborev job 7580): `[review].gate_order` names every reviewer a gate
+    may run; a healthy reviewer it leaves out is never run, so it is no route."""
+    second = REVIEWER.replace('"r1"', '"r2"') + 'api_key_env = "MADEUP_REVIEW_KEY"\n'
+    order = '[review]\ngate_order = ["madeup_review=r2"]\n'
+    served = probes(served=["deepseek-chat"])
+    free = project(tmp_path, REVIEW_GATE, reviewers=REVIEWER + second)
+    assert resolved(free, ["madeup_review"], {}, pr=served)["madeup_review"].status == GR.OK
+    held = project(tmp_path, order + REVIEW_GATE, reviewers=REVIEWER + second)
+    got = resolved(held, ["madeup_review"], {}, pr=served)["madeup_review"]
+    assert got.status == GR.UNAVAILABLE and [r.name for r in got.routes] == ["r2"]
