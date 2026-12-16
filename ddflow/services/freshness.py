@@ -121,11 +121,17 @@ def _moved(repo: Path, globs: Sequence[str], since: str, base: str) -> tuple[tup
     return tuple((old, new or "deleted") for old, new in sorted((got or {}).items()))
 
 
-def _recorded(it: Any, how: str) -> tuple[str, str]:
+def _recorded(it: Any, how: str, base: str) -> tuple[str, str]:
     """``(sha, write)``: the commit the item's last description write recorded (`written_at`) and
     which write that was ("filed" or "edit"), when that write IS the last review; else two empty
-    strings. A `fresh:` tag the item was filed with is the review, as before."""
-    sha = (getattr(it, "written_at", None) or {}).get("sha", "")
+    strings. A `fresh:` tag the item was filed with is the review, as before.
+
+    Only a stamp taken on ``base``, the branch being measured, is used. An item stamped on one
+    branch and later bound to another (a release line, a develop branch) would be measured over
+    ``sha..base``, which counts what that other branch already held when the item was written:
+    for it the lookup by time on ``base`` stays, as before the stamp existed."""
+    at = getattr(it, "written_at", None) or {}
+    sha = at.get("sha", "") if at.get("base") == base else ""
     if how not in ("filed", "edit") or not sha or (how == "filed" and stamp_of(it.tags)):
         return "", ""
     return sha, how
@@ -143,7 +149,7 @@ def measure(
     base = it.base or W.default_branch(repo)
     tip = D.stamp(repo, base)
     at, how, since = reviewed_at(it.created_at, list(events), item)
-    recorded, event = _recorded(it, how)
+    recorded, event = _recorded(it, how, base)
     if recorded:  # the write that is the last review recorded its commit: no lookup by time
         since, how = recorded, "recorded"
     if how == "filed" and stamp_of(it.tags):

@@ -165,9 +165,10 @@ def _ask_git(repo: Path, log, cfg, st, item: str, edit: ItemEdit) -> Asked:
 
 
 def _describes(edit: ItemEdit) -> bool:
-    """Could ``edit`` rewrite the item's description (its body or globs)?"""
-    asked = (edit.body, edit.append_body, edit.globs, edit.add_globs, edit.remove_globs)
-    return any(v is not None and v != "" for v in asked)
+    """Could ``edit`` rewrite the item's description (its body or globs)? A body or a glob list
+    set to nothing is a rewrite too (``None`` is "leave alone"); an empty append adds nothing."""
+    lists = (edit.body, edit.globs, edit.add_globs, edit.remove_globs)
+    return bool(edit.append_body) or any(v is not None for v in lists)
 
 
 def _ask_written_at(repo: Path, st, item: str, edit: ItemEdit, asked: Asked) -> None:

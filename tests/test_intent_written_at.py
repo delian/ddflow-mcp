@@ -299,3 +299,42 @@ def test_the_claim_of_a_drifted_stamped_task_says_so(repo):
     _land(repo, "mine/b.py")
     code, out, err = run_cli(repo, "claim", "T")
     assert code == 0 and "DRIFTED since it was filed" in out, (out, err)
+
+
+# --- review findings (roborev job 7598) -----------------------------------------------------
+
+
+def test_clearing_the_body_is_a_description_edit_and_is_stamped(repo):
+    """`--body ""` rewrites the description (to nothing): it carries the tip of that moment, so
+    the fold does not drop the stamp and freshness does not fall back to the lookup by time."""
+    _filed(repo)
+    moved = _land(repo, "mine/b.py")
+    code, out, err = run_cli(repo, "update", "T", "--body", "")
+    assert code == 0, (out, err)
+    assert _data(repo, "task.updated", "T")[-1]["written_at"] == {"base": "main", "sha": moved}
+    f = _measure(repo)
+    assert (f.how, f.since, f.event) == ("recorded", moved, "edit")
+
+
+def test_a_stamp_taken_on_another_base_is_not_measured_against_this_one(repo):
+    """Filed on main, later bound to develop: `main@M..develop` would count the commits develop
+    already had when the task was filed. The stamp is used only for the base it was taken on;
+    otherwise the measure is the lookup by time on the measured base, as before the stamp."""
+    _adopted(repo)
+    _git(repo, "checkout", "-q", "-b", "develop")
+    old = _land(repo, "mine/old.py", date="2000-01-01T00:00:00+0000")  # on develop before filing
+    _git(repo, "checkout", "-q", "main")
+    assert run_cli(repo, "phase", "add", "P", "--title", "phase")[0] == 0
+    assert run_cli(
+        repo, "task", "add", "T", "--phase", "P", "--title", "t", "--globs", "mine/*.py"
+    )[0] == 0  # fmt: skip
+    st = state(repo)
+    assert st.items["T"].written_at["base"] == "main"
+    st.items["T"].base = "develop"
+    f = FR.measure(repo, st, _events(repo), "T")
+    assert f is not None and (f.how, f.since, f.touching) == ("filed", old, 0)
+    _git(repo, "checkout", "-q", "develop")
+    _land(repo, "mine/new.py")
+    _git(repo, "checkout", "-q", "main")
+    f = FR.measure(repo, st, _events(repo), "T")
+    assert f is not None and (f.how, f.touching, f.files) == ("filed", 1, ("mine/new.py",))
