@@ -359,7 +359,9 @@ def _written(repo: Path, base: IT.TaskDraft) -> IT.TaskDraft:
     return replace(base, extra={**base.extra, WA.WRITTEN_AT: written}) if written else base
 
 
-def _stamps_onto(repo: Path, st, answer, default: dict[str, str]) -> dict[str, dict[str, str]]:
+def _stamps_onto(
+    repo: Path, st, answer, default: dict[str, str] | None
+) -> dict[str, dict[str, str]]:
     """``{an item's base: the stamp taken on it}`` for an add the duplicate screen may answer
     ONTO an existing item, whose globs it then widens: ``""`` is the default branch (``default``,
     already asked), and the item the answer names adds its own base when it is bound to one.
@@ -441,7 +443,7 @@ def task_add(
     if bad:
         return O.failed("task.added", bad, id=item)
     base = _written(repo, base)
-    onto = _stamps_onto(repo, st, draft.answer, base.extra.get(WA.WRITTEN_AT) or {})
+    onto = _stamps_onto(repo, st, draft.answer, base.extra.get(WA.WRITTEN_AT))
     record = DD.Record(
         kind="task",
         event_kind="task.added",
