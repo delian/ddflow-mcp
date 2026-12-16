@@ -103,3 +103,15 @@ def test_a_cpp_computed_root_directory_walk_reads_a_changed_code_file(repo):
     picked, cut = DO.tests_reading(_cfg(repo), repo, ["src/lib.cpp"])
 
     assert "tests/source_test.cpp" in picked, (picked, cut)
+
+
+def test_a_posix_computed_root_directory_walk_is_a_reader():
+    """B-inert-cpp-source-walk: pre-C++17 tests use the same computed-root idiom."""
+    text = (
+        "char buf[4096];\n"
+        "getcwd(buf, sizeof buf);\n"
+        "DIR *dir = opendir(buf);\n"
+        "while (auto *entry = readdir(dir)) { (void)entry; }\n"
+    )
+
+    assert DO._walks(text, "src/lib.cpp")

@@ -406,9 +406,9 @@ _ROOT_WALK = re.compile(
 
 
 #: A root a non-Python test computes: what it lists from there cannot be read off its source.
-# B-inert-cpp-source-walk: current_path is the C++ spelling of this computed root.
+# B-inert-cpp-source-walk: current_path and getcwd are C++ spellings of this root.
 _COMPUTED_ROOT = re.compile(
-    r"Getwd|__dirname|process\.cwd|current_dir|current_path|CARGO_MANIFEST_DIR|import\.meta"
+    r"Getwd|__dirname|process\.cwd|current_dir|current_path|getcwd|CARGO_MANIFEST_DIR|import\.meta"
 )
 
 
