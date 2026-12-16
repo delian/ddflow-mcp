@@ -147,6 +147,9 @@ def _row_problems(row: dict[str, Any], members: tuple[str, ...]) -> list[str]:
 
 
 def _family_problems(transport: str, members: tuple[str, ...], mine: list[dict]) -> list[str]:
+    unread = [m for m in members if harnessreg.get(m) is None]
+    if unread:  # nothing can be compared: say that, not "remove its row" for every listed one
+        return [f"{transport}: no descriptor can be read for {', '.join(unread)}"]
     out = [p for r in mine for p in _row_problems(r, members)]
     keys = [(str(r.get("kind")), str(r.get("field"))) for r in mine]
     out += [

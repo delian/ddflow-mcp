@@ -86,6 +86,13 @@ def test_the_same_name_as_a_descriptor_row_and_a_behaviour_row_is_two_rows(monke
     assert not [p for p in F.problems() if "more than one" in p]
 
 
+def test_a_member_without_a_readable_descriptor_is_said_and_no_row_is_called_gone(monkeypatch):
+    transport, members = next(iter(F.families().items()))
+    real = HR.get
+    monkeypatch.setattr(F.harnessreg, "get", lambda m: None if m == members[0] else real(m))
+    assert F.problems() == [f"{transport}: no descriptor can be read for {members[0]}"]
+
+
 def test_values_that_differ_only_by_the_members_own_name_are_one_convention():
     assert F._agree({"kilo": ".kilo/skills", "opencode": ".opencode/skills"})
     assert F._agree({"kilo": '["KILO_DB"]', "opencode": '["OPENCODE_DB"]'})
