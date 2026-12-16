@@ -1,0 +1,300 @@
+"""What an item was written against (INT-written-at): the base branch and its tip, recorded by
+the writer on an add and on an edit of the body or globs, so freshness measures from a
+recorded commit and not from a lookup by time.
+
+A real repository throughout: the stamp is a statement about git."""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conftest import run_cli
+from helpers import state_as_reader as state
+
+from ddflow.core.events import Event
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import approval as APV
+from ddflow.services import freshness as FR
+from ddflow.services.intent import written_at as WA
+
+#: A commit date no filing time can reach: such a commit is after the item, whatever the clock.
+LATER = "2099-01-01T00:00:00+0000"
+
+
+@pytest.fixture(autouse=True)
+def _a_person(monkeypatch):
+    for var in ("DDFLOW_AGENT", *APV.HARNESS_MARKERS):
+        monkeypatch.delenv(var, raising=False)
+
+
+def _git(root: Path, *args: str, date: str = "") -> str:
+    env = {**os.environ, **({"GIT_COMMITTER_DATE": date, "GIT_AUTHOR_DATE": date} if date else {})}
+    return subprocess.run(
+        ["git", "-C", str(root), *args], check=True, capture_output=True, text=True, env=env
+    ).stdout.strip()
+
+
+def _land(repo: Path, rel: str, text: str = "x\n", date: str = LATER) -> str:
+    (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+    (repo / rel).write_text(text)
+    _git(repo, "add", rel)
+    _git(repo, "commit", "-qm", f"base touches {rel}", date=date)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _adopted(repo: Path) -> str:
+    """An adopted project with one committed file; the tip of main."""
+    run_cli(repo, "init")
+    (repo / "mine").mkdir()
+    (repo / "mine" / "a.py").write_text("a\n")
+    (repo / ".gitignore").write_text(".ddflow/local/\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "adopt")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _filed(repo: Path) -> str:
+    """Phase P and task T (globs mine/*.py) filed on the tip that is returned."""
+    tip = _adopted(repo)
+    assert run_cli(repo, "phase", "add", "P", "--title", "phase")[0] == 0
+    code, out, err = run_cli(
+        repo, "task", "add", "T", "--phase", "P", "--title", "task", "--globs", "mine/*.py",
+        "--body", "describes mine/a.py",
+    )  # fmt: skip
+    assert code == 0, (out, err)
+    return tip
+
+
+def _events(repo: Path) -> list[Event]:
+    return EventLog(repo, "reader").read_all()
+
+
+def _data(repo: Path, kind: str, subject: str) -> list[dict]:
+    return [e.data for e in _events(repo) if e.kind == kind and e.subject == subject]
+
+
+def _measure(repo: Path, item: str = "T") -> FR.Freshness:
+    got = FR.measure(repo, state(repo), _events(repo), item)
+    assert got is not None
+    return got
+
+
+# --- the writer ---------------------------------------------------------------------------
+
+
+def test_a_task_and_a_phase_record_the_base_and_its_tip_when_they_are_added(repo):
+    tip = _filed(repo)
+    want = {"base": "main", "sha": tip}
+    assert _data(repo, "phase.added", "P")[0]["written_at"] == want
+    assert _data(repo, "task.added", "T")[0]["written_at"] == want
+    st = state(repo)
+    assert st.items["P"].written_at == want and st.items["T"].written_at == want
+
+
+def test_an_edit_of_the_body_or_the_globs_records_the_tip_of_that_moment(repo):
+    _filed(repo)
+    moved = _land(repo, "mine/b.py")
+    assert run_cli(repo, "update", "T", "--body", "rewritten against today's code")[0] == 0
+    assert _data(repo, "task.updated", "T")[-1]["written_at"] == {"base": "main", "sha": moved}
+    again = _land(repo, "mine/c.py")
+    assert run_cli(repo, "update", "T", "--add-globs", "other/*.py")[0] == 0
+    assert _data(repo, "task.updated", "T")[-1]["written_at"] == {"base": "main", "sha": again}
+    assert state(repo).items["T"].written_at == {"base": "main", "sha": again}
+
+
+def test_an_edit_that_changes_no_description_records_no_stamp_and_keeps_the_items(repo):
+    tip = _filed(repo)
+    _land(repo, "mine/b.py")
+    assert run_cli(repo, "update", "T", "--priority", "7", "--add-tags", "x")[0] == 0
+    assert "written_at" not in _data(repo, "task.updated", "T")[-1]
+    assert state(repo).items["T"].written_at == {"base": "main", "sha": tip}
+
+
+def test_the_answer_of_an_update_names_the_fields_the_caller_changed_not_the_stamp(repo):
+    _filed(repo)
+    code, out, err = run_cli(repo, "--json", "update", "T", "--body", "new")
+    assert code == 0, (out, err)
+    assert "written_at" not in out
+
+
+def test_no_surface_takes_the_stamp_as_a_parameter(repo):
+    _adopted(repo)
+    for verb in (("task", "add"), ("phase", "add"), ("update",)):
+        _, out, _ = run_cli(repo, *verb, "--help")
+        assert "written" not in out.replace("-", "_"), verb
+
+
+def test_a_git_failure_records_nothing_and_the_add_still_succeeds(tmp_path):
+    """Not a repository: the base does not resolve, so no stamp is claimed."""
+    assert WA.stamp(tmp_path) == {}
+    assert WA.stamp(tmp_path, "no-such-branch") == {}
+
+
+def test_a_base_that_does_not_resolve_records_nothing(repo):
+    _adopted(repo)
+    assert WA.stamp(repo, "no-such-branch") == {}
+    assert WA.stamp(repo, "main") == {"base": "main", "sha": _git(repo, "rev-parse", "main")}
+
+
+def test_the_stamp_of_a_malformed_payload_is_nothing():
+    good = {"base": "main", "sha": "a" * 40}
+    assert WA.of({"written_at": good}) == good
+    for bad in (None, "x", [], {"base": "main"}, {"sha": "a" * 40}, {"base": "", "sha": "a" * 40},
+                {"base": "main", "sha": "not a sha"}, {"base": 1, "sha": "a" * 40}):  # fmt: skip
+        assert WA.of({"written_at": bad}) == {}, bad
+    assert WA.of({}) == {}
+
+
+def test_only_a_description_edit_is_stamped():
+    stamp = {"base": "main", "sha": "a" * 40}
+    assert WA.stamped({"body": "x"}, stamp)["written_at"] == stamp
+    assert WA.stamped({"globs": ["a.py"], "tags": ["t"]}, stamp)["written_at"] == stamp
+    assert WA.stamped({"intent": {"why": "x"}}, stamp)["written_at"] == stamp
+    assert "written_at" not in WA.stamped({"priority": 3, "tags": ["t"]}, stamp)
+    assert "written_at" not in WA.stamped({"body": "x"}, {})
+    fields = {"body": "x"}
+    WA.stamped(fields, stamp)
+    assert fields == {"body": "x"}  # the caller's fields are what it reports: left alone
+
+
+# --- the fold -----------------------------------------------------------------------------
+
+
+def _ev(kind: str, subject: str, n: int, **data) -> Event:
+    return Event(kind, subject, data, "a", n, f"2026-01-0{n}T00:00:00Z")
+
+
+def test_an_old_event_without_the_stamp_folds_as_it_always_did():
+    """New reads old: no stamp in the log, none on the item, and nothing else differs."""
+    old = fold([_ev("task.added", "T", 1, title="t", body="b", globs=["a.py"])])
+    assert old.items["T"].written_at == {}
+    new = fold(
+        [_ev("task.added", "T", 1, title="t", body="b", globs=["a.py"],
+             written_at={"base": "main", "sha": "a" * 40})]
+    )  # fmt: skip
+    a, b = dataclasses.asdict(old.items["T"]), dataclasses.asdict(new.items["T"])
+    assert b.pop("written_at") == {"base": "main", "sha": "a" * 40} and not a.pop("written_at")
+    assert a == b  # old reads new: the stamp is one more key; every field an old reader has agrees
+
+
+def test_a_later_description_edit_without_a_stamp_clears_the_one_on_the_item():
+    """An older ddflow (or a route that does not stamp) rewrote the body: the recorded commit is
+    no longer what the description was written against, so it must not be measured from."""
+    stamp = {"base": "main", "sha": "a" * 40}
+    st = fold(
+        [
+            _ev("task.added", "T", 1, title="t", body="b", written_at=stamp),
+            _ev("task.updated", "T", 2, priority=4),
+        ]
+    )
+    assert st.items["T"].written_at == stamp
+    st = fold(
+        [
+            _ev("task.added", "T", 1, title="t", body="b", written_at=stamp),
+            _ev("task.updated", "T", 2, body="rewritten"),
+        ]
+    )
+    assert st.items["T"].written_at == {}
+
+
+def test_a_stamp_that_is_not_one_is_ignored_by_the_fold():
+    st = fold([_ev("task.added", "T", 1, title="t", written_at={"base": "main", "sha": "zz"})])
+    assert st.items["T"].written_at == {}
+
+
+def test_the_same_definition_filed_on_two_tips_is_not_a_contest():
+    """Two clones file the same item; only the tip each stood on differs. Nothing would be lost,
+    so it is not contested (as it was not before the stamp existed)."""
+    d = {"title": "t", "body": "b"}
+    st = fold(
+        [
+            _ev("task.added", "T", 1, **d, written_at={"base": "main", "sha": "a" * 40}),
+            _ev("task.added", "T", 2, **d, written_at={"base": "main", "sha": "b" * 40}),
+        ]
+    )
+    assert not st.items["T"].contested
+    st = fold([_ev("task.added", "T", 1, **d), _ev("task.added", "T", 2, title="other", body="b")])
+    assert st.items["T"].contested  # a different definition still is
+
+
+# --- freshness ----------------------------------------------------------------------------
+
+
+def test_freshness_measures_from_the_recorded_commit(repo):
+    tip = _filed(repo)
+    _land(repo, "mine/b.py")
+    f = _measure(repo)
+    assert (f.how, f.since, f.touching) == ("recorded", tip, 1)
+    assert f.files == ("mine/b.py",)
+
+
+def test_a_rewritten_history_still_measures_from_the_recorded_commit(repo):
+    """The time lookup asks git for the newest commit before the filing. After a rewrite that
+    is a different commit, or none: here the rewritten tip is dated after the filing, so the
+    lookup finds nothing at all and no drift would be claimed."""
+    tip = _filed(repo)
+    _git(repo, "commit", "-q", "--amend", "--no-edit", "--allow-empty", date=LATER)
+    assert _git(repo, "rev-parse", "HEAD") != tip
+    _land(repo, "mine/b.py")
+    f = _measure(repo)
+    assert (f.how, f.since) == ("recorded", tip)
+    assert "mine/b.py" in f.files and f.drifted
+    # the same log read as an older ddflow wrote it, without the stamp: the lookup gives nothing
+    blind = [dataclasses.replace(e, data={k: v for k, v in e.data.items() if k != "written_at"})
+             for e in _events(repo)]  # fmt: skip
+    old = FR.measure(repo, fold(blind), blind, "T")
+    assert old is not None and (old.how, old.since, old.drifted) == ("filed", "", False)
+
+
+def test_an_item_filed_without_a_stamp_is_measured_as_before(repo):
+    """New reads old, end to end: the lookup by time, `how` as it was."""
+    tip = _adopted(repo)
+    log = EventLog(repo, "old")
+    log.append("phase.added", "P", {"title": "phase"})
+    log.append("task.added", "T", {"title": "t", "parent": "P", "globs": ["mine/*.py"], "body": ""})
+    _land(repo, "mine/b.py")
+    f = _measure(repo)
+    assert (f.how, f.since, f.touching) == ("filed", tip, 1)
+
+
+def test_a_stamped_edit_moves_the_measure_to_its_commit(repo):
+    _filed(repo)
+    moved = _land(repo, "mine/b.py")
+    assert run_cli(repo, "update", "T", "--body", "rewritten")[0] == 0
+    f = _measure(repo)
+    assert (f.how, f.since, f.touching, f.drifted) == ("recorded", moved, 0, False)
+    _land(repo, "mine/c.py")
+    assert _measure(repo).touching == 1
+
+
+def test_a_fresh_tag_newer_than_the_stamp_still_wins(repo):
+    _filed(repo)
+    confirmed = _land(repo, "mine/b.py")
+    assert run_cli(repo, "update", "T", "--add-tags", f"fresh:{confirmed}")[0] == 0
+    f = _measure(repo)
+    assert (f.how, f.since, f.touching) == ("tag", confirmed, 0)
+
+
+def test_the_text_says_filed_or_reviewed_for_a_recorded_stamp():
+    base = {"item": "T", "base": "main", "since": "abc", "tip": "f" * 40, "touching": 3,
+            "files": ("a.py",), "commits": 5, "how": "recorded"}  # fmt: skip
+    filed = FR.text_of(FR.Freshness(**base, event="filed"), warn=1, block=0)[1]
+    edited = FR.text_of(FR.Freshness(**base, event="edit"), warn=1, block=0)[1]
+    assert "since it was filed" in filed and "since it was last reviewed" in edited
+
+
+def test_the_claim_of_a_drifted_stamped_task_says_so(repo):
+    _filed(repo)
+    cfg = repo / ".ddflow" / "config.toml"
+    cfg.write_text("[freshness]\nwarn_commits = 1\n")
+    _land(repo, "mine/b.py")
+    code, out, err = run_cli(repo, "claim", "T")
+    assert code == 0 and "DRIFTED since it was filed" in out, (out, err)
