@@ -323,6 +323,30 @@ def test_an_earlier_round_whose_findings_cannot_be_read_back_fails_closed(proj):
     assert not _gate(proj, _cfg()).ok
 
 
+@pytest.mark.parametrize("payload", [None, "missing"])
+def test_an_earlier_failed_round_with_no_findings_payload_fails_closed(proj, payload):
+    """A failed review round whose findings are null or absent hid what it found: nothing of
+    it may be assumed settled, whatever the later rounds say."""
+    log = EventLog(proj, "reviewer")
+    ev = {"review_kind": "full", "status": "REVIEWED", "reviewed_head": "h" * 40}
+    if payload is None:
+        ev["chunk_findings"] = None
+    log.append("gate.failed", "T1", {"gate": GATE, "reason": "found issues", "evidence": ev})
+    f2 = _finding(2)
+    _round(log, [f2])
+    _triage(log, f2, "refuted")
+    assert not _gate(proj, _cfg()).ok
+
+
+def test_an_unavailable_review_run_holds_nothing_back(proj):
+    """An outage carries no findings of its own: it is not an unreadable round."""
+    log = EventLog(proj, "reviewer")
+    log.append("gate.unavailable", "T1", {"gate": GATE, "reason": "reviewer down",
+                                          "evidence": {"review_kind": "full"}})  # fmt: skip
+    log, _found = _two_refuted_rounds(proj)
+    assert _gate(proj, _cfg()).ok
+
+
 def test_a_fix_commit_git_does_not_know_is_no_fix(proj):
     assert run_cli(proj, "claim", "T1", agent="bot")[0] == 0
     head = _git(proj / ".ddflow" / "worktrees" / "T1", "rev-parse", "HEAD")

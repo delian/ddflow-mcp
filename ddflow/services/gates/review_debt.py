@@ -129,6 +129,18 @@ def _worst(*labels: object) -> str:
     return max(named, key=lambda s: _RANK.index(s) if s in _RANK else -1, default="")
 
 
+def _round_findings(run) -> list[dict] | None:
+    """One recorded run's findings: [] for a run that carries none of its own (a hand record,
+    an outage, a pass), None for a FAILED review round whose findings are null, absent or
+    malformed -- what it found is hidden, so nothing of it may be assumed settled."""
+    ev = LB.full(run.evidence or {})
+    is_review = "review_kind" in ev or "chunk_findings" in ev
+    found = _findings_payload(ev) if is_review else []
+    if found is None and run.outcome != "failed" and ev.get("chunk_findings") is None:
+        return []
+    return found
+
+
 def classify_findings(
     st, cfg: Config, it, gate: str, *, ancestor: Ancestor | None = None
 ) -> list[ReviewFinding] | None:
@@ -142,10 +154,7 @@ def classify_findings(
     seen: dict[str, dict] = {}
     worst: dict[str, str] = {}
     for run in runs:
-        ev = LB.full(run.evidence or {})
-        if ev.get("chunk_findings") is None:
-            continue  # a record that carries no findings (a hand record, an outage)
-        found = _findings_payload(ev)
+        found = _round_findings(run)
         if found is None:
             return None  # findings that cannot be read back: nothing may be assumed settled
         for f in found:
