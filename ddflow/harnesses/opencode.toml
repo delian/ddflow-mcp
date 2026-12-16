@@ -73,6 +73,15 @@ output_flag = "--format"
 output_format = "json"
 file_flag = "--file"
 autonomy = "auto"
+# opencode 2.x keeps one background server per HOME; a lane gets a private one that ends with its run,
+# and what a lane left registered is ended by opencode's own stop command (B2da8e409cc)
+standalone_flag = "--standalone"
+standalone_since = "2"
+lane_end_argv = ["opencode", "service", "stop"]
+lane_end_since = "2"
+lane_end_when = ".local/state/opencode/service.json"
+lane_end_pid_key = "pid"
+lane_end_timeout_s = 30
 
 [autonomy]
 profiles = { auto = "--auto" }
@@ -84,69 +93,89 @@ d = "2026-12-06"
 note = "deny = exit2: the project plugin (swarm.projectplugin template v2) runs `hooks run pre_tool` and throws the stderr reason on exit 2; a throw in tool.execute.before is documented to block the tool and show the text to the model (docs/RESEARCH.md opencode row: throw in tool.execute.before; v1 plugin hooks per the opencode source reading). Not observed to block a live client: no agent client was run for this descriptor"
 
 [facts."detect.process_names"]
-s = "documented"
-src = "ddflow/services/lanes/opencode.py FACTS (opencode 1.19.0 run --help, read by an earlier lane; opencode is not installed on this machine)"
-d = "2026-11-14"
-ver = "1.19.0"
-note = "the first binary the opencode lane looks for, before kilo"
+s = "verified"
+src = "probe: opencode 2.4.1 installed for this user; --version and a running service (ps)"
+d = "2026-12-16"
+ver = "2.4.1"
+probe = "opencode --version; ps -o args of the service"
+by = "impl-opencode-prep, OC-install-probe"
+note = "the binary is named opencode and prints `opencode v2.4.1`; its background service runs as `opencode serve --service`. The first binary the opencode lane looks for, before kilo"
 
 [facts."headless.argv"]
 s = "verified"
-src = "probe: opencode 2.3.0 run --help"
-d = "2026-11-29"
-ver = "2.3.0"
+src = "probe: opencode 2.4.1 run --help"
+d = "2026-12-16"
+ver = "2.4.1"
 probe = "opencode --version && opencode run --help"
-by = "opencode-fix-B-opencode-v2-dir-flag"
-note = "opencode run [flags] [message...]; the task message is positional"
+by = "impl-opencode-prep, OC-install-probe"
+note = "opencode run [flags] [message...]; the task message is positional. OBSERVED on 2.4.1: a command run without --standalone (here `opencode debug config`) starts a detached background service, `opencode serve --service`, scoped to the HOME it ran under, listening on 127.0.0.1, which outlives the command; --standalone (a global flag, listed by run --help) left none. A lane passes [headless] standalone_flag to a binary whose read version has it and runs lane_end_argv at cleanup (B2da8e409cc; see those two facts). opencode 1.x has neither"
+
+[facts."headless.standalone_flag"]
+s = "verified"
+src = "probe: opencode 2.4.1 --help and run --help list --standalone (Run with a private server instead of the background service); opencode --standalone debug config left no service (OC-install-probe)"
+d = "2026-12-16"
+ver = "2.4.1"
+probe = "opencode --standalone run --help | grep standalone; ps after opencode --standalone debug config"
+by = "impl-opencode-2, fix-B2da8e409cc"
+note = "The flag and that a command run with it leaves no service are read on the binary. NOT observed: a run against a model. READ IN SOURCE, not run (anomalyco/opencode v2.4.1 packages/cli/src/commands/handlers/run.ts and services/server-connection.ts, standalone.ts): `run` resolves its server with autostart off, so it uses a background service that is already registered under the HOME and otherwise starts a private `serve --stdio` child whose lease ends when the run's pipe closes; it never starts the service itself. `debug config`, `api` and the interactive client do start it, and it then runs until it is stopped (no idle timeout in server-process.ts). With the flag the run never attaches to a service, so the key variables the lane hands its process reach the server (a background service does not inherit the caller's environment: docs, troubleshooting). `opencode service set disabled true` makes the private server the default for a HOME and is the persisted form of the same choice; the flag needs no write. standalone_since = 2: opencode 1.x has no such flag"
+
+[facts."headless.lane_end_argv"]
+s = "verified"
+src = "probe: opencode 2.4.1 service --help lists stop (Stop the background server); https://opencode.ai/docs/troubleshooting/ (registration at ~/.local/state/opencode/service.json)"
+d = "2026-12-16"
+ver = "2.4.1"
+probe = "opencode service --help; opencode service stop --help"
+by = "impl-opencode-2, fix-B2da8e409cc"
+note = "opencode's own way to end its background server; there is no command to send to a headless run (/exit belongs to the interactive client). Run under the lane HOME at cleanup, only when lane_end_when exists there, so a lane that registered no service runs nothing and the person's own service (another HOME or XDG_STATE_HOME) is never the one stopped. It covers a service the agent started inside the lane (a tool call running `opencode debug config` or `opencode api`). The command exists and the registration path are read; the coordinator reports stopping the probe's leftover service with opencode's own stop command (2026-12-16, that process is gone); it was not run on a lane's service. READ IN SOURCE (packages/client/src/effect/service.ts): stop signals the pid named in the registration file (SIGTERM, then SIGKILL after about 5 s), compared only with a second read of that file, so a stale file can name another process (their own deviation note O89): lane_end_pid_key = pid makes ddflow run the command only when that pid is a live process whose HOME or working directory is inside the lane home, and say so when it is not (the service changes to its HOME at start, server-process.ts; read in source, not observed). The check is made right before the command, but the command re-reads the pid itself: the two are not one step (bug Ba529f73ed1; opencode's Rust CLI verifies the process in its own stop). lane_end_since = 2: opencode 1.x has no service command"
 
 [facts."headless.dir_flag"]
 s = "verified"
-src = "probe: opencode 2.3.0 run --help and its rejection of --dir"
-d = "2026-11-29"
-ver = "2.3.0"
-probe = "opencode run --help; opencode run --dir /tmp"
-by = "opencode-fix-B-opencode-v2-dir-flag"
-note = "No dir_flag is set: V2.3.0 rejects --dir and the lane suppresses it from an old override after a V2 upgrade. --worktree starts a new git worktree and is not a cwd alias; the lane process already starts in the item worktree"
+src = "probe: opencode 2.4.1 run --help lists no --dir; --worktree starts a new git worktree"
+d = "2026-12-16"
+ver = "2.4.1"
+probe = "opencode run --help"
+by = "impl-opencode-prep, OC-install-probe"
+note = "No dir_flag is set: V2 (2.3.0 rejected --dir; 2.4.1 lists none) and the lane suppresses it from an old override after a V2 upgrade. --worktree starts a new git worktree and is not a cwd alias; the lane process already starts in the item worktree"
 
 [facts."headless.file_flag"]
 s = "verified"
-src = "probe: opencode 2.3.0 run --help lists --file, -f string (file to attach to the message)"
-d = "2026-11-29"
-ver = "2.3.0"
+src = "probe: opencode 2.4.1 run --help lists --file, -f string (file to attach to the message)"
+d = "2026-12-16"
+ver = "2.4.1"
 probe = "opencode run --help"
-by = "opencode-fix-B-opencode-v2-dir-flag"
+by = "impl-opencode-prep, OC-install-probe"
 
 [facts."headless.model_flag"]
 s = "verified"
-src = "probe: opencode 2.3.0 run --help lists --model, -m provider/model#variant"
-d = "2026-11-29"
-ver = "2.3.0"
+src = "probe: opencode 2.4.1 run --help lists --model, -m string, format provider/model#variant"
+d = "2026-12-16"
+ver = "2.4.1"
 probe = "opencode run --help"
-by = "opencode-fix-B-opencode-v2-dir-flag"
+by = "impl-opencode-prep, OC-install-probe"
 
 [facts."headless.output_flag"]
 s = "verified"
-src = "probe: opencode 2.3.0 run --help lists --format default|json"
-d = "2026-11-29"
-ver = "2.3.0"
+src = "probe: opencode 2.4.1 run --help lists --format choice (default, json)"
+d = "2026-12-16"
+ver = "2.4.1"
 probe = "opencode run --help"
-by = "opencode-fix-B-opencode-v2-dir-flag"
+by = "impl-opencode-prep, OC-install-probe"
 
 [facts."headless.output_format"]
 s = "verified"
-src = "probe: opencode 2.3.0 run --help lists json as an output choice"
-d = "2026-11-29"
-ver = "2.3.0"
+src = "probe: opencode 2.4.1 run --help lists json as an output choice"
+d = "2026-12-16"
+ver = "2.4.1"
 probe = "opencode run --help"
-by = "opencode-fix-B-opencode-v2-dir-flag"
+by = "impl-opencode-prep, OC-install-probe"
 
 [facts."autonomy.profiles"]
 s = "verified"
-src = "probe: opencode 2.3.0 run --help lists --auto for auto-approving permissions not explicitly denied"
-d = "2026-11-29"
-ver = "2.3.0"
+src = "probe: opencode 2.4.1 run --help lists --auto (auto-approve permissions that are not explicitly denied)"
+d = "2026-12-16"
+ver = "2.4.1"
 probe = "opencode run --help"
-by = "opencode-fix-B-opencode-v2-dir-flag"
+by = "impl-opencode-prep, OC-install-probe"
 
 [verified]
 date = "2026-10-09"

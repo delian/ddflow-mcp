@@ -5,7 +5,8 @@
 [sources]
 kilo-cli-7-8-18 = { path = "kilo --help; kilo config check; kilo debug config", note = "read offline on this machine, scratch HOME, no endpoint called, no key used" }
 opencode-cli-1-19-0 = { path = "opencode --version; opencode run --help; opencode acp --help; opencode debug config", note = "on a scratch HOME and XDG dirs; read offline, no model called, no endpoint contacted, no key used" }
-opencode-repo = { path = "https://github.com/anomalyco/opencode", note = "named by the opencode descriptor; the binary is not installed here" }
+opencode-cli-2-4-1 = { path = "opencode --version; opencode --standalone debug config; opencode run --help", note = "official release v2.4.1 installed for this user; scratch HOME and XDG dirs; offline, no model called, no endpoint contacted, no key used" }
+opencode-repo = { path = "https://github.com/anomalyco/opencode", note = "named by the opencode descriptor: the publisher's repository, read, no binary run (a binary was read later: opencode-cli-2-4-1)" }
 
 [harness.kilo]
 # top-level keys every lane's private config gets. share: the operator's standing rule (2026-09-29),
@@ -27,5 +28,5 @@ dir = ".config/opencode"
 file = "opencode.json"
 schema = "https://opencode.ai/config.json"
 template = "harness/opencode/provider.json.j2"
-custom_provider = { v = true, s = "verified", src = "opencode-cli-1-19-0", d = "2026-10-31", ver = "1.19.0", probe = "opencode debug config", note = "a provider with npm @ai-sdk/openai-compatible and options.baseURL in $XDG_CONFIG_HOME/opencode/opencode.json is accepted; models.<id>.limit and tool_call survive; apiKey shows masked; the mcp (opencode shape) and instructions entries of the same file resolve; plugin files in .config/opencode/plugin and plugins are both listed as global plugins" }
+custom_provider = { v = true, s = "verified", src = "opencode-cli-2-4-1", d = "2026-12-16", ver = "2.4.1", probe = "opencode --standalone debug config", note = "the lane-private opencode.json (provider with npm @ai-sdk/openai-compatible and options.baseURL, model, share, mcp, instructions) is accepted and shown migrated: providers.<id>.settings.baseURL, models.<id>.capabilities.tools, model as providerID/model, share disabled, mcp.servers.<name> with the one timeout as startup, catalog and execution, instructions as given. The log shows the mcp server started and files in .config/opencode/plugin and plugins found as plugins (`loading plugin`); `plugin list` and `mcp list` print none for them. Read on 1.19.0 before (opencode-cli-1-19-0)" }
 tool_calls_reliable = { v = false, s = "unverified", src = "opencode-repo", d = "2026-10-30", note = "needs the live probe" }

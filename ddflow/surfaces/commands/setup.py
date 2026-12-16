@@ -361,19 +361,18 @@ def cmd_config(a, c: Ctx) -> int:
     if (refused := A.refuse_local_from_worktree(c.repo, edit, c._start)) is not None:
         print(refused.reason, file=sys.stderr)
         return refused.exit
-    out = A.configure(
-        c.repo, edit, agent=c.requested_agent, approval=getattr(a, "approval", "") or ""
-    )
+    approval = getattr(a, "approval", "") or ""
+    out = A.configure(c.repo, edit, agent=c.requested_agent, approval=approval, where=c._start)
     if out.exit != OK:  # failed (1), nothing (2) or refused (3): never collapsed into 0
         print(out.reason, file=sys.stderr)
         return out.exit
     # What `[lease] append_only_globs` just made ddflow write (D-shared-globs): a tracked
     # file changed, and the operator commits it with the config.
-    added = "".join(
+    added = out.data.get("tree_note", "") + "".join(
         f"\n  added to .gitattributes: {ln}" for ln in out.data.get("gitattributes_added", [])
     )
     if key:
-        where = f"   (in {out.data['path']}, not committed)" if out.data.get("local") else ""
+        where = f"   (in {out.data['path']}{', not committed' if out.data.get('local') else ''})"
         note = out.data.get("shadow_note", "")
         c.out(
             f"{out.data['key']} = {out.data['literal']}{where}{note}{added}",
@@ -573,6 +572,7 @@ def cmd_hooks(a, c: Ctx) -> int:
         msg_file=getattr(a, "msg_file", "") or "",
         agent=c.requested_agent,
         gemini=bool(getattr(a, "gemini", False)) or harness == "gemini",
+        where=c._start,
     )
     if a.hooks_cmd in ("check-commit", "check-msg"):
         # The MESSAGE is the product here, and it goes to stderr because a commit hook's

@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ...adapters import env as ENV
 from ...adapters import templates as _tpl
 from ...config import Config
 from ...infra import fsio, paths
@@ -36,6 +37,7 @@ from .. import lane_iolog_view as IV
 from .. import tmproot as TR
 from .. import tmpspill as TS
 from ..engines import stream_map
+from ..harnessv2 import version_at_least
 from ..lane_driver import (
     LaunchSpec,
     Result,
@@ -57,6 +59,22 @@ MESSAGE = "Do the task described in the attached file."
 BINARIES = ("opencode", "kilo")
 #: OpenCode removed --dir by this major version; --worktree creates a tree instead.
 OPENCODE_WITHOUT_DIR_MAJOR = 2
+#: How a cleanup report's text starts a part that says something of the lane was NOT ended.
+NOT_ENDED = "not ended: "
+
+
+class CleanupReport(str):
+    """What a cleanup did, as the one line it always was, with the parts that say something of
+    the lane was NOT ended kept apart (``not_ended``): a caller reads those, never the prose."""
+
+    not_ended: tuple[str, ...] = ()
+
+    def __new__(cls, parts: tuple[str, ...] = (), not_ended: tuple[str, ...] = ()) -> CleanupReport:
+        self = super().__new__(cls, "; ".join(p for p in parts if p))
+        self.not_ended = tuple(not_ended)
+        return self
+
+
 #: Machine-local override per binary: ``DDFLOW_<NAME>_BIN`` names the executable (never committed).
 ENV_PATTERN = "DDFLOW_{}_BIN"
 #: Directories searched after PATH (kilo installs under the user's local bin).
@@ -271,9 +289,115 @@ def argv_for(b: Binary, *, descriptor: Any = None) -> tuple[str, ...]:
     where = (head.dir_flag, "{dir}") if head.dir_flag and not opencode_v2 else ()
     # the task text is a private file (the closed placeholder list has no prompt); the file flag
     # takes a list, so it comes last and the one-line message first (run --help of both)
-    return (b.path, *head.argv[1:], MESSAGE, head.output_flag, head.output_format,
+    # a private server that ends with the run, for a version that has the flag (B2da8e409cc)
+    private = head.standalone_args(b.version, b.read)
+    return (b.path, *head.argv[1:], *private, MESSAGE, head.output_flag, head.output_format,
             head.model_flag, "{model}", *where, *auto,
             head.file_flag, "{prompt_file}")  # fmt: skip
+
+
+def _headless(name: str, descriptor: Any = None) -> Any:
+    desc = descriptor if descriptor is not None else harnessreg.get(name)
+    head = getattr(desc, "headless", None)
+    return None if head is None or head.none else head
+
+
+def service_note(b: Binary, *, descriptor: Any = None) -> str:
+    """What the launch reports when the private-server flag could not be decided: the descriptor
+    names one from a version on, and this binary's version was not read or holds no number.
+    "" otherwise (a version known to be older simply has no such service)."""
+    head = _headless(b.name, descriptor)
+    if head is None or not head.standalone_flag or not head.standalone_since:
+        return ""
+    if b.read and version_at_least(b.version, head.standalone_since) is not None:
+        return ""
+    return (
+        f"{b.name}: its version could not be read, so {head.standalone_flag} (from "
+        f"{head.standalone_since}) was not passed: the run may use or start a background "
+        "service that outlives the lane"
+    )
+
+
+def _not_the_lanes(home: Path, reg: Path, key: str, timeout_s: float) -> tuple[bool, str]:
+    """(nothing to end, why the end command must not run): the registration names, under
+    ``key``, the process the agent's stop will signal. It must be a live process that lives in
+    the lane home (its HOME or cwd): a stale file can name a process that took the number since.
+    ("", "") lets the command run."""
+    try:
+        pid = json.loads(reg.read_text(encoding="utf-8"))[key]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False, f"{reg} names no process under {key!r}"
+    if type(pid) is not int or pid <= 0:
+        return False, f"{reg} names no process under {key!r}"
+    if not P.alive(pid):
+        return True, f"the process {reg.name} names ({pid}) is gone: nothing to end"
+    root = str(home.resolve())
+    inside = [w for w in P.home_and_cwd(pid, timeout_s) if w == root or w.startswith(root + os.sep)]
+    if not inside:
+        return False, f"process {pid} named by {reg} does not live in the lane home"
+    return False, ""
+
+
+def end_lane(
+    home: Path,
+    names: tuple[str, ...] = BINARIES,
+    *,
+    find: Callable[[tuple[str, ...]], Binary | Result] | None = None,
+    run: Callable[..., Any] = P.capture,
+) -> CleanupReport:
+    """Run each family member's own end-of-lane command (``[headless] lane_end_argv``) under
+    ``home``, where its ``lane_end_when`` shows there is something to end; empty when nothing
+    was due. The agent's own stop is used, never a signal from here, and only for a registered
+    process that is the lane's (``lane_end_pid_key``). Only ``HOME`` and ``PATH`` are handed
+    over: a directory variable of the person's own session must not make their service the one
+    that is stopped. What could not be ended is in the report's ``not_ended``, never dropped."""
+    home, said, left = Path(home), [], []
+    for name in names:
+        head = _headless(name)
+        if head is None or not head.lane_end_argv:
+            continue
+        reg = home / head.lane_end_when
+        if head.lane_end_when and not reg.exists():
+            continue  # this lane registered nothing: there is nothing of its own to end
+        ended, text = _end_one(home, name, head, reg, find or select, run)
+        text = text[:300] if ended else f"{NOT_ENDED}{text}"[:300]
+        said.append(text)
+        if not ended:
+            left.append(text)
+    return CleanupReport(tuple(said), tuple(left))
+
+
+def _end_one(home: Path, name: str, head: Any, reg: Path, find: Any, run: Any) -> tuple[bool, str]:
+    """(nothing of the lane is left by this member, what happened). The binary and its version
+    are resolved FIRST (that can take a version probe), and whose process the registration
+    names is read last, immediately before the command that will signal it: the agent's stop
+    re-reads the pid itself, so the time between the two is kept to starting that command."""
+    what = " ".join(head.lane_end_argv)
+    b = find((name,))
+    argv = () if isinstance(b, Result) else head.lane_end_for(b.version, b.read)
+    if head.lane_end_pid_key:
+        nothing, why = _not_the_lanes(home, reg, head.lane_end_pid_key, head.lane_end_timeout_s)
+        if why:
+            return nothing, why if nothing else f"`{what}` not run: {why}"
+    if isinstance(b, Result):
+        return False, f"`{what}` not run: {b.detail}"
+    if not argv:
+        return False, (
+            f"`{what}` not run: {b.describe()} is not a version that has it "
+            f"(from {head.lane_end_since})"
+        )
+    got = run(
+        [b.path, *argv[1:]],
+        timeout=head.lane_end_timeout_s,
+        cwd=str(home),
+        env={"HOME": str(home), "PATH": ENV.DEFAULT.get("PATH") or os.defpath},
+    )
+    if got.ran and got.returncode == 0:
+        return True, f"`{what}` ended the lane's {name} service"
+    if got.ran:
+        tail = (got.stderr or got.stdout).strip().splitlines()[-1:]
+        return False, f"`{what}` failed (exit {got.returncode}): {' '.join(tail)}"
+    return False, f"`{what}` not run: {got.error}"
 
 
 def lane_argv(b: Binary, *, descriptor: Any = None) -> tuple[str, ...] | Result:
@@ -411,15 +535,18 @@ def prepare(  # noqa: PLR0913 - one call that writes the whole private lane
             for n in (
                 env_in.note,
                 TS.gap(conf, b.name, TR.is_system(repo, conf)),
+                service_note(b, descriptor=descriptor),
             )
             if n
         ),
     )
 
 
-def cleanup(home: Path) -> str:
-    """Remove the hook files and the git hook ``prepare`` installed (the home itself is the caller's)."""
-    return LH.remove(Path(home))
+def cleanup(home: Path) -> CleanupReport:
+    """End what the agent left running under ``home`` (its own end-of-lane command), then remove
+    the hook files and the git hook ``prepare`` installed (the home itself is the caller's)."""
+    ended = end_lane(Path(home)) if Path(home).is_dir() else CleanupReport()
+    return CleanupReport((str(ended), LH.remove(Path(home))), ended.not_ended)
 
 
 class OpenCodeLane(ProcessHeadless):

@@ -123,6 +123,13 @@ class Extension:
     conformance: Callable[..., cf.Report]
 
 
+def not_ended(report: str) -> tuple[str, ...]:
+    """What an ``Extension.cleanup`` report says was NOT ended (a part of the lane may still
+    run): the report's own structured ``not_ended``, never read out of its prose; () when the
+    cleanup reports none."""
+    return tuple(getattr(report, "not_ended", ()))
+
+
 #: The special-case prepares by harness id (opencode and kilo); a harness not here is generic.
 EXTENSIONS: Registry[Extension] = Registry("lane prepare extension", replace=True)
 
@@ -589,18 +596,19 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     return Prep(b, spec, hooks, None, home, notes, _route_values(ep, key, r)["model"])
 
 
-def cleanup(home: Path) -> str:
+def cleanup(home: Path) -> OC.CleanupReport:
     """Remove the hook files and git hook ``prepare`` installed and the lane's private files
-    (the home itself is the caller's)."""
+    (the home itself is the caller's). What could not be removed is the report's ``not_ended``."""
     out = LH.remove(Path(home))
     private = Path(home) / PRIVATE_DIR
     try:
         AU.remove(Path(home), private)  # the read-only login copies, before their manifest goes
     except AuthError as e:  # the manifest stays: it is the only record of the copies to remove
-        return f"{out}; login copies not removed, {private} kept: {e}".lstrip("; ")
+        kept = f"login copies not removed, {private} kept: {e}"
+        return OC.CleanupReport((out, kept), (kept,))
     if private.is_dir():
         fsio.rmtree_owned(private)
-    return out
+    return OC.CleanupReport((out,))
 
 
 def conformance(
