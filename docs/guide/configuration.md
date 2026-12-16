@@ -174,7 +174,7 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=81fa363861f7 -->
+<!-- ddflow:begin README/knobs sha=1f84b790f552 -->
 <details><summary>All 1196 knobs across 107 sections</summary>
 
 | Knob | Default | Values |
@@ -541,7 +541,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `health.host_checks` | `true` |  |
 | `health.host_units` | `["claude-rc@*.service"]` |  |
 | `hooks.forbidden_commands` | (long: see `ddflow config --explain`) |  |
-| `hooks.allowed_commands` | `["ddflow review --force --reason"]` |  |
+| `hooks.allowed_commands` | (long: see `ddflow config --explain`) |  |
 | `hooks.shell_tools` | `[]` |  |
 | `hooks.fixture_max_age_months` | `6` |  |
 | `hooks.fixture_max_reply_bytes` | `65536` |  |

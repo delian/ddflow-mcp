@@ -434,7 +434,7 @@ host_units = ["claude-rc@*.service"]
 
 [hooks]
 forbidden_commands = ["pkill", "killall", "git stash", "git push", "git reset --hard @primary", "rm -rf .ddflow", "--force", "--force-with-lease"]
-allowed_commands = ["ddflow review --force --reason"]
+allowed_commands = ["ddflow review --force --reason", "ddflow cleanup --force"]
 shell_tools = []
 fixture_max_age_months = 6
 fixture_max_reply_bytes = 65536

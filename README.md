@@ -533,7 +533,7 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=c44972430207 -->
+<!-- ddflow:begin README/commands sha=de4cbe85e783 -->
 <details><summary>All 126 commands</summary>
 
 | Command | What it does |
@@ -594,7 +594,7 @@ needs a line written by hand here.
 | `ddflow recover` | find crashed agents' work; --all --plan triages it (exit 2 = nothing) |
 | `ddflow progress` | work actually done, aggregated from the log |
 | `ddflow loops` | circular references and runtime loops (exit 2 = none) |
-| `ddflow cleanup` | classify ddflow worktrees/branches; --apply lands the safe ones |
+| `ddflow cleanup` | classify ddflow worktrees/branches; --apply lands the safe ones, --force the rest |
 | `ddflow doctor` | integrity + health check |
 | `ddflow rebuild` | re-derive the index from the log |
 | `ddflow render` | regenerate the human-readable views |
@@ -800,7 +800,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=c46632a02b1e -->
+<!-- ddflow:begin README/tools sha=fb2f9667d014 -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families, plus `ddflow_companions`
@@ -910,7 +910,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Gates and review | `ddflow_reviewers_detect` | all | Probe well-known local ports for an OpenAI-compatible model server (ollama, vLLM, LM Studio, llama.cpp… |
 | Gates and review | `ddflow_reviewers_list` | standard | Show the configured reviewers, their families and which gates they serve. |
 | Gates and review | `ddflow_tests` | standard | AFTER EACH CHANGE: the tests your change reaches (changed tests, tests importing a changed module directly… |
-| Landing it | `ddflow_cleanup` | standard | Report worktrees and branches. |
+| Landing it | `ddflow_cleanup` | standard | Report worktrees and branches, and what removing each would lose. |
 | Landing it | `ddflow_merge` | core | Land an item's branch without ever switching a checkout's branch. |
 | Landing it | `ddflow_pr_status` | standard | Every item's pull request as last recorded — review, checks, target, rounds of changes and when it was last… |
 | Landing it | `ddflow_pr_sync` | core | Ask the forge (GitHub/GitLab) what reviewers did with every request in REVIEW and record it: a merged… |
