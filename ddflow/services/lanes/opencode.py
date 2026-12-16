@@ -318,7 +318,7 @@ def service_note(b: Binary, *, descriptor: Any = None) -> str:
     )
 
 
-def _not_the_lanes(home: Path, reg: Path, key: str) -> tuple[bool, str]:
+def _not_the_lanes(home: Path, reg: Path, key: str, timeout_s: float) -> tuple[bool, str]:
     """(nothing to end, why the end command must not run): the registration names, under
     ``key``, the process the agent's stop will signal. It must be a live process that lives in
     the lane home (its HOME or cwd): a stale file can name a process that took the number since.
@@ -332,7 +332,7 @@ def _not_the_lanes(home: Path, reg: Path, key: str) -> tuple[bool, str]:
     if not P.alive(pid):
         return True, f"the process {reg.name} names ({pid}) is gone: nothing to end"
     root = str(home.resolve())
-    inside = [w for w in P.home_and_cwd(pid) if w == root or w.startswith(root + os.sep)]
+    inside = [w for w in P.home_and_cwd(pid, timeout_s) if w == root or w.startswith(root + os.sep)]
     if not inside:
         return False, f"process {pid} named by {reg} does not live in the lane home"
     return False, ""
@@ -376,7 +376,7 @@ def _end_one(home: Path, name: str, head: Any, reg: Path, find: Any, run: Any) -
     b = find((name,))
     argv = () if isinstance(b, Result) else head.lane_end_for(b.version, b.read)
     if head.lane_end_pid_key:
-        nothing, why = _not_the_lanes(home, reg, head.lane_end_pid_key)
+        nothing, why = _not_the_lanes(home, reg, head.lane_end_pid_key, head.lane_end_timeout_s)
         if why:
             return nothing, why if nothing else f"`{what}` not run: {why}"
     if isinstance(b, Result):

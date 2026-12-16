@@ -489,10 +489,10 @@ needs_lsof = pytest.mark.skipif(shutil.which("lsof") is None, reason="lsof is no
 @needs_lsof
 def test_without_a_procfs_the_working_directory_still_says_whose_a_process_is(tmp_path, service):
     home, pid = service
-    assert OC.P.home_and_cwd(pid, procfs=tmp_path / "no-procfs") == ("", str(home.resolve()))
-    mine = OC.P.home_and_cwd(os.getpid(), procfs=tmp_path / "no-procfs")
+    assert OC.P.home_and_cwd(pid, 30, procfs=tmp_path / "no-procfs") == ("", str(home.resolve()))
+    mine = OC.P.home_and_cwd(os.getpid(), 30, procfs=tmp_path / "no-procfs")
     assert mine == ("", os.getcwd())
-    assert OC.P.home_and_cwd(0, procfs=tmp_path / "no-procfs") == ("", "")
+    assert OC.P.home_and_cwd(0, 30, procfs=tmp_path / "no-procfs") == ("", "")
 
 
 @needs_lsof
@@ -502,7 +502,9 @@ def test_without_a_procfs_the_lanes_service_is_ended_and_a_foreign_process_is_no
     harness = _declaring()
     home, pid = service
     real = OC.P.home_and_cwd
-    monkeypatch.setattr(OC.P, "home_and_cwd", lambda p: real(p, procfs=tmp_path / "no-procfs"))
+    monkeypatch.setattr(
+        OC.P, "home_and_cwd", lambda p, t: real(p, t, procfs=tmp_path / "no-procfs")
+    )
     exe = _stub(tmp_path, harness, "2.4.1")
     monkeypatch.setenv(OC.ENV_PATTERN.format(harness.upper()), str(exe))
     reg = _registered(home, harness, pid)
