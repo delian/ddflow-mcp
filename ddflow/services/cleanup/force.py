@@ -89,14 +89,20 @@ def target_of(repo: Path, cfg: Config, state: Any, label: str) -> Target | None:
     ddflow tree of that directory name which no item claims. None when it names neither."""
     root = W.repo_root(repo)
     item = state.items.get(label)
-    registered = {
-        e.get("branch", "").replace("refs/heads/", ""): e.get("worktree", "")
-        for e in W.list_worktrees(root)
-    }
     if item is not None:
         if item.worktree:
             return Target(W.load_path(root, item.worktree), item.branch, item)
-        on_branch = registered.get(item.branch, "") if item.branch else ""
+        # no recorded tree: only a tree in ddflow's own worktree root on the item's branch is
+        # its tree. A checkout of that branch anywhere else is someone's, never inferred.
+        home = (root / default_worktree_root(cfg.worktree.root)).resolve()
+        on_branch = next(
+            (
+                p
+                for p, b in our_trees(root, cfg)
+                if item.branch and b == item.branch and home in Path(p).resolve().parents
+            ),
+            "",
+        )
         return Target(Path(on_branch) if on_branch else None, item.branch, item)
     by_branch, by_path = _claimed_by(root, state)
     for path, branch in our_trees(root, cfg):
@@ -282,9 +288,24 @@ def _remove(
         item=loss.item or loss.name, path=target.tree, branch=target.branch, base=loss.base
     )
     # late-bound: honours monkeypatch of the package attr, as `apply` does
+    by_rule = proof.get("by") == "rule" and target.item is not None
     disposed = sys.modules[__package__].dispose_tree(
-        repo, cfg, log, wt, forced_by=f"{VERB}: saved at {saved.dir or 'nothing to save'}"
+        repo,
+        cfg,
+        log,
+        wt,
+        forced_by=f"{VERB}: saved at {saved.dir or 'nothing to save'}",
+        # allowed because the item is finished with: re-read under the lock, so an item
+        # reopened while its tree was being saved keeps the tree
+        **({"item": target.item, "only_finished": True} if by_rule else {}),
     )
+    if disposed.removed and target.tree.exists():
+        where = f" (what was saved is in {saved.dir})" if saved.dir else ""
+        return Forced(
+            FAILED,
+            f"{loss.path} is still there: some of it could not be deleted{where}",
+            _row(loss, saved),
+        )
     if not disposed.removed:
         if relock:  # the lock was someone's statement: put it back on a tree that stays
             W.git(root, "worktree", "lock", "--reason", loss.locked or "", loss.path)
