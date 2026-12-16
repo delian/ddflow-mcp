@@ -164,6 +164,18 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   file `{prompt_file}` as the LAST flag (both agents read it as a list). An agent without `file_flag`
   gets the task on stdin. The kilo/opencode extension reads both from the descriptor and refuses a
   descriptor without `file_flag`.
+- **the agent's own background service** (fix-B2da8e409cc): `[headless] standalone_flag` with
+  `standalone_since` is the flag that gives a run a private server which ends with the run, for
+  an agent that otherwise uses a shared background service (opencode 2.x `--standalone`), and
+  the first version that has it; a lane passes it only to a binary whose read version has it,
+  and says so when the version could not be read. `[headless] lane_end_argv` with
+  `lane_end_since`, `lane_end_when`, `lane_end_pid_key` and `lane_end_timeout_s` (default 30) is
+  the agent's own command that ends what a lane left running (`opencode service stop`): at
+  cleanup it runs under the lane HOME, from that version on, only when that path under the lane
+  home exists and the pid that JSON file holds under the key is a live process whose HOME or
+  working directory is inside the lane home. ddflow sends no signal itself; what could not be
+  ended is in the lane's final detail. Read by the kilo/opencode extension today (the generic
+  lane: task DX-generic-lane-agent-service); a harness that declares neither is unchanged.
 - **hooks:** `swarm.lanehooks` installs what the descriptor can host (a `--settings` file for a
   settings-arg harness, else the worktree's lease-checking git hook: level `detect`) and the
   template's `min_hooks` is judged on it.
