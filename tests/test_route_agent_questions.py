@@ -199,3 +199,34 @@ def test_the_mcp_ask_has_no_new_parameter_and_still_carries_a_recommendation(rep
         {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     )
     assert "tools" in got["result"]
+
+
+def test_a_routed_question_is_about_the_item_the_lane_holds(repo):
+    """A lane that ends with its routed question open must be found by the supervisor, which looks
+    for questions about the lane's item (`waiting_on`)."""
+    import time
+
+    run_cli(repo, "init")
+    EventLog(repo, "lead").append("task.added", "ONE", {"title": "ONE", "kind": "task"})
+    code, _o, err = run_cli(repo, "claim", "ONE", "--agent", "lane-a", "--no-worktree")
+    assert code == 0, err
+    LC.denied_tool_verdict(CLAUDE, "claude", repo=repo, agent="lane-a")
+    (row,) = [r for r in _asks(repo).values() if r["type"] == Q.QUESTION]
+    assert Q.record_of(row)["item"] == "ONE"
+    state = fold(EventLog(repo, "x").read_all(), strict=False)
+    assert Q.waiting_on(state, "lane-a", "ONE", time.time()) == [row["id"]]
+
+
+def test_a_repeat_after_the_answer_was_handed_over_points_at_show(repo):
+    from ddflow.api import approvals_answer as AA
+    from ddflow.api import lifecycle as L
+
+    run_cli(repo, "init")
+    LC.denied_tool_verdict(CLAUDE, "claude", repo=repo, agent="lane-a")
+    (row,) = [r for r in _asks(repo).values() if r["type"] == Q.QUESTION]
+    AA.approvals_answer(repo, row["id"], text="sqlite")
+    got = L.wait(repo, approval=row["id"], agent="lane-a", timeout_s=0, poll_s=0.05)
+    assert got.exit == 0
+    code, msg = LC.denied_tool_verdict(CLAUDE, "claude", repo=repo, agent="lane-a")
+    assert code == LC.REFUSE and f"ddflow approvals show {row['id']}" in msg
+    assert "ddflow wait --approval" not in msg
