@@ -77,6 +77,9 @@ class Loss:
     not_ours: str = ""
     #: Porcelain status lines, for the digest only.
     status: list[str] = field(default_factory=list, repr=False)
+    #: Size and change time of every file a removal would lose, and each submodule's head and
+    #: status, for the digest only: an edit that leaves the status lines alone still moves it.
+    content: list[str] = field(default_factory=list, repr=False)
 
     @property
     def holds_work(self) -> bool:
@@ -180,6 +183,7 @@ class Loss:
                     "readable" if self.readable else f"unreadable:{self.files}",
                     "" if self.locked is None else f"locked:{self.locked}",
                     *sorted(self.status),
+                    *self.content,
                 ]
             )
         )
@@ -236,6 +240,40 @@ def work_files(tree: Path, *, whole: bool = False) -> list[Path]:
         dirs[:] = sorted(d for d in dirs if not (top and d == ".git") and d not in W.CACHES)
         out.extend(Path(folder) / n for n in sorted(names) if not (top and n == ".git"))
     return out
+
+
+def fingerprint(tree: Path, names: list[str] | None = None) -> list[str]:
+    """``path size change-time`` of each file under ``names`` (None: every work file of
+    ``tree``), a directory read through. A file that cannot be read says so, never nothing."""
+    files: list[Path] = []
+    for name in sorted(names) if names is not None else ():
+        at = tree / name.rstrip("/")
+        files.extend(work_files(at, whole=True) if at.is_dir() and not at.is_symlink() else [at])
+    if names is None:
+        files = work_files(tree)
+    out = []
+    for f in files:
+        try:
+            st = f.lstat()
+            out.append(f"{f.relative_to(tree).as_posix()} {st.st_size} {st.st_mtime_ns}")
+        except OSError as exc:
+            out.append(f"{f.relative_to(tree).as_posix()} ?{type(exc).__name__}")
+    return out
+
+
+def _submodule_state(tree: Path, sub: str) -> list[str]:
+    """One submodule as the digest sees it: its head, its status lines and its files."""
+    at = tree / sub
+    work = W.tree_work(at)
+    head = W.git(at, "rev-parse", "--verify", "HEAD").out.strip()
+    if not work.readable:
+        return [f"submodule {sub} {head} unreadable", *fingerprint(at)]
+    entries = [e for e in work.entries if not W.is_cache(e.path)]
+    return [
+        f"submodule {sub} {head}",
+        *sorted(e.line() for e in entries),
+        *(f"{sub}/{line}" for line in fingerprint(at, [e.path for e in entries])),
+    ]
 
 
 def registration(root: Path, tree: Path) -> str:
@@ -331,6 +369,7 @@ def _measure(loss: Loss, tree: Path, own: tuple[str, ...] = ()) -> None:
         loss.readable, loss.unreadable_why = False, foreign or work.msg
         loss.unmerged = -1
         loss.files = len(work_files(tree))
+        loss.content = fingerprint(tree)
         return
     loss.unmerged = work.ahead
     kept = [
@@ -345,6 +384,10 @@ def _measure(loss: Loss, tree: Path, own: tuple[str, ...] = ()) -> None:
     loss.detached = not W.git(tree, "symbolic-ref", "-q", "HEAD").ok
     loss.in_progress = _in_progress(tree)
     loss.submodules = _submodules(tree)
+    inside = set(loss.submodules)
+    loss.content = fingerprint(tree, [e.path for e in kept if e.path.rstrip("/") not in inside])
+    for sub in loss.submodules:
+        loss.content += _submodule_state(tree, sub)
 
 
 def _place(loss: Loss, root: Path, here: Path, ours: Path | None) -> None:

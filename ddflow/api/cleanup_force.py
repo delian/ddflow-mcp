@@ -58,11 +58,13 @@ def annotate(repo: Path, cfg: Any, state: Any, plan: Any, called_from: Path | No
 
 def sweep(
     repo: Path, cfg: Any, log: Any, state: Any, plan: Any, *, agent: str, called_from: Path | None
-) -> list[str]:
+) -> tuple[list[str], list[str]]:
     """`cleanup --force` with no item: every tree an agent may force goes, deepest first (a
-    nested tree before the one it sits in); the rest are named with their next call."""
+    nested tree before the one it sits in); the rest are named with their next call.
+    (lines, failures): a removal that was tried and FAILED is in both."""
     callers = _callers(called_from)
     done: list[str] = []
+    failures: list[str] = []
     rows = [t for t in plan.trees if t.kind not in _NOT_OURS and t.path]
     for t in sorted(rows, key=lambda t: -len(Path(t.path).parts)):
         target = CF.Target(Path(t.path), t.branch, state.items.get(t.item) if t.item else None)
@@ -80,10 +82,12 @@ def sweep(
             done.append(f"kept {t.name}: {hint(loss, target.label)}")
         else:
             done.append(f"kept {t.name}: {got.why}")
+            if got.outcome == CF.FAILED:
+                failures.append(f"{t.name}: {got.why}")
         if got.removed:
             t.kind, t.action, t.done = "removed", "", got.why
             t.lost, t.force, t.force_hint = [], "", ""
-    return done
+    return done, failures
 
 
 def item(
@@ -112,8 +116,12 @@ def item(
         loss = CF.measure(repo, cfg, state, target, callers=callers)
         row = loss.row()
         row["hint"] = hint(loss, target.label) or (
-            f"nothing would be lost: `ddflow cleanup --item {target.label} --apply` once the "
-            "item is finished, or the same with --force"
+            f"`ddflow cleanup --item {target.label} --apply` removes it once the item is "
+            f"finished WITHOUT saving the ignored file(s) above; {CF.command(target.label)} "
+            "saves them under .ddflow/local/salvage/ first"
+            if loss.lines()
+            else f"nothing would be lost: `ddflow cleanup --item {target.label} --apply` once "
+            "the item is finished, or the same with --force"
         )
         data["trees"] = [row]
         return O.ok(KIND, **data)

@@ -145,10 +145,12 @@ def cleanup(
         data["stale_branches"] = [plain(t) for t in plan.stale_branches]
     if force:
         data["forced"] = True
-        data["performed"] = _force_sweep(
+        data["performed"], failures = _force_sweep(
             repo, cfg, log, st, plan, agent=agent, called_from=called_from
         )
         data["trees"] = [plain(t) for t in plan.trees]
+        if failures:
+            return O.failed("cleanup", "not removed: " + "; ".join(failures), **data)
     return O.ok("cleanup", **data)
 
 

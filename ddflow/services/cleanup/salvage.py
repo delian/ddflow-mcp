@@ -100,9 +100,15 @@ def _save_submodule(tree: Path, sub: str, dest: Path) -> list[str]:
     names = [e.path for e in work.entries if not W.is_cache(e.path)]
     tracked = any(not e.untracked and not e.ignored for e in work.entries)
     parts = _save_work(at, dest, names, tracked, set())
-    ahead = W.git(at, "rev-list", "--count", "HEAD", "--not", "--remotes")
-    if ahead.ok and ahead.out.strip().isdigit() and int(ahead.out.strip()) > 0:
-        _bundle(at, dest, ["HEAD", "--not", "--remotes"])
+    # every commit this copy alone holds: on any branch, tag or the stash, not only on HEAD
+    local = ["HEAD", "--all", "--not", "--remotes"]
+    ahead = W.git(at, "rev-list", "--count", *local)
+    if not ahead.ok or not ahead.out.strip().isdigit():
+        raise SalvageError(
+            f"submodule {sub}: its commits could not be counted: {(ahead.err or ahead.out).strip()}"
+        )
+    if int(ahead.out.strip()) > 0:
+        _bundle(at, dest, local)
         parts.append("commits.bundle")
     return [f"submodules/{sub}/{p}" for p in parts]
 

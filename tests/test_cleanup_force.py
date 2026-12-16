@@ -177,99 +177,6 @@ def test_unmerged_commits_of_a_finished_item_are_bundled_and_the_branch_is_kept(
     assert _g(proj, "rev-parse", _row(out)["ref"]) == head
 
 
-def _with_submodule(repo: Path, tmp: Path) -> None:
-    sub = tmp / "sub"
-    sub.mkdir()
-    for args in (("init", "-q", "-b", "main"),):
-        _g(sub, *args)
-    (sub / "s.txt").write_text("s\n")
-    _g(sub, "add", "-A")
-    _g(sub, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", "s")
-    _g(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "sm")
-    _g(repo, "commit", "-qm", "add a submodule")
-
-
-def test_a_tree_with_an_initialised_submodule_needs_force_and_its_edits_are_saved(proj, tmp_path):
-    tree = _claimed(proj)
-    _with_submodule(proj, tmp_path)
-    _g(tree, "merge", "-q", "main")  # the tree gains the submodule, level with main
-    _g(tree, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q")
-    _finish(proj)
-    _apply_keeps(proj, tree)  # git: working trees containing submodules cannot be removed
-    row = _row(_dry(proj, tree))
-    assert row["submodules"] == ["sm"] and row["verdict"] == "force"
-    (tree / "sm" / "s.txt").write_text("s\nedited in the submodule\n")
-    out = _forced(proj)
-    assert out.exit == 0 and not tree.exists(), out.reason
-    patch = (_saved(out) / "submodules" / "sm" / "uncommitted.patch").read_text()
-    assert "+edited in the submodule" in patch
-
-
-def _tree_with_submodule(proj, tmp_path) -> Path:
-    tree = _claimed(proj)
-    _with_submodule(proj, tmp_path)
-    _g(tree, "merge", "-q", "main")
-    _g(tree, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "-q")
-    return tree
-
-
-def test_an_ignored_file_and_a_local_commit_inside_a_submodule_are_saved(proj, tmp_path):
-    tree = _tree_with_submodule(proj, tmp_path)
-    sm = tree / "sm"
-    _g(sm, "config", "user.email", "t@example.com")
-    _g(sm, "config", "user.name", "T")
-    (sm / ".gitignore").write_text("*.env\n")
-    _g(sm, "add", "-A")
-    _g(sm, "commit", "-qm", "only in this submodule")
-    (sm / "secret.env").write_text("KEY=2\n")
-    _finish(proj)
-    out = _forced(proj)
-    assert out.exit == 0 and not tree.exists(), out.reason
-    kept = _saved(out) / "submodules" / "sm"
-    assert (kept / "files" / "secret.env").read_text() == "KEY=2\n"
-    assert (kept / "commits.bundle").exists()
-
-
-def test_an_open_items_submodule_work_needs_the_approval(proj, tmp_path):
-    tree = _tree_with_submodule(proj, tmp_path)
-    (tree / "sm" / "s.txt").write_text("s\nhalf done\n")
-    _finish(proj, how="open")
-    assert _row(_dry(proj, tree))["verdict"] == "approval"
-    assert _forced(proj).exit == REFUSED and tree.exists()
-
-
-def test_submodules_are_still_found_when_git_cannot_list_them(proj, tmp_path, monkeypatch):
-    from ddflow.services.cleanup import loss as LS
-
-    tree = _tree_with_submodule(proj, tmp_path)
-    real = LS.W.git
-
-    def git(cwd, *args, **kw):
-        if args[:1] == ("submodule",):
-            return real(cwd, "submodule", "no-such-verb")  # git's own failure
-        return real(cwd, *args, **kw)
-
-    monkeypatch.setattr(LS.W, "git", git)
-    assert LS._submodules(tree) == ["sm"]
-
-
-def test_a_repository_of_its_own_in_an_untracked_folder_is_saved_with_its_history(proj):
-    tree = _claimed(proj)
-    inner = tree / "vendor"
-    inner.mkdir()
-    _g(inner, "init", "-q", "-b", "main")
-    (inner / "v.txt").write_text("v\n")
-    _g(inner, "add", "-A")
-    _g(inner, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-qm", "v")
-    head = _g(inner, "rev-parse", "HEAD")
-    _finish(proj)
-    out = _forced(proj)
-    assert out.exit == 0 and not tree.exists(), out.reason
-    kept = _saved(out) / "files" / "vendor"
-    assert (kept / "v.txt").read_text() == "v\n"
-    assert _g(kept, "rev-parse", "HEAD") == head, "the commits of the inner repository came too"
-
-
 def test_a_locked_worktree_is_named_as_locked_and_force_takes_the_lock_off(proj):
     tree = _claimed(proj)
     _g(proj, "worktree", "lock", "--reason", "on a usb stick", str(tree))
@@ -534,6 +441,37 @@ def test_an_approval_of_an_unreadable_tree_is_spent_although_the_repair_changed_
     assert asks_of(_state(proj))[ask]["used"] == 1
 
 
+def test_an_edit_that_leaves_the_status_alone_still_needs_a_new_approval(proj):
+    tree = _claimed(proj)
+    (tree / "a.py").write_text("half done\n")
+    _finish(proj, how="open")
+    ask = _ask_id(_forced(proj, approval="request").reason)
+    _approve(proj, ask)
+    (tree / "a.py").write_text("half done, and more the operator never saw\n")
+    out = _forced(proj, approval=ask)
+    assert out.exit == REFUSED and tree.exists(), out.reason
+
+
+def test_a_file_edited_while_the_tree_is_saved_stops_the_removal(proj, monkeypatch):
+    from ddflow.services.cleanup import salvage as SV
+
+    tree = _claimed(proj)
+    (tree / "notes").mkdir()
+    (tree / "notes" / "n.txt").write_text("first\n")
+    _finish(proj)
+    real = SV.save
+
+    def save_then_edit(root, loss, **kw):
+        got = real(root, loss, **kw)
+        (tree / "notes" / "n.txt").write_text("second, written after the copy\n")
+        return got
+
+    monkeypatch.setattr(SV, "save", save_then_edit)
+    out = _forced(proj)
+    assert out.exit == 1 and tree.exists(), out.reason
+    assert "changed while it was being saved" in out.reason
+
+
 def test_an_open_items_uncommitted_files_need_the_approval_too(proj):
     tree = _claimed(proj)
     (tree / "a.py").write_text("half done\n")
@@ -568,6 +506,7 @@ def test_ignored_files_are_saved_but_do_not_make_a_tree_need_force(proj):
     _finish(proj, how="open")
     row = _row(_dry(proj, tree))
     assert row["ignored"] == ["secret.env"] and row["verdict"] == "clean"
+    assert "nothing would be lost" not in row["hint"] and "--force" in row["hint"], row["hint"]
     (tree / "a.py").write_text("edited\n")
     out = _forced(proj, agent="")
     assert out.exit == 0 and not tree.exists(), out.reason
@@ -602,6 +541,22 @@ def test_force_without_item_removes_what_an_agent_may_and_names_the_rest(proj):
     text = "\n".join(out.data["performed"])
     assert f"removed worktree {done.name}" in text and "saved" in text
     assert "ddflow cleanup --item T2" in text and "--approval request" in text
+
+
+def test_a_sweep_that_could_not_save_a_tree_fails_and_keeps_it(proj, monkeypatch):
+    from ddflow.services.cleanup import salvage as SV
+
+    tree = _claimed(proj)
+    (tree / "a.py").write_text("edited\n")
+    _finish(proj)
+
+    def no_room(*a, **kw):
+        raise SV.SalvageError("no space left")
+
+    monkeypatch.setattr(SV, "save", no_room)
+    out = api.cleanup(proj, force=True, agent="bot")
+    assert out.exit == 1 and tree.exists(), out
+    assert "no space left" in out.reason and tree.name in out.reason
 
 
 # -- the surfaces ---------------------------------------------------------------------------

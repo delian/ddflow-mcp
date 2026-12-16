@@ -36,6 +36,17 @@ def _loss_text(data: dict) -> str:
     return "\n".join(lines)
 
 
+def _performed(out, c: Ctx) -> int:
+    """The lines of what cleanup did; FAIL when a forced removal was tried and failed."""
+    for line in out.data["performed"]:
+        print(f"  {line}")
+    c.out(f"\n{len(out.data['performed'])} action(s) performed.", out.body(("performed",)))
+    if out.exit != FAIL:
+        return OK
+    print(out.reason, file=sys.stderr)
+    return FAIL
+
+
 def cmd_cleanup(a, c: Ctx) -> int:
     """Classify every ddflow worktree and branch; with --apply, land the safe ones."""
     out = A.cleanup(
@@ -80,10 +91,7 @@ def cmd_cleanup(a, c: Ctx) -> int:
             f"names the --force call that saves and removes it."
         )
         return OK
-    for line in out.data["performed"]:
-        print(f"  {line}")
-    c.out(f"\n{len(out.data['performed'])} action(s) performed.", out.body(("performed",)))
-    return OK
+    return _performed(out, c)
 
 
 def cmd_cadence(a, c: Ctx) -> int:
