@@ -24,8 +24,8 @@ from ...config import Config
 from .. import companions as CO
 from .. import gateroutes as GR
 from ..approvals._harness_scan import operator_home
-from ..gates.defs import load_gates, pipeline_for
-from ..gates.kinds import gate_applies
+from ..gates.defs import load_gates, pipeline_for, required_gates
+from ..gates.kinds import not_applicable
 from ..lane_headless import preview_env
 from ..review.model import load_reviewers
 
@@ -43,17 +43,19 @@ class Verdict:
 
 
 def gate_ids(state: Any, item: str, cfg: Config, repo: Path) -> list[str]:
-    """The gates the lane's item owes: its pipeline without the ones the item's own facts say
-    do not apply to it (`gate_applies`: an `applies_when` its globs cannot meet, a branch gate
-    on a phase), as the gate status leaves them out. With definitions that cannot be read the
-    whole pipeline is kept; `check` then says they cannot be read."""
+    """The gates the lane's item owes: its pipeline without the ones the shared rule
+    (`gates.kinds.not_applicable`) says it does not run, as the gate status leaves them out.
+    No diff is read before a lane starts, so a required gate is never excused by the item's
+    declared globs alone. With definitions that cannot be read the whole pipeline is kept;
+    `check` then says they cannot be read."""
     row = state.items[item]
     pipeline = pipeline_for(row, cfg)
     try:
         defs = load_gates(repo, cfg)
     except (OSError, ValueError):
         return pipeline
-    return [g for g in pipeline if not gate_applies(defs.get(g), row)]
+    off = not_applicable(row, pipeline, defs, required=required_gates(cfg, defs))
+    return [g for g in pipeline if g not in off]
 
 
 def share_stores(prep: Any, repo: Path, gates: list[str]) -> Any:

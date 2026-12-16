@@ -204,6 +204,10 @@ def test_a_gate_that_does_not_apply_to_the_item_is_not_asked_of_its_lane(
     r = LN.launch(req)
     assert isinstance(r, LN.Launched), r
     assert not any("madeup_check" in n for n in r.prep.notes)
+    # ninth review (roborev job 7573): a REQUIRED gate is not excused by declared globs alone
+    req.cfg.gates.required = [*req.cfg.gates.required, "madeup_check"]
+    refused = LN.launch(req)
+    assert isinstance(refused, LN.Refused) and "madeup_check" in " ".join(refused.reasons)
 
 
 def test_a_tool_whose_model_nothing_says_starts_the_lane_with_a_could_not_tell_note(
