@@ -88,15 +88,22 @@ def _describes(ev: Any) -> bool:
     return str(ev.kind).endswith(".updated") and any(f in data for f in DESCRIPTION)
 
 
+def _supersedes(at: str, best: str, how: str) -> bool:
+    """Does a rewrite of time ``at`` replace the review of time ``best``? A later one does; so
+    does one of the SAME instant as the filing or an earlier rewrite, because the fold applies
+    it after them and keeps what it wrote. A `fresh:` tag of that instant stays the review."""
+    return at > best or (at == best and how != "tag")
+
+
 def reviewed_at(created_at: str, events: Iterable[Any], item: str) -> tuple[str, str, str]:
     """``(time, how, sha)`` of the last time the task's description was reviewed: the newest of
-    its filing, a rewrite of its description (`_describes`; ``how`` "edit"), and the event that gave it a new
+    its filing, a rewrite of its description (`_describes`; ``how`` "edit"), and the event
+    that gave it a new
     `fresh:<sha>` tag (``how`` "tag", with that ``sha``). ``events`` carry ``subject``, ``kind``,
     ``ts``, ``data``."""
     best, how, sha, seen = created_at, "filed", "", ""
-    for ev in sorted(
-        events, key=lambda e: getattr(e, "ts", "")
-    ):  # chronological, whatever the order
+    # chronological, and within one instant as the fold applies them, whatever the order
+    for ev in sorted(events, key=lambda e: (getattr(e, "ts", ""), _fold_order(e))):
         if getattr(ev, "subject", None) != item or not _may_review(ev):
             continue
         data = getattr(ev, "data", {}) or {}
@@ -106,7 +113,7 @@ def reviewed_at(created_at: str, events: Iterable[Any], item: str) -> tuple[str,
             seen = stamp
         if ev.ts > best and fresh:
             best, how, sha = ev.ts, "tag", stamp
-        elif ev.ts > best and _describes(ev):
+        elif _describes(ev) and _supersedes(ev.ts, best, how):
             best, how, sha = ev.ts, "edit", ""
     return best, how, sha
 
