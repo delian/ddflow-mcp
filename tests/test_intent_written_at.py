@@ -456,3 +456,75 @@ def test_the_ports_generated_for_other_release_lines_carry_the_stamp_of_the_fili
     want = {"base": "main", "sha": tip}
     assert all(added[i].get("written_at") == want for i in ["FIX", *ports]), added
     assert all(state(repo).items[i].written_at == want for i in ["FIX", *ports])
+
+
+# --- review finding (roborev job 7607) ------------------------------------------------------
+
+
+def _merged_into_t(repo: Path, globs: str):
+    """An authored `task add` answered onto the existing task T (no new id is made)."""
+    from ddflow import api as A
+    from ddflow.api import _dedupe as DD
+
+    out = A.task_add(
+        repo, "T2", title="the same work in other words", globs=globs,
+        answer=DD.Answer("merge_into", "T"), agent="a",
+    )  # fmt: skip
+    assert out.exit == 0 and out.data["extended"] == "T", out
+    return out
+
+
+def test_an_add_answered_onto_a_task_stamps_the_globs_it_widens(repo):
+    """The add widens T's globs: a description edit, written against the tip of that moment.
+    Freshness measures from it: what landed before is not drift, what lands after is."""
+    _filed(repo)
+    moved = _land(repo, "mine/b.py")
+    out = _merged_into_t(repo, "mine/*.py,more/*.py")
+    assert out.data["globs_added"] == ["more/*.py"]
+    want = {"base": "main", "sha": moved}
+    assert _data(repo, "record.extended", "T")[-1]["written_at"] == want
+    assert state(repo).items["T"].written_at == want
+    f = _measure(repo)
+    assert (f.how, f.since, f.event, f.touching) == ("recorded", moved, "edit", 0)
+    _land(repo, "more/c.py")
+    after = _measure(repo)
+    assert (after.since, after.touching, after.files) == (moved, 1, ("more/c.py",))
+
+
+def test_an_add_answered_onto_a_task_that_widens_nothing_records_no_stamp(repo):
+    """Text alone is appended beside the description, which stays as it was written."""
+    tip = _filed(repo)
+    _land(repo, "mine/b.py")
+    _merged_into_t(repo, "mine/*.py")
+    assert "written_at" not in _data(repo, "record.extended", "T")[-1]
+    assert state(repo).items["T"].written_at == {"base": "main", "sha": tip}
+    f = _measure(repo)
+    assert (f.how, f.since, f.event, f.touching) == ("recorded", tip, "filed", 1)
+
+
+def test_an_old_extension_that_widened_the_globs_without_a_stamp_is_measured_as_before(repo):
+    """New reads old: such an event was never a review, and it is none now."""
+    tip = _filed(repo)
+    _land(repo, "mine/b.py")
+    EventLog(repo, "old").append("record.extended", "T", {"text": "t", "globs": ["more/*.py"]})
+    st = state(repo)
+    assert st.items["T"].globs == ["mine/*.py", "more/*.py"]
+    assert st.items["T"].written_at == {"base": "main", "sha": tip}
+    f = _measure(repo)
+    assert (f.how, f.since, f.event, f.touching) == ("recorded", tip, "filed", 1)
+
+
+def test_a_phase_add_answered_onto_a_phase_stamps_the_globs_it_widens(repo):
+    from ddflow import api as A
+    from ddflow.api import _dedupe as DD
+
+    _filed(repo)
+    moved = _land(repo, "mine/b.py")
+    out = A.phase_add(
+        repo, "P2", title="the same phase again", globs="more/*.py",
+        answer=DD.Answer("merge_into", "P"), agent="a",
+    )  # fmt: skip
+    assert out.exit == 0 and out.data["extended"] == "P", out
+    want = {"base": "main", "sha": moved}
+    assert _data(repo, "record.extended", "P")[-1]["written_at"] == want
+    assert state(repo).items["P"].written_at == want
