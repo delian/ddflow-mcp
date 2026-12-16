@@ -67,4 +67,6 @@ holds `"autoupdate": true`, the person's own setting: see open points.
 - B2da8e409cc fixed (a lane must leave no service behind).
 - The person's `"autoupdate": true`: 2.4.1 may move itself to a newer version; the operator
   chose 2.4.1. Lanes do not read that file (private HOME), but the binary is shared.
+  The facts here say `ver = 2.4.1`; nothing yet reports a binary of another version
+  (task OC-fact-version-drift-note).
 - A project knob for the lane-private settings (OC-lane-settings-knob).
