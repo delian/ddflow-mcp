@@ -493,7 +493,7 @@ def _data_refusal(
     run, a pytest that would run the whole suite (lifted by `DDFLOW_HOOKS_ALLOW=pytest`), an
     install from a worktree into the shared `.venv` (`DDFLOW_HOOKS_ALLOW=shared-venv`)."""
     return (
-        _discard_refusal(words, cwd)
+        _discard_refusal(words, cwd, places, ANYWHERE in places)
         or _gate_kill_refusal(words, cwd)
         or path_refusal(words, lifted or set(), places)
         or (None if "pytest" in (lifted or ()) else _pytest_refusal(words))

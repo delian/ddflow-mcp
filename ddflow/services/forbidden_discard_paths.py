@@ -1,0 +1,126 @@
+"""Whether the pathspecs a `git checkout` / `git restore` names can reach `.ddflow/events`.
+
+Split out of `forbidden_discard.py` (r-small-files). The discard guard refused every such
+command while an event shard was uncommitted unless its paths stayed out of `.ddflow`
+altogether, and any `git -C <dir>` form whatever it named (B6f25cd0579). Here each pathspec is
+read the way git reads it: relative to the directory git runs in (the shell's place, then the
+`-C` chain), or to the top of that checkout for `:(top)`. Only a path that is the log, lies in
+it, or is a directory above it can lose an event line. What cannot be read (a variable, a
+brace or glob pattern, other pathspec magic, `--git-dir`, `GIT_DIR=`) reaches it: fail closed.
+One reader for every harness's hook: it sees the command line and a directory, nothing else.
+"""
+
+from __future__ import annotations
+
+import itertools
+import os
+from collections.abc import Sequence
+from pathlib import Path
+
+from ..adapters import git
+
+#: The log's place in a checkout, as path components.
+_LOG = (".ddflow", "events")
+#: Characters of a word the shell or git expands into paths this reader does not see: a
+#: variable or substitution, a brace list, a glob.
+_OPAQUE = frozenset("$`{}*?[")
+#: The pathspec magic that only anchors the path at the top of the checkout.
+_TOP = ":(top)"
+#: git's global options that move it to another repository or work tree than `-C` names.
+_REPO_OPTIONS = ("--git-dir", "--work-tree")
+_REPO_ENV = ("GIT_DIR=", "GIT_WORK_TREE=")
+#: A wrapper's own change of directory (`env -C dir`, `env --chdir=dir`, `sudo -D dir`).
+_WRAPPER_CHDIR = ("-C", "-D", "--chdir")
+#: git's global options that take their value as the NEXT word.
+GIT_VALUED = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"})
+
+
+def opaque(word: str) -> bool:
+    """Whether `word` is not a plain path: it expands (variable, brace, glob, `~`) or is empty."""
+    return not word.strip() or word.startswith("~") or bool(_OPAQUE.intersection(word))
+
+
+def run_dirs(lead: list[str], head: list[str], places: Sequence[str]) -> list[str] | None:
+    """The directories git may run in: each of `places` (where the shell may stand) followed
+    through the command's `-C` chain. None when the line does not say: a `--git-dir` or
+    `--work-tree`, a `GIT_DIR=`/`GIT_WORK_TREE=` assignment, a wrapper that changes directory,
+    a `-C` whose value is missing, attached (`-Cdir`) or not a plain path. `lead` is the words
+    in front of the command word (assignments, wrappers), `head` the command from `git` on."""
+    if any(w.startswith(_REPO_ENV) or w.startswith(_WRAPPER_CHDIR) for w in lead):
+        return None
+    chain: list[str] = []
+    rest = head[1:]
+    i = 0
+    while i < len(rest) and rest[i].startswith("-"):
+        w = rest[i]
+        if w == "-C":
+            if i + 1 >= len(rest) or opaque(rest[i + 1]):
+                return None
+            chain.append(rest[i + 1])
+        elif w.startswith(("-C", *_REPO_OPTIONS)):
+            return None
+        i += 2 if w in GIT_VALUED else 1
+    return [os.path.join(p, *chain) for p in places]
+
+
+def _parts(path: str) -> list[str]:
+    """`path` normalised (no `.`, `..` or doubled `/`) as case-folded components: a
+    case-insensitive file system, or `--icase-pathspecs`, reads `.DDFLOW/Events` as the log."""
+    return [p.casefold() for p in os.path.normpath(path).split(os.sep) if p]
+
+
+def _names_a_log(parts: list[str]) -> bool:
+    """Whether the path is a `.ddflow/events`, lies inside one, or is a `.ddflow` directory."""
+    return parts[-1:] == [_LOG[0]] or _LOG in itertools.pairwise(parts)
+
+
+def _top(place: str) -> str:
+    """The top of the checkout holding `place`, or '' when git cannot say (no such directory,
+    not a checkout)."""
+    if not os.path.isdir(place):
+        return ""
+    r = git.run(place, "rev-parse", "--show-toplevel")
+    return r.out.strip() if r.ok else ""
+
+
+def _reaches_from(spec: str, place: str, tops: list[str]) -> bool:
+    """Whether `spec`, read by a git running in `place`, can reach a log: that of the checkout
+    at `place` or of any of `tops` (the checkout the guard protects)."""
+    here = os.path.realpath(place)
+    top = _top(here)
+    if spec.startswith(_TOP):
+        if not top:
+            return True  # anchored at a top git cannot name
+        spec, here = spec[len(_TOP) :].lstrip("/"), top
+    elif spec.startswith(":"):
+        return True  # other magic selects a set (`:!x`, `:(glob)`), not one path
+    if opaque(spec):
+        return True
+    parts = _parts(os.path.join(here, spec))
+    if _names_a_log(parts):
+        return True
+    for t in filter(None, (top, *tops)):
+        log = _parts(os.path.join(os.path.realpath(t), *_LOG))
+        if log[: len(parts)] == parts:  # the path is the log's directory or one above it
+            return True
+    return False
+
+
+def reach_events(
+    specs: list[str] | None,
+    lead: list[str],
+    head: list[str],
+    places: Sequence[str],
+    cwd: str | Path,
+) -> bool:
+    """Whether a discard of `specs` by the git command `head` can lose an event line. True
+    when it names no path (unconstrained), when where git runs cannot be read, or when any
+    pathspec, read from any place the shell may stand in, reaches a `.ddflow/events`. `places`
+    empty means the shell's place is not known beyond `cwd`."""
+    if not specs:
+        return True
+    dirs = run_dirs(lead, head, places or (str(cwd),))
+    if dirs is None:
+        return True
+    tops = [t for t in (_top(str(cwd)),) if t]
+    return any(_reaches_from(s, d, tops) for s in specs for d in dirs)
