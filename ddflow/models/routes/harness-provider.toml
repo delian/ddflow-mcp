@@ -6,7 +6,7 @@
 kilo-cli-7-8-18 = { path = "kilo --help; kilo config check; kilo debug config", note = "read offline on this machine, scratch HOME, no endpoint called, no key used" }
 opencode-cli-1-19-0 = { path = "opencode --version; opencode run --help; opencode acp --help; opencode debug config", note = "on a scratch HOME and XDG dirs; read offline, no model called, no endpoint contacted, no key used" }
 opencode-cli-2-4-1 = { path = "opencode --version; opencode --standalone debug config; opencode run --help", note = "official release v2.4.1 installed for this user; scratch HOME and XDG dirs; offline, no model called, no endpoint contacted, no key used" }
-opencode-repo = { path = "https://github.com/anomalyco/opencode", note = "named by the opencode descriptor; the binary is not installed here" }
+opencode-repo = { path = "https://github.com/anomalyco/opencode", note = "named by the opencode descriptor: the publisher's repository, read, no binary run (a binary was read later: opencode-cli-2-4-1)" }
 
 [harness.kilo]
 # top-level keys every lane's private config gets. share: the operator's standing rule (2026-09-29),

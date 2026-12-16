@@ -47,8 +47,10 @@ holds `"autoupdate": true`, the person's own setting: see open points.
    passes no `--standalone`; opencode 1.x has no such flag. The probe's own service was left
    running under the scratch HOME (this lane kills no process): it is stopped with
    `opencode service stop` run under that HOME.
-2. The MCP timeout: one `timeout` value becomes startup, catalog and execution on 2.4.1, so
-   it bounds a tool call there. The descriptor's note still says unverified for a live lane.
+2. The MCP timeout: `debug config` shows the one `timeout` value migrated into startup,
+   catalog and execution settings on 2.4.1. That is the configuration only: no tool call was
+   made, so that a call is ended at that time stays unverified (as the descriptor's
+   `tool_timeout_note` says) until a call is seen cut at the limit or the 2.4.1 call path is read.
 3. Two release lines exist: the `opencode.ai/install` script installs the newest 1.x by
    default; GitHub's latest is 2.5.1. ddflow's descriptor is written for 2.x.
 
