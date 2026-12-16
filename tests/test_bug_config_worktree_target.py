@@ -368,3 +368,25 @@ def test_a_dry_run_and_the_write_agree_on_a_config_file_that_does_not_exist_yet(
     assert code != OK, out + err
     assert "do not load after this write" in err, err
     assert set(_asks(repo)) == before and not _committed(repo).exists()
+
+
+def test_a_newer_reviewer_field_in_a_worktree_does_not_refuse_an_unrelated_write(
+    proj, tree, monkeypatch
+):
+    """Reviewer blocks are strict only in the tree the running code came from: a linked
+    worktree's file may be newer than the code, as `Config.load` already allows."""
+    from ddflow.services.review import model as RM
+
+    monkeypatch.setattr(RM, "_is_code_tree", lambda p: Path(p).resolve() == proj.resolve())
+    newer = (
+        '[[reviewer]]\nname = "next"\nmodel = "m"\nbase_url = "http://127.0.0.1:1/v1"\n'
+        'gates = ["critic"]\nknob_of_a_later_release = 1\n'
+    )
+    _committed(tree).write_text(SEED + newer, "utf-8")
+    edit = CW.SetPairs([("lease.ttl_s", CW.Spelled("77"))])
+    res = CW.apply_edit(proj, edit, agent="bot", tree=tree)
+    assert res.error == "", res
+    assert _data(tree)["lease"]["ttl_s"] == 77
+    # The code's own tree stays strict: there an unknown field can only be a typo.
+    _committed(proj).write_text(SEED + newer, "utf-8")
+    assert CW.apply_edit(proj, edit, agent="bot").error

@@ -484,7 +484,8 @@ def load_reviewers(root: Path, *, committed: Path | None = None) -> list[Reviewe
         fallback_key="model",
         # A newer checkout's reviewer knob (hedge, max_concurrency, ...) warns and is
         # skipped by older code, instead of failing every review (B6f757e18cf).
-        lenient=not _is_code_tree(root),
+        # Judged on the checkout the committed blocks come from, as `Config.load` does.
+        lenient=not _is_code_tree(Path(committed or root)),
     )
     review_keys.refuse_shared_key_files(root, paths)
     # The project's own family map, not just the shipped one. `resolved_family` had no
