@@ -1729,7 +1729,7 @@
    "again"
   ],
   3,
-  "{\n  \"refusal\": {\n    \"reason\": \"bug Bx is open; there is nothing to reopen.\",\n    \"outcome\": \"refused\",\n    \"exit\": 3\n  },\n  \"schema\": \"bug_invalid@1\"\n}\n",
+  "{\n  \"refusal\": {\n    \"reason\": \"bug Bx is open; there is nothing to reopen.\",\n    \"outcome\": \"refused\",\n    \"exit\": 3\n  },\n  \"schema\": \"bug_reopen@1\"\n}\n",
   "bug Bx is open; there is nothing to reopen.\n"
  ],
  [
@@ -1754,7 +1754,7 @@
    "regress"
   ],
   0,
-  "{\n  \"schema\": \"bug_invalid@1\",\n  \"id\": \"By\",\n  \"was\": \"invalid\",\n  \"reason_given\": \"regress\",\n  \"fix_task\": \"\",\n  \"fix_task_state\": \"\",\n  \"previous_fix_task\": \"\",\n  \"next\": \"no task was filed to fix it: `ddflow bug file-tasks` files one\"\n}\n",
+  "{\n  \"schema\": \"bug_reopen@1\",\n  \"id\": \"By\",\n  \"was\": \"invalid\",\n  \"reason_given\": \"regress\",\n  \"fix_task\": \"\",\n  \"fix_task_state\": \"\",\n  \"previous_fix_task\": \"\",\n  \"next\": \"no task was filed to fix it: `ddflow bug file-tasks` files one\"\n}\n",
   ""
  ],
  [

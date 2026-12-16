@@ -470,7 +470,7 @@ class _Handlers:
             as_text=bool(wants_text),
             bound=_bounds().get(name),
             args=args,
-            command=_REGISTRY.command_name(name),
+            command=_REGISTRY.command_for_call(name, args),
             structured=self._structured(call.modern)
             and "outputSchema" in _result_declaration(name, spec),
             hint=(
