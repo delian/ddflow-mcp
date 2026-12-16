@@ -141,6 +141,18 @@ def test_a_project_tool_cannot_carry_a_launcher_variable_that_is_not_a_store_int
     assert env["MADEUPTOOL_HOME"] == str(tmp_path / "operator" / ".madeuptool")
 
 
+def test_a_tool_whose_model_nothing_says_starts_the_lane_with_a_could_not_tell_note(
+    tmp_path, tree, monkeypatch
+):
+    """Fourth review (roborev job 7568): the probe works and the tool's model is not declared,
+    so its independence of the lane's author is not known; the launch says so."""
+    req, _, _ = lane(tmp_path, tree, monkeypatch, pipeline=["implement", "madeup_review"])
+    r = LN.launch(req)
+    assert isinstance(r, LN.Launched), r
+    said = [n for n in r.prep.notes if "gate preflight: could not tell" in n]
+    assert said and "madeup_review" in said[0] and "cannot be judged" in said[0]
+
+
 def test_the_tools_probe_runs_in_the_lanes_environment_before_the_lane_starts(
     tmp_path, tree, monkeypatch
 ):

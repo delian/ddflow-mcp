@@ -217,6 +217,15 @@ def _declared_model(c: Any, ctx: Context) -> tuple[str, str]:
     return (value.strip() if isinstance(value, str) else ""), ""
 
 
+def _model_unknown(c: Any) -> str:
+    """Why a working tool's independence of the author cannot be judged: nothing says its model."""
+    if c.model_file and c.model_key:
+        where = f"its {c.model_file} names no `{c.model_key}`"
+    else:
+        where = "it declares no model_file and model_key"
+    return f"{where}, so whether its model is independent of the author cannot be judged"
+
+
 def _probe(c: Any, ctx: Context, probes: Probes) -> tuple[str, str]:
     """(status, why) of the companion's ``lane_probe`` run in the context."""
     line = CR.Declared(shlex.join(c.lane_probe), f"companion {c.id} lane_probe")
@@ -263,14 +272,14 @@ def _companion_route(c: Any, independent: bool, cfg: Config, ctx: Context, probe
         status, why = _probe(c, ctx, probes)
     if status != OK:
         return route(status, why)
+    if not independent:
+        return route(OK)
     model, unread = _declared_model(c, ctx)
-    if unread and independent:
-        return route(UNKNOWN, unread)
-    if model:
-        ind, said = _independence(cfg, ctx, model)
-        if ind != OK and independent:
-            return route(ind, said)
-    return route(OK)
+    if not model:
+        if independence_level(cfg) == "off":
+            return route(OK)
+        return route(UNKNOWN, unread or _model_unknown(c))
+    return route(*_independence(cfg, ctx, model))
 
 
 def _verdict(gate: str, gdef: GateDef, routes: list[Route]) -> GateRoutes:

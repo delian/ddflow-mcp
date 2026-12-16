@@ -144,11 +144,14 @@ TOOL = (
     '[[companion]]\nid = "madeuptool"\nkind = "cli"\ngates = ["madeup_review"]\n'
     'detect = ["madeuptool", "version"]\ncommand = "madeuptool"\n'
     'lane_probe = ["madeuptool", "doctor"]\nhome_env = "MADEUPTOOL_HOME"\nhome_dir = ".madeuptool"\n'
+    'model_file = ".madeuptool.toml"\nmodel_key = "model"\n'
 )
 
 
-def tool_gate(tmp_path, answer=None, extra=""):
+def tool_gate(tmp_path, answer=None, extra="", model="provider/deepseek-chat"):
     repo = project(tmp_path, REVIEW_GATE, companions=TOOL + extra)
+    if model:
+        (repo / ".madeuptool.toml").write_text(f'model = "{model}"\n')
     runner = FakeRunner({"madeuptool": answer} if answer else None)
     env = {"PATH": bin_dir(tmp_path, "madeuptool"), "HOME": "/lane/home"}
     return resolved(repo, ["madeup_review"], env, pr=probes(runner))["madeup_review"], runner
@@ -194,8 +197,7 @@ def test_a_tool_that_is_not_on_the_path_is_unavailable_and_its_probe_is_not_run(
 def test_a_tool_whose_config_names_the_authors_model_does_not_serve_a_different_family_gate(
     tmp_path,
 ):
-    extra = 'model_file = ".madeuptool.toml"\nmodel_key = "model"\n'
-    repo = project(tmp_path, REVIEW_GATE, companions=TOOL + extra)
+    repo = project(tmp_path, REVIEW_GATE, companions=TOOL)
     (repo / ".madeuptool.toml").write_text('model = "provider/deepseek-chat"\n')
     env = {"PATH": bin_dir(tmp_path, "madeuptool")}
     same = resolved(repo, ["madeup_review"], env, author="deepseek-chat")["madeup_review"]
@@ -365,8 +367,7 @@ def test_a_key_file_the_review_itself_would_refuse_is_unavailable_and_one_it_acc
 
 
 def test_a_model_file_that_cannot_be_read_leaves_a_reviewer_gate_unknown(tmp_path):
-    extra = 'model_file = ".madeuptool.toml"\nmodel_key = "model"\n'
-    repo = project(tmp_path, REVIEW_GATE, companions=TOOL + extra)
+    repo = project(tmp_path, REVIEW_GATE, companions=TOOL)
     (repo / ".madeuptool.toml").write_text("model = = broken\n")
     got = resolved(repo, ["madeup_review"], {"PATH": bin_dir(tmp_path, "madeuptool")})
     assert (
@@ -379,7 +380,6 @@ def test_a_shipped_reviewer_gate_that_declares_no_policy_still_asks_independence
     """`standards` declares no `reviewer` and is a reviewer gate all the same: a tool whose
     model is the author's own does not serve it, and one of another family does."""
     tool = TOOL.replace('gates = ["madeup_review"]', 'gates = ["standards"]')
-    tool += 'model_file = ".madeuptool.toml"\nmodel_key = "model"\n'
     repo = project(tmp_path, companions=tool)
     (repo / ".madeuptool.toml").write_text('model = "provider/deepseek-chat"\n')
     env = {"PATH": bin_dir(tmp_path, "madeuptool")}
@@ -401,6 +401,11 @@ def test_a_companion_that_is_not_a_default_and_declares_no_probe_is_still_a_rout
     repo = project(tmp_path, REVIEW_GATE, companions=bare)
     absent = resolved(repo, ["madeup_review"], {"PATH": bin_dir(tmp_path)})["madeup_review"]
     assert absent.status == GR.UNAVAILABLE and "baretool" in absent.line()
+    there = resolved(repo, ["madeup_review"], {"PATH": bin_dir(tmp_path, "baretool")})
+    assert there["madeup_review"].status == GR.UNKNOWN  # it runs; its model is not declared
+    named = bare + 'model_file = ".baretool.toml"\nmodel_key = "model"\n'
+    repo = project(tmp_path, REVIEW_GATE, companions=named)
+    (repo / ".baretool.toml").write_text('model = "provider/deepseek-chat"\n')
     there = resolved(repo, ["madeup_review"], {"PATH": bin_dir(tmp_path, "baretool")})
     assert there["madeup_review"].status == GR.OK
 
@@ -424,3 +429,29 @@ def test_a_command_reviewer_is_checked_with_the_variables_its_review_runs_with(t
     got = resolved(repo, ["madeup_review"], lane_env)["madeup_review"]
     assert got.status == GR.OK, got.line()
     assert "k" not in got.line().split()
+
+
+def test_a_working_tool_whose_model_nothing_says_is_could_not_tell_on_a_reviewer_gate(tmp_path):
+    """Fourth review (roborev job 7568): no model file, or one without the key, read as a
+    working independent reviewer; the same tool naming the author's model was refused."""
+    absent, _ = tool_gate(tmp_path, model="")
+    assert absent.status == GR.UNKNOWN and "cannot be judged" in absent.line()
+    (tmp_path / "repo" / ".madeuptool.toml").write_text('other = "x"\n')
+    keyless = resolved(
+        tmp_path / "repo", ["madeup_review"], {"PATH": bin_dir(tmp_path, "madeuptool")}
+    )["madeup_review"]
+    assert keyless.status == GR.UNKNOWN and "names no `model`" in keyless.line()
+
+
+def test_a_tool_that_serves_a_gate_no_reviewer_policy_covers_needs_no_model(tmp_path):
+    tools = TOOL.replace("madeup_review", "madeup_think")
+    repo = project(
+        tmp_path,
+        '[gate.madeup_think]\nprompt = "think"\n[agent]\nreviewer_independence = "off"\n'
+        + REVIEW_GATE,
+        companions=tools + TOOL.replace('"madeuptool"', '"othertool"'),
+    )
+    env = {"PATH": bin_dir(tmp_path, "madeuptool", "othertool")}
+    got = resolved(repo, ["madeup_think", "madeup_review"], env)
+    assert got["madeup_think"].status == GR.OK
+    assert got["madeup_review"].status == GR.OK  # independence is off: no model is asked
