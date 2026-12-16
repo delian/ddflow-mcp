@@ -129,7 +129,7 @@ def test_no_surface_takes_the_stamp_as_a_parameter(repo):
     _adopted(repo)
     for verb in (("task", "add"), ("phase", "add"), ("update",)):
         _, out, _ = run_cli(repo, *verb, "--help")
-        assert "written" not in out.replace("-", "_"), verb
+        assert out and "--written" not in out and "written_at" not in out, verb
 
 
 def test_a_git_failure_records_nothing_and_the_add_still_succeeds(tmp_path):
@@ -237,9 +237,9 @@ def test_freshness_measures_from_the_recorded_commit(repo):
 
 
 def test_a_rewritten_history_still_measures_from_the_recorded_commit(repo):
-    """The time lookup asks git for the newest commit before the filing. After a rewrite that
-    is a different commit, or none: here the rewritten tip is dated after the filing, so the
-    lookup finds nothing at all and no drift would be claimed."""
+    """The time lookup asks git for the newest commit of the base before the filing. After a
+    rewrite that is some other commit: here the rewritten tip is dated after the filing, so the
+    lookup lands on an older commit and the start of the measure has moved without a word."""
     tip = _filed(repo)
     _git(repo, "commit", "-q", "--amend", "--no-edit", "--allow-empty", date=LATER)
     assert _git(repo, "rev-parse", "HEAD") != tip
@@ -247,11 +247,12 @@ def test_a_rewritten_history_still_measures_from_the_recorded_commit(repo):
     f = _measure(repo)
     assert (f.how, f.since) == ("recorded", tip)
     assert "mine/b.py" in f.files and f.drifted
-    # the same log read as an older ddflow wrote it, without the stamp: the lookup gives nothing
+    # the same log as an older ddflow wrote it, without the stamp: the lookup by time moved
     blind = [dataclasses.replace(e, data={k: v for k, v in e.data.items() if k != "written_at"})
              for e in _events(repo)]  # fmt: skip
-    old = FR.measure(repo, fold(blind), blind, "T")
-    assert old is not None and (old.how, old.since, old.drifted) == ("filed", "", False)
+    old = FR.measure(repo, fold(blind, strict=False), blind, "T")
+    assert old is not None and old.how == "filed"
+    assert old.since and old.since != tip
 
 
 def test_an_item_filed_without_a_stamp_is_measured_as_before(repo):

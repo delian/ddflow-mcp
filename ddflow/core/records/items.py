@@ -7,6 +7,8 @@ one, and the `Item` dataclass itself."""
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
 from typing import Any
 
@@ -143,6 +145,23 @@ class PullRequest:
 #: the gate pipeline `[gates].kind_pipelines` gives them; a subset of the registry in
 #: `config_sections._kinds`. `task add --kind` writes one into `task.added`'s payload.
 WORK_KINDS = ("task", "doc", "research", "job")
+
+
+#: The payload key of the commit an item's description was written against.
+WRITTEN_AT = "written_at"
+_SHA = re.compile(r"[0-9a-f]{7,64}")
+
+
+def written_at_of(data: Any) -> dict[str, str]:
+    """The ``{"base", "sha"}`` stamp in an item event's payload, or ``{}``: absent, or not a
+    stamp. The fold is fed arbitrary JSON, so anything but a branch name and a hex sha is none."""
+    got = data.get(WRITTEN_AT) if isinstance(data, Mapping) else None
+    if not isinstance(got, Mapping):
+        return {}
+    base, sha = got.get("base"), got.get("sha")
+    if not (isinstance(base, str) and base and isinstance(sha, str) and _SHA.fullmatch(sha)):
+        return {}
+    return {"base": base, "sha": sha}
 
 
 def work_kind(data: dict) -> str:
@@ -290,6 +309,11 @@ class Item:
     #: regexing a sentence is the metadata-key-vs-field class: the day someone rewords
     #: the sentence, the count silently becomes zero and the verification passes.
     source: str = ""
+    #: What the description was written against: ``{"base", "sha"}``, the base branch and its
+    #: tip when the item was added or its body or globs were last edited (INT-written-at).
+    #: Empty when that write recorded none (an older ddflow, or git could not say): freshness
+    #: then looks the commit up by time, as before.
+    written_at: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
     #: How a DONE item was shown to be done, when nobody ran its gates: "ticked in
     #: docs/todo.md:41". ddflow does not invent completion, so when it records some it
     #: records who said so.

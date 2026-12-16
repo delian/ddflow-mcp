@@ -26,8 +26,9 @@ from ...services import identity as ID
 from ...services import items as IT
 from ...services import leases as L
 from ...services import waiting as WG
-from ...services.asked import Asked
+from ...services.asked import Asked, ask
 from ...services.choices import overlay
+from ...services.intent import written_at as WA
 from ...services.leases import expired_overlap as EO
 from ...services.leases.common import pinned_fold
 from ...services.logview import (
@@ -138,6 +139,7 @@ def _ask_git(repo: Path, log, cfg, st, item: str, edit: ItemEdit) -> Asked:
     ``st``; `screened_transaction` asks again when the item or a binding moved meanwhile."""
     asked: Asked = {}
     landing = edit.landed is not None or edit.landed_paths is not None
+    _ask_written_at(repo, st, item, edit, asked)
     if not landing and edit.worktree is None:
         return asked
     cfg = copy.deepcopy(cfg)  # `overlay` fills it in; the decision under the lock does its own
@@ -160,6 +162,27 @@ def _ask_git(repo: Path, log, cfg, st, item: str, edit: ItemEdit) -> Asked:
     if edit.worktree is not None:
         _ask_rebind(repo, log, cfg, st, it, edit.worktree, asked)
     return asked
+
+
+def _describes(edit: ItemEdit) -> bool:
+    """Could ``edit`` rewrite the item's description (its body or globs)?"""
+    asked = (edit.body, edit.append_body, edit.globs, edit.add_globs, edit.remove_globs)
+    return any(v is not None and v != "" for v in asked)
+
+
+def _ask_written_at(repo: Path, st, item: str, edit: ItemEdit, asked: Asked) -> None:
+    """The commit a description edit is written against (INT-written-at): the tip of the item's
+    base, asked of git here, before the events lock. Keyed by the base it was asked for."""
+    it = st.items.get(item)
+    if it is None or it.removed or not _describes(edit):
+        return
+    ask(asked, (WA.WRITTEN_AT, it.base), lambda: WA.stamp(repo, it.base))
+
+
+def _written_at(it, asked: Asked) -> dict[str, str]:
+    """The stamp `_ask_written_at` took for the base ``it`` has now, or none: a base that moved
+    between the question and the lock is not asked again under it, so nothing is claimed."""
+    return asked.get((WA.WRITTEN_AT, it.base)) or {}
 
 
 def _update_item(repo: Path, log, cfg, who, item: str, edit: ItemEdit) -> O.Outcome:
@@ -209,7 +232,9 @@ def _update_item(repo: Path, log, cfg, who, item: str, edit: ItemEdit) -> O.Outc
             return _update_and_rebind(
                 repo, log, cfg, item, fields, edit.worktree, edit.queue, asked
             )
-        return _record_update(log, cfg, it, fields, queue=edit.queue, state=st)
+        return _record_update(
+            log, cfg, it, fields, queue=edit.queue, state=st, written=_written_at(it, asked)
+        )
 
 
 def _early_refusal(cfg, st, it, edit: ItemEdit) -> O.Outcome | None:
@@ -351,7 +376,7 @@ def _update_and_rebind(
         if isinstance(target, O.Outcome):
             return target
         if fields:
-            out = _record_update(log, cfg, it, fields, queue=queue)
+            out = _record_update(log, cfg, it, fields, queue=queue, written=_written_at(it, asked))
             if out.exit != O.OK:
                 return out
         else:
@@ -392,7 +417,14 @@ def _edit_fields(edit: ItemEdit) -> dict[str, Any]:
 
 
 def _record_update(
-    log, cfg, it, fields: dict[str, Any], *, queue: bool = False, state=None
+    log,
+    cfg,
+    it,
+    fields: dict[str, Any],
+    *,
+    queue: bool = False,
+    state=None,
+    written: dict[str, str] | None = None,
 ) -> O.Outcome:
     """Append the edit, and retarget the item's live lease when its globs or resources
     change.
@@ -402,6 +434,9 @@ def _record_update(
     too. Decided and appended under one lock, and a refusal (the new globs overlap another
     agent's live lease, or the new resources exceed what is free) records NOTHING: not the
     edit, not the lease event.
+
+    ``written`` is the commit the edit was written against (`services.intent.written_at`): the
+    event of a body or globs edit carries it; the answer names the caller's fields only.
     """
     globs = fields.get("globs")
     resources = fields.get("resources")
@@ -434,7 +469,7 @@ def _record_update(
             # ones are registered as waiting so the holder is woken when they free up.
             fields["globs"] = accepted
             _waiting(log, cfg, it, lease, withheld, queue)
-        log.append(f"{it.family}.updated", it.id, fields)
+        log.append(f"{it.family}.updated", it.id, WA.stamped(fields, written or {}))
         if lease is not None:
             L.retarget(log, it.id, lease, accepted, resources)
             _withdraw_stale_wait(log, it, lease, globs, withheld, view)

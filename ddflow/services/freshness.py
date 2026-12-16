@@ -6,6 +6,11 @@ touching its files, decisions that govern them added or superseded, files rename
 items its text names that finished since. It uses the one drift calculation (`services.drift`), never
 its own git. `text_of` says it in one paragraph and names the three ways to settle a drifted task.
 
+The filing and a description edit carry the commit they were written against (`written_at`,
+`services.intent.written_at`): when the newest review is one of them and it recorded that commit,
+the measure starts there (``how`` "recorded"). Only a write that recorded none (an older ddflow, or
+git could not say) is looked up by its time, which a history rewrite or a clock skew moves.
+
 "Reviewed" is the NEWEST of: the filing, an edit of the body or globs (the description was rewritten
 against the code of that day) and a new `fresh:<sha>` tag (an explicit stamp: the base sha the reader
 looked at). A stamp that is a tag needs no new
@@ -36,8 +41,9 @@ class Freshness:
     base: str
     #: The base sha the task is measured from ("" = unknown: nothing is claimed about drift).
     since: str
-    #: Where that stamp came from: "filed", "edit", "tag" (a review event) or "stamp" (a tag whose
-    #: event is not in the log: an imported item).
+    #: Where that stamp came from: "recorded" (the commit the filing or the last description edit
+    #: recorded), "filed" or "edit" (that write recorded none: looked up by its time), "tag" (a
+    #: review event) or "stamp" (a tag whose event is not in the log: an imported item).
     how: str
     #: The base's tip now: what a CONFIRMED refresh stamps.
     tip: str = ""
@@ -48,6 +54,8 @@ class Freshness:
     moved: tuple[tuple[str, str], ...] = ()  # (old path, new path or "deleted")
     finished: tuple[str, ...] = ()
     detail: str = ""
+    #: For ``how`` "recorded": which write recorded the commit, "filed" or "edit".
+    event: str = ""
 
     @property
     def drifted(self) -> bool:
@@ -125,6 +133,11 @@ def measure(
     base = it.base or W.default_branch(repo)
     tip = D.stamp(repo, base)
     at, how, since = reviewed_at(it.created_at, list(events), item)
+    event = ""
+    recorded = (getattr(it, "written_at", None) or {}).get("sha", "")
+    if how in ("filed", "edit") and recorded and not (how == "filed" and stamp_of(it.tags)):
+        # the write that is the last review recorded its commit: no lookup by time
+        since, event, how = recorded, how, "recorded"
     if how == "filed" and stamp_of(it.tags):
         # a stamp no review event carries (an item filed or imported WITH the tag) is the review
         since, how, at = stamp_of(it.tags), "stamp", ""
@@ -133,14 +146,18 @@ def measure(
     if since and not at:
         at = D.sha_time(repo, since)  # decisions and finished items are judged from the stamp's day
     if not since or not tip:
-        return Freshness(item, base, "", how, tip, detail="the stamp or the base does not resolve")
+        return Freshness(
+            item, base, "", how, tip, detail="the stamp or the base does not resolve", event=event
+        )
     globs = [str(g) for g in it.globs]
     allc: Sequence[D.Commit] = ()
     touching: Sequence[D.Commit] = ()
     if globs:
         got = D.commits_touching(repo, since, base, globs)
         if got is None:
-            return Freshness(item, base, since, how, tip, detail="git could not list the commits")
+            return Freshness(
+                item, base, since, how, tip, detail="git could not list the commits", event=event
+            )
         allc, touching = got
     decisions = (
         tuple(f"{c.id} ({c.how})" for c in D.decisions_changed(state, globs, at)) if at else ()
@@ -149,6 +166,7 @@ def measure(
         item, base, since, how, tip, len(allc), len(touching), _files(touching, globs),
         decisions, _moved(repo, globs, since, base),
         named_finished(it.body, state, item, at) if at else (),
+        event=event,
     )  # fmt: skip
 
 
@@ -182,7 +200,8 @@ def text_of(f: Freshness, *, warn: int, block: int) -> tuple[str, str]:
         parts.append("moved or deleted: " + _named([f"{a} -> {b}" for a, b in f.moved]))
     if f.finished:
         parts.append(f"finished since it was written: {_named(f.finished)}")
-    since = {"filed": "filed", "stamp": "stamped"}.get(f.how, "last reviewed")
+    wrote = f.event if f.how == "recorded" else f.how
+    since = {"filed": "filed", "stamp": "stamped"}.get(wrote, "last reviewed")
     head = f"{f.item} has DRIFTED since it was {since}: "
     fix = (
         "settle it before relying on it: REVISED (edit its body), OBSOLETE (abandon it), or "

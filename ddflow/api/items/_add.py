@@ -22,6 +22,7 @@ from ...services import items as IT
 from ...services import leases as L
 from ...services import phase_close as PC
 from ...services import phase_complete as PCC
+from ...services.intent import written_at as WA
 from ...services.logview import screened_transaction
 from ._edit import _bad_line
 
@@ -32,6 +33,7 @@ _RECORD_FAMILIES = frozenset(
 #: `<family>.updated` fields that change none of a record's words.
 _SCHEDULING_FIELDS = frozenset(
     {"priority", "globs", "needs", "needs_apply", "tags", "resources", "line", "inherit"}
+    | {WA.WRITTEN_AT}  # recorded beside a globs edit: the commit, none of the record's words
 )
 
 
@@ -192,6 +194,7 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
     if bad:
         return O.failed("phase.added", bad, id=item)
     record = DD.Record(kind="phase", event_kind="phase.added", rid=item, title=title, body=body)
+    written = WA.stamp(repo)  # git, asked before the events lock
     with _screened(
         log, record, answer, lambda: DD.check_add(repo, log, cfg, L._fold(log), record, answer)
     ) as chk:
@@ -218,6 +221,7 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
                 "priority": priority,
                 "line": line,
                 "needs_apply": needs_apply,
+                **({WA.WRITTEN_AT: written} if written else {}),
                 **chk.fields,
             },
         )
@@ -273,6 +277,7 @@ def _add_ports(
             line=ln,
             tags=[*csv_list(tags), "port"],
             extra={
+                **base.extra,
                 "port_of": item,
                 "port_from": source,
                 "port_strategy": plan.strategy,
@@ -405,6 +410,9 @@ def task_add(
     wanted, bad = _wanted_lines(st, cfg, draft.line, draft.lines, draft.port_of)
     if bad:
         return O.failed("task.added", bad, id=item)
+    written = WA.stamp(repo)  # git, asked before the events lock
+    if written:  # the task and the ports generated from it are written against the same tip
+        base = replace(base, extra={**base.extra, WA.WRITTEN_AT: written})
     record = DD.Record(
         kind="task",
         event_kind="task.added",

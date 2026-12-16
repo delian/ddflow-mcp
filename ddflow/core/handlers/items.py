@@ -10,6 +10,7 @@ from typing import Any
 from ..complexity import valid_lines
 from ..events import Event, changelog_of
 from ..records import ABANDONED, BLOCKED, DONE, OPEN, RUNNING, WORK_KINDS, Item, State
+from ..records.items import WRITTEN_AT, written_at_of
 from ._common import _item
 
 
@@ -71,10 +72,10 @@ def _h_added(st: State, ev: Event, kind: str) -> None:
     prior = st.definitions.get(ev.subject)
     it = _item(st, ev, kind)
     mine = _definition(ev)
-    if prior is not None and not it.removed and prior["data"] != mine["data"]:
+    if prior is not None and not it.removed and _defined(prior) != _defined(mine):
         if not it.contested:
             it.contested = [prior]
-        if all(d["data"] != mine["data"] for d in it.contested):
+        if all(_defined(d) != _defined(mine) for d in it.contested):
             it.contested.append(mine)
     elif it.removed:
         it.contested = []
@@ -82,8 +83,17 @@ def _h_added(st: State, ev: Event, kind: str) -> None:
     _apply_definition(st, it, ev.data, kind)
 
 
+def _defined(definition: dict[str, Any]) -> dict[str, Any]:
+    """What a definition SAYS, for telling two apart: its payload without the commit it was
+    written against. The same item filed on two tips (two clones) is one definition."""
+    return {k: v for k, v in definition["data"].items() if k != WRITTEN_AT}
+
+
 def _apply_definition(st: State, it: Item, d: dict[str, Any], kind: str) -> None:
     it.kind = kind
+    # The stamp of THIS write, or none: an add that recorded no commit (an older ddflow) must
+    # not leave the item measured from the commit of a definition it replaced.
+    it.written_at = written_at_of(d)
     it.title = d.get("title", it.title)
     it.parent = _safe_parent(st, it.id, d.get("parent", it.parent))
     it.needs = list(d.get("needs", it.needs))
@@ -157,6 +167,11 @@ def _h_updated(st: State, ev: Event, kind: str) -> None:
         it.inherit = bool(d["inherit"])
     if "globs" in d:
         it.globs_declared = True
+    if "body" in d or "globs" in d or "intent" in d or WRITTEN_AT in d:
+        # A description edit carries the commit it was written against; one that carries none
+        # (an older ddflow, a route that does not stamp) ends the earlier stamp: that commit is
+        # no longer what the description was written against (INT-written-at).
+        it.written_at = written_at_of(d)
     if d.get("kind") in WORK_KINDS and it.kind != "phase":
         it.kind = d["kind"]
     if "priority" in d:
