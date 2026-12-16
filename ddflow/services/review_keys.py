@@ -23,6 +23,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import quote
 
@@ -64,7 +65,11 @@ class KeyResult:
         raise TypeError("a KeyResult holds a secret and is not serialised")
 
 
-def _expand(path: str) -> Path:
+def _expand(path: str, home: str | None = None) -> Path:
+    """``path`` with a leading ``~`` expanded: against ``home`` when given (the HOME of another
+    environment, a lane's), else this process's."""
+    if home and (path == "~" or path.startswith("~/")):
+        return Path(home + path[1:])
     return Path(os.path.expanduser(path))
 
 
@@ -82,9 +87,10 @@ def _refusal(path: Path, st: os.stat_result) -> str:
     return ""
 
 
-def read_key_file(path: str) -> KeyResult:
-    """The key in ``path``, or the reason it cannot be used. Never raises."""
-    p = _expand(path)
+def read_key_file(path: str, home: str | None = None) -> KeyResult:
+    """The key in ``path`` (``~`` against ``home`` when given), or the reason it cannot be used.
+    Never raises."""
+    p = _expand(path, home)
     try:
         fd = os.open(p, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
     except FileNotFoundError:
@@ -117,17 +123,28 @@ def read_key_file(path: str) -> KeyResult:
     return KeyResult(value=text, source="file")
 
 
-def resolve_key(env_name: str, key_file: str = "", default_env: str = "") -> KeyResult:
+def resolve_key(
+    env_name: str,
+    key_file: str = "",
+    default_env: str = "",
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> KeyResult:
     """The environment variable ``env_name`` first, then ``key_file``. ``reason`` names what
     to set when neither gives a key (names and paths only), and is ``""`` when ``env_name``
-    and ``key_file`` are both unset (a keyless endpoint) unless ``default_env`` is given."""
+    and ``key_file`` are both unset (a keyless endpoint) unless ``default_env`` is given.
+
+    ``environ`` asks the same question of ANOTHER environment (a lane's, before it starts):
+    the variable is read from it and ``~`` is its ``HOME``, by the same rules."""
     name = env_name
-    if name and (val := os.environ.get(name, "")):
+    home = None if environ is None else environ.get("HOME")
+    val = os.environ.get(name, "") if environ is None else environ.get(name, "")
+    if name and val:
         if not val.isprintable() or any(c.isspace() for c in val):
             return KeyResult(reason=f"${name} holds a control or whitespace character; not a key")
         return KeyResult(value=val, source="env")
     if key_file:
-        got = read_key_file(key_file)
+        got = read_key_file(key_file, home)
         if got:
             return got
         return KeyResult(
