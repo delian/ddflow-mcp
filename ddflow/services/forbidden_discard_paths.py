@@ -22,8 +22,10 @@ from ..adapters import git
 #: The log's place in a checkout, as path components.
 _LOG = (".ddflow", "events")
 #: Characters of a word the shell or git expands into paths this reader does not see: a
-#: variable or substitution, a brace list, a glob.
-_OPAQUE = frozenset("$`{}*?[")
+#: variable or substitution, a brace list, a glob, an extended glob's parentheses.
+_OPAQUE = frozenset("$`{}*?[()")
+#: What a word ends with when the splitter cut an extended glob (`@(a|b)`, `!(a)`, `+(a)`).
+_EXTGLOB_LEADERS = ("@", "!", "+")
 #: The pathspec magic that only anchors the path at the top of the checkout.
 _TOP = ":(top)"
 #: git's global options that move it to another repository or work tree than `-C` names.
@@ -39,7 +41,10 @@ GIT_VALUED = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "
 
 def opaque(word: str) -> bool:
     """Whether `word` is not a plain path: it expands (variable, brace, glob, `~`) or is empty."""
-    return not word.strip() or word.startswith("~") or bool(_OPAQUE.intersection(word))
+    if not word.strip() or word.startswith("~") or _OPAQUE.intersection(word):
+        return True
+    # an extended glob (`.ddflow/@(events|x)`) reaches here cut at its parenthesis
+    return word.endswith(_EXTGLOB_LEADERS)
 
 
 def _unreadable(place: str, start: str) -> bool:

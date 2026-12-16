@@ -188,6 +188,9 @@ REFUSED = [
     "git switch --di main",
     "git switch --discard main",
     "git checkout -fb feature",
+    "git checkout -- '.ddflow/@(events|other)/shard.jsonl'",
+    "git checkout -- .ddflow/@(events|other)/shard.jsonl",
+    "git restore .ddflow/+(events)/shard.jsonl",
     "git checkout $REV README.md",
     "git checkout $F .",
     "git checkout ./$F",
@@ -260,6 +263,10 @@ def test_a_discard_aimed_at_the_primary_from_a_worktree_is_refused(repo):
         f"cd {repo} && git checkout -- .",
         f"cd {repo} && git restore .ddflow/events",
     ):
+        r = _check(cmd, wt)
+        assert r is not None and r.data_aware, cmd
+    # where git runs is not on the line: it may be this repository's primary
+    for cmd in ('git -C "$D" checkout -- .', 'cd "$D" && git checkout -- .', "git -C $D restore x"):
         r = _check(cmd, wt)
         assert r is not None and r.data_aware, cmd
     # the same line naming a path outside the log, or the worktree's own tree, passes

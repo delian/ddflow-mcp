@@ -341,6 +341,13 @@ def _uncommitted_events(cwd: str | Path) -> bool:
     return any(e.path.endswith(".jsonl") for e in entries)
 
 
+def _primary_of(cwd: str) -> list[str]:
+    """The primary checkout of the repository `cwd` is a checkout of, when git names one."""
+    r = git.run(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    top = str(Path(r.out.strip()).parent) if r.ok and r.out.strip() else ""
+    return [top] if top and is_primary(top) else []
+
+
 def _discard_refusal(
     words: list[str], cwd: str | Path, places: tuple[str, ...] = (), anywhere: bool = False
 ) -> Refusal | None:
@@ -353,7 +360,8 @@ def _discard_refusal(
     is read from every place the shell may stand in (`places`; `anywhere` when those are too
     many to follow) through the command's `-C` chain, and the discard clears the guard when
     none of them can reach a `.ddflow/events`. The checkouts judged are the cwd's and those the
-    line names (`cd /primary && ...`, `git -C /primary ...` from a worktree). `git clean` is not
+    line names (`cd /primary && ...`, `git -C /primary ...` from a worktree), or the cwd's
+    primary when the line does not say where git runs (`git -C "$D"`). `git clean` is not
     resolved: a `-C` elsewhere keeps refusing, judged as the cwd's checkout."""
     found = _git_discard(words)
     if found is None:
@@ -366,7 +374,9 @@ def _discard_refusal(
         lead = words[: len(words) - len(head)]
         if not anywhere and not reach_events(specs, lead, head, places, here):
             return None
-        targets += [d for d in run_dirs(lead, head, places or (here,)) or () if Path(d).is_dir()]
+        dirs = None if anywhere else run_dirs(lead, head, places or (here,))
+        # where git runs is not on the line (`git -C "$D"`): it may be the primary of this cwd
+        targets += _primary_of(here) if dirs is None else [d for d in dirs if Path(d).is_dir()]
     # `git clean`: paths that all stay outside ``.ddflow`` cannot lose an event line
     # (B3e73cca818); a ``git -C`` elsewhere is not resolved for it and keeps refusing.
     elif not _discard_reaches_events(specs) and not _elsewhere([words]):
