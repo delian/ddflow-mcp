@@ -30,6 +30,7 @@ block = "throw"
 session_id = "sessionID"
 inject = ["session_start", "prompt"]
 lane_denied_tools = ["question"]
+question_tools = ["question"]
 
 [hooks.events]
 session_start = "session.created"

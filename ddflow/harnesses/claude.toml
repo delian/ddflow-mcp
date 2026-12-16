@@ -31,6 +31,7 @@ block = "exit2"
 session_id = "session_id"
 inject = ["session_start", "prompt"]
 lane_denied_tools = ["AskUserQuestion"]
+question_tools = ["AskUserQuestion"]
 
 [hooks.events]
 session_start = "SessionStart"
