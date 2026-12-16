@@ -26,6 +26,7 @@ from ...services.items import TaskDraft, add_task
 from ...services.logview import transaction_state
 from .._base import _load
 from .._dedupe import Answer
+from ..knowledge.bugs import bug_found
 
 FINDING_TAG = "review-finding"
 UNTRIAGED_TAG = "review-untriaged"
@@ -68,9 +69,7 @@ def _link(log: EventLog, subject: str, target: str, agent: str) -> None:
         )  # fmt: skip
 
 
-def _file_bug(repo: Path, item: str, gate: str, f: RD.Finding, gskip: str, agent: str) -> str:
-    from ..knowledge.bugs import bug_found  # lazy: the knowledge family is large
-
+def _file_bug(repo: Path, item: str, gate: str, f: RD.ReviewFinding, gskip: str, agent: str) -> str:
     where = f" at {f.location}" if f.location else ""
     out = bug_found(
         repo,
@@ -91,7 +90,7 @@ def _file_bug(repo: Path, item: str, gate: str, f: RD.Finding, gskip: str, agent
 
 
 def _file_untriaged(
-    log: EventLog, cfg, item: str, gate: str, rows: list[RD.Finding], gskip: str, key: str
+    log: EventLog, cfg, item: str, gate: str, rows: list[RD.ReviewFinding], gskip: str, key: str
 ) -> str:
     tag = _tag(UNTRIAGED_TAG, key)
     tid = f"untriaged-{item}-{gate}-{key[:8]}"
@@ -134,7 +133,7 @@ def file_after_policy_skip(repo: Path, cfg, item: str, gate: str, *, agent: str 
     it = st.items.get(item)
     if it is None:
         return ""
-    rows = RD.findings(st, cfg, it, gate)
+    rows = RD.classify_findings(st, cfg, it, gate)
     if not rows:
         return ""
     gskip = SF.open_followup(st, item, gate)

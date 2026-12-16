@@ -29,6 +29,7 @@ from ...config import Config
 from ...core import blobref as B
 from .. import logblobs as LB
 from . import failed_review as FR
+from .outcomes import _review_evidence, is_triageable, triage_counts
 from .rounds import rounds_used
 
 UNTRIAGED, REFUTED, FIXED, FILED, OPEN = "untriaged", "refuted", "fixed", "filed", "open"
@@ -39,7 +40,7 @@ Ancestor = Callable[[Any, str, str], "bool | None"]
 
 
 @dataclass(frozen=True)
-class Finding:
+class ReviewFinding:
     digest: str
     title: str
     severity: str
@@ -71,8 +72,6 @@ def fixed_by_commit(it, probe: str, cfg: Config, ancestor: Ancestor | None = Non
 
 def _latest_findings(it, gate: str) -> list[dict] | None:
     """The numbered findings of ``gate``'s latest review, or None when they cannot be read."""
-    from .outcomes import _review_evidence, is_triageable  # lazy: outcomes imports us back
-
     found = _review_evidence(it, gate).get("chunk_findings")
     if isinstance(found, B.Unavailable):
         return None
@@ -99,13 +98,11 @@ def _text(f: Mapping, tri: Mapping, key: str) -> str:
     return str(f.get(key) or tri.get(key) or "")
 
 
-def findings(
+def classify_findings(
     st, cfg: Config, it, gate: str, *, ancestor: Ancestor | None = None
-) -> list[Finding] | None:
+) -> list[ReviewFinding] | None:
     """Every finding of ``gate`` that bears on a skip, classified; None when the recorded
     findings cannot be read back (nothing may then be assumed settled)."""
-    from .outcomes import is_triageable  # lazy: outcomes imports us back
-
     latest = _latest_findings(it, gate)
     if latest is None:
         return None
@@ -122,7 +119,7 @@ def findings(
         seen.setdefault(f["digest"], f)
     now = {f["digest"] for f in latest}
     known = FR._filing_ids(st)
-    out: list[Finding] = []
+    out: list[ReviewFinding] = []
     for digest, f in seen.items():
         tri = mine.get(digest, {})
         verdict = tri.get("verdict", "")
@@ -130,7 +127,7 @@ def findings(
         if not state:
             continue  # an earlier round's finding the latest round re-reviewed away
         out.append(
-            Finding(
+            ReviewFinding(
                 digest=digest,
                 title=_text(f, tri, "title") or _text(f, tri, "location") or "a finding",
                 severity=_text(f, tri, "severity").strip().lower(),
@@ -163,11 +160,9 @@ def exhausted_rounds_problem(
     cap, used = cfg.review.max_rounds, rounds_used(it, gate)
     if cap <= 0 or used != cap:
         return f"{used} review rounds used, the cap [review].max_rounds is {cap}"
-    from .outcomes import triage_counts  # lazy: outcomes imports us back
-
     if triage_counts(it, gate) is None:
         return f"{gate} failed with no numbered findings on record"
-    rows = findings(st, cfg, it, gate, ancestor=ancestor)
+    rows = classify_findings(st, cfg, it, gate, ancestor=ancestor)
     if rows is None:
         return "the recorded findings cannot be read back"
     if left := [f for f in rows if f.state == UNTRIAGED]:

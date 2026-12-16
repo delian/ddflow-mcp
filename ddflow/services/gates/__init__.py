@@ -174,6 +174,12 @@ from .regression_testfix import (  # noqa: F401
     Tools,
     verify_test_only_fix,
 )
+from .review_debt import (  # noqa: F401
+    ReviewFinding,
+    classify_findings,
+    exhausted_rounds_problem,
+    fixed_by_commit,
+)
 from .reviewed_paths import (  # noqa: F401
     REVIEWED_PATHS_FIELD,
     ignorable,
@@ -238,6 +244,7 @@ from .running import (  # noqa: F401
 )
 from .skip_followup import (  # noqa: F401
     file_for_skip,
+    open_followup,
     owed_for,
     record_side_effect,
     settle,
