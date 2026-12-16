@@ -569,3 +569,56 @@ def test_the_same_definition_filed_again_at_the_same_instant_does_not_move_the_s
     f = FR.measure(repo, st, events, "T")
     assert f is not None
     assert (f.how, f.since, f.touching, f.files) == ("recorded", first, 1, ("mine/b.py",))
+
+
+# --- review findings (roborev job 7616) -----------------------------------------------------
+
+
+def test_among_rewrites_that_tie_but_for_their_id_freshness_reads_the_one_the_fold_keeps(repo):
+    """Two clones under one identity: the same instant, lamport and agent, another event id.
+    The fold applies them in `Event.sort_key` order (the id last); freshness reads the stamp of
+    the rewrite the fold applied last, in whatever order the events are handed over."""
+    _filed(repo)
+    one = _land(repo, "mine/b.py")
+    two = _land(repo, "mine/c.py")
+    events = _events(repo)
+    n = max(e.lamport for e in events) + 1
+    twins = [
+        Event("task.updated", "T", {"body": text, "written_at": {"base": "main", "sha": sha}},
+              "clone", n, "2098-01-01T00:00:00Z")
+        for text, sha in (("first wording", one), ("second wording", two))
+    ]  # fmt: skip
+    assert twins[0].sort_key()[:2] == twins[1].sort_key()[:2]
+    for order in (twins, twins[::-1]):
+        log = [*events, *order]
+        st = fold(sorted(log, key=Event.sort_key), strict=False)
+        kept = st.items["T"].written_at["sha"]
+        assert kept == max(twins, key=Event.sort_key).data["written_at"]["sha"]
+        f = FR.measure(repo, st, log, "T")
+        assert f is not None and (f.how, f.since, f.event) == ("recorded", kept, "edit")
+
+
+def test_an_add_answered_onto_an_item_asks_the_tip_of_that_items_own_base(repo):
+    """The item an answer extends may be bound to another base: its globs are widened against
+    that branch, so that branch's tip is the stamp. Asked before the lock for the item the
+    answer names; under the lock it is used only while the item still has that base."""
+    from ddflow.api import _dedupe as DD
+    from ddflow.api.items import _add as ADD
+
+    _filed(repo)
+    _git(repo, "checkout", "-q", "-b", "develop")
+    dev = _land(repo, "mine/dev.py")
+    _git(repo, "checkout", "-q", "main")
+    default = WA.stamp(repo)
+    st = state(repo)
+    st.items["T"].base = "develop"  # as a claim on a release line binds it
+    stamps = ADD._stamps_onto(repo, st, DD.Answer("merge_into", "T"), default)
+    assert stamps == {"": default, "develop": {"base": "develop", "sha": dev}}
+    assert ADD._stamp_onto(stamps, st, "T") == {"base": "develop", "sha": dev}
+    assert ADD._stamp_onto(stamps, st, "P") == default
+    st.items["T"].base = "release"  # moved since git was asked: nothing is claimed
+    assert ADD._stamp_onto(stamps, st, "T") == {}
+    # no answer, or one that names no item: only the default branch is asked
+    assert ADD._stamps_onto(repo, st, None, default) == {"": default}
+    assert ADD._stamps_onto(repo, st, DD.Answer("new"), default) == {"": default}
+    assert ADD._stamp_onto({}, st, "nobody") == {}
