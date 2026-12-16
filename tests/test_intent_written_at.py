@@ -432,3 +432,27 @@ def test_the_stamp_is_read_from_the_event_that_is_the_review(repo):
     # the events of the review are not in what was passed: nothing recorded is claimed
     f = FR.measure(repo, st, [], "T")
     assert f is not None and f.how == "filed"
+
+
+# --- review finding (roborev job 7604) ------------------------------------------------------
+
+
+def test_the_ports_generated_for_other_release_lines_carry_the_stamp_of_the_filing(repo):
+    """One description, filed once: the port tasks `task add --lines` generates record the
+    commit it was written against, the same one as the task they port. Freshness then uses it
+    only for an item bound to that base (the rule above); a port bound to its own line's
+    branch keeps the lookup by time on that branch."""
+    tip = _adopted(repo)
+    _git(repo, "branch", "maint/1.x")
+    with (repo / ".ddflow" / "config.toml").open("a") as fh:
+        fh.write('\n[flow]\ncurrent_line = "2"\n[flow.lines]\n"1" = "maint/1.x"\n')
+    code, out, err = run_cli(
+        repo, "task", "add", "FIX", "--title", "fix", "--lines", "1,2", "--globs", "mine/*.py"
+    )
+    assert code == 0, (out, err)
+    added = {e.subject: e.data for e in _events(repo) if e.kind == "task.added"}
+    ports = [i for i in added if i.startswith("FIX@")]
+    assert ports, sorted(added)
+    want = {"base": "main", "sha": tip}
+    assert all(added[i].get("written_at") == want for i in ["FIX", *ports]), added
+    assert all(state(repo).items[i].written_at == want for i in ["FIX", *ports])
