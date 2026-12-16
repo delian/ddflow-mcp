@@ -123,11 +123,20 @@ _INSTEAD = {
     "rm": "`.ddflow/` holds the event log, the source of truth: change it through ddflow commands",
 }
 _FLAG_INSTEAD = (
-    "no force flags: fix what the tool refused. The one exception is "
-    '`ddflow review <item> --force --reason "<why>"` for an extra review round '
-    "(--gate and the other options may sit anywhere, --reason is required, and a "
-    "timeout or python -m launcher is fine)"
+    "no force flags: fix what the tool refused. The exceptions are the force verbs ddflow "
+    'declares and gates itself: `ddflow review <item> --force --reason "<why>"` for an extra '
+    "review round (--gate and the other options may sit anywhere, --reason is required, and a "
+    "timeout or python -m launcher is fine), and `ddflow cleanup [--item <id>] --force` to "
+    "remove a worktree after its work is saved"
 )
+#: A forced `git worktree remove` loses what the tree holds; ddflow's own verb saves it first.
+_WORKTREE_INSTEAD = (
+    "to remove a worktree that holds work, `ddflow cleanup --item <id>` says what would be "
+    "lost and `ddflow cleanup --item <id> --force` saves it under .ddflow/local/salvage/ and "
+    "removes the tree (MCP: ddflow_task action=cleanup item=<id> force=true)"
+)
+#: ddflow's global options that take a value: the word after one is not the subcommand.
+_DDFLOW_VALUED = frozenset({"--repo", "--agent", "--reason"})
 #: A `--force` on ddflow's own command is an override only the operator takes. The route that
 #: needs no config edit: the operator runs the exact line, which the hook does not guard.
 _OPERATOR_FORCE = (
@@ -435,7 +444,42 @@ def _runs_ddflow(words: list[str]) -> bool:
     return any(h and h[0].rsplit("/", 1)[-1] == "ddflow" for h in (head, _python_module(head)))
 
 
+def _ddflow_verb(args: list[str]) -> str:
+    """The subcommand of a ddflow command line: its first word that is neither an option nor
+    the value of a global option."""
+    i = 0
+    while i < len(args):
+        if not args[i].startswith("-"):
+            return args[i]
+        i += 2 if args[i] in _DDFLOW_VALUED else 1
+    return ""
+
+
+def allowed(entry: str, words: list[str]) -> bool:
+    """Whether ``words`` is the exempt command ``entry`` describes (`[hooks].allowed_commands`).
+    An entry that starts `ddflow <verb>` is matched by its SUBCOMMAND: `<verb>` as a word
+    elsewhere on the line (`ddflow remove X --force --reason cleanup`) exempts nothing."""
+    if not matches(entry, words, ordered=False):
+        return False
+    want = entry.split()
+    if len(want) < 2 or want[0] != "ddflow" or want[1].startswith("-"):
+        return True
+    head = _head(words)
+    return any(
+        h and h[0].rsplit("/", 1)[-1] == "ddflow" and _ddflow_verb(h[1:]) == want[1]
+        for h in (head, _python_module(head))
+    )
+
+
+def _removes_worktree(words: list[str] | None) -> bool:
+    head = _head(words) if words else []
+    args = _args(head) if head and head[0].rsplit("/", 1)[-1] == "git" else []
+    return args[:2] == ["worktree", "remove"]
+
+
 def _instead(entry: str, words: list[str] | None = None) -> str:
+    if entry.startswith("-") and _removes_worktree(words):
+        return f"{_WORKTREE_INSTEAD}. Otherwise: {_FLAG_INSTEAD}"
     if entry.startswith("-"):
         return (
             f"{_FLAG_INSTEAD}. If the operator authorised this override: {_OPERATOR_FORCE}"
@@ -568,7 +612,7 @@ def check(
     for words in cmds:
         places = places if nested else _moved(words, places)
         adrift = adrift or moves_unreadably(_head(words))
-        if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):
+        if any(allowed(a, words) for a in cfg.hooks.allowed_commands):
             continue
         if r := _listed_refusal(words, entries, lifted, lambda: is_primary_here(cmds, cwd)):
             return r

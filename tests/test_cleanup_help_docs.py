@@ -1,5 +1,6 @@
 """DG-cleanup-help-dispose: `ddflow cleanup --help` names every class it reports, what --apply
-does and refuses, and the route for a dirty tree; the guide carries the same table."""
+does and refuses, and the route for a dirty tree; the guide carries the same table. The route
+is ddflow's own `--force` since CLN-force-any-worktree: no git command, no lifted hook."""
 
 from __future__ import annotations
 
@@ -32,14 +33,15 @@ def test_the_cleanup_help_names_every_class_and_what_apply_does(repo):
         assert kind in text, kind
     assert "--apply" in text
     assert "never touches a dirty tree" in text
-    assert "git -C <tree> diff HEAD" in text
+    assert "ddflow cleanup --item <id> --force" in text
+    assert ".ddflow/local/salvage/" in text
     assert "docs/guide/parallelism.md" in text
 
 
-def test_the_guide_has_the_cleanup_table_and_the_operator_route():
+def test_the_guide_has_the_cleanup_table_and_the_forced_route():
     text = " ".join((ROOT / "docs" / "guide" / "parallelism.md").read_text("utf-8").split())
     assert "What `ddflow cleanup` reports and does" in text
     for kind in CLASSES:
         assert f"`{kind}`" in text, kind
-    assert "DDFLOW_HOOKS_ALLOW" in text
-    assert "git -C <tree> diff HEAD" in text
+    assert "ddflow cleanup --item P1.T4 --force" in text
+    assert "`uncommitted.patch`" in text and "`commits.bundle`" in text

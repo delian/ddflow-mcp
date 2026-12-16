@@ -1,0 +1,348 @@
+"""What removing one worktree would lose, measured and changed by nothing (CLN-force-any-worktree).
+
+`assess` is the first half of `cleanup --force`: every fact a forced removal has to answer
+for, read from git, the leases and the process table. `Loss.lines` is what the first call
+prints; `Loss.blockers` what no force overrides (a live lease, a live process, a worktree
+nested inside); `Loss.verdict` who may force. It imports nothing from the rest of the package
+but `model`, so `salvage` and `force` build on it without a cycle.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ...adapters import procscan
+from ...core.digest import content_digest
+from ...infra import worktree as W
+from .model import _key, _Protected
+
+#: A verdict: nothing is held back / an agent may force / the operator approves / nobody may.
+CLEAN, FORCE, APPROVAL, REFUSED = "clean", "force", "approval", "refused"
+#: The most names one line of the report spells out; the rest are counted.
+_SHOWN = 8
+#: Git's own marks of an operation left unfinished, by the file or directory it leaves.
+_IN_PROGRESS = (
+    ("rebase-merge", "rebase"),
+    ("rebase-apply", "rebase"),
+    ("MERGE_HEAD", "merge"),
+    ("CHERRY_PICK_HEAD", "cherry-pick"),
+    ("REVERT_HEAD", "revert"),
+    ("BISECT_LOG", "bisect"),
+)
+
+
+@dataclass
+class Loss:
+    """One worktree and everything its removal would take with it."""
+
+    name: str
+    path: str
+    branch: str = ""
+    base: str = ""
+    item: str = ""
+    item_state: str = ""
+    #: The item is done, abandoned or removed from the queue: nobody is expected back.
+    finished: bool = False
+    registered: bool = True
+    readable: bool = True
+    unreadable_why: str = ""
+    #: The registration whose link a broken `.git` file can be pointed back at ("" = none).
+    repair: str = ""
+    #: Files beyond caches in a tree git cannot read (everything is copied, nothing is diffed).
+    files: int = 0
+    head: str = ""
+    detached: bool = False
+    uncommitted: list[str] = field(default_factory=list)
+    untracked: list[str] = field(default_factory=list)
+    ignored: list[str] = field(default_factory=list)
+    #: Commits not on the base; -1 when git could not count them (never read as zero).
+    unmerged: int = 0
+    in_progress: str = ""
+    submodules: list[str] = field(default_factory=list)
+    #: None: not locked. A string: the lock's reason ("" when it gave none).
+    locked: str | None = None
+    nested: list[str] = field(default_factory=list)
+    processes: list[str] = field(default_factory=list)
+    #: "held", "stranded" or "adopted" with its sentence, when the tree is someone's.
+    protected: str = ""
+    protected_why: str = ""
+    standing: bool = False
+    #: Porcelain status lines, for the digest only.
+    status: list[str] = field(default_factory=list, repr=False)
+
+    @property
+    def holds_work(self) -> bool:
+        """Anything that exists nowhere else: unknown counts as work."""
+        return bool(
+            not self.readable
+            or self.uncommitted
+            or self.untracked
+            or self.ignored
+            or self.unmerged != 0
+        )
+
+    @property
+    def needs_force(self) -> bool:
+        """`--apply` alone cannot remove it: it holds work, or git refuses the plain removal."""
+        return bool(self.holds_work or self.submodules or self.locked is not None)
+
+    @property
+    def needs_approval(self) -> bool:
+        """OPERATOR Q71df8d9fc1: an agent forces by itself when the item is done or abandoned;
+        a tree of an open item (or of no item) that holds work, or that someone locked, is the
+        operator's to give up."""
+        return not self.finished and (self.holds_work or self.locked is not None)
+
+    @property
+    def blockers(self) -> list[str]:
+        """What no force and no approval overrides, as sentences."""
+        out: list[str] = []
+        if self.protected:
+            out.append(self.protected_why)
+        if self.standing:
+            out.append(f"you are standing in {self.path}: leave it first")
+        if self.processes:
+            out.append(
+                f"a live process works in {self.path}: {', '.join(self.processes[:_SHOWN])}; "
+                f"it ends first (ddflow never kills it)"
+            )
+        if self.nested:
+            out.append(
+                f"another worktree is nested inside it, and removing {self.path} would delete "
+                f"its files: {', '.join(self.nested[:_SHOWN])}; remove the nested one first"
+            )
+        return out
+
+    @property
+    def verdict(self) -> str:
+        if self.blockers:
+            return REFUSED
+        if not self.needs_force:
+            return CLEAN
+        return APPROVAL if self.needs_approval else FORCE
+
+    def lines(self) -> list[str]:
+        """What would be lost, one fact per line; [] when nothing would."""
+        out: list[str] = []
+        if not self.readable:
+            how = (
+                "its link to the repository is broken and is repaired first, then it is "
+                "measured and saved like any other tree"
+                if self.repair
+                else "every file beyond caches is copied as it is"
+            )
+            out.append(
+                f"git cannot read it ({self.unreadable_why[:120]}): {self.files} file(s); {how}"
+            )
+        if self.unmerged > 0:
+            out.append(f"{self.unmerged} unmerged commit(s) not on {self.base} (head {self.head[:12]})")
+        elif self.unmerged < 0 and self.readable:
+            out.append(f"commits that could not be counted against {self.base}")
+        for label, names in (
+            ("uncommitted file(s)", self.uncommitted),
+            ("untracked file(s)", self.untracked),
+            ("ignored file(s) beyond caches", self.ignored),
+        ):
+            if names:
+                out.append(f"{len(names)} {label}: {_some(names)}")
+        if self.in_progress:
+            out.append(f"an unfinished {self.in_progress}")
+        if self.submodules:
+            out.append(f"{len(self.submodules)} initialised submodule(s): {_some(self.submodules)}")
+        if self.locked is not None:
+            out.append(f"it is locked ({self.locked or 'no reason given'}): the lock is taken off")
+        if self.detached and self.readable:
+            out.append("HEAD is detached: no branch names its commits")
+        return out
+
+    def digest(self) -> str:
+        """The tree as it was measured: what an approval is of, and what must not have moved
+        between the save and the removal."""
+        return content_digest(
+            "\n".join(
+                [
+                    self.path,
+                    self.head,
+                    str(self.unmerged),
+                    self.in_progress,
+                    "readable" if self.readable else f"unreadable:{self.files}",
+                    "" if self.locked is None else f"locked:{self.locked}",
+                    *sorted(self.status),
+                ]
+            )
+        )
+
+    def row(self) -> dict[str, Any]:
+        """The wire form: the facts, the lines and the verdict."""
+        return {
+            "name": self.name,
+            "path": self.path,
+            "branch": self.branch,
+            "item": self.item,
+            "item_state": self.item_state,
+            "readable": self.readable,
+            "files": self.files,
+            "head": self.head,
+            "uncommitted": list(self.uncommitted),
+            "untracked": list(self.untracked),
+            "ignored": list(self.ignored),
+            "unmerged": self.unmerged,
+            "in_progress": self.in_progress,
+            "submodules": list(self.submodules),
+            "locked": self.locked,
+            "nested": list(self.nested),
+            "processes": list(self.processes),
+            "lost": self.lines(),
+            "blockers": self.blockers,
+            "verdict": self.verdict,
+            "saved": "",
+            "ref": "",
+        }
+
+
+def _some(names: list[str]) -> str:
+    more = len(names) - _SHOWN
+    return ", ".join(names[:_SHOWN]) + (f" and {more} more" if more > 0 else "")
+
+
+def _inside(path: Path, where: str) -> bool:
+    try:
+        here = Path(where).resolve()
+    except OSError:
+        return False
+    return here == path or path in here.parents
+
+
+def work_files(tree: Path) -> list[Path]:
+    """Every file of ``tree`` beyond caches and git's own link, for a tree git cannot read."""
+    out: list[Path] = []
+    for folder, dirs, names in os.walk(tree):
+        dirs[:] = sorted(d for d in dirs if d != ".git" and d not in W.CACHES)
+        out.extend(Path(folder) / n for n in sorted(names) if n != ".git")
+    return out
+
+
+def registration(root: Path, tree: Path) -> str:
+    """Git's admin directory for ``tree`` ("" when it keeps none): the entry whose `gitdir`
+    names this tree's `.git`, read without asking the tree."""
+    common = W.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not common.ok:
+        return ""
+    want = (tree / ".git").resolve()
+    admin_root = Path(common.out.strip()) / "worktrees"
+    for admin in sorted(admin_root.glob("*")) if admin_root.is_dir() else ():
+        try:
+            recorded = (admin / "gitdir").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if (admin / recorded).resolve() == want:
+            return str(admin)
+    return ""
+
+
+def live_processes(tree: Path, table: procscan.ProcTable | None = None) -> list[str]:
+    """This user's processes whose working directory is the tree or inside it, as
+    ``pid N (name)``. A host with no readable process table answers none: it cannot say."""
+    table = procscan.DEFAULT if table is None else table
+    return [
+        f"pid {p.pid} ({p.comm})"
+        for p in table.snapshot()
+        if p.cwd and p.pid != os.getpid() and _inside(tree, p.cwd)
+    ]
+
+
+def _in_progress(tree: Path) -> str:
+    for name, what in _IN_PROGRESS:
+        at = W.git(tree, "rev-parse", "--path-format=absolute", "--git-path", name)
+        if at.ok and at.out.strip() and Path(at.out.strip()).exists():
+            return what
+    return ""
+
+
+def _submodules(tree: Path) -> list[str]:
+    """The initialised submodules: the ones whose own repository a removal deletes."""
+    if not (tree / ".gitmodules").exists():
+        return []
+    listed = W.git(tree, "submodule", "status")
+    out = []
+    for line in listed.out.splitlines() if listed.ok else ():
+        if line[:1] != "-" and len(line.split()) >= 2:  # `-` marks one never initialised
+            out.append(line[1:].split()[1])
+    return sorted(out)
+
+
+def not_its_own(tree: Path) -> str:
+    """Why git, asked in tree, would answer for ANOTHER checkout ("" when it would not): a
+    tree whose `.git` link is gone sits inside the primary, so git walks up and reports the
+    primary's state as this tree's. That is not a measurement of the tree."""
+    top = W.git(tree, "rev-parse", "--show-toplevel")
+    if not top.ok or not top.out.strip():
+        return ""  # git cannot read it at all: the status call says why
+    if Path(top.out.strip()).resolve() == Path(tree).resolve():
+        return ""
+    return f"its .git link is missing: git answers for {top.out.strip()} instead"
+
+
+def _measure(loss: Loss, tree: Path) -> None:
+    foreign = not_its_own(tree)
+    work = W.tree_work(tree, loss.base) if not foreign else None
+    if work is None or not work.readable:
+        loss.readable, loss.unreadable_why = False, foreign or work.msg
+        loss.unmerged = -1
+        loss.files = len(work_files(tree))
+        return
+    loss.unmerged = work.ahead
+    loss.status = sorted(e.line() for e in work.entries if not W.is_cache(e.path))
+    for e in work.entries:
+        if W.is_cache(e.path):
+            continue
+        (loss.ignored if e.ignored else loss.untracked if e.untracked else loss.uncommitted).append(
+            e.path
+        )
+    loss.head = W.git(tree, "rev-parse", "--verify", "HEAD").out.strip()
+    loss.detached = not W.git(tree, "symbolic-ref", "-q", "HEAD").ok
+    loss.in_progress = _in_progress(tree)
+    loss.submodules = _submodules(tree)
+
+
+def assess(
+    root: Path,
+    tree: Path,
+    *,
+    base: str,
+    branch: str = "",
+    item: Any = None,
+    item_state: str = "",
+    guard: _Protected | None = None,
+    callers: tuple[Path | None, ...] = (),
+    table: procscan.ProcTable | None = None,
+) -> Loss:
+    """Measure ``tree``. Reads only: nothing is repaired, saved or removed here."""
+    tree = Path(tree)
+    here = tree.resolve()
+    loss = Loss(name=tree.name, path=str(tree), branch=branch, base=base)
+    if item is not None:
+        loss.item, loss.item_state = item.id, item_state or item.state
+        loss.finished = bool(item.terminal or item.removed)
+    entries = W.list_worktrees(root)
+    mine = next((e for e in entries if _key(e.get("worktree", "")) == str(here)), None)
+    loss.registered = mine is not None
+    if mine is not None and "locked" in mine:
+        reason = mine["locked"]
+        loss.locked = "" if reason == "true" else reason
+    loss.nested = sorted(
+        e["worktree"]
+        for e in entries
+        if e.get("worktree") and here in Path(e["worktree"]).resolve().parents
+    )
+    _measure(loss, tree)
+    if not loss.readable:
+        loss.repair = registration(root, tree)
+    loss.processes = live_processes(here, table)
+    loss.standing = any(w is not None and _inside(here, str(w)) for w in callers)
+    if guard is not None:
+        loss.protected, loss.protected_why = guard.why(str(tree), branch)
+    return loss

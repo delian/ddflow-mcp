@@ -46,6 +46,7 @@ from ..services.gates import load_gates, parallel_test_advice
 from ..services.roadmap_review.due import PASS_NAMES as ROADMAP_PASSES
 from ..services.schedule import COUNT_PASSES, done_counts, record_count_cadence
 from ..services.schedule import calendar as schedule_calendar
+from . import cleanup_force as CLF
 from ._base import _load
 from .lifecycle.claim import _tree_of
 from .pin_files import pins_regenerate  # noqa: F401 -- `pins`' sibling: the MCP tool calls it here
@@ -56,8 +57,6 @@ def _cleanup_finished(
     repo: Path, item: str, *, apply: bool, called_from: Path | None, agent: str
 ) -> O.Outcome:
     data: dict[str, Any] = {"item": item, "performed": []}
-    if not apply:
-        return O.refused("cleanup", "Single-item cleanup requires --apply.", **data)
     log, cfg, _ = _load(repo, agent)
     # No lock here: removing a tree takes minutes. The item could have reopened after the
     # worker exited, so `dispose_finished` re-reads it under the lock before it removes.
@@ -85,20 +84,43 @@ def cleanup(
     *,
     apply: bool = False,
     item: str | None = None,
+    force: bool = False,
+    approval: str = "",
     called_from: Path | None = None,
     agent: str = "",
 ) -> O.Outcome:
     """Classify every ddflow worktree and branch; with `apply`, land the safe ones.
 
-    A tree holding UNCOMMITTED work is reported and never touched, whatever `apply` says.
-    That is the whole value of the sweep: it does not destroy what it found.
+    A tree holding work is reported, with what its removal would lose, and never touched by
+    `apply`. `force` removes it after saving that work under `.ddflow/local/salvage/`
+    (`api.cleanup_force`): by itself for a finished item's tree, with the operator's
+    `approval` for an open item's. A tree a live lease or a live process holds stays.
     """
 
-    if item is not None:
+    if force and apply:
+        return O.refused(
+            "cleanup",
+            "--force and --apply are two requests: --apply performs the safe actions, --force "
+            "removes a tree that holds work after saving it. Run them one at a time.",
+            performed=[],
+        )
+    if approval and not (force and item is not None):
+        return O.refused(
+            "cleanup",
+            "--approval belongs to `ddflow cleanup --item <id> --force`: an approval is of one tree.",
+            performed=[],
+        )
+    if item is not None and apply:
         return _cleanup_finished(repo, item, apply=apply, called_from=called_from, agent=agent)
+    if item is not None:
+        return CLF.item(
+            repo, item, force=force, approval=approval, called_from=called_from, agent=agent
+        )
     log, cfg, _ = _load(repo, agent)
     st = Store(repo, cfg).ensure(log)
     plan = CL.survey(repo, cfg, st)
+    if not force:
+        CLF.annotate(repo, cfg, st, plan, called_from)
     data: dict[str, Any] = {
         "trees": [plain(t) for t in plan.trees],
         "stale_branches": [plain(t) for t in plan.stale_branches],
@@ -119,6 +141,12 @@ def cleanup(
         # Re-plained: a tree claimed mid-sweep changed kind, and the rows must say so.
         data["trees"] = [plain(t) for t in plan.trees]
         data["stale_branches"] = [plain(t) for t in plan.stale_branches]
+    if force:
+        data["forced"] = True
+        data["performed"] = CLF.sweep(
+            repo, cfg, log, st, plan, agent=agent, called_from=called_from
+        )
+        data["trees"] = [plain(t) for t in plan.trees]
     return O.ok("cleanup", **data)
 
 

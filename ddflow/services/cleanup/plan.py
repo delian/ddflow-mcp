@@ -18,8 +18,10 @@ from ...core.globs import under_any
 from ...core.model import ABANDONED, DONE, Item, State
 from ...infra import fsio
 from ...infra import worktree as W
+from ...infra.container import default_worktree_root
 from .. import ci as CI
 from ..pins import pin_files
+from .loss import not_its_own
 from .model import Plan, TreeState, _key, _Protected
 from .stranded import _clone_of, _own_released, _protected, stranded_leases
 
@@ -53,6 +55,8 @@ def _measure(t: TreeState, wt: W.Worktree) -> str:
     Unknown is never clean: a tree git could not read, or whose commits could not be
     counted, is not "fully merged" however empty it looks (B028b11b4cb).
     """
+    if foreign := not_its_own(wt.path):
+        return foreign  # git would report the enclosing checkout: not this tree's state
     tw = W.tree_work(wt.path, wt.base, behind=True)
     t.ahead = max(0, tw.ahead)
     t.behind = max(0, tw.behind)
@@ -195,6 +199,29 @@ def our_trees(root: Path, cfg: Config) -> Iterator[tuple[str, str]]:
             yield path, branch
 
 
+def _unlisted_claimed(
+    root: Path, cfg: Config, by_path: dict[str, Item], seen: set[str]
+) -> list[str]:
+    """Trees an item records as its own that `our_trees`, which goes by branch, never shows
+    (CLN-force-any-worktree): a registered worktree on NO branch (one left in the middle of a
+    rebase has a detached HEAD), and a directory under ddflow's worktree root that git no
+    longer registers at all. Never the primary, never an adopted tree (the harness's own)."""
+    out, listed = [], {_key(str(root))}
+    for entry in W.list_worktrees(root):
+        path = entry.get("worktree", "")
+        if not path:
+            continue
+        listed.add(_key(path))
+        if not entry.get("branch") and _key(path) in by_path and _key(path) not in seen:
+            out.append(path)
+    ours = (root / default_worktree_root(cfg.worktree.root)).resolve()
+    for key, item in by_path.items():
+        here = Path(key)
+        if key not in listed and not item.adopted and ours in here.parents and here.is_dir():
+            out.append(key)
+    return sorted(p for p in out if _key(p) != _key(str(root)))
+
+
 def unclaimed_trees(repo: Path, cfg: Config, state: State) -> list[str]:
     """Paths of our worktrees that no item claims, by branch or by normalised path. The
     tree-side orphan detector, without the git measuring ``survey`` does."""
@@ -314,12 +341,15 @@ def survey(repo: Path, cfg: Config, state: State) -> Plan:
     by_branch, by_path = _claimed_by(root, state)
     seen_branches: set[str] = set()
 
-    for path, branch in our_trees(root, cfg):
-        seen_branches.add(branch)
+    trees = list(our_trees(root, cfg))
+    trees += [(p, "") for p in _unlisted_claimed(root, cfg, by_path, {_key(p) for p, _ in trees})]
+    for path, branch in trees:
         t = TreeState(name=Path(path).name, path=path, branch=branch)
-        item = by_branch.get(branch) or by_path.get(_key(path))
+        item = (by_branch.get(branch) if branch else None) or by_path.get(_key(path))
         if item:
             t.item, t.item_state = item.id, _state_of(item)
+        # a detached tree's branch still belongs to it: not a branch "with no worktree"
+        seen_branches.update(b for b in (branch, item.branch if item else "") if b)
         wt = W.Worktree(item=t.item or t.name, path=Path(path), branch=branch, base=base)
         unknown = _measure(t, wt)
 

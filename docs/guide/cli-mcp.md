@@ -370,6 +370,8 @@ ddflow replay [--out DIR] [--verify]     reconstruct from the log
 ddflow recover [--apply]        find crashed agents' work   (2 = nothing)
 ddflow cleanup [--apply]        classify ddflow worktrees/branches; --apply lands the safe ones
                                 classes and what --apply does and refuses: parallelism.md, 'What `ddflow cleanup` reports and does'
+ddflow cleanup --item <id> [--force [--approval request|ID]]
+                                what removing that tree would lose; --force saves it under .ddflow/local/salvage/ and removes it
 ddflow pins <file>              which text of an instruction file a test pins, before you compress it
 ddflow precommit [--write]      propose a .pre-commit-config.yaml for this repo's stacks (writes only with --write)
 ddflow doctor                   integrity + health

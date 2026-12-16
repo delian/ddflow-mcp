@@ -24,17 +24,39 @@ def _print_orphans(orphans: list[str]) -> None:
             print(f"  {rel}")
 
 
+def _loss_text(data: dict) -> str:
+    """One tree's report: what its removal would lose and the call that makes it."""
+    lines = []
+    for row in data.get("trees") or []:
+        state = f"item {row['item']} is {row['item_state']}" if row["item"] else "no item claims it"
+        lines.append(f"{row['path']}  [{state}]")
+        lines += [f"  would be lost: {fact}" for fact in row["lost"]] or ["  nothing would be lost"]
+        if row.get("hint"):
+            lines.append(f"  -> {row['hint']}")
+    return "\n".join(lines)
+
+
 def cmd_cleanup(a, c: Ctx) -> int:
     """Classify every ddflow worktree and branch; with --apply, land the safe ones."""
-    out = A.cleanup(c.repo, apply=a.apply, item=a.item, agent=c.requested_agent)
+    out = A.cleanup(
+        c.repo,
+        apply=a.apply,
+        item=a.item,
+        force=a.force,
+        approval=a.approval or "",
+        agent=c.requested_agent,
+    )
+    if out.exit == REFUSED and "trees" not in out.data and "item" not in out.data:
+        c.out(out.reason, {**refusal_body(out.exit, out.reason, "refused"), "performed": []})
+        return out.exit
     if a.item is not None:
-        message = out.reason or "\n".join(out.data["performed"])
+        message = out.reason or "\n".join(out.data["performed"]) or _loss_text(out.data)
         body = out.body(cleanup_payload)
         if out.exit == REFUSED:
             body = {**refusal_body(out.exit, out.reason, "refused"), **body}
         c.out(message, body)
         return out.exit
-    if c.json and not a.apply:
+    if c.json and not a.apply and not a.force:
         emit_json(out.body(cleanup_payload))
         return out.exit
     orphans = out.data.get("orphan_blobs") or []
@@ -48,13 +70,14 @@ def cmd_cleanup(a, c: Ctx) -> int:
     if plan.needs_human:
         print(
             f"\n{len(plan.needs_human)} tree(s) hold UNCOMMITTED work or could not be read, "
-            f"and are never touched automatically. Inspect each before deciding."
+            f"and --apply never touches them. Each row says what its removal would lose."
         )
     _print_orphans(orphans)
-    if not a.apply:
+    if not a.apply and not a.force:
         print(
             f"\n{out.data['actionable']} safe action(s) available. Re-run with --apply "
-            f"to perform them; dirty trees are excluded whatever you pass."
+            f"to perform them; a tree that holds work is excluded from --apply, and its row "
+            f"names the --force call that saves and removes it."
         )
         return OK
     for line in out.data["performed"]:

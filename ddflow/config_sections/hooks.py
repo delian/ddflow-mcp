@@ -32,8 +32,8 @@ class HooksConfig:
         doc="Commands the PreToolUse hook (`ddflow hooks install --claude`) refuses in a Bash tool call, naming the safe alternative. Each entry is a word sequence matched, in order, against every command of a pipeline or `;`/`&&` list: `git stash` matches `git -C x stash push`, `--force` matches that flag anywhere, `rm -rf .ddflow` matches `rm -fr ./.ddflow`. A trailing `@primary` makes the entry apply only in the primary checkout, not in an item's worktree. Anything in allowed_commands is exempt. An instruction in a prompt is not enforcement: three subagents ran pkill against the brief that said never. The operator lifts an entry for ONE session with the environment variable DDFLOW_HOOKS_ALLOW (comma-separated entries, or `all`), and for the project by editing this list; [] turns the guard off. Every refusal is recorded as a session note (source forbidden-command) that `ddflow report` lists.",
     )
     allowed_commands: list[str] = knob(
-        factory=lambda: ["ddflow review --force --reason"],
-        doc='Commands exempt from forbidden_commands, in the same word-sequence form: the one `--force` ddflow itself documents, `ddflow review --force --reason "..."` for an extra review round. A command matching an entry here is allowed even when it also matches a forbidden one.',
+        factory=lambda: ["ddflow review --force --reason", "ddflow cleanup --force"],
+        doc='Commands exempt from forbidden_commands, in the same word-sequence form: the `--force` verbs ddflow itself declares and gates, `ddflow review --force --reason "..."` for an extra review round and `ddflow cleanup --force` (it saves a worktree\'s work, then removes it; an open item\'s tree still needs the operator\'s approval). A command matching an entry here is allowed even when it also matches a forbidden one. An entry that starts `ddflow <verb>` matches only when <verb> is the subcommand that runs, never a word elsewhere on the line.',
     )
     shell_tools: list[str] = knob(
         factory=list,

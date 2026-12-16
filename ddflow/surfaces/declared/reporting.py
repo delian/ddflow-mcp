@@ -27,7 +27,7 @@ _CLEANUP_EPILOG = (
     "Each ddflow worktree, branch and ci scratch tree is classified:\n"
     "  merged        fully on the base (or only a landed item's merge/pin leftovers): safe to remove\n"
     "  unmerged      commits nobody landed; for a DONE item --apply merges them, else you decide\n"
-    "  dirty         uncommitted edits: they exist nowhere else, so a person looks\n"
+    "  dirty         uncommitted edits: they exist nowhere else, so --apply leaves them\n"
     "  unreadable    git could not measure it: never removed on a guess\n"
     "  held          a live lease holds it: an agent is working there\n"
     "  adopted       an agent harness's own tree: the harness removes it\n"
@@ -38,17 +38,28 @@ _CLEANUP_EPILOG = (
     "Without --apply nothing changes. --apply removes the merged trees and merged branches,\n"
     "lands the unmerged commits of items the queue calls done, and prunes dead scratch trees; it\n"
     "re-checks every lease under the log lock and never touches a dirty tree, a held or an\n"
-    "unreadable one. A dirty tree of a finished item with nothing else to keep: save what it holds\n"
-    "(git -C <tree> diff HEAD > keep.patch, plus the untracked files), then a person removes the\n"
-    "tree outside the agent's hooks. See docs/guide/parallelism.md, 'What `ddflow cleanup` reports\n"
-    "and does'."
+    "unreadable one.\n"
+    "A tree --apply leaves alone (uncommitted or untracked files, unmerged commits, submodules, a\n"
+    "lock, a broken link to the repository, an unfinished merge or rebase) is listed with exactly\n"
+    "what its removal would lose and the call that removes it:\n"
+    "  ddflow cleanup --item <id>            that one tree: what would be lost; changes nothing\n"
+    "  ddflow cleanup --item <id> --force    save it, then remove the tree\n"
+    "  ddflow cleanup --force                the same for every tree an agent may force\n"
+    "Before removal ddflow saves what exists nowhere else under .ddflow/local/salvage/<tree>-<time>/\n"
+    "(uncommitted.patch, files/, commits.bundle and a ref, MANIFEST.json) and prints the path. A\n"
+    "branch with unmerged commits is kept. An agent forces by itself when the item is done,\n"
+    "abandoned or removed; a tree of an OPEN item (or of no item) that holds work needs the\n"
+    "operator: --force --approval request files the question, they answer in chat, then\n"
+    "--force --approval <id>. A tree a live lease holds, one a live process works in, an adopted\n"
+    "one and one with another worktree nested inside stay, whatever is passed.\n"
+    "See docs/guide/parallelism.md, 'What `ddflow cleanup` reports and does'."
 )
 
 
 def cleanup_payload(data: dict) -> tuple[str, ...]:
     """Select the scoped receipt or the existing sweep report on both surfaces."""
     if "item" in data:
-        return "item", "performed"
+        return ("item", "performed", "trees") if "trees" in data else ("item", "performed")
     return "trees", "stale_branches", "orphan_blobs"
 
 
@@ -251,10 +262,13 @@ COMMANDS: tuple[Command, ...] = (
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_CLEANUP_EPILOG,
         tool="ddflow_cleanup",
-        summary="classify ddflow worktrees/branches; --apply lands the safe ones",
+        summary="classify ddflow worktrees/branches; --apply lands the safe ones, --force the rest",
         description=(
-            "Report worktrees and branches. With apply, remove merged trees and branches and land "
-            "commits for done items, keeping dirty trees. With item and apply, clean only that finished item."
+            "Report worktrees and branches, and what removing each would lose. With apply, remove "
+            "merged trees and branches and land commits for done items, keeping dirty trees. With "
+            "item and apply, clean only that finished item. With force (and item for one tree), "
+            "save a tree's work under .ddflow/local/salvage/ and remove it; an open item's tree "
+            "also needs approval. Held trees stay."
         ),
         params=(
             Param(
@@ -264,13 +278,27 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="perform the safe actions listed below (default: report only)",
             ),
             Param(
-                "item", help="With apply, dispose only this finished item's worktree and branch."
+                "item",
+                help="Only this item's worktree (or the name of a tree no item claims): alone, what removing it would lose.",
+            ),
+            Param(
+                "force",
+                type="boolean",
+                help="Save what the tree holds under .ddflow/local/salvage/, then remove it. An open item's tree also needs `approval`.",
+                cli_help="remove trees --apply leaves alone, after saving what they hold under .ddflow/local/salvage/",
+            ),
+            Param(
+                "approval",
+                help="With item and force, for an open item's tree: 'request' asks the operator, then the approval id they answered.",
+                cli_help="with --item --force on an OPEN item's tree: 'request' asks the operator in chat; then the approval id they answered",
             ),
         ),
         call=lambda repo, a, agent, called_from=None: _api().cleanup(
             repo,
             apply=bool(a.get("apply")),
             item=a.get("item"),
+            force=bool(a.get("force")),
+            approval=a.get("approval") or "",
             called_from=called_from,
             agent=agent,
         ),
