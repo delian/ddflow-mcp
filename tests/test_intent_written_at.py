@@ -420,18 +420,22 @@ def test_the_same_definition_filed_again_later_does_not_move_the_start_of_the_me
     assert (f.how, f.since, f.touching, f.files) == ("recorded", first, 1, ("mine/b.py",))
 
 
-def test_the_stamp_is_read_from_the_event_that_is_the_review(repo):
-    """Whatever the folded item holds, freshness reads the stamp of the write `reviewed_at`
-    chose: an item whose folded stamp is another write's is measured from the review's own."""
-    first = _filed(repo)
-    _land(repo, "mine/b.py")
-    st = state(repo)
-    st.items["T"].written_at = {"base": "main", "sha": _git(repo, "rev-parse", "HEAD")}
-    f = FR.measure(repo, st, _events(repo), "T")
-    assert f is not None and (f.how, f.since, f.touching) == ("recorded", first, 1)
-    # the events of the review are not in what was passed: nothing recorded is claimed
-    f = FR.measure(repo, st, [], "T")
-    assert f is not None and f.how == "filed"
+def test_the_stamp_is_the_one_the_fold_left_on_the_item(repo):
+    """Freshness does not work out again, by time, which write the fold kept: it reads the
+    stamp the fold left on the item. A rewrite whose clock ran behind the filing's (two clones,
+    skewed clocks) is applied after it by the fold, and the measure starts at its commit."""
+    _filed(repo)
+    moved = _land(repo, "mine/b.py")
+    events = _events(repo)
+    edit = Event(
+        "task.updated", "T", {"body": "rewritten", "written_at": {"base": "main", "sha": moved}},
+        "slow-clock", max(e.lamport for e in events) + 1, "2001-01-01T00:00:00Z",
+    )  # fmt: skip
+    log = [*events, edit]
+    st = fold(sorted(log, key=Event.sort_key), strict=False)
+    assert st.items["T"].body == "rewritten"
+    f = FR.measure(repo, st, log, "T")
+    assert f is not None and (f.how, f.since, f.touching) == ("recorded", moved, 0)
 
 
 # --- review finding (roborev job 7604) ------------------------------------------------------
@@ -644,3 +648,27 @@ def test_a_rewrite_at_the_very_instant_of_the_filing_is_the_review(repo):
         f = FR.measure(repo, st, log, "T")
         assert f is not None
         assert (f.how, f.since, f.event, f.touching) == ("recorded", moved, "edit", 0)
+
+
+# --- review finding (roborev job 7621) ------------------------------------------------------
+
+
+def test_a_rewrite_the_fold_applies_before_the_filing_of_its_instant_is_no_review(repo):
+    """Same instant, but the update sorts BEFORE the add: the fold keeps the filing's words and
+    stamp, and the measure starts there."""
+    first = _filed(repo)
+    moved = _land(repo, "mine/b.py")
+    events = _events(repo)
+    [added] = [e for e in events if e.kind == "task.added" and e.subject == "T"]
+    early = Event(
+        "task.updated", "T", {"body": "rewritten", "written_at": {"base": "main", "sha": moved}},
+        added.agent, added.lamport - 1, added.ts,
+    )  # fmt: skip
+    assert early.sort_key() < added.sort_key()
+    log = [*events, early]
+    st = fold(sorted(log, key=Event.sort_key), strict=False)
+    assert st.items["T"].body == "describes mine/a.py"
+    assert st.items["T"].written_at == {"base": "main", "sha": first}
+    f = FR.measure(repo, st, log, "T")
+    assert f is not None
+    assert (f.how, f.since, f.touching, f.files) == ("recorded", first, 1, ("mine/b.py",))
