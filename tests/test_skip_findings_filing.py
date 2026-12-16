@@ -168,6 +168,18 @@ def test_a_filing_that_fails_is_named_never_dropped(proj, monkeypatch):
     assert "COULD NOT FILE" in note and "log busy" in note
 
 
+def test_a_finished_triage_task_does_not_hold_findings_still_untriaged(proj):
+    """The generated task was closed while its findings stayed untriaged: the next automatic
+    skip files a LIVE task again instead of reporting them 'already filed'."""
+    assert run_cli(proj, "gate", "skip", "T1", GATE, "--reason", "r", agent="bot")[0] == 0
+    (first,) = _filed_tasks(_state(proj))
+    EventLog(proj, "bot").append("item.completed", first, {"sha": "0" * 40})
+    note = SKF.file_after_policy_skip(proj, Config.load(proj), "T1", GATE, agent="bot")
+    live = [i for i, it in _filed_tasks(_state(proj)).items() if not it.terminal]
+    assert len(live) == 1 and live[0] != first, (live, note)
+    assert live[0] in note
+
+
 def test_findings_that_cannot_be_read_back_are_named_never_silent(proj):
     """An automatic skip whose findings cannot be read back leaves debt nobody filed: the
     note says so instead of reading as "nothing to file"."""

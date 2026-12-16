@@ -65,10 +65,21 @@ def _bug_held(st, tag: str) -> str:
 
 
 def _task_held(st, tag: str) -> str:
+    """The LIVE task already filed for these findings: a finished one holds nothing, the
+    findings it named are still untriaged."""
     for iid, it in st.items.items():
-        if tag in (it.tags or []) and not it.removed:
+        if tag in (it.tags or []) and not it.removed and not it.terminal:
             return iid
     return ""
+
+
+def _free_id(st, base: str) -> str:
+    """``base``, or ``base-2``, ``base-3``... past ids an earlier filing already used."""
+    n, tid = 1, base
+    while tid in st.items:
+        n += 1
+        tid = f"{base}-{n}"
+    return tid
 
 
 def _link(log: EventLog, subject: str, target: str, agent: str) -> None:
@@ -111,7 +122,6 @@ def _file_untriaged(
     log: EventLog, cfg, item: str, gate: str, rows: list[RD.ReviewFinding], gskip: str, key: str
 ) -> str:
     tag = _tag(UNTRIAGED_TAG, key)
-    tid = f"untriaged-{item}-{gate}-{key[:8]}"
     listed = "; ".join(
         f"{f.severity.upper() or '?'} {f.title}" + (f" ({f.location})" if f.location else "")
         for f in rows[:_LISTED]
@@ -120,6 +130,7 @@ def _file_untriaged(
     with transaction_state(log) as st:
         if held := _task_held(st, tag):
             return held
+        tid = _free_id(st, f"untriaged-{item}-{gate}-{key[:8]}")
         it = st.items.get(item)
         draft = TaskDraft(
             tid,
