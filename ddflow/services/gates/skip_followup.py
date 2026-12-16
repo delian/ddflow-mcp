@@ -49,6 +49,13 @@ def _open(st: State, item: str, gate: str = "") -> list[Item]:
     ]
 
 
+def open_followup(st: State, item: str, gate: str) -> str:
+    """The id of the open follow-up re-running ``gate`` on ``item``, or "": what the findings
+    an automatic review skip files are linked to (D-skip-at-round-cap-default)."""
+    held = _open(st, item, gate)
+    return held[0].id if held else ""
+
+
 def _parent_phase(st: State, it: Item) -> str:
     """The nearest OPEN phase above ``it``, else "": a follow-up sits next to its item in
     the item's own phase, holding nothing open (it is settled when the item settles)."""

@@ -34,6 +34,7 @@ from ...services.gates import skip_followup as SF
 from ...services.identity import agent_marker
 from .._base import _load
 from ..gate_guard import guard_record
+from . import skip_findings as SKF
 from ._execute import (  # noqa: F401  (the names this module's callers and tests still read here)
     _MAX_FAILED_IDS_SHOWN,
     _account_flakes,
@@ -719,4 +720,8 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
             None, [warning, SF.record_side_effect(log, st, cfg, item, gate, result == "skipped")]
         )
     )
+    # D-skip-at-round-cap-default: a standing rule's skip moves the findings it left open into
+    # the queue, linked to the re-run follow-up filed just above.
+    note = SKF.after_record(repo, cfg, item, gate, result, ev, agent=log.agent_id)
+    warning = " ".join(filter(None, [warning, note]))
     return O.ok("gate.record", id=item, gate=gate, outcome=result, ahead=ordered, warning=warning)
