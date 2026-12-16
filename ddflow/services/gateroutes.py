@@ -184,17 +184,20 @@ def _reviewer_route(
     def route(status: str, why: str = "") -> Route:
         return Route(REVIEWER, rev.name, status, why)
 
+    # what the review itself refuses before it sends anything (`review.runner._preflight`)
     if rev.kind == "command":
-        # the review runs its command with the reviewer's own variables over the environment
+        if not rev.command.strip():
+            return route(UNAVAILABLE, "it is a command reviewer and names no command")
+        # the review runs its command with the reviewer's own variables over the environment,
+        # and with its model written into the line (`review.engine._chat_command`)
         ctx = replace(ctx, env={**ctx.env, **rev.env})
-        # ... and with its model written into the line, as `review.engine._chat_command` does
         status, _, why = _program(rev.command.replace("{model}", rev.model), ctx)
         if status != OK:
             return route(status, why)
     elif rev.kind not in CLIENTS:
         return route(UNAVAILABLE, f"no reviewer client of kind {rev.kind!r} is registered")
-    elif not str(rev.model).strip():
-        return route(UNAVAILABLE, "it names no model")
+    elif not str(rev.model).strip() or not str(rev.base_url).strip():
+        return route(UNAVAILABLE, "it names no base_url or no model")
     if gap := _key_gap(rev, ctx):
         return route(UNAVAILABLE, gap)
     if independent:

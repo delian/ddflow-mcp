@@ -480,6 +480,7 @@ def test_a_reviewer_that_names_no_key_is_asked_for_the_variable_of_its_kind(
     reviewer names none; without it the review cannot run, and the check said nothing."""
     rev = (
         f'[[reviewer]]\nname = "r1"\nkind = "{kind}"\nmodel = "deepseek-chat"\n'
+        'base_url = "http://reviewer.invalid/v1"\n'
         'family = "deepseek"\ngates = ["madeup_review"]\n'
     )
     repo = project(tmp_path, REVIEW_GATE, reviewers=rev)
@@ -585,3 +586,21 @@ def test_a_command_reviewer_is_looked_for_under_the_name_its_model_gives_it(tmp_
     gone = {"PATH": str(tmp_path / "nothing-here")}
     got = resolved(repo, ["madeup_review"], gone)["madeup_review"]
     assert got.status == GR.UNAVAILABLE and "madeup-deepseek-chat" in got.line()
+
+
+def test_a_reviewer_the_review_itself_would_refuse_is_unavailable_not_could_not_tell(tmp_path):
+    """Eleventh review (roborev job 7576): a command reviewer with no command and a wire
+    reviewer with no base_url cannot review; they read as could-not-tell and the lane started."""
+    repo = project(tmp_path, REVIEW_GATE)
+    (repo / ".ddflow" / "local").mkdir()
+    local = repo / ".ddflow" / "local" / "reviewers.toml"
+    base = '[[reviewer]]\nname = "r1"\nmodel = "deepseek-chat"\nfamily = "deepseek"\ngates = ["madeup_review"]\n'
+    served = probes(served=["deepseek-chat"])
+    local.write_text(base + 'kind = "command"\n')
+    got = resolved(repo, ["madeup_review"], {}, pr=served)["madeup_review"]
+    assert got.status == GR.UNAVAILABLE and "names no command" in got.line()
+    local.write_text(base)
+    got = resolved(repo, ["madeup_review"], {}, pr=served)["madeup_review"]
+    assert got.status == GR.UNAVAILABLE and "no base_url" in got.line()
+    local.write_text(base + 'base_url = "http://reviewer.invalid/v1"\n')
+    assert resolved(repo, ["madeup_review"], {}, pr=served)["madeup_review"].status == GR.OK
