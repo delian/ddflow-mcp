@@ -11,7 +11,7 @@ from typing import Any
 
 from ..config_sections import SECTION_MODULES  # noqa: F401 -- imports every section
 from ..config_sections._docs import KNOB_DOCS, RENAMED, SECTION_CLASSES
-from ..config_sections._layers import layer_path, read_toml, read_toml_lines
+from ..config_sections._layers import layer_exists, layer_path, read_toml, read_toml_lines
 from ..config_sections.export import _export_table_problem, export_table_keys
 from ..config_sections.schedule import ORDER_PIN, SIGNALS, merge_pin, merge_signals
 from ._coerce import _coerce_layer_knob
@@ -196,7 +196,12 @@ class Config(_SectionFields):
         *,
         env: dict[str, str] | None = None,
         with_origin: bool = False,
+        committed: Path | None = None,
     ) -> Config:
+        """The config of ``root``: packaged defaults, its committed file, its machine-local
+        file, the environment. ``committed`` reads the COMMITTED layer from another checkout
+        of the repository (a linked worktree whose file is being written and judged) under
+        ``root``'s machine-local layer: what that branch's config means here once it lands."""
         cfg = cls()
         cfg.root = Path(root) if root is not None else None
         env = os.environ if env is None else env
@@ -206,21 +211,21 @@ class Config(_SectionFields):
         apply_packaged(cfg)  # the lowest layer; everything below reads over it
 
         if root is not None:
-            path = layer_path(root, "file")
-            if path.is_file():
+            path = layer_path(committed or root, "file")
+            if layer_exists(path):
                 data = read_toml(path)
                 # Lenient only when the code is ANOTHER tree's: there the file may be
                 # newer than the code. In the tree the code came from, the two are one
                 # commit, so an unknown key can only be a typo -- and skipping it (with
                 # just a warning) was how 81a52e3 let a typo in the primary stand.
-                cfg._apply(data, "file", lenient=not _is_code_tree(Path(root)))
+                cfg._apply(data, "file", lenient=not _is_code_tree(Path(committed or root)))
                 if with_origin:
                     cfg._record_origins(path)
             # The MACHINE-LOCAL layer, read last: .ddflow/local/ is git-ignored, so what
             # belongs to whoever runs this checkout -- their services, their machine's
             # sizing -- overrides the committed, generic config without ever reaching git.
             local = layer_path(root, "local")
-            if local.is_file():
+            if layer_exists(local):
                 cfg._apply(read_toml(local), "local")
                 if with_origin:
                     cfg._record_origins(local)

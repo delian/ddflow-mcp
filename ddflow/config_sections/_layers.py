@@ -94,12 +94,15 @@ def pending_text(path: Path, text: str) -> Iterator[None]:
 
 def layer_exists(path: Path) -> bool:
     """Whether the layer file ``path`` is there to read: on disk, or pending (`pending_text`)."""
-    return Path(path).resolve() in _pending.get() or Path(path).is_file()
+    # Nothing pending is every ordinary load: no path is resolved for it.
+    pending = _pending.get()
+    return (bool(pending) and Path(path).resolve() in pending) or Path(path).is_file()
 
 
 def _layer_text(path: Path) -> str:
-    pending = _pending.get().get(Path(path).resolve())
-    return Path(path).read_text(encoding="utf-8") if pending is None else pending
+    pending = _pending.get()
+    text = pending.get(Path(path).resolve()) if pending else None
+    return Path(path).read_text(encoding="utf-8") if text is None else text
 
 
 _OURS = re.compile(r"^<<<<<<< ", re.MULTILINE)

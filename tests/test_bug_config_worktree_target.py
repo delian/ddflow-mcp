@@ -320,3 +320,25 @@ def test_a_dry_run_judges_reviewer_trust_without_writing(proj, tree, layer):
         proj, CW.AppendText(SLY), layer=layer, person=True, tree=target, dry_run=True
     )
     assert person.error == "", person
+
+
+def test_a_reviewers_family_is_resolved_from_the_checkout_being_written(proj, tree):
+    """The digest recorded for a tool-written reviewer is the one it has once the branch
+    lands: its implicit family comes from the worktree's `[agent].families`, not the primary's."""
+    from ddflow.services import reviewer_trust as RT
+    from ddflow.services.review import load_reviewers
+
+    _committed(tree).write_text(SEED + '[agent.families]\ninhouse = "acme"\n', "utf-8")
+    block = (
+        '[[reviewer]]\nname = "ours"\nmodel = "inhouse-1"\n'
+        'base_url = "http://127.0.0.1:1/v1"\ngates = ["critic"]\n'
+    )
+    res = CW.apply_edit(proj, CW.AppendText(block), agent="bot", tree=tree)
+    assert res.error == "", res
+    written = RT.snapshot(proj, committed=tree)["ours"].digest
+    events = [e for e in EventLog(proj, "probe").read_all() if e.kind == "reviewer.configured"]
+    assert [e.data["digest"] for e in events] == [written]
+    # Landed: the primary holds the same committed file, and loads the same identity.
+    _committed(proj).write_text(_committed(tree).read_text("utf-8"), "utf-8")
+    assert RT.snapshot(proj)["ours"].digest == written
+    assert {r.name: r.family for r in load_reviewers(proj)}["ours"] == "acme"

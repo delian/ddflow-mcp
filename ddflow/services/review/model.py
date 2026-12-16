@@ -494,7 +494,9 @@ def load_reviewers(root: Path, *, committed: Path | None = None) -> list[Reviewe
     # `ddflow reviewers list` and by the family recorded on the result. Two surfaces,
     # one question, two answers. Resolving it here means there is still exactly one map.
     try:
-        families = Config.load(root).agent.families
+        # From the same committed checkout as the blocks: a family resolved from another
+        # tree's map gave the reviewer a digest it does not have once that tree lands.
+        families = Config.load(root, committed=committed).agent.families
     except Exception:  # a broken config is reported by Config.load's own caller
         families = None
     out = []
