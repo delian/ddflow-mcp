@@ -22,6 +22,7 @@ from . import harnessreg
 from .approvals import question as Q
 from .ask.engine import digest_of
 
+
 def question_tools(harness: str) -> frozenset[str]:
     """The lower-cased names of ``harness``'s own question tools (descriptor data)."""
     d = harnessreg.get(harness) if harness else None

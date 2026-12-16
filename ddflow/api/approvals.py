@@ -126,7 +126,8 @@ def _pending_line(r: dict[str, Any], now: float) -> str:
     )
     advice = Q.recommendation(r) if r["type"] == "question" else ""
     rec = (
-        "\n  recommended: " + fence("recommended", r["id"], advice, Origin(AGENT, r["requested_by"]))
+        "\n  recommended: "
+        + fence("recommended", r["id"], advice, Origin(AGENT, r["requested_by"]))
         if advice
         else ""
     )

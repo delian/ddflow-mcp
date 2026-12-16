@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 from conftest import run_cli
 
-from ddflow.api import approvals as AP
 from ddflow.api import approvals_harness as AH
 from ddflow.config import Config
 from ddflow.core.handlers.asks import asks_of
@@ -38,8 +37,26 @@ CLAUDE = {
         ]
     },
 }
-KILO = {"tool": "question", "args": {"questions": [{"question": "Which store?", "options": [{"label": "sqlite"}, {"label": "postgres"}]}]}}
-CODEX = {"tool_name": "request_user_input", "tool_input": {"questions": [{"id": "a", "question": "Which store?", "options": [{"label": "sqlite"}, {"label": "postgres"}]}]}}
+KILO = {
+    "tool": "question",
+    "args": {
+        "questions": [
+            {"question": "Which store?", "options": [{"label": "sqlite"}, {"label": "postgres"}]}
+        ]
+    },
+}
+CODEX = {
+    "tool_name": "request_user_input",
+    "tool_input": {
+        "questions": [
+            {
+                "id": "a",
+                "question": "Which store?",
+                "options": [{"label": "sqlite"}, {"label": "postgres"}],
+            }
+        ]
+    },
+}
 FAKES = {"claude": CLAUDE, "kilo": KILO, "opencode": KILO, "codex": CODEX}
 
 
@@ -149,7 +166,16 @@ def test_cli_files_and_renders_the_recommendation(repo):
 def test_cli_refuses_a_recommendation_that_is_no_option(repo):
     run_cli(repo, "init")
     code, out, err = run_cli(
-        repo, "approvals", "question", "Which?", "--option", "a", "--option", "b", "--recommend", "z"
+        repo,
+        "approvals",
+        "question",
+        "Which?",
+        "--option",
+        "a",
+        "--option",
+        "b",
+        "--recommend",
+        "z",
     )
     assert code != 0 and "none of the options" in out + err
 
