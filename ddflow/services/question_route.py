@@ -77,7 +77,7 @@ def route(repo: Path, agent: str, tool: str, args: Any, cfg: Config) -> str:
     log = EventLog(repo, agent, log_cfg=cfg.log)
     try:
         filed = Q.file(
-            log, cfg, agent=agent, text=text, options=options if len(options) >= 2 else [],
+            log, cfg, agent=agent, text=text, options=options if len(options) >= Q.MIN_OPTIONS else [],
             recommend=rec, key=key_of(text, options), now=CLOCK.wall(),
         )  # fmt: skip
     except Q.AskRefused as exc:
