@@ -21,6 +21,7 @@ earlier round's findings that cannot be read back make the whole answer unreadab
 
 from __future__ import annotations
 
+import ast
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -38,6 +39,9 @@ UNTRIAGED, REFUTED, FIXED, FILED, OPEN = "untriaged", "refuted", "fixed", "filed
 #: word in prose ("a regression of deadbee1") is no claim that it fixed anything.
 _FIXED_IN = re.compile(r"\bfixed\s+(?:in|by)\s+([0-9a-f]{7,40})\b", re.IGNORECASE)
 _TEST = re.compile(r"[\w./-]+\.py::[\w\[\]:.-]+")
+#: A negation just before the claim ("not fixed in", "not yet fixed by", "isn't fixed in"):
+#: the triage then says the finding is NOT fixed, whatever sha follows.
+_NEGATED = re.compile(r"(?:\bnot|\bnever|n't|\bno\b)\s+(?:\w+\s+)?$", re.IGNORECASE)
 
 Ancestor = Callable[[Any, str, str], "bool | None"]
 
@@ -56,14 +60,38 @@ class ReviewFinding:
         return self.severity in {s.strip().lower() for s in cfg.approvals.policy_unfixed_severities}
 
 
+def _defines(source: str, parts: list[str]) -> bool:
+    """Does ``source`` define the test node ``parts`` (`[Class, ...,] test_name`) as pytest
+    would collect it: a module-level (async) `test*` function, or one inside the named
+    `Test*` classes? A comment, a string, a nested helper or another class's method is not."""
+    try:
+        body = ast.parse(source).body
+    except (SyntaxError, ValueError):
+        return False
+    *classes, name = parts
+    for cls in classes:
+        found = [n for n in body if isinstance(n, ast.ClassDef) and n.name == cls]
+        if not found or not cls.startswith("Test"):
+            return False
+        body = found[0].body
+    return name.startswith("test") and any(
+        isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name for n in body
+    )
+
+
 def _test_at(root, head: str, node: str) -> bool:
     """Is test ``node`` (`path.py::[Class::]name[params]`) defined in ``head``'s tree?"""
     path, _, rest = node.partition("::")
-    name = rest.rsplit("::", 1)[-1].split("[", 1)[0]
+    parts = rest.split("[", 1)[0].split("::")
     shown = GIT.run(root, "show", f"{head}:{path}")
-    return (
-        bool(name) and shown.ok and re.search(rf"\bdef {re.escape(name)}\(", shown.out) is not None
-    )
+    return bool(parts[-1]) and shown.ok and _defines(shown.out, parts)
+
+
+def _fix_shas(probe: str) -> list[str]:
+    """The shas ``probe`` affirmatively names as the fix (`fixed in|by <sha>`, not negated)."""
+    return [
+        m.group(1) for m in _FIXED_IN.finditer(probe) if not _NEGATED.search(probe[: m.start()])
+    ]
 
 
 def fixed_by_commit(it, probe: str, cfg: Config, ancestor: Ancestor | None = None) -> bool:
@@ -85,7 +113,7 @@ def fixed_by_commit(it, probe: str, cfg: Config, ancestor: Ancestor | None = Non
     check = ancestor or GIT.is_ancestor
     return any(
         check(cfg.root, sha, head) is True and check(cfg.root, sha, base) is False
-        for sha in _FIXED_IN.findall(probe)
+        for sha in _fix_shas(probe)
     )
 
 

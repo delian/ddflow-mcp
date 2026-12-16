@@ -285,6 +285,55 @@ def test_a_commit_named_in_prose_is_no_fix(proj):
     assert not _gate(proj, _cfg(proj)).ok
 
 
+@pytest.mark.parametrize("claim", ["not fixed in", "NOT fixed by", "never fixed in",
+                                   "not yet fixed in", "isn't fixed by"])  # fmt: skip
+def test_a_negated_fix_claim_is_no_fix(proj, claim):
+    log, sha = _fixed_by_commit(proj)
+    _triage(log, _finding(2, "HIGH"), "confirmed",
+            probe=f"{claim} {sha[:10]}, tests/test_t.py::test_fix")  # fmt: skip
+    _passed(log, "unit_tests", sha)
+    assert not _gate(proj, _cfg(proj)).ok
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "# def test_fix():\n#     assert True\n",
+        '"""\ndef test_fix():\n"""\n',
+        "def helper():\n    def test_fix():\n        pass\n",
+        "class Other:\n    def test_fix(self):\n        pass\n",
+        "def test_fix(:\n",
+    ],
+    ids=["commented", "docstring", "nested", "other-class", "syntax-error"],
+)
+def test_a_test_only_spelled_in_the_source_is_no_fix(proj, source):
+    """The named node must be a real, collectable definition at the tested head -- not a
+    comment, a string, a nested helper or a method of a class the node does not name."""
+    log, _sha = _fixed_by_commit(proj)
+    tree = proj / ".ddflow" / "worktrees" / "T1"
+    (tree / "tests" / "test_t.py").write_text(source)
+    _git(tree, "commit", "-qam", "only spelled")
+    head = _git(tree, "rev-parse", "HEAD")
+    _passed(log, "unit_tests", head)
+    assert not _gate(proj, _cfg(proj)).ok
+
+
+def test_a_class_method_and_a_parametrized_async_test_are_found(proj):
+    log, sha = _fixed_by_commit(proj)
+    tree = proj / ".ddflow" / "worktrees" / "T1"
+    (tree / "tests" / "test_t.py").write_text(
+        "class TestFix:\n    def test_fix(self):\n        pass\n\n"
+        "async def test_async(x):\n    pass\n"
+    )
+    _git(tree, "commit", "-qam", "class and async")
+    head = _git(tree, "rev-parse", "HEAD")
+    _triage(log, _finding(2, "HIGH"), "confirmed",
+            probe=f"fixed in {sha[:10]}, tests/test_t.py::TestFix::test_fix and "
+                  "tests/test_t.py::test_async[1]")  # fmt: skip
+    _passed(log, "unit_tests", head)
+    assert _gate(proj, _cfg(proj)).ok
+
+
 def test_a_test_the_head_does_not_define_is_no_fix(proj):
     log, sha = _fixed_by_commit(proj)
     _triage(log, _finding(2, "HIGH"), "confirmed",
