@@ -310,7 +310,7 @@ def _not_the_lanes(home: Path, reg: Path, key: str) -> tuple[bool, str]:
     the lane home (its HOME or cwd): a stale file can name a process that took the number since.
     ("", "") lets the command run."""
     try:
-        pid = json.loads(reg.read_text("utf-8"))[key]
+        pid = json.loads(reg.read_text(encoding="utf-8"))[key]
     except (OSError, ValueError, KeyError, TypeError):
         return False, f"{reg} names no process under {key!r}"
     if type(pid) is not int or pid <= 0:

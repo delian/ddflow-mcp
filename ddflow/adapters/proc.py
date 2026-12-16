@@ -141,7 +141,7 @@ def home_and_cwd(pid: int) -> tuple[str, str]:
     except (OSError, ValueError):
         pass
     try:
-        cwd = os.readlink(f"/proc/{int(pid)}/cwd")
+        cwd = str(Path(f"/proc/{int(pid)}/cwd").readlink())
     except (OSError, ValueError):
         pass
     return home, cwd
