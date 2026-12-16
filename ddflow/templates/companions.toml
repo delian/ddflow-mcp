@@ -58,6 +58,8 @@
 #               lane has a private HOME; with both named the lane is pointed at YOUR
 #               store, so the tool reviews through the one daemon and config you set up
 #               instead of an empty store of the lane's own. Empty: a per-lane store.
+#               Your own value is carried only when it is an existing directory, so
+#               the field cannot name a key or token and hand it to a lane.
 #   lane_probe  argv run in a lane's environment before the lane starts; exit 0 = the
 #               tool's route works from that lane. Read-only and cheap: it runs at
 #               every launch. Empty: only "is it on the lane's PATH" is checked.

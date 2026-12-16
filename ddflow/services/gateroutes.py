@@ -25,7 +25,7 @@ from __future__ import annotations
 import re
 import shlex
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -181,6 +181,8 @@ def _reviewer_route(
         return Route(REVIEWER, rev.name, status, why)
 
     if rev.kind == "command":
+        # the review runs its command with the reviewer's own variables over the environment
+        ctx = replace(ctx, env={**ctx.env, **rev.env})
         status, _, why = _program(rev.command, ctx)
         if status != OK:
             return route(status, why)
@@ -335,16 +337,31 @@ def tool_env(
     operator_home: str = "",
 ) -> dict[str, str]:
     """The variables that point a lane at the operator's own store of each command-line tool
-    serving one of ``gate_ids``: the launcher's own value (``environ``) of the companion's ``home_env`` when
-    set, else ``home_dir`` under ``operator_home``. A tool that declares neither gets nothing."""
+    serving one of ``gate_ids``: the launcher's own value (``environ``) of the companion's
+    ``home_env`` when set, else ``home_dir`` under ``operator_home``. A tool that declares
+    neither gets nothing.
+
+    The registry is project-writable, so ``home_env`` may name ANY variable of the launcher. Only
+    a value that is a store is carried: an absolute path of a directory that exists. A variable
+    set to anything else (a key, a token) reaches no lane, and the default place is not guessed
+    in its stead."""
     wanted = set(gate_ids)
     out: dict[str, str] = {}
     for c in companions:
         if c.is_mcp or not c.home_env or not wanted.intersection(c.gates):
             continue
         value = environ.get(c.home_env, "")
-        if not value and c.home_dir and operator_home:
-            value = str(Path(operator_home) / c.home_dir)
         if value:
-            out[c.home_env] = value
+            if _is_store(value):
+                out[c.home_env] = value
+        elif c.home_dir and operator_home:
+            out[c.home_env] = str(Path(operator_home) / c.home_dir)
     return out
+
+
+def _is_store(value: str) -> bool:
+    """Whether a variable's value names a store: an absolute path of an existing directory."""
+    try:
+        return Path(value).is_absolute() and Path(value).is_dir()
+    except (OSError, ValueError):
+        return False

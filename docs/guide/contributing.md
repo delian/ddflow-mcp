@@ -680,7 +680,10 @@ model_key  = "model"
 ```
 
 With `home_env` and `home_dir` the lane is pointed at your store (your own value of the
-variable wins when it is set). The other fields feed the check below.
+variable wins when it is set). Only a store is carried: your value must be an absolute path of
+an existing directory, and a variable the lane already owns (`HOME`, `[lanes].pass_env`)
+is left alone, so the field cannot hand a key or token to a lane. The other fields feed the
+check below.
 
 ### Gate routes: checked before a lane starts
 

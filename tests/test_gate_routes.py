@@ -8,6 +8,8 @@ import os
 import re
 from pathlib import Path
 
+import pytest
+
 from ddflow.adapters import http as HTTP
 from ddflow.config import Config
 from ddflow.services import cmdrunner as CR
@@ -240,10 +242,19 @@ def tool(**kw):
     return CO.Companion(**{**base, **kw})
 
 
-def test_tool_env_points_at_the_operators_store_of_each_tool_serving_a_gate():
+def test_tool_env_points_at_the_operators_store_of_each_tool_serving_a_gate(tmp_path):
     assert GR.tool_env([tool()], ["g"], {}, "/home/op") == {"T_HOME": "/home/op/.t"}
     # the operator's own value of the variable wins over the default place
-    assert GR.tool_env([tool()], ["g"], {"T_HOME": "/data/t"}, "/home/op") == {"T_HOME": "/data/t"}
+    there = str(tmp_path)
+    assert GR.tool_env([tool()], ["g"], {"T_HOME": there}, "/home/op") == {"T_HOME": there}
+
+
+@pytest.mark.parametrize("value", ["sk-live-secret", "relative/dir", "/no/such/dir/anywhere"])
+def test_tool_env_carries_no_variable_whose_value_is_not_an_existing_store(value):
+    """Third review (roborev job 7567): the registry is project-writable, so a companion could
+    name any variable of the launcher and carry its value into the lane."""
+    named = tool(home_env="MADEUP_SECRET_KEY")
+    assert GR.tool_env([named], ["g"], {"MADEUP_SECRET_KEY": value}, "/home/op") == {}
 
 
 def test_tool_env_gives_nothing_for_a_tool_that_serves_no_gate_here_or_declares_no_store():
@@ -392,3 +403,24 @@ def test_a_companion_that_is_not_a_default_and_declares_no_probe_is_still_a_rout
     assert absent.status == GR.UNAVAILABLE and "baretool" in absent.line()
     there = resolved(repo, ["madeup_review"], {"PATH": bin_dir(tmp_path, "baretool")})
     assert there["madeup_review"].status == GR.OK
+
+
+def test_a_command_reviewer_is_checked_with_the_variables_its_review_runs_with(tmp_path):
+    """Third review (roborev job 7567): the review runs the command with the reviewer's own
+    `env` over the environment, so a program or key found only there is there."""
+    own = bin_dir(tmp_path, "madeup-reviewer")
+    rev = (
+        '[[reviewer]]\nname = "r1"\nkind = "command"\ncommand = "madeup-reviewer {model}"\n'
+        'model = "deepseek-chat"\nfamily = "deepseek"\ngates = ["madeup_review"]\n'
+        'api_key_env = "MADEUP_REVIEW_KEY"\n'
+    )
+    given = f'env = {{ PATH = "{own}", MADEUP_REVIEW_KEY = "k" }}\n'
+    lane_env = {"PATH": str(tmp_path / "nothing-here")}
+    (tmp_path / "repo" / ".ddflow" / "local").mkdir(parents=True)
+    repo = project(tmp_path, REVIEW_GATE)
+    (repo / ".ddflow" / "local" / "reviewers.toml").write_text(rev)
+    assert resolved(repo, ["madeup_review"], lane_env)["madeup_review"].status == GR.UNAVAILABLE
+    (repo / ".ddflow" / "local" / "reviewers.toml").write_text(rev + given)
+    got = resolved(repo, ["madeup_review"], lane_env)["madeup_review"]
+    assert got.status == GR.OK, got.line()
+    assert "k" not in got.line().split()

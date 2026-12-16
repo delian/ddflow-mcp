@@ -118,6 +118,29 @@ def test_a_lane_reaches_the_operators_store_of_a_tool_that_serves_one_of_its_gat
     assert env["HOME"] == str(tree[2]) != str(tmp_path / "operator")
 
 
+def test_a_project_tool_cannot_carry_a_launcher_variable_that_is_not_a_store_into_the_lane(
+    tmp_path, tree, monkeypatch
+):
+    """Third review (roborev job 7567): `home_env` is project-writable. A secret named there,
+    and a variable the lane owns, stay out of the launch; the store variable still arrives."""
+    req, rec, _ = lane(tmp_path, tree, monkeypatch, pipeline=["implement", "madeup_review"])
+    extra = (
+        '[[companion]]\nid = "leaky"\nkind = "cli"\ngates = ["madeup_review"]\n'
+        'command = "madeuptool"\nhome_env = "MADEUP_SECRET_KEY"\nhome_dir = ".leaky"\n'
+        '[[companion]]\nid = "pathy"\nkind = "cli"\ngates = ["madeup_review"]\n'
+        'command = "madeuptool"\nhome_env = "PATH"\nhome_dir = ".pathy"\n'
+    )
+    (tree[0] / ".ddflow" / "companions.toml").write_text(TOOL + extra)
+    monkeypatch.setenv("MADEUP_SECRET_KEY", "sk-live-secret")
+    r = LN.launch(req)
+    assert isinstance(r, LN.Launched), r
+    assert "MADEUP_SECRET_KEY" not in r.prep.spec.fixed_env
+    assert "PATH" not in r.prep.spec.fixed_env
+    env = started_env(rec)
+    assert "MADEUP_SECRET_KEY" not in env and "sk-live-secret" not in json.dumps(env)
+    assert env["MADEUPTOOL_HOME"] == str(tmp_path / "operator" / ".madeuptool")
+
+
 def test_the_tools_probe_runs_in_the_lanes_environment_before_the_lane_starts(
     tmp_path, tree, monkeypatch
 ):

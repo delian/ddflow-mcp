@@ -47,15 +47,16 @@ def gate_ids(state: Any, item: str, cfg: Config) -> list[str]:
 
 def share_stores(prep: Any, repo: Path, gates: list[str]) -> Any:
     """``prep`` with the store variables of the tools serving ``gates`` in its launch; a
-    variable the launch already fixes stays as it is, and so does everything when the registry
-    cannot be read."""
+    variable the launch already fixes or passes on (``pass_env``), and the lane's HOME, stay as
+    they are, and so does everything when the registry cannot be read."""
     try:
         tools = CO.load(repo)
     except (OSError, ValueError):  # an unreadable registry: `check` says so, nothing is shared
         return prep
     stores = GR.tool_env(tools, gates, ENV.DEFAULT.snapshot(), operator_home())
     spec = prep.spec
-    fresh = {k: v for k, v in stores.items() if k not in spec.fixed_env}
+    own = {"HOME", *spec.fixed_env, *spec.pass_env}
+    fresh = {k: v for k, v in stores.items() if k not in own}
     if not fresh:
         return prep
     return replace(prep, spec=replace(spec, fixed_env={**spec.fixed_env, **fresh}))
