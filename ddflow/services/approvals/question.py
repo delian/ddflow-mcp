@@ -212,9 +212,10 @@ RECOMMENDED_MARK = "(recommended)"
 def split_recommended(options: list[str]) -> tuple[list[str], str]:
     """``options`` without the "(Recommended)" mark, and the marked one ("" when none is)."""
     out, rec = [], ""
-    for o in options:
-        if str(o).rstrip().lower().endswith(RECOMMENDED_MARK):
-            o = str(o).rstrip()[: -len(RECOMMENDED_MARK)].rstrip()
+    for given in options:
+        o = str(given)
+        if o.rstrip().lower().endswith(RECOMMENDED_MARK):
+            o = o.rstrip()[: -len(RECOMMENDED_MARK)].rstrip()
             rec = rec or o
         out.append(o)
     return out, rec
