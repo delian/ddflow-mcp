@@ -1217,19 +1217,11 @@
          },
          "item": {
           "type": "string",
-          "description": "Only this item's worktree: alone, what removing it would lose."
+          "description": "The task this research is for."
          },
          "apply": {
           "type": "boolean",
           "description": "Perform the safe actions."
-         },
-         "force": {
-          "type": "boolean",
-          "description": "Remove although it still has open children or dependents. ..."
-         },
-         "approval": {
-          "type": "string",
-          "description": "An agent's route: 'request' asks the operator, then the approval id they answered."
          },
          "append_body": {
           "type": "string",
@@ -1261,6 +1253,10 @@
          "reason": {
           "type": "string",
           "description": "Why the value was wrong. Required. Never the old value."
+         },
+         "force": {
+          "type": "boolean",
+          "description": "Remove although it still has open children or dependents. ..."
          },
          "keep": {
           "type": "string",
@@ -1297,6 +1293,10 @@
          "new": {
           "type": "string",
           "description": "Its new id."
+         },
+         "approval": {
+          "type": "string",
+          "description": "An agent's route: 'request' asks the operator, then the approval id they answered."
          },
          "undo": {
           "type": "boolean",
