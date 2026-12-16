@@ -361,26 +361,19 @@ def cmd_config(a, c: Ctx) -> int:
     if (refused := A.refuse_local_from_worktree(c.repo, edit, c._start)) is not None:
         print(refused.reason, file=sys.stderr)
         return refused.exit
-    out = A.configure(
-        c.repo,
-        edit,
-        agent=c.requested_agent,
-        approval=getattr(a, "approval", "") or "",
-        where=c._start,
-    )
+    approval = getattr(a, "approval", "") or ""
+    out = A.configure(c.repo, edit, agent=c.requested_agent, approval=approval, where=c._start)
     if out.exit != OK:  # failed (1), nothing (2) or refused (3): never collapsed into 0
         print(out.reason, file=sys.stderr)
         return out.exit
     # What `[lease] append_only_globs` just made ddflow write (D-shared-globs): a tracked
     # file changed, and the operator commits it with the config.
-    added = "".join(
+    added = out.data.get("tree_note", "") + "".join(
         f"\n  added to .gitattributes: {ln}" for ln in out.data.get("gitattributes_added", [])
     )
     if key:
-        # The file written is always named: a write that landed in another checkout than the
-        # caller meant read as a success (B542ea15064).
         where = f"   (in {out.data['path']}{', not committed' if out.data.get('local') else ''})"
-        note = out.data.get("tree_note", "") + out.data.get("shadow_note", "")
+        note = out.data.get("shadow_note", "")
         c.out(
             f"{out.data['key']} = {out.data['literal']}{where}{note}{added}",
             out.body(
@@ -399,11 +392,7 @@ def cmd_config(a, c: Ctx) -> int:
         )
         return OK
     if a.append_toml:
-        note = out.data.get("tree_note", "")
-        c.out(
-            f"appended to {out.data['path']}{note}{added}",
-            out.body(("path", "gitattributes_added")),
-        )
+        c.out(f"appended to {out.data['path']}{added}", out.body(("path", "gitattributes_added")))
         return OK
     if c.json:
         emit_json(out.body("rows"))
