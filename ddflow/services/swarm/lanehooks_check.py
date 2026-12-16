@@ -7,7 +7,9 @@ lease and nothing else. The hook runs it as ``__main__`` through `lanehooks.chec
 puts the reason on stderr (the exit-2 block mode of the command-hook dialects, and what the
 plugin template turns into a throw). It reads `.ddflow/local/lease-snapshot.json`
 (`enforce.hooksnap`), never the event log, for the lease and path decisions; only a refused shell
-command reads and appends one audit session note (best effort, the refusal stands if that fails). It FAILS OPEN: a crash or an unreadable lease allows the
+command appends one audit session note (best effort, the refusal stands if that fails), and only
+a harness's own question tool (`[hooks] question_tools`) reads the log (the lane's item) and
+appends the question it files (`services.question_route`; if that fails the plain refusal holds). It FAILS OPEN: a crash or an unreadable lease allows the
 call with one fixed line, because a guard that fails closed on its own bug stops every lane.
 
 A call that carries a file path is judged against the lease; a shell command is judged against

@@ -92,6 +92,8 @@ def test_extract_reads_the_common_shapes():
     assert two == ("(1) a (2) b Options: x; y.", [], "")
     five = {"questions": [{"question": "Which?", "options": list("abcde")}]}
     assert QR.extract(five) == ("Which? Options: a; b; c; d; e.", [], "")  # not 2-4: free text
+    one = {"questions": [{"question": "Which?", "options": ["only"]}]}
+    assert QR.extract(one) == ("Which? Options: only.", [], "")  # one option is no choice
     multi = {"questions": [{"question": "Which?", "multiSelect": True, "options": ["a", "b"]}]}
     # multi-select cannot be a single choice: free text that lists every option
     assert QR.extract(multi) == ("Which? Options (any number): a; b.", [], "")
