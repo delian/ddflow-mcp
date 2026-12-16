@@ -79,8 +79,14 @@ def _h_added(st: State, ev: Event, kind: str) -> None:
             it.contested.append(mine)
     elif it.removed:
         it.contested = []
+    # The same definition filed again (another clone) is no rewrite of the description: the
+    # item keeps the commit its first filing, or a later edit, was written against.
+    again = prior is not None and not it.removed and _defined(prior) == _defined(mine)
+    kept = dict(it.written_at)
     st.definitions[ev.subject] = mine
     _apply_definition(st, it, ev.data, kind)
+    if again:
+        it.written_at = kept
 
 
 def _defined(definition: dict[str, Any]) -> dict[str, Any]:

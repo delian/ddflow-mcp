@@ -399,3 +399,36 @@ def test_a_batch_asks_the_tip_of_each_edited_items_own_base(repo):
     assert B._stamp_of(written, st.items["T"]) == {}
     assert B._written_for(repo, st, [{"id": "P", "priority": 3}]) == {}  # no description edit
     assert B._written_for(repo, st, lambda _st: entries) == {}  # derived: never stamped
+
+
+# --- review finding (roborev job 7603): the stamp of the review event, not of a later add ---
+
+
+def test_the_same_definition_filed_again_later_does_not_move_the_start_of_the_measure(repo):
+    """Two clones file one definition, the second after a commit touched its files. Nobody
+    reviewed the task in between, so the measure still starts at the first filing's commit."""
+    first = _filed(repo)
+    _land(repo, "mine/b.py")
+    later = _git(repo, "rev-parse", "HEAD")
+    [added] = _data(repo, "task.added", "T")
+    again = {**added, "written_at": {"base": "main", "sha": later}}
+    EventLog(repo, "other-clone").append("task.added", "T", again)
+    st = state(repo)
+    assert not st.items["T"].contested
+    assert st.items["T"].written_at == {"base": "main", "sha": first}
+    f = _measure(repo)
+    assert (f.how, f.since, f.touching, f.files) == ("recorded", first, 1, ("mine/b.py",))
+
+
+def test_the_stamp_is_read_from_the_event_that_is_the_review(repo):
+    """Whatever the folded item holds, freshness reads the stamp of the write `reviewed_at`
+    chose: an item whose folded stamp is another write's is measured from the review's own."""
+    first = _filed(repo)
+    _land(repo, "mine/b.py")
+    st = state(repo)
+    st.items["T"].written_at = {"base": "main", "sha": _git(repo, "rev-parse", "HEAD")}
+    f = FR.measure(repo, st, _events(repo), "T")
+    assert f is not None and (f.how, f.since, f.touching) == ("recorded", first, 1)
+    # the events of the review are not in what was passed: nothing recorded is claimed
+    f = FR.measure(repo, st, [], "T")
+    assert f is not None and f.how == "filed"
