@@ -414,3 +414,48 @@ def test_a_recorded_commit_this_clone_does_not_have_falls_back_to_the_lookup_by_
     f = _measure(repo)
     assert (f.how, f.detail, f.touching, f.files) == ("edit", "", 1, ("mine/b.py",))
     assert f.since and f.since != gone["sha"] and f.drifted
+
+
+# --- review findings (roborev job 7635) -----------------------------------------------------
+
+
+def test_a_base_rewound_behind_the_recorded_commit_is_drift(repo):
+    """The task was written against B; the base was then put back to A. `B..A` holds no commit,
+    so a measure one way claims no drift although the files are no longer the ones described.
+    For a recorded commit the measure also counts what only the recorded side holds."""
+    _adopted(repo)
+    behind = _git(repo, "rev-parse", "HEAD")
+    _land(repo, "mine/b.py")
+    assert run_cli(repo, "phase", "add", "P", "--title", "phase")[0] == 0
+    assert run_cli(
+        repo, "task", "add", "T", "--phase", "P", "--title", "t", "--globs", "mine/*.py"
+    )[0] == 0  # fmt: skip
+    assert _measure(repo).touching == 0
+    _git(repo, "update-ref", "refs/heads/main", behind)
+    f = _measure(repo)
+    assert (f.how, f.touching, f.files) == ("recorded", 1, ("mine/b.py",))
+    assert f.drifted
+
+
+def test_the_definition_added_again_after_a_rewrite_brings_its_own_stamp(repo):
+    """add at S1, rewrite at S3, the identical add again (another clone, on S2) folded last:
+    the fold re-applies the add's words, so the stamp is that add's and not the rewrite's."""
+    first = _filed(repo)
+    events = _events(repo)
+    [added] = [e for e in events if e.kind == "task.added" and e.subject == "T"]
+    n = max(e.lamport for e in events)
+    s2, s3 = "b" * 40, "c" * 40
+    edit = Event("task.updated", "T", {"body": "rewritten", "written_at": {"base": "main", "sha": s3}},
+                 "a", n + 1, "2098-01-01T00:00:00Z")  # fmt: skip
+    twin = dataclasses.replace(
+        added, agent="other-clone", lamport=n + 2, ts="2098-01-02T00:00:00Z",
+        data={**added.data, "written_at": {"base": "main", "sha": s2}},
+    )  # fmt: skip
+    it = fold(sorted([*events, edit], key=Event.sort_key), strict=False).items["T"]
+    assert (it.body, it.written_at["sha"], it.written_by) == ("rewritten", s3, "edit")
+    it = fold(sorted([*events, edit, twin], key=Event.sort_key), strict=False).items["T"]
+    assert it.body == "describes mine/a.py"
+    assert (it.written_at["sha"], it.written_by) == (s2, "filed")
+    # with no rewrite in between, the first filing's stamp stays (job 7603)
+    it = fold(sorted([*events, twin], key=Event.sort_key), strict=False).items["T"]
+    assert (it.written_at["sha"], it.written_by) == (first, "filed")
