@@ -36,7 +36,7 @@ from ...infra import worktree as W
 REF_PREFIX = "refs/ddflow/salvage/"
 MANIFEST = "MANIFEST.json"
 _SHA = re.compile(r"[0-9a-f]{40,64}")
-_DAY_S = 86400
+_DAY_S = CK.AGE_UNITS["days"][0]
 
 
 class SalvageError(RuntimeError):
