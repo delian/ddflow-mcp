@@ -84,15 +84,18 @@ def digest(rev: Any) -> str:
     return _digests(rev)[0]
 
 
-def snapshot(repo: Path) -> dict[str, ReviewerIdentity] | None:
-    """The current reviewer identities by name, or None if they cannot be loaded."""
+def snapshot(repo: Path, *, committed: Path | None = None) -> dict[str, ReviewerIdentity] | None:
+    """The current reviewer identities by name, or None if they cannot be loaded.
+
+    ``committed``: the checkout whose committed layer is read instead of ``repo``'s (a linked
+    worktree being written), under ``repo``'s machine-local layer."""
 
     from .review import load_reviewers  # deferred: review -> gates -> reviewer_trust
 
     try:
         return {
             r.name: ReviewerIdentity(*_digests(r), r.kind, _executable(r))
-            for r in load_reviewers(Path(repo))
+            for r in load_reviewers(Path(repo), committed=committed)
         }
     except Exception:
         return None
@@ -134,7 +137,31 @@ def _log(repo: Path, agent: str):
     return ID.open_log(repo, Config.load(repo), agent)[0]
 
 
-def write(repo: Path, path: Path, text: str, *, person: bool = False, agent: str = "") -> None:
+def refusal(
+    repo: Path, path: Path, text: str, *, person: bool = False, committed: Path | None = None
+) -> str:
+    """Why `write` would refuse to put ``text`` in ``path``, or "". Writes nothing.
+
+    `write`'s own judgement (``dry_run``), so the two cannot differ: what a dry run asks, so
+    that a write reviewer trust will refuse is refused before an approval is requested or
+    spent for it (B542ea15064)."""
+    try:
+        write(repo, path, text, person=person, committed=committed, dry_run=True)
+    except ReviewerRefused as exc:
+        return str(exc)
+    return ""
+
+
+def write(
+    repo: Path,
+    path: Path,
+    text: str,
+    *,
+    person: bool = False,
+    agent: str = "",
+    committed: Path | None = None,
+    dry_run: bool = False,
+) -> None:
     """Write one config file as a tool, requiring a person for executable reviewers.
 
     Judged on the EFFECTIVE reviewers before and after, not on the text written: a
@@ -147,18 +174,33 @@ def write(repo: Path, path: Path, text: str, *, person: bool = False, agent: str
     Fails CLOSED when the reviewers cannot be read before or after: a guard that saw
     "no reviewers" whenever the files did not load would wave through exactly the write
     it exists to stop (roborev).
+
+    ``committed`` is the checkout ``path`` is committed in when that is a linked worktree of
+    ``repo``: the reviewers are then judged as THAT tree's committed files give them (under
+    ``repo``'s machine-local layer), so a command reviewer written into a worktree's config is
+    seen exactly as one written into the primary's (B542ea15064). The record still goes to
+    ``repo``'s shared log.
+
+    ``dry_run`` judges without writing or recording: the reviewers after are read with
+    ``path`` pending as ``text`` (`tomlcfg.pending_text`), and a refusal is raised as ever.
     """
     repo, path = Path(repo), Path(path)
-    before = snapshot(repo)
+    before = snapshot(repo, committed=committed)
     if before is None:
         raise ReviewerRefused(_unreadable("before"))
-    saved = path.read_bytes() if path.exists() else None
-    TC.atomic_write(path, text)
-    after = snapshot(repo)
+    saved = path.read_bytes() if path.exists() and not dry_run else None
+    if dry_run:
+        with TC.pending_text(path, text):
+            after = snapshot(repo, committed=committed)
+    else:
+        TC.atomic_write(path, text)
+        after = snapshot(repo, committed=committed)
     changed = {} if after is None else {n: v for n, v in after.items() if before.get(n) != v}
     commands = sorted(n for n, identity in changed.items() if identity.executable)
 
     def undo() -> None:
+        if dry_run:
+            return
         if saved is None:
             path.unlink(missing_ok=True)
         else:
@@ -175,7 +217,7 @@ def write(repo: Path, path: Path, text: str, *, person: bool = False, agent: str
             f".ddflow/local/reviewers.toml or `ddflow reviewers add` from your own "
             f"terminal. Nothing was written."
         )
-    if not changed:
+    if not changed or dry_run:
         return
     # The record is part of the write: a tool-written reviewer with no
     # `reviewer.configured` would count as the operator's. If it cannot be recorded --

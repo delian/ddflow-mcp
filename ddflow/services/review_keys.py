@@ -27,7 +27,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import quote
 
-from ..config_sections._layers import LOCAL_DIR, read_toml
+from ..config_sections._layers import LOCAL_DIR, layer_exists, read_toml
 from ..infra import git
 
 #: A safety bound on what is read from a key file (a real key is under a kilobyte); not a
@@ -196,7 +196,7 @@ def refuse_shared_key_files(root: Path, paths: tuple[Path, ...]) -> None:
     local = (Path(root) / LOCAL_DIR).resolve()
     for path in paths:
         p = Path(path)
-        if not p.is_file():
+        if not layer_exists(p):  # on disk, or pending: a dry run judges what the write will
             continue
         if p.resolve().parent == local and not _tracked(root, p.resolve()):
             continue

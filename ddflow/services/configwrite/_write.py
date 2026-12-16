@@ -239,6 +239,17 @@ def _result_problem(
     )
 
 
+def _checkout(repo: Path, layer: str, tree: Path | None) -> tuple[Path, Path | None]:
+    """``(home, committed)`` for a write to ``layer``: the checkout holding the file, and
+    that checkout again when it is a linked worktree whose committed layer the reviewer-trust
+    guard must read instead of the primary's (else None).
+
+    The committed layer lives in the caller's checkout; the machine-local one never does."""
+    if tree is None or layer == "local" or Path(tree).resolve() == repo.resolve():
+        return repo, None
+    return Path(tree), Path(tree)
+
+
 def apply_edit(
     repo: Path,
     edit: Edit,
@@ -249,8 +260,17 @@ def apply_edit(
     person: bool = False,
     approved: bool = False,
     agent: str = "",
+    tree: Path | None = None,
 ) -> EditResult:
     """The one way ddflow changes a config file: ``edit`` applied to ``layer``'s file.
+
+    ``repo`` is the primary checkout. ``tree`` is the checkout whose COMMITTED file is
+    written when that is a linked worktree of it (`infra.worktree.files_tree`): a committed
+    file reaches the project through the caller's branch, so writing the primary's copy from
+    a worktree dirtied the primary and left that branch with nothing (B542ea15064). The
+    machine-local layer is one per machine and is always ``repo``'s. Every judgement is the
+    one a write in the primary gets: the result is judged from its text, against ``repo``'s
+    gate table and local layer, and reviewer trust reads the tree being written.
 
     ``layer`` is `"file"` (the committed `.ddflow/config.toml`, which every clone gets) or
     `"local"` (the git-ignored `.ddflow/local/config.toml`: this machine's endpoints, hosts
@@ -273,7 +293,8 @@ def apply_edit(
     # The operator's write: their own shell, or an agent spending their approval.
     operator = person or approved or not agent_marker(agent)
     own = edit.own if isinstance(edit, Block) and layer == "local" and edit.own else "config.toml"
-    path = TC.layer_path(repo, layer, own)
+    home, committed = _checkout(repo, layer, tree)
+    path = TC.layer_path(home, layer, own)
     if layer == "local":
         # Even for a dry run: the lock below creates the directory anyway, and a `local/`
         # that exists without its own `*` ignore is one `git add` from committing whatever
@@ -289,16 +310,22 @@ def apply_edit(
         failure = failure or _result_problem(repo, edit, layer, path, prev, text, guards, operator)
         if failure:
             return EditResult(failure, text)
-        if not dry_run:
+        trust = {"person": person, "committed": committed}
+        if dry_run:
+            # Judged as the write would be, without it: a dry run that passed a write the
+            # reviewer-trust guard then refused let an approval be spent on nothing.
+            if refused := RT.refusal(repo, path, text, **trust):
+                return EditResult(ReviewerRefusal(refused), text)
+        else:
             try:
                 # The one place a tool writes config: under the reviewer-trust guard. An
                 # agent's `kind = "command"` reviewer is undone and refused, and any
                 # reviewer whose identity a tool created or changed is recorded, to count
                 # only after a person approves it.
-                RT.write(repo, path, text, person=person, agent=agent)
+                RT.write(repo, path, text, agent=agent, **trust)
             except RT.ReviewerRefused as exc:
                 return EditResult(ReviewerRefusal(str(exc)), text)
     added: list[str] = []
     if layer == "file" and own == "config.toml" and not dry_run:
-        added = SF.sync_attributes(repo)
+        added = SF.sync_attributes(home)
     return EditResult("", text, path, added)
