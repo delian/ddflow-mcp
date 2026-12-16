@@ -78,22 +78,40 @@ class Ctx:
     tag: str = ""
 
     @cached_property
-    def index(self) -> sim.Index:
-        """Items and bugs, tokenised ONCE for every section. Lessons, memories, research
-        notes and decisions are the retrieval call's (`guidance`), which ranks its own."""
+    def _records(self) -> tuple[list[dict], list[dict]]:
+        """(item records, bug records) as the similarity engine reads them. Kept apart:
+        an item and a bug may share an id, and one index keyed by bare id would hand
+        one of them the other's score."""
         items, bugs = self.st.items, self.st.bugs
-        return sim.build(
-            r
-            for r in similar_records(self.st)
-            if (r["kind"] == "bug" and r["id"] in bugs)
-            or (r["id"] in items and items[r["id"]].kind == r["kind"])
-        )
+        mine: list[dict] = []
+        theirs: list[dict] = []
+        for r in similar_records(self.st):
+            if r["kind"] == "bug":
+                if r["id"] in bugs:
+                    theirs.append(r)
+            elif r["id"] in items and items[r["id"]].kind == r["kind"]:
+                mine.append(r)
+        return mine, theirs
 
     @cached_property
-    def scores(self) -> list[tuple[str, float]]:
-        """(id, score) of every indexed record at or above the floor, best first."""
-        hits = self.index.query({"title": self.text, "body": ""})
+    def index(self) -> sim.Index:
+        """The items, tokenised ONCE for every section. Lessons, memories, research notes
+        and decisions are the retrieval call's (`guidance`), which ranks its own."""
+        return sim.build(self._records[0])
+
+    @cached_property
+    def bug_index(self) -> sim.Index:
+        """The bugs, tokenised once."""
+        return sim.build(self._records[1])
+
+    def _at_floor(self, index: sim.Index) -> list[tuple[str, float]]:
+        hits = index.query({"title": self.text, "body": ""})
         return [(i, s) for i, s in hits if s >= self.floor]
+
+    @cached_property
+    def bug_scores(self) -> list[tuple[str, float]]:
+        """(bug id, score) of every bug at or above the floor, best first."""
+        return self._at_floor(self.bug_index)
 
     def in_scope(self, it: Item | None) -> bool:
         """Is ``it`` inside this call's `--phase` and `--tag` (a missing or removed item is not)."""
@@ -113,9 +131,9 @@ class Ctx:
 
     @cached_property
     def item_hits(self) -> list[tuple[Item, float]]:
+        """(item, score) of every item at or above the floor and inside the call's scope."""
         items = self.st.items
-        got = [(items[i], s) for i, s in self.scores if self.index.doc(i).kind != "bug"]
-        return [(it, s) for it, s in got if self.in_scope(it)]
+        return [(items[i], s) for i, s in self._at_floor(self.index) if self.in_scope(items[i])]
 
     @cached_property
     def open_hits(self) -> list[tuple[Item, float]]:

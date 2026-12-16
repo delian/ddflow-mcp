@@ -166,7 +166,7 @@ def bugs(ctx: Ctx) -> Section:
     """Open and recently fixed bugs on the same text, or filed against a neighbour."""
     st = ctx.st
     near = {it.id for it, _s in ctx.neighbours}
-    found = [(st.bugs[i], s) for i, s in ctx.scores if ctx.index.doc(i).kind == "bug"]
+    found = [(st.bugs[i], s) for i, s in ctx.bug_scores]
     if ctx.phase or ctx.tag:
         # --phase and --tag narrow the overlap: a bug is in scope through the item it was
         # filed against, and one filed against nothing is in no phase and carries no tag.

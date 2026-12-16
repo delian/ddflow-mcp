@@ -17,6 +17,7 @@ from ...core.progress.tallies import phase_of
 from ...core.records import WORK_KINDS
 from .. import planlint as LINT
 from .. import priority as PRI
+from .. import similar as sim
 from .. import waves as WV
 from ..roadmap_review.snapshot import plain
 from .context import Ctx, Section, Unavailable, cut
@@ -60,17 +61,25 @@ def _lint_snapshot(ctx: Ctx, scope: list[str]) -> dict:
     return snap
 
 
-def _reads_like(ctx: Ctx):
-    """The lint's duplicate hunt over the pack's own index: the items a title and body
-    score `[dedupe].ask_threshold` or more against. None when `[dedupe].on_match` is off,
-    as the add-time check is then: the lint skips the check and the section says so."""
-    dd = ctx.cfg.dedupe
-    if dd.on_match == "off":
+def _reads_like(ctx: Ctx, scope: list[str]):
+    """The lint's duplicate hunt, by the ADD-TIME policy (`similar.assess`,
+    `similar.is_duplicate`) over the pack's own index: which items an add of this
+    neighbour would be asked about, with `[dedupe].kinds`, `min_words` and the named and
+    related exemptions as an add applies them. None when `[dedupe].on_match` is off: the
+    lint skips the check and the section says so."""
+    cfg = ctx.cfg
+    if cfg.dedupe.on_match == "off":
         return None
+    items = ctx.st.items
+    own = {(items[i].title, items[i].body): i for i in scope}
 
     def similar(title: str, body: str) -> list[str]:
-        hits = ctx.index.query({"title": title, "body": body})
-        return [i for i, s in hits if s >= dd.ask_threshold and i in ctx.st.items]
+        it = items.get(own.get((title, body), ""))
+        if it is None:
+            return []
+        record = {"id": it.id, "kind": it.kind, "title": title, "body": body, "item": it.parent}
+        found = sim.assess(ctx.index, record, cfg)
+        return [c.id for c in found.candidates if sim.is_duplicate(c, found, cfg, it.kind)]
 
     return similar
 
@@ -88,7 +97,7 @@ def gaps(ctx: Ctx) -> Section:
     except Unavailable as exc:
         return Section("gaps", "unavailable", str(exc), note=note, extra={"intake": intake})
     cfg = ctx.cfg
-    hunt = _reads_like(ctx)
+    hunt = _reads_like(ctx, scope)
     report = LINT.lint(
         snap,
         scope=scope,
@@ -148,7 +157,10 @@ def _needs(ctx: Ctx) -> list[dict]:
     out = [
         {"id": tok, "why": "named in the request"}
         for tok in dict.fromkeys(LINT._ID_TOKEN.findall(ctx.text))
-        if tok in live and not live[tok].terminal and live[tok].kind in WORK_KINDS
+        if tok in live
+        and sim._ID_SHAPE.fullmatch(tok)  # an id, not a word: the engine's own named-id rule
+        and not live[tok].terminal
+        and live[tok].kind in WORK_KINDS
     ]
     have = {n["id"] for n in out}
     for it, _score in ctx.neighbours:
