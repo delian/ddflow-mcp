@@ -26,6 +26,7 @@ from typing import Any
 
 from ...config import Config
 from ...infra import worktree as W
+from ...infra.container import default_worktree_root
 from ...infra.log import EventLog
 from .. import approval as AP
 from .. import sessions as S
@@ -35,7 +36,7 @@ from ..leaseclock import localize
 from . import loss as LS
 from . import salvage as SV
 from .model import _key
-from .plan import _claimed_by, _state_of, our_trees
+from .plan import _claimed_by, our_trees
 from .stranded import _protected
 
 VERB = "cleanup.force"
@@ -122,10 +123,11 @@ def measure(
         base=_base(root, cfg, item),
         branch=target.branch,
         item=item,
-        item_state=_state_of(item) if item is not None else "",
         guard=_protected(root, cfg, state),
         callers=callers,
         table=table,
+        ours=root / default_worktree_root(cfg.worktree.root),
+        own=tuple(cfg.worktree.local_files),
     )
 
 

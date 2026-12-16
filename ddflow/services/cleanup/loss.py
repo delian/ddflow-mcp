@@ -70,19 +70,18 @@ class Loss:
     protected: str = ""
     protected_why: str = ""
     standing: bool = False
+    #: Why this is not a tree ddflow may remove at all ("" when it is): the primary checkout,
+    #: or a directory git does not register that is outside ddflow's worktree root.
+    not_ours: str = ""
     #: Porcelain status lines, for the digest only.
     status: list[str] = field(default_factory=list, repr=False)
 
     @property
     def holds_work(self) -> bool:
-        """Anything that exists nowhere else: unknown counts as work."""
-        return bool(
-            not self.readable
-            or self.uncommitted
-            or self.untracked
-            or self.ignored
-            or self.unmerged != 0
-        )
+        """Anything that exists nowhere else: unknown counts as work. Ignored files are saved
+        with the rest but do not count: every tree holds some (a `.env`, a tool's state), and
+        `--apply` has always removed a tree that holds nothing else."""
+        return bool(not self.readable or self.uncommitted or self.untracked or self.unmerged != 0)
 
     @property
     def needs_force(self) -> bool:
@@ -100,6 +99,8 @@ class Loss:
     def blockers(self) -> list[str]:
         """What no force and no approval overrides, as sentences."""
         out: list[str] = []
+        if self.not_ours:
+            out.append(self.not_ours)
         if self.protected:
             out.append(self.protected_why)
         if self.standing:
@@ -289,7 +290,14 @@ def not_its_own(tree: Path) -> str:
     return f"its .git link is missing: git answers for {top.out.strip()} instead"
 
 
-def _measure(loss: Loss, tree: Path) -> None:
+def _own(path: str, own: tuple[str, ...]) -> bool:
+    """Is the ignored ``path`` ddflow's own in the tree: its `.ddflow/` folder, or a file it
+    copied in from the primary (`[worktree].local_files`)? Neither is the tree's work."""
+    name = path.rstrip("/")
+    return name == ".ddflow" or name.startswith(".ddflow/") or name in own
+
+
+def _measure(loss: Loss, tree: Path, own: tuple[str, ...] = ()) -> None:
     foreign = not_its_own(tree)
     work = W.tree_work(tree, loss.base) if not foreign else None
     if work is None or not work.readable:
@@ -298,10 +306,11 @@ def _measure(loss: Loss, tree: Path) -> None:
         loss.files = len(work_files(tree))
         return
     loss.unmerged = work.ahead
-    loss.status = sorted(e.line() for e in work.entries if not W.is_cache(e.path))
-    for e in work.entries:
-        if W.is_cache(e.path):
-            continue
+    kept = [
+        e for e in work.entries if not W.is_cache(e.path) and not (e.ignored and _own(e.path, own))
+    ]
+    loss.status = sorted(e.line() for e in kept)
+    for e in kept:
         (loss.ignored if e.ignored else loss.untracked if e.untracked else loss.uncommitted).append(
             e.path
         )
@@ -318,17 +327,21 @@ def assess(
     base: str,
     branch: str = "",
     item: Any = None,
-    item_state: str = "",
     guard: _Protected | None = None,
     callers: tuple[Path | None, ...] = (),
     table: procscan.ProcTable | None = None,
+    ours: Path | None = None,
+    own: tuple[str, ...] = (),
 ) -> Loss:
-    """Measure ``tree``. Reads only: nothing is repaired, saved or removed here."""
+    """Measure ``tree``. Reads only: nothing is repaired, saved or removed here. ``ours`` is
+    ddflow's worktree root (where an unregistered directory may still be ddflow's); ``own``
+    the ignored files ddflow itself copied into the tree."""
     tree = Path(tree)
     here = tree.resolve()
     loss = Loss(name=tree.name, path=str(tree), branch=branch, base=base)
     if item is not None:
-        loss.item, loss.item_state = item.id, item_state or item.state
+        # a removed item is out of the queue whatever state it was left in (B37d52cecc7)
+        loss.item, loss.item_state = item.id, "removed" if item.removed else item.state
         loss.finished = bool(item.terminal or item.removed)
     entries = W.list_worktrees(root)
     mine = next((e for e in entries if _key(e.get("worktree", "")) == str(here)), None)
@@ -341,7 +354,14 @@ def assess(
         for e in entries
         if e.get("worktree") and here in Path(e["worktree"]).resolve().parents
     )
-    _measure(loss, tree)
+    if here == root.resolve():
+        loss.not_ours = f"{tree} is the primary checkout, which ddflow never removes"
+    elif mine is None and (ours is None or ours.resolve() not in here.parents):
+        loss.not_ours = (
+            f"{tree} is not a worktree git registers for this repository, and it is outside "
+            f"ddflow's worktree root: ddflow removes only what it made"
+        )
+    _measure(loss, tree, own)
     if not loss.readable:
         loss.repair = registration(root, tree)
     loss.processes = live_processes(here, table)

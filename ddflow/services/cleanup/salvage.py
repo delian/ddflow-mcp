@@ -126,7 +126,7 @@ def _restore_notes(loss: Loss, saved: Saved) -> list[str]:
 def save(root: Path, loss: Loss, *, now: str = "") -> Saved:
     """Write everything ``loss`` names that exists nowhere else; see the module text."""
     tree = Path(loss.path)
-    if not loss.holds_work and not loss.submodules:
+    if not (loss.holds_work or loss.submodules or loss.ignored):
         return Saved()
     stamp = now or CK.now_utc().strftime("%Y%m%dT%H%M%SZ")
     home = fsio.ensure_ignored_dir(root / SALVAGE_DIR, comment="work saved by `ddflow cleanup`")

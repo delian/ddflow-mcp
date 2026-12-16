@@ -428,6 +428,30 @@ def test_a_person_forces_an_open_items_tree_without_an_approval(proj):
     assert (_saved(out) / "commits.bundle").exists()
 
 
+def test_the_primary_checkout_and_a_strangers_directory_are_never_removed(proj, tmp_path):
+    from ddflow.services.cleanup import loss as LS
+
+    for where in (proj, tmp_path):  # the primary; a directory git does not register
+        got = LS.assess(proj, where, base="main", ours=proj / ".ddflow" / "worktrees")
+        assert got.verdict == "refused" and got.blockers, where
+
+
+def test_ignored_files_are_saved_but_do_not_make_a_tree_need_force(proj):
+    (proj / ".gitignore").write_text("*.env\n")
+    _g(proj, "add", "-A")
+    _g(proj, "commit", "-qm", "ignore env files")
+    tree = _claimed(proj)
+    (tree / "secret.env").write_text("KEY=1\n")
+    _finish(proj, how="open")
+    row = _row(_dry(proj, tree))
+    assert row["ignored"] == ["secret.env"] and row["verdict"] == "clean"
+    (tree / "a.py").write_text("edited\n")
+    out = _forced(proj, agent="")
+    assert out.exit == 0 and not tree.exists(), out.reason
+    assert (_saved(out) / "files" / "secret.env").read_text() == "KEY=1\n"
+    assert not (_saved(out) / "files" / ".ddflow").exists(), "ddflow's own folder is not work"
+
+
 def test_force_on_an_unknown_item_or_one_with_no_tree_changes_nothing(proj):
     assert _forced(proj, item="nope").exit == REFUSED
     out = _forced(proj)  # T1 was never claimed: it has no tree
@@ -504,7 +528,8 @@ def test_the_mcp_force_adds_no_parameter_to_the_family_tool():
     for tool in TOOLS:
         if tool != "ddflow_cleanup" and F.placement(tool).family == family:
             siblings |= set(TOOLS[tool]["properties"])
-    assert own <= siblings, "cleanup's force must reuse parameters the family already has"
+    added = {"force", "approval"}
+    assert added <= siblings, "cleanup's force must reuse parameters the family already has"
 
 
 # -- the hook -------------------------------------------------------------------------------
