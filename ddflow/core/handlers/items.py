@@ -82,11 +82,11 @@ def _h_added(st: State, ev: Event, kind: str) -> None:
     # The same definition filed again (another clone) is no rewrite of the description: the
     # item keeps the commit its first filing, or a later edit, was written against.
     again = prior is not None and not it.removed and _defined(prior) == _defined(mine)
-    kept = dict(it.written_at)
+    kept = dict(it.written_at), it.written_by
     st.definitions[ev.subject] = mine
     _apply_definition(st, it, ev.data, kind)
     if again:
-        it.written_at = kept
+        it.written_at, it.written_by = kept
 
 
 def _defined(definition: dict[str, Any]) -> dict[str, Any]:
@@ -100,6 +100,7 @@ def _apply_definition(st: State, it: Item, d: dict[str, Any], kind: str) -> None
     # The stamp of THIS write, or none: an add that recorded no commit (an older ddflow) must
     # not leave the item measured from the commit of a definition it replaced.
     it.written_at = written_at_of(d)
+    it.written_by = "filed" if it.written_at else ""
     it.title = d.get("title", it.title)
     it.parent = _safe_parent(st, it.id, d.get("parent", it.parent))
     it.needs = list(d.get("needs", it.needs))
@@ -189,6 +190,7 @@ def _restamp(it: Item, d: dict[str, Any]) -> None:
     what the description was written against (INT-written-at). Any other edit leaves it."""
     if any(f in d for f in (*DESCRIPTION, WRITTEN_AT)):
         it.written_at = written_at_of(d)
+        it.written_by = "edit" if it.written_at else ""
 
 
 def _h_need_lifted(st: State, ev: Event) -> None:

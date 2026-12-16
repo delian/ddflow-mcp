@@ -318,6 +318,10 @@ class Item:
     #: Empty when that write recorded none (an older ddflow, or git could not say): freshness
     #: then looks the commit up by time, as before.
     written_at: dict[str, str] = field(default_factory=dict, metadata={"omit_empty": True})
+    #: Which write left `written_at`: "filed" (the add) or "edit" (a rewrite of the description
+    #: after it); empty with it. Folded state for `services.freshness`, which so need not work
+    #: out from the events' times which write the fold kept.
+    written_by: str = field(default="", metadata={"internal": True})
     #: How a DONE item was shown to be done, when nobody ran its gates: "ticked in
     #: docs/todo.md:41". ddflow does not invent completion, so when it records some it
     #: records who said so.
