@@ -320,6 +320,29 @@ def _measure(loss: Loss, tree: Path, own: tuple[str, ...] = ()) -> None:
     loss.submodules = _submodules(tree)
 
 
+def _place(loss: Loss, root: Path, here: Path, ours: Path | None) -> None:
+    """Where the tree stands in git's own list: registered, locked, nested in, and whether it
+    is a tree ddflow may remove at all."""
+    entries = W.list_worktrees(root)
+    mine = next((e for e in entries if _key(e.get("worktree", "")) == str(here)), None)
+    loss.registered = mine is not None
+    if mine is not None and "locked" in mine:
+        reason = mine["locked"]
+        loss.locked = "" if reason == "true" else reason
+    loss.nested = sorted(
+        e["worktree"]
+        for e in entries
+        if e.get("worktree") and here in Path(e["worktree"]).resolve().parents
+    )
+    if here == root.resolve():
+        loss.not_ours = f"{loss.path} is the primary checkout, which ddflow never removes"
+    elif mine is None and (ours is None or ours.resolve() not in here.parents):
+        loss.not_ours = (
+            f"{loss.path} is not a worktree git registers for this repository, and it is "
+            f"outside ddflow's worktree root: ddflow removes only what it made"
+        )
+
+
 def assess(
     root: Path,
     tree: Path,
@@ -343,24 +366,7 @@ def assess(
         # a removed item is out of the queue whatever state it was left in (B37d52cecc7)
         loss.item, loss.item_state = item.id, "removed" if item.removed else item.state
         loss.finished = bool(item.terminal or item.removed)
-    entries = W.list_worktrees(root)
-    mine = next((e for e in entries if _key(e.get("worktree", "")) == str(here)), None)
-    loss.registered = mine is not None
-    if mine is not None and "locked" in mine:
-        reason = mine["locked"]
-        loss.locked = "" if reason == "true" else reason
-    loss.nested = sorted(
-        e["worktree"]
-        for e in entries
-        if e.get("worktree") and here in Path(e["worktree"]).resolve().parents
-    )
-    if here == root.resolve():
-        loss.not_ours = f"{tree} is the primary checkout, which ddflow never removes"
-    elif mine is None and (ours is None or ours.resolve() not in here.parents):
-        loss.not_ours = (
-            f"{tree} is not a worktree git registers for this repository, and it is outside "
-            f"ddflow's worktree root: ddflow removes only what it made"
-        )
+    _place(loss, root, here, ours)
     _measure(loss, tree, own)
     if not loss.readable:
         loss.repair = registration(root, tree)

@@ -265,6 +265,28 @@ def test_a_directory_git_no_longer_registers_is_copied_whole_and_removed(proj):
     assert not (saved / "tree" / "__pycache__").exists(), "a cache is not work"
 
 
+def test_a_half_removed_tree_is_not_measured_as_the_primary_checkout(proj):
+    """Bcleanup-deregistered-tree, Bcleanup-half-removed: a removal that timed out half way
+    left a directory with no `.git` and no registration. Git, asked there, walks up and
+    answers for the PRIMARY, so the leftover was judged by the primary's uncommitted files."""
+    tree = _claimed(proj)
+    (tree / "left.txt").write_text("leftover\n")
+    _finish(proj)
+    common = Path(_g(proj, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    shutil.rmtree(common / "worktrees" / tree.name)
+    (tree / ".git").unlink()
+    (proj / "primary-only.txt").write_text("the primary's own uncommitted file\n")
+    listed = {t["path"]: t for t in api.cleanup(proj, agent="sweeper").data["trees"]}
+    assert listed[str(tree)]["kind"] == "unreadable", listed[str(tree)]
+    row = _row(_dry(proj, tree))
+    assert row["readable"] is False and row["uncommitted"] == [] and row["untracked"] == []
+    assert "primary-only.txt" not in json.dumps(row)
+    out = _forced(proj)
+    assert out.exit == 0 and not tree.exists(), out.reason
+    assert (_saved(out) / "tree" / "left.txt").read_text() == "leftover\n"
+    assert (proj / "primary-only.txt").exists()
+
+
 def _diverged(repo: Path, tree: Path) -> None:
     (tree / "a.py").write_text("mine\n")
     _g(tree, "commit", "-qam", "mine")
