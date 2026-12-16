@@ -211,7 +211,7 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
         if chk.extension:
             return DD.extend(
                 log, cfg, chk, "phase.added", st=st, globs=GS.parse(globs),
-                written=_stamp_onto(onto, st, chk.extension["target"]),
+                written=WA.stamp_for(onto, st.items.get(chk.extension["target"])),
             )  # fmt: skip
         log.append(
             "phase.added",
@@ -366,18 +366,9 @@ def _stamps_onto(
     ONTO an existing item, whose globs it then widens: ``""`` is the default branch (``default``,
     already asked), and the item the answer names adds its own base when it is bound to one.
     Git, asked before the events lock."""
-    stamps = {"": default} if default else {}
     onto = st.items.get(getattr(answer, "target", "") or "")
-    if onto is not None and onto.base:
-        stamps[onto.base] = WA.stamp(repo, onto.base)
-    return stamps
-
-
-def _stamp_onto(stamps: dict[str, dict[str, str]], st, target: str) -> dict[str, str]:
-    """The stamp for widening ``target``, read under the lock: the one taken on the base it has
-    NOW, else none (a base nobody asked git about is not asked here, and nothing is claimed)."""
-    it = st.items.get(target)
-    return (stamps.get(it.base) or {}) if it is not None else {}
+    bound = WA.stamps(repo, [onto.base]) if onto is not None and onto.base else {}
+    return {**({"": default} if default else {}), **bound}
 
 
 def _task_draft(draft: TaskDraft | str, legacy: dict[str, Any]) -> TaskDraft:
@@ -467,7 +458,7 @@ def task_add(
         if chk.extension:
             return DD.extend(
                 log, cfg, chk, "task.added", st=st, globs=GS.parse(draft.globs),
-                written=_stamp_onto(onto, st, chk.extension["target"]),
+                written=WA.stamp_for(onto, st.items.get(chk.extension["target"])),
             )  # fmt: skip
         plan = None
         adopted: list[str] = []

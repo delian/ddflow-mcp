@@ -172,22 +172,11 @@ def _written_for(repo: Path, st, entries: Any) -> dict[str, dict[str, str]]:
     base of an item nothing has bound yet). Entries derived from the state (a roadmap-review
     apply or its rollback, a wave restamp) are not written against today's tip -- a rollback
     restores an older text -- so they record none, and freshness keeps its lookup by time."""
-    out: dict[str, dict[str, str]] = {}
     if not isinstance(entries, list):
-        return out
-    for entry in entries:
-        if not (isinstance(entry, dict) and any(k in entry for k in _DESCRIBES)):
-            continue
-        it = st.items.get(entry.get("id"))
-        if it is not None and it.base not in out:
-            out[it.base] = WA.stamp(repo, it.base)
-    return {base: at for base, at in out.items() if at}
-
-
-def _stamp_of(written: dict[str, dict[str, str]] | None, it) -> dict[str, str]:
-    """The stamp asked for the base ``it`` has NOW, or none: an item whose base moved between
-    the question and the lock is not stamped with another branch's tip."""
-    return (written or {}).get(it.base) or {}
+        return {}
+    described = (e for e in entries if isinstance(e, dict) and any(k in e for k in _DESCRIBES))
+    items = (st.items.get(e.get("id")) for e in described)
+    return WA.stamps(repo, (it.base for it in items if it is not None))
 
 
 def _record(  # noqa: PLR0913 -- one decision's events, and what its edits were written against
@@ -215,7 +204,7 @@ def _record(  # noqa: PLR0913 -- one decision's events, and what its edits were 
                 ledger.observe(event)
         alongside = ()
     for it, fields in plans:
-        log.append(f"{it.family}.updated", it.id, WA.stamped(fields, _stamp_of(written, it)))
+        log.append(f"{it.family}.updated", it.id, WA.stamped(fields, WA.stamp_for(written, it)))
     for it, lease, globs, res in retargets:
         L.retarget(log, it.id, lease, globs, res)
     append_prepared_terminals(

@@ -118,10 +118,10 @@ def test_a_batch_asks_the_tip_of_each_edited_items_own_base(repo):
         "": {"base": "main", "sha": main},
     }
     # recorded per item: its own base's stamp, and none when the base moved since it was asked
-    assert B._stamp_of(written, st.items["T"]) == {"base": "develop", "sha": dev}
-    assert B._stamp_of(written, st.items["U"]) == {"base": "main", "sha": main}
+    assert WA.stamp_for(written, st.items["T"]) == {"base": "develop", "sha": dev}
+    assert WA.stamp_for(written, st.items["U"]) == {"base": "main", "sha": main}
     st.items["T"].base = "release"
-    assert B._stamp_of(written, st.items["T"]) == {}
+    assert WA.stamp_for(written, st.items["T"]) == {}
     assert B._written_for(repo, st, [{"id": "P", "priority": 3}]) == {}  # no description edit
     assert B._written_for(repo, st, lambda _st: entries) == {}  # derived: never stamped
 
@@ -343,14 +343,14 @@ def test_an_add_answered_onto_an_item_asks_the_tip_of_that_items_own_base(repo):
     st.items["T"].base = "develop"  # as a claim on a release line binds it
     stamps = ADD._stamps_onto(repo, st, DD.Answer("merge_into", "T"), default)
     assert stamps == {"": default, "develop": {"base": "develop", "sha": dev}}
-    assert ADD._stamp_onto(stamps, st, "T") == {"base": "develop", "sha": dev}
-    assert ADD._stamp_onto(stamps, st, "P") == default
+    assert WA.stamp_for(stamps, st.items.get("T")) == {"base": "develop", "sha": dev}
+    assert WA.stamp_for(stamps, st.items.get("P")) == default
     st.items["T"].base = "release"  # moved since git was asked: nothing is claimed
-    assert ADD._stamp_onto(stamps, st, "T") == {}
+    assert WA.stamp_for(stamps, st.items.get("T")) == {}
     # no answer, or one that names no item: only the default branch is asked
     assert ADD._stamps_onto(repo, st, None, default) == {"": default}
     assert ADD._stamps_onto(repo, st, DD.Answer("new"), default) == {"": default}
-    assert ADD._stamp_onto({}, st, "nobody") == {}
+    assert WA.stamp_for({}, st.items.get("nobody")) == {}
 
 
 # --- review finding (roborev job 7619) ------------------------------------------------------
