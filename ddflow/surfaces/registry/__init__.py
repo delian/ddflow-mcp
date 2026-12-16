@@ -48,6 +48,8 @@ from ._command import (
 from ._command_names import (
     CLI_COMMAND_NAMES,
     CLI_FLAG_COMMANDS,
+    SELECTOR_COMMAND_NAMES,
+    command_for_call,
     command_for_path,
 )
 from ._derived import (
@@ -231,6 +233,7 @@ __all__ = (
     "REFUSAL_KEY",
     "SCHEMA_KEY",
     "SCHEMA_VERSIONS",
+    "SELECTOR_COMMAND_NAMES",
     "SHAPES",
     "TOOL_PREFIX",
     "TYPES",
@@ -247,6 +250,7 @@ __all__ = (
     "array_schema",
     "by_tool",
     "closest",
+    "command_for_call",
     "command_for_path",
     "command_name",
     "covering_tools",
