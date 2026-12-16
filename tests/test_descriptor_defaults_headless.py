@@ -81,5 +81,5 @@ def test_an_end_command_without_its_timeout_is_refused():
     raw = (ROOT / f"ddflow/harnesses/{harness}.toml").read_text("utf-8")
     raw, n = re.subn(r"(?m)^lane_end_timeout_s = .*\n", "", raw, count=1)
     assert n == 1
-    with pytest.raises(DescriptorError, match="lane_end_argv needs headless.lane_end_timeout_s"):
+    with pytest.raises(DescriptorError, match=r"lane_end_argv needs headless\.lane_end_timeout_s"):
         HR.parse(raw, harness)

@@ -169,7 +169,7 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   an agent that otherwise uses a shared background service (opencode 2.x `--standalone`), and
   the first version that has it; a lane passes it only to a binary whose read version has it,
   and says so when the version could not be read. `[headless] lane_end_argv` with
-  `lane_end_since`, `lane_end_when`, `lane_end_pid_key` and `lane_end_timeout_s` (default 30) is
+  `lane_end_since`, `lane_end_when`, `lane_end_pid_key` and `lane_end_timeout_s` (required with it) is
   the agent's own command that ends what a lane left running (`opencode service stop`): at
   cleanup it runs under the lane HOME, from that version on, only when that path under the lane
   home exists and the pid that JSON file holds under the key is a live process whose HOME or
