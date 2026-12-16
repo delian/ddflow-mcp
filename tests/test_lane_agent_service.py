@@ -399,6 +399,48 @@ def test_a_failing_end_command_is_reported_with_its_exit_code(tmp_path, monkeypa
     assert "exit 7" in out and "boom" in out and PR.not_ended(out)
 
 
+def test_a_process_replaced_while_the_binary_was_resolved_is_not_stopped(
+    tmp_path, monkeypatch, service
+):
+    """Resolving the binary can take a version probe. Whose process the registration names is
+    read after it, right before the command: a registration that changed meanwhile is seen."""
+    harness = _declaring()
+    home, pid = service
+    reg = _registered(home, harness, pid)
+    b = _binary(harness, _stub(tmp_path, harness, "2.4.1"))
+
+    def slow_find(names):
+        _registered(home, harness, os.getpid())  # the number now names a process not the lane's
+        return b
+
+    out = OC.end_lane(home, find=slow_find)
+    assert reg.exists() and not (home / "stop-calls").exists()
+    assert PR.not_ended(out) and str(os.getpid()) in out
+
+
+def test_the_generic_cleanup_says_which_login_copies_it_could_not_remove(tmp_path, monkeypatch):
+    from ddflow.api import spawn_supervise as S
+
+    home = tmp_path / "home"
+    (home / PR.PRIVATE_DIR).mkdir(parents=True)
+
+    def refuse(*a, **k):
+        raise PR.AuthError("the manifest names a file outside the lane home")
+
+    monkeypatch.setattr(PR.AU, "remove", refuse)
+    report = PR.cleanup(home)
+    (kept,) = PR.not_ended(report)
+    assert "login copies not removed" in kept and "outside the lane home" in kept
+    assert (home / PR.PRIVATE_DIR).is_dir()  # the record of the copies stays
+
+    class Generic:
+        cleanup = staticmethod(PR.cleanup)
+
+    assert "login copies not removed" in S.cleanup_report(Generic, home)
+    monkeypatch.undo()
+    assert PR.not_ended(PR.cleanup(home)) == ()  # a cleanup that removed everything is quiet
+
+
 # ---- the supervisor says what cleanup could not end ------------------------------------------
 
 

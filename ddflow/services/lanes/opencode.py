@@ -368,16 +368,19 @@ def end_lane(
 
 
 def _end_one(home: Path, name: str, head: Any, reg: Path, find: Any, run: Any) -> tuple[bool, str]:
-    """(nothing of the lane is left by this member, what happened)."""
+    """(nothing of the lane is left by this member, what happened). The binary and its version
+    are resolved FIRST (that can take a version probe), and whose process the registration
+    names is read last, immediately before the command that will signal it: the agent's stop
+    re-reads the pid itself, so the time between the two is kept to starting that command."""
     what = " ".join(head.lane_end_argv)
+    b = find((name,))
+    argv = () if isinstance(b, Result) else head.lane_end_for(b.version, b.read)
     if head.lane_end_pid_key:
         nothing, why = _not_the_lanes(home, reg, head.lane_end_pid_key)
         if why:
             return nothing, why if nothing else f"`{what}` not run: {why}"
-    b = find((name,))
     if isinstance(b, Result):
         return False, f"`{what}` not run: {b.detail}"
-    argv = head.lane_end_for(b.version, b.read)
     if not argv:
         return False, (
             f"`{what}` not run: {b.describe()} is not a version that has it "
