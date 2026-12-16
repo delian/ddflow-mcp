@@ -1,9 +1,7 @@
 """`ddflow plan request "<text>"`: one read for a request that has no item yet (PRQ-pack-core).
 
-The operator repeats one checklist in most feature requests (what exists, what is planned,
-what governs, where new work would sit) and agents ran it as 15 to 25 separate commands,
-each loading and folding the whole log. The pack answers it from ONE load and ONE fold, in
-bounded, index-first sections, and appends nothing.
+What exists, what is planned, what governs and where new work would sit, from ONE load and
+ONE fold, in bounded, index-first sections, with nothing appended.
 """
 
 from __future__ import annotations
@@ -450,9 +448,6 @@ def test_plan_request_is_no_mcp_tool():
     assert cmd.tool == "" and cmd.reason
 
 
-# ------------------------------------------------------------------ review round 1
-
-
 def test_cut_never_exceeds_its_limit():
     from ddflow.services.intake.context import cut
 
@@ -508,3 +503,41 @@ def test_the_code_section_counts_every_done_hit_it_does_not_show(project):
     (project / ".ddflow" / "config.toml").write_text("[intake]\nneighbours = 1\n")
     sec = _section(_pack(project, rows=2), "code")
     assert len(sec["rows"]) == 2 and sec["left_out"] >= 5
+
+
+def test_gaps_reports_two_neighbours_that_read_like_each_other(project, monkeypatch):
+    monkeypatch.delenv("DDFLOW_DEDUPE_ON_MATCH", raising=False)
+    log = EventLog(project, "agent-test")
+    for iid, path in (("PAY-twin-a", "a/x.py"), ("PAY-twin-b", "b/x.py")):
+        _task(
+            log, iid, "Refund a card payment twice over", parent="P-pay", globs=[path], priority=40
+        )
+    (project / ".ddflow").mkdir(exist_ok=True)
+    cfg = project / ".ddflow" / "config.toml"
+    cfg.write_text('[dedupe]\non_match = "ask"\n')
+    sec = _section(_pack(project, rows=20), "gaps")
+    assert ["PAY-twin-a", "PAY-twin-b"] in [
+        r["ids"] for r in sec["rows"] if r["kind"] == "duplicate"
+    ]
+    cfg.write_text('[dedupe]\non_match = "off"\n')
+    out = _pack(project, rows=20)
+    assert not [r for r in _section(out, "gaps")["rows"] if r["kind"] == "duplicate"]
+    assert "duplicates not checked" in out.data["text"], (
+        "a skipped check is said, never a clean result"
+    )
+
+
+def test_a_sub_task_names_its_phase_not_its_parent_task(project):
+    log = EventLog(project, "agent-test")
+    _task(log, "PAY-refund.1", "Refund a card payment in two currencies", parent="PAY-refund")
+    out = _pack(project, rows=20)
+    row = next(r for r in _section(out, "open")["rows"] if r["id"] == "PAY-refund.1")
+    assert row["phase"] == "P-pay"
+    assert _section(out, "placement")["phases"][0]["id"] == "P-pay"
+
+
+def test_the_phase_and_tag_filters_narrow_the_bugs_too(project):
+    assert _ids(_pack(project), "bugs") == ["B1"]
+    assert _ids(_pack(project, phase="P-ui"), "bugs") == []
+    assert _ids(_pack(project, tag="wave:1"), "bugs") == []
+    assert _ids(_pack(project, phase="P-pay"), "bugs") == ["B1"]

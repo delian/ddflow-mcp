@@ -13,6 +13,7 @@ import statistics
 from collections import Counter
 
 from ...core.graph import closure
+from ...core.progress.tallies import phase_of
 from ...core.records import WORK_KINDS
 from .. import planlint as LINT
 from .. import priority as PRI
@@ -59,6 +60,21 @@ def _lint_snapshot(ctx: Ctx, scope: list[str]) -> dict:
     return snap
 
 
+def _reads_like(ctx: Ctx):
+    """The lint's duplicate hunt over the pack's own index: the items a title and body
+    score `[dedupe].ask_threshold` or more against. None when `[dedupe].on_match` is off,
+    as the add-time check is then: the lint skips the check and the section says so."""
+    dd = ctx.cfg.dedupe
+    if dd.on_match == "off":
+        return None
+
+    def similar(title: str, body: str) -> list[str]:
+        hits = ctx.index.query({"title": title, "body": body})
+        return [i for i, s in hits if s >= dd.ask_threshold and i in ctx.st.items]
+
+    return similar
+
+
 def gaps(ctx: Ctx) -> Section:
     intake = intake_state(ctx)
     note = f"intake freeze {intake['freeze']}, {intake['open_tasks']} open task(s) of {intake['freeze_at']}"
@@ -72,12 +88,16 @@ def gaps(ctx: Ctx) -> Section:
     except Unavailable as exc:
         return Section("gaps", "unavailable", str(exc), note=note, extra={"intake": intake})
     cfg = ctx.cfg
+    hunt = _reads_like(ctx)
     report = LINT.lint(
         snap,
         scope=scope,
         band=lambda iid, tags: PRI.kind_of(cfg, iid, tags),
         band_priority=lambda iid, tags: PRI.band(cfg, iid, tags),
+        similar=hunt,
     )
+    if hunt is None:  # said, never a clean result: the check did not run
+        note += "; duplicates not checked ([dedupe].on_match is off)"
     sec = ctx.capped(
         "gaps",
         report.findings,
@@ -94,12 +114,10 @@ def gaps(ctx: Ctx) -> Section:
 
 
 def _phase_of(ctx: Ctx, it) -> str:
-    """The nearest OPEN phase ``it`` counts towards (itself, when it is one)."""
-    for iid in [it.id, *ctx.above(it)]:
-        node = ctx.st.items.get(iid)
-        if node is not None and node.kind == "phase" and not node.terminal and not node.removed:
-            return iid
-    return ""
+    """The phase ``it`` counts towards (itself, when it is one), when that phase is still
+    open: new work is never proposed into a finished or removed phase."""
+    node = ctx.st.items.get(phase_of(ctx.st, it.id))
+    return node.id if node is not None and not node.terminal and not node.removed else ""
 
 
 def _phases(ctx: Ctx) -> list[dict]:

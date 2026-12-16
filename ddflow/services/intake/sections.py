@@ -14,6 +14,7 @@ from collections.abc import Callable
 from ...config_sections.intake import PACK_SECTIONS
 from ...core import clock as CL
 from ...core import textsim
+from ...core.progress.tallies import phase_of
 from .. import waves as WV
 from ..guidance import retrieve as RT
 from . import placement as PL
@@ -68,13 +69,12 @@ def done(ctx: Ctx) -> Section:
 def open_(ctx: Ctx) -> Section:
     def row(hit):
         it, score = hit
-        phase = next((p for p in ctx.above(it)), "")
         return {
             "id": it.id,
             "kind": it.kind,
             "state": it.state,
             "holder": ctx.held_by(it),
-            "phase": phase,
+            "phase": "" if it.kind == "phase" else phase_of(ctx.st, it.id),
             "wave": _wave(it),
             "score": round(score, 2),
             "relation": relation(ctx, it, score),
@@ -167,6 +167,10 @@ def bugs(ctx: Ctx) -> Section:
     st = ctx.st
     near = {it.id for it, _s in ctx.neighbours}
     found = [(st.bugs[i], s) for i, s in ctx.scores if ctx.index.doc(i).kind == "bug"]
+    if ctx.phase or ctx.tag:
+        # --phase and --tag narrow the overlap: a bug is in scope through the item it was
+        # filed against, and one filed against nothing is in no phase and carries no tag.
+        found = [(b, s) for b, s in found if ctx.in_scope(st.items.get(b.item))]
     have = {b.id for b, _s in found}
     found += [(b, 0.0) for b in st.bugs.values() if b.item in near and b.id not in have]
     found = [(b, s) for b, s in found if _recent(ctx, b)]

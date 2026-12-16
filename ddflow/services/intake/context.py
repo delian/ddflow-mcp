@@ -95,8 +95,9 @@ class Ctx:
         hits = self.index.query({"title": self.text, "body": ""})
         return [(i, s) for i, s in hits if s >= self.floor]
 
-    def _wanted(self, it: Item) -> bool:
-        if it.removed or (self.tag and self.tag not in it.tags):
+    def in_scope(self, it: Item | None) -> bool:
+        """Is ``it`` inside this call's `--phase` and `--tag` (a missing or removed item is not)."""
+        if it is None or it.removed or (self.tag and self.tag not in it.tags):
             return False
         return not self.phase or it.id == self.phase or self.phase in self.above(it)
 
@@ -114,7 +115,7 @@ class Ctx:
     def item_hits(self) -> list[tuple[Item, float]]:
         items = self.st.items
         got = [(items[i], s) for i, s in self.scores if self.index.doc(i).kind != "bug"]
-        return [(it, s) for it, s in got if self._wanted(it)]
+        return [(it, s) for it, s in got if self.in_scope(it)]
 
     @cached_property
     def open_hits(self) -> list[tuple[Item, float]]:
