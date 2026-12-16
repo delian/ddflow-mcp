@@ -89,3 +89,16 @@ def test_a_location_outside_the_repository_is_not_a_tree_of_it(proj, tmp_path):
     assert out.exit == OK, out.reason
     assert _has_hook(proj)
     assert not (tmp_path / ".claude").exists()
+
+
+def test_a_worktree_install_writes_what_the_primary_install_writes(proj, tree):
+    """The hook lines come from the config in force on this machine (the tree's committed
+    layer under the primary's machine-local one), so the two checkouts' files do not differ
+    by where the installer stood."""
+    local = proj / ".ddflow" / "local"
+    local.mkdir(parents=True, exist_ok=True)
+    (local / "config.toml").write_text('[locks]\nwrite_tools = ["MyOwnWriter"]\n', "utf-8")
+    assert AS.hooks(proj, action="install", claude=True).exit == OK
+    assert AS.hooks(proj, action="install", claude=True, where=tree).exit == OK
+    assert "MyOwnWriter" in _settings(proj).read_text("utf-8")
+    assert _settings(tree).read_text("utf-8") == _settings(proj).read_text("utf-8")
