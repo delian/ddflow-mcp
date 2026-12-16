@@ -84,13 +84,22 @@ def project(repo):
         priority=30,
     )
     _task(log, "UI-theme", "Dark theme for the settings page", parent="P-ui", globs=["web/**"])
-    log.append("bug.found", "B1", {"item": "PAY-refund", "summary": "refund of a card payment is rounded wrong"})
+    log.append(
+        "bug.found",
+        "B1",
+        {"item": "PAY-refund", "summary": "refund of a card payment is rounded wrong"},
+    )
     log.append(
         "lesson.recorded",
         "L1",
-        {"title": "Card payment amounts are integers", "rule": "a refund of a card payment is in minor units"},
+        {
+            "title": "Card payment amounts are integers",
+            "rule": "a refund of a card payment is in minor units",
+        },
     )
-    log.append("lease.acquired", "PAY-refund", {"holder": "alice", "ttl_s": 3600, "at": time.time()})
+    log.append(
+        "lease.acquired", "PAY-refund", {"holder": "alice", "ttl_s": 3600, "at": time.time()}
+    )
     return repo
 
 
@@ -135,7 +144,7 @@ def test_open_lists_overlapping_open_work_with_phase_holder_and_relation(project
     assert refund["holder"] == "alice"
     assert refund["relation"] in ("duplicate?", "extend?", "depend-on?")
     assert rows["PAY-ledger"]["relation"] in ("extend?", "neighbour", "duplicate?")
-    assert list(rows)[0] == "PAY-refund", "best score first"
+    assert next(iter(rows)) == "PAY-refund", "best score first"
 
 
 def test_guidance_is_the_one_retrieval_call(project, monkeypatch):
@@ -171,12 +180,20 @@ def test_code_groups_the_neighbours_globs_and_names_live_holders(project):
 
 def test_gaps_reports_lint_findings_of_the_neighbours_and_the_freeze_state(project):
     log = EventLog(project, "agent-test")
-    _task(log, "PAY-partial", "Partial refund of a card payment", parent="P-pay", globs=["src/pay/refund.py"])
+    _task(
+        log,
+        "PAY-partial",
+        "Partial refund of a card payment",
+        parent="P-pay",
+        globs=["src/pay/refund.py"],
+    )
     out = _pack(project)
     sec = _section(out, "gaps")
     overlap = [r for r in sec["rows"] if r["kind"] == "overlap"]
     assert overlap and {"PAY-partial", "PAY-refund"} <= set(overlap[0]["ids"])
-    assert not any(set(r["ids"]) == {"PAY-ledger", "PAY-refund"} for r in overlap), "ordered by needs"
+    assert not any(set(r["ids"]) == {"PAY-ledger", "PAY-refund"} for r in overlap), (
+        "ordered by needs"
+    )
     assert "UI-theme" not in json.dumps(sec["rows"]), "only the neighbours are linted"
     assert sec["intake"]["freeze"] == "warn" and sec["intake"]["open_tasks"] == 4
 
@@ -236,7 +253,13 @@ def test_agent_part_names_what_the_pack_did_not_do(project):
 def _many(repo, n):
     log = EventLog(repo, "agent-test")
     for i in range(n):
-        _task(log, f"PAY-r{i:02d}", f"Refund a card payment case {i}", parent="P-pay", globs=[f"src/pay/r{i}.py"])
+        _task(
+            log,
+            f"PAY-r{i:02d}",
+            f"Refund a card payment case {i}",
+            parent="P-pay",
+            globs=[f"src/pay/r{i}.py"],
+        )
 
 
 def test_every_section_is_capped_and_says_what_it_left_out(project):
@@ -274,7 +297,9 @@ def test_relevance_uses_its_own_floor_not_the_duplicate_floor(project):
     (project / ".ddflow").mkdir(exist_ok=True)
     cfg = project / ".ddflow" / "config.toml"
     cfg.write_text("[dedupe]\nshow_floor = 0.99\nask_threshold = 0.99\n")
-    assert "PAY-refund" in _ids(_pack(project), "open"), "the duplicate floor must not hide a neighbour"
+    assert "PAY-refund" in _ids(_pack(project), "open"), (
+        "the duplicate floor must not hide a neighbour"
+    )
     cfg.write_text("[intake]\nrelevance_floor = 0.99\n")
     assert _ids(_pack(project), "open") == []
     assert "PAY-refund" in _ids(_pack(project, floor=0.05), "open"), "the call overrides the knob"
@@ -303,8 +328,16 @@ def test_the_phase_and_tag_filters_narrow_the_overlap(project):
 
 def test_quick_depth_keeps_overlap_guidance_and_placement(project):
     out = _pack(project, depth="quick")
-    assert [s["name"] for s in out.data["sections"]] == ["done", "open", "guidance", "placement", "agent_part"]
-    assert _pack(project, depth="deep").exit == REFUSED, "deep is the agent's part, not a pack depth"
+    assert [s["name"] for s in out.data["sections"]] == [
+        "done",
+        "open",
+        "guidance",
+        "placement",
+        "agent_part",
+    ]
+    assert _pack(project, depth="deep").exit == REFUSED, (
+        "deep is the agent's part, not a pack depth"
+    )
 
 
 # ------------------------------------------------------------------ read-only, one fold
@@ -324,7 +357,9 @@ def test_one_load_and_one_fold_answer_every_section(project, monkeypatch):
 
     folds, reads, toks = [], [], []
     real_fold, real_read, real_tokens = _base.fold, EventLog.read_all, textsim.tokens
-    monkeypatch.setattr(_base, "fold", lambda ev, **kw: folds.append(len(ev)) or real_fold(ev, **kw))
+    monkeypatch.setattr(
+        _base, "fold", lambda ev, **kw: folds.append(len(ev)) or real_fold(ev, **kw)
+    )
     monkeypatch.setattr(EventLog, "read_all", lambda self: reads.append(1) or real_read(self))
     with read_memo():
         bare = _base._load_fresh(project)
@@ -344,7 +379,13 @@ def test_a_ten_item_project_gets_a_short_pack(repo):
     log = EventLog(repo, "agent-test")
     log.append("phase.added", "P1", {"title": "Reports"})
     for i in range(9):
-        _task(log, f"R-{i}", f"Monthly report number {i} as a PDF export", parent="P1", globs=[f"r/{i}.py"])
+        _task(
+            log,
+            f"R-{i}",
+            f"Monthly report number {i} as a PDF export",
+            parent="P1",
+            globs=[f"r/{i}.py"],
+        )
     out = _pack(repo, "export the monthly report as a spreadsheet")
     assert out.ok
     assert len(out.data["text"]) < 1500, (len(out.data["text"]), out.data["text"])
@@ -369,6 +410,7 @@ def test_every_number_is_a_knob_with_the_shipped_default():
     assert cfg.sections == list(SECTIONS)
     assert cfg.section_rows >= 1 and cfg.neighbours >= 1 and cfg.line_chars >= 20
     assert cfg.recent_days >= 0 and cfg.lint_items >= 1
+    assert cfg.why_words >= 1 and cfg.prefix_chars >= 2
 
 
 def test_the_knobs_are_settable_and_checked_from_the_cli(repo):

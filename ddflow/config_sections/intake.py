@@ -93,6 +93,16 @@ class IntakeConfig:
         doc="The most characters of a record's title a pack row quotes; `ddflow show <id>` has the whole record.",
         check=int_at_least(20),
     )
+    why_words: int = knob(
+        2,
+        doc="How many reasons a pack row names: the rarest words a match shares with the request, and the items a proposed phase was reached through.",
+        check=int_at_least(1),
+    )
+    prefix_chars: int = knob(
+        3,
+        doc="The length of the free id prefix the pack's ids section proposes from the request's words.",
+        check=int_at_least(2),
+    )
     relevance_floor: float = knob(
         0.2,
         doc="The text score at or above which a record overlaps a request in `plan request`. Its own floor, deliberately not `[dedupe].show_floor`: a request is a paraphrase of its neighbours, not a duplicate of them, so the duplicate floor answers 'nothing' (B76826fc2be, B6cc80024eb). `--floor` sets it for one call.",

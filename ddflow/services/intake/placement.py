@@ -23,8 +23,6 @@ from .context import Ctx, Section, Unavailable, cut
 #: Tags that say where an item sits, not what it is about: never proposed from neighbours.
 _POSITIONAL = re.compile(r"(wave|plan):.*|no-deps")
 NO_DEPS = "no-deps"
-#: Tags proposed at most, and how many neighbours must share one (when there are several).
-TAGS_SHOWN = 5
 MILESTONE = "unavailable: no milestone records exist"
 
 
@@ -88,7 +86,9 @@ def gaps(ctx: Ctx) -> Section:
         nothing=f"the lint finds nothing on the {len(scope)} neighbour(s)",
     )
     kinds = Counter(f.kind for f in report.findings)
-    sec.note = "; ".join(x for x in (", ".join(f"{k} {n}" for k, n in sorted(kinds.items())), note) if x)
+    sec.note = "; ".join(
+        x for x in (", ".join(f"{k} {n}" for k, n in sorted(kinds.items())), note) if x
+    )
     sec.extra.update(intake=intake, kinds=dict(kinds), linted=len(scope))
     return sec
 
@@ -117,7 +117,7 @@ def _phases(ctx: Ctx) -> list[dict]:
             "id": pid,
             "existing": True,
             "score": round(score, 2),
-            "from": via[pid][:3],
+            "from": via[pid][: ctx.cfg.intake.why_words],
             "title": cut(ctx.st.items[pid].title, ctx.line),
         }
         for pid, score in ranked
@@ -154,10 +154,12 @@ def _wave(ctx: Ctx, needs: list[dict]) -> str:
 
 def _tags(ctx: Ctx, needs: list[dict]) -> list[str]:
     near = [it for it, _s in ctx.neighbours]
-    count = Counter(t for it in near for t in dict.fromkeys(it.tags) if not _POSITIONAL.fullmatch(t))
+    count = Counter(
+        t for it in near for t in dict.fromkeys(it.tags) if not _POSITIONAL.fullmatch(t)
+    )
     share = 2 if len(near) > 1 else 1
     tags = [t for t, n in sorted(count.items(), key=lambda kv: (-kv[1], kv[0])) if n >= share]
-    return [*tags[:TAGS_SHOWN], *([] if needs else [NO_DEPS])]
+    return [*tags[: ctx.rows], *([] if needs else [NO_DEPS])]
 
 
 def _priority(ctx: Ctx, phase: str, tags: list[str]) -> dict:

@@ -59,7 +59,9 @@ def done(ctx: Ctx) -> Section:
 
     def line(r):
         landed = f" landed {r['landed']} path(s)" if r["landed"] else ""
-        return f"{r['id']} {r['state']} {r['score']:.2f}{landed} {r['title']} [{', '.join(r['why'])}]"
+        return (
+            f"{r['id']} {r['state']} {r['score']:.2f}{landed} {r['title']} [{', '.join(r['why'])}]"
+        )
 
     return ctx.capped("done", ctx.done_hits, row, line)
 
@@ -101,7 +103,9 @@ def _titles(ctx: Ctx, ret: RT.Retrieval) -> dict[str, tuple[str, str]]:
     }
     out.update({f"lesson:{i}": (ls.title, "") for i, ls in st.lessons.items()})
     out.update({f"memory:{i}": (m.text, "") for i, m in st.memories.items()})
-    out.update({f"research:{i}": (f"{r.question} [{r.verdict}]", "") for i, r in st.research.items()})
+    out.update(
+        {f"research:{i}": (f"{r.question} [{r.verdict}]", "") for i, r in st.research.items()}
+    )
     return out
 
 
@@ -124,7 +128,13 @@ def guidance(ctx: Ctx) -> Section:
         return f"{r['id']} ({r['kind']}{binds}) {r['title']}"
 
     found = [*ret.shown, *ret.left_out]
-    return ctx.capped("guidance", found, row, line, nothing="no rule, decision, lesson, memory or note bears on it")
+    return ctx.capped(
+        "guidance",
+        found,
+        row,
+        line,
+        nothing="no rule, decision, lesson, memory or note bears on it",
+    )
 
 
 def _absent(ctx: Ctx, name: str, attr: str, what: str) -> Section:
@@ -221,24 +231,35 @@ def code(ctx: Ctx) -> Section:
         }
 
     def line(r):
-        held = f"; held by {', '.join(r['holders'])} ({', '.join(r['in_flight'])})" if r["holders"] else ""
+        held = (
+            f"; held by {', '.join(r['holders'])} ({', '.join(r['in_flight'])})"
+            if r["holders"]
+            else ""
+        )
         return f"{r['id']} {r['items']} item(s){held}"
 
-    return ctx.capped("code", found, row, line, nothing="the neighbours declare no globs or landed paths")
+    return ctx.capped(
+        "code", found, row, line, nothing="the neighbours declare no globs or landed paths"
+    )
 
 
 def ids(ctx: Ctx) -> Section:
     """The id prefixes in use near the request, and one no item uses."""
     near = Counter(it.id.split("-", 1)[0] for it, _s in ctx.item_hits if "-" in it.id)
     used = {i.split("-", 1)[0].upper() for i in ctx.st.items}
-    free = ""
+    free, size = "", ctx.cfg.intake.prefix_chars
     for tok in dict.fromkeys(textsim.tokens(ctx.text)):
-        cand = "".join(c for c in tok if c.isalpha())[:3].upper()
-        if len(cand) >= 2 and cand not in used:
+        cand = "".join(c for c in tok if c.isalpha())[:size].upper()
+        if len(cand) == size and cand not in used:
             free = cand
             break
     found = sorted(near.items(), key=lambda kv: (-kv[1], kv[0]))
-    sec = ctx.capped("ids", found, lambda kv: {"id": kv[0], "count": kv[1]}, lambda r: f"{r['id']}- ({r['count']})")
+    sec = ctx.capped(
+        "ids",
+        found,
+        lambda kv: {"id": kv[0], "count": kv[1]},
+        lambda r: f"{r['id']}- ({r['count']})",
+    )
     if sec.status == EMPTY:
         sec.reason = "no id prefix is in use near it"
     sec.extra["free"] = free
@@ -276,4 +297,4 @@ BUILDERS: dict[str, Callable[[Ctx], Section]] = {
     "ids": ids,
     "agent_part": agent_part,
 }
-assert tuple(BUILDERS) == PACK_SECTIONS  # noqa: S101 -- the knob's order IS the builders'
+assert tuple(BUILDERS) == PACK_SECTIONS

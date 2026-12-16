@@ -42,7 +42,7 @@ def _run(name: str, ctx: Ctx) -> Section:
         return S.BUILDERS[name](ctx)
     except Unavailable as exc:
         return Section(name, UNAVAILABLE, str(exc))
-    except Exception as exc:  # noqa: BLE001 -- one section's fault must not cost the others
+    except Exception as exc:
         return Section(name, UNAVAILABLE, f"{type(exc).__name__}: {exc}")
 
 

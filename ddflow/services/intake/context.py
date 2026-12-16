@@ -18,8 +18,6 @@ from ...infra.store import similar_records
 from .. import similar as sim
 
 OK, EMPTY, UNAVAILABLE = "ok", "empty", "unavailable"
-#: Shared words a row names as why it matched.
-WHY_WORDS = 2
 
 
 class Unavailable(Exception):
@@ -146,7 +144,7 @@ class Ctx:
         shared = set(textsim.tokens(title, body)) & set(self._mine)
         n, df = self.index.doc_freq(self._mine)
         ranked = sorted(shared, key=lambda t: (-textsim.idf(df.get(t, 0), n), t))
-        return ranked[:WHY_WORDS]
+        return ranked[: self.cfg.intake.why_words]
 
     def capped(self, name: str, found: list, row, line, *, nothing: str = "") -> Section:
         """The section of ``found`` (ranked), cut to the row cap: ``row(x)`` is a row's data

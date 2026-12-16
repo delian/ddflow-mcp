@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "intake.max_chars"
+new = "6000"
+why = "The character budget of the request pack text."
+effect = "applies only to `ddflow plan request`."
+impact = "additive"

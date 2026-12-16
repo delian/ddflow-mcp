@@ -22,7 +22,7 @@ KIND = "plan.request"
 DEPTHS = (PK.QUICK, PK.STANDARD)
 
 
-def plan_request(  # noqa: PLR0913 -- one keyword per knob a call may override
+def plan_request(
     repo: Path,
     text: str,
     *,
