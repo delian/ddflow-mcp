@@ -378,3 +378,17 @@ def test_a_shipped_reviewer_gate_that_declares_no_policy_still_asks_independence
     assert madeup.status == GR.UNAVAILABLE and "not independent" in madeup.why
     other = resolved(repo, ["standards"], env, pr=probe)["standards"]
     assert next(r for r in other.routes if r.name == "madeuptool").status == GR.OK
+
+
+def test_a_companion_that_is_not_a_default_and_declares_no_probe_is_still_a_route(tmp_path):
+    """Second review (roborev job 7566): such a tool was left out, so a gate it alone served
+    read as the agent's own and the lane started without it."""
+    bare = (
+        '[[companion]]\nid = "baretool"\nkind = "cli"\ngates = ["madeup_review"]\n'
+        'detect = ["baretool", "version"]\ncommand = "baretool"\n'
+    )
+    repo = project(tmp_path, REVIEW_GATE, companions=bare)
+    absent = resolved(repo, ["madeup_review"], {"PATH": bin_dir(tmp_path)})["madeup_review"]
+    assert absent.status == GR.UNAVAILABLE and "baretool" in absent.line()
+    there = resolved(repo, ["madeup_review"], {"PATH": bin_dir(tmp_path, "baretool")})
+    assert there["madeup_review"].status == GR.OK

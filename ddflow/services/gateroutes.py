@@ -322,7 +322,7 @@ def resolve(
             routes += [
                 _companion_route(c, independent, cfg, ctx, probes)
                 for c in companions
-                if gate in c.gates and (c.default or c.lane_probe)
+                if gate in c.gates
             ]
         out.append(_verdict(gate, gdef, routes))
     return out
