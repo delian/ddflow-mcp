@@ -208,7 +208,9 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
         if chk.refusal is not None:
             return chk.refusal
         if chk.extension:
-            return DD.extend(log, cfg, chk, "phase.added", st=st, globs=GS.parse(globs))
+            return DD.extend(
+                log, cfg, chk, "phase.added", st=st, globs=GS.parse(globs), written=written
+            )
         log.append(
             "phase.added",
             item,
@@ -439,7 +441,10 @@ def task_add(
         if chk.refusal is not None:
             return chk.refusal
         if chk.extension:
-            return DD.extend(log, cfg, chk, "task.added", st=st, globs=GS.parse(draft.globs))
+            return DD.extend(
+                log, cfg, chk, "task.added", st=st, globs=GS.parse(draft.globs),
+                written=base.extra.get(WA.WRITTEN_AT),
+            )  # fmt: skip
         plan = None
         adopted: list[str] = []
         if len(set(wanted)) > 1:

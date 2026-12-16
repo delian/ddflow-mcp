@@ -69,16 +69,35 @@ def stamp_of(tags: Iterable[str]) -> str:
     return found[-1].strip() if found else ""
 
 
+#: An add answered onto an existing record (`api._dedupe_extend`): it may widen the globs.
+_EXTENDED = "record.extended"
+
+
+def _may_review(ev: Any) -> bool:
+    return str(ev.kind).endswith(".updated") or str(ev.kind) == _EXTENDED
+
+
+def _describes(ev: Any) -> bool:
+    """Did the event rewrite the item's description? An update of its body or globs; or an add
+    answered onto it that widened the globs AND recorded the commit it was written against. An
+    extension without that stamp (written by an older ddflow) was never counted as a review,
+    and is not now."""
+    data = getattr(ev, "data", None) or {}
+    if str(ev.kind) == _EXTENDED:
+        return "globs" in data and bool(written_at_of(data))
+    return str(ev.kind).endswith(".updated") and ("body" in data or "globs" in data)
+
+
 def reviewed_at(created_at: str, events: Iterable[Any], item: str) -> tuple[str, str, str]:
     """``(time, how, sha)`` of the last time the task's description was reviewed: the newest of
-    its filing, an edit of its body or globs (``how`` "edit"), and the event that gave it a new
+    its filing, a rewrite of its description (`_describes`; ``how`` "edit"), and the event that gave it a new
     `fresh:<sha>` tag (``how`` "tag", with that ``sha``). ``events`` carry ``subject``, ``kind``,
     ``ts``, ``data``."""
     best, how, sha, seen = created_at, "filed", "", ""
     for ev in sorted(
         events, key=lambda e: getattr(e, "ts", "")
     ):  # chronological, whatever the order
-        if getattr(ev, "subject", None) != item or not str(ev.kind).endswith(".updated"):
+        if getattr(ev, "subject", None) != item or not _may_review(ev):
             continue
         data = getattr(ev, "data", {}) or {}
         stamp = stamp_of(data.get("tags") or ())
@@ -87,7 +106,7 @@ def reviewed_at(created_at: str, events: Iterable[Any], item: str) -> tuple[str,
             seen = stamp
         if ev.ts > best and fresh:
             best, how, sha = ev.ts, "tag", stamp
-        elif ev.ts > best and ("body" in data or "globs" in data):
+        elif ev.ts > best and _describes(ev):
             best, how, sha = ev.ts, "edit", ""
     return best, how, sha
 
@@ -124,18 +143,16 @@ def _moved(repo: Path, globs: Sequence[str], since: str, base: str) -> tuple[tup
 
 def _review_stamp(events: Iterable[Any], item: str, how: str, at: str) -> dict[str, str]:
     """The `written_at` stamp of the very write `reviewed_at` chose as the last review: the
-    filing (the `.added` event of time ``at``) or the body or globs edit of time ``at``. Read
+    filing (the `.added` event of time ``at``) or the description rewrite of time ``at``. Read
     from that event and not from the folded item, whose stamp a later write that is no review
     (the same definition filed again by another clone) may have replaced. ``{}`` when that
     event carries none or is not among ``events``."""
-    want = ".added" if how == "filed" else ".updated"
     found: dict[str, str] = {}
     for ev in events:
         if getattr(ev, "subject", None) != item or getattr(ev, "ts", "") != at:
             continue
-        data = getattr(ev, "data", None) or {}
-        if str(ev.kind).endswith(want) and (how == "filed" or "body" in data or "globs" in data):
-            found = written_at_of(data)
+        if str(ev.kind).endswith(".added") if how == "filed" else _describes(ev):
+            found = written_at_of(getattr(ev, "data", None) or {})
     return found
 
 
