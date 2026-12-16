@@ -342,3 +342,29 @@ def test_a_reviewers_family_is_resolved_from_the_checkout_being_written(proj, tr
     _committed(proj).write_text(_committed(tree).read_text("utf-8"), "utf-8")
     assert RT.snapshot(proj)["ours"].digest == written
     assert {r.name: r.family for r in load_reviewers(proj)}["ours"] == "acme"
+
+
+def test_a_dry_run_and_the_write_agree_on_a_config_file_that_does_not_exist_yet(repo):
+    """A first committed config with a reviewer naming `api_key_file`: the shared-key-file
+    check reads the pending text as it will read the file, so the dry run refuses too
+    (bug B2beecb7f6e) and no approval is asked for or spent on it."""
+    assert run_cli(repo, "init")[0] == OK
+    _committed(repo).unlink(missing_ok=True)
+    block = (
+        '[[reviewer]]\nname = "keyed"\nmodel = "m"\nbase_url = "http://127.0.0.1:1/v1"\n'
+        'api_key_file = "/nowhere/key"\ngates = ["critic"]\n'
+    )
+    dry = CW.apply_edit(repo, CW.AppendText(block), approved=True, agent="bot", dry_run=True)
+    assert dry.error, "the dry run passed a write the real one refuses"
+    assert not _committed(repo).exists()
+    real = CW.apply_edit(repo, CW.AppendText(block), approved=True, agent="bot")
+    assert real.error and not _committed(repo).exists()
+    # Through the door: a document that is not reviewer-only goes to the committed layer.
+    before = set(_asks(repo))
+    mixed = "[lease]\nttl_s = 77\n" + block
+    code, out, err = run_cli(
+        repo, "config", "--append-toml", mixed, "--approval", "request", agent="bot"
+    )
+    assert code != OK, out + err
+    assert "do not load after this write" in err, err
+    assert set(_asks(repo)) == before and not _committed(repo).exists()
