@@ -95,6 +95,21 @@ def _cfg(repo=None, *, rounds: int = 2, policy=(RULE,)) -> Config:
     return cfg
 
 
+def _passed(log, gate: str, head: str) -> None:
+    """A recorded pass of ``gate`` that ran at ``head`` (its `ran_in` evidence)."""
+    log.append(
+        "gate.passed",
+        "T1",
+        {"gate": gate, "reason": "suite green", "evidence": {"ran_in": {"head": head}}},
+    )
+
+
+def _git(tree, *args) -> str:
+    return subprocess.run(
+        ["git", "-C", str(tree), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
 def _two_refuted_rounds(repo, findings=None):
     log = EventLog(repo, "reviewer")
     found = findings or [_finding(1), _finding(2)]
@@ -222,8 +237,8 @@ def test_the_unfixed_severities_are_configurable(proj):
 
 
 def test_the_test_gate_is_configurable(proj):
-    log = _fixed_by_commit(proj)
-    log.append("gate.passed", "T1", {"gate": "ci", "reason": "suite green"})
+    log, sha = _fixed_by_commit(proj)
+    _passed(log, "ci", sha)
     cfg = _cfg(proj)
     assert not _gate(proj, cfg).ok
     cfg.approvals.policy_test_gate = "ci"
@@ -232,34 +247,40 @@ def test_the_test_gate_is_configurable(proj):
 
 @pytest.mark.parametrize("severity", ["HIGH", "critical"])
 def test_a_severe_finding_fixed_by_a_commit_with_a_passing_test_is_answered(proj, severity):
-    assert run_cli(proj, "claim", "T1", agent="bot")[0] == 0
-    tree = proj / ".ddflow" / "worktrees" / "T1"
-    (tree / "t.py").write_text("x = 1\n")
-    subprocess.run(["git", "-C", str(tree), "add", "t.py"], check=True)
-    subprocess.run(["git", "-C", str(tree), "commit", "-qm", "fix"], check=True)
-    sha = subprocess.run(
-        ["git", "-C", str(tree), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
-    ).stdout.strip()
-    log = EventLog(proj, "reviewer")
-    found = [_finding(1), _finding(2, severity)]
-    _round(log, found)
-    _round(log, found)
-    _triage(log, found[0], "refuted")
-    _triage(log, found[1], "confirmed", probe=f"fixed in {sha[:10]}, tests/test_t.py::test_fix")
+    log, sha = _fixed_by_commit(proj, severity)
     cfg = _cfg(proj)
     assert not _gate(proj, cfg).ok  # no passing unit_tests on record yet
-    log.append("gate.passed", "T1", {"gate": "unit_tests", "reason": "suite green"})
+    _passed(log, "unit_tests", sha)
     assert _gate(proj, cfg).ok
 
 
-def test_a_fix_commit_that_is_not_on_the_branch_is_no_fix(proj):
+def test_a_pass_that_did_not_run_the_fix_is_no_fix(proj):
+    """The pass must have run at a head that contains the fix commit."""
+    log, _sha = _fixed_by_commit(proj)
+    _passed(log, "unit_tests", _git(proj, "rev-parse", "main"))
+    assert not _gate(proj, _cfg(proj)).ok
+    _passed(log, "unit_tests", "")  # a pass that names no tested head proves nothing
+    assert not _gate(proj, _cfg(proj)).ok
+
+
+def test_a_commit_named_in_prose_is_no_fix(proj):
+    """Only the explicit `fixed in <sha>` form names a fix; a hex word in prose does not."""
+    log, sha = _fixed_by_commit(proj)
+    _triage(log, _finding(2, "HIGH"), "confirmed",
+            probe=f"a regression of {sha[:10]}; still broken, see tests/test_t.py::test_fix")  # fmt: skip
+    _passed(log, "unit_tests", sha)
+    assert not _gate(proj, _cfg(proj)).ok
+
+
+def test_a_fix_commit_git_does_not_know_is_no_fix(proj):
     assert run_cli(proj, "claim", "T1", agent="bot")[0] == 0
+    head = _git(proj / ".ddflow" / "worktrees" / "T1", "rev-parse", "HEAD")
     log = EventLog(proj, "reviewer")
     found = [_finding(1, "HIGH")]
     _round(log, found)
     _round(log, found)
     _triage(log, found[0], "confirmed", probe="fixed in deadbeefcafe, tests/test_t.py::test_fix")
-    log.append("gate.passed", "T1", {"gate": "unit_tests", "reason": "suite green"})
+    _passed(log, "unit_tests", head)
     assert not _gate(proj, _cfg(proj)).ok
 
 
@@ -334,35 +355,38 @@ def test_a_failed_round_with_no_numbered_findings_leaves_it_to_a_person(proj):
 
 def _fixed_by_commit(proj, severity="HIGH"):
     """T1 claimed, a fix committed on its branch, the confirmed finding's probe naming that
-    commit and a test: the case a further delta round would clear, past the cap."""
+    commit (`fixed in <sha>`) and a test: the case a further delta round would clear, past
+    the cap. Returns the log and the fix commit."""
     assert run_cli(proj, "claim", "T1", agent="bot")[0] == 0
     tree = proj / ".ddflow" / "worktrees" / "T1"
     (tree / "t.py").write_text("x = 1\n")
-    subprocess.run(["git", "-C", str(tree), "add", "t.py"], check=True)
-    subprocess.run(["git", "-C", str(tree), "commit", "-qm", "fix"], check=True)
-    sha = subprocess.run(
-        ["git", "-C", str(tree), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
-    ).stdout.strip()
+    _git(tree, "add", "t.py")
+    _git(tree, "commit", "-qm", "fix")
+    sha = _git(tree, "rev-parse", "HEAD")
     log = EventLog(proj, "reviewer")
     found = [_finding(1), _finding(2, severity)]
     _round(log, found)
     _round(log, found)
     _triage(log, found[0], "refuted")
     _triage(log, found[1], "confirmed", probe=f"fixed in {sha[:10]}, tests/test_t.py::test_fix")
-    return log
+    return log, sha
+
+
+def _cap_and_policy(proj) -> None:
+    """The project config: an explicit cap of 2 (two rounds are recorded) and only this rule."""
+    cfgfile = proj / ".ddflow" / "config.toml"
+    cfgfile.write_text(
+        cfgfile.read_text() + f'\n[review]\nmax_rounds = 2\n[approvals]\npolicy = ["{RULE}"]\n'
+    )
 
 
 def test_an_agent_skip_at_the_cap_records_skipped_end_to_end(proj):
     """Through the real `gate skip` route: a confirmed finding fixed past the cap (no round
     left to clear it) is the gated case; the agent's skip is recorded SKIPPED (never passed),
     carrying the policy stamp."""
-    log = _fixed_by_commit(proj)
-    log.append("gate.passed", "T1", {"gate": "unit_tests", "reason": "suite green"})
-    cfgfile = proj / ".ddflow" / "config.toml"
-    text = cfgfile.read_text().replace("[review]\n", "[review]\nmax_rounds = 2\n", 1)
-    if "max_rounds = 2" not in text:
-        text += "\n[review]\nmax_rounds = 2\n"
-    cfgfile.write_text(text + f'\n[approvals]\npolicy = ["{RULE}"]\n')
+    log, sha = _fixed_by_commit(proj)
+    _passed(log, "unit_tests", sha)
+    _cap_and_policy(proj)
     code, out, err = run_cli(proj, "gate", "skip", "T1", GATE, "--reason", REASON, agent="bot")
     assert code == 0, (out, err)
     it = _state(proj).items["T1"]
@@ -372,9 +396,9 @@ def test_an_agent_skip_at_the_cap_records_skipped_end_to_end(proj):
 
 
 def test_without_the_passing_tests_an_agent_skip_is_refused_end_to_end(proj):
+    """The same state at the same explicit cap, but no passing test run: a person is asked."""
     _fixed_by_commit(proj)
-    cfgfile = proj / ".ddflow" / "config.toml"
-    cfgfile.write_text(cfgfile.read_text() + f'\n[approvals]\npolicy = ["{RULE}"]\n')
+    _cap_and_policy(proj)
     code, out, err = run_cli(proj, "gate", "skip", "T1", GATE, "--reason", REASON, agent="bot")
     assert code == 3, (out, err)
     assert _state(proj).items["T1"].gate_outcome(GATE) == "failed"

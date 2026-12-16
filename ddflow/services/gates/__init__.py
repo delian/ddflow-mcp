@@ -174,6 +174,8 @@ from .regression_testfix import (  # noqa: F401
     Tools,
     verify_test_only_fix,
 )
+
+# Last: it reads outcomes, failed_review and stale_head, which the imports above load.
 from .review_debt import (  # noqa: F401
     ReviewFinding,
     classify_findings,

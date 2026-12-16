@@ -110,7 +110,8 @@ def test_an_automatic_skip_files_a_bug_per_unfixed_finding_and_a_task_per_untria
     bugs = _filed_bugs(st)
     assert len(bugs) == 1, bugs
     ((bid, bug),) = bugs.items()
-    assert "review-finding:d0001" in bug.tags and bug.severity == "high"
+    assert bid == SKF.finding_bug_id("T1", GATE, "d0001")
+    assert any(t.startswith("review-finding:") for t in bug.tags) and bug.severity == "high"
     assert gskip[0] in _related(st, bid)
     tasks = _filed_tasks(st)
     assert len(tasks) == 1, tasks
@@ -144,3 +145,24 @@ def test_a_finding_already_filed_is_not_filed_again(proj):
     _triage(log, _f(1, "HIGH"), "confirmed", probe="filed as FOLLOW1")
     assert run_cli(proj, "gate", "skip", "T1", GATE, "--reason", "r", agent="bot")[0] == 0
     assert not _filed_bugs(_state(proj))
+
+
+def test_filing_the_same_finding_twice_lands_on_one_bug(proj):
+    """Two skips racing past the tag check name the SAME bug id: a re-report merges into the
+    one record, so the finding is never two bugs."""
+    st = _state(proj)
+    cfg = Config.load(proj)
+    row = next(r for r in SKF.RD.classify_findings(st, cfg, st.items["T1"], GATE)
+               if r.state == SKF.RD.OPEN)  # fmt: skip
+    first = SKF._file_bug(proj, "T1", GATE, row, "", "bot")
+    second = SKF._file_bug(proj, "T1", GATE, row, "", "bot")
+    assert first[0] and first == second
+    assert len(_filed_bugs(_state(proj))) == 1
+
+
+def test_a_filing_that_fails_is_named_never_dropped(proj, monkeypatch):
+    from ddflow.core import outcome as O
+
+    monkeypatch.setattr(SKF, "bug_found", lambda *a, **k: O.refused("bug.found", "log busy"))
+    note = SKF.file_after_policy_skip(proj, Config.load(proj), "T1", GATE, agent="bot")
+    assert "COULD NOT FILE" in note and "log busy" in note

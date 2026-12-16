@@ -8,8 +8,9 @@ triage verdicts and the live queue -- never from what an agent says:
 - ``refuted``: shown false;
 - ``fixed``: confirmed and answered by the code -- a later delta round or a complete clean
   full round did not raise it again (`failed_review._cleared_after_delta`), or its triage
-  probe names a commit on the item's branch AND a test node, and the item's
-  `[approvals].policy_test_gate` (default `unit_tests`) passed on record;
+  probe says `fixed in <sha>` and names a test node, and the item's
+  `[approvals].policy_test_gate` (default `unit_tests`) passed on record at a head that
+  contains that commit;
 - ``filed``: confirmed and tracked as live work (the probe names a bug or task that exists,
   `failed_review._filed`);
 - ``open``: confirmed and none of the above -- the quality debt a skip leaves.
@@ -29,11 +30,13 @@ from ...config import Config
 from ...core import blobref as B
 from .. import logblobs as LB
 from . import failed_review as FR
-from .outcomes import _review_evidence, is_triageable, triage_counts
 from .rounds import rounds_used
+from .stale_head import tested_head
 
 UNTRIAGED, REFUTED, FIXED, FILED, OPEN = "untriaged", "refuted", "fixed", "filed", "open"
-_SHA = re.compile(r"\b[0-9a-f]{7,40}\b")
+#: The explicit form a fix commit is named in, as `filed as <id>` names a filing: a bare hex
+#: word in prose ("a regression of deadbee1") is no claim that it fixed anything.
+_FIXED_IN = re.compile(r"\bfixed\s+(?:in|by)\s+([0-9a-f]{7,40})\b", re.IGNORECASE)
 _TEST = re.compile(r"[\w./-]+\.py::[\w\[\]:.-]+")
 
 Ancestor = Callable[[Any, str, str], "bool | None"]
@@ -53,31 +56,31 @@ class ReviewFinding:
         return self.severity in {s.strip().lower() for s in cfg.approvals.policy_unfixed_severities}
 
 
-def _branch(it) -> str:
-    return it.branch or (it.lease.branch if it.lease is not None else "")
-
-
 def fixed_by_commit(it, probe: str, cfg: Config, ancestor: Ancestor | None = None) -> bool:
-    """Does ``probe`` name a fix commit ddflow can find on ``it``'s branch, plus a test node,
-    with the item's `policy_test_gate` passed on record? Fails closed: no project root, no
-    branch, no test named or git unable to tell is no fix."""
-    if not probe or cfg.root is None or it.gate_outcome(cfg.approvals.policy_test_gate) != "passed":
+    """Does ``probe`` say `fixed in <sha>` (or `fixed by <sha>`) and name a test node, with the
+    item's `policy_test_gate` passed on record AT a head that contains that commit? The pass
+    must have run the fix: a pass recorded before it, or one that names no tested head, proves
+    nothing. Fails closed: no project root, no test named, no such form, or git unable to tell
+    is no fix."""
+    test_gate = cfg.approvals.policy_test_gate
+    if not probe or cfg.root is None or it.gate_outcome(test_gate) != "passed":
         return False
-    branch = _branch(it)
-    if not branch or not _TEST.search(probe):
+    rec = it.gates.get(test_gate)
+    head = tested_head(rec.evidence) if rec is not None and rec.evidence else ""
+    if not head or not _TEST.search(probe):
         return False
     check = ancestor or GIT.is_ancestor
-    return any(check(cfg.root, sha, branch) is True for sha in _SHA.findall(probe))
+    return any(check(cfg.root, sha, head) is True for sha in _FIXED_IN.findall(probe))
 
 
 def _latest_findings(it, gate: str) -> list[dict] | None:
-    """The numbered findings of ``gate``'s latest review, or None when they cannot be read."""
-    found = _review_evidence(it, gate).get("chunk_findings")
-    if isinstance(found, B.Unavailable):
-        return None
-    if found in (None, []):
-        return []
-    return list(found) if is_triageable(found) else None
+    """The numbered findings of ``gate``'s latest REVIEW round (a hand record carries none of
+    its own), [] when no review numbered any, or None when they cannot be read back."""
+    for run in reversed(it.runs_of(gate)):
+        ev = LB.full(run.evidence or {})
+        if "review_kind" in ev or "chunk_findings" in ev:
+            return FR._findings_payload(ev)
+    return []
 
 
 def _state_of(it, cfg, runs, digest, tri, latest, known, ancestor) -> str:
@@ -113,7 +116,7 @@ def classify_findings(
         found = LB.full(run.evidence or {}).get("chunk_findings")
         if isinstance(found, B.Unavailable):
             return None
-        for f in found if is_triageable(found) else []:
+        for f in FR._findings_payload(run.evidence or {}) or []:
             seen.setdefault(f["digest"], f)
     for f in latest:
         seen.setdefault(f["digest"], f)
@@ -160,7 +163,7 @@ def exhausted_rounds_problem(
     cap, used = cfg.review.max_rounds, rounds_used(it, gate)
     if cap <= 0 or used != cap:
         return f"{used} review rounds used, the cap [review].max_rounds is {cap}"
-    if triage_counts(it, gate) is None:
+    if _latest_findings(it, gate) == []:
         return f"{gate} failed with no numbered findings on record"
     rows = classify_findings(st, cfg, it, gate, ancestor=ancestor)
     if rows is None:
