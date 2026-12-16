@@ -19,6 +19,7 @@ from ..core import outcome as O
 from ..core.graph import find_cycles
 from ..core.stuck import gone
 from ..services import leases as L
+from ..services.intent import written_at as WA
 from ..services.lanes.chain_writes import append_prepared_terminals, prepare_terminal_ledger
 from ..services.logview import log_view
 from ._base import _load, _load_fresh, events_of
@@ -160,8 +161,36 @@ def _retargets(log, cfg, plans, kind):
     return retargets, None
 
 
-def _record(
-    log, st, plans, abandon, kind, result, retargets, alongside=(), first=False, *, ledger=None
+#: Entry keys that rewrite an item's description (`ItemEdit`'s body and globs fields).
+_DESCRIBES = ("body", "append_body", "globs", "add_globs", "remove_globs")
+
+
+def _written_for(repo: Path, entries: Any) -> dict[str, str]:
+    """The commit an AUTHORED batch's description edits are written against
+    (`services.intent.written_at`): git, asked before the events lock, and only when an entry
+    edits a body or globs. Entries derived from the state (a roadmap-review apply or its
+    rollback, a wave restamp) are not written against today's tip -- a rollback restores an older
+    text -- so they record none, and freshness keeps its lookup by time for them."""
+    if not isinstance(entries, list):
+        return {}
+    if not any(isinstance(e, dict) and any(k in e for k in _DESCRIBES) for e in entries):
+        return {}
+    return WA.stamp(repo)
+
+
+def _record(  # noqa: PLR0913 -- one decision's events, and what its edits were written against
+    log,
+    st,
+    plans,
+    abandon,
+    kind,
+    result,
+    retargets,
+    alongside=(),
+    first=False,
+    *,
+    ledger=None,
+    written: dict[str, str] | None = None,
 ) -> O.Outcome:
     """Append the planned events (the caller holds the lock and planned ``retargets``), then the
     ``alongside`` events -- ``(event kind, subject, data)`` -- a caller wants in the SAME decision
@@ -174,7 +203,7 @@ def _record(
                 ledger.observe(event)
         alongside = ()
     for it, fields in plans:
-        log.append(f"{it.family}.updated", it.id, fields)
+        log.append(f"{it.family}.updated", it.id, WA.stamped(fields, written or {}))
     for it, lease, globs, res in retargets:
         L.retarget(log, it.id, lease, globs, res)
     append_prepared_terminals(
@@ -250,6 +279,7 @@ def apply(
             first=alongside_first,
         )
     log, _cfg, _st = _load(repo, agent)
+    written = _written_for(repo, entries)
 
     # Planned AGAIN under the lock, from the state read there: two batches racing would
     # otherwise each pass the cycle check against the same snapshot and both commit.
@@ -273,10 +303,11 @@ def apply(
             alongside=alongside,
             first=alongside_first,
             ledger=ledger,
+            written=written,
         )
 
 
-def _decide(
+def _decide(  # noqa: PLR0913 -- the loaded log, the batch and how it is recorded
     log,
     cfg,
     st,
@@ -288,6 +319,7 @@ def _decide(
     alongside=None,
     first: bool = False,
     ledger=None,
+    written: dict[str, str] | None = None,
 ) -> O.Outcome:
     """Plan the batch from ``st``, check it, and record it unless ``dry_run``."""
     if callable(entries):
@@ -325,7 +357,19 @@ def _decide(
     )  # a dry run must not promise what the real run refuses
     if dry_run:
         return O.ok(kind, **result)
-    return _record(log, st, plans, abandon, kind, result, retargets, more, first, ledger=ledger)
+    return _record(
+        log,
+        st,
+        plans,
+        abandon,
+        kind,
+        result,
+        retargets,
+        more,
+        first,
+        ledger=ledger,
+        written=written,
+    )
 
 
 def _fold_entries(st, a, b, why: str) -> tuple[dict[str, dict[str, Any]], list[str]]:

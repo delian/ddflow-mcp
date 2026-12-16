@@ -338,3 +338,35 @@ def test_a_stamp_taken_on_another_base_is_not_measured_against_this_one(repo):
     _git(repo, "checkout", "-q", "main")
     f = FR.measure(repo, st, _events(repo), "T")
     assert f is not None and (f.how, f.touching, f.files) == ("filed", 1, ("mine/new.py",))
+
+
+# --- review finding (roborev job 7600): the batch door -------------------------------------
+
+
+def test_an_authored_batch_body_edit_is_stamped_and_its_answer_is_unchanged(repo):
+    from ddflow.api import batch as B
+
+    _filed(repo)
+    moved = _land(repo, "mine/b.py")
+    out = B.apply(repo, [{"id": "T", "body": "rewritten in a batch"}, {"id": "P", "priority": 9}])
+    assert out.ok, out
+    assert _data(repo, "task.updated", "T")[-1]["written_at"] == {"base": "main", "sha": moved}
+    assert "written_at" not in _data(repo, "phase.updated", "P")[-1]  # no description edit
+    assert [e["changed"] for e in out.data["edits"]] == [["body"], ["priority"]]
+    f = _measure(repo)
+    assert (f.how, f.since, f.event) == ("recorded", moved, "edit")
+
+
+def test_a_batch_derived_from_the_state_records_no_stamp(repo):
+    """A roadmap-review apply or its rollback derives its entries from the state: a rollback
+    restores an OLDER text, which was not written against today's tip. No stamp, so the fold
+    drops the item's and freshness looks the commit up by time."""
+    from ddflow.api import batch as B
+
+    _filed(repo)
+    _land(repo, "mine/b.py")
+    out = B.apply(repo, lambda _st: [{"id": "T", "body": "restored text"}])
+    assert out.ok, out
+    assert "written_at" not in _data(repo, "task.updated", "T")[-1]
+    assert state(repo).items["T"].written_at == {}
+    assert _measure(repo).how == "edit"
