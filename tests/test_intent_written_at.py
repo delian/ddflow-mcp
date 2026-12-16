@@ -622,3 +622,25 @@ def test_an_add_answered_onto_an_item_asks_the_tip_of_that_items_own_base(repo):
     assert ADD._stamps_onto(repo, st, None, default) == {"": default}
     assert ADD._stamps_onto(repo, st, DD.Answer("new"), default) == {"": default}
     assert ADD._stamp_onto({}, st, "nobody") == {}
+
+
+# --- review finding (roborev job 7619) ------------------------------------------------------
+
+
+def test_a_rewrite_at_the_very_instant_of_the_filing_is_the_review(repo):
+    """Merged logs, or a coarse clock: the rewrite carries the filing's time and comes after it
+    in the fold. The fold keeps its body and its stamp, and freshness measures from it."""
+    _filed(repo)
+    moved = _land(repo, "mine/b.py")
+    events = _events(repo)
+    [added] = [e for e in events if e.kind == "task.added" and e.subject == "T"]
+    edit = Event(
+        "task.updated", "T", {"body": "rewritten", "written_at": {"base": "main", "sha": moved}},
+        added.agent, max(e.lamport for e in events) + 1, added.ts,
+    )  # fmt: skip
+    for log in ([*events, edit], [edit, *events]):
+        st = fold(sorted(log, key=Event.sort_key), strict=False)
+        assert st.items["T"].written_at == {"base": "main", "sha": moved}
+        f = FR.measure(repo, st, log, "T")
+        assert f is not None
+        assert (f.how, f.since, f.event, f.touching) == ("recorded", moved, "edit", 0)
