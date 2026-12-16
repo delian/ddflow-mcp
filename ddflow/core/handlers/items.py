@@ -167,11 +167,7 @@ def _h_updated(st: State, ev: Event, kind: str) -> None:
         it.inherit = bool(d["inherit"])
     if "globs" in d:
         it.globs_declared = True
-    if "body" in d or "globs" in d or "intent" in d or WRITTEN_AT in d:
-        # A description edit carries the commit it was written against; one that carries none
-        # (an older ddflow, a route that does not stamp) ends the earlier stamp: that commit is
-        # no longer what the description was written against (INT-written-at).
-        it.written_at = written_at_of(d)
+    _restamp(it, d)
     if d.get("kind") in WORK_KINDS and it.kind != "phase":
         it.kind = d["kind"]
     if "priority" in d:
@@ -179,6 +175,14 @@ def _h_updated(st: State, ev: Event, kind: str) -> None:
     for f in ("landed_before", "landed_after"):
         if d.get(f):
             setattr(it, f, str(d[f]))
+
+
+def _restamp(it: Item, d: dict[str, Any]) -> None:
+    """A description edit carries the commit it was written against; one that carries none (an
+    older ddflow, a route that does not stamp) ends the earlier stamp: that commit is no longer
+    what the description was written against (INT-written-at). Any other edit leaves it."""
+    if any(f in d for f in ("body", "globs", "intent", WRITTEN_AT)):
+        it.written_at = written_at_of(d)
 
 
 def _h_need_lifted(st: State, ev: Event) -> None:

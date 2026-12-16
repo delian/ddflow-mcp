@@ -348,6 +348,13 @@ class TaskDraft:
     allow_unknown_needs: bool = False
 
 
+def _written(repo: Path, base: IT.TaskDraft) -> IT.TaskDraft:
+    """``base`` with the commit it is written against (`services.intent.written_at`): git, asked
+    before the events lock. The ports generated from it carry the same one. No commit, no field."""
+    written = WA.stamp(repo)
+    return replace(base, extra={**base.extra, WA.WRITTEN_AT: written}) if written else base
+
+
 def _task_draft(draft: TaskDraft | str, legacy: dict[str, Any]) -> TaskDraft:
     """Normalize the legacy item/keyword call through the one input record."""
     if isinstance(draft, str):
@@ -410,9 +417,7 @@ def task_add(
     wanted, bad = _wanted_lines(st, cfg, draft.line, draft.lines, draft.port_of)
     if bad:
         return O.failed("task.added", bad, id=item)
-    written = WA.stamp(repo)  # git, asked before the events lock
-    if written:  # the task and the ports generated from it are written against the same tip
-        base = replace(base, extra={**base.extra, WA.WRITTEN_AT: written})
+    base = _written(repo, base)
     record = DD.Record(
         kind="task",
         event_kind="task.added",
