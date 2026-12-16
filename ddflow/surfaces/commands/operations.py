@@ -14,7 +14,10 @@ from ..declared.reporting import cleanup_payload
 from ..render import emit_json, refusal_body
 
 
-def _print_orphans(orphans: list[str]) -> None:
+def _print_orphans(orphans: list[str], salvage: tuple | list = ()) -> None:
+    """The report's tail: the salvage folders with their age, then the orphan blobs."""
+    for kept in salvage:
+        print("  " + kept.render())
     if orphans:
         print(
             f"\n{len(orphans)} event blob(s) that no shard names (nobody's; never committed, "
@@ -83,9 +86,7 @@ def cmd_cleanup(a, c: Ctx) -> int:
             f"\n{len(plan.needs_human)} tree(s) hold UNCOMMITTED work or could not be read, "
             f"and --apply never touches them. Each row says what the tree holds."
         )
-    for kept in out.data["_render"].get("salvage") or []:
-        print("  " + kept.render())
-    _print_orphans(orphans)
+    _print_orphans(orphans, out.data["_render"].get("salvage") or [])
     if not a.apply and not a.force:
         print(
             f"\n{out.data['actionable']} safe action(s) available. Re-run with --apply "

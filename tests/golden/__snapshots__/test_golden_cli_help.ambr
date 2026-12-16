@@ -791,9 +791,8 @@
     -h, --help           show this help message and exit
     --apply              perform the safe actions listed below (default: report only)
     --item ITEM          only this item's worktree (or the directory name of a tree no item claims):
-                         alone, what removing it would lose; with --apply, dispose a finished item's
-                         clean tree
-    --force              remove trees --apply leaves alone, after saving what they hold under
+                         alone, what it holds; with --apply, dispose a finished item's clean tree
+    --force              remove trees --apply leaves alone by moving each whole into
                          .ddflow/local/salvage/
     --approval APPROVAL  with --item --force on an OPEN item's tree: 'request' asks the operator in
                          chat; then the approval id they answered

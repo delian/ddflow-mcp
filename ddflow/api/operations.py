@@ -120,6 +120,14 @@ def cleanup(
         return _force_item(
             repo, item, force=force, approval=approval, called_from=called_from, agent=agent
         )
+    return _cleanup_all(repo, apply=apply, force=force, called_from=called_from, agent=agent)
+
+
+def _cleanup_all(
+    repo: Path, *, apply: bool, force: bool, called_from: Path | None, agent: str
+) -> O.Outcome:
+    """`cleanup` with no item: the report of every tree, branch and salvage folder, and with
+    `apply` or `force` what that does."""
     log, cfg, _ = _load(repo, agent)
     st = Store(repo, cfg).ensure(log)
     plan = CL.survey(repo, cfg, st)
