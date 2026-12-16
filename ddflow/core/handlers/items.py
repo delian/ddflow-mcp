@@ -80,12 +80,14 @@ def _h_added(st: State, ev: Event, kind: str) -> None:
     elif it.removed:
         it.contested = []
     # The same definition filed again (another clone) is no rewrite of the description: the
-    # item keeps the commit its first filing, or a later edit, was written against.
+    # item keeps the commit its first filing was written against. After a rewrite in between,
+    # this add puts the definition's words back, and its own stamp comes with them: the words
+    # and the commit they were written against stay one pair.
     again = prior is not None and not it.removed and _defined(prior) == _defined(mine)
     kept = dict(it.written_at), it.written_by
     st.definitions[ev.subject] = mine
     _apply_definition(st, it, ev.data, kind)
-    if again:
+    if again and kept[1] == "filed":
         it.written_at, it.written_by = kept
 
 

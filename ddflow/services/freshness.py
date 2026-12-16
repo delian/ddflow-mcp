@@ -168,6 +168,24 @@ def _recorded(it: Any, how: str, base: str) -> tuple[str, str]:
     return sha, by
 
 
+def _commits(
+    repo: Path, since: str, base: str, globs: Sequence[str], *, both_ways: bool
+) -> tuple[Sequence[D.Commit], Sequence[D.Commit]] | None:
+    """``(commits between ``since`` and the base, those touching ``globs``)``, or None when git
+    could not say. One way, ``since..base``, for a start looked up on the base by time: it is
+    an ancestor. A RECORDED commit need not be one: the base may have been rewound behind it or
+    rewritten beside it, and then what only the recorded side holds is also a difference from
+    the code the description was written against (``both_ways``). For an ancestor that second
+    range is empty."""
+    got = D.commits_touching(repo, since, base, globs)
+    if got is None or not both_ways:
+        return got
+    back = D.commits_touching(repo, base, since, globs)
+    if back is None:
+        return None
+    return (*got[0], *back[0]), (*got[1], *back[1])
+
+
 def measure(
     repo: Path, state: Any, events: Iterable[Any], item: str, *, cfg: Any = None
 ) -> Freshness | None:
@@ -202,7 +220,7 @@ def measure(
     allc: Sequence[D.Commit] = ()
     touching: Sequence[D.Commit] = ()
     if globs:
-        got = D.commits_touching(repo, since, base, globs)
+        got = _commits(repo, since, base, globs, both_ways=how == "recorded")
         if got is None:
             return Freshness(
                 item, base, since, how, tip, detail="git could not list the commits", event=event
