@@ -150,3 +150,12 @@ def test_the_authors_own_model_refusal_does_not_invite_an_improvised_route(repo,
     assert code == 3, out + err
     said = out + err
     assert "--agent" in said and "unavailable" in said, said
+
+
+@pytest.mark.parametrize("config", ["", f"model = '{CONFIGURED}'\n"])
+def test_an_agent_override_no_configuration_names_is_refused(repo, fake_roborev, store, config):
+    _item(repo)
+    (repo / ".roborev.toml").write_text(config)
+    command = "roborev review abc1234 --agent opencode"
+    code, out, err = _record(repo, "", "passed", "--command", command, "--exit-code", "0")
+    assert code == 3, out + err

@@ -123,9 +123,12 @@ def overrides(command: str) -> tuple[str, str]:
     return found["--agent"], found["--model"]
 
 
-def problem(where: Path, agent: str, model: str, *, override: bool) -> str:
+def problem(
+    where: Path, agent: str, model: str, *, agent_asked: bool = False, model_asked: bool = False
+) -> str:
     """Why a review by ``agent``/``model`` is not through a configured route, "" when it is.
-    ``override``: the model was asked for on the command line, not taken from a configuration."""
+    ``*_asked``: the value was passed on the command line, not taken from a configuration, so
+    a configuration that names none of its kind does not cover it."""
     if not (agent or model):
         return ""
     routes = configured(where)
@@ -134,7 +137,8 @@ def problem(where: Path, agent: str, model: str, *, override: bool) -> str:
     bad = (
         (agent and routes.agents and _agent(agent) not in routes.agents)
         or (model and routes.models and model.lower() not in routes.models)
-        or (model and override and not routes.models)
+        or (agent and agent_asked and not routes.agents)
+        or (model and model_asked and not routes.models)
     )
     if not bad:
         return ""
