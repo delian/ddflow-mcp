@@ -124,6 +124,18 @@ def read_key_file(path: str, home: str | None = None) -> KeyResult:
     return KeyResult(value=text, source="file")
 
 
+def _read_env(name: str, environ: Mapping[str, str] | None) -> KeyResult:
+    """Read and validate one variable, returning an empty result when it is unset."""
+    if not name:
+        return KeyResult()
+    val = ENV.get(name, "") if environ is None else environ.get(name, "")
+    if not val:
+        return KeyResult()
+    if not val.isprintable() or any(c.isspace() for c in val):
+        return KeyResult(reason=f"${name} holds a control or whitespace character; not a key")
+    return KeyResult(value=val, source="env")
+
+
 def resolve_key(
     env_name: str,
     key_file: str = "",
@@ -141,29 +153,23 @@ def resolve_key(
     the variable is read from it and ``~`` is its ``HOME``, by the same rules."""
     name = env_name or default_env
     home = None if environ is None else environ.get("HOME")
-    val = ENV.get(name, "") if environ is None else environ.get(name, "")
-    from_env = KeyResult()
-    if name and val:
-        if not val.isprintable() or any(c.isspace() for c in val):
-            from_env = KeyResult(
-                reason=f"${name} holds a control or whitespace character; not a key"
-            )
-        else:
-            from_env = KeyResult(value=val, source="env")
-    if (from_env or from_env.reason) and (env_name or not key_file):
-        return from_env
-    if key_file:
-        got = read_key_file(key_file, home)
-        if got:
-            return got
+    from_env = _read_env(name, environ)
+    if not key_file:
         if from_env or from_env.reason:
             return from_env
-        return KeyResult(
-            reason=f"no API key: ${name} is not set and {got.reason}" if name else got.reason
-        )
-    if default_env:
-        return KeyResult(reason=f"no API key: set ${env_name or default_env} in the environment")
-    return KeyResult()
+        if default_env:
+            return KeyResult(reason=f"no API key: set ${name} in the environment")
+        return KeyResult()
+    if env_name and (from_env or from_env.reason):
+        return from_env
+    got = read_key_file(key_file, home)
+    if got:
+        return got
+    if from_env or from_env.reason:
+        return from_env
+    return KeyResult(
+        reason=f"no API key: ${name} is not set and {got.reason}" if name else got.reason
+    )
 
 
 def scrub(text: str, key: str) -> str:
