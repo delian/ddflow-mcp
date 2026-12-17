@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import re
 import shlex
 
 import pytest
@@ -131,7 +132,7 @@ def test_the_driver_says_stop_lands_nothing_and_what_does(path):
     at = text.index("lands nothing")
     near = text[max(0, at - 400) : at + 400]
     assert "merge" in near and "ddflow resolve" in near  # what lands; the contested exception
-    assert "a phase:" in near and "alone" in near  # a phase has no branch to merge
+    assert "a phase or an umbrella" in near and "alone" in near  # no branch to merge
 
 
 def test_an_automatic_stop_names_what_the_item_owes_too(repo):
@@ -182,5 +183,5 @@ def test_the_command_list_says_stop_lands_nothing():
     """`ddflow stop --help` prints options only; the command list carries the sentence."""
     code, out, err = run_cli(ROOT, "--help")
     assert code == 0, err
-    row = " ".join(out[out.index("\n    stop ") :].split())[:200]
-    assert "lands nothing" in row, row
+    row = re.search(r"\n {4}stop .*(?:\n {5,}.*)*", out)  # the row and its wrapped lines only
+    assert row and "lands nothing" in " ".join(row[0].split()), row
