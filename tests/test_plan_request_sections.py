@@ -214,3 +214,22 @@ def test_equal_text_neighbours_of_two_kinds_are_each_assessed(project, monkeypat
     pairs = [r["ids"] for r in _section(out, "gaps")["rows"] if r["kind"] == "duplicate"]
     assert pairs == [["PAY-twin-a", "PAY-twin-b"]]
     assert "duplicates not checked for doc ([dedupe].kinds)" in out.data["text"]
+
+
+def test_a_tight_budget_cuts_placement_line_by_line_and_says_how_to_get_it_back(project):
+    full = _pack(project, sections="placement")
+    whole = full.data["text"]
+    body = whole.splitlines()[2:]
+    assert len(body) == 3, body  # one phase row, then the needs line and the wave line
+    tight = _pack(project, sections="placement", max_chars=len(whole) - 1)
+    text, sec = tight.data["text"], _section(tight, "placement")
+    kept = text.splitlines()[2:]
+    assert len(text) < len(whole) and kept, "one character over costs a line or two, not all"
+    assert sec["cut_lines"] == len(body) - len(kept)
+    head = text.splitlines()[1]
+    assert f"{sec['cut_lines']} line(s) cut to fit --max-chars" in head and "--rows" not in head
+    tighter = _pack(project, sections="placement", max_chars=len(whole) - len(body[0]) - 10)
+    assert tighter.data["text"].splitlines()[2:] == [body[1]], "the tail goes a line at a time"
+    assert _section(tighter, "placement")["cut_lines"] == 2
+    again = _pack(project, sections="placement", max_chars=len(whole))
+    assert again.data["text"] == whole, "the stated recovery restores it"

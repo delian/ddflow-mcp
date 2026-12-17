@@ -69,9 +69,12 @@ def _head(sec: Section) -> str:
         return f"{sec.name}: {sec.reason}{note}"
     if sec.name in _LISTS:
         return f"{sec.name}: {sec.note}"
-    more = ""
-    if sec.left_out:
+    more, cut_lines = "", sec.extra.get("cut_lines", 0)
+    capped = sec.left_out - sec.extra.get("cut_rows", 0)  # by --rows, not by the budget
+    if capped:
         more = f" (--section {sec.name} --rows {len(sec.rows) + sec.left_out})"
+    if cut_lines:  # a budget cut comes back with a larger budget, never with more rows
+        more += f", {cut_lines} line(s) cut to fit --max-chars"
     return f"{sec.name}: {len(sec.rows)} shown, left out: {sec.left_out}{more}{note}"
 
 
@@ -85,7 +88,8 @@ def render(head: str, secs: list[Section]) -> str:
 
 def fit(head: str, secs: list[Section], limit: int) -> str:
     """The text within ``limit`` characters. Rows go first (the last row of whichever
-    section prints most), then whole tails from the last section back; each cut is counted.
+    section prints most), then tail lines one at a time from the last section back; each
+    cut is counted (`cut_lines`, and `left_out` for a row) and the heading names the budget.
     The headings stay: a cut pack keeps its shape and says what it dropped."""
     text = render(head, secs)
     while len(text) > limit:
@@ -96,12 +100,14 @@ def fit(head: str, secs: list[Section], limit: int) -> str:
             sec.lines.pop()
             if len(sec.rows) > len(sec.lines):  # a row and its line go together
                 sec.rows.pop()
+            sec.left_out += 1
+            sec.extra["cut_rows"] = sec.extra.get("cut_rows", 0) + 1
         elif tailed:
             sec = tailed[0]
-            sec.tail = []
+            sec.tail.pop()
         else:  # the headings alone are over the budget: the last resort, and it says so
             return text[: limit - 1] + "…" if limit > 1 else text[: max(0, limit)]
-        sec.left_out += 1
+        sec.extra["cut_lines"] = sec.extra.get("cut_lines", 0) + 1
         text = render(head, secs)
     return text
 
