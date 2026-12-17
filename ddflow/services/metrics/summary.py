@@ -14,7 +14,7 @@ from functools import lru_cache
 from ...core import globs as G
 from ...core import progress as PR
 from ...core.digest import REDACTED
-from ..kindpipeline import kind_pipelines
+from ..kindpipeline import configured_gate_ids
 from .facts import Lease, Outcome, Span
 from .providers import Context, dimension_names, key_for, run_providers
 from .stats import rate, stat
@@ -95,14 +95,7 @@ def _gate_aliases(ctx: Context) -> dict[str, str]:
     real gates too, even when no current pipeline runs them. A redaction marker is explicitly not
     a gate id and keeps its stable privacy placeholder (B829400ae7e).
     """
-    g = ctx.cfg.gates
-    known = {gid for ids in kind_pipelines(ctx.cfg).values() for gid in ids}
-    for ids in g.kind_pipelines.values():
-        known.update(ids)
-    if ctx.cfg.flow.environments:
-        known.update(g.promotion_pipeline)
-    known.update(g.merge_blocked_by_failed)
-    known.update(g.required)
+    known = configured_gate_ids(ctx.cfg)
     unknown = {o.gate for o in scoped_outcomes(ctx) if o.gate not in known and o.gate != REDACTED}
     if not unknown:
         return {}
