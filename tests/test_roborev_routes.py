@@ -170,3 +170,21 @@ def test_a_job_whose_agent_nothing_names_is_refused(repo, fake_roborev, store, c
     code, out, err = _record(repo, head)
     assert code == 3, out + err
     assert _outcome(repo) == ""
+
+
+@pytest.mark.parametrize("config", ["", f"model = '{CONFIGURED}'\n"])
+def test_a_typed_roborev_command_with_no_configured_agent_is_refused(repo, store, config):
+    """No sha, so no job; no override: still nothing says which route this project means."""
+    _item(repo)
+    (repo / ".roborev.toml").write_text(config)
+    command = "roborev review abc1234"
+    code, out, err = _record(repo, "", "passed", "--command", command, "--exit-code", "0")
+    assert code == 3, out + err
+    assert _outcome(repo) == ""
+
+
+def test_a_typed_roborev_command_through_the_configured_agent_is_recorded(repo, store):
+    _configured(repo)
+    command = "roborev review abc1234"
+    code, out, err = _record(repo, "", "passed", "--command", command, "--exit-code", "0")
+    assert code == 0, out + err

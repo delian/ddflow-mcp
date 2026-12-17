@@ -96,19 +96,20 @@ def configured(where: Path) -> Routes:
     return out
 
 
-def overrides(command: str) -> tuple[str, str]:
-    """(agent, model) that a `roborev ...` command line passes itself; "" for each it does not."""
+def overrides(command: str) -> tuple[bool, str, str]:
+    """(runs roborev, agent, model): what a command line passes to `roborev` itself, "" for
+    each it does not."""
     try:
         words = shlex.split(command)
     except ValueError:
-        return "", ""
+        return False, "", ""
     found = {"--agent": "", "--model": ""}
-    inside, flag = False, ""
+    runs, inside, flag = False, False, ""
     for word in words:
         if flag:
             found[flag], flag = word, ""
         elif Path(word).name == "roborev":
-            inside = True
+            runs = inside = True
         elif word in _SHELL_ENDS:
             inside = False
         elif inside:
@@ -118,7 +119,18 @@ def overrides(command: str) -> tuple[str, str]:
                     found[name] = value
                 else:
                     flag = name
-    return found["--agent"], found["--model"]
+    return runs, found["--agent"], found["--model"]
+
+
+def unconfigured(where: Path) -> str:
+    """Why no roborev review can be told to be through a configured route, "" when one can:
+    what a record with no job to judge (no reviewed sha) is held to."""
+    routes = configured(where)
+    if routes.unread:
+        return f"the roborev configuration {routes.unread}, so the route is unchecked"
+    return (
+        "" if routes.agents else "no configuration names a roborev agent, so no route is configured"
+    )
 
 
 def problem(where: Path, agent: str, model: str, *, model_asked: bool = False) -> str:

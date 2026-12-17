@@ -804,7 +804,7 @@ configured model is not independent of the author, use a configured `[[reviewer]
 (`ddflow review <ID> --gate standards`) or record the gate `unavailable`. ddflow checks at
 record time: it cannot stop a `roborev` command from sending, so agents must not pass those
 flags. With no configuration naming an agent there is no configured route, so a roborev
-review clears nothing until `.roborev.toml` or the store's config names one.
+review (a verified job, or a `roborev` command recorded without one) clears nothing until `.roborev.toml` or the store's config names one.
 
 `ddflow review` of an item reviews the branch's commits plus tracked edits in its worktree.
 Untracked files are *not* sent to the reviewer; they are listed in the output and in the
