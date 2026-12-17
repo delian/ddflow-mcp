@@ -4,6 +4,8 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from dataclasses import replace
 from pathlib import Path
 
@@ -188,6 +190,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     approval: str = "",
     on_progress=None,
     rechecked: bool = False,
+    hold: Callable[[], str] | None = None,
 ) -> O.Outcome:
     """Land an item's branch. The most consequential action in the package.
 
@@ -205,6 +208,10 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
 
     ``rechecked``: the caller (the merge queue's integrator) re-ran the checks on the final
     head itself, so `[merge].stale_gate_evidence` is not applied (Bd6e420f545).
+
+    ``hold``: a caller's last word (`stop`, B1af15cdf54), asked after every check and proof
+    and right before git lands the branch: a non-empty answer refuses the merge with it. Not
+    on any surface. What it cannot see is a change made while git itself merges.
 
     With `[flow].integration = "pr"` landing is a person's decision, so this opens (or
     updates) the request instead and parks the item in REVIEW; `pr sync` finishes it.
@@ -338,6 +345,10 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     # as "landed anyway". Under ff-only the helper commits nothing, so `landed_before` equals
     # `merge_since`: still the right read for `_landed_anyway`, just with no shard commit stepped.
     landed_before = W.rev(repo, wt.base)
+    if hold is not None and (held_back := hold()):
+        return O.refused(
+            "worktree.merged", f"cannot merge {item}: {held_back}", id=item, sha="", dirty=[]
+        )
     (on_progress or (lambda _line: None))(f"merging {wt.branch} into {wt.base} ...")
     renew()
     r, moved = _land(repo, cfg, wt, item, proof, message or f"merge {item}: {it.title}")

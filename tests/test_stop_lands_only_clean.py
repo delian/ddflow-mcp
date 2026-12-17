@@ -93,7 +93,7 @@ def test_stop_with_a_note_pauses_and_lands_nothing(repo):
     code, body, err = _stop(repo, "--note", NOTE)
     assert code == 0, (body, err)
     assert body["paused"] == ["T1"] and body["completed"] == []
-    assert "--note" in body["actions"][0]["why"]
+    assert "a stop with a note is a pause" in body["actions"][0]["why"]
     _not_landed(repo, tree)
     assert NOTE in _item(repo).paused["note"]
 
@@ -144,18 +144,34 @@ def test_stop_says_it_will_land_before_it_does(repo):
     assert seen_unmerged[0] is True  # said first, landed after
 
 
-def test_an_ask_filed_while_the_gates_were_judged_still_holds_the_item_back(repo):
+def test_an_ask_filed_after_merges_own_checks_still_holds_the_item_back(repo, monkeypatch):
+    """The ask arrives after stop's verdict AND after merge's checks and proofs, at the last
+    step before git lands the branch (the shard commit): merge asks its `hold` after it."""
+    import importlib
+
+    M = importlib.import_module("ddflow.api.lifecycle.merge")
     tree = _ready_to_land(repo)
     filed: list[str] = []
+    real = M._commit_shards_before_merge
 
-    def say(_line: str) -> None:  # the last moment before the landing
-        if not filed:
-            filed.append(_ask(repo, "question", "hold it?", "--item", "T1", "--key", "late"))
+    def late(*args, **kwargs):
+        real(*args, **kwargs)
+        filed.append(_ask(repo, "question", "hold it?", "--item", "T1", "--key", "late"))
 
-    out = A.stop(repo, model="claude-opus-5", agent=AGENT, on_progress=say)
+    monkeypatch.setattr(M, "_commit_shards_before_merge", late)
+    out = A.stop(repo, model="claude-opus-5", agent=AGENT)
+    assert filed, "the fixture never reached the landing"
     assert out.data["paused"] == ["T1"] and out.data["completed"] == [], out.data
     assert filed[0] in out.data["actions"][0]["why"]
     _not_landed(repo, tree)
+
+
+def test_merges_hold_is_not_asked_when_merge_refuses_earlier(repo):
+    """`hold` is the last word, not the first: a merge another check refuses never asks it."""
+    _ready_to_land(repo)
+    asked: list[int] = []
+    out = A.merge(repo, "NOPE", agent=AGENT, hold=lambda: asked.append(1) or "held")
+    assert out.exit != 0 and asked == []
 
 
 def test_a_blank_note_is_no_note(repo):

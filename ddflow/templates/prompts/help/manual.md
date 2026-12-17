@@ -46,7 +46,7 @@ top of its `ddflow_brief`.
 stop — call `ddflow_stop`: it pauses what you hold, so no item stays RUNNING, and lands
 nothing: `ddflow_merge` and `ddflow_complete` land finished work. (`[lease].stop_lands = clean`
 makes stop land an item with every gate passed on the tree that lands, no warning from
-`complete --check`, no pending approval or question and no `note`.) `ddflow_pause` does that for one item: uncommitted work is committed
+`complete --check`, no pending approval or question and no non-blank `note`.) `ddflow_pause` does that for one item: uncommitted work is committed
 on its branch, your `note` is shown first to the next agent, the tree and branch are kept
 and the lease is released. If a hook refuses the commit, or the tree is mid-conflict or off
 its branch, the files stay in the tree and the answer says so (`not_committed`). Nothing is

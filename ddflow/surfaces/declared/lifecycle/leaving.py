@@ -71,7 +71,7 @@ COMMANDS: tuple[Command, ...] = (
         description="Run before ending for ANY reason: tokens running out, compaction, end of "
         "turn, a person's stop. Every item you hold is paused, its work committed or, if the "
         "commit was refused, left in the tree and said so. Nothing lands: `ddflow_merge` does "
-        "that ([lease].stop_lands = clean: clean work lands, unless `note` is set). Nothing is "
+        "that ([lease].stop_lands = clean: clean work lands, unless `note` has text). Nothing is "
         "forced or pushed. A contested item stays, "
         "named under `left` (exit 3: `ddflow resolve` it). Exit 2: you hold nothing.",
         call=lambda repo, a, agent, called_from=None, shell_cwd=None, on_progress=None: (
