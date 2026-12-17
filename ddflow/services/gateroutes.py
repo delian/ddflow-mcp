@@ -165,7 +165,7 @@ def _key_gap(rev: Any, ctx: Context) -> str:
     environment and home. Names and paths only; the value is never kept."""
     name = str(rev.api_key_env or "")
     # the variable its kind's client asks for when the reviewer names none, as the review does
-    default = getattr(CLIENTS.get(rev.kind), "key_env", "") or name
+    default = review_keys.kind_default_env(rev.kind) or name
     got = review_keys.resolve_key(name, str(rev.api_key_file or ""), default, environ=ctx.env)
     if got or not got.reason:
         return ""

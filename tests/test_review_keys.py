@@ -82,6 +82,7 @@ def test_reviewer_without_api_key_env_uses_the_kind_default(
     content, err = RV._chat(rev, "s", "u", 5)
     assert (content, err) == ("STATUS: NO FINDINGS", "")
     assert sent[0][header] == FAKE
+    assert rev.api_key() == FAKE
 
 
 @pytest.mark.parametrize(
