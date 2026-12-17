@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import quote
 
+from ..adapters.env import DEFAULT as ENV
 from ..config_sections._layers import LOCAL_DIR, layer_exists, read_toml
 from ..infra import git
 
@@ -139,7 +140,7 @@ def resolve_key(
     the variable is read from it and ``~`` is its ``HOME``, by the same rules."""
     name = env_name or default_env
     home = None if environ is None else environ.get("HOME")
-    val = os.environ.get(name, "") if environ is None else environ.get(name, "")
+    val = ENV.get(name, "") if environ is None else environ.get(name, "")
     if name and val:
         if not val.isprintable() or any(c.isspace() for c in val):
             return KeyResult(reason=f"${name} holds a control or whitespace character; not a key")
