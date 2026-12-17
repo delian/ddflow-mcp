@@ -1217,7 +1217,7 @@
          },
          "item": {
           "type": "string",
-          "description": "With apply, dispose only this finished item's worktree and branch."
+          "description": "The task this research is for."
          },
          "apply": {
           "type": "boolean",

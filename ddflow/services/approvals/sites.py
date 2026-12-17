@@ -78,6 +78,7 @@ MARKER_CALLS: dict[str, int] = {
     "ddflow/api/lifecycle/complete/approval.py:_person_force": 1,
     "ddflow/api/lifecycle/complete/approval.py:_ask_hint": 1,
     "ddflow/services/merge_force.py:authorise": 1,
+    "ddflow/services/cleanup/force.py:authorise": 1,
     "ddflow/services/phase_complete.py:complete_phase": 1,
     "ddflow/api/record_correct.py:_permission": 1,
     "ddflow/services/gate_accept.py:approve": 1,
@@ -420,6 +421,19 @@ SITES: tuple[Site, ...] = (
         "the item and the exact required gates left unsettled (never a failed review or ci gate)",
         ("ddflow/services/merge_force.py:authorise",),
         "ddflow merge <id> --force --approval request|ID",
+    ),
+    # OPERATOR Q71df8d9fc1: an agent forces a finished item's tree by itself; an open item's
+    # tree that holds work is the operator's to give up (CLN-force-any-worktree).
+    Site(
+        "cleanup.force",
+        "C",
+        T2,
+        L1,
+        "the worktree of an open item (or of none) as it was measured: its head, its unmerged "
+        "commits and every uncommitted, untracked and ignored file (a changed tree is a "
+        "different approval)",
+        ("ddflow/services/cleanup/force.py:authorise",),
+        "ddflow cleanup --item <id> --force --approval request|ID",
     ),
     Site(
         "release.force",

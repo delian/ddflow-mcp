@@ -14,7 +14,10 @@ from ..declared.reporting import cleanup_payload
 from ..render import emit_json, refusal_body
 
 
-def _print_orphans(orphans: list[str]) -> None:
+def _print_orphans(orphans: list[str], salvage: tuple | list = ()) -> None:
+    """The report's tail: the salvage folders with their age, then the orphan blobs."""
+    for kept in salvage:
+        print("  " + kept.render())
     if orphans:
         print(
             f"\n{len(orphans)} event blob(s) that no shard names (nobody's; never committed, "
@@ -24,17 +27,50 @@ def _print_orphans(orphans: list[str]) -> None:
             print(f"  {rel}")
 
 
+def _loss_text(data: dict) -> str:
+    """One tree's report: what it holds and the call that removes it."""
+    lines = []
+    for row in data.get("trees") or []:
+        state = f"item {row['item']} is {row['item_state']}" if row["item"] else "no item claims it"
+        lines.append(f"{row['path']}  [{state}]")
+        lines += [f"  holds: {fact}" for fact in row["holds"]] or ["  git shows nothing in it"]
+        if row.get("hint"):
+            lines.append(f"  -> {row['hint']}")
+    return "\n".join(lines)
+
+
+def _performed(out, c: Ctx) -> int:
+    """The lines of what cleanup did; FAIL when a forced removal was tried and failed."""
+    for line in out.data["performed"]:
+        print(f"  {line}")
+    c.out(f"\n{len(out.data['performed'])} action(s) performed.", out.body(("performed",)))
+    if out.exit != FAIL:
+        return OK
+    print(out.reason, file=sys.stderr)
+    return FAIL
+
+
 def cmd_cleanup(a, c: Ctx) -> int:
     """Classify every ddflow worktree and branch; with --apply, land the safe ones."""
-    out = A.cleanup(c.repo, apply=a.apply, item=a.item, agent=c.requested_agent)
+    out = A.cleanup(
+        c.repo,
+        apply=a.apply,
+        item=a.item,
+        force=a.force,
+        approval=a.approval or "",
+        agent=c.requested_agent,
+    )
+    if out.exit == REFUSED and "trees" not in out.data and "item" not in out.data:
+        c.out(out.reason, {**refusal_body(out.exit, out.reason, "refused"), "performed": []})
+        return out.exit
     if a.item is not None:
-        message = out.reason or "\n".join(out.data["performed"])
+        message = out.reason or "\n".join(out.data["performed"]) or _loss_text(out.data)
         body = out.body(cleanup_payload)
         if out.exit == REFUSED:
             body = {**refusal_body(out.exit, out.reason, "refused"), **body}
         c.out(message, body)
         return out.exit
-    if c.json and not a.apply:
+    if c.json and not a.apply and not a.force:
         emit_json(out.body(cleanup_payload))
         return out.exit
     orphans = out.data.get("orphan_blobs") or []
@@ -48,19 +84,17 @@ def cmd_cleanup(a, c: Ctx) -> int:
     if plan.needs_human:
         print(
             f"\n{len(plan.needs_human)} tree(s) hold UNCOMMITTED work or could not be read, "
-            f"and are never touched automatically. Inspect each before deciding."
+            f"and --apply never touches them. Each row says what the tree holds."
         )
-    _print_orphans(orphans)
-    if not a.apply:
+    _print_orphans(orphans, out.data["_render"].get("salvage") or [])
+    if not a.apply and not a.force:
         print(
             f"\n{out.data['actionable']} safe action(s) available. Re-run with --apply "
-            f"to perform them; dirty trees are excluded whatever you pass."
+            f"to perform them; a tree that holds work is excluded from --apply, and its row "
+            f"names the --force call that moves it into the salvage folder."
         )
         return OK
-    for line in out.data["performed"]:
-        print(f"  {line}")
-    c.out(f"\n{len(out.data['performed'])} action(s) performed.", out.body(("performed",)))
-    return OK
+    return _performed(out, c)
 
 
 def cmd_cadence(a, c: Ctx) -> int:

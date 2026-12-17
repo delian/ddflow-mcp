@@ -785,17 +785,22 @@
 # ---
 # name: test_help[ddflow cleanup]
   '''
-  usage: ddflow cleanup [-h] [--apply] [--item ITEM]
+  usage: ddflow cleanup [-h] [--apply] [--item ITEM] [--force] [--approval APPROVAL]
   
   options:
-    -h, --help   show this help message and exit
-    --apply      perform the safe actions listed below (default: report only)
-    --item ITEM  With apply, dispose only this finished item's worktree and branch.
+    -h, --help           show this help message and exit
+    --apply              perform the safe actions listed below (default: report only)
+    --item ITEM          only this item's worktree (or the directory name of a tree no item claims):
+                         alone, what it holds; with --apply, dispose a finished item's clean tree
+    --force              remove trees --apply leaves alone by moving each whole into
+                         .ddflow/local/salvage/
+    --approval APPROVAL  with --item --force on an OPEN item's tree: 'request' asks the operator in
+                         chat; then the approval id they answered
   
   Each ddflow worktree, branch and ci scratch tree is classified:
     merged        fully on the base (or only a landed item's merge/pin leftovers): safe to remove
     unmerged      commits nobody landed; for a DONE item --apply merges them, else you decide
-    dirty         uncommitted edits: they exist nowhere else, so a person looks
+    dirty         uncommitted edits: they exist nowhere else, so --apply leaves them
     unreadable    git could not measure it: never removed on a guess
     held          a live lease holds it: an agent is working there
     adopted       an agent harness's own tree: the harness removes it
@@ -806,10 +811,24 @@
   Without --apply nothing changes. --apply removes the merged trees and merged branches,
   lands the unmerged commits of items the queue calls done, and prunes dead scratch trees; it
   re-checks every lease under the log lock and never touches a dirty tree, a held or an
-  unreadable one. A dirty tree of a finished item with nothing else to keep: save what it holds
-  (git -C <tree> diff HEAD > keep.patch, plus the untracked files), then a person removes the
-  tree outside the agent's hooks. See docs/guide/parallelism.md, 'What `ddflow cleanup` reports
-  and does'.
+  unreadable one.
+  A tree --apply leaves alone (uncommitted or untracked files, unmerged commits, submodules, a
+  lock, a broken link to the repository, an unfinished merge or rebase) is listed with what
+  it holds and the call that removes it:
+    ddflow cleanup --item <id>            that one tree: what it holds; changes nothing
+    ddflow cleanup --item <id> --force    move the tree into the salvage folder
+    ddflow cleanup --force                the same for every tree an agent may force
+  --force deletes nothing: it MOVES the whole tree, with one rename, to
+  .ddflow/local/salvage/<tree>-<time>/ (tree/, git's own directory for it as gitdir/, a ref on
+  its commit, MANIFEST.json) and prints the path; [worktree].salvage_dir names another place.
+  A branch with unmerged commits is kept. An agent forces by itself when the item is done,
+  abandoned or removed; any other tree (an OPEN item's, or no item's) needs the operator:
+  --force --approval request files the question, they answer in chat, then
+  --force --approval <id>. A tree a live lease holds, one a live process works in, an adopted
+  one and one with another worktree nested inside stay, whatever is passed.
+  Salvage folders are listed with their age; --apply removes one older than
+  [worktree].salvage_keep_days (default 30; 0 keeps them all).
+  See docs/guide/parallelism.md, 'What `ddflow cleanup` reports and does'.
   
   '''
 # ---
@@ -5037,7 +5056,8 @@
       recover             find crashed agents' work; --all --plan triages it (exit 2 = nothing)
       progress            work actually done, aggregated from the log
       loops               circular references and runtime loops (exit 2 = none)
-      cleanup             classify ddflow worktrees/branches; --apply lands the safe ones
+      cleanup             classify ddflow worktrees/branches; --apply lands the safe ones, --force
+                          the rest
       doctor              integrity + health check
       rebuild             re-derive the index from the log
       render              regenerate the human-readable views
