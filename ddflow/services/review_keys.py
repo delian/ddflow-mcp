@@ -131,24 +131,33 @@ def resolve_key(
     *,
     environ: Mapping[str, str] | None = None,
 ) -> KeyResult:
-    """The environment variable ``env_name`` (or ``default_env`` when both ``env_name`` and
-    ``key_file`` are empty) first, then ``key_file``. ``reason`` names what to set when neither
-    gives a key (names and paths only), and is ``""`` when ``env_name`` and ``key_file`` are both
-    unset (a keyless endpoint) unless ``default_env`` is given.
+    """The explicit ``env_name`` first, then ``key_file``. With no ``env_name``,
+    ``default_env`` supplies the key when no file is configured or the file cannot supply one;
+    a valid configured file outranks this implicit default. ``reason`` names what to set when
+    neither gives a key (names and paths only), and is ``""`` when ``env_name`` and ``key_file``
+    are both unset (a keyless endpoint) unless ``default_env`` is given.
 
     ``environ`` asks the same question of ANOTHER environment (a lane's, before it starts):
     the variable is read from it and ``~`` is its ``HOME``, by the same rules."""
-    name = env_name or (default_env if not key_file else "")
+    name = env_name or default_env
     home = None if environ is None else environ.get("HOME")
     val = ENV.get(name, "") if environ is None else environ.get(name, "")
+    from_env = KeyResult()
     if name and val:
         if not val.isprintable() or any(c.isspace() for c in val):
-            return KeyResult(reason=f"${name} holds a control or whitespace character; not a key")
-        return KeyResult(value=val, source="env")
+            from_env = KeyResult(
+                reason=f"${name} holds a control or whitespace character; not a key"
+            )
+        else:
+            from_env = KeyResult(value=val, source="env")
+    if (from_env or from_env.reason) and (env_name or not key_file):
+        return from_env
     if key_file:
         got = read_key_file(key_file, home)
         if got:
             return got
+        if from_env or from_env.reason:
+            return from_env
         return KeyResult(
             reason=f"no API key: ${name} is not set and {got.reason}" if name else got.reason
         )

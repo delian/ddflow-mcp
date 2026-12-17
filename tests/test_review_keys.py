@@ -37,6 +37,18 @@ def test_explicit_key_file_wins_over_the_implicit_default(tmp_path, ambient):
     assert not got.reason
 
 
+def test_unusable_key_file_falls_back_to_the_implicit_default(tmp_path):
+    got = RK.resolve_key(
+        "",
+        str(tmp_path / "missing.key"),
+        default_env="GEMINI_API_KEY",
+        environ={"GEMINI_API_KEY": FAKE},
+    )
+    assert got.value == FAKE
+    assert got.source == "env"
+    assert not got.reason
+
+
 @pytest.mark.parametrize(
     ("kind", "env_name", "header", "body"),
     [
