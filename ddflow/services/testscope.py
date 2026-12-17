@@ -508,6 +508,7 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
     sel = select(tree, base, **limits(cfg))
     done = set(ran.get("tests") or ())  # a cut list (`selected` > len) names fewer than ran
     done |= set(ran.get("always_tests") or ())  # the always-run guards ran as well
+    done |= set(ran.get("guarded_tests") or ())  # so did a whole-tree check's, over the budget
     if sel is None or sel.full:
         # ci passed its selected run on this very tree: that run is the evidence, and the
         # whole suite is never started from here (B9ec96cb844, D-agent-test-etiquette). The
@@ -515,6 +516,15 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
         # them.
         why = "git could not say what changed" if sel is None else sel.full
         rest = _not_run([], _regression(st, it), done)
+        if int(ran.get("cut") or 0) > 0:
+            # that run says it cut reached tests, and nothing here can name them: it is no
+            # evidence for them (a record from before B8f8795491f; such a pass is partial now)
+            return Scope(
+                "full",
+                f"{why}, and the ci gate's selected run cut {ran['cut']} reached test file(s) "
+                "at the budget: only the whole suite covers them",
+                changed_lines=lines,
+            )
         if not rest:
             return Scope(
                 "covered", f"{why}; the ci gate's selected run passed on this tree and is the evidence",

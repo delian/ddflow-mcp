@@ -68,6 +68,9 @@ def test_a_test_over_the_budget_that_another_stage_runs_anyway_is_not_cut(projec
         scope = res.scope
         assert scope["scope"] == "selected" and "deferred" not in scope, scope
         assert (scope["reached"], scope["selected"], scope["cut"]) == (2, 1, 0)
+        # which stage took the one over the budget: unit_tests reads both lists as run
+        took = scope["always_tests"] if knob == "always_tests" else scope["guarded_tests"]
+        assert took == ["tests/test_other.py"], scope
         assert DO.settle_deferred("passed", scope) == ("passed", "")
     ran = " ".join(_calls(stubs, "pytest"))
     assert "tests/test_mod.py" in ran and "tests/test_other.py" in ran  # both stages ran
@@ -146,6 +149,27 @@ def test_unit_tests_is_covered_only_when_every_reached_test_ran(monkeypatch):
            "tests": ["tests/a.py", "tests/far.py"]}  # fmt: skip
     sc = _after(monkeypatch, _sel(["tests/a.py", "tests/far.py"], []), ran)
     assert sc.scope == "covered" and "every test this change reaches ran" in sc.why
+
+
+def test_a_test_a_whole_tree_check_of_the_ci_run_took_is_not_run_again(monkeypatch):
+    ran = {"scope": "selected", "sha": "abcdef0123456789", "selected": 1, "cut": 0,
+           "tests": ["tests/a.py"], "guarded_tests": ["tests/far.py"]}  # fmt: skip
+    sc = _after(monkeypatch, _sel(["tests/a.py"], ["tests/far.py"]), ran)
+    assert sc.scope == "covered", sc
+    sc = _after(monkeypatch, _sel(["tests/a.py"], ["tests/far.py", "tests/new.py"]), ran)
+    assert sc.command == "pytest tests/new.py"  # one the run did not name still runs
+
+
+@pytest.mark.parametrize("sel", [None, NS(full="a hub changed")])
+def test_a_recorded_cut_nothing_can_name_any_more_is_not_covered(monkeypatch, sel):
+    """A passed selected ci record from before the fix says it cut tests; when the selection
+    cannot be rebuilt (git has no answer, or only the whole suite is safe) it covers nothing."""
+    ran = {"scope": "selected", "sha": "abcdef0123456789", "selected": 1, "cut": 3,
+           "tests": ["tests/a.py"]}  # fmt: skip
+    sc = _after(monkeypatch, sel, ran)
+    assert sc.scope == "full" and "cut 3 reached test file(s)" in sc.why, sc
+    sc = _after(monkeypatch, sel, {**ran, "cut": 0})
+    assert sc.scope == "covered", sc  # a run that cut nothing is the evidence, as before
 
 
 def _over_budget(monkeypatch, *, awaiting: bool):

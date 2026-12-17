@@ -71,6 +71,8 @@ class Plan:
     deferred: bool = False
     #: every test file the change reaches: run in the selection, by a guard, or cut
     reached: int = 0
+    #: the reached tests over the budget that a whole-tree check of this run takes anyway
+    guarded: list[str] = field(default_factory=list)
 
     def commands(self) -> list[str]:
         """The pytest commands of a selected run, in order (the selection, then the guards)."""
@@ -86,6 +88,7 @@ class Plan:
                 tests=self.tests[:EVIDENCE_PATHS],
                 cut=len(self.cut),
                 cut_tests=self.cut[:EVIDENCE_PATHS],
+                guarded_tests=self.guarded[:EVIDENCE_PATHS],
                 cut_at_hubs=self.cut_at[:EVIDENCE_PATHS],
                 always=len(self.always),
                 always_tests=self.always[:EVIDENCE_PATHS],
@@ -314,6 +317,7 @@ def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks)
     if not cmd:
         return Plan("full", "the `tests` hook cannot narrow its tests safely")
     cut = _left_out(sel, always, tree_checks)
+    guarded = [t.path for t in sel.cut if t.path not in cut and t.path not in always]
     reached = len(paths) + len(sel.cut)
     if cut and cfg.ci.full_suite_interval_s <= 0:
         # no scheduled run to owe the cut tests to: a selection that leaves reached tests out
@@ -335,5 +339,5 @@ def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks)
         "selected", why, cmd, TESTS_HOOKS, paths, cut, sel.cut_at, always, always_cmd,
         guard_tier=tier.evidence() if tier is not None else {},
         deferred=bool(cut),  # its pass is partial: the cut tests await the scheduled run
-        reached=reached,
+        reached=reached, guarded=guarded,
     )  # fmt: skip
