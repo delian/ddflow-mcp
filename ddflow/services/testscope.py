@@ -441,7 +441,11 @@ def _selected(
     picked = {s.path for s in sel.tests}
     # Only what pytest runs: a `scripts/check.sh` regression check is run by no command
     # built here, and listing it would claim a test that never ran.
-    regression = sorted(_regression(st, it) - picked)
+    # One in a file the budget cut runs as that whole file: the change reaches the file, so a
+    # single node of it would leave its other tests neither run nor cut.
+    over = {t.path for t in sel.cut}
+    wanted = {f if (f := r.split("::")[0]) in over else r for r in _regression(st, it)}
+    regression = sorted(wanted - picked)
     tests = [
         *sel.tests,
         *(Selected(t, "a regression test of the bug it fixes") for t in regression),
@@ -449,8 +453,7 @@ def _selected(
     if not tests:
         return Scope("full", f"{kind}, but no test reaches its change", changed_lines=lines)
     # a regression test the budget cut runs here all the same: it is not left out
-    runs = {r.split("::")[0] for r in regression}  # the file of a pytest node id
-    cut = [t for t in sel.cut if t.path not in runs]
+    cut = [t for t in sel.cut if t.path not in wanted]
     cmd = run_command(command, [t.path for t in tests], tree)
     if not cmd:
         return Scope(

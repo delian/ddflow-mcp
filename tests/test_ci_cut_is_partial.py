@@ -230,9 +230,11 @@ def test_a_regression_test_that_is_itself_over_the_budget_is_counted_and_run_onc
 
 @pytest.mark.parametrize("regression", ["tests/far.py", "tests/far.py::test_f"])
 def test_a_cut_that_holds_only_the_regression_test_is_no_cut(monkeypatch, regression):
-    sc = _selection(monkeypatch, ["tests/far.py"], [regression])
-    assert [t.path for t in sc.tests] == ["tests/a.py", regression] and not sc.cut
-    assert "cut" not in sc.why and sc.command == f"pytest tests/a.py {regression}"
+    """A node id in a cut file runs the whole file: its other tests are reached as well."""
+    sc = _selection(monkeypatch, ["tests/far.py"], [regression, "tests/near.py::test_n"])
+    assert not sc.cut and "cut" not in sc.why
+    # the cut file whole, once; a node id of a file that was not cut stays a node id
+    assert sc.command == "pytest tests/a.py tests/far.py tests/near.py::test_n"
 
 
 @pytest.mark.parametrize("budget", [0, 5])
