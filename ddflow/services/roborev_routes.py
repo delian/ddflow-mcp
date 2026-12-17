@@ -29,13 +29,11 @@ from ..infra import worktree as W
 REPO_FILE = ".roborev.toml"
 STORE_VAR = "ROBOREV_DATA_DIR"
 _KEY = re.compile(r"(?:^|_)(agent|model)(?:_[a-z]+)?s?$")
-_ALIASES = {"claude": "claude-code"}
 _SHELL_ENDS = {"&&", "||", ";", "|", "&"}
 
 
 def _agent(name: str) -> str:
-    low = name.strip().lower()
-    return _ALIASES.get(low, low)
+    return name.strip().lower().removesuffix("-code")  # roborev takes the short name too
 
 
 @dataclass
