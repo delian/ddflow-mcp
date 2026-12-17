@@ -144,6 +144,15 @@ def _moved(repo: Path, globs: Sequence[str], since: str, base: str) -> tuple[tup
     return tuple((old, new or "deleted") for old, new in sorted((got or {}).items()))
 
 
+def _kept_write(it: Any, at: str, how: str) -> tuple[str, str]:
+    """``(time, write)`` of the review when it is a write of the description and not a `fresh:`
+    tag: the write the FOLD kept (`Item.written_ts`, `Item.written_by`), which under a skewed
+    clock is not the wall-clock newest one `reviewed_at` names. The lookup by time for a write
+    that recorded no commit starts there. A state folded without them keeps ``at``, ``how``."""
+    ts, by = getattr(it, "written_ts", ""), getattr(it, "written_by", "")
+    return (ts, by) if how in ("filed", "edit") and ts and by else (at, how)
+
+
 def _recorded(it: Any, how: str, base: str) -> tuple[str, str]:
     """``(sha, write)``: the commit the item's description was written against, and which
     write recorded it ("filed" or "edit"); else two empty strings.
@@ -199,6 +208,7 @@ def measure(
     tip = D.stamp(repo, base)
     events = list(events)
     at, how, since = reviewed_at(it.created_at, events, item)
+    at, how = _kept_write(it, at, how)
     recorded, event = _recorded(it, how, base)
     # The write that is the last review recorded its commit: no lookup by time. Unless this
     # clone does not have that commit (another clone's tip, not fetched or rewritten away):

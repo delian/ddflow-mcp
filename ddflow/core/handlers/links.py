@@ -85,7 +85,7 @@ def _h_record_extended(st: State, ev: Event) -> None:
         stamp = written_at_of(d)
         if stamp and rec is st.items.get(ev.subject):
             rec.written_at = stamp
-            rec.written_by = "edit"
+            rec.written_by, rec.written_ts = "edit", ev.ts
 
 
 def _h_link_recorded(st: State, ev: Event) -> None:

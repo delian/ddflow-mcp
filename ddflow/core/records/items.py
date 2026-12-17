@@ -323,6 +323,9 @@ class Item:
     #: (a definition added again is no rewrite) and for `services.freshness`, which so need
     #: not work out from the events' times which write the fold kept.
     written_by: str = field(default="", metadata={"internal": True})
+    #: The time of that write (its event's ``ts``): where the lookup by time starts when the
+    #: write recorded no commit.
+    written_ts: str = field(default="", metadata={"internal": True})
     #: How a DONE item was shown to be done, when nobody ran its gates: "ticked in
     #: docs/todo.md:41". ddflow does not invent completion, so when it records some it
     #: records who said so.

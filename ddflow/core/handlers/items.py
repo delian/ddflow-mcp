@@ -84,11 +84,12 @@ def _h_added(st: State, ev: Event, kind: str) -> None:
     # this add puts the definition's words back, and its own stamp comes with them: the words
     # and the commit they were written against stay one pair.
     again = prior is not None and not it.removed and _defined(prior) == _defined(mine)
-    kept = dict(it.written_at), it.written_by
+    kept = dict(it.written_at), it.written_by, it.written_ts
     st.definitions[ev.subject] = mine
     _apply_definition(st, it, ev.data, kind)
+    it.written_ts = ev.ts
     if again and kept[1] == "filed":
-        it.written_at, it.written_by = kept
+        it.written_at, it.written_by, it.written_ts = kept
 
 
 def _defined(definition: dict[str, Any]) -> dict[str, Any]:
@@ -176,7 +177,7 @@ def _h_updated(st: State, ev: Event, kind: str) -> None:
         it.inherit = bool(d["inherit"])
     if "globs" in d:
         it.globs_declared = True
-    _restamp(it, d)
+    _restamp(it, d, ev.ts)
     if d.get("kind") in WORK_KINDS and it.kind != "phase":
         it.kind = d["kind"]
     if "priority" in d:
@@ -186,13 +187,13 @@ def _h_updated(st: State, ev: Event, kind: str) -> None:
             setattr(it, f, str(d[f]))
 
 
-def _restamp(it: Item, d: dict[str, Any]) -> None:
+def _restamp(it: Item, d: dict[str, Any], ts: str) -> None:
     """A description edit carries the commit it was written against; one that carries none (an
     older ddflow, a route that does not stamp) ends the earlier stamp: that commit is no longer
     what the description was written against (INT-written-at). Any other edit leaves it."""
     if any(f in d for f in (*DESCRIPTION, WRITTEN_AT)):
         it.written_at = written_at_of(d)
-        it.written_by = "edit"
+        it.written_by, it.written_ts = "edit", ts
 
 
 def _h_need_lifted(st: State, ev: Event) -> None:
