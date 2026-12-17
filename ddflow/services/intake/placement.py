@@ -71,15 +71,18 @@ def _reads_like(ctx: Ctx, scope: list[str]):
     if cfg.dedupe.on_match == "off":
         return None
     items = ctx.st.items
-    own = {(items[i].title, items[i].body): i for i in scope}
+    own: dict[tuple[str, str], list[str]] = {}
+    for i in scope:  # the lint asks by text: equal-text neighbours are EACH assessed
+        own.setdefault((items[i].title, items[i].body), []).append(i)
 
     def similar(title: str, body: str) -> list[str]:
-        it = items.get(own.get((title, body), ""))
-        if it is None:
-            return []
-        record = {"id": it.id, "kind": it.kind, "title": title, "body": body, "item": it.parent}
-        found = sim.assess(ctx.index, record, cfg)
-        return [c.id for c in found.candidates if sim.is_duplicate(c, found, cfg, it.kind)]
+        out: list[str] = []
+        for iid in own.get((title, body), ()):
+            it = items[iid]
+            record = {"id": iid, "kind": it.kind, "title": title, "body": body, "item": it.parent}
+            found = sim.assess(ctx.index, record, cfg)
+            out += [c.id for c in found.candidates if sim.is_duplicate(c, found, cfg, it.kind)]
+        return list(dict.fromkeys(out))
 
     return similar
 
@@ -106,6 +109,12 @@ def gaps(ctx: Ctx) -> Section:
         similar=hunt,
     )
     skipped = sorted({ctx.st.items[i].kind for i in scope} - set(cfg.dedupe.kinds))
+    if skipped:  # the lint asks by text alone: a pair with a kind no add checks is not one
+        report.findings = [
+            f
+            for f in report.findings
+            if f.kind != "duplicate" or not {ctx.st.items[i].kind for i in f.ids} & set(skipped)
+        ]
     if hunt is None:  # said, never a clean result: the check did not run
         note += "; duplicates not checked ([dedupe].on_match is off)"
     elif skipped:  # nor did it run for a kind `[dedupe].kinds` leaves out

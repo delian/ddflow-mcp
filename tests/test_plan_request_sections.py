@@ -196,3 +196,21 @@ def test_an_empty_project_gets_a_pack_of_empty_sections(repo):
     assert out.ok and out.data["unavailable"] == ["direction", "milestone"]
     assert _section(out, "placement")["new_phase"]["proposal"] is True
     assert _section(out, "gaps")["status"] == "empty"
+
+
+def test_equal_text_neighbours_of_two_kinds_are_each_assessed(project, monkeypatch):
+    """A doc with a task's exact text must not decide the duplicate policy for that task."""
+    monkeypatch.delenv("DDFLOW_DEDUPE_ON_MATCH", raising=False)
+    log = EventLog(project, "agent-test")
+    text = "Refund a card payment twice over"
+    for iid, kind in (("PAY-twin-a", "task"), ("PAY-twin-b", "task"), ("PAY-twin-doc", "doc")):
+        for n in ("", "2") if kind == "doc" else ("",):
+            _task(log, iid + n, text, parent="P-pay", globs=[f"{iid}{n}/x.py"], kind=kind)
+    (project / ".ddflow").mkdir(exist_ok=True)
+    (project / ".ddflow" / "config.toml").write_text(
+        '[dedupe]\non_match = "ask"\nkinds = ["task"]\n'
+    )
+    out = _pack(project, rows=20)
+    pairs = [r["ids"] for r in _section(out, "gaps")["rows"] if r["kind"] == "duplicate"]
+    assert pairs == [["PAY-twin-a", "PAY-twin-b"]]
+    assert "duplicates not checked for doc ([dedupe].kinds)" in out.data["text"]
