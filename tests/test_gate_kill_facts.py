@@ -157,8 +157,12 @@ def test_a_child_that_exits_before_it_is_read_is_skipped(repo, tmp_path, monkeyp
 
 
 def test_with_the_knob_off_the_kill_carries_no_facts(repo, tmp_path):
+    primary = repo
     repo, began = _setup(repo, tmp_path)
-    assert run_cli(repo, "config", "--set", "gates.record_kill_facts", "false")[0] == OK
+    # Set where it is in force: a run reads the PRIMARY's config, and a committed write made
+    # in a linked worktree lands in that worktree's file and takes effect only when its
+    # branch lands (B542ea15064; the next test holds that half).
+    assert run_cli(primary, "config", "--set", "gates.record_kill_facts", "false")[0] == OK
     p = _start(repo, began)
     helper = _helper_kills(p.pid, signal.SIGTERM)
     p.communicate(timeout=60)
@@ -167,6 +171,26 @@ def test_with_the_knob_off_the_kill_carries_no_facts(repo, tmp_path):
     assert gate.get("outcome") == "unavailable", gate
     assert "kill" not in gate["evidence"], gate
     assert gate["evidence"]["terminated_by"] == "SIGTERM"
+
+
+def test_a_knob_written_in_the_worktree_is_not_in_force_until_its_branch_lands(repo, tmp_path):
+    """The other half (Bddd1152880): an agent turning the knob off from its own worktree
+    changes its branch's file and says so; the run still records the kill facts, because
+    no committed setting takes effect before it lands through the branch."""
+    primary = repo
+    repo, began = _setup(repo, tmp_path)
+    code, out, err = run_cli(repo, "config", "--set", "gates.record_kill_facts", "false")
+    assert code == OK, out + err
+    assert "takes effect when the branch lands" in out, out
+    assert "record_kill_facts" in (repo / ".ddflow" / "config.toml").read_text("utf-8")
+    assert "record_kill_facts" not in (primary / ".ddflow" / "config.toml").read_text("utf-8")
+    p = _start(repo, began)
+    helper = _helper_kills(p.pid, signal.SIGTERM)
+    p.communicate(timeout=60)
+    helper.wait(timeout=30)
+    gate = _gate(repo)
+    assert gate.get("outcome") == "unavailable", gate
+    assert gate["evidence"]["kill"]["sender"] == "known", gate
 
 
 def test_proc_reader_names_a_live_process_and_its_ancestry():

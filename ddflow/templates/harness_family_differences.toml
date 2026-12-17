@@ -72,6 +72,14 @@ why = "The first opencode version with the service command."
 [[difference]]
 family = "opencode-process"
 kind = "descriptor"
+field = "headless.lane_end_timeout_s"
+verdict = "intended"
+values = { kilo = "", opencode = "30" }
+why = "How long opencode's end command may take, stated with the command (there is no default); Kilo has no end command, so it states none (fix-Bbf898f1137)."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
 field = "headless.lane_end_when"
 verdict = "intended"
 values = { kilo = "", opencode = ".local/state/opencode/service.json" }
