@@ -133,6 +133,10 @@ def test_the_driver_says_stop_lands_nothing_and_what_does(path):
     near = text[max(0, at - 400) : at + 400]
     assert "merge" in near and "ddflow resolve" in near  # what lands; the contested exception
     assert "a phase or an umbrella" in near and "alone" in near  # no branch to merge
+    raw = (ROOT / path).read_text().replace("*", "")
+    at = re.search(r"lands\s+nothing", raw).start()
+    split = re.search(r"`ddflow\n", raw[max(0, at - 400) : at + 400])
+    assert not split, "a command split across two lines is no code span"
 
 
 def test_an_automatic_stop_names_what_the_item_owes_too(repo):
