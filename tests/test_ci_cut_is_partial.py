@@ -148,11 +148,11 @@ def test_unit_tests_is_covered_only_when_every_reached_test_ran(monkeypatch):
     assert sc.scope == "covered" and "every test this change reaches ran" in sc.why
 
 
-def _over_budget(monkeypatch, *, awaiting: bool):
+def _over_budget(monkeypatch, *, awaiting: bool, tests=("tests/a.py",), cut=("tests/far.py",)):
     inner = TSC.Scope(
         "selected", "a bug fix: 1 test(s) its change reaches (1 more cut at the 1-file budget)",
-        command="pytest tests/a.py", tests=[Selected("tests/a.py", "")],
-        cut=[Selected("tests/far.py", "")], max_files=1, changed_lines=3,
+        command="pytest tests/a.py", tests=[Selected(t, "") for t in tests],
+        cut=[Selected(t, "") for t in cut], max_files=1, changed_lines=3,
     )  # fmt: skip
     monkeypatch.setattr(TSC, "_unit_tests_scope", lambda *a: inner)
     monkeypatch.setattr(TSC, "awaits_run", lambda cfg, it: awaiting)
@@ -174,6 +174,18 @@ def test_with_no_run_owed_a_unit_tests_selection_runs_the_tests_past_the_budget_
     assert sc.scope == "selected" and not sc.cut, sc
     assert sc.command == "pytest tests/a.py tests/far.py"
     assert [t.path for t in sc.tests] == ["tests/a.py", "tests/far.py"]
+
+
+def test_a_regression_test_that_is_itself_over_the_budget_is_counted_and_run_once(monkeypatch):
+    """`_selected` adds the bug's regression test to the tests although the budget cut it."""
+    both = {"tests": ("tests/a.py", "tests/far.py"), "cut": ("tests/far.py", "tests/more.py")}
+    sc = _over_budget(monkeypatch, awaiting=True, **both)
+    assert "3 test file(s) reached, 2 within the budget, 1 cut" in sc.why
+    sc = _over_budget(monkeypatch, awaiting=False, **both)
+    assert sc.command == "pytest tests/a.py tests/far.py tests/more.py"
+    assert [t.path for t in sc.tests] == ["tests/a.py", "tests/far.py", "tests/more.py"]
+    only = _over_budget(monkeypatch, awaiting=False, tests=both["tests"], cut=("tests/far.py",))
+    assert only.command == "pytest tests/a.py" and not only.cut  # nothing was really left out
 
 
 @pytest.mark.parametrize("budget", [0, 5])
