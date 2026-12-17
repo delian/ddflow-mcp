@@ -339,10 +339,9 @@ def _inert(cfg, st, it, command: str, tree: Path, lines: int | None) -> Scope:
     picked, cut = tests_reading(cfg, tree, changed_paths(repo, it) or [])
     tests = [Selected(t, why) for t, why in sorted(picked.items())]
     seen = {t.path for t in tests}
-    tests += [
-        Selected(t, "a regression test of the bug it fixes")
-        for t in sorted(_regression(st, it) - seen)
-    ]
+    extra, wanted = _regression_beside(st, it, seen, set(cut))
+    tests += [Selected(t, "a regression test of the bug it fixes") for t in extra]
+    cut = {t: why for t, why in cut.items() if t not in wanted}  # those run: not left out
     if not tests and not cut:
         return Scope(
             "covered",
@@ -441,11 +440,7 @@ def _selected(
     picked = {s.path for s in sel.tests}
     # Only what pytest runs: a `scripts/check.sh` regression check is run by no command
     # built here, and listing it would claim a test that never ran.
-    # One in a file the budget cut runs as that whole file: the change reaches the file, so a
-    # single node of it would leave its other tests neither run nor cut.
-    over = {t.path for t in sel.cut}
-    wanted = {f if (f := r.split("::")[0]) in over else r for r in _regression(st, it)}
-    regression = sorted(wanted - picked)
+    regression, wanted = _regression_beside(st, it, picked, {t.path for t in sel.cut})
     tests = [
         *sel.tests,
         *(Selected(t, "a regression test of the bug it fixes") for t in regression),
@@ -554,6 +549,15 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
         command=cmd, tests=rest, changed_lines=lines, cut_at=sel.cut_at if sel else [],
         max_files=cfg.gates.unit_tests_max_files,
     )  # fmt: skip
+
+
+def _regression_beside(st, it, picked: set[str], cut: set[str]) -> tuple[list[str], set[str]]:
+    """The item's regression tests to run beside the ``picked`` ones, and all of them as they
+    run. One in a file the budget ``cut`` runs as that whole file: the change reaches the file,
+    so a single node of it would leave its other tests neither run nor cut; the caller takes
+    what runs out of its cut."""
+    wanted = {f if (f := r.split("::")[0]) in cut else r for r in _regression(st, it)}
+    return sorted(wanted - picked), wanted
 
 
 def _regression(st, it) -> set[str]:

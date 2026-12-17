@@ -237,6 +237,24 @@ def test_a_cut_that_holds_only_the_regression_test_is_no_cut(monkeypatch, regres
     assert sc.command == "pytest tests/a.py tests/far.py tests/near.py::test_n"
 
 
+@pytest.mark.parametrize("regression", ["tests/far.py", "tests/far.py::test_f"])
+def test_a_docs_only_change_takes_its_regression_test_out_of_the_cut_too(monkeypatch, regression):
+    readers = (
+        {"tests/a.py": "reads it"},
+        {"tests/far.py": "reads it", "tests/more.py": "reads it"},
+    )
+    monkeypatch.setattr(TSC.W, "repo_root", lambda tree: tree)
+    monkeypatch.setattr(TSC, "changed_paths", lambda repo, it: ["README.md"])
+    monkeypatch.setattr(TSC, "tests_reading", lambda cfg, tree, paths: readers)
+    monkeypatch.setattr(TSC, "unit_tests_runs", lambda *a: True)
+    monkeypatch.setattr(TSC, "run_command", lambda cmd, paths, root: "pytest " + " ".join(paths))
+    st = NS(bugs={"B1": NS(regression_tests=[regression])})
+    cfg = NS(gates=NS(unit_tests_max_files=1))
+    sc = TSC._inert(cfg, st, NS(fixes=["B1"]), "pytest -q", Path("."), 3)
+    assert sc.command == "pytest tests/a.py tests/far.py"  # the cut file whole, once
+    assert [t.path for t in sc.cut] == ["tests/more.py"]
+
+
 @pytest.mark.parametrize("budget", [0, 5])
 def test_a_selection_within_the_budget_is_untouched(monkeypatch, budget):
     inner = TSC.Scope("selected", "x", command="pytest tests/a.py",
