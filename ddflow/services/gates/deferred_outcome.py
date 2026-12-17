@@ -31,9 +31,9 @@ def cut_reason(scope: Mapping[str, Any]) -> str:
     cut = int(scope.get("cut") or 0)
     if cut <= 0:
         return ""
-    ran = int(scope.get("selected") or 0)
+    reached = int(scope.get("reached") or 0) or int(scope.get("selected") or 0) + cut
     return (
-        f"{cut_counts(ran + cut, ran, cut)} at the budget ([gates].unit_tests_max_files): the "
+        f"{cut_counts(reached, reached - cut, cut)} at the budget ([gates].unit_tests_max_files): the "
         "tests it ran passed, the cut ones await the scheduled whole-suite run "
         "([ci].full_suite_interval_s)"
     )

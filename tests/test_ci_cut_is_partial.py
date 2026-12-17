@@ -57,6 +57,21 @@ def test_a_ci_run_that_cut_reached_tests_is_a_deferred_partial_never_passed(proj
     assert "2 test file(s) reached, 1 run, 1 cut" in reason and "unit_tests_max_files" in reason
 
 
+def test_a_test_over_the_budget_that_the_guard_stage_runs_anyway_is_not_cut(project, stubs):  # noqa: F811
+    guards = '[ci]\nalways_tests = ["tests/test_mod.py", "tests/test_other.py"]\n'
+    for off in ("", "full_suite_interval_s = 0\n"):  # with and without a scheduled run
+        _config(project, "[gates]\nunit_tests_max_files = 1\n\n" + guards + off)
+        if not off:
+            _branch(project, BOTH)
+        res = CI.run(project, Config.load(project), base="main", for_item=True)
+        scope = res.scope
+        assert scope["scope"] == "selected" and "deferred" not in scope, scope
+        assert (scope["reached"], scope["selected"], scope["cut"]) == (2, 1, 0)
+        assert DO.settle_deferred("passed", scope) == ("passed", "")
+    ran = " ".join(_calls(stubs, "pytest"))
+    assert "tests/test_mod.py" in ran and "tests/test_other.py" in ran  # both stages ran
+
+
 def test_a_failed_cut_run_stays_failed_and_a_run_without_a_cut_stays_passed(project, stubs):  # noqa: F811
     _config(project, "[gates]\nunit_tests_max_files = 1\n")
     _branch(project, {"pkg/mod.py": "A = 2\n"})  # one test reached: within the budget
@@ -176,3 +191,29 @@ def test_the_stub_ran_only_the_tests_within_the_budget(project, stubs):  # noqa:
     CI.run(project, Config.load(project), base="main", for_item=True)
     ran = " ".join(_calls(stubs, "pytest"))
     assert ("tests/test_mod.py" in ran) != ("tests/test_other.py" in ran)  # one ran, one was cut
+
+
+def test_end_to_end_unit_tests_awaits_the_same_run(project, stubs):  # noqa: F811
+    _config(
+        project,
+        '[gates]\ntask_pipeline = ["implement", "ci", "unit_tests", "merge"]\n'
+        'unit_tests_max_files = 1\n\n[gate.unit_tests]\ncommand = "pytest -q tests"\n',
+    )
+    run_cli(project, "phase", "add", "P1", "--title", "P1 fixture", "--globs", "pkg/**")
+    run_cli(project, "task", "add", "T1", "--title", "T1 fixture", "--phase", "P1",
+            "--globs", "pkg/**")  # fmt: skip
+    assert run_cli(project, "claim", "T1")[0] == 0
+    _, out, _ = run_cli(project, "--json", "show", "T1")
+    tree = Path(json.loads(out)["worktree"])
+    tree = tree if tree.is_absolute() else project / tree
+    _write(tree, BOTH)
+    A.run(project, ref="T1")
+    before = len(_calls(stubs, "pytest"))
+    run_cli(project, "gate", "run", "T1", "unit_tests")
+    _, out, _ = run_cli(project, "--json", "show", "T1")
+    gates = json.loads(out)["gates"]
+    assert gates["ci"]["outcome"] == "partial"
+    ut = gates["unit_tests"]
+    assert ut["outcome"] == "partial" and ut["evidence"]["scope"] == "deferred", ut
+    assert "2 test file(s) reached, 1 within the budget, 1 cut" in ut["reason"]
+    assert len(_calls(stubs, "pytest")) == before  # nothing is run twice

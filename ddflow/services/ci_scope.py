@@ -69,6 +69,8 @@ class Plan:
     #: The whole suite is left to the scheduled deferred run (`[ci].full_suite_interval_s`): this
     #: plan runs the guards and the tests it can name, and the gate records PARTIAL.
     deferred: bool = False
+    #: every test file the change reaches: run in the selection, by a guard, or cut
+    reached: int = 0
 
     def commands(self) -> list[str]:
         """The pytest commands of a selected run, in order (the selection, then the guards)."""
@@ -79,7 +81,7 @@ class Plan:
         ev: dict = {"scope": self.scope, "why": self.why, "sha": sha}
         if self.scope == "selected":
             ev.update(
-                reached=len(self.tests) + len(self.cut),
+                reached=self.reached or len(self.tests) + len(self.cut),
                 selected=len(self.tests),
                 tests=self.tests[:EVIDENCE_PATHS],
                 cut=len(self.cut),
@@ -304,19 +306,21 @@ def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks)
     always_cmd = run_command(entry, always, tree) if always else ""
     if not cmd:
         return Plan("full", "the `tests` hook cannot narrow its tests safely")
-    cut = [t.path for t in sel.cut]
+    # a test over the budget that the guard stage runs anyway is not left out
+    cut = [t.path for t in sel.cut if t.path not in set(always)]
+    reached = len(paths) + len(sel.cut)
     if cut and cfg.ci.full_suite_interval_s <= 0:
         # no scheduled run to owe the cut tests to: a selection that leaves reached tests out
         # proves nothing about them, so it is no selection (B8f8795491f)
         return Plan(
             "full",
-            f"{len(cut)} of {len(paths) + len(cut)} reached test file(s) are over the budget "
+            f"{len(cut)} of {reached} reached test file(s) are over the budget "
             "([gates].unit_tests_max_files) and no scheduled run would take them "
             "([ci].full_suite_interval_s = 0): only the whole suite keeps recall",
         )
     why = f"{len(paths)} test file(s) its change reaches"
     if cut:
-        why = DO.cut_counts(len(paths) + len(cut), len(paths), len(cut)) + " at the budget"
+        why = DO.cut_counts(reached, reached - len(cut), len(cut)) + " at the budget"
     if sel.neutral:
         why += " (the change is whitespace/comment-only: behaviour-neutral)"
     if always:
@@ -325,4 +329,5 @@ def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks)
         "selected", why, cmd, TESTS_HOOKS, paths, cut, sel.cut_at, always, always_cmd,
         guard_tier=tier.evidence() if tier is not None else {},
         deferred=bool(cut),  # its pass is partial: the cut tests await the scheduled run
+        reached=reached,
     )  # fmt: skip
