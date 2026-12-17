@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "intake.sections"
+new = '["done", "open", "guidance", "direction", "bugs", "code", "gaps", "placement", "milestone", "ids", "agent_part"]'
+why = "The sections `ddflow plan request` returns."
+effect = "applies only to `ddflow plan request`."
+impact = "additive"

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "plan-request"
+why = "A request that has no item yet had no single read: the checks before a plan (what exists, what is planned, what governs, where new work would sit) were fifteen to twenty-five commands, each loading and folding the whole log, and agents ran them unevenly (PRQ-pack-core)."
+effect = "`ddflow plan request \"<text>\"` returns the sections done, open, guidance, direction, bugs, code, gaps, placement, milestone, ids and agent_part from one load and one fold: index-first, capped, each with what it left out, a section that cannot answer marked unavailable. A read: nothing is appended, no item or lease is made, it is no gate. CLI only; knobs under `[intake]`."
+impact = "additive"

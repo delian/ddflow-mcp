@@ -155,6 +155,63 @@ problem), "it passes after every candidate" (flaky, or not about earlier files) 
 exhausted `--max-runs` (the smallest set so far is printed). `--repeat N` runs each probe N
 times and counts any failure, for a pollution that shows one run in three.
 
+## Before the plan: `ddflow plan request`
+
+A feature or research request has no item yet, so the checks that should come before a
+plan (what exists, what was done, what is planned, what governs, where new work would
+sit) had no single door: an agent ran `recall`, `similar`, `search`, `list`, `show`,
+`rule search` and `waves` one by one, each loading and folding the whole log, and often
+skipped some. One read does the mechanical part:
+
+```console
+$ ddflow plan request "refund a card payment partially through the gateway"
+plan request 5c0e…: depth standard, floor 0.2 (a read; `ddflow show <id>`)
+done: 1 shown, left out: 0
+  PAY-capture done 0.41 Capture a card payment through the gateway [gateway, card]
+open: 2 shown, left out: 0
+  PAY-refund task claimed by alice P-pay wave:0 0.62 duplicate? Refund a card payment … [refund, gateway]
+  PAY-ledger task open P-pay wave:1 0.35 extend? Ledger entry for every card payment refund [refund, card]
+guidance: 1 shown, left out: 0
+  L1 (lesson) Card payment amounts are integers
+direction: unavailable: no goal or intent records exist
+…
+placement: 1 shown, left out: 0
+  phase P-pay (existing) 0.97 via PAY-refund, PAY-ledger: Card payments through the gateway
+  needs: PAY-refund (in flight, held by alice)
+  wave: wave:1; tags: payments; priority: band 100, phase median 25
+```
+(illustrative output)
+
+| Section | What it answers | From |
+|---|---|---|
+| `done` | Finished items that overlap, with their landed paths | the item table |
+| `open` | Open, running and blocked items that overlap: phase, wave, holder, and a proposed relation (`duplicate?`, `depend-on?`, `extend?`, `neighbour`) | the item table, live leases |
+| `guidance` | Binding rules and decisions first, then lessons, memories and research notes | the retrieval call `claim` and `recall --item` use, given the neighbours' globs |
+| `direction` | Goals and intent | `unavailable` until a project has such records |
+| `bugs` | Open and recently fixed bugs on the text or filed against a neighbour | the bug table |
+| `code` | Where the neighbours write, who holds a live lease there | declared globs, landed paths, leases; no git history walk |
+| `gaps` | The `plan lint` findings of the neighbours; the intake-freeze state | `plan lint`'s checks, scoped |
+| `placement` | An existing phase first (a new one only as a marked proposal), needs, wave, tags, priority | the neighbours |
+| `milestone` | The milestone it would serve | `unavailable` until a project has such records |
+| `ids` | The id prefixes in use near it and a free one | the item table |
+| `agent_part` | What the pack did not do: external research, architecture, acceptance, estimates, decisions | a list |
+
+It is a read: it appends no event, makes no item and no lease, and is no gate. Every
+section is index-first and capped, and says how many rows it left out; a section that
+cannot answer says `unavailable` with the reason, which is never the same as "nothing
+overlaps". The relations and the placement are proposals: the agent judges each one, does
+the part the pack names as its own, and asks the operator the person-decisions.
+
+`--depth quick` keeps the overlap, the guidance and the placement (for "add a task for
+X"); `--phase` and `--tag` narrow the overlap; `--section`, `--rows`, `--max-chars` and
+`--floor` override the knobs for one call. The knobs are in `[intake]`: `request_pack`,
+`depth`, `sections`, `max_chars`, `section_rows`, `line_chars`, `relevance_floor`,
+`why_words`, `prefix_chars`, `neighbours`, `lint_items`, `recent_days` and
+`deep_at_tasks`. The relevance floor is its
+own knob and not `[dedupe].show_floor`: a request paraphrases its neighbours, it does
+not duplicate them. The command is CLI-only in this version: its MCP form is a separate item (PRQ-mcp), an
+action of a listed family, so that this read adds no tool and no session-start bytes.
+
 ## From plan mode to the queue
 
 Agents plan well and forget reliably. A plan that lives in a chat transcript is gone at

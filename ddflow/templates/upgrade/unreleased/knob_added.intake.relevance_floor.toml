@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "intake.relevance_floor"
+new = "0.2"
+why = "The text score at or above which a record overlaps a request; its own floor, not `[dedupe].show_floor`."
+effect = "applies only to `ddflow plan request`."
+impact = "additive"
