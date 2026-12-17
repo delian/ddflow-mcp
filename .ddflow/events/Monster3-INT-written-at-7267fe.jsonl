@@ -1,0 +1,2 @@
+{"agent":"Monster3-INT-written-at-7267fe","data":{"format_level":1,"install":"source-tree","version":"0.2.15"},"id":"e98ca99ba3745c33d78417133","kind":"ddflow.seen","lamport":331218,"schema":1,"subject":"ddflow","ts":"2026-12-16T16:02:50.725074Z"}
+{"agent":"Monster3-INT-written-at-7267fe","data":{"cwd":"$HOME/src/ddflow/.ddflow/worktrees/INT-written-at","tool":"hook"},"id":"ed6e8292902f0aad723ae729e","kind":"session.started","lamport":331219,"schema":1,"subject":"h-ses_d8071a214ffennBEhcDCvCdjjN","ts":"2026-12-16T16:02:51.928396Z"}
