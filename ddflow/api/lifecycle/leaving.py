@@ -3,8 +3,7 @@
 Nothing used to run when an agent stopped -- tokens out, a compaction, a person's stop -- so
 its items stayed RUNNING under a lease that lapsed, and the next agent met a crash that was
 never one (R63d0066ef7). `pause` is the one way to step away from an item and `stop` is
-that for everything an agent holds. Stop means pause: it lands nothing unless the project
-set `[lease].stop_lands = clean` (B1af15cdf54).
+that for everything an agent holds.
 
 Three rules the code below keeps:
 
@@ -13,21 +12,15 @@ Three rules the code below keeps:
   the tree is mid-conflict or off its branch) the files stay in the tree, which is kept,
   and the caller is told: a pause that keeps the work beats a RUNNING item whose lease
   lapses. Conflict markers are never committed, because `git add` would call them resolved.
-* **`stop` lands nothing by default, and under `clean` only what is finished.** Then it
-  lands an item whose every other gate has passed, and completes it only on a verdict with
-  no blocker at all: a plain `complete`
-  over `unavailable` or `partial` gates can be answered by a standing approval rule, and
-  nobody may be watching when an agent leaves. Finished also means nobody is waiting
-  (B1af15cdf54, `_held_back`): no warning in that verdict (a gate passed on another tree),
-  no approval or question about the item pending (asked again by `merge` right before git
-  lands: its ``hold``) and no non-blank `--note` on the stop. The verdict is `complete`'s and the landing is
-  `merge`'s own door: `stop` adds no second check of either, it only declines to knock.
-* **Nothing is pushed.** Everything here is local; a pull request flow parks the item as
-  `merge` always does.
+* **`stop` lands nothing.** It used to merge and complete what the gates allowed, and so
+  landed an item its lane had parked on two pending approvals with two reviewer gates
+  passed on older trees (B1af15cdf54; operator Qaf8ca303aa, Q300e1cbabd). Stop means pause:
+  each row names what the item owes, and landing is an explicit `merge` and `complete`.
+* **Nothing is pushed.** Everything here is local.
 
-`stop --auto` is the call a harness hook makes with nobody there: it pauses what the agent
-holds and lands nothing, so an unattended exit can never ship work. A contested item stays
-as it is in both forms, named under `left`: `resolve` settles it, and a pause must not.
+`stop --auto` is the call a harness hook makes with nobody there; it differs only in its
+note and its guard. A contested item stays as it is in both forms, named under `left`:
+`resolve` settles it, and a pause must not.
 
 Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."""
 
@@ -44,7 +37,6 @@ from ...adapters.clock import DEFAULT as CLOCK
 from ...core import outcome as O
 from ...core.model import fold
 from ...infra import worktree as W
-from ...services import completion as CM
 from ...services import leases as L
 from ...services import orchestrator as ORCH
 from ...services import pause_note as HO
@@ -52,17 +44,18 @@ from ...services.lanes import exit_report as XR
 from ...services.logview import transaction_state
 from .._base import _load_fresh
 from ._common import _require
-from .author import _author_model
 from .claim import _in_leased_tree, _tree_of
-from .complete import complete
-from .complete.checks import _umbrella_children
 from .heartbeat import _commit_events, _inbox, _waiters
 from .leaving_session import _acts_as, _not_its_session, _nothing_held, _wears
-from .merge import merge
 
 EVENT = "item.paused"
 #: Why `stop --auto` paused an item: it reads nothing, so this is all it can say.
 AUTO_NOTE = "paused unattended by `ddflow stop --auto`: read the branch and its gates"
+#: Why a plain `stop` paused an item, and the calls that land it (B1af15cdf54).
+LANDS_NOTHING = (
+    "stop pauses and lands nothing: `ddflow claim {item}`, settle what it owes "
+    "(`ddflow gate status {item}`), then `ddflow merge {item}` and `ddflow complete {item}`"
+)
 
 
 @dataclass(frozen=True)
@@ -81,12 +74,9 @@ class Leaving:
     """What `stop` passes down for each item: who is leaving and from where."""
 
     note: str
-    model: str
     agent: str
     auto: bool
     called_from: Path | None
-    shell_cwd: Path | None
-    on_progress: Callable[[str], None] | None
     #: Asked of a FRESH fold just before each automatic pause: a non-empty answer keeps the item
     #: held and is the row's why (Be404de308f: a sibling session that started after the caller's
     #: own check must not have its item paused under it).
@@ -365,78 +355,26 @@ def _held(repo: Path, cfg, st, log, here: Path | None) -> list[str]:
     return sorted(iid for iid, it in st.items.items() if _mine(repo, cfg, it, log, here))
 
 
-def _asked(st, item: str) -> str:
-    """Why ``item`` waits for a person (its pending approvals and questions), "" when none."""
-    asks = HO.pending_approvals(st, item, _now())
-    return (
-        f"waits for the operator: {', '.join(asks)} (`ddflow approvals show <id>`)" if asks else ""
-    )
-
-
-def _asked_now(repo: Path, ctx: Leaving, item: str) -> str:
-    """`_asked` from a fresh fold: `merge`'s ``hold``, asked after its checks and proofs
-    (minutes), right before git lands; an ask filed meanwhile still holds the item back."""
-    return _asked(_load_fresh(repo, ctx.agent)[2], item)
-
-
-def _not_done(repo: Path, log, cfg, st, it, model: str, note: str = "") -> str:
-    """Why ``it`` is not finished work, "" when landing and completing it needs no one.
-    ``note`` is the leaving agent's own: with one, the stop is a pause (`_held_back`)."""
-    if it.kind == "phase" or _umbrella_children(st, it):
-        return f"a {it.kind} with work beneath it is closed by `ddflow complete {it.id}`"
-    wt = _tree(repo, it)
-    changes = _changes(wt) if wt else []
-    if changes is None:
-        return f"git could not read {wt.path}"
-    if changes:
-        return "the tree holds uncommitted work"
-    author, _source = _author_model(st, log.agent_id, model, cfg)
-    landing = wt is not None and not it.merged_sha
-    v = CM.verdict(st, cfg, it.id, repo=repo, model=author, landing=landing)
-    return v.blockers[0] if v.blockers else _held_back(cfg, st, it, v.warnings, note)
-
-
-def _held_back(cfg, st, it, warnings: list[str], note: str) -> str:
-    """Why work with no blocker is still not `stop`'s to land, "" when it is (B1af15cdf54: a
-    lane's `stop` landed an item parked on two pending approvals, two reviewer gates stale).
-    It lands only what `complete --check` says nothing about and no person is asked about."""
-    if cfg.lease.stop_lands == "never":
-        return (
-            f"stop pauses and lands nothing ([lease].stop_lands = never): to land it, "
-            f"`ddflow claim {it.id}`, then `ddflow merge {it.id}` and `ddflow complete {it.id}`"
-        )
-    if note:
-        return "a stop with a note is a pause: it lands nothing (`ddflow merge` lands)"
-    return _asked(st, it.id) or (warnings[0] if warnings else "")
-
-
-def _lost_row(
-    repo: Path, ctx: Leaving, log, cfg, it, *, landed: bool = False
-) -> dict[str, Any] | None:
+def _lost_row(repo: Path, ctx: Leaving, log, cfg, it) -> dict[str, Any] | None:
     """The row of an item that is no longer ours, None while it is ours to act on: asked from
-    a fresh fold right before each act, because judging gates and landing the item before
-    this one take minutes and a lease that lapsed meanwhile is someone else's. No lease also
-    means lost, as someone gave it back for us, unless ``landed``: then it was our own landing.
-    No lock spans the act: what is left is a claim landing between this and the event, and
-    an act already under way, which nothing can undo (the release in `_record` names the paused claim, so it still spares that one)."""
-    if (landed and it.lease is None) or _mine(
-        repo, cfg, it, log, _tree_of(ctx.called_from or repo)
-    ):
+    a fresh fold right before each act, because saving the items before this one takes time
+    and a lease that lapsed meanwhile is someone else's. No lease also means lost: someone
+    gave it back for us. No lock spans the act: what is left is a claim landing between this
+    and the event (the release in `_record` names the paused claim, so it spares that one)."""
+    if _mine(repo, cfg, it, log, _tree_of(ctx.called_from or repo)):
         return None
     holder = it.lease.holder if it.lease else "nobody"
     return {"item": it.id, "did": "lost", "why": f"no longer held here: now {holder}'s"}
 
 
-def _paused_row(
-    repo: Path, ctx: Leaving, item: str, why: str, *, landed: bool = False
-) -> dict[str, Any]:
+def _paused_row(repo: Path, ctx: Leaving, item: str, why: str) -> dict[str, Any]:
     """Pause ``item`` on the way out; `why` it was not finished goes in the note.
 
     With a guard (an automatic stop), the guard's fresh fold and the pause's append share ONE
     hold of the log's append lock (`_record`): a sibling session cannot start between the check
     and the write (Be404de308f); one that tries waits, then finds the item paused."""
     log, cfg, st = _load_fresh(repo, ctx.agent)
-    if (lost := _lost_row(repo, ctx, log, cfg, st.items[item], landed=landed)) is not None:
+    if (lost := _lost_row(repo, ctx, log, cfg, st.items[item])) is not None:
         return lost
     note = " -- ".join(filter(None, [ctx.note, why]))
 
@@ -444,7 +382,7 @@ def _paused_row(
         # Asked under the append lock, on a fold read there: the item still ours (a peer that
         # claimed or landed it meanwhile wins), and the caller's guard (Be404de308f).
         flog, fcfg, fst = _load_fresh(repo, ctx.agent)
-        if (gone := _lost_row(repo, ctx, flog, fcfg, fst.items[item], landed=landed)) is not None:
+        if (gone := _lost_row(repo, ctx, flog, fcfg, fst.items[item])) is not None:
             return gone
         if ctx.guard is not None and (why_keep := ctx.guard(fst)):
             return {"item": item, "did": "kept", "why": why_keep}
@@ -457,67 +395,27 @@ def _paused_row(
         "item": item,
         "did": "paused",
         "why": why,
+        "owed": done["owed"],
         "committed": done["committed_count"],
         "not_committed": done["not_committed"],
         "continuation": done["continuation"],
     }
 
 
-def _lost_now(repo: Path, ctx: Leaving, item: str, *, landed: bool = False) -> dict | None:
+def _lost_now(repo: Path, ctx: Leaving, item: str) -> dict | None:
     """`_lost_row` from a fresh fold: the question before every act."""
     log, cfg, st = _load_fresh(repo, ctx.agent)
-    return _lost_row(repo, ctx, log, cfg, st.items[item], landed=landed)
-
-
-def _land(repo: Path, ctx: Leaving, item: str, where: dict) -> tuple[bool, dict | None]:
-    """(this landing gave the lease back, the row when that is as far as this item goes)."""
-    merged = merge(
-        repo, item, model=ctx.model, agent=ctx.agent, on_progress=ctx.on_progress, **where
-    )
-    if merged.exit != O.OK:
-        return False, _paused_row(repo, ctx, item, f"merge refused: {merged.reason}")
-    if merged.data.get("pr"):  # a person lands it; `pr sync` completes it
-        return False, {"item": item, "did": "parked", "why": f"in review: {merged.data['pr']}"}
-    return bool(merged.data.get("lease_released")), None
+    return _lost_row(repo, ctx, log, cfg, st.items[item])
 
 
 def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
-    """Finish ``item`` if the gates allow, else pause it; the row says which."""
+    """Pause ``item``; the row says why, what it owes and the calls that land it."""
     if (lost := _lost_now(repo, ctx, item)) is not None:
         return lost
-    log, cfg, st = _load_fresh(repo, ctx.agent)
-    it = st.items[item]
-    if (contested := L.contest_refusal(it, EVENT, "paused")) is not None:
+    _log, _cfg, st = _load_fresh(repo, ctx.agent)
+    if (contested := L.contest_refusal(st.items[item], EVENT, "paused")) is not None:
         return {"item": item, "did": "left", "why": contested.reason}
-    why = AUTO_NOTE if ctx.auto else _not_done(repo, log, cfg, st, it, ctx.model, ctx.note)
-    if why:
-        return _paused_row(repo, ctx, item, why)
-    if (lost := _lost_now(repo, ctx, item)) is not None:
-        return lost
-    if ctx.on_progress:  # said BEFORE anything lands: a stop that ships work is never silent
-        ctx.on_progress(
-            f"{item}: `complete --check` has no blocker and no warning and no ask was "
-            f"pending, so stop now tries to land it: merge, then complete "
-            f"([lease].stop_lands = clean; `ddflow stop --auto` only pauses)"
-        )
-    # ``hold``: merge and complete each ask again, as their last act (an ask filed meanwhile)
-    asked = lambda: _asked_now(repo, ctx, item)  # noqa: E731
-    where = {"called_from": ctx.called_from, "shell_cwd": ctx.shell_cwd, "hold": asked}
-    landed = False  # a lease given back by THIS call's merge: the one excuse (`_lost_row`)
-    if it.worktree and not it.merged_sha:
-        landed, row = _land(repo, ctx, item, where)
-        if row is not None:
-            return row
-    log, cfg, st = _load_fresh(repo, ctx.agent)
-    why = _not_done(repo, log, cfg, st, st.items[item], ctx.model, ctx.note)
-    if why:
-        return _paused_row(repo, ctx, item, why, landed=landed)
-    if (lost := _lost_now(repo, ctx, item, landed=landed)) is not None:
-        return lost
-    done = complete(repo, item, model=ctx.model, agent=ctx.agent, **where)
-    if done.exit != O.OK:
-        return _paused_row(repo, ctx, item, f"complete refused: {done.reason}", landed=landed)
-    return {"item": item, "did": "completed", "why": ""}
+    return _paused_row(repo, ctx, item, AUTO_NOTE if ctx.auto else LANDS_NOTHING.format(item=item))
 
 
 def _report_exit(log, rows: list[dict[str, Any]]) -> None:
@@ -547,16 +445,12 @@ def stop(
     repo: Path,
     *,
     note: str = "",
-    model: str = "",
     agent: str = "",
     auto: bool = False,
     called_from: Path | None = None,
-    shell_cwd: Path | None = None,
-    on_progress: Callable[[str], None] | None = None,
     guard: Callable[[Any], str] | None = None,
 ) -> O.Outcome:
-    """Leave: everything held is paused; under `[lease].stop_lands = clean`, work nobody
-    waits on is finished instead (`_held_back`). Pushes nothing.
+    """Leave: everything held is paused, nothing is landed (B1af15cdf54). Pushes nothing.
     ``guard`` (automatic stops) is asked of a fresh fold before each pause; what it answers
     keeps that item held (`kept`)."""
     log, cfg, st = _load_fresh(repo, agent)
@@ -573,7 +467,7 @@ def stop(
             lost=[],
             kept=[],
         )
-    ctx = Leaving(note.strip(), model, agent, auto, called_from, shell_cwd, on_progress, guard)
+    ctx = Leaving(note.strip(), agent, auto, called_from, guard)
     rows = [_leave(repo, ctx, item) for item in held]
 
     def did(what: str) -> list[str]:

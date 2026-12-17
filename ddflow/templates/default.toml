@@ -591,7 +591,6 @@ idle_max_s = 900
 hold_max_s = 3600
 release_at_merge = true
 pause_commit_message = "wip {item}"
-stop_lands = "never"
 pause_brief_items = 5
 pause_listed_files = 50
 break_on_timeout = false

@@ -1,0 +1,139 @@
+"""B1af15cdf54: `ddflow stop` pauses what the agent holds and lands nothing, whatever the gates
+say. A lane had parked its item on two pending approvals, with two reviewer gates passed on
+older trees, called `stop` to leave, and the item was merged and completed (twice in one
+night). Stop has no landing left and no setting for one (operator Qaf8ca303aa, Q300e1cbabd):
+each row names what the item owes and the calls that land it."""
+
+from __future__ import annotations
+
+import inspect
+import json
+
+import pytest
+from conftest import run_cli
+from test_stop_protocol import AGENT, NOTE, ROOT, _as, _git, _item, _kinds
+from test_stop_protocol_stop import _ready_to_land, _stop, _tool
+
+from ddflow.api import lifecycle as A
+from ddflow.api.lifecycle import leaving as P
+from ddflow.config import Config
+
+STALE = "passed on a different tree"
+
+
+def _not_landed(repo, tree, item="T1") -> None:
+    it = _item(repo, item)
+    assert it.state == "open" and not it.merged_sha and it.lease is None
+    assert tree.is_dir() and not (repo / "a.py").exists()
+    assert "item.completed" not in _kinds(repo, item)
+    assert "worktree.merged" not in _kinds(repo, item)
+
+
+def _stale_review(repo, item="T1"):
+    """Ready to land, then the reviewed file changes and every gate but the two reviews is
+    recorded again: what `complete --check` calls "passed on a different tree"."""
+    tree = _ready_to_land(repo, item)
+    (tree / "a.py").write_text("x = 1\n\n\ndef new_behaviour():\n    return 2\n")
+    _git(tree, "commit", "-qam", "a change after the review")
+    code, out, err = run_cli(repo, "--json", "gate", "status", item)
+    assert code == 0, out + err
+    for gate in json.loads(out)["pipeline"]:
+        if gate not in ("rubber_duck", "critic", "merge"):
+            args = ["--outcome", "passed", "--evidence", f"{gate} again"]
+            assert run_cli(repo, "gate", "record", item, gate, *args)[0] == 0
+    code, out, err = _as(repo, AGENT, "complete", item, "--check", "--model", "claude-opus-5")
+    assert STALE in out + err, out + err  # the fixture is the incident's state
+    return tree
+
+
+def _ask(repo, *argv) -> str:
+    code, out, err = _as(repo, AGENT, "--json", "approvals", *argv)
+    assert code == 0, out + err
+    return json.loads(out)["id"]
+
+
+def test_stop_lands_nothing_when_every_gate_has_passed(repo):
+    tree = _ready_to_land(repo)
+    code, body, err = _stop(repo)
+    assert code == 0, (body, err)
+    assert body["paused"] == ["T1"] and body["completed"] == [] and body["parked"] == []
+    row = body["actions"][0]
+    assert "lands nothing" in row["why"]
+    assert "ddflow merge T1" in row["why"] and "ddflow complete T1" in row["why"]
+    assert row["owed"] == ["merge"]
+    _not_landed(repo, tree)
+
+
+def test_stop_over_mcp_lands_nothing_either(repo):
+    tree = _ready_to_land(repo)
+    body = _tool(repo, "ddflow_stop")
+    assert body["paused"] == ["T1"] and body["completed"] == []
+    _not_landed(repo, tree)
+
+
+def test_stop_pauses_the_incidents_item_and_names_what_it_owes(repo):
+    """Two reviewer gates passed on an older tree and an approval pending: the row names the
+    approval first, and nothing is merged or completed."""
+    tree = _stale_review(repo)
+    ask = _ask(
+        repo, "request", "gate.skip.failed_review", "--item", "T1", "--target", "critic",
+        "--reason", "one more round",
+    )  # fmt: skip
+    code, body, err = _stop(repo)
+    assert code == 0, (body, err)
+    assert body["paused"] == ["T1"] and body["completed"] == []
+    assert body["actions"][0]["owed"][0] == f"approval {ask}"
+    _not_landed(repo, tree)
+    assert f"approval {ask}" in _item(repo).paused["owed"]
+
+
+def test_stop_pauses_an_item_with_an_open_question_and_names_it(repo):
+    tree = _ready_to_land(repo)
+    ask = _ask(repo, "question", "land it or hold it?", "--item", "T1", "--key", "k1")
+    code, out, err = _as(repo, AGENT, "stop")
+    assert code == 0, out + err
+    assert f"owed: approval {ask}" in out
+    _not_landed(repo, tree)
+
+
+def test_stop_with_a_note_pauses_and_keeps_the_note(repo):
+    """The second sighting: `ddflow stop --note "..."` was called for a pause."""
+    tree = _ready_to_land(repo)
+    code, body, err = _stop(repo, "--note", NOTE)
+    assert code == 0, (body, err)
+    assert body["paused"] == ["T1"] and body["completed"] == []
+    _not_landed(repo, tree)
+    assert NOTE in _item(repo).paused["note"]
+
+
+def test_stop_cannot_land_there_is_no_route_and_no_setting():
+    """Nothing in `stop` can reach a landing: it imports neither `merge` nor `complete`, takes
+    no author model, and no knob turns a landing on."""
+    assert not hasattr(P, "merge") and not hasattr(P, "complete")
+    assert "model" not in inspect.signature(A.stop).parameters
+    assert not hasattr(Config().lease, "stop_lands")
+    code, out, err = run_cli(ROOT, "stop", "--help")
+    assert code == 0 and "--model" not in out + err
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "ddflow/templates/drivers/implement-phase.md",
+        "docs/ddflow/drivers/implement-phase.md",
+        "ddflow/templates/prompts/help/manual.md",
+    ],
+)
+def test_the_driver_says_stop_lands_nothing_and_what_does(path):
+    text = " ".join((ROOT / path).read_text().replace("*", "").split())
+    at = text.lower().index("stop lands nothing") if "top lands nothing" in text else -1
+    at = at if at >= 0 else text.index("lands nothing")
+    assert "merges and completes what" not in text
+    assert "merge` and `ddflow" in text[at : at + 300].replace("_", " ").replace(
+        "ddflow ", "ddflow "
+    )
+
+
+def test_the_help_of_stop_says_it_lands_nothing():
+    code, out, err = run_cli(ROOT, "--help")
+    assert code == 0 and "lands nothing" in " ".join((out + err).split())

@@ -513,17 +513,12 @@ stop -- run `ddflow stop` [ddflow_stop]. Stop means pause: every item you hold i
 committed on the item's branch and never discarded (if a hook refuses the commit, or the tree
 is mid-conflict or off its branch, the files stay in the tree and the answer and the next
 brief say so), your `--note` shown first to the next agent, tree and branch kept, lease
-released, and each row says what the item still owes. **Stop lands nothing.** To land
-finished work, call `ddflow merge` and `ddflow complete` yourself before you stop. A project
-may set `[lease].stop_lands = clean`: then stop also lands an item with every gate passed on
-the tree that lands, by calling `ddflow merge` and `ddflow complete` itself, and says so
-before it tries; an item with a pending approval or question, a gate that is failed,
-unrecorded or passed on another tree, any warning `ddflow complete <id> --check` prints, or
-a stop called with a non-blank `--note` is still paused. Nothing is forced and nothing is pushed, and
-only a contested item stays held, named until `ddflow resolve` settles it. To step away from
-one item and keep working, `ddflow pause <id> --note "<where I stopped, next step>"`
-[ddflow_pause]. A harness hook calls `ddflow stop --auto`: it pauses what you hold and lands
-nothing, whatever the knob says.
+released, and each row says what the item still owes. **Stop lands nothing**, whatever the
+gates say: to land finished work, call `ddflow merge` and `ddflow complete` yourself before
+you stop. Nothing is forced and nothing is pushed, and only a contested item stays held,
+named until `ddflow resolve` settles it. To step away from one item and keep working,
+`ddflow pause <id> --note "<where I stopped, next step>"` [ddflow_pause]. A harness hook calls
+`ddflow stop --auto`: the same pause, with a fixed note.
 
 ```sh
 ddflow stop --note "<where I stopped, next step>"
