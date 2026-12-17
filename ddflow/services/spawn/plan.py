@@ -214,7 +214,7 @@ def _checks(spec: Spec, inp: Inputs, p: Plan, model: str, name: str) -> str:
             _again(spec, model="<model id>"),
         )
     _route_checks(spec, inp, p, name)
-    return _flag_checks(spec, inp, p, f)
+    return _flag_checks(spec, inp, p, f, model)
 
 
 def _route_checks(spec: Spec, inp: Inputs, p: Plan, name: str = "") -> None:
@@ -260,12 +260,33 @@ def _route_checks(spec: Spec, inp: Inputs, p: Plan, name: str = "") -> None:
         )
 
 
-def _flag_checks(spec: Spec, inp: Inputs, p: Plan, f: Facts | None) -> str:
+def _suffix_checks(spec: Spec, p: Plan, f: Facts, model: str) -> None:
+    """An effort carried by the model id needs one model id that does not carry one yet."""
+    if not (spec.effort and f.effort_suffix):
+        return
+    if not model:
+        _refuse(
+            p,
+            "effort_needs_model",
+            f"{f.harness} takes the effort in the model id ({f.effort_suffix}<effort>): no model named",
+            _again(spec, model="<model id>"),
+        )
+    elif f.effort_suffix in model:
+        _refuse(
+            p,
+            "effort_conflicts_model",
+            f"model {model!r} already carries {f.effort_suffix}<effort>",
+            _again(spec, effort=""),
+        )
+
+
+def _flag_checks(spec: Spec, inp: Inputs, p: Plan, f: Facts | None, model: str) -> str:
     profile = spec.permissions or inp.spawn.default_profile
     _budget_checks(spec, inp, p, f)
     if f is None:
         return profile
-    if spec.effort and not f.effort_flag:
+    _suffix_checks(spec, p, f, model)
+    if spec.effort and not (f.effort_flag or f.effort_suffix):
         _refuse(p, "effort_unsupported", f"{f.harness} has no effort flag", _again(spec, effort=""))
     elif spec.effort and f.effort_values and spec.effort not in f.effort_values:
         _refuse(
@@ -327,7 +348,8 @@ def _argv(spec: Spec, inp: Inputs, model: str, profile: str, cwd: str, binary: s
     words = {BINARY: binary, BRIEF: inp.brief, PROMPT_FILE: inp.brief_file, DIR: cwd}
     argv = [words.get(w, w) for w in f.argv]
     if model and f.model_flag:
-        argv += [f.model_flag, model]
+        suffix = f.effort_suffix + spec.effort if spec.effort and f.effort_suffix else ""
+        argv += [f.model_flag, model + suffix]
     if spec.effort and f.effort_flag:
         argv += [f.effort_flag, spec.effort]
     if spec.budget_usd is not None and f.budget_flag:

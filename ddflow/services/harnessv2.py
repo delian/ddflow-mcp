@@ -96,6 +96,9 @@ class Headless:
     argv: tuple[str, ...] = ()  #: command template; placeholders are the driver's
     model_flag: str = ""
     effort_flag: str = ""
+    #: For an agent with no effort flag whose MODEL ID takes it: the effort is appended to the
+    #: model_flag value after this separator (opencode "#": provider/model#high).
+    effort_suffix: str = ""
     mcp_flag: str = ""  #: how MCP servers are injected at launch
     autonomy: str = ""  #: a profile id of [autonomy].profiles
     max_turns_flag: str = ""
@@ -379,8 +382,21 @@ def _check_headless_table(name: str, table: dict, where: str) -> None:
         val = table.get(key)
         if val not in (None, "") and not (isinstance(val, str) and _FLAG.fullmatch(val)):
             raise DescriptorError(f"{where}: headless.{key} must be one flag word such as --dir")
+    _check_effort_suffix(table, where)
     _check_route_env(table, where)
     _check_agent_service(table, where)
+
+
+def _check_effort_suffix(table: dict, where: str) -> None:
+    val = table.get("effort_suffix")
+    if val in (None, ""):
+        return
+    if not isinstance(val, str) or any(c.isspace() for c in val):
+        raise DescriptorError(f"{where}: headless.effort_suffix must be a separator such as #")
+    if not table.get("model_flag"):
+        raise DescriptorError(f"{where}: headless.effort_suffix needs headless.model_flag")
+    if table.get("effort_flag"):
+        raise DescriptorError(f"{where}: headless.effort_suffix and effort_flag are two forms: one")
 
 
 def _since(v: Any) -> bool:
