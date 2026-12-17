@@ -167,7 +167,7 @@ def test_stop_never_lands_or_completes_over_an_unsettled_gate(repo, outcome):
 
 
 def test_stop_pauses_a_done_item_with_uncommitted_work(repo):
-    """Landing would leave those files behind; the merge would refuse them anyway."""
+    """Every gate passed and files not yet committed: the pause commits them, lands nothing."""
     tree = _ready_to_land(repo)
     (tree / "b.py").write_text("y = 1\n")
     code, body, err = _stop(repo)
@@ -189,8 +189,8 @@ def test_stop_from_inside_the_tree_does_not_delete_the_callers_directory(repo):
 
 
 def test_an_item_lost_while_stopping_is_left_to_its_new_holder(repo, monkeypatch):
-    """`stop` works down a list taken at the start, and landing one item can take minutes: a
-    lease that lapsed meanwhile may be someone else's by the time its turn comes."""
+    """`stop` works down a list taken at the start, and saving one item takes time: a lease
+    that lapsed meanwhile may be someone else's by the time its turn comes."""
     tree = _claimed(repo, "T1", agent=OTHER)
     (tree / "a.py").write_text("x = 2\n")
     monkeypatch.setattr(P, "_held", lambda *_a: ["T1"])  # as if it had been ours at the start
@@ -203,8 +203,7 @@ def test_an_item_lost_while_stopping_is_left_to_its_new_holder(repo, monkeypatch
 
 
 def test_an_item_released_while_stopping_is_not_landed(repo, monkeypatch):
-    """No lease means someone gave it back for us: that is theirs to explain, not ours to land.
-    Only a landing of our own gives the lease back and still leaves the item ours to pause."""
+    """No lease means someone gave it back for us: stop reports the item lost, acts on nothing."""
     tree = _ready_to_land(repo)
     assert _as(repo, AGENT, "release", "T1")[0] == 0
     monkeypatch.setattr(P, "_held", lambda *_a: ["T1"])  # as if it had been ours at the start
