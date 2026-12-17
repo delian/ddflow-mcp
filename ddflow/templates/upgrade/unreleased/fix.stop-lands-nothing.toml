@@ -5,5 +5,5 @@
 kind = "feature"
 key = "stop-lands-nothing"
 why = "`ddflow stop` merged and completed an item its lane had parked on pending operator approvals, with two reviewer gates passed on older trees (bug B1af15cdf54, twice in one night)."
-effect = "`ddflow stop` no longer merges or completes anything: it pauses every item the agent holds, and each row names what the item owes and how to resume it. An agent or script that ended with a plain `ddflow stop` and relied on it to land finished work now lands it first: `ddflow merge <id>` then `ddflow complete <id>` for an item with a branch, `ddflow complete <id>` alone for a phase or an umbrella. `ddflow stop --model` is gone (stop judges no reviewer independence any more); `ddflow stop --auto` pauses as before."
+effect = "`ddflow stop` no longer merges or completes anything: it pauses every item the agent holds, and each row names what the item owes and how to resume it. An agent or script that ended with a plain `ddflow stop` and relied on it to land finished work now lands it first, by the calls `ddflow gate status <id>` names next (in the local flow, `ddflow merge <id>` then `ddflow complete <id>` for an item with a branch). `ddflow stop --model` is gone (stop judges no reviewer independence any more); `ddflow stop --auto` pauses as before."
 impact = "breaking"

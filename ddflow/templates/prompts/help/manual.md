@@ -45,9 +45,9 @@ top of its `ddflow_brief`.
 **Before ending, for any reason** — tokens running out, compaction, end of turn, a person's
 stop — call `ddflow_stop`: it pauses everything you hold, so no item stays RUNNING (only a
 contested one stays held, named under `left` until `ddflow resolve` settles it), and lands
-nothing: land finished work yourself before you stop (an item with a branch:
-`ddflow_merge`, then `ddflow_complete`; a phase or an umbrella, which has none:
-`ddflow_complete` alone).
+nothing: land finished work yourself before you stop by the calls
+`ddflow_gate_status` names next (they differ for a branch, a phase and the pull-request
+flow).
 `ddflow_pause` does that for one item: uncommitted work is committed
 on its branch, your `note` is shown first to the next agent, the tree and branch are kept
 and the lease is released. If a hook refuses the commit, or the tree is mid-conflict or off

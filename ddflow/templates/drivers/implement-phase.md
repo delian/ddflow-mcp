@@ -514,11 +514,11 @@ committed on the item's branch and never discarded (if a hook refuses the commit
 is mid-conflict or off its branch, the files stay in the tree and the answer and the next
 brief say so), your `--note` shown first to the next agent, tree and branch kept, lease
 released, and each row says what the item still owes. **Stop lands nothing**, whatever the
-gates say: land finished work yourself before you stop (an item with a branch:
-`ddflow merge`, then `ddflow complete`; a phase or an umbrella, which has none:
-`ddflow complete` alone). Nothing is forced and nothing is pushed, and only a contested
-item stays held, named until `ddflow resolve` settles it. To step away from one item and
-keep working,
+gates say: land finished work yourself before you stop, by the calls
+`ddflow gate status <id>` names next (they differ for a branch, a phase and the
+pull-request flow). Nothing is forced and nothing is pushed, and only a contested item
+stays held, named until `ddflow resolve` settles it. To step away from one item and keep
+working,
 `ddflow pause <id> --note "<where I stopped, next step>"` [ddflow_pause]. A harness hook calls
 `ddflow stop --auto`: the same pause, with a fixed note.
 

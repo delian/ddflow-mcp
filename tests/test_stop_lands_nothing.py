@@ -131,8 +131,10 @@ def test_the_driver_says_stop_lands_nothing_and_what_does(path):
     assert "lands nothing" in text and "merges and completes what" not in text
     at = text.index("lands nothing")
     near = text[max(0, at - 400) : at + 400]
-    assert "merge" in near and "ddflow resolve" in near  # what lands; the contested exception
-    assert "a phase or an umbrella" in near and "alone" in near  # no branch to merge
+    assert "ddflow resolve" in near  # the contested exception
+    # What lands is whatever the gates name next: no recipe that fits one flow or kind only.
+    sentence = text[at : at + 230]
+    assert re.search(r"gate[ _]status", sentence) and "complete" not in sentence, sentence
     raw = (ROOT / path).read_text().replace("*", "")
     at = re.search(r"lands\s+nothing", raw).start()
     split = re.search(r"`ddflow\n", raw[max(0, at - 400) : at + 400])
