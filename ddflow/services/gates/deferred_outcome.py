@@ -1,7 +1,7 @@
 """How a deferred `ci` pass is recorded (B-deferred-run-known-limits).
 
 A `ci` run whose whole suite was left to the scheduled run (`ci_scope.Plan.deferred`) ran only the
-guards and the tests it could name. Its pass is therefore PARTIAL, never passed: the scheduled run
+guards and the tests it could name; so did one that cut reached tests at the budget (B8f8795491f). Its pass is therefore PARTIAL, never passed: the scheduled run
 settles it (`services.deferred`). The marker is the ``deferred`` flag of the run's scope evidence,
 which only a ddflow tool that ran the command can write (`Evidence.ci_scope`).
 """
@@ -21,6 +21,24 @@ REASON = (
 )
 
 
+def cut_counts(reached: int, ran: int, cut: int) -> str:
+    """How much of what a change reaches a selected run took: the one wording of the counts."""
+    return f"{reached} test file(s) reached, {ran} run, {cut} cut"
+
+
+def cut_reason(scope: Mapping[str, Any]) -> str:
+    """Why a run that cut reached tests at the budget is not a pass ("" when it cut none)."""
+    cut = int(scope.get("cut") or 0)
+    if cut <= 0:
+        return ""
+    reached = int(scope.get("reached") or 0) or int(scope.get("selected") or 0) + cut
+    return (
+        f"{cut_counts(reached, reached - cut, cut)} at the budget ([gates].unit_tests_max_files): the "
+        "tests it ran passed, the cut ones await the scheduled whole-suite run "
+        "([ci].full_suite_interval_s)"
+    )
+
+
 def is_deferred(scope: Mapping[str, Any] | None) -> bool:
     """Whether a run's scope evidence says its whole suite was left to the scheduled run."""
     return isinstance(scope, Mapping) and scope.get("deferred") is True
@@ -30,7 +48,7 @@ def settle_deferred(outcome: str, scope: Mapping[str, Any] | None) -> tuple[str,
     """``(outcome, reason)`` of a ci run: a pass of a deferred run is partial; a failure, an
     unavailable run and every ordinary run keep their outcome."""
     if outcome == "passed" and is_deferred(scope):
-        return "partial", REASON
+        return "partial", cut_reason(scope or {}) or REASON
     return outcome, ""
 
 

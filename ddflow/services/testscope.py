@@ -3,7 +3,7 @@ only the tests the change reaches (`testselect`), and why."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..core.bookkeeping import STATE_EXCLUDE, is_state
@@ -109,21 +109,44 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     """The unit_tests scope of ``it``; a whole suite that its deferred partial ci left to the
     scheduled run is not run here either: the gate is partial, awaiting that run."""
     scope = _unit_tests_scope(cfg, st, it, command, tree)
+    # reached tests past the budget (a scope double that predates the check holds none)
+    over = scope.scope == "selected" and bool(getattr(scope, "cut", None))
     if (
-        scope.scope == "full"
+        (scope.scope == "full" or over)
         and cfg.gates.unit_tests_scope == "selected"
         and it.kind != "phase"
         and not it.promote_to
         and awaits_run(cfg, it)
         and _ci_partial_here(it, tree)
     ):
+        why = scope.why
+        if over:
+            n, cut = len(scope.tests), len(scope.cut)
+            why = f"{n + cut} test file(s) reached, {n} within the budget, {cut} cut"
         return Scope(
             "deferred",
-            f"{scope.why}: the whole suite is left to the scheduled run "
+            f"{why}: the whole suite is left to the scheduled run "
             "([ci].full_suite_interval_s), as the ci gate left it",
             changed_lines=scope.changed_lines,
         )
-    return scope
+    return _with_the_cut(scope, command, tree) if over else scope
+
+
+def _with_the_cut(scope: Scope, command: str, tree: Path) -> Scope:
+    """A selection over the budget with no later run owed its cut tests runs them too: a pass
+    that left reached tests out would say more than was run (B8f8795491f)."""
+    tests = [*scope.tests, *scope.cut]
+    cmd = run_command(command, [t.path for t in tests], tree)
+    if not cmd:
+        return Scope(
+            "full", "the unit_tests command cannot narrow its tests safely",
+            changed_lines=scope.changed_lines,
+        )  # fmt: skip
+    return replace(
+        scope,
+        why=f"{scope.why}; the {len(scope.cut)} past the budget run too (no later run is owed them)",
+        command=cmd, tests=tests, cut=[],
+    )  # fmt: skip
 
 
 def _unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
@@ -167,6 +190,7 @@ def _unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
         not failed_sel
         and not red
         and (ran := LB.full((ci.evidence or {}) if ci else {}).get("ci_scope"))
+        and not _passed_over_a_cut(ran)
     ):
         return _after_ci(cfg, st, it, command, tree, base, lines, ran)
     if _trivial_kind(cfg, it, tree) in ("docs", "comment"):
@@ -316,10 +340,9 @@ def _inert(cfg, st, it, command: str, tree: Path, lines: int | None) -> Scope:
     picked, cut = tests_reading(cfg, tree, changed_paths(repo, it) or [])
     tests = [Selected(t, why) for t, why in sorted(picked.items())]
     seen = {t.path for t in tests}
-    tests += [
-        Selected(t, "a regression test of the bug it fixes")
-        for t in sorted(_regression(st, it) - seen)
-    ]
+    extra, wanted = _regression_beside(st, it, seen, set(cut))
+    tests += [Selected(t, "a regression test of the bug it fixes") for t in extra]
+    cut = {t: why for t, why in cut.items() if t not in wanted}  # those run: not left out
     if not tests and not cut:
         return Scope(
             "covered",
@@ -418,13 +441,15 @@ def _selected(
     picked = {s.path for s in sel.tests}
     # Only what pytest runs: a `scripts/check.sh` regression check is run by no command
     # built here, and listing it would claim a test that never ran.
-    regression = sorted(_regression(st, it) - picked)
+    regression, wanted = _regression_beside(st, it, picked, {t.path for t in sel.cut})
     tests = [
         *sel.tests,
         *(Selected(t, "a regression test of the bug it fixes") for t in regression),
     ]
     if not tests:
         return Scope("full", f"{kind}, but no test reaches its change", changed_lines=lines)
+    # a regression test the budget cut runs here all the same: it is not left out
+    cut = [t for t in sel.cut if t.path not in wanted]
     cmd = run_command(command, [t.path for t in tests], tree)
     if not cmd:
         return Scope(
@@ -436,18 +461,25 @@ def _selected(
         "selected",
         f"{kind}: {len(tests)} test(s) its change reaches"
         + (
-            f" ({len(sel.cut)} more cut at the {cfg.gates.unit_tests_max_files}-file budget)"
-            if sel.cut
+            f" ({len(cut)} more cut at the {cfg.gates.unit_tests_max_files}-file budget)"
+            if cut
             else ""
         )
         + ci_note,
         command=cmd,
         tests=tests,
         changed_lines=lines,
-        cut=sel.cut,
+        cut=cut,
         cut_at=sel.cut_at,
         max_files=cfg.gates.unit_tests_max_files,
     )
+
+
+def _passed_over_a_cut(ran: dict) -> bool:
+    """A passed selected ci record that says it cut reached tests (one from before B8f8795491f:
+    such a pass is partial now) is no evidence for this gate: it makes its own selection, which
+    runs or awaits every reached test, rather than guess which of them that run left out."""
+    return ran.get("scope") == "selected" and int(ran.get("cut") or 0) > 0
 
 
 def _pytest_summary(it) -> list[str]:
@@ -483,6 +515,7 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
     sel = select(tree, base, **limits(cfg))
     done = set(ran.get("tests") or ())  # a cut list (`selected` > len) names fewer than ran
     done |= set(ran.get("always_tests") or ())  # the always-run guards ran as well
+    done |= set(ran.get("guarded_tests") or ())  # so did a whole-tree check's, over the budget
     if sel is None or sel.full:
         # ci passed its selected run on this very tree: that run is the evidence, and the
         # whole suite is never started from here (B9ec96cb844, D-agent-test-etiquette). The
@@ -497,8 +530,10 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
             )  # fmt: skip
     else:
         # A cut test list is no reason to start the whole suite: the tests it does not name
-        # run here, which is still the selection.
-        rest = _not_run(sel.tests, _regression(st, it), done)
+        # run here, which is still the selection. So do the tests ci cut at the budget: covered
+        # means every reached test ran (B8f8795491f).
+        wanted = _regression_beside(st, it, set(), {t.path for t in sel.cut})[1]
+        rest = _not_run([*sel.tests, *sel.cut], wanted, done)
     if not rest:
         return Scope(
             "covered", f"every test this change reaches ran in the ci gate ({len(done)} files)",
@@ -511,9 +546,18 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
         )
     return Scope(
         "selected", f"{len(rest)} test(s) the ci selected run {sha} did not take",
-        command=cmd, tests=rest, changed_lines=lines, cut=sel.cut if sel else [], cut_at=sel.cut_at if sel else 0,
+        command=cmd, tests=rest, changed_lines=lines, cut_at=sel.cut_at if sel else [],
         max_files=cfg.gates.unit_tests_max_files,
     )  # fmt: skip
+
+
+def _regression_beside(st, it, picked: set[str], cut: set[str]) -> tuple[list[str], set[str]]:
+    """The item's regression tests to run beside the ``picked`` ones, and all of them as they
+    run. One in a file the budget ``cut`` runs as that whole file: the change reaches the file,
+    so a single node of it would leave its other tests neither run nor cut; the caller takes
+    what runs out of its cut."""
+    wanted = {f if (f := r.split("::")[0]) in cut else r for r in _regression(st, it)}
+    return sorted(wanted - picked), wanted
 
 
 def _regression(st, it) -> set[str]:
