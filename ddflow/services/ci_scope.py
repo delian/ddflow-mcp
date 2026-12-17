@@ -293,6 +293,13 @@ def _scoped(cfg: Config, tree: Path, base: str, requested: str, tier, tree_check
     return _selection_plan(cfg, tree, entry, sel, tier, tree_checks)
 
 
+def _left_out(sel, always: list[str], tree_checks) -> list[str]:
+    """The reached tests over the budget that NO stage of this run takes: one the always-run
+    guards or a runnable whole-tree check runs anyway is not left out."""
+    staged = {*always, *(f for c in tree_checks if c.command and not c.problem for f in c.files)}
+    return [t.path for t in sel.cut if t.path not in staged]
+
+
 def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks) -> Plan:
     """The plan that runs what ``sel`` holds. One that cut reached tests is deferred (its pass is
     partial), or the whole suite when no scheduled run would take the cut ones."""
@@ -306,9 +313,7 @@ def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks)
     always_cmd = run_command(entry, always, tree) if always else ""
     if not cmd:
         return Plan("full", "the `tests` hook cannot narrow its tests safely")
-    # a test over the budget that another stage of this run takes anyway is not left out
-    staged = {*always, *(f for c in tree_checks if c.command and not c.problem for f in c.files)}
-    cut = [t.path for t in sel.cut if t.path not in staged]
+    cut = _left_out(sel, always, tree_checks)
     reached = len(paths) + len(sel.cut)
     if cut and cfg.ci.full_suite_interval_s <= 0:
         # no scheduled run to owe the cut tests to: a selection that leaves reached tests out
