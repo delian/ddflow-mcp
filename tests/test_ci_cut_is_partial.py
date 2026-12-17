@@ -30,7 +30,7 @@ from ddflow.config import Config
 from ddflow.services import ci as CI
 from ddflow.services import testscope as TSC
 from ddflow.services.gates import deferred_outcome as DO
-from ddflow.services.testselect import Selected
+from ddflow.services.testselect import Selected, Selection
 
 BOTH = {"pkg/mod.py": "A = 2\n", "pkg/other.py": "B = 2\n"}  # reaches two test files
 
@@ -148,11 +148,11 @@ def test_unit_tests_is_covered_only_when_every_reached_test_ran(monkeypatch):
     assert sc.scope == "covered" and "every test this change reaches ran" in sc.why
 
 
-def _over_budget(monkeypatch, *, awaiting: bool, tests=("tests/a.py",), cut=("tests/far.py",)):
+def _over_budget(monkeypatch, *, awaiting: bool):
     inner = TSC.Scope(
         "selected", "a bug fix: 1 test(s) its change reaches (1 more cut at the 1-file budget)",
-        command="pytest tests/a.py", tests=[Selected(t, "") for t in tests],
-        cut=[Selected(t, "") for t in cut], max_files=1, changed_lines=3,
+        command="pytest tests/a.py", tests=[Selected("tests/a.py", "")],
+        cut=[Selected("tests/far.py", "")], max_files=1, changed_lines=3,
     )  # fmt: skip
     monkeypatch.setattr(TSC, "_unit_tests_scope", lambda *a: inner)
     monkeypatch.setattr(TSC, "awaits_run", lambda cfg, it: awaiting)
@@ -176,16 +176,36 @@ def test_with_no_run_owed_a_unit_tests_selection_runs_the_tests_past_the_budget_
     assert [t.path for t in sc.tests] == ["tests/a.py", "tests/far.py"]
 
 
+def _selection(monkeypatch, cut, regression):
+    """`_selected` for a bug fix whose selection is tests/a.py with ``cut`` over the budget."""
+    sel = Selection("main", tests=[Selected("tests/a.py", "")], cut=[Selected(c, "") for c in cut])
+    monkeypatch.setattr(TSC, "select", lambda *a, **k: sel)
+    monkeypatch.setattr(TSC, "limits", lambda cfg: {})
+    monkeypatch.setattr(TSC, "run_command", lambda cmd, paths, root: "pytest " + " ".join(paths))
+    st = NS(bugs={"B1": NS(regression_tests=regression)})
+    cfg = NS(gates=NS(unit_tests_max_files=1))
+    return TSC._selected(cfg, st, NS(fixes=["B1"]), "pytest -q", Path("."), "main", "a bug fix", 3)
+
+
 def test_a_regression_test_that_is_itself_over_the_budget_is_counted_and_run_once(monkeypatch):
-    """`_selected` adds the bug's regression test to the tests although the budget cut it."""
-    both = {"tests": ("tests/a.py", "tests/far.py"), "cut": ("tests/far.py", "tests/more.py")}
-    sc = _over_budget(monkeypatch, awaiting=True, **both)
-    assert "3 test file(s) reached, 2 within the budget, 1 cut" in sc.why
-    sc = _over_budget(monkeypatch, awaiting=False, **both)
-    assert sc.command == "pytest tests/a.py tests/far.py tests/more.py"
-    assert [t.path for t in sc.tests] == ["tests/a.py", "tests/far.py", "tests/more.py"]
-    only = _over_budget(monkeypatch, awaiting=False, tests=both["tests"], cut=("tests/far.py",))
-    assert only.command == "pytest tests/a.py" and not only.cut  # nothing was really left out
+    """The bug's regression test runs although the budget cut it: it is not among the cut, in the
+    list, the count or the wording (it was counted and run twice)."""
+    sc = _selection(monkeypatch, ["tests/far.py", "tests/more.py"], ["tests/far.py"])
+    assert [t.path for t in sc.tests] == ["tests/a.py", "tests/far.py"]
+    assert [t.path for t in sc.cut] == ["tests/more.py"]
+    assert "2 test(s) its change reaches (1 more cut at the 1-file budget)" in sc.why
+    monkeypatch.setattr(TSC, "_unit_tests_scope", lambda *a: sc)
+    monkeypatch.setattr(TSC, "awaits_run", lambda cfg, it: False)
+    cfg = NS(gates=NS(unit_tests_scope="selected"), ci=NS(full_suite_interval_s=0))
+    ran = TSC.unit_tests_scope(cfg, None, NS(kind="task", promote_to=""), "pytest -q", Path("."))
+    assert ran.command == "pytest tests/a.py tests/far.py tests/more.py" and not ran.cut
+    assert "(1 more cut at the 1-file budget); the 1 past the budget run too" in ran.why
+
+
+def test_a_cut_that_holds_only_the_regression_test_is_no_cut(monkeypatch):
+    sc = _selection(monkeypatch, ["tests/far.py"], ["tests/far.py"])
+    assert [t.path for t in sc.tests] == ["tests/a.py", "tests/far.py"] and not sc.cut
+    assert "cut" not in sc.why and sc.command == "pytest tests/a.py tests/far.py"
 
 
 @pytest.mark.parametrize("budget", [0, 5])

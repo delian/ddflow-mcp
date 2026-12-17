@@ -109,9 +109,6 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     """The unit_tests scope of ``it``; a whole suite that its deferred partial ci left to the
     scheduled run is not run here either: the gate is partial, awaiting that run."""
     scope = _unit_tests_scope(cfg, st, it, command, tree)
-    if getattr(scope, "cut", None):  # a regression test over the budget is in ``tests`` already
-        taken = {t.path for t in scope.tests}
-        scope = replace(scope, cut=[t for t in scope.cut if t.path not in taken])
     # reached tests past the budget (a scope double that predates the check holds none)
     over = scope.scope == "selected" and bool(getattr(scope, "cut", None))
     if (
@@ -451,6 +448,8 @@ def _selected(
     ]
     if not tests:
         return Scope("full", f"{kind}, but no test reaches its change", changed_lines=lines)
+    # a regression test the budget cut runs here all the same: it is not left out
+    cut = [t for t in sel.cut if t.path not in regression]
     cmd = run_command(command, [t.path for t in tests], tree)
     if not cmd:
         return Scope(
@@ -462,15 +461,15 @@ def _selected(
         "selected",
         f"{kind}: {len(tests)} test(s) its change reaches"
         + (
-            f" ({len(sel.cut)} more cut at the {cfg.gates.unit_tests_max_files}-file budget)"
-            if sel.cut
+            f" ({len(cut)} more cut at the {cfg.gates.unit_tests_max_files}-file budget)"
+            if cut
             else ""
         )
         + ci_note,
         command=cmd,
         tests=tests,
         changed_lines=lines,
-        cut=sel.cut,
+        cut=cut,
         cut_at=sel.cut_at,
         max_files=cfg.gates.unit_tests_max_files,
     )
