@@ -97,6 +97,12 @@ class LeaseConfig:
         "wip {item}",
         doc="The message of the commit `ddflow pause` and `ddflow stop` make on the item's branch; `{item}` is the item id. The pause note stays out of it on purpose: the log redacts a note, a commit message would carry it verbatim.",
     )
+    stop_lands: str = knob(
+        "clean",
+        doc="What `ddflow stop` may land on the way out (B1af15cdf54: a plain stop merged and completed an item its lane had parked on pending approvals, with two reviewer gates stale). 'clean' (default): an item is merged and completed only when `complete --check` has no blocker and no warning for it (every gate passed on the tree that lands), no approval or question about it waits for a person, and the stop carries no `--note`; stop says so on a progress line before it lands. Everything else is paused, and the row names what is owed. 'never': stop only pauses, as `ddflow stop --auto` does. Strictest first: never, clean. Change it for the project (`ddflow config lease.stop_lands never`), for this machine (add --local), per run (DDFLOW_LEASE_STOP_LANDS), or over MCP with `ddflow_configure`.",
+        choices=("clean", "never"),
+        strictest=("never", "stop only pauses: it lands nothing"),
+    )
     pause_brief_items: int = knob(
         5,
         doc="How many paused items `ddflow brief` lists, the focused item first and then the most recently paused; the rest are counted. 0 lists none. The block also never takes more than half of `[session].brief_max_tokens`.",

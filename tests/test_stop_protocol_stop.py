@@ -50,13 +50,13 @@ def test_stop_merges_and_completes_what_is_done_and_pauses_the_rest(repo):
     (tree / "b.py").write_text("y = 1\n")
     _claimed(repo, "THEIRS", agent=OTHER, globs="c.py")
 
-    code, body, err = _stop(repo, "--note", NOTE)
+    code, body, err = _stop(repo)  # no --note: with one, stop lands nothing (B1af15cdf54)
     assert code == 0, (body, err)
     assert body["completed"] == ["DONE"] and body["paused"] == ["WIP"]
     assert _item(repo, "DONE").state == "done"
     assert (repo / "a.py").is_file()  # landed on the base
     wip = _item(repo, "WIP")
-    assert wip.state == "open" and NOTE in wip.paused["note"] and wip.lease is None
+    assert wip.state == "open" and wip.paused["note"] and wip.lease is None
     assert not (repo / "b.py").exists()
     assert _git(tree, "status", "--porcelain") == ""
     theirs = _item(repo, "THEIRS")  # another agent's item is not this stop's business

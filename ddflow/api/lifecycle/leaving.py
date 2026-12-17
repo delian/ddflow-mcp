@@ -15,7 +15,11 @@ Three rules the code below keeps:
 * **`stop` finishes only what is finished.** It lands an item whose every other gate has
   passed, and completes it only on a verdict with no blocker at all: a plain `complete`
   over `unavailable` or `partial` gates can be answered by a standing approval rule, and
-  nobody may be watching when an agent leaves.
+  nobody may be watching when an agent leaves. Finished also means nobody is waiting
+  (B1af15cdf54, `_held_back`): no warning in that verdict (a gate passed on another tree),
+  no approval or question about the item pending, no `--note` on the stop, and
+  `[lease].stop_lands` not `never`. The verdict is `complete`'s and the landing is
+  `merge`'s own door: `stop` adds no second check of either, it only declines to knock.
 * **Nothing is pushed.** Everything here is local; a pull request flow parks the item as
   `merge` always does.
 
@@ -359,8 +363,9 @@ def _held(repo: Path, cfg, st, log, here: Path | None) -> list[str]:
     return sorted(iid for iid, it in st.items.items() if _mine(repo, cfg, it, log, here))
 
 
-def _not_done(repo: Path, log, cfg, st, it, model: str) -> str:
-    """Why ``it`` is not finished work, "" when landing and completing it needs no one."""
+def _not_done(repo: Path, log, cfg, st, it, model: str, note: str = "") -> str:
+    """Why ``it`` is not finished work, "" when landing and completing it needs no one.
+    ``note`` is the leaving agent's own: with one, the stop is a pause (`_held_back`)."""
     if it.kind == "phase" or _umbrella_children(st, it):
         return f"a {it.kind} with work beneath it is closed by `ddflow complete {it.id}`"
     wt = _tree(repo, it)
@@ -372,7 +377,21 @@ def _not_done(repo: Path, log, cfg, st, it, model: str) -> str:
     author, _source = _author_model(st, log.agent_id, model, cfg)
     landing = wt is not None and not it.merged_sha
     v = CM.verdict(st, cfg, it.id, repo=repo, model=author, landing=landing)
-    return v.blockers[0] if v.blockers else ""
+    return v.blockers[0] if v.blockers else _held_back(cfg, st, it, v.warnings, note)
+
+
+def _held_back(cfg, st, it, warnings: list[str], note: str) -> str:
+    """Why work with no blocker is still not `stop`'s to land, "" when it is (B1af15cdf54:
+    a lane that had parked its item on two pending approvals, with two reviewer gates stale,
+    called `stop` to leave and the item was merged and completed). Stop means pause: it lands
+    only what `complete --check` has nothing at all to say about and no person is asked about."""
+    if cfg.lease.stop_lands == "never":
+        return "[lease].stop_lands = never: stop lands nothing"
+    if note:
+        return "`stop --note` is a pause: it lands nothing (`ddflow merge` lands)"
+    if asks := HO.pending_approvals(st, it.id, _now()):
+        return f"waits for the operator: {', '.join(asks)} (`ddflow approvals show <id>`)"
+    return warnings[0] if warnings else ""
 
 
 def _lost_row(
@@ -454,11 +473,16 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
     it = st.items[item]
     if (contested := L.contest_refusal(it, EVENT, "paused")) is not None:
         return {"item": item, "did": "left", "why": contested.reason}
-    why = AUTO_NOTE if ctx.auto else _not_done(repo, log, cfg, st, it, ctx.model)
+    why = AUTO_NOTE if ctx.auto else _not_done(repo, log, cfg, st, it, ctx.model, ctx.note)
     if why:
         return _paused_row(repo, ctx, item, why)
     if (lost := _lost_now(repo, ctx, item)) is not None:
         return lost
+    if ctx.on_progress:  # said BEFORE anything lands: a stop that ships work is never silent
+        ctx.on_progress(
+            f"{item}: every gate passed on the tree it lands and nobody is asked about it, so "
+            f"stop lands and completes it now (`ddflow stop --auto` only pauses)"
+        )
     where = {"called_from": ctx.called_from, "shell_cwd": ctx.shell_cwd}
     landed = False  # a lease given back by THIS call's merge: the one excuse (`_lost_row`)
     if it.worktree and not it.merged_sha:
@@ -466,7 +490,7 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
         if row is not None:
             return row
     log, cfg, st = _load_fresh(repo, ctx.agent)
-    why = _not_done(repo, log, cfg, st, st.items[item], ctx.model)
+    why = _not_done(repo, log, cfg, st, st.items[item], ctx.model, ctx.note)
     if why:
         return _paused_row(repo, ctx, item, why, landed=landed)
     if (lost := _lost_now(repo, ctx, item, landed=landed)) is not None:
@@ -512,7 +536,8 @@ def stop(
     on_progress: Callable[[str], None] | None = None,
     guard: Callable[[Any], str] | None = None,
 ) -> O.Outcome:
-    """Leave: everything held is finished (gates allowing) or paused. Pushes nothing.
+    """Leave: everything held is paused, or finished when nobody waits on it (`_held_back`).
+    Pushes nothing.
     ``guard`` (automatic stops) is asked of a fresh fold before each pause; what it answers
     keeps that item held (`kept`)."""
     log, cfg, st = _load_fresh(repo, agent)

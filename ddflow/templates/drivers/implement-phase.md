@@ -509,15 +509,20 @@ and paste what it printed.
 ## 4. Close the session
 
 **Before ending for any reason** -- tokens running out, compaction, end of turn, a person's
-stop -- run `ddflow stop` [ddflow_stop]. For every item you hold it merges and completes what
-is finished (every gate settled, no blocker), and pauses the rest: work committed on the
-item's branch and never discarded (if a hook refuses the commit, or the tree is mid-conflict
-or off its branch, the files stay in the tree and the answer and the next brief say so), your
-`--note` shown first to the next agent, tree and branch kept, lease released. Nothing is
-forced and nothing is pushed, and only a contested item stays held, named until `ddflow
-resolve` settles it. To step away from one item and keep working, `ddflow pause <id> --note
-"<where I stopped, next step>"` [ddflow_pause]. A harness hook calls `ddflow stop --auto`: it
-pauses what you hold and lands nothing, because nobody is there to look at the gates.
+stop -- run `ddflow stop` [ddflow_stop]. Stop means pause: every item you hold is paused, work
+committed on the item's branch and never discarded (if a hook refuses the commit, or the tree
+is mid-conflict or off its branch, the files stay in the tree and the answer and the next
+brief say so), your `--note` shown first to the next agent, tree and branch kept, lease
+released, and each row says what the item still owes. Stop lands nothing that waits on anyone:
+an item with a pending approval or question, a gate that is failed, unrecorded or passed on
+another tree, any warning `ddflow complete <id> --check` prints, or a stop called with
+`--note` is paused. Only an item with every gate passed on the tree that lands, nobody asked
+about it and no `--note` is merged and completed, through the same checks as `ddflow merge`,
+and stop says so before it lands; `[lease].stop_lands = never` turns that off. To land work,
+call `ddflow merge` yourself. Nothing is forced and nothing is pushed, and only a contested
+item stays held, named until `ddflow resolve` settles it. To step away from one item and keep
+working, `ddflow pause <id> --note "<where I stopped, next step>"` [ddflow_pause]. A harness
+hook calls `ddflow stop --auto`: it pauses what you hold and lands nothing.
 
 ```sh
 ddflow stop --note "<where I stopped, next step>"

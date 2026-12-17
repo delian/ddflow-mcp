@@ -1,0 +1,148 @@
+"""B1af15cdf54: `ddflow stop` lands only work nobody is waiting on. An item with a pending
+approval or question, a stale reviewer gate, any warning `complete --check` prints, or a
+note from the agent that is leaving is paused, and the row says what is owed."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from conftest import run_cli
+from test_stop_protocol import AGENT, NOTE, ROOT, _as, _git, _item, _kinds
+from test_stop_protocol_stop import _ready_to_land, _stop, _tool
+
+from ddflow.api import lifecycle as A
+
+STALE = "passed on a different tree"
+
+
+def _not_landed(repo, tree, item="T1") -> None:
+    it = _item(repo, item)
+    assert it.state == "open" and not it.merged_sha and it.lease is None
+    assert tree.is_dir() and not (repo / "a.py").exists()
+    assert "item.completed" not in _kinds(repo, item)
+    assert "worktree.merged" not in _kinds(repo, item)
+
+
+def _stale_review(repo, item="T1"):
+    """Ready to land, then the reviewed file changes and every gate but the two reviews is
+    recorded again: what `complete --check` calls "passed on a different tree"."""
+    tree = _ready_to_land(repo, item)
+    (tree / "a.py").write_text("x = 1\n\n\ndef new_behaviour():\n    return 2\n")
+    _git(tree, "commit", "-qam", "a change after the review")
+    code, out, err = run_cli(repo, "--json", "gate", "status", item)
+    assert code == 0, out + err
+    for gate in json.loads(out)["pipeline"]:
+        if gate not in ("rubber_duck", "critic", "merge"):
+            args = ["--outcome", "passed", "--evidence", f"{gate} again"]
+            assert run_cli(repo, "gate", "record", item, gate, *args)[0] == 0
+    code, out, err = _as(repo, AGENT, "complete", item, "--check", "--model", "claude-opus-5")
+    assert STALE in out + err, out + err  # the fixture is the incident's state
+    return tree
+
+
+def _ask(repo, *argv) -> str:
+    code, out, err = _as(repo, AGENT, "--json", "approvals", *argv)
+    assert code == 0, out + err
+    return json.loads(out)["id"]
+
+
+def test_stop_pauses_an_item_whose_reviewer_gate_is_stale(repo):
+    tree = _stale_review(repo)
+    code, body, err = _stop(repo)
+    assert code == 0, (body, err)
+    assert body["paused"] == ["T1"] and body["completed"] == []
+    assert STALE in body["actions"][0]["why"]
+    _not_landed(repo, tree)
+
+
+def test_stop_over_mcp_pauses_an_item_whose_reviewer_gate_is_stale(repo):
+    tree = _stale_review(repo)
+    body = _tool(repo, "ddflow_stop", model="claude-opus-5")
+    assert body["paused"] == ["T1"] and body["completed"] == []
+    _not_landed(repo, tree)
+
+
+def test_stop_pauses_an_item_with_a_pending_approval_and_names_it(repo):
+    tree = _ready_to_land(repo)
+    ask = _ask(
+        repo, "request", "gate.skip.failed_review", "--item", "T1", "--target", "critic",
+        "--reason", "one more round",
+    )  # fmt: skip
+    code, body, err = _stop(repo)
+    assert code == 0, (body, err)
+    assert body["paused"] == ["T1"] and body["completed"] == []
+    assert ask in body["actions"][0]["why"]
+    _not_landed(repo, tree)
+    assert f"approval {ask}" in _item(repo).paused["owed"]
+
+
+def test_stop_pauses_an_item_with_an_open_question(repo):
+    tree = _ready_to_land(repo)
+    ask = _ask(repo, "question", "land it or hold it?", "--item", "T1", "--key", "k1")
+    code, body, err = _stop(repo)
+    assert code == 0, (body, err)
+    assert body["paused"] == ["T1"] and ask in body["actions"][0]["why"]
+    _not_landed(repo, tree)
+
+
+def test_stop_with_a_note_pauses_and_lands_nothing(repo):
+    """The second sighting: `ddflow stop --note "..."` was called for a pause."""
+    tree = _ready_to_land(repo)
+    code, body, err = _stop(repo, "--note", NOTE)
+    assert code == 0, (body, err)
+    assert body["paused"] == ["T1"] and body["completed"] == []
+    assert "--note" in body["actions"][0]["why"]
+    _not_landed(repo, tree)
+    assert NOTE in _item(repo).paused["note"]
+
+
+def test_the_knob_turns_landing_on_stop_off(repo):
+    tree = _ready_to_land(repo)
+    assert run_cli(repo, "config", "--set", "lease.stop_lands", "never")[0] == 0
+    code, body, err = _stop(repo)
+    assert code == 0, (body, err)
+    assert body["paused"] == ["T1"] and "stop_lands = never" in body["actions"][0]["why"]
+    _not_landed(repo, tree)
+
+
+def test_the_knob_refuses_a_value_it_does_not_know(repo):
+    _ready_to_land(repo)
+    assert run_cli(repo, "config", "--set", "lease.stop_lands", "always")[0] != 0
+
+
+def test_stop_says_it_will_land_before_it_does(repo):
+    _ready_to_land(repo)
+    said: list[str] = []
+    seen_unmerged: list[bool] = []
+
+    def say(line: str) -> None:
+        said.append(line)
+        seen_unmerged.append(not _item(repo).merged_sha)
+
+    out = A.stop(repo, model="claude-opus-5", agent=AGENT, on_progress=say)
+    assert out.data["completed"] == ["T1"], out.data
+    assert "T1" in said[0] and "land" in said[0] and "stop --auto" in said[0]
+    assert seen_unmerged[0] is True  # said first, landed after
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "ddflow/templates/drivers/implement-phase.md",
+        "docs/ddflow/drivers/implement-phase.md",
+        "ddflow/templates/prompts/help/manual.md",
+    ],
+)
+def test_the_driver_says_what_stop_lands_and_what_it_pauses(path):
+    text = " ".join((ROOT / path).read_text().split())
+    assert "pending approval or question" in text
+    assert "every gate passed on the tree" in text or "every gate has passed on the tree" in text
+
+
+def test_the_help_of_stop_says_what_it_lands():
+    code, out, err = run_cli(ROOT, "stop", "--help")
+    text = " ".join((out + err).split())
+    assert code == 0 and "lands nothing" in text  # --note
+    code, out, err = run_cli(ROOT, "--help")
+    assert "leave: pause what you hold" in " ".join((out + err).split())

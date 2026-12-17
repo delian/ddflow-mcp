@@ -43,8 +43,9 @@ completes, and an item with requested changes returns to the queue with the revi
 top of its `ddflow_brief`.
 
 **Before ending, for any reason** — tokens running out, compaction, end of turn, a person's
-stop — call `ddflow_stop`: it merges and completes what the gates allow and pauses the rest,
-so no item stays RUNNING. `ddflow_pause` does that for one item: uncommitted work is committed
+stop — call `ddflow_stop`: it pauses what you hold, so no item stays RUNNING, and lands only
+an item with every gate passed on the tree that lands, no pending approval or question and no
+`note` (`[lease].stop_lands = never`: nothing lands). `ddflow_pause` does that for one item: uncommitted work is committed
 on its branch, your `note` is shown first to the next agent, the tree and branch are kept
 and the lease is released. If a hook refuses the commit, or the tree is mid-conflict or off
 its branch, the files stay in the tree and the answer says so (`not_committed`). Nothing is
