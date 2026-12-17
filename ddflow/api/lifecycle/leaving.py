@@ -15,7 +15,7 @@ Three rules the code below keeps:
 * **`stop` lands nothing.** It used to merge and complete what the gates allowed, and so
   landed an item its lane had parked on two pending approvals with two reviewer gates
   passed on older trees (B1af15cdf54; operator Qaf8ca303aa, Q300e1cbabd). Stop means pause:
-  each row names what the item owes, and landing is an explicit `merge` and `complete`.
+  each row names what the item owes, and landing is an explicit act of the agent's.
 * **Nothing is pushed.** Everything here is local.
 
 `stop --auto` is the call a harness hook makes with nobody there; it differs only in its
@@ -51,10 +51,12 @@ from .leaving_session import _acts_as, _not_its_session, _nothing_held, _wears
 EVENT = "item.paused"
 #: Why `stop --auto` paused an item: it reads nothing, so this is all it can say.
 AUTO_NOTE = "paused unattended by `ddflow stop --auto`: read the branch and its gates"
-#: Why a plain `stop` paused an item, and the calls that land it (B1af15cdf54).
+#: Why a plain `stop` paused an item (B1af15cdf54). It names no landing recipe: that differs
+#: by item (a phase, a pull-request flow, work already merged); the row's `owed` and
+#: `continuation` and `gate status` say what this one needs.
 LANDS_NOTHING = (
-    "stop pauses and lands nothing: `ddflow claim {item}`, settle what it owes "
-    "(`ddflow gate status {item}`), then `ddflow merge {item}` and `ddflow complete {item}`"
+    "stop pauses and lands nothing: resume with `ddflow claim {item}`; "
+    "`ddflow gate status {item}` shows what it owes and the next call"
 )
 
 
@@ -409,7 +411,7 @@ def _lost_now(repo: Path, ctx: Leaving, item: str) -> dict | None:
 
 
 def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
-    """Pause ``item``; the row says why, what it owes and the calls that land it."""
+    """Pause ``item``; the row says why, what it owes (`owed`) and how to resume."""
     if (lost := _lost_now(repo, ctx, item)) is not None:
         return lost
     _log, _cfg, st = _load_fresh(repo, ctx.agent)

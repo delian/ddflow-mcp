@@ -145,7 +145,7 @@ def test_stop_says_what_it_did(repo):
     code, out, err = _as(repo, AGENT, "stop")
     assert code == 0, out + err
     assert "paused DONE" in out and "paused WIP" in out
-    assert "ddflow merge DONE" in out and "owed: " in out and "completed" not in out
+    assert "ddflow claim DONE" in out and "owed: merge" in out and "completed" not in out
 
 
 @pytest.mark.parametrize("outcome", ["failed", "partial", "unavailable"])

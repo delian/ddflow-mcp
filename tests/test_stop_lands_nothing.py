@@ -59,8 +59,8 @@ def test_stop_lands_nothing_when_every_gate_has_passed(repo):
     assert body["paused"] == ["T1"] and body["completed"] == [] and body["parked"] == []
     row = body["actions"][0]
     assert "lands nothing" in row["why"]
-    assert "ddflow merge T1" in row["why"] and "ddflow complete T1" in row["why"]
-    assert row["owed"] == ["merge"]
+    assert "ddflow claim T1" in row["why"] and "ddflow gate status T1" in row["why"]
+    assert row["owed"] == ["merge"] and row["continuation"]["item"] == "T1"
     _not_landed(repo, tree)
 
 
@@ -126,12 +126,26 @@ def test_stop_cannot_land_there_is_no_route_and_no_setting():
 )
 def test_the_driver_says_stop_lands_nothing_and_what_does(path):
     text = " ".join((ROOT / path).read_text().replace("*", "").split())
-    at = text.lower().index("stop lands nothing") if "top lands nothing" in text else -1
-    at = at if at >= 0 else text.index("lands nothing")
-    assert "merges and completes what" not in text
-    assert "merge` and `ddflow" in text[at : at + 300].replace("_", " ").replace(
-        "ddflow ", "ddflow "
-    )
+    assert "lands nothing" in text and "merges and completes what" not in text
+    near = text[text.index("lands nothing") - 400 : text.index("lands nothing") + 400]
+    assert "merge" in near and "ddflow resolve" in near  # what lands; the contested exception
+
+
+def test_an_automatic_stop_names_what_the_item_owes_too(repo):
+    _ready_to_land(repo)
+    code, body, err = _stop(repo, "--auto")
+    assert code == 0, (body, err)
+    row = body["actions"][0]
+    assert row["owed"] == ["merge"] and row["continuation"]["item"] == "T1"
+
+
+def test_a_phase_is_not_told_to_merge(repo):
+    assert run_cli(repo, "init")[0] == 0
+    assert run_cli(repo, "phase", "add", "P1", "--title", "p")[0] == 0
+    assert _as(repo, AGENT, "claim", "P1", "--no-worktree")[0] == 0
+    code, body, err = _stop(repo)
+    assert code == 0, (body, err)
+    assert body["paused"] == ["P1"] and "merge" not in body["actions"][0]["why"]
 
 
 def test_the_help_of_stop_says_it_lands_nothing():
