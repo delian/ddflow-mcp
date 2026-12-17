@@ -94,10 +94,8 @@ def dispose_tree(
     root = W.repo_root(repo)
     if log is None:
         had_branch = bool(wt.branch) and W.branch_exists(root, wt.branch)
-        r = W.remove(repo, cfg, wt, force=bool(forced_by), landed_tip=landed_tip)
-        if not r.ok:
-            return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")
-        return _drop_branch_after(root, wt, had_branch)
+        failed = _take_away(repo, cfg, wt, forced_by, landed_tip, mover)
+        return Disposal("failed", failed) if failed else _drop_branch_after(root, wt, had_branch)
     # The lease check and the reservation of the tree are taken together under the log's lock
     # (short); the removal itself, which can take minutes, runs under the tree's reservation
     # only, so unrelated appenders do not queue behind it
@@ -112,14 +110,10 @@ def dispose_tree(
         had_branch = bool(wt.branch) and W.branch_exists(root, wt.branch)
         # A tree already gone (an earlier call removed it but could not record it: the log
         # stayed locked) is only recorded, so a retry repairs the fold instead of failing in git.
-        if wt.path.exists() and mover is not None:
-            why = mover()
-            if why or wt.path.exists():
-                return Disposal("failed", why or f"{wt.path} is still there: nothing recorded")
-        elif wt.path.exists():
-            r = W.remove(repo, cfg, wt, force=bool(forced_by), landed_tip=landed_tip)
-            if not r.ok:
-                return Disposal("failed", (r.err or r.out).strip() or f"git exit {r.code}")
+        if wt.path.exists():
+            failed = _take_away(repo, cfg, wt, forced_by, landed_tip, mover)
+            if failed:
+                return Disposal("failed", failed)
         else:  # drop git's registration of the missing tree too, so a new claim can add it
             stale = W.forget_registration(root, wt.path)
             if stale:
@@ -140,6 +134,23 @@ def dispose_tree(
             )
         # still under the reservation: a claim waiting for it must not meet the branch deletion
         return _drop_branch_after(root, wt, had_branch)
+
+
+def _take_away(
+    repo: Path,
+    cfg: Config,
+    wt: W.Worktree,
+    forced_by: str,
+    landed_tip: str,
+    mover: Callable[[], str] | None,
+) -> str:
+    """Take the tree from its path: moved by ``mover`` when one is given (never deleted
+    then), else removed by git. "" when it is gone, else why it is not."""
+    if mover is not None:
+        why = mover()
+        return why or (f"{wt.path} is still there: nothing recorded" if wt.path.exists() else "")
+    r = W.remove(repo, cfg, wt, force=bool(forced_by), landed_tip=landed_tip)
+    return "" if r.ok else (r.err or r.out).strip() or f"git exit {r.code}"
 
 
 def _judge_and_reserve(
