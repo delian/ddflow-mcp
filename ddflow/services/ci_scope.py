@@ -306,8 +306,9 @@ def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks)
     always_cmd = run_command(entry, always, tree) if always else ""
     if not cmd:
         return Plan("full", "the `tests` hook cannot narrow its tests safely")
-    # a test over the budget that the guard stage runs anyway is not left out
-    cut = [t.path for t in sel.cut if t.path not in set(always)]
+    # a test over the budget that another stage of this run takes anyway is not left out
+    staged = {*always, *(f for c in tree_checks if c.command and not c.problem for f in c.files)}
+    cut = [t.path for t in sel.cut if t.path not in staged]
     reached = len(paths) + len(sel.cut)
     if cut and cfg.ci.full_suite_interval_s <= 0:
         # no scheduled run to owe the cut tests to: a selection that leaves reached tests out

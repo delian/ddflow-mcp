@@ -57,8 +57,9 @@ def test_a_ci_run_that_cut_reached_tests_is_a_deferred_partial_never_passed(proj
     assert "2 test file(s) reached, 1 run, 1 cut" in reason and "unit_tests_max_files" in reason
 
 
-def test_a_test_over_the_budget_that_the_guard_stage_runs_anyway_is_not_cut(project, stubs):  # noqa: F811
-    guards = '[ci]\nalways_tests = ["tests/test_mod.py", "tests/test_other.py"]\n'
+@pytest.mark.parametrize("knob", ["always_tests", "tree_guards"])
+def test_a_test_over_the_budget_that_another_stage_runs_anyway_is_not_cut(project, stubs, knob):  # noqa: F811
+    guards = f'[ci]\n{knob} = ["tests/test_mod.py", "tests/test_other.py"]\n'
     for off in ("", "full_suite_interval_s = 0\n"):  # with and without a scheduled run
         _config(project, "[gates]\nunit_tests_max_files = 1\n\n" + guards + off)
         if not off:
