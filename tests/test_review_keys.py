@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 
+from ddflow.api import review as API
 from ddflow.services import review as RV
 from ddflow.services import review_keys as RK
 
@@ -81,3 +82,26 @@ def test_reviewer_without_api_key_env_uses_the_kind_default(
     content, err = RV._chat(rev, "s", "u", 5)
     assert (content, err) == ("STATUS: NO FINDINGS", "")
     assert sent[0][header] == FAKE
+
+
+@pytest.mark.parametrize(
+    ("kind", "env_name"),
+    [("anthropic", "ANTHROPIC_API_KEY"), ("gemini", "GEMINI_API_KEY")],
+)
+def test_reviewers_list_reports_the_kind_default(monkeypatch, tmp_path, kind, env_name):
+    local = tmp_path / ".ddflow" / "local"
+    local.mkdir(parents=True)
+    (local / "reviewers.toml").write_text(
+        '[[reviewer]]\nname = "r"\n'
+        f'kind = "{kind}"\nmodel = "m"\nbase_url = "http://example.invalid/v1"\n'
+    )
+    monkeypatch.setenv(env_name, FAKE)
+    present = API.reviewers_list(tmp_path)
+    assert present.data["reviewers"][0]["key"] == "env var"
+    assert present.data["no_key"] == []
+    assert FAKE not in str(present.data)
+
+    monkeypatch.delenv(env_name)
+    missing = API.reviewers_list(tmp_path)
+    assert missing.data["reviewers"][0]["key"].startswith("UNAVAILABLE")
+    assert missing.data["no_key"] == ["r"]

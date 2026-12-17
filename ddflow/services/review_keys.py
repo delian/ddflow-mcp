@@ -1,8 +1,9 @@
 """Where a reviewer's (or a lane's) API key comes from: the environment, then a key file.
 
 One resolver for every kind (openai, anthropic, gemini) and for the lane endpoint, so the
-rules live once (r-reuse-core). The environment variable wins; the file is the fallback
-that lets every agent and run find a key without exporting it first.
+rules live once (r-reuse-core). An explicit environment variable wins, then a valid configured
+file; a kind's implicit standard variable is used when no file is configured or the file cannot
+supply a key. Every agent and run can therefore find a key without exporting it first.
 
 The rules, ssh-style, because this handles a secret:
 
@@ -28,6 +29,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from ..adapters.env import DEFAULT as ENV
+from ..adapters.reviewer_clients import CLIENTS
 from ..config_sections._layers import LOCAL_DIR, layer_exists, read_toml
 from ..infra import git
 
@@ -183,10 +185,15 @@ def scrub(text: str, key: str) -> str:
     return text
 
 
-def status(env_name: str, key_file: str = "") -> str:
+def kind_default_env(kind: str) -> str:
+    """The variable a reviewer client uses when its configuration names none."""
+    return getattr(CLIENTS.get(kind), "key_env", "")
+
+
+def status(env_name: str, key_file: str = "", default_env: str = "") -> str:
     """One line for a listing: names and paths only, never a value. Decided by `resolve_key`,
     so a listing and a review cannot disagree."""
-    got = resolve_key(env_name, key_file)
+    got = resolve_key(env_name, key_file, default_env)
     if got:
         return "env var" if got.source == "env" else f"file {key_file}"
     if got.reason:
@@ -234,7 +241,11 @@ def key_hints(reviewers: list[object]) -> list[str]:
     for r in reviewers:
         if not getattr(r, "enabled", True) or getattr(r, "kind", "") == "command":
             continue
-        st = status(getattr(r, "api_key_env", ""), getattr(r, "api_key_file", ""))
+        st = status(
+            getattr(r, "api_key_env", ""),
+            getattr(r, "api_key_file", ""),
+            kind_default_env(getattr(r, "kind", "")),
+        )
         if st.startswith(("missing", "UNAVAILABLE")):
             out.append(f"reviewer {r.name}: {st}")  # type: ignore[attr-defined]
     return out
