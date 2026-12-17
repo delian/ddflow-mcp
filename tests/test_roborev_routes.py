@@ -6,6 +6,8 @@ the gate passed: the diff went to a route nobody configured. roborev is faked: n
 anywhere.
 """
 
+# ruff: noqa: F811 -- `fake_roborev` is a fixture taken from the reviewer-agent tests
+
 from __future__ import annotations
 
 import sys

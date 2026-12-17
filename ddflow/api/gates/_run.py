@@ -680,10 +680,8 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
     vetted = _vet_claims(repo, cfg, st, log, it, gdef, gate, wt, evidence, skip)
     if vetted.refusal:
         return O.refused("gate.record", vetted.refusal, id=item, gate=gate, outcome=result)
-    if not force and (
-        why := _implement_without_commits(
-            repo, cfg, it, gate, result, wt, _has_research_note(st, it)
-        )
+    if why := _implement_without_commits(
+        repo, cfg, it, gate, result, wt, _has_research_note(st, it), force=force
     ):
         return O.refused("gate.record", why, id=item, gate=gate, outcome=result)
     ev.update(vetted.evidence)

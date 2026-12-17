@@ -91,7 +91,7 @@ def _prior_landing_here(repo: Path, it, base: str) -> bool:
 
 
 def _implement_without_commits(
-    repo: Path, cfg, it, gate: str, result: str, wt, has_note=False
+    repo: Path, cfg, it, gate: str, result: str, wt, has_note=False, *, force=False
 ) -> str:
     """A refusal when `implement` is passed for an item whose own worktree has no commit
     ahead of its base, else "" (a landed item is never judged: B998bcca9ce; bug B31c0109012: a commit the lease hook refused was
@@ -100,7 +100,7 @@ def _implement_without_commits(
     be measured is refused, not passed. A merged phase is exempt by the same test as any
     other kind: only where its checkout STANDS at the merged tree (the landed case), a
     moved, reverted or dirty phase checkout is judged (B430dae3a68 reviewer finding #2)."""
-    if gate != "implement" or result != "passed" or not it.worktree:
+    if force or gate != "implement" or result != "passed" or not it.worktree:
         return ""
     if has_note:
         return ""  # its deliverable is the recorded note (`research add --item`), not a commit
