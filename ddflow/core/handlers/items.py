@@ -10,6 +10,7 @@ from typing import Any
 from ..complexity import valid_lines
 from ..events import Event, changelog_of
 from ..records import ABANDONED, BLOCKED, DONE, OPEN, RUNNING, WORK_KINDS, Item, State
+from ..records.items import DESCRIPTION, WRITTEN_AT, written_at_of
 from ._common import _item
 
 
@@ -71,19 +72,38 @@ def _h_added(st: State, ev: Event, kind: str) -> None:
     prior = st.definitions.get(ev.subject)
     it = _item(st, ev, kind)
     mine = _definition(ev)
-    if prior is not None and not it.removed and prior["data"] != mine["data"]:
+    if prior is not None and not it.removed and _defined(prior) != _defined(mine):
         if not it.contested:
             it.contested = [prior]
-        if all(d["data"] != mine["data"] for d in it.contested):
+        if all(_defined(d) != _defined(mine) for d in it.contested):
             it.contested.append(mine)
     elif it.removed:
         it.contested = []
+    # The same definition filed again (another clone) is no rewrite of the description: the
+    # item keeps the commit its first filing was written against. After a rewrite in between,
+    # this add puts the definition's words back, and its own stamp comes with them: the words
+    # and the commit they were written against stay one pair.
+    again = prior is not None and not it.removed and _defined(prior) == _defined(mine)
+    kept = dict(it.written_at), it.written_by, it.written_ts
     st.definitions[ev.subject] = mine
     _apply_definition(st, it, ev.data, kind)
+    it.written_ts = ev.ts
+    if again and kept[1] == "filed":
+        it.written_at, it.written_by, it.written_ts = kept
+
+
+def _defined(definition: dict[str, Any]) -> dict[str, Any]:
+    """What a definition SAYS, for telling two apart: its payload without the commit it was
+    written against. The same item filed on two tips (two clones) is one definition."""
+    return {k: v for k, v in definition["data"].items() if k != WRITTEN_AT}
 
 
 def _apply_definition(st: State, it: Item, d: dict[str, Any], kind: str) -> None:
     it.kind = kind
+    # The stamp of THIS write, or none: an add that recorded no commit (an older ddflow) must
+    # not leave the item measured from the commit of a definition it replaced.
+    it.written_at = written_at_of(d)
+    it.written_by = "filed"
     it.title = d.get("title", it.title)
     it.parent = _safe_parent(st, it.id, d.get("parent", it.parent))
     it.needs = list(d.get("needs", it.needs))
@@ -157,6 +177,7 @@ def _h_updated(st: State, ev: Event, kind: str) -> None:
         it.inherit = bool(d["inherit"])
     if "globs" in d:
         it.globs_declared = True
+    _restamp(it, d, ev.ts)
     if d.get("kind") in WORK_KINDS and it.kind != "phase":
         it.kind = d["kind"]
     if "priority" in d:
@@ -164,6 +185,15 @@ def _h_updated(st: State, ev: Event, kind: str) -> None:
     for f in ("landed_before", "landed_after"):
         if d.get(f):
             setattr(it, f, str(d[f]))
+
+
+def _restamp(it: Item, d: dict[str, Any], ts: str) -> None:
+    """A description edit carries the commit it was written against; one that carries none (an
+    older ddflow, a route that does not stamp) ends the earlier stamp: that commit is no longer
+    what the description was written against (INT-written-at). Any other edit leaves it."""
+    if any(f in d for f in (*DESCRIPTION, WRITTEN_AT)):
+        it.written_at = written_at_of(d)
+        it.written_by, it.written_ts = "edit", ts
 
 
 def _h_need_lifted(st: State, ev: Event) -> None:
