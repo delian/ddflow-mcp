@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import inspect
 import json
+import shlex
 
 import pytest
 from conftest import run_cli
 from test_stop_protocol import AGENT, NOTE, ROOT, _as, _git, _item, _kinds
-from test_stop_protocol_stop import _ready_to_land, _stop, _tool
+from test_stop_protocol_stop import _claimed_legacy, _ready_to_land, _stop, _tool
 
 from ddflow.api import lifecycle as A
 from ddflow.api.lifecycle import leaving as P
@@ -127,7 +128,8 @@ def test_stop_cannot_land_there_is_no_route_and_no_setting():
 def test_the_driver_says_stop_lands_nothing_and_what_does(path):
     text = " ".join((ROOT / path).read_text().replace("*", "").split())
     assert "lands nothing" in text and "merges and completes what" not in text
-    near = text[text.index("lands nothing") - 400 : text.index("lands nothing") + 400]
+    at = text.index("lands nothing")
+    near = text[max(0, at - 400) : at + 400]
     assert "merge" in near and "ddflow resolve" in near  # what lands; the contested exception
 
 
@@ -137,6 +139,18 @@ def test_an_automatic_stop_names_what_the_item_owes_too(repo):
     assert code == 0, (body, err)
     row = body["actions"][0]
     assert row["owed"] == ["merge"] and row["continuation"]["item"] == "T1"
+
+
+def test_the_commands_in_the_pause_reason_quote_a_legacy_item_id(repo):
+    """An id only an older log can hold (B3c5a0dc18d) must not become shell text."""
+    unsafe = "X; printf injected; #"
+    _claimed_legacy(repo, unsafe)
+    code, body, err = _stop(repo)
+    assert code == 0, (body, err)
+    why = body["actions"][0]["why"]
+    assert f"ddflow claim {shlex.quote(unsafe)}" in why
+    assert f"ddflow gate status {shlex.quote(unsafe)}" in why
+    assert f"claim {unsafe}" not in why
 
 
 def test_a_phase_is_not_told_to_merge(repo):

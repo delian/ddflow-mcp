@@ -417,7 +417,9 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
     _log, _cfg, st = _load_fresh(repo, ctx.agent)
     if (contested := L.contest_refusal(st.items[item], EVENT, "paused")) is not None:
         return {"item": item, "did": "left", "why": contested.reason}
-    return _paused_row(repo, ctx, item, AUTO_NOTE if ctx.auto else LANDS_NOTHING.format(item=item))
+    return _paused_row(
+        repo, ctx, item, AUTO_NOTE if ctx.auto else LANDS_NOTHING.format(item=shlex.quote(item))
+    )
 
 
 def _report_exit(log, rows: list[dict[str, Any]]) -> None:
