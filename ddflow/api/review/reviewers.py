@@ -35,7 +35,9 @@ def reviewers_list(repo: Path, *, agent: str = "") -> O.Outcome:
             "enabled": r.enabled,
             "base_url": r.base_url,
             "model": r.model,
-            "key": review_keys.status(r.api_key_env, r.api_key_file),
+            "key": review_keys.status(
+                r.api_key_env, r.api_key_file, review_keys.kind_default_env(r.kind)
+            ),
         }
         for r in revs
     ]

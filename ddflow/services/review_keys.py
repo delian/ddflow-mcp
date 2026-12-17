@@ -1,8 +1,9 @@
 """Where a reviewer's (or a lane's) API key comes from: the environment, then a key file.
 
 One resolver for every kind (openai, anthropic, gemini) and for the lane endpoint, so the
-rules live once (r-reuse-core). The environment variable wins; the file is the fallback
-that lets every agent and run find a key without exporting it first.
+rules live once (r-reuse-core). An explicit environment variable wins, then a valid configured
+file; a kind's implicit standard variable is used when no file is configured or the file cannot
+supply a key. Every agent and run can therefore find a key without exporting it first.
 
 The rules, ssh-style, because this handles a secret:
 
@@ -27,6 +28,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import quote
 
+from ..adapters.env import DEFAULT as ENV
+from ..adapters.reviewer_clients import CLIENTS
 from ..config_sections._layers import LOCAL_DIR, layer_exists, read_toml
 from ..infra import git
 
@@ -123,6 +126,18 @@ def read_key_file(path: str, home: str | None = None) -> KeyResult:
     return KeyResult(value=text, source="file")
 
 
+def _read_env(name: str, environ: Mapping[str, str] | None) -> KeyResult:
+    """Read and validate one variable, returning an empty result when it is unset."""
+    if not name:
+        return KeyResult()
+    val = ENV.get(name, "") if environ is None else environ.get(name, "")
+    if not val:
+        return KeyResult()
+    if not val.isprintable() or any(c.isspace() for c in val):
+        return KeyResult(reason=f"${name} holds a control or whitespace character; not a key")
+    return KeyResult(value=val, source="env")
+
+
 def resolve_key(
     env_name: str,
     key_file: str = "",
@@ -130,29 +145,33 @@ def resolve_key(
     *,
     environ: Mapping[str, str] | None = None,
 ) -> KeyResult:
-    """The environment variable ``env_name`` first, then ``key_file``. ``reason`` names what
-    to set when neither gives a key (names and paths only), and is ``""`` when ``env_name``
-    and ``key_file`` are both unset (a keyless endpoint) unless ``default_env`` is given.
+    """The explicit ``env_name`` first, then ``key_file``. With no ``env_name``,
+    ``default_env`` supplies the key when no file is configured or the file cannot supply one;
+    a valid configured file outranks this implicit default. ``reason`` names what to set when
+    neither gives a key (names and paths only), and is ``""`` when ``env_name`` and ``key_file``
+    are both unset (a keyless endpoint) unless ``default_env`` is given.
 
     ``environ`` asks the same question of ANOTHER environment (a lane's, before it starts):
     the variable is read from it and ``~`` is its ``HOME``, by the same rules."""
-    name = env_name
+    name = env_name or default_env
     home = None if environ is None else environ.get("HOME")
-    val = os.environ.get(name, "") if environ is None else environ.get(name, "")
-    if name and val:
-        if not val.isprintable() or any(c.isspace() for c in val):
-            return KeyResult(reason=f"${name} holds a control or whitespace character; not a key")
-        return KeyResult(value=val, source="env")
-    if key_file:
-        got = read_key_file(key_file, home)
-        if got:
-            return got
-        return KeyResult(
-            reason=f"no API key: ${name} is not set and {got.reason}" if name else got.reason
-        )
-    if default_env:
-        return KeyResult(reason=f"no API key: set ${env_name or default_env} in the environment")
-    return KeyResult()
+    from_env = _read_env(name, environ)
+    if not key_file:
+        if from_env or from_env.reason:
+            return from_env
+        if default_env:
+            return KeyResult(reason=f"no API key: set ${name} in the environment")
+        return KeyResult()
+    if env_name and (from_env or from_env.reason):
+        return from_env
+    got = read_key_file(key_file, home)
+    if got:
+        return got
+    if from_env or from_env.reason:
+        return from_env
+    return KeyResult(
+        reason=f"no API key: ${name} is not set and {got.reason}" if name else got.reason
+    )
 
 
 def scrub(text: str, key: str) -> str:
@@ -166,10 +185,15 @@ def scrub(text: str, key: str) -> str:
     return text
 
 
-def status(env_name: str, key_file: str = "") -> str:
+def kind_default_env(kind: str) -> str:
+    """The variable a reviewer client uses when its configuration names none."""
+    return getattr(CLIENTS.get(kind), "key_env", "")
+
+
+def status(env_name: str, key_file: str = "", default_env: str = "") -> str:
     """One line for a listing: names and paths only, never a value. Decided by `resolve_key`,
     so a listing and a review cannot disagree."""
-    got = resolve_key(env_name, key_file)
+    got = resolve_key(env_name, key_file, default_env)
     if got:
         return "env var" if got.source == "env" else f"file {key_file}"
     if got.reason:
@@ -217,7 +241,11 @@ def key_hints(reviewers: list[object]) -> list[str]:
     for r in reviewers:
         if not getattr(r, "enabled", True) or getattr(r, "kind", "") == "command":
             continue
-        st = status(getattr(r, "api_key_env", ""), getattr(r, "api_key_file", ""))
+        st = status(
+            getattr(r, "api_key_env", ""),
+            getattr(r, "api_key_file", ""),
+            kind_default_env(getattr(r, "kind", "")),
+        )
         if st.startswith(("missing", "UNAVAILABLE")):
             out.append(f"reviewer {r.name}: {st}")  # type: ignore[attr-defined]
     return out

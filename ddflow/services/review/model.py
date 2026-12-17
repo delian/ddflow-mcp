@@ -170,7 +170,7 @@ class Reviewer:
     def api_key(self) -> str:
         # The key is read from the environment, never stored in the config file. A key
         # in a committed TOML is a leaked key, and this config is meant to be committed.
-        return review_keys.resolve_key(self.api_key_env, self.api_key_file).value
+        return self.key_result(review_keys.kind_default_env(self.kind)).value
 
     def key_result(self, default_env: str = "") -> review_keys.KeyResult:
         """The key, or why there is none (a reason naming the variable and file, never a value)."""
