@@ -245,15 +245,27 @@ def force(
     saved = SV.Saved()
 
     def mover() -> str:
+        # under the tree's reservation, right before the move: what was authorised is what
+        # is moved, and a blocker that appeared meanwhile (a process, a nested tree) stops it
+        now = measure(repo, cfg, state, target, callers=callers)
+        if now.blockers:
+            return "nothing was removed: " + "; ".join(now.blockers)
+        if now.digest() != loss.digest():
+            return f"nothing was removed: {loss.path} changed after it was measured; run again" + (
+                " (a changed tree needs a new approval)" if pending else ""
+            )
         try:
+            admin = LS.registration(root, target.tree)
+            if now.registered and not admin:
+                raise LS.AdminUnknown(f"git lists {loss.path} but no entry of it names the tree")
             got = SV.move(
                 root,
                 target.tree,
                 home=SV.home(root, cfg.worktree.salvage_dir),
-                admin=LS.registration(root, target.tree),
+                admin=admin,
                 facts={**loss.row(), "from": loss.path, "base": loss.base},
             )
-        except SV.SalvageError as exc:
+        except (SV.SalvageError, LS.AdminUnknown) as exc:
             return f"nothing was removed: {exc}"
         saved.dir, saved.ref, saved.parts = got.dir, got.ref, got.parts
         return ""

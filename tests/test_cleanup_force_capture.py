@@ -174,3 +174,44 @@ def test_an_agent_does_not_force_a_tree_no_process_table_could_clear(proj, monke
     assert _row(_dry(proj, tree))["verdict"] == "approval"
     out = _forced(proj)
     assert out.exit == REFUSED and tree.exists(), out.reason
+
+
+def test_a_registered_tree_whose_git_entry_cannot_be_read_is_not_moved_without_it(proj):
+    """roborev job 7644: "no entry found" and "entry not readable" are different answers."""
+    tree = _claimed(proj)
+    (tree / "a.py").write_text("edited\n")
+    _finish(proj)
+    common = Path(_g(proj, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    pointer = common / "worktrees" / tree.name / "gitdir"
+    kept = pointer.read_text()
+    pointer.unlink()
+    out = _forced(proj)
+    assert out.exit == 1 and tree.exists(), out.reason
+    assert (common / "worktrees" / tree.name / "HEAD").exists(), "git's directory stays too"
+    assert not (proj / ".ddflow" / "local" / "salvage").exists() or not any(
+        p.is_dir() for p in (proj / ".ddflow" / "local" / "salvage").iterdir()
+    )
+    pointer.write_text(kept)
+    assert _forced(proj).exit == 0 and not tree.exists()
+
+
+def test_a_tree_that_changed_after_the_approval_was_checked_is_not_moved(proj, monkeypatch):
+    tree = _claimed(proj)
+    _commit(tree)
+    _finish(proj, how="open")
+    ask = _ask_id(_forced(proj, approval="request").reason)
+    _approve(proj, ask)
+    real = CF.authorise
+
+    def authorise_then_commit(*a, **kw):
+        got = real(*a, **kw)
+        _commit(tree, "late.py")  # after the approval was checked, before the move
+        return got
+
+    monkeypatch.setattr(CF, "authorise", authorise_then_commit)
+    out = _forced(proj, approval=ask)
+    assert out.exit == 1 and tree.exists(), out.reason
+    assert "changed after it was measured" in out.reason
+    from ddflow.core.handlers.asks import asks_of
+
+    assert asks_of(_state(proj))[ask]["used"] == 0

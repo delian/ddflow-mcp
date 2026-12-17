@@ -158,9 +158,12 @@ def _cleanup_all(
         data["trees"] = [plain(t) for t in plan.trees]
         data["stale_branches"] = [plain(t) for t in plan.stale_branches]
         # outside every lock: deleting a moved tree takes as long as deleting any tree
-        data["performed"] += SV.prune(root, salvage, cfg.worktree.salvage_keep_days)
+        pruned, not_pruned = SV.prune(root, salvage, cfg.worktree.salvage_keep_days)
+        data["performed"] += pruned
         left = SV.entries(salvage, cfg.worktree.salvage_keep_days)
         data["salvage"], data["_render"]["salvage"] = [e.row() for e in left], left
+        if not_pruned:
+            return O.failed("cleanup", "; ".join(not_pruned), **data)
     if force:
         data["forced"] = True
         data["performed"], failures = _force_sweep(

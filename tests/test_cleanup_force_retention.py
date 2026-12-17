@@ -107,3 +107,57 @@ def test_a_folder_with_no_readable_manifest_is_listed_and_never_removed_by_rule(
     assert row["due"] is False and row["age_days"] is None
     api.cleanup(proj, apply=True, agent="bot")
     assert folder.exists()
+
+
+def test_a_due_folder_that_could_not_be_removed_fails_the_call(proj, monkeypatch):
+    from ddflow.services.cleanup import salvage as SV
+
+    folder = _salvaged(proj)
+    _age(folder, 31)
+
+    def read_only(path, **kw):
+        raise OSError(30, "Read-only file system")
+
+    monkeypatch.setattr(SV.fsio, "rmtree", read_only)
+    out = api.cleanup(proj, apply=True, agent="bot")
+    assert out.exit == 1 and folder.exists(), out
+    assert folder.name in out.reason and "could not be removed" in out.reason
+
+
+def test_a_ref_that_could_not_be_dropped_is_not_reported_as_a_clean_removal(proj, monkeypatch):
+    from ddflow.services.cleanup import salvage as SV
+
+    folder = _salvaged(proj)
+    _age(folder, 31)
+    real = SV.W.git
+
+    def git(cwd, *args, **kw):
+        if args[:2] == ("update-ref", "-d"):
+            return real(cwd, "update-ref", "--no-such-flag")
+        return real(cwd, *args, **kw)
+
+    monkeypatch.setattr(SV.W, "git", git)
+    out = api.cleanup(proj, apply=True, agent="bot")
+    assert out.exit == 1 and not folder.exists(), out
+    assert "its ref" in out.reason
+
+
+def test_the_cli_exits_1_when_a_due_folder_stays(proj):
+    import os
+
+    import pytest
+
+    folder = _salvaged(proj)
+    _age(folder, 31)
+    stuck = folder / "tree" / "stuck"
+    stuck.mkdir()
+    (stuck / "f.txt").write_text("f\n")
+    stuck.chmod(0o555)
+    try:
+        if os.access(stuck, os.W_OK):
+            pytest.skip("this user writes a mode-0555 directory")
+        code, _out, err = run_cli(proj, "cleanup", "--apply", agent="bot")
+        assert code == 1 and folder.name in err, err
+        assert (stuck / "f.txt").exists()
+    finally:
+        stuck.chmod(0o755)

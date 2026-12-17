@@ -253,17 +253,30 @@ def entries(home: Path, keep_days: int, *, now: float | None = None) -> list[Ent
     return out
 
 
-def prune(root: Path, home: Path, keep_days: int, *, now: float | None = None) -> list[str]:
-    """Remove every salvage folder the rule calls due, and its ref. One line per folder."""
-    done = []
+def prune(
+    root: Path, home: Path, keep_days: int, *, now: float | None = None
+) -> tuple[list[str], list[str]]:
+    """Remove every salvage folder the rule calls due, and its ref. (lines, failures): one
+    line per folder; a folder or a ref that could not be removed is in both."""
+    done: list[str] = []
+    failed: list[str] = []
     for e in entries(home, keep_days, now=now):
         if not e.due:
             continue
         try:
             fsio.rmtree(e.path, ignore_errors=False)
         except OSError as exc:
-            done.append(f"kept salvage {e.name}: it could not be removed: {exc}")
+            failed.append(f"kept salvage {e.name}: it could not be removed: {exc}")
+            done.append(failed[-1])
             continue
-        W.git(root, "update-ref", "-d", REF_PREFIX + e.name)
+        ref = REF_PREFIX + e.name
+        dropped = W.git(root, "update-ref", "-d", ref)
+        if not dropped.ok:
+            failed.append(
+                f"removed salvage {e.name}, but its ref {ref} stays: "
+                f"{(dropped.err or dropped.out).strip()}"
+            )
+            done.append(failed[-1])
+            continue
         done.append(f"removed salvage {e.name} ({e.age_days} day(s) old, kept {keep_days})")
-    return done
+    return done, failed

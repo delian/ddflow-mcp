@@ -221,19 +221,33 @@ def _inside(path: Path, where: str) -> bool:
 _GITLINK = "160000 "
 
 
+class AdminUnknown(RuntimeError):
+    """Whether git keeps a directory for the tree could not be established: never "none"."""
+
+
 def registration(root: Path, tree: Path) -> str:
     """Git's admin directory for ``tree`` ("" when it keeps none): the entry whose `gitdir`
-    names this tree's `.git`, read without asking the tree."""
+    names this tree's `.git`, read without asking the tree. Raises `AdminUnknown` when that
+    cannot be told (git's directory not found, or an entry that cannot be read): the answer
+    "none" is only given when every entry was read and none is this tree's."""
     common = W.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    if not common.ok:
-        return ""
+    if not common.ok or not common.out.strip():
+        raise AdminUnknown(
+            f"git could not locate its directory: {(common.err or common.out).strip()}"
+        )
     want = (tree / ".git").resolve()
     admin_root = Path(common.out.strip()) / "worktrees"
-    for admin in sorted(admin_root.glob("*")) if admin_root.is_dir() else ():
+    try:
+        admins = sorted(admin_root.iterdir()) if admin_root.is_dir() else []
+    except OSError as exc:
+        raise AdminUnknown(f"{admin_root} could not be listed: {exc}") from exc
+    for admin in admins:
         try:
             recorded = (admin / "gitdir").read_text(encoding="utf-8").strip()
-        except OSError:
-            continue
+        except OSError as exc:
+            # one unreadable entry may be this tree's: its index, lock and submodule
+            # repositories must not be left behind on a guess
+            raise AdminUnknown(f"git's entry {admin} could not be read: {exc}") from exc
         if (admin / recorded).resolve() == want:
             return str(admin)
     return ""
