@@ -533,7 +533,7 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=de4cbe85e783 -->
+<!-- ddflow:begin README/commands sha=547d7d43ab80 -->
 <details><summary>All 126 commands</summary>
 
 | Command | What it does |
@@ -564,7 +564,7 @@ needs a line written by hand here.
 | `ddflow unblock` | release a blocked item back into the queue (exit 2 = not blocked) |
 | `ddflow merge` | merge an item's branch from the primary checkout |
 | `ddflow pause` | step away from an item you hold: commit the work, leave a note, give it back |
-| `ddflow stop` | leave: finish what the gates allow, pause the rest, leave no item RUNNING |
+| `ddflow stop` | leave: pause everything you hold, its work saved; lands nothing |
 | `ddflow pr` | pull/merge requests: what reviewers did ([flow].integration = pr) |
 | `ddflow version` | version tags: the next version, and cutting it |
 | `ddflow promote` | environment branches: move work one step downstream ([flow].environments) |

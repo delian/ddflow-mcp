@@ -4326,13 +4326,12 @@
 # ---
 # name: test_help[ddflow stop]
   '''
-  usage: ddflow stop [-h] [--note NOTE] [--model MODEL] [--auto]
+  usage: ddflow stop [-h] [--note NOTE] [--auto]
   
   options:
-    -h, --help     show this help message and exit
-    --note NOTE    where you stopped: the note on every item this pauses
-    --model MODEL
-    --auto         unattended, from a harness hook: pause what you hold, land nothing
+    -h, --help   show this help message and exit
+    --note NOTE  where you stopped: the note on every item this pauses
+    --auto       unattended, from a harness hook: the same pause, with a fixed note
   
   '''
 # ---
@@ -5048,7 +5047,7 @@
       merge               merge an item's branch from the primary checkout
       pause               step away from an item you hold: commit the work, leave a note, give it
                           back
-      stop                leave: finish what the gates allow, pause the rest, leave no item RUNNING
+      stop                leave: pause everything you hold, its work saved; lands nothing
       pr                  pull/merge requests: what reviewers did ([flow].integration = pr)
       version             version tags: the next version, and cutting it
       promote             environment branches: move work one step downstream ([flow].environments)
