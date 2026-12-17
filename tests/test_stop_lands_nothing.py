@@ -131,6 +131,7 @@ def test_the_driver_says_stop_lands_nothing_and_what_does(path):
     at = text.index("lands nothing")
     near = text[max(0, at - 400) : at + 400]
     assert "merge" in near and "ddflow resolve" in near  # what lands; the contested exception
+    assert "a phase:" in near and "alone" in near  # a phase has no branch to merge
 
 
 def test_an_automatic_stop_names_what_the_item_owes_too(repo):
@@ -162,6 +163,9 @@ def test_a_phase_is_not_told_to_merge(repo):
     assert body["paused"] == ["P1"] and "merge" not in body["actions"][0]["why"]
 
 
-def test_the_help_of_stop_says_it_lands_nothing():
+def test_the_command_list_says_stop_lands_nothing():
+    """`ddflow stop --help` prints options only; the command list carries the sentence."""
     code, out, err = run_cli(ROOT, "--help")
-    assert code == 0 and "lands nothing" in " ".join((out + err).split())
+    assert code == 0, err
+    row = " ".join(out[out.index("\n    stop ") :].split())[:200]
+    assert "lands nothing" in row, row
