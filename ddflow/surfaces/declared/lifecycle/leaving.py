@@ -62,7 +62,7 @@ COMMANDS: tuple[Command, ...] = (
     ),
     Command(
         path=("stop",),
-        summary="leave: pause what you hold, land only finished work nobody waits on",
+        summary="leave: pause what you hold, its work saved; lands nothing by default",
         tool="ddflow_stop",
         tier="standard",
         help_group="Doing the work",
@@ -70,8 +70,8 @@ COMMANDS: tuple[Command, ...] = (
         action="stop",
         description="Run before ending for ANY reason: tokens running out, compaction, end of "
         "turn, a person's stop. Every item you hold is paused, its work committed or, if the "
-        "commit was refused, left in the tree and said so. Only one whose every gate passed "
-        "on its tree, no pending ask and no `note`, is merged and completed. Nothing is "
+        "commit was refused, left in the tree and said so. Nothing lands: `ddflow_merge` does "
+        "that ([lease].stop_lands = clean also lands fully clean work). Nothing is "
         "forced or pushed. A contested item stays, "
         "named under `left` (exit 3: `ddflow resolve` it). Exit 2: you hold nothing.",
         call=lambda repo, a, agent, called_from=None, shell_cwd=None, on_progress=None: (
@@ -95,9 +95,9 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "note",
-                help="Where you stopped, for each item paused; stop then lands nothing.",
-                cli_help="where you stopped: the note on every item this pauses; with a note "
-                "stop lands nothing",
+                help="Where you stopped: the note on every item this pauses.",
+                cli_help="where you stopped: the note on every item this pauses (with a note "
+                "stop lands nothing, whatever [lease].stop_lands says)",
             ),
             Param("model", help="The AUTHOR's model, for reviewer independence.", cli_help=""),
             Param(

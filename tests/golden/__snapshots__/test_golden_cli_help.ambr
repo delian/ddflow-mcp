@@ -4304,7 +4304,8 @@
   
   options:
     -h, --help     show this help message and exit
-    --note NOTE    where you stopped: the note on every item this pauses
+    --note NOTE    where you stopped: the note on every item this pauses (with a note stop lands
+                   nothing, whatever [lease].stop_lands says)
     --model MODEL
     --auto         unattended, from a harness hook: pause what you hold, land nothing
   
@@ -5022,7 +5023,7 @@
       merge               merge an item's branch from the primary checkout
       pause               step away from an item you hold: commit the work, leave a note, give it
                           back
-      stop                leave: finish what the gates allow, pause the rest, leave no item RUNNING
+      stop                leave: pause what you hold, its work saved; lands nothing by default
       pr                  pull/merge requests: what reviewers did ([flow].integration = pr)
       version             version tags: the next version, and cutting it
       promote             environment branches: move work one step downstream ([flow].environments)

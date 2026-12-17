@@ -3,7 +3,8 @@
 Nothing used to run when an agent stopped -- tokens out, a compaction, a person's stop -- so
 its items stayed RUNNING under a lease that lapsed, and the next agent met a crash that was
 never one (R63d0066ef7). `pause` is the one way to step away from an item and `stop` is
-that for everything an agent holds, finishing what the gates already allow.
+that for everything an agent holds. Stop means pause: it lands nothing unless the project
+set `[lease].stop_lands = clean` (B1af15cdf54).
 
 Three rules the code below keeps:
 
@@ -12,13 +13,13 @@ Three rules the code below keeps:
   the tree is mid-conflict or off its branch) the files stay in the tree, which is kept,
   and the caller is told: a pause that keeps the work beats a RUNNING item whose lease
   lapses. Conflict markers are never committed, because `git add` would call them resolved.
-* **`stop` finishes only what is finished.** It lands an item whose every other gate has
-  passed, and completes it only on a verdict with no blocker at all: a plain `complete`
+* **`stop` lands nothing by default, and under `clean` only what is finished.** Then it
+  lands an item whose every other gate has passed, and completes it only on a verdict with
+  no blocker at all: a plain `complete`
   over `unavailable` or `partial` gates can be answered by a standing approval rule, and
   nobody may be watching when an agent leaves. Finished also means nobody is waiting
   (B1af15cdf54, `_held_back`): no warning in that verdict (a gate passed on another tree),
-  no approval or question about the item pending, no `--note` on the stop, and
-  `[lease].stop_lands` not `never`. The verdict is `complete`'s and the landing is
+  no approval or question about the item pending and no `--note` on the stop. The verdict is `complete`'s and the landing is
   `merge`'s own door: `stop` adds no second check of either, it only declines to knock.
 * **Nothing is pushed.** Everything here is local; a pull request flow parks the item as
   `merge` always does.
@@ -386,7 +387,10 @@ def _held_back(cfg, st, it, warnings: list[str], note: str) -> str:
     called `stop` to leave and the item was merged and completed). Stop means pause: it lands
     only what `complete --check` has nothing at all to say about and no person is asked about."""
     if cfg.lease.stop_lands == "never":
-        return "[lease].stop_lands = never: stop lands nothing"
+        return (
+            f"stop pauses and lands nothing ([lease].stop_lands = never): to land it, "
+            f"`ddflow claim {it.id}`, then `ddflow merge {it.id}` and `ddflow complete {it.id}`"
+        )
     if note:
         return "`stop --note` is a pause: it lands nothing (`ddflow merge` lands)"
     if asks := HO.pending_approvals(st, it.id, _now()):
@@ -536,8 +540,8 @@ def stop(
     on_progress: Callable[[str], None] | None = None,
     guard: Callable[[Any], str] | None = None,
 ) -> O.Outcome:
-    """Leave: everything held is paused, or finished when nobody waits on it (`_held_back`).
-    Pushes nothing.
+    """Leave: everything held is paused; under `[lease].stop_lands = clean`, work nobody
+    waits on is finished instead (`_held_back`). Pushes nothing.
     ``guard`` (automatic stops) is asked of a fresh fold before each pause; what it answers
     keeps that item held (`kept`)."""
     log, cfg, st = _load_fresh(repo, agent)

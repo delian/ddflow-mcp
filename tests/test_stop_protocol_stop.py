@@ -32,8 +32,12 @@ from ddflow.infra.log import EventLog
 from ddflow.surfaces.mcp import Server
 
 
-def _ready_to_land(repo, item="T1", agent=AGENT, name="a.py") -> Path:
+def _ready_to_land(repo, item="T1", agent=AGENT, name="a.py", lands="clean") -> Path:
+    """``item`` with every gate but the merge passed. Stop lands nothing by default
+    (B1af15cdf54), so the tests of its landing set `[lease].stop_lands = clean`."""
     tree = _claimed(repo, item, agent, globs=name)
+    if lands:
+        assert run_cli(repo, "config", "--set", "lease.stop_lands", lands)[0] == 0
     _with_commit(tree, name)
     pass_pipeline(repo, item, omit=("merge",))
     return tree

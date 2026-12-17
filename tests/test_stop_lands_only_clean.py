@@ -1,6 +1,7 @@
-"""B1af15cdf54: `ddflow stop` lands only work nobody is waiting on. An item with a pending
-approval or question, a stale reviewer gate, any warning `complete --check` prints, or a
-note from the agent that is leaving is paused, and the row says what is owed."""
+"""B1af15cdf54: `ddflow stop` pauses and lands nothing. Under `[lease].stop_lands = clean`
+it lands only work nobody is waiting on: an item with a pending approval or question, a
+stale reviewer gate, any warning `complete --check` prints, or a note from the agent that
+is leaving is still paused, and the row says what is owed."""
 
 from __future__ import annotations
 
@@ -97,13 +98,30 @@ def test_stop_with_a_note_pauses_and_lands_nothing(repo):
     assert NOTE in _item(repo).paused["note"]
 
 
-def test_the_knob_turns_landing_on_stop_off(repo):
-    tree = _ready_to_land(repo)
-    assert run_cli(repo, "config", "--set", "lease.stop_lands", "never")[0] == 0
+def test_stop_lands_nothing_by_default_and_says_how_to_land(repo):
+    tree = _ready_to_land(repo, lands="")  # every gate passed, nobody asked, no note
     code, body, err = _stop(repo)
     assert code == 0, (body, err)
-    assert body["paused"] == ["T1"] and "stop_lands = never" in body["actions"][0]["why"]
+    assert body["paused"] == ["T1"] and body["completed"] == []
+    why = body["actions"][0]["why"]
+    assert "stop_lands = never" in why and "ddflow merge T1" in why
     _not_landed(repo, tree)
+
+
+def test_the_default_holds_over_mcp_too(repo):
+    tree = _ready_to_land(repo, lands="")
+    body = _tool(repo, "ddflow_stop", model="claude-opus-5")
+    assert body["paused"] == ["T1"] and body["completed"] == []
+    _not_landed(repo, tree)
+
+
+def test_the_knob_is_never_unless_set_and_takes_the_environment(repo, monkeypatch):
+    from ddflow.config import Config
+
+    assert Config().lease.stop_lands == "never"
+    _ready_to_land(repo, lands="")
+    monkeypatch.setenv("DDFLOW_LEASE_STOP_LANDS", "clean")
+    assert Config.load(repo).lease.stop_lands == "clean"
 
 
 def test_the_knob_refuses_a_value_it_does_not_know(repo):

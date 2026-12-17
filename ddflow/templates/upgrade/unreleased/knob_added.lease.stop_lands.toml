@@ -1,0 +1,10 @@
+# One unreleased change; cutting a version folds it into that release.
+# Operator decision Qaf8ca303aa (2026-12-17): the default is never.
+
+[[change]]
+kind = "knob_added"
+key = "lease.stop_lands"
+new = '"never"'
+why = "`ddflow stop` merged and completed an item its lane had parked on pending approvals, with two reviewer gates passed on older trees (B1af15cdf54). never: stop only pauses what the agent holds; clean: stop also lands an item with every gate passed on the tree that lands, nobody asked about it and no --note, and says so before it lands."
+effect = "`ddflow stop` no longer merges or completes anything: it pauses every item the agent holds and each row names what the item owes. An agent or script that ended with a plain `ddflow stop` and relied on it to land finished work now calls `ddflow merge <id>` and `ddflow complete <id>` first, or the project runs `ddflow config --set lease.stop_lands clean`. `ddflow stop --auto` is unchanged."
+impact = "breaking"
