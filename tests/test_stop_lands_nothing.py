@@ -154,6 +154,21 @@ def test_the_commands_in_the_pause_reason_quote_a_legacy_item_id(repo):
     assert f"claim {unsafe}" not in why
 
 
+def test_the_plain_output_says_when_the_work_was_not_committed(repo):
+    """Work a pause could not save stays in the tree, and the text a person reads says so."""
+    tree = _ready_to_land(repo)
+    (tree / ".git").write_text("gitdir: /nowhere\n")
+    code, out, err = _as(repo, AGENT, "stop")
+    assert code == 0, (out, err)
+    assert "paused T1" in out and "NOT committed: " in out and "could not read" in out
+
+
+def test_a_saved_pause_prints_no_warning(repo):
+    _ready_to_land(repo)
+    code, out, err = _as(repo, AGENT, "stop")
+    assert code == 0 and "NOT committed" not in out, (out, err)
+
+
 def test_a_phase_is_not_told_to_merge(repo):
     assert run_cli(repo, "init")[0] == 0
     assert run_cli(repo, "phase", "add", "P1", "--title", "p")[0] == 0

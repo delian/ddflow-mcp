@@ -115,6 +115,7 @@ def stop_text(out, a) -> str:
     return "\n".join(
         f"{r['did']} {r['item']}"
         + (f": {r['why']}" if r["why"] else "")
+        + (f"\n  NOT committed: {r['not_committed']}" if r.get("not_committed") else "")
         + (f"\n  owed: {', '.join(r['owed'])}" if r.get("owed") else "")
         for r in d["actions"]
     )
