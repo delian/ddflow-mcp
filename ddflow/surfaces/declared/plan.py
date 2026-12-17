@@ -56,6 +56,11 @@ def _confirm_text(out, a) -> str:
     return out.reason
 
 
+def _request_text(out, a) -> str:
+    """The pack is its own text (bounded by `[intake].max_chars`); a refusal is its reason."""
+    return out.data.get("text") or out.reason
+
+
 #: Finding kinds, in a report's reading order. The counts are the reason the lint exists,
 #: so every kind gets its HEADLINE line even when the details are capped below.
 _LINT_KINDS = (
@@ -111,6 +116,62 @@ _SOURCE = Param(
 )
 
 COMMANDS: tuple[Command, ...] = (
+    Command(
+        path=("plan", "request"),
+        summary="for a request that has no item yet: what exists, what is planned, what governs and where new work would sit, in one read",
+        tool="",
+        reason=(
+            "CLI-only for now: the MCP surface of the request pack is a separate item "
+            "(PRQ-mcp), an action of a listed family, so that this read adds no tool, no "
+            "parameter and no session-start bytes."
+        ),
+        call=lambda repo, a, agent: _api().plan_request_pack(
+            repo,
+            a["text"],
+            depth=a.get("depth") or "",
+            phase=a.get("phase") or "",
+            tag=a.get("tag") or "",
+            sections=",".join(a.get("section") or []),
+            max_chars=a.get("max_chars"),
+            rows=a.get("rows"),
+            floor=a.get("floor"),
+            agent=agent,
+        ),
+        payload=("request", "depth", "floor", "sections", "unavailable", "left_out", "text"),
+        render=_request_text,
+        cli=_SHOWN,
+        params=(
+            Param("text", help="The request, in the operator's words.", positional=True),
+            Param(
+                "depth",
+                choices=("quick", "standard"),
+                help="quick: overlap, guidance and placement; standard: every section (default: [intake].depth).",
+            ),
+            Param("phase", help="Only overlap under this phase id."),
+            Param("tag", help="Only overlap carrying this tag, e.g. wave:3."),
+            Param(
+                "section",
+                repeat=True,
+                help="Only this section (repeatable, or comma-separated); default: [intake].sections.",
+            ),
+            Param(
+                "max_chars",
+                type="integer",
+                flag="--max-chars",
+                help="Character budget of the pack (default: [intake].max_chars).",
+            ),
+            Param(
+                "rows",
+                type="integer",
+                help="Most rows a section shows (default: [intake].section_rows).",
+            ),
+            Param(
+                "floor",
+                type="number",
+                help="Text score at or above which a record overlaps (default: [intake].relevance_floor).",
+            ),
+        ),
+    ),
     Command(
         path=("plan", "check"),
         summary="check a proposed plan before filing it (globs, cycles, collisions)",
