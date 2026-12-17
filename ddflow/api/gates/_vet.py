@@ -360,7 +360,7 @@ def _unconfigured_route(
     where = wt if wt is not None and wt.exists() else repo
     job = ev.get("roborev") or {}
     agent, model = ROUTES.overrides(str(ev.get("command") or ""))
-    why = ROUTES.problem(where, agent, model, agent_asked=True, model_asked=True)
+    why = ROUTES.problem(where, agent, model, model_asked=True)
     if not why and job.get("verified"):
         why = ROUTES.problem(
             where,

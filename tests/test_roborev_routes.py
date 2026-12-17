@@ -29,7 +29,7 @@ HOSTED = "opencode/deepseek-flash-free"
 def store(tmp_path, monkeypatch):
     """roborev's own (global) store, empty unless a test writes its config."""
     path = tmp_path / "store"
-    path.mkdir()
+    path.mkdir()  # after fake_roborev's: a test asking for both gets this empty one
     monkeypatch.setenv("ROBOREV_DATA_DIR", str(path))
     return path
 
@@ -159,3 +159,14 @@ def test_an_agent_override_no_configuration_names_is_refused(repo, fake_roborev,
     command = "roborev review abc1234 --agent opencode"
     code, out, err = _record(repo, "", "passed", "--command", command, "--exit-code", "0")
     assert code == 3, out + err
+
+
+@pytest.mark.parametrize("config", ["", f"model = '{CONFIGURED}'\n"])
+def test_a_job_whose_agent_nothing_names_is_refused(repo, fake_roborev, store, config):
+    """roborev's job record does not say whether the agent was asked for: unnamed is unnamed."""
+    head = _item(repo)
+    (repo / ".roborev.toml").write_text(config)
+    fake_roborev([_job(7, head, "opencode", CONFIGURED if config else "")])
+    code, out, err = _record(repo, head)
+    assert code == 3, out + err
+    assert _outcome(repo) == ""

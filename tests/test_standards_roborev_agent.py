@@ -66,6 +66,12 @@ def fake_roborev(tmp_path, monkeypatch):
     def write(rows: list[dict]) -> None:
         jobs.write_text(json.dumps(rows))
 
+    store = tmp_path / "rrstore"
+    store.mkdir()
+    (store / "config.toml").write_text(
+        "default_agent = 'kilo'\ndefault_backup_agent = 'claude-code'\n"
+    )
+    monkeypatch.setenv("ROBOREV_DATA_DIR", str(store))
     write([])
     return write
 

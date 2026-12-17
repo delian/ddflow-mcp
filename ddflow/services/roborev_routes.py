@@ -9,8 +9,8 @@ primary has none, never an edit of it beside one) or the ``config.toml`` of robo
 route by naming it in either file.
 
 ``problem`` answers "" or why it is not configured. A configuration that cannot be read is a
-problem (could not tell is never a pass). With no configuration naming anything, only a
-command-line override is refused: what roborev picks by itself is the machine's own setting.
+problem (could not tell is never a pass). With no configuration naming an agent there is no
+configured route, so nothing is cleared: name one (`agent` in ``.roborev.toml``).
 """
 
 from __future__ import annotations
@@ -123,24 +123,21 @@ def overrides(command: str) -> tuple[str, str]:
     return found["--agent"], found["--model"]
 
 
-def problem(
-    where: Path, agent: str, model: str, *, agent_asked: bool = False, model_asked: bool = False
-) -> str:
+def problem(where: Path, agent: str, model: str, *, model_asked: bool = False) -> str:
     """Why a review by ``agent``/``model`` is not through a configured route, "" when it is.
-    ``*_asked``: the value was passed on the command line, not taken from a configuration, so
-    a configuration that names none of its kind does not cover it."""
+
+    The agent must be named by a configuration: a job record does not say whether it was asked
+    for. The model must be named when a configuration names any model, or when it was passed on
+    the command line (``model_asked``); otherwise it is the named agent's own default."""
     if not (agent or model):
         return ""
     routes = configured(where)
     if routes.unread:
         return f"the roborev configuration {routes.unread}, so the route is unchecked"
-    bad = (
-        (agent and routes.agents and _agent(agent) not in routes.agents)
-        or (model and routes.models and model.lower() not in routes.models)
-        or (agent and agent_asked and not routes.agents)
-        or (model and model_asked and not routes.models)
-    )
-    if not bad:
+    judged = bool(model) and (model_asked or bool(routes.models))
+    if not (agent and _agent(agent) not in routes.agents) and not (
+        judged and model.lower() not in routes.models
+    ):
         return ""
     ran = "/".join(x for x in (agent, model) if x)
     return f"roborev ran through {ran}, a route no configuration names ({routes.shown()})"
