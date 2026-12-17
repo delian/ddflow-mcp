@@ -449,7 +449,8 @@ def _selected(
     if not tests:
         return Scope("full", f"{kind}, but no test reaches its change", changed_lines=lines)
     # a regression test the budget cut runs here all the same: it is not left out
-    cut = [t for t in sel.cut if t.path not in regression]
+    runs = {r.split("::")[0] for r in regression}  # the file of a pytest node id
+    cut = [t for t in sel.cut if t.path not in runs]
     cmd = run_command(command, [t.path for t in tests], tree)
     if not cmd:
         return Scope(

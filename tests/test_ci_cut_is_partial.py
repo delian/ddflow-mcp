@@ -57,9 +57,11 @@ def test_a_ci_run_that_cut_reached_tests_is_a_deferred_partial_never_passed(proj
     assert "2 test file(s) reached, 1 run, 1 cut" in reason and "unit_tests_max_files" in reason
 
 
-@pytest.mark.parametrize("knob", ["always_tests", "tree_guards"])
+@pytest.mark.parametrize("knob", ["always_tests", "tree_guards", "both"])
 def test_a_test_over_the_budget_that_another_stage_runs_anyway_is_not_cut(project, stubs, knob):  # noqa: F811
-    guards = f'[ci]\n{knob} = ["tests/test_mod.py", "tests/test_other.py"]\n'
+    files = '["tests/test_mod.py", "tests/test_other.py"]'
+    knobs = ["always_tests", "tree_guards"] if knob == "both" else [knob]
+    guards = "[ci]\n" + "".join(f"{k} = {files}\n" for k in knobs)
     for off in ("", "full_suite_interval_s = 0\n"):  # with and without a scheduled run
         _config(project, "[gates]\nunit_tests_max_files = 1\n\n" + guards + off)
         if not off:
@@ -70,7 +72,7 @@ def test_a_test_over_the_budget_that_another_stage_runs_anyway_is_not_cut(projec
         assert (scope["reached"], scope["selected"], scope["cut"]) == (2, 1, 0)
         # which stage took the one over the budget: unit_tests reads both lists as run
         took = scope["always_tests"] if knob == "always_tests" else scope["guarded_tests"]
-        assert took == ["tests/test_other.py"], scope
+        assert took == ["tests/test_other.py"], scope  # in both: the stage that keeps it
         assert DO.settle_deferred("passed", scope) == ("passed", "")
     ran = " ".join(_calls(stubs, "pytest"))
     assert "tests/test_mod.py" in ran and "tests/test_other.py" in ran  # both stages ran
@@ -226,10 +228,11 @@ def test_a_regression_test_that_is_itself_over_the_budget_is_counted_and_run_onc
     assert "(1 more cut at the 1-file budget); the 1 past the budget run too" in ran.why
 
 
-def test_a_cut_that_holds_only_the_regression_test_is_no_cut(monkeypatch):
-    sc = _selection(monkeypatch, ["tests/far.py"], ["tests/far.py"])
-    assert [t.path for t in sc.tests] == ["tests/a.py", "tests/far.py"] and not sc.cut
-    assert "cut" not in sc.why and sc.command == "pytest tests/a.py tests/far.py"
+@pytest.mark.parametrize("regression", ["tests/far.py", "tests/far.py::test_f"])
+def test_a_cut_that_holds_only_the_regression_test_is_no_cut(monkeypatch, regression):
+    sc = _selection(monkeypatch, ["tests/far.py"], [regression])
+    assert [t.path for t in sc.tests] == ["tests/a.py", regression] and not sc.cut
+    assert "cut" not in sc.why and sc.command == f"pytest tests/a.py {regression}"
 
 
 @pytest.mark.parametrize("budget", [0, 5])
