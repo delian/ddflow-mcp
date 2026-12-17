@@ -3,7 +3,7 @@ only the tests the change reaches (`testselect`), and why."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..core.bookkeeping import STATE_EXCLUDE, is_state
@@ -109,21 +109,44 @@ def unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
     """The unit_tests scope of ``it``; a whole suite that its deferred partial ci left to the
     scheduled run is not run here either: the gate is partial, awaiting that run."""
     scope = _unit_tests_scope(cfg, st, it, command, tree)
+    # reached tests past the budget (a scope double that predates the check holds none)
+    over = scope.scope == "selected" and bool(getattr(scope, "cut", None))
     if (
-        scope.scope == "full"
+        (scope.scope == "full" or over)
         and cfg.gates.unit_tests_scope == "selected"
         and it.kind != "phase"
         and not it.promote_to
         and awaits_run(cfg, it)
         and _ci_partial_here(it, tree)
     ):
+        why = scope.why
+        if over:
+            n, cut = len(scope.tests), len(scope.cut)
+            why = f"{n + cut} test file(s) reached, {n} within the budget, {cut} cut"
         return Scope(
             "deferred",
-            f"{scope.why}: the whole suite is left to the scheduled run "
+            f"{why}: the whole suite is left to the scheduled run "
             "([ci].full_suite_interval_s), as the ci gate left it",
             changed_lines=scope.changed_lines,
         )
-    return scope
+    return _with_the_cut(scope, command, tree) if over else scope
+
+
+def _with_the_cut(scope: Scope, command: str, tree: Path) -> Scope:
+    """A selection over the budget with no later run owed its cut tests runs them too: a pass
+    that left reached tests out would say more than was run (B8f8795491f)."""
+    tests = [*scope.tests, *scope.cut]
+    cmd = run_command(command, [t.path for t in tests], tree)
+    if not cmd:
+        return Scope(
+            "full", "the unit_tests command cannot narrow its tests safely",
+            changed_lines=scope.changed_lines,
+        )  # fmt: skip
+    return replace(
+        scope,
+        why=f"{scope.why}; the {len(scope.cut)} past the budget run too (no later run is owed them)",
+        command=cmd, tests=tests, cut=[],
+    )  # fmt: skip
 
 
 def _unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
@@ -497,8 +520,9 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
             )  # fmt: skip
     else:
         # A cut test list is no reason to start the whole suite: the tests it does not name
-        # run here, which is still the selection.
-        rest = _not_run(sel.tests, _regression(st, it), done)
+        # run here, which is still the selection. So do the tests ci cut at the budget: covered
+        # means every reached test ran (B8f8795491f).
+        rest = _not_run([*sel.tests, *sel.cut], _regression(st, it), done)
     if not rest:
         return Scope(
             "covered", f"every test this change reaches ran in the ci gate ({len(done)} files)",
@@ -511,7 +535,7 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
         )
     return Scope(
         "selected", f"{len(rest)} test(s) the ci selected run {sha} did not take",
-        command=cmd, tests=rest, changed_lines=lines, cut=sel.cut if sel else [], cut_at=sel.cut_at if sel else 0,
+        command=cmd, tests=rest, changed_lines=lines, cut_at=sel.cut_at if sel else [],
         max_files=cfg.gates.unit_tests_max_files,
     )  # fmt: skip
 
