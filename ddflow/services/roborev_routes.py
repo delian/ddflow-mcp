@@ -1,0 +1,142 @@
+"""The routes roborev is CONFIGURED to review through, and whether a review used one (B7165b5870f).
+
+`roborev review --agent X --model Y` sends the diff wherever X and Y lead, whatever the
+repository says. A lane whose configured model was its author's own did that with a hosted model
+nobody had named, and its gate passed. So a roborev review clears a gate only when what ran is
+named by a configuration: the primary checkout's ``.roborev.toml`` (the item's own copy where the
+primary has none, never an edit of it beside one) or the ``config.toml`` of roborev's store. Every
+``agent``/``model`` key counts (backups, per-level and per-job ones too), so the person adds a
+route by naming it in either file.
+
+``problem`` answers "" or why it is not configured. A configuration that cannot be read is a
+problem (could not tell is never a pass). With no configuration naming anything, only a
+command-line override is refused: what roborev picks by itself is the machine's own setting.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ..adapters import env as ENV
+from ..infra import tomlcfg
+from ..infra import worktree as W
+
+REPO_FILE = ".roborev.toml"
+STORE_VAR = "ROBOREV_DATA_DIR"
+_KEY = re.compile(r"(?:^|_)(agent|model)(?:_[a-z]+)?s?$")
+_ALIASES = {"claude": "claude-code"}
+_SHELL_ENDS = {"&&", "||", ";", "|", "&"}
+
+
+def _agent(name: str) -> str:
+    low = name.strip().lower()
+    return _ALIASES.get(low, low)
+
+
+@dataclass
+class Routes:
+    agents: set[str] = field(default_factory=set)
+    models: set[str] = field(default_factory=set)
+    unread: str = ""  #: why a configuration that exists could not be read
+
+    def shown(self) -> str:
+        said = [
+            f"{name}: {', '.join(sorted(values))}"
+            for name, values in (("agents", self.agents), ("models", self.models))
+            if values
+        ]
+        return "; ".join(said) or "none"
+
+
+def _named(table: Any) -> Iterator[tuple[str, str]]:
+    """(agent|model, value) of every such key, at any depth."""
+    if isinstance(table, list):
+        for row in table:
+            yield from _named(row)
+    if not isinstance(table, dict):
+        return
+    for key, value in table.items():
+        found = _KEY.search(key)
+        if found and isinstance(value, str | list):
+            for one in [value] if isinstance(value, str) else value:
+                if isinstance(one, str) and one.strip():
+                    yield found.group(1), one.strip()
+        else:
+            yield from _named(value)
+
+
+def _files(where: Path) -> list[Path]:
+    primary = W.repo_root(where) / REPO_FILE
+    repo = primary if primary.is_file() else where / REPO_FILE
+    store = ENV.DEFAULT.get(STORE_VAR) or ""
+    if not store:
+        home = ENV.DEFAULT.get("HOME") or ""
+        store = str(Path(home) / ".roborev") if home else ""
+    return [repo, *([Path(store) / "config.toml"] if store else [])]
+
+
+def configured(where: Path) -> Routes:
+    out = Routes()
+    for path in _files(where):
+        if not path.is_file():
+            continue
+        try:
+            table = tomlcfg.read_toml(path)
+        except (OSError, ValueError) as e:
+            out.unread = f"{path.name} could not be read ({type(e).__name__})"
+            continue
+        for kind, value in _named(table):
+            if kind == "agent":
+                out.agents.add(_agent(value))
+            else:
+                out.models.add(value.lower())
+    return out
+
+
+def overrides(command: str) -> tuple[str, str]:
+    """(agent, model) that a `roborev ...` command line passes itself; "" for each it does not."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return "", ""
+    found = {"--agent": "", "--model": ""}
+    inside, flag = False, ""
+    for word in words:
+        if flag:
+            found[flag], flag = word, ""
+        elif Path(word).name == "roborev":
+            inside = True
+        elif word in _SHELL_ENDS:
+            inside = False
+        elif inside:
+            name, eq, value = word.partition("=")
+            if name in found:
+                if eq:
+                    found[name] = value
+                else:
+                    flag = name
+    return found["--agent"], found["--model"]
+
+
+def problem(where: Path, agent: str, model: str, *, override: bool) -> str:
+    """Why a review by ``agent``/``model`` is not through a configured route, "" when it is.
+    ``override``: the model was asked for on the command line, not taken from a configuration."""
+    if not (agent or model):
+        return ""
+    routes = configured(where)
+    if routes.unread:
+        return f"the roborev configuration {routes.unread}, so the route is unchecked"
+    bad = (
+        (agent and routes.agents and _agent(agent) not in routes.agents)
+        or (model and routes.models and model.lower() not in routes.models)
+        or (model and override and not routes.models)
+    )
+    if not bad:
+        return ""
+    ran = "/".join(x for x in (agent, model) if x)
+    return f"roborev ran through {ran}, a route no configuration names ({routes.shown()})"

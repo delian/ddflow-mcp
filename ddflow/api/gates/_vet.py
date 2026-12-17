@@ -14,12 +14,14 @@ from ...core import outcome as O
 from ...infra import worktree as W
 from ...services import gates as G
 from ...services import roborev as RR
+from ...services import roborev_routes as ROUTES
 from ...services.approvals import gate_skip as GS
 from ...services.approvals.consume import operator_gate
 from ...services.export import refresh as RF
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.identity import agent_marker
+from ...services.review.model import load_reviewers
 from ..lifecycle.author import _session_model
 from ._tree import _at_merged_tree
 
@@ -140,7 +142,7 @@ def _vet_claims(repo, cfg, st, log, it, gdef, gate, wt, evidence: Evidence, skip
         return _Vetted()
     if evidence.model and not evidence.model_is_reviewer:
         if why := _author_model_on_reviewer_gate(st, cfg, log, gate, gdef, evidence.model):
-            return _Vetted(refusal=why)
+            return _Vetted(refusal=f"{why} {_route_advice(repo, it.id, gate)}")
     if not evidence.reviewed_sha:
         return _Vetted()
     full, why, note = _reviewed_sha_check(repo, cfg, it, wt, evidence.reviewed_sha)
@@ -312,6 +314,8 @@ def _roborev_reviewer(
         ev["roborev"] = {"verified": False, "why": why}
         return typed, f"NOTE: {why}."
     verified = {"verified": True, "job": rv.job, "agent": rv.agent, "model": rv.model}
+    if rv.requested:
+        verified["requested_model"] = rv.requested
     family = G.family_of_name_or_value(rv.reviewer, cfg)
     if family and family != "unknown":
         verified["family"] = family
@@ -324,6 +328,51 @@ def _roborev_reviewer(
         f"NOTE: roborev job {rv.job} was reviewed by {ran}, not {typed!r} (its backup "
         f"agent ran when the requested one failed?): {rv.reviewer!r} is recorded as the "
         f"reviewer."
+    )
+
+
+def _route_advice(repo: Path, item: str, gate: str) -> str:
+    """What to do instead of choosing a reviewer: the configured ones, or `unavailable`."""
+    try:
+        names = [r.name for r in load_reviewers(repo) if r.enabled and gate in r.gates]
+    except (OSError, ValueError):
+        names = []
+    other = (
+        f"run `ddflow review {item} --gate {gate}` (configured: {', '.join(names)}), or "
+        if names
+        else ""
+    )
+    return (
+        f"Do not choose a route yourself: never pass `--agent` or `--model` to roborev, it sends "
+        f"the diff wherever they lead. With the configured route unusable, {other}record the gate "
+        f"`--outcome unavailable --reason <why>`."
+    )
+
+
+def _unconfigured_route(
+    repo: Path, wt: Path | None, item: str, gate: str, result: str, ev: dict[str, Any]
+) -> str:
+    """A refusal when a roborev review clearing ``gate`` went through a route no configuration
+    names (B7165b5870f), "" otherwise. Judged on roborev's job record (``ev["roborev"]``) and
+    on what the recorded command line overrode; an outcome that clears nothing is recorded."""
+    if result not in ("passed", "partial"):
+        return ""
+    where = wt if wt is not None and wt.exists() else repo
+    job = ev.get("roborev") or {}
+    agent, model = ROUTES.overrides(str(ev.get("command") or ""))
+    why = ROUTES.problem(where, agent, model, override=True)
+    if not why and job.get("verified"):
+        why = ROUTES.problem(
+            where,
+            str(job.get("agent") or ""),
+            str(job.get("model") or ""),
+            override=bool(job.get("requested_model")),
+        )
+    if not why:
+        return ""
+    return (
+        f"{gate} is not cleared: {why}. To use that route on purpose, name it in .roborev.toml "
+        f"or roborev's config.toml. {_route_advice(repo, item, gate)}"
     )
 
 

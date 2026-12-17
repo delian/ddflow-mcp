@@ -229,7 +229,11 @@ DEFAULT_GATES: dict[str, GateDef] = {
             "branch; waits `[gates].standards_wait_s`; exit 2 names why it gave nothing, "
             "and that is recorded `unavailable` WITH the reason and the job id; re-run it "
             "once the queue drains with `--job <id>`, a sha with a job is never enqueued "
-            "twice)."
+            "twice). Review only through configured routes: never pass `--agent` or "
+            "`--model` to roborev (a route nobody configured is refused, and the diff "
+            "would already have left). When the configured roborev model is not "
+            "independent of the author, run `ddflow review <ID> --gate standards`; with "
+            "no configured route left, record `unavailable`."
         ),
     ),
     "ci": GateDef(

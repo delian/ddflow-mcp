@@ -93,6 +93,7 @@ _SUBMODULE_OF = {
     "_author_model_on_reviewer_gate": "_vet",
     "_reviewed_sha_check": "_vet",
     "_roborev_reviewer": "_vet",
+    "_unconfigured_route": "_vet",
     "_docs_gate_export": "_vet",
     "_evidence_fields": "_vet",
     "_failed_review_unanswered": "_vet",

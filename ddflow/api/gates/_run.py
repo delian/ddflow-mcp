@@ -71,6 +71,7 @@ from ._vet import (
     _not_gated_skip_note,
     _override_gate,
     _roborev_reviewer,
+    _unconfigured_route,
     _vet_claims,
 )
 
@@ -688,6 +689,8 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
     ev.update(vetted.evidence)
     warning = " ".join(filter(None, [warning, vetted.note]))
     by, note = _roborev_reviewer(repo, wt, gate, ev, evidence.model, skip=skip, gdef=gdef, cfg=cfg)
+    if why := _unconfigured_route(repo, wt, item, gate, result, ev):
+        return O.refused("gate.record", why, id=item, gate=gate, outcome=result)
     warning = " ".join(filter(None, [warning, note]))
 
     warning = " ".join(filter(None, [warning, G.untriaged_note(it, gate)]))
