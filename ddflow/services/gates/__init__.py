@@ -55,6 +55,8 @@ from .deferred_outcome import (  # noqa: F401
     RED_PROOF_GATE,
     awaits_deferred_run,
     awaits_red_proof_run,
+    cut_counts,
+    cut_reason,
     is_deferred,
     settle_deferred,
 )
