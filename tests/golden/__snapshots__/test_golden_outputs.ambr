@@ -3346,6 +3346,71 @@
           1500. An organisation can override and lock the threshold for every clone; 0
           is refused as invalid -- `freeze = 'off'` is how the check is turned off,
           not a silent threshold.
+      intake.request_pack = 'on'   [default]
+          Whether `ddflow plan request "<text>"` answers: 'on' (default) returns the
+          pack, one read that says what exists, what is planned, what governs and
+          where new work would sit for a request that has no item yet; 'off' refuses
+          the command, naming this knob. The pack is a read: it files nothing, leases
+          nothing and is no gate. An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to 'off', the strictest (the pack
+          is not served); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
+      intake.depth = 'auto'   [default]
+          How much of the pack `plan request` builds when the caller names no
+          `--depth`: 'quick' keeps the overlap (done, open), the guidance, the
+          placement and the agent's part; 'standard' builds every section of
+          `sections`; 'auto' (default) is standard. A deep pass (external research,
+          architecture, a research note) is the agent's part and is never built by the
+          pack: `deep_at_tasks` says when it is due. An unrecognised value in a config
+          file is warned about, reported by `doctor` and falls back to 'quick', the
+          strictest (the smallest pack); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
+      intake.sections = ['done', 'open', 'guidance', 'direction', 'bugs', 'code', 'gaps', 'placement', 'milestone', 'ids', 'agent_part']   [default]
+          The sections `plan request` returns, in its own fixed order: done, open,
+          guidance, direction, bugs, code, gaps, placement, milestone, ids,
+          agent_part. A project drops the ones it has no use for; `--section` narrows
+          one call.
+      intake.max_chars = 6000   [default]
+          The character budget of the whole pack text. Sections are index-first (id,
+          state, one line, why it matched); when the pack is over the budget the
+          lowest-ranked rows of the longest sections are dropped first and each
+          section says how many it left out. `--max-chars` sets it for one call.
+      intake.section_rows = 5   [default]
+          The most rows one section of the pack shows; the rest are counted in its
+          `left out` line. `--rows` sets it for one call.
+      intake.line_chars = 72   [default]
+          The most characters of a record's title a pack row quotes; `ddflow show
+          <id>` has the whole record.
+      intake.why_words = 2   [default]
+          How many reasons a pack row names: the rarest words a match shares with the
+          request, and the items a proposed phase was reached through.
+      intake.prefix_chars = 3   [default]
+          The length of the free id prefix the pack's ids section proposes from the
+          request's words.
+      intake.relevance_floor = 0.2   [default]
+          The text score at or above which a record overlaps a request in `plan
+          request`. Its own floor, deliberately not `[dedupe].show_floor`: a request
+          is a paraphrase of its neighbours, not a duplicate of them, so the duplicate
+          floor answers 'nothing' (B76826fc2be, B6cc80024eb). `--floor` sets it for
+          one call.
+      intake.neighbours = 24   [default]
+          How many of the best-scoring open items stand for the request where it has
+          no item of its own: their globs feed the guidance and code sections, their
+          tags and phases the placement, and they are the scope of the gaps lint.
+      intake.lint_items = 2000   [default]
+          The most items (the neighbours and everything they wait on) the gaps section
+          hands to the plan lint. Above it the lint is reported unavailable with the
+          count, never as 'no findings': the ordering check walks every dependency
+          chain of what it is given.
+      intake.recent_days = 30   [default]
+          How long a fixed bug stays in the pack's bugs section after its fix, in
+          days; 0 shows open bugs only.
+      intake.deep_at_tasks = 8   [default]
+          The plan size above which the pack tells the agent a deep pass is due (it is
+          also due when the operator says deep, or the plan proposes a new phase); the
+          agent states the expected cost before starting one.
       lane_io.enabled = True   [default]
           Whether a lane that ddflow launches itself (the headless driver) keeps an
           append-only, redacted log of the prompt it was given, each line of its

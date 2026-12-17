@@ -184,6 +184,7 @@ from .perf import run_perf_env, run_perf_ingest, run_perf_run
 from .perfreport import run_perf_report
 from .phases import phase_lift
 from .plan import plan_apply, plan_check, plan_confirm, plan_lint
+from .plan_request import plan_request_pack
 from .probe import probe as conflict_probe
 from .records import record_resource_listing, record_resource_read
 from .report import item_report, show_report
@@ -383,6 +384,7 @@ __all__ = [
     "plan_check",
     "plan_confirm",
     "plan_lint",
+    "plan_request_pack",
     "pr_checks",
     "pr_status",
     "pr_sync",

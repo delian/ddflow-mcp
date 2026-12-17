@@ -481,6 +481,19 @@ stale_s = 86400
 [intake]
 freeze = "warn"
 freeze_at = 1500
+request_pack = "on"
+depth = "auto"
+sections = ["done", "open", "guidance", "direction", "bugs", "code", "gaps", "placement", "milestone", "ids", "agent_part"]
+max_chars = 6000
+section_rows = 5
+line_chars = 72
+why_words = 2
+prefix_chars = 3
+relevance_floor = 0.2
+neighbours = 24
+lint_items = 2000
+recent_days = 30
+deep_at_tasks = 8
 
 [lane_io]
 enabled = true
