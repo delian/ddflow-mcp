@@ -3020,11 +3020,15 @@
           project by editing this list; [] turns the guard off. Every refusal is
           recorded as a session note (source forbidden-command) that `ddflow report`
           lists.
-      hooks.allowed_commands = ['ddflow review --force --reason']   [default]
+      hooks.allowed_commands = ['ddflow review --force --reason', 'ddflow cleanup --force']   [default]
           Commands exempt from forbidden_commands, in the same word-sequence form: the
-          one `--force` ddflow itself documents, `ddflow review --force --reason
-          "..."` for an extra review round. A command matching an entry here is
-          allowed even when it also matches a forbidden one.
+          `--force` verbs ddflow itself declares and gates, `ddflow review --force
+          --reason "..."` for an extra review round and `ddflow cleanup --force` (it
+          moves a worktree whole into the salvage folder instead of deleting it; an
+          open item's tree still needs the operator's approval). A command matching an
+          entry here is allowed even when it also matches a forbidden one. An entry
+          that starts `ddflow <verb>` matches only when <verb> is the subcommand that
+          runs, never a word elsewhere on the line.
       hooks.shell_tools = []   [default]
           Extra tool names, beside the built-in shell tools and the `[hooks]
           shell_tools` each harness descriptor declares, whose `command` the lane
@@ -8189,6 +8193,21 @@
           (`dispose_tree` removes a tree without holding the event log's append lock,
           under a per-tree reservation) before it stops with a message to retry.
           Bounded on purpose; a removal of a large tree can take minutes.
+      worktree.salvage_dir = '.ddflow/local/salvage'   [default]
+          Where `ddflow cleanup --force` moves a worktree that holds work, relative to
+          the repo root (an absolute path is taken as it is). The tree is moved there
+          whole with ONE rename, together with git's own directory for it, so nothing
+          is deleted and nothing has to be listed first; a rename needs the worktrees,
+          the repository and this directory on one filesystem, and a tree that cannot
+          be renamed there stays where it is and the refusal names this knob. The
+          directory ignores itself in git.
+      worktree.salvage_keep_days = 30   [default]
+          How many days a worktree moved into `salvage_dir` is kept. Every `ddflow
+          cleanup` lists the salvage folders with their age, and `ddflow cleanup
+          --apply` removes one older than this, with its
+          `refs/ddflow/salvage/<folder>` ref; the branch of the tree is never touched
+          by this rule. 0 keeps every folder until a person removes it. A folder whose
+          manifest cannot be read has no age and is never removed by the rule.
       worktree.sweep_interval_s = 900   [default]
           The most often the `brief` sweeps finished items' leftover worktrees
           (`dispose_finished`): the sweep drops a git branch per tree and took 17 s on

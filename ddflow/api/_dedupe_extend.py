@@ -1,5 +1,9 @@
 """Applying an extension answer (decision D-no-duplicates): the text, and now the globs, go
-onto the existing record. Re-exported as ``_dedupe.extend``."""
+onto the existing record. Re-exported as ``_dedupe.extend``.
+
+Globs that widen a task or a phase rewrite its description: the event then carries the commit
+the add was written against (`written_at`, INT-written-at), which the caller asked git for
+before the events lock."""
 
 from __future__ import annotations
 
@@ -7,6 +11,10 @@ from typing import Any
 
 from ..config import Config
 from ..core import outcome as O
+from ..core.records.items import WRITTEN_AT
+
+#: The kinds whose description an extension's globs rewrite (the ones freshness measures).
+_ITEMS = ("task", "phase")
 
 
 def _table(st, kind: str):
@@ -37,14 +45,22 @@ def _new_globs(st, target: str, kind: str, globs: list[str]) -> list[str]:
 
 
 def extend(
-    log, cfg: Config, chk: Any, event_kind: str, *, st=None, globs: list[str] | None = None
+    log,
+    cfg: Config,
+    chk: Any,
+    event_kind: str,
+    *,
+    st=None,
+    globs: list[str] | None = None,
+    written: dict[str, str] | None = None,
 ) -> O.Outcome:
     """Append the text to the record it was answered onto. No new id is made; the
     outcome names the record that received it. The original text is never touched.
 
     ``globs`` given with the add are not text: they are UNIONED into the extended
     decision / task / phase / lesson that carries globs (``globs_added`` names what was
-    new)."""
+    new). ``written`` is the commit the add was written against: recorded when the globs of a
+    task or a phase grew, and with nothing else."""
     ex = chk.extension
     assert ex is not None
     added = _new_globs(st, ex["target"], ex["kind"], globs) if globs and st is not None else []
@@ -61,6 +77,7 @@ def extend(
             "auto": ex["auto"],
             "dedupe": ex["dedupe"],
             **({"globs": added} if added else {}),
+            **({WRITTEN_AT: dict(written)} if added and written and ex["kind"] in _ITEMS else {}),
         },
     )
     return O.ok(

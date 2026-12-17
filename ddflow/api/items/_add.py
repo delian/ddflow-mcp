@@ -22,6 +22,7 @@ from ...services import items as IT
 from ...services import leases as L
 from ...services import phase_close as PC
 from ...services import phase_complete as PCC
+from ...services.intent import written_at as WA
 from ...services.logview import screened_transaction
 from ._edit import _bad_line
 
@@ -32,6 +33,7 @@ _RECORD_FAMILIES = frozenset(
 #: `<family>.updated` fields that change none of a record's words.
 _SCHEDULING_FIELDS = frozenset(
     {"priority", "globs", "needs", "needs_apply", "tags", "resources", "line", "inherit"}
+    | {WA.WRITTEN_AT}  # recorded beside a globs edit: the commit, none of the record's words
 )
 
 
@@ -192,6 +194,8 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
     if bad:
         return O.failed("phase.added", bad, id=item)
     record = DD.Record(kind="phase", event_kind="phase.added", rid=item, title=title, body=body)
+    written = WA.stamp(repo)  # git, asked before the events lock
+    onto = _stamps_onto(repo, st, answer, written)
     with _screened(
         log, record, answer, lambda: DD.check_add(repo, log, cfg, L._fold(log), record, answer)
     ) as chk:
@@ -205,7 +209,10 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
         if chk.refusal is not None:
             return chk.refusal
         if chk.extension:
-            return DD.extend(log, cfg, chk, "phase.added", st=st, globs=GS.parse(globs))
+            return DD.extend(
+                log, cfg, chk, "phase.added", st=st, globs=GS.parse(globs),
+                written=WA.stamp_for(onto, st.items.get(chk.extension["target"])),
+            )  # fmt: skip
         log.append(
             "phase.added",
             item,
@@ -218,6 +225,7 @@ def phase_add(  # noqa: PLR0913 -- BACKLOG B179: the same draft record as task_a
                 "priority": priority,
                 "line": line,
                 "needs_apply": needs_apply,
+                **({WA.WRITTEN_AT: written} if written else {}),
                 **chk.fields,
             },
         )
@@ -273,6 +281,7 @@ def _add_ports(
             line=ln,
             tags=[*csv_list(tags), "port"],
             extra={
+                **base.extra,
                 "port_of": item,
                 "port_from": source,
                 "port_strategy": plan.strategy,
@@ -343,6 +352,25 @@ class TaskDraft:
     allow_unknown_needs: bool = False
 
 
+def _written(repo: Path, base: IT.TaskDraft) -> IT.TaskDraft:
+    """``base`` with the commit it is written against (`services.intent.written_at`): git, asked
+    before the events lock. The ports generated from it carry the same one. No commit, no field."""
+    written = WA.stamp(repo)
+    return replace(base, extra={**base.extra, WA.WRITTEN_AT: written}) if written else base
+
+
+def _stamps_onto(
+    repo: Path, st, answer, default: dict[str, str] | None
+) -> dict[str, dict[str, str]]:
+    """``{an item's base: the stamp taken on it}`` for an add the duplicate screen may answer
+    ONTO an existing item, whose globs it then widens: ``""`` is the default branch (``default``,
+    already asked), and the item the answer names adds its own base when it is bound to one.
+    Git, asked before the events lock."""
+    onto = st.items.get(getattr(answer, "target", "") or "")
+    bound = WA.stamps(repo, [onto.base]) if onto is not None and onto.base else {}
+    return {**({"": default} if default else {}), **bound}
+
+
 def _task_draft(draft: TaskDraft | str, legacy: dict[str, Any]) -> TaskDraft:
     """Normalize the legacy item/keyword call through the one input record."""
     if isinstance(draft, str):
@@ -405,6 +433,8 @@ def task_add(
     wanted, bad = _wanted_lines(st, cfg, draft.line, draft.lines, draft.port_of)
     if bad:
         return O.failed("task.added", bad, id=item)
+    base = _written(repo, base)
+    onto = _stamps_onto(repo, st, draft.answer, base.extra.get(WA.WRITTEN_AT))
     record = DD.Record(
         kind="task",
         event_kind="task.added",
@@ -426,7 +456,10 @@ def task_add(
         if chk.refusal is not None:
             return chk.refusal
         if chk.extension:
-            return DD.extend(log, cfg, chk, "task.added", st=st, globs=GS.parse(draft.globs))
+            return DD.extend(
+                log, cfg, chk, "task.added", st=st, globs=GS.parse(draft.globs),
+                written=WA.stamp_for(onto, st.items.get(chk.extension["target"])),
+            )  # fmt: skip
         plan = None
         adopted: list[str] = []
         if len(set(wanted)) > 1:

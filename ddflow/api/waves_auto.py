@@ -31,7 +31,8 @@ _SCOPE = contextvars.ContextVar("ddflow_waves_auto_scope", default=None)
 #: Fields of an item edit that no wave depends on (`services.waves`: a wave comes from the
 #: needs, the parent/umbrella links, the kind and whether the item is open; "glob overlap is
 #: ignored"). An update that sets only these cannot move a wave.
-WAVE_NEUTRAL_FIELDS = frozenset({"globs", "resources", "priority", "body", "title"})
+#: `written_at` is the commit a body or globs edit was written against (INT-written-at).
+WAVE_NEUTRAL_FIELDS = frozenset({"globs", "resources", "priority", "body", "title", "written_at"})
 
 
 def moves_waves(ev) -> bool:

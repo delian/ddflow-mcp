@@ -434,7 +434,7 @@ host_units = ["claude-rc@*.service"]
 
 [hooks]
 forbidden_commands = ["pkill", "killall", "git stash", "git push", "git reset --hard @primary", "rm -rf .ddflow", "--force", "--force-with-lease"]
-allowed_commands = ["ddflow review --force --reason"]
+allowed_commands = ["ddflow review --force --reason", "ddflow cleanup --force"]
 shell_tools = []
 fixture_max_age_months = 6
 fixture_max_reply_bytes = 65536
@@ -1413,6 +1413,8 @@ remove_on_merge = true
 dispose_finished = true
 sweep_min_age_s = 3600
 removal_wait_s = 600.0
+salvage_dir = ".ddflow/local/salvage"
+salvage_keep_days = 30
 sweep_interval_s = 900
 stash_retries = 4
 stash_retry_pause_s = 0.25

@@ -10,6 +10,7 @@ from typing import Any
 
 from ..events import Event
 from ..records import ADD_RELATIONS, RecordLinks, State
+from ..records.items import written_at_of
 
 
 #: kind -> handler. The single declaration of the event vocabulary.
@@ -78,6 +79,13 @@ def _h_record_extended(st: State, ev: Event) -> None:
     rec = st.decisions.get(ev.subject) or st.items.get(ev.subject) or st.lessons.get(ev.subject)
     if added and rec is not None:
         rec.globs = list(dict.fromkeys([*rec.globs, *added]))
+        # Wider globs rewrite an item's description: the commit that write recorded is the
+        # item's from now on. One that recorded none (an older ddflow) was never a review of
+        # the description and leaves the item's stamp alone, as `services.freshness` does.
+        stamp = written_at_of(d)
+        if stamp and rec is st.items.get(ev.subject):
+            rec.written_at = stamp
+            rec.written_by, rec.written_ts = "edit", ev.ts
 
 
 def _h_link_recorded(st: State, ev: Event) -> None:
