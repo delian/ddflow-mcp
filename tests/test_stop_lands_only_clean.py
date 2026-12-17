@@ -13,6 +13,7 @@ from test_stop_protocol import AGENT, NOTE, ROOT, _as, _git, _item, _kinds
 from test_stop_protocol_stop import _ready_to_land, _stop, _tool
 
 from ddflow.api import lifecycle as A
+from ddflow.api.lifecycle import leaving as P
 
 STALE = "passed on a different tree"
 
@@ -164,6 +165,43 @@ def test_an_ask_filed_after_merges_own_checks_still_holds_the_item_back(repo, mo
     assert out.data["paused"] == ["T1"] and out.data["completed"] == [], out.data
     assert filed[0] in out.data["actions"][0]["why"]
     _not_landed(repo, tree)
+
+
+def test_an_ask_filed_at_merges_last_progress_line_still_holds_the_item_back(repo):
+    """`hold` is asked after merge's own "merging ..." line, the last thing before git."""
+    tree = _ready_to_land(repo)
+    filed: list[str] = []
+
+    def say(line: str) -> None:
+        if line.startswith("merging ") and not filed:
+            filed.append(_ask(repo, "question", "hold it?", "--item", "T1", "--key", "last"))
+
+    out = A.stop(repo, model="claude-opus-5", agent=AGENT, on_progress=say)
+    assert filed, "merge never said it was merging"
+    assert out.data["paused"] == ["T1"] and out.data["completed"] == [], out.data
+    assert filed[0] in out.data["actions"][0]["why"]
+    _not_landed(repo, tree)
+
+
+def test_an_ask_filed_after_the_landing_holds_the_completion_back(repo, monkeypatch):
+    """Landed by this stop, then asked about before `item.completed` is written: the item
+    stays merged and open, paused with the ask named, and is not completed."""
+    _ready_to_land(repo)
+    filed: list[str] = []
+    real = P._lost_now
+
+    def late(repo_, ctx, item, *, landed=False):
+        if landed and not filed:  # the last look before `complete`
+            filed.append(_ask(repo, "question", "done?", "--item", "T1", "--key", "after"))
+        return real(repo_, ctx, item, landed=landed)
+
+    monkeypatch.setattr(P, "_lost_now", late)
+    out = A.stop(repo, model="claude-opus-5", agent=AGENT)
+    assert filed, "the fixture never reached the completion"
+    assert out.data["paused"] == ["T1"] and out.data["completed"] == [], out.data
+    assert filed[0] in out.data["actions"][0]["why"]
+    it = _item(repo)
+    assert it.merged_sha and it.state != "done" and "item.completed" not in _kinds(repo)
 
 
 def test_merges_hold_is_not_asked_when_merge_refuses_earlier(repo):

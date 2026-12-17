@@ -4,6 +4,7 @@ Part of `ddflow.api.lifecycle.complete`."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -118,8 +119,13 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     approval: str = "",
     lint_exempt: str = "",
     check: bool = False,
+    hold: Callable[[], str] | None = None,
 ) -> O.Outcome:
     """Finish an item, refusing on an incomplete pipeline unless forced.
+
+    ``hold``: a caller's last word (`stop`, B1af15cdf54; not on any surface), asked once the
+    verdict allows the completion and before anything is closed or recorded: a non-empty
+    answer refuses with it.
 
     ``check`` (B7372065218): a read-only preview of the same verdict a completion would
     judge. It writes nothing and never completes: it prints the unmet conditions, the
@@ -266,6 +272,10 @@ def complete(  # noqa: PLR0912, PLR0913, C901 -- one keyword per completion face
     # Who set the conditions aside (B650483d96e): a standing rule, an operator's approval or
     # the --force flag -- `forced` alone read as the agent forcing what a rule answered.
     who = {"override_by": LG.override_by(stamp)} if forced else {}
+    if hold is not None and (held_back := hold()):
+        return O.refused(
+            "item.completed", f"cannot complete {item}: {held_back}", forced=False, **base
+        )
     if closing:
         # Only now, with the completion going through: a refusal above closed nothing.
 

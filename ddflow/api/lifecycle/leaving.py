@@ -368,7 +368,9 @@ def _held(repo: Path, cfg, st, log, here: Path | None) -> list[str]:
 def _asked(st, item: str) -> str:
     """Why ``item`` waits for a person (its pending approvals and questions), "" when none."""
     asks = HO.pending_approvals(st, item, _now())
-    return f"waits for the operator: {', '.join(asks)} (`ddflow approvals show <id>`)" if asks else ""
+    return (
+        f"waits for the operator: {', '.join(asks)} (`ddflow approvals show <id>`)" if asks else ""
+    )
 
 
 def _asked_now(repo: Path, ctx: Leaving, item: str) -> str:
@@ -470,13 +472,7 @@ def _lost_now(repo: Path, ctx: Leaving, item: str, *, landed: bool = False) -> d
 def _land(repo: Path, ctx: Leaving, item: str, where: dict) -> tuple[bool, dict | None]:
     """(this landing gave the lease back, the row when that is as far as this item goes)."""
     merged = merge(
-        repo,
-        item,
-        model=ctx.model,
-        agent=ctx.agent,
-        on_progress=ctx.on_progress,
-        hold=lambda: _asked_now(repo, ctx, item),
-        **where,
+        repo, item, model=ctx.model, agent=ctx.agent, on_progress=ctx.on_progress, **where
     )
     if merged.exit != O.OK:
         return False, _paused_row(repo, ctx, item, f"merge refused: {merged.reason}")
@@ -504,7 +500,9 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
             f"pending, so stop now tries to land it: merge, then complete "
             f"([lease].stop_lands = clean; `ddflow stop --auto` only pauses)"
         )
-    where = {"called_from": ctx.called_from, "shell_cwd": ctx.shell_cwd}
+    # ``hold``: merge and complete each ask again, as their last act (an ask filed meanwhile)
+    asked = lambda: _asked_now(repo, ctx, item)  # noqa: E731
+    where = {"called_from": ctx.called_from, "shell_cwd": ctx.shell_cwd, "hold": asked}
     landed = False  # a lease given back by THIS call's merge: the one excuse (`_lost_row`)
     if it.worktree and not it.merged_sha:
         landed, row = _land(repo, ctx, item, where)

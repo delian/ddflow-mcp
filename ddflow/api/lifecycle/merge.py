@@ -5,7 +5,6 @@ Part of `ddflow.api.lifecycle`, which re-exports the public names defined here."
 from __future__ import annotations
 
 from collections.abc import Callable
-
 from dataclasses import replace
 from pathlib import Path
 
@@ -137,9 +136,13 @@ def _say_proof_comes_later(repo, cfg, st, item, target, say) -> None:
         )
 
 
-def _land(repo, cfg, wt, item: str, proof, message: str):
-    """``(git's merge, None)``, or ``(None, refusal)`` when the target moved since the run.
+def _land(repo, cfg, wt, item: str, proof, message: str, hold=None):
+    """``(git's merge, None)``, or ``(None, refusal)`` when the target moved since the run or
+    the caller's ``hold`` (asked first: the last act before git) names a reason not to.
     After a standalone run the commit that was run lands, not the branch's newer tip."""
+    if hold is not None and (held_back := hold()):
+        why = f"cannot merge {item}: {held_back}"
+        return None, O.refused("worktree.merged", why, id=item, sha="", dirty=[])
     if proof is None:
         return W.merge(repo, cfg, wt, message=message), None
     target_sha = W.rev(repo, wt.base)
@@ -209,9 +212,9 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     ``rechecked``: the caller (the merge queue's integrator) re-ran the checks on the final
     head itself, so `[merge].stale_gate_evidence` is not applied (Bd6e420f545).
 
-    ``hold``: a caller's last word (`stop`, B1af15cdf54), asked after every check and proof
-    and right before git lands the branch: a non-empty answer refuses the merge with it. Not
-    on any surface. What it cannot see is a change made while git itself merges.
+    ``hold``: a caller's last word (`stop`, B1af15cdf54), asked after every check, proof and
+    progress line, as the last act before git lands the branch: a non-empty answer refuses
+    the merge with it. Not on any surface. It cannot see a change made while git merges.
 
     With `[flow].integration = "pr"` landing is a person's decision, so this opens (or
     updates) the request instead and parks the item in REVIEW; `pr sync` finishes it.
@@ -345,13 +348,9 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     # as "landed anyway". Under ff-only the helper commits nothing, so `landed_before` equals
     # `merge_since`: still the right read for `_landed_anyway`, just with no shard commit stepped.
     landed_before = W.rev(repo, wt.base)
-    if hold is not None and (held_back := hold()):
-        return O.refused(
-            "worktree.merged", f"cannot merge {item}: {held_back}", id=item, sha="", dirty=[]
-        )
     (on_progress or (lambda _line: None))(f"merging {wt.branch} into {wt.base} ...")
     renew()
-    r, moved = _land(repo, cfg, wt, item, proof, message or f"merge {item}: {it.title}")
+    r, moved = _land(repo, cfg, wt, item, proof, message or f"merge {item}: {it.title}", hold)
     if moved is not None:
         return moved
     landed_note = _landed_note(repo, wt, landed_before, branch_head, r)
