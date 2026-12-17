@@ -131,14 +131,14 @@ def resolve_key(
     *,
     environ: Mapping[str, str] | None = None,
 ) -> KeyResult:
-    """The environment variable ``env_name`` (or ``default_env`` when that is empty) first,
-    then ``key_file``. ``reason`` names what to set when neither gives a key (names and paths
-    only), and is ``""`` when ``env_name`` and ``key_file`` are both unset (a keyless endpoint)
-    unless ``default_env`` is given.
+    """The environment variable ``env_name`` (or ``default_env`` when both ``env_name`` and
+    ``key_file`` are empty) first, then ``key_file``. ``reason`` names what to set when neither
+    gives a key (names and paths only), and is ``""`` when ``env_name`` and ``key_file`` are both
+    unset (a keyless endpoint) unless ``default_env`` is given.
 
     ``environ`` asks the same question of ANOTHER environment (a lane's, before it starts):
     the variable is read from it and ``~`` is its ``HOME``, by the same rules."""
-    name = env_name or default_env
+    name = env_name or (default_env if not key_file else "")
     home = None if environ is None else environ.get("HOME")
     val = ENV.get(name, "") if environ is None else environ.get(name, "")
     if name and val:

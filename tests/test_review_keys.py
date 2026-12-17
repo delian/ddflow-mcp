@@ -21,6 +21,22 @@ def test_default_env_is_read_from_a_preflight_environment(env_name):
     assert not got.reason
 
 
+@pytest.mark.parametrize("ambient", ["sk-fake-ambient", "not a key\n"])
+def test_explicit_key_file_wins_over_the_implicit_default(tmp_path, ambient):
+    path = tmp_path / "reviewer.key"
+    path.write_text(FAKE + "\n")
+    path.chmod(0o600)
+    got = RK.resolve_key(
+        "",
+        str(path),
+        default_env="GEMINI_API_KEY",
+        environ={"GEMINI_API_KEY": ambient},
+    )
+    assert got.value == FAKE
+    assert got.source == "file"
+    assert not got.reason
+
+
 @pytest.mark.parametrize(
     ("kind", "env_name", "header", "body"),
     [
