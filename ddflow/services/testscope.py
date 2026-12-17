@@ -190,6 +190,7 @@ def _unit_tests_scope(cfg, st, it, command: str, tree: Path) -> Scope:
         not failed_sel
         and not red
         and (ran := LB.full((ci.evidence or {}) if ci else {}).get("ci_scope"))
+        and not _passed_over_a_cut(ran)
     ):
         return _after_ci(cfg, st, it, command, tree, base, lines, ran)
     if _trivial_kind(cfg, it, tree) in ("docs", "comment"):
@@ -474,6 +475,13 @@ def _selected(
     )
 
 
+def _passed_over_a_cut(ran: dict) -> bool:
+    """A passed selected ci record that says it cut reached tests (one from before B8f8795491f:
+    such a pass is partial now) is no evidence for this gate: it makes its own selection, which
+    runs or awaits every reached test, rather than guess which of them that run left out."""
+    return ran.get("scope") == "selected" and int(ran.get("cut") or 0) > 0
+
+
 def _pytest_summary(it) -> list[str]:
     """The pytest summary the item's ci gate recorded ([] when no pytest ran, e.g. a "full"
     ci whose pre-commit range held no file the `tests` hook reaches)."""
@@ -515,15 +523,6 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
         # them.
         why = "git could not say what changed" if sel is None else sel.full
         rest = _not_run([], _regression(st, it), done)
-        if int(ran.get("cut") or 0) > 0:
-            # that run says it cut reached tests, and nothing here can name them: it is no
-            # evidence for them (a record from before B8f8795491f; such a pass is partial now)
-            return Scope(
-                "full",
-                f"{why}, and the ci gate's selected run cut {ran['cut']} reached test file(s) "
-                "at the budget: only the whole suite covers them",
-                changed_lines=lines,
-            )
         if not rest:
             return Scope(
                 "covered", f"{why}; the ci gate's selected run passed on this tree and is the evidence",
@@ -533,7 +532,8 @@ def _after_ci(cfg, st, it, command: str, tree: Path, base: str, lines, ran: dict
         # A cut test list is no reason to start the whole suite: the tests it does not name
         # run here, which is still the selection. So do the tests ci cut at the budget: covered
         # means every reached test ran (B8f8795491f).
-        rest = _not_run([*sel.tests, *sel.cut], _regression(st, it), done)
+        wanted = _regression_beside(st, it, set(), {t.path for t in sel.cut})[1]
+        rest = _not_run([*sel.tests, *sel.cut], wanted, done)
     if not rest:
         return Scope(
             "covered", f"every test this change reaches ran in the ci gate ({len(done)} files)",

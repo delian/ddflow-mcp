@@ -138,9 +138,11 @@ def _after(monkeypatch, sel, ran):
     return TSC._after_ci(cfg, NS(bugs={}), NS(fixes=[]), "pytest -q", Path("."), "main", 3, ran)
 
 
-def test_unit_tests_is_not_covered_by_a_ci_run_that_cut_tests_it_runs_them(monkeypatch):
-    ran = {"scope": "selected", "sha": "abcdef0123456789", "selected": 1, "cut": 1,
-           "tests": ["tests/a.py"], "cut_tests": ["tests/far.py"]}  # fmt: skip
+def test_unit_tests_is_not_covered_while_a_reached_test_is_over_the_budget_it_runs_it(monkeypatch):
+    """The selection rebuilt here cuts a test the ci run did not take (it compared only the tests
+    within the budget, and read `covered`)."""
+    ran = {"scope": "selected", "sha": "abcdef0123456789", "selected": 1, "cut": 0,
+           "tests": ["tests/a.py"]}  # fmt: skip
     sc = _after(monkeypatch, _sel(["tests/a.py"], ["tests/far.py"]), ran)
     assert sc.scope == "selected", sc
     assert sc.command == "pytest tests/far.py" and not sc.cut
@@ -162,16 +164,39 @@ def test_a_test_a_whole_tree_check_of_the_ci_run_took_is_not_run_again(monkeypat
     assert sc.command == "pytest tests/new.py"  # one the run did not name still runs
 
 
-@pytest.mark.parametrize("sel", [None, NS(full="a hub changed")])
-def test_a_recorded_cut_nothing_can_name_any_more_is_not_covered(monkeypatch, sel):
-    """A passed selected ci record from before the fix says it cut tests; when the selection
-    cannot be rebuilt (git has no answer, or only the whole suite is safe) it covers nothing."""
-    ran = {"scope": "selected", "sha": "abcdef0123456789", "selected": 1, "cut": 3,
+def test_a_regression_node_beside_its_cut_file_runs_once_after_ci(monkeypatch):
+    monkeypatch.setattr(
+        TSC, "_regression", lambda st, it: {"tests/far.py::test_f", "tests/z.py::t"}
+    )
+    ran = {"scope": "selected", "sha": "abcdef0123456789", "selected": 1, "cut": 0,
            "tests": ["tests/a.py"]}  # fmt: skip
-    sc = _after(monkeypatch, sel, ran)
-    assert sc.scope == "full" and "cut 3 reached test file(s)" in sc.why, sc
-    sc = _after(monkeypatch, sel, {**ran, "cut": 0})
-    assert sc.scope == "covered", sc  # a run that cut nothing is the evidence, as before
+    sc = _after(monkeypatch, _sel(["tests/a.py"], ["tests/far.py"]), ran)
+    assert sc.command == "pytest tests/far.py tests/z.py::t"  # the file whole, not its node too
+
+
+@pytest.mark.parametrize("cut", [3, 0])
+def test_a_passed_ci_record_that_cut_tests_is_no_evidence_for_unit_tests(monkeypatch, cut):
+    """A record from before the fix: passed, selected, cut > 0. Which tests it left out cannot be
+    rebuilt for sure (a knob may have changed since), so the gate makes its own selection."""
+    ran = {"scope": "selected", "sha": "abcdef0123456789", "selected": 1, "cut": cut,
+           "tests": ["tests/a.py"]}  # fmt: skip
+    after = TSC.Scope("covered", "from the ci record")
+    monkeypatch.setattr(TSC.COV, "covering_run", lambda *a: None)
+    monkeypatch.setattr(TSC, "_ci_failed_selected", lambda it: False)
+    monkeypatch.setattr(TSC, "_ci_baseline_red", lambda it, tree: False)
+    monkeypatch.setattr(TSC, "_ci_partial_here", lambda it, tree: False)
+    monkeypatch.setattr(TSC, "_ci_excused", lambda *a: ("", False))
+    monkeypatch.setattr(TSC, "changed_lines", lambda tree, base: 3)
+    monkeypatch.setattr(TSC.LB, "full", lambda ev: ev)
+    monkeypatch.setattr(TSC, "_after_ci", lambda *a: after)
+    monkeypatch.setattr(TSC, "_trivial_kind", lambda *a: "")
+    monkeypatch.setattr(TSC, "_is_trivial", lambda *a: False)
+    monkeypatch.setattr(TSC, "_selectable", lambda *a, **k: "not a small task")
+    cfg = NS(gates=NS(unit_tests_scope="selected"))
+    it = NS(kind="task", promote_to="", base="main", gates={"ci": NS(evidence={"ci_scope": ran})})
+    sc = TSC._unit_tests_scope(cfg, None, it, "pytest -q", Path("."))
+    assert (sc is after) is (cut == 0), sc  # a run that cut nothing is the evidence, as before
+    assert cut == 0 or sc.scope == "full"
 
 
 def _over_budget(monkeypatch, *, awaiting: bool):
