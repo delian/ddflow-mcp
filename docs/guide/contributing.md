@@ -297,11 +297,14 @@ environment variable — the config file is committed, and a key in git is a lea
 
 To not export the variable in every shell, a reviewer in the git-ignored
 `.ddflow/local/reviewers.toml` may also name `api_key_file = "~/.config/me/gemini.key"`.
-The variable wins; the file is the fallback. The file must be a regular file you own with
-no group or other access (`chmod 600`, as ssh insists), is read at each call and never
-cached, and a missing, empty or too-open file makes the reviewer UNAVAILABLE with the
-reason. The path is data and the key never is: it appears in no log, event, error,
-review record or listing. `api_key_file` is refused in the committed `.ddflow/config.toml`.
+The order is an explicit `api_key_env`, then a valid `api_key_file`, then the kind's
+standard variable when `api_key_env` is unset (`ANTHROPIC_API_KEY` or `GEMINI_API_KEY`).
+The file must be a regular file you own with no group or other access (`chmod 600`, as ssh
+insists), is read at each call and never cached. A missing, empty or too-open file falls
+back to the kind's standard variable; without that or an explicit variable, the reviewer is
+UNAVAILABLE with the reason. The path is data and the key never is: it appears in no log,
+event, error, review record or listing. `api_key_file` is refused in the committed
+`.ddflow/config.toml`.
 
 Every way of not reviewing is reported distinctly, with its remedy: no key names the
 variable, a missing CLI names the binary, a dead server names the launch block you could
