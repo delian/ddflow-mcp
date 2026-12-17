@@ -372,9 +372,8 @@ def _asked(st, item: str) -> str:
 
 
 def _asked_now(repo: Path, ctx: Leaving, item: str) -> str:
-    """`_asked` from a fresh fold. `merge` asks it as its ``hold``, after its own checks and
-    proofs (minutes) and right before git lands the branch: an ask filed while the gates were
-    judged or the proofs ran still holds the item back."""
+    """`_asked` from a fresh fold: `merge`'s ``hold``, asked after its checks and proofs
+    (minutes), right before git lands; an ask filed meanwhile still holds the item back."""
     return _asked(_load_fresh(repo, ctx.agent)[2], item)
 
 
@@ -396,10 +395,9 @@ def _not_done(repo: Path, log, cfg, st, it, model: str, note: str = "") -> str:
 
 
 def _held_back(cfg, st, it, warnings: list[str], note: str) -> str:
-    """Why work with no blocker is still not `stop`'s to land, "" when it is (B1af15cdf54:
-    a lane that had parked its item on two pending approvals, with two reviewer gates stale,
-    called `stop` to leave and the item was merged and completed). Stop means pause: it lands
-    only what `complete --check` has nothing at all to say about and no person is asked about."""
+    """Why work with no blocker is still not `stop`'s to land, "" when it is (B1af15cdf54: a
+    lane's `stop` landed an item parked on two pending approvals, two reviewer gates stale).
+    It lands only what `complete --check` says nothing about and no person is asked about."""
     if cfg.lease.stop_lands == "never":
         return (
             f"stop pauses and lands nothing ([lease].stop_lands = never): to land it, "
