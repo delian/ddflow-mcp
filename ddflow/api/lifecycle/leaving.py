@@ -364,6 +364,15 @@ def _held(repo: Path, cfg, st, log, here: Path | None) -> list[str]:
     return sorted(iid for iid, it in st.items.items() if _mine(repo, cfg, it, log, here))
 
 
+def _asked_now(repo: Path, ctx: Leaving, item: str) -> str:
+    """`_held_back`'s pending asks from a fresh fold, right before the landing: judging the
+    gates takes minutes, and a question filed meanwhile must still hold the item back. What
+    is left is an ask filed between this look and merge's own start."""
+    _log, _cfg, st = _load_fresh(repo, ctx.agent)
+    asks = HO.pending_approvals(st, item, _now())
+    return f"waits for the operator: {', '.join(asks)} (`ddflow approvals show <id>`)" if asks else ""
+
+
 def _not_done(repo: Path, log, cfg, st, it, model: str, note: str = "") -> str:
     """Why ``it`` is not finished work, "" when landing and completing it needs no one.
     ``note`` is the leaving agent's own: with one, the stop is a pause (`_held_back`)."""
@@ -393,7 +402,7 @@ def _held_back(cfg, st, it, warnings: list[str], note: str) -> str:
         )
     if note:
         return "`stop --note` is a pause: it lands nothing (`ddflow merge` lands)"
-    if asks := HO.pending_approvals(st, it.id, _now()):
+    if asks := HO.pending_approvals(st, it.id, _now()):  # approvals and questions alike
         return f"waits for the operator: {', '.join(asks)} (`ddflow approvals show <id>`)"
     return warnings[0] if warnings else ""
 
@@ -484,9 +493,12 @@ def _leave(repo: Path, ctx: Leaving, item: str) -> dict[str, Any]:
         return lost
     if ctx.on_progress:  # said BEFORE anything lands: a stop that ships work is never silent
         ctx.on_progress(
-            f"{item}: every gate passed on the tree it lands and nobody is asked about it, so "
-            f"stop lands and completes it now (`ddflow stop --auto` only pauses)"
+            f"{item}: `complete --check` has no blocker and no warning and nobody is asked "
+            f"about it, so stop now tries to land it: merge, then complete "
+            f"([lease].stop_lands = clean; `ddflow stop --auto` only pauses)"
         )
+    if asked := _asked_now(repo, ctx, item):  # an ask filed while the gates were judged
+        return _paused_row(repo, ctx, item, asked)
     where = {"called_from": ctx.called_from, "shell_cwd": ctx.shell_cwd}
     landed = False  # a lease given back by THIS call's merge: the one excuse (`_lost_row`)
     if it.worktree and not it.merged_sha:

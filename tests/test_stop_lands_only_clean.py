@@ -140,8 +140,29 @@ def test_stop_says_it_will_land_before_it_does(repo):
 
     out = A.stop(repo, model="claude-opus-5", agent=AGENT, on_progress=say)
     assert out.data["completed"] == ["T1"], out.data
-    assert "T1" in said[0] and "land" in said[0] and "stop --auto" in said[0]
+    assert "T1" in said[0] and "tries to land" in said[0] and "stop --auto" in said[0]
     assert seen_unmerged[0] is True  # said first, landed after
+
+
+def test_an_ask_filed_while_the_gates_were_judged_still_holds_the_item_back(repo):
+    tree = _ready_to_land(repo)
+    filed: list[str] = []
+
+    def say(_line: str) -> None:  # the last moment before the landing
+        if not filed:
+            filed.append(_ask(repo, "question", "hold it?", "--item", "T1", "--key", "late"))
+
+    out = A.stop(repo, model="claude-opus-5", agent=AGENT, on_progress=say)
+    assert out.data["paused"] == ["T1"] and out.data["completed"] == [], out.data
+    assert filed[0] in out.data["actions"][0]["why"]
+    _not_landed(repo, tree)
+
+
+def test_a_blank_note_is_no_note(repo):
+    """As `pause`, which refuses a blank note as missing: `--note ""` is a stop without one."""
+    _ready_to_land(repo)
+    code, body, err = _stop(repo, "--note", "  ")
+    assert code == 0 and body["completed"] == ["T1"], (body, err)
 
 
 @pytest.mark.parametrize(
