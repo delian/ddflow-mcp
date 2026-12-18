@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from ddflow.services import harnessreg as HR
 from ddflow.services.lanes import endpoint as E
+from ddflow.services.lanes import opencode as OC
 
 PROBED = "2.4.1"
 PROBED_ON = "2026-12-16"
@@ -27,6 +28,10 @@ REREAD = (
 )
 
 
+#: Read off the same `run --help` again for OC-descriptor-resume-effort-flags.
+FLAGS_READ_ON = "2026-12-17"
+
+
 def _facts() -> dict:
     return HR.get("opencode").facts
 
@@ -39,6 +44,25 @@ def test_the_reread_facts_carry_the_probed_version_and_are_verified():
         assert facts[key]["d"] == PROBED_ON, key
         assert PROBED in facts[key]["src"], key
     assert "ps" in facts["detect.process_names"]["probe"]  # a name is read off a process, not help
+
+
+def test_the_resume_flag_and_the_effort_form_are_read_on_the_probed_version():
+    head = HR.get("opencode").headless
+    assert head.resume_flag == "--session"
+    assert head.effort_suffix == "#" and head.effort_flag == ""
+    for key in ("headless.resume_flag", "headless.effort_suffix"):
+        fact = _facts()[key]
+        assert (fact["s"], fact["ver"], fact["d"]) == ("verified", PROBED, FLAGS_READ_ON), key
+        assert PROBED in fact["src"] and fact["probe"] == "opencode run --help", key
+    # what the help does not show stays written down
+    assert "#variant" in _facts()["headless.effort_suffix"]["note"]
+
+
+def test_an_opencode_resume_names_the_session_before_the_message():
+    b = OC.Binary("opencode", "/x/opencode", f"opencode v{PROBED}", True)
+    argv = OC._with_session(b, OC.argv_for(b))
+    assert argv[argv.index("--session") + 1] == "{session}"
+    assert argv.index("--session") < argv.index(OC.MESSAGE)
 
 
 def test_the_launch_fact_records_the_background_service_the_probe_saw():

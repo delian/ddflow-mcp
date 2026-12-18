@@ -40,10 +40,17 @@ why = "opencode 2.x has no --dir (2.3.0 rejected it); the lane process starts in
 family = "opencode-process"
 kind = "descriptor"
 field = "headless.effort_flag"
-verdict = "gap"
+verdict = "intended"
 values = { kilo = "--variant", opencode = "" }
-why = "Kilo takes the effort as --variant; opencode 2.4.1 has no such flag (the model id takes provider/model#variant), so a spawn plan passes no effort to opencode."
-owner = "OC-descriptor-resume-effort-flags"
+why = "Two forms of one setting: Kilo takes the effort as --variant; opencode 2.4.1 has no such flag, so it declares effort_suffix (next row)."
+
+[[difference]]
+family = "opencode-process"
+kind = "descriptor"
+field = "headless.effort_suffix"
+verdict = "intended"
+values = { kilo = "", opencode = "#" }
+why = "opencode 2.4.1 takes the effort in the model id (provider/model#variant); a spawn plan appends it there."
 
 [[difference]]
 family = "opencode-process"
@@ -84,15 +91,6 @@ field = "headless.lane_end_when"
 verdict = "intended"
 values = { kilo = "", opencode = ".local/state/opencode/service.json" }
 why = "Where opencode registers its service under a HOME; Kilo registers none."
-
-[[difference]]
-family = "opencode-process"
-kind = "descriptor"
-field = "headless.resume_flag"
-verdict = "gap"
-values = { kilo = "--session", opencode = "" }
-why = "Kilo resumes with --session; opencode 2.4.1 run --help lists --session too, but the descriptor does not name it, so an opencode lane cannot be resumed in its session."
-owner = "OC-descriptor-resume-effort-flags"
 
 [[difference]]
 family = "opencode-process"

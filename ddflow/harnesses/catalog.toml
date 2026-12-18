@@ -103,7 +103,7 @@ note = "Which process names identify the agent, and the probe that verified its 
 [[orchestrator]]
 feature = "headless-launch"
 title = "Headless launch"
-descriptor_fields = ["headless.argv", "headless.model_flag", "headless.effort_flag", "headless.mcp_flag"]
+descriptor_fields = ["headless.argv", "headless.model_flag", "headless.effort_flag", "headless.effort_suffix", "headless.mcp_flag"]
 checks = ["argv", "facts"]
 note = "The launch template and how the model, effort and MCP are set per spawn."
 

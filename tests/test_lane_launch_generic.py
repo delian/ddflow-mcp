@@ -390,6 +390,12 @@ def test_template_fields_the_descriptor_cannot_honour_are_refused_before_approva
     assert T.problems(tpl(max_turns=3, autonomy="readonly"), root=repo) == []
 
 
+def test_a_template_effort_is_honoured_by_an_effort_suffix_instead_of_a_flag(tree):
+    repo, _, _ = tree
+    descriptor(repo, CLAUDE.replace('effort_flag = "--effort"\n', 'effort_suffix = "@"\n'))
+    assert T.problems(tpl(effort="high", autonomy="readonly"), root=repo) == []
+
+
 def test_a_malformed_project_descriptor_is_named_not_reported_missing(tree):
     repo, _, _ = tree
     descriptor(repo, "id = 'claude'\nthis is not toml")

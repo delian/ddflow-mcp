@@ -29,6 +29,7 @@ from typing import Any
 from ...config_sections.naming import NamingConfig
 from ...config_sections.spawn import SpawnConfig
 from ...core import naming
+from .. import effortform
 from . import identity as ID
 from . import runroute as RR
 from .facts import BINARY, BRIEF, PROMPT_FILE, Facts, native_safety_why, native_task_name
@@ -214,7 +215,7 @@ def _checks(spec: Spec, inp: Inputs, p: Plan, model: str, name: str) -> str:
             _again(spec, model="<model id>"),
         )
     _route_checks(spec, inp, p, name)
-    return _flag_checks(spec, inp, p, f)
+    return _flag_checks(spec, inp, p, f, model)
 
 
 def _route_checks(spec: Spec, inp: Inputs, p: Plan, name: str = "") -> None:
@@ -260,20 +261,13 @@ def _route_checks(spec: Spec, inp: Inputs, p: Plan, name: str = "") -> None:
         )
 
 
-def _flag_checks(spec: Spec, inp: Inputs, p: Plan, f: Facts | None) -> str:
+def _flag_checks(spec: Spec, inp: Inputs, p: Plan, f: Facts | None, model: str) -> str:
     profile = spec.permissions or inp.spawn.default_profile
     _budget_checks(spec, inp, p, f)
     if f is None:
         return profile
-    if spec.effort and not f.effort_flag:
-        _refuse(p, "effort_unsupported", f"{f.harness} has no effort flag", _again(spec, effort=""))
-    elif spec.effort and f.effort_values and spec.effort not in f.effort_values:
-        _refuse(
-            p,
-            "effort_unknown",
-            f"effort {spec.effort!r} is not one of {list(f.effort_values)}",
-            _again(spec, effort=f.effort_values[0]),
-        )
+    if spec.effort and (no := effortform.refusal(f, spec.effort, model)):
+        _refuse(p, no[0], no[1], _again(spec, **no[2]))
     if profile and profile not in f.permissions:
         have = list(f.permissions)
         from_knob = not spec.permissions or (
@@ -327,7 +321,7 @@ def _argv(spec: Spec, inp: Inputs, model: str, profile: str, cwd: str, binary: s
     words = {BINARY: binary, BRIEF: inp.brief, PROMPT_FILE: inp.brief_file, DIR: cwd}
     argv = [words.get(w, w) for w in f.argv]
     if model and f.model_flag:
-        argv += [f.model_flag, model]
+        argv += [f.model_flag, effortform.with_effort(model, f.effort_suffix, spec.effort)]
     if spec.effort and f.effort_flag:
         argv += [f.effort_flag, spec.effort]
     if spec.budget_usd is not None and f.budget_flag:

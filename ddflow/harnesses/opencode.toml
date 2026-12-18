@@ -72,6 +72,8 @@ model_flag = "--model"
 output_flag = "--format"
 output_format = "json"
 file_flag = "--file"
+resume_flag = "--session"
+effort_suffix = "#"
 autonomy = "auto"
 # opencode 2.x keeps one background server per HOME; a lane gets a private one that ends with its run,
 # and what a lane left registered is ended by opencode's own stop command (B2da8e409cc)
@@ -160,6 +162,24 @@ ver = "2.4.1"
 probe = "opencode run --help"
 by = "impl-opencode-prep, OC-install-probe"
 
+[facts."headless.effort_suffix"]
+s = "verified"
+src = "probe: opencode 2.4.1 run --help lists --model, -m string as provider/model#variant and no --variant or effort flag"
+d = "2026-12-17"
+ver = "2.4.1"
+probe = "opencode run --help"
+by = "impl-oc-resume, OC-descriptor-resume-effort-flags"
+note = "A model-id suffix, not a flag: the effort is appended as provider/model#variant. READ, not run: https://opencode.ai/docs/models/ says variants are named options for one model, often used for reasoning effort, and that variant names come from the selected model's current catalog metadata, so no list of values is kept here and any effort is passed through; source at tag v2.4.1 (packages/cli/src/run/run.ts) takes `variant` from the parsed model. What a name the model does not offer does was not read. --thinking only shows thinking blocks. 1.x was not read"
+
+[facts."headless.resume_flag"]
+s = "verified"
+src = "probe: opencode 2.4.1 run --help lists --session, -s string (Session ID to continue, or to create if it does not exist)"
+d = "2026-12-17"
+ver = "2.4.1"
+probe = "opencode run --help"
+by = "impl-oc-resume, OC-descriptor-resume-effort-flags"
+note = "Also --continue, -c (the last session) and --fork. The flag is read off the help; no session was resumed (no run against a model). A resume needs the session id from the run stream, whose 2.x shape was not read (family row stream_rules)"
+
 [facts."headless.output_flag"]
 s = "verified"
 src = "probe: opencode 2.4.1 run --help lists --format choice (default, json)"
@@ -188,7 +208,7 @@ by = "impl-opencode-prep, OC-install-probe"
 date = "2026-10-09"
 sources = ["https://github.com/anomalyco/opencode"]
 record = "R-hx-opencode"
-unverified = ["session id env var", "[headless] effort_flag, resume_flag, max_turns_flag and exit codes (not read on opencode; probe: opencode run --help on a machine that has it)"]
+unverified = ["session id env var", "[headless] max_turns_flag and exit codes: run --help on 2.4.1 lists no turn cap, so none is set, and no exit code was read; probe: a model-backed run; echo $?"]
 
 # P-spawn.facts: how delegation behaves (research doc: docs/ddflow/research/spawn-semantics.md).
 [spawn]
