@@ -38,6 +38,7 @@ from ..adapters.lanes import (
     transports,
     unavailable,
 )
+from . import effortform
 from .engines import limit_detect, stream_map
 from .harnessv2 import Autonomy, Headless
 
@@ -106,12 +107,9 @@ def spec_from_headless(  # noqa: PLR0913  (one parameter per argv placeholder)
     if headless.none or not headless.argv:
         return unavailable("the descriptor has no [headless] launch template")
     if headless.effort_suffix and effort:  # the model id carries the effort: no flag
-        if not model or headless.effort_suffix in model:
-            return unavailable(
-                f"the effort goes in the model id as <model>{headless.effort_suffix}<effort>: "
-                f"it needs one model that carries none yet, got {model!r}"
-            )
-        model, effort = f"{model}{headless.effort_suffix}{effort}", ""
+        if no := effortform.gap(model, headless.effort_suffix):
+            return unavailable(no[1])
+        model, effort = effortform.with_effort(model, headless.effort_suffix, effort), ""
     argv = [*headless.argv, *headless.lane_argv]
     values: dict[str, str] = {"dir": spec.get("cwd") or ""}
     flagged = (

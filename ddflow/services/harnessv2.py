@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..adapters.tools import version_at_least as _at_least
+from . import agentservice, effortform
 
 
 class DescriptorError(ValueError):
@@ -96,9 +97,7 @@ class Headless:
     argv: tuple[str, ...] = ()  #: command template; placeholders are the driver's
     model_flag: str = ""
     effort_flag: str = ""
-    #: For an agent with no effort flag whose MODEL ID takes it: the effort is appended to the
-    #: model_flag value after this separator (opencode "#": provider/model#high).
-    effort_suffix: str = ""
+    effort_suffix: str = ""  #: no effort flag: `<model><suffix><effort>` (`effortform`)
     mcp_flag: str = ""  #: how MCP servers are injected at launch
     autonomy: str = ""  #: a profile id of [autonomy].profiles
     max_turns_flag: str = ""
@@ -159,10 +158,6 @@ class Headless:
         """The end-of-lane command for ``version``; () as above."""
         ok = self.lane_end_argv and _applies(self.lane_end_since, version, read)
         return self.lane_end_argv if ok else ()
-
-
-#: A ``*_since`` value: dotted whole numbers.
-_VERSION = re.compile(r"\d+(?:\.\d+)*")
 
 
 def version_at_least(version: str, since: str) -> bool | None:
@@ -382,55 +377,11 @@ def _check_headless_table(name: str, table: dict, where: str) -> None:
         val = table.get(key)
         if val not in (None, "") and not (isinstance(val, str) and _FLAG.fullmatch(val)):
             raise DescriptorError(f"{where}: headless.{key} must be one flag word such as --dir")
-    _check_effort_suffix(table, where)
+    if why := effortform.descriptor_problem(table):
+        raise DescriptorError(f"{where}: {why}")
     _check_route_env(table, where)
-    _check_agent_service(table, where)
-
-
-def _check_effort_suffix(table: dict, where: str) -> None:
-    val = table.get("effort_suffix")
-    if val in (None, ""):
-        return
-    if not isinstance(val, str) or any(c.isspace() for c in val):
-        raise DescriptorError(f"{where}: headless.effort_suffix must be a separator such as #")
-    if not table.get("model_flag"):
-        raise DescriptorError(f"{where}: headless.effort_suffix needs headless.model_flag")
-    if table.get("effort_flag"):
-        raise DescriptorError(f"{where}: headless.effort_suffix and effort_flag are two forms: one")
-
-
-def _since(v: Any) -> bool:
-    return isinstance(v, str) and bool(_VERSION.fullmatch(v))
-
-
-#: The private-server flag and the end-of-lane command: key -> (the fact it needs, valid, why).
-_SERVICE_RULES: dict[str, tuple[str, Any, str]] = {
-    "standalone_since": ("standalone_flag", _since, "must be a dotted version such as 2.4"),
-    "lane_end_since": ("lane_end_argv", _since, "must be a dotted version such as 2.4"),
-    "lane_end_argv": (
-        "lane_end_timeout_s",
-        lambda v: isinstance(v, list) and len(v) > 1 and all(isinstance(w, str) and w for w in v),
-        "must be the binary and at least one more word",
-    ),
-    "lane_end_when": (
-        "lane_end_argv",
-        lambda v: isinstance(v, str) and v[:1] not in "/~" and ".." not in v.split("/"),
-        "must be a path inside the lane home",
-    ),
-    "lane_end_pid_key": ("lane_end_when", lambda v: isinstance(v, str), "must be a JSON key"),
-    "lane_end_timeout_s": ("lane_end_argv", lambda v: type(v) is int and v > 0, "must be > 0"),
-}
-
-
-def _check_agent_service(table: dict, where: str) -> None:
-    for key, (fact, valid, why) in _SERVICE_RULES.items():
-        val = table.get(key)
-        if val in (None, "", []):
-            continue
-        if fact and not table.get(fact):
-            raise DescriptorError(f"{where}: headless.{key} needs headless.{fact}")
-        if not valid(val):
-            raise DescriptorError(f"{where}: headless.{key} {why}")
+    if why := agentservice.problem(table):
+        raise DescriptorError(f"{where}: {why}")
 
 
 #: An environment variable name a descriptor may route a value into.
