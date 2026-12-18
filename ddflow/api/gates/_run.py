@@ -71,6 +71,7 @@ from ._vet import (
     _not_gated_skip_note,
     _override_gate,
     _roborev_reviewer,
+    _unconfigured_route,
     _vet_claims,
 )
 
@@ -663,9 +664,8 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
                     ],
                 )
             )
-        # MEASURED, and passed apart from what the caller supplied: merged into `ev`
-        # they made every bare pass look evidenced (bug Bbc9a7ee3f2). Nothing, rather
-        # than another item's tree, when the caller stands in one.
+        # MEASURED, apart from what the caller supplied: in `ev` it made every bare pass
+        # look evidenced (bug Bbc9a7ee3f2). Nothing from another item's tree.
 
     # A command gate's pass is `gate run`'s to give (Bed643a611b); and what a hand record
     # could not measure is said in it (Bb305b43f56).
@@ -679,15 +679,15 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
     vetted = _vet_claims(repo, cfg, st, log, it, gdef, gate, wt, evidence, skip)
     if vetted.refusal:
         return O.refused("gate.record", vetted.refusal, id=item, gate=gate, outcome=result)
-    if not force and (
-        why := _implement_without_commits(
-            repo, cfg, it, gate, result, wt, _has_research_note(st, it)
-        )
+    if why := _implement_without_commits(
+        repo, cfg, it, gate, result, wt, _has_research_note(st, it), force=force
     ):
         return O.refused("gate.record", why, id=item, gate=gate, outcome=result)
     ev.update(vetted.evidence)
     warning = " ".join(filter(None, [warning, vetted.note]))
     by, note = _roborev_reviewer(repo, wt, gate, ev, evidence.model, skip=skip, gdef=gdef, cfg=cfg)
+    if why := _unconfigured_route(repo, wt, item, gate, result, ev):
+        return O.refused("gate.record", why, id=item, gate=gate, outcome=result)
     warning = " ".join(filter(None, [warning, note]))
 
     warning = " ".join(filter(None, [warning, G.untriaged_note(it, gate)]))
