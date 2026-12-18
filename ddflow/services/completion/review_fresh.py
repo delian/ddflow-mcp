@@ -47,7 +47,9 @@ def _synced_shared(repo: Path, cfg: Config, evidence: object, head: str, base: s
     the round, as literal globs; [] when git cannot tell. The item's own commits are the
     non-merge ones ``head`` reaches and neither the round's head nor ``base`` does: a side
     branch of the item merged in counts, and so does a merge commit that wrote the file itself
-    (a conflict resolution); what a clean sync brought from the base does not."""
+    (a conflict resolution); what a clean sync brought from the base does not. A file that is
+    gone at ``head`` stays a difference whoever removed it (as for `[review].doc_globs`): the
+    review is asked again rather than guessed about."""
     shared = list(cfg.lease.shared_globs)
     recorded = LB.full(evidence or {}).get(REVIEWED_PATHS_FIELD) or {}
     mine = [p for p in recorded if shared and is_shared(p, shared)]

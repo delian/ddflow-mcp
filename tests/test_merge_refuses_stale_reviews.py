@@ -311,7 +311,9 @@ def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(
     ):  # fmt: skip
         evidence = {"ran_in": {"head": _head(repo)}, **extra}
         data = {"gate": gate, "by": "ddflow", "reason": "partial", "evidence": evidence}
-        EventLog(repo, "ddflow-gate-run").append("gate.partial", "T1", data)
+        # the empty list is on a PASSED review: the outcome the review rule takes
+        kind = "gate.passed" if gate == "rubber_duck" else "gate.partial"
+        EventLog(repo, "ddflow-gate-run").append(kind, "T1", data)
     _commit(repo, "x.py", "x = 2\n")
     _log, cfg, st = _load_fresh(repo, "")
     cfg.merge.fresh_gates = ["ci", "unit_tests", "critic", "standards", "rubber_duck"]
