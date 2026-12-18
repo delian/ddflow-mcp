@@ -333,6 +333,7 @@ def test_the_items_own_later_edit_of_a_shared_file_still_stales_the_review(repo)
     _git(tree, "commit", "-qam", "the item edits the pin file after the review")
     code, text = _merge(repo)
     assert code == 3 and "pins é.txt" in text, text
+    _held(repo, tree)
 
 
 def test_an_edit_of_a_shared_file_that_arrives_by_a_side_branch_of_the_item_still_stales(repo):
@@ -355,6 +356,7 @@ def test_an_edit_of_a_shared_file_that_arrives_by_a_side_branch_of_the_item_stil
     _git(tree, "merge", "-q", "--no-ff", "--no-edit", "side")
     code, text = _merge(repo)
     assert code == 3 and "pins.txt" in text and "evidence is stale" in text, text
+    _held(repo, tree)
 
 
 @pytest.mark.parametrize(
@@ -387,6 +389,8 @@ def test_a_conflict_in_a_shared_file_resolved_by_the_item_still_stales_the_revie
     got, text = _merge(repo)
     assert got == code, text
     assert ("pins é.txt" in text and "evidence is stale" in text) == bool(code), text
+    if code:
+        _held(repo, tree)
 
 
 def test_a_branch_moved_back_behind_the_round_gets_no_shared_file_exemption(repo):
@@ -407,6 +411,7 @@ def test_a_branch_moved_back_behind_the_round_gets_no_shared_file_exemption(repo
     _git(tree, "reset", "-q", "--hard", "HEAD~1")  # the branch drops the reviewed commit
     code, text = _merge(repo)
     assert code == 3 and "pins.txt" in text and "evidence is stale" in text, text
+    _held(repo, tree)
 
 
 def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(repo):
