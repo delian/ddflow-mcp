@@ -50,7 +50,7 @@ def test_since_excludes_earlier_bugs(repo):
     from ddflow.adapters.clock import DEFAULT as CLOCK
     from ddflow.core import clock
 
-    mark = clock.iso_at(CLOCK.wall() + 5)
+    mark = clock.iso_at(CLOCK.wall() + 3600)
     assert _data(repo, "--since", "2020-01-01")["bugs"]
     # a time in the future is refused, not an empty report
     code, _, _err = run_cli(repo, "coordinator-report", "--since", mark)
@@ -154,3 +154,20 @@ def test_a_remerged_item_moves_to_its_last_merge(repo):
     log.append("worktree.merged", "Y", {"sha": "bbbbbbbbbbbb"})
     log.append("worktree.merged", "X", {"sha": "cccccccccccc"})
     assert [m["item"] for m in _data(repo, "--since", "1h")["merges"]] == ["Y", "X"]
+
+
+def test_the_unreadable_line_survives_a_cut():
+    data = {
+        "since": "s",
+        "now": "n",
+        "lanes": None,
+        "main": "",
+        "approvals": [],
+        "running": [],
+        "bugs": [],
+        "merges": [],
+        "unreadable": [{"part": "merges", "reason": "disk"}],
+    }
+    text = LR.render(data, max_lines=5).strip().splitlines()
+    assert len(text) == 5 and text[-1].startswith("Could not read: merges")
+    assert "Main: unreadable" not in "\n".join(text)

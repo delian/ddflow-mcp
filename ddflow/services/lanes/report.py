@@ -22,6 +22,7 @@ from typing import Any
 
 from ...core import clock
 from .. import gates as G
+from .. import mainwatch as MW
 from ..gates import stale_head as SH
 
 #: The lines of the default text: a coordinator reads it every hour (`--lines` changes it).
@@ -49,7 +50,12 @@ def gate_rows(ctx: Any, item_id: str) -> dict[str, Any]:
     unknown = False
     try:
         for line in SH.stale_gate_blockers(
-            ctx.repo, ctx.cfg, ctx.st, item_id, it.branch, it.base or "main"
+            ctx.repo,
+            ctx.cfg,
+            ctx.st,
+            item_id,
+            it.branch,
+            it.base or MW.base_branch(ctx.repo, ctx.cfg),
         ):
             stale.append(line.partition(" evidence")[0])
     except READ_ERRORS:
@@ -69,8 +75,10 @@ def gate_rows(ctx: Any, item_id: str) -> dict[str, Any]:
 def running(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
     """The gates of the running items. At most ``cap`` are inspected (each costs git calls); the
     rest are listed with ``skipped`` so the work is bounded and the cut is visible (0: all)."""
-    live = ctx.st.active_leases(ctx.now, ctx.cfg.lease.grace_s)
-    ids = [i for i in sorted(live) if i in ctx.st.items and not ctx.st.items[i].removed]
+    grace = ctx.cfg.lease.grace_s
+    # a lapsed lease is a stale lane: its gates are what the coordinator wants most
+    held = {**ctx.st.expired_leases(ctx.now, grace), **ctx.st.active_leases(ctx.now, grace)}
+    ids = [i for i in sorted(held) if i in ctx.st.items and not ctx.st.items[i].removed]
     rows = [gate_rows(ctx, i) for i in (ids[:cap] if cap > 0 else ids)]
     rows += [{"item": i, "skipped": True} for i in (ids[cap:] if cap > 0 else [])]
     return rows
@@ -120,7 +128,7 @@ def collect(ctx: Any, parts: Mapping[str, Callable[[Any], Any]], rows: int = 0) 
         }
         if lanes
         else None,
-        "main": (main.lines[0] if main and main.lines else None),
+        "main": ((main.lines[0] if main.lines else "(no state line)") if main else None),
         "approvals": (approvals.data.get("rows", []) if approvals else None),
         "running": run,
         "bugs": (bugs.data.get("new", []) if bugs else None),
@@ -175,7 +183,9 @@ def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: in
 
     lane_block(data["lanes"], block)
     out.append(
-        f"Main: {' '.join(str(data['main']).split())}" if data["main"] else "Main: unreadable"
+        f"Main: {' '.join(str(data['main']).split())}"
+        if data["main"] is not None
+        else "Main: unreadable"
     )
     appr = data["approvals"]
     block(
@@ -212,6 +222,7 @@ def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: in
         else "Could not read: nothing"
     )
     if max_lines > 0 and len(out) > max_lines:
-        left = len(out) - (max_lines - 1)
-        out = [*out[: max_lines - 1], f"(+{left} more lines; raise --lines)"]
+        # the last line (what could not be read) is never the one cut
+        left = len(out) - (max_lines - 2)
+        out = [*out[: max_lines - 2], f"(+{left} more lines; raise --lines)", out[-1]]
     return "\n".join(out) + "\n"
