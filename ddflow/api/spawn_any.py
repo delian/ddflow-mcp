@@ -1,0 +1,101 @@
+"""`ddflow spawn wait` with no lane (AA-wait-lane-attention): block until ANY of my lanes needs me.
+
+Reads every lane the caller started (the registry, master == caller), their `lane.ended` records
+and the asks waiting for a person, hands them to the pure `services.spawn.attention.scan`, and
+re-reads every `spawn.wait_poll_s` until one lane has something new (ends, ends unfinished, fails,
+stalls, asks a question or an approval) or the timeout (capped by `spawn.wait_timeout_s`) passes.
+Bounded, read-only, no daemon: the harness decides how to wait on the call. The cursor keeps
+nothing reported twice or missed between calls. Ports as `spawn_result`: registry, event log, clock.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from ..adapters.clock import DEFAULT as CLOCK
+from ..core import outcome as O
+from ..services.approvals import view as AV
+from ..services.lanes import ended as EN
+from ..services.lanes import registry as REG
+from ..services.spawn import attention as AT
+from . import spawn_result as SRES
+from . import spawn_run as SR
+from ._base import _load
+
+
+def _facts(repo: Path, agent: str, master: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Any]:
+    log, cfg, st = _load(repo, agent)
+    ends = EN.ended_by_lane(log.read_all())
+    now = CLOCK.wall()
+    rows = []
+    for e in REG.all_entries(repo):
+        if master and e.master != master:
+            continue
+        state = SR._shown(e, REG.supervisor_alive(e), now)
+        klass = (ends.get(e.lane, ("", {}))[1] or {}).get("class")
+        rows.append({
+            "lane": e.lane, "item": e.item, "state": state, "class": klass,
+            "holder": e.holder, "ended_at": e.ended_at, "supervisor_pid": e.supervisor_pid,
+        })  # fmt: skip
+    asks = [
+        {"id": r["id"], "requested_by": r["requested_by"], "type": r["type"], "verb": r["verb"]}
+        for r in AV.waiting_for_a_person(st)
+    ]
+    return rows, asks, cfg
+
+
+def _text(events: list[dict[str, Any]], running: list[str], more: int, tail: str) -> str:
+    lines = [
+        f"lane {e['lane']}: {e['reason']}"
+        + (f" ({e['class']})" if e.get("class") else "")
+        + f" (item {e['item']}); next: {e['next']}"
+        for e in events
+    ]
+    if more:
+        lines.append(f"+{more} more waiting: the next wait reports them")
+    if running:
+        lines.append("still running: " + ", ".join(running))
+    return "\n".join(lines + ([tail] if tail else []))
+
+
+def wait_any(repo: Path, timeout_s: Any = None, cursor: str = "", agent: str = "", master: str = "") -> O.Outcome:
+    """The blocking call over all of ``master``'s lanes (default: the caller's own)."""
+    repo = Path(repo)
+    _log, cfg, _st = _load(repo, agent)
+    limit = SRES.wait_limit(timeout_s, cfg.spawn.wait_timeout_s)
+    if limit is None:
+        why = f"--timeout must be a finite number of seconds, not {timeout_s!r}"
+        return O.refused("spawn.wait", why, lane={}, text=f"{why}; next: ddflow spawn wait")
+    who = master if master not in ("", "auto") else agent
+    seen = AT.parse_cursor(cursor)
+    poll = max(1, cfg.spawn.wait_poll_s)
+    cap = max(1, cfg.spawn.list_rows)
+    deadline = CLOCK.monotonic() + limit
+    try:
+        while True:
+            rows, asks, _c = _facts(repo, agent, who)
+            res = AT.scan(rows, asks, seen, cap=cap)
+            left = deadline - CLOCK.monotonic()
+            if res.events or left <= 0 or not rows:
+                break
+            CLOCK.sleep(min(poll, left))
+    except OSError as exc:
+        return O.failed("spawn.wait", f"the lane directory cannot be read: {exc}")
+    flag = f" --cursor {res.cursor}" if res.cursor else ""
+    nxt = "ddflow spawn wait" + flag
+    data = {
+        "attention": res.events, "running": res.running, "more": res.more,
+        "cursor": res.cursor, "poll": nxt, "timed_out": not res.events, "timeout_s": limit,
+        "lanes": len(rows),
+    }  # fmt: skip
+    if not rows:
+        text = "no lanes: nothing to wait for; start one with `ddflow spawn --run --template T --item I`"
+        return O.nothing("spawn.wait", "no lanes", text=text, lane=data)
+    tail = "" if res.events else f"nothing needs attention after {limit:g}s; wait again: {nxt}"
+    if res.events and (res.more or res.running):
+        tail = f"wait again: {nxt}"
+    text = _text(res.events, res.running, res.more, tail)
+    if not res.events:
+        return O.nothing("spawn.wait", "no lane needs attention yet", text=text, lane=data)
+    return O.ok("spawn.wait", text=text, lane=data)

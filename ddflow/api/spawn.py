@@ -40,6 +40,7 @@ from ..services.spawn import facts as F
 from ..services.spawn import plan as P
 from ..services.spawn import render as R
 from ..services.spawn import run as RUN
+from . import spawn_any as SANY
 from . import spawn_result as SRES
 from . import spawn_run as SR
 from ._base import _load
@@ -302,6 +303,7 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
     result: bool = False,
     timeout_s: float | None = None,
     blocking: bool = False,
+    cursor: str = "",
     agent: str = "",
 ) -> O.Outcome:
     """`--plan`: the plan for a worker spec (starts nothing); `--run`: start a detached worker from
@@ -314,6 +316,8 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
         return SR.status(Path(repo), lane, agent)
     if verb == "resume":
         return SR.resume(Path(repo), lane, task, agent)
+    if verb == "wait" and not lane:  # AA-wait-lane-attention: all my lanes
+        return SANY.wait_any(Path(repo), timeout_s, cursor, agent, "" if master == AUTO else master)
     if verb == "wait":
         return SRES.wait(Path(repo), lane, timeout_s, agent)
     if verb == "stop":
