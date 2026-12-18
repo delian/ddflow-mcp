@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 from conftest import pass_pipeline, run_cli
-from test_stop_lands_nothing import _ask, _not_landed, _stale_review
-from test_stop_protocol import AGENT, _as, _git, _item
+from test_stop_lands_nothing import _ask, _stale_review
+from test_stop_protocol import AGENT, _as, _git, _item, _kinds
 from test_stop_protocol_stop import _ready_to_land, _tool
 
 from ddflow.core.handlers.asks import asks_of
@@ -208,20 +208,21 @@ def test_a_sync_that_only_brings_mains_change_to_a_shared_file_does_not_stale_th
 
 
 def test_the_items_own_later_edit_of_a_shared_file_still_stales_the_review(repo):
-    (repo / "pins.txt").write_text("one\n")
-    _git(repo, "add", "pins.txt")
+    """The name is one git quotes in its plain output: it is read as the path it is."""
+    (repo / "pins é.txt").write_text("one\n")
+    _git(repo, "add", "pins é.txt")
     _git(repo, "commit", "-qm", "a shared pin file")
-    _config(repo, "lease.shared_globs", '["pins.txt"]')
+    _config(repo, "lease.shared_globs", '["pins é.txt"]')
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "config")
     tree = _ready_to_land(repo, name="a.py")
-    (tree / "pins.txt").write_text("one\nmine\n")
+    (tree / "pins é.txt").write_text("one\nmine\n")
     _git(tree, "commit", "-qam", "the item's own line in the pin file")
     pass_pipeline(repo, "T1", omit=("merge",))
-    (tree / "pins.txt").write_text("one\nmine\nand more of mine\n")
+    (tree / "pins é.txt").write_text("one\nmine\nand more of mine\n")
     _git(tree, "commit", "-qam", "the item edits the pin file after the review")
     code, text = _merge(repo)
-    assert code == 3 and "pins.txt" in text, text
+    assert code == 3 and "pins é.txt" in text, text
 
 
 def test_an_edit_of_a_shared_file_that_arrives_by_a_side_branch_of_the_item_still_stales(repo):
@@ -255,27 +256,29 @@ def test_a_conflict_in_a_shared_file_resolved_by_the_item_still_stales_the_revie
     """The resolution is written by the merge commit itself: nobody reviewed it. Taking main's
     side whole is not one: the item then changes nothing in the file, which is no stale
     evidence at `complete` either (one rule), and the command gates are judged by commit."""
-    (repo / "pins.txt").write_text("one\n")
-    _git(repo, "add", "pins.txt")
+    (repo / "pins é.txt").write_text("one\n")
+    _git(repo, "add", "pins é.txt")
     _git(repo, "commit", "-qm", "a shared pin file")
-    _config(repo, "lease.shared_globs", '["pins.txt"]')
+    _config(repo, "lease.shared_globs", '["pins é.txt"]')
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "config")
     tree = _ready_to_land(repo, name="a.py")
-    (tree / "pins.txt").write_text("one mine\n")
+    (tree / "pins é.txt").write_text("one mine\n")
     _git(tree, "commit", "-qam", "the item's own edit of the pin line")
     pass_pipeline(repo, "T1", omit=("merge",))
-    (repo / "pins.txt").write_text("one theirs\n")
+    (repo / "pins é.txt").write_text("one theirs\n")
     _git(repo, "commit", "-qam", "main edits the same line")
     main = _git(repo, "rev-parse", "HEAD").strip()
     subprocess.run(
         ["git", "merge", "-q", "--no-edit", main], cwd=tree, check=False, capture_output=True
     )
-    (tree / "pins.txt").write_text(resolved)
-    _git(tree, "add", "pins.txt")
+    (tree / "pins é.txt").write_text(resolved)
+    _git(tree, "add", "pins é.txt")
     _git(tree, "commit", "-qm", "merge main, conflict resolved")
     got, text = _merge(repo)
-    assert got == code and (("pins.txt" in text and "evidence is stale" in text) or not code), text
+    assert got == code and (("pins é.txt" in text and "evidence is stale" in text) or not code), (
+        text
+    )
 
 
 def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(repo):
@@ -365,4 +368,4 @@ def test_the_pull_request_flow_refuses_before_a_request_opens(repo):
 def _not_landed_or_parked(repo, tree) -> None:
     it = _item(repo)
     assert not it.merged_sha and it.state == "running" and tree.is_dir()
-    assert _not_landed is not None
+    assert not [k for k in _kinds(repo) if k.startswith("pr.")], _kinds(repo)

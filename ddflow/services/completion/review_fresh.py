@@ -54,14 +54,24 @@ def _synced_shared(repo: Path, cfg: Config, evidence: object, head: str, base: s
     if not mine or not since or not base:
         return []
     span = (head, f"^{since}", f"^{base}")
-    r = GIT.run(repo, "log", "--no-merges", "--name-only", "--pretty=format:", *span)
-    # a merge commit that wrote a path itself (a conflict resolution): `--cc` shows only those
-    m = GIT.run(repo, "log", "--merges", "--cc", "-p", "--pretty=format:", *span)
-    if not r.ok or not m.ok:
+    # -z: the names as they are, never git's quoted spelling of them
+    r = GIT.run(repo, "log", "--no-merges", "--name-only", "-z", "--pretty=format:", *span)
+    if not r.ok:
         return []
-    resolved = {ln[len(_CC) :] for ln in m.out.splitlines() if ln.startswith(_CC)}
-    touched = {n for n in r.out.splitlines() if n} | resolved
-    return [_glob.escape(p) for p in mine if p not in touched]
+    touched = {n.strip("\n") for n in r.out.split("\0")}
+    out = []
+    for path in mine:
+        if path in touched:
+            continue
+        # a merge commit that wrote the file itself (a conflict resolution): `--cc` prints a
+        # file only then, and the path is asked for, so its spelling in the output is not read
+        scope = ("--full-history", *span, "--", f":(literal){path}")
+        m = GIT.run(repo, "log", "--merges", "--cc", "-p", "--pretty=format:", *scope)
+        if not m.ok:
+            return []
+        if not any(ln.startswith(_CC) for ln in m.out.splitlines()):
+            out.append(_glob.escape(path))
+    return out
 
 
 def stale_reviews(
