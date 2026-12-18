@@ -10,6 +10,7 @@ names no commit, or a commit git cannot read, is unknown, never a refusal."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from ...adapters import git as G
@@ -23,6 +24,7 @@ from .evidence import (
     normal_fingerprint,
     recorded_content,
 )
+from .reviewed_paths import REVIEWED_PATHS_FIELD
 
 #: Outcomes that claim something about a tree; skipped / unavailable / not run claim none.
 _CLAIMING = ("passed", "partial")
@@ -58,6 +60,11 @@ def _rev(repo: Path, ref: str) -> str:
     return r.out.strip() if r.ok else ""
 
 
+def head_at(repo: Path, ref: str) -> str:
+    """The commit ``ref`` names, "" when it names none."""
+    return _rev(repo, ref) if ref else ""
+
+
 def moved_since(repo: Path, tested: str, head: str, base: str) -> bool:
     """Did the item's own files change between ``tested`` and ``head``? False when they are
     the same commit or when git cannot tell."""
@@ -84,11 +91,32 @@ def _same_content(repo: Path, evidence: object, head: str) -> bool:
     return bool(recorded) and recorded == content_id(commit_tree_entries(repo, head))
 
 
+def _review_blocker(item_id: str, gate: str, why: str) -> str:
+    return (
+        f"{gate} evidence is stale: it passed on an older tree ({why}). Review the current "
+        f"head with `ddflow review {item_id} --gate {gate}` (`--delta` rechecks only what "
+        f"changed; a gate recorded by hand is recorded again, `ddflow gate status {item_id}` "
+        f"says how), then merge ([merge].fresh_gates names the gates checked, "
+        f"[merge].stale_gate_evidence = off turns the check off)."
+    )
+
+
 def stale_gate_blockers(
-    repo: Path, cfg: Config, state: State, item_id: str, branch: str, base: str
+    repo: Path,
+    cfg: Config,
+    state: State,
+    item_id: str,
+    branch: str,
+    base: str,
+    *,
+    reviews: Mapping[str, str] | None = None,
+    rechecked: bool = False,
 ) -> list[str]:
-    """One blocker per `[merge].fresh_gates` gate whose passed or partial outcome describes a
-    commit other than ``branch``'s head (with the item's own files changed since)."""
+    """One blocker per `[merge].fresh_gates` gate whose passed or partial outcome is not about
+    ``branch``'s head. A command gate (ci, unit_tests) is judged by the commit it ran at, with
+    the item's own files changed since; ``rechecked`` (a landing whose ci was just re-run on
+    this tree) excuses those. A review is judged by its own rule and never by its commit:
+    ``reviews`` is {gate: why} for the stale ones (`completion.review_fresh`, B978b46ac45)."""
     it = state.items.get(item_id)
     if it is None or not branch or cfg.merge.stale_gate_evidence != "refuse":
         return []
@@ -97,6 +125,14 @@ def stale_gate_blockers(
     for gate in cfg.merge.fresh_gates:
         rec = it.gates.get(gate)
         if rec is None or rec.outcome not in _CLAIMING:
+            continue
+        if reviews is not None and isinstance(
+            LB.full(rec.evidence or {}).get(REVIEWED_PATHS_FIELD), dict
+        ):
+            if gate in reviews:
+                out.append(_review_blocker(item_id, gate, reviews[gate]))
+            continue
+        if rechecked:
             continue
         tested = tested_head(rec.evidence or {})
         if moved_since(repo, tested, head, base) and not _same_content(repo, rec.evidence, head):

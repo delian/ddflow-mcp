@@ -167,8 +167,8 @@ def _source(
     if isinstance(found, O.Outcome):
         return found
     # Bd6e420f545: against the branch that WILL land, named or inferred
-    stale = _stale_gate_refusal(repo, cfg, st, it.id, found[0])
-    return found if stale is None or rechecked else stale
+    stale = _stale_gate_refusal(repo, cfg, st, it.id, found[0], rechecked)
+    return found if stale is None else stale
 
 
 def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may override, plus where it stands

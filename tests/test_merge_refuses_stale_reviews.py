@@ -1,0 +1,213 @@
+"""B978b46ac45: plain `ddflow merge` landed an item whose reviewer gates had passed on an older
+tree and that had an operator approval pending, exit 0, naming neither. `[merge].fresh_gates`
+now holds the reviewer gates too (judged by the review's own rule, the one `complete` prints as
+"passed on a different tree"), and `[merge].pending_asks` refuses while a person's answer is
+owed (operator Q6a5b8133bb). Each refusal names the gate or the request and the next call."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from conftest import pass_pipeline, run_cli
+from test_stop_lands_nothing import _ask, _not_landed, _stale_review
+from test_stop_protocol import AGENT, _as, _git, _item
+from test_stop_protocol_stop import _ready_to_land, _tool
+
+
+def _merge(repo, *argv, item="T1"):
+    code, out, err = _as(repo, AGENT, "merge", item, *argv)
+    return code, " ".join((out + err).split())
+
+
+def _held(repo, tree) -> None:
+    """Refused before any git action: nothing landed, the lease and the tree stand."""
+    it = _item(repo)
+    assert it.state == "running" and not it.merged_sha and it.lease.holder == AGENT
+    assert tree.is_dir() and not (repo / "a.py").exists()
+
+
+def _config(repo, *pairs: str) -> None:
+    for key, value in zip(pairs[::2], pairs[1::2], strict=True):
+        code, out, err = run_cli(repo, "config", key, value)
+        assert code == 0, out + err
+
+
+def test_a_fresh_item_with_nothing_pending_lands(repo):
+    _ready_to_land(repo)
+    code, text = _merge(repo)
+    assert code == 0, text
+    assert _item(repo).merged_sha and (repo / "a.py").exists()
+
+
+def test_a_review_passed_on_an_older_tree_refuses_the_merge_and_names_the_next_call(repo):
+    tree = _stale_review(repo)
+    code, text = _merge(repo)
+    assert code == 3, text
+    assert "rubber_duck evidence is stale" in text and "a.py" in text
+    assert "ddflow review T1 --gate rubber_duck" in text
+    assert "[merge].fresh_gates" in text and "stale_gate_evidence" in text
+    _held(repo, tree)
+
+
+def test_the_refusal_is_the_same_over_mcp(repo):
+    tree = _stale_review(repo)
+    body = _tool(repo, "ddflow_merge", id="T1")
+    assert "rubber_duck" in json.dumps(body) and "stale" in json.dumps(body), body
+    _held(repo, tree)
+
+
+def test_a_fresh_review_gate_after_the_stale_one_is_named_next(repo):
+    """One refusal per call, the first stale gate: once it is fresh the next one is named."""
+    tree = _stale_review(repo)
+    args = ["--outcome", "passed", "--evidence", "again", "--model", "gemini-3-pro"]
+    assert run_cli(repo, "gate", "record", "T1", "rubber_duck", *args)[0] == 0
+    code, text = _merge(repo)
+    assert (
+        code == 3 and "critic evidence is stale" in text and "rubber_duck evidence" not in text
+    ), text
+    assert run_cli(repo, "gate", "record", "T1", "critic", *args)[0] == 0
+    code, text = _merge(repo)
+    assert code == 0, text
+    assert tree is not None and _item(repo).merged_sha
+
+
+def test_a_pending_approval_bound_to_the_item_refuses_the_merge_and_names_it(repo):
+    tree = _ready_to_land(repo)
+    ask = _ask(
+        repo, "request", "gate.skip.failed_review", "--item", "T1", "--target", "critic",
+        "--reason", "one more round",
+    )  # fmt: skip
+    code, text = _merge(repo)
+    assert code == 3, text
+    assert ask in text and f"ddflow wait --approval {ask}" in text
+    assert f"ddflow approvals withdraw {ask}" in text and "pending_asks" in text
+    _held(repo, tree)
+
+
+def test_an_open_question_bound_to_the_item_refuses_the_merge_too(repo):
+    tree = _ready_to_land(repo)
+    ask = _ask(repo, "question", "land it or hold it?", "--item", "T1", "--key", "k1")
+    code, text = _merge(repo)
+    assert code == 3 and ask in text, text
+    _held(repo, tree)
+
+
+def test_a_withdrawn_request_no_longer_holds_the_merge(repo):
+    """How an agent gets unstuck without the operator's shell: it withdraws its own request."""
+    _ready_to_land(repo)
+    ask = _ask(repo, "question", "land it or hold it?", "--item", "T1", "--key", "k1")
+    assert _merge(repo)[0] == 3
+    code, out, err = _as(repo, AGENT, "approvals", "withdraw", ask)
+    assert code == 0, out + err
+    code, text = _merge(repo)
+    assert code == 0, text
+
+
+def test_a_request_about_another_item_does_not_hold_this_one(repo):
+    _ready_to_land(repo)
+    assert run_cli(repo, "task", "add", "T2", "--title", "other", "--globs", "z.py")[0] == 0
+    _ask(repo, "question", "about the other one", "--item", "T2", "--key", "k2")
+    code, text = _merge(repo)
+    assert code == 0, text
+
+
+@pytest.mark.parametrize(
+    ("knob", "value"),
+    [("merge.stale_gate_evidence", "off"), ("merge.fresh_gates", '["ci", "unit_tests"]')],
+)
+def test_the_knobs_turn_the_review_check_off(repo, knob, value):
+    _stale_review(repo)
+    _config(repo, knob, value)
+    code, text = _merge(repo)
+    assert code == 0, text
+
+
+def test_pending_asks_off_lands_over_a_pending_request(repo):
+    _ready_to_land(repo)
+    _ask(repo, "question", "land it or hold it?", "--item", "T1", "--key", "k1")
+    _config(repo, "merge.pending_asks", "off")
+    code, text = _merge(repo)
+    assert code == 0, text
+
+
+def test_refuse_is_the_shipped_default_of_both():
+    from ddflow.config import Config
+
+    cfg = Config()
+    assert cfg.merge.pending_asks == "refuse" and cfg.merge.stale_gate_evidence == "refuse"
+    assert {"rubber_duck", "critic", "standards", "ci", "unit_tests"} <= set(cfg.merge.fresh_gates)
+
+
+@pytest.mark.parametrize("outcome", ["skipped", "unavailable"])
+def test_a_review_recorded_skipped_or_unavailable_is_an_outcome_not_a_stale_pass(repo, outcome):
+    """A gate set aside with a reason claims nothing about a tree; `[merge].require_gates`
+    is what weighs it."""
+    tree = _stale_review(repo)
+    for gate in ("rubber_duck", "critic"):
+        args = ["--outcome", outcome, "--reason", "the reviewer endpoint is down"]
+        assert run_cli(repo, "gate", "record", "T1", gate, *args)[0] == 0
+    code, text = _merge(repo)
+    assert "evidence is stale" not in text, text
+    assert code == 0 and tree is not None, text
+
+
+def test_a_wording_only_edit_after_the_review_does_not_stale_it(repo):
+    """`[review].doc_globs`: a reviewed document that moved is not new work, as at complete."""
+    tree = _ready_to_land(repo, name="README.md")
+    (tree / "README.md").write_text("x = 1\n\nclearer wording\n")
+    _git(tree, "commit", "-qam", "wording")
+    code, text = _merge(repo)
+    assert code == 0, text
+
+
+def test_a_sync_that_only_brings_mains_change_to_a_shared_file_does_not_stale_the_review(repo):
+    """B4b94cc1dc6: main changed a `[lease].shared_globs` file the item also changes; the merge
+    of main moves its content, the item's own commits since the review do not touch it."""
+    (repo / "pins.txt").write_text("one\n\n\n\n\n\nlast\n")
+    _git(repo, "add", "pins.txt")
+    _git(repo, "commit", "-qm", "a shared pin file")
+    _config(repo, "lease.shared_globs", '["pins.txt"]')
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "config")
+    tree = _ready_to_land(repo, name="a.py")
+    (tree / "pins.txt").write_text("one\n\n\n\n\n\nlast\nmine\n")
+    _git(tree, "commit", "-qam", "the item's own line in the pin file")
+    pass_pipeline(repo, "T1", omit=("merge",))  # every gate again, on the item's own pin line
+    (repo / "pins.txt").write_text("zero\none\n\n\n\n\n\nlast\n")
+    _git(repo, "commit", "-qam", "main changes the pin file")
+    _git(tree, "merge", "-q", "--no-edit", _git(repo, "rev-parse", "HEAD").strip())
+    code, text = _merge(repo)
+    assert "evidence is stale" not in text, text
+    assert code == 0, text
+
+
+def test_the_items_own_later_edit_of_a_shared_file_still_stales_the_review(repo):
+    (repo / "pins.txt").write_text("one\n")
+    _git(repo, "add", "pins.txt")
+    _git(repo, "commit", "-qm", "a shared pin file")
+    _config(repo, "lease.shared_globs", '["pins.txt"]')
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "config")
+    tree = _ready_to_land(repo, name="a.py")
+    (tree / "pins.txt").write_text("one\nmine\n")
+    _git(tree, "commit", "-qam", "the item's own line in the pin file")
+    pass_pipeline(repo, "T1", omit=("merge",))
+    (tree / "pins.txt").write_text("one\nmine\nand more of mine\n")
+    _git(tree, "commit", "-qam", "the item edits the pin file after the review")
+    code, text = _merge(repo)
+    assert code == 3 and "pins.txt" in text, text
+
+
+def test_the_pull_request_flow_refuses_before_a_request_opens(repo):
+    tree = _stale_review(repo)
+    _config(repo, "flow.integration", "pr")
+    code, text = _merge(repo, "--model", "claude-opus-5")
+    assert code == 3 and "rubber_duck evidence is stale" in text, text
+    _not_landed_or_parked(repo, tree)
+
+
+def _not_landed_or_parked(repo, tree) -> None:
+    it = _item(repo)
+    assert not it.merged_sha and it.state == "running" and tree.is_dir()
+    assert _not_landed is not None

@@ -21,12 +21,14 @@ from ...services import flow as FS
 from ...services import gates as G
 from ...services import leases as LS
 from ...services import merge_force as MF
+from ...services import pause_note as HO
 from ...services import pins_dirt as PD
 from ...services import pins_merge as PM
 from ...services import pins_refresh_main as PRM
 from ...services.ci.scratch import merge_tree
 from ...services.ci.types import CANNOT_MERGE
 from ...services.cleanup import dispose_tree, stands_in
+from ...services.completion import review_fresh as RF
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
@@ -196,14 +198,44 @@ def _gate_blockers(repo: Path, cfg, st, item: str) -> str:
     return (found or OC.failed_ci_blockers(st, cfg, item) or [""])[0]
 
 
-def _stale_gate_refusal(repo: Path, cfg, st, item: str, wt: W.Worktree) -> O.Outcome | None:
-    """`[merge].stale_gate_evidence = refuse` (Bd6e420f545): the refusal for a `fresh_gates`
-    outcome recorded at another head than the branch about to land (``wt.branch``, the one
-    `_what_to_land` resolved, so a branch inferred from the caller's tree counts too), or None."""
-    if cfg.merge.stale_gate_evidence != "refuse":
-        return None
-    found = SH.stale_gate_blockers(repo, cfg, st, item, wt.branch, wt.base)
-    if not found:
+def _pending_asks(cfg, st, item: str) -> str:
+    """`[merge].pending_asks = refuse` (B978b46ac45): why ``item`` cannot land while a person
+    still owes it an answer, or ""."""
+    asks = (
+        HO.pending_approvals(st, item, CLOCK.wall()) if cfg.merge.pending_asks == "refuse" else []
+    )
+    if not asks:
+        return ""
+    return (
+        f"{len(asks)} request(s) to a person that name it are unanswered: {', '.join(asks)}. "
+        f"Ask them in chat (`ddflow approvals ask {asks[0]}`), then `ddflow wait --approval "
+        f"{asks[0]} --timeout 90` hands you the answer; a request of yours that no longer "
+        f"matters: `ddflow approvals withdraw {asks[0]}`. Then merge ([merge].pending_asks = "
+        f"off turns the check off)."
+    )
+
+
+def _stale_gate_refusal(
+    repo: Path, cfg, st, item: str, wt: W.Worktree, rechecked: bool = False
+) -> O.Outcome | None:
+    """The refusal for an item that is not what its record says, or None. `[merge].pending_asks`
+    first (a person's answer is owed), then `[merge].stale_gate_evidence = refuse`
+    (Bd6e420f545, B978b46ac45): a `fresh_gates` outcome that is not about the branch about to
+    land (``wt.branch``, the one `_what_to_land` resolved, so a branch inferred from the
+    caller's tree counts too). ``rechecked`` excuses the command gates only: reviews and
+    requests are not re-run by a landing that re-ran ci."""
+    found = [_pending_asks(cfg, st, item)]
+    if cfg.merge.stale_gate_evidence == "refuse" and not found[0]:
+        it, head = st.items.get(item), SH.head_at(repo, wt.branch)
+        reviews = (
+            RF.stale_reviews(repo, cfg, st, it, wt.path, head, list(cfg.merge.fresh_gates))
+            if it is not None and head
+            else {}
+        )
+        found = SH.stale_gate_blockers(
+            repo, cfg, st, item, wt.branch, wt.base, reviews=reviews, rechecked=rechecked
+        )
+    if not found or not found[0]:
         return None
     return O.refused(
         "worktree.merged", f"cannot merge {item}: {found[0]}", id=item, sha="", dirty=[]

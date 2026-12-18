@@ -27,8 +27,14 @@ class MergeConfig:
         strictest=("refuse", "a merge over a gate outcome recorded at an older head is refused"),
     )
     fresh_gates: list[str] = knob(
-        factory=lambda: ["ci", "unit_tests"],
-        doc="Gate ids whose passed or partial outcome must describe the branch head `ddflow merge` lands (see `stale_gate_evidence`). Review gates are left out: they carry their own staleness and reuse rules; add one here to bind it too.",
+        factory=lambda: ["ci", "unit_tests", "rubber_duck", "critic", "standards"],
+        doc="Gate ids whose passed or partial outcome must describe the branch head `ddflow merge` lands (see `stale_gate_evidence`). A command gate (ci, unit_tests) is judged by the commit it ran at. A review (rubber_duck, critic, standards; B978b46ac45: a merge landed two reviews passed on an older tree) is judged by its own rule, the one `complete` prints as 'passed on a different tree': the files the round reviewed or the item changes differ, a wording-only edit (`[review].doc_globs`), a test answering a finding (`[review].triage_ignore_globs`) and a review kept under `[locks].review_reuse` aside; a `[lease].shared_globs` file that only a merge of the base changed since the round does not count either. The refusal names the gate and `ddflow review <id> --gate <gate>`. A gate recorded skipped or unavailable claims nothing about a tree and is not checked here (`require_gates` weighs it). Remove a gate from the list to stop checking it.",
+    )
+    pending_asks: str = knob(
+        "refuse",
+        doc="What `ddflow merge` does while a request to a person that names the item is still unanswered: an approval request or an open question (`ddflow approvals pending`; B978b46ac45: an item parked on a pending approval was landed). 'refuse' (default): the merge is refused before any git action and names each request with the next calls: `ddflow wait --approval <id>` once the person has answered, or `ddflow approvals withdraw <id>` by the agent that filed it when the question no longer matters. A request about another item, an answered one and an expired one do not count. Under `[flow].integration = pr` the same check runs before the request opens. 'off': not checked. Strictest first: refuse, off. An agent's edit of this knob is a `config.set`, which needs a person's approval.",
+        choices=("refuse", "off"),
+        strictest=("refuse", "a merge of an item with an unanswered request to a person is refused"),
     )
     stale_pins: str = knob(
         "warn",
