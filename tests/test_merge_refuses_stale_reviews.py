@@ -245,6 +245,7 @@ def test_a_new_holder_does_not_hide_the_releasing_agents_pin_request(rp):  # noq
     assert run_cli(rp, "claim", "T1", agent="b")[0] == 0
     code, out, err = run_cli(rp, "merge", "T1", agent="b")
     assert code == 3 and mine[0] in out + err, out + err
+    assert f"{mine[0]}: t1's pin re-record" in out + err, out + err  # whose it is, not the holder's
     assert _landed(rp) == []
 
 
@@ -624,7 +625,7 @@ def test_a_doc_item_is_held_to_the_same_rule(repo):
     _git(tree, "commit", "-qam", "a change after the review")
     code, text = _merge(repo)
     assert reviews, pipeline
-    assert code == 3 and "evidence is stale" in text, text
+    assert code == 3 and f"{reviews[0]} evidence is stale" in text, text  # a review, by name
     _held(repo, tree)
 
 

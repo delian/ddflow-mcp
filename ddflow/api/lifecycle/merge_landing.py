@@ -215,12 +215,12 @@ def _pending_asks(repo: Path, cfg, st, item: str) -> str:
     if cfg.merge.pending_asks != "refuse":
         return ""
     who, now = _filers(repo, st, item), CLOCK.wall()
-    pins = sorted({q for w in who for q in HO.pending_pin_requests(st, w, now)})
-    holder = " and ".join(who)
-    asks = sorted({*HO.pending_approvals(st, item, now), *pins})
+    by = {q: w for w in who for q in HO.pending_pin_requests(st, w, now)}
+    pins = sorted(f"{q}: {w}'s pin re-record" for q, w in by.items())
+    asks = sorted({*HO.pending_approvals(st, item, now), *by})
     if not asks:
         return ""
-    whose = f" ({', '.join(pins)}: {holder}'s pin re-record, not yet answered)" if pins else ""
+    whose = f" ({', '.join(pins)}, not yet answered)" if pins else ""
     return (
         f"{len(asks)} request(s) to a person that bear on it are unanswered: "
         f"{', '.join(asks)}{whose}. "
