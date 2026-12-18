@@ -28,6 +28,10 @@ from ..gates import stale_head as SH
 
 #: The lines of the default text: a coordinator reads it every hour (`--lines` changes it).
 DEFAULT_LINES = 60
+#: The newest commits of the base branch one report reads (older ones are named as cut).
+GIT_LIMIT = 100
+#: The ids a "not inspected" row names before it counts the rest.
+SKIP_IDS = 5
 #: The failures a part can raise that mean "this source could not be read".
 READ_ERRORS = (OSError, ValueError, TypeError, LookupError, AttributeError, RuntimeError)
 _MERGE_KINDS = ("worktree.merged", "pr.merged", "merge.reconciled")
@@ -90,7 +94,11 @@ def running(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
     rows = [gate_rows(ctx, i) for i in (ids[:cap] if cap else ids)]
     # the cut is one row in the text: the ids not inspected, never a row hidden past the cap
     if cap and len(ids) > cap:
-        rows.append({"item": ", ".join(ids[cap:]), "skipped": True, "count": len(ids) - cap})
+        rest = ids[cap:]
+        named = ", ".join(rest[:SKIP_IDS]) + (
+            f" +{len(rest) - SKIP_IDS} more" if len(rest) > SKIP_IDS else ""
+        )
+        rows.append({"item": named, "skipped": True, "count": len(rest)})
     return rows
 
 
@@ -112,7 +120,7 @@ def merges(ctx: Any) -> list[dict[str, Any]]:
     return rows
 
 
-def _git_landings(ctx: Any) -> list[dict[str, Any]]:
+def _git_landings(ctx: Any, limit: int = GIT_LIMIT) -> list[dict[str, Any]]:
     """Commits that reached the base branch since ``ctx.since`` outside the event log (a direct
     merge or commit): the first-parent log, event-log-only commits excluded by pathspec. Raises
     OSError when git cannot answer, so the part is named unreadable."""
@@ -122,7 +130,8 @@ def _git_landings(ctx: Any) -> list[dict[str, Any]]:
         "log",
         "--first-parent",
         "--reverse",
-        f"--since={int(ctx.since)}",
+        f"--max-count={limit}",
+        f"--since=@{int(ctx.since)}",
         "--format=%h%x09%cI%x09%s",
         base,
         "--",
@@ -136,6 +145,11 @@ def _git_landings(ctx: Any) -> list[dict[str, Any]]:
         sha, _, rest = line.partition("\t")
         at, _, subject = rest.partition("\t")
         out.append({"item": f"git: {subject[:60]}", "sha": sha, "at": at, "by": ""})
+    if len(out) >= limit:
+        out.insert(
+            0,
+            {"item": f"git: newest {limit} only, older not listed", "sha": "", "at": "", "by": ""},
+        )
     return out
 
 
@@ -229,6 +243,23 @@ def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: in
     return "\n".join(out) + "\n"
 
 
+def _row_parts(data: Mapping[str, Any]) -> list[tuple[str, list[str] | None]]:
+    """The plain row parts in report order, each None when it could not be read."""
+
+    def rows(key: str, line: Callable[[Any], str]) -> list[str] | None:
+        return None if data[key] is None else [line(x) for x in data[key]]
+
+    def person(a: Mapping[str, Any]) -> str:
+        what = f"`{a['verb']}` {a['subject']}" if a["verb"] else a.get("subject", "")
+        return f"{a['id']} {a['type']} by {a['by']}: {what}"
+
+    return [
+        ("Waiting for a person", rows("approvals", person)),
+        ("New bugs", rows("bugs", lambda b: f"[{b['severity']}] {b['id']}: {b['title']}")),
+        ("Merged", rows("merges", lambda m: f"{m['item']} {m['sha'] or '-'} at {m['at']}")),
+    ]
+
+
 def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
     """The fixed text shape: one headed block per part, each cut to ``cap_each`` rows with the
     rest counted, the whole to ``max_lines`` (the last line says how many were left out)."""
@@ -253,35 +284,14 @@ def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
         if data["main"] is not None
         else "Main: unreadable"
     )
-    appr = data["approvals"]
-    block(
-        "Waiting for a person",
-        None
-        if appr is None
-        else [
-            f"{a['id']} {a['type']} by {a['by']}: "
-            + (f"`{a['verb']}` {a['subject']}" if a["verb"] else a.get("subject", ""))
-            for a in appr
-        ],
-    )
+    for title, rows in _row_parts(data):
+        block(title, rows)
     run = data["running"]
     block(
         "Running items",
         None if run is None else [_gate_line(r) for r in run if not r.get("skipped")],
         None if run is None else str(sum(r.get("count", 1) for r in run)),
         tuple(_gate_line(r) for r in run or () if r.get("skipped")),
-    )
-    block(
-        "New bugs",
-        None
-        if data["bugs"] is None
-        else [f"[{b['severity']}] {b['id']}: {b['title']}" for b in data["bugs"]],
-    )
-    block(
-        "Merged",
-        None
-        if data["merges"] is None
-        else [f"{m['item']} {m['sha'] or '-'} at {m['at']}" for m in data["merges"]],
     )
     bad = data["unreadable"]
     out.append(

@@ -180,7 +180,9 @@ def test_a_direct_git_commit_is_listed_but_event_commits_are_not(repo):
     rows = _data(repo, "--since", "1h")["merges"]
     items = [r["item"] for r in rows]
     assert "git: direct work" in items
-    assert not any("events" in i for i in items)
+    commit(repo, {".ddflow/events/zz-test.jsonl": "{}\n"}, "events: only")
+    items = [r["item"] for r in _data(repo, "--since", "1h")["merges"]]
+    assert not any("events: only" in i for i in items)
 
 
 def test_an_event_merge_and_its_git_commit_are_one_row(repo):
