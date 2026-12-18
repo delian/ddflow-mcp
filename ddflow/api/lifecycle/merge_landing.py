@@ -224,15 +224,15 @@ def _stale_gate_refusal(
     repo: Path, cfg, st, item: str, wt: W.Worktree, rechecked: bool = False
 ) -> O.Outcome | None:
     """The refusal for an item that is not what its record says, or None. `[merge].pending_asks`
-    first (a person's answer is owed), then `[merge].stale_gate_evidence = refuse`
+    first (a person's answer is owed), and with it `[merge].stale_gate_evidence = refuse`
     (Bd6e420f545, B978b46ac45): a `fresh_gates` outcome that is not about the branch about to
     land (``wt.branch``, the one `_what_to_land` resolved, so a branch inferred from the
     caller's tree counts too). ``rechecked`` excuses the command gates only: reviews and
     requests are not re-run by a landing that re-ran ci."""
-    found = [_pending_asks(cfg, st, item)]
-    if cfg.merge.stale_gate_evidence == "refuse" and not found[0]:
+    found = [why] if (why := _pending_asks(cfg, st, item)) else []
+    if cfg.merge.stale_gate_evidence == "refuse":
         fresh = list(cfg.merge.fresh_gates)
-        found = SH.stale_gate_blockers(
+        found += SH.stale_gate_blockers(
             repo,
             cfg,
             st,
@@ -243,12 +243,11 @@ def _stale_gate_refusal(
                 repo, cfg, st, st.items[item], wt.path, head, fresh, wt.base
             ),
             rechecked=rechecked,
-        )
-    if not found or not found[0]:
+        )[:1]
+    if not found:
         return None
-    return O.refused(
-        "worktree.merged", f"cannot merge {item}: {found[0]}", id=item, sha="", dirty=[]
-    )
+    why = " Also: ".join(found)  # both, so one call says all that holds it
+    return O.refused("worktree.merged", f"cannot merge {item}: {why}", id=item, sha="", dirty=[])
 
 
 def _landing_refusal(

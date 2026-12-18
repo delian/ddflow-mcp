@@ -91,6 +91,17 @@ def test_a_pending_approval_bound_to_the_item_refuses_the_merge_and_names_it(rep
     _held(repo, tree)
 
 
+def test_a_pending_request_and_a_stale_review_are_both_named_in_one_refusal(repo):
+    """The incident's state: two reviews passed on an older tree and an approval pending."""
+    _stale_review(repo)
+    ask = _ask(
+        repo, "request", "gate.skip.failed_review", "--item", "T1", "--target", "critic",
+        "--reason", "one more round",
+    )  # fmt: skip
+    code, text = _merge(repo)
+    assert code == 3 and ask in text and "rubber_duck evidence is stale" in text, text
+
+
 def test_an_open_question_bound_to_the_item_refuses_the_merge_too(repo):
     tree = _ready_to_land(repo)
     ask = _ask(repo, "question", "land it or hold it?", "--item", "T1", "--key", "k1")
