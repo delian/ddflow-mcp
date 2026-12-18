@@ -528,7 +528,7 @@ def test_durable_audit_repairs_pending_or_lost_marker(repo, monkeypatch, keep_pe
             # pending reservations retain the fixed byte cap.
             expected_limit = (
                 dispatch_api._marker_limit(repo) + 1
-                if args[0] == done
+                if args[0] == done or args[0].name == "paused.json"
                 else dispatch_api._PENDING_MAX_BYTES + 1
             )
             assert kwargs["limit"] == expected_limit
