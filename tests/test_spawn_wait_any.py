@@ -90,8 +90,15 @@ def test_the_cursor_drops_keys_that_can_no_longer_appear():
     assert "a" not in later.cursor and "b" in later.cursor
 
 
+def test_a_cursor_scan_emits_is_always_read_back_whole():
+    rows = [_lane(f"lane-{i:04d}-" + "x" * 30) for i in range(500)]
+    first = AT.scan(rows, [], set(), cap=500)
+    again = AT.scan(rows, [], AT.parse_cursor(first.cursor), cap=500)
+    assert len(first.events) == 500 and again.events == []
+
+
 def test_a_garbled_cursor_is_read_as_empty_not_as_a_crash():
-    assert AT.parse_cursor("x" * 100_000) == set()
+    assert AT.parse_cursor("x" * 1_000_000) == set()
     assert isinstance(AT.parse_cursor(None), set)
 
 

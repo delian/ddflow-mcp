@@ -20,7 +20,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 #: A cursor longer than this is not ours (read as empty: everything is reported again, none lost).
-MAX_CURSOR_CHARS = 20_000
+#: Far above any cursor `scan` emits: it holds at most one ~70-character key per registry lane
+#: (the registry reads at most 500) and one per open ask of those lanes.
+MAX_CURSOR_CHARS = 200_000
 _SEP = ","
 
 STALLED_CLASSES = ("permission_stall", "idle_timeout")
