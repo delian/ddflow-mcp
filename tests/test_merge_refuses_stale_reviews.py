@@ -290,9 +290,28 @@ def test_a_conflict_in_a_shared_file_resolved_by_the_item_still_stales_the_revie
     _git(tree, "add", "pins é.txt")
     _git(tree, "commit", "-qm", "merge main, conflict resolved")
     got, text = _merge(repo)
-    assert got == code and (("pins é.txt" in text and "evidence is stale" in text) or not code), (
-        text
-    )
+    assert got == code, text
+    assert ("pins é.txt" in text and "evidence is stale" in text) == bool(code), text
+
+
+def test_a_branch_moved_back_behind_the_round_gets_no_shared_file_exemption(repo):
+    """The round's head is no longer in the branch: nothing since it is a sync, so the shared
+    file the review saw and the branch no longer holds as reviewed is a difference."""
+    (repo / "pins.txt").write_text("one\n")
+    _git(repo, "add", "pins.txt")
+    _git(repo, "commit", "-qm", "a shared pin file")
+    _config(repo, "lease.shared_globs", '["pins.txt"]')
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "config")
+    tree = _ready_to_land(repo, name="a.py")
+    (tree / "pins.txt").write_text("one\nmine\n")
+    _git(tree, "commit", "-qam", "the item's own line in the pin file")
+    (tree / "pins.txt").write_text("one\nmine\nreviewed fix\n")
+    _git(tree, "commit", "-qam", "the line the review saw")
+    pass_pipeline(repo, "T1", omit=("merge",))
+    _git(tree, "reset", "-q", "--hard", "HEAD~1")  # the branch drops the reviewed commit
+    code, text = _merge(repo)
+    assert code == 3 and "pins.txt" in text and "evidence is stale" in text, text
 
 
 def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(repo):

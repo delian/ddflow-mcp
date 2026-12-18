@@ -56,6 +56,8 @@ def _synced_shared(repo: Path, cfg: Config, evidence: object, head: str, base: s
     since = _round_head(evidence)
     if not mine or not since or not base:
         return []
+    if not GIT.run(repo, "merge-base", "--is-ancestor", since, head).ok:
+        return []  # the branch does not hold the round's head: nothing since it is a sync
     out = []
     for path in mine:
         # each path is asked for by name, so no name is ever read back from git's output: its
