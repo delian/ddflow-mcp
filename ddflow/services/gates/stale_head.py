@@ -123,8 +123,10 @@ def stale_gate_blockers(
         rec = it.gates.get(gate)
         if rec is None or rec.outcome not in _CLAIMING:
             continue
-        if reviews is not None and isinstance(
-            LB.full(rec.evidence or {}).get(REVIEWED_PATHS_FIELD), dict
+        if (
+            reviews is not None
+            and rec.outcome == "passed"  # a partial record keeps the commit rule below
+            and isinstance(LB.full(rec.evidence or {}).get(REVIEWED_PATHS_FIELD), dict)
         ):
             if gate in stale:
                 out.append(_review_blocker(item_id, gate, stale[gate]))

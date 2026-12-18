@@ -38,18 +38,19 @@ def _round_head(evidence: object) -> str:
     return tested_head(evidence)
 
 
-def _synced_shared(repo: Path, cfg: Config, evidence: object, head: str) -> list[str]:
+def _synced_shared(repo: Path, cfg: Config, evidence: object, head: str, base: str) -> list[str]:
     """The reviewed `[lease].shared_globs` files none of the item's own commits touched since
-    the round (first parent, merges aside), as literal globs; [] when git cannot tell."""
+    the round, as literal globs; [] when git cannot tell. The item's own commits are the
+    non-merge ones ``head`` reaches and neither the round's head nor ``base`` does: a side
+    branch of the item merged in counts, what a sync brought from the base does not."""
     shared = list(cfg.lease.shared_globs)
     recorded = LB.full(evidence or {}).get(REVIEWED_PATHS_FIELD) or {}
     mine = [p for p in recorded if shared and is_shared(p, shared)]
     since = _round_head(evidence)
-    if not mine or not since:
+    if not mine or not since or not base:
         return []
-    span = f"{since}..{head}"
     r = GIT.run(
-        repo, "log", "--first-parent", "--no-merges", "--name-only", "--pretty=format:", span
+        repo, "log", "--no-merges", "--name-only", "--pretty=format:", head, f"^{since}", f"^{base}"
     )
     if not r.ok:
         return []
@@ -58,7 +59,14 @@ def _synced_shared(repo: Path, cfg: Config, evidence: object, head: str) -> list
 
 
 def stale_reviews(
-    repo: Path, cfg: Config, state: State, it: Item, cwd: Path, head: str, gates: list[str]
+    repo: Path,
+    cfg: Config,
+    state: State,
+    it: Item,
+    cwd: Path,
+    head: str,
+    gates: list[str],
+    base: str,
 ) -> dict[str, str]:
     """{gate: why} for each of ``gates`` whose passed review is not about ``head``."""
     wanted = [
@@ -72,7 +80,10 @@ def stale_reviews(
     notes = G.stale_evidence_detail(state, cfg, it.id, cwd, landed=head, own=own)
     out: dict[str, str] = {}
     for gate in wanted:
-        docs = [*cfg.review.doc_globs, *_synced_shared(cwd, cfg, it.gates[gate].evidence, head)]
+        docs = [
+            *cfg.review.doc_globs,
+            *_synced_shared(cwd, cfg, it.gates[gate].evidence, head, base),
+        ]
         refined = refine_stale_notes(
             [n for n in notes if n.gate == gate],
             it,

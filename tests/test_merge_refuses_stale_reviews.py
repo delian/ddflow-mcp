@@ -222,6 +222,42 @@ def test_the_items_own_later_edit_of_a_shared_file_still_stales_the_review(repo)
     assert code == 3 and "pins.txt" in text, text
 
 
+def test_an_edit_of_a_shared_file_that_arrives_by_a_side_branch_of_the_item_still_stales(repo):
+    """Only what the base brought is exempt: the item's own commit on a branch it merges in
+    is not on the first-parent line, and is the item's work all the same."""
+    (repo / "pins.txt").write_text("one\n")
+    _git(repo, "add", "pins.txt")
+    _git(repo, "commit", "-qm", "a shared pin file")
+    _config(repo, "lease.shared_globs", '["pins.txt"]')
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "config")
+    tree = _ready_to_land(repo, name="a.py")
+    (tree / "pins.txt").write_text("one\nmine\n")
+    _git(tree, "commit", "-qam", "the item's own line in the pin file")
+    pass_pipeline(repo, "T1", omit=("merge",))
+    _git(tree, "checkout", "-q", "-b", "side")
+    (tree / "pins.txt").write_text("one\nmine\nfrom the side branch\n")
+    _git(tree, "commit", "-qam", "the item edits the pin file on a side branch")
+    _git(tree, "checkout", "-q", "ddflow/T1")
+    _git(tree, "merge", "-q", "--no-ff", "--no-edit", "side")
+    code, text = _merge(repo)
+    assert code == 3 and "pins.txt" in text and "evidence is stale" in text, text
+
+
+def test_a_partial_review_at_an_older_head_keeps_the_commit_rule(repo):
+    """A partial record is not a passed review: it is judged by the commit it ran at, as
+    before, and is refused when the item's files changed since."""
+    tree = _ready_to_land(repo)
+    args = ["--outcome", "partial", "--reason", "one reviewer of two answered"]
+    assert run_cli(repo, "gate", "record", "T1", "critic", *args)[0] == 0
+    (tree / "a.py").write_text("x = 1\n\n\ndef later():\n    return 3\n")
+    _git(tree, "commit", "-qam", "a change after the partial review")
+    pass_pipeline(repo, "T1", omit=("merge", "critic"))
+    code, text = _merge(repo)
+    assert code == 3 and "critic evidence is stale" in text, text
+    _held(repo, tree)
+
+
 def test_the_pull_request_flow_refuses_before_a_request_opens(repo):
     tree = _stale_review(repo)
     _config(repo, "flow.integration", "pr")

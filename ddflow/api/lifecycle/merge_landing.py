@@ -240,7 +240,7 @@ def _stale_gate_refusal(
             wt.branch,
             wt.base,
             reviews=lambda head: RF.stale_reviews(
-                repo, cfg, st, st.items[item], wt.path, head, fresh
+                repo, cfg, st, st.items[item], wt.path, head, fresh, wt.base
             ),
             rechecked=rechecked,
         )
