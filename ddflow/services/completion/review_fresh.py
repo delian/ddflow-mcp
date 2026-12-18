@@ -23,6 +23,9 @@ from ..gates.stale_head import tested_head
 from ._changed import changed_paths
 from .rules_notes import refine_stale_notes
 
+#: How a combined diff names the file a merge commit itself changed.
+_CC = "diff --cc "
+
 
 def is_review(evidence: object) -> bool:
     """Does this gate record carry a round's `reviewed_paths` (judged by content of the
@@ -42,19 +45,22 @@ def _synced_shared(repo: Path, cfg: Config, evidence: object, head: str, base: s
     """The reviewed `[lease].shared_globs` files none of the item's own commits touched since
     the round, as literal globs; [] when git cannot tell. The item's own commits are the
     non-merge ones ``head`` reaches and neither the round's head nor ``base`` does: a side
-    branch of the item merged in counts, what a sync brought from the base does not."""
+    branch of the item merged in counts, and so does a merge commit that wrote the file itself
+    (a conflict resolution); what a clean sync brought from the base does not."""
     shared = list(cfg.lease.shared_globs)
     recorded = LB.full(evidence or {}).get(REVIEWED_PATHS_FIELD) or {}
     mine = [p for p in recorded if shared and is_shared(p, shared)]
     since = _round_head(evidence)
     if not mine or not since or not base:
         return []
-    r = GIT.run(
-        repo, "log", "--no-merges", "--name-only", "--pretty=format:", head, f"^{since}", f"^{base}"
-    )
-    if not r.ok:
+    span = (head, f"^{since}", f"^{base}")
+    r = GIT.run(repo, "log", "--no-merges", "--name-only", "--pretty=format:", *span)
+    # a merge commit that wrote a path itself (a conflict resolution): `--cc` shows only those
+    m = GIT.run(repo, "log", "--merges", "--cc", "-p", "--pretty=format:", *span)
+    if not r.ok or not m.ok:
         return []
-    touched = {n for n in r.out.splitlines() if n}
+    resolved = {ln[len(_CC) :] for ln in m.out.splitlines() if ln.startswith(_CC)}
+    touched = {n for n in r.out.splitlines() if n} | resolved
     return [_glob.escape(p) for p in mine if p not in touched]
 
 

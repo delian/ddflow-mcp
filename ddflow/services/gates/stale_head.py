@@ -110,7 +110,8 @@ def stale_gate_blockers(
     """One blocker per `[merge].fresh_gates` gate whose passed or partial outcome is not about
     ``branch``'s head. A command gate (ci, unit_tests) is judged by the commit it ran at, with
     the item's own files changed since; ``rechecked`` (a landing whose ci was just re-run on
-    this tree) excuses those. A review is judged by its own rule and never by its commit:
+    this tree) excuses those. A passed review is judged by its own rule and never by its
+    commit; a partial one keeps the commit rule, ``rechecked`` or not:
     ``reviews`` answers {gate: why} for the stale ones at a head (`completion.review_fresh`,
     B978b46ac45); without it no review is judged."""
     it = state.items.get(item_id)
@@ -123,15 +124,12 @@ def stale_gate_blockers(
         rec = it.gates.get(gate)
         if rec is None or rec.outcome not in _CLAIMING:
             continue
-        if (
-            reviews is not None
-            and rec.outcome == "passed"  # a partial record keeps the commit rule below
-            and isinstance(LB.full(rec.evidence or {}).get(REVIEWED_PATHS_FIELD), dict)
-        ):
+        review = isinstance(LB.full(rec.evidence or {}).get(REVIEWED_PATHS_FIELD), dict)
+        if reviews is not None and review and rec.outcome == "passed":
             if gate in stale:
                 out.append(_review_blocker(item_id, gate, stale[gate]))
             continue
-        if rechecked:
+        if rechecked and not review:  # the landing re-ran its command gates, never a review
             continue
         tested = tested_head(rec.evidence or {})
         if moved_since(repo, tested, head, base) and not _same_content(repo, rec.evidence, head):

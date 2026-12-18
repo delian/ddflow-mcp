@@ -7,6 +7,7 @@ owed (operator Q6a5b8133bb). Each refusal names the gate or the request and the 
 from __future__ import annotations
 
 import json
+import subprocess
 
 import pytest
 from conftest import pass_pipeline, run_cli
@@ -242,6 +243,54 @@ def test_an_edit_of_a_shared_file_that_arrives_by_a_side_branch_of_the_item_stil
     _git(tree, "merge", "-q", "--no-ff", "--no-edit", "side")
     code, text = _merge(repo)
     assert code == 3 and "pins.txt" in text and "evidence is stale" in text, text
+
+
+def test_a_conflict_in_a_shared_file_resolved_by_the_item_still_stales_the_review(repo):
+    """The resolution is written by the merge commit itself: nobody reviewed it."""
+    (repo / "pins.txt").write_text("one\n")
+    _git(repo, "add", "pins.txt")
+    _git(repo, "commit", "-qm", "a shared pin file")
+    _config(repo, "lease.shared_globs", '["pins.txt"]')
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "config")
+    tree = _ready_to_land(repo, name="a.py")
+    (tree / "pins.txt").write_text("one mine\n")
+    _git(tree, "commit", "-qam", "the item's own edit of the pin line")
+    pass_pipeline(repo, "T1", omit=("merge",))
+    (repo / "pins.txt").write_text("one theirs\n")
+    _git(repo, "commit", "-qam", "main edits the same line")
+    main = _git(repo, "rev-parse", "HEAD").strip()
+    subprocess.run(
+        ["git", "merge", "-q", "--no-edit", main], cwd=tree, check=False, capture_output=True
+    )
+    (tree / "pins.txt").write_text("one mine and theirs, resolved by hand\n")
+    _git(tree, "add", "pins.txt")
+    _git(tree, "commit", "-qm", "merge main, conflict resolved")
+    code, text = _merge(repo)
+    assert code == 3 and "pins.txt" in text and "evidence is stale" in text, text
+
+
+def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(repo):
+    """The merge queue re-runs ci and unit_tests before it lands (`rechecked`), never a review."""
+    from test_merge_stale_gate_head import _commit, _head, _setup
+
+    from ddflow.api._base import _load_fresh
+    from ddflow.services.gates.stale_head import stale_gate_blockers
+
+    _setup(repo)
+    for gate, extra in (("ci", {}), ("critic", {"reviewed_paths": {"x.py": "100644 0"}})):
+        evidence = {"ran_in": {"head": _head(repo)}, **extra}
+        data = {"gate": gate, "by": "ddflow", "reason": "partial", "evidence": evidence}
+        EventLog(repo, "ddflow-gate-run").append("gate.partial", "T1", data)
+    _commit(repo, "x.py", "x = 2\n")
+    _log, cfg, st = _load_fresh(repo, "")
+    cfg.merge.fresh_gates = ["ci", "critic"]
+    found = stale_gate_blockers(
+        repo, cfg, st, "T1", "feat", "main", reviews=lambda _head: {}, rechecked=True
+    )
+    assert len(found) == 1 and found[0].startswith("critic evidence is stale"), found
+    both = stale_gate_blockers(repo, cfg, st, "T1", "feat", "main", reviews=lambda _head: {})
+    assert [b.split()[0] for b in both] == ["ci", "critic"], both
 
 
 def test_a_partial_review_at_an_older_head_keeps_the_commit_rule(repo):
