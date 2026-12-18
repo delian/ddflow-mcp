@@ -1,0 +1,5 @@
+[[change]]
+kind = "event_kind_added"
+key = "controller.heartbeat"
+why = "Records a registered control session's sign of life, throttled."
+impact = "additive"

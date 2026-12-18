@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "intake.lint_items"
+new = "2000"
+why = "The most items the gaps section of the request pack hands to the plan lint."
+effect = "applies only to `ddflow plan request`."
+impact = "additive"

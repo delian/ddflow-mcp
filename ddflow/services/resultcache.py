@@ -169,7 +169,7 @@ def key(gate: str, command: str, cwd: Path, cfg: Any) -> str | None:
     env = _env(cwd, cfg)
     if env is None:
         return None
-    return _digest("v1", gate, command, tree, env, extra, ",".join(cfg.ci.always_tests))
+    return _digest("v2", gate, command, tree, env, extra, ",".join(cfg.ci.always_tests))
 
 
 def _dir(cwd: Path) -> Path:

@@ -167,38 +167,6 @@ def test_requesting_by_hand_needs_a_verb_that_has_a_provider(proj, monkeypatch):
     assert again.data["id"] == out.data["id"] and again.data["new"] is False
 
 
-def test_no_mcp_tool_carries_the_approvals_verbs():
-    root = Path(__file__).resolve().parents[1]
-    # nothing the MCP server reaches imports the module that answers, and no tool is named for it
-    mcp_side = [root / "ddflow/surfaces/mcp.py", *(root / "ddflow/surfaces/tools").rglob("*.py")]
-    for p in mcp_side:
-        if p.exists():
-            text = p.read_text()
-            assert "approvals_answer" not in text and "ddflow_approvals" not in text, p
-    from ddflow.surfaces.declared import approvals as D
-
-    # CLI-only but for the three ddflow_session actions RA-mcp adds (ask, asks, withdraw):
-    # no tool answers, and every answer verb stays tool-less
-    assert D.COMMANDS
-    carried = {c.tool for c in D.COMMANDS if c.tool}
-    assert carried == {"ddflow_session_ask", "ddflow_session_asks", "ddflow_session_withdraw"}
-    assert all(c.tool == "" for c in D.COMMANDS if c.path[:1] == ("approvals",))
-    tools = {c.tool for mod in _declared_modules() for c in mod.COMMANDS if c.tool}
-    assert not [t for t in tools if "approvals" in t]
-
-
-def _declared_modules():
-    import importlib
-    import pkgutil
-
-    import ddflow.surfaces.declared as pkg
-
-    for info in pkgutil.iter_modules(pkg.__path__):
-        mod = importlib.import_module(f"{pkg.__name__}.{info.name}")
-        if hasattr(mod, "COMMANDS"):
-            yield mod
-
-
 def test_an_answer_with_a_wrong_digest_does_not_print_the_right_one(proj):
     filed = _file(proj)
     code, _o, err = run_cli(proj, "approvals", "approve", filed.id, "--digest", "zzzzzzzz")

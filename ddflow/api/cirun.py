@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.git import GitError
 from ..core import outcome as O
 from ..core.globs import match
 from ..infra import worktree as W
@@ -26,16 +27,15 @@ from ..services.flakes import failed_tests
 from ..services.gates import baseline as BL
 from ..services.gates import runner as GR
 from ..services.gates import suite_shape as SS
-from ..services.gates.deferred_outcome import awaits_deferred_run
+from ..services.gates.branch_held import off_branch
 from ..services.gates.defs import GateDef
 from ..services.gates.handrecord import CI_RUN
 from ..services.red_proof_exec import _ignores_paths
 from ..services.schedule import record_count_cadence
 from ._base import _load
-from ._dedupe import Answer
 from .ci import lease_tick, status
+from .cirun_deferred import SuiteRun, record_deferred_outcome, record_unavailable
 from .gates import Evidence, record
-from .knowledge import bug_found
 
 #: Set by `gate run` in the environment of the command it runs: the gate that will record
 #: the outcome itself, so a nested `ddflow ci run` must not record it a second time.
@@ -49,13 +49,15 @@ def _item_here(st, ref: str, called_from: Path | None, repo: Path) -> str:
         return ref
     if called_from is None:
         return ""
-    here = W.current(called_from)
-    if here is None:
-        return ""
+    # not `W.current`: an item's tree is still its own when detached
+    top = W.git(called_from, "rev-parse", "--show-toplevel")
+    here = Path(top.out).resolve() if top.ok else None
+    if here is None or here == repo.resolve() or _standing_head(repo, here) is None:
+        return ""  # no tree, the primary, or another repository put at a recorded path
     # Only a run of THIS tree's own commit is a run for its item (the CLI passes HEAD's sha).
-    if ref not in ("", "HEAD") and W.rev(repo, ref) != W.rev(here.path, "HEAD"):
+    if ref not in ("", "HEAD") and W.rev(repo, ref) != W.rev(here, "HEAD"):
         return ""
-    stored = W.store_path(repo, here.path)
+    stored = W.store_path(repo, here)
     for it in st.items.values():
         if not it.removed and it.lease is not None and (it.worktree or "") == stored:
             return it.id
@@ -150,6 +152,41 @@ def _record_gate(repo: Path, item: str, res: CI.Result, agent: str, called_from,
         called_from=called_from,
     )
     return "" if out.ok else out.reason
+
+
+def _standing_head(repo: Path, called_from: Path) -> str | None:
+    """HEAD of the tree of ``repo`` that ``called_from`` lies in, on a branch or detached
+    (`W.current` reports no detached tree: B-ci-run-detached-head-tests-main); None when it
+    lies in none (another repository too), "" when git cannot read it or its HEAD."""
+    try:
+        if W.repo_root(called_from).resolve() != W.repo_root(repo).resolve():
+            return None
+    except GitError:  # git cannot open it: a registered tree of ``repo`` still has no known HEAD
+        here = called_from.resolve()
+        listed = W.list_worktrees(repo)  # empty: the registry could not be read, not "none"
+        trees = (Path(t["worktree"]).resolve() for t in listed if "worktree" in t)
+        return "" if not listed or any(here.is_relative_to(t) for t in trees) else None
+    return W.rev(called_from, "HEAD") or ""
+
+
+def _branch_tip(repo: Path, st, item: str) -> tuple[str, str]:
+    """``(branch, head)`` a run for ``item`` must hold: ``("", "")`` for none (merged, a phase,
+    no branch), head "" for a recorded branch git cannot resolve."""
+    it = st.items.get(item)
+    if it is None or not it.branch or it.merged_sha or it.kind == "phase":
+        return "", ""
+    return it.branch, W.rev(repo, it.branch) or ""
+
+
+def _hold_to_the_branch(repo: Path, held: tuple[str, str], res: CI.Result) -> None:
+    """A verdict about a commit without the item's branch head is unavailable
+    (Bci-tested-base)."""
+    branch, tip = held
+    if not branch or res.status not in ("passed", "failed"):
+        return
+    tested = res.run.get("tested_sha", "")
+    if why := off_branch(repo, branch, tip, tested, failed=res.status == "failed"):
+        res.status, res.reason = "unavailable", why
 
 
 def _keep_output(repo: Path, cfg, res: CI.Result, item: str, log_to: Path | None) -> str:
@@ -340,14 +377,18 @@ def run(
             f"--timeout {timeout_s} is outside 1..{cfg.gates.max_run_timeout_s} seconds "
             f"([gates].max_run_timeout_s bounds a per-run timeout)",
         )
-    if ref in ("", "HEAD") and called_from is not None and (here := W.current(called_from)):
-        ref = W.rev(here.path, "HEAD") or ref  # the tree the caller stands in, not the primary's
+    if ref in ("", "HEAD") and called_from is not None:  # the caller's tree, not the primary
+        if (head := _standing_head(repo, called_from)) == "":
+            why = f"the HEAD of {called_from} cannot be read, so it was not tested"
+            return O.nothing("ci.run", why, status="unavailable")
+        ref = head or ref
     item = _item_here(st, ref, called_from, repo)
     if ref in st.items:  # an item id names its branch, or the commit it landed as
         ref, why = _item_ref(repo, st.items[ref])
         if why:
             return O.nothing("ci.run", why, status="unavailable")
     in_ci_gate = os.environ.get(IN_GATE_ENV) == "ci"
+    held = _branch_tip(repo, st, item)  # before the run: a later commit is another run's
     try:
         res = _checked(repo, cfg, st, log, item, ref, base, command, timeout_s, full,
                        klass=_suite_class(st, item))  # fmt: skip
@@ -357,6 +398,7 @@ def run(
         # A nested CI run can report its own interruption. An arbitrary shell exit 130
         # cannot prove that any signal was delivered.
         return O.nothing("ci.run", "CI was interrupted before a verdict", status="unavailable")
+    _hold_to_the_branch(repo, held, res)
     if res.output:  # the printed and recorded tail is `[ci].tail_chars` long
         res.output_tail = OL.tail_of(res.output, cfg)
     data = res.as_data()
@@ -430,63 +472,6 @@ def failed_first(repo: Path, *, ref: str = "", agent: str = "") -> O.Outcome:
     )
 
 
-def record_deferred_outcome(
-    repo: Path, item: str, state: str, verdict, agent: str = "", sha: str = ""
-) -> None:
-    """Record what the scheduled run settled for ``item``: its `ci` gate becomes passed or failed
-    (it was a deferred partial), on evidence only a ddflow run can write (`ran_by`). An item still
-    awaiting keeps its partial. ``sha`` is the landing the run settled (its request's), stamped
-    into the scope so a re-landing is never read as settled by a run of the earlier one."""
-    if state not in (D.PASSED, D.FAILED):
-        return
-    note = f"deferred whole-suite run: {verdict.why or state}"
-    if state == D.FAILED and verdict.failing:
-        note += f"; failing: {', '.join(verdict.failing[:8])}"
-    gates = ["ci"]
-    held = _load(repo, agent)[2].items.get(item)
-    if held is not None and awaits_deferred_run(held, "unit_tests"):
-        gates.append("unit_tests")  # the gate that left its whole suite to this run too
-    for gate in gates:
-        record(
-            repo,
-            item,
-            gate,
-            outcome=state,
-            reason="" if state == D.PASSED else note,
-            evidence=Evidence(
-                note=note,
-                ran_by=CI_RUN,
-                ci_scope={
-                    "scope": "deferred-run",
-                    "covered": True,
-                    **({"sha": sha} if sha else {}),
-                },
-                exit_code=0 if state == D.PASSED else 1,
-            ),
-            agent=agent,
-        )
-
-
-def _record_unavailable(log, result) -> None:
-    """Record why a deferred run could not tell (a `ci.result` of stage ``deferred``, status
-    ``unavailable``, never a main-red record): without it the reason lived in one process's output."""
-    try:
-        log.append(
-            "ci.result",
-            "ci",
-            {
-                "stage": "deferred",
-                "status": "unavailable",
-                "ok": False,
-                "checks": [
-                    {"id": "deferred_full", "ok": False, "detail": (result.why or "")[:300]}
-                ],
-            },
-        )
-    except (OSError, ValueError):  # a record is a convenience; the run's verdict is the act
-        return
-
-
 def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     """The `ddflow_ci` action `deferred`: the merges awaiting the scheduled whole-suite run and,
     with ``run`` (or when one is due), the run itself (CI-main-deferred-full). The suite is the
@@ -523,7 +508,7 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         return O.nothing(
             "ci.deferred", "the unit_tests command is narrowed, not a whole suite", **info
         )
-    outputs: list[str] = []
+    suite_run = SuiteRun(repo, cfg, head, runner)
 
     def execute(cmd: str, env):
         with merge_tree(repo, head, "") as (tree, why):
@@ -535,13 +520,15 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
             if runner is not None and _ignores_paths(gate, tree, runner):
                 # the head's config leaves tests out: a pass would settle merges on a partial run
                 return "unavailable", {"reason": "the test config of the head ignores tests"}, ""
+            outputs: list[str] = []  # of this run of the command alone
             outcome, ev = GR.run_command_gate(
                 gate,
                 tree,
                 cfg=cfg,
                 keep_output=lambda out: outputs.append(out) or "",
             )
-            return outcome, ev, "".join(outputs)
+            suite_run.keep(outcome, ev, "".join(outputs))
+            return outcome, ev, suite_run.output
 
     def search(failing):
         oldest = D.covered(pending, is_ancestor)
@@ -557,19 +544,6 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
     def record_item(item: str, state: str, verdict) -> None:
         record_deferred_outcome(repo, item, state, verdict, agent, landed.get(item, ""))
 
-    def file_bug(plan: D.BugPlan) -> None:
-        bug_found(
-            repo,
-            id="",
-            title=plan.title,
-            summary=f"{plan.title}. Failing ids: {', '.join(plan.ids)}",
-            severity="high",
-            answer=Answer(relation="new"),
-            agent=agent,
-            item=plan.suspects[0] if len(plan.suspects) == 1 else "",
-            evidence="deferred whole-suite run (CI-main-deferred-full)",
-        )
-
     result = DR.tick(
         now=now,
         store=store,
@@ -583,7 +557,8 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         execute=execute,
         search=search,
         record=record_item,
-        file_bug=file_bug,
+        file_bug=lambda plan: suite_run.file_bug(plan, agent),
+        absorb=lambda failing, suspects: suite_run.absorb(failing, suspects, agent),
         bug_cap=cfg.ci.full_suite_bug_max,
         force=run,
     )
@@ -601,10 +576,12 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         "covered": list(result.covered),
         "items": dict(result.verdict.items) if result.verdict else {},
         "bugs": [b.title for b in result.bugs],
+        "sighted": suite_run.sighted,
+        "output_log": suite_run.log,
         **info,
     }
     if state == D.UNAVAILABLE:
-        _record_unavailable(_log, result)  # the reason survives the run
+        record_unavailable(_log, result.why, suite_run.log)  # the reason survives the run
     # Exit codes mean what they say: a run that failed is 1, one that could not tell is 2.
     if state == D.FAILED:
         return O.failed("ci.deferred", result.why or "the deferred whole-suite run failed", **data)

@@ -20,9 +20,12 @@ from ...services import jobs as JOBS
 from ...services import leases as L
 from ...services import mergequeue as MQ
 from ...services import recovery as SR
+from ...services import recovery_scope as RS
+from ...services import recovery_trigger as RTR
 from ...services.cleanup.dispose import record_item_removed
 from ...services.gates import running as RUN
 from ...views.markdown import harness_line, needs_salvage, split_harness
+from .. import controllers as CA
 from .._base import _load
 
 
@@ -61,12 +64,42 @@ def _operator_actions(actions) -> dict:
     }
 
 
+def _operator_rows(rows) -> dict:
+    """`_operator_actions` over plan rows already rendered as dicts."""
+    return {
+        r["item"]: r["evidence"]["operator_action"]
+        for r in rows
+        if "operator_action" in r["evidence"]
+    }
+
+
+def _skipped(rows) -> list:
+    """The rows of an apply that were skipped as not the caller's lane."""
+    return [r for r in rows if r.get("skipped")]
+
+
 def _recover_clock(clock=None):
     """Select the caller's clock, preserving the established default when omitted."""
     return CLOCK if clock is None else clock
 
 
-def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None):
+def _scoped(log, cfg, st, agent, actions, owners=""):
+    """``(kept, skipped)``: the actions the caller may apply under ``owners`` (else the knob), and
+    the lane-bound ones it may not, each with why (HYB-recover-apply-own-only)."""
+    known, mine = CA.standing(cfg, log)
+    return RS.partition(
+        actions,
+        log=log,
+        cfg=cfg,
+        st=st,
+        harness=RTR.current_harness(cfg) or CA.caller_harness(cfg, log),
+        known=known,
+        controller=mine,
+        asked=owners,
+    )
+
+
+def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None, owners=""):
     """Prepare plain apply expiry under the configured limits and real stop conditions."""
     clock = _recover_clock(clock)
     facts = RP.Facts(
@@ -98,6 +131,7 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None
     safe_expiry = [
         a for a in actions if a.cls == RP.SAFE_AUTO and a.evidence.get("effect") == "expire"
     ]
+    safe_expiry, skipped = _scoped(log, cfg, st, agent, safe_expiry, owners)
     SR.fence_actions(repo, st, safe_expiry, swept)
     status = {} if status is None else status
     status.setdefault("paused", False)
@@ -106,7 +140,7 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None
     reason = SR._global_stop_reason(repo, cfg, log, clock=clock)
     if reason:
         status.update({"paused": True, "stop_reason": reason})
-        return reason, [], [], [a.as_dict() for a in actions]
+        return reason, RS.rows(skipped), [], [a.as_dict() for a in actions]
     released = []
 
     def release():
@@ -122,7 +156,7 @@ def _guarded_expiry(repo, log, cfg, st, swept, agent, *, status=None, clock=None
         after_effects=release if cfg.recover.auto == "safe" else None,
         clock=_recover_clock(clock),
     )
-    return "", rows, released, [a.as_dict() for a in actions]
+    return "", [*RS.rows(skipped), *rows], released, [a.as_dict() for a in actions]
 
 
 def _sweep_outcome(found, harness, data: dict[str, Any]) -> O.Outcome:
@@ -145,7 +179,9 @@ def _sweep_outcome(found, harness, data: dict[str, Any]) -> O.Outcome:
     return O.ok("recover", **data)
 
 
-def _sweep_view(repo: Path, item: str, apply: bool, agent: str, *, clock=None) -> O.Outcome:
+def _sweep_view(
+    repo: Path, item: str, apply: bool, agent: str, *, clock=None, owners: str = ""
+) -> O.Outcome:
     """The plain `recover` answer: the lease sweep (with ``apply``, its safe half and the release
     of stale entries) as one list."""
     log, cfg, st = _load(repo, agent)
@@ -162,7 +198,15 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str, *, clock=None) -
     stop_status = {}
     if apply and found:
         paused_reason, applied_rows, released, plan_actions = _guarded_expiry(
-            repo, log, cfg, st, swept, agent, status=stop_status, clock=_recover_clock(clock)
+            repo,
+            log,
+            cfg,
+            st,
+            swept,
+            agent,
+            status=stop_status,
+            clock=_recover_clock(clock),
+            owners=owners,
         )
         paused_reason = paused_reason or (
             stop_status["stop_reason"]
@@ -177,13 +221,10 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str, *, clock=None) -
                 paused=True,
                 applied=apply,
                 applied_rows=applied_rows,
+                skipped=_skipped(applied_rows),
                 coordination=stop_status["coordination"],
                 plan_actions=plan_actions,
-                operator_actions={
-                    r["item"]: r["evidence"]["operator_action"]
-                    for r in plan_actions
-                    if "operator_action" in r["evidence"]
-                },
+                operator_actions=_operator_rows(plan_actions),
                 stop_reason=paused_reason,
             )
     # Every entry a person must look at before ddflow acts: a tree git could not
@@ -191,11 +232,7 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str, *, clock=None) -
     # tree clean of dirty files whose branch holds unmerged commits is NOT here: it is
     # auto-released/resumed, never parked (B4e7c440b3d).
     salvageable = [r for r in found if needs_salvage(r)]
-    operator_actions = {
-        r["item"]: r["evidence"]["operator_action"]
-        for r in plan_actions
-        if "operator_action" in r["evidence"]
-    }
+    operator_actions = _operator_rows(plan_actions)
     data: dict[str, Any] = {
         "found": [absolutise(repo, plain(r)) for r in found],
         "count": len(found),
@@ -207,6 +244,7 @@ def _sweep_view(repo: Path, item: str, apply: bool, agent: str, *, clock=None) -
         "harness": harness,
         "released": released,
         "applied_rows": applied_rows,
+        "skipped": _skipped(applied_rows),
         "plan_actions": plan_actions,
         "operator_actions": operator_actions,
         "_render": {"found": found, "salvageable": salvageable, "harness": harness},
@@ -234,9 +272,11 @@ def _plan_recovery(
     return O.ok("recover", **data)
 
 
-def _recovery_facts(repo, item, log, cfg, st, *, clock=None):
+def _recovery_facts(repo, item, log, cfg, st, *, clock=None, view: bool = False):
     """Collect plan inputs once from the already-loaded repository context."""
-    recoveries = [r for r in L.scan(log, cfg, repo, state=st) if not item or r.item == item]
+    recoveries = [
+        r for r in L.scan(log, cfg, repo, state=st, view=view) if not item or r.item == item
+    ]
     dead = [plain(m) for m in RUN.dead_runs(repo, item)]
     jobs = [r for r in SR.job_rows(st, JOBS) if not item or r["item"] == item]
     queue = [
@@ -251,6 +291,30 @@ def _recovery_facts(repo, item, log, cfg, st, *, clock=None):
         kill_switch=SR.kill_switch(repo, cfg, log, clock=_recover_clock(clock)),
     )
     return facts, recoveries
+
+
+def plan_actions(repo, log, cfg, st, agent, *, item: str = "", clock=None, view: bool = False):
+    """``(facts, recoveries, actions)``: the recovery triage over an already folded log, the
+    one `recover --plan` and `delta` both read. Changes nothing. ``view`` bounds the git work
+    per tree (`[lease].scan_view_trees_max`), for a read that will never act on the rows."""
+    facts, recoveries = _recovery_facts(repo, item, log, cfg, st, clock=clock, view=view)
+    limits = RP.Limits(
+        max_attempts=cfg.recover.max_attempts,
+        abandon_stale_behind=cfg.recover.abandon_stale_behind,
+    )
+    actions = SR.constrain_actions(
+        SR.operator_plan(
+            RP.triage(facts, _recover_clock(clock).wall(), limits),
+            log,
+            cfg,
+            agent,
+            state=st,
+            clock=_recover_clock(clock),
+        ),
+        cfg,
+        repo,
+    )
+    return facts, recoveries, actions
 
 
 def _apply_result(data: dict[str, Any], global_pause: bool, stop_reason: str):
@@ -282,12 +346,12 @@ def _apply_recovery(
     facts,
     actions,
     report_rows,
-    why_items: str,
     *,
     clock=None,
+    scope=(None, ""),
 ):
     """Render the guarded reporting apply result and preserve stop/cleanup statuses."""
-    recoveries, salvageable = report_rows
+    recoveries, salvageable, why_items = report_rows
     if not (facts.recoveries or facts.dead or facts.jobs or facts.queue):
         return O.nothing("recover", f"Nothing to recover — no {why_items}.")
     if apply and facts.kill_switch:
@@ -305,9 +369,11 @@ def _apply_recovery(
     stop_reason = ""
     applied_rows = []
     if apply:
+        mine, skipped = _scoped(log, cfg, scope[0], agent, actions, scope[1])
         applied_rows = SR.apply(
-            repo, log, agent, actions, cfg=cfg, status=stop_status, clock=_recover_clock(clock)
+            repo, log, agent, mine, cfg=cfg, status=stop_status, clock=_recover_clock(clock)
         )
+        applied_rows = [*RS.rows(skipped), *applied_rows]
         stop_reason = stop_status["stop_reason"] or _apply_stop_reason(applied_rows)
     data: dict[str, Any] = {
         "found": [absolutise(repo, plain(r)) for r in recoveries],
@@ -317,6 +383,7 @@ def _apply_recovery(
         "plan_actions": [a.as_dict() for a in actions],
         "operator_actions": _operator_actions(actions),
         "applied_rows": applied_rows,
+        "skipped": _skipped(applied_rows),
         "paused": facts.kill_switch or stop_status.get("paused", False),
         "stop_reason": stop_reason,
         "coordination": stop_status.get("coordination", ""),
@@ -334,6 +401,7 @@ def recover(
     plan: bool = False,
     agent: str = "",
     clock=None,
+    owners: str = "",
 ) -> O.Outcome:
     """Crashed agents' leases and orphan worktrees. Exit 2 when there is nothing.
 
@@ -350,26 +418,10 @@ def recover(
         "expired leases, orphan worktrees, dead gate runs, unended jobs, orphaned queue entries"
     )
     if not (all or plan):
-        return _sweep_view(repo, item, apply, agent, clock=clock)
+        return _sweep_view(repo, item, apply, agent, clock=clock, owners=owners)
 
     log, cfg, st = _load(repo, agent)
-    facts, recoveries = _recovery_facts(repo, item, log, cfg, st, clock=clock)
-    limits = RP.Limits(
-        max_attempts=cfg.recover.max_attempts,
-        abandon_stale_behind=cfg.recover.abandon_stale_behind,
-    )
-    actions = SR.constrain_actions(
-        SR.operator_plan(
-            RP.triage(facts, _recover_clock(clock).wall(), limits),
-            log,
-            cfg,
-            agent,
-            state=st,
-            clock=_recover_clock(clock),
-        ),
-        cfg,
-        repo,
-    )
+    facts, recoveries, actions = plan_actions(repo, log, cfg, st, agent, item=item, clock=clock)
     # Observe-only fences for effects; constructing them never performs a recovery action.
     SR.fence_actions(repo, st, actions, recoveries)
     salvageable = [r for r in recoveries if needs_salvage(r)]
@@ -385,7 +437,7 @@ def recover(
         apply,
         facts,
         actions,
-        (recoveries, salvageable),
-        why_items,
+        (recoveries, salvageable, why_items),
         clock=clock,
+        scope=(st, owners),
     )

@@ -16,10 +16,13 @@ from ...services import waits as WT
 from ...services import watch as WK
 from ...services.approvals import question as Q
 from ...services.approvals import view as V
+from ...services.approvals import wake as AW
 from ...services.lanes import registry as REG
 from ...services.spawn import notify as NT
+from .. import controllers as CA
 from .._base import _load, events_of
 from ..approvals_question import lane_entry, resume_call
+from ..ask_wake import ring
 from .wait_approval import _bounded, _call_cap, _keep_alive, _poll
 
 MINE, ALL = "mine", "all"
@@ -53,7 +56,7 @@ def _kind(repo: Path, row: dict[str, Any], holders: set[str], now: float, seen: 
         return ""
     if _running(repo, row["requested_by"], holders, now):
         return ""
-    if Q.undelivered(row):
+    if state == "answered" and row["used"] < row["uses"]:  # nobody has read or spent it
         return "answered"
     return "expired" if state == "expired" and not row["bot_answerable"] else ""
 
@@ -70,16 +73,19 @@ def _next(repo: Path, row: dict[str, Any], kind: str) -> str:
 
 
 def _open_asks(
-    repo: Path, st, cfg, me: str, which: str, now: float, seen: set[str]
+    repo: Path, st, cfg, log, which: str, now: float, seen: set[str]
 ) -> list[dict[str, Any]]:
     """The asks that need ``me``, oldest first: those of the lanes it started (``mine``), or of
     every agent (``all``). An asker whose owner is unknown (its registry entry unreadable, or
     pruned after it ended, and no launch directive) is shown rather than lost; one whose record
-    names another session is not."""
+    names another session is not. Neither lists what a user-run session keeps to its own user."""
+    me = log.agent_id
     holders = {lz.holder for lz in st.active_leases(now, cfg.lease.grace_s).values()}
     rows = [(r, k) for r in asks_of(st).values() if (k := _kind(repo, r, holders, now, seen))]
     rows = [(r, k) for r, k in rows if k != "expired" or not _settled(st, r)]
     rows = [(r, k) for r, k in rows if r["requested_by"] != me]
+    theirs = CA.users_own(cfg, log, {r["requested_by"] for r, _ in rows})
+    rows = [(r, k) for r, k in rows if r["requested_by"] not in theirs]
     if which == MINE and rows:
         agents = {r["requested_by"] for r, _ in rows}
         masters = NT.masters_of(repo, events_of(st) or (), agents)
@@ -121,6 +127,16 @@ def _line(r: dict[str, Any]) -> str:
     return f"{r['id']}  {what} by {r['lane']} ({r['subject']}): {r['next']}"
 
 
+def _resuming(repo: Path, agent: str):
+    """The expiry action of the control session's watch: tell, and resume what ended."""
+
+    def act():
+        ring(repo)
+        return _load(repo, agent)[2]
+
+    return act
+
+
 def _wants_asks(asks: str, token: str) -> bool:
     """Whether a wait is this watch: asked for by name, or by the token of an earlier one."""
     return bool(asks or (token and "asks" in (WK.decode_wait(token) or {})))
@@ -154,12 +170,15 @@ def _wait_asks(
         bad = "timeout and max-s must be >= 0 and poll > 0 seconds"
     if bad or carried is None:
         return O.failed("wait", bad, **_body([], 0.0, token))
+    ring(repo)  # an ended lane an answer or a clock left waiting is resumed (RA-answered-wake)
     log, cfg, st = _load(repo, agent)
+    expiry = AW.ExpiryWatch(st, "", _resuming(repo, agent))
     timeout, _capped = _bounded(timeout_s, max_s, _call_cap(cfg))
-    me, seen = log.agent_id, set(carried.get("seen", []))
+    seen = set(carried.get("seen", []))
 
     def look(st) -> tuple[list[dict[str, Any]], str]:
-        rows = _open_asks(repo, st, cfg, me, which, CLOCK.wall(), seen)
+        expiry.see(st)
+        rows = _open_asks(repo, st, cfg, log, which, CLOCK.wall(), seen)
         marks = sorted({r["mark"] for r in rows} | _kept(st, seen))
         return [r for r in rows if r["mark"] not in seen], WK.encode_wait(
             {"asks": which, "seen": marks}
@@ -181,7 +200,7 @@ def _wait_asks(
     (on_progress or (lambda _msg: None))(f"watching for asks (up to {round(timeout)}s)")
     keep_alive = _keep_alive(log, cfg, st)
     for _cfg, st in _poll(log, started + timeout, poll, keep_alive, repo, agent, CLOCK):
-        new, resume = look(st)
+        new, resume = look(expiry.tick() or st)
         if new:
             break
     return result(new, resume, CLOCK.monotonic() - started)

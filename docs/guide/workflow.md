@@ -155,6 +155,63 @@ problem), "it passes after every candidate" (flaky, or not about earlier files) 
 exhausted `--max-runs` (the smallest set so far is printed). `--repeat N` runs each probe N
 times and counts any failure, for a pollution that shows one run in three.
 
+## Before the plan: `ddflow plan request`
+
+A feature or research request has no item yet, so the checks that should come before a
+plan (what exists, what was done, what is planned, what governs, where new work would
+sit) had no single door: an agent ran `recall`, `similar`, `search`, `list`, `show`,
+`rule search` and `waves` one by one, each loading and folding the whole log, and often
+skipped some. One read does the mechanical part:
+
+```console
+$ ddflow plan request "refund a card payment partially through the gateway"
+plan request 5c0e…: depth standard, floor 0.2 (a read; `ddflow show <id>`)
+done: 1 shown, left out: 0
+  PAY-capture done 0.41 Capture a card payment through the gateway [gateway, card]
+open: 2 shown, left out: 0
+  PAY-refund task claimed by alice P-pay wave:0 0.62 duplicate? Refund a card payment … [refund, gateway]
+  PAY-ledger task open P-pay wave:1 0.35 extend? Ledger entry for every card payment refund [refund, card]
+guidance: 1 shown, left out: 0
+  L1 (lesson) Card payment amounts are integers
+direction: unavailable: no goal or intent records exist
+…
+placement: 1 shown, left out: 0
+  phase P-pay (existing) 0.97 via PAY-refund, PAY-ledger: Card payments through the gateway
+  needs: PAY-refund (in flight, held by alice)
+  wave: wave:1; tags: payments; priority: band 100, phase median 25
+```
+(illustrative output)
+
+| Section | What it answers | From |
+|---|---|---|
+| `done` | Finished items that overlap, with their landed paths | the item table |
+| `open` | Open, running and blocked items that overlap: phase, wave, holder, and a proposed relation (`duplicate?`, `depend-on?`, `extend?`, `neighbour`) | the item table, live leases |
+| `guidance` | Binding rules and decisions first, then lessons, memories and research notes | the retrieval call `claim` and `recall --item` use, given the neighbours' globs |
+| `direction` | Goals and intent | `unavailable` until a project has such records |
+| `bugs` | Open and recently fixed bugs on the text or filed against a neighbour | the bug table |
+| `code` | Where the neighbours write, who holds a live lease there | declared globs, landed paths, leases; no git history walk |
+| `gaps` | The `plan lint` findings of the neighbours; the intake-freeze state | `plan lint`'s checks, scoped |
+| `placement` | An existing phase first (a new one only as a marked proposal), needs, wave, tags, priority | the neighbours |
+| `milestone` | The milestone it would serve | `unavailable` until a project has such records |
+| `ids` | The id prefixes in use near it and a free one | the item table |
+| `agent_part` | What the pack did not do: external research, architecture, acceptance, estimates, decisions | a list |
+
+It is a read: it appends no event, makes no item and no lease, and is no gate. Every
+section is index-first and capped, and says how many rows it left out; a section that
+cannot answer says `unavailable` with the reason, which is never the same as "nothing
+overlaps". The relations and the placement are proposals: the agent judges each one, does
+the part the pack names as its own, and asks the operator the person-decisions.
+
+`--depth quick` keeps the overlap, the guidance and the placement (for "add a task for
+X"); `--phase` and `--tag` narrow the overlap; `--section`, `--rows`, `--max-chars` and
+`--floor` override the knobs for one call. The knobs are in `[intake]`: `request_pack`,
+`depth`, `sections`, `max_chars`, `section_rows`, `line_chars`, `relevance_floor`,
+`why_words`, `prefix_chars`, `neighbours`, `lint_items`, `recent_days` and
+`deep_at_tasks`. The relevance floor is its
+own knob and not `[dedupe].show_floor`: a request paraphrases its neighbours, it does
+not duplicate them. The command is CLI-only in this version: its MCP form is a separate item (PRQ-mcp), an
+action of a listed family, so that this read adds no tool and no session-start bytes.
+
 ## From plan mode to the queue
 
 Agents plan well and forget reliably. A plan that lives in a chat transcript is gone at
@@ -738,6 +795,17 @@ judged as one at `complete`, as `--reviewer-model` would be. Without roborev on 
 with no finished review of the sha, the typed model stands, with a note and
 `evidence.roborev.verified = false` in the record.
 
+**A roborev route nobody configured clears no gate.** `--agent` and `--model` send the diff
+wherever they lead. A `passed` or `partial` is refused when the review's agent or model, or an
+`--agent`/`--model` on the recorded `--command`, is named neither by the repository's
+`.roborev.toml` (the primary checkout's) nor by the `config.toml` of roborev's store
+(`ROBOREV_DATA_DIR`, else `~/.roborev`). To allow a route, name it in one of them. When the
+configured model is not independent of the author, use a configured `[[reviewer]]`
+(`ddflow review <ID> --gate standards`) or record the gate `unavailable`. ddflow checks at
+record time: it cannot stop a `roborev` command from sending, so agents must not pass those
+flags. With no configuration naming an agent there is no configured route, so a roborev
+review (a verified job, or a `roborev` command recorded without one) clears nothing until `.roborev.toml` or the store's config names one.
+
 `ddflow review` of an item reviews the branch's commits plus tracked edits in its worktree.
 Untracked files are *not* sent to the reviewer; they are listed in the output and in the
 evidence's `diff_source` as "untracked, not reviewed" — commit a file to have it reviewed.
@@ -836,6 +904,65 @@ own -- so it shows `[-] merge  -- not applicable: no branch ...` and completes
 without a hand-recorded pass. What stands in for it is a fact: `complete <phase>` refuses
 while a finished task below it still has a branch the base lacks. An ordinary claimed
 task still needs `merge`.
+
+### Changes that cannot alter behaviour skip ci, review and unneeded tests
+
+By default (`python`) a documents-only task runs `doc_pipeline`, and a change to Python files only
+that parses the same at the base and at HEAD (formatting, comments) skips `rubber_duck`, `critic`
+and `ci` and runs a selected test run. Everything else below needs
+`ddflow config gates.inert_change_tier on` (or `docs`), opt-in until the known gaps in the comment
+and reader rules are closed. It is derived from the ACTUAL diff (never the declared globs): a task whose change
+cannot alter behaviour does not start the whole-suite `ci`, the cross-family review (the trivial
+tier of fix-Bbd88c54354, unchanged) or a test run no changed file calls for (a test that reads
+what changed still runs, below, and where only `ci` can run that test, `ci` does). These knobs change it, each through the file,
+`ddflow config`, `--local`, `DDFLOW_GATES_*` and MCP `ddflow_configure`:
+
+* `[gates].inert_change_tier`: `python` (default) as above; `on` as described below; `docs` keeps
+  only the documents half (every source edit, a comment included, is code); `off` has no inert tier
+  (the project's own pipeline runs; `doc_globs` still selects a documents task). Anything else
+  reads as `off`.
+* `[gates].inert_languages`: your own languages, `NAME;SUFFIXES;LINE;BLOCK;DOC` (for example
+  `ruby;.rb,.rake;#;=begin|=end`); `NAME;` withdraws a built-in language.
+* `[gates].inert_directives`: extra regexes for comments a tool of yours reads.
+* `[gates].inert_test_paths`: globs of further tests or check scripts (`scripts/check_*.py`);
+  `!GLOB` removes files from the built-in test names.
+* `[gates].doc_globs` (what a document is; empty turns the documents half off) and
+  `[gates].unit_tests_reads_index` (which tests are found by what they read).
+
+* **Documents and ddflow's own records** (every path inside `[gates].doc_globs`, or in ddflow's log layer
+  `.ddflow/events/`, `.ddflow/blobs/`, so an event-log-only change counts; its config is code) run `doc_pipeline`: no `ci`, and no `unit_tests` unless a test reads one (below).
+  Empty `[gates].doc_globs` turns the documents half off (ddflow's log layer always counts as no code).
+* **Comment-only and docstring-only code (for Python, format-only code too)**, with or without
+  prose documents beside it (a path in both `[gates].doc_globs` and `[enforce].doc_globs`; a
+  script or data file under a docs tree is code there), run the task pipeline without `rubber_duck`, `critic` and `ci`. What a comment is comes from a
+  per-language descriptor (`ddflow/services/commentsyntax.py`: Python, C/C++, Rust, Go,
+  JavaScript/TypeScript, Java/Kotlin/C#/Swift/Scala), never from one language's syntax. Python is
+  proven on its parse tree (equal at the base and at HEAD; a docstring edit is the "docstring"
+  kind). The other languages use a conservative text rule: only WHOLE-LINE comments may be edited, IN PLACE (same lines, same kinds), doc comments (`///`, `/** */`) are the "docstring" kind, and a trailing
+  comment, any reformatting, a file that may hold a multi-line string and any comment a tool
+  reads (`noqa`, `nolint`, `eslint`, `//go:`, `#pragma` and the like, moved or not) is behaviour.
+  A language with no descriptor is code: never trivial. For format-only and comment-only code the
+  `unit_tests` gate runs nothing, recorded `passed` and covered by the no-behaviour-change check,
+  unless a test needs to run (below); a docstring-kind edit keeps the scoped selection. A shebang,
+  a file mode, a symlink, a new file, or any uncommitted work is behaviour too: the full
+  pipeline applies.
+* **Unless a test reads what changed.** A document, template, golden or the README a test
+  opens by its path (a test in any language: Python tests by the reads index, every test file,
+  by `test_*`, `*_test.*`, `*.spec.*` or a `tests/` directory, by spelling the path or its base
+  name) is not irrelevant (lesson L0fcf86afa6: a docs edit broke main through
+  such a test). The tests that read a changed path (`[gates].unit_tests_reads_index`, on by
+  default) and the test files the change edits run; a docs-only item then owes `unit_tests`
+  too, scoped to exactly those tests. When the `unit_tests` command cannot be narrowed to a reader
+  (not a pytest test file, or another runner), or a reader is over the fan-out budget, `ci` runs
+  too. What a test outside Python reads cannot be told from its source, so for a changed
+  document **every** such test counts, as do inline tests (Rust `#[test]`, gtest, `go:embed`,
+  in-source vitest and the like) and any non-data file under a test directory: a project with
+  such tests runs `ci` on a documents change. Take files that never run out with
+  `[gates].inert_test_paths = ["!GLOB"]`. A check inline in the `ci` command, or a script outside
+  the test names, is not discovered: declare it in `[gates].inert_test_paths`.
+
+`ddflow gate status` shows the pipeline an item runs, and `unit_tests` evidence names the scope
+and why. A landed item keeps the pipeline it ran.
 
 ### A pass that must name its evidence
 
@@ -1320,7 +1447,8 @@ part that matters.
   files/lines changed — so a pass names what it passed on. If the tree moves afterwards,
   `complete` warns that the evidence describes source nobody is shipping.
 * **Crash recovery**: `ddflow recover` finds worktrees whose lease expired, so an
-  interrupted agent's work is found rather than lost.
+  interrupted agent's work is found rather than lost. `recover --apply` acts only on your own
+  lanes unless widened (`--owners any`, `[recover].owners`); see `docs/guide/recover-own-lanes.md`.
 * **Parked lanes**: a lease that ends with a worktree behind it records `lane.parked` (why, and what
   restores it); `ddflow lanes parked` lists them resume-ready first and `lanes park|discard` are a
   person's acts on the work. See `docs/ddflow/parking.md`.

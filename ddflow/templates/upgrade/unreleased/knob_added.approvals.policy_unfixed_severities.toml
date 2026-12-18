@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "approvals.policy_unfixed_severities"
+new = '["high", "critical"]'
+why = "The severities the round-cap review skip rule (skip_exhausted_rounds_triaged, D-skip-at-round-cap-default) never lets a skip leave unfixed: filing is not enough for them."
+impact = "additive"

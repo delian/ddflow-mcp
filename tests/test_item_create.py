@@ -8,6 +8,7 @@ the three duplicated sites used to decide.
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -110,6 +111,11 @@ def test_task_add_writes_its_shape_and_a_sub_task_releases_the_parents_lease(rep
     A.phase_add(repo, "N", title="need")
     A.task_add(repo, "T", title="parent", parent="P", globs="a/**", needs="N", priority=7)
     [ev] = _data(EventLog(repo), "T")
+    # the commit it was written against (INT-written-at): the tip of this repository's base
+    tip = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "main"], check=True, capture_output=True, text=True
+    ).stdout.strip()
+    assert ev.pop("written_at") == {"base": "main", "sha": tip}
     assert ev == {
         "parent": "P",
         "globs": ["a/**"],

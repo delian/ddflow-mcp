@@ -252,11 +252,11 @@ def test_a_nul_byte_or_control_character_is_not_a_key(tmp_path):
     assert not got.value and "printable" in got.reason
 
 
-def test_default_env_name_is_never_read_unless_configured(monkeypatch):
+def test_default_env_does_not_override_an_explicit_env_name(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "ambient")
-    rev = RV.Reviewer(name="g", kind="gemini")
+    rev = RV.Reviewer(name="g", kind="gemini", api_key_env=ENV)
     got = rev.key_result("GEMINI_API_KEY")
-    assert not got.value and "GEMINI_API_KEY" in got.reason
+    assert not got.value and ENV in got.reason
 
 
 def test_an_env_key_with_a_control_character_is_refused_without_echo(monkeypatch):

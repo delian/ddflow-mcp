@@ -55,6 +55,9 @@ from .arch_deps import archdeps
 from .briefing import agent_brief, brief_role
 from .cirun import ci_tool
 from .completion import completion_verdict
+from .controllers import controllers_view as lanes_controllers
+from .controllers import handoff as lanes_handoff
+from .controllers import retire as lanes_retire
 from .decisions import (
     decision_add,
     decision_applicable,
@@ -181,6 +184,7 @@ from .perf import run_perf_env, run_perf_ingest, run_perf_run
 from .perfreport import run_perf_report
 from .phases import phase_lift
 from .plan import plan_apply, plan_check, plan_confirm, plan_lint
+from .plan_request import plan_request_pack
 from .probe import probe as conflict_probe
 from .records import record_resource_listing, record_resource_read
 from .report import item_report, show_report
@@ -348,7 +352,10 @@ __all__ = [
     "lane_foreign_id",
     "lanes",
     "lanes_adopt",
+    "lanes_controllers",
+    "lanes_handoff",
     "lanes_owners",
+    "lanes_retire",
     "lanes_watch",
     "lesson_add",
     "lesson_search",
@@ -377,6 +384,7 @@ __all__ = [
     "plan_check",
     "plan_confirm",
     "plan_lint",
+    "plan_request_pack",
     "pr_checks",
     "pr_status",
     "pr_sync",

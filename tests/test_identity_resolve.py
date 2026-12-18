@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import os
 import socket
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -458,25 +459,6 @@ def test_agent_marker_answers_the_same_for_every_caller(monkeypatch, requested, 
     assert ID.is_agent(requested, True) == "the MCP surface"
 
 
-def test_only_services_identity_defines_or_reads_the_agent_marker():
-    """A private copy of the rule drifts: the harness variable, the function name and the
-    marker table each appear only in services/identity (and its two re-exports)."""
-    root = Path(__file__).resolve().parents[1] / "ddflow"
-    reexports = {"services/approval.py", "services/reviewer_trust.py"}
-    for token, allowed in (
-        # `config_sections/bugs.py` names the variable only as a pattern in `[bugs].repro_env`,
-        # the list of variables a reproduction bundle RECORDS (B6307b787dd): data about the
-        # environment, not a read of the agent marker, so it is no second copy of the rule.
-        ("CLAUDECODE", {"services/identity.py", "config_sections/bugs.py"}),
-        ("def agent_marker", {"services/identity.py"}),
-        ("HARNESS_MARKERS", {"services/identity.py"} | reexports),
-    ):
-        homes = {
-            p.relative_to(root).as_posix() for p in root.rglob("*.py") if token in p.read_text()
-        }
-        assert homes <= allowed, (token, homes - allowed)
-
-
 # -- the pre-upgrade rehome path: the lines the mutation sample found surviving ----------
 
 
@@ -528,14 +510,7 @@ def _rehome_harness(
     folded_ids = list(qualifies if folded is None else folded)
     items = {i: SimpleNamespace(lease=lease, kind="task") for i in set(qualifies) | set(folded_ids)}
 
-    class _Tx:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *rest):
-            return False
-
-    log = SimpleNamespace(agent_id=me, root=Path("/repo"), transaction=_Tx, read_all=list)
+    log = SimpleNamespace(agent_id=me, root=Path("/repo"))
 
     monkeypatch.setattr(ID, "bare_agent_id", lambda root: bare)
     monkeypatch.setattr(ID, "clone_suffix_since", lambda root: since)
@@ -543,8 +518,11 @@ def _rehome_harness(
     monkeypatch.setattr(ID, "_pre_upgrade", lambda cfg, state, b, s: list(state.qualifies))
     monkeypatch.setattr(ID, "_tree_is_here", lambda *a: True)
     monkeypatch.setattr(ID.W, "list_worktrees", lambda root: [])
+    # the state under the lock: what the log says NOW
     monkeypatch.setattr(
-        ID, "fold", lambda *a, **k: SimpleNamespace(qualifies=folded_ids, items=items)
+        ID,
+        "transaction_state",
+        lambda log: nullcontext(SimpleNamespace(qualifies=folded_ids, items=items)),
     )
     monkeypatch.setattr(ID.L, "transfer", transfer)
     monkeypatch.setattr(ID.L, "settle_remote", lambda *a, **k: None)

@@ -99,8 +99,8 @@ def test_opencode_shares_the_kilo_run_command_shape():
 def test_every_headless_fact_carries_status_source_date(h):
     rows = {r["fact"]: r for r in harnessfacts.rows(h)}
     for key in HEADLESS_KEYS:
-        if key not in rows:  # opencode: the resume flag was never read
-            assert h.id == "opencode" and key == "headless.resume_flag"
+        if key not in rows:  # opencode has no effort FLAG: its effort is a model-id suffix
+            assert h.id == "opencode" and key == "headless.effort_flag"
             continue
         r = rows[key]
         assert r["status"] in READ, (h.id, key, r["status"])

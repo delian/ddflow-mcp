@@ -41,8 +41,11 @@ from ...core import clock as CK
 from ...core import provenance as PV
 from ...core.events import Event
 from ...infra import procowner as PO
+from .. import controllers as CT
 from .. import harnessreg as HR
 from .. import sessions as S
+from ..logview import log_view_of, view_events
+from . import owner_scope as OS
 
 KIND = "lane.owned"
 _COORDINATOR_ENV = "DDFLOW_COORDINATOR"
@@ -71,6 +74,9 @@ class Owned:
     event: str
     launch_parent: bool = False
     launch_parent_pidns: str = ""
+    harness: str = ""  #: the coding agent, "" when not on record
+    clone: str = ""
+    controller: str = ""  #: the controller registry's id for this session, "" when it is off
 
     @property
     def instance(self) -> PO.Instance:
@@ -108,6 +114,9 @@ def _owned(e: Event) -> Owned:
         event=e.id,
         launch_parent=d.get("launch_parent") is True,
         launch_parent_pidns=str(d.get("launch_parent_pidns") or ""),
+        harness=str(d.get("harness") or ""),
+        clone=str(d.get("clone") or ""),
+        controller=str(d.get("controller") or ""),
     )
 
 
@@ -188,14 +197,30 @@ def _data(lane: str, here: PO.Instance, epoch: int, via: str, prev: Owned | None
     }
 
 
+def _controller(cfg: Config, here: PO.Instance, clone: str, harness: str, lane: str) -> str:
+    """The id `services.controllers` mints for this session, so the two records name one."""
+    if not cfg.controllers.record:
+        return ""
+    bound = CT.bind(here, clone=clone, harness=harness, lane=lane)
+    return CT.controller_id(bound) if bound else ""
+
+
 def _write(
-    log: Any, lane: str, here: PO.Instance, via: str, cur: Owned | None, refresh: bool = False
+    log: Any,
+    lane: str,
+    here: PO.Instance,
+    via: str,
+    cur: Owned | None,
+    refresh: bool = False,
+    *,
+    cfg: Config,
 ) -> Owned | None:
     """Append the owner record that follows ``cur`` for ``here``, or None when ``here`` already
     is that owner process (nothing to say). The same SESSION in a new process life only
     refreshes the instance at the same epoch: the owner did not change. ``refresh`` writes that
     same-epoch record for the same process too: a granted claim dates its owner record, so
     the record is never older than the lease it was made with (`not_the_claimer`)."""
+    observed = here  # what binds the controller id, before an older record stands in for it
     if (
         cur is not None
         and not cur.launch_parent
@@ -211,7 +236,17 @@ def _write(
         epoch = cur.epoch
     else:
         epoch = (cur.epoch if cur else 0) + 1
-    ev = log.append(KIND, lane, _data(lane, here, epoch, via, cur))
+    harness = OS.harness_of(here, ENV.snapshot())
+    if not harness and cur is not None and _same_process(cur, here):
+        harness = cur.harness
+    data = _data(lane, here, epoch, via, cur)
+    clone = log.clone_id()
+    data |= {
+        "harness": PV.clean(harness),
+        "clone": PV.clean(clone),
+        "controller": _controller(cfg, observed, clone, harness, lane),
+    }
+    ev = log.append(KIND, lane, data)
     return _owned(ev)
 
 
@@ -233,10 +268,15 @@ def record_claim(
     as not that claim's)."""
     if here is None or not lane or not cfg.lane_owner.record_on_claim:
         return None
-    with log.decide_then_append(lambda: latest(log.read_all()).get(lane)) as cur:
+    with (
+        log_view_of(log),
+        log.decide_then_append(lambda: latest(view_events(log)).get(lane)) as cur,
+    ):
         if first_only and cur is not None:
             return None
-        return _write(log, lane, here, "heartbeat" if first_only else "claim", cur, refresh=dated)
+        return _write(
+            log, lane, here, "heartbeat" if first_only else "claim", cur, refresh=dated, cfg=cfg
+        )
 
 
 def beat(st: Any, owner: Owned, lane: str) -> float:
@@ -533,11 +573,14 @@ def adopt(
             None,
         )
     at = CLOCK.wall() if now is None else now
-    with log.decide_then_append(lambda: latest(log.read_all()).get(lane)) as cur:
+    with (
+        log_view_of(log),
+        log.decide_then_append(lambda: latest(view_events(log)).get(lane)) as cur,
+    ):
         why = _refusal(cfg, st, lane, cur, here, epoch, holds_live_lease, at)
         if why:
             return Adopted(False, why, None)
-        new = _write(log, lane, here, "adopt", cur)
+        new = _write(log, lane, here, "adopt", cur, cfg=cfg)
         if new is None:  # already this very process: nothing to change
             return Adopted(True, "", cur)
         if cur is None or new.epoch != cur.epoch:

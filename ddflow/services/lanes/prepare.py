@@ -52,6 +52,7 @@ from ..swarm import lanehooks as LH
 from . import auth as AU
 from . import endpoint as E
 from . import home_config as HC
+from . import isolation as ISO
 from . import mcp_timeout as MT
 from . import opencode as OC
 from .auth import AuthError
@@ -102,6 +103,9 @@ class Prep:
     endpoint: E.Prepared | None
     home: Path
     notes: tuple[str, ...] = ()
+    #: The model the lane was told to serve ("" = the agent's own default): what the launcher
+    #: declares as the lane's author (B0275e90828).
+    model: str = ""
 
     @property
     def level(self) -> str:
@@ -117,6 +121,13 @@ class Extension:
     prepare: Callable[[PrepareRequest], Any]
     cleanup: Callable[[Path], str]
     conformance: Callable[..., cf.Report]
+
+
+def not_ended(report: str) -> tuple[str, ...]:
+    """What an ``Extension.cleanup`` report says was NOT ended (a part of the lane may still
+    run): the report's own structured ``not_ended``, never read out of its prose; () when the
+    cleanup reports none."""
+    return tuple(getattr(report, "not_ended", ()))
 
 
 #: The special-case prepares by harness id (opencode and kilo); a harness not here is generic.
@@ -205,7 +216,7 @@ def template_gaps(harness: str, t: Any, root: Path | None = None) -> list[str]:
             f"autonomy profile {t.autonomy!r} is not in the descriptor's [autonomy] ({over})"
         )
     for field_name, flag, ph in (
-        ("effort", hl.effort_flag, "{effort}"),
+        ("effort", hl.effort_flag or hl.effort_suffix, "{effort}"),
         ("max_turns", hl.max_turns_flag, "{max_turns}"),
     ):
         if getattr(t, field_name, None) and not flag and ph not in hl.argv:
@@ -278,10 +289,10 @@ def select_binary(
     return OC.Binary(harness, found, v, bool(v))
 
 
-def instructions(agent: str, item: str, worktree: Path) -> str:
+def instructions(agent: str, item: str, worktree: Path, *, ask_wait_s: int = 90) -> str:
     """The lane's own instructions (identity, worktree, lease): the text every lane gets (one
     template); a generic lane reads it in front of its prompt."""
-    return OC.instructions(agent, item, worktree)
+    return OC.instructions(agent, item, worktree, ask_wait_s=ask_wait_s)
 
 
 def stream_rules(
@@ -531,7 +542,7 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
     if isinstance(door, Result):
         return door
     mcp_config, agent_home = door
-    text = instructions(r.agent, r.item, r.worktree)
+    text = instructions(r.agent, r.item, r.worktree, ask_wait_s=r.cfg.agent.ask_wait_s)
     OC.write_instructions(home, text)
     t = r.template
     hl = replace(
@@ -540,7 +551,8 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
         autonomy=(getattr(t, "autonomy", "") or h.headless.autonomy),
     )
     opts = lane_options(r.cfg)
-    pass_env = tuple(dict.fromkeys((*opts.pop("pass_env"), "PATH")))  # the binary needs PATH
+    env_in = ISO.inherited(r.cfg, r.repo, opts.pop("pass_env"))
+    pass_env = tuple(dict.fromkeys((*env_in.names, "PATH")))  # the binary needs PATH
     spec = spec_from_headless(
         r.agent,
         hl,
@@ -576,25 +588,27 @@ def prepare(r: PrepareRequest) -> Prep | LH.Consent | Result:
             rules_note,
             hooks.note,
             login_note,
+            env_in.note,
             spill_note(r.repo, r.cfg, r.harness),
         )
         if n
     )
-    return Prep(b, spec, hooks, None, home, notes)
+    return Prep(b, spec, hooks, None, home, notes, _route_values(ep, key, r)["model"])
 
 
-def cleanup(home: Path) -> str:
+def cleanup(home: Path) -> OC.CleanupReport:
     """Remove the hook files and git hook ``prepare`` installed and the lane's private files
-    (the home itself is the caller's)."""
+    (the home itself is the caller's). What could not be removed is the report's ``not_ended``."""
     out = LH.remove(Path(home))
     private = Path(home) / PRIVATE_DIR
     try:
         AU.remove(Path(home), private)  # the read-only login copies, before their manifest goes
     except AuthError as e:  # the manifest stays: it is the only record of the copies to remove
-        return f"{out}; login copies not removed, {private} kept: {e}".lstrip("; ")
+        kept = f"login copies not removed, {private} kept: {e}"
+        return OC.CleanupReport((out, kept), (kept,))
     if private.is_dir():
         fsio.rmtree_owned(private)
-    return out
+    return OC.CleanupReport((out,))
 
 
 def conformance(

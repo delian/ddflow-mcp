@@ -122,21 +122,47 @@ def test_the_gate_command_is_not_left_blocking_signals(repo, tmp_path):
             ["pgrep", "-P", str(p.pid)], capture_output=True, text=True, check=False
         ).stdout.split()
         assert kids, "the run has no child"
+        read = 0
         for pid in kids:
-            status = Path(f"/proc/{pid}/status").read_text()
+            try:
+                status = Path(f"/proc/{pid}/status").read_text()
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # a short-lived helper left after pgrep listed it
+            read += 1
             blk = int(
                 next(ln for ln in status.splitlines() if ln.startswith("SigBlk")).split()[1], 16
             )
             for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
                 assert not blk & (1 << (int(s) - 1)), f"child {pid} blocks {s.name}"
+        assert read, f"every listed child had left before it could be read: {kids}"
     finally:
         os.killpg(p.pid, signal.SIGKILL)
         p.communicate(timeout=30)
 
 
+def test_a_child_that_exits_before_it_is_read_is_skipped(repo, tmp_path, monkeypatch):
+    """Bkillfactsprocrace: pgrep also lists short-lived children, gone before /proc is read."""
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    real = subprocess.run
+
+    def with_a_child_that_left(args, *a, **kw):
+        done = real(args, *a, **kw)
+        if args[0] == "pgrep":
+            done.stdout = f"{gone.pid}\n{done.stdout}"
+        return done
+
+    monkeypatch.setattr(subprocess, "run", with_a_child_that_left)
+    test_the_gate_command_is_not_left_blocking_signals(repo, tmp_path)
+
+
 def test_with_the_knob_off_the_kill_carries_no_facts(repo, tmp_path):
+    primary = repo
     repo, began = _setup(repo, tmp_path)
-    assert run_cli(repo, "config", "--set", "gates.record_kill_facts", "false")[0] == OK
+    # Set where it is in force: a run reads the PRIMARY's config, and a committed write made
+    # in a linked worktree lands in that worktree's file and takes effect only when its
+    # branch lands (B542ea15064; the next test holds that half).
+    assert run_cli(primary, "config", "--set", "gates.record_kill_facts", "false")[0] == OK
     p = _start(repo, began)
     helper = _helper_kills(p.pid, signal.SIGTERM)
     p.communicate(timeout=60)
@@ -145,6 +171,26 @@ def test_with_the_knob_off_the_kill_carries_no_facts(repo, tmp_path):
     assert gate.get("outcome") == "unavailable", gate
     assert "kill" not in gate["evidence"], gate
     assert gate["evidence"]["terminated_by"] == "SIGTERM"
+
+
+def test_a_knob_written_in_the_worktree_is_not_in_force_until_its_branch_lands(repo, tmp_path):
+    """The other half (Bddd1152880): an agent turning the knob off from its own worktree
+    changes its branch's file and says so; the run still records the kill facts, because
+    no committed setting takes effect before it lands through the branch."""
+    primary = repo
+    repo, began = _setup(repo, tmp_path)
+    code, out, err = run_cli(repo, "config", "--set", "gates.record_kill_facts", "false")
+    assert code == OK, out + err
+    assert "takes effect when the branch lands" in out, out
+    assert "record_kill_facts" in (repo / ".ddflow" / "config.toml").read_text("utf-8")
+    assert "record_kill_facts" not in (primary / ".ddflow" / "config.toml").read_text("utf-8")
+    p = _start(repo, began)
+    helper = _helper_kills(p.pid, signal.SIGTERM)
+    p.communicate(timeout=60)
+    helper.wait(timeout=30)
+    gate = _gate(repo)
+    assert gate.get("outcome") == "unavailable", gate
+    assert gate["evidence"]["kill"]["sender"] == "known", gate
 
 
 def test_proc_reader_names_a_live_process_and_its_ancestry():

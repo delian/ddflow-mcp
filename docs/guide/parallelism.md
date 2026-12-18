@@ -244,7 +244,9 @@ merged B-fix (1c2d3e4f) into main
 
 **What `ddflow cleanup` reports and does.** `ddflow cleanup` classifies every ddflow worktree,
 branch and ci scratch tree and changes nothing; `--apply` (MCP: `ddflow_task` action `cleanup`,
-`apply=true`) carries out only the safe rows.
+`apply=true`) carries out only the safe rows. A tree `--apply` leaves alone is listed with what it
+holds, and `--force` (MCP: the same action with `force=true`) moves the whole tree into the
+salvage folder: see "Removing a tree that holds work" below.
 
 After the worker exits, its coordinator can run `ddflow cleanup --item <id> --apply`
 from outside the worker's checkout. It disposes only the finished, released item using
@@ -258,8 +260,8 @@ coordinator may equally run `ddflow cleanup --item <id> --apply` in a shell.
 |---|---|---|
 | `merged` | fully on the base, or only a landed item's merge and pin commits | removes the tree and its branch |
 | `unmerged` | commits nobody landed | merges them for an item the queue calls done; otherwise leaves them and says so (an abandoned item: `ddflow claim <id>` restarts it) |
-| `dirty` | uncommitted edits, which exist nowhere else | never touched |
-| `unreadable` | git could not measure it | never touched |
+| `dirty` | uncommitted edits, which exist nowhere else | never touched; `--force` moves the tree into the salvage folder |
+| `unreadable` | git could not measure it | never touched; `--force` moves it as it is |
 | `held` | a live lease holds it | never touched (re-checked under the log lock) |
 | `adopted` | an agent harness's own tree | never touched: the harness removes it |
 | `stranded` | a removed item whose holder still holds its lease and branch | never touched; the row names `ddflow release` |
@@ -267,13 +269,83 @@ coordinator may equally run `ddflow cleanup --item <id> --apply` in a shell.
 | `orphan` | a tree no item claims, fully merged | removes it |
 | `stale_branch` | a merged ddflow branch with no tree | deletes the branch |
 
-A **dirty tree of a finished item** (done, abandoned or removed, no lease) has no automatic
-disposal on purpose. Save what it holds first (`git -C <tree> diff HEAD > keep.patch`, and copy
-any untracked files), then a person removes the tree from a terminal where the agent hooks do
-not apply: the forbidden-commands hook refuses a forced `git worktree remove` for an agent, and
-the operator lifts it for their own shell with `DDFLOW_HOOKS_ALLOW` (or the `[hooks]` list in
-the config). A bounded, audited `cleanup --dispose <item> --reason ...` that saves the patch
-itself is filed as DG-cleanup-dispose-dirty.
+**Removing a tree that holds work.** Every class of ddflow worktree can be removed through
+ddflow alone, by an agent, on the command line or over MCP; nobody types a git command and no
+hook is lifted. It takes two calls:
+
+```console
+$ ddflow cleanup --item P1.T4
+.ddflow/worktrees/P1.T4  [item P1.T4 is abandoned]
+  holds: 2 unmerged commit(s) not on main (head 1c2d3e4f5a6b)
+  holds: 1 uncommitted file(s): shortener/store.py
+  holds: 1 untracked file(s): notes.txt
+  -> to remove it (moved whole into the salvage folder): `ddflow cleanup --item P1.T4 --force`
+$ ddflow cleanup --item P1.T4 --force
+removed worktree P1.T4 (moved to .ddflow/local/salvage/P1.T4-20261216T160000Z); branch ddflow/P1.T4 is kept: ...
+```
+
+The first call changes nothing. `ddflow cleanup` with no item prints the same lines under every
+tree `--apply` leaves alone, and `ddflow cleanup --force` removes each of them an agent may
+force. Over MCP: `ddflow_task` with `action=cleanup`, `item=<id>`, then the same with
+`force=true` (and `approval=request` or the approval id). `--item` takes an item id, or the
+directory name of a tree no item claims.
+
+`--force` deletes nothing. It **moves** the tree with one rename into a new folder of the
+git-ignored salvage directory and prints the path (operator decision Q8640ad2bcd):
+
+| in the folder | what it is |
+|---|---|
+| `tree/` | the worktree itself, as it was: edited, untracked and ignored files, caches, a repository in an untracked folder, links, folders nobody may open |
+| `gitdir/` | git's own directory for the worktree: its index, an unfinished merge or rebase, its lock, and under `gitdir/modules/` the repositories of its submodules |
+| `refs/ddflow/salvage/<folder>` | a ref in the repository on the commit the tree stood on, so it stays reachable; a branch with unmerged commits is kept as well |
+| `MANIFEST.json` | what the tree was, where it stood, and how to look at it again |
+
+Nothing is listed, diffed or copied on the way, so there is nothing a listing could leave out:
+what the first call prints is a report, not the inventory of what is kept. `git status` and
+`git diff` answer inside `tree/` (the move points the tree and `gitdir/` at each other). The
+tree is recorded as removed only once it is gone from its path; a call that finds it already
+gone but still recorded only writes the record.
+
+A rename needs one filesystem. `[worktree].salvage_dir` (default `.ddflow/local/salvage`) names
+the directory; when the worktrees, the repository and it are not on one filesystem the tree
+stays exactly where it is and the refusal names the knob. Nothing is copied instead.
+
+**How long salvage is kept.** Every `ddflow cleanup` lists the salvage folders with their age.
+`ddflow cleanup --apply` removes a folder older than `[worktree].salvage_keep_days` (default 30)
+together with its ref; `0` keeps every folder. A folder whose manifest cannot be read has no
+age and is never removed by the rule. Set it by file, `ddflow config --set
+worktree.salvage_keep_days N`, the MCP config action, or by asking the agent.
+
+Who may force (operator decision Q71df8d9fc1): an agent forces by itself when the item is
+**done, abandoned or removed**. Every other tree, an **open** item's or one no item claims, is
+the operator's to give up whatever git shows in it: `ddflow cleanup --item <id> --force
+--approval request` files the question with what the tree holds, the operator answers in chat,
+and `--force --approval <id>` removes the tree. The approval is of the tree as it was shown: a
+new commit or a changed status needs a new one. On a host that shows no process table, where
+nobody can look for a process working in the tree, an agent needs the approval for a finished
+item's tree too. `cleanup.force` is a declared gated verb (`ddflow approvals`), and `ddflow
+cleanup --force` is the one worktree removal `[hooks].allowed_commands` lets an agent run; a
+forced `git worktree remove` stays refused.
+
+What each class needed, and what a forced removal does about it:
+
+| tree | what blocked its removal | `--force` |
+|---|---|---|
+| uncommitted or untracked files | git refuses; cleanup calls it `dirty` | they go with the tree |
+| unmerged commits | cleanup keeps it unless the item is done | keeps the branch and a ref on the tree's commit |
+| initialised submodule | git never removes such a tree without force | its files go with the tree, its repository with `gitdir/` |
+| locked worktree | git refuses, also with one force | names the lock and its reason; the lock goes with `gitdir/` |
+| broken or missing `.git` link | git refuses whatever is passed; cleanup calls it `unreadable` | moves the tree as it is; no repair is needed |
+| directory git no longer registers | cleanup never listed it | moves the directory (there is no `gitdir/`) |
+| unfinished merge | as uncommitted files | the conflicted files and the merge's own state go along |
+| unfinished rebase | HEAD is detached, so cleanup never listed it | lists it by the item's recorded tree; the branch the rebase started from is kept, and the ref holds the detached commit |
+| branch also checked out elsewhere | nothing | moves this tree only; the branch and the other tree stay |
+
+Four trees stay, whatever is passed and whoever asks: one a **live lease** holds, one a **live
+process** works in (any process of this user whose working directory is inside it; ddflow
+names the pid and never kills it), an **adopted** one (the harness's own), and one with
+**another worktree nested inside** (the move would take the inner tree's files along; remove
+the inner one first, and `cleanup --force` with no item does that in order).
 
 **What `merge` reports and what it leaves alone.** `sha` is the commit the base points at
 after the landing — the merge commit, or the branch head on a fast-forward; the forge's

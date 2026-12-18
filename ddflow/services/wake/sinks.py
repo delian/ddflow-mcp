@@ -24,6 +24,8 @@ _VARS = {
     "reason": "DDFLOW_WAKE_REASON",
     "payload": "DDFLOW_WAKE_PAYLOAD",
 }
+#: Sinks that reach only whoever reads this process's own stdout: a detached process has nobody.
+STDOUT_SINKS = ("watch", "monitor")
 _PLACEHOLDER = re.compile(r"\{(target|reason|payload)\}|\{\{|\}\}")
 
 
@@ -103,7 +105,7 @@ def deliver(repo: Path, cfg, target: str, reason: str, payload: str) -> str:
         with Path(cfg.wake.steer).open("a", encoding="utf-8") as fh:
             fh.write(f"{target} {reason} {text}\n")
         return ""
-    if sink in ("watch", "monitor"):
+    if sink in STDOUT_SINKS:
         sys.stdout.write(f"{target} {reason} {text}\n")
         sys.stdout.flush()
         return ""

@@ -18,20 +18,38 @@ from ...services.install_info import running_from_source
 from ...services.swarm import projectplugin as PP
 from .._base import _load
 
+#: Run a script that needs its package root named while that root is there, else the `ddflow`
+#: on PATH: the plugin tries the next candidate only when one cannot START.
+_WHILE_ROOT = (
+    "import os, sys; root, script, *args = sys.argv[1:]; "
+    "live = os.path.isfile(os.path.join(root, 'ddflow', '__init__.py')); "
+    "os.environ['PYTHONPATH'] = root if live else ''; exe = script if live else 'ddflow'; "
+    "os.execvp(exe, [exe, *args])"
+)
+
 
 def launchers() -> list[dict]:
     """The ways to start THIS ddflow, tried in order at run time (no shell): the launcher found at
-    install time, then `ddflow` on PATH. A missing ddflow is skipped, never a failed turn."""
+    install time, then `ddflow` on PATH. A missing ddflow is skipped, never a failed turn.
+
+    None of them imports from the directory the plugin runs in (bug Bdd1a984d38): `-P` for
+    `-m`, PYTHONSAFEPATH for a script, and PYTHONPATH as `command_line` sets it."""
     script = which("ddflow")
     if script and not running_from_source():
-        first = {"argv": [script]}
+        path = E.script_pythonpath(script)
+        argv = [str(launch_python()), "-E", "-P", "-c", _WHILE_ROOT, path, script]
+        first = {"argv": argv if path else [script], "env": {"PYTHONSAFEPATH": "1"}}
+        first["env"]["PYTHONPATH"] = path
     else:
         first = {
-            "argv": [str(launch_python()), "-m", "ddflow"],
+            "argv": [str(launch_python()), "-P", "-m", "ddflow"],
             "env": {"PYTHONPATH": str(launch_parent())},
         }
     # every candidate ends in the subcommand: the plugin appends `<event> --harness <id>`
-    return [{**c, "argv": [*c["argv"], "hooks", "run"]} for c in (first, {"argv": ["ddflow"]})]
+    return [
+        {**c, "argv": [*c["argv"], "hooks", "run"]}
+        for c in (first, {"argv": ["ddflow"], "env": {"PYTHONPATH": "", "PYTHONSAFEPATH": "1"}})
+    ]
 
 
 def consent_data(h: Harness, cfg) -> str:

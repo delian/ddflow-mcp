@@ -36,6 +36,24 @@ Switch it off for the project with `ddflow config gates.unit_tests_reads_index o
 machine with `--local`, per run with `DDFLOW_GATES_UNIT_TESTS_READS_INDEX`, or over MCP with
 `ddflow_configure`. Prompt example: "do not select tests by the files they read" is that command.
 
+## A selection over the budget is not a pass
+
+`[gates].unit_tests_max_files` (default 100; 0 = no bound) bounds how many of the reached test
+files a selected run takes, nearest to the change first. A run that left reached tests out has not
+tested the change, so it is never recorded `passed`:
+
+* `ci`: when its tests pass, the gate is `partial` and the item awaits the scheduled whole-suite
+  run (`[ci].full_suite_interval_s`), which settles it to passed or failed and files a bug for
+  what it finds. The gate's reason and `ddflow gate status` say `N test file(s) reached, R run,
+  C cut`; the evidence has `reached`, `selected`, `cut` and the cut files. With the scheduled run
+  off (`full_suite_interval_s = 0`) there is no later run to owe them to and the whole suite runs.
+* `unit_tests`: it is `covered` by the ci run only when every reached test ran there. After a ci
+  that awaits the scheduled run it awaits that run too; otherwise it runs the tests past the
+  budget as well.
+
+Raise the budget to test more before a merge (`ddflow config gates.unit_tests_max_files 300`),
+lower it to leave more to the scheduled run.
+
 ## The guard tier: the contract tests every selected ci takes
 
 Some tests break on a change nothing they import shows: the README's line budget, a driver doc

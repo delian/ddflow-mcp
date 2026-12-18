@@ -30,7 +30,7 @@ from .. import changes as CH
 from .. import leases as _leases
 from .. import probe as PR
 from ..leaseclock import localize
-from ..logview import view_state
+from ..logview import log_view, view_events, view_state
 from .model import LeaseError
 
 
@@ -38,9 +38,26 @@ def _clone_field(log: EventLog, holder: str) -> dict[str, str]:
     """The clone a claim is made from, for the event payload; nothing when it has none
     (an older reader ignores the field: D-compat additive). A claim under the bare
     derived id (from before the clone suffix) only READS the clone id, never creates it:
-    the suffix's creation time is what marks that id's claims as pre-suffix."""
-    clone = log.clone_id(create=holder != bare_agent_id(log.root))
+    the suffix's creation time is what marks that id's claims as pre-suffix.
+
+    `bare_agent_id` runs git, so it is asked only when the clone has no id yet: a caller
+    under the append lock has then only to ask here once before taking it."""
+    if not log.clone_id(create=False) and holder != bare_agent_id(log.root):
+        log.clone_id()
+    return _clone_read(log)
+
+
+def _clone_read(log: EventLog) -> dict[str, str]:
+    """`_clone_field` as the clone stands now, creating nothing: no git."""
+    clone = log.clone_id(create=False)
     return {"clone": clone} if clone else {}
+
+
+def _prepare_clone(log: EventLog, holder: str) -> None:
+    """Make the clone id a claim by ``holder`` will record, before its append lock is
+    taken. A caller that already holds it (a rebind) asked `_clone_field` itself."""
+    if not _HELD.get(_held_key(log.lock_path), 0):
+        _clone_field(log, holder)
 
 
 def _wall_now(clock: Clock | None = None) -> float:
@@ -101,16 +118,17 @@ def record_resume(
         raise ValueError("record_resume requires the exact nonempty lease.event")
 
     def decide() -> State:
+        events = view_events(log)  # before the state: a catch-up puts leases back as folded
         st = _fold(log, clock=clock)
         st._legacy_recovery_attempt = any(
             event.kind == "lease.expired"
             and event.subject == item
             and (event.data.get("event") or event.id) == lease_event
-            for event in log.read_all()
+            for event in events
         )
         return st
 
-    with log.decide_then_append(decide) as st:
+    with log_view(), log.decide_then_append(decide) as st:
         seen = attempts_of(st).get(item, {})
         if lease_event in seen or (st._legacy_recovery_attempt and not fresh_expiry):
             # Existing resume/legacy history is one attempt; never slide its grace deadline.
@@ -132,15 +150,16 @@ def record_expiry_attempt(
     fresh_expiry: bool = False,
 ) -> bool:
     """Attribute a matching expiry, preserving legacy deadlines unless explicitly fresh."""
-    for event in reversed(log.read_all()):
-        if (
-            event.subject == item
-            and event.kind == "lease.expired"
-            and (event.data.get("event") or event.id) == lease_event
-        ):
-            # Only an explicitly new expiry may supplement the legacy history with its
-            # one canonical resume marker; a retry keeps the original attempt's deadline.
-            return record_resume(log, item, lease_event, clock=clock, fresh_expiry=fresh_expiry)
+    with log_view():  # recovery calls this with the lock held: then only what was appended is read
+        for event in reversed(view_events(log)):
+            if (
+                event.subject == item
+                and event.kind == "lease.expired"
+                and (event.data.get("event") or event.id) == lease_event
+            ):
+                # Only an explicitly new expiry may supplement the legacy history with its
+                # one canonical resume marker; a retry keeps the original attempt's deadline.
+                return record_resume(log, item, lease_event, clock=clock, fresh_expiry=fresh_expiry)
     raise ValueError(f"cannot attribute recovery {item} to the intended expiry event {lease_event}")
 
 

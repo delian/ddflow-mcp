@@ -2546,6 +2546,7 @@
    "log",
    "parked",
    "controller",
+   "controllers",
    "handle",
    "chain",
    "cursor",
@@ -2580,6 +2581,7 @@
     "log": {},
     "parked": {},
     "controller": {},
+    "controllers": {},
     "handle": {},
     "chain": {},
     "cursor": {},
@@ -3077,6 +3079,39 @@
     "conflicts": {},
     "unrestorable": {},
     "reason": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
+ "ddflow_delta": {
+  "command": "delta",
+  "schema": "delta@1",
+  "shape": "object",
+  "payload": [
+   "since",
+   "now",
+   "sections",
+   "needs_person",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "delta@1"
+    },
+    "since": {},
+    "now": {},
+    "sections": {},
+    "needs_person": {},
+    "text": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -4061,6 +4096,39 @@
     "warnings": {},
     "evidence": {},
     "steps": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
+ "ddflow_status_report": {
+  "command": "status_report",
+  "schema": "status_report@1",
+  "shape": "object",
+  "payload": [
+   "since",
+   "now",
+   "sections",
+   "needs_person",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "status_report@1"
+    },
+    "since": {},
+    "now": {},
+    "sections": {},
+    "needs_person": {},
+    "text": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},

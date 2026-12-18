@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "controllers.role"
+new = '"control"'
+why = "What a session is recorded as: control, user (a person's own agent) or worker (a managed lane)."
+impact = "additive"

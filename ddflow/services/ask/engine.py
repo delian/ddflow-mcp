@@ -50,6 +50,7 @@ from ...core.handlers.asks import (
     same_command_request,
     status,
 )
+from .. import controllers as CT
 from ..actors import Actor, require
 from ..approval import Verdict, token_hash
 from ..logview import transaction_state, view_state
@@ -180,6 +181,8 @@ def request(  # noqa: PLR0913 -- one keyword per facet of an ask; all keyword-on
         data["canon"] = canon
     if command is not None:
         data.update(_command_fields(command, kind))
+    if announce := CT.ANNOUNCE.get():  # who asks is on record before the ask is
+        announce()
     log.append("ask.requested", ask_id, data)
     return Requested(ask_id, code)
 

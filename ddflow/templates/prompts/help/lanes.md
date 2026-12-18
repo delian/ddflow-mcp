@@ -34,6 +34,8 @@ resumes an agent and runs no daemon. Acting on a lane (starting or resuming it) 
                                  ready work per phase and, with `--item ID`, that item's blocked-by
                                  chain; each section is cut at lanes.coordinator_max_rows
     ddflow lease                 the lease holders table alone (the same holders)
+    ddflow lanes controllers     the control sessions on record (yours marked), with their lanes;
+                                 `lanes retire` ends yours, `lanes handoff <id>` passes it on
 
 States:
 

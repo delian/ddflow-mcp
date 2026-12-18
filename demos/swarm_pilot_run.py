@@ -38,7 +38,7 @@ from ddflow.services import swarm_metrics as S  # noqa: E402
 POLL_S = 0.2
 MAX_S = 1800.0
 #: Named on `complete`; independence is off in the sandbox, so it is a label and nothing else.
-AUTHOR_MODEL = "stub-no-model"
+AUTHOR_MODEL = T.AUTHOR_MODEL
 NOT_A_RESULT = "stub workers, no live model: this proves the harness, it is not a pilot result"
 TEST_BODY = """import unittest
 

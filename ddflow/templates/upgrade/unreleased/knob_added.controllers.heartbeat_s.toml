@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "controllers.heartbeat_s"
+new = '900'
+why = "A controller records at most one sign of life in this many seconds, so the event log stays small."
+impact = "additive"

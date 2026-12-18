@@ -86,7 +86,7 @@ def test_undated_recovery_scopes_review_to_the_item(repo, monkeypatch):
     assert detail["next_action"] == "ddflow recover T1 --all --plan"
     assert detail["deadline"] == iso_at(clock.wall())
     assert detail["retry_budget"] == 0
-    applied = REPORTING.recover(repo, apply=True, agent="recovery-test")
+    applied = REPORTING.recover(repo, apply=True, agent="recovery-test", owners="any")
     assert applied.data["operator_actions"]["T1"] == detail
     persisted = EventLog(repo, "observer").read_all()
     assert not fold(persisted).items["T1"].lease.expired_at
@@ -117,7 +117,7 @@ def test_plain_apply_reports_safe_step_failure(repo, monkeypatch):
         raise RuntimeError("guarded probe")
 
     monkeypatch.setattr(SR, "_one_safe", fail_safe_step)
-    result = REPORTING.recover(repo, apply=True, agent="guard-test")
+    result = REPORTING.recover(repo, apply=True, agent="guard-test", owners="any")
 
     assert result.exit == 1, result
     assert result.data["applied_rows"][0]["applied"] is False
@@ -270,7 +270,7 @@ def test_recover_uses_one_protocol_clock_through_plan_and_apply(repo, monkeypatc
         raise AssertionError("the default clock bypassed the caller-supplied clock")
 
     monkeypatch.setattr(REPORTING, "CLOCK", type("DefaultClock", (), {"wall": unexpected_default}))
-    result = REPORTING.recover(repo, apply=True, agent="guard-test", clock=clock)
+    result = REPORTING.recover(repo, apply=True, agent="guard-test", owners="any", clock=clock)
 
     assert result.exit == 0, result.data
     assert result.data["applied_rows"][0]["applied"] is True

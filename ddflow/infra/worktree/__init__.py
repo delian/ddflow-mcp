@@ -58,6 +58,7 @@ _SUBMODULE_OF = {
     "Worktree": "_locate",
     "current": "_locate",
     "default_branch": "_locate",
+    "files_tree": "_locate",
     "list_worktrees": "_locate",
     "repo_root": "_locate",
     "scratch_tree": "_locate",

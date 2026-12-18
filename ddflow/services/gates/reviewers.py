@@ -25,6 +25,14 @@ def family_of(model: str, cfg: Config) -> str:
     return family_for(model, cfg.agent.families)
 
 
+def family_of_name_or_value(model: str, cfg: Config) -> str:
+    """``model``'s family with a bare family name recognised as itself: the author and the
+    typed reviewer model are judged by the same resolution (DX-author-family). One
+    canonical form for both, so a configured value 'DeepSeek' and a `family_for` answer
+    'deepseek' are one family, however they were spelled."""
+    return family_name_of(model, cfg.agent.families) or family_of(model, cfg).strip().lower()
+
+
 def _declared_family(evidence: dict[str, Any]) -> str:
     """The family `ddflow review` recorded from the operator's reviewer entry, or ``""``.
 

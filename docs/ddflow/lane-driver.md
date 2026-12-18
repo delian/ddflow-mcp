@@ -88,7 +88,10 @@ home)` renders `templates/harness/opencode/provider.json.j2` to `<home>/.config/
 `LaunchSpec.env`, `model_arg(ep)` as the model. Kilo refuses `{env:NAME}` in project config, so
 the block lives only in the lane home. Facts about each harness: `models/routes/harness-provider.toml`
 (kilo 7.8.18 and opencode 1.19.0 verified offline with `debug config`; live tool-call probe unavailable until the
-operator consents). `ep.concurrency` is the cap the scheduler applies to lanes on that endpoint.
+operator consents). A harness row may carry `settings`, a table of top-level config keys every lane's
+private file gets (shipped for the whole opencode family: `share = "disabled"`, because a lane's HOME is
+private and the person's own `share` setting is not read there); a row may not set a key the block
+writes itself. `ep.concurrency` is the cap the scheduler applies to lanes on that endpoint.
 
 ## Any harness with a `[headless]` descriptor (XA-lane-generic-prepare)
 
@@ -102,7 +105,10 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
 
 - **argv, model, effort, max turns, resume:** `spec_from_headless` renders `[headless].argv` plus
   each flag the descriptor names. A value asked for with no flag is a refusal ("no flag for
-  model"), never a guess. The template may set `effort` and `max_turns`.
+  model"), never a guess. The template may set `effort` and `max_turns`. An agent with no
+  effort flag whose model id takes it names `effort_suffix` instead (opencode `#`): the effort is
+  appended to the model (`provider/model#high`), in a spec and in `spawn --plan`, and refused
+  when no model is named or the model already carries the suffix.
 - **permission mapping:** `[headless].autonomy` names a profile of `[autonomy].profiles`; its flags
   are appended. A template may name another profile (`autonomy = "readonly"`); an unknown one, or
   a descriptor with no autonomy profile (an unattended lane would stall at its first permission
@@ -161,6 +167,18 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
   file `{prompt_file}` as the LAST flag (both agents read it as a list). An agent without `file_flag`
   gets the task on stdin. The kilo/opencode extension reads both from the descriptor and refuses a
   descriptor without `file_flag`.
+- **the agent's own background service** (fix-B2da8e409cc): `[headless] standalone_flag` with
+  `standalone_since` is the flag that gives a run a private server which ends with the run, for
+  an agent that otherwise uses a shared background service (opencode 2.x `--standalone`), and
+  the first version that has it; a lane passes it only to a binary whose read version has it,
+  and says so when the version could not be read. `[headless] lane_end_argv` with
+  `lane_end_since`, `lane_end_when`, `lane_end_pid_key` and `lane_end_timeout_s` (required with it) is
+  the agent's own command that ends what a lane left running (`opencode service stop`): at
+  cleanup it runs under the lane HOME, from that version on, only when that path under the lane
+  home exists and the pid that JSON file holds under the key is a live process whose HOME or
+  working directory is inside the lane home. ddflow sends no signal itself; what could not be
+  ended is in the lane's final detail. Read by the kilo/opencode extension today (the generic
+  lane: task DX-generic-lane-agent-service); a harness that declares neither is unchanged.
 - **hooks:** `swarm.lanehooks` installs what the descriptor can host (a `--settings` file for a
   settings-arg harness, else the worktree's lease-checking git hook: level `detect`) and the
   template's `min_hooks` is judged on it.

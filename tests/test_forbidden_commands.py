@@ -532,8 +532,10 @@ def test_discard_scoped_to_a_non_event_path_is_allowed(tmp_path):
         is not None
     )
     assert _check("git restore -- './'", cwd=tmp_path) is not None
-    # a `git -C .ddflow` makes the pathspec relative to `.ddflow`: conservative, still refused
-    assert _check("git -C .ddflow checkout -- shard.jsonl", cwd=tmp_path) is not None
+    # a `git -C dir` makes the pathspec relative to `dir`: inside the log it is still refused
+    # (B6f25cd0579 reads the path where git runs; `.ddflow/shard.jsonl` is no event line)
+    assert _check("git -C .ddflow/events checkout -- shard.jsonl", cwd=tmp_path) is not None
+    assert _check("git -C .ddflow checkout -- events/shard.jsonl", cwd=tmp_path) is not None
 
 
 def test_operator_lifts_per_session_and_config():

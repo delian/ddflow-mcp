@@ -79,8 +79,12 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
     file_bug: Callable[[D.BugPlan], None],
     bug_cap: int = D.DEFAULT_BUG_CAP,
     force: bool = False,
+    absorb: Callable[[Sequence[str], Sequence[str]], Sequence[str]] | None = None,
 ) -> Tick:
-    """Run the deferred suite when it is due (or ``force``), once, for every covered merge."""
+    """Run the deferred suite when it is due (or ``force``), once, for every covered merge.
+
+    ``absorb(failing, suspects)`` records a sighting on the open bug of each failing file that
+    has one and returns the ids left to file (None: all of them)."""
     pending = store.requests()
     go, why = due_now(
         store, now=now, interval_s=interval_s, max_wait_s=max_wait_s, idle=idle, requests=pending
@@ -105,9 +109,11 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
         store.settle(settled)
     if verdict.state == D.FAILED and runner is not None:
         suspects = verdict.culprits or verdict.suspects
-        plans = D.bug_plans(verdict.failing, runner, suspects=suspects, cap=bug_cap)
-        for plan in plans:
-            file_bug(plan)
+        with store.filing():  # two runs at once must not both file a file's first bug
+            failing = absorb(verdict.failing, suspects) if absorb else verdict.failing
+            plans = D.bug_plans(failing, runner, suspects=suspects, cap=bug_cap)
+            for plan in plans:
+                file_bug(plan)
     return Tick(True, verdict.why or why, verdict, tuple(r.item for r in reqs), tuple(plans))
 
 

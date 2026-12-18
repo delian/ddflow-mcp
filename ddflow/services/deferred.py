@@ -23,7 +23,7 @@ from __future__ import annotations
 import contextlib
 import json
 import math
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -41,6 +41,8 @@ AWAITING = "awaiting"
 RETRY_SHARE = 0.25
 #: The most failing test files one run files a bug for (the rest are named in the first).
 DEFAULT_BUG_CAP = 5
+#: How the title of a bug the deferred run files starts; the failing file follows.
+BUG_TITLE = "deferred full run: "
 
 Execute = Callable[[str, Mapping[str, str]], "tuple[str, dict[str, Any], str]"]
 Search = Callable[[list[str]], Culprit]
@@ -223,7 +225,7 @@ def bug_plans(
                 file=file,
                 ids=tuple(ids),
                 suspects=tuple(suspects),
-                title=f"deferred full run: {file} fails ({len(ids)} test(s)); suspects: {names}"
+                title=f"{BUG_TITLE}{file} fails ({len(ids)} test(s)); suspects: {names}"
                 + (
                     f" (+{len(rest)} failure(s) in {len(by_file) - len(kept)} more file(s))"
                     if n == 0 and rest
@@ -232,6 +234,21 @@ def bug_plans(
             )
         )
     return plans
+
+
+def open_bug_of(file: str, bugs: Iterable[Any], file_of: Callable[[str], str]) -> Any:
+    """The open bug that already is about the failing ``file``, the oldest first, or None: one
+    this run's kind filed for it (its title names the file), else one naming a failing id in it
+    (`test_ids`: a red base, a hand filing). The other ids a capped run's first bug names are
+    other files' failures and make it no bug of theirs."""
+    held = sorted((b for b in bugs if b.open), key=lambda b: (b.found_at, b.id))
+    for bug in held:
+        if bug.title.startswith(f"{BUG_TITLE}{file} fails "):
+            return bug
+    for bug in held:
+        if not bug.title.startswith(BUG_TITLE) and any(file_of(i) == file for i in bug.test_ids):
+            return bug
+    return None
 
 
 def default_search(repo: Path, base_sha: str, requests: Sequence[Request], cap: int, run: Any):
@@ -255,6 +272,7 @@ class Store:
     rediscovered from the awaiting gates, and a crash here must not stop a merge."""
 
     LOCK_WAIT_S = 10.0
+    FILING_WAIT_S = 120.0
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -344,6 +362,11 @@ class Store:
 
     def note_start(self, at: float) -> None:
         self._change(lambda data: {**data, "last_start": at})
+
+    def filing(self) -> Any:
+        """The lock under which one run at a time looks for a file's open bug and files one."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        return file_lock(self.path.with_name(self.path.name + ".filing.lock"), self.FILING_WAIT_S)
 
     def note_unavailable(self, at: float) -> None:
         self._change(lambda data: {**data, "last_unavailable": at})

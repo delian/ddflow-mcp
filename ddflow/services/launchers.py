@@ -32,7 +32,9 @@ from .claudehooks import _ours
 from .harnessreg import load as _harnesses
 
 #: Written by `command_line`: the probe that decides whether the recorded launcher runs.
-_PROBE = re.compile(r'\[ -([xf]) "([^"]+)" \]')
+_PROBE = re.compile(r'\[ -([xf]) "((?:\\.|[^"\\])+)" \]')
+#: The characters a probe's path is backslash-escaped for, inside its double quotes.
+_ESCAPED = re.compile(r'\\([\\"$`])')
 #: Lines written before the fallback existed: `exec "<script or python>"` and the
 #: package directory on PYTHONPATH.
 _LEGACY_EXEC = re.compile(r'exec "([^"]+)"')
@@ -61,7 +63,7 @@ class Dangling:
 
 def _needs(command: str) -> list[tuple[str, bool]]:
     """(path, must be executable) for each file a hook line needs, in recorded order."""
-    found = [(p, f == "x") for f, p in _PROBE.findall(command)]
+    found = [(_ESCAPED.sub(r"\1", p), f == "x") for f, p in _PROBE.findall(command)]
     if not found:
         found = [(p, True) for p in _LEGACY_EXEC.findall(command)]
         found += [(f"{r}/ddflow/__init__.py", False) for r in _LEGACY_PYPATH.findall(command)]

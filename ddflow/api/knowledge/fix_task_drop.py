@@ -7,6 +7,7 @@ from typing import Any
 from ...core.model import ABANDONED, OPEN, fold
 from ...services import leases as L
 from ...services.lanes.chain_writes import append_prepared_terminals, prepare_terminal_ledger
+from ...services.logview import view_events, view_state
 
 
 def _ended_by_abandon(log, item: str) -> bool:
@@ -16,10 +17,8 @@ def _ended_by_abandon(log, item: str) -> bool:
 
 
 def _fix_task_snapshot(log, *, chain_ledger: bool):
-    events = log.read_all()
-    return fold(events, strict=False), prepare_terminal_ledger(
-        log, enabled=chain_ledger, events=events
-    )
+    events = view_events(log)
+    return view_state(log), prepare_terminal_ledger(log, enabled=chain_ledger, events=events)
 
 
 #: Why `bug invalid` left a fix task alone (`fix_task_kept`), with the words the surfaces

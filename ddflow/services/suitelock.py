@@ -44,6 +44,7 @@ from ..infra import signals as SIG
 from . import slots as SLOTS
 from . import suiteprogress as SP
 from . import suitequeue as SQ
+from .hoststate import state_home
 from .suitequeue import write_holder_note as _write_holder_note
 
 NAME = "suites"
@@ -136,8 +137,7 @@ def suite_class(klass: str) -> Iterator[None]:
 
 
 def state_dir() -> Path:
-    base = ENV.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(base) / "ddflow" / "suites"
+    return state_home() / "ddflow" / "suites"
 
 
 def _note(directory: Path, index: int) -> Path:

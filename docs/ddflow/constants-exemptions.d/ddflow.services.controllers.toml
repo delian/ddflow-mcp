@@ -1,0 +1,4 @@
+# Tunable-constant register for ddflow/services/controllers.py (see ../constants-exemptions.toml)
+
+[knob]
+"ddflow/services/controllers.py:REASON_CHARS" = "controllers.reason_chars"

@@ -14,7 +14,7 @@ from conftest import run_cli
 from ddflow.surfaces.mcp import Server
 
 
-def _call(repo, tool, **args):
+def _result(repo, tool, **args):
     reply = Server(repo).handle(
         {
             "jsonrpc": "2.0",
@@ -23,7 +23,11 @@ def _call(repo, tool, **args):
             "params": {"name": tool, "arguments": args},
         }
     )
-    result = reply["result"]
+    return reply["result"]
+
+
+def _call(repo, tool, **args):
+    result = _result(repo, tool, **args)
     return result["content"][0]["text"], bool(result.get("isError"))
 
 
@@ -148,8 +152,11 @@ def test_a_required_argument_given_only_under_its_old_spelling_is_given(inited, 
 def test_an_argument_another_action_advertises_is_not_unknown(inited):
     # B34e7a7001f: the family union advertises `sources` (a recall argument), so a call that
     # sends it to `action=similar` is not refused as "unknown argument: sources".
-    text, _err = _call(inited, "ddflow_memory", action="similar", text="x", sources="decisions")
-    assert "unknown argument" not in text
+    result = _result(inited, "ddflow_memory", action="similar", text="x", sources="decisions")
+    text = "\n".join(block["text"] for block in result["content"])
+    assert not result.get("isError") and "unknown argument" not in text, text
+    # Be5b960e9fa: compatibility must not turn back into a silent drop.
+    assert "`sources`" in text and "not read" in text and "recall" in text, text
 
 
 def test_bug_fixed_takes_the_no_task_argument_the_family_advertises(inited):
@@ -168,5 +175,8 @@ def test_bug_fixed_takes_the_no_task_argument_the_family_advertises(inited):
     assert routed.tool == "ddflow_bug_fixed"
     # End to end: the routed call reaches the member's own answer, never an
     # unknown-argument error, under the family tool name the schema advertises no_task.
-    text, _err = _call(inited, "ddflow_bug", action="fixed", id="B-no-such", no_task=True)
+    result = _result(inited, "ddflow_bug", action="fixed", id="B-no-such", no_task=True)
+    text = "\n".join(block["text"] for block in result["content"])
     assert "unknown argument" not in text
+    # Be5b960e9fa: the ignored argument must be named even when the member also fails.
+    assert "`no_task`" in text and "not read" in text and "found" in text, text

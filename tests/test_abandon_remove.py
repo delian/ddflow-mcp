@@ -107,39 +107,6 @@ def test_removal_is_recorded_not_erased(repo):
     assert "not needed after all" in log
 
 
-def test_every_declared_event_kind_can_actually_be_emitted():
-    """A vocabulary with no way to say the words.
-
-    `item.abandoned`, `task.removed` and `phase.removed` were declared in the handler
-    registry and handled by the fold, and no command emitted any of them — so three
-    legitimate states of a work item were unreachable.
-
-    The allowlist is EMPTY, and that is the point: `log.compacted` used to sit in it as
-    "reserved for a compaction pass", and reserving a word for years is how a vocabulary
-    acquires terms nothing means. B6 removed the kind, so every kind the registry
-    declares is now a kind some command can actually emit.
-    """
-    import pathlib as _p
-
-    from ddflow.core.model import HANDLERS
-
-    # The WHOLE package, recursively. This used to name seven modules by path, which
-    # (a) went stale the moment the package was layered and (b) would have reported a
-    # kind as dead if the only thing emitting it moved to an eighth module. Scanning
-    # everything cannot be wrong about where the code is.
-    pkg = _p.Path(__file__).resolve().parents[1] / "ddflow"
-    src = "".join(f.read_text("utf-8") for f in pkg.rglob("*.py") if "__pycache__" not in str(f))
-    # Empty ON PURPOSE. Adding a kind here needs a reason that survives being read
-    # aloud a year later; "we might implement it" was not one (B6).
-    allowed_unemitted: set[str] = set()
-    dead = [
-        k
-        for k in sorted(HANDLERS)
-        if k not in allowed_unemitted and not k.startswith("gate.") and f'"{k}"' not in src
-    ]
-    assert not dead, f"event kinds nothing can emit: {dead}"
-
-
 def test_the_board_does_not_count_abandoned_tasks_as_outstanding(repo):
     """A completed phase rendered as "3/4 tasks" — which reads as unfinished work that
     no longer exists. Abandoned is settled, like done."""

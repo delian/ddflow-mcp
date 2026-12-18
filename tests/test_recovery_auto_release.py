@@ -132,7 +132,7 @@ def test_recover_apply_releases_a_zero_dirty_expired_lease_end_to_end(repo: Path
     subprocess.run(["git", "-C", str(wt), "commit", "-qm", "the wanted work"], check=True)
     time.sleep(2.2)  # the lease lapses; the tree is clean and holds one unmerged commit
 
-    code, out_s, err = run_cli(repo, "recover", "--apply")
+    code, out_s, err = run_cli(repo, "recover", "--apply", "--owners", "any")
     assert code == 0, (code, out_s, err)
 
     st = fold(EventLog(repo, "r").read_all())

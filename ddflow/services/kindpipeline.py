@@ -6,6 +6,8 @@ imports gates). `services.gates.kinds` re-exports both names."""
 
 from __future__ import annotations
 
+from dataclasses import fields
+
 from ..config import Config
 from ..config_sections._kinds import KINDS
 
@@ -24,3 +26,24 @@ def kind_pipeline(cfg: Config, kind: str) -> list[str]:
 def kind_pipelines(cfg: Config) -> dict[str, list[str]]:
     """Every registered kind's effective pipeline, in registry order."""
     return {name: kind_pipeline(cfg, name) for name in KINDS}
+
+
+def configured_gate_ids(cfg: Config) -> set[str]:
+    """Every gate id a configured pipeline or merge/required check names.
+
+    The pipeline scan includes custom and inactive pipelines. Metrics shares this gate identity
+    without depending on the gates service, so historical ids absent from the set are aggregated.
+    """
+    g = cfg.gates
+    known = {
+        gid
+        for f in fields(g)
+        if f.name.endswith("_pipeline")
+        and not (f.name == "promotion_pipeline" and not cfg.flow.environments)
+        for gid in (getattr(g, f.name) or ())
+    }
+    for ids in g.kind_pipelines.values():
+        known.update(ids)
+    known.update(g.merge_blocked_by_failed)
+    known.update(g.required)
+    return known

@@ -30,6 +30,7 @@ from pathlib import Path
 
 import ddflow
 
+from ..adapters.env import DEFAULT as ENV
 from . import git as G
 from . import proc as P
 
@@ -234,14 +235,33 @@ def launch_python() -> str:
     return sys.executable
 
 
+#: What keeps `-m` off the working directory where no `-P` can be passed: a console script, or
+#: a hand-written wrapper that ends in `python -m ddflow`.
+SAFE_PATH = "PYTHONSAFEPATH"
+
+
+def _probe(argv: list[str], env: dict[str, str], cwd: str | None = None) -> P.Captured:
+    """The one spawn that asks a launcher what it can import. Through `proc`: stdin
+    detached, since in the MCP server stdin IS the JSON-RPC stream."""
+    return P.capture(argv, env=env, cwd=cwd, timeout=30)
+
+
+def script_pythonpath(script: str) -> str:
+    """The only PYTHONPATH an installed console script is run with: nothing inherited. "" when
+    the script finds its package by itself; the package's directory when it does not (`pip
+    install --target`). Asked by running it, at install time: a directory's name does not say
+    whether the script's interpreter looks in it. Only a script that RAN and failed gets the
+    directory; one that could not be run says nothing either way."""
+    done = _probe([script, "--version"], {**ENV.snapshot(), "PYTHONPATH": "", SAFE_PATH: "1"})
+    return str(launch_parent()) if done.ran and done.returncode != 0 else ""
+
+
 def _imports_ddflow(python: str, root: str) -> bool:
     """Whether `python` imports ddflow's MCP server from `root` (cheap, bounded)."""
     env = {**os.environ, "PYTHONPATH": root}
-    # Through `proc`: stdin detached, since in the MCP server stdin IS the JSON-RPC stream
-    # and a child holding it would eat the next request. `-c` puts the working directory
-    # first on sys.path: run it FROM the root, or whatever ddflow sits in the caller's
-    # directory answers instead.
-    done = P.capture([python, "-c", "import ddflow.surfaces.mcp"], env=env, cwd=root, timeout=30)
+    # `-c` puts the working directory first on sys.path: run it FROM the root, or whatever
+    # ddflow sits in the caller's directory answers instead.
+    done = _probe([python, "-c", "import ddflow.surfaces.mcp"], env, root)
     return done.ran and done.returncode == 0
 
 

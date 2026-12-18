@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.share_home_vars"
+new = "[]"
+why = "A lane no longer inherits a variable that moves an agent's config, data or session store (XDG base directories, CODEX_HOME and the like) from pass_env: it would reach the files of a user-run session, HYB-co-isolation. Name a variable here (operator only) to share it on purpose."
+impact = "additive"

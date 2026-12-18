@@ -205,6 +205,9 @@ def test_the_tools_that_need_to_know_where_the_caller_stands_still_say_so():
         "ddflow_gate_run",
         "ddflow_gate_record",
         "ddflow_heartbeat",
+        # install/uninstall write an agent's committed settings file in the checkout the
+        # server serves (B556283b2cc), so the tool must be told where that is.
+        "ddflow_hooks",
         "ddflow_merge",
         "ddflow_pause",
         "ddflow_precommit",

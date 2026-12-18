@@ -133,6 +133,32 @@ def repo_root(start: Path) -> Path:
     return common.parent
 
 
+def files_tree(repo: Path, called_from: Path | None) -> Path:
+    """The checkout a COMMITTED file is written in: the caller's own tree.
+
+    The one answer to "which checkout am I writing", for every writer of a tracked file
+    (`adopt`, the committed config layer, the agents' hook settings). ``repo`` is the primary
+    checkout (`repo_root`), which is right for what every worktree shares -- the event log,
+    the machine-local layer, the git hooks -- and wrong for files that reach the project
+    through the caller's branch: from a linked worktree they dirtied the primary and left
+    that branch with nothing (bugs Bfeb62112d9, B542ea15064, B556283b2cc). A ``called_from``
+    outside this repository is not a tree of it, and answers ``repo``.
+    Not `current`: that answers None for a DETACHED linked worktree (nothing to adopt
+    for a claim), which is still the caller's checkout here, and it does not ask whether
+    the tree belongs to ``repo`` at all.
+    """
+    if called_from is None:
+        return Path(repo)
+    top = _W.git(called_from, "rev-parse", "--show-toplevel")
+    if not top.ok or not top.out:
+        return Path(repo)
+    try:
+        same = repo_root(called_from).resolve() == Path(repo).resolve()
+    except G.GitError:
+        same = False
+    return Path(top.out).resolve() if same else Path(repo)
+
+
 def current(start: Path) -> Worktree | None:
     """The LINKED worktree the caller is standing in, or None if it is the primary.
 

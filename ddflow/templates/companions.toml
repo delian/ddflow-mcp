@@ -53,6 +53,26 @@
 #               is detected and recommended, and `companions add` refuses it, because
 #               there is no MCP entry to write and a plausible-looking one would fail
 #               the handshake the first time a gate reached for it.
+#   home_env / home_dir   the variable that moves the tool's own state directory, and
+#               that directory under your home when the variable is unset. A launched
+#               lane has a private HOME; with both named the lane is pointed at YOUR
+#               store, so the tool reviews through the one daemon and config you set up
+#               instead of an empty store of the lane's own. Empty: a per-lane store.
+#               Your own value is carried only when it is an existing directory, so
+#               the field cannot name a key or token and hand it to a lane.
+#               Honoured from this file and from .ddflow/local/companions.toml only: a
+#               store is your own files, so a committed project file cannot name one
+#               (the launch note says which it left out).
+#   lane_probe  argv run in a lane's environment before the lane starts; exit 0 = the
+#               tool's route works from that lane. Read-only and cheap: it runs at
+#               every launch. Empty: only "is it on the lane's PATH" is checked.
+#               It is a command, so it is run only as declared here or in
+#               .ddflow/local/companions.toml; a committed project file's is not run.
+#   lane_probe_output   a regex that must appear in the probe's output for exit 0 to
+#               count, for a tool that exits 0 while reporting it cannot work.
+#   model_file / model_key   the repository-relative TOML file and the key in it that
+#               name the model the tool reviews with, so the launch check can tell
+#               whether that model is independent of the lane's author.
 
 [[companion]]
 id = "roborev"
@@ -74,6 +94,17 @@ detect = ["roborev", "version"]
 command = "roborev"
 install = "curl -fsSL https://roborev.io/install.sh | bash"
 configure = "test -e .roborev.toml || cp .roborev.toml.example .roborev.toml"
+# A lane's private HOME gave roborev an empty store, its own daemon and the lane's
+# agent config, where the model `.roborev.toml` names is unknown (B38f43cf0dd).
+home_env = "ROBOREV_DATA_DIR"
+home_dir = ".roborev"
+# `doctor` only reads state (`daemon status` STARTS a daemon in an empty store) and
+# exits 0 with warnings, so the check that says "every agent the config names can run"
+# is read from its report by its stable id.
+lane_probe = ["roborev", "doctor", "--json"]
+lane_probe_output = '"id":\s*"agents\.configured",[^}]*?"status":\s*"ok"'
+model_file = ".roborev.toml"
+model_key = "model"
 note = "Prebuilt binary, fetched as the LATEST GitHub release by the install script into ~/.local/bin (never pin a version; upgrade an installed roborev with `roborev update`). `configure` never overwrites an existing .roborev.toml; then set `agent` (and `model`) in it to one you have, from the commented .roborev.toml.example lines — an unpinned repo falls back to the machine-global agent, and roborev exits 0 while reporting it cannot review."
 url = "https://github.com/roborev-dev/roborev"
 default = true

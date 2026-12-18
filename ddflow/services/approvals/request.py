@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from ...config import Config
+from .. import attention_asks as AT
 from ..ask import engine as E
 from . import evidence as EV
 from .canon import Canon
@@ -134,4 +135,5 @@ def file(
         now=now,
         command=command_of(canon, cfg),
     )
+    AT.announce(log, cfg, asked.id)
     return Filed(asked.id, True, digest)

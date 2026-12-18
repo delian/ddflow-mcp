@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "recover.trigger_max_actions"
+new = "25"
+why = "AR-safe-pass-trigger: recovery ran only when somebody typed `recover`, so dead jobs, killed gate runs and orphaned queue entries stayed unsettled."
+effect = "25 (default): a session start and `brief` start a detached pass that records dead jobs as ended, records `unavailable` for gate runs that died and requeues orphaned merge-queue entries, at most this many per pass. It touches no lease, tree or branch. 0 turns it off."
+impact = "additive"

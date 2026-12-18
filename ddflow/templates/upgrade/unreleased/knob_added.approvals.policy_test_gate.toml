@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "approvals.policy_test_gate"
+new = '"unit_tests"'
+why = "The gate whose recorded pass shows a fix commit's named test passing, for the round-cap review skip rule (skip_exhausted_rounds_triaged, D-skip-at-round-cap-default)."
+impact = "additive"

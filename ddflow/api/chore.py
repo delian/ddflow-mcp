@@ -178,7 +178,9 @@ def _bring_back(repo: Path, wt: W.Worktree, todo: list[str]) -> None:
 def _skip_gates(repo: Path, cfg, st, item: str, todo: list[str], note: str, agent: str):
     """Skip every pipeline gate the chore may skip, each with ``note``; the list skipped, or
     (the refusal, the gate)."""
-    pipeline = G.status(st, cfg, item, G.load_gates(repo, cfg), diff=lambda: todo).pipeline
+    pipeline = G.status(
+        st, cfg, item, G.load_gates(repo, cfg), diff=lambda: todo, repo=repo
+    ).pipeline
     skipped = []
     for gate in pipeline:
         if gate == "merge" or gate not in cfg.chore.skip_gates:

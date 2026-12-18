@@ -238,7 +238,8 @@ def commit_shards(
     shards were left out as half-written, or that HEAD moved ("" when there was nothing to say).
 
     ``hold`` is a context manager factory (the log's `transaction`). Under it the shards are
-    read ONCE, each checked to hold whole lines. Then, outside it, a private index is built on
+    read ONCE, each checked to hold whole lines, and nothing else is done (`_read_plan`).
+    Then, outside it, a private index is built on
     HEAD as it is at that moment with exactly those bytes, and committed -- with the project's
     hooks SKIPPED (`--no-verify`): the event log holds no code, so a pre-commit suite or a
     commit-msg hook only delays the commit (a commit-msg hook alone ran over 2 minutes) and
@@ -282,8 +283,7 @@ def commit_shards(
         if private is None:
             return "", "event log not committed: not a git repository"
         try:
-            with hold():
-                early, message, taken, skipped = _read_plan(repo, reason, template, only)
+            early, message, taken, skipped = _read_plan(repo, reason, template, only, hold)
             if early is not None:
                 return early
             taken, why = _commit_scoped_blobs(repo, taken, only, private, message)
@@ -422,10 +422,16 @@ def _uncommitted_blob_note(paths: list[str], why: str) -> str:
     return f"{len(paths)} blob(s) {why} left uncommitted: {named}"
 
 
-def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | None = None):
+def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | None, hold) -> tuple:
     """(early answer, message, {path: bytes}, the note): the shards and blobs read once, each
     shard checked to hold whole lines. The early answer is the finished ``("", why)`` when
-    there is nothing to commit or it must not be, else None."""
+    there is nothing to commit or it must not be, else None.
+
+    Only the reading of the shards is under ``hold``, the events lock every command waits
+    for: git is asked outside it, `status` over a big tree takes seconds. A line appended
+    after the listing is read with the rest; a shard that became dirty after it waits for
+    the next door. The blobs are listed AFTER the read, so every blob a taken line names
+    is in the listing."""
 
     def stop(why: str):
         return ("", why), "", {}, ""
@@ -437,18 +443,20 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
         listed = [rel for rel in listed if Path(rel).name in only]
     taken: dict[str, bytes] = {}
     left: list[str] = []
-    for rel in listed:
-        data = _read_whole(repo, rel)
-        if data is None:
-            left.append(rel)
-        else:
-            taken[rel] = data
+    with hold():
+        for rel in listed:
+            data = _read_whole(repo, rel)
+            if data is None:
+                left.append(rel)
+            else:
+                taken[rel] = data
     split = split_loose_blobs(repo)
     if split is None:
         return stop(
             "event log not committed: git could not list .ddflow/blobs, or a shard was unreadable"
         )
     named_loose, orphans = split  # only the NAMED half is ever taken
+    orphans = _still_unnamed(repo, orphans, hold)
     if only is not None:
         named_loose = _of_taken(named_loose, taken)
     for rel in named_loose:
@@ -477,6 +485,20 @@ def _read_plan(repo: Path, reason: str, template: str, only: frozenset[str] | No
     except (KeyError, IndexError, ValueError):
         message = f"events: {reason}"
     return None, message, taken, skipped
+
+
+def _still_unnamed(repo: Path, orphans: list[str], hold) -> list[str]:
+    """``orphans`` that no shard names even after every writer that was inside its
+    transaction has left it: a blob is written just before the event naming it, so one
+    listed between the two only looks like nobody's."""
+    if not orphans:
+        return []
+    with hold():
+        pass  # a barrier, nothing more: the names are read outside the lock
+    named = named_blobs(repo)
+    if named is None:  # a shard could not be read: call none of them nobody's
+        return []
+    return [rel for rel in orphans if Path(rel).stem not in named]
 
 
 def _of_taken(loose: list[str], taken: dict[str, bytes]) -> list[str]:

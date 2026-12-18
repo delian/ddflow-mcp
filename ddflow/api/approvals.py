@@ -26,6 +26,7 @@ from ..services.approvals import state as PS
 from ..services.approvals import view as V
 from ..services.approvals.canon import Canon, UnknownVerb
 from ._base import _load, events_of
+from .ask_wake import ring
 
 PS.register(GS.VERB, GS.provider)
 PS.register("config.set", CS.config_set_provider)
@@ -123,7 +124,14 @@ def _pending_line(r: dict[str, Any], now: float) -> str:
         if r["type"] == "question"
         else f"{r['id']}  {r['verb']}  for {r['requested_by']}  ({_pending_status(r, now)})"
     )
-    return f"{first}\n  digest : {r['digest']}\n  answer : {form}"
+    advice = Q.recommendation(r) if r["type"] == "question" else ""
+    rec = (
+        "\n  recommended: "
+        + fence("recommended", r["id"], advice, Origin(AGENT, r["requested_by"]))
+        if advice
+        else ""
+    )
+    return f"{first}\n  digest : {r['digest']}\n  answer : {form}{rec}"
 
 
 def _row(r: dict[str, Any], now: float) -> dict[str, Any]:
@@ -152,6 +160,10 @@ def approvals_show(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome:
         options = " | ".join(row["options"])
         tail += "\n  options : " + fence(
             "options", ask_id, options, Origin(AGENT, row["requested_by"])
+        )
+    if question and (advice := Q.recommendation(row)):  # the asker's words: fenced like its text
+        tail += "\n  recommended: " + fence(
+            "recommended", ask_id, advice, Origin(AGENT, row["requested_by"])
         )
     if row["state"] == "answered":
         outcome = "answered" if question else row["outcome"]  # a chosen option is lane text
@@ -219,7 +231,8 @@ def approvals_withdraw(repo: Path, ask_id: str, *, agent: str = "") -> O.Outcome
         V.withdraw(log, ask_id, actor=actor)
     except V.AskRefused as exc:
         return O.refused("approvals.withdraw", str(exc))
-    return O.ok("approvals.withdraw", id=ask_id, text=f"{ask_id} withdrawn")
+    text = "\n".join([f"{ask_id} withdrawn", *ring(repo, agent=agent)])
+    return O.ok("approvals.withdraw", id=ask_id, text=text)
 
 
 def _more_hint(cfg, limit: int, locked_cap: int, total: int, *, for_warnings: bool = False) -> str:

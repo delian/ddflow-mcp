@@ -168,7 +168,7 @@ def test_the_retry_rule_fires_on_count_alone_not_the_window_or_the_policy_list(p
     frozen = _frozen_clock(monkeypatch)
     log = EventLog(proj, "bot")
     cfg = _cfg(auto_approve_after_retries=1)
-    assert cfg.approvals.policy == []  # the retry rule is NOT a `policy` list entry
+    assert PO.RETRY_RULE_ID not in cfg.approvals.policy  # the retry rule is NOT a `policy` entry
     assert not C.operator_gate(log, cfg, _complete(proj, log, state="r1")).ok  # asked, not answered
     # Advance PAST the standing window: a window-based (time-based) rule would have lapsed and
     # asked a person; the retry rule still fires, so the test refutes a window-based implementation.

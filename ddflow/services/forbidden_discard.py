@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..adapters import git
+from .forbidden_discard_paths import GIT_VALUED as _GIT_VALUED
+from .forbidden_discard_paths import checkout_top, reach_events, run_dirs
 
 _WRAPPERS = frozenset(
     {
@@ -16,17 +18,15 @@ _WRAPPERS = frozenset(
 )  # fmt: skip
 
 
-#: git's global options that take their value as the NEXT word.
-_GIT_VALUED = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"})
-
-
 #: A data-losing git form in the PRIMARY checkout while `.ddflow/events` holds uncommitted
 #: changes: refused only then (Ba34619983b). A branch switch (`git checkout <branch>`) is not a
 #: discard of the working tree and is left alone; committing the log first is the way past.
 _EVENT_DISCARD_INSTEAD = (
     "commit the event log first: ddflow commits `.ddflow/events` at merge, complete, release "
     "and stop (`[log].commit_events`), so finish at one of those doors, or WIP-commit the "
-    "shards yourself, before discarding tracked changes they may hold"
+    "shards yourself, before discarding tracked changes they may hold; or name the paths: a "
+    "`git checkout`/`git restore` whose every pathspec lies outside `.ddflow/events` passes, "
+    "written out (no variable or glob, in the path or in a `cd`/`-C` before it)"
 )
 
 
@@ -34,11 +34,27 @@ _EVENT_DISCARD_INSTEAD = (
 #: revert `.ddflow/events/*.jsonl` appends (or delete shards git has not committed) in the primary
 #: checkout, which is why they are refused there while shards are uncommitted (Ba34619983b).
 _GIT_DISCARD_SUBCOMMANDS = frozenset({"restore", "clean"})
+#: The discards whose pathspecs are read path by path (`forbidden_discard_paths`, B6f25cd0579);
+#: `git clean` keeps the wider rule: nothing under `.ddflow`, no `-C`.
+_PATH_JUDGED = frozenset({"checkout", "restore", "switch"})
+#: A revision written with a reflog, upstream or peel selector (`stash@{0}`, `@{-1}`,
+#: `main@{u}~2`, `HEAD^{commit}`): braces no shell expands, around no path.
+_REVISION = re.compile(
+    r"[\w./-]*(?:@\{[\w.:+ -]*\}|\^\{\w*\})(?:[~^]\d*|@\{[\w.:+ -]*\}|\^\{\w*\})*"
+)
+#: `git restore`'s options whose next word is the tree to restore from.
+_RESTORE_SOURCE = frozenset({"-s", "--source"})
+#: Any abbreviation of `--pathspec-from-file` git may accept (`--pathspec-file-nul` only goes
+#: with it).
+_SPECS_FROM_FILE = "--pathspec-f"
 
 
 #: `git checkout` flags whose value (the NEXT word) is a branch name, not a path. `-t`/`-l`
 #: are boolean, not valued, so a valid `git checkout -l -b feature HEAD` stays a branch switch.
-_CHECKOUT_VALUED = frozenset({"-b", "-B", "-o"})
+_CHECKOUT_VALUED = frozenset({"-b", "-B", "-o", "--orphan"})
+#: The short options of `git checkout`/`git switch` that take a value, attached or not
+#: (`-bfeature`, `-c feature`): what follows the letter in its word is the value, not flags.
+_SHORT_VALUED = "bBcCo"
 
 
 @dataclass(frozen=True)
@@ -231,6 +247,52 @@ def _checkout_positions(rest: list[str]) -> list[str]:
     return positions
 
 
+def _checkout_paths(rest: list[str]) -> list[str]:
+    """The positionals of a `git checkout` with no ``--`` that are read as paths; none for a
+    branch switch. Every positional is read as a path: a branch name resolves to no log, and
+    the one bare word of `cd .ddflow && git checkout events` is the log (B6f25cd0579). A
+    leading revision selector (`stash@{0}`, `@{-1}`, `HEAD^{commit}`) is never a path; every
+    other word is a pathspec, and an unreadable one (`"$F"`, even alone: it may expand to the
+    log) fails closed."""
+    positions = _checkout_positions(rest)
+    return positions[1:] if positions and _REVISION.fullmatch(positions[0]) else positions
+
+
+def _abbreviates(word: str, option: str, shortest: int) -> bool:
+    """Whether `word` is `option` or a prefix of it git accepts (`--fo` for `--force`)."""
+    return len(word) >= shortest and option.startswith(word)
+
+
+def _forced(rest: list[str]) -> bool:
+    """Whether a `git checkout`/`git switch` discards the tree: `--force` or an abbreviation
+    of it, `--discard-changes` likewise, or `-f` alone or in a cluster (`-qf`). A cluster is
+    read up to the letter that takes a value: the `feature` of `-bfeature` is a branch name."""
+    for w in rest:
+        if w.startswith("--"):
+            if _abbreviates(w, "--force", 3) or _abbreviates(w, "--discard-changes", 4):
+                return True
+        elif w.startswith("-"):
+            flags = w[1:]
+            cut = min((flags.index(c) for c in _SHORT_VALUED if c in flags), default=len(flags))
+            if "f" in flags[:cut]:
+                return True
+    return False
+
+
+def _restore_paths(rest: list[str]) -> list[str] | None:
+    """The pathspecs a `git restore` names: every word after ``--`` and every word in front of
+    it that is no option (git reads those as pathspecs too; an option's value read as one, the
+    `merge` of `--conflict merge`, names no log; the tree of `-s TREE` is skipped). None when
+    it names none: unconstrained."""
+    cut = rest.index("--") if "--" in rest else len(rest)
+    named = [
+        w
+        for i, w in enumerate(rest[:cut])
+        if not w.startswith("-") and not (i and rest[i - 1] in _RESTORE_SOURCE)
+    ]
+    return named + rest[cut + 1 :] or None
+
+
 def _git_discard(words: list[str]) -> tuple[str, list[str] | None] | None:
     """The git discard subcommand `words` and the pathspecs it names (a list after ``--`` or a
     checkout's positionals; None when the discard is unconstrained), or None when `words` is not
@@ -247,9 +309,11 @@ def _git_discard(words: list[str]) -> tuple[str, list[str] | None] | None:
     # `--pathspec-from-file` lets git read pathspecs the command line does not show: the discard
     # is then not scoped to the visible paths, so it is unconstrained.
     if sub in (_GIT_DISCARD_SUBCOMMANDS | {"checkout"}) and any(
-        w.startswith("--pathspec-from-file") for w in scoped
+        w.startswith(_SPECS_FROM_FILE) for w in scoped
     ):
         return sub, None
+    if sub == "restore":
+        return sub, _restore_paths(scoped)
     if sub in _GIT_DISCARD_SUBCOMMANDS:
         return sub, _dashdash_paths(scoped)
     if sub == "checkout":
@@ -258,16 +322,11 @@ def _git_discard(words: list[str]) -> tuple[str, list[str] | None] | None:
         if specs is not None:
             return "checkout", specs
         # `-f`/`--force` discards regardless of target.
-        if "-f" in rest or "--force" in rest:
+        if _forced(rest):
             return "checkout", None
-        positions = _checkout_positions(rest)
-        # a path starts with `.`/`/` (never a branch), or two positionals is the `<tree-ish>
-        # <path>` restore form; one bare positional is judged a branch switch.
-        if any(w.startswith((".", "/")) for w in positions) or len(positions) > 1:
+        if positions := _checkout_paths(rest):
             return "checkout", positions
-    if sub == "switch" and (
-        "-f" in args[1:] or "--force" in args[1:] or "--discard-changes" in args[1:]
-    ):
+    if sub == "switch" and _forced(args[1:]):
         return "switch", None
     return None
 
@@ -276,34 +335,55 @@ def _uncommitted_events(cwd: str | Path) -> bool:
     """Whether the checkout at `cwd` holds an event shard git has not committed (new or
     appended); False when there is none, or when git could not tell (B-fails-safe to NOT
     refuse: a transient git error must not block a command the operator relies on)."""
-    top = git.run(cwd or Path.cwd(), "rev-parse", "--show-toplevel")
-    if not top.ok or not top.out.strip():
+    top = checkout_top(cwd or Path.cwd())
+    if not top:
         return False
-    entries = git.status(top.out.strip(), ".ddflow/events", untracked="all")
+    entries = git.status(top, ".ddflow/events", untracked="all")
     if entries is None:
         return False
     return any(e.path.endswith(".jsonl") for e in entries)
 
 
-def _discard_refusal(words: list[str], cwd: str | Path) -> Refusal | None:
+def _primary_of(cwd: str) -> list[str]:
+    """The primary checkout of the repository `cwd` is a checkout of, when git names one."""
+    r = git.run(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    top = str(Path(r.out.strip()).parent) if r.ok and r.out.strip() else ""
+    return [top] if top and is_primary(top) else []
+
+
+def _discard_refusal(
+    words: list[str], cwd: str | Path, places: tuple[str, ...] = (), anywhere: bool = False
+) -> Refusal | None:
     """A data-losing git form in the primary checkout while `.ddflow/events` holds uncommitted
     changes is a silent loss the static list cannot name (Ba34619983b): the refusal, or None.
-    It holds back only when this checkout is NOT the primary (`is_primary`, so a worktree -- other
-    than being the cwd -- is exempt), or the shards are all committed. A `git -C other`/`cd other`
-    in the line is not resolved: refusing a discard named `-C` elsewhere LOOKS primary is the safe
-    refusal, losing the events is not, and resolving each `cd`/`-C` target per command is not this
-    hook's job."""
+    It holds back only when no checkout the command works in is a primary one with uncommitted
+    shards (a linked worktree is exempt).
+
+    A `git checkout`/`git restore` is judged by the paths it names (B6f25cd0579): each pathspec
+    is read from every place the shell may stand in (`places`; `anywhere` when those are too
+    many to follow) through the command's `-C` chain, and the discard clears the guard when
+    none of them can reach a `.ddflow/events`. The checkouts judged are the cwd's and those the
+    line names (`cd /primary && ...`, `git -C /primary ...` from a worktree), or the cwd's
+    primary when the line does not say where git runs (`git -C "$D"`). `git clean` is not
+    resolved: a `-C` elsewhere keeps refusing, judged as the cwd's checkout."""
     found = _git_discard(words)
     if found is None:
         return None
     form, specs = found
-    # Discarding paths that all stay outside ``.ddflow`` cannot lose an event line, so it clears
-    # the guard (B3e73cca818). A ``cd``/``git -C`` elsewhere makes the raw pathspec relative to an
-    # unknown dir (which the hook does not resolve), so that stays conservative and keeps refusing.
-    if not _discard_reaches_events(specs) and not _elsewhere([words]):
+    here = str(cwd or Path.cwd())
+    targets = [here]
+    if form in _PATH_JUDGED:
+        head = _head(words)
+        lead = words[: len(words) - len(head)]
+        if not anywhere and not reach_events(specs, lead, head, places, here):
+            return None
+        dirs = None if anywhere else run_dirs(lead, head, places or (here,))
+        # where git runs is not on the line (`git -C "$D"`): it may be the primary of this cwd
+        targets += _primary_of(here) if dirs is None else [d for d in dirs if Path(d).is_dir()]
+    # `git clean`: paths that all stay outside ``.ddflow`` cannot lose an event line
+    # (B3e73cca818); a ``git -C`` elsewhere is not resolved for it and keeps refusing.
+    elif not _discard_reaches_events(specs) and not _elsewhere([words]):
         return None
-    if not is_primary(cwd or Path.cwd()):
-        return None
-    if _uncommitted_events(cwd or Path.cwd()):
+    if any(is_primary(t) and _uncommitted_events(t) for t in dict.fromkeys(targets)):
         return Refusal(form, " ".join(words)[:200], _EVENT_DISCARD_INSTEAD, True)
     return None

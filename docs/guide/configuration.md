@@ -41,6 +41,16 @@ value of a known one (exit 3, naming the key) outright, before writing. A map or
 refuses a non-string element instead of casting it (`null` is not the string `"None"`).
 A test asserts every knob carries documentation, so the reference cannot rot.
 
+**Which checkout a write lands in.** The committed `.ddflow/config.toml` reaches the project
+through a branch, so `ddflow config --set`, `--append-toml` and `ddflow_configure` write it in
+the checkout the command runs in: the primary, or the linked worktree of a claimed item. The
+answer names the file written, and a write in a worktree says that it takes effect when that
+branch lands. The machine-local `.ddflow/local/config.toml` is one per machine, read from the
+primary by every worktree, and is never written in a worktree. An agent's approval
+(`--approval ID`) binds the checkout it was asked for and is not spent on a write that is
+refused. `ddflow hooks install|uninstall --claude` (and `--gemini`, `--harness`) write an
+agent's committed settings file in the same checkout.
+
 **Config across versions (D-compat).** An older ddflow changes the keys it knows and keeps the
 rest of the file untouched. `ddflow config --set`, `--append-toml` and `ddflow_configure`
 judge the keys they WRITE strictly (an unknown one is a typo, exit 1) and everything else the
@@ -91,7 +101,8 @@ in the gate and pass without it (Bdee1274a70). A name no knob reads is the proje
 is deleted when it ends, so the step of a multi-step command that failed first used to leave no
 trace. `[ci].keep_log` is `off | failed | always` (default `failed`): the COMPLETE output of the run
 is written to `.ddflow/runs/<item>/ci-output-<time>-<pid>.log` (`_ci` for a run with no item;
-`ci-merge-output-...` for the after-merge check), by the same writer as the gate run logs, so
+`ci-merge-output-...` for the after-merge check, `ci-deferred-output-...` for the scheduled
+whole-suite run), by the same writer as the gate run logs, so
 only the newest 10 per item and kind are kept and the directory is machine-local and never
 committed. The text is redacted like the other logs and bounded by `[ci].log_max_bytes` (default
 5000000: a longer output keeps its first and last half with a line saying what was left out). The
@@ -153,6 +164,17 @@ already exist: the five staleness tests (`tests/test_readme_toc.py`, `test_readm
 region differs from what its generator renders, the generators refuse to rewrite a region edited
 by hand unless told to discard the edit, and the commit hook refuses a staged region whose body was
 edited (`[enforce].generated_views`). Rewrite a region with `ddflow pins regenerate --only <recipe>`.
+
+### The automatic recovery pass
+
+A session start and `brief` settle what a dead process left unrecorded: a finished job not marked
+ended, a gate run killed before it recorded (`unavailable`, never a pass) and a merge-queue entry
+whose integrator is gone (requeued). Nothing else: no lease, worktree or branch is touched. The
+pass runs in a background process, so the start does not wait for it, one at a time, and writes a
+line to `.ddflow/local/recovery-trigger.log` (the last pass). It does nothing while `recover.enabled` is
+false, `recover.auto` is `propose`, `.ddflow/local/recovery.stop` exists or the circuit breaker is
+open. `recover.trigger_max_actions` (0 turns it off), `recover.trigger_interval_s` and
+`recover.trigger_budget_s` bound it.
 
 ### All knobs
 

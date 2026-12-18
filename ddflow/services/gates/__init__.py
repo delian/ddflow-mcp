@@ -50,10 +50,13 @@ from .baseline import (  # noqa: F401
 )
 from .baseline_red import bug_id, candidate_ids, leaked_by_env, on_base, reason_text  # noqa: F401
 from .baseline_sig import echo_within, failure_sig, is_container_repr, uncompared_why  # noqa: F401
+from .branch_held import hold_ci_run, off_branch, untested  # noqa: F401
 from .deferred_outcome import (  # noqa: F401
     RED_PROOF_GATE,
     awaits_deferred_run,
     awaits_red_proof_run,
+    cut_counts,
+    cut_reason,
     is_deferred,
     settle_deferred,
 )
@@ -173,6 +176,14 @@ from .regression_testfix import (  # noqa: F401
     Tools,
     verify_test_only_fix,
 )
+
+# Last: it reads outcomes, failed_review and stale_head, which the imports above load.
+from .review_debt import (  # noqa: F401
+    ReviewFinding,
+    classify_findings,
+    exhausted_rounds_problem,
+    fixed_by_commit,
+)
 from .reviewed_paths import (  # noqa: F401
     REVIEWED_PATHS_FIELD,
     ignorable,
@@ -184,6 +195,7 @@ from .reviewers import (  # noqa: F401
     family_for,
     family_name_of,
     family_of,
+    family_of_name_or_value,
     git_state,
     git_state_change,
     independence_level,
@@ -236,6 +248,7 @@ from .running import (  # noqa: F401
 )
 from .skip_followup import (  # noqa: F401
     file_for_skip,
+    open_followup,
     owed_for,
     record_side_effect,
     settle,

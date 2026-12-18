@@ -208,10 +208,10 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
             **fixed,
             **({"ledger": LG.summary(led)} if led else {}),
         },
-        gates=plain(G.status(st, cfg, item, defs, diff=diff)),
+        gates=plain(G.status(st, cfg, item, defs, diff=diff, repo=repo)),
         _render={
             "item": it,
-            "gate_status": G.status(st, cfg, item, defs, diff=diff),
+            "gate_status": G.status(st, cfg, item, defs, diff=diff, repo=repo),
             "addenda": {
                 **addenda(st, item),
                 **fixed,

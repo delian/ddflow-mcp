@@ -39,7 +39,7 @@ from ..services.lanes import registry as REG
 from ..services.lanes import reoffer as RO
 from ..services.lanes import watchdog as WD
 from ..services.swarm import score
-from . import spawn_run
+from . import ask_wake, spawn_run
 from ._base import _load, _load_fresh
 from .lane_backend import record_session
 from .lifecycle.heartbeat import release
@@ -197,7 +197,8 @@ def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) ->
                 detail=f"unfinished: it asked for confirmation ({RO.excerpt(RO.last_text(events))!r}); {e.resumes} re-offer(s) did not settle it: answer it with spawn resume {lane} --task <answer>",
             )  # fmt: skip
         return
-    got = spawn_run.resume(repo, lane, task=RO.ANSWER, agent=e.holder or lane)
+    wait_s = _load(repo, "")[1].agent.ask_wait_s
+    got = spawn_run.resume(repo, lane, task=RO.answer(wait_s), agent=e.holder or lane)
     if getattr(got, "exit", None) != O.OK:  # a refused resume must not hide the pending ask
         why = (getattr(got, "reason", "") or "refused")[:200]
         REG.update(
@@ -205,6 +206,13 @@ def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) ->
             lane,
             detail=f"unfinished: it asked for confirmation ({RO.excerpt(RO.last_text(events))!r}); the re-offer was refused ({why}): spawn resume {lane} --task <answer>",
         )
+
+
+def _follow_up(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) -> None:
+    """An ended lane is resumed for an ask answered while it ran that it never saw
+    (RA-answered-wake); else it is answered if it ended asking the absent user."""
+    if not ask_wake.after_end(repo, e):
+        _reoffer(repo, lane, e, data, events, cap)
 
 
 def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any = None) -> None:
@@ -357,9 +365,9 @@ def supervise(repo: Path, lane: str) -> int:
         sys.stderr.write(f"spawn: {end_failed}; `ddflow spawn stop {lane}` settles it\n")
     _release_if_transient(repo, e, lane, data)
     driver.stop(handle)  # reaps and removes the private files
-    ext = PR.resolve(t.harness, repo)
-    if not isinstance(ext, Result):
-        ext.cleanup(Path(e.home))
+    left = cleanup_report(PR.resolve(t.harness, repo), Path(e.home))
+    if left:  # the lane ended, but something of it may still run: said, never dropped
+        sys.stderr.write(f"spawn: {left}\n")
     r.release()
     REG.clear_stop(repo, lane)
     if end_failed:  # stays unsettled on purpose: `spawn stop` settles it from the stream
@@ -368,10 +376,20 @@ def supervise(repo: Path, lane: str) -> int:
     REG.update(
         repo, lane, state=REG.ENDED, ended_at=CLOCK.wall(),
         detail=end_failed
-        or f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept",
+        or f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept"
+        + (f"; {left}" if left else ""),
     )  # fmt: skip
-    _reoffer(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
+    _follow_up(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
     return O.OK
+
+
+def cleanup_report(ext: Any, home: Path) -> str:
+    """Clean the lane's home up and return what could NOT be ended ("" when all was): what the
+    extension's report names so, or that no cleanup ran because the harness's lane extension
+    could not be resolved."""
+    if isinstance(ext, Result):
+        return f"lane cleanup not run: {ext.detail}"[:300]
+    return "; ".join(PR.not_ended(ext.cleanup(home)))[:600]
 
 
 def main(argv: list[str] | None = None) -> int:

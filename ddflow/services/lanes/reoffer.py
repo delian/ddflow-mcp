@@ -10,19 +10,30 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from ...config import Config
+from ...config_sections.agent import ASK_WAIT_MAX_S
 from . import ended as EN
 
-#: What a lane that asked is told. It names the sanctioned route for a real operator need.
-ANSWER = (
+
+def answer(wait_s: int | None = None) -> str:
+    """What a lane that asked is told. It names the sanctioned route for a real operator need.
+    ``wait_s`` is ``agent.ask_wait_s`` (default: the config default), under every harness's shell
+    limit; a value outside 1..ASK_WAIT_MAX_S is clamped into it."""
+    wait = int(Config().agent.ask_wait_s if wait_s is None else wait_s)
+    return _ANSWER.format(wait=min(max(wait, 1), ASK_WAIT_MAX_S))
+
+
+_ANSWER = (
     "Proceed: this run is headless, nobody can answer, and every mutation in your own worktree "
     "for your claimed item (ddflow sync, commit, gates, merge, complete) is pre-authorised. "
     "Never end your turn to ask. Anything outside that (a push, another repo, a destructive "
     "act, a choice only a person can make) is not authorised: ask with ddflow approvals question "
     '"<the decision>" (--option A --option B for a choice), then ddflow wait --approval ID '
-    "--timeout 300 at most three times (the one place a long wait is allowed); only if still "
+    "--timeout {wait} at most three times (a short wait fits every harness's shell limit); if still "
     "unanswered after that, park with the ddflow pause command the question printed and end: "
-    "that is the one exception to never ending. Continue the item now."
+    "that is the one exception to never ending, and your answer will wake you. Continue the item now."
 )
+ANSWER = answer()
 
 #: A model's last prose that hands the turn back to a user (a structural heuristic, not a knob).
 #: STRONG forms are requests even when the sentence negates; WEAK forms state a need, so a

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 
 from ...core import outcome as O
 from ...core.model import fold
+from ...services.logview import log_view
 from .._base import _load
 from .bugs import _unknown_bug
 from .fix_task_drop import _drop_fix_task, _ended_by_abandon, _fix_task_snapshot
@@ -63,9 +65,8 @@ def bug_invalid(
         )
     reason = reason.strip()
     # Check the snapshot under the same lock before removing a potentially newly claimed task.
-    with log.decide_then_append(
-        lambda: _fix_task_snapshot(log, chain_ledger=cfg.lanes.chain_ledger)
-    ) as (fresh, ledger):
+    snapshot = partial(_fix_task_snapshot, log, chain_ledger=cfg.lanes.chain_ledger)
+    with log_view(), log.decide_then_append(snapshot) as (fresh, ledger):
         log.append("bug.invalid", bug, {"reason": reason, "evidence": evidence})
         rec = fresh.bugs.get(bug, rec)  # the record the removal is decided from, and reported
         removed, kept = _drop_fix_task(log, fresh, rec, ledger=ledger, reason=reason)

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "wake.new_ask"
+new = "true"
+why = "The control session is told when a lane files a new approval or question (HYB-control-wake-on-question)."
+impact = "additive"

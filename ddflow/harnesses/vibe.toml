@@ -5,6 +5,8 @@ title = "Mistral Vibe"
 delta = "vibe.md"
 
 [mcp]
+# home_vars documented in this [mcp].note, not run
+home_vars = ["VIBE_HOME"]
 path = ".vibe/config.toml"
 shape = "toml.mcp_servers"
 note = "config.toml in ./.vibe (then the user home) with [[mcp_servers]] at the root; VIBE_HOME moves everything and trusted_folders.toml gates the project file."

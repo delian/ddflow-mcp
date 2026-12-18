@@ -12,6 +12,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..adapters.tools import version_at_least as _at_least
+from . import agentservice, effortform
+
 
 class DescriptorError(ValueError):
     """A descriptor that is malformed; the message names the file and the field."""
@@ -94,6 +97,7 @@ class Headless:
     argv: tuple[str, ...] = ()  #: command template; placeholders are the driver's
     model_flag: str = ""
     effort_flag: str = ""
+    effort_suffix: str = ""  #: no effort flag: `<model><suffix><effort>` (`effortform`)
     mcp_flag: str = ""  #: how MCP servers are injected at launch
     autonomy: str = ""  #: a profile id of [autonomy].profiles
     max_turns_flag: str = ""
@@ -128,6 +132,44 @@ class Headless:
     #: Fixed, NON-secret values a route lane sets (copilot COPILOT_PROVIDER_TYPE = openai).
     lane_env: dict[str, str] = field(default_factory=dict)
     exit_codes: dict[str, str] = field(default_factory=dict)  #: code -> meaning
+    #: Flag giving a run a PRIVATE server that ends with it, where the agent otherwise uses a
+    #: shared background service that outlives the run; absent = no such service.
+    standalone_flag: str = ""
+    #: First version with the flag ("2", "2.4"); absent = all. Older or unread: not passed.
+    standalone_since: str = ""
+    #: The agent's OWN command ending what a lane left running, run under the lane HOME at
+    #: cleanup; first word = the binary. Absent = the run's end ends the agent.
+    lane_end_argv: tuple[str, ...] = ()
+    lane_end_since: str = ""  #: first version with the command; absent = all
+    #: Path under the lane HOME that exists only while there is something to end: the command
+    #: runs only when it exists. Absent = always.
+    lane_end_when: str = ""
+    #: Key of the JSON file ``lane_end_when`` holding the pid the command signals: it then runs
+    #: only when that process is alive and lives in the lane home (HOME or cwd).
+    lane_end_pid_key: str = ""
+    lane_end_timeout_s: int = 0  #: required
+
+    def standalone_args(self, version: str, read: bool = True) -> tuple[str, ...]:
+        """The private-server flag for ``version``; () when absent, older or unread."""
+        ok = self.standalone_flag and _applies(self.standalone_since, version, read)
+        return (self.standalone_flag,) if ok else ()
+
+    def lane_end_for(self, version: str, read: bool = True) -> tuple[str, ...]:
+        """The end-of-lane command for ``version``; () as above."""
+        ok = self.lane_end_argv and _applies(self.lane_end_since, version, read)
+        return self.lane_end_argv if ok else ()
+
+
+def version_at_least(version: str, since: str) -> bool | None:
+    """Is ``version`` (a version line) at or after ``since`` ("2.4")? The one comparison of
+    ``adapters.tools`` (a pre-release is before its release); no ``since`` is True, a version
+    with no number is None."""
+    return _at_least(version or "", since) if since else True
+
+
+def _applies(since: str, version: str, read: bool) -> bool:
+    """No condition, or a READ version that meets it."""
+    return not since or (bool(read) and version_at_least(version, since) is True)
 
 
 @dataclass(frozen=True)
@@ -331,11 +373,15 @@ def _check_headless_table(name: str, table: dict, where: str) -> None:
         return
     if table.get("autonomy") == "":
         raise DescriptorError(f"{where}: headless.autonomy must name an [autonomy].profiles id")
-    for key in ("dir_flag", "file_flag", "prompt_flag"):
+    for key in ("dir_flag", "file_flag", "prompt_flag", "standalone_flag"):
         val = table.get(key)
         if val not in (None, "") and not (isinstance(val, str) and _FLAG.fullmatch(val)):
             raise DescriptorError(f"{where}: headless.{key} must be one flag word such as --dir")
+    if why := effortform.descriptor_problem(table):
+        raise DescriptorError(f"{where}: {why}")
     _check_route_env(table, where)
+    if why := agentservice.problem(table):
+        raise DescriptorError(f"{where}: {why}")
 
 
 #: An environment variable name a descriptor may route a value into.

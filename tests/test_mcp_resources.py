@@ -12,6 +12,8 @@ from pathlib import Path
 from ddflow.surfaces import mcp as MCP
 from ddflow.surfaces.mcp import RESOURCE_BY_URI, RESOURCES, Server
 
+ALWAYS = True  # scans the source as text: no import closure reaches it (Bc2e84ec92f)
+
 URIS = [
     "ddflow://board",
     "ddflow://brief",

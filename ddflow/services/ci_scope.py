@@ -21,6 +21,7 @@ from ..config import Config
 from ..core.bookkeeping import is_state
 from ..core.globs import match as globs_match
 from .ci.tree_guards import digest
+from .gates import deferred_outcome as DO
 from .testscope import limits
 from .testselect import changed_files, is_test_file, run_command, select
 
@@ -68,6 +69,10 @@ class Plan:
     #: The whole suite is left to the scheduled deferred run (`[ci].full_suite_interval_s`): this
     #: plan runs the guards and the tests it can name, and the gate records PARTIAL.
     deferred: bool = False
+    #: every test file the change reaches: run in the selection, by a guard, or cut
+    reached: int = 0
+    #: the reached tests over the budget that a whole-tree check of this run takes anyway
+    guarded: list[str] = field(default_factory=list)
 
     def commands(self) -> list[str]:
         """The pytest commands of a selected run, in order (the selection, then the guards)."""
@@ -78,10 +83,12 @@ class Plan:
         ev: dict = {"scope": self.scope, "why": self.why, "sha": sha}
         if self.scope == "selected":
             ev.update(
+                reached=self.reached or len(self.tests) + len(self.cut),
                 selected=len(self.tests),
                 tests=self.tests[:EVIDENCE_PATHS],
                 cut=len(self.cut),
                 cut_tests=self.cut[:EVIDENCE_PATHS],
+                guarded_tests=self.guarded[:EVIDENCE_PATHS],
                 cut_at_hubs=self.cut_at[:EVIDENCE_PATHS],
                 always=len(self.always),
                 always_tests=self.always[:EVIDENCE_PATHS],
@@ -286,6 +293,21 @@ def _scoped(cfg: Config, tree: Path, base: str, requested: str, tier, tree_check
         return Plan("full", f"git could not say what changed since {base}")
     if sel.full:
         return _deferred_or_full(cfg, tree, entry, sel.full, tier, tree_checks)
+    return _selection_plan(cfg, tree, entry, sel, tier, tree_checks)
+
+
+def _left_out(sel, always: list[str], tree_checks) -> tuple[list[str], list[str]]:
+    """The reached tests over the budget that NO stage of this run takes, and those a runnable
+    whole-tree check takes anyway (it keeps a file the always-run guards name too): one a guard
+    stage runs is not left out."""
+    checked = {f for c in tree_checks if c.command and not c.problem for f in c.files}
+    cut = [t.path for t in sel.cut if t.path not in checked and t.path not in always]
+    return cut, [t.path for t in sel.cut if t.path in checked]
+
+
+def _selection_plan(cfg: Config, tree: Path, entry: str, sel, tier, tree_checks) -> Plan:
+    """The plan that runs what ``sel`` holds. One that cut reached tests is deferred (its pass is
+    partial), or the whole suite when no scheduled run would take the cut ones."""
     paths = [t.path for t in sel.tests]
     held = set(paths)
     guards = tier.paths if tier is not None else always_tests(cfg, tree)  # `ci.guards.tier`
@@ -296,15 +318,27 @@ def _scoped(cfg: Config, tree: Path, base: str, requested: str, tier, tree_check
     always_cmd = run_command(entry, always, tree) if always else ""
     if not cmd:
         return Plan("full", "the `tests` hook cannot narrow its tests safely")
-    cut = [t.path for t in sel.cut]
+    cut, guarded = _left_out(sel, always, tree_checks)
+    reached = len(paths) + len(sel.cut)
+    if cut and cfg.ci.full_suite_interval_s <= 0:
+        # no scheduled run to owe the cut tests to: a selection that leaves reached tests out
+        # proves nothing about them, so it is no selection (B8f8795491f)
+        return Plan(
+            "full",
+            f"{len(cut)} of {reached} reached test file(s) are over the budget "
+            "([gates].unit_tests_max_files) and no scheduled run would take them "
+            "([ci].full_suite_interval_s = 0): only the whole suite keeps recall",
+        )
     why = f"{len(paths)} test file(s) its change reaches"
+    if cut:
+        why = DO.cut_counts(reached, reached - len(cut), len(cut)) + " at the budget"
     if sel.neutral:
         why += " (the change is whitespace/comment-only: behaviour-neutral)"
-    if cut:
-        why += f", {len(cut)} cut at the budget"
     if always:
         why += f", {len(always)} always-run guard file(s)"
     return Plan(
         "selected", why, cmd, TESTS_HOOKS, paths, cut, sel.cut_at, always, always_cmd,
         guard_tier=tier.evidence() if tier is not None else {},
+        deferred=bool(cut),  # its pass is partial: the cut tests await the scheduled run
+        reached=reached, guarded=guarded,
     )  # fmt: skip

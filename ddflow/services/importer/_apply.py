@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config
-from ...core.model import Item, fold
+from ...core.model import IMPORTED_MODEL, Item, fold
 from ...infra.log import EventLog
 from .. import similar
 from ..items import TaskDraft, add_task
@@ -343,7 +343,7 @@ def apply_import(repo: Path, log: EventLog, plan: ImportPlan) -> dict[str, int]:
         entries = plan.by_kind(kind)
         if not entries:
             continue
-        log.append("session.started", sid, {"model": "(imported)", "tool": "ddflow import"})
+        log.append("session.started", sid, {"model": IMPORTED_MODEL, "tool": "ddflow import"})
         for n, f in enumerate(entries):
             log.append(
                 "session.note",

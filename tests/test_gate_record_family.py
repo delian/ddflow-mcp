@@ -11,6 +11,8 @@ from ddflow.config import Config
 from ddflow.services import gates as G
 from ddflow.services import review as R
 
+ALWAYS = True  # scans the source as text: no import closure reaches it (Bc2e84ec92f)
+
 
 def test_the_old_review_name_is_the_one_implementation():
     assert R.family_of is config.family_for

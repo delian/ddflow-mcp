@@ -581,6 +581,16 @@
           (`ddflow config --set agent.ask_ttl_s 3600`), for this machine (add
           --local), per run (DDFLOW_AGENT_ASK_TTL_S), or over MCP with
           `ddflow_configure`.
+      agent.ask_wait_s = 90   [default]
+          The `--timeout` (seconds) of the `ddflow wait --approval ID` a lane is told
+          to run for the answer to its question. It must stay under the shortest
+          shell-command limit of any harness a lane runs in (a harness shell tool may
+          kill a command at 120 s), or the harness kills the wait; a lane waits that
+          long up to three times, then parks, and the answer wakes an ended lane.
+          Default 90, at most 110 (below every harness's declared
+          `[mcp].shell_timeout_s`). Change it for the project (`ddflow config --set
+          agent.ask_wait_s 50`), for this machine (add --local), per run
+          (DDFLOW_AGENT_ASK_WAIT_S), or over MCP with `ddflow_configure`.
       agent.ask_code_length = 8   [default]
           How many characters the one-time code of an ask has, when the transport asks
           for one (a remote channel proves the person got the message by presenting
@@ -676,23 +686,38 @@
           How many seconds before the end of its use window `ddflow approvals log`
           starts to say an approved-but-unspent request will expire unused (default
           600).
-      approvals.policy = []   [default]
-          Standing auto-approval rules switched ON (default none; D-RA-Q8, D-RA-4).
-          Each id names a rule registered in code (`ddflow approvals log` lists what
-          fired): `skip_after_unavailable` (an agent may skip a failed review gate
-          whose reviewer was recorded unavailable `policy_unavailable_runs` times),
-          `accept_baseline_red` (an agent may accept a partial that ddflow measured
-          baseline-red), `complete_unavailable` (an agent may complete an item whose
-          unmet condition is an unavailable tool/gate) `claim_unavailable` (an agent
-          may claim an item held by a vanished holder) and `pins_regenerate` (an agent
-          may re-record ONE generated pin recipe named in `policy_pin_recipes`, once
-          per recipe and work item; it also needs `pins.regenerate` in
-          `standing_verbs`, which is off by default, and it never answers `--approval
-          request`). Every rule auto-approves only while the standing window
-          `standing_window_s` is open, at most `policy_max_uses` times per item and
-          target, and every use is recorded as an approval answered by `policy:<id>`,
-          never by a person. An agent's edit of this knob is a `config.set`, which
-          needs a person's approval.
+      approvals.policy = ['skip_exhausted_rounds_triaged']   [default]
+          Standing auto-approval rules switched ON (default
+          `["skip_exhausted_rounds_triaged"]`; D-RA-Q8, D-RA-4, D-skip-at-round-cap-
+          default). Each id names a rule registered in code (`ddflow approvals log`
+          lists what fired): `skip_exhausted_rounds_triaged` (on by default: an agent
+          may skip a FAILED review gate -- recorded `skipped`, never passed -- only
+          when ddflow verifies that the gate's review rounds used equal
+          `[review].max_rounds` (a positive cap), no finding of the latest round is
+          untriaged, every confirmed finding is fixed (a later delta round, or a
+          commit named `fixed in <sha>` with a test node in its triage probe and a
+          pass of `policy_test_gate` recorded at a head that contains it) or filed as
+          a live bug or task, no confirmed finding of a `policy_unfixed_severities`
+          severity is left unfixed, and the skip gives a reason; every use notifies
+          the operator), `skip_after_unavailable` (an agent may skip a failed review
+          gate whose reviewer was recorded unavailable `policy_unavailable_runs`
+          times), `accept_baseline_red` (an agent may accept a partial that ddflow
+          measured baseline-red), `complete_unavailable` (an agent may complete an
+          item whose unmet condition is an unavailable tool/gate) `claim_unavailable`
+          (an agent may claim an item held by a vanished holder) and `pins_regenerate`
+          (an agent may re-record ONE generated pin recipe named in
+          `policy_pin_recipes`, once per recipe and work item; it also needs
+          `pins.regenerate` in `standing_verbs`, which is off by default, and it never
+          answers `--approval request`). Every rule auto-approves only while the
+          standing window `standing_window_s` is open, at most `policy_max_uses` times
+          per item and target, and every use is recorded as an approval answered by
+          `policy:<id>`, never by a person. Every automatic skip of a review gate
+          files one bug per confirmed finding nobody fixed or filed and one task per
+          group of untriaged findings, deduplicated and linked to the gate's re-run
+          follow-up. Upgrade-safe: a project or machine layer that sets this list
+          explicitly keeps exactly its own list (an empty list turns every rule off).
+          An agent's edit of this knob, of any other `[approvals]` setting, or one
+          that lowers `[review].max_rounds`, needs a person's approval.
       approvals.policy_max_uses = 1   [default]
           How many times one standing rule may approve the SAME item and target
           (default 1): the cap is counted per item+target, so a backlog of DISTINCT
@@ -719,6 +744,20 @@
           How many recorded `unavailable` runs of a review gate the rule
           `skip_after_unavailable` needs before it lets an agent skip that gate's
           failure (default 3).
+      approvals.policy_unfixed_severities = ['high', 'critical']   [default]
+          The finding severities the standing rule `skip_exhausted_rounds_triaged`
+          never lets a skip leave unfixed (default high and critical, lower case): a
+          confirmed finding of one of these must be fixed -- a later delta round, or a
+          commit named `fixed in <sha>` with a test in its triage probe and a pass of
+          `policy_test_gate` recorded at a head that contains it -- and filing it as a
+          bug or task is not enough. Adding a severity tightens the rule; an agent's
+          edit of this knob needs a person's approval.
+      approvals.policy_test_gate = 'unit_tests'   [default]
+          The gate whose recorded PASS shows the test named in a confirmed finding's
+          triage probe passing, for the standing rule `skip_exhausted_rounds_triaged`
+          (default `unit_tests`): a fix commit counts only while this gate passed on
+          the item at a head that contains that commit. An agent's edit of this knob
+          needs a person's approval.
       approvals.auto_approve_after_retries = 0   [default]
           Retry threshold (default 0 = off): after the SAME generic T2 verb
           (`complete.force`, `claim.force`, `gate.skip.failed_review`,
@@ -742,25 +781,26 @@
           3600, one hour; capped at 86400, 24 hours -- a value above it is refused).
           The operator pre-authorises the generic T2 class for this bounded time so
           overnight pile-ups proceed unattended: every standing rule
-          (`skip_after_unavailable`, `accept_baseline_red`, `complete_unavailable`,
-          `claim_unavailable`) auto-approves only while the window is outstanding, and
-          the instant it lapses auto-approval stops and a person is asked again.
-          `standing_verbs` scopes which generic verbs the window covers. An agent's
-          edit of this knob is a `config.set`, which needs a person's approval.
+          (`skip_exhausted_rounds_triaged`, `skip_after_unavailable`,
+          `accept_baseline_red`, `complete_unavailable`, `claim_unavailable`) auto-
+          approves only while the window is outstanding, and the instant it lapses
+          auto-approval stops and a person is asked again. `standing_verbs` scopes
+          which generic verbs the window covers. An agent's edit of this knob is a
+          `config.set`, which needs a person's approval.
       approvals.standing_verbs = ['complete.force', 'claim.force', 'gate.skip.failed_review', 'approve.partial']   [default]
           The generic T2 verbs the standing window pre-authorises (default the whole
           generic T2 class: complete.force, claim.force, gate.skip.failed_review,
           approve.partial). Scopes which verbs a standing rule may cover: a standing
           rule whose verb is not listed never fires. Every standing rule is window-
-          gated -- `skip_after_unavailable`, `accept_baseline_red`,
-          `complete_unavailable` and `claim_unavailable` all fire only while the
-          window is outstanding, so auto-approval of the whole class stops the instant
-          it lapses. `pins.regenerate` is also accepted here, off by default: it
-          scopes the standing rule `pins_regenerate` (it has a standing window of its
-          own: its uses never open or extend the window of the generic rules). A site
-          without a standing rule has none, so listing one of its verbs here does
-          nothing. An agent's edit of this knob is a `config.set`, which needs a
-          person's approval.
+          gated -- `skip_exhausted_rounds_triaged`, `skip_after_unavailable`,
+          `accept_baseline_red`, `complete_unavailable` and `claim_unavailable` all
+          fire only while the window is outstanding, so auto-approval of the whole
+          class stops the instant it lapses. `pins.regenerate` is also accepted here,
+          off by default: it scopes the standing rule `pins_regenerate` (it has a
+          standing window of its own: its uses never open or extend the window of the
+          generic rules). A site without a standing rule has none, so listing one of
+          its verbs here does nothing. An agent's edit of this knob is a `config.set`,
+          which needs a person's approval.
       approvals.accept_chat_for_t3 = False   [default]
           Let a person approve a tier-3 act (such as trusting a command reviewer) by
           TYPING `approve ID DIGEST` in the agent's chat (default false;
@@ -1466,6 +1506,40 @@
       continuation.quota_pause_at = 0.95   [default]
           The fraction of a quota window at which continuation stops (the quota
           decision's pause line).
+      controllers.record = True   [default]
+          Whether a ddflow call that wrote, and the session-start hook, register the
+          control session that made it and record its sign of life (`controller.*`
+          events: a stable id per harness session, declared coordinator or MCP
+          connection, the lanes it called from, host and process). A read-only command
+          writes nothing. Off records nothing; `ddflow lanes controllers` then shows
+          only what is already on record.
+      controllers.heartbeat_s = 900   [default]
+          A registered controller records at most one sign of life in this many
+          seconds; a new lane, a reboot or a new process is recorded at once. The
+          throttle is kept in the git-ignored `.ddflow/local/controllers.json`, so a
+          call inside the window does not read the event log. 0 records one after
+          every call that wrote.
+      controllers.lanes_kept = 16   [default]
+          How many lane names (the newest) one controller's record keeps.
+      controllers.reason_chars = 300   [default]
+          Most characters kept of the reason given to `ddflow lanes retire` or `ddflow
+          lanes handoff`. Secrets are redacted before it is stored.
+      controllers.role = 'control'   [default]
+          What the session that makes these calls is: 'control' (default: it manages
+          lanes), 'user' (a person's own agent session, which answers its own
+          approvals) or 'worker' (a managed lane's session). Recorded when the
+          controller registers. Set it per run with DDFLOW_CONTROLLERS_ROLE. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'worker', the strictest (a session that manages and
+          approves nothing); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
+      controllers.user_asks_s = 3600   [default]
+          How long after its last sign of life a user-run session (role 'user') keeps
+          its approvals and questions to itself: another session's `wait --asks` does
+          not report them and its `approvals ask` refuses them. 0 relays them like any
+          other. A person's `approvals pending`, `approve` and `answer` always see
+          them.
       daemon.enabled = False   [default]
           Persist the future explicit daemon-enable intent. Off by default. DM-record
           writes only record/config events; neither registering a daemon kind nor
@@ -1535,6 +1609,21 @@
           other rules by its own check; `rule edit` does not run the add-only check
           because its id already names the record. Rules are never offered as
           candidates.
+      delta.since = '24h'   [default]
+          The window `ddflow delta` reads when no --since is given: a duration back
+          from now (90m, 24h, 7d) or a date or time (2026-12-14, 2026-12-14T09:00Z).
+      delta.sections = ''   [default]
+          Which sections `ddflow delta` reports and in what order, comma separated:
+          approvals, digest, main, lanes, recovery, jobs, progress, bugs, changes,
+          cost. Empty means all of them in that order. An unknown name is reported as
+          an unavailable section, never dropped.
+      delta.rows = 5   [default]
+          How many detail lines each section of the text prints before '+N more' (see
+          data_rows for the data). 0 prints the headline of each section only.
+      delta.data_rows = 10   [default]
+          How many rows of each list the data of `ddflow delta` carries (--json and
+          MCP), the rest counted in `<key>_more`; lists are ordered by importance. 0
+          lifts the cut, as --full does (unless [output].allow_full is false).
       digest.escalate_after = '1h, 24h'   [default]
           Two ages, comma separated. An operator-queue entry is a 'nudge' when it
           appears, 'needs' once it has waited the first age and 'urgent' once it has
@@ -2483,6 +2572,56 @@
           selects that test); `config --set`, `ddflow_configure` and the environment
           refuse it, and so does loading ddflow's own source tree, where the file and
           the code are one commit.
+      gates.inert_change_tier = 'python'   [default]
+          Which changes alter no behaviour and so skip the cross-family review, the
+          whole-suite ci and every test no changed file reaches (DX-docs-comment-only-
+          skip-by-default). 'python' (default): documents-only tasks run the documents
+          pipeline, and a change to Python files only that parses the same (format or
+          comments) skips the cross-family review and ci and runs a selected test run.
+          'on' and 'docs' are opt-in until their known gaps are closed (DX-docs-inert-
+          tier-default-on). 'on': documents, ddflow's own log layer, and source edits
+          that are comment-only, format-only or docstring-only, judged per language
+          (Python by its parse tree, other languages by `inert_languages` and the
+          built-in C-like, Go, Rust, JavaScript/TypeScript and JVM/.NET descriptors; a
+          language with none is code). A test that READS a changed file still runs.
+          'docs': documents only; every source edit, a comment included, is code and
+          runs the project's own pipeline. 'off': no inert tier at all (what
+          `doc_globs` selects as a documents task still applies). Anything but these
+          values reads as 'off'. Change it for the project (`ddflow config
+          gates.inert_change_tier docs`), for this machine (add --local), per run
+          (DDFLOW_GATES_INERT_CHANGE_TIER), or over MCP with `ddflow_configure`. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'off', the strictest (no source edit is inert; only a
+          doc_globs documents task skips tests); `config --set`, `ddflow_configure`
+          and the environment refuse it, and so does loading ddflow's own source tree,
+          where the file and the code are one commit.
+      gates.inert_languages = []   [default]
+          Your own languages for the inert tier (`inert_change_tier` = on), added to
+          the built-in descriptors and taking precedence over them. One entry per
+          language, `NAME;SUFFIXES;LINE;BLOCK;DOC`: SUFFIXES, LINE (whole-line comment
+          openers) and DOC (doc-comment openers) are comma lists, BLOCK is comma-
+          listed `OPEN|CLOSE` pairs, e.g. `ruby;.rb,.rake;#;=begin|=end` or
+          `sql;.sql;--;/*|*/`. Only a whole-line comment edited in place is ever
+          judged inert, and a file that may hold a multi-line string never is. A name
+          with no suffixes (`go;`) withdraws that built-in language, whose files then
+          count as code. A malformed entry is skipped, so its files stay code. A
+          language with no descriptor is always code.
+      gates.inert_directives = []   [default]
+          Extra regular expressions (case-insensitive, searched in a comment) for
+          comments a tool of yours reads, added to the built-in list of lint and type
+          suppressions, formatter switches, build constraints, compiler and bundler
+          directives and runner pragmas. A comment edit that matches one is never
+          inert: it can change what a tool does, so the project's pipeline runs. An
+          invalid pattern is skipped.
+      gates.inert_test_paths = []   [default]
+          Path globs that change what the inert tier takes for a test
+          (`inert_change_tier`): a matching file is a test, or a check script, that
+          runs when it reads a changed file (e.g. `checks/**` or
+          `scripts/check_*.py`); `!GLOB` says a matching file is no test. The last
+          matching entry wins; a file no entry matches follows the built-in names
+          (`test_*`, `*_test.*`, `*.spec.*`, a `tests/` directory). A reader the
+          `unit_tests` command cannot be narrowed to adds `ci`. A value that is no
+          list of strings turns the tier off.
       gates.baseline_red_auto = 'on'   [default]
           Whether a ci or unit_tests gate whose every failing test ddflow MEASURED as
           failing on the base branch too (evidence `baseline.red`), and none of which
@@ -2932,11 +3071,15 @@
           project by editing this list; [] turns the guard off. Every refusal is
           recorded as a session note (source forbidden-command) that `ddflow report`
           lists.
-      hooks.allowed_commands = ['ddflow review --force --reason']   [default]
+      hooks.allowed_commands = ['ddflow review --force --reason', 'ddflow cleanup --force']   [default]
           Commands exempt from forbidden_commands, in the same word-sequence form: the
-          one `--force` ddflow itself documents, `ddflow review --force --reason
-          "..."` for an extra review round. A command matching an entry here is
-          allowed even when it also matches a forbidden one.
+          `--force` verbs ddflow itself declares and gates, `ddflow review --force
+          --reason "..."` for an extra review round and `ddflow cleanup --force` (it
+          moves a worktree whole into the salvage folder instead of deleting it; an
+          open item's tree still needs the operator's approval). A command matching an
+          entry here is allowed even when it also matches a forbidden one. An entry
+          that starts `ddflow <verb>` matches only when <verb> is the subcommand that
+          runs, never a word elsewhere on the line.
       hooks.shell_tools = []   [default]
           Extra tool names, beside the built-in shell tools and the `[hooks]
           shell_tools` each harness descriptor declares, whose `command` the lane
@@ -3254,6 +3397,71 @@
           1500. An organisation can override and lock the threshold for every clone; 0
           is refused as invalid -- `freeze = 'off'` is how the check is turned off,
           not a silent threshold.
+      intake.request_pack = 'on'   [default]
+          Whether `ddflow plan request "<text>"` answers: 'on' (default) returns the
+          pack, one read that says what exists, what is planned, what governs and
+          where new work would sit for a request that has no item yet; 'off' refuses
+          the command, naming this knob. The pack is a read: it files nothing, leases
+          nothing and is no gate. An unrecognised value in a config file is warned
+          about, reported by `doctor` and falls back to 'off', the strictest (the pack
+          is not served); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
+      intake.depth = 'auto'   [default]
+          How much of the pack `plan request` builds when the caller names no
+          `--depth`: 'quick' keeps the overlap (done, open), the guidance, the
+          placement and the agent's part; 'standard' builds every section of
+          `sections`; 'auto' (default) is standard. A deep pass (external research,
+          architecture, a research note) is the agent's part and is never built by the
+          pack: `deep_at_tasks` says when it is due. An unrecognised value in a config
+          file is warned about, reported by `doctor` and falls back to 'quick', the
+          strictest (the smallest pack); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
+      intake.sections = ['done', 'open', 'guidance', 'direction', 'bugs', 'code', 'gaps', 'placement', 'milestone', 'ids', 'agent_part']   [default]
+          The sections `plan request` returns, in its own fixed order: done, open,
+          guidance, direction, bugs, code, gaps, placement, milestone, ids,
+          agent_part. A project drops the ones it has no use for; `--section` narrows
+          one call.
+      intake.max_chars = 6000   [default]
+          The character budget of the whole pack text. Sections are index-first (id,
+          state, one line, why it matched); when the pack is over the budget the
+          lowest-ranked rows of the longest sections are dropped first and each
+          section says how many it left out. `--max-chars` sets it for one call.
+      intake.section_rows = 5   [default]
+          The most rows one section of the pack shows; the rest are counted in its
+          `left out` line. `--rows` sets it for one call.
+      intake.line_chars = 72   [default]
+          The most characters of a record's title a pack row quotes; `ddflow show
+          <id>` has the whole record.
+      intake.why_words = 2   [default]
+          How many reasons a pack row names: the rarest words a match shares with the
+          request, and the items a proposed phase was reached through.
+      intake.prefix_chars = 3   [default]
+          The length of the free id prefix the pack's ids section proposes from the
+          request's words.
+      intake.relevance_floor = 0.2   [default]
+          The text score at or above which a record overlaps a request in `plan
+          request`. Its own floor, deliberately not `[dedupe].show_floor`: a request
+          is a paraphrase of its neighbours, not a duplicate of them, so the duplicate
+          floor answers 'nothing' (B76826fc2be, B6cc80024eb). `--floor` sets it for
+          one call.
+      intake.neighbours = 24   [default]
+          How many of the best-scoring open items stand for the request where it has
+          no item of its own: their globs feed the guidance and code sections, their
+          tags and phases the placement, and they are the scope of the gaps lint.
+      intake.lint_items = 2000   [default]
+          The most items (the neighbours and everything they wait on) the gaps section
+          hands to the plan lint. Above it the lint is reported unavailable with the
+          count, never as 'no findings': the ordering check walks every dependency
+          chain of what it is given.
+      intake.recent_days = 30   [default]
+          How long a fixed bug stays in the pack's bugs section after its fix, in
+          days; 0 shows open bugs only.
+      intake.deep_at_tasks = 8   [default]
+          The plan size above which the pack tells the agent a deep pass is due (it is
+          also due when the operator says deep, or the plan proposes a new phase); the
+          agent states the expected cost before starting one.
       lane_io.enabled = True   [default]
           Whether a lane that ddflow launches itself (the headless driver) keeps an
           append-only, redacted log of the prompt it was given, each line of its
@@ -3475,6 +3683,31 @@
           process, besides its own private home and the key names its launch spec
           lists. Everything else is dropped, so the operator's credentials and
           settings do not reach the lane.
+      lanes.gate_preflight = 'refuse'   [default]
+          What a launch does when a gate of the lane's item would be unavailable FOR
+          THAT LANE. Before a lane starts, every gate of its item's pipeline is
+          resolved in the lane's own environment (its private home, the variables
+          `pass_env` lets through): the program a command gate runs, each configured
+          reviewer (key readable, model independent of the lane's author, endpoint
+          serving it) and each command-line companion that lists the gate (on the
+          lane's PATH, its `lane_probe` passing). 'refuse' (the default) starts no
+          lane while a gate has declared routes and none works, and names each gate,
+          route and reason; 'warn' starts it and puts the same lines in the launch
+          note; 'off' checks nothing. A gate ddflow could not judge (a probe that
+          timed out, a keyed endpoint) is named as 'could not tell' and never refuses.
+          A gate added to the configuration is checked like a shipped one. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'refuse', the strictest (no lane starts with a gate it
+          cannot run, so no work ends unreviewed); `config --set`, `ddflow_configure`
+          and the environment refuse it, and so does loading ddflow's own source tree,
+          where the file and the code are one commit.
+      lanes.share_home_vars = []   [default]
+          Variables that move an agent's config, data or session store (the XDG base
+          directories, and each harness's own home variables such as the ones its
+          descriptor names) that a lane MAY inherit when `pass_env` lists them. Empty
+          (the default): none, so a lane never reads or writes the files of your own
+          agent sessions; the launch says which ones it held back. Operator-only: a
+          committed project file cannot set it.
       lanes.http_url = ''   [default]
           Address of the agent server the `http-session` lane backend steers (a
           `serve` command that exposes sessions over HTTP), e.g.
@@ -3635,6 +3868,16 @@
           A parked lane still open after this many seconds is reported to the operator
           (`ddflow lanes parked` flags it OVERDUE) instead of silently waiting. 0
           never reports.
+      lease.claim_needs_author = True   [default]
+          Whether a claim is refused when the claiming agent's author model is unknown
+          (operator decision on REV-unknown-author-fail-closed): with no declared
+          model and no `[agent].family`, review cannot tell the author's own model
+          from an independent reviewer. The refusal says how to declare one: `ddflow
+          session start --model <id>` (a bare family name such as `claude` is enough),
+          or `[agent].family` / DDFLOW_AGENT_FAMILY. Never refused: a lane the
+          launcher reserved or launched (it declares the lane's model itself), a
+          session whose `[controllers].role` is `user` or `worker`, a re-claim of a
+          lease already held, and `--force`. Off asks nothing of anyone.
       lease.ttl_s = 1800   [default]
           Seconds a lease stays valid without a heartbeat. After this it is EXPIRED
           and reclaimable. Longer = fewer false expiries when an agent is deep in a
@@ -5601,6 +5844,32 @@
           it for any positive branch-behind count that has no code-bearing behind work
           or merge-ready commits. This changes drift policy only; it does not allow
           dirty/unmeasurable/adopted/live trees, unowned hosts or a cap bypass.
+      recover.owners = 'own'   [default]
+          Whose lanes recovery may act on: 'own' (default) only those this coding
+          agent owns on this clone; 'any' any agent's. The automatic pass also needs
+          the owner provably dead on this host and pid namespace; other lapsed leases
+          are only proposed. The explicit `recover --apply` (CLI and MCP) follows it
+          too: a lane with no coding agent on record, another agent's or a user-run
+          session's is skipped and named. `recover --apply --owners any` widens one
+          call. An unrecognised value in a config file is warned about, reported by
+          `doctor` and falls back to 'own', the strictest (only this coding agent's
+          own dead lanes are freed); `config --set`, `ddflow_configure` and the
+          environment refuse it, and so does loading ddflow's own source tree, where
+          the file and the code are one commit.
+      recover.trigger_max_actions = 25   [default]
+          The automatic recovery pass that a session start and `brief` start in the
+          background: how many actions one pass applies at most (default 25). It
+          applies job_end, record_unavailable and requeue, and expires the lapsed
+          lease of a clean tree whose lane `owners` allows; it changes no tree or
+          branch. The rest wait for a later pass. 0 turns the automatic pass off.
+          `enabled`, `auto` and the recovery.stop file apply to it too.
+      recover.trigger_interval_s = 300   [default]
+          Minimum seconds between two automatic recovery passes on this machine
+          (default 300). A pass is started only when something is owed. 0 allows one
+          at every session start or brief that finds something.
+      recover.trigger_budget_s = 120   [default]
+          Seconds one automatic recovery pass may spend applying (default 120): no new
+          action starts past it, the rest wait for a later pass. 0 applies nothing.
       recovery.session_start = 'propose'   [default]
           What a new control session does about lanes it could resume (their owner
           session is dead, the machine restarted, a lease is about to lapse, or
@@ -7003,6 +7272,43 @@
       spawn.brief_chars = 4000   [default]
           Characters of the task brief a plan quotes in its text form (the JSON form
           carries it whole). 0 quotes none.
+      status_report.enabled = True   [default]
+          Whether ddflow builds a periodic status report while lanes or jobs are
+          running (default true). false stops every delivery; `ddflow status-report`
+          still answers when asked.
+      status_report.interval_s = 3600   [default]
+          Seconds between two periodic status reports while work runs (default 3600,
+          at least 60). Reports missed while nothing called ddflow merge into ONE
+          covering the time since the last.
+      status_report.while_idle = False   [default]
+          Whether the report also comes every interval with no live lease and no
+          running job (default false).
+      status_report.urgent = True   [default]
+          Whether a new item waiting for a person (an approval, a question, an
+          operator queue entry) sends a report without waiting for the interval
+          (default true). Waiting items are always listed first.
+      status_report.sections = []   [default]
+          The sections of the report, in order: any of approvals, digest, main, lanes,
+          recovery, jobs, progress, bugs, changes, cost (as in `ddflow delta`) and
+          checklist. Empty (default) means all of them. Leave one out to remove it. A
+          section that waits on a person is moved to the front. An unknown name is
+          reported as an unavailable section.
+      status_report.checklist = []   [default]
+          Your own lines to check, printed with every report as "[ ] text" (default
+          none). Shown at the end unless `sections` places "checklist".
+      status_report.recover = True   [default]
+          Whether a due report also starts the safe recovery pass for crashed or
+          interrupted work (default true), under the same [recover] rules as at
+          session start.
+      status_report.in_brief = True   [default]
+          Whether `ddflow brief` shows the latest undelivered report once per agent
+          (default true). The fallback delivery when no [wake].sink is set.
+      status_report.brief_chars = 2000   [default]
+          The report is cut to this many characters in the brief (default 2000); 0
+          does not cut.
+      status_report.retry_s = 600   [default]
+          Least seconds between two attempts of an automatic call to start a report
+          pass that has not reported yet, failed starts included (default 600).
       store.stale_index_days = 7.0   [default]
           How long an index built by OTHER code (a different fingerprint, or the pre-
           fingerprint `index.db`) is kept after its last write before a rebuild
@@ -7804,6 +8110,30 @@
           delivered once by the schedule tick). Empty (the default) wakes nobody: set
           it with `ddflow config wake.subscriptions '{coordinator: [approval,
           main_red, gate_end], agent: [gate_end, lease_released]}'`.
+      wake.new_ask = True   [default]
+          Tell the control session that a lane filed a new approval or question: an
+          inbox message of reason 'approval' to the agent that started the lane and to
+          every `subscriptions` entry listing `approval`, each also woken through
+          `sink` when one is set (never the stdout sinks 'watch' and 'monitor', which
+          a filing does not write).
+      wake.approval = True   [default]
+          Tell the agent that filed an approval or question what became of it, with an
+          inbox message of reason 'approval' it reads at its next wait, watch,
+          heartbeat or brief. The message names the request and the next command,
+          never an answer's text. A standing rule's answer to the agent's own call, a
+          request it withdrew itself and an approval it already spent send nothing.
+      wake.approval_reasons = ['approved', 'denied', 'answered', 'withdrawn', 'revoked', 'expired', 'superseded']   [default]
+          Which outcomes send that message: approved, denied, answered (a question),
+          withdrawn, revoked, expired, superseded.
+      wake.approval_window_s = 86400   [default]
+          Only an ask settled within this many seconds is still told to its asker, so
+          an old log is not replayed as news.
+      wake.resume_ended = True   [default]
+          Resume a supervised lane (`ddflow spawn resume`) that ended with its item
+          unfinished and has not seen the outcome of its ask: when the answer lands,
+          when the lane ends after it, and while `ddflow wait --asks` runs. Every
+          refusal of a resume (spawn.enabled, max_resumes, template approval, caps)
+          still applies and is reported.
       watch.allowed_hosts = []   [default]
           Host names an `http` watch may fetch from (exact names, e.g. `pypi.org`,
           `api.github.com`). Empty (the default): no http watch reads anything and
@@ -7914,6 +8244,21 @@
           (`dispose_tree` removes a tree without holding the event log's append lock,
           under a per-tree reservation) before it stops with a message to retry.
           Bounded on purpose; a removal of a large tree can take minutes.
+      worktree.salvage_dir = '.ddflow/local/salvage'   [default]
+          Where `ddflow cleanup --force` moves a worktree that holds work, relative to
+          the repo root (an absolute path is taken as it is). The tree is moved there
+          whole with ONE rename, together with git's own directory for it, so nothing
+          is deleted and nothing has to be listed first; a rename needs the worktrees,
+          the repository and this directory on one filesystem, and a tree that cannot
+          be renamed there stays where it is and the refusal names this knob. The
+          directory ignores itself in git.
+      worktree.salvage_keep_days = 30   [default]
+          How many days a worktree moved into `salvage_dir` is kept. Every `ddflow
+          cleanup` lists the salvage folders with their age, and `ddflow cleanup
+          --apply` removes one older than this, with its
+          `refs/ddflow/salvage/<folder>` ref; the branch of the tree is never touched
+          by this rule. 0 keeps every folder until a person removes it. A folder whose
+          manifest cannot be read has no age and is never removed by the rule.
       worktree.sweep_interval_s = 900   [default]
           The most often the `brief` sweeps finished items' leftover worktrees
           (`dispose_finished`): the sweep drops a git branch per tree and took 17 s on

@@ -264,11 +264,11 @@ def _start(
         return O.refused("spawn", f"the claim was refused: {reason}", refused=[], text=reason)
     holder = got.data.get("holder") or lane
     worktree = got.data.get("worktree") or ""
-    entry.holder = holder
-    entry.worktree = worktree
-    entry.started_at = CLOCK.wall()  # claim can be slow; allow the full supervisor startup grace
     try:
-        REG.write(entry)
+        # claim can be slow: allow the full supervisor startup grace from here
+        admitted = REG.update_if_current(
+            repo, lane, entry, holder=holder, worktree=worktree, started_at=CLOCK.wall()
+        )
     except OSError as exc:
         why = f"the claimed lane could not be registered: {exc}"
         released = release(repo, item, note=f"spawn {lane} was not registered", agent=holder)
@@ -280,6 +280,9 @@ def _start(
                 f"Inspect the preserved reservation and run ddflow recover --item {item} --plan."
             )
         return O.failed("spawn", why)
+    if admitted is None:
+        return _overtaken(repo, item, lane, holder)
+    entry = admitted
     brief_file = launch_brief(repo, item, lane, caller)
     job = _detach(repo, entry, caller, launcher)
     if job.exit != O.OK:
@@ -301,6 +304,40 @@ def _start(
             "poll": f"ddflow spawn status {lane}",
         },
     )  # fmt: skip
+
+
+def _overtaken(repo: Path, item: str, lane: str, holder: str) -> O.Outcome:
+    """The lane's entry is no longer the one this call admitted (a `spawn stop` settled it while
+    the claim ran): start nothing, and free the claim unless another run of the lane is live."""
+    why = f"lane {lane} changed while its claim ran; nothing was started"
+    try:
+        with REG.locked(repo, lane):  # no resume is admitted between the look and the release
+            now = REG.read(repo, lane)
+            if now is None or now.state not in REG.LIVE_STATES:
+                if kept := SET.free(repo, item, holder, lane, holder):
+                    why += f"; {kept}"
+    except REG.LockTimeout:
+        why += f"; its claim was not released: ddflow recover --item {item} --plan"
+    return _refused([R.Refusal("changed", why, f"ddflow spawn status {lane}")])
+
+
+def _roll_back(repo: Path, before: REG.Entry, admitted: REG.Entry, claimed_by: str = "") -> bool:
+    """Put the ended entry back after a resume that started nothing, give back the claim it took
+    (``claimed_by``) and drop a stop queued for it, only while the entry is still this call's. False
+    when it changed meanwhile or its lock stayed busy: nothing is written, and `spawn stop` settles
+    a lane left `starting` with no process."""
+    try:
+        with REG.locked(repo, before.lane):  # no other run is admitted while this is undone
+            now = REG.read(repo, before.lane)
+            if now is None or now.to_dict() != admitted.to_dict():
+                return False  # someone else's entry now: its claim and queued stop are theirs
+            REG.write(before)  # first: a write that fails keeps the claim and the queued stop
+            REG.clear_stop(repo, before.lane)
+            if claimed_by:  # as a failed start does
+                SET.free(repo, before.item, claimed_by, before.lane, claimed_by)
+    except REG.LockTimeout:
+        return False
+    return True
 
 
 def supervisor_argv(repo: Path, lane: str) -> list[str]:
@@ -385,6 +422,7 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
     changes = {
         "state": REG.STARTING, "session": session, "task": RSM.prompt(e.item, task),
         "resumes": e.resumes + 1, "digest": t.digest(), "supervisor_pid": 0, "supervisor_start": "",
+        "events_offset": REG.events_size(repo, lane),
         "lane_pid": 0, "started_at": CLOCK.wall(), "ended_at": 0.0, "detail": f"resuming session {session}",
     }  # fmt: skip
     if REG.serialized_size(replace(e, **changes)) > REG.MAX_ENTRY_BYTES - REG.ENTRY_HEADROOM:
@@ -411,15 +449,28 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
                 )
             ]
         )
-    got = claim(repo, e.item, agent=e.holder or lane, note=f"spawn resume {lane} by {log.agent_id}")
+    holder = e.holder or lane
+    got = admitted = None
+    try:
+        got = claim(repo, e.item, agent=holder, note=f"spawn resume {lane} by {log.agent_id}")
+        if got.exit == O.OK:  # the start grace counts from here: a claim can be slow
+            admitted = REG.update_if_current(repo, lane, entry, started_at=CLOCK.wall())
+    except BaseException:  # nothing started: the lane stays resumable, the error stays the caller's
+        _roll_back(repo, e, entry, holder if got is not None and got.exit == O.OK else "")
+        raise
     if got.exit != O.OK:
         reason = got.reason or "the claim was refused"
-        if REG.update_if_current(repo, lane, entry, **e.to_dict()) is None:
-            reason += "; the registry rollback also changed: inspect spawn status before retrying"
+        if not _roll_back(repo, e, entry):
+            reason += (
+                "; the registry entry was not rolled back (it changed, or its lock stayed busy): "
+                f"ddflow spawn status {lane} names the next call"
+            )
         return O.refused(
             "spawn.resume", f"the claim was refused: {reason}", refused=[], text=reason
         )
-    job = _detach(repo, entry, log.agent_id)
+    if admitted is None:
+        return _overtaken(repo, e.item, lane, holder)
+    job = _detach(repo, admitted, log.agent_id)
     if job.exit != O.OK:
         return job
     pid = int(job.data["pid"])
@@ -551,7 +602,7 @@ def stop(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     v = ST.judge(
         lane, e, supervisor_alive=e is not None and REG.supervisor_alive(e), known=known,
         starting=e is not None and REG.live(e, CLOCK.wall()),
-        agent_alive=SET.agent_alive(e),
+        agent_alive=SET.agent_alive(e), launcher_alive=SET.launcher_alive(repo, e, agent),
     )  # fmt: skip
     if not v.ok:
         why = f"{v.code}: {v.reason} -- next: {v.next}"

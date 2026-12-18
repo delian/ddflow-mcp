@@ -1,0 +1,6 @@
+[[change]]
+kind = "knob_added"
+key = "agent.ask_wait_s"
+new = "90"
+why = "fix-B-park-advice-wait-over-shell-timeout: the --timeout of the `ddflow wait --approval` a lane is told to run; it was a fixed 300 s, longer than a harness's shell limit (Kilo kills a command at 120 s), so the wait was killed."
+impact = "additive"

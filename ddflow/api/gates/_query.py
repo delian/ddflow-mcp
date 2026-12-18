@@ -64,13 +64,14 @@ def _coverage_notes(it, s) -> list[str]:
     return notes
 
 
-def sweep_dead_runs(repo: Path, agent: str, item: str = "") -> list[str]:
+def sweep_dead_runs(repo: Path, agent: str, item: str = "", gate: str = "") -> list[str]:
     """Record `unavailable` for every gate run whose process died before it recorded
     (B58842554a7): a killed shell, a tool timeout, a SIGKILL. The run's started-marker
     outlives it; a later call finds the marker with no live process and writes down what
     happened, so a started run always ends in an outcome. A gate that has an outcome since
-    the run began (a newer run, a hand record) is left as it is. Returns what it swept."""
-    dead = RUN.dead_runs(repo, item)
+    the run began (a newer run, a hand record) is left as it is. ``gate`` narrows the sweep to
+    that gate of ``item``. Returns what it swept."""
+    dead = [m for m in RUN.dead_runs(repo, item) if not gate or m.gate == gate]
     if not dead:
         return []
     log, cfg, st = _load(repo, agent)

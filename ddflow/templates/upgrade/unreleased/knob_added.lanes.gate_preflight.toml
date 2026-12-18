@@ -1,0 +1,10 @@
+# One unreleased change; cutting a version folds it into that release.
+# Operator decision Q1fd45bee2a (2026-12-16): the default is refuse.
+
+[[change]]
+kind = "knob_added"
+key = "lanes.gate_preflight"
+new = '"refuse"'
+why = "Before a lane starts, every gate of its item's pipeline is resolved in the lane's own environment (private home, [lanes].pass_env): the program a command gate runs, each [[reviewer]] that lists the gate and each command-line companion that lists it. refuse starts no lane while a gate has declared routes and none works; warn starts it and names the gates in the launch note; off checks nothing (B38f43cf0dd)."
+effect = "A project that launches lanes and has a gate whose only routes do not work from a lane now has those launches REFUSED, each refusal naming the gate, the route and the reason: a companion tool that lists the gate and is not installed (roborev for standards), a reviewer whose key variable is not in [lanes].pass_env or whose key file is under your home, a reviewer of the lane author's own family on a different_family gate, a command gate whose program is not on the lane's PATH. Fix the route, take the gate out of the pipeline, or run `ddflow config --set lanes.gate_preflight warn` to start lanes as before. Hand-started sessions and subagents are not launched lanes and are not checked. A lane is also pointed at your own store of a tool that declares one (roborev: ROBOREV_DATA_DIR, your ~/.roborev), so its reviews run through your daemon and config."
+impact = "breaking"

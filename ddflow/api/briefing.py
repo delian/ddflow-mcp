@@ -102,6 +102,7 @@ def agent_brief(
             base=cfg.worktree.base_ref or W.default_branch(W.repo_root(repo)),
             lease_s=cfg.lease.ttl_s,
             heartbeat_s=cfg.lease.heartbeat_s,
+            ask_wait_s=cfg.agent.ask_wait_s,
             note=note.strip(),
             extra="\n\n".join(
                 x

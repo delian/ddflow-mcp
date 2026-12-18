@@ -141,6 +141,18 @@ SOURCES: tuple[Source, ...] = (
         ("merge.force",),
     ),
     _s(
+        "force_cleanup",
+        "a forced removal of an open item's worktree awaits approval",
+        OPERATOR,
+        "nudge",
+        "cleanup.force approval ask records without an answer",
+        "approve or deny the removal (the ask lists what the tree would lose)",
+        "ddflow cleanup --item <id> --force --approval request|ID",
+        APPROVAL_ASK,
+        "the worktree and the disk it holds; the item itself is not blocked",
+        ("cleanup.force",),
+    ),
+    _s(
         "phase_complete",
         "a phase-complete request awaits approval",
         OPERATOR,

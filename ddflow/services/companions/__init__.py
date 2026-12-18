@@ -61,6 +61,7 @@ _SUBMODULE_OF = {
     "actionable": "model",
     "is_installed": "model",
     "load": "model",
+    "load_operator": "model",
     # probe
     "Verification": "probe",
     "VERIFY_TIMEOUT_S": "probe",

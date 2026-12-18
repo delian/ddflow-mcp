@@ -33,6 +33,7 @@ def test_every_consumer_seam_is_registered_by_convention():
         "reserved",
         "submodules",
         "lane_owner",
+        "author",
         *CONSUMER_ORDERS,
     }
 

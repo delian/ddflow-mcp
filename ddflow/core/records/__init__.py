@@ -52,6 +52,8 @@ _SUBMODULE_OF = {
     "Bug": "content",
     "Decision": "content",
     "FoldProblem": "content",
+    "IMPORTED_MODEL": "content",
+    "names_no_author": "content",
     "Job": "content",
     "Lesson": "content",
     "LINK_RELATIONS": "content",

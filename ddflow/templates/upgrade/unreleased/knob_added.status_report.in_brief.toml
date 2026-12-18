@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "status_report.in_brief"
+new = 'true'
+why = "The brief shows an undelivered report once per agent."
+impact = "additive"

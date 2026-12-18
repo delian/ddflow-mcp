@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ...api import controllers
 from ...infra import proc as PROC
 from .. import mcp_protocol as protocol
 from ..mcp_protocol import err as _err
@@ -65,7 +66,8 @@ def _offload(srv: Server, msg: dict[str, Any], send: Callable[[dict[str, Any]], 
     """Run one call in a worker process; a thread relays its frames. Returns the thread.
 
     The worker is given the connection's identity and location -- the only per-connection
-    state a tool reads (`client_info` is a label, the footer counters a courtesy). A
+    state a tool reads (`client_info` is a label, the footer counters a courtesy) -- and
+    what names the connection's controller, which a new process could not derive. A
     `notifications/cancelled` is deliberately NOT passed on: a review or gate a client
     stopped waiting for still finishes and records, which is the point (B9abc247444).
     """
@@ -87,6 +89,8 @@ def _offload(srv: Server, msg: dict[str, Any], send: Callable[[dict[str, Any]], 
         "repo": str(srv.repo),
         "called_from": str(srv.called_from),
         "agent": srv.agent,
+        "connection": controllers.connection_id(srv.connection),
+        "controller_client": srv.controller_client or srv.client_info,
         "msg": msg,
         "protocol": srv.protocol,
         # A `requestState` the worker issues must verify on the retry, which another
@@ -190,6 +194,8 @@ def _worker_main() -> None:
         protocol.state_key(bytes.fromhex(job["state_key"]))
     srv = Server(Path(job["repo"]), job.get("agent", ""), called_from=Path(job["called_from"]))
     srv.protocol = job.get("protocol", srv.protocol)  # what the client negotiated, not the default
+    srv.connection = job.get("connection", "")
+    srv.controller_client = job.get("controller_client") or {}
     srv.notify = write
     try:
         reply = srv.handle(msg)

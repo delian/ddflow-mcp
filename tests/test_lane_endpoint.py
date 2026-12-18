@@ -248,3 +248,24 @@ def test_harness_recorded_as_not_accepting_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(E, "layout", lambda h: bad)
     r = E.prepare(_verified(tmp_path), "lan-vllm", "kilo", tmp_path / "x")
     assert isinstance(r, Result) and "NOT accepting" in r.detail
+
+
+def test_a_rows_settings_are_rendered_and_a_row_without_them_adds_nothing(tmp_path, monkeypatch):
+    # OC-lane-launch-parity: the extra top-level keys are the row's data, not template text
+    ep = E.resolve(_verified(tmp_path), "lan-vllm")
+    real = E.layout("kilo")
+    assert json.loads(E.render(ep, "kilo"))["share"] == real["settings"]["share"]
+    bare = {k: v for k, v in real.items() if k != "settings"}
+    monkeypatch.setattr(E, "layout", lambda h: bare)
+    assert set(json.loads(E.render(ep, "kilo"))) == {"$schema", "provider", "model"}
+    more = {**bare, "settings": {"share": "manual", "snapshot": False}}
+    monkeypatch.setattr(E, "layout", lambda h: more)
+    doc = json.loads(E.render(ep, "kilo"))
+    assert (doc["share"], doc["snapshot"]) == ("manual", False)
+
+
+@pytest.mark.parametrize("bad", [{"model": "x/y"}, {"provider": {}}, {"mcp": {}}, "share"])
+def test_settings_may_not_replace_what_the_block_writes_itself(bad):
+    assert E._settings_problems("h", {"settings": bad})
+    assert E._settings_problems("h", {"settings": {"share": "disabled"}}) == []
+    assert E._settings_problems("h", {}) == []

@@ -62,11 +62,34 @@ def layout(harness: str) -> dict[str, Any] | None:
     return doc.get("harness", {}).get(harness)
 
 
+#: Keys of the private config the provider block itself owns: a `settings` row may not set them.
+_OWN_KEYS = ("$schema", "provider", "model", "mcp", "instructions")
+
+
+def settings(lay: dict[str, Any] | None) -> dict[str, Any]:
+    """The top-level keys a harness's row gives every lane's private config (`settings`), e.g.
+    ``share = "disabled"``: data, so another key or another harness is an edit of that row."""
+    got = (lay or {}).get("settings", {})
+    return dict(got) if isinstance(got, dict) else {}
+
+
+def _settings_problems(hid: str, row: dict[str, Any]) -> list[str]:
+    got = row.get("settings", {})
+    if not isinstance(got, dict):
+        return [f"harness.{hid}.settings must be a table of config keys"]
+    return [
+        f"harness.{hid}.settings.{k}: the provider block writes that key itself"
+        for k in got
+        if k in _OWN_KEYS
+    ]
+
+
 def data_problems() -> list[str]:
     """Defects of the shipped harness-provider facts (shared fact checker)."""
     doc = tomllib.loads((paths.package_dir() / "models" / "routes" / _DATA).read_text("utf-8"))
     out = []
     for hid, row in doc.get("harness", {}).items():
+        out += _settings_problems(hid, row)
         for key, node in row.items():
             if facts.is_fact(node):
                 out += facts.problems(f"harness.{hid}.{key}", node, doc.get("sources", {}))
@@ -162,6 +185,7 @@ def render(ep: Endpoint, harness: str) -> str | Result:
         tool_call=ep.tool_call,
         window=ep.window,
         max_output=ep.max_output,
+        settings=settings(lay),
     )
     json.loads(text)  # a template defect is an error here, not in the harness
     return text

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "status_report.recover"
+new = 'true'
+why = "A due report starts the safe recovery pass."
+impact = "additive"

@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "status_report.urgent"
+new = 'true'
+why = "A new item waiting for a person sends the report at once."
+impact = "additive"

@@ -51,3 +51,24 @@ class RecoverConfig:
         doc="Minimum positive behind-count for safe stale-backlog abandonment. 0 allows it for any positive branch-behind count that has no code-bearing behind work or merge-ready commits. This changes drift policy only; it does not allow dirty/unmeasurable/adopted/live trees, unowned hosts or a cap bypass.",
         check=int_at_least(0),
     )
+    owners: str = knob(
+        "own",
+        doc="Whose lanes recovery may act on: 'own' (default) only those this coding agent owns on this clone; 'any' any agent's. The automatic pass also needs the owner provably dead on this host and pid namespace; other lapsed leases are only proposed. The explicit `recover --apply` (CLI and MCP) follows it too: a lane with no coding agent on record, another agent's or a user-run session's is skipped and named. `recover --apply --owners any` widens one call.",
+        choices=("own", "any"),
+        strictest=("own", "only this coding agent's own dead lanes are freed"),
+    )
+    trigger_max_actions: int = knob(
+        25,
+        doc="The automatic recovery pass that a session start and `brief` start in the background: how many actions one pass applies at most (default 25). It applies job_end, record_unavailable and requeue, and expires the lapsed lease of a clean tree whose lane `owners` allows; it changes no tree or branch. The rest wait for a later pass. 0 turns the automatic pass off. `enabled`, `auto` and the recovery.stop file apply to it too.",
+        check=int_at_least(0),
+    )
+    trigger_interval_s: int = knob(
+        300,
+        doc="Minimum seconds between two automatic recovery passes on this machine (default 300). A pass is started only when something is owed. 0 allows one at every session start or brief that finds something.",
+        check=int_at_least(0),
+    )
+    trigger_budget_s: int = knob(
+        120,
+        doc="Seconds one automatic recovery pass may spend applying (default 120): no new action starts past it, the rest wait for a later pass. 0 applies nothing.",
+        check=int_at_least(0),
+    )

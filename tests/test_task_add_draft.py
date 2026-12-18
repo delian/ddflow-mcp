@@ -39,6 +39,8 @@ def test_task_add_uses_one_named_draft_without_changing_the_event_payload(repo: 
     event = EventLog(repo, "operator").read_all()[-1]
     assert event.kind == "task.added"
     assert event.subject == "T-named"
+    # beside the draft's fields, the writer records the commit it was written against
+    assert set(event.data.pop("written_at")) == {"base", "sha"}  # INT-written-at
     assert event.data == {
         "title": "named input record",
         "parent": "P",

@@ -30,9 +30,13 @@ def render_recover(out, a) -> str:
     keeps the handler's prose word for word (the uc-surface tests pin it)."""
     if out.data.get("adopted"):  # one lease taken over: the claim's own answer
         return f"adopted {out.data['adopted']}: worktree {out.data.get('worktree') or '-'}"
-    if out.data.get("_render", {}).get("plan"):
-        return _render_plan(out)
-    return _render_recover(out, a)
+    text = _render_plan(out) if out.data.get("_render", {}).get("plan") else _render_recover(out, a)
+    skipped = out.data.get("skipped") or []
+    if not skipped:
+        return text
+    lines = [f"Skipped, not your lane ({len(skipped)}):"]
+    lines += [f"  {r['item']}: {r['note']}" for r in skipped]
+    return "\n".join([text, *lines]) if text else "\n".join(lines)
 
 
 def _render_plan(out) -> str:

@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "recover.trigger_budget_s"
+new = "120"
+why = "A detached recovery pass needs a bound in time as well as in actions: on a large log each action takes seconds."
+effect = "120 (default): no new action starts after this many seconds; the rest wait for a later pass."
+impact = "additive"

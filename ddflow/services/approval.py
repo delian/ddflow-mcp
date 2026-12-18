@@ -28,10 +28,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..core.digest import content_digest
-from ..core.model import fold
 from ..infra import hostinfo as H
 from .approvals import hints
 from .identity import HARNESS_MARKERS, agent_marker  # noqa: F401  (their home is services.identity)
+from .logview import log_view, view_state
 
 
 class ApprovalRefused(ValueError):
@@ -171,7 +171,7 @@ def use(log, state, subject: str, digest: str, token: str) -> Verdict:
         return verdict
     # Checked again under the log's lock: two agents presenting one token at once must not
     # both spend it. The fold is made outside the lock and the log proved unchanged under it.
-    with log.decide_then_append(lambda: fold(log.read_all(), strict=False)) as locked:
+    with log_view(), log.decide_then_append(lambda: view_state(log)) as locked:
         verdict = check(locked, subject, digest, token=token)
         if verdict.ok and verdict.row is not None and verdict.row["token_hash"]:
             log.append(

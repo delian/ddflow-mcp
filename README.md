@@ -226,6 +226,7 @@ the same implementation, so neither drifts from the other.
 | **find which earlier test file makes a test fail only in full-suite order** | `ddflow bisect VICTIM --cmd 'pytest -q {tests}' [--candidates a,b] [--glob G] [--timeout S] [--repeat N] [--max-runs N]` -- delta-debugs the files before the victim, running your command many times (exit 0 = found, 2 = nothing to report); see [Finding a test polluter](docs/guide/workflow.md#finding-a-test-polluter) | `ddflow_bisect` (`glob`, `repeat` and `max_runs` are CLI-only) |
 | **check a companion really is an MCP server** | `ddflow companions --verify [--id X]` -- launches each registered or installed MCP companion and requires a JSON-RPC answer to `initialize` (spawns processes; opt-in; exit 1 = not a server, 2 = could not tell) | `ddflow_companions_verify` |
 | **find work a crashed agent left** | `ddflow recover` | `ddflow_recover` |
+| **get a progress report while work runs** (on by default, hourly; sections and your checklist in `[status_report]`) | `ddflow status-report [--if-due]`; see [the periodic status report](docs/guide/status-report.md) | `ddflow_job action=status_report` |
 | **check the project's integrity** | `ddflow doctor` · `ddflow doctor --accept-lost-events` (the operator's word that events a history rewrite took out of a shard are known, see [Events that vanished from a shard](docs/guide/upgrading.md#events-that-vanished-from-a-shard)) | `ddflow_doctor` (`--accept-lost-events` is CLI-only) |
 | **see what upgrading this project to the running ddflow would change** | `ddflow upgrade [--plan]` (alias `ddflow doctor --upgrade`) -- the plan, by category: data repairs, migrations (registered breaking-change migrations and the files each would rewrite), contested records (a decision, lesson or research id two agents defined differently: each is listed with its rivals and the `ddflow resolve` command; an apply prints it and resolves nothing, the MCP connect proposal and the upgrade notice mention it), config (new knobs, changed defaults; a value anyone set is marked *needs operator confirmation*), instructions (drifted driver docs and rules, *stale* after a release or *hand-edited*), hooks, MCP launch, opt-in features. Writes nothing; exit 0 up to date, 1 while the plan has items. **Do it:** `ddflow upgrade --apply [CATEGORIES] [--snapshot] [--confirm KEY ... --reason WHY]`; **undo it:** `ddflow upgrade --restore [NAME]` (see "Applying an upgrade") | `ddflow_upgrade` (`apply`, `confirm`, `reason`, `snapshot`, `restore`) |
 | **give a gateway or remote client its own identity and role** | `ddflow pair NAME --role ROLE` at the host, then `ddflow tokens redeem` at the client; `ddflow tokens list`, `rotate`, `revoke` ([guide](docs/guide/tokens.md)) | none: a person's act |
@@ -378,6 +379,14 @@ flowchart LR
     classDef req stroke-width:3px
     class g3,g7,g10 req
 ```
+
+**Changes that cannot alter behaviour skip the heavy gates.** By default a documents-only task
+runs the shorter documents pipeline, and a Python format or comment edit runs no whole-suite `ci`
+and no cross-family review, judged from the actual diff. `[gates].inert_change_tier = "on"`
+(opt-in) widens it to comments in other languages, docstrings and ddflow's own event log, and
+runs no test where no test reads what changed. A test that reads a changed file (a doc, a
+template, the README) is not skipped: the tests that read it run
+([details](docs/guide/workflow.md#changes-that-cannot-alter-behaviour-skip-ci-review-and-unneeded-tests)).
 
 **The phase pipeline.** A phase wraps its tasks and checks the whole before it lands:
 

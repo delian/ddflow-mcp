@@ -81,6 +81,7 @@ MONITOR = (
     "test_b92_zero_action_budget_preserves_a_live_exact_question",
 )
 
+# The seven tests of stop landing work left with that path (B1af15cdf54): stop only pauses.
 STOP = (
     "test_pause_commits_the_work_and_hands_the_item_back",
     "test_the_wip_commit_message_is_the_knob",
@@ -106,22 +107,15 @@ STOP = (
     "test_no_field_can_push_a_row_out_of_the_block",
     "test_a_share_smaller_than_the_row_s_own_text_still_cuts",
     "test_the_note_is_redacted_like_any_logged_text",
-    "test_stop_merges_and_completes_what_is_done_and_pauses_the_rest",
     "test_b92_standalone_pause_exposes_continuation_over_json_and_mcp",
     "test_b92_stop_returns_a_bounded_executable_continuation_for_paused_work",
     "test_b92_stop_surfaces_an_existing_approval_instead_of_resuming_past_it",
     "test_stop_says_what_it_did",
     "test_stop_never_lands_or_completes_over_an_unsettled_gate",
     "test_stop_pauses_a_done_item_with_uncommitted_work",
-    "test_a_refused_merge_leaves_the_item_paused",
-    "test_a_completion_refused_after_the_landing_is_still_a_note_not_a_running_item",
     "test_stop_from_inside_the_tree_does_not_delete_the_callers_directory",
     "test_an_item_lost_while_stopping_is_left_to_its_new_holder",
-    "test_an_item_lost_while_its_gates_are_judged_is_left_too",
     "test_an_item_released_while_stopping_is_not_landed",
-    "test_an_item_taken_before_its_completion_is_not_completed",
-    "test_only_a_landing_of_this_stop_excuses_a_missing_lease",
-    "test_a_landing_that_kept_the_lease_excuses_nothing",
     "test_a_lease_taken_during_a_slow_commit_is_not_released",
     "test_b92_pause_fallback_quotes_the_existing_item_for_inspection",
     "test_an_unreadable_tree_is_not_called_uncommitted_work",

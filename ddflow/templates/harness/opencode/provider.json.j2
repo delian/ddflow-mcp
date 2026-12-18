@@ -1,4 +1,4 @@
-{#- kilo 7.8.18 skips the model when limit has context without output, so limit is written only when both are known (a guessed output is worse than none). A lane-PRIVATE provider block for opencode and kilo (same schema). Written into the lane home, never the project. -#}
+{#- kilo 7.8.18 skips the model when limit has context without output, so limit is written only when both are known (a guessed output is worse than none). A lane-PRIVATE provider block for opencode and kilo (same schema). Written into the lane home, never the project. `settings` are the top-level keys the harness's row of harness-provider.toml gives every lane (share = disabled: a lane's HOME is private, so the person's own setting is not read there). -#}
 {
   "$schema": {{ schema | tojson }},
   "provider": {
@@ -18,5 +18,6 @@
       }
     }
   },
-  "model": {{ (provider ~ "/" ~ model) | tojson }}
+  "model": {{ (provider ~ "/" ~ model) | tojson }}{% for key, value in settings | dictsort %},
+  {{ key | tojson }}: {{ value | tojson }}{% endfor %}
 }

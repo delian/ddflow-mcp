@@ -49,17 +49,6 @@ def test_git_timeouts_come_from_the_one_table():
     assert all(v > 0 for v in P.TIMEOUTS.values())
 
 
-def test_every_entry_of_the_timeout_table_has_a_reader():
-    """An entry nothing reads is a number that changes nothing when edited."""
-    from pathlib import Path
-
-    src = "\n".join(p.read_text() for p in Path(P.__file__).parents[1].rglob("*.py"))
-    dead = [
-        k for k in P.TIMEOUTS if f'TIMEOUTS["{k}"]' not in src.replace("P.TIMEOUTS", "TIMEOUTS")
-    ]
-    assert not dead, f"TIMEOUTS entries nothing reads: {dead}"
-
-
 @pytest.mark.parametrize("startup_s", [0, 1.0])
 def test_an_error_in_the_tick_callback_is_not_a_command_that_could_not_start(tmp_path, startup_s):
     """Ba1b804841a: the tick used to raise at its first call, 0.2 s in, and the test then

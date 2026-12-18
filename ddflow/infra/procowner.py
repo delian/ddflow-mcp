@@ -92,6 +92,12 @@ def _here(session: str, pid: int, start: str, *, kind: type[Instance] = Instance
     return kind(session, boot_id(), pid_namespace(), hostname(), pid, start)
 
 
+def probe() -> Instance:
+    """This very process, as the point other instances are judged from (`verdict`)."""
+    pid = P.current_pid()
+    return _here("", pid, proc_start(pid))
+
+
 def declared_parent(session: str) -> Instance | None:
     """Bind a declaration to its observable parent, or to the declaring process without one.
     PID 0/1 may be a container launcher or a reaper: using this declaring process keeps the
@@ -187,6 +193,9 @@ def verdict(rec: Instance, here: Instance | None) -> tuple[str, str]:
     if not Path("/proc/self").exists():
         return "unknown", "no /proc to check the process in"
     now = proc_start(rec.pid)
+    if not now and rec.pid > 0 and P.pid_exists(rec.pid):
+        # Refused (hidepid, another user's process) is not gone: no proof of death.
+        return "unknown", f"process {rec.pid} exists but cannot be read"
     if not now or _zombie(rec.pid):
         return "dead", f"process {rec.pid} has exited"
     if rec.start and now != rec.start:

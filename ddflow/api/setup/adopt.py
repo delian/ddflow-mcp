@@ -76,28 +76,9 @@ class Adoption:
     plan: bool = False
 
 
-def files_tree(repo: Path, called_from: Path | None) -> Path:
-    """Where `adopt` writes the files meant to be COMMITTED: the caller's own tree.
-
-    `repo` is the primary checkout (`repo_root`), which is right for the shared event log
-    and the hooks, and wrong for files that reach the project through the caller's
-    branch: from a linked worktree they dirtied the primary and left that branch with
-    nothing (bug Bfeb62112d9). A `called_from` outside this repository is not a tree of it.
-    Not `W.current`: that answers None for a DETACHED linked worktree (nothing to adopt
-    for a claim), which is still the caller's checkout here, and it does not ask whether
-    the tree belongs to `repo` at all.
-    """
-
-    if called_from is None:
-        return Path(repo)
-    top = W.git(called_from, "rev-parse", "--show-toplevel")
-    if not top.ok or not top.out:
-        return Path(repo)
-    try:
-        same = W.repo_root(called_from).resolve() == Path(repo).resolve()
-    except W.GitError:
-        same = False
-    return Path(top.out).resolve() if same else Path(repo)
+#: Where `adopt` writes the files meant to be COMMITTED: the caller's own tree. The one
+#: resolver every writer of a tracked file shares (`infra.worktree.files_tree`).
+files_tree = W.files_tree
 
 
 def _suspension(cfg, asked: list[str]) -> tuple[list[str], list[str], list[str]]:

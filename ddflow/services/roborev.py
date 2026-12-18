@@ -48,6 +48,7 @@ class Review:
     job: int
     agent: str
     model: str = ""
+    requested: str = ""  #: the model the command line asked for, "" when a config chose it
 
     @property
     def reviewer(self) -> str:
@@ -195,7 +196,12 @@ def review_of(where: Path, sha: str) -> tuple[Review | None, str]:
     if not done:
         return None, _no_review_note(jobs, sha)
     job, j = max(done, key=lambda pair: pair[0])
-    return Review(job=job, agent=str(j.get("agent") or ""), model=str(j.get("model") or "")), ""
+    return Review(
+        job=job,
+        agent=str(j.get("agent") or ""),
+        model=str(j.get("model") or ""),
+        requested=str(j.get("requested_model") or ""),
+    ), ""
 
 
 def _job_id(j: dict) -> int | None:

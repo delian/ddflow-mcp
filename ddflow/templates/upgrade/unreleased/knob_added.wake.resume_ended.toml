@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "wake.resume_ended"
+new = "true"
+why = "A supervised lane that ended waiting on its ask is resumed when the ask is settled (RA-answered-wake)."
+impact = "additive"

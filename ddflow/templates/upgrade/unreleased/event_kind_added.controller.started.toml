@@ -1,0 +1,5 @@
+[[change]]
+kind = "event_kind_added"
+key = "controller.started"
+why = "Records a control session (controller) registering, or coming back after it had ended."
+impact = "additive"

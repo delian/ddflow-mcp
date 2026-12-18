@@ -5,6 +5,8 @@ title = "Claude Code"
 delta = "claude-code.md"
 
 [mcp]
+# home_vars documented: https://code.claude.com/docs/en/env-vars (2026-12-13)
+home_vars = ["CLAUDE_CONFIG_DIR"]
 path = ".mcp.json"
 shape = "mcpServers"
 approve_file = ".claude/settings.json"
@@ -29,6 +31,7 @@ block = "exit2"
 session_id = "session_id"
 inject = ["session_start", "prompt"]
 lane_denied_tools = ["AskUserQuestion"]
+question_tools = ["AskUserQuestion"]
 
 [hooks.events]
 session_start = "SessionStart"

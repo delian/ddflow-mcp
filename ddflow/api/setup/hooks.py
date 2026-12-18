@@ -14,6 +14,7 @@ from typing import Any
 from ...config import Config
 from ...core import outcome as O
 from ...core.model import fold
+from ...infra import worktree as W
 from ...services import claudehooks as CH
 from ...services import continuation as CS
 from ...services import drift_notice as DN
@@ -67,21 +68,27 @@ def _agent_hooks(repo: Path, action: str, *, claude: bool, gemini: bool) -> list
 
 
 def _agent_hooks_outcome(
-    repo: Path, action: str, claude: bool, gemini: bool, harness: str
+    repo: Path, action: str, claude: bool, gemini: bool, harness: str, *, tree: Path | None = None
 ) -> O.Outcome:
     """`hooks install|uninstall` for the agents' own hooks: the Claude/Gemini flags and any
     harness the descriptors name, all of them when given together (the first problem
-    stops the rest and is the answer)."""
+    stops the rest and is the answer).
+
+    An agent's settings file is COMMITTED, so it is written in ``tree``, the caller's own
+    checkout (`infra.worktree.files_tree`): from a linked worktree the primary's copy was
+    written and the worktree's never (B556283b2cc). The git hooks reported beside it
+    (``installed``) are the repository's, shared by every worktree."""
+    tree = tree or repo
     msgs: list[str] = []
     if claude or gemini:
         try:
-            msgs += _agent_hooks(repo, action, claude=claude, gemini=gemini)
+            msgs += _agent_hooks(tree, action, claude=claude, gemini=gemini)
         except CH.NewerSettings as exc:  # a newer ddflow's entry: upgrade, not a failure
             return O.refused("hooks", str(exc), message=str(exc), installed=E.installed(repo))
         except CH.SettingsError as exc:
             return O.failed("hooks", str(exc), message=str(exc), installed=E.installed(repo))
     if harness:
-        got = _harness_hooks(repo, action, harness)
+        got = _harness_hooks(tree, action, harness)
         if got.exit != O.OK:
             return got
         msgs.append(got.data["message"])
@@ -89,7 +96,7 @@ def _agent_hooks_outcome(
         "hooks",
         message="\n".join(msgs),
         installed=E.installed(repo),
-        **({"session_hook": CH.installed(repo)} if claude or gemini else {}),
+        **({"session_hook": CH.installed(tree)} if claude or gemini else {}),
     )
 
 
@@ -503,8 +510,12 @@ def hooks(  # noqa: PLR0913 -- one keyword per hooks mode; the CLI and MCP map 1
     event: str = "",
     harness: str = "",
     dry_run: bool = False,
+    where: Path | None = None,
 ) -> O.Outcome:
     """The commit hook: install, uninstall, status, or run the check itself.
+
+    ``where`` is the caller's own location (`--repo` / `DDFLOW_REPO` / cwd): an agent's
+    committed settings file is installed in that checkout, the primary or a linked worktree.
 
     `claude=True` installs or removes the Claude Code SessionStart and UserPromptSubmit
     hooks instead (`services.claudehooks`); `gemini=True` the Gemini CLI BeforeAgent
@@ -530,7 +541,8 @@ def hooks(  # noqa: PLR0913 -- one keyword per hooks mode; the CLI and MCP map 1
         return _check_msg(repo, Config.load(repo), msg_file)
     _log, cfg, _st = _load(repo, agent)
     if action in ("install", "uninstall") and (claude or gemini or harness):
-        return _agent_hooks_outcome(repo, action, claude, gemini, harness)
+        tree = W.files_tree(repo, where)
+        return _agent_hooks_outcome(repo, action, claude, gemini, harness, tree=tree)
     if action == "install":
         return _installed_hooks(E, repo, E.install(repo, force=force))
     if action == "uninstall":

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -13,7 +14,14 @@ from ...core import clock
 from ...infra import git as G
 from ...infra import proc as P
 from ...infra.fsio import Managed, NewerContent, RegionError, replace_text
-from ...infra.paths import LAUNCH_ROOT_ENV, launch_parent, launch_python, redirected_from
+from ...infra.paths import (
+    LAUNCH_ROOT_ENV,
+    SAFE_PATH,
+    launch_parent,
+    launch_python,
+    redirected_from,
+    script_pythonpath,
+)
 from ..backups import make_backup
 from ..install_info import running_from_source
 from .precommit import (
@@ -91,23 +99,34 @@ def command_line(
     recorded paths back out of the line, for `doctor` and `hooks status`.
     ``extra`` is appended to the arguments in every branch (`"$@"` for a git hook);
     ``refresh`` is the command the one-line notice names.
+
+    No branch of the line may import code from the directory the hook RUNS in: in a linked
+    worktree of ddflow that is the branch's unmerged code writing the shared log (bug
+    Bdd1a984d38). `-m` puts the working directory ahead of PYTHONPATH, hence `-P`; and agent
+    A script or wrapper cannot be passed `-P`, so it gets PYTHONSAFEPATH. Agent shells export
+    `PYTHONPATH=:` (the working directory again), so nothing inherited is kept: `-m` gets the
+    package's parent, the recorded script `script_pythonpath`, PATH's nothing.
     """
 
     run = "exec " if exec_ else ""
+    safe = f"{SAFE_PATH}=1 PYTHONPATH="  # before `exec`, as below; empty reads as unset
     tail = f" {extra}" if extra else ""
     script = shutil.which("ddflow")
     if script and not _running_from_source():
         probe = f'[ -x "{script}" ]'
-        recorded = f'{run}"{script}" {args}{tail}'
+        path = script_pythonpath(script)
+        named = shlex.quote(path) if path else ""
+        recorded = f'{safe}{named} {run}"{script}" {args}{tail}'
+        if path:  # the root it needs gone = take the fallback, as the source branch does
+            root = f"{path}/ddflow/__init__.py"
+            escaped = re.sub(r'([\\"$`])', r"\\\1", root)  # undone by `services.launchers`
+            probe += f' && [ -f "{escaped}" ]'
     else:
         pkg_parent = str(launch_parent())
         probe = f'[ -x "{launch_python()}" ] && [ -f "{pkg_parent}/ddflow/__init__.py" ]'
         # The environment prefix goes BEFORE `exec`: `exec VAR=x cmd` runs a command
         # literally named `VAR=x`.
-        recorded = (
-            f'PYTHONPATH="{pkg_parent}${{PYTHONPATH:+:$PYTHONPATH}}" '
-            f'{run}"{launch_python()}" -m ddflow {args}{tail}'
-        )
+        recorded = f'PYTHONPATH="{pkg_parent}" {run}"{launch_python()}" -P -m ddflow {args}{tail}'
     note = shlex.quote(
         "ddflow: not found (the launcher recorded in this hook no longer exists and none "
         f"is on PATH), so this check was skipped. Install ddflow, then run: {refresh}"
@@ -115,7 +134,7 @@ def command_line(
     miss = f"echo {note} >&2" + ("; exit 0" if exec_ else "")
     return (
         f"if {probe}; then {recorded}; "
-        f"elif command -v ddflow >/dev/null 2>&1; then {run}ddflow {args}{tail}; "
+        f"elif command -v ddflow >/dev/null 2>&1; then {safe} {run}ddflow {args}{tail}; "
         f"else {miss}; fi"
     )
 
@@ -308,7 +327,7 @@ def redirect_note(line: str | None = None) -> str:
     installed `ddflow` script).
     """
 
-    if line is not None and "PYTHONPATH=" not in line:
+    if line is not None and not re.search(r"PYTHONPATH=\S", line):
         return ""
     forced = os.environ.get(LAUNCH_ROOT_ENV)
     if forced and not (Path(forced) / "ddflow" / "__init__.py").is_file():

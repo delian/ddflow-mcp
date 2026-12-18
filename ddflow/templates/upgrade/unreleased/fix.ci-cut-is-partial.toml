@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "ci-cut-selection-is-partial"
+why = "A selected ci run that reached more test files than [gates].unit_tests_max_files ran the nearest ones, cut the rest and was recorded passed; unit_tests was then recorded passed as covered by that run. Tests that were cut failed on the change and main went red (bug B8f8795491f)."
+effect = "A selected ci run that cut reached tests is recorded partial when its tests pass and awaits the scheduled whole-suite run ([ci].full_suite_interval_s), with the reached, run and cut counts in its reason, its evidence and `ddflow gate status`; with the scheduled run off it runs the whole suite. The unit_tests gate is covered by a ci run only when every reached test ran: after a ci awaiting the scheduled run it awaits it too, otherwise it also runs the tests past the budget. No knob changes; raise gates.unit_tests_max_files to test more before a merge."
+impact = "additive"

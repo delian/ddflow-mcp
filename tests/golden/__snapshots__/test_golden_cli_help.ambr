@@ -149,17 +149,22 @@
 # ---
 # name: test_help[ddflow approvals question]
   '''
-  usage: ddflow approvals question [-h] [--option TEXT] [--item ITEM] [--key KEY] text
+  usage: ddflow approvals question [-h] [--option TEXT] [--item ITEM] [--key KEY] [--recommend RECOMMEND] [--why WHY] text
   
   positional arguments:
-    text           the question: one decision, in plain words
+    text                  the question: one decision, in plain words
   
   options:
-    -h, --help     show this help message and exit
-    --option TEXT  one choice (repeat it, 2 to 4 times); none: the person answers in free text
-    --item ITEM    the item it is about (default: the one item you hold a lease on)
-    --key KEY      dedupe key: a retry with the same key returns the first question, even after its
-                   answer was delivered
+    -h, --help            show this help message and exit
+    --option TEXT         one choice (repeat it, 2 to 4 times); none: the person answers in free
+                          text
+    --item ITEM           the item it is about (default: the one item you hold a lease on)
+    --key KEY             dedupe key: a retry with the same key returns the first question, even
+                          after its answer was delivered
+    --recommend RECOMMEND
+                          the option you recommend (one of the --option values, or your free-text
+                          answer)
+    --why WHY             why you recommend it (with --recommend)
   
   '''
 # ---
@@ -780,17 +785,22 @@
 # ---
 # name: test_help[ddflow cleanup]
   '''
-  usage: ddflow cleanup [-h] [--apply] [--item ITEM]
+  usage: ddflow cleanup [-h] [--apply] [--item ITEM] [--force] [--approval APPROVAL]
   
   options:
-    -h, --help   show this help message and exit
-    --apply      perform the safe actions listed below (default: report only)
-    --item ITEM  With apply, dispose only this finished item's worktree and branch.
+    -h, --help           show this help message and exit
+    --apply              perform the safe actions listed below (default: report only)
+    --item ITEM          only this item's worktree (or the directory name of a tree no item claims):
+                         alone, what it holds; with --apply, dispose a finished item's clean tree
+    --force              remove trees --apply leaves alone by moving each whole into
+                         .ddflow/local/salvage/
+    --approval APPROVAL  with --item --force on an OPEN item's tree: 'request' asks the operator in
+                         chat; then the approval id they answered
   
   Each ddflow worktree, branch and ci scratch tree is classified:
     merged        fully on the base (or only a landed item's merge/pin leftovers): safe to remove
     unmerged      commits nobody landed; for a DONE item --apply merges them, else you decide
-    dirty         uncommitted edits: they exist nowhere else, so a person looks
+    dirty         uncommitted edits: they exist nowhere else, so --apply leaves them
     unreadable    git could not measure it: never removed on a guess
     held          a live lease holds it: an agent is working there
     adopted       an agent harness's own tree: the harness removes it
@@ -801,10 +811,24 @@
   Without --apply nothing changes. --apply removes the merged trees and merged branches,
   lands the unmerged commits of items the queue calls done, and prunes dead scratch trees; it
   re-checks every lease under the log lock and never touches a dirty tree, a held or an
-  unreadable one. A dirty tree of a finished item with nothing else to keep: save what it holds
-  (git -C <tree> diff HEAD > keep.patch, plus the untracked files), then a person removes the
-  tree outside the agent's hooks. See docs/guide/parallelism.md, 'What `ddflow cleanup` reports
-  and does'.
+  unreadable one.
+  A tree --apply leaves alone (uncommitted or untracked files, unmerged commits, submodules, a
+  lock, a broken link to the repository, an unfinished merge or rebase) is listed with what
+  it holds and the call that removes it:
+    ddflow cleanup --item <id>            that one tree: what it holds; changes nothing
+    ddflow cleanup --item <id> --force    move the tree into the salvage folder
+    ddflow cleanup --force                the same for every tree an agent may force
+  --force deletes nothing: it MOVES the whole tree, with one rename, to
+  .ddflow/local/salvage/<tree>-<time>/ (tree/, git's own directory for it as gitdir/, a ref on
+  its commit, MANIFEST.json) and prints the path; [worktree].salvage_dir names another place.
+  A branch with unmerged commits is kept. An agent forces by itself when the item is done,
+  abandoned or removed; any other tree (an OPEN item's, or no item's) needs the operator:
+  --force --approval request files the question, they answer in chat, then
+  --force --approval <id>. A tree a live lease holds, one a live process works in, an adopted
+  one and one with another worktree nested inside stay, whatever is passed.
+  Salvage folders are listed with their age; --apply removes one older than
+  [worktree].salvage_keep_days (default 30; 0 keeps them all).
+  See docs/guide/parallelism.md, 'What `ddflow cleanup` reports and does'.
   
   '''
 # ---
@@ -1111,6 +1135,18 @@
   
   options:
     -h, --help            show this help message and exit
+  
+  '''
+# ---
+# name: test_help[ddflow delta]
+  '''
+  usage: ddflow delta [-h] [--since SINCE] [--sections SECTIONS] [--full]
+  
+  options:
+    -h, --help           show this help message and exit
+    --since SINCE        a duration back (90m, 24h) or a date or time; default [delta].since
+    --sections SECTIONS  only these sections, comma separated, in this order
+    --full               print every detail line, not [delta].rows per section
   
   '''
 # ---
@@ -2000,14 +2036,15 @@
 # ---
 # name: test_help[ddflow lanes]
   '''
-  usage: ddflow lanes [-h] [--approval APPROVAL] [--coordinator] [--all] [--item ITEM] [--text TEXT_OR_ITEMS] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--backend BACKEND] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--reason REASON] [--restore RESTORE] [--cmd CMD] [--attach] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,assign,foreign,log,pty,parked,park,discard}] [lane]
+  usage: ddflow lanes [-h] [--approval APPROVAL] [--coordinator] [--all] [--item ITEM] [--text TEXT_OR_ITEMS] [--text-file TEXT_FILE] [--agent-id AGENT_ID] [--brief-path BRIEF_PATH] [--epoch EPOCH] [--tail TAIL] [--since SINCE] [--backend BACKEND] [--kind KIND] [--max-tokens MAX_TOKENS] [--check] [--reason REASON] [--restore RESTORE] [--cmd CMD] [--attach] [--watch] [{state,brief,advise,fleet,resume,lead,approve,coordinator,locks,ended,directive,owners,adopt,controllers,retire,handoff,assign,foreign,log,pty,parked,park,discard}] [lane]
   
   positional arguments:
-    {state,brief,advise,fleet,resume,lead,approve,coordinator,ended,directive,owners,adopt,assign,foreign,log,pty,parked,park,discard}
+    {state,brief,advise,fleet,resume,lead,approve,coordinator,locks,ended,directive,owners,adopt,controllers,retire,handoff,assign,foreign,log,pty,parked,park,discard}
                           state (default), brief <lane>, advise, lead, fleet, resume [<lane>] (no
-                          lane: the RESUME LANES plan), ended, owners, adopt <lane>, log <lane>, pty
-                          <lane>, parked, park <item>, discard <item> or approve <template>
-                          (auth:<harness> / revoke-auth:<harness>: login pass-through;
+                          lane: the RESUME LANES plan), ended, locks, owners, adopt <lane>,
+                          controllers (--all: the ended too), retire, handoff <controller id>, log
+                          <lane>, pty <lane>, parked, park <item>, discard <item> or approve
+                          <template> (auth:<harness> / revoke-auth:<harness>: login pass-through;
                           plugin:<harness> / revoke-plugin:<harness>: current plugin bytes; project-
                           plugin:<harness> / revoke-project-plugin:<harness>: the project hook
                           plugin template)
@@ -2046,8 +2083,8 @@
                           with log: most tokens to render ([lane_io] max_tokens)
     --check               with log: walk the whole hash chain and the anchors in the event log, and
                           say what breaks
-    --reason REASON       with park or discard: why (recorded; a discard needs one); with approve: a
-                          note recorded with the approval
+    --reason REASON       with park, discard, retire or handoff: why (recorded; a discard needs
+                          one); with approve: a note recorded with the approval
     --restore RESTORE     with park: what restores it: operator (default), free, item:ID, glob:GLOB
                           or time:ISO
     --cmd CMD             with pty: start a pty supervisor running this command (split into an argv,
@@ -2739,12 +2776,38 @@
   
   '''
 # ---
-# name: test_help[ddflow plan]
+# name: test_help[ddflow plan request]
   '''
-  usage: ddflow plan [-h] {check,apply,confirm,lint} ...
+  usage: ddflow plan request [-h] [--depth {quick,standard}] [--phase PHASE] [--tag TAG] [--section SECTION] [--max-chars MAX_CHARS] [--rows ROWS] [--floor FLOOR] text
   
   positional arguments:
-    {check,apply,confirm,lint}
+    text                  The request, in the operator's words.
+  
+  options:
+    -h, --help            show this help message and exit
+    --depth {quick,standard}
+                          quick: overlap, guidance and placement; standard: every section (default:
+                          [intake].depth).
+    --phase PHASE         Only overlap under this phase id.
+    --tag TAG             Only overlap carrying this tag, e.g. wave:3.
+    --section SECTION     Only this section (repeatable, or comma-separated); default:
+                          [intake].sections.
+    --max-chars MAX_CHARS
+                          Character budget of the pack (default: [intake].max_chars).
+    --rows ROWS           Most rows a section shows (default: [intake].section_rows).
+    --floor FLOOR         Text score at or above which a record overlaps (default:
+                          [intake].relevance_floor).
+  
+  '''
+# ---
+# name: test_help[ddflow plan]
+  '''
+  usage: ddflow plan [-h] {request,check,apply,confirm,lint} ...
+  
+  positional arguments:
+    {request,check,apply,confirm,lint}
+      request             for a request that has no item yet: what exists, what is planned, what
+                          governs and where new work would sit, in one read
       check               check a proposed plan before filing it (globs, cycles, collisions)
       apply               file a checked plan as PROPOSED tasks, in one step (dry run unless
                           --apply)
@@ -3051,7 +3114,7 @@
 # ---
 # name: test_help[ddflow recover]
   '''
-  usage: ddflow recover [-h] [--item ITEM] [--apply] [--all] [--plan] [--adopt] [--reason REASON] [--full] [--cursor CURSOR]
+  usage: ddflow recover [-h] [--item ITEM] [--apply] [--all] [--plan] [--owners OWNERS] [--adopt] [--reason REASON] [--full] [--cursor CURSOR]
   
   options:
     -h, --help       show this help message and exit
@@ -3059,6 +3122,7 @@
     --apply
     --all
     --plan
+    --owners OWNERS
     --adopt
     --reason REASON
     --full           print everything: lift the default output caps ([output] max_rows, max_chars)
@@ -4241,6 +4305,16 @@
   
   '''
 # ---
+# name: test_help[ddflow status-report]
+  '''
+  usage: ddflow status-report [-h] [--if-due]
+  
+  options:
+    -h, --help  show this help message and exit
+    --if-due    only when the interval passed or something new waits for a person
+  
+  '''
+# ---
 # name: test_help[ddflow status]
   '''
   usage: ddflow status [-h] [--by-tag BY_TAG] [--full]
@@ -4256,13 +4330,12 @@
 # ---
 # name: test_help[ddflow stop]
   '''
-  usage: ddflow stop [-h] [--note NOTE] [--model MODEL] [--auto]
+  usage: ddflow stop [-h] [--note NOTE] [--auto]
   
   options:
-    -h, --help     show this help message and exit
-    --note NOTE    where you stopped: the note on every item this pauses
-    --model MODEL
-    --auto         unattended, from a harness hook: pause what you hold, land nothing
+    -h, --help   show this help message and exit
+    --note NOTE  where you stopped: the note on every item this pauses
+    --auto       unattended, from a harness hook: the same pause, with a fixed note
   
   '''
 # ---
@@ -4940,13 +5013,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,scan,pair,tokens,spawn,stacks,submodules,sync,tree,deps,verify-filed,watch,waves,work} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,scan,pair,tokens,spawn,stacks,submodules,sync,tree,deps,verify-filed,watch,waves,work}
+    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,lease,main,restart,kill,paths,perf,probe,digest,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -4978,7 +5051,7 @@
       merge               merge an item's branch from the primary checkout
       pause               step away from an item you hold: commit the work, leave a note, give it
                           back
-      stop                leave: finish what the gates allow, pause the rest, leave no item RUNNING
+      stop                leave: pause everything you hold, its work saved; lands nothing
       pr                  pull/merge requests: what reviewers did ([flow].integration = pr)
       version             version tags: the next version, and cutting it
       promote             environment branches: move work one step downstream ([flow].environments)
@@ -5012,7 +5085,8 @@
       recover             find crashed agents' work; --all --plan triages it (exit 2 = nothing)
       progress            work actually done, aggregated from the log
       loops               circular references and runtime loops (exit 2 = none)
-      cleanup             classify ddflow worktrees/branches; --apply lands the safe ones
+      cleanup             classify ddflow worktrees/branches; --apply lands the safe ones, --force
+                          the rest
       doctor              integrity + health check
       rebuild             re-derive the index from the log
       render              regenerate the human-readable views
@@ -5106,6 +5180,7 @@
                           <lane>` re-invokes its session
       stacks              show the stack this repository resolves to and its build, smoke, lock-
                           check and test commands
+      status-report       the periodic status report now, or only when it is due
       submodules          git submodules: which exist, which are unusable in a tree, which an item's
                           globs cross
       sync                merge the item's recorded base into its branch when that is safe; --check
@@ -5200,6 +5275,7 @@
     'ddflow decision search',
     'ddflow decision show',
     'ddflow decision supersede',
+    'ddflow delta',
     'ddflow deps',
     'ddflow digest',
     'ddflow dispatch',
@@ -5300,6 +5376,7 @@
     'ddflow plan check',
     'ddflow plan confirm',
     'ddflow plan lint',
+    'ddflow plan request',
     'ddflow pr',
     'ddflow pr checks',
     'ddflow pr status',
@@ -5395,6 +5472,7 @@
     'ddflow split',
     'ddflow stacks',
     'ddflow status',
+    'ddflow status-report',
     'ddflow stop',
     'ddflow submodules',
     'ddflow suggest',

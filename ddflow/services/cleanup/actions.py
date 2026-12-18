@@ -24,6 +24,7 @@ from .. import changes as CH
 from .. import ci as CI
 from .. import red_proof as RP
 from ..leaseclock import localize
+from ..logview import log_view, transaction_state
 from ..pins import pin_files
 from .model import Disposal, Plan, TreeState, _Protected
 from .plan import _owner_alive
@@ -117,10 +118,8 @@ def _remove_planned(repo: Path, cfg: Config, log: EventLog, t: TreeState, base: 
     if proof and tip and d.removed and d.branch_left:
         # The branch only lacks the merge-main/pin commits just proved to be leftovers. Dropped
         # under the log's lock, still held by nobody, and only if it is still at the proved tip.
-        with log.transaction():
-            guard = _protected(
-                root, cfg, localize(fold(log.read_all(), strict=False), log, time.time())
-            )
+        with transaction_state(log) as state:
+            guard = _protected(root, cfg, localize(state, log, time.time()))
             if (
                 not guard.held_branches.get(t.branch)
                 and W.git(root, "update-ref", "-d", f"refs/heads/{t.branch}", tip).ok
@@ -190,6 +189,7 @@ def _merge_planned(
     return True
 
 
+@log_view()  # one full read; each removal then applies what was appended
 def apply(repo: Path, cfg: Config, plan: Plan, log: EventLog) -> list[str]:
     """Perform only the safe actions. Dirty trees are never touched, whatever is set.
 
@@ -212,10 +212,8 @@ def apply(repo: Path, cfg: Config, plan: Plan, log: EventLog) -> list[str]:
 
     @contextlib.contextmanager
     def unless_claimed() -> Iterator[_Protected]:
-        with log.transaction():
-            yield _protected(
-                root, cfg, localize(fold(log.read_all(), strict=False), log, time.time())
-            )
+        with transaction_state(log) as state:
+            yield _protected(root, cfg, localize(state, log, time.time()))
 
     def kept(t: TreeState, guard: _Protected) -> bool:
         kind, reason = guard.why(t.path, t.branch)

@@ -6,11 +6,11 @@ from pathlib import Path
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..core import outcome as O
-from ..core.model import fold
 from ..services.lanes import foreign_ids as FI
 from ..services.lanes import owner as OW
 from ..services.lanes.safe import safe
 from ..services.leaseclock import localize
+from ..services.logview import log_view, view_events, view_state
 from ._base import _load
 from .lanes_owner import _live_lease
 
@@ -37,11 +37,11 @@ def lane_foreign_id(
     here = OW.current_instance(cfg)
 
     def decide():
-        events = log.read_all()
-        current = localize(fold(events, strict=False), log, CLOCK.wall())
+        events = view_events(log)  # before the state: a catch-up puts leases back as folded
+        current = localize(view_state(log), log, CLOCK.wall())
         return current, events, OW.latest(events).get(lane)
 
-    with log.decide_then_append(decide) as (st, events, owner):
+    with log_view(), log.decide_then_append(decide) as (st, events, owner):
         if owner and (here is None or not OW._same(owner, here)):
             return O.refused(KIND, f"{lane} belongs to another controller", lane=lane)
         if owner is None and log.agent_id != lane and _live_lease(st, cfg, lane, CLOCK.wall()):

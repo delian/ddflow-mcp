@@ -79,6 +79,20 @@ class WorktreeConfig:
             else "must be a number from 0 to 86400 (a bounded wait: never inf or nan)"
         ),
     )
+    salvage_dir: str = knob(
+        ".ddflow/local/salvage",
+        doc="Where `ddflow cleanup --force` moves a worktree that holds work, relative to the repo root (an absolute path is taken as it is). The tree is moved there whole with ONE rename, together with git's own directory for it, so nothing is deleted and nothing has to be listed first; a rename needs the worktrees, the repository and this directory on one filesystem, and a tree that cannot be renamed there stays where it is and the refusal names this knob. The directory ignores itself in git.",
+        check=lambda v: "" if isinstance(v, str) and v.strip() else "must be a non-empty path",
+    )
+    salvage_keep_days: int = knob(
+        30,
+        doc="How many days a worktree moved into `salvage_dir` is kept. Every `ddflow cleanup` lists the salvage folders with their age, and `ddflow cleanup --apply` removes one older than this, with its `refs/ddflow/salvage/<folder>` ref; the branch of the tree is never touched by this rule. 0 keeps every folder until a person removes it. A folder whose manifest cannot be read has no age and is never removed by the rule.",
+        check=lambda v: (
+            ""
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 0
+            else "must be an integer >= 0 (0 = keep forever)"
+        ),
+    )
     sweep_interval_s: int = knob(
         900,
         doc="The most often the `brief` sweeps finished items' leftover worktrees (`dispose_finished`): the sweep drops a git branch per tree and took 17 s on a project with 96 of them, which no session start should pay on every call. The time of the last sweep is a local stamp (`.ddflow/local/sweep-finished.last`); losing it only brings the next sweep forward. 0 sweeps on every brief, as before.",

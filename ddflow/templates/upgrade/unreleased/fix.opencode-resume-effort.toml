@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "headless-effort-suffix-and-opencode-resume"
+why = "The shipped opencode descriptor named no resume flag, so `ddflow spawn resume` refused an opencode lane, and opencode 2.4.1 takes the effort in the model id, which the descriptor had no way to say."
+effect = "A descriptor's [headless] may name effort_suffix (needs model_flag, excludes effort_flag): a spawn plan and a generic lane append <suffix><effort> to the model id, and refuse an effort with no model or a model that already carries the suffix. The shipped opencode descriptor sets resume_flag = --session and effort_suffix = #, so an ended opencode lane can be resumed in its session and `spawn --plan --effort` works for it. A project override in .ddflow/harnesses.d/opencode.toml replaces the shipped descriptor and gets neither until the keys are added to it."
+impact = "additive"

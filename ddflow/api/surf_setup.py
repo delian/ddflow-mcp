@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..adapters.env import DEFAULT as ENV
 from ..core.model import State
 from ..infra import worktree as W
 from ..services import gates as G
@@ -49,7 +50,13 @@ def caller_tree(repo: Path, called_from: Path, foreign: bool, agent: str, events
     """The tree a command's default ref is read from: ``called_from`` when it is a linked
     worktree or another identity's tree was swapped for the primary (``foreign``); else the
     shell's directory when that is a tree of ``repo`` and the caller's own (an explicit
-    --repo makes ``called_from`` the primary, whatever the shell stands in)."""
+    --repo makes ``called_from`` the primary, whatever the shell stands in).
+
+    A gate's command takes the tree the gate started it in, whoever made that tree: swapping
+    it for the primary tested main and recorded the branch passed (Bci-tested-base)."""
+    in_gate = ENV.get("DDFLOW_RUNNING_GATE") and W.current(called_from) is None
+    if in_gate and _same_repo(Path.cwd(), repo):
+        return Path.cwd()
     if foreign or W.current(called_from) is not None:
         return called_from
     here = Path.cwd()

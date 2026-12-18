@@ -21,13 +21,14 @@ from typing import Any
 
 from ...config import Config
 from ...core import ids as IDS
-from ...core.model import Item, State, fold
+from ...core.model import Item, State
 from ...core.records.gates import GateOutcome
 from ...infra.log import EventLog
 from ...services.items import TaskDraft, add_task
 from ..completion._changed import changed_paths
 from ..lanes.chain_records import ChainLedger
 from ..lanes.chain_writes import append_prepared_terminals, record_terminals
+from ..logview import transaction_state
 from .defs import required_gates
 from .outcomes import status
 
@@ -46,6 +47,13 @@ def _open(st: State, item: str, gate: str = "") -> list[Item]:
         and not i.terminal
         and (not gate or i.followup_gate == gate)
     ]
+
+
+def open_followup(st: State, item: str, gate: str) -> str:
+    """The id of the open follow-up re-running ``gate`` on ``item``, or "": what the findings
+    an automatic review skip files are linked to (D-skip-at-round-cap-default)."""
+    held = _open(st, item, gate)
+    return held[0].id if held else ""
 
 
 def _parent_phase(st: State, it: Item) -> str:
@@ -110,8 +118,7 @@ def file_for_skip(log: EventLog, cfg: Config, item: str, gate: str) -> tuple[str
     policy = cfg.gates.skip_followup
     if policy == "off":
         return "", ""
-    with log.transaction():
-        st = fold(log.read_all(), strict=False)
+    with transaction_state(log) as st:
         it = st.items.get(item)
         if it is None or it.removed or it.terminal:
             return "", ""

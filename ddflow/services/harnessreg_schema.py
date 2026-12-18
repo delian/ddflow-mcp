@@ -111,6 +111,9 @@ class Mcp:
     config_format: str = ""  #: one of HOME_CONFIG_FORMATS
     config_key: str = ""  #: dotted key of the table that holds the servers, e.g. "mcp_servers"
     home_env: str = ""  #: the variable that points the agent at its home directory
+    #: Other variables that move this agent's config, data or session store away from HOME
+    #: (``CLAUDE_CONFIG_DIR``): a lane does not inherit them, nor ``home_env``.
+    home_vars: tuple[str, ...] = ()
     #: Settings (dotted key -> scalar literal) written beside the servers: the explicit allowlist,
     #: nothing else is ever written. A literal is typed by `lanes.home_config.scalar`.
     config_settings: dict[str, str] = field(default_factory=dict)
@@ -131,6 +134,10 @@ class Mcp:
     tool_timeout_unit: str = ""
     tool_timeout_s: int = 0
     tool_timeout_note: str = ""
+    #: How long the agent's own SHELL tool lets one command run before killing it, in seconds
+    #: (0 = not declared). A lane's `ddflow wait` must finish inside the shortest one:
+    #: `agent.ask_wait_s` stays under every declared value (B-park-advice-wait-over-shell-timeout).
+    shell_timeout_s: int = 0
 
 
 @dataclass(frozen=True)
@@ -176,6 +183,9 @@ class Hooks:
     #: tool names a managed lane may never call (the lane guard refuses them, over every descriptor):
     #: a tool that ends the turn on a promise the headless run cannot keep, such as a scheduled wakeup
     lane_denied_tools: tuple[str, ...] = ()
+    #: the harness's own question tools (also listed in `lane_denied_tools` so the hook sees the
+    #: call): a lane's call is filed as a ddflow question instead of only refused
+    question_tools: tuple[str, ...] = ()
     session_id: str = ""  #: stdin field that carries the session id
     events: dict[str, str] = field(default_factory=dict)  #: canonical event -> native name
     #: Harness unit for a hook timeout (rows' values stay in seconds until emission).

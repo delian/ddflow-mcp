@@ -58,6 +58,7 @@ from ..infra.log import EventLog, bare_agent_id, clone_suffix_since, default_age
 from . import leases as L
 from . import shardmarks  # noqa: F401  (registers the shard-mark append hook, Ba24a8d32ee)
 from .identity_alias import mapped as alias_of
+from .logview import transaction_state
 
 
 class AgentId(NamedTuple):
@@ -443,18 +444,17 @@ def rehome_pre_upgrade_leases(log: EventLog, cfg: Config, st: State, layer: str)
     since = clone_suffix_since(log.root)
     if me == bare or not since or not _pre_upgrade(cfg, st, bare, since):
         return []
-    with log.transaction():
+    with transaction_state(log) as now_st:
         # Decided again under the lock: a sibling process may have moved them already.
-        st = fold(log.read_all(), strict=False)
         trees = W.list_worktrees(log.root)
         moved = [
             i
-            for i in _pre_upgrade(cfg, st, bare, since)
-            if _tree_is_here(log.root, st.items[i].lease, trees)  # type: ignore[arg-type]
+            for i in _pre_upgrade(cfg, now_st, bare, since)
+            if _tree_is_here(log.root, now_st.items[i].lease, trees)  # type: ignore[arg-type]
         ]
         now = time.time()
         for item_id in moved:
-            it = st.items[item_id]
+            it = now_st.items[item_id]
             lease = it.lease
             assert lease is not None
             why = f"re-homed from {bare} to {me}: the B190 per-clone id upgrade"

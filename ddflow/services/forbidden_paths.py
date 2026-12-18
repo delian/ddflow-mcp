@@ -10,14 +10,16 @@ Two readings added to the forbidden-command check (split out of `forbidden.py`):
   still removable with `rm`) (a data-aware guard, lifted with
   `DDFLOW_HOOKS_ALLOW=ddflow-dir` or the entry text `mv .ddflow`; `all` lifts it too).
 
-Not read: a `cd .ddflow` then `rm -rf .`, a path built at run time or hidden behind a glob (`.dd*`), a shell redirection
+Not read: a path built at run time or hidden behind a glob (`.dd*`), a shell redirection
 (`> .ddflow/events/x`), `cp /dev/null`, `rsync --delete`, a `find .` that sweeps the directory
-by position, and an interpreter's own file calls (`python -c`).
+by position, and an interpreter's own file calls (`python -c`). A symlink and `CDPATH` are not
+read.
 """
 
 from __future__ import annotations
 
 import posixpath
+import re
 
 from .forbidden_compound import find_parts
 from .forbidden_discard import Refusal, _args, _head
@@ -25,11 +27,21 @@ from .forbidden_discard import Refusal, _args, _head
 PROTECTED = ".ddflow"
 #: The lift name of the whole path guard (`DDFLOW_HOOKS_ALLOW=ddflow-dir`).
 LIFT = "ddflow-dir"
+#: The place of a shell that may stand in any directory (too many moves to follow).
+ANYWHERE = "/.ddflow/events"
 
 #: Commands whose arguments are paths they move, empty or destroy.
 _DESTROYERS = frozenset({"mv", "unlink", "shred", "truncate"})
 #: A long `rm` flag is the short flag of the same letter.
 _RM_LONG = {"--recursive": "r", "--force": "f"}
+#: Per command, the letters and long names of the options whose next word is a value (a number,
+#: a suffix, a pattern), not a path.
+_VALUE_FLAGS = {
+    "truncate": ("sr", {"--size", "--reference"}),
+    "shred": ("ns", {"--iterations", "--size", "--random-source"}),
+    "mv": ("S", {"--suffix"}),
+    "git": ("e", {"--exclude"}),
+}
 #: The log's own directory: a single shard removed from it is lost history too.
 _EVENTS = "events"
 _INSTEAD = (
@@ -102,13 +114,18 @@ def _climbs_out(word: str) -> bool:
     return left_at is not None and depth <= left_at
 
 
+def _innermost(parts: list[str]) -> int:
+    """The index of the last `.ddflow`: a lane's tree has its own, below the outer one."""
+    return len(parts) - 1 - parts[::-1].index(PROTECTED)
+
+
 def _log_part(word: str) -> bool:
     """Whether `word` is `.ddflow` itself or lies in its event log (`.ddflow/events/...`), not
     the scratch under it (`.ddflow/local`, `.ddflow/worktrees`) that clean-ups remove."""
     parts = _parts(word)
     if PROTECTED not in parts:
         return _climbs_out(word)
-    after = parts[parts.index(PROTECTED) + 1 :]
+    after = parts[_innermost(parts) + 1 :]
     return not after or after[0] == _EVENTS
 
 
@@ -171,12 +188,130 @@ def _entry(head: list[str]) -> str:
     return _clean_entry(head) if name == "git" else ""
 
 
-def refusal(words: list[str], lifted: set[str]) -> Refusal | None:
-    """The data-loss refusal for a command that destroys the event log by its path, or None."""
+def _in_a_worktree(parts: list[str]) -> bool:
+    """Whether the path lies in a tree under `.ddflow/worktrees/` and not in that tree's own
+    `.ddflow`: ordinary code, where every lane works."""
+    last = _innermost(parts)
+    return parts[last + 1 : last + 2] == ["worktrees"] and len(parts) > last + 2
+
+
+def _resolved(word: str, cwd: str) -> str:
+    """`word` as `cwd` sees it when that is a protected place, else `word` as written. From
+    `ANYWHERE` no `..` leads out: the word may be the log itself."""
+    if cwd == ANYWHERE:
+        return ANYWHERE
+    full = posixpath.normpath(posixpath.join(cwd, word))
+    parts = full.split("/")
+    return full if PROTECTED in parts and not _in_a_worktree(parts) else word
+
+
+def _takes_a_value(name: str, flag: str) -> bool:
+    """Whether the command `name` reads the word after `flag` as its value (`-n`, `-un`). A
+    value written in the same word (`-ebuild`, `--suffix=.bak`) takes nothing further."""
+    letters, long_names = _VALUE_FLAGS.get(name, ("", set()))
+    if flag.startswith("--"):
+        return flag in long_names
+    cluster = flag[1:] if flag.startswith("-") else ""
+    return bool(cluster) and cluster[-1] in letters and not set(cluster[:-1]) & set(letters)
+
+
+def _values(head: list[str]) -> set[int]:
+    """The indices of the words that are some option's value. Read left to right: a word
+    taken as a value is not an option itself (`-S -S name`)."""
+    name = head[0].rsplit("/", 1)[-1]
+    taken: set[int] = set()
+    for i, w in enumerate(head[1:], 1):
+        if w == "--":
+            break
+        if i not in taken and _takes_a_value(name, w):
+            taken.add(i + 1)
+    return taken
+
+
+def _value_in_word(name: str, word: str) -> bool:
+    """Whether `word` is a long option that carries its value (`--reference=FILE`)."""
+    flag, eq, _ = word.partition("=")
+    return bool(eq) and flag in _VALUE_FLAGS.get(name, ("", set()))[1]
+
+
+def _first_operand(head: list[str]) -> int:
+    """The index of the first word that may be a path: after `git`'s subcommand, else 1."""
+    if head[0].rsplit("/", 1)[-1] != "git":
+        return 1
+    return len(head) - len(_args(head)) + 1
+
+
+#: `mv`'s destination written in the option's own word (`--target=DIR`, `-ftDIR`).
+_TARGET = re.compile(r"(--t[a-z-]*=|-[bfinuvTZ]*t)(.+)")
+
+
+def _attached(name: str, word: str, cwd: str) -> str:
+    """`word` with the `mv` destination inside it resolved like any path operand."""
+    got = _TARGET.fullmatch(word) if name == "mv" else None
+    if got is None:
+        return word
+    full = _resolved(got[2], cwd)
+    return word if full == got[2] else got[1] + full
+
+
+def _with_start(head: list[str], cwd: str) -> list[str]:
+    """`head` with the `.` a `find` with no start path works on, or a `git clean` with no
+    pathspec where `cwd` is the log (scratch under `.ddflow` stays cleanable)."""
+    name = head[0].rsplit("/", 1)[-1]
+    if name == "git" and _args(head)[:1] == ["clean"]:
+        taken = _values(head)
+        first = _first_operand(head)
+        named = any(
+            i not in taken and not w.startswith("-") for i, w in enumerate(head) if i >= first
+        )
+        return head if named or not _log_part(cwd) else [*head, "."]
+    if name != "find":
+        return head
+    i = 1
+    while i < len(head) and head[i] in {"-H", "-L", "-P"}:
+        i += 1
+    if i < len(head) and not head[i].startswith(("-", "(", "!")):
+        return head
+    return [*head[:i], ".", *head[i:]]
+
+
+def _operand(name: str, word: str, cwd: str) -> str:
+    """The path operand `word` resolved; a `git clean` of scratch keeps its own spelling."""
+    full = _resolved(word, cwd)
+    return word if name == "git" and not _log_part(full) else full
+
+
+def _anchored(head: list[str], cwd: str) -> list[str]:
+    """`head` with each relative path operand that lands inside `.ddflow` from `cwd` spelt in
+    full (B9eba9b5c33). A word that names `.ddflow` itself is judged as written. A `find`
+    with no start path gets the `.` it starts at."""
+    head = _with_start(head, cwd)
+    first = _first_operand(head)
+    name = head[0].rsplit("/", 1)[-1]
+    taken = _values(head)
+    end = head.index("--") if "--" in head else len(head)  # after it, every word is an operand
+    return [
+        w
+        if i < first or w.startswith(("/", "~")) or reaches(w) or i in taken
+        else _attached(name, w, cwd)
+        if i <= end and w.startswith("-")
+        else _operand(name, w, cwd)
+        for i, w in enumerate(head)
+    ]
+
+
+def refusal(words: list[str], lifted: set[str], places: tuple[str, ...] = ()) -> Refusal | None:
+    """The data-loss refusal for a command that destroys the event log by its path, or None.
+    `places` are the directories the shell may stand in when it runs."""
     head = _head(words)
     if not head or LIFT in lifted:
         return None
-    entry = _entry(head)
-    if not entry or entry in lifted:
-        return None
-    return Refusal(entry, " ".join(words)[:200], _INSTEAD, True, path_guard=True)
+    for read in (head, *(_anchored(head, p) for p in places)):
+        taken = _values(read)
+        name = read[0].rsplit("/", 1)[-1]
+        entry = _entry(
+            [w for i, w in enumerate(read) if i not in taken and not _value_in_word(name, w)]
+        )
+        if entry and entry not in lifted:
+            return Refusal(entry, " ".join(words)[:200], _INSTEAD, True, path_guard=True)
+    return None

@@ -54,12 +54,17 @@ def _withdraw(repo, a, agent):
 
 
 def _question(repo, a, agent):
+    # MCP has no recommend/why params (the session-start token ceiling): `reason` is the why and
+    # an option ending "(Recommended)" is the recommendation; the CLI has --recommend and --why.
     return importlib.import_module("ddflow.api.approvals_question").approvals_question(
         repo,
         a.get("text", "") or "",
         options=a.get("options") or [],
         item=a.get("item", "") or "",
         key=a.get("key", "") or "",
+        recommend=a.get("recommend", "") or "",
+        why=a.get("why", "") or "",
+        reason=a.get("reason", "") or "",
         agent=agent,
     )
 
@@ -112,6 +117,12 @@ _QUESTION = Command(
             cli_help="dedupe key: a retry with the same key returns the first question, even after its answer was delivered",
             default="",
         ),
+        Param(
+            "recommend",
+            cli_help="the option you recommend (one of the --option values, or your free-text answer)",
+            default="",
+        ),
+        Param("why", cli_help="why you recommend it (with --recommend)", default=""),
     ),
 )
 

@@ -34,7 +34,8 @@ def waiting(rows: list, head: str) -> str:
     lines = [head]
     for w in rows:
         what = w["item"] or (f"anything in {w['phase']}" if w["phase"] else "anything ready")
-        lines.append(f"  {w['agent']} — for {what}, {clock.fmt_age(w['waiting_s'])} so far")
+        whose = f" ({w['whose']})" if w.get("whose") else ""
+        lines.append(f"  {w['agent']}{whose} — for {what}, {clock.fmt_age(w['waiting_s'])} so far")
     return "\n" + "\n".join(lines)
 
 
@@ -112,7 +113,11 @@ def stop_text(out, a) -> str:
     if not d["actions"]:
         return out.reason
     return "\n".join(
-        f"{r['did']} {r['item']}" + (f": {r['why']}" if r["why"] else "") for r in d["actions"]
+        f"{r['did']} {r['item']}"
+        + (f": {r['why']}" if r["why"] else "")
+        + (f"\n  NOT committed: {r['not_committed']}" if r.get("not_committed") else "")
+        + (f"\n  owed: {', '.join(r['owed'])}" if r.get("owed") else "")
+        for r in d["actions"]
     )
 
 

@@ -18,6 +18,7 @@ from ..infra.localstore import LocalStore
 from ..infra.worktree import load_path
 from . import inbox as IB
 from .lanes import owner as OW
+from .logview import in_log_view, log_view, view_events, view_state
 from .sessions import harness_session_id
 
 _BOOK = "instances.json"
@@ -74,13 +75,15 @@ class Directory:
         self.process = content_digest(self.here.key) if self.here else ""
         self.local_process = PO.Instance("", PO.boot_id(), PO.pid_namespace(), PO.hostname(), 0, "")
         self.clone = log.clone_id(create=False)
-        events = log.read_all()
+        events = view_events(log)
         self.sessions: dict[str, Address] = {}
         self.lanes: dict[str, Address] = {}
         self.ambiguous: set[str] = set()
         self.reused: set[str] = set()
         self._read_sessions(events)
-        self.state = fold(events, strict=False) if lanes else None
+        self.state = None
+        if lanes:
+            self.state = view_state(log) if in_log_view() else fold(events, strict=False)
         if self.state is not None and self.clone:
             self._read_lanes(events, cfg.lease.grace_s)
 
@@ -251,7 +254,7 @@ def _apply(log, cfg, fn: Callable, *, write: bool = True):
             directory, _expire(store.read(_BOOK, default={}), directory, cfg.lease.inbox_retain_s)
         )
 
-    with log.decide_then_append(lambda: Directory(log, cfg)) as directory:
+    with log_view(), log.decide_then_append(lambda: Directory(log, cfg)) as directory:
         result = None
 
         def update(rows):

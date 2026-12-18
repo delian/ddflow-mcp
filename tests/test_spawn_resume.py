@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -345,7 +346,9 @@ def test_the_kilo_lane_argv_gets_its_session_flag_before_the_message():
     at = got.index("--session")
     assert got[at + 1] == "{session}" and got.index(OC.MESSAGE) == at + 2
     opencode = OC.Binary("opencode", "/usr/bin/opencode", "1.19.0", True)
-    none = OC._with_session(opencode, OC.argv_for(opencode))
+    shipped = HR.get("opencode")
+    without = replace(shipped, headless=replace(shipped.headless, resume_flag=""))
+    none = OC._with_session(opencode, OC.argv_for(opencode), descriptor=without)
     assert getattr(none, "status", "") == "unavailable" and "resume_flag" in none.detail
 
 

@@ -34,11 +34,12 @@ from ..config import Config
 from ..core import clock
 from ..core import digest as D
 from ..core.handlers.asks import asks_of
-from ..core.model import fold
+from . import attention_asks as AT
 from .approvals import consume as CN
 from .approvals import request as R
 from .approvals.canon import Canon
 from .ask import engine as E
+from .logview import log_view, view_state
 
 VERB = "record.correct"
 #: The marker of a batch in a request's canonical record (`Canon.state` is this JSON).
@@ -189,6 +190,7 @@ def file(log, cfg: Config, state, agent: str, batch: Batch, reason: str) -> R.Fi
             canon=canon.json(),
         ),
     )
+    AT.announce(log, cfg, asked.id)
     return R.Filed(asked.id, True, canon.digest())
 
 
@@ -214,7 +216,7 @@ def spend_each(
     written than the approval has uses left."""
     done: list[str] = []
     left = 0
-    with log.decide_then_append(lambda: fold(log.read_all(), strict=False)) as state:
+    with log_view(), log.decide_then_append(lambda: view_state(log)) as state:
         at = clock.now_utc().timestamp() if now is None else now
         row = asks_of(state).get(ask_id)
         d = CN._judged(row, canon, ask_id, now=at, cfg=cfg)

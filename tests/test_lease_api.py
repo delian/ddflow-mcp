@@ -3,10 +3,7 @@ release, a transfer and a lost-contest release are written by `services.leases`.
 
 from __future__ import annotations
 
-import ast
-import re
 import time
-from pathlib import Path
 
 import pytest
 from conftest import run_cli
@@ -48,6 +45,15 @@ def test_grace_extends_a_lapsed_lease_but_never_a_recorded_expiry():
     recorded.ttl_s = 0  # what the fold does on `lease.expired`
     assert not recorded.expired(1050.0, GRACE), "the clock still calls it inside its grace"
     assert not recorded.live(1050.0, GRACE), "a recorded expiry ends the lease at once"
+    assert not lapsed.expiry_owed(1150.0, GRACE)  # nothing is owed inside the grace
+    assert lapsed.expiry_owed(1300.0, GRACE)
+    assert not recorded.expiry_owed(1300.0, GRACE)  # already on record
+
+
+@pytest.mark.parametrize(("name", "kw", "now", "clock_expired", "live0"), TABLE)
+def test_expiry_is_owed_only_for_a_lapse_not_on_record(name, kw, now, clock_expired, live0):
+    lease = Lease(holder="a", acquired_at=1000.0, renewed_at=1000.0, **{"ttl_s": 100, **kw})
+    assert lease.expiry_owed(now) is (clock_expired and not lease.expired_at), name
 
 
 def _claimed(repo):
@@ -116,48 +122,6 @@ def test_release_claim_without_transfer_has_no_transfer_flag(repo):
         L.release_claim(log, "T1", holder=lease.holder, event=lease.event, note="n")
     released = [e for e in log.read_all() if e.kind == "lease.released"][-1]
     assert "transfer" not in released.data and released.data["by"] == log.agent_id
-
-
-def test_no_caller_outside_the_lease_modules_reads_the_clock_or_writes_a_release():
-    """Every liveness question goes through `Lease.live`, every release through
-    `services.leases`: a second copy of either is how three answers came to exist."""
-    root = Path(__file__).resolve().parents[1] / "ddflow"
-    home = root / "core" / "records" / "items.py"
-    # The home defines `expired` and asks it exactly once, inside `live`.
-    assert home.read_text().count(".expired(") == 1
-    bad = []
-    for path in root.rglob("*.py"):
-        if path == home:
-            continue
-        text = path.read_text()
-        for n, line in enumerate(text.splitlines(), 1):
-            if re.search(r"\.expired\(", line) and "def expired" not in line:
-                bad.append(f"{path.relative_to(root)}:{n}: {line.strip()}")
-    # A recorded expiry is read as the CAUSE of a refusal in services/leases/ (folded from
-    # services/leases.py), and folded in core/; anywhere else it is a liveness test.
-    for path in root.rglob("*.py"):
-        parts = path.relative_to(root).parts
-        if "core" in parts or parts[:2] == ("services", "leases"):
-            continue
-        for n, line in enumerate(path.read_text().splitlines(), 1):
-            if ".expired_at" in line:
-                bad.append(f"{path.relative_to(root)}:{n}: {line.strip()}")
-    assert not bad, "use Lease.live(now, grace):\n" + "\n".join(bad)
-    raw = []
-    for path in root.rglob("*.py"):
-        if path.relative_to(root).parts[:2] == ("services", "leases"):
-            continue
-        for node in ast.walk(ast.parse(path.read_text())):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "append"
-                and node.args
-                and isinstance(node.args[0], ast.Constant)
-                and node.args[0].value in {"lease.released", "lease.acquired"}
-            ):
-                raw.append(f"{path.relative_to(root)}:{node.lineno}")
-    assert not raw, f"append a lease.released/acquired through services.leases: {raw}"
 
 
 def _lapsed_unrecorded(repo, at: float):

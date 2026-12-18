@@ -12,12 +12,20 @@ from ._docs import declare, int_at_least, knob
 #: ordinary free-text kind first; wake urgency is independent (`services.inbox.wake_reason`).
 REASONS = ("message", "ready", "merge_offer", "yield")
 
+#: Wake kinds only ddflow itself sends: no surface offers them to an agent's own message.
+EVENT_REASONS = ("approval",)
+
 
 @declare("lease")
 @dataclass
 class LeaseConfig:
     """Crash-recoverable ownership of a work item."""
 
+    claim_needs_author: bool = knob(
+        True,
+        doc="Whether a claim is refused when the claiming agent's author model is unknown (operator decision on REV-unknown-author-fail-closed): with no declared model and no `[agent].family`, review cannot tell the author's own model from an independent reviewer. The refusal says how to declare one: `ddflow session start --model <id>` (a bare family name such as `claude` is enough), or `[agent].family` / DDFLOW_AGENT_FAMILY. Never refused: a lane the launcher reserved or launched (it declares the lane's model itself), a session whose `[controllers].role` is `user` or `worker`, a re-claim of a lease already held, and `--force`. Off asks nothing of anyone.",
+        check=lambda v: "" if isinstance(v, bool) else "must be true or false",
+    )
     ttl_s: int = knob(
         1800,
         doc="Seconds a lease stays valid without a heartbeat. After this it is EXPIRED and reclaimable. Longer = fewer false expiries when an agent is deep in a slow gate; shorter = faster recovery after a crash.",

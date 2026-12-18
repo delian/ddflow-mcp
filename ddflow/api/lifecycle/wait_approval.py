@@ -34,6 +34,7 @@ from ...services import jobs as J
 from ...services import leasekeep as LK
 from ...services import waits as WT
 from .._base import _load
+from ..approvals_question import read_command
 from . import wait_question as WQ
 
 
@@ -194,7 +195,7 @@ def _judge_approval(st, ask_id: str, now: float) -> dict[str, Any]:
     }
 
 
-def _approval_advice(v: dict[str, Any], ask_id: str) -> str:
+def _approval_advice(v: dict[str, Any], ask_id: str, wait_s: int = 0) -> str:
     """What to do on an approval wait's end: resume the gated command, or stop. Nothing to
     claim -- the lane already holds its item and only needs the answer it asked for."""
     if v["status"] == "ready":
@@ -204,11 +205,11 @@ def _approval_advice(v: dict[str, Any], ask_id: str) -> str:
         return f"{ask_id} answered: re-run the gated command with --approval {ask_id}"
     if v["status"] == "hopeless":
         return f"not waiting: {v['why']}"
-    return f"still pending: run `ddflow wait --approval {ask_id}` again to keep waiting"
+    return f"still pending: run `{read_command(ask_id, wait_s)}` again to keep waiting"
 
 
 def _approval_outcome(
-    v: dict[str, Any], data: dict[str, Any], waited: float, ask_id: str
+    v: dict[str, Any], data: dict[str, Any], waited: float, ask_id: str, wait_s: int = 0
 ) -> O.Outcome:
     """The Outcome of an approval wait: ready (exit 0), hopeless (exit 2, waiting cannot
     help), or still pending at the deadline (exit 2, naming the wait that would resume)."""
@@ -218,8 +219,8 @@ def _approval_outcome(
         return O.nothing("wait", f"Not waiting: {v['why']}", **data)
     return O.nothing(
         "wait",
-        f"Still pending after {round(waited)}s: {v['why']} Run `ddflow wait --approval "
-        f"{ask_id}` again to keep waiting.",
+        f"Still pending after {round(waited)}s: {v['why']} Run `{read_command(ask_id, wait_s)}` "
+        "again to keep waiting.",
         **data,
     )
 
@@ -288,10 +289,10 @@ def _wait_approval(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
         return _judge_approval(st, approval, now)
 
     def result(v: dict[str, Any], waited: float, freed: list[str]) -> O.Outcome:
-        answer, advice = None, _approval_advice(v, approval)
+        answer, advice = None, _approval_advice(v, approval, cfg.agent.ask_wait_s)
         if question:
             v, answer = WQ._deliver(log, v, approval, me)
-            advice = WQ._advice(v, approval, WQ._item_of(asked), answer)
+            advice = WQ._advice(v, approval, WQ._item_of(asked), answer, cfg.agent.ask_wait_s)
         data = empty_v(v)
         data.update(
             waited_s=round(waited),
@@ -302,7 +303,7 @@ def _wait_approval(  # noqa: PLR0913, PLR0917 -- the facets `wait` forwards
         )
         if question and v["status"] == "blocked":
             return O.nothing("wait", f"After {round(waited)}s, {approval} is {advice}", **data)
-        return _approval_outcome(v, data, waited, approval)
+        return _approval_outcome(v, data, waited, approval, cfg.agent.ask_wait_s)
 
     v = judge(st)
     if v["status"] != "blocked" or timeout == 0:

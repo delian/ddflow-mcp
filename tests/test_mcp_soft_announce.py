@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 import pytest
+from _wait import wait_until
 
 from ddflow.mcpshim import announce as A
 from ddflow.mcpshim import shim as SH
@@ -404,14 +405,20 @@ def test_silence_in_the_window_is_recorded_and_a_late_refetch_overrides(conn):
     c.send("x/y")
     c.reply(c.n)
     c.swap()
-    c.notes(1.0)  # longer than the window: silent
     ann = A.of(c.shim)
     info = {"name": "a-client-nobody-has-heard-of", "version": "0.1"}
-    assert ann.observations.state(info) == "ignores"
+    wait_until(lambda: ann.observations.state(info) == "ignores")  # the window closed silent
     assert ann.unacknowledged is True
     c.send("tools/list")
     c.reply(c.n)
     assert ann.observations.state(info) == "honours" and ann.unacknowledged is False
+
+
+def test_a_window_that_opens_late_is_still_recorded_as_silence(conn, monkeypatch):
+    """B4ec8773e3b: a loaded host opens the window late; the test must wait for the record,
+    not assume it is there after a fixed drain."""
+    monkeypatch.setattr(A, "DEFAULT_DEBOUNCE", (1.2, 2.0))
+    test_silence_in_the_window_is_recorded_and_a_late_refetch_overrides(conn)
 
 
 def test_no_handshake_probe_exists_in_the_shim_path(conn):

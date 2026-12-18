@@ -13,6 +13,8 @@ from functools import lru_cache
 
 from ...core import globs as G
 from ...core import progress as PR
+from ...core.digest import REDACTED
+from ..kindpipeline import configured_gate_ids
 from .facts import Lease, Outcome, Span
 from .providers import Context, dimension_names, key_for, run_providers
 from .stats import rate, stat
@@ -84,13 +86,31 @@ def review_rounds(ctx: Context) -> list[int]:
     return [counts.get(s.item, 0) for s in completed_spans(ctx)]
 
 
+def _gate_aliases(ctx: Context) -> dict[str, str]:
+    """Raw historical gate id -> its display row, for ids no configured workflow knows.
+
+    The event log survives configuration changes and old recording bugs. Its arbitrary ids are
+    evidence for an aggregate ``other`` row, not a reason to invent project gates. The effective
+    kind pipelines share the lookup the rest of the service uses; required and merge checks name
+    real gates too, even when no current pipeline runs them. A redaction marker is explicitly not
+    a gate id and keeps its stable privacy placeholder (B829400ae7e).
+    """
+    known = configured_gate_ids(ctx.cfg)
+    unknown = {o.gate for o in scoped_outcomes(ctx) if o.gate not in known and o.gate != REDACTED}
+    if not unknown:
+        return {}
+    label = f"other ({len(unknown)} {'name' if len(unknown) == 1 else 'names'})"
+    return dict.fromkeys(unknown, label)
+
+
 def outcome_table(ctx: Context, group_by: str) -> list[dict]:
     """Verdict counts and failure, skip and unavailable rates per group of ``group_by``."""
     minimum = int(ctx.cfg.metrics.min_samples)
+    aliases = _gate_aliases(ctx) if group_by == "gate" else {}
     groups: dict[str, Counter] = defaultdict(Counter)
     for o in scoped_outcomes(ctx):
         if key := key_for(group_by, o, ctx):  # a dimension that does not apply gives ''
-            groups[key][o.kind] += 1
+            groups[aliases.get(key, key)][o.kind] += 1
     rows = []
     for name, c in sorted(groups.items()):
         total = sum(c.values())
@@ -194,14 +214,18 @@ def build(ctx: Context, group_by: str = "gate") -> dict:
 
     cycle = need("cycle_time", [s.cycle_s for s in completed_spans(ctx)], "completed items")
     timed = _timed(ctx)
+    aliases = _gate_aliases(ctx)
     per_gate: dict[str, list[float]] = defaultdict(list)
     untimed: dict[str, int] = defaultdict(int)
     for o, secs in timed:
+        name = aliases.get(o.gate, o.gate)
         if secs is None:
-            untimed[o.gate] += 1
+            untimed[name] += 1
         else:
-            per_gate[o.gate].append(secs)
-    waits = gate_waits(ctx)
+            per_gate[name].append(secs)
+    waits: dict[str, list[float]] = defaultdict(list)
+    for gate, samples in gate_waits(ctx).items():
+        waits[aliases.get(gate, gate)].extend(samples)
     gate_time = [
         {
             "gate": g,

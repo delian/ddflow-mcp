@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "intake.depth"
+new = '"auto"'
+why = "How much of the request pack is built when the caller names no depth: quick, standard, or auto (standard)."
+effect = "applies only to `ddflow plan request`."
+impact = "additive"

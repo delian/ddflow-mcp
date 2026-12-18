@@ -19,17 +19,19 @@ a new id on every run (`R-onboard-harness-memory-dedupe`).
 
 from __future__ import annotations
 
+import contextlib
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from ..config import Config
-from ..core.model import fold
 from ..core.slug import ascii_slug, claude_project_slug
 from ..infra.log import EventLog
 from .enforce import UnreadableYaml, read_precommit_yaml
 from .importer import Duplicate, Found
+from .logview import transaction_state
 from .similar import same_text, screen
 
 #: Where Claude Code roots its per-project state, and the name of the memory directory.
@@ -273,6 +275,18 @@ def render(scan_result: HarnessScan, kept: list[Found], duplicates: list[Duplica
     return "\n".join(lines)
 
 
+@contextlib.contextmanager
+def _held(log: EventLog, state: Any) -> Iterator[Any]:
+    """The append lock with the state `apply` judges by: the caller's own when it gave one,
+    else the log's, read before the lock and brought up to date under it."""
+    if state is not None:
+        with log.transaction():
+            yield state
+    else:
+        with transaction_state(log) as now:
+            yield now
+
+
 def apply(
     log: EventLog, found: list[Found], *, state: Any = None, cfg: Config | None = None
 ) -> list[str]:
@@ -295,13 +309,10 @@ def apply(
     cfg = cfg or Config.load(log.root)
     # The read-decide-append runs INSIDE the lock: a second onboarding run must not pass
     # the same "already remembered" check and append the same fact (roborev on a7aa493).
-    # The fold is O(events) under the lock, which this one-shot import can afford; a hot
-    # path would not.
+    # Only what was appended is applied under the lock.
     out: list[str] = []
-    with log.transaction():
-        if state is None:
-            state = fold(log.read_all(), strict=False)
-        memories = getattr(state, "memories", {})
+    with _held(log, state) as known:
+        memories = getattr(known, "memories", {})
         id_text = {
             mid: same_text(m.text) for mid, m in memories.items() if getattr(m, "live", True)
         }
@@ -309,7 +320,7 @@ def apply(
         text_forgotten = {same_text(m.text): m for m in forgotten_ids.values()}
         texts = set(id_text.values())
         # One pass over the queue for the whole list: the state does not change in the loop.
-        near = {h.index: h for h in screen([_as_record(f) for f in found], state, cfg)[1]}
+        near = {h.index: h for h in screen([_as_record(f) for f in found], known, cfg)[1]}
         for n, f in enumerate(found):
             limit = cfg.memory.max_chars
             if len(f.body) > limit:

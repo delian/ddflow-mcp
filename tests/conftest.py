@@ -147,6 +147,14 @@ def _no_first_call_start(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _claims_need_no_author(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`[lease].claim_needs_author` (default on) refuses a claim by an agent that declared no
+    model; the suite's many tests claim as bare names. tests/test_claim_needs_author.py turns
+    it back on."""
+    monkeypatch.setenv("DDFLOW_LEASE_CLAIM_NEEDS_AUTHOR", "false")
+
+
+@pytest.fixture(autouse=True)
 def _no_baseline_measure(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[baseline].measure`` (default auto) starts a detached whole-suite run when a gate judged
     a failure on a sha with no record; a test that fails a gate must not leave one running.
@@ -179,6 +187,26 @@ def _no_ambient_harness_marker(monkeypatch: pytest.MonkeyPatch) -> None:
 
     for var in HARNESS_MARKERS:
         monkeypatch.delenv(var, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_host_gate_probes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[lanes] gate_preflight`` (default refuse) resolves every gate of a lane's item before
+    the lane starts: it runs the probe of each gate tool on PATH and asks each keyless reviewer
+    endpoint for its models. The suite's launch tests must not reach the review tool or the
+    network of the host they run on, nor be refused because of what that host lacks.
+    tests/test_lane_gate_preflight.py puts the real check back with fake probes."""
+    from ddflow.services.lanes import gate_preflight
+
+    monkeypatch.setattr(gate_preflight, "check", lambda *a, **kw: gate_preflight.Verdict())
+
+
+@pytest.fixture(autouse=True)
+def _no_controller_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[controllers].record`` (default on) registers the control session behind every call
+    that wrote, and the suite's calls run under the real harness session of whoever runs it: it
+    would add events to unrelated tests. tests/test_controller_wiring.py turns it back on."""
+    monkeypatch.setenv("DDFLOW_CONTROLLERS_RECORD", "off")
 
 
 CALLER_IDENTITY_VARS = (

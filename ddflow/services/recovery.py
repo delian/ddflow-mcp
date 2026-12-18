@@ -39,11 +39,13 @@ from ..services import leases as L
 from ..services import mergequeue as MQ
 from ..services import recovery_guards as _guards
 from ..services import treefence as TF
+from ..services.lanes import owner as OW
 from ..services.lanes.chain_writes import prepare_terminal_ledger
 from ..services.leases.common import record_expiry_attempt as _record_expiry_attempt
 from ..services.leases.common import record_resume as _record_resume
 from ..services.leases.lifecycle import _drain_remote_drops
 from ..services.leases.model import LeaseError
+from ..services.logview import log_view, view_events
 
 # Keep the established facade while guard evaluation lives in its cohesive module.
 _attempt_stop = _guards._attempt_stop
@@ -126,7 +128,7 @@ def _guard_evidence(log):
     cached = getattr(log, "_recovery_guard_evidence", None)
     if cached is not None and cached[0] == mark:
         return cached[1]
-    events = log.read_all()
+    events = view_events(log)
     evidence = (_attempts(events), _progress_index(events))
     log._recovery_guard_evidence = (mark, evidence)
     return evidence
@@ -142,13 +144,13 @@ def constrain_actions(actions, cfg, repo):
 
 
 @contextlib.contextmanager
-def pass_lock(repo: Path):
-    """Hold the recovery flock or yield False (another pass holds it)."""
+def pass_lock(repo: Path, name: str = LOCK):
+    """Hold the recovery flock (or the pass flock ``name``), or yield False: it is held."""
     d = local_dir(repo)
     d.mkdir(parents=True, exist_ok=True)
     with contextlib.ExitStack() as stack:
         try:
-            stack.enter_context(fsio.file_lock(d / LOCK, 0))
+            stack.enter_context(fsio.file_lock(d / name, 0))
         except fsio.LockTimeout:
             yield False
             return
@@ -355,12 +357,25 @@ def _fence_problem(repo: Path, log, a, cfg, *, st) -> str:
     )
 
 
+def _owner_moved(log, a) -> str:
+    """For an expiry allowed by a lane's owner record (the automatic pass): why it no longer
+    is, when the lane got another record since the plan (an adoption changes no lease)."""
+    want = a.evidence.get("owner_record")
+    if not want:
+        return ""
+    rec = OW.latest(view_events(log)).get(a.evidence.get("holder"))
+    if rec is not None and rec.event == want:
+        return ""
+    return "the lane's owner changed since the recovery scan"
+
+
 def _decision_state(log):
     """Preserve the verified mark while merging legacy/new attempt evidence."""
     mark = log.mark()
+    events = view_events(log)  # before the state: a catch-up puts leases back as folded
     state = L._fold(log)
     state._recovery_log_mark = mark
-    state._recovery_attempt_evidence = merge_legacy_attempts(state, log.read_all())
+    state._recovery_attempt_evidence = merge_legacy_attempts(state, events)
     return state
 
 
@@ -374,8 +389,8 @@ def _abandon_decision(log, cfg):
 def _expire(repo: Path, log, a, cfg, agent: str = "", *, clock: Clock | None = None) -> dict:
     """Expire only the exact expired lease and unchanged tree named by the plan."""
     config = _config(repo, cfg)
-    with log.decide_then_append(lambda: _decision_state(log)) as snapshot:
-        if changed := _fence_problem(repo, log, a, config, st=snapshot):
+    with log_view(), log.decide_then_append(lambda: _decision_state(log)) as snapshot:
+        if changed := _owner_moved(log, a) or _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
         if blocked := _attempt_stop(log, a.item, cfg, agent, state=snapshot, clock=clock):
             return {"item": a.item, "applied": False, **blocked}
@@ -441,7 +456,7 @@ def _one_safe(repo, log, agent, a, L, MQ, cfg=None, *, clock: Clock | None = Non
         return _expire(repo, log, a, cfg, agent, clock=clock)
     if a.evidence.get("effect") == "record_unavailable":
         GA = importlib.import_module("ddflow.api.gates")
-        swept = GA.sweep_dead_runs(repo, agent, a.item)
+        swept = GA.sweep_dead_runs(repo, agent, a.item, a.evidence.get("gate", ""))
         return {
             "item": a.item,
             "applied": bool(swept),
@@ -555,7 +570,7 @@ def _abandon_stale_backlog(repo: Path, log, agent: str, a, cfg) -> dict:
         # record. Real logged work never takes this path: every production plan is fenced.
         return _abandon_now(repo, agent, a)
     config = _config(repo, cfg)
-    with log.decide_then_append(lambda: _abandon_decision(log, config)) as snapshot:
+    with log_view(), log.decide_then_append(lambda: _abandon_decision(log, config)) as snapshot:
         if changed := _fence_problem(repo, log, a, config, st=snapshot):
             return {"item": a.item, "applied": False, "note": changed}
         wt_text = a.evidence.get("worktree", "")

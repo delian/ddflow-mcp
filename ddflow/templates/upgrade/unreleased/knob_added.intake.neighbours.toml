@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "intake.neighbours"
+new = "24"
+why = "How many of the best-scoring open items stand for a request in the code, gaps and placement sections."
+effect = "applies only to `ddflow plan request`."
+impact = "additive"

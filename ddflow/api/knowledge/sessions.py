@@ -16,6 +16,7 @@ from ...services import handoff_pack as HP
 from ...services import inbox as IB
 from ...services import session_mail as SM
 from ...services import sessions as S
+from ...services.logview import log_view
 from ...services.wake import sinks as WAKE
 from .._base import _load
 from ..schedule_tick import lazy as _schedule_tick
@@ -469,7 +470,10 @@ def session_end(repo: Path, session: str, *, summary: str = "", agent: str = "")
 
     log, cfg, _st = _load(repo, agent)
     try:
-        with log.decide_then_append(lambda: SM.Directory(log, cfg, lanes=False)) as directory:
+        with (
+            log_view(),
+            log.decide_then_append(lambda: SM.Directory(log, cfg, lanes=False)) as directory,
+        ):
             directory.check_close(session)
             S.end(log, session, summary=summary)
     except SM.Refusal as exc:

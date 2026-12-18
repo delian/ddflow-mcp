@@ -57,8 +57,7 @@ KNOWN_UNREAD: dict[str, str] = {
     # that caller is not yet wired, so nothing reads it yet.
     "pins.mergiraf_keep_pct": "declared for the `pins drivers --check` mergiraf keep/drop evaluation; keep_mergiraf has no caller yet",
     # Read through an alias the regex cannot see: `cfg = Config.load(repo).companions` then
-    # `cfg.tool_probe_timeout_s` (ddflow/services/toolrun.py) IS a read of companions.*.
-    "companions.tool_probe_timeout_s": "read via alias cfg = Config.load(repo).companions in services/toolrun.py",
+    # `cfg.tool_run_timeout_s` (ddflow/services/toolrun.py) IS a read of companions.*.
     "companions.tool_run_timeout_s": "read via alias cfg = Config.load(repo).companions in services/toolrun.py",
     # Declared for TE-limit-aware-routing: read by the section's own accessors
     # (`PricesConfig.limit_of` / `reset_of` read `self.limit` / `self.reset`), so no source

@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/forbidden.py:_MAX_PLACES" = "a bound on how many directories one shell line is followed through before the guard fails closed; a safety cap of the parser, not a preference"

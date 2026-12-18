@@ -373,7 +373,7 @@ def owed_gates(
     Silence and a failure both leave a gate owed -- a queued merge never skips one. ``also``
     names more gates the integrator runs itself (a released entry's machine gates)."""
     defs = G.load_gates(repo, cfg)
-    s = G.status(st, cfg, it.id, defs, diff=lambda: changed_paths(repo, it))
+    s = G.status(st, cfg, it.id, defs, diff=lambda: changed_paths(repo, it), repo=repo)
     mine = {"ci", "merge", *also} | ({"unit_tests"} if unit_tests else set())
     return [
         f"{g} ({it.gate_outcome(g) or 'no outcome'})"

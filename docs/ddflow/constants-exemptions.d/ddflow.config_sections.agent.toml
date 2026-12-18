@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/config_sections/agent.py:ASK_WAIT_MAX_S" = 'the ceiling of the agent.ask_wait_s knob: below the shortest shell limit a harness descriptor declares ([mcp].shell_timeout_s); a protocol invariant tested against the descriptors, not a workload setting'

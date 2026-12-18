@@ -17,6 +17,8 @@ from ddflow.services.metrics.facts import collect
 from ddflow.services.metrics.providers import Context
 from ddflow.services.perf import render_text, report, store, wiring
 
+ALWAYS = True  # scans the source as text: no import closure reaches it (Bc2e84ec92f)
+
 
 def _ctx(log: Log, cfg: Config | None = None) -> Context:
     state, default_cfg, now = frozen(log)

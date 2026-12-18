@@ -12,10 +12,12 @@ from ...core import ids as IDS
 from ...core import outcome as O
 from ...core.defaults import DEFAULT_PRIORITY
 from ...core.flow import FEATURE, branch_kind
-from ...core.model import ABANDONED, DONE, Item, fold
+from ...core.model import ABANDONED, DONE, Item
+from ...services.asked import Asked, ask
 from ...services.bug_globs import fix_task_globs, inherited_glob_warning
 from ...services.completion import fixes_of
 from ...services.items import TaskDraft, add_task
+from ...services.logview import screened_transaction
 from .._base import _load
 
 #: A fix task's title is the bug's headline behind "Fix bug X:" -- the words `show <bug>`
@@ -154,8 +156,66 @@ def missing_loud(root: Path, globs: list[str]) -> list[str]:
     return out
 
 
+def _fix_scope(
+    log, cfg, st, asked: Asked, *, summary: str, item: str, globs: str, scope: str
+) -> tuple[list[str], list[str], list[str]]:
+    """(kept globs, dropped globs, warnings) of a fix task: `fix_task_globs` and
+    `missing_loud`, which list the tree with git."""
+    src = st.items.get(item) if item else None
+    source = list(src.globs) if src else []
+    named_at = cfg.bugs.named_scope_at
+
+    def probe():
+        kept, dropped = fix_task_globs(
+            log.root,
+            globs,
+            source,
+            summary,
+            tool_bug=scope == "ddflow",
+            named_scope_at=named_at,
+        )
+        return kept, dropped, missing_loud(log.root, kept) if globs else []
+
+    # `globs` is a comma list or a list: its text is the key either way
+    key = ("scope", str(globs), tuple(source), summary, scope == "ddflow", named_at)
+    return ask(asked, key, probe)
+
+
+def _ask_found_scope(
+    log, cfg, st, bug_id: str, *, no_task: bool, summary: str, item: str, globs: str, scope: str
+) -> Asked:
+    """`bug found`'s fix task scope, asked before the lock; nothing when it files no task."""
+    asked: Asked = {}
+    if cfg.bugs.file_task and not no_task:
+        held = st.bugs.get(bug_id)
+        scope = scope or (held.scope if held else "project")
+        _fix_scope(log, cfg, st, asked, summary=summary, item=item, globs=globs, scope=scope)
+    return asked
+
+
+def _ask_bulk_scopes(log, cfg, st, bug_id: str) -> Asked:
+    """`bug file-tasks`' fix task scopes, asked before the lock."""
+    asked: Asked = {}
+    for b in _bugs_without_task(st, cfg, bug_id):
+        _fix_scope(
+            log, cfg, st, asked, summary=b.summary, item=b.item,
+            globs=",".join(b.globs), scope=b.scope,
+        )  # fmt: skip
+    return asked
+
+
 def _file_fix_task(
-    log, cfg, st, bug_id: str, *, title: str, summary: str, item: str, globs: str, scope: str = ""
+    log,
+    cfg,
+    st,
+    bug_id: str,
+    *,
+    title: str,
+    summary: str,
+    item: str,
+    globs: str,
+    scope: str = "",
+    asked: Asked | None = None,
 ) -> dict[str, Any]:
     """File the task that fixes ``bug_id`` and return ``{fix_task, filed, phase_made}``.
 
@@ -174,6 +234,8 @@ def _file_fix_task(
     transaction; ``st`` is updated in place so a loop (`bug_file_tasks`) sees what it made.
     ``filed`` is False when the bug already has its fix: the open bug-fix task ``item``
     names, or a `fix-<bug>` already in the queue.
+
+    ``asked`` holds the scope `_fix_scope` worked out before the caller took the lock.
     """
 
     tid = _fix_task_id(st, cfg, bug_id, item)
@@ -211,15 +273,11 @@ def _file_fix_task(
         f"`ddflow bug fixed {bug_id} --regression-test <test> --landed <sha>`, which checks "
         f"the test before and after that commit."
     )
-    kept, dropped = fix_task_globs(
-        log.root,
-        globs,
-        src.globs if src else [],
-        summary,
-        tool_bug=scope == "ddflow",
-        named_scope_at=cfg.bugs.named_scope_at,
-    )
-    warnings = missing_loud(log.root, kept) if globs else []
+    kept, dropped, missing = _fix_scope(
+        log, cfg, st, {} if asked is None else asked,
+        summary=summary, item=item, globs=globs, scope=scope,
+    )  # fmt: skip
+    kept, warnings = list(kept), list(missing)
     warnings += inherited_glob_warning(item, src.globs if src else [], kept, explicit=bool(globs))
     if dropped:
         body += f"\n\nNot attached, they match nothing in the tree: {', '.join(dropped)}."
@@ -327,13 +385,9 @@ def _bind_existing_fix_task(log, st, b, task_id: str, cfg, *, dry_run: bool) -> 
     )
 
 
-def _file_missing_tasks(log, cfg, st, bug_id: str, dry_run: bool) -> dict[str, Any]:
-    """File or preview the automatic tasks selected by one bug id or all open bugs."""
-    filed: list[str] = []
-    linked: list[str] = []
-    tasks: dict[str, str] = {}
-    links: dict[str, dict[str, str]] = {}
-    todo = sorted(
+def _bugs_without_task(st, cfg, bug_id: str) -> list:
+    """The open bugs (``bug_id``, or all) that need a fix task, oldest first."""
+    return sorted(
         (
             b
             for b in st.bugs.values()
@@ -341,7 +395,17 @@ def _file_missing_tasks(log, cfg, st, bug_id: str, dry_run: bool) -> dict[str, A
         ),
         key=lambda b: (b.found_at, b.id),
     )
-    for b in todo:
+
+
+def _file_missing_tasks(
+    log, cfg, st, bug_id: str, dry_run: bool, asked: Asked | None = None
+) -> dict[str, Any]:
+    """File or preview the automatic tasks selected by one bug id or all open bugs."""
+    filed: list[str] = []
+    linked: list[str] = []
+    tasks: dict[str, str] = {}
+    links: dict[str, dict[str, str]] = {}
+    for b in _bugs_without_task(st, cfg, bug_id):
         if dry_run:
             # The same test the write path applies, so the prediction is the outcome.
             if _has_fix_task(st, cfg, b.id, b.item):
@@ -361,6 +425,7 @@ def _file_missing_tasks(log, cfg, st, bug_id: str, dry_run: bool) -> dict[str, A
             item=b.item,
             globs=",".join(b.globs),
             scope=b.scope,
+            asked=asked,
         )
         # A partial `bug.found` carries the link: the fold merges and never blanks
         # (`_h_bug_found`), and an older ddflow folds it as the record it already has.
@@ -414,11 +479,18 @@ def bug_file_tasks(
             "bug.file_tasks",
             "pass a bug id with task; task cannot be used with every or a preview",
         )
-    log, cfg, st = _load(repo, agent)
+    log, cfg, _st = _load(repo, agent)
     preview = not bug_id and not every
     dry_run = dry_run or preview
-    with log.transaction():
-        st = fold(log.read_all(), strict=False)
+    asks_git = not dry_run and not task_id
+
+    def screen(now) -> Asked:
+        return _ask_bulk_scopes(log, cfg, now, bug_id) if asks_git else {}
+
+    def moved(event, _asked: Asked) -> bool:
+        return asks_git and event.kind.partition(".")[0] in ("bug", "item", "task", "phase")
+
+    with screened_transaction(log, screen, moved) as (st, asked):
         # Checked on THIS fold, inside the lock: a bug filed or closed since `_load` counts.
         if bug_id:
             b = st.bugs.get(bug_id)
@@ -432,5 +504,5 @@ def bug_file_tasks(
                 )
             if task_id:
                 return _bind_existing_fix_task(log, st, b, task_id, cfg, dry_run=dry_run)
-        result = _file_missing_tasks(log, cfg, st, bug_id, dry_run)
+        result = _file_missing_tasks(log, cfg, st, bug_id, dry_run, asked)
     return _file_tasks_outcome(result, bug_id, dry_run, preview)

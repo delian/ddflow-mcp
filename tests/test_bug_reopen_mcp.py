@@ -91,6 +91,9 @@ def test_reopen_is_an_action_of_the_bug_family(repo):
     reopened = _family_call(srv, action="reopen", id=bid, reason="it was real after all")
     assert not reopened.get("isError"), reopened
     assert reopened["_meta"]["exit"] == 0, reopened
+    body = json.loads(reopened["content"][0]["text"])
+    # B-bug-reopen-schema-says-invalid: reopening is not closing a bug as invalid.
+    assert body["schema"] == "bug_reopen@1"
     assert _bug(repo, bid)["state"] == "open"
 
 

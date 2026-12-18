@@ -66,6 +66,7 @@ class Facts:
     model_format: str = ""
     effort_flag: str = ""
     effort_values: tuple[str, ...] = ()  #: empty with a flag: any value is passed through
+    effort_suffix: str = ""  #: no flag: the effort is appended to the model id after this
     budget_flag: str = ""
     cwd_flag: str = ""  #: "" = the worker runs in the process's own cwd
     permissions: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -271,6 +272,7 @@ def _from_descriptor(h: Any, over: dict[str, str] | None = None) -> Facts | None
     if hl is None or hl.none or not hl.argv:
         return _no_process_route(h, spawn, tab, over)
     got = h.facts.get("headless.argv", {})
+    suffix = getattr(hl, "effort_suffix", "")
     stream = hl.output_format.startswith("stream")
     unsaid = not tab.budget_flag and not any("budget" in u for u in tab.unverified)
     no_budget = (_NO_BUDGET,) if unsaid else ()
@@ -289,7 +291,8 @@ def _from_descriptor(h: Any, over: dict[str, str] | None = None) -> Facts | None
         where="descriptor",
         model_flag=hl.model_flag or tab.model_flag,
         model_format=tab.model_format,
-        effort_flag=hl.effort_flag or tab.effort_flag,
+        effort_flag="" if suffix else hl.effort_flag or tab.effort_flag,
+        effort_suffix=suffix,
         effort_values=tab.effort_values,
         budget_flag=tab.budget_flag,
         cwd_flag=tab.cwd_flag,

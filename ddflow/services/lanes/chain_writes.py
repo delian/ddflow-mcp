@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
 from ...core.events import Event
+from ..logview import log_view_of, view_events
 from .chain_records import ChainLedger
 
 EventRow = tuple[str, str, dict[str, Any]]
@@ -32,7 +33,7 @@ def prepare_terminal_ledger(
     """Fold from the caller's optimistic snapshot before it takes the append lock."""
     if not enabled:
         return None
-    return ChainLedger.from_events(log.read_all() if events is None else events)
+    return ChainLedger.from_events(view_events(log) if events is None else events)
 
 
 def _audited_rows(ledger: ChainLedger, rows: Iterable[EventRow]) -> list[EventRow]:
@@ -71,7 +72,7 @@ def record_terminals(
         return
 
     def progress() -> list[EventRow]:
-        return _audited_rows(ChainLedger.from_events(log.read_all()), rows)
+        return _audited_rows(ChainLedger.from_events(view_events(log)), rows)
 
-    with log.decide_then_append(progress) as records:
+    with log_view_of(log), log.decide_then_append(progress) as records:
         log.append_many(records)

@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "intake.request_pack"
+new = '"on"'
+why = "Whether `ddflow plan request` answers: the one read for a request that has no item yet."
+effect = "applies only to `ddflow plan request`."
+impact = "additive"

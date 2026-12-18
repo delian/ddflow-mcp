@@ -1,0 +1,6 @@
+[[change]]
+kind = "feature"
+key = "lane-private-share-disabled"
+why = "A lane of the opencode family (opencode, kilo) runs with a private HOME, so the person's own `share` setting was not read there and a lane's sessions followed the binary's default; the operator's standing rule is that no session is published."
+effect = "Each harness row of models/routes/harness-provider.toml may carry a `settings` table of top-level config keys, rendered by the one shared provider template into every lane's private config; the shipped rows of both family members set share = \"disabled\". A row may not set a key the provider block writes itself (provider, model, mcp, instructions, $schema). Nothing in the project or in the person's own config is written."
+impact = "additive"

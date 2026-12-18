@@ -133,13 +133,20 @@ A stop asked while the supervisor is still starting is QUEUED: a marker file `.d
 
 Only what ddflow itself started is ever signalled: the one pid is the supervisor the registry
 (`.ddflow/local/lanes/<lane>.json`) names, re-proven by its kernel start time just before the signal. An
-unknown lane, an ended lane, a lane whose supervisor is gone or whose pid has been reused by another
-process, a lane that never recorded a supervisor within its start grace and a lane with no recorded start time are REFUSED (exit 3) with the next call, and nothing is
+unknown lane, an ended lane, a lane whose supervisor is gone while its agent still runs or whose pid has been reused by another
+process and a lane with no recorded start time are REFUSED (exit 3) with the next call, and nothing is
 signalled: no process is found by a name or pattern, and nothing else is ever killed. The one knob is
 the existing `lanes.stop_grace_s` (`ddflow config lanes.stop_grace_s 30`, 0 stops at once); there is no new
 knob. Over MCP: `ddflow_admin action=spawn verb=stop lane=L` (no tool of its own).
 Prompt: "stop lane cheap-impl-2026... and tell me when it has ended" -> `ddflow spawn stop <lane>`, then
 poll `spawn status <lane>` until its state is `ended`.
+
+A lane whose processes are gone is SETTLED instead, signalling nothing: either its supervisor and
+agent both died, or no supervisor was ever recorded (the start crashed) and the start grace has passed
+and its supervisor job no longer runs. `stop` writes the run's `lane.ended` (class `launch_failed` for a
+run that never started, which also frees the claim and is not counted against `spawn.max_resumes`), and
+`spawn resume <lane>` (or, with no session, a fresh `spawn --run`) is the next call. A `resume` whose
+claim is refused or raises puts the ended entry back as it was.
 
 ## Results back to the master (AA-spawn-result)
 

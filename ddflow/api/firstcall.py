@@ -11,7 +11,6 @@ The session it opens is recorded with the harness name, so the start is attribut
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -21,29 +20,11 @@ from ..infra.log import EventLog
 from ..services import harnessreg as HR
 from ..services import hookwriters as HW
 from ..services import sessions as S
+from ..services.clientharness import harness_of
 from .setup import _session_start
 
 #: Tools that already carry the start of a session in their own answer.
 CARRIES_START = frozenset({"ddflow_brief"})
-
-
-def harness_of(client_info: Mapping[str, Any], environ: Mapping[str, str] | None = None) -> str:
-    """The descriptor id of the connecting agent: its session variable, else its
-    ``clientInfo.name`` containing a descriptor id or family. "" when it cannot be told."""
-    if found := HR.detect(os.environ if environ is None else environ):
-        return found
-    name = str(client_info.get("name", "")).lower()
-    if not name:
-        return ""
-    # An id in the name, else a family; only a UNIQUE match counts (a family is shared by
-    # several descriptors, and a wrong guess would switch off the start for the right agent).
-    for hits in (
-        {h.id for h in HR.load() if h.id and h.id in name},
-        {h.id for h in HR.load() if h.family and h.family in name},
-    ):
-        if len(hits) == 1:
-            return hits.pop()
-    return ""
 
 
 def hook_delivers(repo: Path, harness: str) -> bool:

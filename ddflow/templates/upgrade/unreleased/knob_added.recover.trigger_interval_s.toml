@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "recover.trigger_interval_s"
+new = "300"
+why = "The automatic recovery pass must not start a process on every `brief`."
+effect = "300 (default): at most one automatic pass per five minutes on a machine, and only when something is owed."
+impact = "additive"

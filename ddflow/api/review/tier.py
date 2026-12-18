@@ -13,10 +13,18 @@ from ...services.review.model import REVIEWED as RV_REVIEWED
 
 
 def _author(st, cfg, agent: str) -> str:
-    """The author identity a tier is judged against: the model the agent's session
-    declared (so the author's own model can be told from a sibling), else the configured
-    `[agent].family`. Nothing here is written to the log but the resulting tier."""
-    return open_session_model(st, agent) or cfg.agent.family
+    """The author identity a tier is judged against: the model the agent declared at
+    `session start` (so the author's own model can be told from a sibling), else the
+    configured `[agent].family` -- which also wins over a declared model of another
+    family: a declaration outlives later sessions and may be old, the config is current.
+    Nothing here is written to the log but the resulting tier."""
+    declared, family = open_session_model(st, agent), cfg.agent.family
+    if not declared or (
+        family
+        and GR.family_of_name_or_value(declared, cfg) != GR.family_of_name_or_value(family, cfg)
+    ):
+        return family
+    return declared
 
 
 def _tier_evidence(st, cfg, agent: str, best, results=None) -> dict[str, Any]:

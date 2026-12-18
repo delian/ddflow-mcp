@@ -10,6 +10,7 @@ A message has a REASON -- why the receiver is being woken -- from `REASONS`:
 * ``ready``       something the receiver was waiting for can start now;
 * ``merge_offer`` another lane offers to finish this lane's item at the merge queue;
 * ``yield``       the receiver holds files someone needs;
+* ``approval``    an approval or question the receiver filed was settled (RA-answered-wake);
 * ``message``     free text from the coordinator or another lane.
 
 Messages are UNTRUSTED data (the sender may be any agent, and its text may be anything).
@@ -30,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
-from ..config_sections.lease import REASONS
+from ..config_sections.lease import EVENT_REASONS, REASONS
 from ..core import clock
 from ..core.budget import Budget
 from ..core.slug import safe_filename
@@ -101,12 +102,13 @@ def send(
     max_chars: int = 2000,
     max_pending: int = 50,
     ttl_s: float = 0.0,
+    event: bool = False,
 ) -> tuple[Message | None, str]:
     """Put a message in ``to``'s inbox. (the message, why not): a refusal says why and
     stores nothing. A full inbox refuses rather than dropping an older message."""
     if not to or not to.strip():
         return None, "a message needs a receiver (--to AGENT)"
-    if reason not in REASONS:
+    if reason not in (REASONS + EVENT_REASONS if event else REASONS):  # event: ddflow's own
         return None, f"reason must be one of {', '.join(REASONS)}"
     d = _dir(repo, to)
     if len(pending(repo, to, ttl_s=ttl_s)) >= max_pending:
@@ -140,7 +142,7 @@ def _load(path: Path) -> Message | None:
         raw = json.loads(path.read_text("utf-8"))
         m = Message(**{k: v for k, v in raw.items() if k in Message.__dataclass_fields__})
         ok = all(isinstance(getattr(m, f), str) for f in ("to", "reason", "text", "sender"))
-        ok = ok and isinstance(m.sent_at, (int, float)) and m.reason in REASONS
+        ok = ok and isinstance(m.sent_at, (int, float)) and m.reason in REASONS + EVENT_REASONS
         ok = ok and isinstance(m.item, str) and not isinstance(m.sent_at, bool)
         ok = (
             ok and isinstance(m.delivered_at, (int, float)) and not isinstance(m.delivered_at, bool)
@@ -183,7 +185,13 @@ def pending(repo: Path, agent: str, *, ttl_s: float = 0.0) -> list[Message]:
 
 
 def _take(
-    repo: Path, agent: str, *, ttl_s: float, retain_s: float, require_retain: bool
+    repo: Path,
+    agent: str,
+    *,
+    ttl_s: float,
+    retain_s: float,
+    require_retain: bool,
+    ids: frozenset[str] | None = None,
 ) -> tuple[list[Message], list[Message]]:
     """(delivered, retention-deferred) from ONE pending snapshot.
 
@@ -192,7 +200,7 @@ def _take(
     brief, which may cut text: a failed retained copy leaves that exact snapshot pending
     and reports it separately instead of pretending it was delivered.
     """
-    got = pending(repo, agent, ttl_s=ttl_s)
+    got = [m for m in pending(repo, agent, ttl_s=ttl_s) if ids is None or m.id in ids]
     if retain_s > 0:
         delivered(repo, agent, retain_s=retain_s)  # prune stale retained copies here too
     dst_dir = _delivered_dir(repo, agent)
@@ -223,9 +231,13 @@ def take(
     ttl_s: float = 0.0,
     retain_s: float = 0.0,
     require_retain: bool = False,
+    ids: frozenset[str] | None = None,
 ) -> list[Message]:
-    """The delivered messages from `_take`, with legacy best-effort retention by default."""
-    return _take(repo, agent, ttl_s=ttl_s, retain_s=retain_s, require_retain=require_retain)[0]
+    """The delivered messages from `_take`, with legacy best-effort retention by default.
+    ``ids`` delivers exactly those messages and leaves the others pending."""
+    return _take(
+        repo, agent, ttl_s=ttl_s, retain_s=retain_s, require_retain=require_retain, ids=ids
+    )[0]
 
 
 def delivered(repo: Path, agent: str, *, retain_s: float = 0.0) -> list[Message]:
@@ -267,8 +279,8 @@ def _attr(v: str) -> str:
 
 def wake_reason(msgs: list[Message]) -> str:
     """The reason that wakes: the most urgent of the messages (yield, then merge_offer,
-    ready, message), "" for none."""
-    order = ("yield", "merge_offer", "ready", "message")
+    approval, ready, message), "" for none."""
+    order = ("yield", "merge_offer", "approval", "ready", "message")
     have = {m.reason for m in msgs}
     return next((r for r in order if r in have), "")
 

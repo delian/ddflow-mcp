@@ -22,6 +22,7 @@ actors = {}
 default_role = "agent"
 operator_role = "operator"
 ask_ttl_s = 86400
+ask_wait_s = 90
 ask_code_length = 8
 token_ttl_h = 168
 token_max_ttl_h = 720
@@ -44,10 +45,12 @@ min_digest_chars = 8
 accept_harness = true
 transcript_dirs = []
 expiry_warn_s = 600
-policy = []
+policy = ["skip_exhausted_rounds_triaged"]
 policy_max_uses = 1
 policy_pin_recipes = ["readme-knobs", "default-toml", "golden-snapshots", "result-schemas"]
 policy_unavailable_runs = 3
+policy_unfixed_severities = ["high", "critical"]
+policy_test_gate = "unit_tests"
 auto_approve_after_retries = 0
 standing_window_s = 3600
 standing_verbs = ["complete.force", "claim.force", "gate.skip.failed_review", "approve.partial"]
@@ -171,6 +174,14 @@ session_on_phrase = "continue on"
 check_quota = true
 quota_pause_at = 0.95
 
+[controllers]
+record = true
+heartbeat_s = 900
+lanes_kept = 16
+reason_chars = 300
+role = "control"
+user_asks_s = 3600
+
 [daemon]
 enabled = false
 restart_max = 3
@@ -185,6 +196,12 @@ min_words = 8
 research_task_asks = false
 task_names_bug_related = true
 kinds = ["bug", "task", "phase", "lesson", "decision", "research", "memory", "rule"]
+
+[delta]
+since = "24h"
+sections = ""
+rows = 5
+data_rows = 10
 
 [digest]
 escalate_after = "1h, 24h"
@@ -339,6 +356,10 @@ unit_tests_hub_importers = 100
 unit_tests_max_hops = 2
 unit_tests_name_max_tests = 30
 unit_tests_reads_index = "on"
+inert_change_tier = "python"
+inert_languages = []
+inert_directives = []
+inert_test_paths = []
 baseline_red_auto = "on"
 baseline_cache_ttl_s = 86400
 baseline_red_rate_warn = 10
@@ -421,7 +442,7 @@ host_units = ["claude-rc@*.service"]
 
 [hooks]
 forbidden_commands = ["pkill", "killall", "git stash", "git push", "git reset --hard @primary", "rm -rf .ddflow", "--force", "--force-with-lease"]
-allowed_commands = ["ddflow review --force --reason"]
+allowed_commands = ["ddflow review --force --reason", "ddflow cleanup --force"]
 shell_tools = []
 fixture_max_age_months = 6
 fixture_max_reply_bytes = 65536
@@ -468,6 +489,19 @@ stale_s = 86400
 [intake]
 freeze = "warn"
 freeze_at = 1500
+request_pack = "on"
+depth = "auto"
+sections = ["done", "open", "guidance", "direction", "bugs", "code", "gaps", "placement", "milestone", "ids", "agent_part"]
+max_chars = 6000
+section_rows = 5
+line_chars = 72
+why_words = 2
+prefix_chars = 3
+relevance_floor = 0.2
+neighbours = 24
+lint_items = 2000
+recent_days = 30
+deep_at_tasks = 8
 
 [lane_io]
 enabled = true
@@ -514,6 +548,8 @@ scope = "none"
 job_unit = "auto"
 job_park = true
 pass_env = ["PATH", "LANG", "LC_ALL", "TERM", "TMPDIR"]
+gate_preflight = "refuse"
+share_home_vars = []
 http_url = ""
 http_user = ""
 http_password_env = "DDFLOW_LANE_HTTP_PASSWORD"
@@ -546,6 +582,7 @@ auto_resume = "advise"
 park_report_s = 86400
 
 [lease]
+claim_needs_author = true
 ttl_s = 1800
 heartbeat_s = 300
 renew_long_commands = true
@@ -915,6 +952,10 @@ grace_s = 3600
 breaker_failures = 3
 breaker_window_s = 3600
 abandon_stale_behind = 0
+owners = "own"
+trigger_max_actions = 25
+trigger_interval_s = 300
+trigger_budget_s = 120
 
 [recovery]
 session_start = "propose"
@@ -1165,6 +1206,18 @@ wait_timeout_s = 600
 wait_poll_s = 5
 brief_chars = 4000
 
+[status_report]
+enabled = true
+interval_s = 3600
+while_idle = false
+urgent = true
+sections = []
+checklist = []
+recover = true
+in_brief = true
+brief_chars = 2000
+retry_s = 600
+
 [store]
 stale_index_days = 7.0
 index_touch_s = 86400.0
@@ -1333,6 +1386,11 @@ command_timeout_s = 30.0
 steer = ""
 max_payload_chars = 2000
 subscriptions = {}
+new_ask = true
+approval = true
+approval_reasons = ["approved", "denied", "answered", "withdrawn", "revoked", "expired", "superseded"]
+approval_window_s = 86400
+resume_ended = true
 
 [watch]
 allowed_hosts = []
@@ -1363,6 +1421,8 @@ remove_on_merge = true
 dispose_finished = true
 sweep_min_age_s = 3600
 removal_wait_s = 600.0
+salvage_dir = ".ddflow/local/salvage"
+salvage_keep_days = 30
 sweep_interval_s = 900
 stash_retries = 4
 stash_retry_pause_s = 0.25

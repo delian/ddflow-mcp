@@ -30,6 +30,7 @@ from typing import Any
 
 from ..config import Config
 from ..infra import tomlcfg
+from ..infra import worktree as W
 from ..infra.fsio import Managed, NewerContent, RegionError, Unreadable, read_json
 from ..infra.log import running_version
 from . import harnessreg as HR
@@ -242,11 +243,22 @@ def _unit_factor(agent: str) -> int:
     return HR.HOOK_TIMEOUT_FACTORS[hooks.timeout_unit] if hooks else 1
 
 
+def _config(repo: Path) -> Config:
+    """The config in force for the checkout ``repo``: its committed layer under the PRIMARY's
+    machine-local one, so a linked worktree's settings file is the one the primary writes."""
+    try:
+        primary = W.repo_root(repo)
+    except W.GitError:
+        return Config.load(repo)
+    same = primary.resolve() == Path(repo).resolve()
+    return Config.load(primary, committed=None if same else Path(repo))
+
+
 def install_spec(repo: Path, h: HookSpec) -> str:
     """Add (or refresh) `h` in its settings file."""
     matcher = h.matcher
     if h.name == "pre-tool" and matcher:
-        matcher = write_tool_matcher(matcher, Config.load(repo).locks.write_tools)
+        matcher = write_tool_matcher(matcher, _config(repo).locks.write_tools)
     return install(
         repo,
         command(h),

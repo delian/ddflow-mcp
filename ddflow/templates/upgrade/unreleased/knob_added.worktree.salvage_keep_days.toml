@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "worktree.salvage_keep_days"
+new = "30"
+why = "How long a worktree moved into the salvage folder is kept: `ddflow cleanup` lists the folders with their age and `--apply` removes one older than this, with its ref. 0 keeps them all."
+impact = "additive"

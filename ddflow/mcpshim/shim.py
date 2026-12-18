@@ -100,6 +100,7 @@ class Shim:
         self.next_rid = 1
         self.protocol = ""
         self.client_info: dict[str, str] = {}
+        self.connection = f"shim:{os.getpid()}:{time.time_ns()}"  # one, across its workers
         self.snapshot: dict[str, Any] | None = None
         self.version = __version__  # what a snapshot must have been written by (fresh.servable)
         self.src_root = Path(src_root) if src_root else ST.package_root()
@@ -283,6 +284,7 @@ class Shim:
         return {
             "protocol": self.protocol,
             "client_info": dict(self.client_info),
+            "connection": self.connection,
             "agent": "",
             "called_from": str(self.called_from),
         }

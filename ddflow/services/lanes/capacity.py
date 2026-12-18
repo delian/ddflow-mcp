@@ -24,7 +24,6 @@ route name.
 from __future__ import annotations
 
 import contextlib
-import os
 import re
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -35,6 +34,7 @@ from ...config import Config
 from ...core.digest import content_digest
 from ...core.schedule import parse_resources
 from .. import slots as SLOTS
+from ..hoststate import state_home
 from .endpoint import Endpoint
 
 #: Pool name of an endpoint route: a plain file-name stem (a route is data, never a path).
@@ -208,8 +208,7 @@ def headroom_term(heads: Sequence[Headroom]) -> float:
 
 def slot_dir() -> Path:
     """Host-wide: a local model serves every project of the user (like `suitelock.state_dir`)."""
-    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
-    return Path(base) / "ddflow" / "lane-slots"
+    return state_home() / "ddflow" / "lane-slots"
 
 
 def busy_counts(pools: Sequence[Pool], directory: Path | str | None = None) -> dict[str, int]:

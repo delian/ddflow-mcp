@@ -630,8 +630,11 @@ class Event:
             # takes it as a mapping. The log reader counts the line as unreadable, which
             # doctor reports, instead of one bad line breaking every one of those readers.
             raise TypeError(f"event data is {type(data).__name__}, not an object")
+        kind = d["kind"]
+        if not isinstance(kind, str):  # as above: every reader takes it as text
+            raise TypeError(f"event kind is {type(kind).__name__}, not text")
         return Event(
-            kind=d["kind"],
+            kind=kind,
             subject=d.get("subject", ""),
             data=data,
             agent=d.get("agent", ""),

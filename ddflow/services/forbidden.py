@@ -21,7 +21,9 @@ An entry that starts with `-` is a flag and matches in any command.
 from __future__ import annotations
 
 import os
+import posixpath
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -59,7 +61,8 @@ from .forbidden_discard import (  # noqa: F401  (the names this module's callers
     _uncommitted_events,
     is_primary,
 )
-from .forbidden_paths import merge_short_flags
+from .forbidden_discard_paths import MOVES, moves_unreadably
+from .forbidden_paths import ANYWHERE, merge_short_flags
 from .forbidden_paths import refusal as path_refusal
 from .forbidden_shell import (  # noqa: F401  (the names this module's callers and tests still read here)
     _COMMENT_BOUNDARY,
@@ -90,6 +93,11 @@ SOURCE = "forbidden-command"
 ENV_ALLOW = "DDFLOW_HOOKS_ALLOW"
 PRIMARY = "@primary"
 
+#: The builtins that move the shell, and the most directories one line is followed through.
+_MAX_PLACES = 64
+#: The wrappers that run their command in the shell itself; any other one starts a program,
+#: and a `cd` run by it moves nothing here.
+_OUTSIDE = _WRAPPERS - {"builtin", "command", "time"}
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "|&", "(", ")", ";;"})
 
@@ -115,11 +123,20 @@ _INSTEAD = {
     "rm": "`.ddflow/` holds the event log, the source of truth: change it through ddflow commands",
 }
 _FLAG_INSTEAD = (
-    "no force flags: fix what the tool refused. The one exception is "
-    '`ddflow review <item> --force --reason "<why>"` for an extra review round '
-    "(--gate and the other options may sit anywhere, --reason is required, and a "
-    "timeout or python -m launcher is fine)"
+    "no force flags: fix what the tool refused. The exceptions are the force verbs ddflow "
+    'declares and gates itself: `ddflow review <item> --force --reason "<why>"` for an extra '
+    "review round (--gate and the other options may sit anywhere, --reason is required, and a "
+    "timeout or python -m launcher is fine), and `ddflow cleanup [--item <id>] --force` to "
+    "remove a worktree after its work is saved"
 )
+#: A forced `git worktree remove` loses what the tree holds; ddflow's own verb moves it.
+_WORKTREE_INSTEAD = (
+    "to remove a worktree that holds work, `ddflow cleanup --item <id>` says what it holds "
+    "and `ddflow cleanup --item <id> --force` moves the whole tree into .ddflow/local/salvage/ "
+    "(MCP: ddflow_task action=cleanup item=<id> force=true)"
+)
+#: ddflow's global options that take a value: the word after one is not the subcommand.
+_DDFLOW_VALUED = frozenset({"--repo", "--agent", "--reason"})
 #: A `--force` on ddflow's own command is an override only the operator takes. The route that
 #: needs no config edit: the operator runs the exact line, which the hook does not guard.
 _OPERATOR_FORCE = (
@@ -427,7 +444,42 @@ def _runs_ddflow(words: list[str]) -> bool:
     return any(h and h[0].rsplit("/", 1)[-1] == "ddflow" for h in (head, _python_module(head)))
 
 
+def _ddflow_verb(args: list[str]) -> str:
+    """The subcommand of a ddflow command line: its first word that is neither an option nor
+    the value of a global option."""
+    i = 0
+    while i < len(args):
+        if not args[i].startswith("-"):
+            return args[i]
+        i += 2 if args[i] in _DDFLOW_VALUED else 1
+    return ""
+
+
+def allowed(entry: str, words: list[str]) -> bool:
+    """Whether ``words`` is the exempt command ``entry`` describes (`[hooks].allowed_commands`).
+    An entry that starts `ddflow <verb>` is matched by its SUBCOMMAND: `<verb>` as a word
+    elsewhere on the line (`ddflow remove X --force --reason cleanup`) exempts nothing."""
+    if not matches(entry, words, ordered=False):
+        return False
+    want = entry.split()
+    if want[0] != "ddflow" or not want[1:] or want[1].startswith("-"):
+        return True
+    head = _head(words)
+    return any(
+        h and h[0].rsplit("/", 1)[-1] == "ddflow" and _ddflow_verb(h[1:]) == want[1]
+        for h in (head, _python_module(head))
+    )
+
+
+def _removes_worktree(words: list[str] | None) -> bool:
+    head = _head(words) if words else []
+    args = _args(head) if head and head[0].rsplit("/", 1)[-1] == "git" else []
+    return args[:2] == ["worktree", "remove"]
+
+
 def _instead(entry: str, words: list[str] | None = None) -> str:
+    if entry.startswith("-") and _removes_worktree(words):
+        return f"{_WORKTREE_INSTEAD}. Otherwise: {_FLAG_INSTEAD}"
     if entry.startswith("-"):
         return (
             f"{_FLAG_INSTEAD}. If the operator authorised this override: {_OPERATOR_FORCE}"
@@ -479,17 +531,60 @@ def _data_refusal(
     cwd: str | Path,
     lifted: set[str] | None = None,
     env: dict[str, str] | None = None,
+    places: tuple[str, ...] = (),
+    adrift: bool = False,
 ) -> Refusal | None:
     """The data-aware refusals (not list entries): a data-losing git form, a kill of a gate
     run, a pytest that would run the whole suite (lifted by `DDFLOW_HOOKS_ALLOW=pytest`), an
     install from a worktree into the shared `.venv` (`DDFLOW_HOOKS_ALLOW=shared-venv`)."""
     return (
-        _discard_refusal(words, cwd)
+        _discard_refusal(words, cwd, places, adrift or ANYWHERE in places)
         or _gate_kill_refusal(words, cwd)
-        or path_refusal(words, lifted or set())
+        or path_refusal(words, lifted or set(), places)
         or (None if "pytest" in (lifted or ()) else _pytest_refusal(words))
         or venv_refusal(words, cwd, env or {}, lifted or set())
     )
+
+
+def _moved(words: list[str], places: tuple[str, ...]) -> tuple[str, ...]:
+    """`places`, the directories the shell may stand in, after `words`. A `cd` or `pushd` adds
+    its target read from every one of them; none is ever dropped, so control flow and subshells
+    need no reading. Past `_MAX_PLACES` the line is read as `ANYWHERE`, where every relative
+    operand counts as inside the log."""
+    head = _head(words)
+    if not head or head[0] not in MOVES or _OUTSIDE.intersection(words[: -len(head)]):
+        return places
+    end = head.index("--") if "--" in head else len(head)
+    if head[0] == "pushd" and "-n" in head[1:end]:
+        return places
+    options = ("-", "+") if head[0] == "pushd" else ("-",)
+    for target in [w for w in head[1:end] if not w.startswith(options)] + head[end + 1 :]:
+        if len(places) > _MAX_PLACES:
+            return places
+        read = (posixpath.normpath(posixpath.join(p, target)) for p in places)
+        places = tuple(dict.fromkeys((*places, *read)))
+        if len(places) > _MAX_PLACES:
+            places = (*places[:_MAX_PLACES], ANYWHERE)
+    return places
+
+
+def is_primary_here(cmds: list[list[str]], cwd: str | Path) -> bool:
+    """Whether an `@primary` entry applies: the line works in the primary checkout."""
+    return _elsewhere(cmds) or is_primary(cwd or Path.cwd())
+
+
+def _listed_refusal(
+    words: list[str], entries: list[str], lifted: set[str], primary: Callable[[], bool]
+) -> Refusal | None:
+    """The forbidden-command entry `words` matches, or None."""
+    for raw in entries:
+        entry = " ".join(raw.removesuffix(PRIMARY).split())
+        if entry in lifted or not matches(entry, words):
+            continue
+        if raw.endswith(PRIMARY) and not primary():
+            continue
+        return Refusal(entry, _shown(words), _instead(entry, words))
+    return None
 
 
 def check(
@@ -507,23 +602,21 @@ def check(
     everything, lifted = _lifted(env)
     if everything:
         return None
-    primary: bool | None = None
     cmds = _commands(command)
+    places: tuple[str, ...] = (str(cwd or Path.cwd()),)
+    nested = len(cmds) > len(_split(command))  # a derived command's place in the line is unknown
+    adrift = False  # a `cd "$D"` came before: where the shell stands is not on the line
+    for words in cmds if nested else ():
+        places = _moved(words, places)
+        adrift = adrift or moves_unreadably(_head(words))
     for words in cmds:
-        if any(matches(a, words, ordered=False) for a in cfg.hooks.allowed_commands):
+        places = places if nested else _moved(words, places)
+        adrift = adrift or moves_unreadably(_head(words))
+        if any(allowed(a, words) for a in cfg.hooks.allowed_commands):
             continue
-        for raw in entries:
-            only_primary = raw.endswith(PRIMARY)
-            entry = " ".join(raw.removesuffix(PRIMARY).split())
-            if entry in lifted or not matches(entry, words):
-                continue
-            if only_primary:
-                if primary is None:
-                    primary = _elsewhere(cmds) or is_primary(cwd or Path.cwd())
-                if not primary:
-                    continue
-            return Refusal(entry, _shown(words), _instead(entry, words))
-        if r := _data_refusal(words, cwd or Path.cwd(), lifted, env):
+        if r := _listed_refusal(words, entries, lifted, lambda: is_primary_here(cmds, cwd)):
+            return r
+        if r := _data_refusal(words, cwd or Path.cwd(), lifted, env, places, adrift):
             return r
     return None
 
