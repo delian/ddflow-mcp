@@ -188,3 +188,11 @@ def test_a_typed_roborev_command_through_the_configured_agent_is_recorded(repo, 
     command = "roborev review abc1234"
     code, out, err = _record(repo, "", "passed", "--command", command, "--exit-code", "0")
     assert code == 0, out + err
+
+
+def test_a_finished_job_that_names_no_agent_clears_nothing(repo, fake_roborev, store):
+    head = _configured(repo)
+    fake_roborev([_job(7, head, "", CONFIGURED)])
+    code, out, err = _record(repo, head)
+    assert code == 3, out + err
+    assert _outcome(repo) == ""

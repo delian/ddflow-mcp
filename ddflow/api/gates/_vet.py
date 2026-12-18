@@ -363,6 +363,8 @@ def _unconfigured_route(
     why = ROUTES.problem(where, agent, model, model_asked=True)
     if not why and runs and not job.get("verified"):
         why = ROUTES.unconfigured(where)
+    elif not why and job.get("verified") and not job.get("agent"):
+        why = f"roborev job {job.get('job')} names no agent, so its route is unchecked"
     elif not why and job.get("verified"):
         why = ROUTES.problem(
             where,
