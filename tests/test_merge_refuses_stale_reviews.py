@@ -219,15 +219,43 @@ def test_a_released_queue_entry_waits_for_its_filers_pin_request(rp):  # noqa: F
     _finish(rp, "T1")
     code, out, err = run_cli(rp, "--json", "queue", "add", "T1", "--release", agent="t1")
     assert code == 0 and json.loads(out)["released"] is True, out + err
-    run_cli(rp, "pins", "regenerate", "--approval", "request", agent="t1")
     run_cli(rp, "pins", "regenerate", "--approval", "request", agent="someone-else")
-    rows = asks_of(fold(EventLog(rp).read_all(), strict=False)).values()
-    mine = [r["id"] for r in rows if r["verb"] == "pins.regenerate" and r["requested_by"] == "t1"]
-    assert len(mine) == 1 and len(rows) == 2, rows
+    asks = lambda: list(asks_of(fold(EventLog(rp).read_all(), strict=False)).values())  # noqa: E731
+    theirs = [r["id"] for r in asks() if r["requested_by"] == "someone-else"]
+    assert len(theirs) == 1, asks()
+    run_cli(rp, "pins", "regenerate", "--approval", "request", agent="t1")
+    mine = [r["id"] for r in asks() if r["requested_by"] == "t1"]
+    assert len(mine) == 1 and len(asks()) == 2, asks()
     code, out, err = run_cli(rp, "--json", "queue", "run", agent="integrator")
     row = json.loads(out)["processed"][0]
     assert code == 1 and row["state"] == "parked" and mine[0] in row["reason"], out + err
     assert "pin re-record" in row["reason"] and _landed(rp) == []
+    assert theirs[0] not in row["reason"], row["reason"]
+
+
+def test_a_new_holder_does_not_hide_the_releasing_agents_pin_request(rp):  # noqa: F811
+    """Another agent takes the item while its released entry waits: the filer's request still
+    holds the landing, by that agent's own `merge` too."""
+    _finish(rp, "T1")
+    assert run_cli(rp, "queue", "add", "T1", "--release", agent="t1")[0] == 0
+    run_cli(rp, "pins", "regenerate", "--approval", "request", agent="t1")
+    rows = asks_of(fold(EventLog(rp).read_all(), strict=False)).values()
+    mine = [r["id"] for r in rows if r["requested_by"] == "t1"]
+    assert len(mine) == 1, rows
+    assert run_cli(rp, "claim", "T1", agent="b")[0] == 0
+    code, out, err = run_cli(rp, "merge", "T1", agent="b")
+    assert code == 3 and mine[0] in out + err, out + err
+    assert _landed(rp) == []
+
+
+def test_another_agents_pin_request_does_not_park_a_released_entry(rp):  # noqa: F811
+    _finish(rp, "T1")
+    assert run_cli(rp, "queue", "add", "T1", "--release", agent="t1")[0] == 0
+    run_cli(rp, "pins", "regenerate", "--approval", "request", agent="someone-else")
+    rows = asks_of(fold(EventLog(rp).read_all(), strict=False)).values()
+    assert [r["requested_by"] for r in rows] == ["someone-else"], rows
+    code, out, err = run_cli(rp, "queue", "run", agent="integrator")
+    assert code == 0 and _landed(rp) == ["T1"], out + err
 
 
 def test_pending_asks_off_lands_over_a_pending_request(repo):
@@ -414,6 +442,9 @@ def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(
     # a queue told to leave unit_tests out re-ran ci alone: only ci is excused
     assert stale(rechecked=("ci",)) == ["unit_tests", "critic", "standards", "rubber_duck"]
     assert stale() == ["ci", "unit_tests", "critic", "standards", "rubber_duck"]
+    # the word is spelled out for a caller that passes no list too (the built-in reviewers)
+    cfg.merge.fresh_gates = ["ci", "@reviewers"]
+    assert sorted(stale()) == ["ci", "critic", "rubber_duck", "standards"]
 
 
 def test_the_queue_names_only_the_gates_it_ran_itself(monkeypatch):

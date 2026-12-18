@@ -25,6 +25,7 @@ from .evidence import (
     recorded_content,
 )
 from .reviewed_paths import REVIEWED_PATHS_FIELD
+from .reviewers import REVIEWER_GATES
 
 #: Outcomes that claim something about a tree; skipped / unavailable / not run claim none.
 _CLAIMING = ("passed", "partial")
@@ -113,6 +114,13 @@ def _commit_blocker(repo: Path, item_id: str, gate: str, rec, branch: str, head:
     ]
 
 
+def _spelled_out(listed: Sequence[str]) -> list[str]:
+    """``listed`` with `@reviewers` as the built-in review gates: what a caller that knows no
+    gate definitions can say (the merge passes the project's own, `review_fresh.fresh_gates`)."""
+    named = [g for w in listed for g in (REVIEWER_GATES if w == "@reviewers" else (w,))]
+    return list(dict.fromkeys(named))
+
+
 def stale_gate_blockers(
     repo: Path,
     cfg: Config,
@@ -133,7 +141,7 @@ def stale_gate_blockers(
     or not:
     ``reviews`` answers {gate: why} for the stale ones at a head (`completion.review_fresh`,
     B978b46ac45); without it a review is judged by its commit as well. ``gates`` is the list
-    with `@reviewers` spelled out (`review_fresh.fresh_gates`); without it, the list as written."""
+    with `@reviewers` spelled out (`review_fresh.fresh_gates`); without it, the list with the built-in review gates for the word."""
     it = state.items.get(item_id)
     if it is None or not branch or cfg.merge.stale_gate_evidence != "refuse":
         return []
@@ -141,7 +149,7 @@ def stale_gate_blockers(
     stale = reviews(head) if reviews is not None and head else {}
     rerun = _RERUN if rechecked is True else rechecked or ()
     out = []
-    for gate in cfg.merge.fresh_gates if gates is None else gates:
+    for gate in _spelled_out(cfg.merge.fresh_gates) if gates is None else gates:
         rec = it.gates.get(gate)
         if rec is None or rec.outcome not in _CLAIMING:
             continue

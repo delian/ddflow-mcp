@@ -199,14 +199,14 @@ def _gate_blockers(repo: Path, cfg, st, item: str) -> str:
     return (found or OC.failed_ci_blockers(st, cfg, item) or [""])[0]
 
 
-def _filer(repo: Path, st, item: str) -> str:
-    """Whose pin requests bear on ``item``: its lease holder, else the agent that released it
-    to the merge queue (Bfc85d019fe: a release ends the lease, the entry keeps its lane)."""
+def _filers(repo: Path, st, item: str) -> list[str]:
+    """Whose pin requests bear on ``item``: its lease holder and the agent that released it to
+    the merge queue (Bfc85d019fe: a release ends the lease, the entry keeps its lane; a later
+    holder does not hide it)."""
     it = st.items.get(item)
-    if it is not None and it.lease:
-        return it.lease.holder
-    entry = next((e for e in MQ.live(repo) if e.item == item and e.released), None)
-    return entry.lane if entry is not None else ""
+    who = [it.lease.holder] if it is not None and it.lease else []
+    who += [e.lane for e in MQ.live(repo) if e.item == item and e.released]
+    return [w for w in dict.fromkeys(who) if w]
 
 
 def _pending_asks(repo: Path, cfg, st, item: str) -> str:
@@ -214,8 +214,9 @@ def _pending_asks(repo: Path, cfg, st, item: str) -> str:
     still owes it an answer, or ""."""
     if cfg.merge.pending_asks != "refuse":
         return ""
-    holder, now = _filer(repo, st, item), CLOCK.wall()
-    pins = HO.pending_pin_requests(st, holder, now)
+    who, now = _filers(repo, st, item), CLOCK.wall()
+    pins = sorted({q for w in who for q in HO.pending_pin_requests(st, w, now)})
+    holder = " and ".join(who)
     asks = sorted({*HO.pending_approvals(st, item, now), *pins})
     if not asks:
         return ""
