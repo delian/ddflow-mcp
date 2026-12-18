@@ -90,7 +90,7 @@ def running(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
     rows = [gate_rows(ctx, i) for i in (ids[:cap] if cap else ids)]
     # the cut is one row in the text: the ids not inspected, never a row hidden past the cap
     if cap and len(ids) > cap:
-        rows.append({"item": ", ".join(ids[cap:]), "skipped": True})
+        rows.append({"item": ", ".join(ids[cap:]), "skipped": True, "count": len(ids) - cap})
     return rows
 
 
@@ -104,7 +104,11 @@ def merges(ctx: Any) -> list[dict[str, Any]]:
             seen[e.subject] = {"item": e.subject, "sha": sha[:12], "at": e.ts, "by": e.agent}
     rows = list(seen.values())
     known = {r["sha"] for r in rows if r["sha"]}
-    rows += [r for r in _git_landings(ctx) if r["sha"] not in known]
+    rows += [
+        r
+        for r in _git_landings(ctx)
+        if not any(r["sha"].startswith(k) or k.startswith(r["sha"]) for k in known)
+    ]
     return rows
 
 
@@ -186,7 +190,7 @@ def _lane_line(r: Mapping[str, Any]) -> str:
 
 def _gate_line(r: Mapping[str, Any]) -> str:
     if r.get("skipped"):
-        return f"{r['item']}: gates not inspected (over the row cap)"
+        return f"not inspected (over the row cap): {r['item']}"
     done = " ".join(f"{g['gate']}={g['outcome']}" for g in r["gates"]) or "no gate recorded"
     stale = "?" if r["stale_unknown"] else str(len(r["stale"]))
     pend = f" pending {len(r['pending'])}" if r["pending"] else ""
@@ -209,6 +213,8 @@ def lane_block(lanes: Mapping[str, Any] | None, block: Callable[..., None]) -> N
 def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: int = 12) -> str:
     """The text: rows per part shrink (down to one) until the whole fits ``max_lines``, so a long
     part never pushes a later part out; only then are lines cut, the last one always kept."""
+    longest = max((len(v) for v in data.values() if isinstance(v, list)), default=1)
+    cap_each = max(min(cap_each, longest), 1)  # no row cap above the longest part
     out = _lines(data, cap_each)
     while max_lines > 0 and len(out) > max_lines and cap_each > 1:
         cap_each -= 1
@@ -228,15 +234,18 @@ def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
     rest counted, the whole to ``max_lines`` (the last line says how many were left out)."""
     out = [f"# coordinator report since {data['since']} (now {data['now']})"]
 
-    def block(title: str, rows: list[str] | None, head: str = "", extra: int = 0) -> None:
+    def block(
+        title: str, rows: list[str] | None, head: str = "", tail: tuple[str, ...] = ()
+    ) -> None:
         rows = None if rows is None else [" ".join(r.split()) for r in rows]
         if rows is None:
             out.append(f"{title}: unreadable")
             return
         out.append(f"{title}: {head or len(rows)}" if (head or rows) else f"{title}: none")
-        out.extend(f"  {r}" for r in rows[: cap_each + extra])
-        if len(rows) > cap_each + extra:
-            out.append(f"  +{len(rows) - cap_each - extra} more")
+        out.extend(f"  {r}" for r in rows[:cap_each])
+        if len(rows) > cap_each:
+            out.append(f"  +{len(rows) - cap_each} more")
+        out.extend(f"  {r}" for r in tail)  # a cut that must stay visible
 
     lane_block(data["lanes"], block)
     out.append(
@@ -255,10 +264,12 @@ def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
             for a in appr
         ],
     )
+    run = data["running"]
     block(
         "Running items",
-        None if data["running"] is None else [_gate_line(r) for r in data["running"]],
-        extra=1,  # the one "not inspected" row rides beyond the cap
+        None if run is None else [_gate_line(r) for r in run if not r.get("skipped")],
+        None if run is None else str(sum(r.get("count", 1) for r in run)),
+        tuple(_gate_line(r) for r in run or () if r.get("skipped")),
     )
     block(
         "New bugs",

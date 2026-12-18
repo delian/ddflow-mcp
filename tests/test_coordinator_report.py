@@ -5,7 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from conftest import run_cli
-from helpers import tool_json
+from helpers import commit, tool_json
 
 from ddflow.infra.log import EventLog
 from ddflow.services.lanes import report as LR
@@ -175,16 +175,21 @@ def test_the_unreadable_line_survives_a_cut():
 
 
 def test_a_direct_git_commit_is_listed_but_event_commits_are_not(repo):
-    import subprocess
-
     _seed(repo)
-    (repo / "direct.txt").write_text("x\n")
-    subprocess.run(["git", "-C", str(repo), "add", "direct.txt"], check=True)
-    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "direct work"], check=True)
+    commit(repo, {"direct.txt": "x\n"}, "direct work")
     rows = _data(repo, "--since", "1h")["merges"]
     items = [r["item"] for r in rows]
     assert "git: direct work" in items
     assert not any("events" in i for i in items)
+
+
+def test_an_event_merge_and_its_git_commit_are_one_row(repo):
+    _seed(repo)
+    full = commit(repo, {"f.py": "y\n"}, "land X")
+    EventLog(repo, "holder").append("worktree.merged", "X", {"sha": full})
+    rows = _data(repo, "--since", "1h")["merges"]
+    assert not any(r["item"] == "git: land X" for r in rows)
+    assert sum(1 for r in rows if r["item"] == "X") == 1
 
 
 def test_line_and_row_limits_are_clamped():
@@ -226,3 +231,28 @@ def test_long_parts_shrink_so_a_later_part_survives_the_line_limit():
     text = LR.render(data, max_lines=16)
     assert "X abc" in text and len(text.strip().splitlines()) <= 16
     assert len(LR.render(data, max_lines=1).strip().splitlines()) == 1
+
+
+def test_the_running_heading_counts_the_items_not_inspected_too(repo):
+    _seed(repo)
+    run_cli(repo, "task", "add", "Y", "--title", "Y fixture", "--globs", "g.py")
+    run_cli(repo, "task", "add", "Z", "--title", "Z fixture", "--globs", "h.py")
+    assert run_cli(repo, "claim", "Y", "--no-worktree", agent="o1")[0] == 0
+    assert run_cli(repo, "claim", "Z", "--no-worktree", agent="o2")[0] == 0
+    text = run_cli(repo, "coordinator-report", "--since", "1h", "--rows", "1")[1]
+    assert "Running items: 3" in text and "not inspected (over the row cap): " in text
+
+
+def test_a_huge_row_cap_does_not_make_the_shrink_loop_long():
+    data = {
+        "since": "s",
+        "now": "n",
+        "lanes": None,
+        "main": "m",
+        "approvals": [],
+        "running": [],
+        "bugs": [{"severity": "low", "id": f"B{i}", "title": "t"} for i in range(80)],
+        "merges": [],
+        "unreadable": [],
+    }
+    assert len(LR.render(data, 60, cap_each=10**9).strip().splitlines()) <= 60
