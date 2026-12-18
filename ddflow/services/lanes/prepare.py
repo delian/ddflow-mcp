@@ -216,7 +216,7 @@ def template_gaps(harness: str, t: Any, root: Path | None = None) -> list[str]:
             f"autonomy profile {t.autonomy!r} is not in the descriptor's [autonomy] ({over})"
         )
     for field_name, flag, ph in (
-        ("effort", hl.effort_flag, "{effort}"),
+        ("effort", hl.effort_flag or hl.effort_suffix, "{effort}"),
         ("max_turns", hl.max_turns_flag, "{max_turns}"),
     ):
         if getattr(t, field_name, None) and not flag and ph not in hl.argv:
