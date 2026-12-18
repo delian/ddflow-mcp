@@ -203,8 +203,8 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     directory makes its next `pwd` fail, and a harness that runs one after every
     command reported the landed merge as a failure (B1172da8c35).
 
-    ``rechecked``: the caller (the merge queue's integrator) re-ran the checks on the final
-    head itself, so `[merge].stale_gate_evidence` is not applied (Bd6e420f545).
+    ``rechecked``: the caller (the merge queue's integrator) re-ran ci and unit_tests on the
+    final head, so `[merge].stale_gate_evidence` excuses those two; reviews stay checked.
 
     With `[flow].integration = "pr"` landing is a person's decision, so this opens (or
     updates) the request instead and parks the item in REVIEW; `pr sync` finishes it.

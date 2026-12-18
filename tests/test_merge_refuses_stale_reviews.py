@@ -286,19 +286,21 @@ def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(
     from ddflow.services.gates.stale_head import stale_gate_blockers
 
     _setup(repo)
-    for gate, extra in (("ci", {}), ("critic", {"reviewed_paths": {"x.py": "100644 0"}})):
+    files = {"reviewed_paths": {"x.py": "100644 0"}}
+    # standards: a review recorded with no file list (by hand, or by an older ddflow)
+    for gate, extra in (("ci", {}), ("critic", files), ("standards", {})):
         evidence = {"ran_in": {"head": _head(repo)}, **extra}
         data = {"gate": gate, "by": "ddflow", "reason": "partial", "evidence": evidence}
         EventLog(repo, "ddflow-gate-run").append("gate.partial", "T1", data)
     _commit(repo, "x.py", "x = 2\n")
     _log, cfg, st = _load_fresh(repo, "")
-    cfg.merge.fresh_gates = ["ci", "critic"]
+    cfg.merge.fresh_gates = ["ci", "critic", "standards"]
     found = stale_gate_blockers(
         repo, cfg, st, "T1", "feat", "main", reviews=lambda _head: {}, rechecked=True
     )
-    assert len(found) == 1 and found[0].startswith("critic evidence is stale"), found
-    both = stale_gate_blockers(repo, cfg, st, "T1", "feat", "main", reviews=lambda _head: {})
-    assert [b.split()[0] for b in both] == ["ci", "critic"], both
+    assert [b.split()[0] for b in found] == ["critic", "standards"], found
+    every = stale_gate_blockers(repo, cfg, st, "T1", "feat", "main", reviews=lambda _head: {})
+    assert [b.split()[0] for b in every] == ["ci", "critic", "standards"], every
 
 
 def test_a_partial_review_at_an_older_head_keeps_the_commit_rule(repo):
