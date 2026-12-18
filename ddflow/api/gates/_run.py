@@ -664,9 +664,8 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
                     ],
                 )
             )
-        # MEASURED, and passed apart from what the caller supplied: merged into `ev`
-        # they made every bare pass look evidenced (bug Bbc9a7ee3f2). Nothing, rather
-        # than another item's tree, when the caller stands in one.
+        # MEASURED, apart from what the caller supplied: in `ev` it made every bare pass
+        # look evidenced (bug Bbc9a7ee3f2). Nothing from another item's tree.
 
     # A command gate's pass is `gate run`'s to give (Bed643a611b); and what a hand record
     # could not measure is said in it (Bb305b43f56).
