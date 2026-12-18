@@ -2,6 +2,10 @@
 
 Declared once as an ACTION of the existing `ddflow_view` tool (no new always-listed MCP tool);
 the work is `services/lanes/report.py`, composed over the `ddflow delta` sections.
+
+Ports and adapters: no new port; this module is the only one that loads the log and reads the
+clock (`adapters.clock`) and hands the delta section builders to the service. The name is
+`coordinator-report` because `ddflow report ITEM` (the completion report) owns `report`.
 """
 
 from __future__ import annotations
@@ -37,9 +41,10 @@ def _run(repo, a, agent):
         "approvals": DS._approvals,
         "bugs": DS._bugs,
     }
-    data = LR.collect(ctx, parts)
+    rows = int(a.get("rows") or cfg.delta.rows)
+    data = LR.collect(ctx, parts, rows)
     lines = int(a.get("lines") or LR.DEFAULT_LINES)
-    data["text"] = LR.render(data, lines)
+    data["text"] = LR.render(data, lines, rows)
     return O.ok("coordinator-report", **data)
 
 
@@ -81,6 +86,13 @@ COMMANDS: tuple[Command, ...] = (
                 help="Duration back or date/time; default 1h.",
                 cli_help="a duration back (90m, 24h) or a date or time; default 1h",
                 default="",
+            ),
+            Param(
+                "rows",
+                type="integer",
+                help="Most rows per part; default [delta].rows.",
+                cli_help="most rows per part, and running items inspected (default [delta].rows)",
+                default=0,
             ),
             Param(
                 "lines",

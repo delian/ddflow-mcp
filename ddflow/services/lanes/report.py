@@ -8,6 +8,11 @@ writes, waits or reads more than the one folded log; a part that cannot be read 
 
 The builders are injected (``parts``): the API layer owns the delta sections, a service never
 imports it. ``ctx`` is the delta context (repo, cfg, st, now, since, events, recent, quote).
+
+Ports and adapters: no new port. Reused: the clock (`adapters.clock`, read by the surface), the
+event log and state (`api._base._load`), git through `services.gates.stale_head` (the stale-gate
+check). New: this service (collect and render, pure over its inputs) and the declared surface
+`surfaces/declared/lanes_report.py`, the only place that loads and injects.
 """
 
 from __future__ import annotations
@@ -61,11 +66,14 @@ def gate_rows(ctx: Any, item_id: str) -> dict[str, Any]:
     }
 
 
-def running(ctx: Any) -> list[dict[str, Any]]:
+def running(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
+    """The gates of the running items. At most ``cap`` are inspected (each costs git calls); the
+    rest are listed with ``skipped`` so the work is bounded and the cut is visible (0: all)."""
     live = ctx.st.active_leases(ctx.now, ctx.cfg.lease.grace_s)
-    return [
-        gate_rows(ctx, i) for i in sorted(live) if i in ctx.st.items and not ctx.st.items[i].removed
-    ]
+    ids = [i for i in sorted(live) if i in ctx.st.items and not ctx.st.items[i].removed]
+    rows = [gate_rows(ctx, i) for i in (ids[:cap] if cap > 0 else ids)]
+    rows += [{"item": i, "skipped": True} for i in (ids[cap:] if cap > 0 else [])]
+    return rows
 
 
 def merges(ctx: Any) -> list[dict[str, Any]]:
@@ -73,6 +81,7 @@ def merges(ctx: Any) -> list[dict[str, Any]]:
     seen: dict[str, dict[str, Any]] = {}
     for e in ctx.recent:
         if e.kind in _MERGE_KINDS and e.kind != "merge.reconciled":
+            seen.pop(e.subject, None)  # a later merge of the item moves it to its new place
             sha = str(e.data.get("sha") or e.data.get("merge_sha") or "")
             seen[e.subject] = {"item": e.subject, "sha": sha[:12], "at": e.ts, "by": e.agent}
     return list(seen.values())
@@ -86,7 +95,7 @@ def _try(name: str, build: Callable[[Any], Any], ctx: Any, bad: list[dict[str, s
         return None
 
 
-def collect(ctx: Any, parts: Mapping[str, Callable[[Any], Any]]) -> dict[str, Any]:
+def collect(ctx: Any, parts: Mapping[str, Callable[[Any], Any]], rows: int = 0) -> dict[str, Any]:
     """The report as data. ``parts``: lanes, main, approvals, bugs (delta section builders,
     each returning an object with ``data`` and ``lines``)."""
     bad: list[dict[str, str]] = []
@@ -95,7 +104,9 @@ def collect(ctx: Any, parts: Mapping[str, Callable[[Any], Any]]) -> dict[str, An
     approvals = got.get("approvals")
     bugs = got.get("bugs")
     main = got.get("main")
-    run = _try("running", running, ctx, bad)
+    run = _try("running", lambda c: running(c, rows), ctx, bad)
+    if run and any(r.get("stale_unknown") for r in run):
+        bad.append({"part": "stale gates", "reason": "git could not say"})
     landed = _try("merges", merges, ctx, bad)
     ldata = lanes.data if lanes else {}
     return {
@@ -126,6 +137,8 @@ def _lane_line(r: Mapping[str, Any]) -> str:
 
 
 def _gate_line(r: Mapping[str, Any]) -> str:
+    if r.get("skipped"):
+        return f"{r['item']}: gates not inspected (over the row cap)"
     done = " ".join(f"{g['gate']}={g['outcome']}" for g in r["gates"]) or "no gate recorded"
     stale = "?" if r["stale_unknown"] else str(len(r["stale"]))
     pend = f" pending {len(r['pending'])}" if r["pending"] else ""
@@ -151,6 +164,7 @@ def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: in
     out = [f"# coordinator report since {data['since']} (now {data['now']})"]
 
     def block(title: str, rows: list[str] | None, head: str = "") -> None:
+        rows = None if rows is None else [" ".join(r.split()) for r in rows]
         if rows is None:
             out.append(f"{title}: unreadable")
             return
@@ -160,7 +174,9 @@ def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: in
             out.append(f"  +{len(rows) - cap_each} more")
 
     lane_block(data["lanes"], block)
-    out.append(f"Main: {data['main']}" if data["main"] else "Main: unreadable")
+    out.append(
+        f"Main: {' '.join(str(data['main']).split())}" if data["main"] else "Main: unreadable"
+    )
     appr = data["approvals"]
     block(
         "Waiting for a person",
@@ -190,7 +206,8 @@ def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: in
     )
     bad = data["unreadable"]
     out.append(
-        "Could not read: " + "; ".join(f"{b['part']} ({b['reason']})" for b in bad)
+        "Could not read: "
+        + " ".join("; ".join(f"{b['part']} ({b['reason']})" for b in bad).split())
         if bad
         else "Could not read: nothing"
     )

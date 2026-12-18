@@ -121,3 +121,36 @@ def test_mcp_door_is_a_view_action_not_a_new_tool(repo):
     assert "ddflow_coordinator_report" not in listed
     enum = listed["ddflow_view"]["inputSchema"]["properties"]["action"]["enum"]
     assert "coordinator_report" in enum
+
+
+def test_multiline_titles_stay_one_line_each():
+    data = {
+        "since": "s",
+        "now": "n",
+        "lanes": None,
+        "main": "m\nm",
+        "approvals": [],
+        "running": [],
+        "bugs": [{"severity": "low", "id": "B1", "title": "x\n" * 100}],
+        "merges": [],
+        "unreadable": [],
+    }
+    assert len(LR.render(data).strip().splitlines()) < 20
+
+
+def test_running_items_over_the_cap_are_not_inspected_and_say_so(repo):
+    _seed(repo)
+    run_cli(repo, "task", "add", "Y", "--title", "Y fixture", "--globs", "g.py")
+    assert run_cli(repo, "claim", "Y", "--no-worktree", agent="other")[0] == 0
+    d = _data(repo, "--since", "1h", "--rows", "1")
+    assert [bool(r.get("skipped")) for r in d["running"]] == [False, True]
+
+
+def test_a_remerged_item_moves_to_its_last_merge(repo):
+    _seed(repo)
+    run_cli(repo, "task", "add", "Y", "--title", "Y fixture", "--globs", "g.py")
+    log = EventLog(repo, "holder")
+    log.append("worktree.merged", "X", {"sha": "aaaaaaaaaaaa"})
+    log.append("worktree.merged", "Y", {"sha": "bbbbbbbbbbbb"})
+    log.append("worktree.merged", "X", {"sha": "cccccccccccc"})
+    assert [m["item"] for m in _data(repo, "--since", "1h")["merges"]] == ["Y", "X"]
