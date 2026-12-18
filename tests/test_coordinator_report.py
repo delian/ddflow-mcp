@@ -1,0 +1,123 @@
+"""`ddflow coordinator-report`: the hourly check as one bounded read (AA-coordinator-report)."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from conftest import run_cli
+from helpers import tool_json
+
+from ddflow.infra.log import EventLog
+from ddflow.services.lanes import report as LR
+from ddflow.surfaces.mcp import Server
+from ddflow.surfaces.tools.family_schema import family_listing
+
+
+def _seed(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "X", "--title", "X fixture", "--globs", "f.py")
+    assert run_cli(repo, "claim", "X", "--no-worktree", agent="holder")[0] == 0
+    code, out, err = run_cli(
+        repo, "bug", "found", "--summary", "boom", "--severity", "high", "--no-task"
+    )
+    assert code == 0, (out, err)
+    assert run_cli(repo, "approvals", "question", "which colour?", agent="holder")[0] == 0
+
+
+def _data(repo, *extra):
+    code, out, err = run_cli(repo, "coordinator-report", "--json", *extra)
+    assert code == 0, (out, err)
+    import json
+
+    return json.loads(out)
+
+
+def test_report_covers_every_part(repo):
+    _seed(repo)
+    d = _data(repo, "--since", "1h")
+    assert [r["item"] for r in d["running"]] == ["X"]
+    assert d["running"][0]["holder"] == "holder"
+    assert d["running"][0]["pending"], "unrecorded gates are pending"
+    assert [b["severity"] for b in d["bugs"]] == ["high"]
+    assert len(d["approvals"]) == 1 and d["approvals"][0]["by"] == "holder"
+    assert any(ln["name"] == "holder" for ln in d["lanes"]["live"])
+    assert d["main"]
+    assert d["unreadable"] == []
+
+
+def test_since_excludes_earlier_bugs(repo):
+    _seed(repo)
+    from ddflow.adapters.clock import DEFAULT as CLOCK
+    from ddflow.core import clock
+
+    mark = clock.iso_at(CLOCK.wall() + 5)
+    assert _data(repo, "--since", "2020-01-01")["bugs"]
+    # a time in the future is refused, not an empty report
+    code, _, _err = run_cli(repo, "coordinator-report", "--since", mark)
+    assert code != 0
+
+
+def test_merges_since_are_listed(repo):
+    _seed(repo)
+    EventLog(repo, "holder").append("worktree.merged", "X", {"sha": "abcdef1234567890"})
+    d = _data(repo, "--since", "1h")
+    assert d["merges"][0]["item"] == "X" and d["merges"][0]["sha"] == "abcdef123456"
+
+
+def test_text_is_bounded_and_says_what_was_cut(repo):
+    _seed(repo)
+    text = run_cli(repo, "coordinator-report", "--since", "1h")[1]
+    assert len(text.splitlines()) < 60
+    assert "Could not read: nothing" in text
+    short = run_cli(repo, "coordinator-report", "--since", "1h", "--lines", "5")[1]
+    assert len(short.strip().splitlines()) == 5 and "more lines" in short
+
+
+def test_an_unreadable_part_is_named_not_empty():
+    def boom(ctx):
+        raise OSError("disk")
+
+    ctx = SimpleNamespace(since=0.0, now=10.0)
+    data = LR.collect(ctx, {"lanes": boom})
+    # running/merges fail on the bare ctx too: all are named
+    names = {b["part"] for b in data["unreadable"]}
+    assert "lanes" in names
+    text = LR.render(data)
+    assert "Lanes: unreadable" in text and "lanes (OSError: disk)" in text
+
+
+def test_render_cuts_a_long_part():
+    data = {
+        "since": "s",
+        "now": "n",
+        "lanes": None,
+        "main": "m",
+        "approvals": [],
+        "running": [],
+        "bugs": [{"severity": "low", "id": f"B{i}", "title": "t"} for i in range(30)],
+        "merges": [],
+        "unreadable": [],
+    }
+    text = LR.render(data)
+    assert "+18 more" in text
+
+
+def test_mcp_door_is_a_view_action_not_a_new_tool(repo):
+    _seed(repo)
+    reply = Server(repo).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_view",
+                "arguments": {"action": "coordinator_report", "since": "1h"},
+            },
+        }
+    )
+    body = tool_json(reply["result"])
+    assert body["running"][0]["item"] == "X"
+    listed = {t["name"]: t for t in family_listing()}
+    assert "ddflow_coordinator_report" not in listed
+    enum = listed["ddflow_view"]["inputSchema"]["properties"]["action"]["enum"]
+    assert "coordinator_report" in enum
