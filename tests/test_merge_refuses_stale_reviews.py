@@ -301,19 +301,24 @@ def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(
     _setup(repo)
     files = {"reviewed_paths": {"x.py": "100644 0"}}
     # standards: a review recorded with no file list (by hand, or by an older ddflow)
-    for gate, extra in (("ci", {}), ("critic", files), ("standards", {})):
+    for gate, extra in (("ci", {}), ("unit_tests", {}), ("critic", files), ("standards", {})):
         evidence = {"ran_in": {"head": _head(repo)}, **extra}
         data = {"gate": gate, "by": "ddflow", "reason": "partial", "evidence": evidence}
         EventLog(repo, "ddflow-gate-run").append("gate.partial", "T1", data)
     _commit(repo, "x.py", "x = 2\n")
     _log, cfg, st = _load_fresh(repo, "")
-    cfg.merge.fresh_gates = ["ci", "critic", "standards"]
-    found = stale_gate_blockers(
-        repo, cfg, st, "T1", "feat", "main", reviews=lambda _head: {}, rechecked=True
-    )
-    assert [b.split()[0] for b in found] == ["critic", "standards"], found
-    every = stale_gate_blockers(repo, cfg, st, "T1", "feat", "main", reviews=lambda _head: {})
-    assert [b.split()[0] for b in every] == ["ci", "critic", "standards"], every
+    cfg.merge.fresh_gates = ["ci", "unit_tests", "critic", "standards"]
+
+    def stale(**kw):
+        found = stale_gate_blockers(
+            repo, cfg, st, "T1", "feat", "main", reviews=lambda _h: {}, **kw
+        )
+        return [b.split()[0] for b in found]
+
+    assert stale(rechecked=True) == ["critic", "standards"]
+    # a queue told to leave unit_tests out re-ran ci alone: only ci is excused
+    assert stale(rechecked=("ci",)) == ["unit_tests", "critic", "standards"]
+    assert stale() == ["ci", "unit_tests", "critic", "standards"]
 
 
 def test_a_partial_review_at_an_older_head_keeps_the_commit_rule(repo):

@@ -221,7 +221,7 @@ def _pending_asks(cfg, st, item: str) -> str:
 
 
 def _stale_gate_refusal(
-    repo: Path, cfg, st, item: str, wt: W.Worktree, rechecked: bool = False
+    repo: Path, cfg, st, item: str, wt: W.Worktree, rechecked: bool | tuple[str, ...] = False
 ) -> O.Outcome | None:
     """The refusal for an item that is not what its record says, or None. `[merge].pending_asks`
     first (a person's answer is owed), and with it `[merge].stale_gate_evidence = refuse`

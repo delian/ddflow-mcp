@@ -156,7 +156,7 @@ def _source(
     branch: str,
     called_from,
     say,
-    rechecked: bool = False,
+    rechecked: bool | tuple[str, ...] = False,
     agent: str = "",
 ):
     """What to land (`_what_to_land`), or why not -- a red working branch first, before
@@ -187,7 +187,7 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     force: bool = False,
     approval: str = "",
     on_progress=None,
-    rechecked: bool = False,
+    rechecked: bool | tuple[str, ...] = False,
 ) -> O.Outcome:
     """Land an item's branch. The most consequential action in the package.
 
@@ -203,8 +203,8 @@ def merge(  # noqa: PLR0913 -- each flag is a distinct refusal the caller may ov
     directory makes its next `pwd` fail, and a harness that runs one after every
     command reported the landed merge as a failure (B1172da8c35).
 
-    ``rechecked``: the caller (the merge queue's integrator) re-ran ci and unit_tests on the
-    final head, so `[merge].stale_gate_evidence` excuses those two; reviews stay checked.
+    ``rechecked``: the gates the caller (the merge queue's integrator) re-ran on the final
+    head (True: ci and unit_tests); `[merge].stale_gate_evidence` excuses those, no review.
 
     With `[flow].integration = "pr"` landing is a person's decision, so this opens (or
     updates) the request instead and parks the item in REVIEW; `pr sync` finishes it.

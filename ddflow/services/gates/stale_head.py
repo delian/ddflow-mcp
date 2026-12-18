@@ -28,7 +28,8 @@ from .reviewed_paths import REVIEWED_PATHS_FIELD
 
 #: Outcomes that claim something about a tree; skipped / unavailable / not run claim none.
 _CLAIMING = ("passed", "partial")
-#: What a ``rechecked`` landing (the merge queue) ran again on the final head: never a review.
+#: What a ``rechecked=True`` landing ran again on the final head: never a review. The merge
+#: queue names the gates it ran itself (no unit_tests when it was told to leave them out).
 _RERUN = ("ci", "unit_tests")
 
 
@@ -107,12 +108,12 @@ def stale_gate_blockers(
     base: str,
     *,
     reviews: Callable[[str], Mapping[str, str]] | None = None,
-    rechecked: bool = False,
+    rechecked: bool | tuple[str, ...] = False,
 ) -> list[str]:
     """One blocker per `[merge].fresh_gates` gate whose passed or partial outcome is not about
     ``branch``'s head. A command gate (ci, unit_tests) is judged by the commit it ran at, with
-    the item's own files changed since; ``rechecked`` (a landing whose ci was just re-run on
-    this tree) excuses those two. A passed review is judged by its own rule and never by its
+    the item's own files changed since; ``rechecked`` (a landing that just re-ran them on
+    this tree: True for both, or the ones it ran) excuses those. A passed review is judged by its own rule and never by its
     commit; a partial one, or one that recorded no files, keeps the commit rule, ``rechecked``
     or not:
     ``reviews`` answers {gate: why} for the stale ones at a head (`completion.review_fresh`,
@@ -132,7 +133,7 @@ def stale_gate_blockers(
             if gate in stale:
                 out.append(_review_blocker(item_id, gate, stale[gate]))
             continue
-        if rechecked and gate in _RERUN:
+        if gate in (_RERUN if rechecked is True else rechecked or ()):
             continue
         tested = tested_head(rec.evidence or {})
         if moved_since(repo, tested, head, base) and not _same_content(repo, rec.evidence, head):

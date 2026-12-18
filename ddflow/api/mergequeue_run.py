@@ -185,7 +185,8 @@ def _land(repo: Path, e: MQ.Entry, detail: dict, *, unit_tests: bool, timeout_s:
         return MQ.PARKED, why, ""
     out = land(
         repo, it.id, message=f"merge {it.id}: {it.title}", agent=agent,
-        called_from=where[0], shell_cwd=where[1], rechecked=True,
+        called_from=where[0], shell_cwd=where[1],
+        rechecked=("ci", "unit_tests") if unit_tests else ("ci",),
     )  # fmt: skip
     if out.exit != O.OK:
         return (
