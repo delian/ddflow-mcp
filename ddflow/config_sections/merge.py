@@ -32,9 +32,12 @@ class MergeConfig:
     )
     pending_asks: str = knob(
         "refuse",
-        doc="What `ddflow merge` does while a request to a person that names the item is still unanswered: an approval request or an open question (`ddflow approvals pending`; B978b46ac45: an item parked on a pending approval was landed). 'refuse' (default): the merge is refused before any git action and names each request with the next calls: `ddflow wait --approval <id>` once the person has answered, or `ddflow approvals withdraw <id>` by the agent that filed it when the question no longer matters. A request about another item, an answered one and an expired one do not count. Under `[flow].integration = pr` the same check runs before the request opens. 'off': not checked. Strictest first: refuse, off. An agent's edit of this knob is a `config.set`, which needs a person's approval.",
+        doc="What `ddflow merge` does while a request to a person that names the item is still unanswered: an approval request or an open question (`ddflow approvals pending`; B978b46ac45: an item parked on a pending approval was landed). 'refuse' (default): the merge is refused before any git action and names each request with the next calls: `ddflow wait --approval <id>` once the person has answered, or `ddflow approvals withdraw <id>` by the agent that filed it when the question no longer matters. A pin re-record request (`ddflow pins regenerate --approval request`) names a pin, not an item: it holds the merges of the agent that filed it. A request about another item, an answered one and an expired one do not count. Under `[flow].integration = pr` the same check runs before the request opens. 'off': not checked. Strictest first: refuse, off. An agent's edit of this knob is a `config.set`, which needs a person's approval.",
         choices=("refuse", "off"),
-        strictest=("refuse", "a merge of an item with an unanswered request to a person is refused"),
+        strictest=(
+            "refuse",
+            "a merge of an item with an unanswered request to a person is refused",
+        ),
     )
     stale_pins: str = knob(
         "warn",

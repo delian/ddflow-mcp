@@ -1,0 +1,9 @@
+# One unreleased change; cutting a version folds it into that release.
+# Operator decision Q6a5b8133bb (2026-12-17): a pending approval blocks the merge.
+
+[[change]]
+kind = "knob_added"
+key = "merge.pending_asks"
+new = '"refuse"'
+why = "What `ddflow merge` does while an approval request or a question that names the item is unanswered (bug B978b46ac45: an item parked on a pending approval was landed): refuse (default, names each request and the next call) or off."
+impact = "additive"

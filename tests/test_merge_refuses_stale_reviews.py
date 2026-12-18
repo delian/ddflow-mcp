@@ -14,6 +14,10 @@ from test_stop_lands_nothing import _ask, _not_landed, _stale_review
 from test_stop_protocol import AGENT, _as, _git, _item
 from test_stop_protocol_stop import _ready_to_land, _tool
 
+from ddflow.core.handlers.asks import asks_of
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+
 
 def _merge(repo, *argv, item="T1"):
     code, out, err = _as(repo, AGENT, "merge", item, *argv)
@@ -91,6 +95,25 @@ def test_an_open_question_bound_to_the_item_refuses_the_merge_too(repo):
     code, text = _merge(repo)
     assert code == 3 and ask in text, text
     _held(repo, tree)
+
+
+def test_the_holders_own_pending_pin_request_holds_the_merge_though_it_names_no_item(repo):
+    """A `pins.regenerate` request names the pin, not the item: the merge still sees it."""
+    tree = _ready_to_land(repo)
+    _as(repo, AGENT, "pins", "regenerate", "--approval", "request")
+    rows = asks_of(fold(EventLog(repo).read_all(), strict=False)).values()
+    asks = [r["id"] for r in rows if r["verb"] == "pins.regenerate"]
+    assert len(asks) == 1, rows
+    code, text = _merge(repo)
+    assert code == 3 and asks[0] in text and "pin re-record" in text, text
+    _held(repo, tree)
+
+
+def test_another_agents_pin_request_does_not_hold_this_merge(repo):
+    _ready_to_land(repo)
+    _as(repo, "someone-else", "pins", "regenerate", "--approval", "request")
+    code, text = _merge(repo)
+    assert code == 0, text
 
 
 def test_a_withdrawn_request_no_longer_holds_the_merge(repo):

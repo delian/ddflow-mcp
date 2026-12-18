@@ -201,13 +201,18 @@ def _gate_blockers(repo: Path, cfg, st, item: str) -> str:
 def _pending_asks(cfg, st, item: str) -> str:
     """`[merge].pending_asks = refuse` (B978b46ac45): why ``item`` cannot land while a person
     still owes it an answer, or ""."""
-    asks = (
-        HO.pending_approvals(st, item, CLOCK.wall()) if cfg.merge.pending_asks == "refuse" else []
-    )
+    if cfg.merge.pending_asks != "refuse":
+        return ""
+    it, now = st.items.get(item), CLOCK.wall()
+    holder = it.lease.holder if it is not None and it.lease else ""
+    pins = HO.pending_pin_requests(st, holder, now)
+    asks = sorted({*HO.pending_approvals(st, item, now), *pins})
     if not asks:
         return ""
+    whose = f" ({', '.join(pins)}: {holder}'s pin re-record, not yet answered)" if pins else ""
     return (
-        f"{len(asks)} request(s) to a person that name it are unanswered: {', '.join(asks)}. "
+        f"{len(asks)} request(s) to a person that bear on it are unanswered: "
+        f"{', '.join(asks)}{whose}. "
         f"Ask them in chat (`ddflow approvals ask {asks[0]}`), then `ddflow wait --approval "
         f"{asks[0]} --timeout 90` hands you the answer; a request of yours that no longer "
         f"matters: `ddflow approvals withdraw {asks[0]}`. Then merge ([merge].pending_asks = "

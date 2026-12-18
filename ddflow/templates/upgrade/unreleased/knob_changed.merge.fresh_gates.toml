@@ -1,0 +1,10 @@
+# One unreleased change; cutting a version folds it into that release.
+# Operator decision Q6a5b8133bb (2026-12-17): a stale review gate blocks the merge.
+
+[[change]]
+kind = "knob_changed"
+key = "merge.fresh_gates"
+old = "[\"ci\", \"unit_tests\"]"
+new = "[\"ci\", \"unit_tests\", \"rubber_duck\", \"critic\", \"standards\"]"
+why = "Plain `ddflow merge` landed an item whose reviewer gates had passed on an older tree (bug B978b46ac45)."
+effect = "`ddflow merge` now refuses when rubber_duck, critic or standards passed on an older tree than the branch it lands, judged as `complete` judges it; the refusal names the gate and `ddflow review <id> --gate <gate>`. A project that wants the old behaviour sets `[merge].fresh_gates` back to ci and unit_tests."
