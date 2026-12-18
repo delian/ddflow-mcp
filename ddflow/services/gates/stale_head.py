@@ -99,6 +99,20 @@ def _review_blocker(item_id: str, gate: str, why: str) -> str:
     )
 
 
+def _commit_blocker(repo: Path, item_id: str, gate: str, rec, branch: str, head: str, base: str):
+    """[why] when ``rec`` ran at a commit the item's own files have moved from, else []."""
+    tested = tested_head(rec.evidence or {})
+    if not moved_since(repo, tested, head, base) or _same_content(repo, rec.evidence, head):
+        return []
+    return [
+        f"{gate} evidence is stale: it was recorded {rec.outcome} at {tested[:12]} but "
+        f"{branch} is at {head[:12]} and the item's files changed since. Re-run "
+        f"`ddflow gate run {item_id} {gate}` on the current head, then merge "
+        f"([merge].fresh_gates names the gates checked, [merge].stale_gate_evidence = "
+        f"off turns the check off)."
+    ]
+
+
 def stale_gate_blockers(
     repo: Path,
     cfg: Config,
@@ -123,6 +137,7 @@ def stale_gate_blockers(
         return []
     head = _rev(repo, branch)
     stale = reviews(head) if reviews is not None and head else {}
+    rerun = _RERUN if rechecked is True else rechecked or ()
     out = []
     for gate in cfg.merge.fresh_gates:
         rec = it.gates.get(gate)
@@ -133,15 +148,6 @@ def stale_gate_blockers(
             if gate in stale:
                 out.append(_review_blocker(item_id, gate, stale[gate]))
             continue
-        if gate in (_RERUN if rechecked is True else rechecked or ()):
-            continue
-        tested = tested_head(rec.evidence or {})
-        if moved_since(repo, tested, head, base) and not _same_content(repo, rec.evidence, head):
-            out.append(
-                f"{gate} evidence is stale: it was recorded {rec.outcome} at {tested[:12]} but "
-                f"{branch} is at {head[:12]} and the item's files changed since. Re-run "
-                f"`ddflow gate run {item_id} {gate}` on the current head, then merge "
-                f"([merge].fresh_gates names the gates checked, [merge].stale_gate_evidence = "
-                f"off turns the check off)."
-            )
+        if gate not in rerun:
+            out += _commit_blocker(repo, item_id, gate, rec, branch, head, base)
     return out

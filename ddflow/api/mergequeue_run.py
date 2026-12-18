@@ -154,6 +154,13 @@ def _run_checks(
     return ""
 
 
+def _ran(repo: Path, cfg, it, unit_tests: bool) -> tuple[str, ...]:
+    """The gates `_run_checks` ran on the merged result: what the landing need not find fresh
+    again. One it left out (not in the item's pipeline, unit_tests not asked for) is not one."""
+    pipe = effective_pipeline(repo, cfg, it)
+    return tuple(g for g in ("ci", "unit_tests") if g in pipe and (g == "ci" or unit_tests))
+
+
 def _land(repo: Path, e: MQ.Entry, detail: dict, *, unit_tests: bool, timeout_s: int,
           agent: str, where):  # fmt: skip
     """(state, reason, sha) of one entry: the whole of its integration. ``detail`` receives
@@ -185,8 +192,7 @@ def _land(repo: Path, e: MQ.Entry, detail: dict, *, unit_tests: bool, timeout_s:
         return MQ.PARKED, why, ""
     out = land(
         repo, it.id, message=f"merge {it.id}: {it.title}", agent=agent,
-        called_from=where[0], shell_cwd=where[1],
-        rechecked=("ci", "unit_tests") if unit_tests else ("ci",),
+        called_from=where[0], shell_cwd=where[1], rechecked=_ran(repo, cfg, it, unit_tests),
     )  # fmt: skip
     if out.exit != O.OK:
         return (

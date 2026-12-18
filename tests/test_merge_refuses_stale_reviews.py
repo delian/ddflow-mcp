@@ -321,6 +321,25 @@ def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(
     assert stale() == ["ci", "unit_tests", "critic", "standards"]
 
 
+def test_the_queue_names_only_the_gates_it_ran_itself(monkeypatch):
+    """A gate the queue left out (not in the item's pipeline now, unit_tests not asked for)
+    was not re-run: its old outcome is still judged by the landing."""
+    from ddflow.api import mergequeue_run as MR
+
+    pipe: list[str] = []
+    monkeypatch.setattr(MR, "effective_pipeline", lambda *_a: pipe)
+    seen = {}
+    for name, gates in (
+        ("both", ["ci", "unit_tests"]),
+        ("docs", ["rules"]),
+        ("ut", ["unit_tests"]),
+    ):
+        pipe[:] = gates
+        seen[name] = (MR._ran(None, None, None, True), MR._ran(None, None, None, False))
+    assert seen["both"] == (("ci", "unit_tests"), ("ci",))
+    assert seen["docs"] == ((), ()) and seen["ut"] == (("unit_tests",), ())
+
+
 def test_a_partial_review_at_an_older_head_keeps_the_commit_rule(repo):
     """A partial record is not a passed review: it is judged by the commit it ran at, as
     before, and is refused when the item's files changed since."""
