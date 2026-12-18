@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from ...adapters import git as GIT
 from ...core import clock
 from .. import gates as G
 from .. import mainwatch as MW
@@ -79,8 +80,11 @@ def running(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
     # a lapsed lease is a stale lane: its gates are what the coordinator wants most
     held = {**ctx.st.expired_leases(ctx.now, grace), **ctx.st.active_leases(ctx.now, grace)}
     ids = [i for i in sorted(held) if i in ctx.st.items and not ctx.st.items[i].removed]
-    rows = [gate_rows(ctx, i) for i in (ids[:cap] if cap > 0 else ids)]
-    rows += [{"item": i, "skipped": True} for i in (ids[cap:] if cap > 0 else [])]
+    cap = max(cap, 0)
+    rows = [gate_rows(ctx, i) for i in (ids[:cap] if cap else ids)]
+    # the cut is one row in the text: the ids not inspected, never a row hidden past the cap
+    if cap and len(ids) > cap:
+        rows.append({"item": ", ".join(ids[cap:]), "skipped": True})
     return rows
 
 
@@ -92,7 +96,37 @@ def merges(ctx: Any) -> list[dict[str, Any]]:
             seen.pop(e.subject, None)  # a later merge of the item moves it to its new place
             sha = str(e.data.get("sha") or e.data.get("merge_sha") or "")
             seen[e.subject] = {"item": e.subject, "sha": sha[:12], "at": e.ts, "by": e.agent}
-    return list(seen.values())
+    rows = list(seen.values())
+    known = {r["sha"] for r in rows if r["sha"]}
+    rows += [r for r in _git_landings(ctx) if r["sha"] not in known]
+    return rows
+
+
+def _git_landings(ctx: Any) -> list[dict[str, Any]]:
+    """Commits that reached the base branch since ``ctx.since`` outside the event log (a direct
+    merge or commit): the first-parent log, event-log-only commits excluded by pathspec. Raises
+    OSError when git cannot answer, so the part is named unreadable."""
+    base = MW.base_branch(ctx.repo, ctx.cfg)
+    r = GIT.run(
+        ctx.repo,
+        "log",
+        "--first-parent",
+        "--reverse",
+        f"--since={int(ctx.since)}",
+        "--format=%h%x09%cI%x09%s",
+        base,
+        "--",
+        ".",
+        ":(exclude).ddflow/events",
+    )
+    if not r.ok:
+        raise OSError(f"git log {base}: {r.err.strip()[:120]}")
+    out = []
+    for line in r.out.splitlines():
+        sha, _, rest = line.partition("\t")
+        at, _, subject = rest.partition("\t")
+        out.append({"item": f"git: {subject[:60]}", "sha": sha, "at": at, "by": ""})
+    return out
 
 
 def _try(name: str, build: Callable[[Any], Any], ctx: Any, bad: list[dict[str, str]]) -> Any:
@@ -171,15 +205,15 @@ def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: in
     rest counted, the whole to ``max_lines`` (the last line says how many were left out)."""
     out = [f"# coordinator report since {data['since']} (now {data['now']})"]
 
-    def block(title: str, rows: list[str] | None, head: str = "") -> None:
+    def block(title: str, rows: list[str] | None, head: str = "", extra: int = 0) -> None:
         rows = None if rows is None else [" ".join(r.split()) for r in rows]
         if rows is None:
             out.append(f"{title}: unreadable")
             return
         out.append(f"{title}: {head or len(rows)}" if (head or rows) else f"{title}: none")
-        out.extend(f"  {r}" for r in rows[:cap_each])
-        if len(rows) > cap_each:
-            out.append(f"  +{len(rows) - cap_each} more")
+        out.extend(f"  {r}" for r in rows[: cap_each + extra])
+        if len(rows) > cap_each + extra:
+            out.append(f"  +{len(rows) - cap_each - extra} more")
 
     lane_block(data["lanes"], block)
     out.append(
@@ -201,6 +235,7 @@ def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: in
     block(
         "Running items",
         None if data["running"] is None else [_gate_line(r) for r in data["running"]],
+        extra=1,  # the one "not inspected" row rides beyond the cap
     )
     block(
         "New bugs",
@@ -223,6 +258,7 @@ def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: in
     )
     if max_lines > 0 and len(out) > max_lines:
         # the last line (what could not be read) is never the one cut
-        left = len(out) - (max_lines - 2)
-        out = [*out[: max_lines - 2], f"(+{left} more lines; raise --lines)", out[-1]]
+        keep = max(max_lines - 2, 0)
+        left = len(out) - keep - 1
+        out = [*out[:keep], f"(+{left} more lines; raise --lines)", out[-1]][-max_lines:]
     return "\n".join(out) + "\n"

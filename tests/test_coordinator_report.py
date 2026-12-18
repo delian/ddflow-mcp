@@ -153,7 +153,8 @@ def test_a_remerged_item_moves_to_its_last_merge(repo):
     log.append("worktree.merged", "X", {"sha": "aaaaaaaaaaaa"})
     log.append("worktree.merged", "Y", {"sha": "bbbbbbbbbbbb"})
     log.append("worktree.merged", "X", {"sha": "cccccccccccc"})
-    assert [m["item"] for m in _data(repo, "--since", "1h")["merges"]] == ["Y", "X"]
+    got = _data(repo, "--since", "1h")["merges"]
+    assert [m["item"] for m in got if not m["item"].startswith("git:")] == ["Y", "X"]
 
 
 def test_the_unreadable_line_survives_a_cut():
@@ -171,3 +172,40 @@ def test_the_unreadable_line_survives_a_cut():
     text = LR.render(data, max_lines=5).strip().splitlines()
     assert len(text) == 5 and text[-1].startswith("Could not read: merges")
     assert "Main: unreadable" not in "\n".join(text)
+
+
+def test_a_direct_git_commit_is_listed_but_event_commits_are_not(repo):
+    import subprocess
+
+    _seed(repo)
+    (repo / "direct.txt").write_text("x\n")
+    subprocess.run(["git", "-C", str(repo), "add", "direct.txt"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "direct work"], check=True)
+    rows = _data(repo, "--since", "1h")["merges"]
+    items = [r["item"] for r in rows]
+    assert "git: direct work" in items
+    assert not any("events" in i for i in items)
+
+
+def test_line_and_row_limits_are_clamped():
+    data = {
+        "since": "s",
+        "now": "n",
+        "lanes": None,
+        "main": "m",
+        "approvals": [],
+        "running": [],
+        "bugs": [],
+        "merges": [],
+        "unreadable": [],
+    }
+    for n in (1, 2, 3, 5):
+        assert len(LR.render(data, max_lines=n).strip().splitlines()) <= n
+
+
+def test_a_negative_row_cap_never_means_unbounded(repo):
+    _seed(repo)
+    run_cli(repo, "task", "add", "Y", "--title", "Y fixture", "--globs", "g.py")
+    assert run_cli(repo, "claim", "Y", "--no-worktree", agent="other")[0] == 0
+    d = _data(repo, "--since", "1h", "--rows", "-3")
+    assert [bool(r.get("skipped")) for r in d["running"]] == [False, True]

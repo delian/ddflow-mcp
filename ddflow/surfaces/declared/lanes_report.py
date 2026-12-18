@@ -41,7 +41,7 @@ def _run(repo, a, agent):
         "approvals": DS._approvals,
         "bugs": DS._bugs,
     }
-    rows = int(a.get("rows") or cfg.delta.rows)
+    rows = max(int(a.get("rows") or cfg.delta.rows), 1)
     data = LR.collect(ctx, parts, rows)
     lines = int(a.get("lines") or LR.DEFAULT_LINES)
     data["text"] = LR.render(data, lines, rows)
