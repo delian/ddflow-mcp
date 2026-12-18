@@ -106,6 +106,7 @@
 ["managed-file", "config.toml", "ddflow/services/gates/defs.py", 1]
 ["managed-file", "config.toml", "ddflow/services/leases/recovery.py", 1]
 ["managed-file", "config.toml", "ddflow/services/recovery.py", 1]
+["managed-file", "config.toml", "ddflow/services/roborev_routes.py", 1]
 ["managed-file", "config.toml", "ddflow/services/shared_files.py", 1]
 ["managed-file", "config.toml", "ddflow/surfaces/commands/setup.py", 1]
 ["managed-file", "config.toml", "ddflow/surfaces/mcp/_instructions.py", 1]

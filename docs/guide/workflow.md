@@ -795,6 +795,17 @@ judged as one at `complete`, as `--reviewer-model` would be. Without roborev on 
 with no finished review of the sha, the typed model stands, with a note and
 `evidence.roborev.verified = false` in the record.
 
+**A roborev route nobody configured clears no gate.** `--agent` and `--model` send the diff
+wherever they lead. A `passed` or `partial` is refused when the review's agent or model, or an
+`--agent`/`--model` on the recorded `--command`, is named neither by the repository's
+`.roborev.toml` (the primary checkout's) nor by the `config.toml` of roborev's store
+(`ROBOREV_DATA_DIR`, else `~/.roborev`). To allow a route, name it in one of them. When the
+configured model is not independent of the author, use a configured `[[reviewer]]`
+(`ddflow review <ID> --gate standards`) or record the gate `unavailable`. ddflow checks at
+record time: it cannot stop a `roborev` command from sending, so agents must not pass those
+flags. With no configuration naming an agent there is no configured route, so a roborev
+review (a verified job, or a `roborev` command recorded without one) clears nothing until `.roborev.toml` or the store's config names one.
+
 `ddflow review` of an item reviews the branch's commits plus tracked edits in its worktree.
 Untracked files are *not* sent to the reviewer; they are listed in the output and in the
 evidence's `diff_source` as "untracked, not reviewed" — commit a file to have it reviewed.
