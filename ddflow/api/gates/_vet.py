@@ -362,18 +362,15 @@ def _unconfigured_route(
     where = wt if wt is not None and wt.exists() else repo
     job = ev.get("roborev") or {}
     runs, agent, model = ROUTES.overrides(str(ev.get("command") or ""))
-    why = ROUTES.problem(where, agent, model, model_asked=True)
-    if not why and runs and not job.get("verified"):
-        why = ROUTES.unconfigured(where)
-    elif not why and job.get("job") and not job.get("agent"):
-        why = f"roborev job {job.get('job')} names no agent, so its route is unchecked"
-    elif not why and job.get("verified"):
-        why = ROUTES.problem(
-            where,
-            str(job.get("agent") or ""),
-            str(job.get("model") or ""),
-            model_asked=bool(job.get("requested_model")),
-        )
+    # the job first: it is what ran, and no command line beside it speaks for it
+    if job.get("job") and not job.get("agent"):
+        why = f"roborev job {job['job']} names no agent, so its route is unchecked"
+    elif job.get("job"):
+        ran, on = str(job["agent"]), str(job.get("model") or "")
+        why = ROUTES.problem(where, ran, on, model_asked=bool(job.get("requested_model")))
+    else:
+        why = ROUTES.unconfigured(where) if runs else ""
+    why = ROUTES.problem(where, agent, model, model_asked=True) or why
     if not why:
         return ""
     return (

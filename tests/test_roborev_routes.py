@@ -196,3 +196,14 @@ def test_a_finished_job_that_names_no_agent_clears_nothing(repo, fake_roborev, s
     code, out, err = _record(repo, head)
     assert code == 3, out + err
     assert _outcome(repo) == ""
+
+
+@pytest.mark.parametrize("agent", ["", "opencode"])
+def test_a_typed_command_never_masks_the_job_that_ran(repo, fake_roborev, store, agent):
+    """A good command line beside a finished job: the job is what ran."""
+    head = _configured(repo)
+    fake_roborev([_job(7, head, agent, "")])
+    command = "roborev review abc1234 --wait"
+    code, out, err = _record(repo, head, "passed", "--command", command, "--exit-code", "0")
+    assert code == 3, out + err
+    assert _outcome(repo) == ""
