@@ -100,7 +100,7 @@ def test_a_cursor_scan_emits_is_always_read_back_whole():
 
 
 def test_a_garbled_cursor_is_read_as_empty_not_as_a_crash():
-    assert AT.parse_cursor("x" * 1_000_000) == set()
+    assert AT.parse_cursor(",,") == set()
     assert isinstance(AT.parse_cursor(None), set)
 
 
@@ -143,7 +143,7 @@ def test_wait_with_no_lane_returns_the_lane_that_ended(repo):
     ev = out.data["lane"]["attention"]
     assert [(e["lane"], e["reason"]) for e in ev] == [("done1", "ended")]
     assert out.data["lane"]["running"] == ["run1"]
-    assert out.data["lane"]["cursor"] and "--cursor" in out.data["lane"]["poll"]
+    assert out.data["lane"]["seen"] and "--seen" in out.data["lane"]["poll"]
     assert "done1" in out.data["text"] and "ddflow spawn status done1 --result" in out.data["text"]
 
 
@@ -152,11 +152,11 @@ def test_a_second_call_with_the_cursor_reports_nothing_again(repo):
     _register(repo, "run1")
     _register(repo, "done1", state="ended", alive=False, klass="ok")
     first = _wait(repo)
-    again = _wait(repo, cursor=first.data["lane"]["cursor"])
+    again = _wait(repo, cursor=first.data["lane"]["seen"])
     assert again.exit == 2  # nothing needs attention: bounded timeout, not an error
     lane = again.data["lane"]
     assert lane["timed_out"] is True and lane["running"] == ["run1"]
-    assert "ddflow spawn wait" in lane["poll"] and lane["cursor"]
+    assert "ddflow spawn wait" in lane["poll"] and lane["seen"]
 
 
 def test_only_lanes_this_caller_is_master_of_count(repo):

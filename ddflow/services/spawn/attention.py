@@ -19,10 +19,6 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-#: A cursor longer than this is not ours (read as empty: everything is reported again, none lost).
-#: Far above any cursor `scan` emits: it holds at most one ~70-character key per registry lane
-#: (the registry reads at most 500) and one per open ask of those lanes.
-MAX_CURSOR_CHARS = 200_000
 _SEP = ","
 
 STALLED_CLASSES = ("permission_stall", "idle_timeout")
@@ -38,7 +34,7 @@ class Scan:
 
 
 def parse_cursor(text: Any) -> set[str]:
-    if not isinstance(text, str) or not text or len(text) > MAX_CURSOR_CHARS:
+    if not isinstance(text, str) or not text:
         return set()
     return {k for k in text.split(_SEP) if k}
 

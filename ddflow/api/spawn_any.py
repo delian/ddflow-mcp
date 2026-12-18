@@ -86,11 +86,11 @@ def wait_any(
             CLOCK.sleep(min(poll, left))
     except OSError as exc:
         return O.failed("spawn.wait", f"the lane directory cannot be read: {exc}")
-    flag = f" --cursor {res.cursor}" if res.cursor else ""
+    flag = f" --seen {res.cursor}" if res.cursor else ""
     nxt = "ddflow spawn wait" + flag
     data = {
         "attention": res.events, "running": res.running, "more": res.more,
-        "cursor": res.cursor, "poll": nxt, "timed_out": not res.events, "timeout_s": limit,
+        "seen": res.cursor, "poll": nxt, "timed_out": not res.events, "timeout_s": limit,
         "lanes": len(rows),
     }  # fmt: skip
     if not rows:

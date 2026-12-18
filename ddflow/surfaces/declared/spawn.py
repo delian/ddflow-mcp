@@ -40,7 +40,7 @@ def _call(repo, a, agent):
         depth=int(a.get("depth") or 0),
         result=bool(a.get("result")),
         timeout_s=a.get("timeout"),
-        cursor=a.get("cursor") or "",
+        cursor=a.get("seen") or "",
         blocking=bool(a.get("blocking")),
         agent=agent,
     )
@@ -160,8 +160,8 @@ COMMANDS: tuple[Command, ...] = (
                 help="With wait: most seconds to block (capped by spawn.wait_timeout_s).",
             ),
             Param(
-                "cursor",
-                help="With wait and no lane: the cursor the last call returned (reports each event once).",
+                "seen",
+                help="With wait and no lane: the `seen` value the last call returned (reports each event once).",
                 default="",
             ),
         ),
