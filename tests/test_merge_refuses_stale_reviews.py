@@ -559,6 +559,26 @@ def test_the_commit_fallback_reads_the_head_the_review_was_about(repo):
     assert old[:12] in found[0] and old[:12] in found[1]
 
 
+def test_a_reviewed_commit_git_cannot_read_leaves_the_measured_head_to_decide(repo):
+    """A `reviewed_sha` this clone does not hold (minted elsewhere, or collected) says
+    nothing: the head measured with the record decides, as it did before the name was read."""
+    from test_merge_stale_gate_head import _commit, _head, _setup
+
+    from ddflow.api._base import _load_fresh
+    from ddflow.services.gates.stale_head import stale_gate_blockers
+
+    _setup(repo)
+    old = _head(repo)
+    _commit(repo, "x.py", "x = 2\n")
+    extra = {"reviewed_sha": "0" * 39 + "1", "ran_in": {"head": old}}
+    data = {"gate": "critic", "by": "ddflow", "reason": "partial", "evidence": extra}
+    EventLog(repo, "ddflow-gate-run").append("gate.partial", "T1", data)
+    _log, cfg, st = _load_fresh(repo, "")
+    cfg.merge.fresh_gates = ["critic"]
+    found = stale_gate_blockers(repo, cfg, st, "T1", "feat", "main", reviews=lambda _h: {})
+    assert len(found) == 1 and found[0].startswith("critic") and old[:12] in found[0], found
+
+
 def test_the_queue_names_only_the_gates_it_ran_itself(monkeypatch):
     """A gate the queue left out (not in the item's pipeline now, unit_tests not asked for)
     was not re-run: its old outcome is still judged by the landing."""
