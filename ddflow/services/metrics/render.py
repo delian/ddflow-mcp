@@ -28,6 +28,27 @@ def _stat(label: str, s: dict, unit: str = "s", fmt=dur) -> str:
     )
 
 
+def _provider_value(row: dict) -> str:
+    value = row.get("value")
+    if value is None:
+        return UNAVAILABLE
+    if row.get("format") == "percent":
+        return pct(value)
+    if row.get("format") == "hours":
+        return dur(value * clock.DURATION_UNITS["h"])
+    return f"{value:.2f}" if isinstance(value, float) else str(value)
+
+
+def _provider_row(row: dict) -> str:
+    group = f"{row['group']} " if row.get("group") else ""
+    label = f"{row['label']} " if row.get("label") else ""
+    definition = f" — {row['definition']}" if row.get("definition") else ""
+    return (
+        f"  [{row['provider']}] {group}{label}{row.get('metric', '')}: "
+        f"{_provider_value(row)} (n={row.get('n')}){definition}"
+    )
+
+
 def summary(data: dict) -> str:
     rounds = lambda v: UNAVAILABLE if v is None else f"{v:.1f}"  # noqa: E731
     out = [
@@ -36,7 +57,7 @@ def summary(data: dict) -> str:
         _stat("review rounds per item", data["review_rounds"], "rounds", rounds),
         _stat("queue wait (ready to claimed)", data["queue_wait"]),
         _stat("  of it, behind a glob conflict", data["lease_wait"]),
-        "  rework: "
+        "  post-completion bug rework: "
         f"{data['rework']['reworked']} of {data['rework']['completed']} completed items hit by a "
         f"later bug ({pct(data['rework']['rate'])})",
         "",
@@ -60,11 +81,7 @@ def summary(data: dict) -> str:
         f"skip {pct(r['skip_rate'])}  unavailable {pct(r['unavailable_rate'])}"
         for r in data["outcomes"]
     ]
-    for r in data["providers"]:
-        v = UNAVAILABLE if r.get("value") is None else r["value"]
-        out.append(
-            f"  [{r['provider']}] {r.get('group', '')} {r.get('metric', '')}: {v} (n={r.get('n')})"
-        )
+    out += [_provider_row(r) for r in data["providers"]]
     if data["unavailable"]:
         out += ["", "unavailable (not zero):"]
         out += [f"  {k}: {why}" for k, why in sorted(data["unavailable"].items())]
