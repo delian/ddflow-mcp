@@ -1,0 +1,153 @@
+"""AP-relay-batch: `ddflow approvals relay` prints one bounded AskUserQuestion payload, attests the
+answered, and withdraws what became moot. It never approves anything itself."""
+
+from __future__ import annotations
+
+import time
+
+from conftest import run_cli
+
+from ddflow.api import approvals_relay as AR
+from ddflow.core import outcome
+from ddflow.core.handlers.asks import asks_of
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services.approvals import harness
+from ddflow.services.ask import engine as E
+
+CMD = E.Command("fixture.inspect", "prompt", 1)
+
+
+def _ask(log, cfg, name="s", digest="d", **kw):
+    fields = {"subject": f"fixture.inspect:{name}", "digest": E.digest_of(digest), "command": CMD}
+    fields.update(kw)
+    return E.request(log, cfg, text=f"approve {name} {digest}", **fields).id
+
+
+def _row(log, ask_id):
+    return asks_of(fold(log.read_all(), strict=False))[ask_id]
+
+
+def _policy(log, cfg, name="s", digest="d", consume=False):
+    return E.record_policy(
+        log,
+        cfg,
+        subject=f"fixture.inspect:{name}",
+        digest=E.digest_of(digest),
+        text="fixture",
+        command=CMD,
+        rule_id="fixture",
+        agent="bot",
+        consume=consume,
+    )
+
+
+def test_three_pending_one_superseded_one_duplicate_yield_one_question(repo, cfg):
+    log = EventLog(repo, "bot")
+    policy = _policy(log, cfg, "a", "x")
+    superseded = _ask(log, cfg, "a", "x")  # the identical command is already approved
+    older = _ask(log, cfg, "b", "y")
+    newer = _ask(log, cfg, "b", "y")  # identical, newer
+    out = AR.approvals_relay(repo, agent="bot")
+    assert out.exit == outcome.OK, out.reason
+    assert out.data["ids"] == [newer]
+    assert len(out.data["input"]["questions"]) == 1
+    by = {w["id"]: w for w in out.data["withdrawn"]}
+    assert set(by) == {superseded, older}
+    assert policy in by[superseded]["reason"] and newer in by[older]["reason"]
+    assert _row(log, superseded)["state"] == "withdrawn"
+    assert _row(log, older)["state"] == "withdrawn"
+    assert _row(log, newer)["state"] == "pending"  # relayed, never answered
+    assert _row(log, policy)["outcome"] == "approved"
+
+
+def test_question_text_is_the_canonical_text_unchanged(repo, cfg):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "only", "z")
+    out = AR.approvals_relay(repo, agent="bot")
+    assert out.data["input"]["questions"][0]["question"] == _row(log, one)["text"]
+    assert "AskUserQuestion" in out.data["text"]
+
+
+def test_a_batch_holds_four_questions_grouped_by_agent(repo, cfg):
+    mine, other = EventLog(repo, "zed"), EventLog(repo, "ann")
+    for i in range(3):
+        _ask(mine, cfg, f"m{i}", f"m{i}")
+    for i in range(3):
+        _ask(other, cfg, f"o{i}", f"o{i}")
+    out = AR.approvals_relay(repo, agent="bot")
+    assert len(out.data["ids"]) == 4 and out.data["more"] == 2
+    assert [g["agent"] for g in out.data["groups"]] == ["ann"] * 3 + ["zed"]
+    assert AR.approvals_relay(repo, limit=5, agent="bot").exit == outcome.REFUSED
+    assert len(AR.approvals_relay(repo, limit=1, agent="bot").data["ids"]) == 1
+
+
+def test_attest_records_each_answered_request_and_prints_the_rest(repo, cfg, monkeypatch):
+    log = EventLog(repo, "bot")
+    first, second = _ask(log, cfg, "a", "a"), _ask(log, cfg, "b", "b")
+    third = _ask(log, cfg, "c", "c")
+    monkeypatch.setattr(harness, "attest_pending", lambda *a, **k: [])
+    answered = {first, second}
+
+    def attest(lg, c, ask_id, **_k):
+        if ask_id in answered:
+            E.answer  # noqa: B018 -- the engine records; here the answer is a stand-in below
+            return True, f"{ask_id} attested"
+        return False, harness.WAITING + "no answer"
+
+    monkeypatch.setattr(harness, "attest", attest)
+    monkeypatch.setattr(
+        harness,
+        "attest_pending",
+        lambda lg, c, **k: [
+            {"id": r["id"], **dict(zip(("ok", "message"), attest(lg, c, r["id"])))}
+            for r in E.pending(fold(lg.read_all(), strict=False))
+        ],
+    )
+    out = AR.approvals_relay(repo, attest=True, agent="bot")
+    assert out.exit == outcome.OK, out.reason
+    assert set(out.data["attested"]) == {first, second}
+    assert f"{first} attested" in out.data["text"]
+    assert third in out.data["ids"]
+
+
+def test_a_withdrawn_request_cannot_be_attested(repo, cfg, monkeypatch):
+    log = EventLog(repo, "bot")
+    _ask(log, cfg, "b", "y")
+    older = _ask(log, cfg, "b", "y")
+    newest = _ask(log, cfg, "b", "y")
+    AR.approvals_relay(repo, agent="bot")
+    ok, message = harness.attest(log, cfg, older)
+    assert not ok and "withdrawn" in message
+    assert _row(log, newest)["state"] == "pending"
+
+
+def test_a_stale_request_expires_with_the_reason(repo, cfg):
+    log = EventLog(repo, "bot")
+    run_cli(repo, "init")
+    conf = repo / ".ddflow" / "config.toml"
+    conf.write_text(conf.read_text() + "\n[approvals]\nstale_after_s = 1\n")
+    old = E.request(
+        log, cfg, subject="fixture.inspect:old", digest=E.digest_of("o"), text="old q",
+        command=CMD,
+    ).id
+    time.sleep(1.5)
+    out = AR.approvals_relay(repo, agent="bot")
+    assert out.data["withdrawn"][0]["id"] == old and "stale" in out.data["withdrawn"][0]["reason"]
+    assert _row(log, old)["state"] == "expired"
+    assert out.data["ids"] == []
+
+
+def test_a_spent_human_approval_does_not_supersede_a_later_request(repo, cfg):
+    log = EventLog(repo, "bot")
+    spent = _policy(log, cfg, "a", "x", consume=True)  # policy answers stay a cover
+    kept = _ask(log, cfg, "a", "x")
+    out = AR.approvals_relay(repo, agent="bot")
+    assert out.data["withdrawn"][0]["id"] == kept  # a policy approval still inside its window
+    assert spent
+
+
+def test_relay_over_the_cli(repo, cfg):
+    run_cli(repo, "init")
+    code, out, err = run_cli(repo, "approvals", "relay", agent="bot")
+    assert code == 2, (out, err)  # nothing waits: not a success

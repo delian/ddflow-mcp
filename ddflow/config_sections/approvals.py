@@ -47,6 +47,13 @@ class ApprovalsConfig:
         factory=list,
         doc="Extra session-transcript paths the harness channel reads for an approval answer, added to each harness descriptor's `[transcripts].root` (the directories of session transcripts and SQLite stores the harness writes; Kilo's default store is read when it exists). Only transcripts modified since the request was filed are read.",
     )
+    stale_after_s: int = knob(
+        21600,
+        check=lambda v: (
+            "" if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else "must be an integer of 0 or more (0 turns it off)"
+        ),
+        doc="How many seconds a request may wait for a person before `ddflow approvals relay` expires it as stale, with the reason recorded (default 21600, six hours; 0 turns it off). The window to ANSWER stays `[agent].ask_ttl_s`: this is the shorter tidy-up for a control agent's relay, so a request nobody answered does not linger in the person's batch. The relay also withdraws a request that an identical approved command or an identical newer request made moot; it never approves one.",
+    )
     expiry_warn_s: int = knob(
         600,
         doc="How many seconds before the end of its use window `ddflow approvals log` starts to say an approved-but-unspent request will expire unused (default 600).",
