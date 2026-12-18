@@ -92,7 +92,7 @@ def test_a_pending_approval_bound_to_the_item_refuses_the_merge_and_names_it(rep
 
 def test_a_pending_request_and_a_stale_review_are_both_named_in_one_refusal(repo):
     """The incident's state: two reviews passed on an older tree and an approval pending."""
-    _stale_review(repo)
+    tree = _stale_review(repo)
     ask = _ask(
         repo, "request", "gate.skip.failed_review", "--item", "T1", "--target", "critic",
         "--reason", "one more round",
@@ -100,6 +100,7 @@ def test_a_pending_request_and_a_stale_review_are_both_named_in_one_refusal(repo
     code, text = _merge(repo)
     assert code == 3 and ask in text, text
     assert "rubber_duck evidence is stale" in text and "critic evidence is stale" in text, text
+    _held(repo, tree)
 
 
 def test_an_open_question_bound_to_the_item_refuses_the_merge_too(repo):
@@ -125,6 +126,9 @@ def test_the_holders_own_pending_pin_request_holds_the_merge_though_it_names_no_
 def test_another_agents_pin_request_does_not_hold_this_merge(repo):
     _ready_to_land(repo)
     _as(repo, "someone-else", "pins", "regenerate", "--approval", "request")
+    rows = asks_of(fold(EventLog(repo).read_all(), strict=False)).values()
+    theirs = [r for r in rows if r["verb"] == "pins.regenerate"]
+    assert len(theirs) == 1 and theirs[0]["requested_by"] == "someone-else", rows
     code, text = _merge(repo)
     assert code == 0, text
 
@@ -301,13 +305,16 @@ def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(
     _setup(repo)
     files = {"reviewed_paths": {"x.py": "100644 0"}}
     # standards: a review recorded with no file list (by hand, or by an older ddflow)
-    for gate, extra in (("ci", {}), ("unit_tests", {}), ("critic", files), ("standards", {})):
+    none = {"reviewed_paths": {}}  # rubber_duck: an empty list is no list either
+    for gate, extra in (
+        ("ci", {}), ("unit_tests", {}), ("critic", files), ("standards", {}), ("rubber_duck", none)
+    ):  # fmt: skip
         evidence = {"ran_in": {"head": _head(repo)}, **extra}
         data = {"gate": gate, "by": "ddflow", "reason": "partial", "evidence": evidence}
         EventLog(repo, "ddflow-gate-run").append("gate.partial", "T1", data)
     _commit(repo, "x.py", "x = 2\n")
     _log, cfg, st = _load_fresh(repo, "")
-    cfg.merge.fresh_gates = ["ci", "unit_tests", "critic", "standards"]
+    cfg.merge.fresh_gates = ["ci", "unit_tests", "critic", "standards", "rubber_duck"]
 
     def stale(**kw):
         found = stale_gate_blockers(
@@ -315,10 +322,10 @@ def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(
         )
         return [b.split()[0] for b in found]
 
-    assert stale(rechecked=True) == ["critic", "standards"]
+    assert stale(rechecked=True) == ["critic", "standards", "rubber_duck"]
     # a queue told to leave unit_tests out re-ran ci alone: only ci is excused
-    assert stale(rechecked=("ci",)) == ["unit_tests", "critic", "standards"]
-    assert stale() == ["ci", "unit_tests", "critic", "standards"]
+    assert stale(rechecked=("ci",)) == ["unit_tests", "critic", "standards", "rubber_duck"]
+    assert stale() == ["ci", "unit_tests", "critic", "standards", "rubber_duck"]
 
 
 def test_the_queue_names_only_the_gates_it_ran_itself(monkeypatch):

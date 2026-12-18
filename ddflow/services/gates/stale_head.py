@@ -131,7 +131,7 @@ def stale_gate_blockers(
     commit; a partial one, or one that recorded no files, keeps the commit rule, ``rechecked``
     or not:
     ``reviews`` answers {gate: why} for the stale ones at a head (`completion.review_fresh`,
-    B978b46ac45); without it no review is judged."""
+    B978b46ac45); without it a review is judged by its commit as well."""
     it = state.items.get(item_id)
     if it is None or not branch or cfg.merge.stale_gate_evidence != "refuse":
         return []
@@ -143,7 +143,8 @@ def stale_gate_blockers(
         rec = it.gates.get(gate)
         if rec is None or rec.outcome not in _CLAIMING:
             continue
-        review = isinstance(LB.full(rec.evidence or {}).get(REVIEWED_PATHS_FIELD), dict)
+        paths = LB.full(rec.evidence or {}).get(REVIEWED_PATHS_FIELD)
+        review = isinstance(paths, dict) and bool(paths)  # none recorded: the commit rule
         if reviews is not None and review and rec.outcome == "passed":
             if gate in stale:
                 out.append(_review_blocker(item_id, gate, stale[gate]))

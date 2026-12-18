@@ -29,8 +29,9 @@ _CC = "diff --cc "
 
 def is_review(evidence: object) -> bool:
     """Does this gate record carry a round's `reviewed_paths` (judged by content of the
-    item's files, not by the commit it ran at)?"""
-    return isinstance(LB.full(evidence or {}).get(REVIEWED_PATHS_FIELD), dict)
+    item's files, not by the commit it ran at)? An empty one names nothing to judge by."""
+    paths = LB.full(evidence or {}).get(REVIEWED_PATHS_FIELD)
+    return isinstance(paths, dict) and bool(paths)
 
 
 def _round_head(evidence: object) -> str:
