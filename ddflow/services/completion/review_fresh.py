@@ -30,7 +30,7 @@ _CC = "diff --cc "
 
 
 #: What lets the stale-evidence rule judge a record by itself: its tree, or its review kind.
-_LEGACY_KEYS = frozenset({"tree_sha", "source_tree", "review_kind"})
+_JUDGED_BY = ("tree_sha", "source_tree", "review_kind")
 
 
 def is_review(evidence: object) -> bool:
@@ -112,7 +112,8 @@ def stale_reviews(
             *_synced_shared(cwd, cfg, it.gates[gate].evidence, head, base),
         ]
         mine = [n for n in notes if n.gate == gate]
-        if not mine and not _LEGACY_KEYS & LB.full(it.gates[gate].evidence or {}).keys():
+        ev = LB.full(it.gates[gate].evidence or {})
+        if not mine and not any(ev.get(k) for k in _JUDGED_BY):
             # a legacy record with no tree and no kind was judged by nobody (B0a3ea4b1a4):
             # ask for its file list to be compared all the same
             mine = [StaleNote(gate, "")]

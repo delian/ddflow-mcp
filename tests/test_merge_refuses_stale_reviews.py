@@ -513,18 +513,18 @@ def test_the_word_reviewers_means_the_projects_own_gates_for_every_caller(repo):
     assert {"rubber_duck", "critic", "standards"} <= set(named) and len(named) == len(set(named))
 
 
-def test_a_legacy_review_record_with_only_its_file_list_is_compared_by_it(repo):
+@pytest.mark.parametrize("empty", [{}, {"tree_sha": "", "review_kind": ""}])
+def test_a_legacy_review_record_with_only_its_file_list_is_compared_by_it(repo, empty):
     """B0a3ea4b1a4: a passed review that carries `reviewed_paths` and nothing else (no
     review_kind, no tree) is still compared file by file; it is not taken as fresh."""
     tree = _ready_to_land(repo)
     paths = _item(repo).gates["critic"].evidence["reviewed_paths"]
     assert paths, "the fixture's review recorded no files"
-    data = {"gate": "critic", "by": "old-ddflow", "evidence": {"reviewed_paths": paths}}
+    data = {"gate": "critic", "by": "old-ddflow", "evidence": {"reviewed_paths": paths, **empty}}
     EventLog(repo, "old-ddflow").append("gate.passed", "T1", data)
     kept = _item(repo).gates["critic"].evidence
-    assert kept["reviewed_paths"] == paths and not {"tree_sha", "source_tree", "review_kind"} & set(
-        kept
-    )
+    assert kept["reviewed_paths"] == paths
+    assert not any(kept.get(k) for k in ("tree_sha", "source_tree", "review_kind")), kept
     (tree / "a.py").write_text("x = 1\n\n\ndef new_behaviour():\n    return 2\n")
     _git(tree, "commit", "-qam", "a change after the legacy review")
     pass_pipeline(repo, "T1", omit=("merge", "critic"))
