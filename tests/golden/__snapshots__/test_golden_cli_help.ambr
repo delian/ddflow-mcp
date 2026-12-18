@@ -5150,6 +5150,8 @@
                           binding first
       checkpoint          commit the event shards alone, mid-task, so a clone or pull sees the log
       constellation       the manifest of sibling projects: list, add, edit, remove, history, sync
+      delta               what changed since a time: approvals, main, lanes, recovery, jobs,
+                          progress, new bugs, cost
       dispatch            bounded dispatch@2 actions with exact calls, stable fingerprints and peer-
                           safe refill
       suggest             send a bounded change to the lease holder of an item, as a suggestion

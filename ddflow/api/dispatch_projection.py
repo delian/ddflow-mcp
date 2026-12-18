@@ -124,7 +124,7 @@ def _eligible_verify_candidate(read: Any, ev: Any) -> Any | None:
 
 def _verification_rows(read: Any) -> list[dict[str, Any]]:
     window = read.cfg.dispatch.verify_window_s
-    limit = getattr(read.cfg.dispatch, "verify_scan_limit", 32)
+    limit = read.cfg.dispatch.verify_scan_limit
     if window <= 0 or read.cfg.dispatch.actions_max <= 0 or limit <= 0:
         return []
     if ACT._disabled(read.cfg, "verify"):

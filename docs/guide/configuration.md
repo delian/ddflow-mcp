@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1165 knobs across 104 sections, every one documented in place and listed, with its default
+1219 knobs across 107 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -184,8 +184,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=f7d510e27b10 -->
-<details><summary>All 1165 knobs across 104 sections</summary>
+<!-- ddflow:begin README/knobs sha=34ae454b7e69 -->
+<details><summary>All 1219 knobs across 107 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -205,6 +205,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `agent.default_role` | `"agent"` |  |
 | `agent.operator_role` | `"operator"` |  |
 | `agent.ask_ttl_s` | `86400` |  |
+| `agent.ask_wait_s` | `90` |  |
 | `agent.ask_code_length` | `8` |  |
 | `agent.token_ttl_h` | `168` |  |
 | `agent.token_max_ttl_h` | `720` |  |
@@ -223,10 +224,12 @@ README, so that a new knob never pushes the front door past its line limit.
 | `approvals.accept_harness` | `true` |  |
 | `approvals.transcript_dirs` | `[]` |  |
 | `approvals.expiry_warn_s` | `600` |  |
-| `approvals.policy` | `[]` |  |
+| `approvals.policy` | `["skip_exhausted_rounds_triaged"]` |  |
 | `approvals.policy_max_uses` | `1` |  |
 | `approvals.policy_pin_recipes` | (long: see `ddflow config --explain`) |  |
 | `approvals.policy_unavailable_runs` | `3` |  |
+| `approvals.policy_unfixed_severities` | `["high", "critical"]` |  |
+| `approvals.policy_test_gate` | `"unit_tests"` |  |
 | `approvals.auto_approve_after_retries` | `0` |  |
 | `approvals.standing_window_s` | `3600` |  |
 | `approvals.standing_verbs` | (long: see `ddflow config --explain`) |  |
@@ -331,6 +334,12 @@ README, so that a new knob never pushes the front door past its line limit.
 | `continuation.session_on_phrase` | `"continue on"` |  |
 | `continuation.check_quota` | `true` |  |
 | `continuation.quota_pause_at` | `0.95` |  |
+| `controllers.record` | `true` |  |
+| `controllers.heartbeat_s` | `900` |  |
+| `controllers.lanes_kept` | `16` |  |
+| `controllers.reason_chars` | `300` |  |
+| `controllers.role` | `"control"` | `control` \| `user` \| `worker` |
+| `controllers.user_asks_s` | `3600` |  |
 | `daemon.enabled` | `false` |  |
 | `daemon.restart_max` | `3` |  |
 | `daemon.restart_window_s` | `60` |  |
@@ -342,6 +351,10 @@ README, so that a new knob never pushes the front door past its line limit.
 | `dedupe.research_task_asks` | `false` |  |
 | `dedupe.task_names_bug_related` | `true` |  |
 | `dedupe.kinds` | (long: see `ddflow config --explain`) |  |
+| `delta.since` | `"24h"` |  |
+| `delta.sections` | `""` |  |
+| `delta.rows` | `5` |  |
+| `delta.data_rows` | `10` |  |
 | `digest.escalate_after` | `"1h, 24h"` |  |
 | `digest.escalate_after_red_main` | `"6h"` |  |
 | `digest.text_chars` | `400` |  |
@@ -474,6 +487,10 @@ README, so that a new knob never pushes the front door past its line limit.
 | `gates.unit_tests_max_hops` | `2` |  |
 | `gates.unit_tests_name_max_tests` | `30` |  |
 | `gates.unit_tests_reads_index` | `"on"` | `on` \| `off` |
+| `gates.inert_change_tier` | `"python"` | `on` \| `docs` \| `python` \| `off` |
+| `gates.inert_languages` | `[]` |  |
+| `gates.inert_directives` | `[]` |  |
+| `gates.inert_test_paths` | `[]` |  |
 | `gates.baseline_red_auto` | `"on"` | `on` \| `off` |
 | `gates.baseline_cache_ttl_s` | `86400` |  |
 | `gates.baseline_red_rate_warn` | `10` |  |
@@ -542,7 +559,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `health.host_checks` | `true` |  |
 | `health.host_units` | `["claude-rc@*.service"]` |  |
 | `hooks.forbidden_commands` | (long: see `ddflow config --explain`) |  |
-| `hooks.allowed_commands` | `["ddflow review --force --reason"]` |  |
+| `hooks.allowed_commands` | (long: see `ddflow config --explain`) |  |
 | `hooks.shell_tools` | `[]` |  |
 | `hooks.fixture_max_age_months` | `6` |  |
 | `hooks.fixture_max_reply_bytes` | `65536` |  |
@@ -581,6 +598,19 @@ README, so that a new knob never pushes the front door past its line limit.
 | `inflight.stale_s` | `86400` |  |
 | `intake.freeze` | `"warn"` | `warn` \| `enforce` \| `off` |
 | `intake.freeze_at` | `1500` |  |
+| `intake.request_pack` | `"on"` | `on` \| `off` |
+| `intake.depth` | `"auto"` | `auto` \| `quick` \| `standard` |
+| `intake.sections` | (long: see `ddflow config --explain`) |  |
+| `intake.max_chars` | `6000` |  |
+| `intake.section_rows` | `5` |  |
+| `intake.line_chars` | `72` |  |
+| `intake.why_words` | `2` |  |
+| `intake.prefix_chars` | `3` |  |
+| `intake.relevance_floor` | `0.2` |  |
+| `intake.neighbours` | `24` |  |
+| `intake.lint_items` | `2000` |  |
+| `intake.recent_days` | `30` |  |
+| `intake.deep_at_tasks` | `8` |  |
 | `lane_io.enabled` | `true` |  |
 | `lane_io.max_bytes` | `4194304` |  |
 | `lane_io.max_segments` | `4` |  |
@@ -621,6 +651,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.job_unit` | `"auto"` | `auto` \| `off` \| `required` |
 | `lanes.job_park` | `true` |  |
 | `lanes.pass_env` | (long: see `ddflow config --explain`) |  |
+| `lanes.gate_preflight` | `"refuse"` | `refuse` \| `warn` \| `off` |
+| `lanes.share_home_vars` | `[]` |  |
 | `lanes.http_url` | `""` |  |
 | `lanes.http_user` | `""` |  |
 | `lanes.http_password_env` | `"DDFLOW_LANE_HTTP_PASSWORD"` |  |
@@ -651,6 +683,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `lanes.park` | `true` |  |
 | `lanes.auto_resume` | `"advise"` | `off` \| `advise` |
 | `lanes.park_report_s` | `86400` |  |
+| `lease.claim_needs_author` | `true` |  |
 | `lease.ttl_s` | `1800` |  |
 | `lease.heartbeat_s` | `300` |  |
 | `lease.renew_long_commands` | `true` |  |
@@ -968,6 +1001,10 @@ README, so that a new knob never pushes the front door past its line limit.
 | `recover.breaker_failures` | `3` |  |
 | `recover.breaker_window_s` | `3600` |  |
 | `recover.abandon_stale_behind` | `0` |  |
+| `recover.owners` | `"own"` | `own` \| `any` |
+| `recover.trigger_max_actions` | `25` |  |
+| `recover.trigger_interval_s` | `300` |  |
+| `recover.trigger_budget_s` | `120` |  |
 | `recovery.session_start` | `"propose"` | `propose` \| `auto` \| `off` |
 | `recovery.max_rows` | `6` |  |
 | `recovery.directive_chars` | `160` |  |
@@ -1179,6 +1216,16 @@ README, so that a new knob never pushes the front door past its line limit.
 | `spawn.wait_timeout_s` | `600` |  |
 | `spawn.wait_poll_s` | `5` |  |
 | `spawn.brief_chars` | `4000` |  |
+| `status_report.enabled` | `true` |  |
+| `status_report.interval_s` | `3600` |  |
+| `status_report.while_idle` | `false` |  |
+| `status_report.urgent` | `true` |  |
+| `status_report.sections` | `[]` |  |
+| `status_report.checklist` | `[]` |  |
+| `status_report.recover` | `true` |  |
+| `status_report.in_brief` | `true` |  |
+| `status_report.brief_chars` | `2000` |  |
+| `status_report.retry_s` | `600` |  |
 | `store.stale_index_days` | `7.0` |  |
 | `store.index_touch_s` | `86400.0` |  |
 | `submodules.cross_lease` | `"refuse"` | `refuse` \| `warn` \| `off` |
@@ -1320,6 +1367,11 @@ README, so that a new knob never pushes the front door past its line limit.
 | `wake.steer` | `""` |  |
 | `wake.max_payload_chars` | `2000` |  |
 | `wake.subscriptions` | `{}` |  |
+| `wake.new_ask` | `true` |  |
+| `wake.approval` | `true` |  |
+| `wake.approval_reasons` | (long: see `ddflow config --explain`) |  |
+| `wake.approval_window_s` | `86400` |  |
+| `wake.resume_ended` | `true` |  |
 | `watch.allowed_hosts` | `[]` |  |
 | `watch.allowed_commands` | `[]` |  |
 | `watch.timeout_s` | `10` |  |
@@ -1342,6 +1394,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `worktree.dispose_finished` | `true` |  |
 | `worktree.sweep_min_age_s` | `3600` |  |
 | `worktree.removal_wait_s` | `600.0` |  |
+| `worktree.salvage_dir` | `".ddflow/local/salvage"` |  |
+| `worktree.salvage_keep_days` | `30` |  |
 | `worktree.sweep_interval_s` | `900` |  |
 | `worktree.stash_retries` | `4` |  |
 | `worktree.stash_retry_pause_s` | `0.25` |  |
