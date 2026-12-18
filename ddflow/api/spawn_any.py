@@ -24,7 +24,9 @@ from . import spawn_run as SR
 from ._base import _load
 
 
-def _facts(repo: Path, agent: str, master: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Any]:
+def _facts(
+    repo: Path, agent: str, master: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Any]:
     log, cfg, st = _load(repo, agent)
     ends = EN.ended_by_lane(log.read_all())
     now = CLOCK.wall()
@@ -59,7 +61,9 @@ def _text(events: list[dict[str, Any]], running: list[str], more: int, tail: str
     return "\n".join(lines + ([tail] if tail else []))
 
 
-def wait_any(repo: Path, timeout_s: Any = None, cursor: str = "", agent: str = "", master: str = "") -> O.Outcome:
+def wait_any(
+    repo: Path, timeout_s: Any = None, cursor: str = "", agent: str = "", master: str = ""
+) -> O.Outcome:
     """The blocking call over all of ``master``'s lanes (default: the caller's own)."""
     repo = Path(repo)
     _log, cfg, _st = _load(repo, agent)

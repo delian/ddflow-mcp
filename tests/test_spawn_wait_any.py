@@ -60,7 +60,9 @@ def test_a_question_or_approval_of_a_lane_is_attention_for_it():
         ("a", "approval", "Q2"),
     ]
     assert "Q1" in got.events[0]["next"]
-    assert got.running == []  # it still runs, but it is waiting on a person: reported, not "running"
+    assert (
+        got.running == []
+    )  # it still runs, but it is waiting on a person: reported, not "running"
 
 
 def test_a_running_lane_is_not_attention_and_is_listed_as_running():

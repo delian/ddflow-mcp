@@ -107,7 +107,9 @@ def scan(
     return Scan(
         events=[e for _, e in shown],
         running=sorted(
-            str(r["lane"]) for r in rows if r.get("state") in LIVE and r["lane"] not in waiting_lanes
+            str(r["lane"])
+            for r in rows
+            if r.get("state") in LIVE and r["lane"] not in waiting_lanes
         ),
         more=len(fresh) - len(shown),
         cursor=_SEP.join(sorted(kept)),
