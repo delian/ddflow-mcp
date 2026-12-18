@@ -1,4 +1,5 @@
-"""The stop protocol's `ddflow stop`: land what is done, pause the rest (B-hy-stop-protocol)."""
+"""The stop protocol's `ddflow stop`: pause everything held, land nothing (B-hy-stop-protocol,
+B1af15cdf54)."""
 
 from __future__ import annotations
 
@@ -40,11 +41,11 @@ def _ready_to_land(repo, item="T1", agent=AGENT, name="a.py") -> Path:
 
 
 def _stop(repo, *argv, agent=AGENT):
-    code, out, err = _as(repo, agent, "--json", "stop", "--model", "claude-opus-5", *argv)
+    code, out, err = _as(repo, agent, "--json", "stop", *argv)
     return code, (json.loads(out) if out.strip() else {}), err
 
 
-def test_stop_merges_and_completes_what_is_done_and_pauses_the_rest(repo):
+def test_stop_pauses_finished_work_and_the_rest_and_lands_nothing(repo):
     _ready_to_land(repo, "DONE", name="a.py")
     tree = _claimed(repo, "WIP", globs="b.py")
     (tree / "b.py").write_text("y = 1\n")
@@ -52,9 +53,10 @@ def test_stop_merges_and_completes_what_is_done_and_pauses_the_rest(repo):
 
     code, body, err = _stop(repo, "--note", NOTE)
     assert code == 0, (body, err)
-    assert body["completed"] == ["DONE"] and body["paused"] == ["WIP"]
-    assert _item(repo, "DONE").state == "done"
-    assert (repo / "a.py").is_file()  # landed on the base
+    assert body["completed"] == [] and body["paused"] == ["DONE", "WIP"]
+    done = _item(repo, "DONE")  # every gate passed, and still not landed (B1af15cdf54)
+    assert done.state == "open" and not done.merged_sha and done.lease is None
+    assert not (repo / "a.py").exists() and "item.completed" not in _kinds(repo, "DONE")
     wip = _item(repo, "WIP")
     assert wip.state == "open" and NOTE in wip.paused["note"] and wip.lease is None
     assert not (repo / "b.py").exists()
@@ -140,9 +142,10 @@ def test_b92_stop_surfaces_an_existing_approval_instead_of_resuming_past_it(repo
 def test_stop_says_what_it_did(repo):
     _ready_to_land(repo, "DONE", name="a.py")
     _claimed(repo, "WIP", globs="b.py")
-    code, out, err = _as(repo, AGENT, "stop", "--model", "claude-opus-5")
+    code, out, err = _as(repo, AGENT, "stop")
     assert code == 0, out + err
-    assert "completed DONE" in out and "paused WIP" in out
+    assert "paused DONE" in out and "paused WIP" in out
+    assert "ddflow claim DONE" in out and "owed: merge" in out and "completed" not in out
 
 
 @pytest.mark.parametrize("outcome", ["failed", "partial", "unavailable"])
@@ -156,7 +159,7 @@ def test_stop_never_lands_or_completes_over_an_unsettled_gate(repo, outcome):
     code, body, err = _stop(repo)
     assert code == 0, (body, err)
     assert body["paused"] == ["T1"] and body["completed"] == []
-    assert "unit_tests" in body["actions"][0]["why"]
+    assert "unit_tests" in body["actions"][0]["owed"]
     it = _item(repo)
     assert it.state == "open" and not it.merged_sha and tree.is_dir()
     assert "item.completed" not in _kinds(repo)
@@ -164,7 +167,7 @@ def test_stop_never_lands_or_completes_over_an_unsettled_gate(repo, outcome):
 
 
 def test_stop_pauses_a_done_item_with_uncommitted_work(repo):
-    """Landing would leave those files behind; the merge would refuse them anyway."""
+    """Every gate passed and files not yet committed: the pause commits them, lands nothing."""
     tree = _ready_to_land(repo)
     (tree / "b.py").write_text("y = 1\n")
     code, body, err = _stop(repo)
@@ -173,46 +176,21 @@ def test_stop_pauses_a_done_item_with_uncommitted_work(repo):
     assert _git(tree, "log", "-1", "--format=%s").startswith("wip T1")
 
 
-def test_a_refused_merge_leaves_the_item_paused(repo):
-    tree = _ready_to_land(repo)
-    (repo / "a.py").write_text("x = 'main'\n")
-    _git(repo, "add", "a.py")
-    _git(repo, "commit", "-qm", "main touches a.py")
-    code, body, err = _stop(repo)
-    assert code == 0, (body, err)
-    assert body["paused"] == ["T1"]
-    assert _item(repo).lease is None and tree.is_dir()
-
-
-def test_a_completion_refused_after_the_landing_is_still_a_note_not_a_running_item(
-    repo, monkeypatch
-):
-    _ready_to_land(repo)
-    monkeypatch.chdir(repo)
-    monkeypatch.setattr(
-        P, "complete", lambda *a, **k: O.refused("item.completed", "no reviewer", id="T1")
-    )
-    out = A.stop(repo, model="claude-opus-5", agent=AGENT)
-    assert out.exit == O.OK and out.data["paused"] == ["T1"]
-    it = _item(repo)
-    assert it.merged_sha and it.lease is None and "no reviewer" in it.paused["note"]
-
-
 def test_stop_from_inside_the_tree_does_not_delete_the_callers_directory(repo):
     """As `merge` (B1172da8c35): a shell left in a deleted directory fails its next `pwd`."""
     tree = _ready_to_land(repo)
     env = {**os.environ, "PYTHONPATH": str(ROOT)}
     argv = [sys.executable, "-m", "ddflow", "--agent", AGENT, "--json"]
-    argv += ["stop", "--model", "claude-opus-5"]
+    argv += ["stop"]
     p = subprocess.run(argv, cwd=tree, env=env, capture_output=True, text=True)
     assert p.returncode == 0, p.stdout + p.stderr
-    assert json.loads(p.stdout)["completed"] == ["T1"]
+    assert json.loads(p.stdout)["paused"] == ["T1"]
     assert tree.is_dir()
 
 
 def test_an_item_lost_while_stopping_is_left_to_its_new_holder(repo, monkeypatch):
-    """`stop` works down a list taken at the start, and landing one item can take minutes: a
-    lease that lapsed meanwhile may be someone else's by the time its turn comes."""
+    """`stop` works down a list taken at the start, and saving one item takes time: a lease
+    that lapsed meanwhile may be someone else's by the time its turn comes."""
     tree = _claimed(repo, "T1", agent=OTHER)
     (tree / "a.py").write_text("x = 2\n")
     monkeypatch.setattr(P, "_held", lambda *_a: ["T1"])  # as if it had been ours at the start
@@ -224,26 +202,8 @@ def test_an_item_lost_while_stopping_is_left_to_its_new_holder(repo, monkeypatch
     assert _git(tree, "status", "--porcelain") == "?? a.py"
 
 
-@pytest.mark.parametrize("why", ["a gate is open", ""], ids=["pausing", "landing"])
-def test_an_item_lost_while_its_gates_are_judged_is_left_too(repo, monkeypatch, why):
-    """Judging the gates can take minutes, so the answer is asked again before acting on it."""
-    tree = _ready_to_land(repo)
-
-    def taken_meanwhile(*_a):
-        assert _as(repo, AGENT, "release", "T1")[0] == 0
-        assert _as(repo, OTHER, "claim", "T1")[0] == 0
-        return why
-
-    monkeypatch.setattr(P, "_not_done", taken_meanwhile)
-    out = A.stop(repo, agent=AGENT)
-    assert out.exit == O.OK and out.data["lost"] == ["T1"]
-    it = _item(repo)
-    assert it.lease.holder == OTHER and not it.paused and not it.merged_sha and tree.is_dir()
-
-
 def test_an_item_released_while_stopping_is_not_landed(repo, monkeypatch):
-    """No lease means someone gave it back for us: that is theirs to explain, not ours to land.
-    Only a landing of our own gives the lease back and still leaves the item ours to pause."""
+    """No lease means someone gave it back for us: stop reports the item lost, acts on nothing."""
     tree = _ready_to_land(repo)
     assert _as(repo, AGENT, "release", "T1")[0] == 0
     monkeypatch.setattr(P, "_held", lambda *_a: ["T1"])  # as if it had been ours at the start
@@ -252,74 +212,6 @@ def test_an_item_released_while_stopping_is_not_landed(repo, monkeypatch):
     it = _item(repo)
     assert it.state == "open" and not it.merged_sha and tree.is_dir()
     assert not (repo / "a.py").exists()
-
-
-def _on_the_second_look(act, answer=""):
-    """A `_not_done` that lets ``act`` happen the second time it is asked."""
-    judged = []
-
-    def judge(*_a):
-        judged.append(1)
-        if len(judged) == 2:
-            act()
-            return answer
-        return ""
-
-    return judge
-
-
-def test_an_item_taken_before_its_completion_is_not_completed(repo, monkeypatch):
-    """The last act has the same question. A claim without a worktree is the case nothing else
-    catches: there is no landing to rework, so `complete` would go straight through."""
-    assert run_cli(repo, "init")[0] == 0
-    assert run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "a.py")[0] == 0
-    assert _as(repo, AGENT, "claim", "T1", "--no-worktree")[0] == 0
-    pass_pipeline(repo, "T1")
-
-    def taken():
-        assert _as(repo, AGENT, "release", "T1")[0] == 0
-        assert _as(repo, OTHER, "claim", "T1", "--no-worktree")[0] == 0
-
-    monkeypatch.setattr(P, "_not_done", _on_the_second_look(taken))
-    out = A.stop(repo, model="claude-opus-5", agent=AGENT)
-    assert out.exit == O.OK and out.data["lost"] == ["T1"] and out.data["completed"] == []
-    assert _item(repo).lease.holder == OTHER and "item.completed" not in _kinds(repo)
-
-
-def test_only_a_landing_of_this_stop_excuses_a_missing_lease(repo, monkeypatch):
-    """An item landed earlier and still leased ([lease].release_at_merge off) is like any
-    other: its lease going while we judge it means someone gave it back."""
-    assert run_cli(repo, "init")[0] == 0
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "adopt")
-    assert run_cli(repo, "config", "--set", "lease.release_at_merge", "false")[0] == 0
-    _ready_to_land(repo)
-    assert _as(repo, AGENT, "merge", "T1")[0] == 0
-    assert _item(repo).lease is not None
-
-    def released():
-        assert _as(repo, OTHER, "release", "T1", "--force", "--reason", "test")[0] == 0
-
-    monkeypatch.setattr(P, "_not_done", _on_the_second_look(released, "a gate is open"))
-    out = A.stop(repo, agent=AGENT)
-    assert out.data["lost"] == ["T1"] and not _item(repo).paused
-
-
-def test_a_landing_that_kept_the_lease_excuses_nothing(repo, monkeypatch):
-    """With [lease].release_at_merge off the merge keeps the lease, so its going afterwards is
-    not our landing's doing."""
-    assert run_cli(repo, "init")[0] == 0
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", "adopt")
-    assert run_cli(repo, "config", "--set", "lease.release_at_merge", "false")[0] == 0
-    _ready_to_land(repo)
-
-    def released():
-        assert _as(repo, OTHER, "release", "T1", "--force", "--reason", "test")[0] == 0
-
-    monkeypatch.setattr(P, "_not_done", _on_the_second_look(released))
-    out = A.stop(repo, model="claude-opus-5", agent=AGENT)
-    assert out.data["lost"] == ["T1"] and "item.completed" not in _kinds(repo)
 
 
 def test_a_lease_taken_during_a_slow_commit_is_not_released(repo, monkeypatch):
@@ -380,7 +272,7 @@ def test_an_unreadable_tree_is_not_called_uncommitted_work(repo):
     (tree / ".git").write_text("gitdir: /nowhere\n")
     code, body, err = _stop(repo)
     assert code == 0, (body, err)
-    why = body["actions"][0]["why"]
+    why = body["actions"][0]["not_committed"]
     assert "could not read" in why and "uncommitted" not in why
 
 

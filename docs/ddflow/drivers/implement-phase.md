@@ -1,4 +1,4 @@
-<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=95d940d652fd -->
+<!-- ddflow:begin drivers/implement-phase ddflow=0.2.15 fmt=1 sha=b40e87012467 -->
 # Driver: `implement phase <NAME>`
 
 **This file is the canonical, agent-agnostic driver.** Every agent — Claude Code, Gemini
@@ -510,15 +510,18 @@ and paste what it printed.
 ## 4. Close the session
 
 **Before ending for any reason** -- tokens running out, compaction, end of turn, a person's
-stop -- run `ddflow stop` [ddflow_stop]. For every item you hold it merges and completes what
-is finished (every gate settled, no blocker), and pauses the rest: work committed on the
-item's branch and never discarded (if a hook refuses the commit, or the tree is mid-conflict
-or off its branch, the files stay in the tree and the answer and the next brief say so), your
-`--note` shown first to the next agent, tree and branch kept, lease released. Nothing is
-forced and nothing is pushed, and only a contested item stays held, named until `ddflow
-resolve` settles it. To step away from one item and keep working, `ddflow pause <id> --note
-"<where I stopped, next step>"` [ddflow_pause]. A harness hook calls `ddflow stop --auto`: it
-pauses what you hold and lands nothing, because nobody is there to look at the gates.
+stop -- run `ddflow stop` [ddflow_stop]. Stop means pause: every item you hold is paused, work
+committed on the item's branch and never discarded (if a hook refuses the commit, or the tree
+is mid-conflict or off its branch, the files stay in the tree and the answer and the next
+brief say so), your `--note` shown first to the next agent, tree and branch kept, lease
+released, and each row says what the item still owes. **Stop lands nothing**, whatever the
+gates say: land finished work yourself before you stop, by the calls
+`ddflow gate status <id>` names next (they differ for a branch, a phase and the
+pull-request flow). Nothing is forced and nothing is pushed, and only a contested item
+stays held, named until `ddflow resolve` settles it. To step away from one item and keep
+working,
+`ddflow pause <id> --note "<where I stopped, next step>"` [ddflow_pause]. A harness hook calls
+`ddflow stop --auto`: the same pause, with a fixed note.
 
 ```sh
 ddflow stop --note "<where I stopped, next step>"
