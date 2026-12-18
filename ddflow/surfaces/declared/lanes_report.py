@@ -10,6 +10,12 @@ clock (`adapters.clock`) and hands the delta section builders to the service. Th
 
 from __future__ import annotations
 
+from ...adapters.clock import DEFAULT as CLOCK
+from ...api._base import _load
+from ...api.reporting import delta as D
+from ...api.reporting import delta_sections as DS
+from ...core import outcome as O
+from ...services.lanes import report as LR
 from ..registry import Command, Param
 
 
@@ -19,12 +25,6 @@ def _text(out, a) -> str:
 
 def _run(repo, a, agent):
     """Load once, build the delta context and hand the section builders to the service."""
-    from ...adapters.clock import DEFAULT as CLOCK
-    from ...api._base import _load
-    from ...api.reporting import delta as D
-    from ...api.reporting import delta_sections as DS
-    from ...core import outcome as O
-    from ...services.lanes import report as LR
 
     log, cfg, st = _load(repo, agent)
     now = CLOCK.wall()
