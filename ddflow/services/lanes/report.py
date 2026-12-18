@@ -133,6 +133,18 @@ def _gate_line(r: Mapping[str, Any]) -> str:
     return f"{head}untriaged {r['untriaged']}{pend}: {done}"
 
 
+def lane_block(lanes: Mapping[str, Any] | None, block: Callable[..., None]) -> None:
+    if lanes is None:
+        block("Lanes", None)
+        return
+    rows = [_lane_line(r) for r in (*lanes["stopped_unfinished"], *lanes["stale"], *lanes["live"])]
+    folded = sum(lanes["finished"].values())
+    head = f"{len(lanes['live'])} live, {len(lanes['stale'])} stale"
+    head += f", {len(lanes['stopped_unfinished'])} stopped unfinished"
+    head += f", {folded} finished (folded)" if folded else ""
+    block("Lanes", rows, head)
+
+
 def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: int = 12) -> str:
     """The fixed text shape: one headed block per part, each cut to ``cap_each`` rows with the
     rest counted, the whole to ``max_lines`` (the last line says how many were left out)."""
@@ -147,18 +159,7 @@ def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: in
         if len(rows) > cap_each:
             out.append(f"  +{len(rows) - cap_each} more")
 
-    lanes = data["lanes"]
-    if lanes is None:
-        block("Lanes", None)
-    else:
-        rows = [
-            _lane_line(r) for r in (*lanes["stopped_unfinished"], *lanes["stale"], *lanes["live"])
-        ]
-        folded = sum(lanes["finished"].values())
-        head = f"{len(lanes['live'])} live, {len(lanes['stale'])} stale"
-        head += f", {len(lanes['stopped_unfinished'])} stopped unfinished"
-        head += f", {folded} finished (folded)" if folded else ""
-        block("Lanes", rows, head)
+    lane_block(data["lanes"], block)
     out.append(f"Main: {data['main']}" if data["main"] else "Main: unreadable")
     appr = data["approvals"]
     block(
