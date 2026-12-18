@@ -10,13 +10,14 @@ names no commit, or a commit git cannot read, is unknown, never a refusal."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ...adapters import git as G
 from ...config import Config
 from ...core.model import State
 from .. import logblobs as LB
+from .defs import load_gates
 from .evidence import (
     commit_tree_entries,
     content_id,
@@ -25,13 +26,15 @@ from .evidence import (
     recorded_content,
 )
 from .reviewed_paths import REVIEWED_PATHS_FIELD
-from .reviewers import REVIEWER_GATES
+from .reviewers import reviewer_gates
 
 #: Outcomes that claim something about a tree; skipped / unavailable / not run claim none.
 _CLAIMING = ("passed", "partial")
 #: What a ``rechecked=True`` landing ran again on the final head: never a review. The merge
 #: queue names the gates it ran itself (no unit_tests when it was told to leave them out).
 _RERUN = ("ci", "unit_tests")
+#: The word in `[merge].fresh_gates` that stands for every reviewer gate the project defines.
+REVIEWERS = "@reviewers"
 
 
 def tested_head(evidence: object) -> str:
@@ -126,10 +129,13 @@ def _by_review(item_id: str, gate: str, rec, stale: Mapping[str, str]) -> list[s
     return [_review_blocker(item_id, gate, stale[gate])] if gate in stale else []
 
 
-def _spelled_out(listed: Sequence[str]) -> list[str]:
-    """``listed`` with `@reviewers` as the built-in review gates: what a caller that knows no
-    gate definitions can say (the merge passes the project's own, `review_fresh.fresh_gates`)."""
-    named = [g for w in listed for g in (REVIEWER_GATES if w == "@reviewers" else (w,))]
+def fresh_gates(repo: Path, cfg: Config) -> list[str]:
+    """`[merge].fresh_gates` with the word `@reviewers` spelled out (B46c07428d2): every
+    reviewer gate the project defines -- the built-in review gates and each gate whose
+    definition declares a `reviewer` -- in the order listed. One reading for every caller."""
+    defs = load_gates(repo, cfg)
+    every = [*reviewer_gates(defs), *(g for g, d in defs.items() if d.reviewer)]
+    named = [g for w in cfg.merge.fresh_gates for g in (every if w == REVIEWERS else (w,))]
     return list(dict.fromkeys(named))
 
 
@@ -142,7 +148,6 @@ def stale_gate_blockers(
     base: str,
     *,
     reviews: Callable[[str], Mapping[str, str]] | None = None,
-    gates: Sequence[str] | None = None,
     rechecked: bool | tuple[str, ...] = False,
 ) -> list[str]:
     """One blocker per `[merge].fresh_gates` gate whose passed or partial outcome is not about
@@ -152,8 +157,8 @@ def stale_gate_blockers(
     commit; a partial one, or one that recorded no files, keeps the commit rule, ``rechecked``
     or not:
     ``reviews`` answers {gate: why} for the stale ones at a head (`completion.review_fresh`,
-    B978b46ac45); without it a review is judged by its commit as well. ``gates`` is the list
-    with `@reviewers` spelled out (`review_fresh.fresh_gates`); without it, the list with the built-in review gates for the word."""
+    B978b46ac45); without it a review is judged by its commit as well. The gates are
+    `fresh_gates`: the list with `@reviewers` spelled out."""
     it = state.items.get(item_id)
     if it is None or not branch or cfg.merge.stale_gate_evidence != "refuse":
         return []
@@ -161,7 +166,7 @@ def stale_gate_blockers(
     stale = reviews(head) if reviews is not None and head else {}
     rerun = _RERUN if rechecked is True else rechecked or ()
     out = []
-    for gate in _spelled_out(cfg.merge.fresh_gates) if gates is None else gates:
+    for gate in fresh_gates(repo, cfg):
         rec = it.gates.get(gate)
         if rec is None or rec.outcome not in _CLAIMING:
             continue

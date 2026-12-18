@@ -442,7 +442,7 @@ def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(
     # a queue told to leave unit_tests out re-ran ci alone: only ci is excused
     assert stale(rechecked=("ci",)) == ["unit_tests", "critic", "standards", "rubber_duck"]
     assert stale() == ["ci", "unit_tests", "critic", "standards", "rubber_duck"]
-    # the word is spelled out for a caller that passes no list too (the built-in reviewers)
+    # the word is spelled out by the function itself, for every caller
     cfg.merge.fresh_gates = ["ci", "@reviewers"]
     assert sorted(stale()) == ["ci", "critic", "rubber_duck", "standards"]
 
@@ -474,6 +474,37 @@ def test_a_review_that_cannot_be_compared_is_judged_by_its_commit_not_as_fresh(r
     assert len(found) == 1 and "critic evidence is stale: it was recorded passed at" in found[0]
     fresh = stale_gate_blockers(repo, cfg, st, "T1", "feat", "main", reviews=lambda _h: {})
     assert fresh == []  # the review rule found it fresh: its commit is not asked
+    # the same "could not tell" for a review recorded at the head that lands: nothing moved
+    # since its commit, so it is not refused either
+    data = {
+        "gate": "critic",
+        "by": "ddflow",
+        "evidence": {**evidence, "ran_in": {"head": _head(repo)}},
+    }
+    EventLog(repo, "ddflow-gate-run").append("gate.passed", "T1", data)
+    _log, cfg, st = _load_fresh(repo, "")
+    cfg.merge.fresh_gates = ["critic"]
+    assert (
+        RF.stale_reviews(repo, cfg, st, st.items["T1"], repo, _head(repo), ["critic"], "main")
+        == told
+    )
+    assert stale_gate_blockers(repo, cfg, st, "T1", "feat", "main", reviews=lambda _h: told) == []
+
+
+def test_the_word_reviewers_means_the_projects_own_gates_for_every_caller(repo):
+    """One reading of `@reviewers`, the function's own: no caller can get the built-in three."""
+    from conftest import append_config
+
+    from ddflow.api._base import _load_fresh
+    from ddflow.services import gates as G
+
+    assert run_cli(repo, "init")[0] == 0
+    err, _path = append_config(repo, SECURITY)
+    assert not err, err
+    _log, cfg, _st = _load_fresh(repo, "")
+    named = G.fresh_gates(repo, cfg)
+    assert named[:2] == ["ci", "unit_tests"] and "security" in named and "@reviewers" not in named
+    assert {"rubber_duck", "critic", "standards"} <= set(named) and len(named) == len(set(named))
 
 
 def test_the_queue_names_only_the_gates_it_ran_itself(monkeypatch):

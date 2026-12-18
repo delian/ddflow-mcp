@@ -10,7 +10,6 @@ change arriving by a sync, not new work of the item, so it stales nothing here."
 from __future__ import annotations
 
 import glob as _glob
-from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,7 +19,6 @@ from ...core.admission import is_shared
 from ...core.model import Item, State
 from .. import gates as G
 from .. import logblobs as LB
-from ..gates.defs import GateDef
 from ..gates.reviewed_paths import REVIEWED_PATHS_FIELD
 from ..gates.stale_head import tested_head
 from ._changed import changed_paths
@@ -28,22 +26,6 @@ from .rules_notes import refine_stale_notes
 
 #: How a combined diff names the file a merge commit itself changed.
 _CC = "diff --cc "
-
-
-#: The word in `[merge].fresh_gates` that stands for every reviewer gate the project defines.
-REVIEWERS = "@reviewers"
-
-
-def fresh_gates(cfg: Config, defs: Mapping[str, GateDef] | None) -> list[str]:
-    """`[merge].fresh_gates` with `@reviewers` spelled out (B46c07428d2): the built-in review
-    gates and every gate whose definition declares a `reviewer`, in the order listed."""
-    out: list[str] = []
-    for gate in cfg.merge.fresh_gates:
-        named = [gate]
-        if gate == REVIEWERS:
-            named = [*G.reviewer_gates(defs), *(g for g, d in (defs or {}).items() if d.reviewer)]
-        out += [g for g in dict.fromkeys(named) if g not in out]
-    return out
 
 
 def is_review(evidence: object) -> bool:

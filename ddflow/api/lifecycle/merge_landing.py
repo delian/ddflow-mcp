@@ -242,7 +242,7 @@ def _stale_gate_refusal(
     requests are not re-run by a landing that re-ran ci."""
     found = [why] if (why := _pending_asks(repo, cfg, st, item)) else []
     if cfg.merge.stale_gate_evidence == "refuse":
-        fresh = RF.fresh_gates(cfg, G.load_gates(repo, cfg))
+        fresh = SH.fresh_gates(repo, cfg)
         found += SH.stale_gate_blockers(
             repo,
             cfg,
@@ -253,7 +253,6 @@ def _stale_gate_refusal(
             reviews=lambda head: RF.stale_reviews(
                 repo, cfg, st, st.items[item], wt.path, head, fresh, wt.base
             ),
-            gates=fresh,
             rechecked=rechecked,
         )
     if not found:
