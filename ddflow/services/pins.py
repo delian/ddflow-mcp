@@ -124,9 +124,7 @@ def load_recipes(repo: Path, cfg: Config) -> list[Recipe]:
             raise ValueError(
                 f"{cfg.pins.recipes_file}: pin {name!r}: after_merge must be a boolean"
             )
-        needs = t.get("needs", [])
-        if not (isinstance(needs, list) and all(isinstance(n, str) for n in needs)):
-            raise ValueError(f"{cfg.pins.recipes_file}: pin {name!r}: needs must be strings")
+        needs = _needs(t, name, cfg.pins.recipes_file)
         env = t.get("env", {})
         if not isinstance(env, dict):
             raise ValueError(f"{cfg.pins.recipes_file}: pin {name!r}: env must be a table")
@@ -141,14 +139,23 @@ def load_recipes(repo: Path, cfg: Config) -> list[Recipe]:
                 tuple(needs),
             )
         )
-    known = {r.name for r in out}
-    for r in out:
-        if missing := [n for n in r.needs if n not in known]:
-            raise ValueError(
-                f"{cfg.pins.recipes_file}: pin {r.name!r}: needs {missing[0]!r}, which is no pin"
-            )
-    in_order(out)  # a cycle is refused here, at load
+    _check_needs(out, cfg.pins.recipes_file)
     return out
+
+
+def _needs(table: dict, name: str, where: str) -> list[str]:
+    needs = table.get("needs", [])
+    if not (isinstance(needs, list) and all(isinstance(n, str) for n in needs)):
+        raise ValueError(f"{where}: pin {name!r}: needs must be strings")
+    return needs
+
+
+def _check_needs(recipes: list[Recipe], where: str) -> None:
+    known = {r.name for r in recipes}
+    for r in recipes:
+        if missing := [n for n in r.needs if n not in known]:
+            raise ValueError(f"{where}: pin {r.name!r}: needs {missing[0]!r}, which is no pin")
+    in_order(recipes)  # a cycle is refused here, at load
 
 
 def in_order(recipes: list[Recipe]) -> list[Recipe]:
@@ -280,11 +287,7 @@ def regenerate(
         chosen = [r for r in chosen if r.after_merge]
         if not chosen:
             return rep
-    try:
-        chosen = in_order(chosen)
-    except ValueError as exc:
-        rep.problem = str(exc)
-        return rep
+    chosen = in_order(chosen)  # load_recipes refused a cycle; a caller's own list is trusted
     limit = cfg.pins.timeout_s
     if after_merge or bounded:
         limit = min(limit, cfg.pins.after_merge_timeout_s)

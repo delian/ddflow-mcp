@@ -323,14 +323,7 @@ def _regenerate_tail(
         and not check
         and not after_merge
     ):
-        listed: dict[str, str] = {}
-        if all_pins:
-            listed = _stale_set(repo, cfg, on_progress)
-            if isinstance(listed, O.Outcome):
-                return listed
-        gate = _regenerate_approval(
-            primary, repo, agent=agent, before=before, only=only, approval=approval, listed=listed
-        )
+        gate = _gate_for(primary, repo, cfg, all_pins, on_progress, agent, before, only, approval)
         if isinstance(gate, O.Outcome):
             return gate
         pending = gate
@@ -348,6 +341,15 @@ def _regenerate_tail(
         on_progress=on_progress,
         spend=_spend_under_lock(primary, agent, pending) if pending and pending.spend else None,
     )
+    return _finish(
+        primary, repo, cfg, rep, before, watched, attr_actions, check, all_pins, pending, stamp, agent
+    )
+
+
+def _finish(
+    primary, repo, cfg, rep, before, watched, attr_actions, check, all_pins, pending, stamp, agent
+) -> O.Outcome:
+    """The outcome of a regeneration: record what was written, then diffs, warning, spend."""
     if not check:
         _record_written(primary, repo, before, watched)
     if rep.problem:
@@ -360,6 +362,16 @@ def _regenerate_tail(
         _spend_deferred(primary, agent, pending, out)
         out.data["approval"] = stamp
     return out
+
+
+def _gate_for(primary, repo, cfg, all_pins, on_progress, agent, before, only, approval):
+    """The approval gate of a regeneration; with ``all_pins`` its request names the stale set."""
+    listed = _stale_set(repo, cfg, on_progress) if all_pins else {}
+    if isinstance(listed, O.Outcome):
+        return listed
+    return _regenerate_approval(
+        primary, repo, agent=agent, before=before, only=only, approval=approval, listed=listed
+    )
 
 
 def _stale_set(repo: Path, cfg, on_progress) -> dict[str, str] | O.Outcome:
