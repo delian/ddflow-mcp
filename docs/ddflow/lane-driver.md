@@ -105,7 +105,10 @@ the generic one, or an `unavailable` Result that names the file and key to add. 
 
 - **argv, model, effort, max turns, resume:** `spec_from_headless` renders `[headless].argv` plus
   each flag the descriptor names. A value asked for with no flag is a refusal ("no flag for
-  model"), never a guess. The template may set `effort` and `max_turns`.
+  model"), never a guess. The template may set `effort` and `max_turns`. An agent with no
+  effort flag whose model id takes it names `effort_suffix` instead (opencode `#`): the effort is
+  appended to the model (`provider/model#high`), in a spec and in `spawn --plan`, and refused
+  when no model is named or the model already carries the suffix.
 - **permission mapping:** `[headless].autonomy` names a profile of `[autonomy].profiles`; its flags
   are appended. A template may name another profile (`autonomy = "readonly"`); an unknown one, or
   a descriptor with no autonomy profile (an unattended lane would stall at its first permission
