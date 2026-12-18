@@ -243,10 +243,10 @@ def _stale_gate_refusal(
                 repo, cfg, st, st.items[item], wt.path, head, fresh, wt.base
             ),
             rechecked=rechecked,
-        )[:1]
+        )
     if not found:
         return None
-    why = " Also: ".join(found)  # both, so one call says all that holds it
+    why = " Also: ".join(found)  # all of them, so one call says what holds it
     return O.refused("worktree.merged", f"cannot merge {item}: {why}", id=item, sha="", dirty=[])
 
 

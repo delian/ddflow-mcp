@@ -98,7 +98,8 @@ def test_a_pending_request_and_a_stale_review_are_both_named_in_one_refusal(repo
         "--reason", "one more round",
     )  # fmt: skip
     code, text = _merge(repo)
-    assert code == 3 and ask in text and "rubber_duck evidence is stale" in text, text
+    assert code == 3 and ask in text, text
+    assert "rubber_duck evidence is stale" in text and "critic evidence is stale" in text, text
 
 
 def test_an_open_question_bound_to_the_item_refuses_the_merge_too(repo):
