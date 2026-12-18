@@ -78,8 +78,14 @@ def running(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
     rest are listed with ``skipped`` so the work is bounded and the cut is visible (0: all)."""
     grace = ctx.cfg.lease.grace_s
     # a lapsed lease is a stale lane: its gates are what the coordinator wants most
-    held = {**ctx.st.expired_leases(ctx.now, grace), **ctx.st.active_leases(ctx.now, grace)}
-    ids = [i for i in sorted(held) if i in ctx.st.items and not ctx.st.items[i].removed]
+    lapsed = ctx.st.expired_leases(ctx.now, grace)
+    held = {**lapsed, **ctx.st.active_leases(ctx.now, grace)}
+    # lapsed first, so the row cap never drops the stale lanes for live ones
+    ids = [
+        i
+        for i in sorted(held, key=lambda i: (i not in lapsed or i not in held, i))
+        if i in ctx.st.items and not ctx.st.items[i].removed
+    ]
     cap = max(cap, 0)
     rows = [gate_rows(ctx, i) for i in (ids[:cap] if cap else ids)]
     # the cut is one row in the text: the ids not inspected, never a row hidden past the cap
@@ -201,6 +207,23 @@ def lane_block(lanes: Mapping[str, Any] | None, block: Callable[..., None]) -> N
 
 
 def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: int = 12) -> str:
+    """The text: rows per part shrink (down to one) until the whole fits ``max_lines``, so a long
+    part never pushes a later part out; only then are lines cut, the last one always kept."""
+    out = _lines(data, cap_each)
+    while max_lines > 0 and len(out) > max_lines and cap_each > 1:
+        cap_each -= 1
+        out = _lines(data, cap_each)
+    if max_lines > 0 and len(out) > max_lines:
+        if max_lines == 1:
+            out = [out[-1]]
+        else:
+            keep = max_lines - 2
+            left = len(out) - keep - 1
+            out = [*out[:keep], f"(+{left} more lines; raise --lines)", out[-1]]
+    return "\n".join(out) + "\n"
+
+
+def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
     """The fixed text shape: one headed block per part, each cut to ``cap_each`` rows with the
     rest counted, the whole to ``max_lines`` (the last line says how many were left out)."""
     out = [f"# coordinator report since {data['since']} (now {data['now']})"]
@@ -256,9 +279,4 @@ def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: in
         if bad
         else "Could not read: nothing"
     )
-    if max_lines > 0 and len(out) > max_lines:
-        # the last line (what could not be read) is never the one cut
-        keep = max(max_lines - 2, 0)
-        left = len(out) - keep - 1
-        out = [*out[:keep], f"(+{left} more lines; raise --lines)", out[-1]][-max_lines:]
-    return "\n".join(out) + "\n"
+    return out

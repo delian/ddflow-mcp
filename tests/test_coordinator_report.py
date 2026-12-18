@@ -209,3 +209,20 @@ def test_a_negative_row_cap_never_means_unbounded(repo):
     assert run_cli(repo, "claim", "Y", "--no-worktree", agent="other")[0] == 0
     d = _data(repo, "--since", "1h", "--rows", "-3")
     assert [bool(r.get("skipped")) for r in d["running"]] == [False, True]
+
+
+def test_long_parts_shrink_so_a_later_part_survives_the_line_limit():
+    data = {
+        "since": "s",
+        "now": "n",
+        "lanes": None,
+        "main": "m",
+        "approvals": [],
+        "running": [],
+        "bugs": [{"severity": "low", "id": f"B{i}", "title": "t"} for i in range(40)],
+        "merges": [{"item": "X", "sha": "abc", "at": "t", "by": ""}],
+        "unreadable": [],
+    }
+    text = LR.render(data, max_lines=16)
+    assert "X abc" in text and len(text.strip().splitlines()) <= 16
+    assert len(LR.render(data, max_lines=1).strip().splitlines()) == 1
