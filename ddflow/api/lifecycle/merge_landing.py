@@ -226,14 +226,18 @@ def _stale_gate_refusal(
     requests are not re-run by a landing that re-ran ci."""
     found = [_pending_asks(cfg, st, item)]
     if cfg.merge.stale_gate_evidence == "refuse" and not found[0]:
-        it, head = st.items.get(item), SH.head_at(repo, wt.branch)
-        reviews = (
-            RF.stale_reviews(repo, cfg, st, it, wt.path, head, list(cfg.merge.fresh_gates))
-            if it is not None and head
-            else {}
-        )
+        fresh = list(cfg.merge.fresh_gates)
         found = SH.stale_gate_blockers(
-            repo, cfg, st, item, wt.branch, wt.base, reviews=reviews, rechecked=rechecked
+            repo,
+            cfg,
+            st,
+            item,
+            wt.branch,
+            wt.base,
+            reviews=lambda head: RF.stale_reviews(
+                repo, cfg, st, st.items[item], wt.path, head, fresh
+            ),
+            rechecked=rechecked,
         )
     if not found or not found[0]:
         return None

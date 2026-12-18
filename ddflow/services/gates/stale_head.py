@@ -10,7 +10,7 @@ names no commit, or a commit git cannot read, is unknown, never a refusal."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ...adapters import git as G
@@ -60,11 +60,6 @@ def _rev(repo: Path, ref: str) -> str:
     return r.out.strip() if r.ok else ""
 
 
-def head_at(repo: Path, ref: str) -> str:
-    """The commit ``ref`` names, "" when it names none."""
-    return _rev(repo, ref) if ref else ""
-
-
 def moved_since(repo: Path, tested: str, head: str, base: str) -> bool:
     """Did the item's own files change between ``tested`` and ``head``? False when they are
     the same commit or when git cannot tell."""
@@ -109,18 +104,20 @@ def stale_gate_blockers(
     branch: str,
     base: str,
     *,
-    reviews: Mapping[str, str] | None = None,
+    reviews: Callable[[str], Mapping[str, str]] | None = None,
     rechecked: bool = False,
 ) -> list[str]:
     """One blocker per `[merge].fresh_gates` gate whose passed or partial outcome is not about
     ``branch``'s head. A command gate (ci, unit_tests) is judged by the commit it ran at, with
     the item's own files changed since; ``rechecked`` (a landing whose ci was just re-run on
     this tree) excuses those. A review is judged by its own rule and never by its commit:
-    ``reviews`` is {gate: why} for the stale ones (`completion.review_fresh`, B978b46ac45)."""
+    ``reviews`` answers {gate: why} for the stale ones at a head (`completion.review_fresh`,
+    B978b46ac45); without it no review is judged."""
     it = state.items.get(item_id)
     if it is None or not branch or cfg.merge.stale_gate_evidence != "refuse":
         return []
     head = _rev(repo, branch)
+    stale = reviews(head) if reviews is not None and head else {}
     out = []
     for gate in cfg.merge.fresh_gates:
         rec = it.gates.get(gate)
@@ -129,8 +126,8 @@ def stale_gate_blockers(
         if reviews is not None and isinstance(
             LB.full(rec.evidence or {}).get(REVIEWED_PATHS_FIELD), dict
         ):
-            if gate in reviews:
-                out.append(_review_blocker(item_id, gate, reviews[gate]))
+            if gate in stale:
+                out.append(_review_blocker(item_id, gate, stale[gate]))
             continue
         if rechecked:
             continue
