@@ -7,7 +7,6 @@ owed (operator Q6a5b8133bb). Each refusal names the gate or the request and the 
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -280,9 +279,8 @@ def test_a_conflict_in_a_shared_file_resolved_by_the_item_still_stales_the_revie
     (repo / "pins é.txt").write_text("one theirs\n")
     _git(repo, "commit", "-qam", "main edits the same line")
     main = _git(repo, "rev-parse", "HEAD").strip()
-    subprocess.run(
-        ["git", "merge", "-q", "--no-edit", main], cwd=tree, check=False, capture_output=True
-    )
+    with pytest.raises(Exception, match="merge"):  # the conflict: git exits 1
+        _git(tree, "merge", "-q", "--no-edit", main)
     (tree / "pins é.txt").write_text(resolved)
     _git(tree, "add", "pins é.txt")
     _git(tree, "commit", "-qm", "merge main, conflict resolved")
