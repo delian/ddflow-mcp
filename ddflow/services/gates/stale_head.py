@@ -104,9 +104,18 @@ def _review_blocker(item_id: str, gate: str, why: str) -> str:
 
 
 def _commit_blocker(repo: Path, item_id: str, gate: str, rec, branch: str, head: str, base: str):
-    """[why] when ``rec`` ran at a commit the item's own files have moved from, else []."""
-    tested = tested_head(rec.evidence or {})
-    if not moved_since(repo, tested, head, base) or _same_content(repo, rec.evidence, head):
+    """[why] when ``rec`` ran at a commit the item's own files have moved from, else []. A
+    review names the commit it was about (`reviewed_head`, `reviewed_sha`; B0a3ea4b1a4): that
+    one decides, and a tree measured when it was recorded later does not make it fresh."""
+    ev = LB.full(rec.evidence or {})
+    about = next(
+        (ev[k] for k in ("reviewed_head", "reviewed_sha") if isinstance(ev.get(k), str) and ev[k]),
+        "",
+    )
+    tested = about or tested_head(rec.evidence or {})
+    if not moved_since(repo, tested, head, base):
+        return []
+    if not about and _same_content(repo, rec.evidence, head):
         return []
     return [
         f"{gate} evidence is stale: it was recorded {rec.outcome} at {tested[:12]} but "

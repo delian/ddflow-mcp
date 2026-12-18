@@ -507,6 +507,52 @@ def test_the_word_reviewers_means_the_projects_own_gates_for_every_caller(repo):
     assert {"rubber_duck", "critic", "standards"} <= set(named) and len(named) == len(set(named))
 
 
+def test_a_legacy_review_record_with_only_its_file_list_is_compared_by_it(repo):
+    """B0a3ea4b1a4: a passed review that carries `reviewed_paths` and nothing else (no
+    review_kind, no tree) is still compared file by file; it is not taken as fresh."""
+    tree = _ready_to_land(repo)
+    paths = _item(repo).gates["critic"].evidence["reviewed_paths"]
+    assert paths, "the fixture's review recorded no files"
+    data = {"gate": "critic", "by": "old-ddflow", "evidence": {"reviewed_paths": paths}}
+    EventLog(repo, "old-ddflow").append("gate.passed", "T1", data)
+    kept = _item(repo).gates["critic"].evidence
+    assert kept["reviewed_paths"] == paths and not {"tree_sha", "source_tree", "review_kind"} & set(
+        kept
+    )
+    (tree / "a.py").write_text("x = 1\n\n\ndef new_behaviour():\n    return 2\n")
+    _git(tree, "commit", "-qam", "a change after the legacy review")
+    pass_pipeline(repo, "T1", omit=("merge", "critic"))
+    code, text = _merge(repo)
+    assert code == 3 and "critic evidence is stale" in text and "a.py" in text, text
+    _held(repo, tree)
+
+
+def test_the_commit_fallback_reads_the_head_the_review_was_about(repo):
+    """B0a3ea4b1a4: a partial review, or one with no file list, names the commit it reviewed
+    as `reviewed_head` / `reviewed_sha`; a newer measurement beside it does not make it fresh."""
+    from test_merge_stale_gate_head import _commit, _head, _setup
+
+    from ddflow.api._base import _load_fresh
+    from ddflow.services.gates.stale_head import stale_gate_blockers
+
+    _setup(repo)
+    old = _head(repo)
+    _commit(repo, "x.py", "x = 2\n")
+    new = {"ran_in": {"head": _head(repo)}}  # measured when recorded, after the review
+    for gate, kind, extra in (
+        ("critic", "gate.partial", {"reviewed_head": old}),
+        ("standards", "gate.passed", {"reviewed_sha": old, **new}),
+        ("rubber_duck", "gate.partial", {"reviewed_head": _head(repo)}),
+    ):
+        data = {"gate": gate, "by": "ddflow", "reason": "partial", "evidence": extra}
+        EventLog(repo, "ddflow-gate-run").append(kind, "T1", data)
+    _log, cfg, st = _load_fresh(repo, "")
+    cfg.merge.fresh_gates = ["critic", "standards", "rubber_duck"]
+    found = stale_gate_blockers(repo, cfg, st, "T1", "feat", "main", reviews=lambda _h: {})
+    assert [b.split()[0] for b in found] == ["critic", "standards"], found
+    assert old[:12] in found[0] and old[:12] in found[1]
+
+
 def test_the_queue_names_only_the_gates_it_ran_itself(monkeypatch):
     """A gate the queue left out (not in the item's pipeline now, unit_tests not asked for)
     was not re-run: its old outcome is still judged by the landing."""

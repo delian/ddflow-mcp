@@ -21,11 +21,16 @@ from .. import gates as G
 from .. import logblobs as LB
 from ..gates.reviewed_paths import REVIEWED_PATHS_FIELD
 from ..gates.stale_head import tested_head
+from ..gates.stale_why import StaleNote
 from ._changed import changed_paths
 from .rules_notes import refine_stale_notes
 
 #: How a combined diff names the file a merge commit itself changed.
 _CC = "diff --cc "
+
+
+#: What lets the stale-evidence rule judge a record by itself: its tree, or its review kind.
+_LEGACY_KEYS = frozenset({"tree_sha", "source_tree", "review_kind"})
 
 
 def is_review(evidence: object) -> bool:
@@ -106,8 +111,13 @@ def stale_reviews(
             *cfg.review.doc_globs,
             *_synced_shared(cwd, cfg, it.gates[gate].evidence, head, base),
         ]
+        mine = [n for n in notes if n.gate == gate]
+        if not mine and not _LEGACY_KEYS & LB.full(it.gates[gate].evidence or {}).keys():
+            # a legacy record with no tree and no kind was judged by nobody (B0a3ea4b1a4):
+            # ask for its file list to be compared all the same
+            mine = [StaleNote(gate, "")]
         refined = refine_stale_notes(
-            [n for n in notes if n.gate == gate],
+            mine,
             it,
             cwd,
             head,
@@ -119,7 +129,7 @@ def stale_reviews(
         for note in refined:
             if note.gate != gate or note.reused:
                 continue
-            if not note.unverified:
+            if note.why and not note.unverified:
                 out[gate] = note.why
             elif gate not in out:
                 out[gate] = ""  # could not be compared: not fresh, not shown stale either
