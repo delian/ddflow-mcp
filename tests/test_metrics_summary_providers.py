@@ -42,7 +42,8 @@ def test_provider_rows_round_values_and_carry_definitions():
     } <= rows.keys()
 
     for metric, line in rows.items():
-        decimals = re.findall(r"(?<![\w.])\d+\.(\d+)(?![\w.])", line)
+        # No trailing word boundary: duration values end in s, m or h and must not be invisible.
+        decimals = re.findall(r"(?<![\w.])\d+\.(\d+)", line)
         assert all(len(digits) <= 2 for digits in decimals), (metric, line)
         assert " — " in line, (metric, "missing one-line definition", line)
 
