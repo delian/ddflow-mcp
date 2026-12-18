@@ -10,7 +10,7 @@ names no commit, or a commit git cannot read, is unknown, never a refusal."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from ...adapters import git as G
@@ -122,6 +122,7 @@ def stale_gate_blockers(
     base: str,
     *,
     reviews: Callable[[str], Mapping[str, str]] | None = None,
+    gates: Sequence[str] | None = None,
     rechecked: bool | tuple[str, ...] = False,
 ) -> list[str]:
     """One blocker per `[merge].fresh_gates` gate whose passed or partial outcome is not about
@@ -131,7 +132,8 @@ def stale_gate_blockers(
     commit; a partial one, or one that recorded no files, keeps the commit rule, ``rechecked``
     or not:
     ``reviews`` answers {gate: why} for the stale ones at a head (`completion.review_fresh`,
-    B978b46ac45); without it a review is judged by its commit as well."""
+    B978b46ac45); without it a review is judged by its commit as well. ``gates`` is the list
+    with `@reviewers` spelled out (`review_fresh.fresh_gates`); without it, the list as written."""
     it = state.items.get(item_id)
     if it is None or not branch or cfg.merge.stale_gate_evidence != "refuse":
         return []
@@ -139,7 +141,7 @@ def stale_gate_blockers(
     stale = reviews(head) if reviews is not None and head else {}
     rerun = _RERUN if rechecked is True else rechecked or ()
     out = []
-    for gate in cfg.merge.fresh_gates:
+    for gate in cfg.merge.fresh_gates if gates is None else gates:
         rec = it.gates.get(gate)
         if rec is None or rec.outcome not in _CLAIMING:
             continue

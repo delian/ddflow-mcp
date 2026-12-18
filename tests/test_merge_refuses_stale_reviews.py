@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 from conftest import pass_pipeline, run_cli
+from test_merge_queue import _finish, _landed, proj  # noqa: F401
+from test_release_at_enqueue import rp  # noqa: F401
 from test_stop_lands_nothing import _ask, _stale_review
 from test_stop_protocol import AGENT, _as, _git, _item, _kinds
 from test_stop_protocol_stop import _ready_to_land, _tool
@@ -163,6 +165,71 @@ def test_the_knobs_turn_the_review_check_off(repo, knob, value):
     assert code == 0, text
 
 
+SECURITY = (
+    '[gate.security]\ntitle = "Security review"\nreviewer = "different_family"\nprompt = "Review it."\n'
+    'evidence = true\n[gates]\ntask_pipeline = ["implement", "rubber_duck", "security", "merge"]\n'
+)
+
+
+def _stale_security_review(repo, fresh: str = ""):
+    """A project's own reviewer gate, passed before the item's code moved; the others after."""
+    from conftest import append_config
+
+    assert run_cli(repo, "init")[0] == 0
+    err, _path = append_config(
+        repo, SECURITY + (f"[merge]\nfresh_gates = {fresh}\n" if fresh else "")
+    )
+    assert not err, err
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "adopt, with a security review gate")
+    tree = _ready_to_land(repo)
+    code, out, err = run_cli(repo, "--json", "gate", "status", "T1")
+    assert code == 0 and "security" in json.loads(out)["pipeline"], out + err
+    assert _item(repo).gates["security"].outcome == "passed"
+    (tree / "a.py").write_text("x = 1\n\n\ndef new_behaviour():\n    return 2\n")
+    _git(tree, "commit", "-qam", "a change after the security review")
+    for gate in ("implement", "rubber_duck"):
+        args = ["--outcome", "passed", "--evidence", f"{gate} again", "--model", "gemini-2.5-pro"]
+        assert (
+            run_cli(repo, "gate", "record", "T1", gate, *args[: 4 if gate == "implement" else 6])[0]
+            == 0
+        )
+    return tree
+
+
+def test_a_projects_own_reviewer_gate_is_checked_by_default(repo):
+    """B46c07428d2: `@reviewers` in the shipped list is every reviewer gate the project defines,
+    not three names."""
+    tree = _stale_security_review(repo)
+    code, text = _merge(repo)
+    assert code == 3 and "security evidence is stale" in text, text
+    assert "ddflow review T1 --gate security" in text
+    _held(repo, tree)
+
+
+def test_a_list_without_the_word_checks_only_the_gates_it_names(repo):
+    _stale_security_review(repo, fresh='["ci", "unit_tests", "rubber_duck"]')
+    code, text = _merge(repo)
+    assert code == 0, text
+
+
+def test_a_released_queue_entry_waits_for_its_filers_pin_request(rp):  # noqa: F811
+    """Bfc85d019fe: a release ends the lease, so the entry remembers who released it; that
+    agent's pending pin re-record request parks the landing and is named."""
+    _finish(rp, "T1")
+    code, out, err = run_cli(rp, "--json", "queue", "add", "T1", "--release", agent="t1")
+    assert code == 0 and json.loads(out)["released"] is True, out + err
+    run_cli(rp, "pins", "regenerate", "--approval", "request", agent="t1")
+    run_cli(rp, "pins", "regenerate", "--approval", "request", agent="someone-else")
+    rows = asks_of(fold(EventLog(rp).read_all(), strict=False)).values()
+    mine = [r["id"] for r in rows if r["verb"] == "pins.regenerate" and r["requested_by"] == "t1"]
+    assert len(mine) == 1 and len(rows) == 2, rows
+    code, out, err = run_cli(rp, "--json", "queue", "run", agent="integrator")
+    row = json.loads(out)["processed"][0]
+    assert code == 1 and row["state"] == "parked" and mine[0] in row["reason"], out + err
+    assert "pin re-record" in row["reason"] and _landed(rp) == []
+
+
 def test_pending_asks_off_lands_over_a_pending_request(repo):
     _ready_to_land(repo)
     _ask(repo, "question", "land it or hold it?", "--item", "T1", "--key", "k1")
@@ -176,7 +243,7 @@ def test_refuse_is_the_shipped_default_of_both():
 
     cfg = Config()
     assert cfg.merge.pending_asks == "refuse" and cfg.merge.stale_gate_evidence == "refuse"
-    assert {"rubber_duck", "critic", "standards", "ci", "unit_tests"} <= set(cfg.merge.fresh_gates)
+    assert cfg.merge.fresh_gates == ["ci", "unit_tests", "@reviewers"]
 
 
 @pytest.mark.parametrize("outcome", ["skipped", "unavailable"])

@@ -21,6 +21,7 @@ from ...services import flow as FS
 from ...services import gates as G
 from ...services import leases as LS
 from ...services import merge_force as MF
+from ...services import mergequeue as MQ
 from ...services import pause_note as HO
 from ...services import pins_dirt as PD
 from ...services import pins_merge as PM
@@ -198,13 +199,22 @@ def _gate_blockers(repo: Path, cfg, st, item: str) -> str:
     return (found or OC.failed_ci_blockers(st, cfg, item) or [""])[0]
 
 
-def _pending_asks(cfg, st, item: str) -> str:
+def _filer(repo: Path, st, item: str) -> str:
+    """Whose pin requests bear on ``item``: its lease holder, else the agent that released it
+    to the merge queue (Bfc85d019fe: a release ends the lease, the entry keeps its lane)."""
+    it = st.items.get(item)
+    if it is not None and it.lease:
+        return it.lease.holder
+    entry = next((e for e in MQ.live(repo) if e.item == item and e.released), None)
+    return entry.lane if entry is not None else ""
+
+
+def _pending_asks(repo: Path, cfg, st, item: str) -> str:
     """`[merge].pending_asks = refuse` (B978b46ac45): why ``item`` cannot land while a person
     still owes it an answer, or ""."""
     if cfg.merge.pending_asks != "refuse":
         return ""
-    it, now = st.items.get(item), CLOCK.wall()
-    holder = it.lease.holder if it is not None and it.lease else ""
+    holder, now = _filer(repo, st, item), CLOCK.wall()
     pins = HO.pending_pin_requests(st, holder, now)
     asks = sorted({*HO.pending_approvals(st, item, now), *pins})
     if not asks:
@@ -229,9 +239,9 @@ def _stale_gate_refusal(
     land (``wt.branch``, the one `_what_to_land` resolved, so a branch inferred from the
     caller's tree counts too). ``rechecked`` excuses the command gates only: reviews and
     requests are not re-run by a landing that re-ran ci."""
-    found = [why] if (why := _pending_asks(cfg, st, item)) else []
+    found = [why] if (why := _pending_asks(repo, cfg, st, item)) else []
     if cfg.merge.stale_gate_evidence == "refuse":
-        fresh = list(cfg.merge.fresh_gates)
+        fresh = RF.fresh_gates(cfg, G.load_gates(repo, cfg))
         found += SH.stale_gate_blockers(
             repo,
             cfg,
@@ -242,6 +252,7 @@ def _stale_gate_refusal(
             reviews=lambda head: RF.stale_reviews(
                 repo, cfg, st, st.items[item], wt.path, head, fresh, wt.base
             ),
+            gates=fresh,
             rechecked=rechecked,
         )
     if not found:
