@@ -309,6 +309,7 @@ def _pins_regenerate(a, c: Ctx) -> int:
         target=a.target or "",
         agent=c.requested_agent,
         approval=getattr(a, "approval", "") or "",
+        all_pins=bool(getattr(a, "all", False)),
         on_progress=lambda line: print(line, file=sys.stderr, flush=True),
     )
     if c.json:
@@ -340,7 +341,7 @@ def _pins_regenerate(a, c: Ctx) -> int:
         print(f"resolved {line}; `git add` marks it resolved")
     for p in out.data.get("pins", []):
         state = "re-recorded" if p["regenerated"] else "current"
-        print(f"{p['name']}: {state}")
+        print(f"{p['name']}: {state}" + (f" ({p['diff']})" if p.get("diff") else ""))
     return OK
 
 

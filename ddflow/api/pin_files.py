@@ -42,8 +42,12 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
     agent: str = "",
     approval: str = "",
     on_progress=None,
+    all_pins: bool = False,
 ) -> O.Outcome:
-    """Re-record the stale pin files; with ``check`` list them (exit 1 when any)."""
+    """Re-record the stale pin files; with ``check`` list them (exit 1 when any). ``all_pins``
+    asks ONE approval for the whole stale set (AA-pins-regenerate-all)."""
+    if all_pins and only:
+        return O.failed("pins", "--all and --only are exclusive: --all is every stale pin")
     if verb == "merge-driver":
         code = PM.merge_driver(target)
         return O.ok("pins", driver=True) if code == 0 else O.failed("pins", "no file to keep")
@@ -100,6 +104,7 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
         agent=agent,
         approval=approval,
         on_progress=on_progress,
+        all_pins=all_pins,
     )
 
 
@@ -293,6 +298,7 @@ def _regenerate_tail(
     agent: str,
     approval: str,
     on_progress=None,
+    all_pins: bool = False,
 ) -> O.Outcome:
     """Regenerate (or check) the pin files, from the snapshot on."""
     files = PN.pin_files(repo, cfg)
@@ -317,8 +323,13 @@ def _regenerate_tail(
         and not check
         and not after_merge
     ):
+        listed: dict[str, str] = {}
+        if all_pins:
+            listed = _stale_set(repo, cfg, on_progress)
+            if isinstance(listed, O.Outcome):
+                return listed
         gate = _regenerate_approval(
-            primary, repo, agent=agent, before=before, only=only, approval=approval
+            primary, repo, agent=agent, before=before, only=only, approval=approval, listed=listed
         )
         if isinstance(gate, O.Outcome):
             return gate
@@ -342,11 +353,40 @@ def _regenerate_tail(
     if rep.problem:
         return O.failed("pins", rep.problem)
     out = _regenerate_outcome(rep, check, attr_actions)
+    if all_pins and not check:
+        _attach_diffs(repo, cfg, out)
     _attach_behind_warning(out, primary, repo, cfg, check)
     if stamp and out.exit == O.OK and not check:
         _spend_deferred(primary, agent, pending, out)
         out.data["approval"] = stamp
     return out
+
+
+def _stale_set(repo: Path, cfg, on_progress) -> dict[str, str] | O.Outcome:
+    """``{stale pin: digest of its files as recorded}`` in re-recording order, the set an `--all`
+    approval binds; an Outcome when nothing is stale or the pins could not be judged."""
+    found = PN.regenerate(repo, cfg, check=True, on_progress=on_progress)
+    if found.problem:
+        return O.failed("pins", found.problem)
+    if found.failed or found.unavailable:
+        return _regenerate_outcome(found, True)
+    files = {r.name: r.files for r in PN.load_recipes(repo, cfg)}
+    names = [p.name for p in found.pins if p.stale]  # PN.regenerate reports in re-record order
+    if not names:
+        return O.nothing("pins", "no pin is stale: nothing to re-record, no request filed")
+    return {n: APCS.pins_state(PW.snapshot(repo, files[n]))[:12] for n in names}
+
+
+def _attach_diffs(repo: Path, cfg, out: O.Outcome) -> None:
+    """Put each re-recorded pin's change on its row: ``N file(s) +added/-removed`` (git numstat)."""
+    for row in out.data.get("pins", []):
+        if not (isinstance(row, dict) and row.get("regenerated")):
+            continue
+        num = G.run(repo, "diff", "--numstat", "--", *row["files"])
+        lines = [ln.split("\t") for ln in num.out.splitlines() if ln.count("\t") == 2]
+        add = sum(int(a) for a, _, _ in lines if a.isdigit())
+        rem = sum(int(r) for _, r, _ in lines if r.isdigit())
+        row["diff"] = f"{len(lines)} file(s) +{add}/-{rem}"
 
 
 def _unknown_only(repo: Path, cfg, only: str) -> O.Outcome | None:
@@ -411,7 +451,14 @@ def _recipe_untouched(primary: Path, repo: Path, cfg, only: str) -> bool:
 
 
 def _regenerate_approval(
-    primary: Path, repo: Path, *, agent: str, before, only: str, approval: str
+    primary: Path,
+    repo: Path,
+    *,
+    agent: str,
+    before,
+    only: str,
+    approval: str,
+    listed: dict[str, str] | None = None,
 ):
     """The pins-are-stale class route (verb pins.regenerate): consume an operator approval of
     re-recording ``before`` with ``only`` (``approval`` = request or id), else a person. Both an
@@ -430,7 +477,7 @@ def _regenerate_approval(
         verb="pins.regenerate",
         agent=log.agent_id,
         item=only,
-        args={"only": only},
+        args={"only": only, **({"stale": _listing(listed)} if listed else {})},
         state=APCS.pins_state(_approval_snapshot(repo, cfg, only=only, before=before)),
     )
     if approval and approval != CN.REQUEST:
@@ -446,6 +493,12 @@ def _regenerate_approval(
     if not decision.ok:
         return O.refused("pins", decision.message)
     return _PendingSpend(decision.stamp)
+
+
+def _listing(listed: dict[str, str]) -> str:
+    """Each stale pin with its recorded-before digest, in re-recording order: what the person
+    reads in the request and what the digest binds."""
+    return ", ".join(f"{n}:{d}" for n, d in listed.items())
 
 
 @dataclass(frozen=True)

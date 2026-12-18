@@ -57,6 +57,8 @@ class Recipe:
     #: Whether the post-merge hook may run this recipe. A recipe that runs a test suite
     #: (golden snapshots) says false: a merge must never wait for it (Bf965d87b66).
     after_merge: bool = True
+    #: Recipes re-recorded BEFORE this one (a pin another pin's output is read from).
+    needs: tuple[str, ...] = ()
 
 
 @dataclass
@@ -122,6 +124,9 @@ def load_recipes(repo: Path, cfg: Config) -> list[Recipe]:
             raise ValueError(
                 f"{cfg.pins.recipes_file}: pin {name!r}: after_merge must be a boolean"
             )
+        needs = t.get("needs", [])
+        if not (isinstance(needs, list) and all(isinstance(n, str) for n in needs)):
+            raise ValueError(f"{cfg.pins.recipes_file}: pin {name!r}: needs must be strings")
         env = t.get("env", {})
         if not isinstance(env, dict):
             raise ValueError(f"{cfg.pins.recipes_file}: pin {name!r}: env must be a table")
@@ -133,9 +138,36 @@ def load_recipes(repo: Path, cfg: Config) -> list[Recipe]:
                 _argv(t.get("regen"), f"{name}: regen"),
                 tuple((str(k), str(v)) for k, v in env.items()),
                 later,
+                tuple(needs),
             )
         )
+    known = {r.name for r in out}
+    for r in out:
+        if missing := [n for n in r.needs if n not in known]:
+            raise ValueError(
+                f"{cfg.pins.recipes_file}: pin {r.name!r}: needs {missing[0]!r}, which is no pin"
+            )
+    in_order(out)  # a cycle is refused here, at load
     return out
+
+
+def in_order(recipes: list[Recipe]) -> list[Recipe]:
+    """The recipes with every `needs` before its dependant; the file's order otherwise (stable).
+    A dependency outside ``recipes`` (an `--only` run) is ignored; a cycle is a ValueError."""
+    names = {r.name for r in recipes}
+    done: list[Recipe] = []
+    placed: set[str] = set()
+    pending = list(recipes)
+    while pending:
+        nxt = next(
+            (r for r in pending if all(n in placed or n not in names for n in r.needs)), None
+        )
+        if nxt is None:
+            raise ValueError("pin recipes have a needs cycle: " + ", ".join(r.name for r in pending))
+        pending.remove(nxt)
+        placed.add(nxt.name)
+        done.append(nxt)
+    return done
 
 
 #: (a callback, its interval in seconds): called while a recipe command runs.
@@ -248,6 +280,11 @@ def regenerate(
         chosen = [r for r in chosen if r.after_merge]
         if not chosen:
             return rep
+    try:
+        chosen = in_order(chosen)
+    except ValueError as exc:
+        rep.problem = str(exc)
+        return rep
     limit = cfg.pins.timeout_s
     if after_merge or bounded:
         limit = min(limit, cfg.pins.after_merge_timeout_s)
