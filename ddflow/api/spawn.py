@@ -316,10 +316,8 @@ def _dispatch(  # noqa: PLR0913 -- one parameter per field of the worker spec
         return SR.status(Path(repo), lane, agent)
     if verb == "resume":
         return SR.resume(Path(repo), lane, task, agent)
-    if verb == "wait" and not lane:  # AA-wait-lane-attention: all my lanes
-        return SANY.wait_any(Path(repo), timeout_s, cursor, agent, "" if master == AUTO else master)
     if verb == "wait":
-        return SRES.wait(Path(repo), lane, timeout_s, agent)
+        return SANY.wait(Path(repo), lane, timeout_s, cursor, agent, master)
     if verb == "stop":
         return SR.stop(Path(repo), lane, agent)
     if not worker:

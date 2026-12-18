@@ -99,3 +99,10 @@ def wait_any(repo: Path, timeout_s: Any = None, cursor: str = "", agent: str = "
     if not res.events:
         return O.nothing("spawn.wait", "no lane needs attention yet", text=text, lane=data)
     return O.ok("spawn.wait", text=text, lane=data)
+
+
+def wait(repo: Path, lane: str, timeout_s: Any, cursor: str, agent: str, master: str) -> O.Outcome:
+    """`spawn wait [<lane>]`: one lane's result, or with no lane any of the caller's lanes."""
+    if lane:
+        return SRES.wait(repo, lane, timeout_s, agent)
+    return wait_any(repo, timeout_s, cursor, agent, master)
