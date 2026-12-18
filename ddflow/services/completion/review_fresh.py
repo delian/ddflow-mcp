@@ -102,7 +102,9 @@ def stale_reviews(
     gates: list[str],
     base: str,
 ) -> dict[str, str]:
-    """{gate: why} for each of ``gates`` whose passed review is not about ``head``."""
+    """{gate: why} for each of ``gates`` whose passed review is not about ``head``; an empty
+    why is a review that could not be compared at all (legacy evidence, an unreadable tree):
+    the caller judges that one by its commit, never as fresh."""
     wanted = [
         g
         for g in gates
@@ -133,6 +135,10 @@ def stale_reviews(
             cfg.locks.review_reuse,
         )
         for note in refined:
-            if note.gate == gate and not note.unverified and not note.reused:
+            if note.gate != gate or note.reused:
+                continue
+            if not note.unverified:
                 out[gate] = note.why
+            elif gate not in out:
+                out[gate] = ""  # could not be compared: not fresh, not shown stale either
     return out

@@ -114,6 +114,18 @@ def _commit_blocker(repo: Path, item_id: str, gate: str, rec, branch: str, head:
     ]
 
 
+def _by_review(item_id: str, gate: str, rec, stale: Mapping[str, str]) -> list[str] | None:
+    """The review rule's blockers for a passed review that recorded its files, else None (the
+    commit rule decides): a partial one, one with no file list, and one the review rule could
+    not compare at all (an empty reason in ``stale``)."""
+    paths = LB.full(rec.evidence or {}).get(REVIEWED_PATHS_FIELD)
+    if rec.outcome != "passed" or not isinstance(paths, dict) or not paths:
+        return None
+    if stale.get(gate) == "":
+        return None
+    return [_review_blocker(item_id, gate, stale[gate])] if gate in stale else []
+
+
 def _spelled_out(listed: Sequence[str]) -> list[str]:
     """``listed`` with `@reviewers` as the built-in review gates: what a caller that knows no
     gate definitions can say (the merge passes the project's own, `review_fresh.fresh_gates`)."""
@@ -153,11 +165,8 @@ def stale_gate_blockers(
         rec = it.gates.get(gate)
         if rec is None or rec.outcome not in _CLAIMING:
             continue
-        paths = LB.full(rec.evidence or {}).get(REVIEWED_PATHS_FIELD)
-        review = isinstance(paths, dict) and bool(paths)  # none recorded: the commit rule
-        if reviews is not None and review and rec.outcome == "passed":
-            if gate in stale:
-                out.append(_review_blocker(item_id, gate, stale[gate]))
+        if reviews is not None and (verdict := _by_review(item_id, gate, rec, stale)) is not None:
+            out += verdict
             continue
         if gate not in rerun:
             out += _commit_blocker(repo, item_id, gate, rec, branch, head, base)

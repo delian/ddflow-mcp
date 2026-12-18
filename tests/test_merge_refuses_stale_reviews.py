@@ -447,6 +447,35 @@ def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(
     assert sorted(stale()) == ["ci", "critic", "rubber_duck", "standards"]
 
 
+def test_a_review_that_cannot_be_compared_is_judged_by_its_commit_not_as_fresh(repo, monkeypatch):
+    """Legacy evidence or an unreadable tree: "could not tell" is not a pass. The review rule
+    says so with an empty reason and the commit the review ran at decides."""
+    from test_merge_stale_gate_head import _commit, _head, _setup
+
+    from ddflow.api._base import _load_fresh
+    from ddflow.services.completion import review_fresh as RF
+    from ddflow.services.gates.stale_head import stale_gate_blockers
+    from ddflow.services.gates.stale_why import StaleNote
+
+    _setup(repo)
+    evidence = {"ran_in": {"head": _head(repo)}, "reviewed_paths": {"x.py": "100644 0"}}
+    data = {"gate": "critic", "by": "ddflow", "evidence": evidence}
+    EventLog(repo, "ddflow-gate-run").append("gate.passed", "T1", data)
+    _commit(repo, "x.py", "x = 2\n")
+    _log, cfg, st = _load_fresh(repo, "")
+    cfg.merge.fresh_gates = ["critic"]
+    note = StaleNote("critic", "the tree could not be read", unverified=True)
+    monkeypatch.setattr(RF.G, "stale_evidence_detail", lambda *_a, **_k: [note])
+    monkeypatch.setattr(RF, "refine_stale_notes", lambda notes, *_a, **_k: notes)
+    monkeypatch.setattr(RF, "changed_paths", lambda *_a, **_k: ["x.py"])
+    told = RF.stale_reviews(repo, cfg, st, st.items["T1"], repo, _head(repo), ["critic"], "main")
+    assert told == {"critic": ""}
+    found = stale_gate_blockers(repo, cfg, st, "T1", "feat", "main", reviews=lambda _h: told)
+    assert len(found) == 1 and "critic evidence is stale: it was recorded passed at" in found[0]
+    fresh = stale_gate_blockers(repo, cfg, st, "T1", "feat", "main", reviews=lambda _h: {})
+    assert fresh == []  # the review rule found it fresh: its commit is not asked
+
+
 def test_the_queue_names_only_the_gates_it_ran_itself(monkeypatch):
     """A gate the queue left out (not in the item's pipeline now, unit_tests not asked for)
     was not re-run: its old outcome is still judged by the landing."""
