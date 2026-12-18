@@ -312,6 +312,8 @@ def _roborev_reviewer(
             else note or "roborev gave no answer"
         )
         ev["roborev"] = {"verified": False, "why": why}
+        if rv is not None:
+            ev["roborev"]["job"] = rv.job  # a finished job: judged for its route all the same
         return typed, f"NOTE: {why}."
     verified = {"verified": True, "job": rv.job, "agent": rv.agent, "model": rv.model}
     if rv.requested:
@@ -363,7 +365,7 @@ def _unconfigured_route(
     why = ROUTES.problem(where, agent, model, model_asked=True)
     if not why and runs and not job.get("verified"):
         why = ROUTES.unconfigured(where)
-    elif not why and job.get("verified") and not job.get("agent"):
+    elif not why and job.get("job") and not job.get("agent"):
         why = f"roborev job {job.get('job')} names no agent, so its route is unchecked"
     elif not why and job.get("verified"):
         why = ROUTES.problem(

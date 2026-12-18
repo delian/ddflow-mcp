@@ -272,10 +272,16 @@ def test_a_job_that_names_no_agent_is_unverified(repo, fake_roborev):
     head = _item(repo)
     fake_roborev([_job(7, head, "")])
     code, out, err = _record(repo, head)
+    assert code == 3, "a finished job that names no agent clears nothing: " + out + err
+    assert "job 7 names no agent" in out + err
+    code, out, err = run_cli(
+        repo, "gate", "record", "T1", "standards", "--outcome", "failed", "--reason", "r",
+        "--evidence", "roborev", "--model", "kilo", "--reviewed-sha", head, agent="impl",
+    )  # fmt: skip
     assert code == 0, out + err
     ev = _gate(repo).evidence
     assert ev["model"] == "kilo" and ev["roborev"] == {
-        "verified": False, "why": "roborev job 7 names no agent"
+        "verified": False, "why": "roborev job 7 names no agent", "job": 7
     }, ev  # fmt: skip
 
 
