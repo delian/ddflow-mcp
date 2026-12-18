@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
 from conftest import pass_pipeline, run_cli
@@ -245,8 +246,15 @@ def test_an_edit_of_a_shared_file_that_arrives_by_a_side_branch_of_the_item_stil
     assert code == 3 and "pins.txt" in text and "evidence is stale" in text, text
 
 
-def test_a_conflict_in_a_shared_file_resolved_by_the_item_still_stales_the_review(repo):
-    """The resolution is written by the merge commit itself: nobody reviewed it."""
+@pytest.mark.parametrize(
+    ("resolved", "code"), [("one mine and theirs, resolved by hand\n", 3), ("one theirs\n", 0)]
+)
+def test_a_conflict_in_a_shared_file_resolved_by_the_item_still_stales_the_review(
+    repo, resolved, code
+):
+    """The resolution is written by the merge commit itself: nobody reviewed it. Taking main's
+    side whole is not one: the item then changes nothing in the file, which is no stale
+    evidence at `complete` either (one rule), and the command gates are judged by commit."""
     (repo / "pins.txt").write_text("one\n")
     _git(repo, "add", "pins.txt")
     _git(repo, "commit", "-qm", "a shared pin file")
@@ -263,11 +271,11 @@ def test_a_conflict_in_a_shared_file_resolved_by_the_item_still_stales_the_revie
     subprocess.run(
         ["git", "merge", "-q", "--no-edit", main], cwd=tree, check=False, capture_output=True
     )
-    (tree / "pins.txt").write_text("one mine and theirs, resolved by hand\n")
+    (tree / "pins.txt").write_text(resolved)
     _git(tree, "add", "pins.txt")
     _git(tree, "commit", "-qm", "merge main, conflict resolved")
-    code, text = _merge(repo)
-    assert code == 3 and "pins.txt" in text and "evidence is stale" in text, text
+    got, text = _merge(repo)
+    assert got == code and (("pins.txt" in text and "evidence is stale" in text) or not code), text
 
 
 def test_a_rechecked_landing_excuses_the_command_gates_but_not_a_partial_review(repo):
@@ -304,6 +312,43 @@ def test_a_partial_review_at_an_older_head_keeps_the_commit_rule(repo):
     pass_pipeline(repo, "T1", omit=("merge", "critic"))
     code, text = _merge(repo)
     assert code == 3 and "critic evidence is stale" in text, text
+    _held(repo, tree)
+
+
+def test_a_partial_ci_on_the_tree_that_lands_stays_landable(repo):
+    """A ci that ran in selected scope is `partial` with a reason: about this tree, so nothing
+    is stale; the reviews are judged by their own rule beside it."""
+    _ready_to_land(repo)
+    args = ["--outcome", "partial", "--reason", "selected scope; the full run is deferred"]
+    assert run_cli(repo, "gate", "record", "T1", "ci", *args)[0] == 0
+    code, text = _merge(repo)
+    assert code == 0 and "is stale" not in text, text
+
+
+def test_a_doc_item_is_held_to_the_same_rule(repo):
+    """Kind `doc` has its own pipeline; a review in it that passed before the item's code
+    moved is as stale, and a wording-only item lands."""
+    assert run_cli(repo, "init")[0] == 0
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "adopt")
+    assert (
+        run_cli(repo, "task", "add", "T1", "--title", "T1", "--kind", "doc", "--globs", "a.py")[0]
+        == 0
+    )
+    code, out, err = _as(repo, AGENT, "--json", "claim", "T1")
+    assert code == 0, out + err
+    tree = Path(json.loads(out)["worktree"])
+    (tree / "a.py").write_text("x = 1\n")
+    _git(tree, "add", "a.py")
+    _git(tree, "commit", "-qm", "work")
+    pass_pipeline(repo, "T1", omit=("merge",))
+    pipeline = json.loads(run_cli(repo, "--json", "gate", "status", "T1")[1])["pipeline"]
+    reviews = [g for g in pipeline if g in ("rubber_duck", "critic", "standards")]
+    (tree / "a.py").write_text("x = 1\n\n\ndef later():\n    return 3\n")
+    _git(tree, "commit", "-qam", "a change after the review")
+    code, text = _merge(repo)
+    assert reviews, pipeline
+    assert code == 3 and "evidence is stale" in text, text
     _held(repo, tree)
 
 
