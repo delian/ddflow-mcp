@@ -1,0 +1,137 @@
+"""FL-codex-exec: the headless `codex exec --json` lane, against a FAKE codex script.
+
+No real codex runs and nothing is sent to a provider. The live smoke test at the end is skipped
+unless DDFLOW_CODEX_LIVE=1 and uses a trivial prompt in an empty scratch directory.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from ddflow.adapters import toml as TOML
+from ddflow.services import streams
+from ddflow.services.engines import stream_map as SM
+from ddflow.services.lanes import codex_exec as CE
+
+GOOD = [
+    {"type": "thread.started", "thread_id": "t-1"},
+    {"type": "turn.started"},
+    {"type": "item.started", "item": {"id": "i1", "type": "command_execution", "status": "in_progress"}},
+    {"type": "item.completed", "item": {"id": "i1", "type": "command_execution", "status": "completed"}},
+    {"type": "item.completed", "item": {"id": "i2", "type": "agent_message", "text": "done"}},
+    {"type": "turn.completed", "usage": {"input_tokens": 11, "cached_input_tokens": 3, "output_tokens": 2}},
+]
+
+FAKE = """#!{py}
+import json, sys
+json.dump({{"argv": sys.argv[1:], "stdin_tty": sys.stdin.isatty(), "stdin": sys.stdin.read()}}, open({rec!r}, "w"))
+for e in {events!r}:
+    print(json.dumps(e), flush=True)
+sys.exit({code})
+"""
+
+
+def fake(tmp_path, events=GOOD, code=0) -> str:
+    p = tmp_path / "codex"
+    p.write_text(FAKE.format(py=sys.executable, rec=str(tmp_path / "rec.json"), events=events, code=code))
+    p.chmod(0o755)
+    return str(p)
+
+
+def worktree(tmp_path) -> Path:
+    main = tmp_path / "main"
+    main.mkdir()
+    subprocess.run(["git", "init", "-q", str(main)], check=True)
+    subprocess.run(["git", "-C", str(main), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"], check=True)
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "-C", str(main), "worktree", "add", "-q", str(wt)], check=True)
+    return wt
+
+
+def test_parse_success_and_usage():
+    r = CE.parse_stream(json.dumps(e) for e in GOOD)
+    assert r.state == CE.COMPLETED and r.thread_id == "t-1" and r.final_message == "done"
+    assert r.usage["input_tokens"] == 11 and r.skipped == 0
+
+
+def test_missing_turn_completed_is_failure():
+    r = CE.parse_stream(json.dumps(e) for e in GOOD[:-1])
+    assert r.state == CE.MISSING and not r.ok and "turn.completed" in r.error
+
+
+def test_turn_failed_and_garbage_lines():
+    lines = ["not json", json.dumps({"type": "turn.failed", "error": {"message": "boom"}})]
+    r = CE.parse_stream(lines, 1)
+    assert r.state == CE.FAILED and r.error == "boom" and r.skipped == 1
+
+
+def test_argv_shape_and_no_approval_flag(tmp_path):
+    s = CE.ExecSettings(binary="/x/codex", model="m", config={"a.b": "1"}, ephemeral=True)
+    a = CE.argv(s, cwd=tmp_path, resume="t-1", output_file="/o")
+    assert a[:3] == ["/x/codex", "exec", "--json"] and "--ask-for-approval" not in a
+    assert 'approval_policy="never"' in a and "a.b=1" in a and a[-2:] == ["resume", "t-1"]
+
+
+@pytest.mark.parametrize("pol", ["untrusted", "bogus"])
+def test_bad_policy_refused(tmp_path, pol):
+    with pytest.raises(CE.ExecRefused):
+        CE.argv(CE.ExecSettings(approval_policy=pol), cwd=tmp_path)
+
+
+def test_full_access_needs_explicit_setting_and_worktree(tmp_path):
+    wt = worktree(tmp_path)
+    with pytest.raises(CE.ExecRefused, match="explicitly"):
+        CE.argv(CE.ExecSettings(sandbox=CE.FULL_ACCESS), cwd=wt)
+    s = CE.ExecSettings(sandbox=CE.FULL_ACCESS, allow_full_access=True)
+    with pytest.raises(CE.ExecRefused, match="worktree"):
+        CE.argv(s, cwd=tmp_path / "main")
+    assert "danger-full-access" in CE.argv(s, cwd=wt)
+    assert CE.record(s, wt)["full_access"] == {"explicit": True, "worktree": str(wt)}
+    assert "full_access" not in CE.record(CE.ExecSettings(), wt)
+
+
+def test_from_mapping_refuses_unknown():
+    with pytest.raises(CE.ExecRefused):
+        CE.from_mapping({"sandbox": "read-only", "yolo": True})
+    assert CE.from_mapping({"model": "m"}).model == "m"
+
+
+def test_run_with_fake_codex_closes_stdin(tmp_path):
+    wt = worktree(tmp_path)
+    s = CE.ExecSettings(binary=fake(tmp_path))
+    res = CE.run(s, cwd=wt, prompt="hi")
+    assert res.ok and res.final_message == "done" and res.thread_id == "t-1"
+    rec = json.loads((tmp_path / "rec.json").read_text())
+    assert rec["stdin"] == "" and rec["argv"][-1] == "hi"
+    assert CE.outcome(res, "L").exit == 0
+
+
+def test_run_nonzero_exit_and_missing_binary(tmp_path):
+    res = CE.run(CE.ExecSettings(binary=fake(tmp_path, code=1)), cwd=tmp_path, prompt="x")
+    assert not res.ok and res.state == CE.FAILED
+    res = CE.run(CE.ExecSettings(binary=str(tmp_path / "nope")), cwd=tmp_path, prompt="x")
+    assert res.state == CE.FAILED and "did not start" in res.error
+
+
+def test_steer_is_unavailable():
+    assert CE.STEER.startswith("unavailable")
+
+
+def test_stream_rules_map_events():
+    rules = SM.parse_rules(TOML.DEFAULT.read(streams.packaged_path("codex"))["rule"])
+    evs = [e.event for line in GOOD for e in SM.map_line_all(json.dumps(line), rules)]
+    assert evs == ["started", "tool", "progress", "usage", "settled"]
+
+
+@pytest.mark.skipif(os.environ.get("DDFLOW_CODEX_LIVE") != "1", reason="live smoke: set DDFLOW_CODEX_LIVE=1")
+def test_live_smoke(tmp_path):
+    binary = os.environ.get("DDFLOW_CODEX_BIN", "/home/delian/.nix-profile/bin/codex")
+    s = CE.ExecSettings(binary=binary, sandbox="read-only", ephemeral=True, skip_git_repo_check=True, timeout_s=120)
+    res = CE.run(s, cwd=tmp_path, prompt="Reply with the single word ok.")
+    assert res.ok
