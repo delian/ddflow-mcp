@@ -201,6 +201,8 @@ kinds = ["bug", "task", "phase", "lesson", "decision", "research", "memory", "ru
 since = "24h"
 sections = ""
 rows = 5
+coordinator_since = "1h"
+coordinator_lines = 60
 data_rows = 10
 
 [digest]
