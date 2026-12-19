@@ -200,3 +200,22 @@ def test_a_pin_output_that_did_not_exist_is_counted_as_new_in_the_diff_summary(r
     done = ddflow_cli(repo, "pins", "regenerate", "--all", "--approval", ask)
     assert done.returncode == 0, done.stdout + done.stderr
     assert "early: re-recorded" in done.stdout and "1 new" in done.stdout
+
+
+def test_only_with_a_list_files_one_request_for_just_those_stale_pins(repo: Path):
+    stale_two(repo)
+    done = ddflow_cli(repo, "pins", "regenerate", "--only", "early,calm", "--approval", "request")
+    assert done.returncode == 3, done.stdout + done.stderr
+    (row,) = open_requests(repo)
+    assert "early:" in str(row) and "late:" not in str(row)
+    ask = approve_open(repo)
+    ok = ddflow_cli(repo, "pins", "regenerate", "--only", "early,calm", "--approval", ask)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert (repo / "early.txt").read_text() == "2\n"
+    assert (repo / "late.txt").read_text() == "1\n"  # not in the list: untouched
+
+
+def test_only_list_with_an_unknown_name_is_refused_before_a_request(repo: Path):
+    done = ddflow_cli(repo, "pins", "regenerate", "--only", "early,nosuch", "--approval", "request")
+    assert done.returncode != 0 and "nosuch" in done.stdout + done.stderr
+    assert open_requests(repo) == []

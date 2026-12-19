@@ -48,11 +48,11 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
     """Re-record the stale pin files; with ``check`` list them (exit 1 when any). ``all_pins``
     asks ONE approval for the whole stale set (AA-pins-regenerate-all).
 
-    Ports and adapters: application layer; git via `adapters.git`, recipes and snapshots via
-    `services.pins` / `services.pins_written`, the approval via `services.approvals`; the `--all`
-    helpers are in `api.pin_all`."""
-    if all_pins and only:
-        return O.failed("pins", "--all and --only are exclusive: --all is every stale pin")
+    Ports and adapters: application layer; git via `adapters.git`, recipes via `services.pins`,
+    the approval via `services.approvals`; `--all` helpers in `api.pin_all`."""
+    only, all_pins = PA.scope(only, all_pins, verb)
+    if isinstance(only, O.Outcome):
+        return only
     if verb == "merge-driver":
         code = PM.merge_driver(target)
         return O.ok("pins", driver=True) if code == 0 else O.failed("pins", "no file to keep")
@@ -381,7 +381,9 @@ def _finish(
 
 def _gate_for(primary, repo, cfg, all_pins, on_progress, agent, before, only, approval):
     """The approval gate of a regeneration; with ``all_pins`` its request names the stale set."""
-    listed = PA.stale_set(repo, cfg, on_progress, _regenerate_outcome) if all_pins else None
+    listed = (
+        PA.stale_set(repo, cfg, on_progress, _regenerate_outcome, all_pins) if all_pins else None
+    )
     if isinstance(listed, O.Outcome):
         return listed
     return _regenerate_approval(

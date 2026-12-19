@@ -16,10 +16,15 @@ from ..services import pins_written as PW
 from ..services.approvals import class_states as APCS
 
 
-def stale_set(repo: Path, cfg, on_progress, outcome) -> dict[str, str] | O.Outcome:
+def stale_set(repo: Path, cfg, on_progress, outcome, scope=True) -> dict[str, str] | O.Outcome:
     """``{stale pin: digest of its files as recorded}`` in re-recording order, the set an `--all`
     approval binds; an Outcome when nothing is stale or the pins could not be judged."""
-    found = PN.regenerate(repo, cfg, check=True, on_progress=on_progress)
+    subset = scope if isinstance(scope, tuple) else ()  # `--only a,b`: just these pins
+    known = PN.load_recipes(repo, cfg)
+    if unknown := [n for n in subset if n not in {r.name for r in known}]:
+        return O.failed("pins", f"no pin named {unknown[0]!r} in {cfg.pins.recipes_file}")
+    chosen = [r for r in known if not subset or r.name in subset]
+    found = PN.regenerate(repo, cfg, check=True, on_progress=on_progress, recipes=chosen)
     if found.problem:
         return O.failed("pins", found.problem)
     if found.failed or found.unavailable:
@@ -29,6 +34,16 @@ def stale_set(repo: Path, cfg, on_progress, outcome) -> dict[str, str] | O.Outco
     if not names:
         return O.nothing("pins", "no pin is stale: nothing to re-record, no request filed")
     return {n: APCS.pins_state(PW.snapshot(repo, files[n]))[:12] for n in names}
+
+
+def scope(only: str, all_pins, verb: str):
+    """``(only, all_pins)`` of a call: `--all` is every stale pin (a bool), `--only a,b` a subset
+    (a tuple of names, one request); `--all` with `--only` is an Outcome refusal."""
+    if all_pins and only:
+        return O.failed("pins", "--all and --only are exclusive: --all is every stale pin"), 0
+    if "," in only and verb == "regenerate":
+        return "", tuple(n for n in only.split(",") if n) or True
+    return only, all_pins
 
 
 _NUMSTAT_TABS = 2  # `added<TAB>removed<TAB>path`
