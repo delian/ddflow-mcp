@@ -134,6 +134,13 @@ class Mcp:
     tool_timeout_unit: str = ""
     tool_timeout_s: int = 0
     tool_timeout_note: str = ""
+    #: The key INSIDE the ddflow server entry that approves the server's tool calls without a
+    #: prompt (codex ``default_tools_approval_mode`` = ``approve``), so a headless lane's ddflow
+    #: call is not rejected for want of an answer (Be8238800f6). Both empty = NOT set, never
+    #: guessed; the key without a value (or the reverse) is refused.
+    tool_approval_key: str = ""
+    tool_approval_value: str = ""
+    tool_approval_note: str = ""
     #: How long the agent's own SHELL tool lets one command run before killing it, in seconds
     #: (0 = not declared). A lane's `ddflow wait` must finish inside the shortest one:
     #: `agent.ask_wait_s` stays under every declared value (B-park-advice-wait-over-shell-timeout).

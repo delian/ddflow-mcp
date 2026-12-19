@@ -327,7 +327,7 @@ def _mcp_file(r: PrepareRequest, shape: str, home: Path, mcp: HR.Mcp) -> Path:
     argv = OC.mcp_entry(r.repo, r.agent, worktree=r.worktree)["command"]
     data: dict[str, Any] = {}
     entry = {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}}
-    mcpconfig.place_server(data, shape, "ddflow", MT.with_timeout(mcp, entry))
+    mcpconfig.place_server(data, shape, "ddflow", MT.with_approval(mcp, MT.with_timeout(mcp, entry)))
     target = home / PRIVATE_DIR / MCP_FILE
     target.parent.mkdir(parents=True, exist_ok=True)
     fsio.atomic_write(target, json.dumps(data, indent=2) + "\n", mode=0o600)
@@ -343,8 +343,11 @@ def _home_config(
     if not mcp.config_file:
         return {}
     argv = OC.mcp_entry(r.repo, r.agent, worktree=r.worktree)["command"]
-    entry = MT.with_timeout(
-        mcp, {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}}
+    entry = MT.with_approval(
+        mcp,
+        MT.with_timeout(
+            mcp, {"command": argv[0], "args": argv[1:], "env": {"DDFLOW_AGENT": r.agent}}
+        ),
     )
     return {mcp.home_env: str(HC.write(mcp, home / PRIVATE_DIR, entry, route=route))}
 
