@@ -32,6 +32,7 @@ from ddflow.adapters import proc as PROC
 from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.api.dispatch import _foreign_recovery_blocks, dispatch
 from ddflow.config import Config
+from ddflow.core.events import Event
 from ddflow.core.model import fold
 from ddflow.core.schedule import plan
 from ddflow.infra.log import EventLog
@@ -474,3 +475,31 @@ def _request_paused_approval(repo: Path, item: str = "PAUSED", target: str = "cr
         agent="controller",
     )
     assert code == 0, out + err
+
+
+def test_explicit_resume_and_its_claim_spend_one_attempt():
+    """Roborev 7715: acquire, park, explicit resume, then the claim is one attempt."""
+    from datetime import UTC, datetime
+
+    from ddflow.config import Config
+    from ddflow.services.orchestrator import remaining_resume_attempts
+
+    cfg = Config()
+    cfg.dispatch.resume_per_lane_h = 2
+    now = 10_000.0
+
+    def event(kind, at, **data):
+        return Event(
+            kind=kind,
+            subject="X",
+            data={"at": at, "ttl_s": 10, **data},
+            ts=datetime.fromtimestamp(at, UTC).isoformat(),
+        )
+
+    events = [
+        event("lease.acquired", now - 3000, holder="a"),
+        event("lane.parked", now - 2000),
+        event("lane.resumed", now - 1000),
+        event("lease.acquired", now - 900, holder="b"),
+    ]
+    assert remaining_resume_attempts(events, cfg, now) == {"X": 1}
