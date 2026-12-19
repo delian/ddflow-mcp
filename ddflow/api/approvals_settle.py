@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from ..config import Config
 from ..core import outcome as O
 from ..core.handlers.asks import ANSWERED, PENDING, QUESTION, asks_of, status
 from ..core.model import fold
@@ -18,28 +19,26 @@ from ..services import sessions as S
 from ..services.approvals import harness as H
 from ._base import _load
 
-#: How long an approval's answer stays spendable when the row carries no `use_ttl_s`.
-DEFAULT_USABLE = "about an hour"
-
 
 def _answer(row: dict[str, Any]) -> str:
     """The person's answer as given: free text, else the chosen option or approved/denied."""
     return str(row.get("answer") or row.get("outcome") or "")
 
 
-def _usable(row: dict[str, Any]) -> str:
-    ttl = int(row.get("use_ttl_s") or 0)
+def _usable(row: dict[str, Any], cfg: Config) -> str:
+    """How long the answer stays spendable: the row's own window, else `[approvals].use_ttl_s`."""
+    ttl = int(row.get("use_ttl_s") or 0) or cfg.approvals.use_ttl_s
     if ttl <= 0:
-        return DEFAULT_USABLE
-    return f"{ttl // 3600} h" if ttl % 3600 == 0 else f"{max(ttl // 60, 1)} min"
+        return "for as long as it is valid"
+    return f"for {ttl // 3600} h" if ttl % 3600 == 0 else f"for {max(ttl // 60, 1)} min"
 
 
-def _line(row: dict[str, Any]) -> str:
+def _line(row: dict[str, Any], cfg: Config) -> str:
     """One ready-to-send line for the agent that filed ``row``."""
     spend = "spend it at once" if row["type"] != QUESTION else "act on it at once"
     return (
         f"to {row['requested_by']}: request {row['id']} answered by the operator: "
-        f"{_answer(row)!r}; {spend}, usable {_usable(row)}."
+        f"{_answer(row)!r}; {spend}, usable {_usable(row, cfg)}."
     )
 
 
@@ -73,9 +72,14 @@ def _classify(
 
 
 def _record(log, cfg, settled: list[dict[str, Any]], fresh: set[str], agent: str) -> list[str]:
-    """Record each newly attested answer as the person's prompt; one answered earlier is not
-    recorded twice."""
-    new = [r for r in settled if r["id"] in fresh]
+    """Record each newly attested answer as the person's prompt; one already in the log (answered
+    earlier, or recorded by a settle that ran meanwhile) is not recorded twice."""
+    said = {str(e.data.get("text", "")) for e in log.read_all() if e.kind == "session.prompt"}
+    new = [
+        r
+        for r in settled
+        if r["id"] in fresh and not any(t.startswith(f"[{r['id']}] ") for t in said)
+    ]
     if not new:
         return []
     sid, _how = S.resolve(log, "")
@@ -102,7 +106,7 @@ def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "
     rows = asks_of(fold(log.read_all(), strict=False))
     settled, waiting, refused = _classify(rows, wanted, fresh)
     recorded = _record(log, cfg, settled, fresh, agent)
-    lines = [_line(r) for r in sorted(settled, key=lambda r: (r["requested_by"], r["id"]))]
+    lines = [_line(r, cfg) for r in sorted(settled, key=lambda r: (r["requested_by"], r["id"]))]
     data = {
         "id": [r["id"] for r in settled],
         "recorded": recorded,

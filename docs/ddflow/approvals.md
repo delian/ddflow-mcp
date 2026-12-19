@@ -81,9 +81,8 @@ anything, and a withdrawn request cannot be attested.
 `ddflow approvals settle [ID...]` is the step after the answer: it attests each named (default:
 every pending) request from the transcript, records the person's answer as their prompt
 (`[ID] answer`, relayed by the caller), and prints one ready-to-send line per waiting agent
-(`to AGENT: request ID answered by the operator: 'ANSWER'; spend it at once, usable about an
-hour.`). It refuses a request that was not answered by a person, never approves anything, and an
-answer recorded by an earlier settle is messaged again but not recorded twice.
+(`to AGENT: request ID answered by the operator: 'ANSWER'; spend it at once, usable for 1 h.`, the window being `[approvals].use_ttl_s`). It refuses a request that was not answered by a person, never approves anything, and an
+answer already recorded (by an earlier settle) is messaged again but not recorded twice.
 
 ## Standing rules (off by default, but one)
 

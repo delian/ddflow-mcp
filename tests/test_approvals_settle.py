@@ -68,7 +68,7 @@ def test_settle_attests_records_the_answer_and_messages_each_agent(repo, cfg, ch
     msgs = out.data["messages"]
     assert msgs[0].startswith("to ann:") and b in msgs[0] and "denied" in msgs[0]
     assert msgs[1].startswith("to zed:") and "spend it at once" in msgs[1] and a in msgs[1]
-    assert "about an hour" in msgs[1]
+    assert "usable for 1 h" in msgs[1]
     words = " ".join(str(e.data) for e in _prompts(log))
     assert a in words and "approved" in words and b in words and "denied" in words
 
@@ -114,3 +114,24 @@ def test_cli_settle_is_wired(repo, cfg):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "approvals", "settle", agent="bot")
     assert code == 2, (out, err)
+
+
+def test_the_spend_window_follows_the_configured_ttl(repo, cfg, chat):
+    run_cli(repo, "init")
+    conf = repo / ".ddflow" / "config.toml"
+    conf.write_text(conf.read_text() + "\n[approvals]\nuse_ttl_s = 900\n")
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a", "zed")
+    chat[one] = "approved"
+    out = AS.approvals_settle(repo, agent="bot")
+    assert "usable for 15 min" in out.data["messages"][0], out.data
+
+
+def test_an_answer_another_settle_recorded_meanwhile_is_not_recorded_again(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    chat[one] = "approved"
+    log.append("session.prompt", "s1", {"text": f"[{one}] approved", "item": ""})
+    out = AS.approvals_settle(repo, [one], agent="bot")
+    assert out.exit == outcome.OK and out.data["recorded"] == []
+    assert len(_prompts(log)) == 1
