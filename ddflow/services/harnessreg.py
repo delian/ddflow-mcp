@@ -284,6 +284,13 @@ def _validate_tool_timeout(m: Mcp, where: str) -> None:
         )
 
 
+def _validate_tool_approval(m: Mcp, where: str) -> None:
+    if bool(m.tool_approval_key) != bool(m.tool_approval_value):
+        raise DescriptorError(
+            f"{where}: mcp.tool_approval_key and tool_approval_value go together (both or neither)"
+        )
+
+
 def _validate_home_vars(m: Mcp, where: str) -> None:
     if bad := [v for v in m.home_vars if not _HOME_ENV.fullmatch(v) or v in _NOT_A_HOME_ENV]:
         raise DescriptorError(
@@ -357,6 +364,7 @@ def _validate(h: Harness, where: str) -> None:
     _validate_home_config(h.mcp, where)
     _validate_home_vars(h.mcp, where)
     _validate_tool_timeout(h.mcp, where)
+    _validate_tool_approval(h.mcp, where)
     _validate_route_names(h, where)
     if h.mcp.shape not in SHAPES:
         raise DescriptorError(f"{where}: mcp.shape {h.mcp.shape!r} is not one of {sorted(SHAPES)}")
