@@ -189,3 +189,46 @@ def test_a_refused_attestation_keeps_the_relay_refused(repo, cfg, monkeypatch):
     out = AR.approvals_relay(repo, attest=True, agent="bot")
     assert out.exit == outcome.REFUSED and "Qb: no" in out.reason
     assert out.data["attested"] == ["Qa"] and out.data["ids"]  # the next batch is still returned
+
+
+def test_a_t3_request_without_the_opt_in_is_reported_not_hidden(repo, cfg, monkeypatch):
+    log = EventLog(repo, "bot")
+    t3 = _ask(log, cfg, "t", "t", command=E.Command("fixture.inspect", "prompt", 3))
+    monkeypatch.setattr(harness, "chat_t3", lambda _cfg: False)
+    out = AR.approvals_relay(repo, agent="bot")
+    assert out.exit == outcome.OK and out.data["ids"] == []
+    assert out.data["skipped"][0]["id"] == t3 and t3 in out.data["text"]
+
+
+def test_an_assurance_exception_counts_as_covering(repo, cfg, monkeypatch):
+    log = EventLog(repo, "bot")
+    strong = E.Command("fixture.inspect", "prompt", 2)
+    sibling = _ask(log, cfg, "a", "x", command=strong)
+    E.record_policy(
+        log, cfg, subject="fixture.inspect:a", digest=E.digest_of("x"), text="f",
+        command=strong, rule_id="fixture", agent="bot", consume=False,
+    )  # fmt: skip
+    monkeypatch.setitem(E.ASSURANCE_EXCEPTIONS, "policy", lambda *_a: True)
+    out = AR.approvals_relay(repo, agent="bot")
+    assert [w["id"] for w in out.data["withdrawn"]] == [sibling]
+
+
+def test_a_request_answered_meanwhile_is_not_withdrawn(repo, cfg, monkeypatch):
+    from ddflow.services.approvals import relay as RL
+
+    log = EventLog(repo, "bot")
+    _ask(log, cfg, "b", "y")
+    newer = _ask(log, cfg, "b", "y")
+    seen = {}
+    real = RL._reason
+
+    def racing(row, rows, c, now):  # a person closes the older request after the first check
+        got = real(row, rows, c, now)
+        if not seen:
+            seen["x"] = 1
+            log.append("ask.withdrawn", row["id"], {"id": row["id"], "by": "person"})
+        return got
+
+    monkeypatch.setattr(RL, "_reason", racing)
+    assert RL.tidy(log, cfg, by="bot") == []
+    assert _row(log, newer)["state"] == "pending"

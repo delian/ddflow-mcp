@@ -22,10 +22,21 @@ from ...core import clock
 from ...core.handlers.asks import APPROVAL, asks_of, same_command_request
 from ...core.model import fold
 from ..ask import engine as E
+from ..logview import transaction_state
 from . import harness as H
 
 #: The AskUserQuestion tool takes at most this many questions in one call.
 MAX_QUESTIONS = 4
+
+
+def _covers(winner: dict[str, Any], need: int, cfg: Config) -> bool:
+    """Whether ``winner``'s assurance meets ``need``, by the answer engine's own predicate: its
+    verified level, or a registered exception (the typed tier-3 answer)."""
+    if need <= 1:
+        return True
+    level = E.verified_level(winner, cfg)
+    exception = E.ASSURANCE_EXCEPTIONS.get(winner["via"])
+    return level >= need or (exception is not None and exception(winner, cfg, level))
 
 
 def _winner(
@@ -42,7 +53,7 @@ def _winner(
             w["use_ttl_s"] <= 0
             or now <= clock.epoch(w["answered_at"], default=0.0) + w["use_ttl_s"]
         )
-        strong = row["min_level"] <= 1 or E.verified_level(w, cfg) >= row["min_level"]
+        strong = _covers(w, row["min_level"], cfg)
         # a spent approval covers only what was already waiting when it was answered
         covers = not spent or w["answered_at"] >= row["requested_at"]
         if covers and window and strong:
@@ -75,20 +86,24 @@ def _reason(
 
 def tidy(log, cfg: Config, *, by: str, now: float | None = None) -> list[dict[str, str]]:
     """Withdraw or expire every pending request that is moot; returns ``[{id, kind, reason}]``.
-    Never answers one."""
+    Never answers one. Each close is decided again under the log's lock, so a request a person
+    answered (or another relay closed) in the meantime is left alone and not reported."""
     at = clock.now_utc().timestamp() if now is None else now
     rows = list(asks_of(fold(log.read_all(), strict=False)).values())
     done: list[dict[str, str]] = []
-    gone: set[str] = set()
     for row in sorted(rows, key=lambda r: r["requested_at"]):
-        if E.status(row, at) != E.PENDING:
+        if E.status(row, at) != E.PENDING or not _reason(row, rows, cfg, at)[0]:
             continue
-        kind, why = _reason(row, [r for r in rows if r["id"] not in gone], cfg, at)
-        if not kind:
-            continue
-        log.append(kind, row["id"], {"id": row["id"], "by": f"relay:{by}", "reason": why})
-        gone.add(row["id"])
-        done.append({"id": row["id"], "kind": kind.split(".")[1], "reason": why})
+        with transaction_state(log) as state:
+            fresh = list(asks_of(state).values())
+            current = asks_of(state).get(row["id"])
+            if current is None or E.status(current, at) != E.PENDING:
+                continue
+            kind, why = _reason(current, fresh, cfg, at)
+            if not kind:
+                continue
+            log.append(kind, row["id"], {"id": row["id"], "by": f"relay:{by}", "reason": why})
+            done.append({"id": row["id"], "kind": kind.split(".")[1], "reason": why})
     return done
 
 
@@ -100,7 +115,9 @@ def batch(
     ``skip`` maps an ask id to why this reader does not relay it."""
     skip = skip or {}
     rows = [r for r in E.pending(state, now) if r["id"] not in skip]
-    typed = [r for r in rows if r.get("min_level", 0) > H.LEVEL and H.chat_t3(cfg)]
+    above = [r for r in rows if r.get("min_level", 0) > H.LEVEL]
+    typed = above if above and H.chat_t3(cfg) else []
+    refused = [] if typed else above
     rows = [r for r in rows if r.get("min_level", 0) <= H.LEVEL]
     rows.sort(key=lambda r: (r["requested_by"], r["verb"], r["requested_at"]))
     chosen, rest = (
@@ -116,6 +133,7 @@ def batch(
             for r in chosen
         ],
         "more": len(rest),
+        "unsupported": [{"id": r["id"], "why": H.t3_refusal(r)} for r in refused],
         "typed": [
             {
                 "id": r["id"],

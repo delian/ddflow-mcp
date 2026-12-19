@@ -38,8 +38,9 @@ def _result(data: dict, lines: list[str]) -> O.Outcome:
             **data,
             text=text,
         )
-    if not out["ids"] and data["typed"]:
+    if not out["ids"] and (data["typed"] or out["unsupported"]):
         lines.extend(f"{t['id']}: {t['say']}" for t in data["typed"])
+        lines.extend(f"{u['id']}: {u['why']}" for u in out["unsupported"])
         return O.ok("approvals.relay", **data, text="\n".join(lines))
     if not out["ids"]:
         text = "\n".join([*lines, "nothing is waiting for a person"])
@@ -77,13 +78,15 @@ def approvals_relay(
     waiting = V.waiting_for_a_person(state)
     theirs = CA.users_own(cfg, log, {r["requested_by"] for r in waiting})
     skip = {r["id"]: theirs[r["requested_by"]] for r in waiting if r["requested_by"] in theirs}
+    out = RL.batch(state, cfg, limit=limit, skip=skip)
     data = {
-        **RL.batch(state, cfg, limit=limit, skip=skip),
+        **out,
         "attested": attested,
         "refused": refused,
         "withdrawn": withdrawn,
         "skipped": [
             {"id": i, "why": f"a user-run session ({c}) answers it"} for i, c in skip.items()
-        ],
+        ]
+        + out["unsupported"],
     }
     return _result(data, [*notes, *[f"{w['id']} {w['kind']}: {w['reason']}" for w in withdrawn]])
