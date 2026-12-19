@@ -232,3 +232,13 @@ def test_a_request_answered_meanwhile_is_not_withdrawn(repo, cfg, monkeypatch):
     monkeypatch.setattr(RL, "_reason", racing)
     assert RL.tidy(log, cfg, by="bot") == []
     assert _row(log, newer)["state"] == "pending"
+
+
+def test_a_mixed_batch_still_names_the_t3_request_in_the_text(repo, cfg, monkeypatch):
+    log = EventLog(repo, "bot")
+    plain = _ask(log, cfg, "a", "a")
+    t3 = _ask(log, cfg, "t", "t", command=E.Command("fixture.inspect", "prompt", 3))
+    monkeypatch.setattr(harness, "chat_t3", lambda _cfg: False)
+    out = AR.approvals_relay(repo, agent="bot")
+    assert out.data["ids"] == [plain]
+    assert t3 in out.data["text"] and "AskUserQuestion" in out.data["text"]

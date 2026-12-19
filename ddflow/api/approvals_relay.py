@@ -53,6 +53,7 @@ def _result(data: dict, lines: list[str]) -> O.Outcome:
         "request id and digest), then run `ddflow approvals relay --attest` (it attests each "
         f"answered one, tidies, and prints the next batch).{more}"
         + "".join(f"\n{t['id']}: {t['say']}" for t in data["typed"])
+        + "".join(f"\n{u['id']}: {u['why']}" for u in out["unsupported"])
         + "\n"
         + json.dumps(out["input"], indent=2, ensure_ascii=False)
     )
