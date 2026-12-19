@@ -25,14 +25,28 @@ from . import spawn_settle as SS
 from ._base import _load
 
 
+def _entries(repo: Path) -> tuple[list[REG.Entry], list[str]]:
+    """Every registry entry, and the names of the ones present but unreadable (never dropped
+    silently: a lane whose state cannot be read is not "no lane")."""
+    got, bad = [], []
+    for name in REG._lane_names(repo):  # noqa: SLF001 -- the registry's own listing
+        e, present = REG.read_checked(repo, name)
+        if e is not None:
+            got.append(e)
+        elif present:
+            bad.append(name)
+    return got, sorted(bad)
+
+
 def _facts(
     repo: Path, agent: str, master: str
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], Any]:
-    log, cfg, st = _load(repo, agent)
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    log, _cfg, st = _load(repo, agent)
     ends = EN.ended_by_lane(log.read_all())
     now = CLOCK.wall()
     rows = []
-    for e in REG.all_entries(repo):
+    entries, unreadable = _entries(repo)
+    for e in entries:
         if master and e.master != master:
             continue
         state = SR._shown(e, REG.supervisor_alive(e), now)
@@ -46,7 +60,7 @@ def _facts(
         {"id": r["id"], "requested_by": r["requested_by"], "type": r["type"], "verb": r["verb"]}
         for r in AV.waiting_for_a_person(st)
     ]
-    return rows, asks, cfg
+    return rows, asks, unreadable
 
 
 def _text(events: list[dict[str, Any]], running: list[str], more: int, tail: str) -> str:
@@ -68,19 +82,19 @@ def wait_any(
 ) -> O.Outcome:
     """The blocking call over all of ``master``'s lanes (default: the caller's own)."""
     repo = Path(repo)
-    _log, cfg, _st = _load(repo, agent)
+    log, cfg, _st = _load(repo, agent)
     limit = SRES.wait_limit(timeout_s, cfg.spawn.wait_timeout_s)
     if limit is None:
         why = f"--timeout must be a finite number of seconds, not {timeout_s!r}"
         return O.refused("spawn.wait", why, lane={}, text=f"{why}; next: ddflow spawn wait")
-    who = master if master not in ("", "auto") else agent
+    who = master if master not in ("", "auto") else log.agent_id  # the resolved identity
     seen = AT.parse_cursor(cursor)
     poll = max(1, cfg.spawn.wait_poll_s)
     cap = max(1, cfg.spawn.list_rows)
     deadline = CLOCK.monotonic() + limit
     try:
         while True:
-            rows, asks, _c = _facts(repo, agent, who)
+            rows, asks, bad = _facts(repo, agent, who)
             res = AT.scan(rows, asks, seen, cap=cap)
             left = deadline - CLOCK.monotonic()
             if res.events or left <= 0 or not rows:
@@ -88,12 +102,16 @@ def wait_any(
             CLOCK.sleep(min(poll, left))
     except OSError as exc:
         return O.failed("spawn.wait", f"the lane directory cannot be read: {exc}")
+    if bad and not rows:
+        return O.failed(
+            "spawn.wait", f"lane entries present but unreadable: {', '.join(bad)}", unreadable=bad
+        )
     flag = f" --seen {res.cursor}" if res.cursor else ""
     nxt = "ddflow spawn wait" + flag
     data = {
         "attention": res.events, "running": res.running, "more": res.more,
         "seen": res.cursor, "poll": nxt, "timed_out": not res.events, "timeout_s": limit,
-        "lanes": len(rows),
+        "lanes": len(rows), "unreadable": bad,
     }  # fmt: skip
     if not rows:
         text = "no lanes: nothing to wait for; start one with `ddflow spawn --run --template T --item I`"
@@ -101,6 +119,8 @@ def wait_any(
     tail = "" if res.events else f"nothing needs attention after {limit:g}s; wait again: {nxt}"
     if res.events and (res.more or res.running):
         tail = f"wait again: {nxt}"
+    if bad:
+        tail += f"\nunreadable lane entries (not waited on): {', '.join(bad)}"
     text = _text(res.events, res.running, res.more, tail)
     if not res.events:
         return O.nothing("spawn.wait", "no lane needs attention yet", text=text, lane=data)

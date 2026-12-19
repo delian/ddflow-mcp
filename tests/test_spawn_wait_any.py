@@ -204,3 +204,24 @@ def test_the_cli_reaches_it(repo):
     _register(repo, "done1", state="ended", alive=False, klass="ok")
     rc, out, _e = run_cli(repo, "spawn", "wait", "--timeout", "0", agent="boss")
     assert rc == 0 and "done1" in out
+
+
+def test_the_caller_is_the_resolved_identity_not_the_raw_argument(repo, monkeypatch):
+    run_cli(repo, "init")
+    _register(repo, "mine", state="ended", alive=False, master="boss", klass="ok")
+    _register(repo, "theirs", state="ended", alive=False, master="other", klass="ok")
+    monkeypatch.setenv("DDFLOW_AGENT", "boss")
+    out = _wait(repo, agent="")
+    assert [e["lane"] for e in out.data["lane"]["attention"]] == ["mine"]
+
+
+def test_an_unreadable_entry_is_never_read_as_no_lanes(repo):
+    run_cli(repo, "init")
+    REG.directory(repo).mkdir(parents=True, exist_ok=True)
+    (REG.directory(repo) / "broken.json").write_text("{not json")
+    out = _wait(repo)
+    assert out.exit == 1 and "broken" in out.reason
+    _register(repo, "done1", state="ended", alive=False, klass="ok")
+    out = _wait(repo)
+    assert out.exit == 0 and out.data["lane"]["unreadable"] == ["broken"]
+    assert "broken" in out.data["text"]
