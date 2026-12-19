@@ -54,7 +54,11 @@ def _lane_event(row: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
     lane = str(row["lane"])
     reason = _reason(row)
     if row.get("state") == "gone":
-        key, nxt = f"gone:{lane}:{row.get('supervisor_pid', '')}", f"ddflow spawn stop {lane}"
+        # `spawn stop` is refused while the lane's own agent still runs: report the loss with a
+        # call that works, and again (a new key) once settling is legal
+        busy = bool(row.get("agent_alive"))
+        key = f"gone:{lane}:{row.get('supervisor_pid', '')}:{'busy' if busy else 'settle'}"
+        nxt = f"ddflow spawn status {lane}" if busy else f"ddflow spawn stop {lane}"
     else:
         key, nxt = f"end:{lane}:{row.get('ended_at', 0)}", f"ddflow spawn status {lane} --result"
     return key, {

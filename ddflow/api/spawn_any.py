@@ -21,6 +21,7 @@ from ..services.lanes import registry as REG
 from ..services.spawn import attention as AT
 from . import spawn_result as SRES
 from . import spawn_run as SR
+from . import spawn_settle as SS
 from ._base import _load
 
 
@@ -39,6 +40,7 @@ def _facts(
         rows.append({
             "lane": e.lane, "item": e.item, "state": state, "class": klass,
             "holder": e.holder, "ended_at": e.ended_at, "supervisor_pid": e.supervisor_pid,
+            "agent_alive": SS.agent_alive(e),
         })  # fmt: skip
     asks = [
         {"id": r["id"], "requested_by": r["requested_by"], "type": r["type"], "verb": r["verb"]}

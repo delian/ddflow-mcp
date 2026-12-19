@@ -48,6 +48,17 @@ def test_reasons_follow_the_end_class():
     assert nxt["go"] == "ddflow spawn stop go"
 
 
+def test_a_gone_supervisor_with_a_live_agent_is_reported_again_once_it_can_be_settled():
+    busy = _lane("g", state="gone", klass=None, supervisor_pid=7, agent_alive=True)
+    first = AT.scan([busy], [], set(), cap=5)
+    assert first.events[0]["next"] == "ddflow spawn status g"
+    same = AT.scan([busy], [], AT.parse_cursor(first.cursor), cap=5)
+    assert same.events == []  # unchanged state: not repeated
+    dead = dict(busy, agent_alive=False)
+    later = AT.scan([dead], [], AT.parse_cursor(first.cursor), cap=5)
+    assert [e["next"] for e in later.events] == ["ddflow spawn stop g"]
+
+
 def test_a_question_or_approval_of_a_lane_is_attention_for_it():
     asks = [
         {"id": "Q1", "requested_by": "h-a", "type": "question", "verb": ""},
