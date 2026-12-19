@@ -280,10 +280,10 @@ def test_monitor_resume_auto_off_stays_operator_visible(repo):
     assert action["state"] == "waiting_operator"
     assert action["blocker"]["kind"] == "auto_resume_off"
     assert action["next_call"] == {
-        "cli": f"ddflow dispatch --item WORK --agent controller --repo {repo}",
+        "cli": f"ddflow claim WORK --agent controller --repo {repo}",
         "mcp": {
-            "tool": "ddflow_dispatch",
-            "arguments": {"item": "WORK", "as_agent": "controller"},
+            "tool": "ddflow_claim",
+            "arguments": {"id": "WORK", "as_agent": "controller"},
         },
     }
 
