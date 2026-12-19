@@ -254,7 +254,12 @@ from .skip_followup import (  # noqa: F401
     settle,
     settle_completed,
 )
-from .stale_head import moved_since, stale_gate_blockers, tested_head  # noqa: F401
+from .stale_head import (  # noqa: F401
+    fresh_gates,
+    moved_since,
+    stale_gate_blockers,
+    tested_head,
+)
 from .testcmd import (  # noqa: F401
     MAX_SUMMARY_LINES,
     Runner,

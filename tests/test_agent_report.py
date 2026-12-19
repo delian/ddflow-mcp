@@ -43,7 +43,9 @@ def _land(repo, late: bool = False, main_moves: bool = False):
         _git(tree, "add", "b.py")
         _git(tree, "commit", "-qm", "late")
         # merge refuses a stale ci/unit_tests outcome (Bd6e420f545), so those two run again on
-        # the late head; the review gates keep describing the earlier tree
+        # the late head; the review gates keep describing the earlier tree, which merge
+        # refuses too by default (B978b46ac45): this project checks the command gates only
+        assert run_cli(repo, "config", "merge.fresh_gates", '["ci", "unit_tests"]')[0] == 0
         for gate in ("ci", "unit_tests"):
             run_cli(repo, "gate", "record", "T1", gate, "--outcome", "passed", "--evidence", gate)
     if main_moves:  # the base gains a file the item never touched, after the gates passed
