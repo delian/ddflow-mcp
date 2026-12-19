@@ -42,7 +42,7 @@ def _batch_text(data: dict, lines: list[str]) -> str:
             + json.dumps(data["input"], indent=2, ensure_ascii=False)
         )
     out += [f"{t['id']}: {t['say']}" for t in data["typed"]]
-    out += [f"{u['id']}: {u['why']}" for u in data["unsupported"]]
+    out += [f"{u['id']}: {u['why']}" for u in data["skipped"]]
     return "\n".join(out)
 
 
@@ -52,7 +52,7 @@ def _result(data: dict, lines: list[str]) -> O.Outcome:
         why = "; ".join(f"{r['id']}: {r['reason']}" for r in data["refused"])
         reason = f"{len(data['attested'])} attested; {len(data['refused'])} refused -- {why}"
         return O.refused("approvals.relay", f"{reason}\n{shown}", **data, text=shown)
-    waits = data["ids"] or data["typed"] or data["unsupported"]
+    waits = data["ids"] or data["typed"] or data["skipped"]
     if waits or data["attested"] or data["withdrawn"]:
         return O.ok("approvals.relay", **data, text=shown or "nothing is waiting for a person")
     return O.nothing("approvals.relay", "nothing is waiting for a person", **data)

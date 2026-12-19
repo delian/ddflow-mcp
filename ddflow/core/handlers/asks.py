@@ -202,6 +202,17 @@ def h_withdrawn(st: State, ev: Event) -> None:
     if row is not None and row["state"] == ANSWERED and ev.data.get("revoked") is True:
         row.update(state=WITHDRAWN, revoked_by=str(ev.data.get("by", "")), revoked_at=ev.ts)
         return
+    winner = ev.data.get("superseded_by")
+    if row is not None and row["state"] == PENDING and isinstance(winner, str) and winner:
+        # a tidy found an identical approved command: the asker is pointed at it, as an answer's
+        # own sibling close would (state `superseded`, `superseded_by` the winner)
+        row.update(
+            state=SUPERSEDED,
+            superseded_by=winner,
+            answered_at=ev.ts,
+            answered_by=str(ev.data.get("by", "")),
+        )
+        return
     _closer(WITHDRAWN)(st, ev)
 
 

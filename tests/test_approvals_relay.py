@@ -55,7 +55,8 @@ def test_three_pending_one_superseded_one_duplicate_yield_one_question(repo, cfg
     by = {w["id"]: w for w in out.data["withdrawn"]}
     assert set(by) == {superseded, older}
     assert policy in by[superseded]["reason"] and newer in by[older]["reason"]
-    assert _row(log, superseded)["state"] == "withdrawn"
+    assert _row(log, superseded)["state"] == "superseded"
+    assert _row(log, superseded)["superseded_by"] == policy
     assert _row(log, older)["state"] == "withdrawn"
     assert _row(log, newer)["state"] == "pending"  # relayed, never answered
     assert _row(log, policy)["outcome"] == "approved"
@@ -265,3 +266,24 @@ def test_a_refusal_reason_carries_the_batch_for_the_plain_cli(repo, cfg, monkeyp
     monkeypatch.setattr(AR.AH, "approvals_attest_all", lambda *a, **k: refusal)
     out = AR.approvals_relay(repo, attest=True, agent="bot")
     assert out.exit == outcome.REFUSED and plain in out.reason
+
+
+def test_a_superseded_waiter_is_pointed_at_the_winner(repo, cfg):
+    from ddflow.api import lifecycle
+
+    log = EventLog(repo, "bot")
+    policy = _policy(log, cfg, "a", "x")
+    sibling = _ask(log, cfg, "a", "x")
+    AR.approvals_relay(repo, agent="bot")
+    got = lifecycle.wait(repo, approval=sibling, timeout_s=0)
+    text = str(got.data) + got.reason
+    assert policy in text and "withdrawn" not in text
+
+
+def test_a_user_run_sessions_request_is_named_not_hidden(repo, cfg, monkeypatch):
+    log = EventLog(repo, "bot")
+    mine = _ask(log, cfg, "a", "a")
+    monkeypatch.setattr(AR.CA, "users_own", lambda *_a, **_k: {"bot": "C-1"})
+    out = AR.approvals_relay(repo, agent="bot")
+    assert out.exit == outcome.OK and out.data["ids"] == []
+    assert mine in out.data["text"] and "C-1" in out.data["text"]

@@ -63,11 +63,12 @@ def _winner(
 
 def _reason(
     row: dict[str, Any], rows: list[dict[str, Any]], cfg: Config, now: float
-) -> tuple[str, str]:
-    """(event kind, why) when ``row`` is moot, else ("", "")."""
+) -> tuple[str, str, str]:
+    """(event kind, why, winner id) when ``row`` is moot, else ("", "", "")."""
     if row["type"] == APPROVAL and (w := _winner(row, rows, cfg, now)):
         by = "a standing policy" if w["policy"] else f"{w['answered_by']}"
-        return "ask.withdrawn", f"superseded: {w['id']} approved the identical command ({by})"
+        why = f"superseded: {w['id']} approved the identical command ({by})"
+        return "ask.withdrawn", why, w["id"]
     if row["type"] == APPROVAL:
         for newer in rows:
             if (
@@ -77,11 +78,15 @@ def _reason(
                 and same_command_request(row, newer)
                 and same_command_request(newer, row)
             ):
-                return "ask.withdrawn", f"duplicate: {newer['id']} is an identical newer request"
+                return (
+                    "ask.withdrawn",
+                    f"duplicate: {newer['id']} is an identical newer request",
+                    "",
+                )
     limit = cfg.approvals.stale_after_s
     if limit > 0 and now - clock.epoch(row["requested_at"], default=0.0) > limit:
-        return "ask.expired", f"stale: waiting longer than [approvals].stale_after_s ({limit}s)"
-    return "", ""
+        return "ask.expired", f"stale: waiting longer than [approvals].stale_after_s ({limit}s)", ""
+    return "", "", ""
 
 
 def tidy(log, cfg: Config, *, by: str, now: float | None = None) -> list[dict[str, str]]:
@@ -99,10 +104,13 @@ def tidy(log, cfg: Config, *, by: str, now: float | None = None) -> list[dict[st
             current = asks_of(state).get(row["id"])
             if current is None or E.status(current, at) != E.PENDING:
                 continue
-            kind, why = _reason(current, fresh, cfg, at)
+            kind, why, winner = _reason(current, fresh, cfg, at)
             if not kind:
                 continue
-            log.append(kind, row["id"], {"id": row["id"], "by": f"relay:{by}", "reason": why})
+            data = {"id": row["id"], "by": f"relay:{by}", "reason": why}
+            if winner:
+                data["superseded_by"] = winner
+            log.append(kind, row["id"], data)
             done.append({"id": row["id"], "kind": kind.split(".")[1], "reason": why})
     return done
 
