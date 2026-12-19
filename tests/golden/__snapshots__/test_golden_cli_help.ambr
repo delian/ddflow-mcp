@@ -168,6 +168,18 @@
   
   '''
 # ---
+# name: test_help[ddflow approvals relay]
+  '''
+  usage: ddflow approvals relay [-h] [--attest] [--limit LIMIT]
+  
+  options:
+    -h, --help     show this help message and exit
+    --attest       first attest every pending request the person answered in chat, then withdraw the
+                   moot ones and print the next batch
+    --limit LIMIT  questions in the batch, 1 to 4 (default 4: the question tool's cap)
+  
+  '''
+# ---
 # name: test_help[ddflow approvals request]
   '''
   usage: ddflow approvals request [-h] [--item ITEM] [--target TARGET] [--reason REASON] verb
@@ -233,10 +245,10 @@
 # ---
 # name: test_help[ddflow approvals]
   '''
-  usage: ddflow approvals [-h] {question,list,pending,log,show,why,request,ask,attest,approve,deny,answer,revoke,withdraw} ...
+  usage: ddflow approvals [-h] {question,list,pending,log,show,why,request,ask,attest,relay,approve,deny,answer,revoke,withdraw} ...
   
   positional arguments:
-    {question,list,pending,log,show,why,request,ask,attest,approve,deny,answer,revoke,withdraw}
+    {question,list,pending,log,show,why,request,ask,attest,relay,approve,deny,answer,revoke,withdraw}
       question            an agent asks the operator an open question; prints its id at once, and
                           `wait --approval ID` returns the answer
       list                the approval requests waiting for a person, and the approved ones not yet
@@ -255,6 +267,8 @@
                           channel)
       attest              record the person's answer from the harness transcript (never from your
                           word)
+      relay               one AskUserQuestion batch (at most 4) for every waiting request; --attest
+                          records the answered and tidies moot ones
       approve             a PERSON approves one request or every pending one, once (refused under an
                           agent identity)
       deny                a PERSON denies one request (refused under an agent identity)
@@ -5223,6 +5237,7 @@
     'ddflow approvals log',
     'ddflow approvals pending',
     'ddflow approvals question',
+    'ddflow approvals relay',
     'ddflow approvals request',
     'ddflow approvals revoke',
     'ddflow approvals show',
