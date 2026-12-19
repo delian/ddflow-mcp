@@ -179,7 +179,7 @@ def _complete_marker_locked(log, stream, done, pending, checkpoint, tools) -> bo
         paused = _pause_with_transition(log, checkpoint, tools["newer_pause"])
     if paused is None:
         return False
-    checkpoint = {**checkpoint, "current_mark": mark}
+    checkpoint = {**checkpoint, "paused": paused, "current_mark": mark}
     written = tools["write_pause"](log.root, log, paused, log.agent_id, checkpoint=checkpoint)
     if written is False:
         return False
