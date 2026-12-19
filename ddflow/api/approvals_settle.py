@@ -72,20 +72,24 @@ def _classify(
 
 
 def _record(log, cfg, settled: list[dict[str, Any]], fresh: set[str], agent: str) -> list[str]:
-    """Record each newly attested answer as the person's prompt; one already in the log (answered
-    earlier, or recorded by a settle that ran meanwhile) is not recorded twice."""
-    said = {str(e.data.get("text", "")) for e in log.read_all() if e.kind == "session.prompt"}
-    new = [
-        r
-        for r in settled
-        if r["id"] in fresh and not any(t.startswith(f"[{r['id']}] ") for t in said)
-    ]
-    if not new:
+    """Record each newly attested answer as the person's prompt, once. The check and the append
+    run under the log's append lock, so two settles racing on one request record it once: the
+    second sees the first's prompt. Returns the ids this call recorded."""
+    mine = [r for r in settled if r["id"] in fresh]
+    if not mine:
         return []
-    sid, _how = S.resolve(log, "")
-    for row in new:
-        S.prompt(log, cfg, sid, f"[{row['id']}] {_answer(row)}", relayed_by=agent or log.agent_id)
-    return [r["id"] for r in new]
+    done: list[str] = []
+    with log.transaction():
+        said = [str(e.data.get("text", "")) for e in log.read_all() if e.kind == "session.prompt"]
+        sid, _how = S.resolve(log, "")
+        for row in mine:
+            if any(t.startswith(f"[{row['id']}] ") for t in said):
+                continue
+            S.prompt(
+                log, cfg, sid, f"[{row['id']}] {_answer(row)}", relayed_by=agent or log.agent_id
+            )
+            done.append(row["id"])
+    return done
 
 
 def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "") -> O.Outcome:

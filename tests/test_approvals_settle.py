@@ -135,3 +135,24 @@ def test_an_answer_another_settle_recorded_meanwhile_is_not_recorded_again(repo,
     out = AS.approvals_settle(repo, [one], agent="bot")
     assert out.exit == outcome.OK and out.data["recorded"] == []
     assert len(_prompts(log)) == 1
+
+
+def test_racing_first_records_exactly_one(repo, cfg, chat):
+    import threading
+
+    one = _ask(EventLog(repo, "bot"), cfg, "a")
+    chat[one] = "approved"
+    E.answer(EventLog(repo, "bot"), cfg, one, "approved", actor=PERSON, digest=E.digest_of("a"))
+    row = _row(EventLog(repo, "bot"), one)
+    barrier, got = threading.Barrier(4), []
+
+    def settle(i):
+        lg = EventLog(repo, f"racer{i}")
+        barrier.wait()
+        got.append(AS._record(lg, cfg, [row], {one}, f"racer{i}"))
+
+    threads = [threading.Thread(target=settle, args=(i,)) for i in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sum(len(g) for g in got) == 1
+    assert len([p for p in _prompts(EventLog(repo, "bot")) if f"[{one}]" in str(p.data)]) == 1
