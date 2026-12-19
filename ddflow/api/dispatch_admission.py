@@ -94,13 +94,13 @@ def _consume_capacity(capacity, row: dict, item, reserved: frozenset[str]):
     )
 
 
-def _admission_enabled(cfg: Config, verb: str) -> bool:
+def _admission_enabled(cfg: Config, verb: str, *, ignore_auto_resume: bool = False) -> bool:
     """Apply the global switch to new work, keeping completion's own configured mode."""
     new_work = verb in {"recover", "resume", "fill"}
     return (
         (not new_work or bool(getattr(cfg.dispatch, "enabled", True)))
         and not ACT._disabled(cfg, verb)
-        and not (verb == "resume" and cfg.lanes.auto_resume == "off")
+        and not (verb == "resume" and cfg.lanes.auto_resume == "off" and not ignore_auto_resume)
     )
 
 
@@ -130,7 +130,9 @@ def _admit_rows(
             remaining=(remaining or {}).get(a.item),
             repo=str(repo) if repo is not None else None,
             recovery_block=(recovery_blocks or {}).get(a.item, ""),
-            capacity_blocked=not enabled
+            # lanes.auto_resume=off only makes the resume a question: its own claim
+            # route stays the operator's explicit call, not a dispatch re-derivation.
+            capacity_blocked=not _admission_enabled(cfg, a.verb, ignore_auto_resume=True)
             or _at_capacity(slots, item, a.verb, reserved)
             or _at_conflict(state, cfg, item, owner, live, offered, a.verb),
         )

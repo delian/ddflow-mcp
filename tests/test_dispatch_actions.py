@@ -378,6 +378,9 @@ def test_auto_resume_off_preserves_smaller_independent_refill_slot(cfg):
     assert manual_resume["owner"] == "operator"
     assert manual_resume["blocker"]["kind"] == "auto_resume_off"
     assert result["actions_omitted"] == 0
+    # Roborev 7717: the operator's call is the real claim, not another dispatch plan.
+    assert manual_resume["next_call"]["cli"].startswith("ddflow claim PAUSED")
+    assert manual_resume["next_call"]["mcp"]["tool"] == "ddflow_claim"
 
 
 def test_starts_follow_final_refill_cap_and_off_mode(repo, monkeypatch):
