@@ -40,3 +40,9 @@ fields = { name = "item.type", id = "item.id" }
 emit = "progress"
 when = { path = "item.type", equals = "agent_message" }
 fields = { text = "item.text" }
+
+# KNOWN LIMITS (roborev job 7740; the direct parser in services/lanes/codex_exec.py keeps both):
+#  - the final answer arrives on item.completed (progress) and turn.completed carries no text, and a
+#    rule sees one line, so `settled` has no text: bug B87e0cab8a5.
+#  - turn.failed reads error.message and error reads message only; other spellings of a failure
+#    reason are lost to the generic lane (the direct parser accepts message, error.message, error).

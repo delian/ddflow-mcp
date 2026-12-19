@@ -116,6 +116,9 @@ def from_mapping(raw: Mapping[str, Any] | None) -> ExecSettings:
         want = kinds.get(name, bool)  # every other knob is a flag
         if not isinstance(val, want) or (want is not bool and isinstance(val, bool)):
             raise ExecRefused(f"exec setting {name!r} has the wrong type: {type(val).__name__}")
+    for k, v in (raw.get("config") or {}).items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            raise ExecRefused("exec setting 'config' maps text keys to text values (TOML spelling)")
     return ExecSettings(**raw)
 
 
@@ -160,8 +163,9 @@ def argv(
     bad = s.problems()
     if bad:
         raise ExecRefused("; ".join(bad))
-    if s.sandbox == FULL_ACCESS and not is_linked_worktree(Path(cwd)):
+    if s.sandbox == FULL_ACCESS and not is_linked_worktree(Path(cwd).resolve()):
         raise ExecRefused(f"danger-full-access is only allowed inside a git worktree, not {cwd}")
+    cwd = Path(cwd).resolve()  # one absolute path for the check, -C and the child's cwd
     out = [binary or binary_of(s) or HARNESS, "exec", "--json", "-C", str(cwd), "-s", s.sandbox]
     out += ["-c", f"approval_policy={json.dumps(s.approval_policy)}"]
     if s.model:
@@ -293,7 +297,7 @@ def run(
     except ExecRefused as exc:
         return ExecResult(state=FAILED, error=f"refused: {exc}")
     cmd += ["--", prompt]  # the prompt is never read as an option, and is sent unchanged
-    got = capture(cmd, timeout=s.timeout_s, cwd=str(cwd), env=env)
+    got = capture(cmd, timeout=s.timeout_s, cwd=str(Path(cwd).resolve()), env=env)
     if not got.ran:
         what = "timed out" if got.timed_out else f"did not start: {got.error}"
         return ExecResult(state=FAILED, error=f"{HARNESS} exec {what}")

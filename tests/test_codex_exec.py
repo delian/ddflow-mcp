@@ -241,3 +241,16 @@ def test_wrong_typed_settings_are_refused(raw):
     with pytest.raises(CE.ExecRefused, match="wrong type"):
         CE.from_mapping(raw)
     assert CE.from_mapping({"allow_full_access": True, "timeout_s": 5}).allow_full_access is True
+
+
+def test_config_members_must_be_text():
+    for bad in ({1: "x"}, {"a.b": True}):
+        with pytest.raises(CE.ExecRefused, match="text"):
+            CE.from_mapping({"config": bad})
+
+
+def test_a_relative_cwd_is_one_path_for_check_and_child(tmp_path, monkeypatch):
+    (tmp_path / "wt").mkdir()
+    monkeypatch.chdir(tmp_path)
+    a = CE.argv(CE.ExecSettings(binary="/x/codex"), cwd=Path("wt"))
+    assert a[a.index("-C") + 1] == str((tmp_path / "wt").resolve())
