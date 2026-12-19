@@ -12,7 +12,7 @@ from pathlib import Path
 from ..core import outcome as O
 from ..core.model import fold
 from ..services.approvals import relay as RL
-from ..services.ask import engine as E
+from ..services.approvals import view as V
 from . import approvals_harness as AH
 from . import controllers as CA
 from ._base import _load
@@ -60,7 +60,7 @@ def approvals_relay(
     attested, refused, notes = _attest_step(repo, agent) if attest else ([], [], [])
     withdrawn = RL.tidy(log, cfg, by=agent or log.agent_id or "relay")
     state = fold(log.read_all(), strict=False)
-    waiting = E.pending(state)
+    waiting = V.waiting_for_a_person(state)
     theirs = CA.users_own(cfg, log, {r["requested_by"] for r in waiting})
     skip = {r["id"]: theirs[r["requested_by"]] for r in waiting if r["requested_by"] in theirs}
     data = {
