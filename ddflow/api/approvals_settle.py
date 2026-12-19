@@ -72,10 +72,21 @@ def _line(row: Row) -> str:
     )
 
 
-def _closed_line(row: Row, winner: str) -> str:
+def _spendable(row: Row) -> bool:
+    """Whether an answered approval can still be spent: approved, uses left, window open."""
+    spent = row["uses"] > 0 and row["used"] >= row["uses"]
+    return row["outcome"] == "approved" and not spent and not _stale(row)
+
+
+def _closed_line(row: Row, winner: Row) -> str:
+    if _spendable(winner):
+        return (
+            f"to {row['requested_by']}: request {row['id']} is closed: the equivalent request "
+            f"{winner['id']} was approved by the operator; use that one."
+        )
     return (
-        f"to {row['requested_by']}: request {row['id']} is closed: the equivalent request "
-        f"{winner} was approved by the operator; use that one."
+        f"to {row['requested_by']}: request {row['id']} is closed by the equivalent request "
+        f"{winner['id']}, which can no longer be spent; file a new request."
     )
 
 
@@ -167,7 +178,7 @@ def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "
     settled, closed, waiting, refused = _classify(rows, wanted, verdicts)
     recorded = _record(log, cfg, settled, agent)
     lines = [_line(r) for r in sorted(settled, key=lambda r: (r["requested_by"], r["id"]))]
-    lines += [_closed_line(r, str(r["superseded_by"])) for r in closed]
+    lines += [_closed_line(r, rows[str(r["superseded_by"])]) for r in closed]
     data = {
         "id": [r["id"] for r in settled],
         "recorded": recorded,

@@ -247,3 +247,14 @@ def test_prompt_logging_off_records_nothing_and_says_so(repo, cfg, chat):
     assert out.exit == outcome.OK and out.data["recorded"] == []
     assert out.data["recording"].startswith("off")
     assert not _prompts(log) and not [e for e in log.read_all() if e.kind == "session.started"]
+
+
+def test_a_closure_by_a_spent_winner_says_to_file_a_new_request(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    first, twin = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "a", "ann")
+    chat[first] = "approved"
+    AS.approvals_settle(repo, [first], agent="bot")
+    log.append("ask.consumed", first, {"id": first, "by": "zed"})  # the winner is spent
+    out = AS.approvals_settle(repo, [first, twin], agent="bot")
+    closure = next(m for m in out.data["messages"] if m.startswith("to ann:"))
+    assert "file a new request" in closure and "use that one" not in closure
