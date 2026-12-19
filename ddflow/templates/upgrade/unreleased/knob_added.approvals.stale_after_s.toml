@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "approvals.stale_after_s"
+new = '21600'
+why = "`ddflow approvals relay` expires a request that waited this long for a person, with the reason recorded. Default six hours; 0 turns it off."
+impact = "additive"
