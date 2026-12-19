@@ -242,3 +242,26 @@ def test_a_mixed_batch_still_names_the_t3_request_in_the_text(repo, cfg, monkeyp
     out = AR.approvals_relay(repo, agent="bot")
     assert out.data["ids"] == [plain]
     assert t3 in out.data["text"] and "AskUserQuestion" in out.data["text"]
+
+
+def test_an_unsupported_t3_beside_an_l2_request_does_not_hide_the_batch(repo, cfg, monkeypatch):
+    log = EventLog(repo, "bot")
+    plain = _ask(log, cfg, "a", "a")
+    t3 = _ask(log, cfg, "t", "t", command=E.Command("fixture.inspect", "prompt", 3))
+    monkeypatch.setattr(harness, "chat_t3", lambda _cfg: False)
+    out = AR.approvals_relay(repo, attest=True, agent="bot")
+    assert out.exit == outcome.OK and out.data["ids"] == [plain] and out.data["refused"] == []
+    assert t3 in out.data["text"] and plain in out.data["text"]
+    _code, so, se = run_cli(repo, "approvals", "relay", "--attest", agent="bot")
+    assert plain in so + se
+
+
+def test_a_refusal_reason_carries_the_batch_for_the_plain_cli(repo, cfg, monkeypatch):
+    log = EventLog(repo, "bot")
+    plain = _ask(log, cfg, "a", "a")
+    refusal = outcome.refused(
+        "approvals.attest", "x", id=[], refused=[{"id": "Qb", "reason": "no"}]
+    )
+    monkeypatch.setattr(AR.AH, "approvals_attest_all", lambda *a, **k: refusal)
+    out = AR.approvals_relay(repo, attest=True, agent="bot")
+    assert out.exit == outcome.REFUSED and plain in out.reason

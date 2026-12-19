@@ -27,37 +27,35 @@ def _attest_step(repo: Path, agent: str) -> tuple[list[str], list[dict[str, str]
     return attested, list(got.data.get("refused") or []), text
 
 
+def _batch_text(data: dict, lines: list[str]) -> str:
+    """What the control agent is told: the notes, the AskUserQuestion input when a batch is
+    ready, and every request that waits for another channel (typed T3, user-run session)."""
+    out = list(lines)
+    if data["ids"]:
+        more = (
+            f" {data['more']} more wait: run this again after the answers." if data["more"] else ""
+        )
+        out.append(
+            "Put `input` to the person with AskUserQuestion, unaltered (each question carries "
+            "its request id and digest), then run `ddflow approvals relay --attest` (it attests "
+            f"each answered one, tidies, and prints the next batch).{more}\n"
+            + json.dumps(data["input"], indent=2, ensure_ascii=False)
+        )
+    out += [f"{t['id']}: {t['say']}" for t in data["typed"]]
+    out += [f"{u['id']}: {u['why']}" for u in data["unsupported"]]
+    return "\n".join(out)
+
+
 def _result(data: dict, lines: list[str]) -> O.Outcome:
-    out = data
+    shown = _batch_text(data, lines)
     if data["refused"]:
         why = "; ".join(f"{r['id']}: {r['reason']}" for r in data["refused"])
-        text = "\n".join([*lines, *(t["say"] for t in data["typed"])])
-        return O.refused(
-            "approvals.relay",
-            f"{len(data['attested'])} attested; {len(data['refused'])} refused -- {why}",
-            **data,
-            text=text,
-        )
-    if not out["ids"] and (data["typed"] or out["unsupported"]):
-        lines.extend(f"{t['id']}: {t['say']}" for t in data["typed"])
-        lines.extend(f"{u['id']}: {u['why']}" for u in out["unsupported"])
-        return O.ok("approvals.relay", **data, text="\n".join(lines))
-    if not out["ids"]:
-        text = "\n".join([*lines, "nothing is waiting for a person"])
-        if data["attested"] or data["withdrawn"]:
-            return O.ok("approvals.relay", **data, text=text)
-        return O.nothing("approvals.relay", "nothing is waiting for a person", **data)
-    more = f" {out['more']} more wait: run this again after the answers." if out["more"] else ""
-    lines.append(
-        "Put `input` to the person with AskUserQuestion, unaltered (each question carries its "
-        "request id and digest), then run `ddflow approvals relay --attest` (it attests each "
-        f"answered one, tidies, and prints the next batch).{more}"
-        + "".join(f"\n{t['id']}: {t['say']}" for t in data["typed"])
-        + "".join(f"\n{u['id']}: {u['why']}" for u in out["unsupported"])
-        + "\n"
-        + json.dumps(out["input"], indent=2, ensure_ascii=False)
-    )
-    return O.ok("approvals.relay", **data, text="\n".join(lines))
+        reason = f"{len(data['attested'])} attested; {len(data['refused'])} refused -- {why}"
+        return O.refused("approvals.relay", f"{reason}\n{shown}", **data, text=shown)
+    waits = data["ids"] or data["typed"] or data["unsupported"]
+    if waits or data["attested"] or data["withdrawn"]:
+        return O.ok("approvals.relay", **data, text=shown or "nothing is waiting for a person")
+    return O.nothing("approvals.relay", "nothing is waiting for a person", **data)
 
 
 def approvals_relay(
@@ -80,6 +78,8 @@ def approvals_relay(
     theirs = CA.users_own(cfg, log, {r["requested_by"] for r in waiting})
     skip = {r["id"]: theirs[r["requested_by"]] for r in waiting if r["requested_by"] in theirs}
     out = RL.batch(state, cfg, limit=limit, skip=skip)
+    known = {u["id"] for u in out["unsupported"]}  # reported as skipped, not as a refusal
+    refused = [r for r in refused if r["id"] not in known]
     data = {
         **out,
         "attested": attested,
