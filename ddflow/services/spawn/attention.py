@@ -47,7 +47,8 @@ def _reason(row: Mapping[str, Any]) -> str:
         return "unfinished"
     if state == "failed" or klass not in (None, "ok"):
         return "failed"
-    return "ended"
+    # ok only when the end record says so: no record (lanes.end_record off) is not a success
+    return "ended" if klass == "ok" else "unchecked"
 
 
 def _lane_event(row: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -60,7 +61,10 @@ def _lane_event(row: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
         key = f"gone:{lane}:{row.get('supervisor_pid', '')}:{'busy' if busy else 'settle'}"
         nxt = f"ddflow spawn status {lane}" if busy else f"ddflow spawn stop {lane}"
     else:
-        key, nxt = f"end:{lane}:{row.get('ended_at', 0)}", f"ddflow spawn status {lane} --result"
+        key, nxt = (
+            f"end:{lane}:{row.get('started_at', 0)}:{row.get('ended_at', 0)}",
+            f"ddflow spawn status {lane} --result",
+        )
     return key, {
         "lane": lane, "item": row.get("item", ""), "reason": reason,
         "class": row.get("class"), "next": nxt,

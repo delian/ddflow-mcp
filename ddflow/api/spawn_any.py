@@ -53,7 +53,7 @@ def _facts(
         klass = (ends.get(e.lane, ("", {}))[1] or {}).get("class")
         rows.append({
             "lane": e.lane, "item": e.item, "state": state, "class": klass,
-            "holder": e.holder, "ended_at": e.ended_at, "supervisor_pid": e.supervisor_pid,
+            "holder": e.holder, "ended_at": e.ended_at, "started_at": e.started_at, "supervisor_pid": e.supervisor_pid,
             "agent_alive": SS.agent_alive(e),
         })  # fmt: skip
     asks = [
@@ -87,14 +87,14 @@ def _text(events: list[dict[str, Any]], running: list[str], more: int, tail: str
 def wait_any(
     repo: Path, timeout_s: Any = None, cursor: str = "", agent: str = "", master: str = ""
 ) -> O.Outcome:
-    """The blocking call over all of ``master``'s lanes (default: the caller's own)."""
+    """The blocking call over all lanes the caller (its resolved agent id) started; `master` is unused."""
     repo = Path(repo)
     log, cfg, _st = _load(repo, agent)
     limit = SRES.wait_limit(timeout_s, cfg.spawn.wait_timeout_s)
     if limit is None:
         why = f"--timeout must be a finite number of seconds, not {timeout_s!r}"
         return O.refused("spawn.wait", why, lane={}, text=f"{why}; next: ddflow spawn wait")
-    who = master if master not in ("", "auto") else log.agent_id  # the resolved identity
+    who = log.agent_id  # the registry's master is the launching agent id, never a harness id
     seen = AT.parse_cursor(cursor)
     poll = max(1, cfg.spawn.wait_poll_s)
     cap = max(1, cfg.spawn.list_rows)

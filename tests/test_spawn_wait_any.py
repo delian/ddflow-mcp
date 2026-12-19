@@ -59,6 +59,18 @@ def test_a_gone_supervisor_with_a_live_agent_is_reported_again_once_it_can_be_se
     assert [e["next"] for e in later.events] == ["ddflow spawn stop g"]
 
 
+def test_an_end_without_a_record_is_not_called_a_success():
+    got = AT.scan([_lane("n", klass=None)], [], set(), cap=5)
+    assert got.events[0]["reason"] == "unchecked"
+
+
+def test_two_failed_runs_of_one_lane_with_no_end_time_are_two_events():
+    one = _lane("r", state="failed", klass=None, ended_at=0, started_at=10.0)
+    first = AT.scan([one], [], set(), cap=5)
+    two = dict(one, started_at=20.0)
+    assert len(AT.scan([two], [], AT.parse_cursor(first.cursor), cap=5).events) == 1
+
+
 def test_a_question_or_approval_of_a_lane_is_attention_for_it():
     asks = [
         {"id": "Q1", "requested_by": "h-a", "type": "question", "verb": ""},
@@ -243,3 +255,10 @@ def test_an_ask_event_keeps_the_digest_and_expiry():
            "digest": "d123", "expires_at": "2026-12-20T00:00:00Z"}  # fmt: skip
     got = AT.scan([_lane("a", state="running", klass=None)], [ask], set(), cap=5)
     assert got.events[0]["digest"] == "d123" and got.events[0]["expires_at"].startswith("2026")
+
+
+def test_a_harness_master_argument_does_not_hide_the_callers_lanes(repo):
+    run_cli(repo, "init")
+    _register(repo, "mine", state="ended", alive=False, master="boss", klass="ok")
+    out = _wait(repo, master="person")
+    assert [e["lane"] for e in out.data["lane"]["attention"]] == ["mine"]
