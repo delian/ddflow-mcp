@@ -1,5 +1,9 @@
 """`pins regenerate --all`: the stale set one approval names, and each re-recording's diff
-(AA-pins-regenerate-all)."""
+(AA-pins-regenerate-all).
+
+Ports and adapters: the application layer. Git is reached only through `adapters.git` (`G.run`),
+the recipes and digests through `services.pins` / `services.pins_written`, and the approval
+state through `services.approvals.class_states`; nothing here opens a process or file itself."""
 
 from __future__ import annotations
 

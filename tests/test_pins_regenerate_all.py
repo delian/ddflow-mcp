@@ -5,7 +5,6 @@ whatever order the file lists them), and `calm` is current and must stay out of 
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -190,7 +189,3 @@ def test_recipe_needs_orders_the_loaded_recipes_and_a_cycle_or_unknown_need_is_r
         load(pin.format(n="a", needs='["nosuch"]'))
     with pytest.raises(ValueError, match="cycle"):
         load(pin.format(n="a", needs='["b"]') + pin.format(n="b", needs='["a"]'))
-
-
-def test_subprocess_helper_is_available():
-    assert subprocess.run(["git", "--version"], capture_output=True).returncode == 0
