@@ -44,6 +44,7 @@ reason_chars = 300
 min_digest_chars = 8
 accept_harness = true
 transcript_dirs = []
+stale_after_s = 21600
 expiry_warn_s = 600
 policy = ["skip_exhausted_rounds_triaged"]
 policy_max_uses = 1
