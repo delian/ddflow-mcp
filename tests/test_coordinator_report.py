@@ -280,7 +280,7 @@ def test_git_history_cut_is_named_only_when_something_was_left_out(repo):
     # a cut note survives an event merge with a sha (no prefix dedupe on it)
     EventLog(repo, "holder").append("worktree.merged", "X", {"sha": "abcdef1234567890"})
     cut = _data(repo, "--since", "1h", "--rows", "1")["merges"]
-    assert [m for m in cut if m.get("cut")]
+    assert [m for m in cut if m.get("cut")] and [m for m in cut if m["item"] == "X"]
     text = run_cli(repo, "coordinator-report", "--since", "1h", "--rows", "1")[1]
     assert "older not listed" in text
 
@@ -388,3 +388,8 @@ def test_a_negative_line_limit_is_clamped(repo):
     _seed(repo)
     text = run_cli(repo, "coordinator-report", "--since", "1h", "--lines", "-4")[1]
     assert len(text.strip().splitlines()) == 1
+
+
+def test_collect_without_a_row_count_still_bounds_the_inspection():
+    rows = LR.collect(SimpleNamespace(since=0.0, now=1.0), {}, 0)
+    assert rows["unreadable"], "bare ctx cannot be read, and that is named"
