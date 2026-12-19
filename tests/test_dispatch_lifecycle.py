@@ -761,3 +761,31 @@ def test_owned_template_survives_unsafe_control_lane(repo, monkeypatch):
         for row in result.data["actions"]
         if row["lane"] == "controller" and row["state"] == "actionable" and row["mode"] == "auto"
     ]
+
+
+def test_explicit_resume_and_its_claim_spend_one_attempt():
+    """Roborev 7715: acquire, park, explicit resume, then the claim is one attempt."""
+    from datetime import UTC, datetime
+
+    from ddflow.config import Config
+    from ddflow.services.orchestrator import remaining_resume_attempts
+
+    cfg = Config()
+    cfg.dispatch.resume_per_lane_h = 2
+    now = 10_000.0
+
+    def event(kind, at, **data):
+        return Event(
+            kind=kind,
+            subject="X",
+            data={"at": at, "ttl_s": 10, **data},
+            ts=datetime.fromtimestamp(at, UTC).isoformat(),
+        )
+
+    events = [
+        event("lease.acquired", now - 3000, holder="a"),
+        event("lane.parked", now - 2000),
+        event("lane.resumed", now - 1000),
+        event("lease.acquired", now - 900, holder="b"),
+    ]
+    assert remaining_resume_attempts(events, cfg, now) == {"X": 1}

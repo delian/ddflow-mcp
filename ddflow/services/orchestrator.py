@@ -237,6 +237,10 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
             if _recovery_eligible(item, attempt_at, awaiting, activity, cfg, now):
                 used[item] = used.get(item, 0) + 1
             awaiting.discard(item)
+            if ev.kind == "lane.resumed":
+                # The claim that implements an explicit resume is the same attempt:
+                # the stale lease it replaces must not be charged a second time.
+                activity.pop(item, None)
             if ev.kind == "lease.acquired":
                 activity[item] = (
                     attempt_at,
