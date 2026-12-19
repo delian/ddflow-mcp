@@ -5,7 +5,7 @@ the work is `services/lanes/report.py`, composed over the `ddflow delta` section
 
 Ports and adapters: no new port; this module only declares the command. The use case that loads
 the log, reads the clock (`adapters.clock`) and hands the delta section builders to the service
-is `api/reporting/coordinator_report.py`. The name is
+is `api/reporting/coordinator.py`. The name is
 `coordinator-report` because `ddflow report ITEM` (the completion report) owns `report`.
 """
 

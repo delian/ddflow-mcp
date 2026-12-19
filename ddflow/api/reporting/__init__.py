@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from .coordinator_report import coordinator_report  # noqa: F401
+from .coordinator import coordinator_report  # noqa: F401
 from .delta import delta_report  # noqa: F401
 from .delta_sections import DeltaContext, DeltaPart, left_to_users  # noqa: F401
 from .digest import digest_queue  # noqa: F401
