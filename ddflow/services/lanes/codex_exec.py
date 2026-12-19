@@ -104,6 +104,18 @@ def from_mapping(raw: Mapping[str, Any] | None) -> ExecSettings:
     extra = sorted(set(raw) - set(names))
     if extra:
         raise ExecRefused(f"unknown exec setting(s): {', '.join(extra)}")
+    kinds: dict[str, type | tuple] = {
+        "binary": str,
+        "model": str,
+        "sandbox": str,
+        "approval_policy": str,
+        "config": Mapping,
+        "timeout_s": (int, float, type(None)),
+    }
+    for name, val in raw.items():
+        want = kinds.get(name, bool)  # every other knob is a flag
+        if not isinstance(val, want) or (want is not bool and isinstance(val, bool)):
+            raise ExecRefused(f"exec setting {name!r} has the wrong type: {type(val).__name__}")
     return ExecSettings(**raw)
 
 

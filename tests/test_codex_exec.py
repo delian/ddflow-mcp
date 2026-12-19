@@ -226,3 +226,18 @@ def test_stderr_is_kept_when_the_cli_dies_before_any_event(tmp_path):
     p.chmod(0o755)
     res = CE.run(CE.ExecSettings(binary=str(p)), cwd=tmp_path, prompt="x")
     assert not res.ok and "auth refused here" in res.error
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"allow_full_access": "false"},
+        {"allow_full_access": 1},
+        {"ephemeral": "false"},
+        {"model": 3},
+    ],
+)
+def test_wrong_typed_settings_are_refused(raw):
+    with pytest.raises(CE.ExecRefused, match="wrong type"):
+        CE.from_mapping(raw)
+    assert CE.from_mapping({"allow_full_access": True, "timeout_s": 5}).allow_full_access is True
