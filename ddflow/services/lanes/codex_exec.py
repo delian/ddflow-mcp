@@ -62,7 +62,9 @@ class ExecSettings:
         if self.approval_policy == "untrusted":
             out.append("approval_policy 'untrusted' is rejected by codex 0.172.0")
         elif self.approval_policy not in APPROVAL_POLICIES:
-            out.append(f"approval_policy {self.approval_policy!r}: use {', '.join(APPROVAL_POLICIES)}")
+            out.append(
+                f"approval_policy {self.approval_policy!r}: use {', '.join(APPROVAL_POLICIES)}"
+            )
         if self.sandbox == FULL_ACCESS and not self.allow_full_access:
             out.append("danger-full-access needs allow_full_access set explicitly on the lane")
         for key in self.config:
@@ -78,7 +80,7 @@ def from_mapping(raw: Mapping[str, Any] | None) -> ExecSettings:
     extra = sorted(set(raw) - set(names))
     if extra:
         raise ExecRefused(f"unknown codex exec setting(s): {', '.join(extra)}")
-    return ExecSettings(**{k: v for k, v in raw.items()})
+    return ExecSettings(**raw)
 
 
 def is_linked_worktree(path: Path) -> bool:

@@ -22,10 +22,19 @@ from ddflow.services.lanes import codex_exec as CE
 GOOD = [
     {"type": "thread.started", "thread_id": "t-1"},
     {"type": "turn.started"},
-    {"type": "item.started", "item": {"id": "i1", "type": "command_execution", "status": "in_progress"}},
-    {"type": "item.completed", "item": {"id": "i1", "type": "command_execution", "status": "completed"}},
+    {
+        "type": "item.started",
+        "item": {"id": "i1", "type": "command_execution", "status": "in_progress"},
+    },
+    {
+        "type": "item.completed",
+        "item": {"id": "i1", "type": "command_execution", "status": "completed"},
+    },
     {"type": "item.completed", "item": {"id": "i2", "type": "agent_message", "text": "done"}},
-    {"type": "turn.completed", "usage": {"input_tokens": 11, "cached_input_tokens": 3, "output_tokens": 2}},
+    {
+        "type": "turn.completed",
+        "usage": {"input_tokens": 11, "cached_input_tokens": 3, "output_tokens": 2},
+    },
 ]
 
 FAKE = """#!{py}
@@ -39,7 +48,9 @@ sys.exit({code})
 
 def fake(tmp_path, events=GOOD, code=0) -> str:
     p = tmp_path / "codex"
-    p.write_text(FAKE.format(py=sys.executable, rec=str(tmp_path / "rec.json"), events=events, code=code))
+    p.write_text(
+        FAKE.format(py=sys.executable, rec=str(tmp_path / "rec.json"), events=events, code=code)
+    )
     p.chmod(0o755)
     return str(p)
 
@@ -48,7 +59,23 @@ def worktree(tmp_path) -> Path:
     main = tmp_path / "main"
     main.mkdir()
     subprocess.run(["git", "init", "-q", str(main)], check=True)
-    subprocess.run(["git", "-C", str(main), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(main),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "i",
+        ],
+        check=True,
+    )
     wt = tmp_path / "wt"
     subprocess.run(["git", "-C", str(main), "worktree", "add", "-q", str(wt)], check=True)
     return wt
@@ -129,9 +156,13 @@ def test_stream_rules_map_events():
     assert evs == ["started", "tool", "progress", "usage", "settled"]
 
 
-@pytest.mark.skipif(os.environ.get("DDFLOW_CODEX_LIVE") != "1", reason="live smoke: set DDFLOW_CODEX_LIVE=1")
+@pytest.mark.skipif(
+    os.environ.get("DDFLOW_CODEX_LIVE") != "1", reason="live smoke: set DDFLOW_CODEX_LIVE=1"
+)
 def test_live_smoke(tmp_path):
     binary = os.environ.get("DDFLOW_CODEX_BIN", "/home/delian/.nix-profile/bin/codex")
-    s = CE.ExecSettings(binary=binary, sandbox="read-only", ephemeral=True, skip_git_repo_check=True, timeout_s=120)
+    s = CE.ExecSettings(
+        binary=binary, sandbox="read-only", ephemeral=True, skip_git_repo_check=True, timeout_s=120
+    )
     res = CE.run(s, cwd=tmp_path, prompt="Reply with the single word ok.")
     assert res.ok
