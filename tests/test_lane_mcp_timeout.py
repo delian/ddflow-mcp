@@ -124,3 +124,27 @@ def test_a_project_override_reaches_the_opencode_family_entry():
     assert OC._effective_mcp("kilo", SimpleNamespace(mcp=m)) is m
     env_form = replace(m, tool_timeout_key="", tool_timeout_env="KILO_MCP_TIMEOUT")
     assert MT.launch_env(env_form) == {"KILO_MCP_TIMEOUT": "900000"}
+
+
+# -- Be8238800f6: the lane's tool calls must not wait on a prompt nobody answers ---------------
+
+
+def test_the_codex_home_config_sets_the_server_approval_mode(tmp_path):
+    r = SimpleNamespace(repo=tmp_path, worktree=tmp_path, agent="lane-7")
+    env = PR._home_config(r, HR.get("codex").mcp, tmp_path / "home")
+    doc = TOML.DEFAULT.loads((Path(env["CODEX_HOME"]) / "config.toml").read_text("utf-8"))
+    assert doc["mcp_servers"]["ddflow"]["default_tools_approval_mode"] == "approve"
+
+
+def test_a_descriptor_without_an_approval_key_writes_none():
+    m = HR.get("opencode").mcp
+    assert (m.tool_approval_key, m.tool_approval_value) == ("", "")
+    assert MT.with_approval(m, {"command": "x"}) == {"command": "x"}
+
+
+def test_a_descriptor_approval_key_needs_a_value():
+    m = HR.get("codex").mcp
+    with pytest.raises(HR.DescriptorError):
+        HR._validate_tool_approval(replace(m, tool_approval_value=""), "t")
+    with pytest.raises(HR.DescriptorError):
+        HR._validate_tool_approval(replace(m, tool_approval_key="", tool_approval_value="x"), "t")

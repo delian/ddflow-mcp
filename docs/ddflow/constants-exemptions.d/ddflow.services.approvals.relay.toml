@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/services/approvals/relay.py:MAX_QUESTIONS" = "the AskUserQuestion tool's own protocol limit of four questions per call (a universal tool invariant, not a workload setting; `--limit` lowers it)"

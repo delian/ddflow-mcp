@@ -16,6 +16,9 @@ note = "Lane door: `codex exec` has no MCP flag, so a lane gets a lane-private C
 tool_timeout_key = "tool_timeout_sec"
 tool_timeout_unit = "s"
 tool_timeout_s = 900
+tool_approval_key = "default_tools_approval_mode"
+tool_approval_value = "approve"
+tool_approval_note = "[mcp_servers.<name>] default_tools_approval_mode (auto|prompt|writes|approve): docs https://learn.chatgpt.com/docs/extend/mcp?surface=cli (read 2026-12-19, codex-cli 0.172.0). ddflow ships no tool annotations, so a headless lane would otherwise rest on the prompt path; approve is the lane's own ddflow server only (a lane-private CODEX_HOME). Probed 2026-12-19: codex mcp get shows default_tools_approval_mode: approve from a private CODEX_HOME, a bogus value is refused (expected auto, prompt, writes, approve). Whether a live exec call then runs without a prompt was NOT run against a model."
 tool_timeout_note = "[mcp_servers.<name>] tool_timeout_sec: read from openai/codex source 4faf60f (default 300), docs/ddflow/research/mcp-client-matrix.md; not probed in a lane."
 
 [instructions]
