@@ -36,15 +36,18 @@ def _winner(row: dict[str, Any], rows: list[dict[str, Any]], now: float) -> dict
         if not same_command_request(row, w):
             continue
         spent = w["used"] >= w["uses"]
-        window = w["use_ttl_s"] <= 0 or now <= clock.epoch(w["answered_at"], default=0.0) + w[
-            "use_ttl_s"
-        ]
+        window = (
+            w["use_ttl_s"] <= 0
+            or now <= clock.epoch(w["answered_at"], default=0.0) + w["use_ttl_s"]
+        )
         if (not spent or w["policy"]) and window:
             return w
     return None
 
 
-def _reason(row: dict[str, Any], rows: list[dict[str, Any]], cfg: Config, now: float) -> tuple[str, str]:
+def _reason(
+    row: dict[str, Any], rows: list[dict[str, Any]], cfg: Config, now: float
+) -> tuple[str, str]:
     """(event kind, why) when ``row`` is moot, else ("", "")."""
     if row["type"] == APPROVAL and (w := _winner(row, rows, now)):
         by = "a standing policy" if w["policy"] else f"{w['answered_by']}"
@@ -94,7 +97,10 @@ def batch(
     rows = [r for r in E.pending(state, now) if r["id"] not in skip]
     rows = [r for r in rows if r.get("min_level", 0) <= H.LEVEL or H.chat_t3(cfg)]
     rows.sort(key=lambda r: (r["requested_by"], r["verb"], r["requested_at"]))
-    chosen, rest = rows[: max(1, min(limit, MAX_QUESTIONS))], rows[max(1, min(limit, MAX_QUESTIONS)) :]
+    chosen, rest = (
+        rows[: max(1, min(limit, MAX_QUESTIONS))],
+        rows[max(1, min(limit, MAX_QUESTIONS)) :],
+    )
     questions = [H.payload(r, cfg, state=state)["questions"][0] for r in chosen]
     return {
         "input": {"questions": questions} if questions else {},

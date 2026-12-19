@@ -86,12 +86,10 @@ def test_attest_records_each_answered_request_and_prints_the_rest(repo, cfg, mon
     log = EventLog(repo, "bot")
     first, second = _ask(log, cfg, "a", "a"), _ask(log, cfg, "b", "b")
     third = _ask(log, cfg, "c", "c")
-    monkeypatch.setattr(harness, "attest_pending", lambda *a, **k: [])
     answered = {first, second}
 
     def attest(lg, c, ask_id, **_k):
         if ask_id in answered:
-            E.answer  # noqa: B018 -- the engine records; here the answer is a stand-in below
             return True, f"{ask_id} attested"
         return False, harness.WAITING + "no answer"
 
@@ -100,7 +98,7 @@ def test_attest_records_each_answered_request_and_prints_the_rest(repo, cfg, mon
         harness,
         "attest_pending",
         lambda lg, c, **k: [
-            {"id": r["id"], **dict(zip(("ok", "message"), attest(lg, c, r["id"])))}
+            {"id": r["id"], **dict(zip(("ok", "message"), attest(lg, c, r["id"]), strict=True))}
             for r in E.pending(fold(lg.read_all(), strict=False))
         ],
     )
@@ -128,7 +126,11 @@ def test_a_stale_request_expires_with_the_reason(repo, cfg):
     conf = repo / ".ddflow" / "config.toml"
     conf.write_text(conf.read_text() + "\n[approvals]\nstale_after_s = 1\n")
     old = E.request(
-        log, cfg, subject="fixture.inspect:old", digest=E.digest_of("o"), text="old q",
+        log,
+        cfg,
+        subject="fixture.inspect:old",
+        digest=E.digest_of("o"),
+        text="old q",
         command=CMD,
     ).id
     time.sleep(1.5)

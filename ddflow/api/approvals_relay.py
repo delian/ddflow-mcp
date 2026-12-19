@@ -54,7 +54,9 @@ def approvals_relay(
         )
     log, cfg, _st = _load(repo, agent)
     if not cfg.approvals.accept_harness:
-        return O.refused("approvals.relay", "the harness channel is off ([approvals].accept_harness)")
+        return O.refused(
+            "approvals.relay", "the harness channel is off ([approvals].accept_harness)"
+        )
     attested, refused, notes = _attest_step(repo, agent) if attest else ([], [], [])
     withdrawn = RL.tidy(log, cfg, by=agent or log.agent_id or "relay")
     state = fold(log.read_all(), strict=False)
@@ -66,6 +68,8 @@ def approvals_relay(
         "attested": attested,
         "refused": refused,
         "withdrawn": withdrawn,
-        "skipped": [{"id": i, "why": f"a user-run session ({c}) answers it"} for i, c in skip.items()],
+        "skipped": [
+            {"id": i, "why": f"a user-run session ({c}) answers it"} for i, c in skip.items()
+        ],
     }
     return _result(data, [*notes, *[f"{w['id']} {w['kind']}: {w['reason']}" for w in withdrawn]])
