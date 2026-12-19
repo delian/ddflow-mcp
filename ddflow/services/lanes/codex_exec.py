@@ -185,40 +185,49 @@ def _int_usage(raw: Any) -> dict[str, int]:
     return {k: v for k, v in raw.items() if isinstance(v, int) and not isinstance(v, bool)}
 
 
+def _event(line: str) -> dict | None:
+    line = line.strip()
+    if not line:
+        return None
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        return None
+    return ev if isinstance(ev, dict) else None
+
+
+def _fold(res: ExecResult, ev: dict) -> None:
+    """Apply one event to ``res``; ``state`` holds "done" or FAILED while folding."""
+    kind = ev.get("type")
+    if kind == "thread.started" and isinstance(ev.get("thread_id"), str):
+        res.thread_id = ev["thread_id"]
+    elif kind == "turn.completed":
+        res.state = FAILED if res.state == FAILED else "done"
+        res.usage = _int_usage(ev.get("usage"))
+    elif kind in ("turn.failed", "error"):
+        res.state = FAILED
+        msg = ev.get("message") or (ev.get("error") or {}).get("message")
+        res.error = str(msg or kind)[:2000]
+    elif kind == "item.completed":
+        item = ev.get("item")
+        if isinstance(item, dict) and item.get("type") == "agent_message":
+            if isinstance(item.get("text"), str):
+                res.final_message = item["text"]
+
+
 def parse_stream(lines: Iterable[str], exit_code: int | None = None) -> ExecResult:
     """Fold the JSON-lines of `codex exec --json` into a result. Lines that are not JSON objects
     are counted as skipped, never fatal (the stream is untrusted input). A stream without
     `turn.completed` is `no-turn-completed`; a `turn.failed` or `error` line makes it `failed`."""
     res = ExecResult(exit_code=exit_code)
-    done = failed = False
     for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            ev = json.loads(line)
-        except ValueError:
-            ev = None
-        if not isinstance(ev, dict):
-            res.skipped += 1
+        ev = _event(line)
+        if ev is None:
+            res.skipped += 1 if line.strip() else 0
             continue
         res.events += 1
-        kind = ev.get("type")
-        if kind == "thread.started" and isinstance(ev.get("thread_id"), str):
-            res.thread_id = ev["thread_id"]
-        elif kind == "turn.completed":
-            done = True
-            res.usage = _int_usage(ev.get("usage"))
-        elif kind in ("turn.failed", "error"):
-            failed = True
-            msg = ev.get("message") or (ev.get("error") or {}).get("message")
-            res.error = str(msg or kind)[:2000]
-        elif kind == "item.completed":
-            item = ev.get("item")
-            if isinstance(item, dict) and item.get("type") == "agent_message":
-                if isinstance(item.get("text"), str):
-                    res.final_message = item["text"]
-    res.state = FAILED if failed else (COMPLETED if done else MISSING)
+        _fold(res, ev)
+    res.state = FAILED if res.state == FAILED else (COMPLETED if res.state == "done" else MISSING)
     if res.state == MISSING and not res.error:
         res.error = "the stream ended without turn.completed"
     return res
