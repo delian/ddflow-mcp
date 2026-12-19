@@ -94,6 +94,12 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="regenerate: just the pin of this name",
             ),
             Param(
+                "all",
+                type="boolean",
+                help="regenerate: every stale pin under ONE approval request.",
+                cli_help="regenerate: every stale pin under ONE approval request naming each with its recorded digest, re-recorded in `needs` order (exclusive with --only)",
+            ),
+            Param(
                 "install",
                 type="boolean",
                 help="regenerate: install merge driver + hook.",

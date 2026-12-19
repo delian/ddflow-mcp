@@ -32,6 +32,25 @@ def pending_approvals(state, item_id: str, now: float) -> list[str]:
     return sorted(out)
 
 
+#: The gated verb whose request names a pin, not an item: it is the requester's tree that waits.
+PIN_VERB = "pins.regenerate"
+
+
+def pending_pin_requests(state, holder: str, now: float) -> list[str]:
+    """Ids of ``holder``'s own pin re-record requests still waiting for a person. Such a
+    request names the pin it re-records, so `pending_approvals` cannot tie it to an item
+    (B978b46ac45): a merge of what that agent holds would land the pin it asked to repair."""
+    if not holder:
+        return []
+    return sorted(
+        r["id"]
+        for r in asks_of(state).values()
+        if r.get("verb") == PIN_VERB
+        and r.get("requested_by") == holder
+        and E.status(r, now) == "pending"
+    )
+
+
 def owed(state, cfg, item_id: str, now: float) -> list[str]:
     """What ``item_id`` still owes: the pending approvals as ``approval <id>`` (a person's, so
     first and never cut by a listing cap), then its unsettled gates in pipeline order."""
