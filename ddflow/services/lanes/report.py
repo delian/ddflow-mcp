@@ -23,6 +23,7 @@ from typing import Any
 
 from ...adapters import git as GIT
 from ...core import clock
+from ...core.bookkeeping import LOG_LAYER
 from .. import gates as G
 from .. import mainwatch as MW
 from ..approvals import view as V
@@ -118,6 +119,8 @@ def merges(ctx: Any, cap: int = 0, bad: list[dict[str, str]] | None = None) -> l
     try:
         git = _git_landings(ctx, max(cap, 1) * GIT_PER_ROW)
     except READ_ERRORS as exc:  # the event rows read fine: only the git ones are lost
+        if not seen:
+            raise  # nothing to show: the whole part is unreadable, never "none"
         git = []
         if bad is not None:
             bad.append({"part": "git merges", "reason": f"{type(exc).__name__}: {exc}"})
@@ -147,7 +150,7 @@ def _git_landings(ctx: Any, limit: int) -> list[dict[str, Any]]:
         base,
         "--",
         ".",
-        ":(exclude).ddflow/events",
+        *(f":(exclude){path.rstrip('/')}" for path in LOG_LAYER),
     )
     if not r.ok:
         raise OSError(f"git log {base}: {r.err.strip()[:120]}")

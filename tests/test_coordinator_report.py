@@ -441,3 +441,28 @@ def test_git_only_landing_sorts_between_two_event_landings(monkeypatch):
         ],
     )
     assert [r["item"] for r in LR.merges(ctx, 1)] == ["A", "git: middle", "B"]
+
+
+def test_a_git_failure_with_no_event_merges_is_unreadable_not_none(monkeypatch):
+    def broken(ctx, limit):
+        raise OSError("no git")
+
+    monkeypatch.setattr(LR, "_git_landings", broken)
+    data = LR.collect(SimpleNamespace(since=0.0, now=1.0, recent=[]), {"x": lambda c: None}, 1)
+    assert data["merges"] is None
+    assert any(b["part"] == "merges" for b in data["unreadable"])
+    assert "Merged: unreadable" in LR.render(data)
+
+
+def test_a_commit_of_events_and_blobs_only_is_not_a_landing(repo):
+    _seed(repo)
+    commit(repo, {}, "settle everything else")  # sweep up files the seed left untracked
+    commit(
+        repo,
+        {".ddflow/events/zz.jsonl": "{}\n", ".ddflow/blobs/ab/zz.json": "{}\n"},
+        "bookkeeping only",
+    )
+    commit(repo, {"real.txt": "x\n", ".ddflow/events/zz2.jsonl": "{}\n"}, "mixed work")
+    items = [r["item"] for r in _data(repo, "--since", "1h")["merges"]]
+    assert "git: mixed work" in items
+    assert not any("bookkeeping only" in i for i in items), items
