@@ -533,8 +533,8 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=484d798af454 -->
-<details><summary>All 124 commands</summary>
+<!-- ddflow:begin README/commands sha=ea1045d93169 -->
+<details><summary>All 126 commands</summary>
 
 | Command | What it does |
 |---|---|
@@ -564,7 +564,7 @@ needs a line written by hand here.
 | `ddflow unblock` | release a blocked item back into the queue (exit 2 = not blocked) |
 | `ddflow merge` | merge an item's branch from the primary checkout |
 | `ddflow pause` | step away from an item you hold: commit the work, leave a note, give it back |
-| `ddflow stop` | leave: finish what the gates allow, pause the rest, leave no item RUNNING |
+| `ddflow stop` | leave: pause everything you hold, its work saved; lands nothing |
 | `ddflow pr` | pull/merge requests: what reviewers did ([flow].integration = pr) |
 | `ddflow version` | version tags: the next version, and cutting it |
 | `ddflow promote` | environment branches: move work one step downstream ([flow].environments) |
@@ -594,7 +594,7 @@ needs a line written by hand here.
 | `ddflow recover` | find crashed agents' work; --all --plan triages it (exit 2 = nothing) |
 | `ddflow progress` | work actually done, aggregated from the log |
 | `ddflow loops` | circular references and runtime loops (exit 2 = none) |
-| `ddflow cleanup` | classify ddflow worktrees/branches; --apply lands the safe ones |
+| `ddflow cleanup` | classify ddflow worktrees/branches; --apply lands the safe ones, --force the rest |
 | `ddflow doctor` | integrity + health check |
 | `ddflow rebuild` | re-derive the index from the log |
 | `ddflow render` | regenerate the human-readable views |
@@ -637,6 +637,7 @@ needs a line written by hand here.
 | `ddflow changes` | what changed in the log since you last looked: rules, decisions, lessons; binding first |
 | `ddflow checkpoint` | commit the event shards alone, mid-task, so a clone or pull sees the log |
 | `ddflow constellation` | the manifest of sibling projects: list, add, edit, remove, history, sync |
+| `ddflow delta` | what changed since a time: approvals, main, lanes, recovery, jobs, progress, new bugs, cost |
 | `ddflow dispatch` | bounded dispatch@2 actions with exact calls, stable fingerprints and peer-safe refill |
 | `ddflow suggest` | send a bounded change to the lease holder of an item, as a suggestion |
 | `ddflow handoff` | print the handoff pack: queue, fleet, what to resume with its command, pending asks, schedules, directives… |
@@ -654,6 +655,7 @@ needs a line written by hand here.
 | `ddflow tokens` | see `ddflow tokens --help` |
 | `ddflow spawn` | plan a worker agent (--plan: starts nothing) or start one from an approved template, detached (--run)… |
 | `ddflow stacks` | show the stack this repository resolves to and its build, smoke, lock-check and test commands |
+| `ddflow status-report` | the periodic status report now, or only when it is due |
 | `ddflow submodules` | git submodules: which exist, which are unusable in a tree, which an item's globs cross |
 | `ddflow sync` | merge the item's recorded base into its branch when that is safe; --check only measures |
 | `ddflow tree` | the dependency tree of phases, tasks and bugs: --item ID --up\|--down, --critical, --phase P; text, --json or… |
