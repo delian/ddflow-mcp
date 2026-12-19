@@ -140,13 +140,12 @@ def test_a_stale_request_expires_with_the_reason(repo, cfg):
     assert out.data["ids"] == []
 
 
-def test_a_spent_human_approval_does_not_supersede_a_later_request(repo, cfg):
+def test_a_spent_approval_does_not_cover_a_later_request(repo, cfg):
     log = EventLog(repo, "bot")
-    spent = _policy(log, cfg, "a", "x", consume=True)  # policy answers stay a cover
+    _policy(log, cfg, "a", "x", consume=True)  # answered and spent before the request exists
     kept = _ask(log, cfg, "a", "x")
     out = AR.approvals_relay(repo, agent="bot")
-    assert out.data["withdrawn"][0]["id"] == kept  # a policy approval still inside its window
-    assert spent
+    assert out.data["withdrawn"] == [] and out.data["ids"] == [kept]
 
 
 def test_relay_over_the_cli(repo, cfg):

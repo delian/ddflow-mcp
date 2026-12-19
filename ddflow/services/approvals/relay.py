@@ -5,7 +5,7 @@ Only tidies and relays; nothing here answers or approves. A request is taken off
 list when it is moot, and the reason is recorded with the event:
 
 * superseded by an identical command a standing policy or a person already approved (and that is
-  neither revoked nor spent, or a policy answer still inside its use window);
+  not spent, or was answered after this request was filed);
 * a duplicate: an identical NEWER request is waiting, so the older one is withdrawn;
 * stale: waiting longer than ``[approvals].stale_after_s`` (it expires, as an ask does at its ttl).
 
@@ -43,7 +43,9 @@ def _winner(
             or now <= clock.epoch(w["answered_at"], default=0.0) + w["use_ttl_s"]
         )
         strong = row["min_level"] <= 1 or E.verified_level(w, cfg) >= row["min_level"]
-        if (not spent or w["policy"]) and window and strong:
+        # a spent approval covers only what was already waiting when it was answered
+        covers = not spent or w["answered_at"] >= row["requested_at"]
+        if covers and window and strong:
             return w
     return None
 
