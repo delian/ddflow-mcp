@@ -81,7 +81,7 @@ def test_an_unreadable_part_is_named_not_empty():
     def boom(ctx):
         raise OSError("disk")
 
-    ctx = SimpleNamespace(since=0.0, now=10.0)
+    ctx = SimpleNamespace(since=0.0, now=10.0, cfg=SimpleNamespace(delta=SimpleNamespace(rows=3)))
     data = LR.collect(ctx, {"lanes": boom})
     # running/merges fail on the bare ctx too: all are named
     names = {b["part"] for b in data["unreadable"]}
@@ -395,11 +395,6 @@ def test_a_negative_line_limit_is_clamped(repo):
     assert len(text.strip().splitlines()) == 1
 
 
-def test_collect_without_a_row_count_still_bounds_the_inspection():
-    rows = LR.collect(SimpleNamespace(since=0.0, now=1.0), {}, 0)
-    assert rows["unreadable"], "bare ctx cannot be read, and that is named"
-
-
 def _ctx_with_leases(repo, n):
     from ddflow.adapters.clock import DEFAULT as CLOCK
     from ddflow.api._base import _load
@@ -418,7 +413,7 @@ def test_collect_with_no_row_count_inspects_at_most_the_default(repo, monkeypatc
     seen = []
     real = LR.gate_rows
     monkeypatch.setattr(LR, "gate_rows", lambda c, i: (seen.append(i), real(c, i))[1])
-    monkeypatch.setattr(LR, "DEFAULT_ROWS", 2)
+    monkeypatch.setattr(ctx.cfg.delta, "rows", 2)
     data = LR.collect(ctx, {}, 0)
     assert len(seen) == 2
     assert [bool(r.get("skipped")) for r in data["running"]] == [False, False, True]

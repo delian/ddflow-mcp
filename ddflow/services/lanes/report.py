@@ -31,8 +31,6 @@ from ..gates import stale_head as SH
 
 #: The lines of the default text: a coordinator reads it every hour (`--lines` changes it).
 DEFAULT_LINES = 60
-#: Rows per part (and running items inspected) when the caller names none.
-DEFAULT_ROWS = 12
 #: Commits read from the base branch = ``rows`` x this; ids a "not inspected" row names = ``rows``.
 GIT_PER_ROW = 8
 #: The failures a part can raise that mean "this source could not be read".
@@ -184,7 +182,7 @@ def _try(name: str, build: Callable[[Any], Any], ctx: Any, bad: list[dict[str, s
 def collect(ctx: Any, parts: Mapping[str, Callable[[Any], Any]], rows: int = 0) -> dict[str, Any]:
     """The report as data. ``parts``: lanes, main, approvals, bugs (delta section builders,
     each returning an object with ``data`` and ``lines``)."""
-    rows = rows if rows > 0 else DEFAULT_ROWS  # never an unbounded inspection
+    rows = rows if rows > 0 else max(int(ctx.cfg.delta.rows), 1)  # never an unbounded inspection
     bad: list[dict[str, str]] = []
     got = {n: _try(n, b, ctx, bad) for n, b in parts.items()}
     lanes = got.get("lanes")

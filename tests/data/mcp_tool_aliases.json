@@ -119,6 +119,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_coordinator_report": [
+  "ddflow_view action=coordinator_report",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_correct": [
   "ddflow_task action=correct",
   "0.2.8",
