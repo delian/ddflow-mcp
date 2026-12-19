@@ -1,0 +1,113 @@
+"""`approvals settle` (AA-approvals-settle): after the person answered, in one step attest each
+answered request from the harness transcript, record the verified answer as the operator's
+prompt, and print one ready-to-send line per waiting agent.
+
+It never approves or answers anything: the attest step reads the harness-written transcript
+(`approvals.harness.attest`), and a request counts as settled only when its folded row says a
+PERSON answered it (state answered, `human`). Anything else is refused and recorded nowhere."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from ..core import outcome as O
+from ..core.handlers.asks import ANSWERED, asks_of
+from ..core.model import fold
+from ..services import sessions as S
+from ..services.approvals import harness as H
+from ..services.ask import engine as E
+from ._base import _load
+
+#: How long an approval's answer stays spendable when the row carries no `use_ttl_s`.
+DEFAULT_USABLE = "about an hour"
+
+
+def _answer(row: dict[str, Any]) -> str:
+    """The person's answer as given: free text, else the chosen option or approved/denied."""
+    return str(row.get("answer") or row.get("outcome") or "")
+
+
+def _usable(row: dict[str, Any]) -> str:
+    ttl = int(row.get("use_ttl_s") or 0)
+    if ttl <= 0:
+        return DEFAULT_USABLE
+    return f"{ttl // 3600} h" if ttl % 3600 == 0 else f"{max(ttl // 60, 1)} min"
+
+
+def _line(row: dict[str, Any]) -> str:
+    """One ready-to-send line for the agent that filed ``row``."""
+    spend = "spend it at once" if row["type"] != E.QUESTION else "act on it at once"
+    return (
+        f"to {row['requested_by']}: request {row['id']} answered by the operator: "
+        f"{_answer(row)!r}; {spend}, usable {_usable(row)}."
+    )
+
+
+def _verified(row: dict[str, Any] | None, ask_id: str) -> str:
+    """Why ``ask_id`` is not a settled person's answer, or an empty string when it is."""
+    if row is None:
+        return f"no ask {ask_id}"
+    if row["state"] != ANSWERED:
+        return f"{ask_id} is {E.status(row)}, not answered"
+    if row.get("human") is not True:
+        return f"{ask_id} was not answered by a person (answered_by {row['answered_by']!r})"
+    return ""
+
+
+def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "") -> O.Outcome:
+    """Attest ``ids`` (default: every pending request), record each person's answer, print lines."""
+    log, cfg, _st = _load(repo, agent)
+    if not cfg.approvals.accept_harness:
+        return O.refused(
+            "approvals.settle", "the harness channel is off ([approvals].accept_harness)"
+        )
+    before = asks_of(fold(log.read_all(), strict=False))
+    wanted = list(dict.fromkeys(ids or [r["id"] for r in E.pending(fold(log.read_all()))]))
+    fresh = {i for i in wanted if (before.get(i) or {}).get("state") == "pending"}
+    for ask_id in wanted:
+        if ask_id in fresh:
+            H.attest(log, cfg, ask_id, repo=repo)  # the verdict is read back from the row below
+    rows = asks_of(fold(log.read_all(), strict=False))
+    settled: list[dict[str, Any]] = []
+    waiting: list[str] = []
+    refused: list[dict[str, str]] = []
+    for ask_id in wanted:
+        row = rows.get(ask_id)
+        if row is not None and row["state"] == "pending" and ask_id in fresh:
+            waiting.append(ask_id)  # no answer in the transcript yet: not a failure
+        elif why := _verified(row, ask_id):
+            refused.append({"id": ask_id, "reason": why})
+        elif row is not None:
+            settled.append(row)
+    sid, _how = S.resolve(log, "") if any(r["id"] in fresh for r in settled) else ("", "")
+    recorded: list[str] = []
+    for row in settled:
+        if row["id"] not in fresh:
+            continue  # answered earlier: its words were recorded then, never twice
+        S.prompt(
+            log, cfg, sid, f"[{row['id']}] {_answer(row)}", relayed_by=agent or log.agent_id
+        )
+        recorded.append(row["id"])
+    lines = [_line(r) for r in sorted(settled, key=lambda r: (r["requested_by"], r["id"]))]
+    data = {
+        "id": [r["id"] for r in settled],
+        "recorded": recorded,
+        "waiting": waiting,
+        "refused": refused,
+        "messages": lines,
+    }
+    text = "\n".join(
+        [*lines, *(f"{i}: no answer yet" for i in waiting)]
+        + [f"{r['id']}: {r['reason']}" for r in refused]
+    )
+    if refused:
+        why = "; ".join(f"{r['id']}: {r['reason']}" for r in refused)
+        return O.refused("approvals.settle", f"{len(settled)} settled; {why}", **data, text=text)
+    if settled:
+        return O.ok("approvals.settle", **data, text=text)
+    return O.nothing(
+        "approvals.settle",
+        "no request has a person's answer yet: put `ddflow approvals ask <id>` to them first",
+        **data,
+    )

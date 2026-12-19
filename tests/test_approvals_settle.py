@@ -1,0 +1,116 @@
+"""AA-approvals-settle: `approvals settle` attests the answered, records the person's answer as
+their prompt, and prints one message per waiting agent. It never approves anything itself."""
+
+from __future__ import annotations
+
+import pytest
+from conftest import run_cli
+
+from ddflow.api import approvals_settle as AS
+from ddflow.core import outcome
+from ddflow.core.handlers.asks import asks_of
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import actors
+from ddflow.services.approvals import harness
+from ddflow.services.ask import engine as E
+
+CMD = E.Command("fixture.inspect", "prompt", 1)
+PERSON = actors.Actor("operator", "operator", "terminal", frozenset({"approve"}))
+
+
+def _ask(log, cfg, name, who=None):
+    lg = EventLog(log.root, who) if who else log
+    return E.request(
+        lg,
+        cfg,
+        subject=f"fixture.inspect:{name}",
+        digest=E.digest_of(name),
+        text=f"approve {name}",
+        command=CMD,
+    ).id
+
+
+def _row(log, ask_id):
+    return asks_of(fold(log.read_all(), strict=False))[ask_id]
+
+
+def _prompts(log):
+    return [e for e in log.read_all() if e.kind == "session.prompt"]
+
+
+@pytest.fixture
+def chat(monkeypatch):
+    """The harness transcript: ids in `answers` hold the person's chat answer."""
+    answers: dict[str, str] = {}
+
+    def attest(lg, cfg, ask_id, **_k):
+        if ask_id not in answers:
+            return False, harness.WAITING + "no answer"
+        row = _row(lg, ask_id)
+        E.answer(lg, cfg, ask_id, answers[ask_id], actor=PERSON, digest=row["digest"])
+        return True, f"{ask_id} attested"
+
+    monkeypatch.setattr(harness, "attest", attest)
+    return answers
+
+
+def test_settle_attests_records_the_answer_and_messages_each_agent(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    a, b = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "b", "ann")
+    waiting = _ask(log, cfg, "c", "zed")
+    chat.update({a: "approved", b: "denied"})
+    out = AS.approvals_settle(repo, agent="bot")
+    assert out.exit == outcome.OK, out.reason
+    assert set(out.data["id"]) == {a, b} and out.data["waiting"] == [waiting]
+    assert _row(log, a)["outcome"] == "approved" and _row(log, b)["outcome"] == "denied"
+    assert _row(log, waiting)["state"] == "pending"
+    msgs = out.data["messages"]
+    assert msgs[0].startswith("to ann:") and b in msgs[0] and "denied" in msgs[0]
+    assert msgs[1].startswith("to zed:") and "spend it at once" in msgs[1] and a in msgs[1]
+    assert "about an hour" in msgs[1]
+    words = " ".join(str(e.data) for e in _prompts(log))
+    assert a in words and "approved" in words and b in words and "denied" in words
+
+
+def test_nothing_answered_records_nothing_and_exits_nothing_to_do(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    out = AS.approvals_settle(repo, [one], agent="bot")
+    assert out.exit == outcome.NOTHING
+    assert _row(log, one)["state"] == "pending" and not _prompts(log)
+
+
+def test_a_policy_approval_is_not_a_persons_answer_and_is_refused(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    policy = E.record_policy(
+        log, cfg, subject="fixture.inspect:p", digest=E.digest_of("p"), text="fixture",
+        command=CMD, rule_id="fixture", agent="bot", consume=False,
+    )  # fmt: skip
+    out = AS.approvals_settle(repo, [policy], agent="bot")
+    assert out.exit == outcome.REFUSED and "not answered by a person" in out.reason
+    assert not _prompts(log) and not out.data["messages"]
+
+
+def test_an_answer_recorded_earlier_is_messaged_but_not_recorded_twice(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    chat[one] = "approved"
+    AS.approvals_settle(repo, [one], agent="bot")
+    before = len(_prompts(log))
+    again = AS.approvals_settle(repo, [one], agent="bot")
+    assert again.exit == outcome.OK and again.data["messages"]
+    assert again.data["recorded"] == [] and len(_prompts(log)) == before
+
+
+def test_settle_never_approves_by_itself(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    AS.approvals_settle(repo, agent="bot")
+    assert _row(log, one)["state"] == "pending" and _row(log, one)["outcome"] == ""
+
+
+def test_cli_settle_is_wired(repo, cfg):
+    run_cli(repo, "init")
+    code, out, err = run_cli(repo, "approvals", "settle", agent="bot")
+    assert code == 2, (out, err)

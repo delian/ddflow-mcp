@@ -9,6 +9,7 @@ from ...api import approvals_answer as AA
 from ...api import approvals_harness as AH
 from ...api import approvals_question as AQ
 from ...api import approvals_relay as AR
+from ...api import approvals_settle as AS
 from ...api import approvals_why as AW
 from ...core import outcome as O
 from ..context import OK, Ctx
@@ -44,6 +45,7 @@ PAYLOADS = {
         "withdrawn",
         "skipped",
     ),
+    "settle": ("id", "recorded", "waiting", "refused", "messages"),
     "approve": ("id", "outcome"),
     "deny": ("id", "outcome"),
     "answer": ("id", "outcome"),
@@ -177,6 +179,12 @@ def cmd_approvals_relay(a, c: Ctx) -> int:
         agent=c.requested_agent,
     )  # fmt: skip
     return _finish(c, out, "relay")
+
+
+def cmd_approvals_settle(a, c: Ctx) -> int:
+    return _finish(
+        c, AS.approvals_settle(c.repo, list(a.ids or []), agent=c.requested_agent), "settle"
+    )
 
 
 def cmd_approvals_log(a, c: Ctx) -> int:
