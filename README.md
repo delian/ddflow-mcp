@@ -533,7 +533,7 @@ command parser (`python -m ddflow.surfaces.command_table README.md` rewrites it,
 `ddflow pins regenerate` does so after a merge), so a command added on another branch never
 needs a line written by hand here.
 
-<!-- ddflow:begin README/commands sha=6415c228f60e -->
+<!-- ddflow:begin README/commands sha=26f57e8d9292 -->
 <details><summary>All 127 commands</summary>
 
 | Command | What it does |
@@ -638,7 +638,7 @@ needs a line written by hand here.
 | `ddflow checkpoint` | commit the event shards alone, mid-task, so a clone or pull sees the log |
 | `ddflow constellation` | the manifest of sibling projects: list, add, edit, remove, history, sync |
 | `ddflow delta` | what changed since a time: approvals, main, lanes, recovery, jobs, progress, new bugs, cost |
-| `ddflow dispatch` | the dispatcher's plan: what to start now, in order, on which lane (advise only) |
+| `ddflow dispatch` | bounded dispatch@2 actions with exact calls, stable fingerprints and peer-safe refill |
 | `ddflow suggest` | send a bounded change to the lease holder of an item, as a suggestion |
 | `ddflow handoff` | print the handoff pack: queue, fleet, what to resume with its command, pending asks, schedules, directives… |
 | `ddflow coordinator-report` | the hourly check in one bounded read |
@@ -801,7 +801,7 @@ ddflow.surfaces.tool_table README.md` rewrites it, and refuses a table edited by
 given `--force`) and a test fails when it differs, so its count, groups and tiers cannot
 drift. The groups are the ones `ddflow help` prints.
 
-<!-- ddflow:begin README/tools sha=5b4ce8e62064 -->
+<!-- ddflow:begin README/tools sha=a9d7067dcfec -->
 **Profiles** (`[mcp].tools`; nothing a profile hides is removed: every tool and every old name stays callable):
 
 - `lean` (17 tools): the default (`[mcp].tools = auto`): the 9 hot singles and 7 families, plus `ddflow_companions`
@@ -891,7 +891,7 @@ drift. The groups are the ones `ddflow help` prints.
 | Doing the work | `ddflow_unblock` | standard | Release a BLOCKED item -- and every blocked item beneath it -- back into the queue, so `next` can offer them… |
 | Doing the work | `ddflow_wait` | core | Sleep until an item can be claimed (or, with no item, until anything is ready) and return the moment it can. |
 | Doing the work | `ddflow_checkpoint` | standard | Commit .ddflow/events (and the blobs they name) and nothing else, without finishing an item. |
-| Doing the work | `ddflow_dispatch` | all | Compute which queue items to start right now from the free slots, the ready set, conflicts and pin waits… |
+| Doing the work | `ddflow_dispatch` | all | Return the bounded, actor-neutral dispatch@2 action stream: recover, complete, resume, verify… |
 | Doing the work | `ddflow_perf` | all | Perf data about where ddflow runs. |
 | Doing the work | `ddflow_probe` | standard | Conflict probe: runs `git merge-tree --write-tree` between an item's branch and main (default) or another… |
 | Doing the work | `ddflow_spawn` | all | Plan (plan=true) or start (run=true, template, item) a worker agent; verb=status\|wait\|stop\|resume with lane… |

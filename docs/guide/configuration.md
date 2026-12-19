@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1214 knobs across 107 sections, every one documented in place and listed, with its default
+1222 knobs across 107 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -184,8 +184,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=90156caaa4b5 -->
-<details><summary>All 1214 knobs across 107 sections</summary>
+<!-- ddflow:begin README/knobs sha=4371c431698d -->
+<details><summary>All 1222 knobs across 107 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -361,14 +361,22 @@ README, so that a new knob never pushes the front door past its line limit.
 | `digest.escalate_after_red_main` | `"6h"` |  |
 | `digest.text_chars` | `400` |  |
 | `digest.spotcheck_min` | `1` |  |
+| `dispatch.enabled` | `true` |  |
 | `dispatch.nudge` | `false` |  |
 | `dispatch.nudge_cooldown_s` | `1200` |  |
 | `dispatch.nudge_max_chars` | `400` |  |
 | `dispatch.nudge_max_items` | `5` |  |
+| `dispatch.verify_window_s` | `3600` |  |
+| `dispatch.verify_scan_limit` | `32` |  |
 | `dispatch.actions_max` | `8` |  |
 | `dispatch.resume_per_lane_h` | `2` |  |
+| `dispatch.tick_attempts` | `2` |  |
+| `dispatch.derived_marker_max_bytes` | `1048576` |  |
+| `dispatch.launches_per_h` | `4` |  |
+| `dispatch.next_check_s` | `240` |  |
+| `dispatch.send_max_chars` | `4000` |  |
+| `dispatch.act` | (long: see `ddflow config --explain`) |  |
 | `dispatch.mode` | `"propose"` | `propose` \| `launch` |
-| `dispatch.enabled` | `true` |  |
 | `dispatch.kill_file` | `".ddflow/local/dispatch.off"` |  |
 | `dispatch.backend` | `"spawn"` |  |
 | `dispatch.launch_max` | `3` |  |
