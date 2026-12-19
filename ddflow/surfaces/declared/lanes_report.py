@@ -43,7 +43,7 @@ def _run(repo, a, agent):
     }
     rows = max(int(a.get("rows") or cfg.delta.rows), 1)
     data = LR.collect(ctx, parts, rows)
-    lines = int(a.get("lines") or LR.DEFAULT_LINES)
+    lines = max(int(a.get("lines") or LR.DEFAULT_LINES), 1)
     data["text"] = LR.render(data, lines, rows)
     return O.ok("coordinator-report", **data)
 

@@ -17,6 +17,7 @@ check). New: this service (collect and render, pure over its inputs) and the dec
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -101,7 +102,7 @@ def running(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
     return rows
 
 
-def merges(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
+def merges(ctx: Any, cap: int = 0, bad: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
     """The merges landed since ``ctx.since``, oldest first, each item once (its last merge)."""
     seen: dict[str, dict[str, Any]] = {}
     known: set[str] = set()  # every event-backed sha, not only each item's last
@@ -112,7 +113,12 @@ def merges(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
             if sha:
                 known.add(sha[:12])
             seen[e.subject] = {"item": e.subject, "sha": sha[:12], "at": e.ts, "by": e.agent}
-    git = _git_landings(ctx, max(cap, 1) * GIT_PER_ROW)
+    try:
+        git = _git_landings(ctx, max(cap, 1) * GIT_PER_ROW)
+    except READ_ERRORS as exc:  # the event rows read fine: only the git ones are lost
+        git = []
+        if bad is not None:
+            bad.append({"part": "git merges", "reason": f"{type(exc).__name__}: {exc}"})
     cut = [r for r in git if r.get("cut")]
     own = [r for r in git if not r.get("cut")]
     own = [
@@ -134,7 +140,7 @@ def _git_landings(ctx: Any, limit: int) -> list[dict[str, Any]]:
         "--first-parent",
         "--reverse",
         f"--max-count={limit + 1}",
-        f"--since=@{int(ctx.since)}",
+        f"--since=@{math.ceil(ctx.since)}",
         "--format=%h%x09%cI%x09%s",
         base,
         "--",
@@ -182,7 +188,7 @@ def collect(ctx: Any, parts: Mapping[str, Callable[[Any], Any]], rows: int = 0) 
     run = _try("running", lambda c: running(c, rows), ctx, bad)
     if run and any(r.get("stale_unknown") for r in run):
         bad.append({"part": "stale gates", "reason": "git could not say"})
-    landed = _try("merges", lambda c: merges(c, rows), ctx, bad)
+    landed = _try("merges", lambda c: merges(c, rows, bad), ctx, bad)
     ldata = lanes.data if lanes else {}
     waiting = approvals.data.get("rows", []) if approvals else None
     if waiting:

@@ -356,3 +356,35 @@ def test_event_and_git_merges_interleave_by_time_and_a_remerge_hides_its_old_com
     assert not any(r["item"] in ("git: first landing", "git: second landing") for r in rows)
     ats = [r["at"] for r in rows if r["at"]]
     assert ats == sorted(ats)
+
+
+def test_a_git_failure_keeps_the_event_merges_and_names_the_loss(repo, monkeypatch):
+    _seed(repo)
+    EventLog(repo, "holder").append("worktree.merged", "X", {"sha": "abcdef1234567890"})
+
+    def broken(ctx, limit):
+        raise OSError("no git")
+
+    monkeypatch.setattr(LR, "_git_landings", broken)
+    ctx = SimpleNamespace(
+        since=0.0,
+        recent=[
+            SimpleNamespace(
+                kind="worktree.merged",
+                subject="X",
+                data={"sha": "abcdef1234567890"},
+                ts="2026-01-01T00:00:00Z",
+                agent="a",
+            )
+        ],
+    )
+    bad: list[dict[str, str]] = []
+    rows = LR.merges(ctx, 1, bad)
+    assert [r["item"] for r in rows] == ["X"]
+    assert bad and bad[0]["part"] == "git merges"
+
+
+def test_a_negative_line_limit_is_clamped(repo):
+    _seed(repo)
+    text = run_cli(repo, "coordinator-report", "--since", "1h", "--lines", "-4")[1]
+    assert len(text.strip().splitlines()) == 1
