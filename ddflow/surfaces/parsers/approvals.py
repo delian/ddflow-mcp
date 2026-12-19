@@ -27,6 +27,7 @@ def register(s: argparse._SubParsersAction) -> None:
             ("approvals", "question"): H.cmd_approvals_question,
             ("approvals", "ask"): H.cmd_approvals_ask,
             ("approvals", "attest"): H.cmd_approvals_attest,
+            ("approvals", "relay"): H.cmd_approvals_relay,
             ("approvals", "approve"): H.cmd_approvals_approve,
             ("approvals", "deny"): H.cmd_approvals_deny,
             ("approvals", "answer"): H.cmd_approvals_answer,
