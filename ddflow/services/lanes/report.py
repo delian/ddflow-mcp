@@ -117,8 +117,8 @@ def merges(ctx: Any, cap: int = 0, bad: list[dict[str, str]] | None = None) -> l
     try:
         git = _git_landings(ctx, max(cap, 1) * GIT_PER_ROW)
     except READ_ERRORS as exc:  # the event rows read fine: only the git ones are lost
-        if not seen:
-            raise  # nothing to show: the whole part is unreadable, never "none"
+        if not seen or bad is None:
+            raise  # no collector to name the loss, or nothing to show: never a silent "none"
         git = []
         if bad is not None:
             bad.append({"part": "git merges", "reason": f"{type(exc).__name__}: {exc}"})

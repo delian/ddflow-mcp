@@ -358,6 +358,7 @@ def test_event_and_git_merges_interleave_by_time_and_a_remerge_hides_its_old_com
     log.append("worktree.merged", "X", {"sha": second})
     rows = _data(repo, "--since", "1h")["merges"]
     assert [r["item"] for r in rows].count("X") == 1
+    assert next(r for r in rows if r["item"] == "X")["sha"] == second[:12]
     assert not any(r["item"] in ("git: first landing", "git: second landing") for r in rows)
     ats = [r["at"] for r in rows if r["at"]]
     assert ats == sorted(ats)
@@ -471,3 +472,21 @@ def test_the_default_lines_and_window_come_from_config(repo, monkeypatch):
     monkeypatch.delenv("DDFLOW_DELTA_COORDINATOR_LINES")
     monkeypatch.setenv("DDFLOW_DELTA_COORDINATOR_SINCE", "2020-01-01")
     assert _data(repo)["since"].startswith("2020-01-01")
+
+
+def test_merges_without_a_collector_raises_on_a_git_failure(monkeypatch):
+    def broken(ctx, limit):
+        raise OSError("no git")
+
+    monkeypatch.setattr(LR, "_git_landings", broken)
+    ev = SimpleNamespace(
+        kind="worktree.merged",
+        subject="X",
+        data={"sha": "a" * 16},
+        ts="2026-01-01T00:00:00Z",
+        agent="a",
+    )
+    import pytest
+
+    with pytest.raises(OSError):
+        LR.merges(SimpleNamespace(since=0.0, recent=[ev]), 1)
