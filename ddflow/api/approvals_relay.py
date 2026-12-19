@@ -29,6 +29,18 @@ def _attest_step(repo: Path, agent: str) -> tuple[list[str], list[dict[str, str]
 
 def _result(data: dict, lines: list[str]) -> O.Outcome:
     out = data
+    if data["refused"]:
+        why = "; ".join(f"{r['id']}: {r['reason']}" for r in data["refused"])
+        text = "\n".join([*lines, *(t["say"] for t in data["typed"])])
+        return O.refused(
+            "approvals.relay",
+            f"{len(data['attested'])} attested; {len(data['refused'])} refused -- {why}",
+            **data,
+            text=text,
+        )
+    if not out["ids"] and data["typed"]:
+        lines.extend(f"{t['id']}: {t['say']}" for t in data["typed"])
+        return O.ok("approvals.relay", **data, text="\n".join(lines))
     if not out["ids"]:
         text = "\n".join([*lines, "nothing is waiting for a person"])
         if data["attested"] or data["withdrawn"]:
@@ -38,7 +50,9 @@ def _result(data: dict, lines: list[str]) -> O.Outcome:
     lines.append(
         "Put `input` to the person with AskUserQuestion, unaltered (each question carries its "
         "request id and digest), then run `ddflow approvals relay --attest` (it attests each "
-        f"answered one, tidies, and prints the next batch).{more}\n"
+        f"answered one, tidies, and prints the next batch).{more}"
+        + "".join(f"\n{t['id']}: {t['say']}" for t in data["typed"])
+        + "\n"
         + json.dumps(out["input"], indent=2, ensure_ascii=False)
     )
     return O.ok("approvals.relay", **data, text="\n".join(lines))

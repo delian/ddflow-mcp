@@ -28,7 +28,9 @@ from . import harness as H
 MAX_QUESTIONS = 4
 
 
-def _winner(row: dict[str, Any], rows: list[dict[str, Any]], now: float) -> dict[str, Any] | None:
+def _winner(
+    row: dict[str, Any], rows: list[dict[str, Any]], cfg: Config, now: float
+) -> dict[str, Any] | None:
     """An approved, answered request for the identical command that still covers ``row``."""
     for w in rows:
         if w is row or w["state"] != E.ANSWERED or w["outcome"] != E.APPROVED:
@@ -40,7 +42,8 @@ def _winner(row: dict[str, Any], rows: list[dict[str, Any]], now: float) -> dict
             w["use_ttl_s"] <= 0
             or now <= clock.epoch(w["answered_at"], default=0.0) + w["use_ttl_s"]
         )
-        if (not spent or w["policy"]) and window:
+        strong = row["min_level"] <= 1 or E.verified_level(w, cfg) >= row["min_level"]
+        if (not spent or w["policy"]) and window and strong:
             return w
     return None
 
@@ -49,7 +52,7 @@ def _reason(
     row: dict[str, Any], rows: list[dict[str, Any]], cfg: Config, now: float
 ) -> tuple[str, str]:
     """(event kind, why) when ``row`` is moot, else ("", "")."""
-    if row["type"] == APPROVAL and (w := _winner(row, rows, now)):
+    if row["type"] == APPROVAL and (w := _winner(row, rows, cfg, now)):
         by = "a standing policy" if w["policy"] else f"{w['answered_by']}"
         return "ask.withdrawn", f"superseded: {w['id']} approved the identical command ({by})"
     if row["type"] == APPROVAL:
@@ -95,7 +98,8 @@ def batch(
     ``skip`` maps an ask id to why this reader does not relay it."""
     skip = skip or {}
     rows = [r for r in E.pending(state, now) if r["id"] not in skip]
-    rows = [r for r in rows if r.get("min_level", 0) <= H.LEVEL or H.chat_t3(cfg)]
+    typed = [r for r in rows if r.get("min_level", 0) > H.LEVEL and H.chat_t3(cfg)]
+    rows = [r for r in rows if r.get("min_level", 0) <= H.LEVEL]
     rows.sort(key=lambda r: (r["requested_by"], r["verb"], r["requested_at"]))
     chosen, rest = (
         rows[: max(1, min(limit, MAX_QUESTIONS))],
@@ -110,4 +114,12 @@ def batch(
             for r in chosen
         ],
         "more": len(rest),
+        "typed": [
+            {
+                "id": r["id"],
+                "say": f"approve {r['id']} <first {cfg.approvals.min_digest_chars}+ digest characters>"
+                f" (or deny ...) typed in the person's own chat; `ddflow approvals show {r['id']}`",
+            }
+            for r in typed
+        ],
     }

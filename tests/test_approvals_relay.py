@@ -153,3 +153,40 @@ def test_relay_over_the_cli(repo, cfg):
     run_cli(repo, "init")
     code, out, err = run_cli(repo, "approvals", "relay", agent="bot")
     assert code == 2, (out, err)  # nothing waits: not a success
+
+
+def test_an_insufficient_assurance_winner_does_not_withdraw_a_stronger_sibling(repo, cfg):
+    log = EventLog(repo, "bot")
+    strong = E.Command("fixture.inspect", "prompt", 2)
+    sibling = _ask(log, cfg, "a", "x", command=strong)
+    E.record_policy(
+        log, cfg, subject="fixture.inspect:a", digest=E.digest_of("x"), text="f",
+        command=strong, rule_id="fixture", agent="bot", consume=False,
+    )  # fmt: skip
+    out = AR.approvals_relay(repo, agent="bot")
+    assert out.data["withdrawn"] == [] and sibling in out.data["ids"]
+    assert _row(log, sibling)["state"] == "pending"
+
+
+def test_a_typed_only_request_is_not_offered_as_a_tool_question(repo, cfg, monkeypatch):
+    log = EventLog(repo, "bot")
+    t3 = _ask(log, cfg, "t", "t", command=E.Command("fixture.inspect", "prompt", 3))
+    monkeypatch.setattr(harness, "chat_t3", lambda _cfg: True)
+    out = AR.approvals_relay(repo, agent="bot")
+    assert out.data["ids"] == [] and out.data["typed"][0]["id"] == t3
+    assert f"approve {t3}" in out.data["text"]
+
+
+def test_a_refused_attestation_keeps_the_relay_refused(repo, cfg, monkeypatch):
+    log = EventLog(repo, "bot")
+    _ask(log, cfg, "a", "a")
+    refusal = outcome.refused(
+        "approvals.attest",
+        "1 attested; 1 refused",
+        id=["Qa"],
+        refused=[{"id": "Qb", "reason": "no"}],
+    )
+    monkeypatch.setattr(AR.AH, "approvals_attest_all", lambda *a, **k: refusal)
+    out = AR.approvals_relay(repo, attest=True, agent="bot")
+    assert out.exit == outcome.REFUSED and "Qb: no" in out.reason
+    assert out.data["attested"] == ["Qa"] and out.data["ids"]  # the next batch is still returned
