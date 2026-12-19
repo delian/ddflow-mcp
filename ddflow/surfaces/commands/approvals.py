@@ -45,7 +45,7 @@ PAYLOADS = {
         "withdrawn",
         "skipped",
     ),
-    "settle": ("id", "recorded", "waiting", "refused", "messages"),
+    "settle": ("id", "recorded", "recording", "waiting", "refused", "messages"),
     "approve": ("id", "outcome"),
     "deny": ("id", "outcome"),
     "answer": ("id", "outcome"),

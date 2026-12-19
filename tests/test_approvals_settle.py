@@ -246,6 +246,7 @@ def test_prompt_logging_off_records_nothing_and_says_so(repo, cfg, chat):
     out = AS.approvals_settle(repo, agent="bot")
     assert out.exit == outcome.OK and out.data["recorded"] == []
     assert out.data["recording"].startswith("off")
+    assert "not recorded" in out.data["text"]
     assert not _prompts(log) and not [e for e in log.read_all() if e.kind == "session.started"]
 
 
@@ -258,3 +259,12 @@ def test_a_closure_by_a_spent_winner_says_to_file_a_new_request(repo, cfg, chat)
     out = AS.approvals_settle(repo, [first, twin], agent="bot")
     closure = next(m for m in out.data["messages"] if m.startswith("to ann:"))
     assert "file a new request" in closure and "use that one" not in closure
+
+
+def test_a_window_is_stale_only_after_its_last_second():
+    from ddflow.core import clock
+
+    t = clock.now_utc().timestamp()
+    at = lambda s: {"use_ttl_s": 100, "answered_at": clock.iso_at(t - s)}  # noqa: E731
+    assert not AS._stale(at(99)) and AS._stale(at(101))
+    assert not AS._stale({"use_ttl_s": 0, "answered_at": clock.iso_at(t - 10**6)})

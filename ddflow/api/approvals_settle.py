@@ -52,7 +52,7 @@ def _usable(row: Row) -> str:
 def _stale(row: Row) -> bool:
     """Whether the answered approval's spend window has passed."""
     left = _left(row)
-    return left is not None and left <= 0
+    return left is not None and left < 0  # `consume` refuses only past the window
 
 
 def _line(row: Row) -> str:
@@ -187,8 +187,13 @@ def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "
         "refused": refused,
         "messages": lines,
     }
+    note = (
+        []
+        if cfg.session.log_prompts
+        else ["answers are not recorded: [session].log_prompts is off"]
+    )
     text = "\n".join(
-        [*lines, *(f"{i}: no answer yet" for i in waiting)]
+        [*lines, *note, *(f"{i}: no answer yet" for i in waiting)]
         + [f"{r['id']}: {r['reason']}" for r in refused]
     )
     if refused:
