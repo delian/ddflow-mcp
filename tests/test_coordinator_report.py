@@ -280,7 +280,8 @@ def test_git_history_cut_is_named_only_when_something_was_left_out(repo):
     # a cut note survives an event merge with a sha (no prefix dedupe on it)
     EventLog(repo, "holder").append("worktree.merged", "X", {"sha": "abcdef1234567890"})
     cut = _data(repo, "--since", "1h", "--rows", "1")["merges"]
-    assert [m for m in cut if m.get("cut")] and [m for m in cut if m["item"] == "X"]
+    items = [m["item"] for m in cut]
+    assert cut[-1].get("cut") and "X" in items[:-1], items
     text = run_cli(repo, "coordinator-report", "--since", "1h", "--rows", "1")[1]
     assert "older not listed" in text
 
@@ -304,7 +305,8 @@ def test_a_question_shows_its_own_words_on_one_line(repo):
     _seed(repo)
     text = run_cli(repo, "coordinator-report", "--since", "1h")[1]
     assert "which colour?" in text
-    assert [ln for ln in text.splitlines() if "which colour?" in ln]
+    line = next(ln for ln in text.splitlines() if "which colour?" in ln)
+    assert "question by holder" in line, line
 
 
 def test_an_off_pipeline_failed_gate_is_counted(repo):
@@ -393,3 +395,46 @@ def test_a_negative_line_limit_is_clamped(repo):
 def test_collect_without_a_row_count_still_bounds_the_inspection():
     rows = LR.collect(SimpleNamespace(since=0.0, now=1.0), {}, 0)
     assert rows["unreadable"], "bare ctx cannot be read, and that is named"
+
+
+def _ctx_with_leases(repo, n):
+    from ddflow.adapters.clock import DEFAULT as CLOCK
+    from ddflow.api._base import _load
+    from ddflow.api.reporting import delta_sections as DS
+
+    run_cli(repo, "init")
+    for i in range(n):
+        run_cli(repo, "task", "add", f"T{i}", "--title", "t", "--globs", f"f{i}.py")
+        assert run_cli(repo, "claim", f"T{i}", "--no-worktree", agent=f"a{i}")[0] == 0
+    log, cfg, st = _load(repo, "")
+    return DS.DeltaContext(repo=repo, log=log, cfg=cfg, st=st, now=CLOCK.wall(), since=0.0)
+
+
+def test_collect_with_no_row_count_inspects_at_most_the_default(repo, monkeypatch):
+    ctx = _ctx_with_leases(repo, 4)
+    seen = []
+    real = LR.gate_rows
+    monkeypatch.setattr(LR, "gate_rows", lambda c, i: (seen.append(i), real(c, i))[1])
+    monkeypatch.setattr(LR, "DEFAULT_ROWS", 2)
+    data = LR.collect(ctx, {}, 0)
+    assert len(seen) == 2
+    assert [bool(r.get("skipped")) for r in data["running"]] == [False, False, True]
+    assert data["running"][-1]["count"] == 2
+
+
+def test_git_only_landing_sorts_between_two_event_landings(monkeypatch):
+    def ev(subject, ts, sha):
+        return SimpleNamespace(
+            kind="worktree.merged", subject=subject, data={"sha": sha}, ts=ts, agent="a"
+        )
+
+    git = [{"item": "git: middle", "sha": "9999999", "at": "2026-01-01T00:00:10Z", "by": ""}]
+    monkeypatch.setattr(LR, "_git_landings", lambda ctx, limit: git)
+    ctx = SimpleNamespace(
+        since=0.0,
+        recent=[
+            ev("A", "2026-01-01T00:00:00Z", "aaaaaaaaaaaaaaaa"),
+            ev("B", "2026-01-01T00:00:20Z", "bbbbbbbbbbbbbbbb"),
+        ],
+    )
+    assert [r["item"] for r in LR.merges(ctx, 1)] == ["A", "git: middle", "B"]
