@@ -205,3 +205,24 @@ def test_a_dash_prompt_is_sent_unchanged(tmp_path):
     assert res.ok
     rec = json.loads((tmp_path / "rec.json").read_text())
     assert rec["argv"][-2:] == ["--", "-n\nhello"]
+
+
+@pytest.mark.parametrize("key", ["approval_policy ", '"approval_policy"', "a..b", "", "x=y", "-c"])
+def test_non_canonical_config_keys_are_refused(tmp_path, key):
+    with pytest.raises(CE.ExecRefused):
+        CE.argv(CE.ExecSettings(config={key: "x"}), cwd=tmp_path)
+
+
+def test_a_deeply_nested_line_is_skipped_not_raised():
+    r = CE.parse_stream(["[" * 100000 + "]" * 100000, json.dumps(GOOD[0])])
+    assert r.skipped == 1 and r.thread_id == "t-1" and not r.ok
+
+
+def test_stderr_is_kept_when_the_cli_dies_before_any_event(tmp_path):
+    p = tmp_path / "codex"
+    p.write_text(
+        f"#!{sys.executable}\nimport sys\nsys.stderr.write('auth refused here')\nsys.exit(1)\n"
+    )
+    p.chmod(0o755)
+    res = CE.run(CE.ExecSettings(binary=str(p)), cwd=tmp_path, prompt="x")
+    assert not res.ok and "auth refused here" in res.error

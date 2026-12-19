@@ -23,6 +23,7 @@ the stream rules are data (`templates/streams.d`) read by the shared `stream_map
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -47,6 +48,8 @@ GUARDED_KEYS = frozenset(
         "approvals_reviewer",
     }
 )
+#: A canonical bare dotted TOML key: no spaces, quotes or empty segments, so no alias of a guarded key.
+_KEY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*")
 SANDBOXES = ("read-only", "workspace-write", "danger-full-access")
 FULL_ACCESS = "danger-full-access"
 #: Codex 0.172.0 rejects `untrusted` ("no longer supported"); these are the values seen valid.
@@ -87,7 +90,7 @@ class ExecSettings:
         if self.sandbox == FULL_ACCESS and not self.allow_full_access:
             out.append("danger-full-access needs allow_full_access set explicitly on the lane")
         for key in self.config:
-            if not key or "=" in key or key.startswith("-"):
+            if not _KEY.fullmatch(key):
                 out.append(f"config key {key!r} is not a plain dotted key")
             elif key.split(".")[0] in GUARDED_KEYS:
                 out.append(f"config key {key!r} is set by its own field, not by `config`")
@@ -219,7 +222,7 @@ def _event(line: str) -> dict | None:
         return None
     try:
         ev = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return ev if isinstance(ev, dict) else None
 
@@ -283,9 +286,13 @@ def run(
         what = "timed out" if got.timed_out else f"did not start: {got.error}"
         return ExecResult(state=FAILED, error=f"{HARNESS} exec {what}")
     res = parse_stream(got.stdout.splitlines(), got.returncode)
-    if got.returncode not in (0, None) and res.state == COMPLETED:
-        res.state = FAILED
-        res.error = (got.stderr or "").strip()[-500:] or f"exit {got.returncode}"
+    if got.returncode not in (0, None):
+        tail = (got.stderr or "").strip()[-500:]
+        if res.state == COMPLETED:
+            res.state = FAILED
+            res.error = tail or f"exit {got.returncode}"
+        elif res.state == MISSING and tail:
+            res.error = f"{res.error}; stderr: {tail}"
     return res
 
 
