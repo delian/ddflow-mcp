@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "delta.coordinator_lines"
+new = "60"
+why = "The most lines of text `ddflow coordinator-report` prints when no --lines is given."
+impact = "additive"
