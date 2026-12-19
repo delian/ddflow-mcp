@@ -40,6 +40,7 @@ def _call(repo, a, agent):
         depth=int(a.get("depth") or 0),
         result=bool(a.get("result")),
         timeout_s=a.get("timeout"),
+        cursor=a.get("seen") or "",
         blocking=bool(a.get("blocking")),
         agent=agent,
     )
@@ -53,7 +54,7 @@ def _text(out, a) -> str:
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("spawn",),
-        summary="plan a worker agent (--plan: starts nothing) or start one from an approved template, detached (--run); `status <lane>` reads it (--result: its fenced result), `wait <lane>` waits for it, `stop <lane>` stops it, `resume <lane>` re-invokes its session",
+        summary="plan a worker agent (--plan: starts nothing) or start one from an approved template, detached (--run); `status <lane>` reads it (--result: its fenced result), `wait [<lane>]` waits for it (no lane: for any lane of mine to need me), `stop <lane>` stops it, `resume <lane>` re-invokes its session",
         tool="ddflow_spawn",
         family="ddflow_admin",
         action="spawn",
@@ -157,6 +158,11 @@ COMMANDS: tuple[Command, ...] = (
                 "timeout",
                 type="number",
                 help="With wait: most seconds to block (capped by spawn.wait_timeout_s).",
+            ),
+            Param(
+                "seen",
+                help="With wait and no lane: the `seen` value the last call returned (reports each event once).",
+                default="",
             ),
         ),
     ),

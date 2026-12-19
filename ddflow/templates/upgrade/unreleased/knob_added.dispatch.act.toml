@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.act"
+new = '{"recover":"auto","complete":"auto","resume":"auto","verify":"auto","approve-relay":"ask","refill":"auto","park":"ask","wait":"auto","stop":"ask"}'
+why = "The operator accepted mechanical plus refill/resume autonomy inside caps while person approvals, parking and stops continue to ask."
+impact = "additive"

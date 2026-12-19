@@ -14,12 +14,13 @@ from test_orchestrator_monitor import (
 )
 
 from ddflow.adapters.clock import DEFAULT as CLOCK
-from ddflow.api.dispatch import _bounded_action_rows, _foreign_recovery_blocks, dispatch
+from ddflow.api.dispatch import _admit_rows, _foreign_recovery_blocks, dispatch
 from ddflow.config import Config
 from ddflow.core.clock import epoch
 from ddflow.core.model import fold
 from ddflow.services import leases as LEASES
 from ddflow.services.ask import engine as ASK
+from ddflow.services.dispatch.actions import contract
 from ddflow.services.orchestrator import (
     Act,
     action_row,
@@ -148,12 +149,17 @@ def test_b92_unavailable_recovery_does_not_spend_an_independent_action_slot(cfg)
     cfg.dispatch.actions_max = 1
     cfg.dispatch.resume_per_lane_h = 0
 
-    rows = _bounded_action_rows(
-        cfg, [Act("recover", "STALL"), Act("fill", "OTHER")], owner="controller", now=100.0
-    )
+    rows = contract(
+        cfg,
+        _admit_rows(
+            cfg, [Act("recover", "STALL"), Act("fill", "OTHER")], owner="controller", now=100.0
+        ),
+        controller="controller",
+    )["actions"]
+    by_verb = {row["verb"]: row for row in rows}
 
-    assert rows[0]["verb"] == "recover" and rows[0]["state"] == "operator_unavailable"
-    assert rows[1]["verb"] == "fill" and rows[1]["state"] == "actionable"
+    assert by_verb["recover"]["state"] == "operator_unavailable"
+    assert by_verb["refill"]["state"] == "actionable"
 
 
 def test_b92_live_peer_pause_is_never_reclaimed(log, cfg):
@@ -409,12 +415,15 @@ def test_b92_adopted_harness_worktree_requires_a_person_decision(cfg, monkeypatc
     )
     assert "harness-owned" in blocks["ONGOING"]
     assert "INDEPENDENT" not in blocks
-    rows = _bounded_action_rows(
-        cfg, [foreign, independent], "controller", 100.0, recovery_blocks=blocks
-    )
-    assert rows[0]["state"] == "operator_unavailable"
-    assert rows[0]["next_call"]["mcp"]["tool"] == "ddflow_claim"
-    assert rows[1]["state"] == "actionable"
+    rows = contract(
+        cfg,
+        _admit_rows(cfg, [foreign, independent], "controller", 100.0, recovery_blocks=blocks),
+        controller="controller",
+    )["actions"]
+    by_verb = {row["verb"]: row for row in rows}
+    assert by_verb["recover"]["state"] == "operator_unavailable"
+    assert by_verb["recover"]["next_call"]["mcp"]["tool"] == "ddflow_claim"
+    assert by_verb["refill"]["state"] == "actionable"
 
 
 def test_b92_zero_action_budget_preserves_a_live_exact_question(cfg):
@@ -436,3 +445,31 @@ def test_b92_zero_action_budget_preserves_a_live_exact_question(cfg):
 
     assert row["state"] == "waiting_operator" and row["approval"]["id"] == "Qexact"
     assert row["question"].startswith("Approve exactly this state?")
+
+
+def test_lane_resume_consumes_then_exhausts_the_advisor_resume_budget(log, cfg, repo, monkeypatch):
+    from test_dispatch_lifecycle import _steering_fixture
+
+    from ddflow.services import parking
+
+    _steering_fixture(repo, monkeypatch, "mine", "auto")
+    cfg.dispatch.resume_per_lane_h = 2
+    st = SimpleNamespace(parked={"PAUSED": {"state": "parked"}})
+    log.append("lane.parked", "PAUSED", {"holder": "controller"})
+
+    parking.resume(log, st, "PAUSED", by="controller")
+    assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall())["PAUSED"] == 1
+
+    cfg.dispatch.resume_per_lane_h = 1
+    log.append("lane.parked", "PAUSED", {"holder": "controller"})
+    parking.resume(log, st, "PAUSED", by="controller")
+    assert remaining_resume_attempts(log.read_all(), cfg, CLOCK.wall())["PAUSED"] == 0
+
+    result = dispatch(repo, agent="controller", briefs=False)
+    action = next(a for a in result.data["actions"] if a["verb"] == "resume")
+    assert action["mode"] == "ask"
+    assert action["state"] == "waiting_operator"
+    assert action["attempt_budget"] == 0
+    assert action["blocker"]["kind"] == "resume_budget"
+    assert "ddflow lanes resume own-lane" in action["next_call"]["cli"]
+    assert result.data["moves"] == []

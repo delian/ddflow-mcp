@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.tick_attempts"
+new = '2'
+why = "Tick lease audits have a bounded 1-8 attempt budget independent of the per-lane hourly resume budget, so tuning resume throttling cannot change writer-lock retries or consumption of a tick's assessment."
+impact = "additive"

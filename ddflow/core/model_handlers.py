@@ -154,6 +154,12 @@ from .records import (
 # at append time). Deriving one from the other removes the disagreement structurally.
 # ---------------------------------------------------------------------------------
 
+
+def _h_dispatch_audit(st: State, ev: Event) -> None:
+    """Dispatch flags/audits are derived from the ordered events; no duplicate fold state."""
+    return None
+
+
 HANDLERS: dict[str, Callable[[State, Event], None]] = {
     "phase.added": _linking(lambda st, ev: _h_added(st, ev, "phase")),
     "task.added": _linking(lambda st, ev: _h_added(st, ev, work_kind(ev.data))),
@@ -224,6 +230,9 @@ HANDLERS: dict[str, Callable[[State, Event], None]] = {
     "ci.result": _h_ci_result,
     "session.note": _h_session_note,
     "session.ended": _h_session_ended,
+    # AD-tick-contract: ordered audit/flag events; projections derive them on demand.
+    "dispatch.paused": _h_dispatch_audit,
+    "dispatch.acted": _h_dispatch_audit,
     "gate.out_of_order": _h_gate_out_of_order,
     "cadence.ran": _h_cadence,
     # first writer: api/schedule.py (define / update / remove)

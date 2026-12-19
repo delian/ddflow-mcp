@@ -433,6 +433,23 @@
    },
    "v": 1
   },
+  "dispatch.acted": {
+   "fields": {
+    "actions": ["int"],
+    "controller": ["str"],
+    "fingerprint": ["str"],
+    "state": ["str"],
+    "tick_id": ["str"]
+   },
+   "v": 1
+  },
+  "dispatch.paused": {
+   "fields": {
+    "controller": ["str"],
+    "paused": ["bool"]
+   },
+   "v": 1
+  },
   "export.acknowledged": {
    "fields": {},
    "v": 1

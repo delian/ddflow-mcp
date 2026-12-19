@@ -119,6 +119,14 @@ Read by the per-lane hourly cap (`[dispatch] resume_per_lane_h`) and the plan. S
 
 One kind with an `outcome` field stands for the three events of the design (`resume.proposed`, `resume.started`, `resume.skipped`): filter on `outcome`.
 
+## Control-session dispatch records
+
+`dispatch.paused` (owner `dispatch`, writer `api/dispatch.py`) is the replay-safe drain flag:
+`paused` and `controller`. `dispatch.acted` is one tick audit per semantic `fingerprint`, with
+`tick_id`, `controller`, `state` and the action count. Both folds deliberately keep no duplicate
+state: pause derives from the newest ordered event, while tick idempotence reads the audit
+fingerprints under the same append lock. See [dispatch-actions.md](dispatch-actions.md).
+
 ## Parked lanes
 
 `lane.parked`, `lane.resumed` and `lane.discarded` (`templates/events/parking.toml`, fold in

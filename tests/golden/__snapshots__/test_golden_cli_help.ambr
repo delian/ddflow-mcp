@@ -1196,14 +1196,18 @@
 # ---
 # name: test_help[ddflow dispatch]
   '''
-  usage: ddflow dispatch [-h] [--tick] [--launch] [--backend BACKEND] [--phase PHASE] [--item ITEM] [{on,off,status}]
+  usage: ddflow dispatch [-h] [--plan] [--tick] [--since SINCE] [--pause] [--resume] [--launch] [--backend BACKEND] [--phase PHASE] [--item ITEM] [{on,off,status}]
   
   positional arguments:
     {on,off,status}    launch kill switch: `ddflow dispatch off|on|status`
   
   options:
     -h, --help         show this help message and exit
-    --tick             record one audit note (advise + audit)
+    --plan             derive the read-only action stream (the default)
+    --tick             record at most one dispatch.acted audit for this fingerprint
+    --since SINCE      a prior fingerprint: suppress repeated actions when unchanged
+    --pause            record the drain flag (running work finishes; no new starts)
+    --resume           clear the drain flag (no native session resumption is assumed)
     --launch           start the planned lanes through the lane backend (needs dispatch.mode=launch)
     --backend BACKEND  with --launch: the lane backend (default dispatch.backend)
     --phase PHASE      restrict the ready set to this phase
@@ -4250,7 +4254,7 @@
 # ---
 # name: test_help[ddflow spawn]
   '''
-  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--native-tool NATIVE_TOOL] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [--result] [--blocking] [--timeout TIMEOUT] [{status,wait,stop,resume}] [lane]
+  usage: ddflow spawn [-h] [--plan] [--run] [--template TEMPLATE] [--worker WORKER] [--master MASTER] [--native-tool NATIVE_TOOL] [--model MODEL] [--route ROUTE] [--effort EFFORT] [--permissions PERMISSIONS] [--budget-usd BUDGET_USD] [--item ITEM] [--worktree {new,adopt,none}] [--task TASK] [--remote] [--depth DEPTH] [--result] [--blocking] [--timeout TIMEOUT] [--seen SEEN] [{status,wait,stop,resume}] [lane]
   
   positional arguments:
     {status,wait,stop,resume}
@@ -4286,6 +4290,8 @@
     --result              With status: the worker's fenced result.
     --blocking            Engine call: start the lane, then wait for it (spawn.allow_blocking).
     --timeout TIMEOUT     With wait: most seconds to block (capped by spawn.wait_timeout_s).
+    --seen SEEN           With wait and no lane: the `seen` value the last call returned (reports
+                          each event once).
   
   '''
 # ---
@@ -5162,8 +5168,8 @@
       constellation       the manifest of sibling projects: list, add, edit, remove, history, sync
       delta               what changed since a time: approvals, main, lanes, recovery, jobs,
                           progress, new bugs, cost
-      dispatch            the dispatcher's plan: what to start now, in order, on which lane (advise
-                          only)
+      dispatch            bounded dispatch@2 actions with exact calls, stable fingerprints and peer-
+                          safe refill
       suggest             send a bounded change to the lease holder of an item, as a suggestion
       handoff             print the handoff pack: queue, fleet, what to resume with its command,
                           pending asks, schedules, directives, reports, preferences, machine, risks
@@ -5189,8 +5195,8 @@
                           redeem` spends it)
       spawn               plan a worker agent (--plan: starts nothing) or start one from an approved
                           template, detached (--run); `status <lane>` reads it (--result: its fenced
-                          result), `wait <lane>` waits for it, `stop <lane>` stops it, `resume
-                          <lane>` re-invokes its session
+                          result), `wait [<lane>]` waits for it (no lane: for any lane of mine to
+                          need me), `stop <lane>` stops it, `resume <lane>` re-invokes its session
       stacks              show the stack this repository resolves to and its build, smoke, lock-
                           check and test commands
       status-report       the periodic status report now, or only when it is due

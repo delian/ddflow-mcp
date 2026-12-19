@@ -212,14 +212,22 @@ text_chars = 400
 spotcheck_min = 1
 
 [dispatch]
+enabled = true
 nudge = false
 nudge_cooldown_s = 1200
 nudge_max_chars = 400
 nudge_max_items = 5
+verify_window_s = 3600
+verify_scan_limit = 32
 actions_max = 8
 resume_per_lane_h = 2
+tick_attempts = 2
+derived_marker_max_bytes = 1048576
+launches_per_h = 4
+next_check_s = 240
+send_max_chars = 4000
+act = {recover = "auto", complete = "auto", resume = "auto", verify = "auto", approve-relay = "ask", refill = "auto", park = "ask", wait = "auto", stop = "ask"}
 mode = "propose"
-enabled = true
 kill_file = ".ddflow/local/dispatch.off"
 backend = "spawn"
 launch_max = 3
