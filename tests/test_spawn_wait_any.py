@@ -275,3 +275,14 @@ def test_a_harness_master_argument_does_not_hide_the_callers_lanes(repo):
     _register(repo, "mine", state="ended", alive=False, master="boss", klass="ok")
     out = _wait(repo, master="person")
     assert [e["lane"] for e in out.data["lane"]["attention"]] == ["mine"]
+
+
+def test_an_older_runs_end_record_does_not_classify_a_resumed_run(repo):
+    run_cli(repo, "init")
+    _register(repo, "r1", state="ended", alive=False, klass="ok")  # record written now
+    entry = REG.read(repo, "r1")
+    REG.write(REG.Entry(**{**entry.to_dict(), "started_at": time.time() + 3600}))  # resumed later
+    out = _wait(repo)
+    assert [(e["lane"], e["reason"]) for e in out.data["lane"]["attention"]] == [
+        ("r1", "unchecked")
+    ]

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
+from ..core import clock as CK
 from ..core import outcome as O
 from ..services.approvals import view as AV
 from ..services.lanes import ended as EN
@@ -52,7 +53,10 @@ def _facts(
         if master and e.master != master:
             continue
         state = SR._shown(e, REG.supervisor_alive(e), now)
-        klass = (ends.get(e.lane, ("", {}))[1] or {}).get("class")
+        end_ts, end = ends.get(e.lane, ("", {}))
+        # only an end record of THIS run (written after the run started) classifies it: an older
+        # run's record must not make a newer run read as a success
+        klass = (end or {}).get("class") if CK.epoch(end_ts, default=0.0) >= e.started_at else None
         rows.append({
             "lane": e.lane, "item": e.item, "state": state, "class": klass,
             "holder": e.holder, "ended_at": e.ended_at, "started_at": e.started_at, "supervisor_pid": e.supervisor_pid,
