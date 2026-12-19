@@ -29,7 +29,7 @@ def _entries(repo: Path) -> tuple[list[REG.Entry], list[str]]:
     """Every registry entry, and the names of the ones present but unreadable (never dropped
     silently: a lane whose state cannot be read is not "no lane")."""
     got, bad = [], []
-    for name in REG._lane_names(repo):  # noqa: SLF001 -- the registry's own listing
+    for name in REG._lane_names(repo):
         e, present = REG.read_checked(repo, name)
         if e is not None:
             got.append(e)
