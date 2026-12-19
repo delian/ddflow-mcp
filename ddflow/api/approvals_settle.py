@@ -55,20 +55,10 @@ def _verified(row: dict[str, Any] | None, ask_id: str) -> str:
     return ""
 
 
-def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "") -> O.Outcome:
-    """Attest ``ids`` (default: every pending request), record each person's answer, print lines."""
-    log, cfg, _st = _load(repo, agent)
-    if not cfg.approvals.accept_harness:
-        return O.refused(
-            "approvals.settle", "the harness channel is off ([approvals].accept_harness)"
-        )
-    before = asks_of(fold(log.read_all(), strict=False))
-    wanted = list(dict.fromkeys(ids or [r["id"] for r in E.pending(fold(log.read_all()))]))
-    fresh = {i for i in wanted if (before.get(i) or {}).get("state") == "pending"}
-    for ask_id in wanted:
-        if ask_id in fresh:
-            H.attest(log, cfg, ask_id, repo=repo)  # the verdict is read back from the row below
-    rows = asks_of(fold(log.read_all(), strict=False))
+def _classify(
+    rows: dict[str, dict[str, Any]], wanted: list[str], fresh: set[str]
+) -> tuple[list[dict[str, Any]], list[str], list[dict[str, str]]]:
+    """(settled rows, ids still waiting for an answer, refusals) after the attest step."""
     settled: list[dict[str, Any]] = []
     waiting: list[str] = []
     refused: list[dict[str, str]] = []
@@ -80,15 +70,37 @@ def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "
             refused.append({"id": ask_id, "reason": why})
         elif row is not None:
             settled.append(row)
-    sid, _how = S.resolve(log, "") if any(r["id"] in fresh for r in settled) else ("", "")
-    recorded: list[str] = []
-    for row in settled:
-        if row["id"] not in fresh:
-            continue  # answered earlier: its words were recorded then, never twice
-        S.prompt(
-            log, cfg, sid, f"[{row['id']}] {_answer(row)}", relayed_by=agent or log.agent_id
+    return settled, waiting, refused
+
+
+def _record(log, cfg, settled: list[dict[str, Any]], fresh: set[str], agent: str) -> list[str]:
+    """Record each newly attested answer as the person's prompt; one answered earlier is not
+    recorded twice."""
+    new = [r for r in settled if r["id"] in fresh]
+    if not new:
+        return []
+    sid, _how = S.resolve(log, "")
+    for row in new:
+        S.prompt(log, cfg, sid, f"[{row['id']}] {_answer(row)}", relayed_by=agent or log.agent_id)
+    return [r["id"] for r in new]
+
+
+def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "") -> O.Outcome:
+    """Attest ``ids`` (default: every pending request), record each person's answer, print lines."""
+    log, cfg, _st = _load(repo, agent)
+    if not cfg.approvals.accept_harness:
+        return O.refused(
+            "approvals.settle", "the harness channel is off ([approvals].accept_harness)"
         )
-        recorded.append(row["id"])
+    state = fold(log.read_all(), strict=False)
+    wanted = list(dict.fromkeys(ids or [r["id"] for r in E.pending(state)]))
+    fresh = {i for i in wanted if (asks_of(state).get(i) or {}).get("state") == "pending"}
+    for ask_id in wanted:
+        if ask_id in fresh:
+            H.attest(log, cfg, ask_id, repo=repo)  # the verdict is read back from the row below
+    rows = asks_of(fold(log.read_all(), strict=False))
+    settled, waiting, refused = _classify(rows, wanted, fresh)
+    recorded = _record(log, cfg, settled, fresh, agent)
     lines = [_line(r) for r in sorted(settled, key=lambda r: (r["requested_by"], r["id"]))]
     data = {
         "id": [r["id"] for r in settled],
@@ -98,7 +110,7 @@ def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "
         "messages": lines,
     }
     text = "\n".join(
-        [*lines, *(f"{i}: no answer yet" for i in waiting)]
+        [*data["messages"], *(f"{i}: no answer yet" for i in waiting)]
         + [f"{r['id']}: {r['reason']}" for r in refused]
     )
     if refused:
