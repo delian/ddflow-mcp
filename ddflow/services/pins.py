@@ -170,7 +170,9 @@ def in_order(recipes: list[Recipe]) -> list[Recipe]:
             (r for r in pending if all(n in placed or n not in names for n in r.needs)), None
         )
         if nxt is None:
-            raise ValueError("pin recipes have a needs cycle: " + ", ".join(r.name for r in pending))
+            raise ValueError(
+                "pin recipes have a needs cycle: " + ", ".join(r.name for r in pending)
+            )
         pending.remove(nxt)
         placed.add(nxt.name)
         done.append(nxt)

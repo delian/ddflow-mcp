@@ -286,7 +286,7 @@ def _foreign_import_refusal() -> O.Outcome | None:
     )
 
 
-def _regenerate_tail(
+def _regenerate_tail(  # noqa: PLR0913 -- one keyword per regeneration facet
     primary: Path,
     repo: Path,
     cfg,
@@ -308,7 +308,6 @@ def _regenerate_tail(
     before = PW.snapshot(repo, watched) if not check else {}
     if after_merge:
         return _after_merge_note(primary, repo, cfg, before, watched, check=check)
-    stamp: dict[str, object] = {}
     pending = None
     if not check and (unknown := _unknown_only(repo, cfg, only)) is not None:
         return unknown  # refused BEFORE any approval is asked or bound to the name (B332eccdbdb)
@@ -327,7 +326,6 @@ def _regenerate_tail(
         if isinstance(gate, O.Outcome):
             return gate
         pending = gate
-        stamp = gate.stamp
     # attributes follow the recipes (the hook is `--install`'s), even when the regeneration then
     # cannot run; what is written is reported. A refused `--only nosuch` writes nothing.
     attr_actions = [] if check else _follow_the_recipes(repo, cfg, only)
@@ -342,14 +340,25 @@ def _regenerate_tail(
         spend=_spend_under_lock(primary, agent, pending) if pending and pending.spend else None,
     )
     return _finish(
-        primary, repo, cfg, rep, before, watched, attr_actions, check, all_pins, pending, stamp, agent
+        primary,
+        repo,
+        cfg,
+        rep,
+        (before, watched),
+        attr_actions,
+        check,
+        all_pins,
+        pending,
+        agent,
     )
 
 
 def _finish(
-    primary, repo, cfg, rep, before, watched, attr_actions, check, all_pins, pending, stamp, agent
+    primary, repo, cfg, rep, snap, attr_actions, check, all_pins, pending, agent
 ) -> O.Outcome:
     """The outcome of a regeneration: record what was written, then diffs, warning, spend."""
+    before, watched = snap
+    stamp = pending.stamp if pending is not None else {}
     if not check:
         _record_written(primary, repo, before, watched)
     if rep.problem:
@@ -389,13 +398,16 @@ def _stale_set(repo: Path, cfg, on_progress) -> dict[str, str] | O.Outcome:
     return {n: APCS.pins_state(PW.snapshot(repo, files[n]))[:12] for n in names}
 
 
+_NUMSTAT_TABS = 2  # `added<TAB>removed<TAB>path`
+
+
 def _attach_diffs(repo: Path, cfg, out: O.Outcome) -> None:
     """Put each re-recorded pin's change on its row: ``N file(s) +added/-removed`` (git numstat)."""
     for row in out.data.get("pins", []):
         if not (isinstance(row, dict) and row.get("regenerated")):
             continue
         num = G.run(repo, "diff", "--numstat", "--", *row["files"])
-        lines = [ln.split("\t") for ln in num.out.splitlines() if ln.count("\t") == 2]
+        lines = [ln.split("\t") for ln in num.out.splitlines() if ln.count("\t") == _NUMSTAT_TABS]
         add = sum(int(a) for a, _, _ in lines if a.isdigit())
         rem = sum(int(r) for _, r, _ in lines if r.isdigit())
         row["diff"] = f"{len(lines)} file(s) +{add}/-{rem}"
