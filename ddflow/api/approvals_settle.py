@@ -12,11 +12,10 @@ from pathlib import Path
 from typing import Any
 
 from ..core import outcome as O
-from ..core.handlers.asks import ANSWERED, asks_of
+from ..core.handlers.asks import ANSWERED, PENDING, QUESTION, asks_of, status
 from ..core.model import fold
 from ..services import sessions as S
 from ..services.approvals import harness as H
-from ..services.ask import engine as E
 from ._base import _load
 
 #: How long an approval's answer stays spendable when the row carries no `use_ttl_s`.
@@ -37,7 +36,7 @@ def _usable(row: dict[str, Any]) -> str:
 
 def _line(row: dict[str, Any]) -> str:
     """One ready-to-send line for the agent that filed ``row``."""
-    spend = "spend it at once" if row["type"] != E.QUESTION else "act on it at once"
+    spend = "spend it at once" if row["type"] != QUESTION else "act on it at once"
     return (
         f"to {row['requested_by']}: request {row['id']} answered by the operator: "
         f"{_answer(row)!r}; {spend}, usable {_usable(row)}."
@@ -49,7 +48,7 @@ def _verified(row: dict[str, Any] | None, ask_id: str) -> str:
     if row is None:
         return f"no ask {ask_id}"
     if row["state"] != ANSWERED:
-        return f"{ask_id} is {E.status(row)}, not answered"
+        return f"{ask_id} is {status(row)}, not answered"
     if row.get("human") is not True:
         return f"{ask_id} was not answered by a person (answered_by {row['answered_by']!r})"
     return ""
@@ -64,7 +63,7 @@ def _classify(
     refused: list[dict[str, str]] = []
     for ask_id in wanted:
         row = rows.get(ask_id)
-        if row is not None and row["state"] == "pending" and ask_id in fresh:
+        if row is not None and row["state"] == PENDING and ask_id in fresh:
             waiting.append(ask_id)  # no answer in the transcript yet: not a failure
         elif why := _verified(row, ask_id):
             refused.append({"id": ask_id, "reason": why})
@@ -93,8 +92,10 @@ def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "
             "approvals.settle", "the harness channel is off ([approvals].accept_harness)"
         )
     state = fold(log.read_all(), strict=False)
-    wanted = list(dict.fromkeys(ids or [r["id"] for r in E.pending(state)]))
-    fresh = {i for i in wanted if (asks_of(state).get(i) or {}).get("state") == "pending"}
+    wanted = list(
+        dict.fromkeys(ids or [i for i, r in asks_of(state).items() if status(r) == PENDING])
+    )
+    fresh = {i for i in wanted if (asks_of(state).get(i) or {}).get("state") == PENDING}
     for ask_id in wanted:
         if ask_id in fresh:
             H.attest(log, cfg, ask_id, repo=repo)  # the verdict is read back from the row below
