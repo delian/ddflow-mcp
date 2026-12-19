@@ -182,9 +182,10 @@ def cmd_approvals_relay(a, c: Ctx) -> int:
 
 
 def cmd_approvals_settle(a, c: Ctx) -> int:
-    return _finish(
-        c, AS.approvals_settle(c.repo, list(a.ids or []), agent=c.requested_agent), "settle"
-    )
+    out = AS.approvals_settle(c.repo, list(a.ids or []), agent=c.requested_agent)
+    if out.exit == O.REFUSED and not c.json and out.data.get("text"):
+        print(out.data["text"])  # the settled lines are not lost behind a partial refusal
+    return _finish(c, out, "settle")
 
 
 def cmd_approvals_log(a, c: Ctx) -> int:

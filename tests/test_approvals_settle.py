@@ -3,6 +3,8 @@ their prompt, and prints one message per waiting agent. It never approves anythi
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from conftest import run_cli
 
@@ -15,7 +17,7 @@ from ddflow.services import actors
 from ddflow.services.approvals import harness
 from ddflow.services.ask import engine as E
 
-CMD = E.Command("fixture.inspect", "prompt", 1)
+CMD = E.Command("fixture.inspect", "prompt", 1, use_ttl_s=3600)
 PERSON = actors.Actor("operator", "operator", "terminal", frozenset({"approve"}))
 
 
@@ -116,15 +118,50 @@ def test_cli_settle_is_wired(repo, cfg):
     assert code == 2, (out, err)
 
 
-def test_the_spend_window_follows_the_configured_ttl(repo, cfg, chat):
-    run_cli(repo, "init")
-    conf = repo / ".ddflow" / "config.toml"
-    conf.write_text(conf.read_text() + "\n[approvals]\nuse_ttl_s = 900\n")
+def test_the_spend_window_is_the_one_recorded_on_the_request(repo, cfg, chat):
     log = EventLog(repo, "bot")
-    one = _ask(log, cfg, "a", "zed")
-    chat[one] = "approved"
+    short = E.request(
+        log, cfg, subject="fixture.inspect:s", digest=E.digest_of("s"), text="s",
+        command=E.Command("fixture.inspect", "prompt", 1, use_ttl_s=900),
+    ).id  # fmt: skip
+    forever = E.request(
+        log, cfg, subject="fixture.inspect:f", digest=E.digest_of("f"), text="f",
+        command=E.Command("fixture.inspect", "prompt", 1, use_ttl_s=0),
+    ).id  # fmt: skip
+    chat.update({short: "approved", forever: "approved"})
     out = AS.approvals_settle(repo, agent="bot")
-    assert "usable for 15 min" in out.data["messages"][0], out.data
+    by = {m.split("request ")[1].split(" ")[0]: m for m in out.data["messages"]}
+    assert "usable for 15 min" in by[short] and "usable with no expiry" in by[forever]
+
+
+def test_an_answer_attested_elsewhere_and_never_recorded_is_recorded_once(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    E.answer(log, cfg, one, "approved", actor=PERSON, digest=E.digest_of("a"))
+    assert not _prompts(log)
+    AS.approvals_settle(repo, [one], agent="bot")
+    AS.approvals_settle(repo, [one], agent="bot")
+    assert len([p for p in _prompts(log) if f"[{one}]" in str(p.data)]) == 1
+
+
+def test_cli_prints_the_settled_lines_beside_a_partial_refusal(
+    repo, cfg, chat, monkeypatch, capsys
+):
+    from ddflow.surfaces.commands import approvals as CMDS
+
+    log = EventLog(repo, "bot")
+    good, locked = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "b", "ann")
+    chat[good] = "approved"
+    real = harness.attest
+    monkeypatch.setattr(
+        harness, "attest",
+        lambda lg, c, i, **k: (False, "needs a typed answer") if i == locked else real(lg, c, i, **k),
+    )  # fmt: skip
+
+    ctx = SimpleNamespace(json=False, repo=repo, requested_agent="bot", out=print)
+    code = CMDS.cmd_approvals_settle(SimpleNamespace(ids=[]), ctx)
+    seen = capsys.readouterr()
+    assert code == outcome.REFUSED and "to zed:" in seen.out and "needs a typed answer" in seen.err
 
 
 def test_an_answer_another_settle_recorded_meanwhile_is_not_recorded_again(repo, cfg, chat):
@@ -149,7 +186,7 @@ def test_racing_first_records_exactly_one(repo, cfg, chat):
     def settle(i):
         lg = EventLog(repo, f"racer{i}")
         barrier.wait()
-        got.append(AS._record(lg, cfg, [row], {one}, f"racer{i}"))
+        got.append(AS._record(lg, cfg, [row], f"racer{i}"))
 
     threads = [threading.Thread(target=settle, args=(i,)) for i in range(4)]
     [t.start() for t in threads]

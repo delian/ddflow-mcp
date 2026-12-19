@@ -12,10 +12,10 @@ file, process or network itself and never imports the ask engine."""
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Any
 
-from ..config import Config
 from ..core import clock
 from ..core import outcome as O
 from ..core.handlers.asks import ANSWERED, PENDING, QUESTION, SUPERSEDED, asks_of, status
@@ -32,27 +32,30 @@ def _answer(row: Row) -> str:
     return str(row.get("answer") or row.get("outcome") or "")
 
 
-def _ttl(row: Row, cfg: Config) -> int:
-    """The seconds an answer stays spendable: the row's own window, else `[approvals].use_ttl_s`."""
-    return int(row.get("use_ttl_s") or 0) or cfg.approvals.use_ttl_s
-
-
-def _usable(row: Row, cfg: Config) -> str:
-    ttl = _ttl(row, cfg)
+def _left(row: Row) -> float | None:
+    """Seconds the answered approval can still be spent, as `consume` counts them (the window
+    recorded on the request; none recorded means no expiry): None when it never expires."""
+    ttl = int(row.get("use_ttl_s") or 0)
     if ttl <= 0:
-        return "for as long as it is valid"
-    return f"for {ttl // 3600} h" if ttl % 3600 == 0 else f"for {max(ttl // 60, 1)} min"
+        return None
+    return clock.epoch(row["answered_at"], default=0.0) + ttl - clock.now_utc().timestamp()
 
 
-def _stale(row: Row, cfg: Config) -> bool:
+def _usable(row: Row) -> str:
+    left = _left(row)
+    if left is None:
+        return "with no expiry"
+    mins = max(math.ceil(left / 60), 1)
+    return f"for {mins // 60} h" if mins % 60 == 0 else f"for {mins} min"
+
+
+def _stale(row: Row) -> bool:
     """Whether the answered approval's spend window has passed."""
-    ttl = _ttl(row, cfg)
-    return (
-        ttl > 0 and clock.now_utc().timestamp() > clock.epoch(row["answered_at"], default=0.0) + ttl
-    )
+    left = _left(row)
+    return left is not None and left <= 0
 
 
-def _line(row: Row, cfg: Config) -> str:
+def _line(row: Row) -> str:
     """One ready-to-send line for the agent that filed ``row``: what it may do now."""
     who, ask_id, said = row["requested_by"], row["id"], _answer(row)
     if row["type"] == QUESTION:
@@ -61,11 +64,11 @@ def _line(row: Row, cfg: Config) -> str:
         return f"to {who}: request {ask_id} was {said!r} by the operator; do not run the command."
     if row["uses"] > 0 and row["used"] >= row["uses"]:
         return f"to {who}: request {ask_id} is approved but already spent; file a new request."
-    if _stale(row, cfg):
+    if _stale(row):
         return f"to {who}: request {ask_id} is approved but its window has passed; file a new one."
     return (
         f"to {who}: request {ask_id} answered by the operator: {said!r}; spend it at once, "
-        f"usable {_usable(row, cfg)}."
+        f"usable {_usable(row)}."
     )
 
 
@@ -117,12 +120,13 @@ def _classify(
     return settled, closed, waiting, refused
 
 
-def _record(log, cfg, settled: list[Row], fresh: set[str], agent: str) -> list[str]:
-    """Record each newly attested answer as the person's prompt, once. The check and the append
+def _record(log, cfg, settled: list[Row], agent: str) -> list[str]:
+    """Record each settled answer as the person's prompt, once (also one attested earlier by
+    another route and never recorded). The check and the append
     run under the log's append lock, so two settles racing on one request record it once: the
     second sees the first's prompt. Returns the ids this call recorded; none when prompt
     logging is off (`[session].log_prompts`), which also opens no session."""
-    mine = [r for r in settled if r["id"] in fresh]
+    mine = settled
     if not mine or not cfg.session.log_prompts:
         return []
     done: list[str] = []
@@ -161,8 +165,8 @@ def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "
     verdicts = _attest(log, cfg, repo, wanted, before)
     rows = asks_of(fold(log.read_all(), strict=False))
     settled, closed, waiting, refused = _classify(rows, wanted, verdicts)
-    recorded = _record(log, cfg, settled, set(verdicts), agent)
-    lines = [_line(r, cfg) for r in sorted(settled, key=lambda r: (r["requested_by"], r["id"]))]
+    recorded = _record(log, cfg, settled, agent)
+    lines = [_line(r) for r in sorted(settled, key=lambda r: (r["requested_by"], r["id"]))]
     lines += [_closed_line(r, str(r["superseded_by"])) for r in closed]
     data = {
         "id": [r["id"] for r in settled],
