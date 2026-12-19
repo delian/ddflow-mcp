@@ -3,49 +3,20 @@
 Declared once as an ACTION of the existing `ddflow_view` tool (no new always-listed MCP tool);
 the work is `services/lanes/report.py`, composed over the `ddflow delta` sections.
 
-Ports and adapters: no new port; this module is the only one that loads the log and reads the
-clock (`adapters.clock`) and hands the delta section builders to the service. The name is
+Ports and adapters: no new port; this module only declares the command. The use case that loads
+the log, reads the clock (`adapters.clock`) and hands the delta section builders to the service
+is `api/reporting/coordinator_report.py`. The name is
 `coordinator-report` because `ddflow report ITEM` (the completion report) owns `report`.
 """
 
 from __future__ import annotations
 
-from ...adapters.clock import DEFAULT as CLOCK
-from ...api._base import _load
-from ...api.reporting import delta as D
-from ...api.reporting import delta_sections as DS
-from ...core import outcome as O
-from ...services.lanes import report as LR
 from ..registry import Command, Param
+from ..tools._common import _api
 
 
 def _text(out, a) -> str:
     return out.data.get("text") or out.reason
-
-
-def _run(repo, a, agent):
-    """Load once, build the delta context and hand the section builders to the service."""
-
-    log, cfg, st = _load(repo, agent)
-    now = CLOCK.wall()
-    try:
-        start = D._parse_since(a.get("since") or "1h", now)
-    except ValueError as exc:
-        return O.failed("coordinator-report", str(exc))
-    ctx = DS.DeltaContext(
-        repo=repo, log=D._OneRead(log), cfg=cfg, st=st, now=now, since=start, agent=agent
-    )
-    parts = {
-        "lanes": DS._lanes,
-        "main": DS._main,
-        "approvals": DS._approvals,
-        "bugs": DS._bugs,
-    }
-    rows = max(int(a.get("rows") or cfg.delta.rows), 1)
-    data = LR.collect(ctx, parts, rows)
-    lines = max(int(a.get("lines") or LR.DEFAULT_LINES), 1)
-    data["text"] = LR.render(data, lines, rows)
-    return O.ok("coordinator-report", **data)
 
 
 COMMANDS: tuple[Command, ...] = (
@@ -66,7 +37,13 @@ COMMANDS: tuple[Command, ...] = (
             "`ddflow brief` and `ddflow delta`."
         ),
         wire_shape=(["coordinator-report", "--since", "2020-01-01"], {"since": "2020-01-01"}),
-        call=_run,
+        call=lambda repo, a, agent: _api().reporting.coordinator_report(
+            repo,
+            since=a.get("since") or "",
+            rows=int(a.get("rows") or 0),
+            lines=int(a.get("lines") or 0),
+            agent=agent,
+        ),
         payload=(
             "since",
             "now",
