@@ -22,20 +22,14 @@ def _text(out, a) -> str:
 COMMANDS: tuple[Command, ...] = (
     Command(
         path=("coordinator-report",),
-        summary="the hourly check: lanes, main, waiting approvals, running items' gates, new bugs, merges",
+        summary="the hourly check in one bounded read",
         tool="ddflow_coordinator_report",
         via=("ddflow_coordinator_report",),
         family="ddflow_view",
         action="coordinator_report",
         tier="all",
         help_group="Reading the queue",
-        description=(
-            "One bounded read (under 60 lines by default) for a control session's periodic "
-            "check: live and stale lanes (finished folded), main, approvals and questions "
-            "waiting, each running item's gates (stale, failed, untriaged), bugs filed and "
-            "merges landed since a time, and what could not be read. Read-only; see also "
-            "`ddflow brief` and `ddflow delta`."
-        ),
+        description="The hourly check in under 60 lines: lanes, main, approvals, running gates, new bugs, merges.",
         wire_shape=(["coordinator-report", "--since", "2020-01-01"], {"since": "2020-01-01"}),
         call=lambda repo, a, agent: _api().reporting.coordinator_report(
             repo,
@@ -60,21 +54,21 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "since",
-                help="Duration back or date/time; default 1h.",
+                help="",
                 cli_help="a duration back (90m, 24h) or a date or time; default 1h",
                 default="",
             ),
             Param(
                 "rows",
                 type="integer",
-                help="Most rows per part; default [delta].rows.",
+                help="",
                 cli_help="most rows per part, and running items inspected (default [delta].rows)",
                 default=0,
             ),
             Param(
                 "lines",
                 type="integer",
-                help="Most lines of text; default 60.",
+                help="",
                 cli_help="most lines of text (default 60)",
                 default=0,
             ),
