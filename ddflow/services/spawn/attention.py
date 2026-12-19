@@ -76,7 +76,8 @@ def _ask_event(lane: str, item: str, ask: Mapping[str, Any]) -> tuple[str, dict[
     )
     return f"ask:{ask['id']}", {
         "lane": lane, "item": item, "reason": "question" if is_q else "approval",
-        "ask": ask["id"], "verb": ask.get("verb", ""), "next": nxt,
+        "ask": ask["id"], "verb": ask.get("verb", ""),
+        "digest": ask.get("digest", ""), "expires_at": ask.get("expires_at", ""), "next": nxt,
     }  # fmt: skip
 
 

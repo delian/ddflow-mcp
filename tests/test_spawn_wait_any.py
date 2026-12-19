@@ -225,3 +225,20 @@ def test_an_unreadable_entry_is_never_read_as_no_lanes(repo):
     out = _wait(repo)
     assert out.exit == 0 and out.data["lane"]["unreadable"] == ["broken"]
     assert "broken" in out.data["text"]
+
+
+def test_an_unreadable_entry_is_named_beside_a_readable_running_lane_on_timeout(repo):
+    run_cli(repo, "init")
+    REG.directory(repo).mkdir(parents=True, exist_ok=True)
+    (REG.directory(repo) / "broken.json").write_text("{not json")
+    _register(repo, "run1")
+    out = _wait(repo)
+    assert out.exit == 2 and out.data["lane"]["unreadable"] == ["broken"]
+    assert "broken" in out.data["text"] and out.data["lane"]["running"] == ["run1"]
+
+
+def test_an_ask_event_keeps_the_digest_and_expiry():
+    ask = {"id": "A", "requested_by": "h-a", "type": "approval", "verb": "v",
+           "digest": "d123", "expires_at": "2026-12-20T00:00:00Z"}  # fmt: skip
+    got = AT.scan([_lane("a", state="running", klass=None)], [ask], set(), cap=5)
+    assert got.events[0]["digest"] == "d123" and got.events[0]["expires_at"].startswith("2026")

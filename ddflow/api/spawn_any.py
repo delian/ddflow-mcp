@@ -57,7 +57,14 @@ def _facts(
             "agent_alive": SS.agent_alive(e),
         })  # fmt: skip
     asks = [
-        {"id": r["id"], "requested_by": r["requested_by"], "type": r["type"], "verb": r["verb"]}
+        {
+            "id": r["id"],
+            "requested_by": r["requested_by"],
+            "type": r["type"],
+            "verb": r["verb"],
+            "digest": r["digest"],
+            "expires_at": r["expires_at"],
+        }
         for r in AV.waiting_for_a_person(st)
     ]
     return rows, asks, unreadable
