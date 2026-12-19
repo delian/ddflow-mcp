@@ -4,7 +4,11 @@ prompt, and print one ready-to-send line per waiting agent.
 
 It never approves or answers anything: the attest step reads the harness-written transcript
 (`approvals.harness.attest`), and a request counts as settled only when its folded row says a
-PERSON answered it (state answered, `human`). Anything else is refused and recorded nowhere."""
+PERSON answered it (state answered, `human`). Anything else is refused and recorded nowhere.
+
+Ports and adapters: no new port. It composes the harness attest path (transcript read through its
+existing adapter), the session-prompt service and the read-only ask fold; the api layer opens no
+file, process or network itself and never imports the ask engine."""
 
 from __future__ import annotations
 
