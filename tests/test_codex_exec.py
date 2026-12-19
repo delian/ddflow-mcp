@@ -123,6 +123,17 @@ def test_full_access_needs_explicit_setting_and_worktree(tmp_path):
     assert "full_access" not in CE.record(CE.ExecSettings(), wt)
 
 
+def test_forged_gitdir_pointer_is_not_a_worktree(tmp_path):
+    d = tmp_path / "fake"
+    d.mkdir()
+    (d / ".git").write_text("gitdir: /tmp/worktrees/fake\n")
+    assert not CE.is_linked_worktree(d)
+    s = CE.ExecSettings(sandbox=CE.FULL_ACCESS, allow_full_access=True)
+    with pytest.raises(CE.ExecRefused, match="worktree"):
+        CE.argv(s, cwd=d)
+    assert CE.is_linked_worktree(worktree(tmp_path))
+
+
 def test_from_mapping_refuses_unknown():
     with pytest.raises(CE.ExecRefused):
         CE.from_mapping({"sandbox": "read-only", "yolo": True})

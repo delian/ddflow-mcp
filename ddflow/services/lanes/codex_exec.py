@@ -86,16 +86,25 @@ def from_mapping(raw: Mapping[str, Any] | None) -> ExecSettings:
 
 
 def is_linked_worktree(path: Path) -> bool:
-    """True when ``path`` is the root of a linked git worktree (its `.git` is a pointer file
-    into `<repo>/.git/worktrees/<name>`), never the main checkout or a bare directory."""
-    git = Path(path) / ".git"
+    """True when ``path`` is the root of a real linked git worktree: its `.git` file points at an
+    existing `<repo>/.git/worktrees/<name>` directory whose own `gitdir` file points back at this
+    `.git`. A pointer file alone (a forged `gitdir:` line) is not enough."""
+    root = Path(path)
+    git = root / ".git"
     try:
         if not git.is_file():
             return False
         head = git.read_text(encoding="utf-8", errors="replace").strip()
+        if not head.startswith("gitdir:"):
+            return False
+        admin = Path(head[len("gitdir:") :].strip())
+        admin = (admin if admin.is_absolute() else root / admin).resolve()
+        if not admin.is_dir() or admin.parent.name != "worktrees":
+            return False
+        back = (admin / "gitdir").read_text(encoding="utf-8", errors="replace").strip()
+        return Path(back).resolve() == git.resolve()
     except OSError:
         return False
-    return head.startswith("gitdir:") and "/worktrees/" in head.replace("\\", "/")
 
 
 def binary_of(s: ExecSettings, *, which: Callable[[str], str | None] = FS.which) -> str:
