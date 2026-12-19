@@ -461,3 +461,13 @@ def test_a_commit_of_events_and_blobs_only_is_not_a_landing(repo):
     items = [r["item"] for r in _data(repo, "--since", "1h")["merges"]]
     assert "git: mixed work" in items
     assert not any("bookkeeping only" in i for i in items), items
+
+
+def test_the_default_lines_and_window_come_from_config(repo, monkeypatch):
+    _seed(repo)
+    monkeypatch.setenv("DDFLOW_DELTA_COORDINATOR_LINES", "4")
+    text = run_cli(repo, "coordinator-report")[1]
+    assert len(text.strip().splitlines()) == 4
+    monkeypatch.delenv("DDFLOW_DELTA_COORDINATOR_LINES")
+    monkeypatch.setenv("DDFLOW_DELTA_COORDINATOR_SINCE", "2020-01-01")
+    assert _data(repo)["since"].startswith("2020-01-01")
