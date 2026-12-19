@@ -12,37 +12,67 @@ from pathlib import Path
 from typing import Any
 
 from ..config import Config
+from ..core import clock
 from ..core import outcome as O
-from ..core.handlers.asks import ANSWERED, PENDING, QUESTION, asks_of, status
+from ..core.handlers.asks import ANSWERED, PENDING, QUESTION, SUPERSEDED, asks_of, status
 from ..core.model import fold
 from ..services import sessions as S
 from ..services.approvals import harness as H
 from ._base import _load
 
+Row = dict[str, Any]
 
-def _answer(row: dict[str, Any]) -> str:
+
+def _answer(row: Row) -> str:
     """The person's answer as given: free text, else the chosen option or approved/denied."""
     return str(row.get("answer") or row.get("outcome") or "")
 
 
-def _usable(row: dict[str, Any], cfg: Config) -> str:
-    """How long the answer stays spendable: the row's own window, else `[approvals].use_ttl_s`."""
-    ttl = int(row.get("use_ttl_s") or 0) or cfg.approvals.use_ttl_s
+def _ttl(row: Row, cfg: Config) -> int:
+    """The seconds an answer stays spendable: the row's own window, else `[approvals].use_ttl_s`."""
+    return int(row.get("use_ttl_s") or 0) or cfg.approvals.use_ttl_s
+
+
+def _usable(row: Row, cfg: Config) -> str:
+    ttl = _ttl(row, cfg)
     if ttl <= 0:
         return "for as long as it is valid"
     return f"for {ttl // 3600} h" if ttl % 3600 == 0 else f"for {max(ttl // 60, 1)} min"
 
 
-def _line(row: dict[str, Any], cfg: Config) -> str:
-    """One ready-to-send line for the agent that filed ``row``."""
-    spend = "spend it at once" if row["type"] != QUESTION else "act on it at once"
+def _stale(row: Row, cfg: Config) -> bool:
+    """Whether the answered approval's spend window has passed."""
+    ttl = _ttl(row, cfg)
     return (
-        f"to {row['requested_by']}: request {row['id']} answered by the operator: "
-        f"{_answer(row)!r}; {spend}, usable {_usable(row, cfg)}."
+        ttl > 0 and clock.now_utc().timestamp() > clock.epoch(row["answered_at"], default=0.0) + ttl
     )
 
 
-def _verified(row: dict[str, Any] | None, ask_id: str) -> str:
+def _line(row: Row, cfg: Config) -> str:
+    """One ready-to-send line for the agent that filed ``row``: what it may do now."""
+    who, ask_id, said = row["requested_by"], row["id"], _answer(row)
+    if row["type"] == QUESTION:
+        return f"to {who}: question {ask_id} answered by the operator: {said!r}; act on it at once."
+    if row["outcome"] != "approved":
+        return f"to {who}: request {ask_id} was {said!r} by the operator; do not run the command."
+    if row["uses"] > 0 and row["used"] >= row["uses"]:
+        return f"to {who}: request {ask_id} is approved but already spent; file a new request."
+    if _stale(row, cfg):
+        return f"to {who}: request {ask_id} is approved but its window has passed; file a new one."
+    return (
+        f"to {who}: request {ask_id} answered by the operator: {said!r}; spend it at once, "
+        f"usable {_usable(row, cfg)}."
+    )
+
+
+def _closed_line(row: Row, winner: str) -> str:
+    return (
+        f"to {row['requested_by']}: request {row['id']} is closed: the equivalent request "
+        f"{winner} was approved by the operator; use that one."
+    )
+
+
+def _verified(row: Row | None, ask_id: str) -> str:
     """Why ``ask_id`` is not a settled person's answer, or an empty string when it is."""
     if row is None:
         return f"no ask {ask_id}"
@@ -54,29 +84,42 @@ def _verified(row: dict[str, Any] | None, ask_id: str) -> str:
 
 
 def _classify(
-    rows: dict[str, dict[str, Any]], wanted: list[str], fresh: set[str]
-) -> tuple[list[dict[str, Any]], list[str], list[dict[str, str]]]:
-    """(settled rows, ids still waiting for an answer, refusals) after the attest step."""
-    settled: list[dict[str, Any]] = []
+    rows: dict[str, Row], wanted: list[str], verdicts: dict[str, str]
+) -> tuple[list[Row], list[Row], list[str], list[dict[str, str]]]:
+    """(settled rows, rows closed by a settled winner, ids still waiting, refusals), after the
+    attest step. ``verdicts`` holds what `attest` said for each request it was asked about."""
+    settled: list[Row] = []
+    closed: list[Row] = []
     waiting: list[str] = []
     refused: list[dict[str, str]] = []
     for ask_id in wanted:
         row = rows.get(ask_id)
-        if row is not None and row["state"] == PENDING and ask_id in fresh:
-            waiting.append(ask_id)  # no answer in the transcript yet: not a failure
+        said = verdicts.get(ask_id)
+        if row is not None and status(row) == PENDING and said is not None:
+            if said.startswith(H.WAITING):
+                waiting.append(ask_id)  # no answer in the transcript yet: not a failure
+            else:
+                refused.append({"id": ask_id, "reason": said})  # attest's own refusal
+        elif row is not None and row["state"] == SUPERSEDED:
+            winner = rows.get(str(row.get("superseded_by")))
+            if winner is not None and not _verified(winner, winner["id"]):
+                closed.append(row)  # an equivalent request won: a closure, not a failure
+            else:
+                refused.append({"id": ask_id, "reason": _verified(row, ask_id)})
         elif why := _verified(row, ask_id):
             refused.append({"id": ask_id, "reason": why})
         elif row is not None:
             settled.append(row)
-    return settled, waiting, refused
+    return settled, closed, waiting, refused
 
 
-def _record(log, cfg, settled: list[dict[str, Any]], fresh: set[str], agent: str) -> list[str]:
+def _record(log, cfg, settled: list[Row], fresh: set[str], agent: str) -> list[str]:
     """Record each newly attested answer as the person's prompt, once. The check and the append
     run under the log's append lock, so two settles racing on one request record it once: the
-    second sees the first's prompt. Returns the ids this call recorded."""
+    second sees the first's prompt. Returns the ids this call recorded; none when prompt
+    logging is off (`[session].log_prompts`), which also opens no session."""
     mine = [r for r in settled if r["id"] in fresh]
-    if not mine:
+    if not mine or not cfg.session.log_prompts:
         return []
     done: list[str] = []
     with log.transaction():
@@ -92,6 +135,16 @@ def _record(log, cfg, settled: list[dict[str, Any]], fresh: set[str], agent: str
     return done
 
 
+def _attest(log, cfg, repo: Path, wanted: list[str], rows: dict[str, Row]) -> dict[str, str]:
+    """Ask `attest` about every still-pending request; its verdict per request id."""
+    verdicts: dict[str, str] = {}
+    for ask_id in wanted:
+        row = rows.get(ask_id)
+        if row is not None and status(row) == PENDING:
+            verdicts[ask_id] = H.attest(log, cfg, ask_id, repo=repo)[1]
+    return verdicts
+
+
 def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "") -> O.Outcome:
     """Attest ``ids`` (default: every pending request), record each person's answer, print lines."""
     log, cfg, _st = _load(repo, agent)
@@ -99,33 +152,30 @@ def approvals_settle(repo: Path, ids: list[str] | None = None, *, agent: str = "
         return O.refused(
             "approvals.settle", "the harness channel is off ([approvals].accept_harness)"
         )
-    state = fold(log.read_all(), strict=False)
-    wanted = list(
-        dict.fromkeys(ids or [i for i, r in asks_of(state).items() if status(r) == PENDING])
-    )
-    fresh = {i for i in wanted if (asks_of(state).get(i) or {}).get("state") == PENDING}
-    for ask_id in wanted:
-        if ask_id in fresh:
-            H.attest(log, cfg, ask_id, repo=repo)  # the verdict is read back from the row below
+    before = asks_of(fold(log.read_all(), strict=False))
+    wanted = list(dict.fromkeys(ids or [i for i, r in before.items() if status(r) == PENDING]))
+    verdicts = _attest(log, cfg, repo, wanted, before)
     rows = asks_of(fold(log.read_all(), strict=False))
-    settled, waiting, refused = _classify(rows, wanted, fresh)
-    recorded = _record(log, cfg, settled, fresh, agent)
+    settled, closed, waiting, refused = _classify(rows, wanted, verdicts)
+    recorded = _record(log, cfg, settled, set(verdicts), agent)
     lines = [_line(r, cfg) for r in sorted(settled, key=lambda r: (r["requested_by"], r["id"]))]
+    lines += [_closed_line(r, str(r["superseded_by"])) for r in closed]
     data = {
         "id": [r["id"] for r in settled],
         "recorded": recorded,
+        "recording": "on" if cfg.session.log_prompts else "off ([session].log_prompts)",
         "waiting": waiting,
         "refused": refused,
         "messages": lines,
     }
     text = "\n".join(
-        [*data["messages"], *(f"{i}: no answer yet" for i in waiting)]
+        [*lines, *(f"{i}: no answer yet" for i in waiting)]
         + [f"{r['id']}: {r['reason']}" for r in refused]
     )
     if refused:
         why = "; ".join(f"{r['id']}: {r['reason']}" for r in refused)
         return O.refused("approvals.settle", f"{len(settled)} settled; {why}", **data, text=text)
-    if settled:
+    if settled or closed:
         return O.ok("approvals.settle", **data, text=text)
     return O.nothing(
         "approvals.settle",

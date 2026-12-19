@@ -156,3 +156,57 @@ def test_racing_first_records_exactly_one(repo, cfg, chat):
     [t.join() for t in threads]
     assert sum(len(g) for g in got) == 1
     assert len([p for p in _prompts(EventLog(repo, "bot")) if f"[{one}]" in str(p.data)]) == 1
+
+
+def test_a_denial_tells_the_agent_not_to_run_it(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a", "zed")
+    chat[one] = "denied"
+    out = AS.approvals_settle(repo, agent="bot")
+    assert "do not run the command" in out.data["messages"][0]
+    assert "spend it" not in out.data["messages"][0] and "usable" not in out.data["messages"][0]
+
+
+def test_an_attest_refusal_is_reported_beside_a_settled_request(repo, cfg, chat, monkeypatch):
+    log = EventLog(repo, "bot")
+    good, locked = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "b", "ann")
+    chat[good] = "approved"
+    real = harness.attest
+
+    def attest(lg, c, ask_id, **k):
+        if ask_id == locked:
+            return False, "needs a typed answer (T3) and the chat opt-in is off"
+        return real(lg, c, ask_id, **k)
+
+    monkeypatch.setattr(harness, "attest", attest)
+    out = AS.approvals_settle(repo, agent="bot")
+    assert out.exit == outcome.REFUSED and out.data["waiting"] == []
+    assert out.data["refused"] == [
+        {"id": locked, "reason": "needs a typed answer (T3) and the chat opt-in is off"}
+    ]
+    assert out.data["id"] == [good] and out.data["messages"]  # the good one is still messaged
+
+
+def test_an_equivalent_request_closed_by_the_winner_is_not_a_refusal(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    first, twin = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "a", "ann")
+    chat[first] = "approved"
+    out = AS.approvals_settle(repo, [first, twin], agent="bot")
+    assert out.exit == outcome.OK, out.reason
+    assert out.data["refused"] == []
+    assert any(
+        m.startswith("to ann:") and first in m and "closed" in m for m in out.data["messages"]
+    )
+
+
+def test_prompt_logging_off_records_nothing_and_says_so(repo, cfg, chat):
+    run_cli(repo, "init")
+    conf = repo / ".ddflow" / "config.toml"
+    conf.write_text(conf.read_text().replace("[session]\n", "[session]\nlog_prompts = false\n", 1))
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    chat[one] = "approved"
+    out = AS.approvals_settle(repo, agent="bot")
+    assert out.exit == outcome.OK and out.data["recorded"] == []
+    assert out.data["recording"].startswith("off")
+    assert not _prompts(log) and not [e for e in log.read_all() if e.kind == "session.started"]
