@@ -31,10 +31,12 @@ from typing import Any
 from ..adapters.clock import DEFAULT as _CLOCK
 from ..config import Config
 from ..core.clock import epoch as _epoch
+from ..core.events import Event
 from ..core.graph import find_cycles
 from ..core.model import Item, State
 from ..core.schedule import Blocked, PlanCtx, bug_items, interrupted, order_key, plan
 from .ask import engine as ASK
+from .digest import collect_asks as ASK_KIND
 
 #: The fill tiers, highest-value first (their proxies: recover, bug, unphased, ready).
 FILL_ORDER: tuple[str, ...] = ("recover", "bug", "unphased", "ready")
@@ -159,6 +161,12 @@ def _question_row(cfg: Config, act: Act, now: float, repo: str | None = None) ->
         "deadline_at": deadline,
         "attempt_budget": 0,
         "approval": exact,
+        # The MCP payload channel addresses this same pending entry by its digest-queue kind.
+        "queue_kind": (
+            ASK_KIND.kind_of(approval)
+            if approval.get("type") == "question" or "verb" in approval
+            else "approval"
+        ),
         "question": f"{text} Waiting until {expires_at} for that exact decision.",
         "next_call": {
             "cli": _cli_in_repo(f"ddflow approvals ask {shlex.quote(exact['id'])}", repo),
@@ -192,14 +200,22 @@ def _renew_activity(activity: dict[str, tuple[float, int, str]], ev, item: str) 
         activity[item] = (renewed_at, old[1], old[2])
 
 
+def _recovery_eligible(item, when, awaiting, activity, cfg, now):
+    previous = activity.get(item)
+    lapsed = previous is not None and when - previous[0] > (previous[1] + cfg.lease.grace_s)
+    if not now - cfg.recovery.window_s <= when <= now:
+        return False
+    return item in awaiting or lapsed
+
+
 def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]:
     """Remaining item resumes from the actual pause/expiry-to-acquire event history.
 
     ``dispatch`` stays read-only: it never claims an item or invents an attempt. A real
-    re-claim after ``item.paused``, ``lease.expired``, or a preceding lease generation's
-    recorded TTL lapsing is already the durable attempt record. Only acquisitions inside
-    ``recovery.window_s`` spend this window's budget; a bare release of still-running
-    work also marks it awaitable, so repeated cycles exhaust predictably.
+    re-claim or explicit ``lane.resumed`` after ``item.paused``, ``lane.parked``, a preceding
+    lease's TTL lapsing or ``lease.expired`` is a durable attempt record inside
+    ``recovery.window_s``; a bare release of still-running work also marks it awaitable,
+    so repeated cycles exhaust predictably.
     """
     awaiting: set[str] = set()
     activity: dict[str, tuple[float, int, str]] = {}
@@ -210,31 +226,84 @@ def remaining_resume_attempts(events, cfg: Config, now: float) -> dict[str, int]
         when = _epoch(ev.ts, default=now)
         if ev.kind == "item.started":
             running.add(item)
-        if ev.kind in {"item.paused", "lease.expired"}:
+        if ev.kind in {"item.paused", "lane.parked", "lease.expired"}:
             awaiting.add(item)
         elif ev.kind == "lease.released" and item in running:
             awaiting.add(item)
         elif ev.kind == "lease.renewed":
             _renew_activity(activity, ev, item)
-        elif ev.kind == "lease.acquired":
-            acquired_at = float(ev.data.get("at", when))
-            previous = activity.get(item)
-            lapsed = previous is not None and acquired_at - previous[0] > (
-                previous[1] + cfg.lease.grace_s
-            )
-            if (item in awaiting or lapsed) and now - cfg.recovery.window_s <= when <= now:
+        elif ev.kind in {"lease.acquired", "lane.resumed"}:
+            attempt_at = float(ev.data.get("at", when))
+            if _recovery_eligible(item, attempt_at, awaiting, activity, cfg, now):
                 used[item] = used.get(item, 0) + 1
             awaiting.discard(item)
-            activity[item] = (
-                acquired_at,
-                int(ev.data.get("ttl_s", cfg.lease.ttl_s)),
-                _holder_text(ev.data),
-            )
+            if ev.kind == "lane.resumed":
+                # The claim that implements an explicit resume is the same attempt:
+                # the stale lease it replaces must not be charged a second time.
+                activity.pop(item, None)
+            if ev.kind == "lease.acquired":
+                activity[item] = (
+                    attempt_at,
+                    int(ev.data.get("ttl_s", cfg.lease.ttl_s)),
+                    _holder_text(ev.data),
+                )
         elif ev.kind in {"item.completed", "item.abandoned", "item.reworked"}:
             awaiting.discard(item)
             activity.pop(item, None)
     cap = max(0, cfg.dispatch.resume_per_lane_h)
     return {item: max(0, cap - count) for item, count in used.items()}
+
+
+def _releases_current_claim(release: Event, acquisition: Event | None) -> bool:
+    if acquisition is None or release.data.get("transfer"):
+        return False
+    holder = release.data.get("holder")
+    claim = release.data.get("event")
+    return (holder is None or holder == _holder_text(acquisition.data)) and (
+        not claim or claim == (acquisition.id or acquisition.compute_id())
+    )
+
+
+def remaining_launches(events, cfg: Config, now: float) -> int:
+    """Remaining fresh refill claims inside one hour of the durable event log.
+
+    A first acquisition of each work generation and a refill after a deliberate
+    release each use one launch; duplicate claims in one generation are exempt.
+    Interrupted or parked work resumes through its separate budget.
+    Unreadable timestamps and timestamps beyond the poll clock count at ``now``.
+    """
+    started: set[str] = set()
+    acquired: dict[str, Event] = {}
+    parked: set[str] = set()
+    generations: dict[str, int] = {}
+    charged: dict[str, int] = {}
+    used = 0
+    for ev in events:
+        item = ev.subject
+        if ev.kind in {"item.completed", "item.abandoned", "item.reopened", "item.reworked"}:
+            generations[item] = generations.get(item, 0) + 1
+            started.discard(item)
+            acquired.pop(item, None)
+            parked.discard(item)
+        elif ev.kind in {"item.started", "lane.resumed"}:
+            started.add(item)
+            parked.discard(item)
+        elif ev.kind in {"item.paused", "lane.parked"}:
+            parked.add(item)
+        elif ev.kind == "lease.released":
+            if item not in parked and _releases_current_claim(ev, acquired.get(item)):
+                generations[item] = generations.get(item, 0) + 1
+                started.discard(item)
+                acquired.pop(item, None)
+        elif ev.kind == "lease.acquired":
+            when = min(now, _epoch(ev.ts, default=now))
+            generation = generations.get(item, 0)
+            if item not in started and item not in parked and charged.get(item) != generation:
+                # The generation's first acquisition owns its one launch, in or out of the window.
+                charged[item] = generation
+                used += now - 3600 <= when
+            acquired[item] = ev
+    return max(0, max(0, cfg.dispatch.launches_per_h) - used)
 
 
 def withheld_action_items(
@@ -362,6 +431,7 @@ def action_row(
             {"id": act.item},
         ),
         "resume": (f"ddflow claim {shlex.quote(act.item)}", "ddflow_claim", {"id": act.item}),
+        "verify": (f"ddflow verify {shlex.quote(act.item)}", "ddflow_verify", {"id": act.item}),
         "fill": (f"ddflow claim {shlex.quote(act.item)}", "ddflow_claim", {"id": act.item}),
     }
     cli, tool, arguments = calls[act.verb]

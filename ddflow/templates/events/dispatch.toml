@@ -1,0 +1,15 @@
+# Actor-neutral control-session dispatch events (AD-tick-contract).
+
+[[kind]]
+name = "dispatch.paused"
+doc = "A control-session drain flag was set or cleared; running work is never killed."
+fields = { "controller" = ["str"], "paused" = ["bool"] }
+lookup = { "controller" = "the controller identity" }
+exempt = "a machine-readable state flag, not authored text"
+
+[[kind]]
+name = "dispatch.acted"
+doc = "One tick audit per distinct semantic dispatch fingerprint."
+fields = { "actions" = ["int"], "controller" = ["str"], "fingerprint" = ["str"], "state" = ["str"], "tick_id" = ["str"] }
+lookup = { "controller" = "the controller identity", "fingerprint" = "the semantic stream digest", "state" = "work, waiting, paused or killed", "tick_id" = "the deterministic tick id" }
+exempt = "a machine observation and audit counter, not authored text"

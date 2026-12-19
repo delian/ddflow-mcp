@@ -3,221 +3,430 @@
 DX-dispatch-plan. The read half of the planner: it reads the queue (`ddflow next`), the
 fleet (lanes + templates + catalog) and the scheduler world, then asks the pure planner
 (`services.dispatch.plan`) which items to start right now, in order, on which lane. Advise
-only -- nothing starts, nothing is claimed, nothing writes. `--tick` records the plan as
-one `session.note` audit note so the advice is auditable. The dispatch item act itself is
-still `ddflow claim`.
+only -- nothing starts and nothing is claimed. `--tick` records at most one `dispatch.acted`
+per semantic fingerprint; `--pause/--resume` records the drain flag. The control session's
+dispatch act itself remains the exact claim/recover/complete call in each action.
 
-Read-only by construction (r-read-verbs-read-only).
+Read-only except the explicit tick audit and pause/resume flag writes. See dispatch@2.
 """
 
 from __future__ import annotations
 
+import json
 import shlex
-from dataclasses import replace
+import threading
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
+from ..adapters import digest as DG
+from ..adapters import entropy as ENTROPY
 from ..adapters.clock import DEFAULT as CLOCK
+from ..adapters.fsio_beneath import _read_nofollow as read_range_nofollow
 from ..config import Config
 from ..core import outcome as O
-from ..core.admission import glob_clashes
-from ..core.graph import closure
-from ..core.schedule import caps, needs_tree, open_slots
+from ..core.events import Event
+from ..core.schedule import caps, open_slots
+from ..infra import fsio as FS
+from ..infra import procowner as PO
 from ..services import dispatch as PLAN
 from ..services import flowstate as FL
+from ..services import lane_iolog_chain as TAIL
 from ..services import lanes as LN
 from ..services import leases as L
 from ..services import orchestrator as ORCH
+from ..services.dispatch import actions as ACT
 from ..services.lanes import advise as AD
 from ..services.lanes import launch_template as T
+from ..services.lanes import owner as OW
 from ..services.swarm import dispatch as D
 from ..services.swarm import score
 from ..services.swarm.score_config import Weights
 from ._base import _load
-from .briefing import agent_brief as _agent_brief
+from .dispatch_admission import (
+    _admit_rows,
+    _admitted_start_items,
+    _foreign_recovery_blocks,
+    _scope_ids,
+)
+from .dispatch_pause import (
+    _PENDING_MAX_BYTES,
+    _append_only_forward,
+    _audit_locations,
+    _audit_locator,
+    _audit_window,
+    _bounded_tick_attempt,
+    _cold_error,
+    _ColdProofUnavailable,
+    _complete_pause_evidence,
+    _encode_marker,
+    _index_dir,
+    _make_pause_proof,
+    _marker_limit,
+    _newer_pause_flag,
+    _pause_state,
+    _pause_transition,
+    _prepare_tick_state,
+    _rebuild_marker_index,
+    _recent_audit_locator,
+    _record_pause_flag,
+    _shard_file,
+    _shard_mark,
+    _unreserved_audit,
+    _verified_pause_checkpoint,
+    _within_marker_budget,
+)
+from .dispatch_projection import (
+    _allowed_resume_moves,
+    _bounded_result_view,
+    _brief_text,
+    _fact_harness,
+    _hard_stop,
+    _launch_allowed,
+    _owners,
+    _render,
+    _requires_audit,
+    _valid_cursor,
+)
+from .dispatch_projection import _launches as _projection_launches
+from .dispatch_projection import (
+    _stop_if_requested as _stop_result,
+)
+from .dispatch_projection import _stream as _projection_stream
+from .dispatch_projection import (
+    _with_legacy_view as _projection_view,
+)
+from .dispatch_proof import (
+    _audit_is_proven as _audit_is_proven_impl,
+)
+from .dispatch_proof import (
+    _read_audit_window as _read_audit_bytes,
+)
+from .dispatch_reservation import (
+    _complete_marker_locked as _complete_reservation_marker,
+)
+from .dispatch_reservation import _delete_done_if_same as _reservation_delete_done
+from .dispatch_reservation import (
+    _done_tick,
+    _observable_reservation,
+    _pending_absent,
+    _pending_blocked_view,
+    _pending_document,
+    _pending_wait_action,
+    _proof_wait_stream,
+    _reservation_for_completion,
+    _resident,
+    _tick_paths,
+)
+from .dispatch_reservation import _pending_process as _classify_pending
+from .dispatch_reservation import (
+    _verified_pause_checkpoint as _verified_reservation_checkpoint,
+)
 from .lane_chains import lane_chains
 from .lifecycle.planning import plan_for
 from .lifecycle.pull import _source as _lane_source
 from .lifecycle.pull import _world_and_items
-from .lifecycle.reservations import _reservation_hold, _resource_blocker
+from .lifecycle.reservations import _reservation_hold
 
-#: The two modes; `--tick` is `--plan` plus one auditable `dispatch.planned` event.
+#: The two modes; `--tick` is `--plan` plus one lock-collapsed `dispatch.acted` event.
 MODES = ("plan", "tick")
+_TICK_MUTEX = threading.RLock()
+
+__all__ = [
+    "OW",
+    "PO",
+    "TAIL",
+    "_PENDING_MAX_BYTES",
+    "Event",
+    "L",
+    "_admit_rows",
+    "_admitted_start_items",
+    "_append_only_forward",
+    "_audit_locator",
+    "_audit_window",
+    "_fact_harness",
+    "_foreign_recovery_blocks",
+    "_launch_allowed",
+    "_launches",
+    "_owners",
+    "_pause_state",
+    "_pause_transition",
+    "_pending_document",
+    "_scope_ids",
+    "_shard_file",
+    "dispatch",
+    "enabled",
+]
 
 
-def _scope_ids(st, phase: str, phase_only: bool) -> set[str] | None:
-    """Item ids in the phase and, unless hidden, its upstream dependency closure."""
-    if not phase:
-        return None
-    scope = st.descendants(phase) | {phase}
-    if phase_only:
-        return scope
-    with_deps = set(scope)
-    for iid in scope:
-        with_deps.update(closure(iid, lambda n: st.items[n].needs if n in st.items else ()))
-    return with_deps
+def enabled(repo: Path) -> bool:
+    """Whether dispatch service work is allowed by config and the hard-stop file."""
+    return Config.load(repo).dispatch.enabled and not ACT.stop_path(repo).exists()
 
 
-def _at_capacity(capacity, item, verb: str, reserved: frozenset[str]) -> bool:
-    if capacity is None or verb not in {"recover", "resume", "fill"}:
-        return False
-    eligible = item is not None and item.id in reserved
-    flight = (
-        capacity.flight
-        if eligible
-        else (capacity.flight if capacity.ordinary_flight is None else capacity.ordinary_flight)
-    )
-    trees = (
-        capacity.tree
-        if eligible
-        else (capacity.tree if capacity.ordinary_tree is None else capacity.ordinary_tree)
-    )
-    return flight <= 0 or ((item is None or needs_tree(item)) and trees <= 0)
+def _with_legacy_view(stream: dict[str, Any], *, mode: str = "plan") -> dict[str, Any]:
+    """Keep the pre-existing JSON read fields beside the versioned action stream."""
+    return _projection_view(stream, mode=mode, render=_render)
 
 
-def _at_conflict(state, cfg, item, controller: str, live: dict, offered: list, verb: str) -> bool:
-    if item is None or verb not in {"recover", "resume", "fill"}:
-        return False
-    occupied = dict(live)
-    for accepted in offered:
-        if accepted is not None:
-            occupied[accepted.id] = SimpleNamespace(resources=accepted.resources)
-    if _resource_blocker(cfg, item, occupied) is not None:
-        return True
-    return bool(
-        glob_clashes(state, cfg, item, item.globs, holder=controller, against="live", live=live)
-        or glob_clashes(state, cfg, item, item.globs, against="offered", others=offered)
-    )
-
-
-def _consume_capacity(capacity, row: dict, item, reserved: frozenset[str]):
-    work = row["verb"] in {"recover", "resume", "fill"}
-    if capacity is None or row["state"] != "actionable" or not work:
-        return capacity
-    wants_tree = item is None or needs_tree(item)
-    ordinary = item is None or item.id not in reserved
-    ordinary_flight = capacity.ordinary_flight
-    ordinary_tree = capacity.ordinary_tree
-    remaining_flight = max(0, capacity.flight - 1)
-    remaining_tree = capacity.tree - 1 if wants_tree else capacity.tree
-    of = capacity.flight if ordinary_flight is None else ordinary_flight
-    ot = capacity.tree if ordinary_tree is None else ordinary_tree
-    if ordinary:
-        of = max(0, of - 1)
-        if wants_tree:
-            ot = max(0, ot - 1)
-    return replace(
-        capacity,
-        flight=remaining_flight,
-        tree=remaining_tree,
-        ordinary_flight=min(remaining_flight, of),
-        ordinary_tree=min(remaining_tree, ot),
-    )
-
-
-def _admit_rows(
-    cfg: Config,
-    monitored: list[ORCH.Act],
-    owner: str,
-    now: float,
-    remaining: dict[str, int] | None = None,
-    repo: Path | None = None,
-    recovery_blocks: dict[str, str] | None = None,
-    capacity=None,
-    state=None,
-) -> list[dict]:
-    """Render rows while applying scheduler capacity and glob admission in walk order."""
-    slots, reserved, live = capacity or (None, frozenset(), {})
-    offered = []
-    rows = []
-    for a in monitored:
-        item = state.items.get(a.item) if state is not None else None
-        row = ORCH.action_row(
-            cfg,
-            a,
-            owner=owner,
-            now=now,
-            remaining=(remaining or {}).get(a.item),
-            repo=str(repo) if repo is not None else None,
-            recovery_block=(recovery_blocks or {}).get(a.item, ""),
-            capacity_blocked=_at_capacity(slots, item, a.verb, reserved)
-            or _at_conflict(state, cfg, item, owner, live, offered, a.verb),
-        )
-        rows.append(row)
-        slots = _consume_capacity(slots, row, item, reserved)
-        if row["state"] == "actionable" and row["verb"] in {"recover", "resume", "fill"}:
-            offered.append(item)
-    return rows
-
-
-def _bounded_action_rows(
-    cfg: Config,
-    monitored: list[ORCH.Act],
-    owner: str,
-    now: float,
-    remaining: dict[str, int] | None = None,
-    repo: Path | None = None,
-    recovery_blocks: dict[str, str] | None = None,
-    capacity=None,
-    state=None,
-) -> list[dict]:
-    """Apply action caps to autonomous work, never by hiding the person decision."""
-    rows = _admit_rows(
-        cfg, monitored, owner, now, remaining, repo, recovery_blocks, capacity, state
-    )
-    questions = [i for i, a in enumerate(monitored) if a.verb == "question"]
-    work = [i for i, a in enumerate(monitored) if a.verb != "question"]
-    manual = [
-        i
-        for i in work
-        if rows[i]["verb"] in {"recover", "resume"} and rows[i]["state"] == "operator_unavailable"
-    ]
-    available = [i for i in work if rows[i]["state"] == "actionable"]
-    count = cfg.dispatch.actions_max
-    if count:
-        chosen = questions + available[:count] + manual[:1]
-    else:
-        chosen = questions + (manual[:1] or work[:1])
-    return [rows[i] for i in sorted(chosen)]
-
-
-def _foreign_recovery_blocks(log, cfg, repo, st, monitored, controller, now) -> dict[str, str]:
-    """Measured reasons a foreign interrupted lease cannot use autonomous adoption."""
-    foreign = {
-        a.item for a in monitored if a.verb == "recover" and a.holder and a.holder != controller
-    }
-    if not foreign:
-        return {}
-    blocks = {}
-    for rec in L.scan(log, cfg, repo, state=st, now=now, view=True):
-        if rec.kind != "expired_lease" or rec.item not in foreign or rec.holder == controller:
-            continue
-        if getattr(rec, "adopted", False):
-            blocks[rec.item] = (
-                "The harness-owned worktree requires an explicit owner decision before "
-                "re-leasing it (rec.adopted=true). No automatic retry is running."
-            )
-            continue
-        if rec.salvageable is None:
-            blocks[rec.item] = (
-                "Recovery could not measure the worktree; inspect and salvage it before "
-                "requesting approval. No automatic retry is running."
-            )
-        elif rec.dirty_files:
-            blocks[rec.item] = (
-                f"Recovery cannot adopt {rec.dirty_files} uncommitted file(s); inspect and "
-                "salvage them before requesting approval. No automatic retry is running."
-            )
-    return blocks
-
-
-def _admitted_start_items(actions: list[dict]) -> set[str]:
+def _state_ports(log):
     return {
-        row["item"]
-        for row in actions
-        if row["state"] == "actionable" and row["verb"] in {"recover", "resume", "fill"}
+        "rebuild": lambda: _rebuild_index(log),
+        "audit_is_proven": _audit_is_proven,
+        "audit_locations": _audit_locations,
+        "locate_recent": _recent_audit_locator,
+        "begin_locked": _begin_tick_locked,
+        "newer_pause": _newer_pause_flag,
+        "tick_paths": _tick_paths,
+        "verified_pause": _verified_reservation_checkpoint,
+        "write_pause": _write_pause,
     }
+
+
+def _complete_marker(log, stream: dict[str, Any], done: Path, pending: Path | None = None) -> bool:
+    if stream.get("_audit_tick_prepared") is True:
+        # After preflight only bounded proof is permitted inside the fallback lock.
+        with log.transaction():
+            return _complete_marker_locked(
+                log, stream, done, pending, stream.get("_pause_checkpoint")
+            )
+    stream = _prepare_tick_state(log, stream, _state_ports(log), done, reuse_checkpoint=True)
+    if stream is None:
+        return False
+    with log.transaction():
+        return _complete_marker_locked(log, stream, done, pending, stream["_pause_checkpoint"])
+
+
+@_within_marker_budget
+def _complete_marker_locked(
+    log,
+    stream: dict[str, Any],
+    done: Path,
+    pending: Path | None = None,
+    checkpoint: dict | None = None,
+) -> bool:
+    tools = {
+        **_state_ports(log),
+        "encode_marker": _encode_marker,
+        "delete_if_same": _delete_if_same,
+    }
+    return _complete_reservation_marker(log, stream, done, pending, checkpoint, tools)
+
+
+def _delete_if_same(
+    pending: Path, fingerprint: str | None, *, limit: int = _PENDING_MAX_BYTES
+) -> bool:
+    """Unlink only the exact earlier bounded document version."""
+    if not pending.exists():
+        return True
+    _current, actual = _pending_document(pending, limit=limit)
+    if actual is None:
+        return False
+    if actual != fingerprint:
+        return False
+    pending.unlink(missing_ok=True)
+    return True
+
+
+def _delete_done_if_same(log, pending: Path, fingerprint: str | None) -> bool:
+    return _reservation_delete_done(log, pending, fingerprint, _delete_if_same, _marker_limit)
+
+
+def _pending_process(log, pending: Path) -> tuple[str, str | None]:
+    return _classify_pending(log, pending, _resident(log))
+
+
+def _begin_tick(log, stream: dict[str, Any]) -> str | None:
+    """Use bounded warm checks, then reconcile older audits outside the append lock."""
+    prepared = _prepare_tick_state(log, stream, _state_ports(log), reuse_checkpoint=True)
+    if prepared is None:
+        return None
+    stream.update(prepared)
+    fingerprint = stream["fingerprint"]
+    pending, done = _tick_paths(log.root, fingerprint)
+    for _attempt in range(2):
+        with log.transaction():
+            decision = _begin_tick_locked(log, stream)
+            if decision is not None:
+                return decision
+            before = _shard_mark(log)
+            pending_version = None
+            if pending.exists():
+                _state, pending_version = _pending_process(log, pending)
+        if done.exists():
+            if _rebuild_index(log, fingerprint=fingerprint) is None:
+                return None
+            with log.transaction():
+                return _begin_tick_locked(log, stream)
+        try:
+            audits = _audit_locations(log)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            return None
+        with log.transaction():
+            if before != _shard_mark(log):
+                continue
+            if pending.exists():
+                _state, version = _pending_process(log, pending)
+                if version != pending_version:
+                    continue
+            return _begin_tick_locked(
+                log,
+                stream,
+                reconciliation={
+                    "audit": audits.get(fingerprint),
+                    "mark": DG.of_obj(before, algo="sha256"),
+                },
+            )
+    return None
+
+
+def _begin_tick_locked(
+    log, stream: dict[str, Any], reconciliation: dict[str, Any] | None = None
+) -> str | None:
+    """Reserve only after a warm result or explicitly revalidated cold reconciliation."""
+    fingerprint = stream["fingerprint"]
+    pending, done = _tick_paths(log.root, fingerprint)
+    if done.exists():
+        return _done_tick(log, done, fingerprint, _audit_is_proven)
+    pending_state, pending_digest = _pending_process(log, pending)
+    stream["_reservation_digest"] = pending_digest
+    audit = _recent_audit_locator(log, fingerprint)
+    if not _audit_is_proven(log, fingerprint, audit) and reconciliation is not None:
+        audit = reconciliation["audit"]
+    if _audit_is_proven(log, fingerprint, audit):
+        proof_stream = {**stream, "_audit_locator": audit}
+        done_result = _complete_marker_locked(
+            log, proof_stream, done, pending, stream.get("_pause_checkpoint")
+        )
+        return "done" if done_result else None
+    if pending.exists():
+        if pending_state == "ours":
+            return "reserve" if reconciliation is not None else None
+        if pending_state != "dead" or reconciliation is None:
+            return None
+        if not _delete_if_same(pending, pending_digest):
+            return None
+        # A provably dead reservation was removed; fall through to a fresh reservation.
+    if reconciliation is None:
+        return None
+    resident = asdict(_resident(log))
+    if not _observable_reservation(resident):
+        return _unreserved_audit(log, stream, reconciliation)
+    marker = json.dumps(
+        {
+            "fingerprint": fingerprint,
+            "tick_id": stream["tick_id"],
+            "reservation_id": ENTROPY.DEFAULT.uuid4().replace("-", ""),
+            "reservation": resident,
+        }
+    )
+    try:
+        FS.atomic_write(pending, marker, exclusive=True)
+    except FileExistsError:
+        return None
+    stream["_reservation_digest"] = DG.content_digest(marker.encode("utf-8"))
+    return "reserve"
+
+
+def _write_pause(
+    repo: Path,
+    log,
+    paused: bool,
+    controller: str,
+    *,
+    mark: list[list[Any]] | None = None,
+    checkpoint: dict | None = None,
+    transition: dict | None = None,
+) -> None:
+    if checkpoint is not None and "proof" in checkpoint:
+        shards, proof = checkpoint["mark"], checkpoint["proof"]
+    else:
+        shards = _shard_mark(log) if mark is None else mark
+        proof = _make_pause_proof(log, shards)
+    if transition is None and checkpoint is not None:
+        if type(checkpoint.get("transition")) is not dict:
+            raise ValueError("checkpoint lacks a validated winning pause transition")
+        transition = checkpoint["transition"]
+    elif transition is None:
+        transition = _pause_transition(log.read_all(snapshot=False))
+    if transition is None and paused is False:
+        # An absence computed from parsed history is valid evidence; a missing legacy
+        # pointer above can never be promoted into this evidence by the writer.
+        transition = {"absent": True, "paused": False}
+    record = {"paused": paused, "controller": controller, "mark": shards, "proof": proof}
+    if transition is not None:
+        record["transition"] = transition
+    FS.atomic_write(_index_dir(repo) / "paused.json", _encode_marker(log, record, sort_keys=True))
+
+
+def _rebuild_index(log, *, fingerprint: str | None = None) -> bool | None:
+    """Compute a cold index outside the lock, or return rebuild unavailability."""
+    try:
+        return _rebuild_marker_index(
+            log,
+            {
+                "audit_locations": _audit_locations,
+                "pause_proof": _make_pause_proof,
+                "tick_paths": _tick_paths,
+                "write_pause": _write_pause,
+                "delete_if_same": _delete_if_same,
+                "delete_done_if_same": lambda path, digest: _delete_done_if_same(log, path, digest),
+                "reservation_for_completion": _reservation_for_completion,
+            },
+            fingerprint,
+        )
+    except (OSError, ValueError):
+        return None
+
+
+def _read_audit_window(log, window: tuple[Path, int, int, int]) -> bytes | None:
+    """Preserve the facade's validator and original no-follow reader injection point."""
+    return _read_audit_bytes(log, window, reader=read_range_nofollow)
+
+
+def _audit_is_proven(log, fingerprint: str, locator: Any) -> bool:
+    """Verify the exact event line named by its byte offset and digest through the shared proof reader."""
+    return _audit_is_proven_impl(log, fingerprint, locator, _audit_window, _read_audit_window)
+
+
+def _set_pause(log, cfg, st, controller: str, pause: bool | None) -> str:
+    return (
+        "" if pause is None else _record_pause_flag(log, cfg, controller, pause, _state_ports(log))
+    )
+
+
+@dataclass
+class _Read:
+    """The planner/monitor products consumed by the dispatch@2 result assembly."""
+
+    log: Any
+    cfg: Config
+    st: Any
+    repo: Path
+    mode: str
+    briefs: bool
+    now: float
+    me: str
+    rows: list[dict[str, Any]]
+    move_rows: list[dict[str, Any]]
+    monitored: list[Any]
+    remaining: dict[str, int]
+    recovery_blocks: dict[str, dict[str, Any]]
+    monitored_rows: list[dict[str, Any]]
+    events: list[Any]
+    free: int
+    parallel: Any
+    templates: dict[str, Any]
+    ledger: list[Any]
+    moves: list[Any]
+    lane_plan: dict[str, Any]
+    scope_ids: set[str] | None
+    launch_remaining: int
+    slot_shares: int = 0
+    reserved: int = 0
+    live: dict[str, Any] | None = None
+    monitor_dirty: bool = False
+    advisory_lanes: set[str] | None = None
 
 
 def dispatch(
@@ -230,6 +439,8 @@ def dispatch(
     item: str = "",
     briefs: bool = True,
     now: float | None = None,
+    since: str = "",
+    pause: bool | None = None,
 ) -> O.Outcome:
     """The plan. ``mode`` is ``plan`` (advise) or ``tick`` (advise + one event)."""
     if mode not in MODES:
@@ -237,6 +448,28 @@ def dispatch(
     log, cfg, st = _load(repo, agent)
     now = CLOCK.wall() if now is None else now
     me = cfg.agent.id or log.agent_id
+    if ACT.stop_path(repo).exists():
+        return _hard_stop(repo, cfg, me, mode, _with_legacy_view)
+    try:
+        checkpoint_error = _set_pause(log, cfg, st, me, pause)
+    except _ColdProofUnavailable as exc:
+        stream = _proof_wait_stream(cfg, me, repo, since=since)
+        return O.nothing("dispatch", str(exc), **_with_legacy_view(stream, mode=mode))
+    except ValueError as exc:
+        stream = ACT.contract(cfg, [], controller=me, repo=repo)
+        return O.refused("dispatch", str(exc), **_with_legacy_view(stream, mode=mode))
+    if checkpoint_error:
+        transition = "paused" if pause else "resumed"
+        reason = (
+            f"Dispatch {transition} in the event log. The pause checkpoint could not be "
+            f"updated ({checkpoint_error})."
+        )
+        stream = _proof_wait_stream(
+            cfg, me, repo, reason=reason, kind="pause_checkpoint", since=since
+        )
+        data = _with_legacy_view(stream, mode=mode)
+        data["text"] = f"{reason}\n{data['text']}"
+        return O.nothing("dispatch", reason, **data)
     p = plan_for(
         repo,
         log,
@@ -304,69 +537,276 @@ def dispatch(
     )
     remaining = ORCH.remaining_resume_attempts(events, cfg, now)
     recovery_blocks = _foreign_recovery_blocks(log, cfg, repo, st, monitored, me, now)
-    actions = _bounded_action_rows(
-        cfg,
-        monitored,
-        me,
-        now,
-        remaining,
-        repo,
-        recovery_blocks,
-        capacity=(slot_shares, reserved, live),
-        state=st,
+    # A dirty/stopped tick gets a reconciliation read, not another monitor service action.
+    # A plain plan remains useful for enabling/reporting the controller's next step.
+    monitor_dirty = mode == "tick" and not enabled(repo)
+    read = _Read(
+        log=log,
+        cfg=cfg,
+        st=st,
+        repo=repo,
+        mode=mode,
+        briefs=briefs,
+        now=now,
+        me=me,
+        rows=rows,
+        move_rows=move_rows,
+        monitored=monitored,
+        remaining=remaining,
+        recovery_blocks=recovery_blocks,
+        monitored_rows=_admit_rows(
+            cfg,
+            monitored,
+            me,
+            now,
+            remaining,
+            repo,
+            recovery_blocks,
+            capacity=(slot_shares, reserved, live),
+            state=st,
+        ),
+        events=events,
+        free=free,
+        parallel=parallel,
+        templates=templates,
+        ledger=ledger,
+        moves=moves,
+        lane_plan=lane_plan,
+        scope_ids=scope,
+        launch_remaining=ORCH.remaining_launches(events, cfg, now),
+        slot_shares=slot_shares,
+        reserved=reserved,
+        live=live,
+        monitor_dirty=monitor_dirty,
     )
-    withheld = ORCH.withheld_action_items(cfg, monitored, remaining, recovery_blocks)
-    admitted = _admitted_start_items(actions)
-    rows = [row for row in rows if row["item"] not in withheld and row["item"] in admitted]
-    data: dict[str, Any] = {
-        "mode": mode,
-        "free": free,
-        "limit": parallel.limit,
-        "starts": rows,
-        "moves": move_rows,
-        "actions": actions,
-        "actions_total": len(monitored),
-        "actions_omitted": max(0, len(monitored) - len(actions)),
-        "chains": lane_plan,
-        "text": _render(rows, move_rows, lane_plan["chains"], actions),
-    }
-    if mode == "tick":
-        log.append(
-            "session.note",
-            me or "swarm",
-            {"text": data["text"], "source": "dispatch"},
+    return _dispatch_result(read, since)
+
+
+def _launches(
+    read: _Read,
+    lane_facts: dict[str, Any],
+    owners: dict[str, str] | None = None,
+    epochs: dict[str, int] | None = None,
+) -> dict[str, dict[str, Any]]:
+    return _projection_launches(read, lane_facts, owners, epochs, _brief_text)
+
+
+def _stream(read: _Read) -> dict[str, Any]:
+    return _projection_stream(read, brief_text=_brief_text)
+
+
+def _refresh_pause_projection(read: _Read, stream: dict[str, Any]) -> bool | None:
+    """Refresh outside the transaction; return authoritative pause or None on bad evidence."""
+    current = read.log.read_all()
+    if not ACT.valid_pause_evidence(current):
+        return None
+    previous = getattr(read, "events", None)
+    previous_paused = ACT.is_paused(previous) if previous is not None else None
+    read.events = current
+    paused = ACT.is_paused(current)
+    if previous_paused is not None and paused != previous_paused:
+        if not paused and (original := vars(read).get("_undrained")):
+            read.rows, read.move_rows, read.lane_plan = original
+        stream.update(_stream(read))
+        _apply_drain(read)
+        _legacy_mode_projection(read, stream)
+    return paused
+
+
+def _audit_tick(read: _Read, stream: dict[str, Any]) -> bool | None:
+    with _TICK_MUTEX:
+        return _audit_tick_inner(read, stream)
+
+
+def _audit_tick_inner(read: _Read, stream: dict[str, Any]) -> bool | None:
+    # Reject malformed durable pause evidence before any existing-done fast path replaces
+    # authoritative state. Only the exact boolean forms are permitted.
+    events = getattr(read, "events", None)
+    if not events:
+        # Missing and explicitly empty legacy projections require authoritative history.
+        events = read.log.read_all()
+    if not _complete_pause_evidence(read.log, events):
+        return None
+    if stream["fingerprint"] in ACT.acted_fingerprints(events):
+        # A proved tick is recovered, never re-emitted, even if its derived marker failed.
+        # This is also the guard for direct callers, not just tick_blocker.
+        return _recover_acted_tick(read, stream)
+    if not (_index_dir(read.repo) / "ready.json").exists() and _rebuild_index(read.log) is None:
+        return None
+
+    # Compute the cold index before the decide callback leads into an append transaction.
+    # The audit append advances derived markers only in the guarded body.
+    for _ in range(read.cfg.dispatch.tick_attempts):
+        projection_paused = _refresh_pause_projection(read, stream)
+        if projection_paused is None:
+            return None
+        prepared = _prepare_tick_state(read.log, stream, _state_ports(read.log))
+        if prepared is None:
+            return None
+        stream.update(prepared)
+        # Full history repair precedes this decision callback. A contended fallback
+        # may only repeat the bounded check, never rediscover cold evidence there.
+        outer_decision = _begin_tick(read.log, stream)
+        if outer_decision is None:
+            continue
+        with read.log.decide_then_append(
+            lambda projection_paused=projection_paused, outer_decision=outer_decision: (
+                _bounded_tick_attempt(
+                    read, stream, projection_paused, outer_decision, _state_ports(read.log)
+                )
+            )
+        ) as decision:
+            if decision is None:
+                continue
+            pending, done = decision["pending"], decision["path"]
+            if not decision["done"]:
+                # THE AUDIT COMMITS BEFORE the derived done marker. A competing reader
+                # must never see a durable completion without its durable audit.
+                read.log.append(
+                    "dispatch.acted",
+                    "dispatch",
+                    {
+                        "fingerprint": stream["fingerprint"],
+                        "tick_id": stream["tick_id"],
+                        "controller": read.me,
+                        "state": stream["state"],
+                        "actions": len(stream["actions"]),
+                    },
+                )
+            # The lock which yielded this decision stays held through every
+            # marker/pause write, including an already-done no-op audit.
+            call_stream = {
+                **stream,
+                "_pause_checkpoint": decision["checkpoint"],
+                "_audit_tick_prepared": True,
+            }
+            if not _complete_marker(read.log, call_stream, done, pending):
+                # The durable audit is already committed. Never append a second one:
+                # the authoritative recovery route must repair this marker/reservation.
+                return False
+            return True
+    return False
+
+
+def _legacy_mode_projection(read: _Read, stream: dict[str, Any]) -> None:
+    """Use configured off modes while retaining existing two-argument helper seams."""
+    modes = getattr(read.cfg.dispatch, "act", {}) or {}
+    if getattr(_allowed_resume_moves, "__code__", None) and getattr(
+        _allowed_resume_moves.__code__, "co_argcount", 0
+    ) >= len(("move_rows", "actions", "action_modes", "advisory_lanes")):
+        read.move_rows = _allowed_resume_moves(
+            read.move_rows, stream["actions"], modes, getattr(read, "advisory_lanes", ()) or ()
         )
+    else:
+        read.move_rows = _allowed_resume_moves(read.move_rows, stream["actions"])
+
+
+def _apply_drain(read: _Read) -> None:
+    """A drain covers the legacy projections too, not just dispatch@2 actions."""
+    if not (ACT.is_paused(read.events) or not read.cfg.dispatch.enabled):
+        return
+    vars(read).setdefault("_undrained", (read.rows, read.move_rows, read.lane_plan))
+    read.rows = []
+    read.move_rows = [row for row in read.move_rows if row.get("verb") != "RESUME"]
+    read.lane_plan = {"chains": []}
+
+
+def _recover_acted_tick(read: _Read, stream: dict[str, Any]) -> bool:
+    # Missing derived markers recover from the authoritative audit.
+    if _refresh_pause_projection(read, stream) is None:
+        return False
+    fingerprint = stream["fingerprint"]
+    if fingerprint not in ACT.acted_fingerprints(read.events):
+        return False
+    checkpoint = _verified_pause_checkpoint(
+        read.log, lambda: _rebuild_index(read.log, fingerprint=fingerprint)
+    )
+    if checkpoint is None:
+        return False
+    stream["_pause_checkpoint"] = checkpoint
+    pending, done = _tick_paths(read.repo, fingerprint)
+    if _done_tick(read.log, done, fingerprint, _audit_is_proven):
+        _retire_bound_reservation(read.log, pending, done)
+        return True
+    if _rebuild_index(read.log, fingerprint=fingerprint) is None:
+        return False
+    return _done_tick(read.log, done, fingerprint, _audit_is_proven) is not None
+
+
+def _retire_bound_reservation(log, pending: Path, done: Path) -> None:
+    """Drop a leftover pending reservation only when the proven done marker names its exact version."""
+    if not pending.exists():
+        return
+    material = _pending_document(done, limit=_marker_limit(log.root))[0]
+    binding = material.get("reservation_digest") if isinstance(material, dict) else None
+    if isinstance(binding, str):
+        # Use the same append transaction as peer reservation publishers.
+        with log.transaction():
+            _delete_if_same(pending, binding)
+
+
+def _tick_blocker(read: _Read, stream: dict[str, Any], since: str) -> O.Outcome | None:
+    try:
+        if _audit_tick(read, stream):
+            return None
+        pending, _done = _tick_paths(read.repo, stream["fingerprint"])
+        if action := _pending_wait_action(read, stream):
+            data = _bounded_result_view(read, stream)
+            _pending_blocked_view(data, action, since)
+            data["text"] = _render([], [], [], data["actions"])
+            return O.nothing(
+                "dispatch",
+                f"pending tick reservation cannot be proven finished: {pending}; audit unavailable",
+                **data,
+            )
+        if _pending_absent(pending) and _recover_acted_tick(read, stream):
+            return None
+    except OSError:
+        pass
+    proof = _proof_wait_stream(read.cfg, read.me, read.repo, since=since)
+    return O.nothing(
+        "dispatch", str(_cold_error(read.cfg)), **_with_legacy_view(proof, mode=read.mode)
+    )
+
+
+def _dispatch_result(read: _Read, since: str) -> O.Outcome:
+    if ACT.stop_path(read.repo).exists():
+        return _stop_result(read, _with_legacy_view)
+    stream = _stream(read)
+    if ACT.stop_path(read.repo).exists():
+        return _stop_result(read, _with_legacy_view)
+    try:
+        if not enabled(read.repo):
+            read.cfg = Config.load(read.repo)
+            read.monitor_dirty = read.mode == "tick"
+            read.rows, read.move_rows, read.lane_plan = [], [], {"chains": []}
+            stream = _stream(read)
+    except (OSError, ValueError):
+        read.monitor_dirty = True
+        proof = _proof_wait_stream(read.cfg, read.me, read.repo, since=since)
+        return O.nothing(
+            "dispatch", str(_cold_error(read.cfg)), **_with_legacy_view(proof, mode=read.mode)
+        )
+    foreign = {row["lane"] for row in stream.get("peers") or []}
+    read.move_rows = [row for row in read.move_rows if row.get("lane") not in foreign]
+    _legacy_mode_projection(read, stream)
+    _apply_drain(read)
+    if _valid_cursor(read, since, stream.get("fingerprint")):
+        stream["unchanged"] = True
+        stream["actions"] = []
+        stream["actions_omitted"] = stream["actions_total"]
+        read.rows = []
+        read.move_rows = []
+        read.lane_plan = {"chains": []}
+    if (
+        _requires_audit(read, stream)
+        and (blocked := _tick_blocker(read, stream, since)) is not None
+    ):
+        return blocked
+    late_stop = _stop_result(read, _with_legacy_view)
+    if late_stop is not None:
+        return late_stop
+    data = _bounded_result_view(read, stream)
+    if read.monitor_dirty:
+        return O.nothing("dispatch", "tick disabled; reconciliation only", **data)
     return O.ok("dispatch", **data)
-
-
-def _brief_text(repo: Path, item: str, for_agent: str, agent: str) -> str:
-    """The launch brief for the lane to run ``item`` (`services.agent_brief`); "" when it
-    could not render. The brief is the DX-agent-brief the start asks for, and it is where
-    the pin-file rule is stated (decisions over these files), so a start row carries both."""
-    brief = _agent_brief(repo, item=item, for_agent=for_agent, agent=agent)
-    return brief.data.get("brief") or "" if not brief.exit else ""
-
-
-def _render(
-    rows: list[dict],
-    moves: list[dict],
-    chain_rows: list[dict] | None = None,
-    actions: list[dict] | None = None,
-) -> str:
-    """The human form: starts, bounded queue actions, steering, then the lane chains."""
-    lines = [
-        f"{i + 1}. {r['item']} -> {r['lane']}" + (f"  ({r['note']})" if r["note"] else "")
-        for i, r in enumerate(rows)
-    ]
-    for a in actions or []:
-        lines.append(
-            f"{a['verb']} {a['item']} [owner {a['owner']}; deadline {a['deadline_at']}; "
-            f"budget {a['attempt_budget']}]: {a['next_call']['cli']}"
-        )
-    if moves:
-        lines.append("steer " + "; ".join(f"{m['verb']} {m['lane']}" for m in moves))
-    for c in chain_rows or []:
-        if len(c["items"]) > 1 or c["after"]:
-            wait = f"  (after {', '.join(c['after'])})" if c["after"] else ""
-            lines.append(f"chain {c['id']}: {' > '.join(c['items'])}{wait}")
-    return "\n".join(lines) if lines else "nothing to start now"

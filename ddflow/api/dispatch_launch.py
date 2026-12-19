@@ -21,6 +21,7 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..core import outcome as O
 from ..infra import fsio
+from ..infra.log import EventLog
 from ..services.dispatch import launch as DL
 from ..services.lanes import backend as BE
 from ..services.lanes import launch_template as T
@@ -151,6 +152,24 @@ def _fresh_template_refusal(repo: Path, row: dict[str, Any], agent: str) -> str:
     return _template_refusal(templates, st, row["agent"])
 
 
+def _verified_pause_state(log: Any) -> bool | None:
+    proof = _dispatch._verified_pause_checkpoint(log, lambda: _dispatch._rebuild_index(log))
+    paused = None if proof is None else proof.get("paused")
+    return paused if type(paused) is bool else None
+
+
+def _transition_refusal(repo: Path) -> str:
+    """Refuse another start once the dispatch actor drains or hard-stops."""
+    if (Path(repo) / ".ddflow/local/dispatch.stop").exists():
+        return "the dispatch hard-stop file appeared during the tick"
+    paused = _verified_pause_state(EventLog(repo, log_cfg=Config.load(repo).log))
+    if paused is True:
+        return "dispatch was paused during the tick"
+    if paused is None:
+        return "dispatch pause state became unreadable during the tick"
+    return ""
+
+
 def _run_rows(
     repo: Path, name: str, rows: Any, agent: str, kill: Path
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -165,7 +184,9 @@ def _run_rows(
         why = (
             "the dispatch kill file appeared during the tick"
             if kill.exists()
-            else _config_refusal(repo) or _fresh_template_refusal(repo, row, agent)
+            else _transition_refusal(repo)
+            or _config_refusal(repo)
+            or _fresh_template_refusal(repo, row, agent)
         )
         if why:
             skipped.append({**entry, "why": why})
@@ -236,6 +257,10 @@ def _tick(
     )
     if planned.exit != O.OK:
         return planned
+    pause_proof = _verified_pause_state(log)
+    if pause_proof is None:
+        reason = "could not prove dispatch pause state before launching"
+        return O.refused(KIND, reason, text=reason)
     templates, _notes = T.load(repo / cfg.swarm.launch_templates_file, repo)
     usable: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
@@ -282,12 +307,26 @@ def route(
     phase: str = "",
     item: str = "",
     agent: str = "",
+    since: str = "",
+    pause: bool | None = None,
 ) -> O.Outcome:
     """The one entry of the `dispatch` command: the kill switch, a launching tick, or the plan."""
     if state:
         return switch(repo, state, agent=agent)
     if launch_it:
+        if pause is not None:
+            reason = (
+                "ddflow dispatch --launch cannot also set --pause or --resume; "
+                "pause/resume first, then choose launch separately."
+            )
+            return O.refused("dispatch", reason, text=reason)
         return launch(repo, backend=backend, phase=phase, item=item, agent=agent)
     return _dispatch.dispatch(
-        repo, mode="tick" if tick else "plan", phase=phase, item=item, agent=agent
+        repo,
+        mode="tick" if tick else "plan",
+        phase=phase,
+        item=item,
+        agent=agent,
+        since=since,
+        pause=pause,
     )

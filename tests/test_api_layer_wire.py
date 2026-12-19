@@ -263,7 +263,7 @@ def _plan(deadline, item="T1", budget=8, printed=None):
     own question, and in the body text as the product renders it (``printed`` makes the
     two texts print another number than the field holds)."""
     body = {
-        "schema": "dispatch@1",
+        "schema": "dispatch@2",
         "starts": [],
         "moves": [],
         "chains": {"chains": []},
@@ -275,13 +275,16 @@ def _plan(deadline, item="T1", budget=8, printed=None):
                 "owner": "a",
                 "deadline_at": deadline,
                 "attempt_budget": budget,
+                "mode": "ask",
                 "next_call": {"cli": f"ddflow claim {item}"},
             }
         ],
     }
     shown = deadline if printed is None else printed
     body["actions"][0]["question"] = f"Fill {item} manually before {shown}: ddflow claim {item}."
-    body["text"] = f"fill {item} [owner a; deadline {shown}; budget {budget}]: ddflow claim {item}"
+    body["text"] = (
+        f"fill {item} [owner a; deadline {shown}; budget {budget}; mode ask]: ddflow claim {item}"
+    )
     return body
 
 
@@ -320,13 +323,14 @@ def test_a_dispatch_deadline_read_a_second_apart_is_not_a_disagreement():
                 "owner": "operator",
                 "deadline_at": fixed,
                 "attempt_budget": 0,
+                "mode": "ask",
                 "next_call": {"cli": "ddflow approvals"},
                 "approval": {"id": "Q1", "expires_at": "2026-11-27T13:14:09Z"},
             }
         )
         shown = fixed if printed_fixed is None else printed_fixed
         body["text"] += (
-            f"\nquestion T9 [owner operator; deadline {shown}; budget 0]: ddflow approvals"
+            f"\nquestion T9 [owner operator; deadline {shown}; budget 0; mode ask]: ddflow approvals"
         )
         return body
 
@@ -384,8 +388,8 @@ def test_a_dispatch_deadline_that_is_wrong_still_disagrees():
     assert not agree(plan(t0 + 1, budget=7), plan(t0)), "another text"
     assert _differing_paths("ddflow_dispatch", plan(t0 + 1, budget=7), plan(t0), 2) == [
         "$.actions[0].attempt_budget: 7 != 8",
-        "$.text: 'fill T1 [owner a; deadline 1795787650; budget 7]: ddflow claim T1'"
-        " != 'fill T1 [owner a; deadline 1795787650; budget 8]: ddflow claim T1'",
+        "$.text: 'fill T1 [owner a; deadline 1795787650; budget 7; mode ask]: ddflow claim T1'"
+        " != 'fill T1 [owner a; deadline 1795787650; budget 8; mode ask]: ddflow claim T1'",
     ]
     lost = plan(t0)
     lost["actions"] = []

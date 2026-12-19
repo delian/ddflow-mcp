@@ -1,0 +1,2 @@
+[exempt]
+"ddflow/api/dispatch_pause.py:_PENDING_MAX_BYTES" = 'structural per-audit-record nofollow byte ceiling (replay audit and pending record are bounded): a read-safety ceiling, not a tunable product default'

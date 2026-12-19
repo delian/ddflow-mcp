@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "feature"
+key = "dispatch-actions"
+why = "The control session needs one actor-neutral, bounded and idempotent action stream instead of composing monitor, steering, parked and ready-next behavior from prose."
+effect = "ddflow dispatch --json now emits dispatch@2 actions (recover, complete, resume, verify, approve-relay, refill, park, wait and stop) with stable ids, permission modes, lane/item evidence, exact CLI/MCP calls and bounded fenced send text. --since suppresses unchanged actions, --plan is supported, --tick lock-collapses dispatch.acted per fingerprint, --pause/--resume sets the drain flag, and .ddflow/local/dispatch.stop is a hard refusal. Read-only peers, per-lane budgets, generic harness capabilities and offline fallbacks remain explicit. See docs/ddflow/dispatch-actions.md; refresh adopted prompts and reconnect older MCP servers."
+impact = "additive"

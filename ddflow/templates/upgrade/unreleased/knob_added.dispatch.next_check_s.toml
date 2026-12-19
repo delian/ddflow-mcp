@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "dispatch.next_check_s"
+new = '240'
+why = "The idle wait action's re-read delay; advice only, with no timer or daemon scheduling assumption."
+impact = "additive"

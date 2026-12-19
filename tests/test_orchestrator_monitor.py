@@ -28,9 +28,11 @@ from types import SimpleNamespace
 
 from conftest import run_cli
 
+from ddflow.adapters import proc as PROC
 from ddflow.adapters.clock import DEFAULT as CLOCK
 from ddflow.api.dispatch import _foreign_recovery_blocks, dispatch
 from ddflow.config import Config
+from ddflow.core.events import Event
 from ddflow.core.model import fold
 from ddflow.core.schedule import plan
 from ddflow.infra.log import EventLog
@@ -102,9 +104,10 @@ def test_b92_autonomous_recover_claims_and_revalidates_the_preserved_work(log, c
     assert row["agent_action"]["call"]["tool"] == "ddflow_claim"
 
 
-def test_b92_foreign_expired_lease_uses_its_executable_measured_adoption(repo):
+def test_b92_foreign_expired_lease_uses_its_executable_measured_adoption(repo, monkeypatch):
     """The emitted CLI adopts the clean foreign lease under the advertised controller."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "task", "add", "STALL", "--title", "crashed", "--globs", "b.py")[0] == 0
     code, out, err = run_cli(repo, "claim", "STALL", agent="foreign-lane")
     assert code == 0, out + err
@@ -190,9 +193,10 @@ def test_b92_item_repo_text_never_replaces_the_actual_target(cfg):
     assert args[-4:] == ["--agent", "controller", "--repo", "/a/target checkout"]
 
 
-def test_b92_foreign_expired_lease_adopts_via_the_exact_mcp_payload(repo):
+def test_b92_foreign_expired_lease_adopts_via_the_exact_mcp_payload(repo, monkeypatch):
     """Critic#6 refutation: adopt is a declared boolean and the real MCP route executes it."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "task", "add", "STALL", "--title", "crashed", "--globs", "b.py")[0] == 0
     code, out, err = run_cli(repo, "claim", "STALL", agent="foreign-lane")
     assert code == 0, out + err
@@ -214,9 +218,10 @@ def test_b92_foreign_expired_lease_adopts_via_the_exact_mcp_payload(repo):
     assert fold(EventLog(repo).read_all()).items["STALL"].lease.holder == "controller"
 
 
-def test_b92_unmarked_ttl_lapsed_adoption_spends_resume_budget(repo):
+def test_b92_unmarked_ttl_lapsed_adoption_spends_resume_budget(repo, monkeypatch):
     """Roborev 5314: wall-clock expiry needs no marker to bind the next recovery attempt."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "config", "--set", "lease.ttl_s", "1")[0] == 0
     assert run_cli(repo, "config", "--set", "lease.grace_s", "0")[0] == 0
     assert run_cli(repo, "task", "add", "STALL", "--title", "crashed", "--globs", "b.py")[0] == 0
@@ -239,6 +244,7 @@ def test_b92_unmarked_ttl_lapsed_adoption_spends_resume_budget(repo):
 def test_b92_dirty_foreign_lapsed_lease_is_manual_not_an_adopt_loop(repo, monkeypatch):
     """Roborev 5324: an unusable adoption must not starve independent work every pass."""
     _init_repo(repo)
+    _own_recovery_lanes(repo, monkeypatch)
     assert run_cli(repo, "config", "--set", "lease.ttl_s", "1")[0] == 0
     assert run_cli(repo, "config", "--set", "lease.grace_s", "0")[0] == 0
     assert run_cli(repo, "config", "--set", "dispatch.actions_max", "1")[0] == 0
@@ -268,7 +274,7 @@ def test_b92_dirty_foreign_lapsed_lease_is_manual_not_an_adopt_loop(repo, monkey
     assert "--adopt" not in stalled["next_call"]["cli"]
     assert "approval request" in stalled["next_call"]["cli"]
     assert "uncommitted" in stalled["question"]
-    assert by_item["OTHER"]["verb"] == "fill"
+    assert by_item["OTHER"]["verb"] == "refill"
     assert by_item["OTHER"]["state"] == "actionable"
 
 
@@ -387,6 +393,13 @@ def _init_repo(repo: Path) -> None:
     )
 
 
+def _own_recovery_lanes(repo: Path, monkeypatch) -> None:
+    """Make claims in this test belong to the control session that runs the tick."""
+    from test_lane_owner_epoch import _controller
+
+    _controller(monkeypatch, repo.parent, "s-recovery-controller", PROC.current_pid())
+
+
 def _committed_paused_worktree(repo: Path) -> Path:
     """Make the incident through public CLI calls, never by patching queue records."""
     _init_repo(repo)
@@ -462,3 +475,53 @@ def _request_paused_approval(repo: Path, item: str = "PAUSED", target: str = "cr
         agent="controller",
     )
     assert code == 0, out + err
+
+
+def test_explicit_resume_and_its_claim_spend_one_attempt():
+    """Roborev 7715: acquire, park, explicit resume, then the claim is one attempt."""
+    from datetime import UTC, datetime
+
+    from ddflow.config import Config
+    from ddflow.services.orchestrator import remaining_resume_attempts
+
+    cfg = Config()
+    cfg.dispatch.resume_per_lane_h = 2
+    now = 10_000.0
+
+    def event(kind, at, **data):
+        return Event(
+            kind=kind,
+            subject="X",
+            data={"at": at, "ttl_s": 10, **data},
+            ts=datetime.fromtimestamp(at, UTC).isoformat(),
+        )
+
+    events = [
+        event("lease.acquired", now - 3000, holder="a"),
+        event("lane.parked", now - 2000),
+        event("lane.resumed", now - 1000),
+        event("lease.acquired", now - 900, holder="b"),
+    ]
+    assert remaining_resume_attempts(events, cfg, now) == {"X": 1}
+
+
+def test_old_and_recent_duplicate_acquisitions_spend_one_launch():
+    """Roborev 7725: only a generation's first claim is a launch, whatever its age."""
+    from datetime import UTC, datetime
+
+    from ddflow.services.orchestrator import remaining_launches
+
+    cfg = Config()
+    cfg.dispatch.launches_per_h = 3
+    now = 100_000.0
+
+    def acquired(item, at):
+        return Event(
+            kind="lease.acquired",
+            subject=item,
+            data={"at": at, "holder": "a"},
+            ts=datetime.fromtimestamp(at, UTC).isoformat(),
+        )
+
+    events = [acquired("X", now - 7200), acquired("X", now - 60), acquired("Y", now - 30)]
+    assert remaining_launches(events, cfg, now) == 2

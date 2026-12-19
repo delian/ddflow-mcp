@@ -1198,14 +1198,18 @@
 # ---
 # name: test_help[ddflow dispatch]
   '''
-  usage: ddflow dispatch [-h] [--tick] [--launch] [--backend BACKEND] [--phase PHASE] [--item ITEM] [{on,off,status}]
+  usage: ddflow dispatch [-h] [--plan] [--tick] [--since SINCE] [--pause] [--resume] [--launch] [--backend BACKEND] [--phase PHASE] [--item ITEM] [{on,off,status}]
   
   positional arguments:
     {on,off,status}    launch kill switch: `ddflow dispatch off|on|status`
   
   options:
     -h, --help         show this help message and exit
-    --tick             record one audit note (advise + audit)
+    --plan             derive the read-only action stream (the default)
+    --tick             record at most one dispatch.acted audit for this fingerprint
+    --since SINCE      a prior fingerprint: suppress repeated actions when unchanged
+    --pause            record the drain flag (running work finishes; no new starts)
+    --resume           clear the drain flag (no native session resumption is assumed)
     --launch           start the planned lanes through the lane backend (needs dispatch.mode=launch)
     --backend BACKEND  with --launch: the lane backend (default dispatch.backend)
     --phase PHASE      restrict the ready set to this phase
@@ -5166,8 +5170,8 @@
       constellation       the manifest of sibling projects: list, add, edit, remove, history, sync
       delta               what changed since a time: approvals, main, lanes, recovery, jobs,
                           progress, new bugs, cost
-      dispatch            the dispatcher's plan: what to start now, in order, on which lane (advise
-                          only)
+      dispatch            bounded dispatch@2 actions with exact calls, stable fingerprints and peer-
+                          safe refill
       suggest             send a bounded change to the lease holder of an item, as a suggestion
       handoff             print the handoff pack: queue, fleet, what to resume with its command,
                           pending asks, schedules, directives, reports, preferences, machine, risks

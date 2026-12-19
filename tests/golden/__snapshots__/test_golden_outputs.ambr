@@ -1648,6 +1648,16 @@
       digest.spotcheck_min = 1   [default]
           How many gates passed on refutation, not yet completed, make one spot-check
           entry in the operator queue. 0 turns that entry off.
+      dispatch.enabled = True   [default]
+          Whether dispatch advice and launching are enabled (default true, which
+          launches nothing by itself: `dispatch.mode` still says propose). False
+          drains new refill/recovery/resume advice and refuses every `ddflow dispatch
+          --launch`, without cancelling running work. The independent
+          `.ddflow/local/dispatch.stop` file refuses the action stream; `ddflow
+          dispatch off` creates the separate `dispatch.kill_file` launch kill switch
+          without a config write. Neither kill file is removed automatically by
+          advice, and stopping an already-running lane remains the lane backend's
+          operation.
       dispatch.nudge = False   [default]
           Turn the dispatch hint on (default off). When on, the SessionStart and
           UserPromptSubmit hooks `ddflow hooks install` writes ask `ddflow dispatch`
@@ -1676,6 +1686,20 @@
           5); the rest are counted as `(+N more)`. Pending questions, merged
           completions, and admitted no-worktree continuations are outside that
           ordinary-start count because they need different/no schedule slots.
+      dispatch.verify_window_s = 3600   [default]
+          Age of completed work eligible for a dispatch verify action (default 3600,
+          one hour). 0 disables the producer, not `ddflow verify` itself. Only scope-
+          matching item.completed events in this window are bound and re-derived
+          through the existing verifier; their FAILED, unavailable and cannot-tell
+          results are never treated as passes. 0 event age defaults to a fresh window,
+          with separately bounded candidate scans.
+      dispatch.verify_scan_limit = 32   [default]
+          Most distinct completed candidates VERIFY.check inspects per dispatch pass
+          (default 32). A non-completing probe does not consume a completed verify
+          action, whose count remains bounded separately by actions_max. 0 disables
+          candidate probing, not `ddflow verify` itself. Keep sufficient headroom for
+          stale completions ahead of a valid windowed completion, and raise it only
+          when a larger backlog intentionally needs scanning.
       dispatch.actions_max = 8   [default]
           Most actions one control-session pass takes unattended (default 8): the cap
           `[recovery] session_start = auto` applies to the lanes it adopts at a
@@ -1689,6 +1713,39 @@
           window_s`. Both use this same value and become unavailable when their
           respective count is exhausted; 0 disables both unattended routes. Guidance-
           only dispatch scope and person questions remain separate.
+      dispatch.tick_attempts = 2   [default]
+          Bounded optimistic and guarded attempts for one tick lease audit (default 2,
+          allowed 1-8). This limits reservation/marker recovery and writer-lock
+          overhead independently of resume_per_lane_h, whose per-lane resume budget is
+          unchanged.
+      dispatch.derived_marker_max_bytes = 1048576   [default]
+          Maximum serialized bytes in a derived pause or done marker (default 1048576,
+          allowed 4096-16777216). Small pending reservations keep their independent
+          4096-byte cap. Marker reads are capped and incremental writes fail before
+          exceeding this budget; authoritative event-log history is never truncated.
+          Rebuild or return a bounded cold-proof failure instead of accepting an
+          oversized checkpoint.
+      dispatch.launches_per_h = 4   [default]
+          Most fresh refill claims per rolling hour (default 4, D-autodrive-answers),
+          including a new refill after deliberate release. A paused or interrupted
+          item's recovery uses resume_per_lane_h. Configurable by file, CLI or MCP.
+          The allowance governs mechanical advice.
+      dispatch.next_check_s = 240   [default]
+          Seconds after which the control session should re-read an idle dispatch
+          stream (default 240, allowed 1-269 or 3600-86400). A short delay reuses the
+          prompt cache, while a long delay avoids frequent cold reads. A wait action
+          suggests this delay, and an unchanged --since fingerprint remains a cheap
+          no-op.
+      dispatch.send_max_chars = 4000   [default]
+          Maximum characters, including the provenance fence, in one refill action's
+          bounded send text (default 4000). The text is truncated inside the closing
+          fence, never allowed to escape as agent-authored instructions.
+      dispatch.act = {'recover': 'auto', 'complete': 'auto', 'resume': 'auto', 'verify': 'auto', 'approve-relay': 'ask', 'refill': 'auto', 'park': 'ask', 'wait': 'auto', 'stop': 'ask'}   [default]
+          Control-session permission per dispatch verb: auto may be performed inside
+          the action and per-lane caps, ask is relayed to the operator, and off is
+          omitted. Mechanical recover/complete/verify/refill/resume/wait default auto;
+          approval relay, park and stop default ask (D-autodrive-answers). No
+          provider, model or native resume method is implied.
       dispatch.mode = 'propose'   [default]
           What `ddflow dispatch` does with the plan: 'propose' (default) only advises,
           'launch' lets `ddflow dispatch --launch` (a tick run by a control session,
@@ -1703,12 +1760,6 @@
           advises and never starts a lane); `config --set`, `ddflow_configure` and the
           environment refuse it, and so does loading ddflow's own source tree, where
           the file and the code are one commit.
-      dispatch.enabled = True   [default]
-          The kill switch of launching (default true, which launches nothing by
-          itself: `dispatch.mode` still says propose). false refuses every `ddflow
-          dispatch --launch` at once; `ddflow dispatch off` also creates the kill file
-          (`dispatch.kill_file`) for the same effect without a config write. Stops no
-          lane that already runs (`ddflow spawn stop` does).
       dispatch.kill_file = '.ddflow/local/dispatch.off'   [default]
           The kill file of dispatch launching, relative to the project: while it
           exists `ddflow dispatch --launch` starts nothing. `ddflow dispatch off`
