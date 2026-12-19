@@ -85,26 +85,22 @@ def from_mapping(raw: Mapping[str, Any] | None) -> ExecSettings:
     return ExecSettings(**raw)
 
 
+def _git(root: Path, *args: str) -> str:
+    got = P.capture(["git", "-C", str(root), *args], timeout=20)
+    return got.stdout.strip() if got.ran and got.returncode == 0 else ""
+
+
 def is_linked_worktree(path: Path) -> bool:
-    """True when ``path`` is the root of a real linked git worktree: its `.git` file points at an
-    existing `<repo>/.git/worktrees/<name>` directory whose own `gitdir` file points back at this
-    `.git`. A pointer file alone (a forged `gitdir:` line) is not enough."""
-    root = Path(path)
-    git = root / ".git"
-    try:
-        if not git.is_file():
-            return False
-        head = git.read_text(encoding="utf-8", errors="replace").strip()
-        if not head.startswith("gitdir:"):
-            return False
-        admin = Path(head[len("gitdir:") :].strip())
-        admin = (admin if admin.is_absolute() else root / admin).resolve()
-        if not admin.is_dir() or admin.parent.name != "worktrees":
-            return False
-        back = (admin / "gitdir").read_text(encoding="utf-8", errors="replace").strip()
-        return Path(back).resolve() == git.resolve()
-    except OSError:
+    """True when ``path`` is the root of a linked git worktree, as git itself says: the toplevel
+    is ``path`` and the git dir differs from the common dir (a main checkout has them equal; a
+    forged `.git` pointer file makes git fail). Text files on disk are never trusted."""
+    root = Path(path).resolve()
+    if not (root / ".git").is_file():
         return False
+    top = _git(root, "rev-parse", "--show-toplevel")
+    gdir = _git(root, "rev-parse", "--path-format=absolute", "--git-dir")
+    common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return bool(top and gdir and common) and Path(top).resolve() == root and gdir != common
 
 
 def binary_of(s: ExecSettings, *, which: Callable[[str], str | None] = FS.which) -> str:

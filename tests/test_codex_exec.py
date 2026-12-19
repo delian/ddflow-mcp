@@ -123,11 +123,21 @@ def test_full_access_needs_explicit_setting_and_worktree(tmp_path):
     assert "full_access" not in CE.record(CE.ExecSettings(), wt)
 
 
+def test_main_checkout_is_not_a_linked_worktree(tmp_path):
+    worktree(tmp_path)
+    assert not CE.is_linked_worktree(tmp_path / "main")
+
+
 def test_forged_gitdir_pointer_is_not_a_worktree(tmp_path):
     d = tmp_path / "fake"
     d.mkdir()
     (d / ".git").write_text("gitdir: /tmp/worktrees/fake\n")
     assert not CE.is_linked_worktree(d)
+    (tmp_path / "worktrees" / "fake").mkdir(parents=True)  # a reciprocal pair of forged files
+    (tmp_path / "worktrees" / "fake" / "gitdir").write_text(str(d / ".git"))
+    (d / ".git").write_text(f"gitdir: {tmp_path / 'worktrees' / 'fake'}\n")
+    assert not CE.is_linked_worktree(d)
+    assert not CE.is_linked_worktree(tmp_path / "main_missing")
     s = CE.ExecSettings(sandbox=CE.FULL_ACCESS, allow_full_access=True)
     with pytest.raises(CE.ExecRefused, match="worktree"):
         CE.argv(s, cwd=d)
@@ -171,7 +181,7 @@ def test_stream_rules_map_events():
     os.environ.get("DDFLOW_CODEX_LIVE") != "1", reason="live smoke: set DDFLOW_CODEX_LIVE=1"
 )
 def test_live_smoke(tmp_path):
-    binary = os.environ.get("DDFLOW_CODEX_BIN", "/home/delian/.nix-profile/bin/codex")
+    binary = os.environ.get("DDFLOW_CODEX_BIN", "")  # empty: a PATH lookup of the CLI
     s = CE.ExecSettings(
         binary=binary, sandbox="read-only", ephemeral=True, skip_git_repo_check=True, timeout_s=120
     )
