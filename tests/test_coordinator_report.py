@@ -21,7 +21,10 @@ def _seed(repo):
         repo, "bug", "found", "--summary", "boom", "--severity", "high", "--no-task"
     )
     assert code == 0, (out, err)
-    assert run_cli(repo, "approvals", "question", "which colour?", agent="holder")[0] == 0
+    assert (
+        run_cli(repo, "approvals", "question", "which colour?\nPlease answer", agent="holder")[0]
+        == 0
+    )
 
 
 def _data(repo, *extra):
@@ -306,7 +309,7 @@ def test_a_question_shows_its_own_words_on_one_line(repo):
     text = run_cli(repo, "coordinator-report", "--since", "1h")[1]
     assert "which colour?" in text
     line = next(ln for ln in text.splitlines() if "which colour?" in ln)
-    assert "question by holder" in line, line
+    assert "question by holder" in line and line.endswith("which colour? Please answer"), line
 
 
 def test_an_off_pipeline_failed_gate_is_counted(repo):
