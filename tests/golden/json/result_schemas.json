@@ -3291,6 +3291,49 @@
   "output_schema": null,
   "array_schema": null
  },
+ "ddflow_coordinator_report": {
+  "command": "coordinator_report",
+  "schema": "coordinator_report@1",
+  "shape": "object",
+  "payload": [
+   "since",
+   "now",
+   "lanes",
+   "main",
+   "approvals",
+   "running",
+   "bugs",
+   "merges",
+   "unreadable",
+   "text"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "coordinator_report@1"
+    },
+    "since": {},
+    "now": {},
+    "lanes": {},
+    "main": {},
+    "approvals": {},
+    "running": {},
+    "bugs": {},
+    "merges": {},
+    "unreadable": {},
+    "text": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
+  "array_schema": null
+ },
  "ddflow_pause": {
   "command": "pause",
   "schema": "pause@1",

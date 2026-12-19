@@ -1605,11 +1605,11 @@
          },
          "rows": {
           "type": "integer",
-          "description": "Most rows per part; default [delta].rows."
+          "description": ""
          },
          "lines": {
           "type": "integer",
-          "description": "Most lines of text; default 60."
+          "description": ""
          },
          "depth": {
           "type": "integer",

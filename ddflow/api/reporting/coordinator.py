@@ -20,20 +20,18 @@ from .delta import _OneRead, _parse_since
 from .delta_sections import DeltaContext, _approvals, _bugs, _lanes, _main
 
 VERB = "coordinator-report"
-#: The window when none is given: the check is an hourly one.
-DEFAULT_SINCE = "1h"
 
 
 def coordinator_report(
     repo: Path, *, since: str = "", rows: int = 0, lines: int = 0, agent: str = ""
 ) -> O.Outcome:
     """The hourly check as data and text. ``rows``: most rows per part and running items
-    inspected (0: ``[delta].rows``); ``lines``: most lines of text (0: the default 60).
+    inspected (0: ``[delta].rows``); ``lines``: most lines of text (0: `[delta].coordinator_lines`).
     Read-only: writes no event."""
     log, cfg, st = _load(repo, agent)
     now = CLOCK.wall()
     try:
-        start = _parse_since(since or DEFAULT_SINCE, now)
+        start = _parse_since(since or cfg.delta.coordinator_since, now)
     except ValueError as exc:
         return O.failed(VERB, str(exc))
     ctx = DeltaContext(
@@ -42,5 +40,5 @@ def coordinator_report(
     parts = {"lanes": _lanes, "main": _main, "approvals": _approvals, "bugs": _bugs}
     cap = max(rows or cfg.delta.rows, 1)
     data = LR.collect(ctx, parts, cap)
-    data["text"] = LR.render(data, max(lines or LR.DEFAULT_LINES, 1), cap)
+    data["text"] = LR.render(data, max(lines or cfg.delta.coordinator_lines, 1), cap)
     return O.ok(VERB, **data)

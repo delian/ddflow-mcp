@@ -1,2 +1,2 @@
 [exempt]
-"ddflow/services/lanes/report.py:DEFAULT_LINES" = 'the default size of the coordinator report text (60 lines, the item contract); every call overrides it with --lines, and AA-coordinator-report-followups moves it to a config knob'
+"ddflow/services/lanes/report.py:DEFAULT_LINES" = 'only the fallback of the pure renderer when a caller names no limit; the product default is the config knob [delta].coordinator_lines'

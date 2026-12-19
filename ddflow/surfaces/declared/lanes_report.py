@@ -55,7 +55,7 @@ COMMANDS: tuple[Command, ...] = (
             Param(
                 "since",
                 help="",
-                cli_help="a duration back (90m, 24h) or a date or time; default 1h",
+                cli_help="a duration back (90m, 24h) or a date or time; default [delta].coordinator_since",
                 default="",
             ),
             Param(
@@ -69,7 +69,7 @@ COMMANDS: tuple[Command, ...] = (
                 "lines",
                 type="integer",
                 help="",
-                cli_help="most lines of text (default 60)",
+                cli_help="most lines of text (default [delta].coordinator_lines)",
                 default=0,
             ),
         ),
