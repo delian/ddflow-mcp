@@ -381,7 +381,7 @@ def _finish(
 
 def _gate_for(primary, repo, cfg, all_pins, on_progress, agent, before, only, approval):
     """The approval gate of a regeneration; with ``all_pins`` its request names the stale set."""
-    listed = PA.stale_set(repo, cfg, on_progress, _regenerate_outcome) if all_pins else {}
+    listed = PA.stale_set(repo, cfg, on_progress, _regenerate_outcome) if all_pins else None
     if isinstance(listed, O.Outcome):
         return listed
     return _regenerate_approval(
@@ -392,7 +392,7 @@ def _gate_for(primary, repo, cfg, all_pins, on_progress, agent, before, only, ap
 def _approved(repo: Path, cfg, pending) -> list | None:
     """With ``--all``, just the recipes the approval names (a pin that went stale after the
     request is not covered by it); None = the recipes file as it stands."""
-    if pending is None or not pending.names:
+    if pending is None or pending.names is None:
         return None
     return [r for r in PN.load_recipes(repo, cfg) if r.name in pending.names]
 
@@ -496,11 +496,13 @@ def _regenerate_approval(
         d = CN.check(log, canon, approval, cfg=cfg)
         if not d.ok:
             return O.refused("pins", d.message)
-        return _PendingSpend(d.stamp, spend=approval, canon=canon, names=tuple(listed or ()))
+        return _PendingSpend(
+            d.stamp, spend=approval, canon=canon, names=None if listed is None else tuple(listed)
+        )
     decision = CN.operator_gate(log, cfg, canon, approval_id=approval, defer=True)
     if not decision.ok:
         return O.refused("pins", decision.message)
-    return _PendingSpend(decision.stamp, names=tuple(listed or ()))
+    return _PendingSpend(decision.stamp, names=None if listed is None else tuple(listed))
 
 
 @dataclass(frozen=True)
@@ -515,7 +517,7 @@ class _PendingSpend:
     spend: str = ""
     canon: Canon | None = None
     #: With ``--all``: the stale pins the approval names; only these are re-recorded.
-    names: tuple[str, ...] = ()
+    names: tuple[str, ...] | None = None
 
 
 def _spend_under_lock(primary: Path, agent: str, pending: _PendingSpend) -> Callable[[], str]:
