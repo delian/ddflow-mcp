@@ -27,3 +27,10 @@ def launch_env(m: HR.Mcp) -> dict[str, str]:
     if not (m.tool_timeout_env and m.tool_timeout_s):
         return {}
     return {m.tool_timeout_env: str(_value(m))}
+
+
+def with_approval(m: HR.Mcp, entry: dict[str, Any]) -> dict[str, Any]:
+    """``entry`` plus the descriptor's tool-approval key (a copy; unchanged when none)."""
+    if not (m.tool_approval_key and m.tool_approval_value):
+        return dict(entry)
+    return {**entry, m.tool_approval_key: m.tool_approval_value}
