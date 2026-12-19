@@ -43,7 +43,9 @@ def attach_diffs(repo: Path, cfg, out: O.Outcome) -> None:
         lines = [ln.split("\t") for ln in num.out.splitlines() if ln.count("\t") == _NUMSTAT_TABS]
         add = sum(int(a) for a, _, _ in lines if a.isdigit())
         rem = sum(int(r) for _, r, _ in lines if r.isdigit())
-        row["diff"] = f"{len(lines)} file(s) +{add}/-{rem}"
+        new = G.run(repo, "ls-files", "--others", "--exclude-standard", "--", *row["files"])
+        fresh = len([ln for ln in new.out.splitlines() if ln.strip()])
+        row["diff"] = f"{len(lines)} file(s) +{add}/-{rem}" + (f", {fresh} new" if fresh else "")
 
 
 def listing(listed: dict[str, str]) -> str:

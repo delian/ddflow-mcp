@@ -189,3 +189,14 @@ def test_recipe_needs_orders_the_loaded_recipes_and_a_cycle_or_unknown_need_is_r
         load(pin.format(n="a", needs='["nosuch"]'))
     with pytest.raises(ValueError, match="cycle"):
         load(pin.format(n="a", needs='["b"]') + pin.format(n="b", needs='["a"]'))
+
+
+def test_a_pin_output_that_did_not_exist_is_counted_as_new_in_the_diff_summary(repo: Path):
+    git(repo, "rm", "-q", "--cached", "early.txt")
+    git(repo, "commit", "-qm", "untrack")
+    (repo / "early.txt").unlink()
+    ddflow_cli(repo, "pins", "regenerate", "--all", "--approval", "request")
+    ask = approve_open(repo)
+    done = ddflow_cli(repo, "pins", "regenerate", "--all", "--approval", ask)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "early: re-recorded" in done.stdout and "1 new" in done.stdout
