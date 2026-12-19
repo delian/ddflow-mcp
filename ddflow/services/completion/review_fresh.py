@@ -80,12 +80,12 @@ def _synced_shared(repo: Path, cfg: Config, evidence: object, head: str, base: s
     return out
 
 
-def _unread(repo: Path, cfg: Config) -> list[str]:
-    """A file `ddflow review` leaves out of the diff (a pin file, regenerated and never read)
-    cannot make a review stale (B005413b47c): a literal glob per file, a directory as `dir/**`."""
+def _unread(tree: Path, cfg: Config) -> list[str]:
+    """A file `ddflow review` leaves out of the diff (a pin file of the item's own ``tree``,
+    regenerated and never read) cannot make a review stale (B005413b47c): a literal glob per file, a directory as `dir/**`."""
     if not cfg.review.exclude_pin_files:
         return []
-    return [_glob.escape(f) + ("**" if f.endswith("/") else "") for f in pins.pin_files(repo, cfg)]
+    return [_glob.escape(f) + ("**" if f.endswith("/") else "") for f in pins.pin_files(tree, cfg)]
 
 
 def stale_reviews(
@@ -115,7 +115,7 @@ def stale_reviews(
     weigh = replace(cfg, gates=replace(cfg.gates, evidence_required=list(asked)))
     notes = G.stale_evidence_detail(state, weigh, it.id, cwd, landed=head, own=own)
     out: dict[str, str] = {}
-    unread = _unread(repo, cfg)
+    unread = _unread(cwd, cfg)
     for gate in wanted:
         docs = [
             *cfg.review.doc_globs,
