@@ -185,7 +185,9 @@ class FakeMaster:
         order = self.supervision().merge_order
         assert order
         before = len(self.log.read_all())
-        processed = _ok(api.queue_run(self.repo, max_batch=1, unit_tests=True, agent=MASTER))["processed"]
+        processed = _ok(api.queue_run(self.repo, max_batch=1, unit_tests=True, agent=MASTER))[
+            "processed"
+        ]
         assert [record["item"] for record in processed] == [order[0]]
         events = self.log.read_all()[before:]
         landed = self.supervision(landings=events).tick_after
