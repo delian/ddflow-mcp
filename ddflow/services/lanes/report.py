@@ -28,10 +28,8 @@ from ..gates import stale_head as SH
 
 #: The lines of the default text: a coordinator reads it every hour (`--lines` changes it).
 DEFAULT_LINES = 60
-#: The newest commits of the base branch one report reads (older ones are named as cut).
-GIT_LIMIT = 100
-#: The ids a "not inspected" row names before it counts the rest.
-SKIP_IDS = 5
+#: Commits read from the base branch = ``rows`` x this; ids a "not inspected" row names = ``rows``.
+GIT_PER_ROW = 8
 #: The failures a part can raise that mean "this source could not be read".
 READ_ERRORS = (OSError, ValueError, TypeError, LookupError, AttributeError, RuntimeError)
 _MERGE_KINDS = ("worktree.merged", "pr.merged", "merge.reconciled")
@@ -95,14 +93,12 @@ def running(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
     # the cut is one row in the text: the ids not inspected, never a row hidden past the cap
     if cap and len(ids) > cap:
         rest = ids[cap:]
-        named = ", ".join(rest[:SKIP_IDS]) + (
-            f" +{len(rest) - SKIP_IDS} more" if len(rest) > SKIP_IDS else ""
-        )
+        named = ", ".join(rest[:cap]) + (f" +{len(rest) - cap} more" if len(rest) > cap else "")
         rows.append({"item": named, "skipped": True, "count": len(rest)})
     return rows
 
 
-def merges(ctx: Any) -> list[dict[str, Any]]:
+def merges(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
     """The merges landed since ``ctx.since``, oldest first, each item once (its last merge)."""
     seen: dict[str, dict[str, Any]] = {}
     for e in ctx.recent:
@@ -114,13 +110,13 @@ def merges(ctx: Any) -> list[dict[str, Any]]:
     known = {r["sha"] for r in rows if r["sha"]}
     rows += [
         r
-        for r in _git_landings(ctx)
-        if not any(r["sha"].startswith(k) or k.startswith(r["sha"]) for k in known)
+        for r in _git_landings(ctx, max(cap, 1) * GIT_PER_ROW)
+        if r.get("cut") or not any(r["sha"].startswith(k) or k.startswith(r["sha"]) for k in known)
     ]
     return rows
 
 
-def _git_landings(ctx: Any, limit: int = GIT_LIMIT) -> list[dict[str, Any]]:
+def _git_landings(ctx: Any, limit: int) -> list[dict[str, Any]]:
     """Commits that reached the base branch since ``ctx.since`` outside the event log (a direct
     merge or commit): the first-parent log, event-log-only commits excluded by pathspec. Raises
     OSError when git cannot answer, so the part is named unreadable."""
@@ -130,7 +126,7 @@ def _git_landings(ctx: Any, limit: int = GIT_LIMIT) -> list[dict[str, Any]]:
         "log",
         "--first-parent",
         "--reverse",
-        f"--max-count={limit}",
+        f"--max-count={limit + 1}",
         f"--since=@{int(ctx.since)}",
         "--format=%h%x09%cI%x09%s",
         base,
@@ -145,10 +141,16 @@ def _git_landings(ctx: Any, limit: int = GIT_LIMIT) -> list[dict[str, Any]]:
         sha, _, rest = line.partition("\t")
         at, _, subject = rest.partition("\t")
         out.append({"item": f"git: {subject[:60]}", "sha": sha, "at": at, "by": ""})
-    if len(out) >= limit:
-        out.insert(
-            0,
-            {"item": f"git: newest {limit} only, older not listed", "sha": "", "at": "", "by": ""},
+    if len(out) > limit:  # one more than asked: only then is something older left out
+        out = out[1:]  # --reverse: the oldest of the window is the one dropped
+        out.append(
+            {
+                "item": f"git: newest {limit} only, older not listed",
+                "sha": "",
+                "at": "",
+                "by": "",
+                "cut": True,
+            }
         )
     return out
 
@@ -173,7 +175,7 @@ def collect(ctx: Any, parts: Mapping[str, Callable[[Any], Any]], rows: int = 0) 
     run = _try("running", lambda c: running(c, rows), ctx, bad)
     if run and any(r.get("stale_unknown") for r in run):
         bad.append({"part": "stale gates", "reason": "git could not say"})
-    landed = _try("merges", merges, ctx, bad)
+    landed = _try("merges", lambda c: merges(c, rows), ctx, bad)
     ldata = lanes.data if lanes else {}
     return {
         "since": clock.iso_at(ctx.since, timespec="seconds"),
@@ -230,9 +232,16 @@ def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: in
     longest = max((len(v) for v in data.values() if isinstance(v, list)), default=1)
     cap_each = max(min(cap_each, longest), 1)  # no row cap above the longest part
     out = _lines(data, cap_each)
-    while max_lines > 0 and len(out) > max_lines and cap_each > 1:
-        cap_each -= 1
-        out = _lines(data, cap_each)
+    if max_lines > 0 and len(out) > max_lines:
+        # the length only falls as the cap does: find the largest cap that fits (log steps)
+        low, high = 1, cap_each - 1
+        while low <= high:
+            mid = (low + high) // 2
+            if len(_lines(data, mid)) <= max_lines:
+                cap_each, low = mid, mid + 1
+            else:
+                high = mid - 1
+        out = _lines(data, cap_each if low > 1 else 1)
     if max_lines > 0 and len(out) > max_lines:
         if max_lines == 1:
             out = [out[-1]]
@@ -243,8 +252,10 @@ def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: in
     return "\n".join(out) + "\n"
 
 
-def _row_parts(data: Mapping[str, Any]) -> list[tuple[str, list[str] | None]]:
-    """The plain row parts in report order, each None when it could not be read."""
+def _row_parts(
+    data: Mapping[str, Any],
+) -> dict[str, tuple[str, list[str] | None, str, tuple[str, ...]]]:
+    """Each plain row part as (title, rows or None when unreadable, heading, never-cut tail)."""
 
     def rows(key: str, line: Callable[[Any], str]) -> list[str] | None:
         return None if data[key] is None else [line(x) for x in data[key]]
@@ -253,11 +264,26 @@ def _row_parts(data: Mapping[str, Any]) -> list[tuple[str, list[str] | None]]:
         what = f"`{a['verb']}` {a['subject']}" if a["verb"] else a.get("subject", "")
         return f"{a['id']} {a['type']} by {a['by']}: {what}"
 
-    return [
-        ("Waiting for a person", rows("approvals", person)),
-        ("New bugs", rows("bugs", lambda b: f"[{b['severity']}] {b['id']}: {b['title']}")),
-        ("Merged", rows("merges", lambda m: f"{m['item']} {m['sha'] or '-'} at {m['at']}")),
-    ]
+    landed = data["merges"]
+    cut = tuple(m["item"] for m in landed or () if m.get("cut"))
+    merged = None if landed is None else [m for m in landed if not m.get("cut")]
+    return {
+        "approvals": ("Waiting for a person", rows("approvals", person), "", ()),
+        "bugs": (
+            "New bugs",
+            rows("bugs", lambda b: f"[{b['severity']}] {b['id']}: {b['title']}"),
+            "",
+            (),
+        ),
+        "merges": (
+            "Merged",
+            None
+            if merged is None
+            else [f"{m['item']} {m['sha'] or '-'} at {m['at']}" for m in merged],
+            "",
+            cut,
+        ),
+    }
 
 
 def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
@@ -284,8 +310,8 @@ def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
         if data["main"] is not None
         else "Main: unreadable"
     )
-    for title, rows in _row_parts(data):
-        block(title, rows)
+    parts = _row_parts(data)
+    block(*parts["approvals"])
     run = data["running"]
     block(
         "Running items",
@@ -293,6 +319,8 @@ def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
         None if run is None else str(sum(r.get("count", 1) for r in run)),
         tuple(_gate_line(r) for r in run or () if r.get("skipped")),
     )
+    block(*parts["bugs"])
+    block(*parts["merges"])
     bad = data["unreadable"]
     out.append(
         "Could not read: "

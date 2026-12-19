@@ -258,3 +258,42 @@ def test_a_huge_row_cap_does_not_make_the_shrink_loop_long():
         "unreadable": [],
     }
     assert len(LR.render(data, 60, cap_each=10**9).strip().splitlines()) <= 60
+
+
+def test_running_items_come_before_bugs_and_merges(repo):
+    _seed(repo)
+    text = run_cli(repo, "coordinator-report", "--since", "1h")[1]
+    assert text.index("Running items") < text.index("New bugs") < text.index("Merged")
+    assert text.index("Waiting for a person") < text.index("Running items")
+
+
+def test_git_history_cut_is_named_only_when_something_was_left_out(repo):
+    _seed(repo)
+    for i in range(9):
+        commit(repo, {f"c{i}.txt": "x\n"}, f"c{i}")
+    # --rows 1 reads at most 8 commits: init + 9 commits is more than that
+    cut = _data(repo, "--since", "1h", "--rows", "1")["merges"]
+    assert [m for m in cut if m.get("cut")]
+    wide = _data(repo, "--since", "1h", "--rows", "50")["merges"]
+    assert not [m for m in wide if m.get("cut")]
+    # a cut note survives an event merge with a sha (no prefix dedupe on it)
+    EventLog(repo, "holder").append("worktree.merged", "X", {"sha": "abcdef1234567890"})
+    cut = _data(repo, "--since", "1h", "--rows", "1")["merges"]
+    assert [m for m in cut if m.get("cut")]
+    text = run_cli(repo, "coordinator-report", "--since", "1h", "--rows", "1")[1]
+    assert "older not listed" in text
+
+
+def test_a_very_long_part_renders_in_few_rebuilds():
+    data = {
+        "since": "s",
+        "now": "n",
+        "lanes": None,
+        "main": "m",
+        "approvals": [],
+        "running": [],
+        "bugs": [{"severity": "low", "id": f"B{i}", "title": "t"} for i in range(20000)],
+        "merges": [],
+        "unreadable": [],
+    }
+    assert len(LR.render(data, 60, cap_each=10**9).strip().splitlines()) <= 60
