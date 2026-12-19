@@ -219,3 +219,30 @@ def test_only_list_with_an_unknown_name_is_refused_before_a_request(repo: Path):
     done = ddflow_cli(repo, "pins", "regenerate", "--only", "early,nosuch", "--approval", "request")
     assert done.returncode != 0 and "nosuch" in done.stdout + done.stderr
     assert open_requests(repo) == []
+
+
+def test_only_list_as_a_person_re_records_just_those_pins_and_check_looks_only_at_them(repo: Path):
+    stale_two(repo)
+    checked = ddflow_cli(repo, "pins", "regenerate", "--only", "early,calm", "--check", person=True)
+    assert "late" not in checked.stdout + checked.stderr and "early" in checked.stdout
+    done = ddflow_cli(repo, "pins", "regenerate", "--only", "early,calm", person=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (repo / "early.txt").read_text() == "2\n"
+    assert (repo / "late.txt").read_text() == "1\n"  # out of the list: not re-recorded
+    bad = ddflow_cli(repo, "pins", "regenerate", "--only", "early,nosuch", person=True)
+    assert bad.returncode != 0 and "nosuch" in bad.stdout + bad.stderr
+
+
+def test_an_empty_only_list_names_no_pin_and_files_nothing(repo: Path):
+    stale_two(repo)
+    done = ddflow_cli(repo, "pins", "regenerate", "--only", ",", "--approval", "request")
+    assert done.returncode != 0 and "empty" in done.stdout + done.stderr
+    assert open_requests(repo) == []
+
+
+def test_all_with_recipes_that_do_not_parse_fails_without_a_request(repo: Path):
+    (repo / ".ddflow" / "pins.toml").write_text("[[pin]]\nname = \n")
+    done = ddflow_cli(repo, "pins", "regenerate", "--all", "--approval", "request")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "Traceback" not in done.stdout + done.stderr
+    assert open_requests(repo) == []

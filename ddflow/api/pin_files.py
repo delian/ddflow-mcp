@@ -314,6 +314,9 @@ def _regenerate_tail(  # noqa: PLR0913 -- one keyword per regeneration facet
     if after_merge:
         return _after_merge_note(primary, repo, cfg, before, watched, check=check)
     pending = None
+    chosen = PA.chosen_recipes(repo, cfg, all_pins)
+    if isinstance(chosen, O.Outcome):
+        return chosen  # an unknown name or a recipes file that does not parse: before any request
     if not check and (unknown := _unknown_only(repo, cfg, only)) is not None:
         return unknown  # refused BEFORE any approval is asked or bound to the name (B332eccdbdb)
     # An agent re-records pins only with a valid approval; omitting ``--approval`` must not
@@ -339,7 +342,7 @@ def _regenerate_tail(  # noqa: PLR0913 -- one keyword per regeneration facet
         repo,
         cfg,
         only=only,
-        recipes=_approved(repo, cfg, pending),
+        recipes=PA.approved(pending, chosen),
         check=check,
         tick=tick,
         on_progress=on_progress,
@@ -389,14 +392,6 @@ def _gate_for(primary, repo, cfg, all_pins, on_progress, agent, before, only, ap
     return _regenerate_approval(
         primary, repo, agent=agent, before=before, only=only, approval=approval, listed=listed
     )
-
-
-def _approved(repo: Path, cfg, pending) -> list | None:
-    """With ``--all``, just the recipes the approval names (a pin that went stale after the
-    request is not covered by it); None = the recipes file as it stands."""
-    if pending is None or pending.names is None:
-        return None
-    return [r for r in PN.load_recipes(repo, cfg) if r.name in pending.names]
 
 
 def _unknown_only(repo: Path, cfg, only: str) -> O.Outcome | None:

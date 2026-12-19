@@ -16,14 +16,27 @@ from ..services import pins_written as PW
 from ..services.approvals import class_states as APCS
 
 
+def chosen_recipes(repo: Path, cfg, scope) -> list | O.Outcome | None:
+    """The recipes a batch is about: the `--only a,b` subset (an unknown name or a recipes file
+    that does not parse is a failed Outcome), every recipe for `--all`, None when not a batch."""
+    if not scope:
+        return None
+    try:
+        known = PN.load_recipes(repo, cfg)
+    except ValueError as exc:
+        return O.failed("pins", str(exc))
+    subset = scope if isinstance(scope, tuple) else ()
+    if unknown := [n for n in subset if n not in {r.name for r in known}]:
+        return O.failed("pins", f"no pin named {unknown[0]!r} in {cfg.pins.recipes_file}")
+    return [r for r in known if not subset or r.name in subset]
+
+
 def stale_set(repo: Path, cfg, on_progress, outcome, scope=True) -> dict[str, str] | O.Outcome:
     """``{stale pin: digest of its files as recorded}`` in re-recording order, the set an `--all`
     approval binds; an Outcome when nothing is stale or the pins could not be judged."""
-    subset = scope if isinstance(scope, tuple) else ()  # `--only a,b`: just these pins
-    known = PN.load_recipes(repo, cfg)
-    if unknown := [n for n in subset if n not in {r.name for r in known}]:
-        return O.failed("pins", f"no pin named {unknown[0]!r} in {cfg.pins.recipes_file}")
-    chosen = [r for r in known if not subset or r.name in subset]
+    chosen = chosen_recipes(repo, cfg, scope)
+    if isinstance(chosen, O.Outcome):
+        return chosen
     found = PN.regenerate(repo, cfg, check=True, on_progress=on_progress, recipes=chosen)
     if found.problem:
         return O.failed("pins", found.problem)
@@ -42,7 +55,10 @@ def scope(only: str, all_pins, verb: str):
     if all_pins and only:
         return O.failed("pins", "--all and --only are exclusive: --all is every stale pin"), 0
     if "," in only and verb == "regenerate":
-        return "", tuple(n for n in only.split(",") if n) or True
+        names = tuple(n for n in only.split(",") if n)
+        if not names:
+            return O.failed("pins", "--only names no pin: the list is empty"), 0
+        return "", names
     return only, all_pins
 
 
@@ -67,3 +83,11 @@ def listing(listed: dict[str, str]) -> str:
     """Each stale pin with its recorded-before digest, in re-recording order: what the person
     reads in the request and what the digest binds."""
     return ", ".join(f"{n}:{d}" for n, d in listed.items())
+
+
+def approved(pending, chosen):
+    """The recipes a batch re-records: the approved names (a pin that went stale after the request
+    is not covered), else the `--only a,b` subset; None = the recipes file as it stands."""
+    if pending is not None and pending.names is not None:
+        return [r for r in chosen if r.name in pending.names] if chosen else None
+    return chosen
