@@ -8,6 +8,7 @@ from ...api import approvals as A
 from ...api import approvals_answer as AA
 from ...api import approvals_harness as AH
 from ...api import approvals_question as AQ
+from ...api import approvals_relay as AR
 from ...api import approvals_why as AW
 from ...core import outcome as O
 from ..context import OK, Ctx
@@ -32,6 +33,17 @@ PAYLOADS = {
     "question": ("id", "new", "item", "next"),
     "ask": ("id", "input"),
     "attest": ("id",),
+    "relay": (
+        "input",
+        "ids",
+        "groups",
+        "more",
+        "typed",
+        "attested",
+        "refused",
+        "withdrawn",
+        "skipped",
+    ),
     "approve": ("id", "outcome"),
     "deny": ("id", "outcome"),
     "answer": ("id", "outcome"),
@@ -157,6 +169,14 @@ def cmd_approvals_attest(a, c: Ctx) -> int:
         )
         return _finish(c, out, "attest")
     return _finish(c, AH.approvals_attest(c.repo, a.id, agent=c.requested_agent), "attest")
+
+
+def cmd_approvals_relay(a, c: Ctx) -> int:
+    out = AR.approvals_relay(
+        c.repo, attest=bool(a.attest), limit=4 if a.limit is None else a.limit,
+        agent=c.requested_agent,
+    )  # fmt: skip
+    return _finish(c, out, "relay")
 
 
 def cmd_approvals_log(a, c: Ctx) -> int:

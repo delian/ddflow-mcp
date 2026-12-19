@@ -67,6 +67,17 @@ rule, retry rule or none) with the evidence, marks standing-rule answers `automa
 them) and flags an approval whose proof does not hold as an anomaly;
 `ddflow gate list --overrides` and `ddflow doctor` surface the same.
 
+## Relaying to a control agent
+
+A control agent runs one command per round: `ddflow approvals relay` prints every waiting request
+and question as ONE `AskUserQuestion` input (at most four questions, grouped by asker and command,
+each question's text exactly the canonical text). After the person answers, `ddflow approvals relay
+--attest` attests each answered one from the transcript, tidies, and prints the next batch. The
+tidy step withdraws, with the reason recorded, a request that an identical already-approved
+command (a person's or a standing policy's) or an identical newer request made moot, and expires
+one that waited longer than `[approvals].stale_after_s` (default six hours). It never approves
+anything, and a withdrawn request cannot be attested.
+
 ## Standing rules (off by default, but one)
 
 `[approvals].policy` lists rules you switch on. One ships on: `skip_exhausted_rounds_triaged`
