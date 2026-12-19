@@ -24,6 +24,7 @@ from ...adapters import git as GIT
 from ...core import clock
 from .. import gates as G
 from .. import mainwatch as MW
+from ..approvals import view as V
 from ..gates import stale_head as SH
 
 #: The lines of the default text: a coordinator reads it every hour (`--lines` changes it).
@@ -43,7 +44,7 @@ def gate_rows(ctx: Any, item_id: str) -> dict[str, Any]:
     cannot say, ``stale_unknown`` says so instead of counting zero."""
     it = ctx.st.items[item_id]
     order = G.pipeline_for(it, ctx.cfg)
-    names = [g for g in order if g in it.gates]
+    names = [g for g in order if g in it.gates] + [g for g in it.gates if g not in order]
     rows = [{"gate": g, "outcome": it.gates[g].outcome} for g in names]
     untriaged = 0
     for g in names:
@@ -52,6 +53,8 @@ def gate_rows(ctx: Any, item_id: str) -> dict[str, Any]:
     stale: list[str] = []
     unknown = False
     try:
+        if it.branch and not GIT.run(ctx.repo, "rev-parse", "--verify", "-q", it.branch).ok:
+            raise OSError(f"branch {it.branch} not found")
         for line in SH.stale_gate_blockers(
             ctx.repo,
             ctx.cfg,
@@ -101,19 +104,23 @@ def running(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
 def merges(ctx: Any, cap: int = 0) -> list[dict[str, Any]]:
     """The merges landed since ``ctx.since``, oldest first, each item once (its last merge)."""
     seen: dict[str, dict[str, Any]] = {}
+    known: set[str] = set()  # every event-backed sha, not only each item's last
     for e in ctx.recent:
         if e.kind in _MERGE_KINDS and e.kind != "merge.reconciled":
             seen.pop(e.subject, None)  # a later merge of the item moves it to its new place
             sha = str(e.data.get("sha") or e.data.get("merge_sha") or "")
+            if sha:
+                known.add(sha[:12])
             seen[e.subject] = {"item": e.subject, "sha": sha[:12], "at": e.ts, "by": e.agent}
-    rows = list(seen.values())
-    known = {r["sha"] for r in rows if r["sha"]}
-    rows += [
-        r
-        for r in _git_landings(ctx, max(cap, 1) * GIT_PER_ROW)
-        if r.get("cut") or not any(r["sha"].startswith(k) or k.startswith(r["sha"]) for k in known)
+    git = _git_landings(ctx, max(cap, 1) * GIT_PER_ROW)
+    cut = [r for r in git if r.get("cut")]
+    own = [r for r in git if not r.get("cut")]
+    own = [
+        r for r in own if not any(r["sha"].startswith(k) or k.startswith(r["sha"]) for k in known)
     ]
-    return rows
+    # oldest first across both sources (ISO times with an offset: compare as instants)
+    rows = sorted([*seen.values(), *own], key=lambda r: clock.epoch(r["at"], default=0.0))
+    return [*rows, *cut]
 
 
 def _git_landings(ctx: Any, limit: int) -> list[dict[str, Any]]:
@@ -177,6 +184,9 @@ def collect(ctx: Any, parts: Mapping[str, Callable[[Any], Any]], rows: int = 0) 
         bad.append({"part": "stale gates", "reason": "git could not say"})
     landed = _try("merges", lambda c: merges(c, rows), ctx, bad)
     ldata = lanes.data if lanes else {}
+    waiting = approvals.data.get("rows", []) if approvals else None
+    if waiting:
+        _with_text(ctx, waiting, bad)
     return {
         "since": clock.iso_at(ctx.since, timespec="seconds"),
         "now": clock.iso_at(ctx.now, timespec="seconds"),
@@ -189,12 +199,23 @@ def collect(ctx: Any, parts: Mapping[str, Callable[[Any], Any]], rows: int = 0) 
         if lanes
         else None,
         "main": ((main.lines[0] if main.lines else "(no state line)") if main else None),
-        "approvals": (approvals.data.get("rows", []) if approvals else None),
+        "approvals": waiting,
         "running": run,
         "bugs": (bugs.data.get("new", []) if bugs else None),
         "merges": landed,
         "unreadable": bad,
     }
+
+
+def _with_text(ctx: Any, rows: list[dict[str, Any]], bad: list[dict[str, str]]) -> None:
+    """A question's own words (the delta row only carries its subject), cleaned to one line."""
+    try:
+        words = {r["id"]: r["text"] for r in V.waiting_for_a_person(ctx.st, ctx.now)}
+    except READ_ERRORS as exc:
+        bad.append({"part": "question text", "reason": f"{type(exc).__name__}: {exc}"})
+        return
+    for r in rows:
+        r["text"] = ctx.quote(words.get(r["id"], ""))
 
 
 def _lane_line(r: Mapping[str, Any]) -> str:
@@ -229,7 +250,12 @@ def lane_block(lanes: Mapping[str, Any] | None, block: Callable[..., None]) -> N
 def render(data: Mapping[str, Any], max_lines: int = DEFAULT_LINES, cap_each: int = 12) -> str:
     """The text: rows per part shrink (down to one) until the whole fits ``max_lines``, so a long
     part never pushes a later part out; only then are lines cut, the last one always kept."""
-    longest = max((len(v) for v in data.values() if isinstance(v, list)), default=1)
+    lanes = data.get("lanes") or {}
+    longest = max(
+        [len(v) for v in data.values() if isinstance(v, list)]
+        + [len(lanes.get(k) or ()) for k in ("live", "stale", "stopped_unfinished")]
+        + [1]
+    )
     cap_each = max(min(cap_each, longest), 1)  # no row cap above the longest part
     out = _lines(data, cap_each)
     if max_lines > 0 and len(out) > max_lines:
@@ -261,7 +287,9 @@ def _row_parts(
         return None if data[key] is None else [line(x) for x in data[key]]
 
     def person(a: Mapping[str, Any]) -> str:
-        what = f"`{a['verb']}` {a['subject']}" if a["verb"] else a.get("subject", "")
+        what = (
+            f"`{a['verb']}` {a['subject']}" if a["verb"] else a.get("text") or a.get("subject", "")
+        )
         return f"{a['id']} {a['type']} by {a['by']}: {what}"
 
     landed = data["merges"]

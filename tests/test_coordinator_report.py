@@ -61,7 +61,8 @@ def test_merges_since_are_listed(repo):
     _seed(repo)
     EventLog(repo, "holder").append("worktree.merged", "X", {"sha": "abcdef1234567890"})
     d = _data(repo, "--since", "1h")
-    assert d["merges"][0]["item"] == "X" and d["merges"][0]["sha"] == "abcdef123456"
+    row = next(m for m in d["merges"] if m["item"] == "X")
+    assert row["sha"] == "abcdef123456"
 
 
 def test_text_is_bounded_and_says_what_was_cut(repo):
@@ -297,3 +298,61 @@ def test_a_very_long_part_renders_in_few_rebuilds():
         "unreadable": [],
     }
     assert len(LR.render(data, 60, cap_each=10**9).strip().splitlines()) <= 60
+
+
+def test_a_question_shows_its_own_words_on_one_line(repo):
+    _seed(repo)
+    text = run_cli(repo, "coordinator-report", "--since", "1h")[1]
+    assert "which colour?" in text
+    assert [ln for ln in text.splitlines() if "which colour?" in ln]
+
+
+def test_an_off_pipeline_failed_gate_is_counted(repo):
+    _seed(repo)
+    EventLog(repo, "holder").append(
+        "gate.failed", "X", {"gate": "zz_off_pipeline", "reason": "r", "evidence": {}}
+    )
+    row = _data(repo, "--since", "1h")["running"][0]
+    assert any(g["gate"] == "zz_off_pipeline" for g in row["gates"]), row
+    assert row["failed"] >= 1
+
+
+def test_lanes_alone_are_not_squeezed_to_one_row():
+    lane = {
+        "state": "working",
+        "name": "n",
+        "item": "i",
+        "step": "s",
+        "for_s": 60.0,
+    }
+    data = {
+        "since": "s",
+        "now": "n",
+        "lanes": {
+            "live": [dict(lane, name=f"n{i}") for i in range(5)],
+            "stale": [],
+            "stopped_unfinished": [],
+            "finished": {},
+        },
+        "main": "m",
+        "approvals": [],
+        "running": [],
+        "bugs": [],
+        "merges": [],
+        "unreadable": [],
+    }
+    assert "+4 more" not in LR.render(data)
+
+
+def test_event_and_git_merges_interleave_by_time_and_a_remerge_hides_its_old_commit(repo):
+    _seed(repo)
+    first = commit(repo, {"a.txt": "1\n"}, "first landing")
+    second = commit(repo, {"b.txt": "2\n"}, "second landing")
+    log = EventLog(repo, "holder")
+    log.append("worktree.merged", "X", {"sha": first})
+    log.append("worktree.merged", "X", {"sha": second})
+    rows = _data(repo, "--since", "1h")["merges"]
+    assert [r["item"] for r in rows].count("X") == 1
+    assert not any(r["item"] in ("git: first landing", "git: second landing") for r in rows)
+    ats = [r["at"] for r in rows if r["at"]]
+    assert ats == sorted(ats)
