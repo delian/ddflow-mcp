@@ -75,7 +75,10 @@ def _continuation(actions: list[dict], free: int) -> str:
     """The highest-value resume/question a bare launch plan would otherwise drop."""
     for a in actions:
         verb = str(a.get("verb") or "")
-        if verb in {"recover", "resume", "complete"} and a.get("state") != "actionable":
+        person_owned = verb == "resume" and a.get("state") == "waiting_operator"
+        if verb in {"recover", "resume", "complete"} and not (
+            a.get("state") == "actionable" or person_owned
+        ):
             continue
         if verb not in {
             "question",

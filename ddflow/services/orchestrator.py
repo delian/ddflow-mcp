@@ -298,14 +298,10 @@ def remaining_launches(events, cfg: Config, now: float) -> int:
         elif ev.kind == "lease.acquired":
             when = min(now, _epoch(ev.ts, default=now))
             generation = generations.get(item, 0)
-            if (
-                item not in started
-                and item not in parked
-                and charged.get(item) != generation
-                and now - 3600 <= when
-            ):
-                used += 1
+            if item not in started and item not in parked and charged.get(item) != generation:
+                # The generation's first acquisition owns its one launch, in or out of the window.
                 charged[item] = generation
+                used += now - 3600 <= when
             acquired[item] = ev
     return max(0, max(0, cfg.dispatch.launches_per_h) - used)
 

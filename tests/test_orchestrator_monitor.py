@@ -503,3 +503,25 @@ def test_explicit_resume_and_its_claim_spend_one_attempt():
         event("lease.acquired", now - 900, holder="b"),
     ]
     assert remaining_resume_attempts(events, cfg, now) == {"X": 1}
+
+
+def test_old_and_recent_duplicate_acquisitions_spend_one_launch():
+    """Roborev 7725: only a generation's first claim is a launch, whatever its age."""
+    from datetime import UTC, datetime
+
+    from ddflow.services.orchestrator import remaining_launches
+
+    cfg = Config()
+    cfg.dispatch.launches_per_h = 3
+    now = 100_000.0
+
+    def acquired(item, at):
+        return Event(
+            kind="lease.acquired",
+            subject=item,
+            data={"at": at, "holder": "a"},
+            ts=datetime.fromtimestamp(at, UTC).isoformat(),
+        )
+
+    events = [acquired("X", now - 7200), acquired("X", now - 60), acquired("Y", now - 30)]
+    assert remaining_launches(events, cfg, now) == 2
