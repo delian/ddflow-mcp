@@ -4836,10 +4836,45 @@
           --set`, `ddflow_configure` and the environment refuse it, and so does
           loading ddflow's own source tree, where the file and the code are one
           commit.
-      merge.fresh_gates = ['ci', 'unit_tests']   [default]
+      merge.fresh_gates = ['ci', 'unit_tests', '@reviewers']   [default]
           Gate ids whose passed or partial outcome must describe the branch head
-          `ddflow merge` lands (see `stale_gate_evidence`). Review gates are left out:
-          they carry their own staleness and reuse rules; add one here to bind it too.
+          `ddflow merge` lands (see `stale_gate_evidence`). A command gate (ci,
+          unit_tests) is judged by the commit it ran at. `@reviewers` stands for every
+          reviewer gate the project defines: rubber_duck, critic, standards and any
+          gate of its own that declares a `reviewer` (B46c07428d2), so a project's own
+          review gate is checked without being listed. A review (B978b46ac45: a merge
+          landed two reviews passed on an older tree) is judged by its own rule, the
+          one `complete` prints as 'passed on a different tree': the files the round
+          reviewed or the item changes differ, a wording-only edit
+          (`[review].doc_globs`), a test answering a finding
+          (`[review].triage_ignore_globs`) and a review kept under
+          `[locks].review_reuse` aside; a `[lease].shared_globs` file that only a
+          merge of the base changed since the round does not count either. The refusal
+          names the gate and `ddflow review <id> --gate <gate>`. A gate recorded
+          skipped or unavailable claims nothing about a tree and is not checked here
+          (`require_gates` weighs it). Name the review gates one by one instead of
+          `@reviewers` to check only those; remove a gate from the list to stop
+          checking it.
+      merge.pending_asks = 'refuse'   [default]
+          What `ddflow merge` does while a request to a person that names the item is
+          still unanswered: an approval request or an open question (`ddflow approvals
+          pending`; B978b46ac45: an item parked on a pending approval was landed).
+          'refuse' (default): the merge is refused before any git action and names
+          each request with the next calls: `ddflow wait --approval <id>` once the
+          person has answered, or `ddflow approvals withdraw <id>` by the agent that
+          filed it when the question no longer matters. A pin re-record request
+          (`ddflow pins regenerate --approval request`) names a pin, not an item: it
+          holds the merges of the agent that filed it, and the merge-queue landing of
+          an item that agent released (Bfc85d019fe). A request about another item, an
+          answered one and an expired one do not count. Under `[flow].integration =
+          pr` the same check runs before the request opens. 'off': not checked.
+          Strictest first: refuse, off. An agent's edit of this knob is a
+          `config.set`, which needs a person's approval. An unrecognised value in a
+          config file is warned about, reported by `doctor` and falls back to
+          'refuse', the strictest (a merge of an item with an unanswered request to a
+          person is refused); `config --set`, `ddflow_configure` and the environment
+          refuse it, and so does loading ddflow's own source tree, where the file and
+          the code are one commit.
       merge.stale_pins = 'warn'   [default]
           What `ddflow merge` does when the tree it lands carries a stale pin file
           (golden snapshot, transcript, generated knob table; `ddflow pins regenerate
