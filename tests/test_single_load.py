@@ -24,6 +24,7 @@ from ddflow.core.handlers.asks import asks_of
 from ddflow.core.model import fold
 from ddflow.infra.log import EventLog
 from ddflow.infra.log import _read as read
+from ddflow.infra.log._parse import _PARSE_CACHE, _Parsed, clear_parse_cache
 from ddflow.services import logfixture
 from ddflow.services.approvals import request as approval_request
 from ddflow.services.approvals.canon import Canon
@@ -32,9 +33,23 @@ from ddflow.surfaces.cli import main
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
+    # The parse cache and its events ceiling are process-wide: what an earlier test left in
+    # it (parsed shards of directories long gone) counts against this one, and a read that
+    # finds the ceiling reached re-parses whole shards (B02fcdff086).
+    clear_parse_cache()
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     logfixture.generate(tmp_path / ".ddflow" / "events", 500, seed=5)
-    return tmp_path
+    yield tmp_path
+    clear_parse_cache()
+
+
+@pytest.fixture
+def crowded_cache():
+    """What earlier tests of the same process leave behind: a cache already past the ceiling."""
+    gone = Path("/nonexistent/earlier-test/events/agent.jsonl")
+    _PARSE_CACHE[gone] = _Parsed(0, "", [object()] * 250_000, 0, gen=object())
+    yield
+    _PARSE_CACHE.pop(gone, None)
 
 
 def _run(repo: Path, *argv: str) -> str:
@@ -121,6 +136,18 @@ def test_b38_released_heartbeat_reuses_its_loaded_events(project: Path, monkeypa
 
 
 def test_b38_scoped_state_reloads_after_an_append(project: Path, monkeypatch):
+    _scoped_reload_parses_only_the_tail(project, monkeypatch)
+
+
+def test_b38_scoped_reload_parses_only_the_tail_whatever_earlier_tests_cached(
+    crowded_cache, project: Path, monkeypatch
+):
+    """B02fcdff086: an earlier test's leftovers in the process-wide cache must not turn the
+    reload into a whole-log parse (the fixture hands each test an empty cache)."""
+    _scoped_reload_parses_only_the_tail(project, monkeypatch)
+
+
+def _scoped_reload_parses_only_the_tail(project: Path, monkeypatch):
     parsed_bytes = []
     real_parse = read._parse_lines
 

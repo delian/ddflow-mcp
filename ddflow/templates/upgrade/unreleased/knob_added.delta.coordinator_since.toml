@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "delta.coordinator_since"
+new = '"1h"'
+why = "The window `ddflow coordinator-report` reads when no --since is given: a duration back from now or a date or time."
+impact = "additive"
