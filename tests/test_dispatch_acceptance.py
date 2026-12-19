@@ -120,7 +120,7 @@ class FakeMaster:
         self.trees: dict[str, tuple[str, Path]] = {}
         self.started: list[str] = []
 
-    def plan(self):
+    def plan(self, *, since=""):
         before = tuple(self.log.read_all())
         plan = _ok(
             dispatch_api.dispatch(
@@ -130,6 +130,7 @@ class FakeMaster:
                 agent=MASTER,
                 now=self.clock.wall(),
                 briefs=False,
+                since=since,
             )
         )
         assert tuple(self.log.read_all()) == before
@@ -311,6 +312,8 @@ def test_fake_master_drains_twelve_proposed_items_and_integrates_their_pins(proj
         ("schedule.max_parallel_tasks", "3"),
         ("lease.shared_globs", '["pin.txt"]'),
         ("worktree.auto_sync", "false"),
+        # Twelve fresh launches exercise the chain; the dedicated circuit tests own the cap.
+        ("dispatch.launches_per_h", "16"),
         ("gates.unit_tests_scope", "full"),
     )
     error, _ = append_config(proj, _unit_tests_gate_config(sys.executable))
@@ -329,3 +332,9 @@ def test_fake_master_drains_twelve_proposed_items_and_integrates_their_pins(proj
             master.prepare(start["item"])
             master.enqueue(start["item"])
     _assert_completed(master, expected, holder, waiter)
+    settled = master.plan()
+    next_tick = master.plan(since=settled["fingerprint"])
+    assert settled["fingerprint"] == next_tick["fingerprint"]
+    assert settled["tick_id"] == next_tick["tick_id"]
+    assert next_tick["unchanged"] is True
+    assert next_tick["actions"] == []

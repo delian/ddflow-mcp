@@ -4,5 +4,5 @@
 kind = "knob_added"
 key = "dispatch.enabled"
 new = 'true'
-why = "The kill switch of dispatch launching."
+why = "Enable dispatch action derivation and launching by default; false drains new recover/resume/refill advice and refuses launch while the independent dispatch.stop file remains the action-stream hard kill and dispatch.kill_file controls launching."
 impact = "additive"

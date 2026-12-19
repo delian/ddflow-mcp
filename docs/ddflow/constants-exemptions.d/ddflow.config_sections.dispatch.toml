@@ -1,0 +1,7 @@
+[exempt]
+"ddflow/config_sections/dispatch.py:_MAX_TICK_ATTEMPTS" = 'validation ceiling the dispatch.tick_attempts knob refuses above: a bound on retries, not a duplicate knob'
+"ddflow/config_sections/dispatch.py:_LAST_SHORT_IDLE_DELAY_S" = 'CTL-tick-contract upper bound for cache-warm dispatch polls'
+"ddflow/config_sections/dispatch.py:_FIRST_LONG_IDLE_DELAY_S" = 'CTL-tick-contract lower bound for deliberately infrequent cold dispatch polls'
+"ddflow/config_sections/dispatch.py:_MAX_IDLE_DELAY_S" = 'validation ceiling the dispatch.next_check_s knob refuses above (24h): a bound on a knob, not a knob itself'
+"ddflow/config_sections/dispatch.py:_MIN_DERIVED_MARKER_BYTES" = 'minimum finite derived-marker budget matching small pending reservations, not a duplicate knob'
+"ddflow/config_sections/dispatch.py:_MAX_DERIVED_MARKER_BYTES" = 'validation ceiling for dispatch.derived_marker_max_bytes, not a duplicate knob'

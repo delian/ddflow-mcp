@@ -559,3 +559,19 @@ def test_quiet_moment_does_not_reset_the_cooldown():
 def test_tiny_max_chars_is_never_exceeded(cap):
     text, _ = _decide(_data(1, ("abcdef",)), max_chars=cap)
     assert len(text) == cap
+
+
+def test_person_owned_resume_ask_still_nudges():
+    """Roborev 7725: a resume waiting on the operator is shown, not dropped."""
+    action = {
+        "verb": "resume",
+        "mode": "ask",
+        "item": "PAUSED",
+        "owner": "operator",
+        "state": "waiting_operator",
+        "attempt_budget": 1,
+        "next_call": {"cli": "ddflow claim PAUSED --repo /r"},
+        "question": "Resume explicitly: ddflow claim PAUSED",
+    }
+    text = N._plan_text({**_data(0), "actions": [action]}, 0, 2)
+    assert "resume PAUSED" in text and "ddflow claim PAUSED" in text
