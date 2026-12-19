@@ -2690,7 +2690,7 @@
 # ---
 # name: test_help[ddflow pins]
   '''
-  usage: ddflow pins [-h] [--check] [--only ONLY] [--install] [--after-merge] [--approval APPROVAL] [--tests TESTS] [--min-needle MIN_NEEDLE] [--top TOP] document [target ...]
+  usage: ddflow pins [-h] [--check] [--only ONLY] [--all] [--install] [--after-merge] [--approval APPROVAL] [--tests TESTS] [--min-needle MIN_NEEDLE] [--top TOP] document [target ...]
   
   positional arguments:
     document              the instruction file, e.g. AGENTS.md; `regenerate` to re-record stale pin
@@ -2702,6 +2702,8 @@
     -h, --help            show this help message and exit
     --check               regenerate: list the stale pins and write nothing (exit 1 when any)
     --only ONLY           regenerate: just the pin of this name
+    --all                 regenerate: every stale pin under ONE approval request naming each with
+                          its recorded digest, re-recorded in `needs` order (exclusive with --only)
     --install             regenerate: install the git merge driver and post-merge hook for the pin
                           files
     --after-merge         regenerate: what the post-merge hook runs

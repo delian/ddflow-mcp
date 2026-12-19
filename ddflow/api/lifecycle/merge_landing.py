@@ -21,12 +21,15 @@ from ...services import flow as FS
 from ...services import gates as G
 from ...services import leases as LS
 from ...services import merge_force as MF
+from ...services import mergequeue as MQ
+from ...services import pause_note as HO
 from ...services import pins_dirt as PD
 from ...services import pins_merge as PM
 from ...services import pins_refresh_main as PRM
 from ...services.ci.scratch import merge_tree
 from ...services.ci.types import CANNOT_MERGE
 from ...services.cleanup import dispose_tree, stands_in
+from ...services.completion import review_fresh as RF
 from ...services.gates import failed_gate as OC
 from ...services.gates import failed_review as GO
 from ...services.gates import measured as GM
@@ -196,18 +199,66 @@ def _gate_blockers(repo: Path, cfg, st, item: str) -> str:
     return (found or OC.failed_ci_blockers(st, cfg, item) or [""])[0]
 
 
-def _stale_gate_refusal(repo: Path, cfg, st, item: str, wt: W.Worktree) -> O.Outcome | None:
-    """`[merge].stale_gate_evidence = refuse` (Bd6e420f545): the refusal for a `fresh_gates`
-    outcome recorded at another head than the branch about to land (``wt.branch``, the one
-    `_what_to_land` resolved, so a branch inferred from the caller's tree counts too), or None."""
-    if cfg.merge.stale_gate_evidence != "refuse":
-        return None
-    found = SH.stale_gate_blockers(repo, cfg, st, item, wt.branch, wt.base)
+def _filers(repo: Path, st, item: str) -> list[str]:
+    """Whose pin requests bear on ``item``: its lease holder and the agent that released it to
+    the merge queue (Bfc85d019fe: a release ends the lease, the entry keeps its lane; a later
+    holder does not hide it)."""
+    it = st.items.get(item)
+    who = [it.lease.holder] if it is not None and it.lease else []
+    who += [e.lane for e in MQ.live(repo) if e.item == item and e.released]
+    return [w for w in dict.fromkeys(who) if w]
+
+
+def _pending_asks(repo: Path, cfg, st, item: str) -> str:
+    """`[merge].pending_asks = refuse` (B978b46ac45): why ``item`` cannot land while a person
+    still owes it an answer, or ""."""
+    if cfg.merge.pending_asks != "refuse":
+        return ""
+    who, now = _filers(repo, st, item), CLOCK.wall()
+    by = {q: w for w in who for q in HO.pending_pin_requests(st, w, now)}
+    pins = sorted(f"{q}: {w}'s pin re-record" for q, w in by.items())
+    asks = sorted({*HO.pending_approvals(st, item, now), *by})
+    if not asks:
+        return ""
+    whose = f" ({', '.join(pins)}, not yet answered)" if pins else ""
+    return (
+        f"{len(asks)} request(s) to a person that bear on it are unanswered: "
+        f"{', '.join(asks)}{whose}. "
+        f"Ask them in chat (`ddflow approvals ask {asks[0]}`), then `ddflow wait --approval "
+        f"{asks[0]} --timeout 90` hands you the answer; a request of yours that no longer "
+        f"matters: `ddflow approvals withdraw {asks[0]}`. Then merge ([merge].pending_asks = "
+        f"off turns the check off)."
+    )
+
+
+def _stale_gate_refusal(
+    repo: Path, cfg, st, item: str, wt: W.Worktree, rechecked: bool | tuple[str, ...] = False
+) -> O.Outcome | None:
+    """The refusal for an item that is not what its record says, or None. `[merge].pending_asks`
+    first (a person's answer is owed), and with it `[merge].stale_gate_evidence = refuse`
+    (Bd6e420f545, B978b46ac45): a `fresh_gates` outcome that is not about the branch about to
+    land (``wt.branch``, the one `_what_to_land` resolved, so a branch inferred from the
+    caller's tree counts too). ``rechecked`` excuses the command gates only: reviews and
+    requests are not re-run by a landing that re-ran ci."""
+    found = [why] if (why := _pending_asks(repo, cfg, st, item)) else []
+    if cfg.merge.stale_gate_evidence == "refuse":
+        fresh = SH.fresh_gates(repo, cfg)
+        found += SH.stale_gate_blockers(
+            repo,
+            cfg,
+            st,
+            item,
+            wt.branch,
+            wt.base,
+            reviews=lambda head: RF.stale_reviews(
+                repo, cfg, st, st.items[item], wt.path, head, fresh, wt.base
+            ),
+            rechecked=rechecked,
+        )
     if not found:
         return None
-    return O.refused(
-        "worktree.merged", f"cannot merge {item}: {found[0]}", id=item, sha="", dirty=[]
-    )
+    why = " Also: ".join(found)  # all of them, so one call says what holds it
+    return O.refused("worktree.merged", f"cannot merge {item}: {why}", id=item, sha="", dirty=[])
 
 
 def _landing_refusal(

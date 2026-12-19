@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1211 knobs across 107 sections, every one documented in place and listed, with its default
+1212 knobs across 107 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -184,8 +184,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=7a8fa54cee4b -->
-<details><summary>All 1211 knobs across 107 sections</summary>
+<!-- ddflow:begin README/knobs sha=35efbdbdeb88 -->
+<details><summary>All 1212 knobs across 107 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -803,7 +803,8 @@ README, so that a new knob never pushes the front door past its line limit.
 | `memory.brief_items` | `12` |  |
 | `merge.require_gates` | `"warn"` | `warn` \| `refuse` |
 | `merge.stale_gate_evidence` | `"refuse"` | `refuse` \| `off` |
-| `merge.fresh_gates` | `["ci", "unit_tests"]` |  |
+| `merge.fresh_gates` | `["ci", "unit_tests", "@reviewers"]` |  |
+| `merge.pending_asks` | `"refuse"` | `refuse` \| `off` |
 | `merge.stale_pins` | `"warn"` | `warn` \| `refuse` |
 | `merge.tree_guards` | `"warn"` | `off` \| `warn` \| `refuse` |
 | `merge.fix_known_red` | `"tolerate"` | `hold` \| `tolerate` |
