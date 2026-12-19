@@ -46,7 +46,11 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
     all_pins: bool = False,
 ) -> O.Outcome:
     """Re-record the stale pin files; with ``check`` list them (exit 1 when any). ``all_pins``
-    asks ONE approval for the whole stale set (AA-pins-regenerate-all)."""
+    asks ONE approval for the whole stale set (AA-pins-regenerate-all).
+
+    Ports and adapters: application layer; git via `adapters.git`, recipes and snapshots via
+    `services.pins` / `services.pins_written`, the approval via `services.approvals`; the `--all`
+    helpers are in `api.pin_all`."""
     if all_pins and only:
         return O.failed("pins", "--all and --only are exclusive: --all is every stale pin")
     if verb == "merge-driver":
@@ -335,6 +339,7 @@ def _regenerate_tail(  # noqa: PLR0913 -- one keyword per regeneration facet
         repo,
         cfg,
         only=only,
+        recipes=_approved(repo, cfg, pending),
         check=check,
         tick=tick,
         on_progress=on_progress,
@@ -382,6 +387,14 @@ def _gate_for(primary, repo, cfg, all_pins, on_progress, agent, before, only, ap
     return _regenerate_approval(
         primary, repo, agent=agent, before=before, only=only, approval=approval, listed=listed
     )
+
+
+def _approved(repo: Path, cfg, pending) -> list | None:
+    """With ``--all``, just the recipes the approval names (a pin that went stale after the
+    request is not covered by it); None = the recipes file as it stands."""
+    if pending is None or not pending.names:
+        return None
+    return [r for r in PN.load_recipes(repo, cfg) if r.name in pending.names]
 
 
 def _unknown_only(repo: Path, cfg, only: str) -> O.Outcome | None:
@@ -483,11 +496,11 @@ def _regenerate_approval(
         d = CN.check(log, canon, approval, cfg=cfg)
         if not d.ok:
             return O.refused("pins", d.message)
-        return _PendingSpend(d.stamp, spend=approval, canon=canon)
+        return _PendingSpend(d.stamp, spend=approval, canon=canon, names=tuple(listed or ()))
     decision = CN.operator_gate(log, cfg, canon, approval_id=approval, defer=True)
     if not decision.ok:
         return O.refused("pins", decision.message)
-    return _PendingSpend(decision.stamp)
+    return _PendingSpend(decision.stamp, names=tuple(listed or ()))
 
 
 @dataclass(frozen=True)
@@ -501,6 +514,8 @@ class _PendingSpend:
     #: spent by ``PO.consume_policy`` once a recipe actually re-recorded).
     spend: str = ""
     canon: Canon | None = None
+    #: With ``--all``: the stale pins the approval names; only these are re-recorded.
+    names: tuple[str, ...] = ()
 
 
 def _spend_under_lock(primary: Path, agent: str, pending: _PendingSpend) -> Callable[[], str]:
