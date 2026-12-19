@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from ...adapters import fs as FS
+from ...adapters import git as GIT
 from ...adapters import proc as P
 from ...core import outcome as O
 
@@ -86,8 +87,8 @@ def from_mapping(raw: Mapping[str, Any] | None) -> ExecSettings:
 
 
 def _git(root: Path, *args: str) -> str:
-    got = P.capture(["git", "-C", str(root), *args], timeout=20)
-    return got.stdout.strip() if got.ran and got.returncode == 0 else ""
+    got = GIT.run(root, *args, timeout=20)
+    return got.text() if got.ok else ""
 
 
 def is_linked_worktree(path: Path) -> bool:
