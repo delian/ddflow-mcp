@@ -187,3 +187,21 @@ def test_live_smoke(tmp_path):
     )
     res = CE.run(s, cwd=tmp_path, prompt="Reply with the single word ok.")
     assert res.ok
+
+
+def test_config_cannot_override_the_sandbox_or_approval(tmp_path):
+    for key in ("sandbox_mode", "approval_policy", "permissions.x"):
+        with pytest.raises(CE.ExecRefused, match="own field"):
+            CE.argv(CE.ExecSettings(config={key: "x"}), cwd=tmp_path)
+
+
+def test_a_non_dict_error_payload_does_not_crash():
+    r = CE.parse_stream([json.dumps({"type": "error", "error": "boom"})])
+    assert r.state == CE.FAILED and r.error == "boom"
+
+
+def test_a_dash_prompt_is_sent_unchanged(tmp_path):
+    res = CE.run(CE.ExecSettings(binary=fake(tmp_path)), cwd=tmp_path, prompt="-n\nhello")
+    assert res.ok
+    rec = json.loads((tmp_path / "rec.json").read_text())
+    assert rec["argv"][-2:] == ["--", "-n\nhello"]

@@ -14,6 +14,10 @@ SAFETY. `danger-full-access` is never a default: it needs `allow_full_access` se
 settings (an explicit descriptor or lane setting, recorded in the lane's record through
 `record()`) AND a working directory that is a linked git worktree. Anywhere else it is refused.
 The auth files under CODEX_HOME are never read here.
+
+Ports and adapters: this module is the service layer. It reaches the child process through
+`adapters.proc.capture`, git through `adapters.git`, and the PATH lookup through `adapters.fs`;
+the stream rules are data (`templates/streams.d`) read by the shared `stream_map` engine.
 """
 
 from __future__ import annotations
@@ -31,6 +35,18 @@ from ...core import outcome as O
 
 #: The harness id: this module is `<harness>_exec`, so the name is read from it, not spelled again.
 HARNESS = __name__.rpartition(".")[2].partition("_")[0]
+#: Config keys that carry the lease-relevant limits; `config` may not set them, so the sandbox and
+#: approval checks cannot be bypassed through the free-form `-c` pairs.
+GUARDED_KEYS = frozenset(
+    {
+        "sandbox_mode",
+        "approval_policy",
+        "sandbox_workspace_write",
+        "permissions",
+        "default_permissions",
+        "approvals_reviewer",
+    }
+)
 SANDBOXES = ("read-only", "workspace-write", "danger-full-access")
 FULL_ACCESS = "danger-full-access"
 #: Codex 0.172.0 rejects `untrusted` ("no longer supported"); these are the values seen valid.
@@ -73,6 +89,8 @@ class ExecSettings:
         for key in self.config:
             if not key or "=" in key or key.startswith("-"):
                 out.append(f"config key {key!r} is not a plain dotted key")
+            elif key.split(".")[0] in GUARDED_KEYS:
+                out.append(f"config key {key!r} is set by its own field, not by `config`")
         return out
 
 
@@ -216,7 +234,8 @@ def _fold(res: ExecResult, ev: dict) -> None:
         res.usage = _int_usage(ev.get("usage"))
     elif kind in ("turn.failed", "error"):
         res.state = FAILED
-        msg = ev.get("message") or (ev.get("error") or {}).get("message")
+        err = ev.get("error")
+        msg = ev.get("message") or (err.get("message") if isinstance(err, dict) else err)
         res.error = str(msg or kind)[:2000]
     elif kind == "item.completed":
         item = ev.get("item")
@@ -258,7 +277,7 @@ def run(
         cmd = argv(s, cwd=Path(cwd), resume=resume)
     except ExecRefused as exc:
         return ExecResult(state=FAILED, error=f"refused: {exc}")
-    cmd.append(prompt if not prompt.startswith("-") else "\n" + prompt)
+    cmd += ["--", prompt]  # the prompt is never read as an option, and is sent unchanged
     got = capture(cmd, timeout=s.timeout_s, cwd=str(cwd), env=env)
     if not got.ran:
         what = "timed out" if got.timed_out else f"did not start: {got.error}"
