@@ -92,7 +92,6 @@ def scan(
     rows = list(lanes)
     by_holder = {str(r.get("holder")): r for r in rows if r.get("holder")}
     found: list[tuple[str, dict[str, Any]]] = []
-    waiting_lanes: set[str] = set()
     for r in rows:
         if r.get("state") not in LIVE:
             found.append(_lane_event(r))
@@ -100,18 +99,13 @@ def scan(
         r = by_holder.get(str(a.get("requested_by")))
         if r is not None:
             found.append(_ask_event(str(r["lane"]), str(r.get("item", "")), a))
-            waiting_lanes.add(str(r["lane"]))
     current = {k for k, _ in found}
     fresh = [(k, e) for k, e in found if k not in seen]
     shown = fresh[: max(0, cap)]
     kept = (seen & current) | {k for k, _ in shown}
     return Scan(
         events=[e for _, e in shown],
-        running=sorted(
-            str(r["lane"])
-            for r in rows
-            if r.get("state") in LIVE and r["lane"] not in waiting_lanes
-        ),
+        running=sorted(str(r["lane"]) for r in rows if r.get("state") in LIVE),
         more=len(fresh) - len(shown),
         cursor=_SEP.join(sorted(kept)),
     )

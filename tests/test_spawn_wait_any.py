@@ -71,9 +71,7 @@ def test_a_question_or_approval_of_a_lane_is_attention_for_it():
         ("a", "approval", "Q2"),
     ]
     assert "Q1" in got.events[0]["next"]
-    assert (
-        got.running == []
-    )  # it still runs, but it is waiting on a person: reported, not "running"
+    assert got.running == ["a"]  # it still runs: a later timed-out call still names it
 
 
 def test_a_running_lane_is_not_attention_and_is_listed_as_running():
@@ -184,13 +182,16 @@ def test_a_lane_question_wakes_the_wait(repo):
     assert rc == 0, _e
     out = _wait(repo)
     assert out.exit == 0, out.reason
-    assert out.data["lane"]["attention"][0]["reason"] == "question"
+    ev = out.data["lane"]["attention"][0]
+    assert (ev["lane"], ev["reason"]) == ("run1", "question") and ev["ask"] in ev["next"]
+    assert "digest" in ev and "expires_at" in ev
 
 
 def test_no_lanes_at_all_says_so_with_the_call_that_starts_one(repo):
     run_cli(repo, "init")
     out = _wait(repo)
     assert out.exit == 2 and "no lanes" in out.data["text"]
+    assert out.data["lane"]["timed_out"] is False  # nothing to wait for is not a timeout
 
 
 def test_a_non_finite_timeout_is_refused(repo):

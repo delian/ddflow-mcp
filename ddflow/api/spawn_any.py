@@ -117,7 +117,7 @@ def wait_any(
     nxt = "ddflow spawn wait" + flag
     data = {
         "attention": res.events, "running": res.running, "more": res.more,
-        "seen": res.cursor, "poll": nxt, "timed_out": not res.events, "timeout_s": limit,
+        "seen": res.cursor, "poll": nxt, "timed_out": bool(rows) and not res.events, "timeout_s": limit,
         "lanes": len(rows), "unreadable": bad,
     }  # fmt: skip
     if not rows:
