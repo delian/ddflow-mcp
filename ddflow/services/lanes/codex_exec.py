@@ -19,20 +19,22 @@ The auth files under CODEX_HOME are never read here.
 from __future__ import annotations
 
 import json
-import shutil
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ...adapters import fs as FS
 from ...adapters import proc as P
 from ...core import outcome as O
 
+#: The harness id: this module is `<harness>_exec`, so the name is read from it, not spelled again.
+HARNESS = __name__.rpartition(".")[2].partition("_")[0]
 SANDBOXES = ("read-only", "workspace-write", "danger-full-access")
 FULL_ACCESS = "danger-full-access"
 #: Codex 0.172.0 rejects `untrusted` ("no longer supported"); these are the values seen valid.
 APPROVAL_POLICIES = ("on-request", "never", "on-failure")
-STEER = "unavailable: `codex exec` runs one turn from its argv and cannot be steered"
+STEER = "unavailable: a headless exec run takes one turn from its argv and cannot be steered"
 #: Terminal states of a run.
 COMPLETED, FAILED, MISSING = "completed", "failed", "no-turn-completed"
 
@@ -60,7 +62,7 @@ class ExecSettings:
         if self.sandbox not in SANDBOXES:
             out.append(f"sandbox {self.sandbox!r} is not one of {', '.join(SANDBOXES)}")
         if self.approval_policy == "untrusted":
-            out.append("approval_policy 'untrusted' is rejected by codex 0.172.0")
+            out.append("approval_policy 'untrusted' is rejected by the CLI (0.172.0)")
         elif self.approval_policy not in APPROVAL_POLICIES:
             out.append(
                 f"approval_policy {self.approval_policy!r}: use {', '.join(APPROVAL_POLICIES)}"
@@ -79,7 +81,7 @@ def from_mapping(raw: Mapping[str, Any] | None) -> ExecSettings:
     names = ExecSettings.__dataclass_fields__
     extra = sorted(set(raw) - set(names))
     if extra:
-        raise ExecRefused(f"unknown codex exec setting(s): {', '.join(extra)}")
+        raise ExecRefused(f"unknown exec setting(s): {', '.join(extra)}")
     return ExecSettings(**raw)
 
 
@@ -90,17 +92,17 @@ def is_linked_worktree(path: Path) -> bool:
     try:
         if not git.is_file():
             return False
-        head = git.read_text(errors="replace").strip()
+        head = git.read_text(encoding="utf-8", errors="replace").strip()
     except OSError:
         return False
     return head.startswith("gitdir:") and "/worktrees/" in head.replace("\\", "/")
 
 
-def binary_of(s: ExecSettings, *, which: Callable[[str], str | None] = shutil.which) -> str:
+def binary_of(s: ExecSettings, *, which: Callable[[str], str | None] = FS.which) -> str:
     """The codex binary: the configured path, else a PATH lookup. "" when neither finds one."""
     if s.binary:
         return s.binary if Path(s.binary).is_absolute() else (which(s.binary) or "")
-    return which("codex") or ""
+    return which(HARNESS) or ""
 
 
 def argv(
@@ -121,7 +123,7 @@ def argv(
         raise ExecRefused("; ".join(bad))
     if s.sandbox == FULL_ACCESS and not is_linked_worktree(Path(cwd)):
         raise ExecRefused(f"danger-full-access is only allowed inside a git worktree, not {cwd}")
-    out = [binary or binary_of(s) or "codex", "exec", "--json", "-C", str(cwd), "-s", s.sandbox]
+    out = [binary or binary_of(s) or HARNESS, "exec", "--json", "-C", str(cwd), "-s", s.sandbox]
     out += ["-c", f"approval_policy={json.dumps(s.approval_policy)}"]
     if s.model:
         out += ["-m", s.model]
@@ -144,7 +146,7 @@ def record(s: ExecSettings, cwd: Path) -> dict[str, Any]:
     rec: dict[str, Any] = {
         "sandbox": s.sandbox,
         "approval_policy": s.approval_policy,
-        "binary": s.binary or "codex",
+        "binary": s.binary or HARNESS,
     }
     if s.sandbox == FULL_ACCESS:
         rec["full_access"] = {"explicit": s.allow_full_access, "worktree": str(cwd)}
@@ -254,7 +256,7 @@ def run(
     got = capture(cmd, timeout=s.timeout_s, cwd=str(cwd), env=env)
     if not got.ran:
         what = "timed out" if got.timed_out else f"did not start: {got.error}"
-        return ExecResult(state=FAILED, error=f"codex exec {what}")
+        return ExecResult(state=FAILED, error=f"{HARNESS} exec {what}")
     res = parse_stream(got.stdout.splitlines(), got.returncode)
     if got.returncode not in (0, None) and res.state == COMPLETED:
         res.state = FAILED
@@ -267,4 +269,4 @@ def outcome(res: ExecResult, lane: str = "") -> O.Outcome:
     verb = "lane.report"
     if res.ok:
         return O.ok(verb, lane=lane, text=res.final_message or "(no assistant text)", **res.data())
-    return O.failed(verb, res.error or f"codex exec {res.state}", lane=lane, **res.data())
+    return O.failed(verb, res.error or f"{HARNESS} exec {res.state}", lane=lane, **res.data())
