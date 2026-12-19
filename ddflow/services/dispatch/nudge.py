@@ -71,14 +71,18 @@ def _auto_refill(action: dict) -> bool:
     return action.get("verb") in {"fill", "refill"} and (action.get("mode") or "auto") == "auto"
 
 
+def _surfaced(action: dict, verb: str) -> bool:
+    """An actionable row, or a resume that waits on the operator and must still be shown."""
+    return action.get("state") == "actionable" or (
+        verb == "resume" and action.get("state") == "waiting_operator"
+    )
+
+
 def _continuation(actions: list[dict], free: int) -> str:
     """The highest-value resume/question a bare launch plan would otherwise drop."""
     for a in actions:
         verb = str(a.get("verb") or "")
-        person_owned = verb == "resume" and a.get("state") == "waiting_operator"
-        if verb in {"recover", "resume", "complete"} and not (
-            a.get("state") == "actionable" or person_owned
-        ):
+        if verb in {"recover", "resume", "complete"} and not _surfaced(a, verb):
             continue
         if verb not in {
             "question",
