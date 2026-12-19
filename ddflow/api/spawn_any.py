@@ -42,10 +42,12 @@ def _facts(
     repo: Path, agent: str, master: str
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     log, _cfg, st = _load(repo, agent)
-    ends = EN.ended_by_lane(log.read_all())
+    # registry first: a lane's end record is written BEFORE its terminal registry state, so an
+    # ended entry read here always has its record in the log read after it
     now = CLOCK.wall()
     rows = []
     entries, unreadable = _entries(repo)
+    ends = EN.ended_by_lane(log.read_all())
     for e in entries:
         if master and e.master != master:
             continue

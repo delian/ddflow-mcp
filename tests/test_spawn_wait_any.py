@@ -59,6 +59,19 @@ def test_a_gone_supervisor_with_a_live_agent_is_reported_again_once_it_can_be_se
     assert [e["next"] for e in later.events] == ["ddflow spawn stop g"]
 
 
+def test_an_unreadable_end_is_unchecked_not_failed():
+    got = AT.scan([_lane("u", klass="unchecked")], [], set(), cap=5)
+    assert got.events[0]["reason"] == "unchecked"
+
+
+def test_a_corrected_end_class_is_reported_again():
+    first = AT.scan([_lane("c", klass="ok")], [], set(), cap=5)
+    fixed = AT.scan(
+        [_lane("c", state="failed", klass="crash")], [], AT.parse_cursor(first.cursor), cap=5
+    )
+    assert [e["reason"] for e in fixed.events] == ["failed"]
+
+
 def test_an_end_without_a_record_is_not_called_a_success():
     got = AT.scan([_lane("n", klass=None)], [], set(), cap=5)
     assert got.events[0]["reason"] == "unchecked"

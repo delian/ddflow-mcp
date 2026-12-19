@@ -3,7 +3,7 @@
 `scan` takes the facts of every lane the caller started and the asks still waiting for a person,
 and returns the NEW attention events (not in the cursor), the lanes still running, and the cursor
 for the next call. An event names the lane, the reason and the next call. Reasons: ``ended`` (ok),
-``unfinished``, ``failed``, ``stalled`` (a permission stall, an idle timeout, or a supervisor that
+``unfinished``, ``failed``, ``unchecked`` (the end could not be read), ``stalled`` (a permission stall, an idle timeout, or a supervisor that
 is gone), ``question`` and ``approval`` (the lane's own agent asked a person).
 
 The cursor is the set of event keys already reported, kept only while the key can still appear
@@ -45,6 +45,8 @@ def _reason(row: Mapping[str, Any]) -> str:
         return "stalled"
     if klass == "unfinished":
         return "unfinished"
+    if klass == "unchecked":  # the end could not be read: not a failure, not a success
+        return "unchecked"
     if state == "failed" or klass not in (None, "ok"):
         return "failed"
     # ok only when the end record says so: no record (lanes.end_record off) is not a success
@@ -62,7 +64,7 @@ def _lane_event(row: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
         nxt = f"ddflow spawn status {lane}" if busy else f"ddflow spawn stop {lane}"
     else:
         key, nxt = (
-            f"end:{lane}:{row.get('started_at', 0)}:{row.get('ended_at', 0)}",
+            f"end:{lane}:{row.get('started_at', 0)}:{row.get('ended_at', 0)}:{row.get('class')}",
             f"ddflow spawn status {lane} --result",
         )
     return key, {
