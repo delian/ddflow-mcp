@@ -45,10 +45,23 @@ Enable the server in **Settings → MCP** the first time; Cursor requires explic
 approval for a newly-seen server, which is a per-machine step no config file can do for
 you.
 
+`ddflow harness doctor cursor` checks that the registered command can start, and lists the
+enable step above as NOT VERIFIED: that approval lives in your home, which ddflow does not read.
+
+## Hooks
+
+`ddflow adopt --agents cursor` writes the prompt-capture hook (`beforeSubmitPrompt`) into
+`.cursor/hooks.json`; `ddflow hooks install --harness cursor` installs the other five (session
+start, pre-tool, pre-compact, stop, session end). The writer is the shared flat-list one, so
+`ddflow harness doctor cursor` names any hook still missing.
+
 **As a ddflow lane:** not yet. The descriptor records the documented headless command (`agent -p --trust --approve-mcps --force --output-format stream-json`,
-`--workspace` for the worktree), but no MCP door: the docs do not say where a lane-private
-`mcp.json` would be read, so `ddflow lanes` refuses a cursor lane and names the gap until a probe
-settles it.
+`--workspace` for the worktree). The probe showed WHERE `agent mcp list` reads MCP:
+`HOME/.cursor/mcp.json` (`CURSOR_CONFIG_DIR` does not move it), so the candidate lane door is
+`<lane HOME>/.cursor/mcp.json`. Whether a headless `agent -p` run also loads it is NOT verified: both
+probe runs stopped at the authentication check, and a run with no stored login needs `CURSOR_API_KEY`.
+Writing the door is `XA-lane-home-dir-door`; until it lands and an authenticated headless probe shows
+the server starting, `ddflow lanes` refuses a cursor lane and names the gap.
 
 **Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
 person's stop) run `ddflow stop`; the driver's section 4 says what it does.
