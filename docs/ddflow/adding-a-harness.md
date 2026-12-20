@@ -169,7 +169,7 @@ agent's line also gives its checklist's `Date walked`, flagged by the same age.
 
 ## The delta note
 
-Copy the shape of an existing delta (for example `deltas/gemini-cli.md`): the driver is
+Copy the shape of an existing delta (for example `deltas/qwen-code.md`): the driver is
 canonical, and the delta lists only what differs: how iteration continues, how to ask the
 operator, how to spawn a subagent, where the rules live, file-reference syntax. Name it as the
 descriptor's `delta` says. Do not copy the driver; a copy drifts.
@@ -194,7 +194,7 @@ From D-agent-compat. Put the agent in the lowest tier you can honestly support.
 
 | Tier | Agents | Test |
 |---|---|---|
-| 1 live headless smoke | agents with a headless mode, an MCP client and hooks (Claude Code, Codex CLI, Gemini CLI, Copilot CLI, Kilo, opencode, Qwen Code, ...) | a real run with a 3 USD cap, majority of 3, weekly and before a release |
+| 1 live headless smoke | agents with a headless mode, an MCP client and hooks (Claude Code, Codex CLI, Copilot CLI, Kilo, opencode, Qwen Code, ...) | a real run with a 3 USD cap, majority of 3, weekly and before a release |
 | 2 fixtures only | IDE agents with no headless mode (Cursor IDE, Cline, Antigravity, Aider, ...) | recorded payload fixtures, the conformance run, and a person walking `docs/ddflow/agents/checklist/<agent>.md` |
 | 3 advisory cloud bots | cloud agents that open pull requests | a sandbox repository, when the operator creates one |
 | 4 event sources only | Dependabot, Renovate, CodeRabbit, Qodo | none; their events are read |

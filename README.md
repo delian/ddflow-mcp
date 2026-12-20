@@ -697,11 +697,10 @@ adoption installs no separate Kilo orchestrator agent or command. On upgrade fro
 earlier adoption, delete the obsolete `.kilo/agent/ddflow-orchestrator.md` and
 `.kilo/command/ddflow-wave.md`; `adopt` deliberately never deletes operator files.
 
-<!-- ddflow:begin README/agents sha=a545dab8a040 -->
+<!-- ddflow:begin README/agents sha=e2e618d71adc -->
 | Agent | Id | MCP config written by `adopt` | Hook style | Best level |
 |---|---|---|---|---|
 | Claude Code | `claude` | `.mcp.json` | claude | native hook |
-| Gemini CLI | `gemini` | `.gemini/settings.json` | gemini | native hook |
 | Codex CLI | `codex` | `.codex/config.toml` | claude | native hook |
 | GitHub Copilot | `copilot` | `.github/mcp.json` | copilot | native hook |
 | VS Code | `vscode` | `.vscode/mcp.json` | claude | native hook |
@@ -732,11 +731,10 @@ One row per `ddflow/harnesses/<id>.toml`; `ddflow harness show <id>` says what e
 
 Delegating between agents: what each agent is as a worker ddflow starts, and as a master delegating to another (`ddflow spawn`, the `delegate` prompt).
 
-<!-- ddflow:begin README/delegate sha=10ff79df66ac -->
+<!-- ddflow:begin README/delegate sha=12094d93501e -->
 | Agent | Id | Started as a worker by | Its own subagent call (as master) | Avoid |
 |---|---|---|---|---|
 | Claude Code | `claude` | supervised lane (`spawn --run`) | `Agent` | - |
-| Gemini CLI | `gemini` | supervised lane (`spawn --run`) | none on record | - |
 | Codex CLI | `codex` | supervised lane (`spawn --run`) | `spawn_agent` (blocking not on record) | long work in its own `spawn_agent` call (blocking not on record): as master, prefer `ddflow spawn` |
 | GitHub Copilot | `copilot` | supervised lane (`spawn --run`) | none on record | - |
 | VS Code | `vscode` | printed brief (plan route `manual`) | none on record | expecting ddflow to start it: hand the brief to a person |

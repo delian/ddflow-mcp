@@ -8,7 +8,7 @@ skipped. It writes four things and nothing else:
 2. ``docs/ddflow/drivers/`` — the canonical driver plus the delta for each agent you
    asked for;
 3. an **AGENTS.md** section, because that is the one instructions file more than thirty
-   agents read (OpenAI Codex, Copilot, Cursor, Gemini CLI, Jules, Aider, Zed, Windsurf,
+   agents read (OpenAI Codex, Copilot, Cursor, Jules, Aider, Zed, Windsurf,
    Devin…). Claude Code reads ``CLAUDE.md``, so a pointer is written there too;
 4. the MCP registration for each requested agent, in that agent's own config location.
 
