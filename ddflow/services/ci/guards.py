@@ -121,11 +121,13 @@ def _shared_read(reads: READS.TestReads) -> str:
 
 
 def _declared(
-    cfg, tree: Path, data: dict, budget: int
+    cfg, tree: Path, data: dict, budget: int, whole: set[str]
 ) -> tuple[list[Guard], list[tuple[str, str]]]:
     kept: list[Guard] = []
     out: list[tuple[str, str]] = []
     for path in CS.always_tests(cfg, tree):
+        if path in whole:
+            continue  # a tree guard has its own stage: not run twice, not charged to this budget
         sec = _seconds(data, path)
         if budget > 0 and sec is not None and sec > budget:
             out.append(
@@ -186,7 +188,8 @@ def tier(cfg, tree: Path, *, repo: Path | None = None, tree_files: list[str] | N
     tree = Path(tree)
     data = DU.load(repo if repo is not None else tree)
     budget = int(cfg.ci.guard_budget_s)
-    declared, out = _declared(cfg, tree, data, budget)
+    whole = TG.files(cfg, tree) if tree_files is None else tree_files
+    declared, out = _declared(cfg, tree, data, budget, set(whole))
     spent = sum(g.seconds or 0.0 for g in declared)
     auto: list[Guard] = []
     if budget > 0 and spent >= budget:
@@ -198,7 +201,6 @@ def tier(cfg, tree: Path, *, repo: Path | None = None, tree_files: list[str] | N
         )
     elif budget > 0:
         # a tree guard runs in its own stage, outside this budget and the per-test cap
-        whole = TG.files(cfg, tree) if tree_files is None else tree_files
         taken = {g.path for g in declared} | {p for p, _ in out} | set(whole)
         auto, more = _automatic(cfg, tree, data, taken, budget, spent)
         out += more
@@ -213,8 +215,18 @@ def tier(cfg, tree: Path, *, repo: Path | None = None, tree_files: list[str] | N
     )
 
 
-def move_advice(got: Tier) -> str:
-    """What to do when the declared tier alone is past its budget: the dearest modules first."""
+def move_advice(got: Tier, *, timings: bool = True) -> str:
+    """What to do when the declared tier alone is past its budget: the dearest modules first.
+    ``timings=False`` is the text of a test failure: the same for the same modules whatever this
+    run measured (the baseline comparator keys a failure by its text, and one carrying this run's
+    seconds, or the modules ranked by them, made a red main read as a new offender on the next run,
+    B-guard-tier-budget-1331), so it names neither: the budget alone."""
+    if not timings:
+        return (
+            f"the declared guard tier is over [ci].guard_budget_s = {got.budget_s} s: move the "
+            "dearest declared guards to the slow tier (drop `ALWAYS = True` or their "
+            "[ci].always_tests glob); `ddflow ci run --list-guards` names them and their cost"
+        )
     dear = sorted(
         (g for g in got.guards if g.seconds), key=lambda g: g.seconds or 0.0, reverse=True
     )[:MOVE_SHOWN]

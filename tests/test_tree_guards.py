@@ -543,6 +543,7 @@ WHOLE_TREE = (
     "numeric_knob_ratchet",
     "arch_interfaces",
     "no_agent_literals",
+    "ratchet_no_dead_knobs",
 )
 
 
