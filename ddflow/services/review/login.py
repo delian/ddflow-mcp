@@ -19,9 +19,6 @@ from typing import Any
 
 from .. import cmdrunner as CR
 
-#: How much of the probe's last output is quoted in the reason.
-SAID_CHARS = 160
-
 
 def gap(
     rev: Any,
@@ -29,6 +26,7 @@ def gap(
     cwd: Path | None,
     *,
     runner: Any = None,
+    said_chars: int = 160,  # how much of the probe's last output is quoted in the reason
 ) -> str:
     """Why ``rev``'s login cannot be used from ``env``/``cwd``, "" when it can or none is asked.
     A probe that cannot run, times out or exits non-zero is a gap: could not tell is never a pass."""
@@ -41,7 +39,7 @@ def gap(
     )
     if done.ran and done.code == 0:
         return ""
-    said = " ".join((done.err or done.out or done.reason or "").split())[-SAID_CHARS:]
+    said = " ".join((done.err or done.out or done.reason or "").split())[-said_chars:]
     how = f"exited {done.code}" if done.ran else f"could not run ({done.kind})"
     return (
         f"login probe `{line}` {how}, so the reviewer is not signed in from here"
