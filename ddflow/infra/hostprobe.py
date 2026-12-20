@@ -1,0 +1,243 @@
+"""The host ResourceProbe adapter (``core/resources``): Linux, cgroup v2 aware, stdlib only.
+
+Load and the non-Linux memory samplers come from ``infra/signals`` (the one host-signals
+source; nothing is sampled twice). On Linux the rest is read from ``/proc`` and
+``/sys/fs/cgroup``; on any other platform every field this adapter cannot supply honestly
+is ``None`` (unknown), never a made-up number. Every reader is wrapped: a failure yields
+``None`` plus a one-line reason, never an exception and never ``0``.
+"""
+
+from __future__ import annotations
+
+import re
+import resource
+import sys
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+from ..adapters.tempscope import system_temp_root
+from ..core.resources import Resources
+from . import signals as S
+from .signals import SignalSource, Unavailable
+
+#: cgroup v1 reports "no limit" near 2**63; a memory.max above this is not a real cap.
+_UNLIMITED_BYTES = 2**60
+#: Ancestor directories walked when looking for the tightest cgroup limit.
+_MAX_DEPTH = 16
+_CPU_MAX_FIELDS = 2  # cpu.max is "<quota|max> <period>"
+
+
+def _pct(part: float, whole: float) -> float:
+    return round(100.0 * part / whole, 2)
+
+
+class HostProbe:
+    def __init__(
+        self,
+        *,
+        proc: Path | str = "/proc",
+        cgroup: Path | str = "/sys/fs/cgroup",
+        paths: Mapping[str, Path | str] | None = None,
+        signals: SignalSource | None = None,
+        loadavg: Callable[[], float] = S.load_raw,
+        ncpu: Callable[[], int | None] | None = None,
+        statvfs: Callable[[str], Any] = S.statvfs,
+        devof: Callable[[str], int] | None = None,
+        nofile: Callable[[], tuple[int, int]] | None = None,
+        platform: str | None = None,
+    ) -> None:
+        self.proc, self.cgroup = Path(proc), Path(cgroup)
+        self.paths = dict(paths) if paths is not None else {}
+        self.signals = signals
+        self.loadavg, self.statvfs, self.ncpu = loadavg, statvfs, ncpu
+        self.devof = devof or S.device_of
+        self.nofile = nofile
+        self.platform = platform if platform is not None else sys.platform
+
+    # -- cgroup v2 -------------------------------------------------------------------
+    def _cgroup_dirs(self) -> list[Path]:
+        """Own cgroup directory then its ancestors up to the mount root."""
+        rel = ""
+        try:
+            for line in (self.proc / "self" / "cgroup").read_text().splitlines():
+                if line.startswith("0::"):
+                    rel = line[3:].strip()
+        except OSError:
+            pass
+        dirs: list[Path] = []
+        parts = [p for p in rel.split("/") if p][:_MAX_DEPTH]
+        while parts:
+            dirs.append(self.cgroup.joinpath(*parts))
+            parts.pop()
+        dirs.append(self.cgroup)
+        return dirs
+
+    def _cg_values(self, name: str) -> list[str]:
+        out = []
+        for d in self._cgroup_dirs():
+            try:
+                out.append((d / name).read_text().strip())
+            except OSError:
+                continue
+        return out
+
+    def _cg_first(self, name: str) -> str | None:
+        vals = self._cg_values(name)
+        return vals[0] if vals else None
+
+    def _quota_cores(self) -> float | None:
+        best: float | None = None
+        for text in self._cg_values("cpu.max"):
+            parts = text.split()
+            if (
+                len(parts) == _CPU_MAX_FIELDS
+                and parts[0] != "max"
+                and parts[0].isdigit()
+                and parts[1].isdigit()
+            ):
+                period = int(parts[1])
+                if period > 0:
+                    c = int(parts[0]) / period
+                    best = c if best is None else min(best, c)
+        return best
+
+    def _effective_cores(self) -> float:
+        quota = self._quota_cores()
+        if quota is not None and quota > 0:
+            return quota
+        if self.ncpu is not None:
+            n = self.ncpu()
+        else:
+            n = S.usable_cpus()
+        if not n:
+            raise Unavailable("no core count")
+        return float(n)
+
+    # -- readers ---------------------------------------------------------------------
+    def _cpu(self) -> tuple[float, float]:
+        cores = self._effective_cores()
+        return _pct(self.loadavg(), cores), round(cores, 3)
+
+    def _psi(self, name: str) -> float:
+        text = (self.proc / "pressure" / name).read_text()
+        m = re.search(r"^some\s.*?avg10=([0-9.]+)", text, re.MULTILINE)
+        if not m:
+            raise Unavailable(f"pressure/{name} has no 'some avg10'")
+        return float(m.group(1))
+
+    def _memory(self) -> float:
+        avail_kib, total_kib = S.linux_meminfo_kib(self.proc / "meminfo")
+        avail, total = avail_kib * 1024, total_kib * 1024
+        limit = None
+        for text in self._cg_values("memory.max"):
+            if text.isdigit() and int(text) < _UNLIMITED_BYTES:
+                limit = int(text) if limit is None else min(limit, int(text))
+        cur = self._cg_first("memory.current")
+        if limit is not None and cur is not None and cur.isdigit() and limit < total:
+            return _pct(max(limit - int(cur), 0), limit)
+        return _pct(avail, total)
+
+    def _pids(self) -> float:
+        for d in self._cgroup_dirs():
+            try:
+                mx = (d / "pids.max").read_text().strip()
+                cur = (d / "pids.current").read_text().strip()
+            except OSError:
+                continue
+            if mx.isdigit() and cur.isdigit() and int(mx) > 0:
+                return _pct(int(cur), int(mx))
+        raise Unavailable("no pids limit")
+
+    def _fds(self) -> float:
+        soft = (self.nofile or (lambda: resource.getrlimit(resource.RLIMIT_NOFILE)))()[0]
+        if soft <= 0 or soft >= _UNLIMITED_BYTES or soft == resource.RLIM_INFINITY:
+            raise Unavailable("no fd limit")
+        return _pct(S.open_fd_count(self.proc / "self" / "fd"), soft)
+
+    def _filesystems(self) -> dict[str, dict[str, float | None]]:
+        roots = dict(self.paths)
+        seen: dict[int, str] = {}
+        out: dict[str, dict[str, float | None]] = {}
+        for role, path in roots.items():
+            try:
+                dev = self.devof(str(path))
+                if dev in seen:
+                    continue
+                seen[dev] = role
+                st = self.statvfs(str(path))
+            except OSError:
+                continue
+            used_blocks = st.f_blocks - st.f_bfree
+            denom = used_blocks + st.f_bavail  # df's own definition of "use%"
+            disk = _pct(used_blocks, denom) if denom > 0 else None
+            inode = _pct(st.f_files - st.f_ffree, st.f_files) if st.f_files > 0 else None
+            out[role] = {"disk_used_pct": disk, "inode_used_pct": inode}
+        if not out:
+            raise Unavailable("no filesystem could be measured")
+        return out
+
+    # -- port ------------------------------------------------------------------------
+    def read(self) -> Resources:
+        vals: dict[str, object] = {}
+        reasons: dict[str, str] = {}
+
+        def guard(names: tuple[str, ...], fn: Callable[[], object]) -> object | None:
+            try:
+                return fn()
+            except Exception as exc:  # any failure is "unknown", by contract
+                why = str(exc) if isinstance(exc, Unavailable) else f"{type(exc).__name__}: {exc}"
+                for n in names:
+                    reasons[n] = " ".join(why.split())[:160] or type(exc).__name__
+                return None
+
+        linux = self.platform.startswith("linux")
+        if linux:
+            cpu = guard(("cpu_pct", "cpu_cores"), self._cpu)
+            if cpu:
+                vals["cpu_pct"], vals["cpu_cores"] = cpu  # type: ignore[misc]
+            for key, name in (("psi_cpu", "cpu"), ("psi_io", "io"), ("psi_mem", "memory")):
+                vals[key] = guard((key,), lambda n=name: self._psi(n))
+            vals["mem_available_pct"] = guard(("mem_available_pct",), self._memory)
+            vals["pids_used_pct"] = guard(("pids_used_pct",), self._pids)
+            vals["fd_used_pct"] = guard(("fd_used_pct",), self._fds)
+        else:
+            src = self.signals if self.signals is not None else S.HostSignals()
+            sample = src.sample()
+            load, free = sample.get("load"), sample.get("memory_free_frac")
+            if load is not None:
+                vals["cpu_pct"] = round(load * 100.0, 2)
+                n = (self.ncpu or S.cpu_count)()
+                vals["cpu_cores"] = float(n) if n else None
+            else:
+                reasons["cpu_pct"] = src.reasons.get("load", "no load signal")
+            if free is not None:
+                vals["mem_available_pct"] = round(free * 100.0, 2)
+            else:
+                reasons["mem_available_pct"] = src.reasons.get(
+                    "memory_free_frac", "no memory signal"
+                )
+            for n in ("psi_cpu", "psi_io", "psi_mem", "pids_used_pct", "fd_used_pct"):
+                reasons[n] = f"not measured on {self.platform}"
+        fs = guard(("disk_used_pct", "inode_used_pct"), self._filesystems) if self.paths else None
+        filesystems: dict[str, dict[str, float | None]] = fs or {}  # type: ignore[assignment]
+        for key in ("disk_used_pct", "inode_used_pct"):
+            nums = [v[key] for v in filesystems.values() if v.get(key) is not None]
+            if nums:
+                vals[key] = max(nums)  # type: ignore[type-var]
+        for name in Resources.__dataclass_fields__:
+            if name not in ("filesystems", "reasons") and vals.get(name) is None:
+                reasons.setdefault(name, "unknown")
+        return Resources(
+            **{k: v for k, v in vals.items() if v is not None},
+            filesystems=filesystems,
+            reasons=reasons,
+        )  # type: ignore[arg-type]
+
+
+def default_probe(repo: Path | str, worktrees: Path | str | None = None) -> HostProbe:
+    """The probe for this host: the repo, its worktree root and the temp dir are measured."""
+    paths: dict[str, Path | str] = {"repo": repo, "tmp": str(system_temp_root())}
+    if worktrees is not None and Path(worktrees).exists():
+        paths["worktree"] = worktrees
+    return HostProbe(paths=paths)

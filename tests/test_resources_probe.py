@@ -1,0 +1,179 @@
+"""ResourceProbe port, Linux/cgroup-v2 adapter and fake (RES-probe-port)."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from ddflow.core.resources import FIELDS, FakeProbe, ResourceProbe, Resources
+from ddflow.infra.hostprobe import HostProbe
+from ddflow.infra.signals import FakeSource
+
+
+def _proc(tmp: Path, *, meminfo="MemTotal: 1000 kB\nMemAvailable: 400 kB\n", psi=True) -> Path:
+    proc = tmp / "proc"
+    proc.mkdir()
+    (proc / "meminfo").write_text(meminfo)
+    (proc / "self").mkdir()
+    (proc / "self" / "cgroup").write_text("0::/\n")
+    if psi:
+        (proc / "pressure").mkdir()
+        for n, v in (("cpu", "1.50"), ("io", "2.25"), ("memory", "0.00")):
+            (proc / "pressure" / n).write_text(
+                f"some avg10={v} avg60=0.00 avg300=0.00 total=1\n"
+                "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
+            )
+    return proc
+
+
+def _probe(tmp: Path, *, cores=12, load=6.0, cgroup=None, proc=None, **kw) -> HostProbe:
+    cg = tmp / "cg"
+    cg.mkdir(exist_ok=True)
+    for name, text in (cgroup or {}).items():
+        (cg / name).write_text(text)
+    return HostProbe(
+        proc=proc or _proc(tmp),
+        cgroup=cg,
+        paths={"repo": tmp},
+        loadavg=lambda: load,
+        ncpu=lambda: cores,
+        platform="linux",
+        **kw,
+    )
+
+
+def test_fake_probe_returns_its_script_and_satisfies_the_port():
+    fake = FakeProbe(Resources(cpu_pct=12.0))
+    assert isinstance(fake, ResourceProbe)
+    assert fake.read().cpu_pct == 12.0
+    assert fake.read().mem_available_pct is None
+
+
+def test_every_field_is_none_by_default_never_zero():
+    r = Resources()
+    assert all(getattr(r, f) is None for f in FIELDS)
+    assert set(r.to_dict()) >= set(FIELDS)
+
+
+def test_same_loadavg_on_12_and_48_cores_gives_different_cpu_pct(tmp_path):
+    a_dir, b_dir = tmp_path / "a", tmp_path / "b"
+    a_dir.mkdir()
+    b_dir.mkdir()
+    a = _probe(a_dir, cores=12, load=12.0)
+    b = _probe(b_dir, cores=48, load=12.0)
+    assert a.read().cpu_pct == 100.0
+    assert b.read().cpu_pct == 25.0
+
+
+def test_cgroup_cpu_max_sets_effective_cores(tmp_path):
+    p = _probe(tmp_path, cores=48, load=1.0, cgroup={"cpu.max": "200000 100000\n"})
+    r = p.read()
+    assert r.cpu_cores == 2.0
+    assert r.cpu_pct == 50.0
+
+
+def test_cgroup_cpu_max_unlimited_falls_back_to_affinity(tmp_path):
+    r = _probe(tmp_path, cores=8, load=4.0, cgroup={"cpu.max": "max 100000\n"}).read()
+    assert r.cpu_cores == 8.0 and r.cpu_pct == 50.0
+
+
+def test_missing_pressure_is_none_not_zero(tmp_path):
+    r = _probe(tmp_path, proc=_proc(tmp_path, psi=False)).read()
+    assert r.psi_cpu is None and r.psi_io is None and r.psi_mem is None
+
+
+def test_pressure_reads_avg10_of_the_some_line(tmp_path):
+    r = _probe(tmp_path).read()
+    assert (r.psi_cpu, r.psi_io, r.psi_mem) == (1.5, 2.25, 0.0)
+
+
+def test_memory_available_pct_from_meminfo(tmp_path):
+    assert _probe(tmp_path).read().mem_available_pct == 40.0
+
+
+def test_cgroup_memory_max_clamps_the_host_figure(tmp_path):
+    # host 1000 kB total / 400 available; cgroup limit 500 bytes... in kB: 100 kB used of 500 kB
+    cg = {"memory.max": str(500 * 1024) + "\n", "memory.current": str(100 * 1024) + "\n"}
+    r = _probe(tmp_path, cgroup=cg).read()
+    assert r.mem_available_pct == 80.0
+
+
+def test_unreadable_meminfo_is_none(tmp_path):
+    r = _probe(tmp_path, proc=_proc(tmp_path, meminfo="garbage\n")).read()
+    assert r.mem_available_pct is None
+    assert "mem_available_pct" in r.reasons
+
+
+def test_disk_and_inode_use_for_the_repo_filesystem(tmp_path):
+    r = _probe(tmp_path).read()
+    assert r.disk_used_pct is not None and 0.0 <= r.disk_used_pct <= 100.0
+    assert r.inode_used_pct is None or 0.0 <= r.inode_used_pct <= 100.0
+
+
+def test_filesystems_are_deduped_by_device_and_worst_wins(tmp_path):
+    seen: list[str] = []
+
+    def fake_statvfs(path):
+        seen.append(str(path))
+        return os.statvfs_result((4096, 4096, 100, 40, 40, 1000, 900, 900, 0, 255))
+
+    p = _probe(tmp_path, statvfs=fake_statvfs, devof=lambda path: 7)
+    p.paths = {"repo": tmp_path, "worktree": tmp_path, "tmp": tmp_path}
+    r = p.read()
+    assert len(seen) == 1  # one device, statted once
+    assert r.disk_used_pct == 60.0
+    assert r.inode_used_pct == 10.0
+
+
+def test_pids_headroom_from_cgroup(tmp_path):
+    r = _probe(tmp_path, cgroup={"pids.max": "200\n", "pids.current": "50\n"}).read()
+    assert r.pids_used_pct == 25.0
+
+
+def test_pids_max_unlimited_is_none(tmp_path):
+    r = _probe(tmp_path, cgroup={"pids.max": "max\n", "pids.current": "50\n"}).read()
+    assert r.pids_used_pct is None
+
+
+def test_non_linux_reports_unknown_not_wrong_numbers(tmp_path):
+    src = FakeSource({"load": 0.5, "memory_free_frac": 0.25})
+    p = HostProbe(platform="darwin", signals=src, paths={}, ncpu=lambda: 10)
+    r = p.read()
+    assert r.cpu_pct == 50.0
+    assert r.mem_available_pct == 25.0
+    assert r.psi_cpu is None and r.psi_io is None and r.psi_mem is None
+    assert r.pids_used_pct is None and r.disk_used_pct is None
+
+
+def test_non_linux_without_any_signal_is_all_unknown():
+    p = HostProbe(platform="plan9", signals=FakeSource({}), paths={})
+    r = p.read()
+    assert all(getattr(r, f) is None for f in FIELDS)
+
+
+def test_a_failing_reader_degrades_to_none_with_a_reason(tmp_path):
+    def boom():
+        raise OSError("nope")
+
+    r = HostProbe(
+        proc=_proc(tmp_path),
+        cgroup=tmp_path,
+        paths={},
+        loadavg=boom,
+        ncpu=lambda: 4,
+        platform="linux",
+    ).read()
+    assert r.cpu_pct is None and "cpu_pct" in r.reasons
+
+
+def test_the_resources_command_prints_the_fake_probes_payload_as_json(tmp_path, monkeypatch, capsys):
+    import json
+
+    from ddflow.api.reporting import hostview as RR
+    from ddflow.surfaces.cli import main
+
+    monkeypatch.setattr(RR, "_PROBE_FACTORY", lambda repo, wt: FakeProbe(Resources(cpu_pct=33.0)))
+    main(["--repo", str(tmp_path), "resources", "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert data["cpu_pct"] == 33.0
+    assert data["mem_available_pct"] is None

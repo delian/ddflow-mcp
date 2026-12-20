@@ -579,6 +579,42 @@ COMMANDS: tuple[Command, ...] = (
         prose_reason="a rendered queue meant to be put to a person as-is",
         kind="digest",
     ),
+    Command(
+        path=("resources",),
+        tool="ddflow_resources",
+        tier="all",
+        family="ddflow_view",
+        action="resources",
+        wire_shape=(["resources", "--json"], {}),
+        help_group="Reading the queue",
+        summary="host capacity now: cpu, memory, pressure, disk, inodes, pids (null = unknown)",
+        description=(
+            "One normalised picture of this host's capacity, so an agent never has to call "
+            "uptime, df or free or misread a load average: cpu_pct is the one-minute load over "
+            "the EFFECTIVE cores (a cgroup quota counts), mem_available_pct is clamped by the "
+            "cgroup memory limit, psi_* are the kernel's stall percentages, disk_used_pct and "
+            "inode_used_pct are the worst of the repo, worktree and temp filesystems. A figure "
+            "the platform cannot supply is null (unknown), never 0, with its reason in `reasons`. "
+            "Read-only."
+        ),
+        params=(),
+        call=lambda repo, a, agent: _api().reporting.resources(repo, agent=agent),
+        payload=(
+            "cpu_pct",
+            "cpu_cores",
+            "psi_cpu",
+            "psi_io",
+            "psi_mem",
+            "mem_available_pct",
+            "disk_used_pct",
+            "inode_used_pct",
+            "pids_used_pct",
+            "fd_used_pct",
+            "filesystems",
+            "reasons",
+        ),
+        render=lambda out, a: out.data["text"],
+    ),
 )
 
 BY_TOOL = by_tool(COMMANDS)
