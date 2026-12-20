@@ -145,6 +145,9 @@ class Reviewer:
     #: failing probe makes the reviewer unavailable, with the reason, before anything is sent
     #: and in a lane's gate preflight (Bca2a2be7be). "" (default): no probe; no login is read.
     login_probe: str = ""
+    #: How long the login probe may run, in the review and in the lane preflight alike, so one
+    #: configuration gets one answer in both.
+    login_probe_timeout_s: float = 20.0
     #: Priority among the gate's reviewers: LOWER is served first -- the same convention
     #: as an item's task priority (default 100, and `DEFAULT_PRIORITY` there). The gate
     #: ranks its pool by cross-family tier FIRST and priority WITHIN it (`_order_cross_

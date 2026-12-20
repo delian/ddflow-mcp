@@ -236,9 +236,7 @@ def _reviewer_route(
         if status != OK:
             return route(status, why)
         # a login the lane's home may lack: its own probe, run where the review will run
-        if why := LG.gap(
-            rev, ctx.env, ctx.cwd, runner=probes.runner, timeout_s=probes.run_timeout_s
-        ):
+        if why := LG.gap(rev, ctx.env, ctx.cwd, runner=probes.runner):
             return route(UNAVAILABLE, why)
     elif rev.kind not in CLIENTS:
         return route(UNAVAILABLE, f"no reviewer client of kind {rev.kind!r} is registered")

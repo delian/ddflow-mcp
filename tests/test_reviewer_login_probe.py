@@ -57,3 +57,15 @@ def test_the_lane_preflight_route_is_unavailable_where_the_probe_fails(tmp_path)
         reviewer(tmp_path, "true"), False, Config(), ctx, GR.Probes(run_timeout_s=10)
     )
     assert up.status == GR.OK, up
+
+
+def test_the_probe_timeout_is_the_reviewers_own_in_review_and_preflight(tmp_path):
+    """one configuration, one answer: a probe slower than the reviewer's limit is a gap in both."""
+    rev = reviewer(tmp_path, "sleep 5", login_probe_timeout_s=0.3)
+    out = preflight(rev, tmp_path)
+    assert out is not None and out.status == UNAVAILABLE
+    ctx = GR.Context(env={"PATH": "/usr/bin:/bin"}, cwd=tmp_path, author="claude-sonnet-4")
+    from ddflow.config import Config
+
+    down = GR._reviewer_route(rev, False, Config(), ctx, GR.Probes(run_timeout_s=60))
+    assert down.status == GR.UNAVAILABLE and "login probe" in down.why, down

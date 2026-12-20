@@ -29,7 +29,6 @@ def gap(
     cwd: Path | None,
     *,
     runner: Any = None,
-    timeout_s: float = 20.0,
 ) -> str:
     """Why ``rev``'s login cannot be used from ``env``/``cwd``, "" when it can or none is asked.
     A probe that cannot run, times out or exits non-zero is a gap: could not tell is never a pass."""
@@ -38,7 +37,7 @@ def gap(
         return ""
     declared = CR.Declared(line, f"reviewer {rev.name!r} login_probe")
     done = (runner or CR.CommandRunner()).run(
-        declared, cwd=cwd, env={**env, **rev.env}, timeout_s=timeout_s
+        declared, cwd=cwd, env={**env, **rev.env}, timeout_s=float(rev.login_probe_timeout_s)
     )
     if done.ran and done.code == 0:
         return ""
