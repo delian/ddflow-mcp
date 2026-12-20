@@ -18,7 +18,9 @@ from ddflow.services.parity import reuse as R
 #: only shrinks -- a gap closes when the piece is now shared, and a NEW bespoke agent must
 #: first record the gap in its delta note, then be added here. Leaving an entry behind
 #: that is no longer bespoke fails the same way a new unrecorded agent does.
-BASELINE = frozenset({"antigravity", "cline", "copilot", "cursor", "goose", "windsurf"})
+BASELINE = frozenset(
+    {"antigravity", "cline", "copilot", "cursor", "goose", "tabnine", "windsurf"}
+)
 
 
 def _h(id: str, emitter: str, fields: dict | None = None, delta: str = ""):
