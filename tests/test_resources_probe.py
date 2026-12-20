@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from ddflow.core.resources import FIELDS, FakeProbe, ResourceProbe, Resources
+from ddflow.adapters.fakes.host_resources import FakeHostResources as FakeProbe
+from ddflow.adapters.host_resources import FIELDS, Resources
+from ddflow.adapters.host_resources import HostResources as ResourceProbe
 from ddflow.infra.hostprobe import HostProbe
 from ddflow.infra.signals import FakeSource
 

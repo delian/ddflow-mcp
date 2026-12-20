@@ -20,8 +20,9 @@ could not supply it) and is never `0`; `reasons` names why each unknown field is
 
 ## Ports and adapters
 
-- Port: `ddflow/core/resources.py` -- `ResourceProbe.read() -> Resources`, plus `FakeProbe`
-  (scripted, for tests) beside it, as `FakeSource` sits beside `SignalSource`.
+- Port: `ddflow/adapters/host_resources.py` -- `HostResources.read() -> Resources`, with its
+  fake `FakeHostResources` in `ddflow/adapters/fakes/` (family page:
+  `docs/ddflow/adapters/host_resources.md`).
 - Adapter: `ddflow/infra/hostprobe.py` -- `HostProbe`, stdlib only. Linux reads `/proc` and
   `/sys/fs/cgroup`; any other platform reports only what the shared host-signals source
   (`ddflow/infra/signals.py`: load, memory) supplies and `null` for the rest. Load and

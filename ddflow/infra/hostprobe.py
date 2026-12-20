@@ -15,8 +15,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from ..adapters.host_resources import Resources
 from ..adapters.tempscope import system_temp_root
-from ..core.resources import Resources
 from . import signals as S
 from .signals import SignalSource, Unavailable
 

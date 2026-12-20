@@ -12,7 +12,7 @@ from ...core import outcome as O
 from ...core import resources as R
 from ...infra import hostprobe
 
-#: The probe `resources` reads; tests replace it with a `core.resources.FakeProbe`.
+#: The probe `resources` reads; tests replace it with a `FakeHostResources`.
 _PROBE_FACTORY = hostprobe.default_probe
 
 
