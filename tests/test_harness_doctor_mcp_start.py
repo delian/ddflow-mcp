@@ -60,3 +60,12 @@ def test_no_hint_no_approval_note(repo):
 def test_cursor_declares_its_approval_step():
     cursor = next(h for h in harnessreg.load() if h.id == "cursor")
     assert "ddflow" in cursor.mcp.approve_hint
+
+
+def test_cursor_doctor_reports_a_dead_command_and_the_approval_step(repo):
+    (repo / ".cursor").mkdir()
+    entry = {"command": str(repo / "gone" / "python3"), "args": ["-m", "ddflow.surfaces.mcp"]}
+    (repo / ".cursor/mcp.json").write_text(json.dumps({"mcpServers": {"ddflow": entry}}))
+    out = harness_view(repo, what="doctor", id="cursor")
+    assert any("cannot be started" in f["what"] for f in out.data["findings"] if f["area"] == "mcp")
+    assert "cursor" in out.data["mcp_approval_unverified"]
