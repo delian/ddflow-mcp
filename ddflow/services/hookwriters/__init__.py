@@ -126,10 +126,15 @@ def _other_installed(repo: Path, h: Harness) -> list[str]:
     return others
 
 
-def apply(repo: Path, h: Harness, action: str) -> list[str]:
-    """Install or remove every hook of ``h``. Raises CH.SettingsError / CH.NewerSettings
-    for a file that must not be touched; a harness with no writer raises ``Unsupported``."""
-    rows = specs(h)
+def _is_prompt(spec: CH.HookSpec) -> bool:
+    return spec.name.split("-")[0] == "prompt"
+
+
+def apply(repo: Path, h: Harness, action: str, *, prompt_only: bool = False) -> list[str]:
+    """Install or remove every hook of ``h`` (``prompt_only``: just prompt capture, what `adopt`
+    installs). Raises CH.SettingsError / CH.NewerSettings for a file that must not be touched; a
+    harness with no writer raises ``Unsupported``."""
+    rows = tuple(s for s in specs(h) if _is_prompt(s) or not prompt_only)
     if not rows:
         raise Unsupported(unsupported(h) or f"{h.id}: no hooks to write")
     assert h.hooks is not None
