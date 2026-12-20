@@ -445,13 +445,16 @@ def verdict(
 _DIR_OPTIONS = frozenset({"--chdir", "--repo"})
 
 
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=")
+
+
 def _plainly_here(words: list[str]) -> bool:
     """A roborev command that nothing runs it THROUGH: only `VAR=x` assignments stand before the
     roborev word, so it runs where the shell stands (not under `env -C`, `sudo`, `nsenter`...,
     whose own options may name another directory in spellings no list can complete)."""
     for w in words:
-        if "=" in w:
-            continue  # an assignment (`X=a`, `X+=a`, `X[0]=a`): never the roborev word, even `X=/tmp/roborev`
+        if _ASSIGNMENT.match(w):
+            continue  # `X=a`, `X+=a`, `X[0]=a`: never the roborev word, even `X=/tmp/roborev`
         return Path(w).name == "roborev"
     return False
 
