@@ -33,6 +33,7 @@ from ..services.lane_driver import Result
 from ..services.lanes import budgetstop as BS
 from ..services.lanes import ended as EN
 from ..services.lanes import launch as LN
+from ..services.lanes import jobwait as JW
 from ..services.lanes import launch_template as T
 from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
@@ -208,6 +209,44 @@ def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) ->
         )
 
 
+def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any) -> bool:
+    """A lane that ended with its item open while a detached job of its OWN still runs is resumed
+    when that job ends, bounded by ``[lanes].job_resume_wait_s``; a job that outlives the bound
+    (or a wait of 0) leaves the lane `needs-resume` naming the job. The job is never stopped.
+    True when the lane had such a job (this follow-up handled it)."""
+    holder = e.holder or lane
+    if not _item_open(repo, e.item, holder):
+        return False
+    live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder)
+    if not live:
+        return False
+    waited, wait_s = 0.0, float(cfg.lanes.job_resume_wait_s)
+    ids = ", ".join(j.id for j in live)
+    if wait_s > 0:
+        REG.update(repo, lane, detail=f"waiting up to {wait_s:.0f}s for its job {ids} to end")
+    while waited < wait_s and live:
+        CLOCK.sleep(float(cfg.lanes.job_resume_poll_s))
+        waited += float(cfg.lanes.job_resume_poll_s)
+        live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder)
+    if live:
+        REG.update(
+            repo, lane,
+            detail=f"needs-resume: its job {', '.join(j.id for j in live)} still runs after "
+            f"{waited:.0f}s (left running): once it ends, ddflow spawn resume {lane}",
+        )  # fmt: skip
+        return True
+    jobs = [j for j in _load_fresh(repo, holder)[2].jobs.values() if j.id in ids.split(", ")]
+    got = spawn_run.resume(repo, lane, task=JW.continuation(jobs), agent=holder)
+    if getattr(got, "exit", None) != O.OK:
+        why = (getattr(got, "reason", "") or "refused")[:200]
+        REG.update(
+            repo, lane,
+            detail=f"needs-resume: its job {ids} ended but the resume was refused ({why}): "
+            f"ddflow spawn resume {lane}",
+        )  # fmt: skip
+    return True
+
+
 def _follow_up(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) -> None:
     """An ended lane is resumed for an ask answered while it ran that it never saw
     (RA-answered-wake); else it is answered if it ended asking the absent user."""
@@ -379,7 +418,8 @@ def supervise(repo: Path, lane: str) -> int:
         or f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept"
         + (f"; {left}" if left else ""),
     )  # fmt: skip
-    _follow_up(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
+    if not job_follow_up(repo, lane, e, cfg):
+        _follow_up(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
     return O.OK
 
 

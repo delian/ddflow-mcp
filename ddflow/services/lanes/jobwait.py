@@ -1,0 +1,59 @@
+"""A lane that ended its turn while its OWN detached job still runs (LN-headless-resume-on-job-end).
+
+Headless lanes of some harnesses (opencode, kilo) start a long job (`ddflow job run ... ci`), end
+their turn on an idle timeout and never resume on the wakeup they scheduled. The supervisor uses
+this module to find the jobs the lane started under its own identity that still run, to say what
+each did once it ended, and to word the continuation. Pure over the folded jobs: no process is
+signalled, a job is never stopped.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+from .. import jobs as J
+
+#: Bytes of a finished job's log the continuation quotes (the tail: where the verdict is).
+LOG_TAIL_BYTES = 600
+
+
+def own_live_jobs(jobs: Mapping[str, Any], item: str, holder: str) -> list[Any]:
+    """The jobs ``holder`` started for ``item`` that are still running on this host, oldest first.
+    A job another agent started, an ended one, or one that cannot be checked from here is not
+    the lane's to wait for."""
+    mine = [j for j in jobs.values() if j.item == item and j.by == holder and not j.ended_at]
+    return sorted((j for j in mine if J.status(j).state == "running"), key=lambda j: j.started_at)
+
+
+def tail(log: str) -> str:
+    """The end of a job's log, one block of text ("" when it cannot be read)."""
+    try:
+        data = Path(log).read_bytes()[-LOG_TAIL_BYTES:]
+    except OSError:
+        return ""
+    return data.decode("utf-8", "replace").strip()
+
+
+def outcome_line(job: Any) -> str:
+    """What a job did, from the record and its log: `J1 exited 0`, or that it is gone."""
+    st = J.status(job)
+    return f"{job.id} {st.detail}"
+
+
+def continuation(jobs: list[Any]) -> str:
+    """The task a resumed session is told: which of its jobs ended and how, and to go on."""
+    parts = []
+    for j in jobs:
+        end = tail(j.log)
+        parts.append(
+            f"- job {j.id} ({j.command[:120]}): {outcome_line(j)}"
+            + (f"\n  log tail: {end}" if end else "")
+        )
+    return (
+        "Your detached job(s) ended while your turn was over:\n"
+        + "\n".join(parts)
+        + "\nRead the result (`ddflow job status <id>`, the log), record the gate it answers, "
+        "and go on with the item; do not end your turn while another job of yours runs."
+    )

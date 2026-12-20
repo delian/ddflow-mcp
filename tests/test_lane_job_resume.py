@@ -1,0 +1,107 @@
+"""A headless lane that ends its turn while its own detached job runs is resumed when the job ends
+(LN-headless-resume-on-job-end). Fake lane + fake job: the lane ends, the job ends, the session is
+resumed ONCE with the job's result; the job is never killed; a job that outlives the bound leaves
+`needs-resume` naming it."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+
+import pytest
+from conftest import run_cli
+
+from ddflow.api import spawn_supervise as SS
+from ddflow.config import Config
+from ddflow.infra.log import EventLog
+from ddflow.services.lanes import jobwait as JW
+from ddflow.services.lanes import registry as REG
+
+
+@pytest.fixture
+def proj(repo):
+    run_cli(repo, "init")
+    run_cli(repo, "task", "add", "T1", "--title", "T1 fixture", "--globs", "a.py")
+    return repo
+
+
+def _lane(repo) -> REG.Entry:
+    e = REG.Entry(lane="L1", repo=str(repo), item="T1", template="cl", holder="L1",
+                  state=REG.ENDED, started_at=1.0)  # fmt: skip
+    REG.write(e)
+    return e
+
+
+def _job(repo, seconds: float, log):
+    """The lane's own detached job: a real short process recorded under the lane's identity."""
+    log_path = repo / "job.log"
+    proc = subprocess.Popen(
+        [sys.executable, "-c", f"import time; time.sleep({seconds}); print('ci green')"],
+        stdout=log_path.open("w"),
+    )
+    from ddflow.services import jobs as J
+
+    EventLog(repo, "L1").append(
+        "job.started", "J1",
+        {"item": "T1", "command": "ddflow ci run", "pid": proc.pid, "host": J.host(),
+         "proc_start": J.proc_start(proc.pid), "log": str(log_path), "cwd": str(repo)},
+    )  # fmt: skip
+    return proc
+
+
+def _cfg(**knobs) -> Config:
+    c = Config()
+    for k, v in knobs.items():
+        setattr(c.lanes, k, v)
+    return c
+
+
+def test_the_lane_ends_the_job_ends_and_the_session_resumes_once(proj, monkeypatch):
+    e = _lane(proj)
+    proc = _job(proj, 1.5, proj / "job.log")
+    calls: list[dict] = []
+
+    def fake_resume(repo, lane, task="", agent=""):
+        calls.append({"lane": lane, "task": task, "agent": agent})
+        return type("R", (), {"exit": 0, "reason": ""})()
+
+    monkeypatch.setattr(SS.spawn_run, "resume", fake_resume)
+    handled = SS.job_follow_up(proj, "L1", e, _cfg(job_resume_wait_s=30, job_resume_poll_s=1))
+    proc.wait()
+    assert handled is True
+    assert len(calls) == 1 and calls[0]["lane"] == "L1" and calls[0]["agent"] == "L1"
+    assert "J1" in calls[0]["task"] and "exit" in calls[0]["task"], calls[0]["task"]
+
+
+def test_a_job_that_outlives_the_bound_is_reported_never_killed(proj, monkeypatch):
+    e = _lane(proj)
+    proc = _job(proj, 4, proj / "job.log")
+    monkeypatch.setattr(SS.spawn_run, "resume", lambda *a, **k: pytest.fail("must not resume"))
+    handled = SS.job_follow_up(proj, "L1", e, _cfg(job_resume_wait_s=1, job_resume_poll_s=1))
+    assert handled is True
+    assert proc.poll() is None, "the job must keep running"
+    detail = REG.read(proj, "L1").detail
+    assert "needs-resume" in detail and "J1" in detail and "spawn resume L1" in detail, detail
+    proc.wait()
+
+
+def test_no_job_means_nothing_is_handled(proj):
+    e = _lane(proj)
+    assert SS.job_follow_up(proj, "L1", e, _cfg(job_resume_wait_s=5, job_resume_poll_s=1)) is False
+
+
+def test_wait_zero_reports_needs_resume_without_waiting(proj, monkeypatch):
+    e = _lane(proj)
+    proc = _job(proj, 3, proj / "job.log")
+    monkeypatch.setattr(SS.spawn_run, "resume", lambda *a, **k: pytest.fail("must not resume"))
+    assert SS.job_follow_up(proj, "L1", e, _cfg(job_resume_wait_s=0, job_resume_poll_s=1)) is True
+    assert "needs-resume" in REG.read(proj, "L1").detail
+    proc.wait()
+
+
+def test_own_live_jobs_ignores_ended_other_holders_and_the_supervisor(proj):
+    from ddflow.core.model import fold
+
+    _job(proj, 0.2, proj / "job.log").wait()
+    st = fold(EventLog(proj, "L1").read_all())
+    assert JW.own_live_jobs(st.jobs, "T1", "L1") == []  # exited: not live

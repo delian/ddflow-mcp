@@ -110,6 +110,16 @@ class LanesConfig:
         doc="Seconds a spawned lane may run in total before its supervisor stops it and records `lane.ended` class `idle_timeout` (events do not extend it). 0, the default, sets no wall bound: the budget stop and `run_idle_s` bound a lane today; set it to cap a lane that keeps chattering without finishing.",
         check=_whole,
     )
+    job_resume_wait_s: int = knob(
+        3600,
+        doc="Seconds a spawned lane's supervisor waits, after the lane ended its turn with its item unfinished, for the lane's OWN detached job (`ddflow job run`) to finish; the same session is then resumed once with the job's result (`ddflow spawn resume`, so `spawn.max_resumes` still bounds it). A job still running at the limit is left running (never killed) and the lane is marked `needs-resume` with the job id. 0 turns the wait off: the lane is only marked `needs-resume`.",
+        check=_whole,
+    )
+    job_resume_poll_s: int = knob(
+        10,
+        doc="Seconds between the supervisor's looks at the lane's own detached job while it waits for it to end (`job_resume_wait_s`). A look reads the log and a process table entry, nothing more.",
+        check=_positive,
+    )
     end_model_patterns: list[str] = knob(
         factory=lambda: [
             r"\b404\b",
