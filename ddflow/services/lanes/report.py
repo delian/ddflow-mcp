@@ -321,6 +321,17 @@ def _gate_line(r: Mapping[str, Any]) -> str:
     return f"{head}untriaged {r['untriaged']}{pend}: {done}"
 
 
+def watch_block(watch: list[dict[str, Any]] | None, block: Callable[..., None]) -> None:
+    if watch is None:
+        return
+    block(
+        "Watched items",
+        [_watch_line(r) for r in watch if not r.get("skipped")],
+        str(sum(r.get("count", 1) for r in watch)),
+        tuple(_watch_line(r) for r in watch if r.get("skipped")),
+    )
+
+
 def lane_block(lanes: Mapping[str, Any] | None, block: Callable[..., None]) -> None:
     if lanes is None:
         block("Lanes", None)
@@ -433,14 +444,7 @@ def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
         None if run is None else str(sum(r.get("count", 1) for r in run)),
         tuple(_gate_line(r) for r in run or () if r.get("skipped")),
     )
-    watch = data.get("items")
-    if watch is not None:
-        block(
-            "Watched items",
-            [_watch_line(r) for r in watch if not r.get("skipped")],
-            str(sum(r.get("count", 1) for r in watch)),
-            tuple(_watch_line(r) for r in watch if r.get("skipped")),
-        )
+    watch_block(data.get("items"), block)
     block(*parts["bugs"])
     block(*parts["merges"])
     bad = data["unreadable"]
