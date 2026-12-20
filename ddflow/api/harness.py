@@ -224,6 +224,17 @@ def _hook_findings(repo: Path, h: Harness) -> list[dict[str, str]]:
         rows = HW.state(repo, h)
     except (CH.SettingsError, HW.Unsupported) as exc:
         return [_finding(h.id, "hooks", f"{h.hooks.file} cannot be read: {exc}", "")]
+    if others := HW.other_owners(repo, h):
+        names = ", ".join(others)
+        return [
+            _finding(
+                h.id,
+                "hooks",
+                f"{h.hooks.file} holds ddflow hooks for {names}, which share it",
+                f"ddflow hooks uninstall --harness {names.split(', ')[0]}, then "
+                f"ddflow hooks install --harness {h.id}",
+            )
+        ]
     out = []
     for spec, on, detail in rows:
         if on is None:

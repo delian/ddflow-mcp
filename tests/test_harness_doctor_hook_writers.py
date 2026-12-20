@@ -35,3 +35,10 @@ def test_a_cursor_hooks_file_that_cannot_be_read_is_a_finding(repo):
     found = _hook_findings(repo, "cursor")
     assert found and "cannot be read" in found[0]["what"]
     json.dumps(found)
+
+
+def test_a_shared_hook_file_owned_by_another_harness_is_named_not_called_missing(repo):
+    assert run_cli(repo, "hooks", "install", "--harness", "copilot")[0] == 0
+    found = _hook_findings(repo, "vscode")
+    assert len(found) == 1 and "copilot" in found[0]["what"]
+    assert "uninstall --harness copilot" in found[0]["remedy"]
