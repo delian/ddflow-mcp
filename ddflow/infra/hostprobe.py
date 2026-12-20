@@ -190,8 +190,8 @@ class HostProbe:
                     if seen[dev] in out:
                         out[role] = dict(out[seen[dev]])  # same device: same measurement
                     continue
-                seen[dev] = role
                 st = self.statvfs(str(path))
+                seen[dev] = role  # remembered only once the device was really measured
             except OSError:
                 continue
             used_blocks = st.f_blocks - st.f_bfree

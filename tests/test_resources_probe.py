@@ -265,3 +265,17 @@ def test_pids_headroom_reports_the_tightest_ancestor(tmp_path):
         proc=proc, cgroup=cg, paths={}, loadavg=lambda: 1.0, ncpu=lambda: 4, platform="linux"
     ).read()
     assert r.pids_used_pct == 95.0
+
+
+def test_a_failed_first_measurement_does_not_hide_the_same_device(tmp_path):
+    calls = []
+
+    def flaky(path):
+        calls.append(path)
+        if len(calls) == 1:
+            raise OSError("gone")
+        return os.statvfs_result((4096, 4096, 100, 40, 40, 1000, 900, 900, 0, 255))
+
+    p = _probe(tmp_path, statvfs=flaky, devof=lambda path: 7)
+    p.paths = {"repo": tmp_path, "worktree": tmp_path}
+    assert set(p.read().filesystems) == {"worktree"}
