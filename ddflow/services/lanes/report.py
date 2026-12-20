@@ -132,6 +132,54 @@ def merges(ctx: Any, cap: int = 0, bad: list[dict[str, str]] | None = None) -> l
     return [*rows, *cut]
 
 
+def last_merges(ctx: Any, n: int) -> list[dict[str, Any]]:
+    """The last ``n`` merges in the log, whatever the window, oldest first, each item once
+    (its last merge). Event-backed only: no git read, so it is cheap and cannot fail."""
+    seen: dict[str, dict[str, Any]] = {}
+    for e in ctx.events:
+        if e.kind in _MERGE_KINDS and e.kind != "merge.reconciled":
+            seen.pop(e.subject, None)
+            sha = str(e.data.get("sha") or e.data.get("merge_sha") or "")
+            seen[e.subject] = {"item": e.subject, "sha": sha[:12], "at": e.ts, "by": e.agent}
+    return list(seen.values())[-max(n, 0) :] if n > 0 else []
+
+
+def watched(ctx: Any, ids: list[str], cap: int = 0) -> list[dict[str, Any]]:
+    """One row per chosen item: state, gate step, holder, heartbeat age, its last merge and the
+    approvals waiting for a person on it. An unknown id is a row (``found`` false), never
+    fatal. At most ``cap`` rows (0: all); the cut is one ``skipped`` row naming what was left."""
+    ids = list(dict.fromkeys(i for i in ids if i))
+    shown = ids[:cap] if cap > 0 else ids
+    waiting: dict[str, list[str]] = {}
+    for r in V.waiting_for_a_person(ctx.st, ctx.now):
+        waiting.setdefault(r["subject"], []).append(r["id"])
+    landed = {m["item"]: m for m in last_merges(ctx, 10**9)}
+    rows: list[dict[str, Any]] = []
+    for i in shown:
+        it = ctx.st.items.get(i)
+        if it is None or it.removed:
+            rows.append({"item": i, "found": False})
+            continue
+        lease = it.lease
+        merged = landed.get(i)
+        rows.append(
+            {
+                "item": i,
+                "found": True,
+                "state": it.state,
+                "step": G.status(ctx.st, ctx.cfg, i).current or "",
+                "holder": lease.holder if lease else "",
+                "heartbeat_age_s": round(ctx.now - lease.renewed_at) if lease else None,
+                "merged": f"{merged['sha'] or '-'} at {merged['at']}" if merged else "",
+                "approvals": waiting.get(i, []),
+            }
+        )
+    if cap > 0 and len(ids) > cap:
+        rest = ids[cap:]
+        rows.append({"item": ", ".join(rest[:cap]), "skipped": True, "count": len(rest)})
+    return rows
+
+
 def _git_landings(ctx: Any, limit: int) -> list[dict[str, Any]]:
     """Commits that reached the base branch since ``ctx.since`` outside the event log (a direct
     merge or commit): the first-parent log, event-log-only commits excluded by pathspec. Raises
@@ -179,7 +227,13 @@ def _try(name: str, build: Callable[[Any], Any], ctx: Any, bad: list[dict[str, s
         return None
 
 
-def collect(ctx: Any, parts: Mapping[str, Callable[[Any], Any]], rows: int = 0) -> dict[str, Any]:
+def collect(
+    ctx: Any,
+    parts: Mapping[str, Callable[[Any], Any]],
+    rows: int = 0,
+    items: list[str] | None = None,
+    last: int = 0,
+) -> dict[str, Any]:
     """The report as data. ``parts``: lanes, main, approvals, bugs (delta section builders,
     each returning an object with ``data`` and ``lines``)."""
     rows = rows if rows > 0 else max(int(ctx.cfg.delta.rows), 1)  # never an unbounded inspection
@@ -192,7 +246,11 @@ def collect(ctx: Any, parts: Mapping[str, Callable[[Any], Any]], rows: int = 0) 
     run = _try("running", lambda c: running(c, rows), ctx, bad)
     if run and any(r.get("stale_unknown") for r in run):
         bad.append({"part": "stale gates", "reason": "git could not say"})
-    landed = _try("merges", lambda c: merges(c, rows, bad), ctx, bad)
+    if last > 0:  # the last N merges, not a window: one cheap read of the log
+        landed = _try("merges", lambda c: last_merges(c, last), ctx, bad)
+    else:
+        landed = _try("merges", lambda c: merges(c, rows, bad), ctx, bad)
+    watch = _try("items", lambda c: watched(c, items, rows), ctx, bad) if items else None
     ldata = lanes.data if lanes else {}
     waiting = approvals.data.get("rows", []) if approvals else None
     if waiting:
@@ -211,6 +269,7 @@ def collect(ctx: Any, parts: Mapping[str, Callable[[Any], Any]], rows: int = 0) 
         "main": ((main.lines[0] if main.lines else "(no state line)") if main else None),
         "approvals": waiting,
         "running": run,
+        "items": watch,
         "bugs": (bugs.data.get("new", []) if bugs else None),
         "merges": landed,
         "unreadable": bad,
@@ -233,6 +292,23 @@ def _lane_line(r: Mapping[str, Any]) -> str:
         f"[{r['state']}] {r['name']} on {r['item'] or '-'} step {r['step'] or '-'} "
         f"for {clock.fmt_age(r['for_s'], 'm')}"
     )
+
+
+def _watch_line(r: Mapping[str, Any]) -> str:
+    if r.get("skipped"):
+        return f"not shown (over the row cap): {r['item']}"
+    if not r["found"]:
+        return f"{r['item']} unknown (no such item)"
+    beat = "-" if r["heartbeat_age_s"] is None else clock.fmt_age(r["heartbeat_age_s"], "m")
+    line = (
+        f"{r['item']} [{r['state']}] step {r['step'] or '-'} holder {r['holder'] or '-'} "
+        f"heartbeat {beat}"
+    )
+    if r["merged"]:
+        line += f" merged {r['merged']}"
+    if r["approvals"]:
+        line += f" waiting on a person: {', '.join(r['approvals'])}"
+    return line
 
 
 def _gate_line(r: Mapping[str, Any]) -> str:
@@ -357,6 +433,14 @@ def _lines(data: Mapping[str, Any], cap_each: int) -> list[str]:
         None if run is None else str(sum(r.get("count", 1) for r in run)),
         tuple(_gate_line(r) for r in run or () if r.get("skipped")),
     )
+    watch = data.get("items")
+    if watch is not None:
+        block(
+            "Watched items",
+            [_watch_line(r) for r in watch if not r.get("skipped")],
+            str(sum(r.get("count", 1) for r in watch)),
+            tuple(_watch_line(r) for r in watch if r.get("skipped")),
+        )
     block(*parts["bugs"])
     block(*parts["merges"])
     bad = data["unreadable"]

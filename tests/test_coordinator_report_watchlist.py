@@ -1,0 +1,86 @@
+"""`coordinator-report --items ID,ID --merges N`: the hourly check as ONE call (CO-watchlist-report)."""
+
+from __future__ import annotations
+
+import json
+
+from conftest import run_cli
+from helpers import tool_json
+
+from ddflow.infra.log import EventLog
+from ddflow.surfaces.mcp import Server
+
+
+def _seed(repo):
+    run_cli(repo, "init")
+    for i in ("X", "Y", "Z"):
+        run_cli(repo, "task", "add", i, "--title", f"{i} fixture", "--globs", f"{i.lower()}.py")
+    assert run_cli(repo, "claim", "X", "--no-worktree", agent="holder")[0] == 0
+    assert run_cli(repo, "approvals", "question", "which colour?", agent="holder")[0] == 0
+
+
+def _data(repo, *extra):
+    code, out, err = run_cli(repo, "coordinator-report", "--json", *extra)
+    assert code == 0, (out, err)
+    return json.loads(out)
+
+
+def test_items_rows_carry_state_step_holder_heartbeat_and_unknown_is_named(repo):
+    _seed(repo)
+    d = _data(repo, "--since", "1h", "--items", "X,Y,NOPE")
+    rows = {r["item"]: r for r in d["items"]}
+    assert rows["X"]["holder"] == "holder" and rows["X"]["state"] == "running"
+    assert rows["X"]["step"] and rows["X"]["heartbeat_age_s"] is not None
+    assert rows["Y"]["holder"] == "" and rows["Y"]["heartbeat_age_s"] is None
+    assert rows["NOPE"]["found"] is False
+    # pending approvals only: the one question, never an answered one
+    assert [a["id"] for a in d["approvals"]] and all(a.get("by") for a in d["approvals"])
+    text = run_cli(repo, "coordinator-report", "--since", "1h", "--items", "X,NOPE")[1]
+    assert "Watched items: 2" in text and "NOPE" in text and "unknown" in text
+
+
+def test_no_items_means_no_items_part(repo):
+    _seed(repo)
+    assert _data(repo, "--since", "1h")["items"] is None
+
+
+def test_merges_n_lists_the_last_n_whatever_the_window(repo):
+    _seed(repo)
+    log = EventLog(repo, "holder")
+    for i, sha in (("X", "aaaaaaaaaaaa11"), ("Y", "bbbbbbbbbbbb22"), ("Z", "cccccccccccc33")):
+        log.append("worktree.merged", i, {"sha": sha})
+    d = _data(repo, "--since", "1h", "--merges", "2")
+    assert [m["item"] for m in d["merges"]] == ["Y", "Z"]
+
+
+def test_watchlist_text_stays_under_the_line_cap(repo):
+    _seed(repo)
+    ids = ",".join(f"N{i}" for i in range(40))
+    text = run_cli(repo, "coordinator-report", "--since", "1h", "--items", ids, "--lines", "30")[1]
+    assert len(text.strip().splitlines()) <= 30, text
+
+
+def test_items_cap_is_bounded_by_rows(repo):
+    _seed(repo)
+    ids = ",".join(f"N{i}" for i in range(40))
+    d = _data(repo, "--since", "1h", "--items", ids, "--rows", "5")
+    assert len(d["items"]) == 6 and d["items"][-1].get("skipped")
+
+
+def test_same_data_over_mcp(repo):
+    _seed(repo)
+    reply = Server(repo).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_view",
+                "arguments": {
+                    "action": "coordinator_report", "since": "1h", "items": "X", "merges": 1,
+                },
+            },
+        }
+    )
+    body = tool_json(reply["result"])
+    assert [r["item"] for r in body["items"]] == ["X"]
