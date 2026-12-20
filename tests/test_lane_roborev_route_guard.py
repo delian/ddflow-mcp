@@ -83,6 +83,7 @@ def test_a_route_flag_where_the_applying_config_is_unknown_is_refused(
         "roborev review --since abc --wait",
         "roborev review --agent kilo --model lanhost/vendor/Kimi-X",
         "roborev review --agent=kilo",
+        "roborev review --agent kilo; printf --report",
         "git log --agent x",
     ],
 )

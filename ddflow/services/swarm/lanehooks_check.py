@@ -441,6 +441,10 @@ def verdict(
     return 0, ""
 
 
+#: The options that name another directory or repository, matched whole (`--report` is not one).
+_DIR_OPTIONS = frozenset({"-C", "--chdir", "--repo"})
+
+
 def _moves_elsewhere(cmds: list[list[str]]) -> bool:
     """Some command of the line moves the shell (cd, pushd), runs another command in a directory
     (`env -C`, `--chdir`) or points roborev at another repository (`--repo`): which repository's
@@ -448,7 +452,7 @@ def _moves_elsewhere(cmds: list[list[str]]) -> bool:
     for words in cmds:
         if words and words[0] in ("cd", "pushd"):
             return True
-        if any(w.startswith(("-C", "--chdir", "--repo")) for w in words):
+        if any(w.partition("=")[0] in _DIR_OPTIONS for w in words):
             return True
     return False
 
