@@ -441,72 +441,48 @@ def verdict(
     return 0, ""
 
 
-#: The options that name another directory or repository, matched whole (`--report` is not one).
+#: One plain roborev command: `VAR=x` words, the roborev word (also by path), then arguments; no
+#: other command, wrapper, separator, substitution, redirect or variable on the line.
+_PLAIN_ROBOREV = re.compile(
+    r"\s*(?:[A-Za-z_][A-Za-z0-9_]*=[\w./:@%+,-]*\s+)*"
+    r"(?:[\w./~-]*/)?roborev(?:\s[^;&|()`$\\<>\n]*)?\s*"
+)
+#: The options that name another repository or directory, matched whole.
 _DIR_OPTIONS = frozenset({"--chdir", "--repo"})
 
 
-_ASSIGNED = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*(?:\[[0-9A-Za-z_]*\])?\+?=[^\s'\"`$\\;&|(){}<>]*\s+)*")
-_ROBOREV_WORD = re.compile(r"(?<![\w-])roborev(?=\s|$)")
-
-
-def _plainly_here(raw: str) -> bool:
-    """Every `roborev` word of the RAW line stands where nothing runs it THROUGH another command
-    (`env -C dir`, `sudo`, `nsenter`..., a wrapper named `'X=y'`, whose own options and effects no
-    list can complete): only bare `VAR=x` words, written unquoted, come between the start of its
-    command and the word. Anything else, a quoted spelling too, is read as not here (fail
-    closed; the raw text is judged because a split loses the quoting)."""
-    found = list(_ROBOREV_WORD.finditer(raw))
-    if not found:
-        return False
-    for m in found:
-        piece = re.split(r"[;&|(\n{]", raw[: m.start()])[-1]
-        piece = re.sub(r"[\w./~-]*$", "", piece)  # the directory part of `/usr/bin/roborev`
-        if not _ASSIGNED.fullmatch(piece.lstrip()):
-            return False
-    return True
-
-
-def _moves_elsewhere(cmds: list[list[str]], routed: list[list[str]], raw: str) -> bool:
-    """Some command of the line moves the shell (cd, pushd, also behind `command`/`builtin`), or
-    a roborev command of it runs through another command or names another repository
-    (`--repo`, `--chdir`): which repository's configuration applies is then not on the line.
-    An option of an unrelated command (`git -C x status`, `echo -C`) does not count."""
-    if any((head := FB.command_head(words)) and head[0] in FB.MOVE_WORDS for words in cmds):
-        return True
-    return any(
-        any(w.partition("=")[0] in _DIR_OPTIONS for w in words) for words in routed
-    ) or not _plainly_here(raw)
-
-
 def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:
-    """(REFUSE, reason) for a `roborev ... --agent/--model` command of the line whose route no
-    roborev configuration names: roborev would send the diff there, and the gate-record check
-    only refuses the record afterwards (Bd4973218d6). Each command of the line (also those in
-    `sh -c`, a subshell or a substitution) is judged on its own; a line whose working directory
-    cannot be told fails closed. A line with no route flag is not judged."""
-    cmds = FB.command_words(command)
-    found = [(words, RR.overrides(shlex.join(words))) for words in cmds]
-    routed = [(words, a, m) for words, (runs, a, m) in found if runs and (a or m)]
-    if not routed:
+    """(REFUSE, reason) for a `roborev ... --agent/--model` command whose route no roborev
+    configuration names: roborev would send the diff there, and the gate-record check only
+    refuses the record afterwards (Bd4973218d6). Only ONE plain roborev command is judged in
+    place: a line that runs anything else with it (a `cd`, a wrapper such as `env -C`, a
+    chain, `sh -c`, a substitution), or names `--repo`, gives no way to tell which repository's
+    configuration applies, so it fails closed instead of being parsed (every parse had another
+    spelling). A line with no route flag is not judged."""
+    words = FB.command_words(command)
+    found = [RR.overrides(shlex.join(w)) for w in words]
+    routes = [(a, m) for runs, a, m in found if runs and (a or m)]
+    if not routes:
         return 0, ""
-    routes = [(a, m) for _words, a, m in routed]
-    if _moves_elsewhere(cmds, [words for words, _a, _m in routed], command):  # which repository's configuration applies is not on the line
+    plain = _PLAIN_ROBOREV.fullmatch(command) and len(words) == 1
+    if not plain or any(w.partition("=")[0] in _DIR_OPTIONS for w in words[0]):
         return REFUSE, (
-            "ddflow lane: refused before anything was sent: a roborev route flag on a line "
-            "that changes directory or names --repo/--chdir, so the configuration that applies "
-            "cannot be told. Run it from the lane worktree, in a call of its own."
+            "ddflow lane: refused before anything was sent: a roborev route flag on a line that "
+            "is not one plain roborev command (or that names --repo/--chdir), so the "
+            "configuration that applies cannot be told. Run `roborev review ...` alone, from "
+            "the lane worktree, in a call of its own."
         )
-    for agent, model in routes:
-        try:
-            why = RR.problem(cwd, agent, model, model_asked=bool(model))
-        except GitError:  # could not tell is never a pass: nothing is sent until it is known
-            why = "the repository holding the roborev configuration could not be found"
-        if why:
-            return REFUSE, (
-                f"ddflow lane: refused before anything was sent: {why}. Run `roborev review` "
-                "without --agent/--model, or review through `ddflow review <ID> --gate "
-                "standards`; a route is added by the person naming it in .roborev.toml."
-            )
+    agent, model = routes[0]
+    try:
+        why = RR.problem(cwd, agent, model, model_asked=bool(model))
+    except GitError:  # could not tell is never a pass: nothing is sent until it is known
+        why = "the repository holding the roborev configuration could not be found"
+    if why:
+        return REFUSE, (
+            f"ddflow lane: refused before anything was sent: {why}. Run `roborev review` "
+            "without --agent/--model, or review through `ddflow review <ID> --gate "
+            "standards`; a route is added by the person naming it in .roborev.toml."
+        )
     return 0, ""
 
 

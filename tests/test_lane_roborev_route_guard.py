@@ -41,8 +41,6 @@ def configure(repo, text="agent = 'kilo'\nmodel = 'lanhost/vendor/Kimi-X'\n"):
         "roborev review --since abc --agent opencode --model opencode/deepseek-flash-free --wait",
         "roborev review --agent=opencode",
         "/usr/bin/roborev review --agent codex",
-        "roborev review --agent kilo && roborev review --agent opencode",
-        "echo $(roborev review --agent opencode)",
     ],
 )
 def test_an_unconfigured_route_is_refused_before_roborev_runs(
@@ -57,6 +55,13 @@ def test_an_unconfigured_route_is_refused_before_roborev_runs(
     "command",
     [
         "cd nested && roborev review --agent kilo",
+        "roborev review --agent kilo && roborev review --agent opencode",
+        "echo $(roborev review --agent opencode)",
+        "roborev review --agent kilo; printf --report",
+        "echo -C && roborev review --agent kilo",
+        "'roborev' review --agent kilo",
+        "env -C nested 'roborev' review --agent kilo; roborev --version",
+        "roborev review --agent $AGENT",
         "roborev review --repo ../other --agent kilo",
         "roborev review --repo=../other --model lanhost/vendor/Kimi-X",
         "pushd nested; roborev review --agent kilo",
@@ -95,10 +100,8 @@ def test_a_route_flag_where_the_applying_config_is_unknown_is_refused(
         "roborev review --since abc --wait",
         "roborev review --agent kilo --model lanhost/vendor/Kimi-X",
         "roborev review --agent=kilo",
-        "roborev review --agent kilo; printf --report",
-        "echo -C && roborev review --agent kilo",
+        "/usr/local/bin/roborev review --agent kilo --model 'lanhost/vendor/Kimi-X'",
         "ROBOREV_X=1 roborev review --agent kilo",
-        "git -C nested status --short && roborev review --agent kilo",
         "git log --agent x",
     ],
 )
