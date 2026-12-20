@@ -210,9 +210,9 @@ def test_a_pending_ask_of_the_agent_stops_it(proj):
 
 
 def test_a_harness_without_a_continuation_mechanism_is_never_blocked(proj):
-    gemini = HR.get("gemini")
-    assert gemini.continuation is None or gemini.continuation.mechanism != "stop-hook-block"
-    code, out, _err = _hook(proj, "stop", {"session_id": "s-1"}, harness="gemini")
+    tabnine = HR.get("tabnine")
+    assert tabnine.continuation is None or tabnine.continuation.mechanism != "stop-hook-block"
+    code, out, _err = _hook(proj, "stop", {"session_id": "s-1"}, harness="tabnine")
     assert code == 0 and "decision" not in out
 
 

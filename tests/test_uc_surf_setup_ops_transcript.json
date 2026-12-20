@@ -1648,7 +1648,7 @@
   ],
   1,
   "",
-  "unknown agent(s) 'nosuch'; known: claude, gemini, codex, copilot, vscode, kilo, cursor, kimi, opencode, glm, qwen, antigravity, devin, qodo, tabnine, aider, cline, windsurf, replit, openhands, goose, cody, dsh, grok, vibe, hermes\n"
+  "unknown agent(s) 'nosuch'; known: claude, codex, copilot, vscode, kilo, cursor, kimi, opencode, glm, qwen, antigravity, devin, qodo, tabnine, aider, cline, windsurf, replit, openhands, goose, cody, dsh, grok, vibe, hermes\n"
  ],
  [
   [
@@ -1656,7 +1656,7 @@
    "status"
   ],
   2,
-  "pre-commit hook: NOT installed\npolicy [enforce].commit_without_lease = 'warn'\ncommit-msg hook: NOT installed\nClaude Code SessionStart hook: not installed (`ddflow hooks install --claude` puts the brief in every session)\nClaude Code PreCompact hook: not installed (`ddflow hooks install --claude`)\nClaude Code PreToolUse hook: not installed (`ddflow hooks install --claude` refuses pkill, git stash, git push and force flags before they run)\nprompt capture hook: Claude Code: not installed; Gemini CLI: not installed\n",
+  "pre-commit hook: NOT installed\npolicy [enforce].commit_without_lease = 'warn'\ncommit-msg hook: NOT installed\nClaude Code SessionStart hook: not installed (`ddflow hooks install --claude` puts the brief in every session)\nClaude Code PreCompact hook: not installed (`ddflow hooks install --claude`)\nClaude Code PreToolUse hook: not installed (`ddflow hooks install --claude` refuses pkill, git stash, git push and force flags before they run)\nprompt capture hook: Claude Code: not installed\n",
   ""
  ],
  [

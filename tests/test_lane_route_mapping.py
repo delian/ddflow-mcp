@@ -1,7 +1,7 @@
 """fix-B7921b946e6: a lane hands the route's key and endpoint to the agent under the agent's OWN names.
 
 Before the fix a generic lane passed the key only under the ROUTE's variable name and the endpoint only
-through `[headless].base_url_flag`, so codex, gemini, copilot, qwen and claude could not authenticate
+through `[headless].base_url_flag`, so codex, copilot, qwen and claude could not authenticate
 on a ddflow route and the endpoint was dropped without a word. Now the descriptor says, as data, which
 variables the agent reads (`[headless].key_env`, `base_url_env`, `lane_env`) or which home-config
 settings carry them (`[mcp].config_route`, codex). The key travels by variable NAME only (read live at
@@ -50,12 +50,6 @@ sys.stdin.read()
 
 #: harness -> (the key variables it must get, the endpoint variable, fixed values, home config file)
 CASES = {
-    "gemini": (
-        ("GEMINI_API_KEY",),
-        "GOOGLE_GEMINI_BASE_URL",
-        {},
-        ("GEMINI_CLI_HOME", ".gemini/settings.json"),
-    ),
     "copilot": (
         ("COPILOT_PROVIDER_API_KEY",),
         "COPILOT_PROVIDER_BASE_URL",

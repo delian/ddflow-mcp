@@ -76,19 +76,19 @@ def test_every_shipped_injected_session_start_uses_a_delivering_emitter(repo):
 
 def test_an_inject_event_whose_handler_emits_stays_reported_delivering(repo):
     assert H.event_level(HR.get("claude"), "session_start") == H.NATIVE
-    assert H.event_level(HR.get("gemini"), "session_start") == H.NATIVE
+    assert H.event_level(HR.get("tabnine"), "session_start") == H.NATIVE
     # claude's PreToolUse dialect is one ddflow can deny in: a wired pre_tool there is a
     # native hook even without inject; gemini's emitter has no deny reply, so its wired
     # pre_tool fires but shows the model nothing.
     assert H.event_level(HR.get("claude"), "pre_tool") == H.NATIVE
-    assert H.event_level(HR.get("gemini"), "pre_tool") == H.WIRED
+    assert H.event_level(HR.get("tabnine"), "pre_tool") == H.WIRED
 
 
 def test_pre_tool_level_derives_from_the_deny_dialect(repo):
     # NATIVE only claims what the enforcement really does: the hookio deny reply exists for
     # the `plain` emitter dialect (DENY_EMITTERS); every other emitter's firing
     # records 'not enforceable' and reaches the model not at all, whatever block mode says.
-    gem = HR.get("gemini")
+    gem = HR.get("tabnine")
     claude_dialect = replace(gem, hooks=replace(gem.hooks, emitter="plain"))
     assert claude_dialect.hooks.emitter == "plain"
     assert "pre_tool" not in claude_dialect.hooks.inject
@@ -119,7 +119,7 @@ def test_pre_tool_level_derives_from_the_deny_dialect(repo):
         gem, id="no-such-harness", hooks=replace(gem.hooks, inject=("session_start", "prompt"))
     )
     assert H.event_level(orphan, "session_start") == H.NATIVE
-    assert H.event_level(HR.get("gemini"), "session_start") == H.NATIVE
+    assert H.event_level(HR.get("tabnine"), "session_start") == H.NATIVE
 
 
 def test_a_prompt_only_injecting_harness_gets_the_first_call_preamble(repo, monkeypatch):

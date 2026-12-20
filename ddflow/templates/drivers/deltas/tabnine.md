@@ -31,3 +31,7 @@ servers as well, declare them here too.
 
 **Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
 person's stop) run `ddflow stop`; the driver's section 4 says what it does.
+
+## Bespoke hook dialect
+
+Tabnine is the one agent left on the `gemini` hook style (`json_context` emitter, `BeforeAgent`/`BeforeTool` events, timeouts in milliseconds): the Gemini CLI it was forked from is retired (D-retire-gemini-cli), so this dialect has a single user and is a recorded parity gap. Its read tools (`read_file`, `read_many_files`, `search_file_content`, `list_directory`) are the Gemini CLI's names, declared from that fork lineage and not re-verified against Tabnine.

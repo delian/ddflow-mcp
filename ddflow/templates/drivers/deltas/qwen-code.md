@@ -7,7 +7,7 @@ Only the items below differ.
    handoff is the printed `ddflow next` and `ddflow cadence` — nothing persists, print
    both at the end of every turn. Within the request, keep going through claim, the
    gates and the merge; the request ends when the merge lands or an ask stops you.
-2. **Subagents.** As Gemini CLI — one claimed item each.
+2. **Subagents.** One claimed item each.
 3. **Asking the operator.** Ask and stop.
 4. **File references.** Plain repository-relative paths.
 5. **Where the rules live.** Qwen Code's default context file is **`QWEN.md`**, and it
@@ -18,8 +18,8 @@ Only the items below differ.
 
 ## MCP registration
 
-Written automatically into `.qwen/settings.json` (Qwen Code is a Gemini CLI fork, so the
-shape matches `.gemini/settings.json`):
+Written automatically into `.qwen/settings.json` (Qwen Code keeps the `mcpServers` settings shape of
+the retired Gemini CLI it was forked from):
 
 ```json
 { "mcpServers": { "ddflow": { "command": "uvx", "args": ["ddflow-mcp"] } } }
