@@ -69,3 +69,45 @@ def test_cursor_doctor_reports_a_dead_command_and_the_approval_step(repo):
     out = harness_view(repo, what="doctor", id="cursor")
     assert any("cannot be started" in f["what"] for f in out.data["findings"] if f["area"] == "mcp")
     assert "cursor" in out.data["mcp_approval_unverified"]
+
+
+def test_the_entry_adopt_writes_for_cursor_starts_and_lists_ddflow_brief(repo):
+    """The exact command, args and env `.cursor/mcp.json` gets are launched: initialize then
+    tools/list over stdio must name ddflow_brief, and doctor finds nothing wrong with the entry."""
+    import os
+    import subprocess
+
+    from conftest import run_cli
+
+    assert run_cli(repo, "adopt", "--agents", "cursor")[0] == 0
+    entry = json.loads((repo / ".cursor/mcp.json").read_text())["mcpServers"]["ddflow"]
+    out = harness_view(repo, what="doctor", id="cursor")
+    assert [f for f in out.data["findings"] if f["area"] == "mcp"] == []
+    env = {**os.environ, **entry.get("env", {})}
+    msgs = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": {"name": "Cursor", "version": "1.0.0"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+    ]
+    done = subprocess.run(
+        [entry["command"], *entry.get("args", [])],
+        input="".join(json.dumps(m) + "\n" for m in msgs),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        cwd=repo,
+        env=env,
+        check=False,
+    )
+    replies = [json.loads(x) for x in done.stdout.splitlines() if x.startswith("{")]
+    tools = next(r for r in replies if r.get("id") == 2)["result"]["tools"]
+    assert "ddflow_brief" in {t["name"] for t in tools}
