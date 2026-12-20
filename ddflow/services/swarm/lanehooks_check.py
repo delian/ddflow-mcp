@@ -445,16 +445,14 @@ def verdict(
 _DIR_OPTIONS = frozenset({"-C", "--chdir", "--repo"})
 
 
-def _moves_elsewhere(cmds: list[list[str]]) -> bool:
-    """Some command of the line moves the shell (cd, pushd), runs another command in a directory
-    (`env -C`, `--chdir`) or points roborev at another repository (`--repo`): which repository's
-    configuration applies is then not on the line."""
-    for words in cmds:
-        if words and words[0] in ("cd", "pushd"):
-            return True
-        if any(w.partition("=")[0] in _DIR_OPTIONS for w in words):
-            return True
-    return False
+def _moves_elsewhere(cmds: list[list[str]], routed: list[list[str]]) -> bool:
+    """Some command of the line moves the shell (cd, pushd, also behind `command`/`builtin`), or
+    a roborev command of it runs in another directory (`env -C`, `--chdir`) or names another
+    repository (`--repo`): which repository's configuration applies is then not on the line.
+    An option of an unrelated command (`git -C x status`, `echo -C`) does not count."""
+    if any((head := FB.command_head(words)) and head[0] in FB.MOVE_WORDS for words in cmds):
+        return True
+    return any(w.partition("=")[0] in _DIR_OPTIONS for words in routed for w in words)
 
 
 def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:
@@ -464,11 +462,12 @@ def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:
     `sh -c`, a subshell or a substitution) is judged on its own; a line whose working directory
     cannot be told fails closed. A line with no route flag is not judged."""
     cmds = FB.command_words(command)
-    routes = [RR.overrides(shlex.join(words)) for words in cmds]
-    routes = [(a, m) for runs, a, m in routes if runs and (a or m)]
-    if not routes:
+    found = [(words, RR.overrides(shlex.join(words))) for words in cmds]
+    routed = [(words, a, m) for words, (runs, a, m) in found if runs and (a or m)]
+    if not routed:
         return 0, ""
-    if _moves_elsewhere(cmds):  # which repository's configuration applies is not on the line
+    routes = [(a, m) for _words, a, m in routed]
+    if _moves_elsewhere(cmds, [words for words, _a, _m in routed]):  # which repository's configuration applies is not on the line
         return REFUSE, (
             "ddflow lane: refused before anything was sent: a roborev route flag on a line "
             "that changes directory or names --repo/--chdir, so the configuration that applies "

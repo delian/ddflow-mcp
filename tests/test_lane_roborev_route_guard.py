@@ -61,6 +61,8 @@ def test_an_unconfigured_route_is_refused_before_roborev_runs(
         "roborev review --repo ../other --agent kilo",
         "roborev review --repo=../other --model lanhost/vendor/Kimi-X",
         "pushd nested; roborev review --agent kilo",
+        "command cd nested && roborev review --agent kilo",
+        "builtin cd nested && roborev review --agent kilo",
         "env -C nested roborev review --agent kilo",
         "(cd nested && roborev review --agent kilo && echo ok)",
         "bash -c 'cd nested && roborev review --agent kilo'",
@@ -84,6 +86,8 @@ def test_a_route_flag_where_the_applying_config_is_unknown_is_refused(
         "roborev review --agent kilo --model lanhost/vendor/Kimi-X",
         "roborev review --agent=kilo",
         "roborev review --agent kilo; printf --report",
+        "echo -C && roborev review --agent kilo",
+        "git -C nested status --short && roborev review --agent kilo",
         "git log --agent x",
     ],
 )

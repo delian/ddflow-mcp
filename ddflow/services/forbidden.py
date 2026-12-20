@@ -299,6 +299,8 @@ def _commands(text: str) -> list[list[str]]:
 
 #: The public name of `_commands`, for a guard of another subject that judges a line's commands.
 command_words = _commands
+command_head = _head
+MOVE_WORDS = MOVES
 
 #: Bash long options that take their value as the next word (`bash --rcfile FILE -c 'x'`).
 _VALUED_LONG = frozenset({"--rcfile", "--init-file"})
