@@ -25,6 +25,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import sys
 from collections.abc import Callable, Collection, Mapping
 from pathlib import Path, PurePosixPath
@@ -32,6 +33,7 @@ from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.env import DEFAULT as ENV
+from ...adapters.git import GitError
 from ...config import Config
 from ...core import leasesnap as hooksnap
 from ...core.bookkeeping import SELF_MANAGED
@@ -41,6 +43,7 @@ from ...infra.log import EventLog
 from ...services import forbidden as FB
 from ...services import harnessreg
 from ...services import question_route as QR
+from ...services import roborev_routes as RR
 from ...services.leases.lifecycle import acquire_files
 from ...services.leases.model import LeaseError
 
@@ -438,6 +441,59 @@ def verdict(
     return 0, ""
 
 
+#: One plain roborev command: the roborev word (also by path), then arguments; no assignment (`PATH=`
+#: changes what runs), other command, wrapper, separator, substitution, redirect, variable, brace or glob.
+_PLAIN_ROBOREV = re.compile(
+    r"\s*"
+    r"(?:[\w./~-]*/)?roborev(?:\s[^;&|()`$\\<>{}*?\[~\n]*)?\s*"
+)
+#: The options that name another repository or directory, matched whole.
+_DIR_OPTIONS = frozenset({"--chdir", "--repo"})
+
+
+def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:
+    """(REFUSE, reason) for a `roborev ... --agent/--model` command whose route no roborev
+    configuration names: roborev would send the diff there, and the gate-record check only
+    refuses the record afterwards (Bd4973218d6). Only ONE plain roborev command is judged in
+    place: a line that runs anything else with it (a `cd`, a wrapper such as `env -C`, a
+    chain, `sh -c`, a substitution), or names `--repo`, gives no way to tell which repository's
+    configuration applies, so it fails closed instead of being parsed (every parse had another
+    spelling). A line with no roborev word is not judged; a plain roborev command naming no
+    route is allowed.
+
+    Ports and adapters (service layer, no new port): the configuration comes through
+    `roborev_routes` (its env/git/toml ports), the line through `forbidden.command_words`."""
+    words = FB.command_words(command)
+    found = [RR.overrides(shlex.join(w)) for w in words]
+    routes = [(a, m) for runs, a, m in found if runs and (a or m)]
+    # an allowlist, not a list of expansions to spot: any line with a roborev word is judged,
+    # and only one plain roborev command is judged in place (the rest is refused below)
+    if not any(runs for runs, _a, _m in found):
+        return 0, ""
+    plain = _PLAIN_ROBOREV.fullmatch(command) and len(words) == 1
+    if not plain or any(w.partition("=")[0] in _DIR_OPTIONS for w in words[0]):
+        return REFUSE, (
+            "ddflow lane: refused before anything was sent: a roborev line that "
+            "is not one plain roborev command (or that names --repo/--chdir), so the "
+            "configuration that applies cannot be told. Run `roborev review ...` alone, from "
+            "the lane worktree, in a call of its own."
+        )
+    if not routes:  # a plain roborev command naming no route: its own default agent
+        return 0, ""
+    agent, model = routes[0]
+    try:
+        why = RR.problem(cwd, agent, model, model_asked=bool(model))
+    except GitError:  # could not tell is never a pass: nothing is sent until it is known
+        why = "the repository holding the roborev configuration could not be found"
+    if why:
+        return REFUSE, (
+            f"ddflow lane: refused before anything was sent: {why}. Run `roborev review` "
+            "without --agent/--model, or review through `ddflow review <ID> --gate "
+            "standards`; a route is added by the person naming it in .roborev.toml."
+        )
+    return 0, ""
+
+
 def command_verdict(
     payload: Any, cfg: Config, cwd: Path, on_refusal: Callable[[Any], None] | None = None
 ) -> tuple[int, str]:
@@ -452,7 +508,7 @@ def command_verdict(
         return 0, ""
     refusal = FB.check(command, cfg, cwd=cwd)
     if refusal is None:
-        return 0, ""
+        return _route_verdict(command, cwd)
     if on_refusal is not None:
         try:  # the audit note is best effort: a refusal never becomes an allowed call
             on_refusal(refusal)

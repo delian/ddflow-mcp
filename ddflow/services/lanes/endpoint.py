@@ -186,6 +186,7 @@ def render(ep: Endpoint, harness: str) -> str | Result:
         window=ep.window,
         max_output=ep.max_output,
         settings=settings(lay),
+        only_key=lay.get("only_provider_key", ""),
     )
     json.loads(text)  # a template defect is an error here, not in the harness
     return text
