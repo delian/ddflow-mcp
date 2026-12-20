@@ -127,7 +127,7 @@ def test_a_dead_command_is_found_in_a_toml_config_too(repo):
 
 
 def test_an_entry_with_no_command_and_no_url_is_a_finding(repo):
-    for entry in ({}, {"command": ""}, {"command": 5}):
+    for entry in ({}, {"command": ""}, {"command": 5}, None):
         out = _doctor_entry(repo, entry)
         assert any("neither a command" in f["what"] for f in out), entry
 
@@ -142,3 +142,19 @@ def _doctor_entry(repo, entry):
     (repo / ".acmex.json").write_text(json.dumps({"mcpServers": {"ddflow": entry}}))
     out = harness_view(repo, what="doctor", id="acmex")
     return [f for f in out.data["findings"] if f["area"] == "mcp"]
+
+
+def test_a_cordis_row_with_a_dead_command_is_a_finding_a_live_one_is_not(repo):
+    from ddflow.services import mcpconfig as MC
+
+    rel = ".ddflow/harness/dsh.cordis.yml"
+    for cmd, bad in ((str(repo / "gone" / "python3"), True), (sys.executable, False)):
+        MC.register(
+            repo / rel,
+            MC.SHAPE_CORDIS_PATCH,
+            "ddflow",
+            {"command": cmd, "args": ["-m", "x"]},
+            rel=rel,
+        )
+        found = _mcp_findings(repo, "dsh")
+        assert any("cannot be started" in f["what"] for f in found) is bad

@@ -164,21 +164,28 @@ def mcp_registered(repo: Path, h: Any) -> bool | None:
     return "ddflow" in get_servers(data, h.mcp.shape)
 
 
+_MISSING: Any = object()
+
+
 def _ddflow_entry(repo: Path, h: Any) -> object:
-    """The stored ``ddflow`` server entry whatever the file's shape, or None when it is absent
-    or the file cannot be read (the unreadable case is reported elsewhere)."""
+    """The stored ``ddflow`` server entry whatever the file's shape, or ``_MISSING`` when it is
+    absent or the file cannot be read (reported elsewhere). A stored null IS an entry."""
     path = Path(repo) / h.mcp.path
     try:
         if h.mcp.shape == SHAPE_TOML:
             servers = tomllib.loads(path.read_text(encoding="utf-8")).get("mcp_servers", {})
-            return servers.get("ddflow") if isinstance(servers, dict) else None
+            return servers.get("ddflow", _MISSING) if isinstance(servers, dict) else _MISSING
         if h.mcp.shape == SHAPE_CORDIS_PATCH:
             rows = cordis_rows(path.read_text(encoding="utf-8"))
-            return None if rows is None else cordis_servers(rows).get("ddflow")
+            return _MISSING if rows is None else cordis_servers(rows).get("ddflow", _MISSING)
     except (OSError, ValueError):
-        return None
+        return _MISSING
     data = read_json(path)
-    return None if isinstance(data, Unreadable) else get_servers(data, h.mcp.shape).get("ddflow")
+    return (
+        _MISSING
+        if isinstance(data, Unreadable)
+        else get_servers(data, h.mcp.shape).get("ddflow", _MISSING)
+    )
 
 
 def mcp_launch_problem(repo: Path, h: Any) -> str:
@@ -189,7 +196,7 @@ def mcp_launch_problem(repo: Path, h: Any) -> str:
     if not h.mcp.path:
         return ""
     entry = _ddflow_entry(repo, h)
-    if entry is None:
+    if entry is _MISSING:
         return ""
     launch = _launch_of(entry)
     if launch is None:
