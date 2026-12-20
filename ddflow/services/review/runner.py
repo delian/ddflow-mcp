@@ -9,6 +9,7 @@ concurrency, ``_preflight``/``_absorb_chunk``, and the ``review``/``_settle``/
 from __future__ import annotations
 
 import dataclasses
+import os
 import sys
 import time
 from collections.abc import Callable
@@ -23,6 +24,7 @@ from ...core.redact import mask_secrets
 from .. import prompts as PR
 from ..redact_report import session_patterns
 from . import checklist as CK
+from . import login as LG
 from .engine import (
     DID_NOT_CONVERGE,
     TRUNCATED,
@@ -85,6 +87,10 @@ def _preflight(
         # An empty diff is the commonest way a review passes vacuously: the command ran,
         # the model replied "looks fine", and nothing was actually examined.
         res.status, res.reason = UNAVAILABLE, "the diff is empty — nothing was reviewed"
+        return res
+
+    if rev.login_probe and (why := LG.gap(rev, os.environ, repo)):
+        res.status, res.reason = UNAVAILABLE, why
         return res
 
     if rev.launch:

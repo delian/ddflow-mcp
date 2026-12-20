@@ -140,6 +140,11 @@ class Reviewer:
     extra_body: dict[str, Any] = field(default_factory=dict)
     #: Extra environment for a kind="command" reviewer (e.g. a per-reviewer API key).
     env: dict[str, str] = field(default_factory=dict)
+    #: A cheap command that exits 0 only where this reviewer's login is usable (a vendor CLI the
+    #: person signed in to keeps it in their own home, which a lane's private home lacks). A
+    #: failing probe makes the reviewer unavailable, with the reason, before anything is sent
+    #: and in a lane's gate preflight (Bca2a2be7be). "" (default): no probe; no login is read.
+    login_probe: str = ""
     #: Priority among the gate's reviewers: LOWER is served first -- the same convention
     #: as an item's task priority (default 100, and `DEFAULT_PRIORITY` there). The gate
     #: ranks its pool by cross-family tier FIRST and priority WITHIN it (`_order_cross_

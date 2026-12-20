@@ -42,6 +42,7 @@ from .gates.reviewers import (
     is_reviewer_gate,
     review_tier,
 )
+from .review import login as LG
 from .review.transport import served_models
 from .review_priority import parse_gate_order
 
@@ -234,6 +235,11 @@ def _reviewer_route(
         status, _, why = _program(rev.command.replace("{model}", rev.model), ctx)
         if status != OK:
             return route(status, why)
+        # a login the lane's home may lack: its own probe, run where the review will run
+        if why := LG.gap(
+            rev, ctx.env, ctx.cwd, runner=probes.runner, timeout_s=probes.run_timeout_s
+        ):
+            return route(UNAVAILABLE, why)
     elif rev.kind not in CLIENTS:
         return route(UNAVAILABLE, f"no reviewer client of kind {rev.kind!r} is registered")
     elif not str(rev.model).strip() or not str(rev.base_url).strip():
