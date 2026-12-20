@@ -171,13 +171,18 @@ def show(
     if it is None or it.removed:
         if it is not None:
             return O.failed(
-                "show", f"no such item {item!r} (it was removed from the queue)", id=item, item=None
+                "show",
+                f"no such item {item!r} (it was removed from the queue)",
+                id=item,
+                item=None,
+                absent=True,
             )
         return O.failed(
             "show",
             missing_item_hint(f"no such item or bug {item!r}", repo),
             id=item,
             item=None,
+            absent=True,
         )
 
     def diff():
@@ -257,11 +262,16 @@ def show_many(
     rows: list[dict] = []
     outcomes: dict[str, O.Outcome] = {}
     missing: list[str] = []
+    errors: list[str] = []
     for rid in dict.fromkeys(ids):
         out = show(repo, rid, agent=agent, history=history, _loaded=loaded)
         if out.exit != O.OK:
-            missing.append(rid)
-            rows.append({"id": rid, "found": False})
+            if out.data.get("absent"):
+                missing.append(rid)
+                rows.append({"id": rid, "found": False})
+            else:  # a record that exists but could not be read: its reason, never "unknown"
+                errors.append(rid)
+                rows.append({"id": rid, "found": False, "error": out.reason})
         elif compact:
             rows.append(_compact_row(rid, out))
         else:
@@ -273,7 +283,7 @@ def show_many(
     return O.ok(
         "show",
         id=",".join(ids),
-        item={"items": rows, "missing": missing, "count": len(rows)},
+        item={"items": rows, "missing": missing, "errors": errors, "count": len(rows)},
         _render={"outcomes": outcomes},
     )
 

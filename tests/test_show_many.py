@@ -66,3 +66,42 @@ def test_many_rows_keep_gates_and_text_costs_one_load(repo, monkeypatch):
     a = SimpleNamespace(id="T1", ids=["T2", "T3"], compact=False, history=False)
     assert CR.cmd_show(a, ctx) == 0
     assert len(calls) == 1, calls
+
+
+def test_a_record_that_cannot_be_read_is_an_error_not_unknown(repo, monkeypatch):
+    from ddflow.core import outcome as O
+
+    _queue(repo)
+    real = records.show
+
+    def flaky(repo_, rid, **k):
+        if rid == "BAD":
+            return O.failed("show", "rule 'BAD' could not be read: malformed", id=rid, item=None)
+        return real(repo_, rid, **k)
+
+    monkeypatch.setattr(records, "show", flaky)
+    body = records.show_many(repo, ["T1", "BAD", "NOPE"]).data["item"]
+    assert body["errors"] == ["BAD"] and body["missing"] == ["NOPE"]
+    assert "malformed" in body["items"][1]["error"]
+
+
+def test_mcp_show_takes_ids_and_compact(repo):
+    from helpers import tool_json
+
+    from ddflow.surfaces.mcp import Server
+
+    _queue(repo)
+    reply = Server(repo).handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "ddflow_show",
+                "arguments": {"id": "T1", "ids": ["T2", "NOPE"], "compact": True},
+            },
+        }
+    )
+    body = tool_json(reply["result"])
+    assert [r["id"] for r in body["items"]] == ["T1", "T2", "NOPE"]
+    assert body["missing"] == ["NOPE"] and body["items"][1]["needs"] == ["T1"]
