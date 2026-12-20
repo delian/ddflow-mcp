@@ -105,3 +105,22 @@ def test_mcp_show_takes_ids_and_compact(repo):
     body = tool_json(reply["result"])
     assert [r["id"] for r in body["items"]] == ["T1", "T2", "NOPE"]
     assert body["missing"] == ["NOPE"] and body["items"][1]["needs"] == ["T1"]
+
+
+def test_cli_renders_an_unreadable_record_as_such_and_exits_nonzero(repo, monkeypatch):
+    from types import SimpleNamespace
+
+    from ddflow.core import outcome as O
+    from ddflow.surfaces.commands import reporting as CR
+
+    _queue(repo)
+    real = records.show
+    monkeypatch.setattr(
+        records, "show",
+        lambda r, rid, **k: O.failed("show", "rule 'BAD' malformed", id=rid, item=None)
+        if rid == "BAD" else real(r, rid, **k),
+    )  # fmt: skip
+    ctx = SimpleNamespace(repo=repo, json=False, requested_agent="", cfg=None)
+    for compact in (True, False):
+        a = SimpleNamespace(id="T1", ids=["BAD"], compact=compact, history=False)
+        assert CR.cmd_show(a, ctx) != 0

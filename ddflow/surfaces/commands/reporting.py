@@ -301,6 +301,8 @@ def contest_block(it) -> str:
 
 
 def _compact_line(r: dict) -> str:
+    if r.get("error"):
+        return f"{r['id']} UNREADABLE: {' '.join(str(r['error']).split())[:160]}"
     if not r.get("found"):
         return f"{r['id']} UNKNOWN"
     needs = ",".join(r["needs"]) or "-"
@@ -328,8 +330,12 @@ def cmd_show(a, c: Ctx) -> int:
             if r["found"]:
                 _show(a, c, out=out.data["_render"]["outcomes"][r["id"]])
             else:
-                print(f"{r['id']} UNKNOWN: no such item or record")
-    return OK
+                print(
+                    _compact_line(r)
+                    if r.get("error")
+                    else f"{r['id']} UNKNOWN: no such item or record"
+                )
+    return FAIL if body.get("errors") else OK
 
 
 def cmd_bug_show(a, c: Ctx) -> int:
