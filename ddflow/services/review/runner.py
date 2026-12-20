@@ -16,6 +16,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
+from ...adapters import env as ENV
 from ...config import Config, ConfigConflict
 from ...core import blobref as B
 from ...core.digest import content_digest
@@ -23,6 +24,7 @@ from ...core.redact import mask_secrets
 from .. import prompts as PR
 from ..redact_report import session_patterns
 from . import checklist as CK
+from . import login as LG
 from .engine import (
     DID_NOT_CONVERGE,
     TRUNCATED,
@@ -85,6 +87,10 @@ def _preflight(
         # An empty diff is the commonest way a review passes vacuously: the command ran,
         # the model replied "looks fine", and nothing was actually examined.
         res.status, res.reason = UNAVAILABLE, "the diff is empty — nothing was reviewed"
+        return res
+
+    if rev.login_probe and (why := LG.gap(rev, ENV.DEFAULT.snapshot(), repo)):
+        res.status, res.reason = UNAVAILABLE, why
         return res
 
     if rev.launch:
