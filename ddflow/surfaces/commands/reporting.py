@@ -8,6 +8,8 @@ point is that the log is folded ONCE per command.
 
 from __future__ import annotations
 
+import argparse
+
 import sys
 import time
 
@@ -300,8 +302,36 @@ def contest_block(it) -> str:
     return "\n".join(lines)
 
 
+def _compact_line(r: dict) -> str:
+    if not r.get("found"):
+        return f"{r['id']} UNKNOWN"
+    needs = ",".join(r["needs"]) or "-"
+    return (
+        f"{r['id']} [{r['kind']}] {r['state']} phase={r['phase'] or '-'} needs={needs} "
+        f"holder={r['holder'] or '-'} step={r['step'] or '-'}"
+    )
+
+
 def cmd_show(a, c: Ctx) -> int:
-    return _show(a, c)
+    ids = list(getattr(a, "ids", None) or [])
+    if not ids and not getattr(a, "compact", False):
+        return _show(a, c)
+    out = A.show_many(
+        c.repo, [a.id, *ids], agent=c.requested_agent,
+        history=bool(getattr(a, "history", False)), compact=bool(getattr(a, "compact", False)),
+    )  # fmt: skip
+    body = out.data["item"]
+    if c.json:
+        emit_json(body)
+    elif getattr(a, "compact", False):
+        print("\n".join(_compact_line(r) for r in body["items"]))
+    else:
+        for r in body["items"]:
+            if r["found"]:
+                _show(argparse.Namespace(**{**vars(a), "id": r["id"], "ids": []}), c)
+            else:
+                print(f"{r['id']} UNKNOWN: no such item or record")
+    return OK
 
 
 def cmd_bug_show(a, c: Ctx) -> int:
