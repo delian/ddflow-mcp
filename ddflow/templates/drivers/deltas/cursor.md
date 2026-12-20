@@ -56,10 +56,12 @@ start, pre-tool, pre-compact, stop, session end). The writer is the shared flat-
 `ddflow harness doctor cursor` names any hook still missing.
 
 **As a ddflow lane:** not yet. The descriptor records the documented headless command (`agent -p --trust --approve-mcps --force --output-format stream-json`,
-`--workspace` for the worktree). The probe settled WHERE Cursor reads MCP: `HOME/.cursor/mcp.json`
-(`CURSOR_CONFIG_DIR` does not move it), so a lane's door is `<lane HOME>/.cursor/mcp.json`; writing it
-is `XA-lane-home-dir-door`, and a headless run also needs `CURSOR_API_KEY`. Until both land
-`ddflow lanes` refuses a cursor lane and names the gap.
+`--workspace` for the worktree). The probe showed WHERE `agent mcp list` reads MCP:
+`HOME/.cursor/mcp.json` (`CURSOR_CONFIG_DIR` does not move it), so the candidate lane door is
+`<lane HOME>/.cursor/mcp.json`. Whether a headless `agent -p` run also loads it is NOT verified: both
+probe runs stopped at the authentication check, and a run with no stored login needs `CURSOR_API_KEY`.
+Writing the door is `XA-lane-home-dir-door`; until it lands and an authenticated headless probe shows
+the server starting, `ddflow lanes` refuses a cursor lane and names the gap.
 
 **Stopping.** Before ending for any reason (tokens running out, compaction, end of turn, a
 person's stop) run `ddflow stop`; the driver's section 4 says what it does.

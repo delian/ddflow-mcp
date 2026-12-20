@@ -20,6 +20,7 @@ def test_the_delta_names_the_probed_lane_door_not_an_unknown_one():
     assert "the docs do not say where" not in text
     assert "HOME/.cursor/mcp.json" in text
     assert "XA-lane-home-dir-door" in text
+    assert "NOT verified" in text  # headless loading of that door is still unproven
     cursor = next(h for h in harnessreg.load() if h.id == "cursor")
     assert "HOME/.cursor/mcp.json" in cursor.mcp.note  # the fact the delta repeats
 
