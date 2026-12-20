@@ -21,4 +21,7 @@ def resources(repo: Path, *, agent: str = "") -> O.Outcome:
     repo = Path(repo)
     probe = _PROBE_FACTORY(repo, repo / ".ddflow" / "worktrees")
     r = probe.read()
+    if all(getattr(r, f) is None for f in R.FIELDS):
+        # nothing could be measured: "could not tell" is exit 2, never a quiet success
+        return O.nothing("resources", "no host figure could be read", text=R.line(r), **r.to_dict())
     return O.ok("resources", text=R.line(r), **r.to_dict())

@@ -27,8 +27,6 @@ except ImportError:  # pragma: no cover - exercised by test with the name unset
 
 #: cgroup v1 reports "no limit" near 2**63; a memory.max above this is not a real cap.
 _UNLIMITED_BYTES = 2**60
-#: Ancestor directories walked when looking for the tightest cgroup limit.
-_MAX_DEPTH = 16
 _CPU_MAX_FIELDS = 2  # cpu.max is "<quota|max> <period>"
 
 
@@ -81,9 +79,9 @@ class HostProbe:
         except OSError:
             pass
         parts = [p for p in rel.split("/") if p]
-        # the process's own level first, then up to _MAX_DEPTH levels in all, and ALWAYS the root
-        dirs = [self.cgroup.joinpath(*parts[:n]) for n in range(len(parts), 0, -1)]
-        return [*dirs[:_MAX_DEPTH], self.cgroup]
+        # the process's own level first, then EVERY ancestor up to the root (bounded by the
+        # kernel's own cgroup depth), so the tightest limit anywhere in the chain is seen
+        return [self.cgroup.joinpath(*parts[:n]) for n in range(len(parts), -1, -1)]
 
     def _cg_values(self, name: str) -> list[str]:
         out = []
@@ -192,7 +190,7 @@ class HostProbe:
                     continue
                 st = self.statvfs(str(path))
                 seen[dev] = role  # remembered only once the device was really measured
-            except OSError:
+            except (OSError, AttributeError):  # AttributeError: no os.statvfs (Windows)
                 continue
             used_blocks = st.f_blocks - st.f_bfree
             denom = used_blocks + st.f_bavail  # df's own definition of "use%"
@@ -207,7 +205,13 @@ class HostProbe:
     def _guard(self, out: _Fold, names: tuple[str, ...], fn: Callable[[], object]) -> object | None:
         try:
             return fn()
-        except (OSError, ValueError, ArithmeticError, Unavailable) as exc:  # failure = unknown
+        except (
+            OSError,
+            ValueError,
+            ArithmeticError,
+            AttributeError,
+            Unavailable,
+        ) as exc:  # unknown
             why = str(exc) if isinstance(exc, Unavailable) else f"{type(exc).__name__}: {exc}"
             for n in names:
                 out.reasons[n] = " ".join(why.split())[:160] or type(exc).__name__

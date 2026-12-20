@@ -279,3 +279,36 @@ def test_a_failed_first_measurement_does_not_hide_the_same_device(tmp_path):
     p = _probe(tmp_path, statvfs=flaky, devof=lambda path: 7)
     p.paths = {"repo": tmp_path, "worktree": tmp_path}
     assert set(p.read().filesystems) == {"worktree"}
+
+
+def test_a_deep_path_keeps_a_binding_intermediate_limit(tmp_path):
+    proc = _proc(tmp_path)
+    names = [f"d{i}" for i in range(30)]
+    (proc / "self" / "cgroup").write_text("0::/" + "/".join(names) + "\n")
+    cg = tmp_path / "cg"
+    cg.joinpath(*names).mkdir(parents=True)
+    mid = cg.joinpath(*names[:2])
+    (mid / "pids.max").write_text("2")
+    (mid / "pids.current").write_text("1")
+    r = HostProbe(
+        proc=proc, cgroup=cg, paths={}, loadavg=lambda: 1.0, ncpu=lambda: 4, platform="linux"
+    ).read()
+    assert r.pids_used_pct == 50.0
+
+
+def test_a_missing_statvfs_leaves_disk_unknown_without_raising(tmp_path):
+    def no_statvfs(path):
+        raise AttributeError("module 'os' has no attribute 'statvfs'")
+
+    r = _probe(tmp_path, statvfs=no_statvfs).read()
+    assert r.disk_used_pct is None and r.cpu_pct is not None
+
+
+def test_an_all_unknown_reading_exits_2_and_a_partial_one_exits_0(tmp_path, monkeypatch, capsys):
+    from ddflow.api.reporting import hostview as RR
+    from ddflow.surfaces.cli import main
+
+    monkeypatch.setattr(RR, "_PROBE_FACTORY", lambda repo, wt: FakeProbe())
+    assert main(["--repo", str(tmp_path), "resources", "--json"]) == 2
+    monkeypatch.setattr(RR, "_PROBE_FACTORY", lambda repo, wt: FakeProbe(Resources(cpu_pct=1.0)))
+    assert main(["--repo", str(tmp_path), "resources", "--json"]) == 0
