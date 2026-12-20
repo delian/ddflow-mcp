@@ -54,7 +54,8 @@ COMMANDS: tuple[Command, ...] = (
         params=(
             Param(
                 "since",
-                help="a duration back (90m, 24h) or a date or time; default [delta].coordinator_since",
+                help="duration back (90m, 24h), date or time",
+                cli_help="a duration back (90m, 24h) or a date or time; default [delta].coordinator_since",
                 default="",
             ),
             Param(
