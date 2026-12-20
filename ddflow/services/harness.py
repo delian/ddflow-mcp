@@ -22,11 +22,12 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from ..adapters import fs as _fs
 from ..infra.fsio import Unreadable, read_json
 from . import hookwriters as HW
 from .adopt import SHAPE_MCP_SERVERS, SHAPE_TOML, Refused, get_servers
 from .claudehooks import SettingsError, _read, _write
-from .mcpconfig import SHAPE_CORDIS_PATCH, cordis_rows, cordis_servers
+from .mcpconfig import SHAPE_CORDIS_PATCH, _launch_of, _serves, cordis_rows, cordis_servers
 
 #: Claude Code's COMMITTED project settings. Deliberately not `settings.local.json`:
 #: approval has to reach every clone and every worktree session, and an untracked local
@@ -161,6 +162,48 @@ def mcp_registered(repo: Path, h: Any) -> bool | None:
     if isinstance(data, Unreadable):
         return None
     return "ddflow" in get_servers(data, h.mcp.shape)
+
+
+_MISSING: Any = object()
+
+
+def _ddflow_entry(repo: Path, h: Any) -> object:
+    """The stored ``ddflow`` server entry whatever the file's shape, or ``_MISSING`` when it is
+    absent or the file cannot be read (reported elsewhere). A stored null IS an entry."""
+    path = Path(repo) / h.mcp.path
+    try:
+        if h.mcp.shape == SHAPE_TOML:
+            servers = tomllib.loads(path.read_text(encoding="utf-8")).get("mcp_servers", {})
+            return servers.get("ddflow", _MISSING) if isinstance(servers, dict) else _MISSING
+        if h.mcp.shape == SHAPE_CORDIS_PATCH:
+            rows = cordis_rows(path.read_text(encoding="utf-8"))
+            return _MISSING if rows is None else cordis_servers(rows).get("ddflow", _MISSING)
+    except (OSError, ValueError):
+        return _MISSING
+    data = read_json(path)
+    return (
+        _MISSING
+        if isinstance(data, Unreadable)
+        else get_servers(data, h.mcp.shape).get("ddflow", _MISSING)
+    )
+
+
+def mcp_launch_problem(repo: Path, h: Any) -> str:
+    """Why the registered ddflow server could not be STARTED, or "" when it can. A file that
+    names ddflow is not a server that runs: a command that resolves to nothing, or an entry with
+    none (and no remote address), makes the agent list no tools with no error anywhere
+    (B-cursor-mcp-tools-missing)."""
+    if not h.mcp.path:
+        return ""
+    entry = _ddflow_entry(repo, h)
+    if entry is _MISSING:
+        return ""
+    launch = _launch_of(entry)
+    if launch is None:
+        return "" if _serves(entry) else "the entry has neither a command to start nor a URL"
+    cmd = launch[0]
+    found = _fs.which(cmd) if "/" not in cmd else _fs.which(str(Path(repo) / cmd))
+    return "" if found else f"its command {cmd!r} does not resolve to an executable"
 
 
 def _step(step: str, status: str, detail: str) -> dict[str, str]:
