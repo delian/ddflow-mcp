@@ -445,26 +445,25 @@ def verdict(
 _DIR_OPTIONS = frozenset({"--chdir", "--repo"})
 
 
-_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=")
+_ASSIGNED = re.compile(r"(?:[A-Za-z_][A-Za-z0-9_]*(?:\[[0-9A-Za-z_]*\])?\+?=[^\s'\"`$\\;&|(){}<>]*\s+)*")
+_ROBOREV_WORD = re.compile(r"(?<![\w-])roborev(?=\s|$)")
 
 
-def _bare_assignment(word: str, raw: str) -> bool:
-    """``word`` (of a split line) is an assignment AS WRITTEN: its shape fits and the raw line has
-    it unquoted (`'X=y' cmd` runs a command named X=y; the split loses the quotes)."""
-    return bool(_ASSIGNMENT.match(word)) and bool(
-        re.search(r"(?:^|[\s;&|(])" + re.escape(word) + r"(?=\s|$)", raw)
-    )
-
-
-def _plainly_here(words: list[str], raw: str) -> bool:
-    """A roborev command that nothing runs it THROUGH: only `VAR=x` assignments stand before the
-    roborev word, so it runs where the shell stands (not under `env -C`, `sudo`, `nsenter`...,
-    whose own options may name another directory in spellings no list can complete)."""
-    for w in words:
-        if _bare_assignment(w, raw):
-            continue  # `X=a`, `X+=a`, `X[0]=a`: never the roborev word, even `X=/tmp/roborev`
-        return Path(w).name == "roborev"
-    return False
+def _plainly_here(raw: str) -> bool:
+    """Every `roborev` word of the RAW line stands where nothing runs it THROUGH another command
+    (`env -C dir`, `sudo`, `nsenter`..., a wrapper named `'X=y'`, whose own options and effects no
+    list can complete): only bare `VAR=x` words, written unquoted, come between the start of its
+    command and the word. Anything else, a quoted spelling too, is read as not here (fail
+    closed; the raw text is judged because a split loses the quoting)."""
+    found = list(_ROBOREV_WORD.finditer(raw))
+    if not found:
+        return False
+    for m in found:
+        piece = re.split(r"[;&|(\n{]", raw[: m.start()])[-1]
+        piece = re.sub(r"[\w./~-]*$", "", piece)  # the directory part of `/usr/bin/roborev`
+        if not _ASSIGNED.fullmatch(piece.lstrip()):
+            return False
+    return True
 
 
 def _moves_elsewhere(cmds: list[list[str]], routed: list[list[str]], raw: str) -> bool:
@@ -475,9 +474,8 @@ def _moves_elsewhere(cmds: list[list[str]], routed: list[list[str]], raw: str) -
     if any((head := FB.command_head(words)) and head[0] in FB.MOVE_WORDS for words in cmds):
         return True
     return any(
-        not _plainly_here(words, raw) or any(w.partition("=")[0] in _DIR_OPTIONS for w in words)
-        for words in routed
-    )
+        any(w.partition("=")[0] in _DIR_OPTIONS for w in words) for words in routed
+    ) or not _plainly_here(raw)
 
 
 def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:

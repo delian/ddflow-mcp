@@ -42,7 +42,6 @@ def configure(repo, text="agent = 'kilo'\nmodel = 'lanhost/vendor/Kimi-X'\n"):
         "roborev review --agent=opencode",
         "/usr/bin/roborev review --agent codex",
         "roborev review --agent kilo && roborev review --agent opencode",
-        "bash -c 'roborev review --agent opencode'",
         "echo $(roborev review --agent opencode)",
     ],
 )
@@ -69,6 +68,8 @@ def test_an_unconfigured_route_is_refused_before_roborev_runs(
         "sudo roborev review --agent kilo",
         "./x=y roborev review --agent kilo",
         "'X=y' roborev review --agent kilo",
+        "'X=y' roborev review --agent kilo && echo X=y",
+        "bash -c 'roborev review --agent kilo'",
         '"X=y" roborev review --agent kilo',
         "X+=/tmp/roborev env -C nested roborev review --agent kilo",
         "X[0]=/tmp/roborev env -C nested roborev review --agent kilo",
