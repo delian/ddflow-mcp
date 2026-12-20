@@ -28,7 +28,7 @@ from ..services import harnessfacts as HF
 from ..services import harnessreg as HR
 from ..services import permissions as PERM
 from ..services import planefacts as PF
-from ..services.harness import mcp_registered
+from ..services.harness import mcp_launch_problem, mcp_registered
 from ..services.harnessreg import Harness
 from ..services.hookio import Plan, emit, fieldmap, native_door
 from .harness_drv import harness_add, harness_lint, harness_probe, harness_test
@@ -269,6 +269,15 @@ def _findings(repo: Path, h: Harness) -> list[dict[str, str]]:
                 f"ddflow adopt --agents {h.id}",
             )
         )
+    elif why := mcp_launch_problem(repo, h):
+        out.append(
+            _finding(
+                h.id,
+                "mcp",
+                f"the ddflow server in {h.mcp.path} cannot be started: {why}",
+                f"ddflow adopt --agents {h.id}",
+            )
+        )
     for rel in h.commands.files if h.commands else {}:
         if not (Path(repo) / rel).is_file():
             out.append(
@@ -293,6 +302,16 @@ def _doctor_scope(repo: Path, which: str, cfg: Config) -> tuple[list[Harness], l
     return targets, notes + [n for n in stale if not which or n.startswith(f"{which}:")]
 
 
+def _approval_notes(checked: list[Harness]) -> tuple[dict[str, str], str]:
+    """Agents whose project-server approval ddflow cannot read: listed apart, never as a pass."""
+    found = {
+        h.id: h.mcp.approve_hint
+        for h in checked
+        if h.mcp.approve_hint and not h.mcp.approve_file and h.mcp.path
+    }
+    return found, "".join(f"\nMCP approval NOT VERIFIED for {k}: {v}" for k, v in found.items())
+
+
 def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
     """Drift for ``which``, or for every agent this project was adopted for.
 
@@ -308,10 +327,11 @@ def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
     checked = [t for t in targets if t.id not in off]
     found = [f for h in checked for f in _findings(repo, h)]
     unchecked = [h.id for h in checked if PERM.verify(repo, h).state == "unverified"]
+    approvals, approval_note = _approval_notes(checked)
     perm_note = (
         f"unattended permissions NOT VERIFIED for: {', '.join(unchecked)}" if unchecked else ""
     )
-    note_text = "".join(f"\nnote: {n}" for n in notes)
+    note_text = "".join(f"\nnote: {n}" for n in notes) + approval_note
     if not found:
         msg = f"{len(checked)} harness(es) checked: nothing is broken"
         msg += (f"; {perm_note}" if perm_note else "") + note_text
@@ -321,6 +341,7 @@ def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
             notes=notes,
             message=msg,
             permissions_unverified=unchecked,
+            mcp_approval_unverified=approvals,
         )
     lines = [
         f"{f['harness']}: {f['what']}" + (f"  -> {f['remedy']}" if f["remedy"] else "")
@@ -333,6 +354,7 @@ def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
             "notes": notes,
             "message": "\n".join([*lines, *([perm_note] if perm_note else [])]) + note_text,
             "permissions_unverified": unchecked,
+            "mcp_approval_unverified": approvals,
         },
         exit=O.FAIL,
         reason=f"{len(found)} finding(s)",

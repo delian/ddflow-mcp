@@ -16,8 +16,11 @@ Check it with `ddflow harness doctor cursor`.
 
 ## Approve the MCP server
 
-Open the folder in the Cursor IDE and enable the `ddflow` server if it asks. Pass when the
-agent can list `ddflow_brief`. The descriptor does not state this approval step: note what you saw.
+Cursor starts a project MCP server only once it is enabled, and that approval lives in the user
+home, so `ddflow harness doctor cursor` lists it as NOT VERIFIED (`approve_hint`), never as passed.
+In the IDE turn `ddflow` on under Settings > MCP; in the CLI run `agent mcp enable ddflow`. Doctor
+also fails when the command in `.cursor/mcp.json` does not resolve. Pass when the agent can list
+`ddflow_brief`; note what you saw.
 
 ## Prompt capture
 
