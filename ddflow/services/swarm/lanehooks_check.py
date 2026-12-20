@@ -462,7 +462,10 @@ def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:
     words = FB.command_words(command)
     found = [RR.overrides(shlex.join(w)) for w in words]
     routes = [(a, m) for runs, a, m in found if runs and (a or m)]
-    if not routes:
+    # a roborev command whose words are expanded by the shell (`$OPTS`, `$(..)`, backticks) may
+    # carry a route flag the split cannot see: it is judged as one that does
+    expanded = any(runs for runs, _a, _m in found) and ("$" in command or "`" in command)
+    if not routes and not expanded:
         return 0, ""
     plain = _PLAIN_ROBOREV.fullmatch(command) and len(words) == 1
     if not plain or any(w.partition("=")[0] in _DIR_OPTIONS for w in words[0]):
@@ -472,6 +475,8 @@ def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:
             "configuration that applies cannot be told. Run `roborev review ...` alone, from "
             "the lane worktree, in a call of its own."
         )
+    if not routes:  # expanded words only, and a plain line cannot hold them: refused above
+        return 0, ""
     agent, model = routes[0]
     try:
         why = RR.problem(cwd, agent, model, model_asked=bool(model))
