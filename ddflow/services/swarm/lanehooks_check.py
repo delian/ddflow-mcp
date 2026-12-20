@@ -450,9 +450,8 @@ def _plainly_here(words: list[str]) -> bool:
     roborev word, so it runs where the shell stands (not under `env -C`, `sudo`, `nsenter`...,
     whose own options may name another directory in spellings no list can complete)."""
     for w in words:
-        name, eq, _value = w.partition("=")
-        if eq and name.isidentifier():
-            continue  # an assignment first: `X=/tmp/roborev` is not the roborev word
+        if "=" in w:
+            continue  # an assignment (`X=a`, `X+=a`, `X[0]=a`): never the roborev word, even `X=/tmp/roborev`
         return Path(w).name == "roborev"
     return False
 
