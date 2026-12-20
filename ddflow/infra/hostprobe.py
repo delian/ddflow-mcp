@@ -80,13 +80,10 @@ class HostProbe:
                     rel = line[3:].strip()
         except OSError:
             pass
-        dirs: list[Path] = []
-        parts = [p for p in rel.split("/") if p][:_MAX_DEPTH]
-        while parts:
-            dirs.append(self.cgroup.joinpath(*parts))
-            parts.pop()
-        dirs.append(self.cgroup)
-        return dirs
+        parts = [p for p in rel.split("/") if p]
+        # the process's own level first, then at most _MAX_DEPTH ancestors, then the root
+        dirs = [self.cgroup.joinpath(*parts[:n]) for n in range(len(parts), -1, -1)]
+        return dirs[: _MAX_DEPTH + 1]
 
     def _cg_values(self, name: str) -> list[str]:
         out = []
@@ -144,14 +141,19 @@ class HostProbe:
     def _memory(self) -> float:
         avail_kib, total_kib = S.linux_meminfo_kib(self.proc / "meminfo")
         avail, total = avail_kib * 1024, total_kib * 1024
-        limit = None
-        for text in self._cg_values("memory.max"):
-            if text.isdigit() and int(text) < _UNLIMITED_BYTES:
-                limit = int(text) if limit is None else min(limit, int(text))
-        cur = self._cg_first("memory.current")
-        if limit is not None and cur is not None and cur.isdigit() and limit < total:
-            return _pct(max(limit - int(cur), 0), limit)
-        return _pct(avail, total)
+        # (available bytes, total bytes) of the host and of each limited cgroup level, each
+        # level's limit paired with ITS OWN usage; the tightest (least available) binds.
+        levels = [(avail, total)]
+        for d in self._cgroup_dirs():
+            try:
+                mx = (d / "memory.max").read_text(encoding="utf-8").strip()
+                cur = (d / "memory.current").read_text(encoding="utf-8").strip()
+            except OSError:
+                continue
+            if mx.isdigit() and cur.isdigit() and 0 < int(mx) < _UNLIMITED_BYTES:
+                levels.append((max(int(mx) - int(cur), 0), int(mx)))
+        free, whole = min(levels, key=lambda lv: (lv[0], lv[1]))
+        return _pct(free, whole)
 
     def _pids(self) -> float:
         for d in self._cgroup_dirs():
@@ -180,6 +182,8 @@ class HostProbe:
             try:
                 dev = self.devof(str(path))
                 if dev in seen:
+                    if seen[dev] in out:
+                        out[role] = dict(out[seen[dev]])  # same device: same measurement
                     continue
                 seen[dev] = role
                 st = self.statvfs(str(path))
@@ -220,6 +224,7 @@ class HostProbe:
         sample = src.sample()
         load, free = sample.get("load"), sample.get("memory_free_frac")
         if load is not None:
+            # the shared source's "load" is ALREADY per core (loadavg1 / cpu_count)
             out.vals["cpu_pct"] = round(load * 100.0, 2)
             n = (self.ncpu or S.cpu_count)()
             out.vals["cpu_cores"] = float(n) if n else None

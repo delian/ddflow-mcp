@@ -92,9 +92,10 @@ def test_memory_available_pct_from_meminfo(tmp_path):
 
 
 def test_cgroup_memory_max_clamps_the_host_figure(tmp_path):
-    # host 1000 kB total / 400 available; cgroup limit 500 bytes... in kB: 100 kB used of 500 kB
+    # host 900 of 1000 kB available; the cgroup holds 100 kB of its 500 kB limit: 80% free
     cg = {"memory.max": str(500 * 1024) + "\n", "memory.current": str(100 * 1024) + "\n"}
-    r = _probe(tmp_path, cgroup=cg).read()
+    meminfo = "MemTotal: 1000 kB\nMemAvailable: 900 kB\n"
+    r = _probe(tmp_path, cgroup=cg, proc=_proc(tmp_path, meminfo=meminfo)).read()
     assert r.mem_available_pct == 80.0
 
 
@@ -188,3 +189,46 @@ def test_without_the_resource_module_the_fd_figure_is_unknown(tmp_path, monkeypa
     r = _probe(tmp_path).read()
     assert r.fd_used_pct is None and "fd_used_pct" in r.reasons
     assert r.cpu_pct is not None
+
+
+def test_each_cgroup_level_pairs_its_limit_with_its_own_usage(tmp_path):
+    proc = _proc(tmp_path, meminfo="MemTotal: 100000 kB\nMemAvailable: 90000 kB\n")
+    (proc / "self" / "cgroup").write_text("0::/a/b\n")
+    cg = tmp_path / "cg"
+    (cg / "a" / "b").mkdir(parents=True)
+    mib = 1024 * 1024
+    (cg / "a" / "memory.max").write_text(str(8 * 1024 * mib))
+    (cg / "a" / "memory.current").write_text(str(7 * 1024 * mib))
+    (cg / "a" / "b" / "memory.max").write_text(str(1024 * mib))
+    (cg / "a" / "b" / "memory.current").write_text(str(100 * mib))
+    r = HostProbe(
+        proc=proc, cgroup=cg, paths={}, loadavg=lambda: 1.0, ncpu=lambda: 4, platform="linux"
+    ).read()
+    assert (
+        r.mem_available_pct is not None and 89.0 < r.mem_available_pct < 91.0
+    )  # 924/1024 MiB, not 0
+
+
+def test_a_deep_cgroup_path_keeps_its_own_innermost_levels(tmp_path):
+    proc = _proc(tmp_path)
+    names = [f"d{i}" for i in range(20)]
+    (proc / "self" / "cgroup").write_text("0::/" + "/".join(names) + "\n")
+    cg = tmp_path / "cg"
+    leaf = cg.joinpath(*names)
+    leaf.mkdir(parents=True)
+    (leaf / "cpu.max").write_text("200000 100000\n")
+    r = HostProbe(
+        proc=proc, cgroup=cg, paths={}, loadavg=lambda: 1.0, ncpu=lambda: 48, platform="linux"
+    ).read()
+    assert r.cpu_cores == 2.0
+
+
+def test_roles_on_one_device_share_the_measurement(tmp_path):
+    def fake_statvfs(path):
+        return os.statvfs_result((4096, 4096, 100, 40, 40, 1000, 900, 900, 0, 255))
+
+    p = _probe(tmp_path, statvfs=fake_statvfs, devof=lambda path: 7)
+    p.paths = {"repo": tmp_path, "worktree": tmp_path, "tmp": tmp_path}
+    fs = p.read().filesystems
+    assert set(fs) == {"repo", "worktree", "tmp"}
+    assert fs["tmp"]["disk_used_pct"] == fs["repo"]["disk_used_pct"] == 60.0
