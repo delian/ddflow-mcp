@@ -412,6 +412,15 @@ def _resume_refusals(
     return refs, t
 
 
+def _relook(repo: Path, lane: str, seen: REG.Entry) -> REG.Entry | None:
+    """The lane read again after a `live` refusal: the entry to judge afresh when its supervisor
+    has exited since the first look (never a refusal on a stale picture), else ``seen``."""
+    again = REG.read(repo, lane)
+    if again is None or REG.truth(again, CLOCK.wall()).live:
+        return seen
+    return again
+
+
 def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
     """``spawn resume <lane> [--task T]``: re-invoke an ended lane's agent session, same identity,
     worktree and lease, through the same supervisor; refused (nothing started) by the resume
@@ -425,12 +434,8 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
     ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
     refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
     if refs and refs[0].code == "live":
-        # The refusal rests on one look at a supervisor that may have exited since: read the
-        # lane again and judge that, never a stale picture (LN-resume-state-truth).
-        again = REG.read(repo, lane)
-        if again is None:
-            return O.failed("spawn.resume", f"no spawned lane {lane!r}")
-        if not REG.truth(again, CLOCK.wall()).live:
+        again = _relook(repo, lane, e)
+        if again is not None and again is not e:
             e = again
             ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
             refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
