@@ -142,6 +142,11 @@ def _planning_estimate_block(item, cfg) -> str:
     return f"Planning estimate {plan.lines} changed lines ({plan.size}, {plan.source}).\n\n"
 
 
+def _held_or_load(repo: Path, agent: str, held):
+    """The queue a caller already loaded (`show_many`), else one load."""
+    return held if held is not None else _load(repo, agent)
+
+
 def show(
     repo: Path, item: str, *, agent: str = "", history: bool = False, _loaded=None
 ) -> O.Outcome:
@@ -154,7 +159,7 @@ def show(
     against its own cwd.
     """
 
-    _log, cfg, st = _loaded if _loaded is not None else _load(repo, agent)
+    _log, cfg, st = _held_or_load(repo, agent, _loaded)
     defs = G.load_gates(repo, cfg)
     it = st.items.get(item)
     if it is None and item in st.bugs:

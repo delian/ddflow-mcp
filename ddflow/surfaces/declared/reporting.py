@@ -398,6 +398,7 @@ COMMANDS: tuple[Command, ...] = (
                 help="More ids: all are read from one load of the queue; an unknown id is reported, not fatal.",
                 positional=True,
                 nargs="*",
+                default=[],
                 metavar="ID",
                 cli_help="more ids, read from the same single load of the queue",
             ),
