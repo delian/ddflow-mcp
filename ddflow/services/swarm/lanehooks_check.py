@@ -441,39 +441,47 @@ def verdict(
     return 0, ""
 
 
-def _elsewhere(command: str) -> bool:
-    """The line moves the shell (cd, pushd) or points roborev at another repository (--repo)."""
-    try:
-        words = shlex.split(command)
-    except ValueError:
-        return True
-    return any(w in ("cd", "pushd") or w.partition("=")[0] == "--repo" for w in words)
+def _moves_elsewhere(cmds: list[list[str]]) -> bool:
+    """Some command of the line moves the shell (cd, pushd), runs another command in a directory
+    (`env -C`, `--chdir`) or points roborev at another repository (`--repo`): which repository's
+    configuration applies is then not on the line."""
+    for words in cmds:
+        if words and words[0] in ("cd", "pushd"):
+            return True
+        if any(w.startswith(("-C", "--chdir", "--repo")) for w in words):
+            return True
+    return False
 
 
 def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:
-    """(REFUSE, reason) for a `roborev ... --agent/--model` line whose route no roborev
-    configuration names: roborev would send the diff there, and the gate-record check only
-    refuses the record afterwards (Bd4973218d6). A line with no route flag is not judged."""
-    runs, agent, model = RR.overrides(command)
-    if not runs or not (agent or model):
+    """(REFUSE, reason) for a `roborev ... --agent/--model` command of the line whose route no
+    roborev configuration names: roborev would send the diff there, and the gate-record check
+    only refuses the record afterwards (Bd4973218d6). Each command of the line (also those in
+    `sh -c`, a subshell or a substitution) is judged on its own; a line whose working directory
+    cannot be told fails closed. A line with no route flag is not judged."""
+    cmds = FB.command_words(command)
+    routes = [RR.overrides(shlex.join(words)) for words in cmds]
+    routes = [(a, m) for runs, a, m in routes if runs and (a or m)]
+    if not routes:
         return 0, ""
-    if _elsewhere(command):  # which repository's configuration applies is not on the line
+    if _moves_elsewhere(cmds):  # which repository's configuration applies is not on the line
         return REFUSE, (
             "ddflow lane: refused before anything was sent: a roborev route flag on a line "
-            "that changes directory or names --repo, so the configuration that applies cannot "
-            "be told. Run it from the lane worktree, in a call of its own, without cd/--repo."
+            "that changes directory or names --repo/--chdir, so the configuration that applies "
+            "cannot be told. Run it from the lane worktree, in a call of its own."
         )
-    try:
-        why = RR.problem(cwd, agent, model, model_asked=bool(model))
-    except GitError:  # could not tell is never a pass: nothing is sent until the route is known
-        why = "the repository holding the roborev configuration could not be found"
-    if not why:
-        return 0, ""
-    return REFUSE, (
-        f"ddflow lane: refused before anything was sent: {why}. Run `roborev review` without "
-        "--agent/--model, or review through `ddflow review <ID> --gate standards`; a route is "
-        "added by the person naming it in .roborev.toml."
-    )
+    for agent, model in routes:
+        try:
+            why = RR.problem(cwd, agent, model, model_asked=bool(model))
+        except GitError:  # could not tell is never a pass: nothing is sent until it is known
+            why = "the repository holding the roborev configuration could not be found"
+        if why:
+            return REFUSE, (
+                f"ddflow lane: refused before anything was sent: {why}. Run `roborev review` "
+                "without --agent/--model, or review through `ddflow review <ID> --gate "
+                "standards`; a route is added by the person naming it in .roborev.toml."
+            )
+    return 0, ""
 
 
 def command_verdict(
