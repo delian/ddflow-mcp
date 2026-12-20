@@ -247,11 +247,13 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any) -> bool:
     return True
 
 
-def _follow_up(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) -> None:
-    """An ended lane is resumed for an ask answered while it ran that it never saw
-    (RA-answered-wake); else it is answered if it ended asking the absent user."""
-    if not ask_wake.after_end(repo, e):
-        _reoffer(repo, lane, e, data, events, cap)
+def _follow_up(repo: Path, lane: str, e: Any, data: Any, events: Any, cfg: Any) -> None:
+    """An ended lane is resumed when its own detached job ends (LN-headless-resume-on-job-end), or
+    for an ask answered while it ran that it never saw (RA-answered-wake); else it is answered if
+    it ended asking the absent user."""
+    if job_follow_up(repo, lane, e, cfg) or ask_wake.after_end(repo, e):
+        return
+    _reoffer(repo, lane, e, data, events, cfg.continuation.max_reoffers)
 
 
 def _start_watchdog(wd: WD.Watchdog, stop: Any, done: threading.Event, busy: Any = None) -> None:
@@ -418,8 +420,7 @@ def supervise(repo: Path, lane: str) -> int:
         or f"{(data or {}).get('class', status.state)}; {tee.dropped} event(s) not kept"
         + (f"; {left}" if left else ""),
     )  # fmt: skip
-    if not job_follow_up(repo, lane, e, cfg):
-        _follow_up(repo, lane, e, data, tee.seen, cfg.continuation.max_reoffers)
+    _follow_up(repo, lane, e, data, tee.seen, cfg)
     return O.OK
 
 
