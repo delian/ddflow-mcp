@@ -178,6 +178,20 @@ def _no_release_check_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DDFLOW_NO_UPDATE_CHECK", "1")
 
 
+#: What a lane exports to say whose home is the operator's and where the host state lives.
+LANE_HOME_VARS = ("DDFLOW_OPERATOR_HOME", "DDFLOW_HOST_STATE_HOME")
+
+
+@pytest.fixture(autouse=True)
+def _no_ambient_lane_homes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A lane exports these two (`approvals._harness_scan.operator_home`, `hoststate`): code that
+    reads them ahead of HOME then ignores the HOME a test sets, so tests of it failed only inside
+    a lane (B172dac87a0). A test of either variable sets it itself; `run_cli` subprocesses
+    inherit this."""
+    for var in LANE_HOME_VARS:
+        monkeypatch.delenv(var, raising=False)
+
+
 @pytest.fixture(autouse=True)
 def _no_ambient_harness_marker(monkeypatch: pytest.MonkeyPatch) -> None:
     """A harness's marker in the shell that runs the suite makes every call an agent's, so each
