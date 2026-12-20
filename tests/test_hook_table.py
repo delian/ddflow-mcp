@@ -279,7 +279,11 @@ def test_adopt_writes_the_same_prompt_hooks_as_hooks_install(repo: Path) -> None
         "hooks": {"UserPromptSubmit": files[CLAUDE]["hooks"]["UserPromptSubmit"]}
     }
     assert _read(repo, GEMINI) == {"hooks": {"BeforeAgent": files[GEMINI]["hooks"]["BeforeAgent"]}}
-    assert A._install_prompt_hooks(repo, ["codex"]) == []
+    # an agent with a hook WRITER but no table row gets its prompt hook too
+    # (B-cursor-adopt-skips-hooks): only the prompt event, nothing else ddflow can write
+    codex = A._install_prompt_hooks(repo, ["codex"])
+    assert len(codex) == 1 and "prompt" in codex[0]
+    assert A._install_prompt_hooks(repo, ["no-such-agent"]) == []
 
 
 def test_adopt_reports_an_unparseable_settings_file_and_goes_on(repo: Path) -> None:
