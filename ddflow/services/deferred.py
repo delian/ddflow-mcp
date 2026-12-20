@@ -92,17 +92,24 @@ def due(
     max_wait_s: float,
     idle: bool,
     last_unavailable: float = 0.0,
+    last_end: float = 0.0,
+    backoff_s: float = 0.0,
 ) -> tuple[bool, str]:
     """``(due, why)``: a run is due when something awaits one and the knob is on, and either the
     suite slot is idle and ``interval_s`` has passed since the last run, or the oldest request has
     waited ``max_wait_s`` (a busy slot does not hold that one back). A run that came back
-    unavailable is not retried before a quarter of the interval, the max wait included."""
+    unavailable, or that ended without settling every merge (``last_end``: failed or undecided), is
+    not rerun before ``backoff_s`` (0: a quarter of the interval) has passed since it ended, the
+    max wait included: an overdue request must not start the next suite back to back."""
     if not requests:
         return False, "no merge awaits a full run"
     if interval_s <= 0:
         return False, "[ci].full_suite_interval_s = 0: the deferred run is off"
-    if last_unavailable and now - last_unavailable < interval_s * RETRY_SHARE:
+    backoff = backoff_s if backoff_s > 0 else interval_s * RETRY_SHARE
+    if last_unavailable and now - last_unavailable < backoff:
         return False, "the last run was unavailable; retrying after a quarter of the interval"
+    if last_end and 0 <= now - last_end < backoff:
+        return False, f"the last run ended {int(now - last_end)} s ago without settling every merge"
     oldest = min(r.at for r in requests)
     if max_wait_s > 0 and now - oldest >= max_wait_s:
         return True, f"the oldest request has waited {int(now - oldest)} s (max {int(max_wait_s)})"
@@ -359,6 +366,13 @@ class Store:
 
     def last_unavailable(self) -> float:
         return float(self._peek().get("last_unavailable", 0.0) or 0.0)
+
+    def last_end(self) -> float:
+        return float(self._peek().get("last_end", 0.0) or 0.0)
+
+    def note_end(self, at: float) -> None:
+        """A run that did not settle every merge ended at ``at``: the backoff counts from here."""
+        self._change(lambda data: {**data, "last_end": at})
 
     def note_start(self, at: float) -> None:
         self._change(lambda data: {**data, "last_start": at})

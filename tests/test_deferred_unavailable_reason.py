@@ -66,7 +66,7 @@ def test_an_overdue_request_is_retried_once_the_backoff_ends(repo, monkeypatch):
     _suite_repo(repo)
     cfg = NS(
         ci=NS(
-            full_suite_interval_s=400, full_suite_max_wait_s=50, timeout_s=3600,
+            full_suite_interval_s=400, full_suite_max_wait_s=50, full_suite_backoff_s=0, timeout_s=3600,
             suite_queue_grace_s=30,
         )
     )  # fmt: skip
@@ -86,7 +86,7 @@ def test_an_overdue_request_is_retried_once_the_backoff_ends(repo, monkeypatch):
 
 def test_nothing_overdue_nothing_started(repo):
     _suite_repo(repo)
-    cfg = NS(ci=NS(full_suite_interval_s=400, full_suite_max_wait_s=50))
+    cfg = NS(ci=NS(full_suite_interval_s=400, full_suite_max_wait_s=50, full_suite_backoff_s=0))
     DR.store_for(repo).add(D.Request("T1", "a" * 40, 1000.0))
     assert DR.retry_overdue(repo, cfg, now=1010.0, spawn=lambda *a: 1 / 0) == ""
 
