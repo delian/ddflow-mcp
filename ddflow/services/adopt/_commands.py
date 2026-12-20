@@ -21,14 +21,16 @@ from ._upsert import local_edits_path
 
 
 def _install_prompt_hooks(repo: Path, agents: list[str]) -> list[str]:
-    """The prompt-capture hook for each adopted agent that has one (the claudehooks table: Claude Code, Gemini CLI; every other agent a hook writer covers).
+    """The prompt-capture hook for each adopted agent that has one: the claudehooks table rows
+    (Claude Code, Gemini CLI), then every other agent a hook writer covers.
 
     A settings file ddflow cannot parse is reported, not overwritten, and never fails the
     adoption.
     """
     # Deferred: claudehooks imports enforce, which the engine must not load.
-    from .. import claudehooks as CH
     from .. import hookwriters as HW
+
+    CH = HW.CH  # the one deferred import: hookwriters loads claudehooks
 
     out: list[str] = []
     for h in CH.HOOKS:
