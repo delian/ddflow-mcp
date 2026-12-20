@@ -156,6 +156,8 @@ class HostProbe:
         return _pct(free, whole)
 
     def _pids(self) -> float:
+        """The tightest level binds: the highest used share over every limited cgroup."""
+        worst: float | None = None
         for d in self._cgroup_dirs():
             try:
                 mx = (d / "pids.max").read_text(encoding="utf-8").strip()
@@ -163,8 +165,11 @@ class HostProbe:
             except OSError:
                 continue
             if mx.isdigit() and cur.isdigit() and int(mx) > 0:
-                return _pct(int(cur), int(mx))
-        raise Unavailable("no pids limit")
+                share = _pct(int(cur), int(mx))
+                worst = share if worst is None else max(worst, share)
+        if worst is None:
+            raise Unavailable("no pids limit")
+        return worst
 
     def _fds(self) -> float:
         if resource is None and self.nofile is None:

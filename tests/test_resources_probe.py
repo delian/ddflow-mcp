@@ -250,3 +250,18 @@ def test_a_deep_cgroup_path_still_sees_the_root_limit(tmp_path):
     ).read()
     assert r.cpu_cores == 2.0
     assert r.mem_available_pct == 90.0
+
+
+def test_pids_headroom_reports_the_tightest_ancestor(tmp_path):
+    proc = _proc(tmp_path)
+    (proc / "self" / "cgroup").write_text("0::/a\n")
+    cg = tmp_path / "cg"
+    (cg / "a").mkdir(parents=True)
+    (cg / "a" / "pids.max").write_text("1000")
+    (cg / "a" / "pids.current").write_text("10")
+    (cg / "pids.max").write_text("20")
+    (cg / "pids.current").write_text("19")
+    r = HostProbe(
+        proc=proc, cgroup=cg, paths={}, loadavg=lambda: 1.0, ncpu=lambda: 4, platform="linux"
+    ).read()
+    assert r.pids_used_pct == 95.0
