@@ -18,11 +18,11 @@ B-uni-dead-code removed them; the onboard prompt describes both steps for the op
 
 from __future__ import annotations
 
-import shutil
 import tomllib
 from pathlib import Path
 from typing import Any
 
+from ..adapters import fs as _fs
 from ..infra.fsio import Unreadable, read_json
 from . import hookwriters as HW
 from .adopt import SHAPE_MCP_SERVERS, SHAPE_TOML, Refused, get_servers
@@ -179,7 +179,7 @@ def mcp_launch_problem(repo: Path, h: Any) -> str:
         return ""
     cmd = launch[0]
     base = Path(repo)
-    found = shutil.which(cmd) if "/" not in cmd else shutil.which(str(base / cmd))
+    found = _fs.which(cmd) if "/" not in cmd else _fs.which(str(base / cmd))
     return "" if found else f"its command {cmd!r} does not resolve to an executable"
 
 
