@@ -105,4 +105,5 @@ def test_the_guard_tier_holds_every_declared_guard_for_every_selected_ci():
     from ddflow.services.ci import guards as GD
 
     got = {g.path for g in GD.tier(Config(), ROOT).guards}
-    assert set(GUARDS) <= got
+    # a tree guard runs in its own stage, so it is held outside the tier (B-guard-tier-budget-1331)
+    assert set(GUARDS) - set(tree_guards.files(Config(), ROOT)) <= got

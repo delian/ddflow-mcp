@@ -17,6 +17,7 @@ import pytest
 from ddflow.config import Config
 from ddflow.services import ci_scope as CS
 from ddflow.services.ci import guards as GD
+from ddflow.services.ci import tree_guards as TG
 from ddflow.services.testselect import Selection
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -132,6 +133,17 @@ def test_declared_guards_using_the_whole_budget_leave_one_message_not_one_per_ca
     assert [p for p, _ in got.left_out] == ["(automatic joiners)"]
 
 
+def test_a_declared_guard_that_is_a_tree_guard_is_not_charged_to_the_tier_budget(tmp_path):
+    """A tree guard runs in its own stage, held to no budget (ci_scope runs it once); declaring it
+    ALWAYS too still charged its cost to the tier budget (B-guard-tier-budget-1331)."""
+    both = _write(tmp_path, "tests/test_both.py", "ALWAYS = True\ndef test_a():\n    pass\n")
+    plain = _write(tmp_path, "tests/test_plain.py", "ALWAYS = True\ndef test_a():\n    pass\n")
+    _times(tmp_path, {both: 500.0, plain: 5.0})
+    got = GD.tier(_cfg(guard_budget_s=100), tmp_path, tree_files=[both])
+    assert [g.path for g in got.guards] == [plain] and got.serial_s == 5.0
+    assert got.left_out == [] and both not in got.unmeasured
+
+
 def test_the_cost_is_the_median_of_the_recorded_runs_one_spike_does_not_inflate_it(tmp_path):
     reader = _reader(tmp_path, "test_reader")
     store = tmp_path / ".ddflow" / "local" / "durations.json"
@@ -194,7 +206,7 @@ def test_a_new_guard_module_is_selected_for_a_change_to_an_unrelated_file(tmp_pa
 
 def test_the_repository_tier_has_every_declared_guard_and_reports_its_cost():
     got = GD.tier(Config(), ROOT, repo=ROOT)
-    declared = set(CS.always_tests(Config(), ROOT))
+    declared = set(CS.always_tests(Config(), ROOT)) - set(TG.files(Config(), ROOT))
     assert declared - {p for p, _ in got.left_out} <= {g.path for g in got.guards}
     assert all(g.path.startswith("tests/") for g in got.guards)
 
@@ -211,16 +223,30 @@ def _durations_home() -> Path:
     return home if (home / ".ddflow" / "local" / "durations.json").is_file() else ROOT
 
 
+def test_the_over_budget_failure_text_is_the_same_whatever_the_run_measured(tmp_path):
+    """The baseline comparator keys a failure by its text: a message carrying this run's seconds
+    made main's old red read as a new offender on every run (B-guard-tier-budget-1331)."""
+    a, b = [_write(tmp_path, f"tests/test_{n}.py", "ALWAYS = True\n") for n in "ab"]
+    texts = set()
+    for sa, sb in ((700.0, 600.0), (710.5, 590.25)):
+        _times(tmp_path, {a: sa, b: sb})
+        got = GD.tier(_cfg(guard_budget_s=1000), tmp_path)
+        texts.add(GD.over_budget_message(got))
+    assert len(texts) == 1, texts
+    assert a in texts.copy().pop() and "[ci].guard_budget_s = 1000" in texts.copy().pop()
+
+
 def test_the_declared_tier_is_under_its_budget_or_names_what_to_move():
     """Fails when the DECLARED tier outgrows `[ci].guard_budget_s` on this machine's measured
     durations, and names the modules to move to the slow tier. Skipped where nothing was measured
     (a fresh clone has no durations store): a missing time is not a pass."""
     got = GD.tier(Config(), ROOT, repo=_durations_home())
-    declared = set(CS.always_tests(Config(), ROOT))
+    declared = set(CS.always_tests(Config(), ROOT)) - set(TG.files(Config(), ROOT))
     spent = sum(g.seconds or 0.0 for g in got.guards if g.path in declared)
     if not got.measured:
         pytest.skip("no durations measured in this checkout (.ddflow/local/durations.json)")
-    assert spent <= got.budget_s, GD.move_advice(got)
+    if spent > got.budget_s:
+        pytest.fail(GD.over_budget_message(got), pytrace=False)
     # a declared guard no run timed yet is named, never counted as free
     assert set(got.unmeasured) <= declared
 
