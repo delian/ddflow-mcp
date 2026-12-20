@@ -445,17 +445,28 @@ def verdict(
 _DIR_OPTIONS = frozenset({"--chdir", "--repo"})
 
 
+def _plainly_here(words: list[str]) -> bool:
+    """A roborev command that nothing runs it THROUGH: only `VAR=x` assignments stand before the
+    roborev word, so it runs where the shell stands (not under `env -C`, `sudo`, `nsenter`...,
+    whose own options may name another directory in spellings no list can complete)."""
+    for w in words:
+        if Path(w).name == "roborev":
+            return True
+        if not (w.partition("=")[1] and w.partition("=")[0].isidentifier()):
+            return False
+    return False
+
+
 def _moves_elsewhere(cmds: list[list[str]], routed: list[list[str]]) -> bool:
     """Some command of the line moves the shell (cd, pushd, also behind `command`/`builtin`), or
-    a roborev command of it runs in another directory (`env -C`, `--chdir`) or names another
-    repository (`--repo`): which repository's configuration applies is then not on the line.
+    a roborev command of it runs through another command or names another repository
+    (`--repo`, `--chdir`): which repository's configuration applies is then not on the line.
     An option of an unrelated command (`git -C x status`, `echo -C`) does not count."""
     if any((head := FB.command_head(words)) and head[0] in FB.MOVE_WORDS for words in cmds):
         return True
     return any(
-        w.partition("=")[0] in _DIR_OPTIONS or w.startswith("-C")  # `env -Cdir` too
+        not _plainly_here(words) or any(w.partition("=")[0] in _DIR_OPTIONS for w in words)
         for words in routed
-        for w in words
     )
 
 
