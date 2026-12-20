@@ -83,6 +83,12 @@ class BugPlan:
 # --- when ---------------------------------------------------------------------------------
 
 
+def backoff_of(interval_s: float, backoff_s: float = 0.0) -> float:
+    """The wait after a run that settled nothing: ``backoff_s`` when set, else a quarter of the
+    interval. One answer for ``due`` and the retry guard."""
+    return backoff_s if backoff_s > 0 else interval_s * RETRY_SHARE
+
+
 def due(
     *,
     now: float,
@@ -105,9 +111,10 @@ def due(
         return False, "no merge awaits a full run"
     if interval_s <= 0:
         return False, "[ci].full_suite_interval_s = 0: the deferred run is off"
-    backoff = backoff_s if backoff_s > 0 else interval_s * RETRY_SHARE
+    backoff = backoff_of(interval_s, backoff_s)
+    share = "a quarter of the interval" if backoff_s <= 0 else f"the configured {int(backoff_s)} s"
     if last_unavailable and now - last_unavailable < backoff:
-        return False, "the last run was unavailable; retrying after a quarter of the interval"
+        return False, f"the last run was unavailable; retrying after {share}"
     if last_end and 0 <= now - last_end < backoff:
         return False, f"the last run ended {int(now - last_end)} s ago without settling every merge"
     oldest = min(r.at for r in requests)

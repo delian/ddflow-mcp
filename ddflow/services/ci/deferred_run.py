@@ -356,7 +356,9 @@ def retry_overdue(
         return ""
     claim = read_claim(Path(repo) / ".ddflow" / "local" / RUN_MARKER) or {}
     at = claim.get("at")
-    if isinstance(at, int | float) and 0 <= now - at < interval * D.RETRY_SHARE:
+    if isinstance(at, int | float) and 0 <= now - at < D.backoff_of(
+        interval, cfg.ci.full_suite_backoff_s
+    ):
         return ""  # the last start is inside the backoff: it ended (or is running) there
     return start_if_due(repo, cfg, now=now, idle=suite_idle(cfg), spawn=spawn)
 
