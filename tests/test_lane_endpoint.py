@@ -255,7 +255,7 @@ def test_a_rows_settings_are_rendered_and_a_row_without_them_adds_nothing(tmp_pa
     ep = E.resolve(_verified(tmp_path), "lan-vllm")
     real = E.layout("kilo")
     assert json.loads(E.render(ep, "kilo"))["share"] == real["settings"]["share"]
-    bare = {k: v for k, v in real.items() if k != "settings"}
+    bare = {k: v for k, v in real.items() if k not in ("settings", "only_provider_key")}
     monkeypatch.setattr(E, "layout", lambda h: bare)
     assert set(json.loads(E.render(ep, "kilo"))) == {"$schema", "provider", "model"}
     more = {**bare, "settings": {"share": "manual", "snapshot": False}}
@@ -269,3 +269,20 @@ def test_settings_may_not_replace_what_the_block_writes_itself(bad):
     assert E._settings_problems("h", {"settings": bad})
     assert E._settings_problems("h", {"settings": {"share": "disabled"}}) == []
     assert E._settings_problems("h", {}) == []
+
+
+@pytest.mark.parametrize("harness", ["kilo", "opencode"])
+def test_a_lane_config_enables_only_its_own_provider(tmp_path, harness):
+    """Bd4973218d6: opencode lists its hosted `opencode` provider (kilo its gateway) in a lane
+    with no key; the lane's private config must name its own provider as the only one."""
+    ep = E.resolve(_verified(tmp_path), "lan-vllm")
+    doc = json.loads(E.render(ep, harness))
+    assert doc["enabled_providers"] == [ep.provider]
+    assert list(doc["provider"]) == [ep.provider]
+
+
+def test_a_row_without_the_only_provider_key_adds_none(tmp_path, monkeypatch):
+    ep = E.resolve(_verified(tmp_path), "lan-vllm")
+    bare = {k: v for k, v in E.layout("kilo").items() if k != "only_provider_key"}
+    monkeypatch.setattr(E, "layout", lambda h: bare)
+    assert "enabled_providers" not in json.loads(E.render(ep, "kilo"))
