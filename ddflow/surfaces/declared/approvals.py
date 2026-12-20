@@ -288,6 +288,21 @@ COMMANDS: tuple[Command, ...] = (
         ),
     ),
     Command(
+        path=("approvals", "settle"),
+        summary="after the person answered: attest each answered request, record the answer as their prompt, print one message per waiting agent",
+        tool="",
+        reason="CLI-only with the rest of `approvals`: a control agent's step after the question tool",
+        params=(
+            Param(
+                "ids",
+                positional=True,
+                nargs="*",
+                metavar="ID",
+                cli_help="request id(s) to settle (default: every pending request); a request counts only when a person answered it",
+            ),
+        ),
+    ),
+    Command(
         path=("approvals", "approve"),
         summary="a PERSON approves one request or every pending one, once (refused under an agent identity)",
         tool="",
