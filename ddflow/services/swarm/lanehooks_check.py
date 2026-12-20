@@ -32,6 +32,7 @@ from typing import Any
 
 from ...adapters.clock import DEFAULT as CLOCK
 from ...adapters.env import DEFAULT as ENV
+from ...adapters.git import GitError
 from ...config import Config
 from ...core import leasesnap as hooksnap
 from ...core.bookkeeping import SELF_MANAGED
@@ -41,6 +42,7 @@ from ...infra.log import EventLog
 from ...services import forbidden as FB
 from ...services import harnessreg
 from ...services import question_route as QR
+from ...services import roborev_routes as RR
 from ...services.leases.lifecycle import acquire_files
 from ...services.leases.model import LeaseError
 
@@ -438,6 +440,26 @@ def verdict(
     return 0, ""
 
 
+def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:
+    """(REFUSE, reason) for a `roborev ... --agent/--model` line whose route no roborev
+    configuration names: roborev would send the diff there, and the gate-record check only
+    refuses the record afterwards (Bd4973218d6). A line with no route flag is not judged."""
+    runs, agent, model = RR.overrides(command)
+    if not runs or not (agent or model):
+        return 0, ""
+    try:
+        why = RR.problem(cwd, agent, model, model_asked=bool(model))
+    except GitError:  # could not tell is never a pass: nothing is sent until the route is known
+        why = "the repository holding the roborev configuration could not be found"
+    if not why:
+        return 0, ""
+    return REFUSE, (
+        f"ddflow lane: refused before anything was sent: {why}. Run `roborev review` without "
+        "--agent/--model, or review through `ddflow review <ID> --gate standards`; a route is "
+        "added by the person naming it in .roborev.toml."
+    )
+
+
 def command_verdict(
     payload: Any, cfg: Config, cwd: Path, on_refusal: Callable[[Any], None] | None = None
 ) -> tuple[int, str]:
@@ -452,7 +474,7 @@ def command_verdict(
         return 0, ""
     refusal = FB.check(command, cfg, cwd=cwd)
     if refusal is None:
-        return 0, ""
+        return _route_verdict(command, cwd)
     if on_refusal is not None:
         try:  # the audit note is best effort: a refusal never becomes an allowed call
             on_refusal(refusal)

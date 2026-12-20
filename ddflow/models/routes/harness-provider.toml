@@ -12,6 +12,8 @@ opencode-repo = { path = "https://github.com/anomalyco/opencode", note = "named 
 # top-level keys every lane's private config gets. share: the operator's standing rule (2026-09-29),
 # a lane's HOME is private so the person's own setting is not read there
 settings = { share = "disabled" }
+# the config key that limits the lane to its own provider: without it opencode lists its hosted `opencode` provider and kilo its gateway, so a lane could pick a route nobody configured (Bd4973218d6; probed on a scratch HOME, `models` listing 10/421 hosted entries without it, none with)
+only_provider_key = "enabled_providers"
 dir = ".config/kilo"
 file = "kilo.json"
 schema = "https://app.kilo.ai/config.json"
@@ -24,6 +26,8 @@ tool_calls_reliable = { v = false, s = "unverified", src = "kilo-cli-7-8-18", d 
 # top-level keys every lane's private config gets. share: the operator's standing rule (2026-09-29),
 # a lane's HOME is private so the person's own setting is not read there
 settings = { share = "disabled" }
+# the config key that limits the lane to its own provider: without it opencode lists its hosted `opencode` provider and kilo its gateway, so a lane could pick a route nobody configured (Bd4973218d6; probed on a scratch HOME, `models` listing 10/421 hosted entries without it, none with)
+only_provider_key = "enabled_providers"
 dir = ".config/opencode"
 file = "opencode.json"
 schema = "https://opencode.ai/config.json"
