@@ -632,3 +632,32 @@ def test_an_unavailable_suite_exits_two_and_a_passing_one_zero(repo):
     D.Store(repo / ".ddflow" / "local" / "deferred.json").add(D.Request("T2", sha, 2.0))
     out = cirun.deferred(repo, run=True)
     assert out.data["state"] == "unavailable" and out.exit == 2
+
+
+# --- GM-deferred-overdue-reruns: an overdue request must not rerun the suite back to back -----
+
+
+def test_an_overdue_request_waits_a_quarter_interval_after_an_undecided_run_ended():
+    kw = {"requests": _reqs("a"), "interval_s": 14_400, "max_wait_s": 86_400, "idle": True}
+    # overdue, the last run started 2 h ago but ended 100 s ago, and decided nothing
+    got, why = D.due(now=100_000, last_start=92_800, last_end=99_900, **kw)
+    assert got is False and "ended" in why
+    assert D.due(now=99_900 + 3_700, last_start=92_800, last_end=99_900, **kw)[0]
+
+
+def test_the_backoff_after_a_run_is_configurable_and_zero_means_a_quarter():
+    kw = {"requests": _reqs("a"), "interval_s": 14_400, "max_wait_s": 86_400, "idle": True}
+    assert not D.due(now=100_500, last_start=0, last_end=100_000, backoff_s=900, **kw)[0]
+    assert D.due(now=100_901, last_start=0, last_end=100_000, backoff_s=900, **kw)[0]
+    assert not D.due(now=100_500, last_start=0, last_end=100_000, backoff_s=0, **kw)[0]
+
+
+def test_a_failed_undecided_run_notes_its_end_and_the_next_tick_does_not_rerun(tmp_path):
+    ends = iter([107_200.0])  # the suite took two hours
+    undecided = _run("failed", "FAILED t.py::test_x - boom")
+    got, store, recorded, _ = _tick(tmp_path, _reqs("a"), undecided, clock=lambda: next(ends))
+    assert got.ran and got.verdict.state == "failed" and recorded == [("a", "awaiting")]
+    assert len(store.requests()) == 1 and store.last_end() == 107_200.0
+    never = lambda c, e: pytest.fail("must not run")  # noqa: E731
+    again, *_ = _tick(tmp_path, [], never, now=107_300.0)
+    assert not again.ran  # inside a quarter of the interval after the run ended
