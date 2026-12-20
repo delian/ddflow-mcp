@@ -1,0 +1,270 @@
+"""AA-approvals-settle: `approvals settle` attests the answered, records the person's answer as
+their prompt, and prints one message per waiting agent. It never approves anything itself."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+from conftest import run_cli
+
+from ddflow.api import approvals_settle as AS
+from ddflow.core import outcome
+from ddflow.core.handlers.asks import asks_of
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import actors
+from ddflow.services.approvals import harness
+from ddflow.services.ask import engine as E
+
+CMD = E.Command("fixture.inspect", "prompt", 1, use_ttl_s=3600)
+PERSON = actors.Actor("operator", "operator", "terminal", frozenset({"approve"}))
+
+
+def _ask(log, cfg, name, who=None):
+    lg = EventLog(log.root, who) if who else log
+    return E.request(
+        lg,
+        cfg,
+        subject=f"fixture.inspect:{name}",
+        digest=E.digest_of(name),
+        text=f"approve {name}",
+        command=CMD,
+    ).id
+
+
+def _row(log, ask_id):
+    return asks_of(fold(log.read_all(), strict=False))[ask_id]
+
+
+def _prompts(log):
+    return [e for e in log.read_all() if e.kind == "session.prompt"]
+
+
+@pytest.fixture
+def chat(monkeypatch):
+    """The harness transcript: ids in `answers` hold the person's chat answer."""
+    answers: dict[str, str] = {}
+
+    def attest(lg, cfg, ask_id, **_k):
+        if ask_id not in answers:
+            return False, harness.WAITING + "no answer"
+        row = _row(lg, ask_id)
+        E.answer(lg, cfg, ask_id, answers[ask_id], actor=PERSON, digest=row["digest"])
+        return True, f"{ask_id} attested"
+
+    monkeypatch.setattr(harness, "attest", attest)
+    return answers
+
+
+def test_settle_attests_records_the_answer_and_messages_each_agent(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    a, b = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "b", "ann")
+    waiting = _ask(log, cfg, "c", "zed")
+    chat.update({a: "approved", b: "denied"})
+    out = AS.approvals_settle(repo, agent="bot")
+    assert out.exit == outcome.OK, out.reason
+    assert set(out.data["id"]) == {a, b} and out.data["waiting"] == [waiting]
+    assert _row(log, a)["outcome"] == "approved" and _row(log, b)["outcome"] == "denied"
+    assert _row(log, waiting)["state"] == "pending"
+    msgs = out.data["messages"]
+    assert msgs[0].startswith("to ann:") and b in msgs[0] and "denied" in msgs[0]
+    assert msgs[1].startswith("to zed:") and "spend it at once" in msgs[1] and a in msgs[1]
+    assert "usable for 1 h" in msgs[1]
+    words = " ".join(str(e.data) for e in _prompts(log))
+    assert a in words and "approved" in words and b in words and "denied" in words
+
+
+def test_nothing_answered_records_nothing_and_exits_nothing_to_do(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    out = AS.approvals_settle(repo, [one], agent="bot")
+    assert out.exit == outcome.NOTHING
+    assert _row(log, one)["state"] == "pending" and not _prompts(log)
+
+
+def test_a_policy_approval_is_not_a_persons_answer_and_is_refused(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    policy = E.record_policy(
+        log, cfg, subject="fixture.inspect:p", digest=E.digest_of("p"), text="fixture",
+        command=CMD, rule_id="fixture", agent="bot", consume=False,
+    )  # fmt: skip
+    out = AS.approvals_settle(repo, [policy], agent="bot")
+    assert out.exit == outcome.REFUSED and "not answered by a person" in out.reason
+    assert not _prompts(log) and not out.data["messages"]
+
+
+def test_an_answer_recorded_earlier_is_messaged_but_not_recorded_twice(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    chat[one] = "approved"
+    AS.approvals_settle(repo, [one], agent="bot")
+    before = len(_prompts(log))
+    again = AS.approvals_settle(repo, [one], agent="bot")
+    assert again.exit == outcome.OK and again.data["messages"]
+    assert again.data["recorded"] == [] and len(_prompts(log)) == before
+
+
+def test_settle_never_approves_by_itself(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    AS.approvals_settle(repo, agent="bot")
+    assert _row(log, one)["state"] == "pending" and _row(log, one)["outcome"] == ""
+
+
+def test_cli_settle_is_wired(repo, cfg):
+    run_cli(repo, "init")
+    code, out, err = run_cli(repo, "approvals", "settle", agent="bot")
+    assert code == 2, (out, err)
+
+
+def test_the_spend_window_is_the_one_recorded_on_the_request(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    short = E.request(
+        log, cfg, subject="fixture.inspect:s", digest=E.digest_of("s"), text="s",
+        command=E.Command("fixture.inspect", "prompt", 1, use_ttl_s=900),
+    ).id  # fmt: skip
+    forever = E.request(
+        log, cfg, subject="fixture.inspect:f", digest=E.digest_of("f"), text="f",
+        command=E.Command("fixture.inspect", "prompt", 1, use_ttl_s=0),
+    ).id  # fmt: skip
+    chat.update({short: "approved", forever: "approved"})
+    out = AS.approvals_settle(repo, agent="bot")
+    by = {m.split("request ")[1].split(" ")[0]: m for m in out.data["messages"]}
+    assert "usable for 15 min" in by[short] and "usable with no expiry" in by[forever]
+
+
+def test_an_answer_attested_elsewhere_and_never_recorded_is_recorded_once(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    E.answer(log, cfg, one, "approved", actor=PERSON, digest=E.digest_of("a"))
+    assert not _prompts(log)
+    AS.approvals_settle(repo, [one], agent="bot")
+    AS.approvals_settle(repo, [one], agent="bot")
+    assert len([p for p in _prompts(log) if f"[{one}]" in str(p.data)]) == 1
+
+
+def test_cli_prints_the_settled_lines_beside_a_partial_refusal(
+    repo, cfg, chat, monkeypatch, capsys
+):
+    from ddflow.surfaces.commands import approvals as CMDS
+
+    log = EventLog(repo, "bot")
+    good, locked = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "b", "ann")
+    chat[good] = "approved"
+    real = harness.attest
+    monkeypatch.setattr(
+        harness, "attest",
+        lambda lg, c, i, **k: (False, "needs a typed answer") if i == locked else real(lg, c, i, **k),
+    )  # fmt: skip
+
+    ctx = SimpleNamespace(json=False, repo=repo, requested_agent="bot", out=print)
+    code = CMDS.cmd_approvals_settle(SimpleNamespace(ids=[]), ctx)
+    seen = capsys.readouterr()
+    assert code == outcome.REFUSED and "to zed:" in seen.out and "needs a typed answer" in seen.err
+
+
+def test_an_answer_another_settle_recorded_meanwhile_is_not_recorded_again(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    chat[one] = "approved"
+    log.append("session.prompt", "s1", {"text": f"[{one}] approved", "item": ""})
+    out = AS.approvals_settle(repo, [one], agent="bot")
+    assert out.exit == outcome.OK and out.data["recorded"] == []
+    assert len(_prompts(log)) == 1
+
+
+def test_racing_first_records_exactly_one(repo, cfg, chat):
+    import threading
+
+    one = _ask(EventLog(repo, "bot"), cfg, "a")
+    chat[one] = "approved"
+    E.answer(EventLog(repo, "bot"), cfg, one, "approved", actor=PERSON, digest=E.digest_of("a"))
+    row = _row(EventLog(repo, "bot"), one)
+    barrier, got = threading.Barrier(4), []
+
+    def settle(i):
+        lg = EventLog(repo, f"racer{i}")
+        barrier.wait()
+        got.append(AS._record(lg, cfg, [row], f"racer{i}"))
+
+    threads = [threading.Thread(target=settle, args=(i,)) for i in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sum(len(g) for g in got) == 1
+    assert len([p for p in _prompts(EventLog(repo, "bot")) if f"[{one}]" in str(p.data)]) == 1
+
+
+def test_a_denial_tells_the_agent_not_to_run_it(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a", "zed")
+    chat[one] = "denied"
+    out = AS.approvals_settle(repo, agent="bot")
+    assert "do not run the command" in out.data["messages"][0]
+    assert "spend it" not in out.data["messages"][0] and "usable" not in out.data["messages"][0]
+
+
+def test_an_attest_refusal_is_reported_beside_a_settled_request(repo, cfg, chat, monkeypatch):
+    log = EventLog(repo, "bot")
+    good, locked = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "b", "ann")
+    chat[good] = "approved"
+    real = harness.attest
+
+    def attest(lg, c, ask_id, **k):
+        if ask_id == locked:
+            return False, "needs a typed answer (T3) and the chat opt-in is off"
+        return real(lg, c, ask_id, **k)
+
+    monkeypatch.setattr(harness, "attest", attest)
+    out = AS.approvals_settle(repo, agent="bot")
+    assert out.exit == outcome.REFUSED and out.data["waiting"] == []
+    assert out.data["refused"] == [
+        {"id": locked, "reason": "needs a typed answer (T3) and the chat opt-in is off"}
+    ]
+    assert out.data["id"] == [good] and out.data["messages"]  # the good one is still messaged
+
+
+def test_an_equivalent_request_closed_by_the_winner_is_not_a_refusal(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    first, twin = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "a", "ann")
+    chat[first] = "approved"
+    out = AS.approvals_settle(repo, [first, twin], agent="bot")
+    assert out.exit == outcome.OK, out.reason
+    assert out.data["refused"] == []
+    assert any(
+        m.startswith("to ann:") and first in m and "closed" in m for m in out.data["messages"]
+    )
+
+
+def test_prompt_logging_off_records_nothing_and_says_so(repo, cfg, chat):
+    run_cli(repo, "init")
+    conf = repo / ".ddflow" / "config.toml"
+    conf.write_text(conf.read_text().replace("[session]\n", "[session]\nlog_prompts = false\n", 1))
+    log = EventLog(repo, "bot")
+    one = _ask(log, cfg, "a")
+    chat[one] = "approved"
+    out = AS.approvals_settle(repo, agent="bot")
+    assert out.exit == outcome.OK and out.data["recorded"] == []
+    assert out.data["recording"].startswith("off")
+    assert "not recorded" in out.data["text"]
+    assert not _prompts(log) and not [e for e in log.read_all() if e.kind == "session.started"]
+
+
+def test_a_closure_by_a_spent_winner_says_to_file_a_new_request(repo, cfg, chat):
+    log = EventLog(repo, "bot")
+    first, twin = _ask(log, cfg, "a", "zed"), _ask(log, cfg, "a", "ann")
+    chat[first] = "approved"
+    AS.approvals_settle(repo, [first], agent="bot")
+    log.append("ask.consumed", first, {"id": first, "by": "zed"})  # the winner is spent
+    out = AS.approvals_settle(repo, [first, twin], agent="bot")
+    closure = next(m for m in out.data["messages"] if m.startswith("to ann:"))
+    assert "file a new request" in closure and "use that one" not in closure
+
+
+def test_a_window_is_stale_only_after_its_last_second():
+    from ddflow.core import clock
+
+    t = clock.now_utc().timestamp()
+    at = lambda s: {"use_ttl_s": 100, "answered_at": clock.iso_at(t - s)}  # noqa: E731
+    assert not AS._stale(at(99)) and AS._stale(at(101))
+    assert not AS._stale({"use_ttl_s": 0, "answered_at": clock.iso_at(t - 10**6)})
