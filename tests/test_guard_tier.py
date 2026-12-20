@@ -224,16 +224,18 @@ def _durations_home() -> Path:
 
 
 def test_the_over_budget_failure_text_is_the_same_whatever_the_run_measured(tmp_path):
-    """The baseline comparator keys a failure by its text: a message carrying this run's seconds
-    made main's old red read as a new offender on every run (B-guard-tier-budget-1331)."""
-    a, b = [_write(tmp_path, f"tests/test_{n}.py", "ALWAYS = True\n") for n in "ab"]
+    """The baseline comparator keys a failure by its text: a message carrying this run's seconds,
+    or the modules ranked by them, made main's old red read as a new offender on every run
+    (B-guard-tier-budget-1331). More modules than MOVE_SHOWN, and the ranking swaps."""
+    names = [_write(tmp_path, f"tests/test_g{n}.py", "ALWAYS = True\n") for n in range(8)]
     texts = set()
-    for sa, sb in ((700.0, 600.0), (710.5, 590.25)):
-        _times(tmp_path, {a: sa, b: sb})
-        got = GD.tier(_cfg(guard_budget_s=1000), tmp_path)
+    for order in (names, names[::-1]):
+        _times(tmp_path, {p: 100.0 + 10.0 * i for i, p in enumerate(order)})
+        got = GD.tier(_cfg(guard_budget_s=500), tmp_path)
+        assert got.serial_s > 500
         texts.add(GD.move_advice(got, timings=False))
     assert len(texts) == 1, texts
-    assert a in texts.copy().pop() and "[ci].guard_budget_s = 1000" in texts.copy().pop()
+    assert "[ci].guard_budget_s = 500" in next(iter(texts))
 
 
 def test_the_declared_tier_is_under_its_budget_or_names_what_to_move():

@@ -219,18 +219,17 @@ def move_advice(got: Tier, *, timings: bool = True) -> str:
     """What to do when the declared tier alone is past its budget: the dearest modules first.
     ``timings=False`` is the text of a test failure: the same for the same modules whatever this
     run measured (the baseline comparator keys a failure by its text, and one carrying this run's
-    seconds made a red main read as a new offender on the next run, B-guard-tier-budget-1331), so
-    the modules come alphabetically and no second is printed."""
-    dear = sorted(
-        (g for g in got.guards if g.seconds), key=lambda g: g.seconds or 0.0, reverse=True
-    )[:MOVE_SHOWN]
+    seconds, or the modules ranked by them, made a red main read as a new offender on the next run,
+    B-guard-tier-budget-1331), so it names neither: the budget alone."""
     if not timings:
         return (
             f"the declared guard tier is over [ci].guard_budget_s = {got.budget_s} s: move the "
             "dearest declared guards to the slow tier (drop `ALWAYS = True` or their "
-            "[ci].always_tests glob; `ddflow ci run --list-guards` has the costs): "
-            + ", ".join(sorted(g.path for g in dear))
+            "[ci].always_tests glob); `ddflow ci run --list-guards` names them and their cost"
         )
+    dear = sorted(
+        (g for g in got.guards if g.seconds), key=lambda g: g.seconds or 0.0, reverse=True
+    )[:MOVE_SHOWN]
     names = ", ".join(f"{g.path} ({g.seconds:.0f} s)" for g in dear)
     return (
         f"the guard tier costs {got.serial_s:.0f} serial s, over [ci].guard_budget_s = "
