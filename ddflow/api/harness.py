@@ -26,6 +26,7 @@ from ..services import claudehooks as CH
 from ..services import harness_suspend as HS
 from ..services import harnessfacts as HF
 from ..services import harnessreg as HR
+from ..services import hookwriters as HW
 from ..services import permissions as PERM
 from ..services import planefacts as PF
 from ..services.harness import mcp_launch_problem, mcp_registered
@@ -212,23 +213,21 @@ def harness_show(repo: Path, which: str) -> O.Outcome:
 
 
 def _hook_findings(repo: Path, h: Harness) -> list[dict[str, str]]:
+    """Hook drift for ``h``, read from the hook WRITERS (`hookwriters`), the one place that knows
+    which agents ddflow can write for: not the claude/gemini table (B-cursor-doctor-no-writer)."""
     if h.hooks is None or h.hooks.style not in HR.COMMAND_HOOK_STYLES:
         return []
-    rows = [s for s in CH.HOOKS if s.agent == h.id]
-    if not rows:
-        return [
-            _finding(
-                h.id,
-                "hooks",
-                f"{h.hooks.style} hooks are described but ddflow has no writer for them yet",
-                "",
-            )
-        ]
+    why = HW.unsupported(h)
+    if why:
+        return [_finding(h.id, "hooks", why, "")]
+    try:
+        rows = HW.state(repo, h)
+    except (CH.SettingsError, HW.Unsupported) as exc:
+        return [_finding(h.id, "hooks", f"{h.hooks.file} cannot be read: {exc}", "")]
     out = []
-    for spec in rows:
-        on, why = CH.state_spec(repo, spec)
+    for spec, on, detail in rows:
         if on is None:
-            out.append(_finding(h.id, "hooks", f"{spec.file} cannot be read: {why}", ""))
+            out.append(_finding(h.id, "hooks", f"{spec.file} cannot be read: {detail}", ""))
         elif not on:
             out.append(
                 _finding(
