@@ -25,6 +25,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import sys
 from collections.abc import Callable, Collection, Mapping
 from pathlib import Path, PurePosixPath
@@ -440,6 +441,15 @@ def verdict(
     return 0, ""
 
 
+def _elsewhere(command: str) -> bool:
+    """The line moves the shell (cd, pushd) or points roborev at another repository (--repo)."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return True
+    return any(w in ("cd", "pushd") or w.partition("=")[0] == "--repo" for w in words)
+
+
 def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:
     """(REFUSE, reason) for a `roborev ... --agent/--model` line whose route no roborev
     configuration names: roborev would send the diff there, and the gate-record check only
@@ -447,6 +457,12 @@ def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:
     runs, agent, model = RR.overrides(command)
     if not runs or not (agent or model):
         return 0, ""
+    if _elsewhere(command):  # which repository's configuration applies is not on the line
+        return REFUSE, (
+            "ddflow lane: refused before anything was sent: a roborev route flag on a line "
+            "that changes directory or names --repo, so the configuration that applies cannot "
+            "be told. Run it from the lane worktree, in a call of its own, without cd/--repo."
+        )
     try:
         why = RR.problem(cwd, agent, model, model_asked=bool(model))
     except GitError:  # could not tell is never a pass: nothing is sent until the route is known

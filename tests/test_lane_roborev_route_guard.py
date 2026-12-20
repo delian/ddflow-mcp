@@ -39,7 +39,6 @@ def configure(repo, text="agent = 'kilo'\nmodel = 'lanhost/vendor/Kimi-X'\n"):
     "command",
     [
         "roborev review --since abc --agent opencode --model opencode/deepseek-flash-free --wait",
-        "cd x && roborev review --model opencode/deepseek-flash-free",
         "roborev review --agent=opencode",
         "/usr/bin/roborev review --agent codex",
     ],
@@ -50,6 +49,25 @@ def test_an_unconfigured_route_is_refused_before_roborev_runs(
     configure(tmp_path)
     code, err = run(tmp_path, monkeypatch, capsys, command)
     assert code == CK.REFUSE and "roborev" in err and "no configuration names" in err, err
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd nested && roborev review --agent kilo",
+        "roborev review --repo ../other --agent kilo",
+        "roborev review --repo=../other --model lanhost/vendor/Kimi-X",
+        "pushd nested; roborev review --agent kilo",
+    ],
+)
+def test_a_route_flag_where_the_applying_config_is_unknown_is_refused(
+    tmp_path, monkeypatch, capsys, command
+):
+    """the standards review of Bd4973218d6: the line's cd/--repo moves roborev to a repository
+    whose configuration is not the one checked, so even a configured route is not cleared."""
+    configure(tmp_path)
+    code, err = run(tmp_path, monkeypatch, capsys, command)
+    assert code == CK.REFUSE and "cannot be told" in err, err
 
 
 @pytest.mark.parametrize(
