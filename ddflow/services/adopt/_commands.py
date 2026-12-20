@@ -21,13 +21,14 @@ from ._upsert import local_edits_path
 
 
 def _install_prompt_hooks(repo: Path, agents: list[str]) -> list[str]:
-    """The prompt-capture hook for each adopted agent that has one (Claude Code, Gemini CLI).
+    """The prompt-capture hook for each adopted agent that has one (the claudehooks table: Claude Code, Gemini CLI; every other agent a hook writer covers).
 
     A settings file ddflow cannot parse is reported, not overwritten, and never fails the
     adoption.
     """
     # Deferred: claudehooks imports enforce, which the engine must not load.
     from .. import claudehooks as CH
+    from .. import hookwriters as HW
 
     out: list[str] = []
     for h in CH.HOOKS:
@@ -37,6 +38,16 @@ def _install_prompt_hooks(repo: Path, agents: list[str]) -> list[str]:
             out.append(CH.install_spec(repo, h))
         except CH.SettingsError as exc:
             out.append(f"prompt hook not installed: {exc}")
+    # Every other agent a hook writer covers (Cursor, Codex, Copilot...) gets its prompt hook
+    # the same way; the claude/gemini table rows above stay as they were.
+    tabled = {h.agent for h in CH.HOOKS if h.name == "prompt"}
+    for harness in HR.load():
+        if harness.id not in agents or harness.id in tabled or HW.unsupported(harness):
+            continue
+        try:
+            out.extend(HW.apply(repo, harness, "install", prompt_only=True))
+        except (CH.SettingsError, HW.Unsupported) as exc:
+            out.append(f"prompt hook not installed for {harness.id}: {exc}")
     return out
 
 
