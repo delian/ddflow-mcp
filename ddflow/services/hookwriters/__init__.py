@@ -6,7 +6,7 @@ canonical events to the agent's own names. A new agent that speaks a style alrea
 data, not code.
 
 * ``json-groups`` -- the ``{"hooks": {Event: [{matcher?, hooks: [{type, command}]}]}}``
-  layout of Claude Code and Gemini CLI (the descriptor styles ``claude`` and ``gemini``,
+  layout of Claude Code (the descriptor styles ``claude`` and ``gemini``, the latter a dialect name kept for Tabnine now that the Gemini CLI harness is retired,
   which also describe the same layout in Codex, Qwen, Devin, VS Code, Goose, OpenHands and
   Tabnine); ``claudehooks`` reads and writes it and preserves every foreign hook.
 * ``flat-list`` -- ``{"version": 1, "hooks": {event: [{command}]}}`` of Cursor and
@@ -17,7 +17,7 @@ data, not code.
   install.
 
 The hooks written for an agent are the ones ddflow acts on (``INSTALLED``); the table
-rows ``claudehooks.HOOKS`` carry for Claude and Gemini are used while they agree with the
+rows ``claudehooks.HOOKS`` carry for Claude are used while they agree with the
 descriptor on the file.
 """
 
@@ -39,8 +39,9 @@ FLAT_LIST = frozenset(flatlist.LAYOUTS)
 #: ``pre_tool`` carries the write-tool matcher for the PreToolUse event (the Claude Code
 #: json-groups dialect); flat-list layouts have no matcher (the hook fires for every tool).
 INSTALLED = ("session_start", "prompt", "pre_compact", "pre_tool", "stop", "session_end")
-#: The native pre_tool event name whose group takes the write-tool matcher. Gemini's
-#: BeforeTool carries no matcher, so it keeps none and falls back to the commit-time check.
+#: The native pre_tool event name whose group takes the write-tool matcher. A style whose
+#: pre_tool event is named otherwise carries no matcher, so it keeps none and falls back to
+#: the commit-time check.
 PRETOOL_WRITE_EVENT = "PreToolUse"
 
 

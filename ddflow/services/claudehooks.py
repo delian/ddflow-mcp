@@ -49,20 +49,14 @@ PRECOMPACT_MARKER = "hooks pre-compact"
 PRECOMPACT_EVENT = "PreCompact"
 #: The prompt-capture hook: runs `ddflow hooks prompt` with the harness's JSON on stdin.
 PROMPT_MARKER = "hooks prompt"
-#: Claude Code's event for "the user submitted a prompt", and Gemini CLI's equivalent.
+#: Claude Code's event for "the user submitted a prompt".
 PROMPT_EVENT = "UserPromptSubmit"
-GEMINI_PROMPT_EVENT = "BeforeAgent"
-GEMINI_SETTINGS = ".gemini/settings.json"
 CLAUDE_SETTINGS = ".claude/settings.json"
 #: The Claude Code tools that write files. The project pre-tool hook matches them (beside
 #: ``Bash``) so a write outside the agent's own live lease is refused before it runs; the
 #: ``Bash`` matcher keeps refusing the forbidden commands (LK-write-hook-wire).
 WRITE_MATCHER = "Edit|Write|MultiEdit|NotebookEdit"
 PRETOOL_MATCHER = f"Bash|{WRITE_MATCHER}"
-#: Gemini CLI's built-in shell and file-writing tools (docs: reference/tools.md). Its BeforeTool
-#: matcher is a regex on the tool name (docs: hooks/reference.md). Not observed against a live
-#: Gemini: the install is documented, not verified to block.
-GEMINI_PRETOOL_MATCHER = "run_shell_command|write_file|replace"
 
 
 @dataclass(frozen=True)
@@ -71,7 +65,7 @@ class HookSpec:
 
     `hooks install/uninstall/status`, `adopt` and `launchers` all read `HOOKS`, so they
     cannot disagree about which hooks are ddflow's, which file holds each, or which
-    `--claude`/`--gemini` flag refreshes it.
+    `--claude` flag refreshes it.
     """
 
     agent: str  #: the harness, as `hooks install --<agent>` names it
@@ -118,13 +112,12 @@ class HookSpec:
     def flag(self) -> str:
         """The `ddflow hooks install` flag that writes (and refreshes) it."""
         return (
-            f"--{self.agent}" if self.agent in ("claude", "gemini") else f"--harness {self.agent}"
+            f"--{self.agent}" if self.agent == "claude" else f"--harness {self.agent}"
         )
 
 
 #: A table row for each harness the legacy table covers: the agent named once, not per row.
 _claude = partial(HookSpec, "claude")
-_gemini = partial(HookSpec, "gemini")
 
 #: Every harness hook ddflow installs. Git hooks are not here: they are files, not
 #: settings entries, and `enforce._hooks()` is their one table.
@@ -183,41 +176,6 @@ HOOKS: tuple[HookSpec, ...] = (
         "refused before they run, and a file write outside its lease ([hooks].forbidden_commands "
         "and [locks].mode)",
         run="run pre_tool --harness claude",
-    ),
-    _gemini(
-        "prompt",
-        GEMINI_PROMPT_EVENT,
-        GEMINI_SETTINGS,
-        None,
-        "every operator prompt is recorded",
-        run="run prompt --harness gemini",
-    ),
-    _gemini(
-        "pre-compact",
-        "PreCompress",
-        GEMINI_SETTINGS,
-        None,
-        "the session's state is recorded before every compaction",
-        run="run pre_compact --harness gemini",
-    ),
-    _gemini(
-        "pre-tool",
-        "BeforeTool",
-        GEMINI_SETTINGS,
-        GEMINI_PRETOOL_MATCHER,
-        "commands an agent is told never to run (pkill, git stash, git push, force flags) are "
-        "refused before they run, and a file write outside its lease ([hooks].forbidden_commands "
-        "and [locks].mode)",
-        event_id="pre_tool",
-    ),
-    _gemini(
-        "session-end",
-        "SessionEnd",
-        GEMINI_SETTINGS,
-        None,
-        "the session's end is recorded with what it was doing",
-        run="run session_end --harness gemini",
-        timeout=30,  # the harness default of 1.5 s cannot fit a log fold
     ),
 )
 
@@ -374,7 +332,7 @@ def hook_drift_lines(repo: Path, adopted: set[str]) -> list[str]:
 
 def stale(repo: Path, h: HookSpec) -> bool:
     """Is our hook there, but written as an older ddflow wrote it (``hooks session-start``,
-    ``hooks prompt --gemini``) instead of ``hooks run <event> --harness <id>``?
+    ``hooks prompt --claude``) instead of ``hooks run <event> --harness <id>``?
 
     Both forms work; the old subcommands are kept as aliases (D-compat-r2). The new form
     is the one every agent shares, so an upgrade moves the line (`install_spec` rewrites it

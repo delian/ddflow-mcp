@@ -458,7 +458,7 @@ def test_a_capture_with_no_session_is_nothing_to_record(repo, tmp_path):
 
 def test_a_capture_of_another_agent_is_refused(repo, tmp_path):
     scratch = _prepare(repo, tmp_path)
-    out = harness_record(repo, "gemini", source=str(scratch), version="1.0")
+    out = harness_record(repo, "codex", source=str(scratch), version="1.0")
     assert out.exit == 3
     assert "claude" in out.reason
 

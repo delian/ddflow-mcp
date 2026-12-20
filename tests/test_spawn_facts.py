@@ -27,7 +27,6 @@ TARGETS = (
     "kilo",
     "opencode",
     "codex",
-    "gemini",
     "cursor",
     "antigravity",
     "copilot",
@@ -142,7 +141,7 @@ def test_claude_declares_its_effective_background_argument_name():
 
 
 @pytest.mark.parametrize(
-    "agent", ("codex", "gemini", "cursor", "antigravity", "copilot", "cline", "grok")
+    "agent", ("codex", "cursor", "antigravity", "copilot", "cline", "grok")
 )
 def test_not_installed_here_means_no_verified_fact(agent):
     h, values = spawn(agent)
