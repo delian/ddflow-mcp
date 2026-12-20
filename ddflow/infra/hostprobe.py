@@ -28,6 +28,17 @@ _MAX_DEPTH = 16
 _CPU_MAX_FIELDS = 2  # cpu.max is "<quota|max> <period>"
 
 
+_STRUCTURAL = ("filesystems", "reasons")
+
+
+class _Fold:
+    """What one read has gathered: known values and the reason for each unknown one."""
+
+    def __init__(self) -> None:
+        self.vals: dict[str, object] = {}
+        self.reasons: dict[str, str] = {}
+
+
 def _pct(part: float, whole: float) -> float:
     return round(100.0 * part / whole, 2)
 
@@ -178,61 +189,66 @@ class HostProbe:
         return out
 
     # -- port ------------------------------------------------------------------------
-    def read(self) -> Resources:
-        vals: dict[str, object] = {}
-        reasons: dict[str, str] = {}
+    def _guard(self, out: _Fold, names: tuple[str, ...], fn: Callable[[], object]) -> object | None:
+        try:
+            return fn()
+        except Exception as exc:  # any failure is "unknown", by contract
+            why = str(exc) if isinstance(exc, Unavailable) else f"{type(exc).__name__}: {exc}"
+            for n in names:
+                out.reasons[n] = " ".join(why.split())[:160] or type(exc).__name__
+            return None
 
-        def guard(names: tuple[str, ...], fn: Callable[[], object]) -> object | None:
-            try:
-                return fn()
-            except Exception as exc:  # any failure is "unknown", by contract
-                why = str(exc) if isinstance(exc, Unavailable) else f"{type(exc).__name__}: {exc}"
-                for n in names:
-                    reasons[n] = " ".join(why.split())[:160] or type(exc).__name__
-                return None
+    def _read_linux(self, out: _Fold) -> None:
+        cpu = self._guard(out, ("cpu_pct", "cpu_cores"), self._cpu)
+        if cpu:
+            out.vals["cpu_pct"], out.vals["cpu_cores"] = cpu  # type: ignore[misc]
+        for key, name in (("psi_cpu", "cpu"), ("psi_io", "io"), ("psi_mem", "memory")):
+            out.vals[key] = self._guard(out, (key,), lambda n=name: self._psi(n))
+        out.vals["mem_available_pct"] = self._guard(out, ("mem_available_pct",), self._memory)
+        out.vals["pids_used_pct"] = self._guard(out, ("pids_used_pct",), self._pids)
+        out.vals["fd_used_pct"] = self._guard(out, ("fd_used_pct",), self._fds)
 
-        linux = self.platform.startswith("linux")
-        if linux:
-            cpu = guard(("cpu_pct", "cpu_cores"), self._cpu)
-            if cpu:
-                vals["cpu_pct"], vals["cpu_cores"] = cpu  # type: ignore[misc]
-            for key, name in (("psi_cpu", "cpu"), ("psi_io", "io"), ("psi_mem", "memory")):
-                vals[key] = guard((key,), lambda n=name: self._psi(n))
-            vals["mem_available_pct"] = guard(("mem_available_pct",), self._memory)
-            vals["pids_used_pct"] = guard(("pids_used_pct",), self._pids)
-            vals["fd_used_pct"] = guard(("fd_used_pct",), self._fds)
+    def _read_other(self, out: _Fold) -> None:
+        """Another platform: only what the shared signals source supplies; the rest unknown."""
+        src = self.signals if self.signals is not None else S.HostSignals()
+        sample = src.sample()
+        load, free = sample.get("load"), sample.get("memory_free_frac")
+        if load is not None:
+            out.vals["cpu_pct"] = round(load * 100.0, 2)
+            n = (self.ncpu or S.cpu_count)()
+            out.vals["cpu_cores"] = float(n) if n else None
         else:
-            src = self.signals if self.signals is not None else S.HostSignals()
-            sample = src.sample()
-            load, free = sample.get("load"), sample.get("memory_free_frac")
-            if load is not None:
-                vals["cpu_pct"] = round(load * 100.0, 2)
-                n = (self.ncpu or S.cpu_count)()
-                vals["cpu_cores"] = float(n) if n else None
-            else:
-                reasons["cpu_pct"] = src.reasons.get("load", "no load signal")
-            if free is not None:
-                vals["mem_available_pct"] = round(free * 100.0, 2)
-            else:
-                reasons["mem_available_pct"] = src.reasons.get(
-                    "memory_free_frac", "no memory signal"
-                )
-            for n in ("psi_cpu", "psi_io", "psi_mem", "pids_used_pct", "fd_used_pct"):
-                reasons[n] = f"not measured on {self.platform}"
-        fs = guard(("disk_used_pct", "inode_used_pct"), self._filesystems) if self.paths else None
+            out.reasons["cpu_pct"] = src.reasons.get("load", "no load signal")
+        if free is not None:
+            out.vals["mem_available_pct"] = round(free * 100.0, 2)
+        else:
+            out.reasons["mem_available_pct"] = src.reasons.get(
+                "memory_free_frac", "no memory signal"
+            )
+        for n in ("psi_cpu", "psi_io", "psi_mem", "pids_used_pct", "fd_used_pct"):
+            out.reasons[n] = f"not measured on {self.platform}"
+
+    def read(self) -> Resources:
+        out = _Fold()
+        if self.platform.startswith("linux"):
+            self._read_linux(out)
+        else:
+            self._read_other(out)
+        fs = (
+            self._guard(out, ("disk_used_pct", "inode_used_pct"), self._filesystems)
+            if self.paths
+            else None
+        )
         filesystems: dict[str, dict[str, float | None]] = fs or {}  # type: ignore[assignment]
         for key in ("disk_used_pct", "inode_used_pct"):
             nums = [v[key] for v in filesystems.values() if v.get(key) is not None]
             if nums:
-                vals[key] = max(nums)  # type: ignore[type-var]
+                out.vals[key] = max(nums)  # type: ignore[type-var]
         for name in Resources.__dataclass_fields__:
-            if name not in ("filesystems", "reasons") and vals.get(name) is None:
-                reasons.setdefault(name, "unknown")
-        return Resources(
-            **{k: v for k, v in vals.items() if v is not None},
-            filesystems=filesystems,
-            reasons=reasons,
-        )  # type: ignore[arg-type]
+            if name not in _STRUCTURAL and out.vals.get(name) is None:
+                out.reasons.setdefault(name, "unknown")
+        known = {k: v for k, v in out.vals.items() if v is not None}
+        return Resources(**known, filesystems=filesystems, reasons=out.reasons)  # type: ignore[arg-type]
 
 
 def default_probe(repo: Path | str, worktrees: Path | str | None = None) -> HostProbe:
