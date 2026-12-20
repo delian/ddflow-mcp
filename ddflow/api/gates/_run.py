@@ -65,6 +65,7 @@ from ._vet import (
     Evidence,
     _agent_skip_refusal,
     _docs_gate_export,
+    _anonymous_standards,
     _evidence_fields,
     _has_research_note,
     _implement_without_commits,
@@ -686,6 +687,8 @@ def record(  # noqa: PLR0913 -- one keyword per facet of a gate record; all keyw
     ev.update(vetted.evidence)
     warning = " ".join(filter(None, [warning, vetted.note]))
     by, note = _roborev_reviewer(repo, wt, gate, ev, evidence.model, skip=skip, gdef=gdef, cfg=cfg)
+    result, reason, anon = _anonymous_standards(gate, result, reason, ev, by, skip=skip)
+    note = " ".join(filter(None, [note, anon]))
     if why := _unconfigured_route(repo, wt, item, gate, result, ev):
         return O.refused("gate.record", why, id=item, gate=gate, outcome=result)
     warning = " ".join(filter(None, [warning, note]))
