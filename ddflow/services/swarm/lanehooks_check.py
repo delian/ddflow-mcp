@@ -442,7 +442,7 @@ def verdict(
 
 
 #: The options that name another directory or repository, matched whole (`--report` is not one).
-_DIR_OPTIONS = frozenset({"-C", "--chdir", "--repo"})
+_DIR_OPTIONS = frozenset({"--chdir", "--repo"})
 
 
 def _moves_elsewhere(cmds: list[list[str]], routed: list[list[str]]) -> bool:
@@ -452,7 +452,11 @@ def _moves_elsewhere(cmds: list[list[str]], routed: list[list[str]]) -> bool:
     An option of an unrelated command (`git -C x status`, `echo -C`) does not count."""
     if any((head := FB.command_head(words)) and head[0] in FB.MOVE_WORDS for words in cmds):
         return True
-    return any(w.partition("=")[0] in _DIR_OPTIONS for words in routed for w in words)
+    return any(
+        w.partition("=")[0] in _DIR_OPTIONS or w.startswith("-C")  # `env -Cdir` too
+        for words in routed
+        for w in words
+    )
 
 
 def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:

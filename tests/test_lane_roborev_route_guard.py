@@ -64,6 +64,7 @@ def test_an_unconfigured_route_is_refused_before_roborev_runs(
         "command cd nested && roborev review --agent kilo",
         "builtin cd nested && roborev review --agent kilo",
         "env -C nested roborev review --agent kilo",
+        "env -Cnested roborev review --agent kilo",
         "(cd nested && roborev review --agent kilo && echo ok)",
         "bash -c 'cd nested && roborev review --agent kilo'",
         "roborev review --agent kilo --chdir=nested",
