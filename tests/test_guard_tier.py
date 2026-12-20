@@ -231,7 +231,7 @@ def test_the_over_budget_failure_text_is_the_same_whatever_the_run_measured(tmp_
     for sa, sb in ((700.0, 600.0), (710.5, 590.25)):
         _times(tmp_path, {a: sa, b: sb})
         got = GD.tier(_cfg(guard_budget_s=1000), tmp_path)
-        texts.add(GD.over_budget_message(got))
+        texts.add(GD.move_advice(got, timings=False))
     assert len(texts) == 1, texts
     assert a in texts.copy().pop() and "[ci].guard_budget_s = 1000" in texts.copy().pop()
 
@@ -246,7 +246,7 @@ def test_the_declared_tier_is_under_its_budget_or_names_what_to_move():
     if not got.measured:
         pytest.skip("no durations measured in this checkout (.ddflow/local/durations.json)")
     if spent > got.budget_s:
-        pytest.fail(GD.over_budget_message(got), pytrace=False)
+        pytest.fail(GD.move_advice(got, timings=False), pytrace=False)
     # a declared guard no run timed yet is named, never counted as free
     assert set(got.unmeasured) <= declared
 

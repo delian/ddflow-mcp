@@ -215,11 +215,22 @@ def tier(cfg, tree: Path, *, repo: Path | None = None, tree_files: list[str] | N
     )
 
 
-def move_advice(got: Tier) -> str:
-    """What to do when the declared tier alone is past its budget: the dearest modules first."""
+def move_advice(got: Tier, *, timings: bool = True) -> str:
+    """What to do when the declared tier alone is past its budget: the dearest modules first.
+    ``timings=False`` is the text of a test failure: the same for the same modules whatever this
+    run measured (the baseline comparator keys a failure by its text, and one carrying this run's
+    seconds made a red main read as a new offender on the next run, B-guard-tier-budget-1331), so
+    the modules come alphabetically and no second is printed."""
     dear = sorted(
         (g for g in got.guards if g.seconds), key=lambda g: g.seconds or 0.0, reverse=True
     )[:MOVE_SHOWN]
+    if not timings:
+        return (
+            f"the declared guard tier is over [ci].guard_budget_s = {got.budget_s} s: move the "
+            "dearest declared guards to the slow tier (drop `ALWAYS = True` or their "
+            "[ci].always_tests glob; `ddflow ci run --list-guards` has the costs): "
+            + ", ".join(sorted(g.path for g in dear))
+        )
     names = ", ".join(f"{g.path} ({g.seconds:.0f} s)" for g in dear)
     return (
         f"the guard tier costs {got.serial_s:.0f} serial s, over [ci].guard_budget_s = "
@@ -251,19 +262,3 @@ def listing(got: Tier) -> list[str]:
         lines.append(f"left out ({len(got.left_out)}):")
         lines += [f"  {p}: {msg}" for p, msg in got.left_out]
     return lines
-
-
-def over_budget_message(got: Tier) -> str:
-    """`move_advice` as a test's failure text: the same text for the same modules whatever this
-    run measured. The baseline comparator keys a failure by its text, so one carrying this run's
-    seconds made a red main read as a new offender on the next run (B-guard-tier-budget-1331);
-    the dearest modules are named in alphabetical order, with no timing."""
-    dear = sorted(
-        (g for g in got.guards if g.seconds), key=lambda g: g.seconds or 0.0, reverse=True
-    )[:MOVE_SHOWN]
-    return (
-        f"the declared guard tier is over [ci].guard_budget_s = {got.budget_s} s: move the "
-        f"dearest declared guards to the slow tier (drop `ALWAYS = True` or their "
-        f"[ci].always_tests glob; `ddflow ci run --list-guards` has the costs): "
-        + ", ".join(sorted(g.path for g in dear))
-    )
