@@ -49,6 +49,7 @@ SHIPPED = (
     "tests/test_numeric_knob_ratchet.py",
     "tests/test_parity_gate.py",
     "tests/test_ports_contract.py",
+    "tests/test_ratchet_no_dead_knobs.py",
     "tests/test_repo_is_generic.py",
 )
 #: The pre-commit hook ids ``auto`` takes. A project without one of them gets no lint from it.
