@@ -102,6 +102,11 @@ def _raw_state(repo: Path, h: Harness) -> list[tuple[CH.HookSpec, bool | None, s
     return [(s, *CH.state_spec(repo, s)) for s in specs(h)]
 
 
+def other_owners(repo: Path, h: Harness) -> list[str]:
+    """Other harnesses whose ddflow hooks share ``h``'s hook file (their uninstall comes first)."""
+    return _other_installed(repo, h)
+
+
 def _other_installed(repo: Path, h: Harness) -> list[str]:
     """Other harnesses sharing ``h.hooks.file`` that currently have ddflow hooks in it."""
     if h.hooks is None or unsupported(h):
