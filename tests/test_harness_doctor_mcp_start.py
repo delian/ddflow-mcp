@@ -1,0 +1,62 @@
+"""`ddflow harness doctor` goes past 'the file names ddflow': the registered server must be
+startable, and an agent that starts a project server only once the user enables it says so
+(B-cursor-mcp-tools-missing: Cursor listed no ddflow tools though .cursor/mcp.json named it)."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from ddflow.api import harness_view
+from ddflow.services import harnessreg
+
+LOCAL = Path(".ddflow") / "harnesses.d"
+DESC = """id = "acmex"
+rank = 99
+family = "claude-code"
+delta = "acmex.md"
+[mcp]
+path = ".acmex.json"
+shape = "mcpServers"
+{mcp}
+[verified]
+date = "2026-11-11"
+sources = ["https://example.com"]
+"""
+
+
+def _doctor(repo, command: str, mcp_extra: str = ""):
+    (repo / LOCAL).mkdir(parents=True, exist_ok=True)
+    (repo / LOCAL / "acmex.toml").write_text(DESC.format(mcp=mcp_extra), encoding="utf-8")
+    entry = {"command": command, "args": ["-m", "ddflow.surfaces.mcp"]}
+    (repo / ".acmex.json").write_text(json.dumps({"mcpServers": {"ddflow": entry}}))
+    return harness_view(repo, what="doctor", id="acmex")
+
+
+def test_a_registered_command_that_does_not_exist_is_a_finding(repo):
+    out = _doctor(repo, str(repo / "no-such-venv" / "bin" / "python3"))
+    found = [f for f in out.data["findings"] if f["area"] == "mcp"]
+    assert len(found) == 1 and "cannot be started" in found[0]["what"]
+
+
+def test_a_startable_command_is_not_a_finding(repo):
+    out = _doctor(repo, sys.executable)
+    assert [f for f in out.data["findings"] if f["area"] == "mcp"] == []
+
+
+def test_an_approval_step_is_listed_apart_not_failed(repo):
+    out = _doctor(repo, sys.executable, 'approve_hint = "enable ddflow in the agent settings"')
+    assert out.data["findings"] == []
+    assert out.data["mcp_approval_unverified"] == {"acmex": "enable ddflow in the agent settings"}
+    assert "enable ddflow in the agent settings" in out.data["message"]
+
+
+def test_no_hint_no_approval_note(repo):
+    out = _doctor(repo, sys.executable)
+    assert out.data["mcp_approval_unverified"] == {}
+
+
+def test_cursor_declares_its_approval_step():
+    cursor = next(h for h in harnessreg.load() if h.id == "cursor")
+    assert "ddflow" in cursor.mcp.approve_hint

@@ -101,6 +101,10 @@ class Mcp:
     #: approves a server and the list that rejects one. All empty = NOT VERIFIED / none.
     approve_file: str = ""
     approve_key: str = ""
+    #: What the user must do before the agent starts a project server, for an agent whose
+    #: approval ddflow cannot read or write (it lives in the user's home). `harness doctor`
+    #: lists it apart, never as a pass. Empty = none known.
+    approve_hint: str = ""
     deny_key: str = ""
     #: A config file INSIDE the agent's own home directory that registers MCP servers, for an
     #: agent with no launch flag and no project file (Hermes: ``config.yaml``, ``mcp_servers``).

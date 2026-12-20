@@ -18,6 +18,7 @@ B-uni-dead-code removed them; the onboard prompt describes both steps for the op
 
 from __future__ import annotations
 
+import shutil
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -26,7 +27,7 @@ from ..infra.fsio import Unreadable, read_json
 from . import hookwriters as HW
 from .adopt import SHAPE_MCP_SERVERS, SHAPE_TOML, Refused, get_servers
 from .claudehooks import SettingsError, _read, _write
-from .mcpconfig import SHAPE_CORDIS_PATCH, cordis_rows, cordis_servers
+from .mcpconfig import SHAPE_CORDIS_PATCH, _launch_of, cordis_rows, cordis_servers
 
 #: Claude Code's COMMITTED project settings. Deliberately not `settings.local.json`:
 #: approval has to reach every clone and every worktree session, and an untracked local
@@ -161,6 +162,25 @@ def mcp_registered(repo: Path, h: Any) -> bool | None:
     if isinstance(data, Unreadable):
         return None
     return "ddflow" in get_servers(data, h.mcp.shape)
+
+
+def mcp_launch_problem(repo: Path, h: Any) -> str:
+    """Why the registered ddflow server could not be STARTED, or "" when it can (or when the
+    shape holds no command to check). A file that names ddflow is not a server that runs: a
+    command that resolves to nothing makes the agent list no tools, with no error anywhere
+    (B-cursor-mcp-tools-missing)."""
+    if not h.mcp.path or h.mcp.shape in (SHAPE_TOML, SHAPE_CORDIS_PATCH):
+        return ""
+    data = read_json(Path(repo) / h.mcp.path)
+    if isinstance(data, Unreadable):
+        return ""
+    launch = _launch_of(get_servers(data, h.mcp.shape).get("ddflow"))
+    if launch is None:
+        return ""
+    cmd = launch[0]
+    base = Path(repo)
+    found = shutil.which(cmd) if "/" not in cmd else shutil.which(str(base / cmd))
+    return "" if found else f"its command {cmd!r} does not resolve to an executable"
 
 
 def _step(step: str, status: str, detail: str) -> dict[str, str]:
