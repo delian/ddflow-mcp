@@ -9,7 +9,6 @@ concurrency, ``_preflight``/``_absorb_chunk``, and the ``review``/``_settle``/
 from __future__ import annotations
 
 import dataclasses
-import os
 import sys
 import time
 from collections.abc import Callable
@@ -17,6 +16,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
+from ...adapters import env as ENV
 from ...config import Config, ConfigConflict
 from ...core import blobref as B
 from ...core.digest import content_digest
@@ -89,7 +89,7 @@ def _preflight(
         res.status, res.reason = UNAVAILABLE, "the diff is empty — nothing was reviewed"
         return res
 
-    if rev.login_probe and (why := LG.gap(rev, os.environ, repo)):
+    if rev.login_probe and (why := LG.gap(rev, ENV.DEFAULT.snapshot(), repo)):
         res.status, res.reason = UNAVAILABLE, why
         return res
 
