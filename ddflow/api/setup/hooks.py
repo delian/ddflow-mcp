@@ -21,13 +21,13 @@ from ...services import drift_notice as DN
 from ...services import enforce as E
 from ...services import forbidden as FB
 from ...services import harnessreg as HR
-from ...services.harnessreg_schema import RETIRED_HARNESSES
 from ...services import hookdoors as HD
 from ...services import hookio as HI
 from ...services import hookwriters as HW
 from ...services import identity as ID
 from ...services import sessions as S
 from ...services.dispatch import nudge as N
+from ...services.harnessreg_schema import RETIRED_HARNESSES
 from ...services.swarm import lanehooks_check as CK
 from .._base import _load
 from ..dispatch import dispatch as _dispatch

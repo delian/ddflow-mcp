@@ -140,9 +140,7 @@ def test_claude_declares_its_effective_background_argument_name():
     assert got.native.arguments[got.spawn.get("native.background_arg")] is True
 
 
-@pytest.mark.parametrize(
-    "agent", ("codex", "cursor", "antigravity", "copilot", "cline", "grok")
-)
+@pytest.mark.parametrize("agent", ("codex", "cursor", "antigravity", "copilot", "cline", "grok"))
 def test_not_installed_here_means_no_verified_fact(agent):
     h, values = spawn(agent)
     for key in values:

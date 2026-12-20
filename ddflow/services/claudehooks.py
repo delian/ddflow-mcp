@@ -111,9 +111,7 @@ class HookSpec:
     @property
     def flag(self) -> str:
         """The `ddflow hooks install` flag that writes (and refreshes) it."""
-        return (
-            f"--{self.agent}" if self.agent == "claude" else f"--harness {self.agent}"
-        )
+        return f"--{self.agent}" if self.agent == "claude" else f"--harness {self.agent}"
 
 
 #: A table row for each harness the legacy table covers: the agent named once, not per row.

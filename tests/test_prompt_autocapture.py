@@ -221,7 +221,7 @@ def test_a_retired_gemini_hook_still_exits_zero_and_records_nothing(repo):
     code, _out, err = _hook(repo, {"session_id": "g1", "prompt": "hello"}, "--gemini")
     assert code == 0, err
     assert len(_events(repo, "session.prompt")) == 0
-    code, out, err = run_cli(repo, "hooks", "install", "--gemini")
+    code, _out, _err = run_cli(repo, "hooks", "install", "--gemini")
     assert code != 0
     assert not (repo / ".gemini").exists()
 

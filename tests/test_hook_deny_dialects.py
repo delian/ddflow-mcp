@@ -56,7 +56,6 @@ REPLIES = {
     "kimi": _hook_specific,
     "dsh": _hook_specific,
     "tabnine": _json_context,
-    "tabnine": _json_context,
     "vscode": _json_context,
     "grok": _decision_deny,
     "openhands": _decision_deny,
@@ -106,7 +105,6 @@ def test_the_deny_reply_has_the_documented_shape(harness):
 
 #: harness -> a refused shell call in ITS payload shape (only those whose shell call is read).
 PUSH = {
-    "tabnine": {"tool_name": "run_shell_command", "tool_input": {"command": "git push"}},
     "tabnine": {"tool_name": "run_shell_command", "tool_input": {"command": "git push"}},
     "copilot": {"toolName": "bash", "toolArgs": json.dumps({"command": "git push"})},
     "cursor": {"tool_name": "Shell", "tool_input": {"command": "git push"}},

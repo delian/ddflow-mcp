@@ -131,9 +131,7 @@ def test_install_and_uninstall_messages_are_pinned(repo: Path) -> None:
         f"added a UserPromptSubmit hook to {c}: every operator prompt is recorded",
         f"added a PreToolUse hook to {c}: {GUARD}",
     ]
-    assert API.hooks(repo, action="install", claude=True).data["message"] == "\n".join(
-        want
-    )
+    assert API.hooks(repo, action="install", claude=True).data["message"] == "\n".join(want)
     again = [
         f"the ddflow SessionStart hook is already in {c}",
         *([note] if note else []),
@@ -143,9 +141,7 @@ def test_install_and_uninstall_messages_are_pinned(repo: Path) -> None:
         f"the ddflow UserPromptSubmit hook is already in {c}",
         f"the ddflow PreToolUse hook is already in {c}",
     ]
-    assert API.hooks(repo, action="install", claude=True).data["message"] == "\n".join(
-        again
-    )
+    assert API.hooks(repo, action="install", claude=True).data["message"] == "\n".join(again)
     gone = [
         f"removed the ddflow SessionStart hook from {c}",
         f"removed the ddflow PreCompact hook from {c}",
@@ -154,9 +150,7 @@ def test_install_and_uninstall_messages_are_pinned(repo: Path) -> None:
         f"removed the ddflow UserPromptSubmit hook from {c}",
         f"removed the ddflow PreToolUse hook from {c}",
     ]
-    assert API.hooks(repo, action="uninstall", claude=True).data[
-        "message"
-    ] == "\n".join(gone)
+    assert API.hooks(repo, action="uninstall", claude=True).data["message"] == "\n".join(gone)
     assert _read(repo, CLAUDE) == {}
     none = [
         f"no ddflow SessionStart hook in {c}",
@@ -166,9 +160,7 @@ def test_install_and_uninstall_messages_are_pinned(repo: Path) -> None:
         f"no ddflow UserPromptSubmit hook in {c}",
         f"no ddflow PreToolUse hook in {c}",
     ]
-    assert API.hooks(repo, action="uninstall", claude=True).data[
-        "message"
-    ] == "\n".join(none)
+    assert API.hooks(repo, action="uninstall", claude=True).data["message"] == "\n".join(none)
 
 
 def test_only_the_named_harness_is_touched(repo: Path) -> None:
