@@ -1517,7 +1517,7 @@ part that matters.
   (a note when `ddflow` on `PATH` still runs the hook) for each git hook, Claude/Gemini
   hook command and `ddflow` MCP entry (`.mcp.json` and the other agents' JSON configs) whose
   recorded path is gone, naming the refresh: `ddflow hooks install` (git hooks),
-  `ddflow hooks install --claude` / `--gemini` (harness hooks), `ddflow adopt` (MCP entries).
+  `ddflow hooks install --claude` / `--harness <id>` (harness hooks), `ddflow adopt` (MCP entries).
   On a **fresh clone** of an adopted project `doctor` also prints a note that the managed
   git hooks are not installed (git does not track hooks; run `ddflow hooks install`), a
   problem only under `[enforce].commit_without_lease = "block"`, and a note when a tracked
@@ -1561,7 +1561,8 @@ part that matters.
   Antigravity): `ddflow hooks install --harness gemini` refuses with a note. Cursor (`beforeSubmitPrompt`
   in `.cursor/hooks.json`), Codex, Kilo and opencode have no wiring yet: known gaps.
   `ddflow hooks status` reports whether the prompt hook is installed, and
-  `ddflow hooks uninstall --claude` (or `--gemini`) removes only ddflow's own hooks.
+  `ddflow hooks uninstall --claude` removes only ddflow's own hooks (a retired `.gemini/` directory is
+  never touched: delete it by hand).
 * **A command guard** (the Claude `PreToolUse` hook that `ddflow hooks install --claude`
   adds) refuses the Bash commands `[hooks].forbidden_commands` lists, a data-losing git
   form, a `kill` of a live gate run, and a **pytest that would run the whole suite**
@@ -1600,8 +1601,8 @@ part that matters.
   descriptor says the agent honours. It always exits 0 and never raises: a failing hook can
   block the very turn it observes, so a problem is a one-line note on stderr. The older
   `ddflow hooks session-start`, `prompt` and `pre-compact` are aliases of
-  `hooks run ... --harness claude` (`prompt --gemini` of `--harness gemini`), and
-  `ddflow hooks install|uninstall --harness claude|gemini` is `--claude` / `--gemini`; the
+  `hooks run ... --harness claude` (a retired `prompt --gemini` line still exits 0), and
+  `ddflow hooks install|uninstall --harness claude` is `--claude`; the
   other agents' hook files arrive with their writers, so `--harness cursor` fails with
   that said. `pre_tool`, `post_tool`, `stop` and `session_end` are accepted and do nothing yet.
 * **Every prompt and note carries a session id, even an implicit one.** The id on
