@@ -379,6 +379,13 @@ def _detach(
     return job
 
 
+def _live_note(t: REG.Truth) -> str:
+    """The supervisor a `live` refusal cites: its pid and how long it has run."""
+    if not t.live:
+        return ""
+    return f"supervisor pid {t.pid or 'not yet recorded'}, running for {t.age_s:.0f}s"
+
+
 def _resume_refusals(
     repo: Path, cfg: Any, st: Any, e: REG.Entry, ended: Any, caller: str
 ) -> tuple[list[R.Refusal], T.Template | None]:
@@ -389,8 +396,9 @@ def _resume_refusals(
     )
     desc = PR.descriptor(t.harness, repo) if t else None
     flag = desc.headless.resume_flag if desc is not None and desc.headless is not None else ""
+    truth = REG.truth(e, CLOCK.wall())
     refs = RSM.refusals(
-        e.lane, e, ended, live=REG.live(e, CLOCK.wall()), resume_flag=flag,
+        e.lane, e, ended, live=truth.live, live_note=_live_note(truth), resume_flag=flag,
         max_resumes=cfg.spawn.max_resumes,
         worktree_exists=bool(e.worktree) and Path(e.worktree).is_dir(),
         home_kept=not (desc is not None and desc.mcp is not None and desc.mcp.config_file),
@@ -416,6 +424,16 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
     log, cfg, st = _load(repo, agent)
     ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
     refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
+    if refs and refs[0].code == "live":
+        # The refusal rests on one look at a supervisor that may have exited since: read the
+        # lane again and judge that, never a stale picture (LN-resume-state-truth).
+        again = REG.read(repo, lane)
+        if again is None:
+            return O.failed("spawn.resume", f"no spawned lane {lane!r}")
+        if not REG.truth(again, CLOCK.wall()).live:
+            e = again
+            ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
+            refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
     if refs or t is None:
         return _refused(refs)
     session = RSM.session_of(ended)
@@ -514,12 +532,11 @@ def _prune(repo: Path, cfg: Any) -> None:
 
 
 def _shown(e: REG.Entry, alive: bool, now: float) -> str:
-    """The state `spawn status` reports: a live state whose supervisor is gone reads ``gone``."""
-    if e.state in REG.LIVE_STATES and e.supervisor_pid and not alive:
-        return "gone"  # the supervisor died without recording an end
-    if e.state in REG.LIVE_STATES and not e.supervisor_pid and not REG.live(e, now):
-        return "gone"  # never recorded a supervisor within the starting grace: it never started
-    return e.state
+    """The state `spawn status` reports: the registry's one judgement (`REG.truth`), the same
+    `spawn resume` reads, so the two cannot disagree. ``alive`` is kept for callers that
+    already probed; the judgement probes the supervisor itself."""
+    del alive
+    return REG.truth(e, now).state
 
 
 def _listing(repo: Path, cap: int) -> O.Outcome:
