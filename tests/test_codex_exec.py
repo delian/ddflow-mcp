@@ -254,3 +254,19 @@ def test_a_relative_cwd_is_one_path_for_check_and_child(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     a = CE.argv(CE.ExecSettings(binary="/x/codex"), cwd=Path("wt"))
     assert a[a.index("-C") + 1] == str((tmp_path / "wt").resolve())
+
+
+def test_run_gives_the_child_the_resolved_cwd(tmp_path, monkeypatch):
+    (tmp_path / "wt").mkdir()
+    monkeypatch.chdir(tmp_path)
+    seen = {}
+
+    def cap(cmd, **kw):
+        seen["cwd"], seen["cmd"] = kw["cwd"], cmd
+        return type(
+            "C", (), {"ran": True, "returncode": 0, "stdout": "", "stderr": "", "timed_out": False}
+        )()
+
+    CE.run(CE.ExecSettings(binary="/x/codex"), cwd=Path("wt"), prompt="p", capture=cap)
+    want = str((tmp_path / "wt").resolve())
+    assert seen["cwd"] == want and seen["cmd"][seen["cmd"].index("-C") + 1] == want
