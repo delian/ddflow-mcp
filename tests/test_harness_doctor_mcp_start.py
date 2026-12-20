@@ -111,3 +111,34 @@ def test_the_entry_adopt_writes_for_cursor_starts_and_lists_ddflow_brief(repo):
     replies = [json.loads(x) for x in done.stdout.splitlines() if x.startswith("{")]
     tools = next(r for r in replies if r.get("id") == 2)["result"]["tools"]
     assert "ddflow_brief" in {t["name"] for t in tools}
+
+
+def _mcp_findings(repo, harness: str):
+    out = harness_view(repo, what="doctor", id=harness)
+    return [f for f in out.data["findings"] if f["area"] == "mcp"]
+
+
+def test_a_dead_command_is_found_in_a_toml_config_too(repo):
+    (repo / ".codex").mkdir()
+    (repo / ".codex/config.toml").write_text(
+        f'[mcp_servers.ddflow]\ncommand = "{repo}/gone/python3"\nargs = ["-m", "x"]\n'
+    )
+    assert any("cannot be started" in f["what"] for f in _mcp_findings(repo, "codex"))
+
+
+def test_an_entry_with_no_command_and_no_url_is_a_finding(repo):
+    for entry in ({}, {"command": ""}, {"command": 5}):
+        out = _doctor_entry(repo, entry)
+        assert any("neither a command" in f["what"] for f in out), entry
+
+
+def test_a_remote_entry_is_not_a_finding(repo):
+    assert _doctor_entry(repo, {"url": "https://example.com/mcp"}) == []
+
+
+def _doctor_entry(repo, entry):
+    (repo / LOCAL).mkdir(parents=True, exist_ok=True)
+    (repo / LOCAL / "acmex.toml").write_text(DESC.format(mcp=""), encoding="utf-8")
+    (repo / ".acmex.json").write_text(json.dumps({"mcpServers": {"ddflow": entry}}))
+    out = harness_view(repo, what="doctor", id="acmex")
+    return [f for f in out.data["findings"] if f["area"] == "mcp"]
