@@ -71,7 +71,7 @@ class HostProbe:
         """Own cgroup directory then its ancestors up to the mount root."""
         rel = ""
         try:
-            for line in (self.proc / "self" / "cgroup").read_text().splitlines():
+            for line in (self.proc / "self" / "cgroup").read_text(encoding="utf-8").splitlines():
                 if line.startswith("0::"):
                     rel = line[3:].strip()
         except OSError:
@@ -88,7 +88,7 @@ class HostProbe:
         out = []
         for d in self._cgroup_dirs():
             try:
-                out.append((d / name).read_text().strip())
+                out.append((d / name).read_text(encoding="utf-8").strip())
             except OSError:
                 continue
         return out
@@ -131,7 +131,7 @@ class HostProbe:
         return _pct(self.loadavg(), cores), round(cores, 3)
 
     def _psi(self, name: str) -> float:
-        text = (self.proc / "pressure" / name).read_text()
+        text = (self.proc / "pressure" / name).read_text(encoding="utf-8")
         m = re.search(r"^some\s.*?avg10=([0-9.]+)", text, re.MULTILINE)
         if not m:
             raise Unavailable(f"pressure/{name} has no 'some avg10'")
@@ -152,8 +152,8 @@ class HostProbe:
     def _pids(self) -> float:
         for d in self._cgroup_dirs():
             try:
-                mx = (d / "pids.max").read_text().strip()
-                cur = (d / "pids.current").read_text().strip()
+                mx = (d / "pids.max").read_text(encoding="utf-8").strip()
+                cur = (d / "pids.current").read_text(encoding="utf-8").strip()
             except OSError:
                 continue
             if mx.isdigit() and cur.isdigit() and int(mx) > 0:
@@ -192,7 +192,7 @@ class HostProbe:
     def _guard(self, out: _Fold, names: tuple[str, ...], fn: Callable[[], object]) -> object | None:
         try:
             return fn()
-        except Exception as exc:  # any failure is "unknown", by contract
+        except (OSError, ValueError, ArithmeticError, Unavailable) as exc:  # failure = unknown
             why = str(exc) if isinstance(exc, Unavailable) else f"{type(exc).__name__}: {exc}"
             for n in names:
                 out.reasons[n] = " ".join(why.split())[:160] or type(exc).__name__

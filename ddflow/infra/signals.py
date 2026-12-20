@@ -87,11 +87,11 @@ def statvfs(path: str) -> os.statvfs_result:
 
 
 def device_of(path: str) -> int:
-    return os.stat(path).st_dev
+    return Path(path).stat().st_dev
 
 
 def open_fd_count(fd_dir: str | Path) -> int:
-    return len(os.listdir(fd_dir))
+    return sum(1 for _ in Path(fd_dir).iterdir())
 
 
 def _load() -> float:

@@ -13,6 +13,7 @@ import importlib
 
 from ...core import outcome as O
 from ...core.defaults import DEFAULT_RENDER_DIR
+from ...core.resources import FIELDS as RES_FIELDS
 from ...views.output_caps import cut_text as _cut_text
 from ...views.output_caps import footer_of as _footer_of
 from ...views.output_caps import from_args as _cap
@@ -599,20 +600,7 @@ COMMANDS: tuple[Command, ...] = (
         ),
         params=(),
         call=lambda repo, a, agent: _api().reporting.resources(repo, agent=agent),
-        payload=(
-            "cpu_pct",
-            "cpu_cores",
-            "psi_cpu",
-            "psi_io",
-            "psi_mem",
-            "mem_available_pct",
-            "disk_used_pct",
-            "inode_used_pct",
-            "pids_used_pct",
-            "fd_used_pct",
-            "filesystems",
-            "reasons",
-        ),
+        payload=(*RES_FIELDS, "filesystems", "reasons"),
         render=lambda out, a: out.data["text"],
     ),
 )
