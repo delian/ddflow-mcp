@@ -81,9 +81,9 @@ class HostProbe:
         except OSError:
             pass
         parts = [p for p in rel.split("/") if p]
-        # the process's own level first, then at most _MAX_DEPTH ancestors, then the root
-        dirs = [self.cgroup.joinpath(*parts[:n]) for n in range(len(parts), -1, -1)]
-        return dirs[: _MAX_DEPTH + 1]
+        # the process's own level first, then up to _MAX_DEPTH levels in all, and ALWAYS the root
+        dirs = [self.cgroup.joinpath(*parts[:n]) for n in range(len(parts), 0, -1)]
+        return [*dirs[:_MAX_DEPTH], self.cgroup]
 
     def _cg_values(self, name: str) -> list[str]:
         out = []

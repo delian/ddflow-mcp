@@ -232,3 +232,19 @@ def test_roles_on_one_device_share_the_measurement(tmp_path):
     fs = p.read().filesystems
     assert set(fs) == {"repo", "worktree", "tmp"}
     assert fs["tmp"]["disk_used_pct"] == fs["repo"]["disk_used_pct"] == 60.0
+
+
+def test_a_deep_cgroup_path_still_sees_the_root_limit(tmp_path):
+    proc = _proc(tmp_path)
+    names = [f"d{i}" for i in range(40)]
+    (proc / "self" / "cgroup").write_text("0::/" + "/".join(names) + "\n")
+    cg = tmp_path / "cg"
+    cg.joinpath(*names).mkdir(parents=True)
+    (cg / "cpu.max").write_text("200000 100000\n")
+    (cg / "memory.max").write_text(str(100 * 1024) + "\n")
+    (cg / "memory.current").write_text(str(10 * 1024) + "\n")
+    r = HostProbe(
+        proc=proc, cgroup=cg, paths={}, loadavg=lambda: 1.0, ncpu=lambda: 48, platform="linux"
+    ).read()
+    assert r.cpu_cores == 2.0
+    assert r.mem_available_pct == 90.0
