@@ -458,13 +458,16 @@ def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:
     place: a line that runs anything else with it (a `cd`, a wrapper such as `env -C`, a
     chain, `sh -c`, a substitution), or names `--repo`, gives no way to tell which repository's
     configuration applies, so it fails closed instead of being parsed (every parse had another
-    spelling). A line with no route flag is not judged."""
+    spelling). A line with no route flag is not judged.
+
+    Ports and adapters (service layer, no new port): the configuration comes through
+    `roborev_routes` (its env/git/toml ports), the line through `forbidden.command_words`."""
     words = FB.command_words(command)
     found = [RR.overrides(shlex.join(w)) for w in words]
     routes = [(a, m) for runs, a, m in found if runs and (a or m)]
-    # a roborev command whose words are expanded by the shell (`$OPTS`, `$(..)`, backticks) may
-    # carry a route flag the split cannot see: it is judged as one that does
-    expanded = any(runs for runs, _a, _m in found) and ("$" in command or "`" in command)
+    # words the shell expands (`$OPTS`, `$(..)`, backticks, globs, braces) may carry a route flag
+    # the split cannot see: a roborev line with any is judged as one that names a route
+    expanded = any(runs for runs, _a, _m in found) and any(c in command for c in "$`*?[{")
     if not routes and not expanded:
         return 0, ""
     plain = _PLAIN_ROBOREV.fullmatch(command) and len(words) == 1
