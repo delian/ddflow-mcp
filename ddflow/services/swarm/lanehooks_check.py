@@ -441,11 +441,11 @@ def verdict(
     return 0, ""
 
 
-#: One plain roborev command: `VAR=x` words, the roborev word (also by path), then arguments; no
-#: other command, wrapper, separator, substitution, redirect or variable on the line.
+#: One plain roborev command: the roborev word (also by path), then arguments; no assignment (`PATH=`
+#: changes what runs), other command, wrapper, separator, substitution, redirect, variable, brace or glob.
 _PLAIN_ROBOREV = re.compile(
-    r"\s*(?:[A-Za-z_][A-Za-z0-9_]*=[\w./:@%+,-]*\s+)*"
-    r"(?:[\w./~-]*/)?roborev(?:\s[^;&|()`$\\<>\n]*)?\s*"
+    r"\s*"
+    r"(?:[\w./~-]*/)?roborev(?:\s[^;&|()`$\\<>{}*?\[\n]*)?\s*"
 )
 #: The options that name another repository or directory, matched whole.
 _DIR_OPTIONS = frozenset({"--chdir", "--repo"})
