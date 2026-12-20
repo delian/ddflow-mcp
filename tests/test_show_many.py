@@ -50,3 +50,19 @@ def test_three_ids_cost_one_queue_load(repo, monkeypatch):
     out = records.show_many(repo, ["T1", "T2", "T3"], compact=True)
     assert out.exit == 0 and out.data["item"]["count"] == 3
     assert len(calls) == 1, calls
+
+
+def test_many_rows_keep_gates_and_text_costs_one_load(repo, monkeypatch):
+    _queue(repo)
+    out = records.show_many(repo, ["T1", "T2"])
+    assert out.data["item"]["items"][0]["gates"]["pipeline"]
+    real, calls = records._load, []
+    monkeypatch.setattr(records, "_load", lambda *a, **k: (calls.append(1), real(*a, **k))[1])
+    from types import SimpleNamespace
+
+    from ddflow.surfaces.commands import reporting as CR
+
+    ctx = SimpleNamespace(repo=repo, json=False, requested_agent="", cfg=None)
+    a = SimpleNamespace(id="T1", ids=["T2", "T3"], compact=False, history=False)
+    assert CR.cmd_show(a, ctx) == 0
+    assert len(calls) == 1, calls

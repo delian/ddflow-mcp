@@ -8,8 +8,6 @@ point is that the log is folded ONCE per command.
 
 from __future__ import annotations
 
-import argparse
-
 import sys
 import time
 
@@ -328,7 +326,7 @@ def cmd_show(a, c: Ctx) -> int:
     else:
         for r in body["items"]:
             if r["found"]:
-                _show(argparse.Namespace(**{**vars(a), "id": r["id"], "ids": []}), c)
+                _show(a, c, out=out.data["_render"]["outcomes"][r["id"]])
             else:
                 print(f"{r['id']} UNKNOWN: no such item or record")
     return OK
@@ -371,8 +369,11 @@ def _show_worktree_and_estimate(c: Ctx, it, item_data: dict) -> None:
         )
 
 
-def _show(a, c: Ctx, only: str = "") -> int:  # noqa: C901 -- print dispatch, one branch per field
-    out = A.show(c.repo, a.id, agent=c.requested_agent, history=bool(getattr(a, "history", False)))
+def _show(a, c: Ctx, only: str = "", out=None) -> int:  # noqa: C901 -- print dispatch, one branch per field
+    if out is None:
+        out = A.show(
+            c.repo, a.id, agent=c.requested_agent, history=bool(getattr(a, "history", False))
+        )
     if out.exit == FAIL:
         print(out.reason, file=sys.stderr)
         return FAIL

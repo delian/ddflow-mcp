@@ -255,6 +255,7 @@ def show_many(
     an unknown id is reported in `missing`, never fatal."""
     loaded = _load(repo, agent)
     rows: list[dict] = []
+    outcomes: dict[str, O.Outcome] = {}
     missing: list[str] = []
     for rid in dict.fromkeys(ids):
         out = show(repo, rid, agent=agent, history=history, _loaded=loaded)
@@ -264,8 +265,17 @@ def show_many(
         elif compact:
             rows.append(_compact_row(rid, out))
         else:
-            rows.append({"id": rid, "found": True, **out.data["item"]})
-    return O.ok("show", id=",".join(ids), item={"items": rows, "missing": missing, "count": len(rows)})
+            rows.append(
+                {"id": rid, "found": True, **out.data["item"], "gates": out.data.get("gates")}
+            )
+        if out.exit == O.OK:
+            outcomes[rid] = out
+    return O.ok(
+        "show",
+        id=",".join(ids),
+        item={"items": rows, "missing": missing, "count": len(rows)},
+        _render={"outcomes": outcomes},
+    )
 
 
 #: The record kinds `show` reads besides items, bugs and research notes (B5781cde177), each
