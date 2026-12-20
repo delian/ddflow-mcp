@@ -10,7 +10,6 @@ is ``None`` (unknown), never a made-up number. Every reader is wrapped: a failur
 from __future__ import annotations
 
 import re
-import resource
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -20,6 +19,11 @@ from ..adapters.tempscope import system_temp_root
 from ..core.resources import Resources
 from . import signals as S
 from .signals import SignalSource, Unavailable
+
+try:  # Unix only: absent on Windows, where the fd figure is simply unknown
+    import resource
+except ImportError:  # pragma: no cover - exercised by test with the name unset
+    resource = None  # type: ignore[assignment]
 
 #: cgroup v1 reports "no limit" near 2**63; a memory.max above this is not a real cap.
 _UNLIMITED_BYTES = 2**60
@@ -161,8 +165,10 @@ class HostProbe:
         raise Unavailable("no pids limit")
 
     def _fds(self) -> float:
+        if resource is None and self.nofile is None:
+            raise Unavailable("no resource module on this platform")
         soft = (self.nofile or (lambda: resource.getrlimit(resource.RLIMIT_NOFILE)))()[0]
-        if soft <= 0 or soft >= _UNLIMITED_BYTES or soft == resource.RLIM_INFINITY:
+        if soft <= 0 or soft >= _UNLIMITED_BYTES:
             raise Unavailable("no fd limit")
         return _pct(S.open_fd_count(self.proc / "self" / "fd"), soft)
 

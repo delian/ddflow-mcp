@@ -166,7 +166,9 @@ def test_a_failing_reader_degrades_to_none_with_a_reason(tmp_path):
     assert r.cpu_pct is None and "cpu_pct" in r.reasons
 
 
-def test_the_resources_command_prints_the_fake_probes_payload_as_json(tmp_path, monkeypatch, capsys):
+def test_the_resources_command_prints_the_fake_probes_payload_as_json(
+    tmp_path, monkeypatch, capsys
+):
     import json
 
     from ddflow.api.reporting import hostview as RR
@@ -177,3 +179,12 @@ def test_the_resources_command_prints_the_fake_probes_payload_as_json(tmp_path, 
     data = json.loads(capsys.readouterr().out)
     assert data["cpu_pct"] == 33.0
     assert data["mem_available_pct"] is None
+
+
+def test_without_the_resource_module_the_fd_figure_is_unknown(tmp_path, monkeypatch):
+    from ddflow.infra import hostprobe
+
+    monkeypatch.setattr(hostprobe, "resource", None)
+    r = _probe(tmp_path).read()
+    assert r.fd_used_pct is None and "fd_used_pct" in r.reasons
+    assert r.cpu_pct is not None
