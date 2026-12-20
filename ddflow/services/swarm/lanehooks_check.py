@@ -448,18 +448,26 @@ _DIR_OPTIONS = frozenset({"--chdir", "--repo"})
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=")
 
 
-def _plainly_here(words: list[str]) -> bool:
+def _bare_assignment(word: str, raw: str) -> bool:
+    """``word`` (of a split line) is an assignment AS WRITTEN: its shape fits and the raw line has
+    it unquoted (`'X=y' cmd` runs a command named X=y; the split loses the quotes)."""
+    return bool(_ASSIGNMENT.match(word)) and bool(
+        re.search(r"(?:^|[\s;&|(])" + re.escape(word) + r"(?=\s|$)", raw)
+    )
+
+
+def _plainly_here(words: list[str], raw: str) -> bool:
     """A roborev command that nothing runs it THROUGH: only `VAR=x` assignments stand before the
     roborev word, so it runs where the shell stands (not under `env -C`, `sudo`, `nsenter`...,
     whose own options may name another directory in spellings no list can complete)."""
     for w in words:
-        if _ASSIGNMENT.match(w):
+        if _bare_assignment(w, raw):
             continue  # `X=a`, `X+=a`, `X[0]=a`: never the roborev word, even `X=/tmp/roborev`
         return Path(w).name == "roborev"
     return False
 
 
-def _moves_elsewhere(cmds: list[list[str]], routed: list[list[str]]) -> bool:
+def _moves_elsewhere(cmds: list[list[str]], routed: list[list[str]], raw: str) -> bool:
     """Some command of the line moves the shell (cd, pushd, also behind `command`/`builtin`), or
     a roborev command of it runs through another command or names another repository
     (`--repo`, `--chdir`): which repository's configuration applies is then not on the line.
@@ -467,7 +475,7 @@ def _moves_elsewhere(cmds: list[list[str]], routed: list[list[str]]) -> bool:
     if any((head := FB.command_head(words)) and head[0] in FB.MOVE_WORDS for words in cmds):
         return True
     return any(
-        not _plainly_here(words) or any(w.partition("=")[0] in _DIR_OPTIONS for w in words)
+        not _plainly_here(words, raw) or any(w.partition("=")[0] in _DIR_OPTIONS for w in words)
         for words in routed
     )
 
@@ -484,7 +492,7 @@ def _route_verdict(command: str, cwd: Path) -> tuple[int, str]:
     if not routed:
         return 0, ""
     routes = [(a, m) for _words, a, m in routed]
-    if _moves_elsewhere(cmds, [words for words, _a, _m in routed]):  # which repository's configuration applies is not on the line
+    if _moves_elsewhere(cmds, [words for words, _a, _m in routed], command):  # which repository's configuration applies is not on the line
         return REFUSE, (
             "ddflow lane: refused before anything was sent: a roborev route flag on a line "
             "that changes directory or names --repo/--chdir, so the configuration that applies "
