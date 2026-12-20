@@ -302,6 +302,16 @@ def _doctor_scope(repo: Path, which: str, cfg: Config) -> tuple[list[Harness], l
     return targets, notes + [n for n in stale if not which or n.startswith(f"{which}:")]
 
 
+def _approval_notes(checked: list[Harness]) -> tuple[dict[str, str], str]:
+    """Agents whose project-server approval ddflow cannot read: listed apart, never as a pass."""
+    found = {
+        h.id: h.mcp.approve_hint
+        for h in checked
+        if h.mcp.approve_hint and not h.mcp.approve_file and h.mcp.path
+    }
+    return found, "".join(f"\nMCP approval NOT VERIFIED for {k}: {v}" for k, v in found.items())
+
+
 def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
     """Drift for ``which``, or for every agent this project was adopted for.
 
@@ -317,14 +327,7 @@ def harness_doctor(repo: Path, which: str = "") -> O.Outcome:
     checked = [t for t in targets if t.id not in off]
     found = [f for h in checked for f in _findings(repo, h)]
     unchecked = [h.id for h in checked if PERM.verify(repo, h).state == "unverified"]
-    approvals = {
-        h.id: h.mcp.approve_hint
-        for h in checked
-        if h.mcp.approve_hint and not h.mcp.approve_file and h.mcp.path
-    }
-    approval_note = "".join(
-        f"\nMCP approval NOT VERIFIED for {k}: {v}" for k, v in approvals.items()
-    )
+    approvals, approval_note = _approval_notes(checked)
     perm_note = (
         f"unattended permissions NOT VERIFIED for: {', '.join(unchecked)}" if unchecked else ""
     )
