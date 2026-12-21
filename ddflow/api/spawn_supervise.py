@@ -209,6 +209,20 @@ def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) ->
         )
 
 
+def _note(repo: Path, lane: str, base: Any, detail: str) -> bool:
+    """Write the lane's detail only while the registry still holds the run ``base`` (one locked
+    read-compare-write): a follow-up that outlived its run never labels the newer one."""
+    try:
+        with REG.locked(repo, lane):
+            now = REG.read(repo, lane)
+            if now is None or not JW.same_run(base, now):
+                return False
+            REG.update(repo, lane, detail=detail)
+            return True
+    except REG.LockTimeout:
+        return False
+
+
 def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> bool:
     """A lane that ended with its item open while a detached job of its OWN still runs is resumed
     when that job ends, bounded by ``[lanes].job_resume_wait_s``; a job that outlives the bound
@@ -232,9 +246,9 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
     waited, wait_s = 0.0, float(cfg.lanes.job_resume_wait_s)
     ids = ", ".join(j.id for j in live)
     if wait_s > 0:
-        REG.update(repo, lane, detail=f"waiting up to {wait_s:.0f}s for its job {ids} to end")
+        _note(repo, lane, base, f"waiting up to {wait_s:.0f}s for its job {ids} to end")
     while waited < wait_s and live:
-        step = min(max(float(cfg.lanes.job_resume_poll_s), 0.05), wait_s - waited)
+        step = min(float(cfg.lanes.job_resume_poll_s), wait_s - waited)
         CLOCK.sleep(step)
         waited += step
         live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder)
@@ -242,9 +256,9 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
     if now is None or not JW.same_run(base, now):
         return True  # another run took the lane while it waited: this follow-up is stale
     if live:
-        REG.update(
-            repo, lane,
-            detail=f"needs-resume: its job {', '.join(j.id for j in live)} still runs after "
+        _note(
+            repo, lane, base,
+            f"needs-resume: its job {', '.join(j.id for j in live)} still runs after "
             f"{waited:.0f}s (left running): once it ends, ddflow spawn resume {lane}",
         )  # fmt: skip
         return True
@@ -252,9 +266,9 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
     got = spawn_run.resume(repo, lane, task=JW.continuation(jobs), agent=holder)
     if getattr(got, "exit", None) != O.OK:
         why = (getattr(got, "reason", "") or "refused")[:200]
-        REG.update(
-            repo, lane,
-            detail=f"needs-resume: its job {ids} ended but the resume was refused ({why}): "
+        _note(
+            repo, lane, base,
+            f"needs-resume: its job {ids} ended but the resume was refused ({why}): "
             f"ddflow spawn resume {lane}",
         )  # fmt: skip
     return True

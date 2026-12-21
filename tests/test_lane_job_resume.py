@@ -249,9 +249,23 @@ def test_the_end_classes_that_resume_are_a_knob(proj, monkeypatch):
     monkeypatch.setattr(
         SS.spawn_run, "resume", lambda *a, **k: calls.append("r") or type("R", (), {"exit": 0})()
     )
-    off = _cfg(job_resume_wait_s=30, job_resume_poll_s=1, job_resume_ends=["crash"])
-    assert SS.job_follow_up(proj, "L1", e, off, "idle_timeout") is False  # no longer listed
-    on = _cfg(job_resume_wait_s=30, job_resume_poll_s=1, job_resume_ends=["crash"])
-    assert SS.job_follow_up(proj, "L1", e, on, "crash") is True  # listed now
+    off = _cfg(job_resume_wait_s=30, job_resume_poll_s=1, job_resume_ends=[])
+    assert (
+        SS.job_follow_up(proj, "L1", e, off, "unfinished") is False
+    )  # the default class, unlisted
+    on = _cfg(job_resume_wait_s=30, job_resume_poll_s=1, job_resume_ends=["unfinished"])
+    assert SS.job_follow_up(proj, "L1", e, on, "unfinished") is True  # the same class, listed
     assert calls == ["r"]
     proc.wait()
+
+
+def test_a_follow_up_that_lost_its_run_never_writes_the_newer_runs_detail(proj):
+    e = _lane(proj)
+    newer = REG.read(proj, "L1")
+    newer.resumes += 1
+    newer.detail = "running"
+    REG.write(newer)
+    assert SS._note(proj, "L1", e, "needs-resume: stale") is False
+    assert REG.read(proj, "L1").detail == "running"
+    assert SS._note(proj, "L1", REG.read(proj, "L1"), "fresh") is True
+    assert REG.read(proj, "L1").detail == "fresh"
