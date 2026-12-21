@@ -22,7 +22,7 @@ from ..core import clock as CK
 from ..infra import fsio
 from ..services import resume_plan as RP
 from ..services import waiting as WT
-from ..services.ask import engine as ASK
+from ..services.approvals import view as V
 from ..services.autodrive import act as ACT
 from ..services.autodrive import resume as RS
 from ..services.lanes import owner as OW
@@ -130,7 +130,7 @@ class _Registry:
 
     def _approval_items(self, now: float) -> list[str]:
         out = []
-        for row in ASK.pending(self.st, now):
+        for row in V.waiting_for_a_person(self.st, now):
             try:
                 canon = json.loads(str(row.get("canon") or "{}"))
             except (TypeError, ValueError):
