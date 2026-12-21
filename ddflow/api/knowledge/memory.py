@@ -16,6 +16,14 @@ from ...services.logview import transaction_state, used_now, view_events
 from .._base import _load
 from .lessons import _store
 
+
+def _with_spans(out: O.Outcome, spans: int) -> O.Outcome:
+    """``out`` saying how many `<private>` spans the words lost, when any."""
+    if spans:
+        out.data["private_spans"] = spans
+    return out
+
+
 # -- operational memory ------------------------------------------------------------------
 
 
@@ -61,7 +69,7 @@ def memory_add(
     if chk.refusal is not None:
         return chk.refusal
     if chk.extension:
-        return DD.extend(log, cfg, chk, "memory.recorded")
+        return _with_spans(DD.extend(log, cfg, chk, "memory.recorded"), spans)
     data: dict[str, Any] = {"text": text, **IDS.key_field(minted), **chk.fields}
     if tags:
         # Only when given: the fold MERGES, keeping a field the event omits, and an

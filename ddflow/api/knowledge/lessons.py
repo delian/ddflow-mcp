@@ -81,7 +81,7 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
 
     log, cfg, st = _load(repo, agent)
     spans = 0
-    for name in ("title", "rule", "why", "how", "summary", "pattern"):
+    for name in ("title", "rule", "why", "how", "summary", "pattern", "globs"):
         clean, n = strip_private(getattr(draft, name) or "")
         if n:
             draft = replace(draft, **{name: clean})
@@ -130,7 +130,10 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
     if chk.refusal is not None:
         return chk.refusal
     if chk.extension:
-        return DD.extend(log, cfg, chk, "lesson.recorded", st=st, globs=csv_list(draft.globs))
+        out = DD.extend(log, cfg, chk, "lesson.recorded", st=st, globs=csv_list(draft.globs))
+        if spans:
+            out.data["private_spans"] = spans
+        return out
     with transaction_state(log):
         minted = IDS.confirm(
             cfg, "lesson", minted, used=used_now(log), hash_parts=(draft.title, draft.rule)

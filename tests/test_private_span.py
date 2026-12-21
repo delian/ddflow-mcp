@@ -45,9 +45,7 @@ def test_private_note_text():
 
 
 def _stored(repo) -> str:
-    return "\n".join(
-        e.raw if hasattr(e, "raw") else str(e.data) for e in EventLog(repo).read_all()
-    )
+    return "\n".join(e.raw if hasattr(e, "raw") else str(e.data) for e in EventLog(repo).read_all())
 
 
 def test_prompt_and_note_store_no_span(repo):
@@ -83,7 +81,10 @@ def test_def_fields_strip_private(repo):
     EventLog(repo).append(
         "def.recorded",
         "d1",
-        {"kind": "story", "fields": {"body": f"k <private>{SECRET}</private>", "n": ["<private>x"]}},
+        {
+            "kind": "story",
+            "fields": {"body": f"k <private>{SECRET}</private>", "n": ["<private>x"]},
+        },
     )
     stored = _stored(repo)
     assert SECRET not in stored and "<private>" not in stored
@@ -110,7 +111,9 @@ def test_lesson_pattern_is_stripped_before_the_scan(repo):
     subprocess.run(["git", "-C", str(repo), "add", "a.txt"], check=True)
     out = A.lesson_add(
         repo,
-        A.LessonDraft(title="t", rule="r", pattern=f"<private>{SECRET}</private>foo", globs="*.txt"),
+        A.LessonDraft(
+            title="t", rule="r", pattern=f"<private>{SECRET}</private>foo", globs="*.txt"
+        ),
         agent="a",
     )
     assert out.data["private_spans"] == 1
@@ -120,7 +123,41 @@ def test_lesson_pattern_is_stripped_before_the_scan(repo):
 
 def test_lookup_fields_strip_private_too(repo):
     A.memory_add(repo, "fact", tags=f"<private>{SECRET}</private>,keep", agent="a")
-    A.lesson_add(repo, A.LessonDraft(title="t", rule="r", globs=f"<private>{SECRET}</private>"), agent="a")
+    A.lesson_add(
+        repo, A.LessonDraft(title="t", rule="r", globs=f"<private>{SECRET}</private>"), agent="a"
+    )
     stored = _stored(repo)
     assert SECRET not in stored
     assert "keep" in stored
+
+
+def test_mcp_and_cli_json_carry_the_count(repo):
+    import json
+
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    tag = f"<private>{SECRET}</private>"
+    for argv in (
+        ("session", "prompt", "--text", f"go {tag}"),
+        ("session", "note", "--text", f"go {tag}"),
+        ("memory", "add", f"fact {tag}"),
+        ("lesson", "add", "--title", "t", "--rule", f"r {tag}"),
+    ):
+        code, out, err = run_cli(repo, "--json", *argv)
+        assert code == 0, err
+        assert json.loads(out)["private_spans"] == 1, argv
+    # the MCP projections list `private_spans` too: tests/golden/json/result_schemas.json
+
+
+def test_lesson_globs_are_stripped_before_the_scan(repo):
+    (repo / "a.txt").write_text("foo\n")
+    subprocess.run(["git", "-C", str(repo), "add", "a.txt"], check=True)
+    out = A.lesson_add(
+        repo,
+        A.LessonDraft(
+            title="t", rule="r", pattern="foo", globs=f"<private>{SECRET}</private>*.txt"
+        ),
+        agent="a",
+    )
+    assert out.data["sites"] == 1

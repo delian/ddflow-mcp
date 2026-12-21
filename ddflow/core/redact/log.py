@@ -149,11 +149,11 @@ def redact_event_data(
         elif k not in text and (k in LOG_VERBATIM_NAMES or (kind, k) in LOG_VERBATIM_FIELDS):
             # A lookup keeps its bytes, except a `<private>` span: a value with no such tag
             # is returned as it came (`strip_private` is then the identity).
-            v = _map_leaves(v, lambda s: strip_private(s)[0])
+            kept = _map_leaves(v, lambda s: strip_private(s)[0])
             if (kind, k) in LOG_NO_NETWORK_FIELDS:
-                out[k] = v
+                out[k] = kept
             else:
-                out[k] = network_leaves(v) if lookup_network else v
+                out[k] = network_leaves(kept) if lookup_network else kept
         else:
             out[k] = redact_leaves(v, redactor)
     return out

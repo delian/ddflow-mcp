@@ -640,7 +640,8 @@
   "schema": "lesson_add@1",
   "shape": "object",
   "payload": [
-   "id"
+   "id",
+   "private_spans"
   ],
   "output_schema": {
    "type": "object",
@@ -649,6 +650,7 @@
      "const": "lesson_add@1"
     },
     "id": {},
+    "private_spans": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -1592,6 +1594,7 @@
    "how",
    "item",
    "declined",
+   "private_spans",
    "lane",
    "controller",
    "handle",
@@ -1609,6 +1612,7 @@
     "how": {},
     "item": {},
     "declined": {},
+    "private_spans": {},
     "lane": {},
     "controller": {},
     "handle": {},
@@ -1771,7 +1775,8 @@
   "payload": [
    "redactions",
    "session",
-   "how"
+   "how",
+   "private_spans"
   ],
   "output_schema": {
    "type": "object",
@@ -1782,6 +1787,7 @@
     "redactions": {},
     "session": {},
     "how": {},
+    "private_spans": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -2126,7 +2132,8 @@
   "shape": "object",
   "payload": [
    "id",
-   "replaced"
+   "replaced",
+   "private_spans"
   ],
   "output_schema": {
    "type": "object",
@@ -2136,6 +2143,7 @@
     },
     "id": {},
     "replaced": {},
+    "private_spans": {},
     "export_refresh": {},
     "ci": {},
     "progress": {},
@@ -3889,6 +3897,53 @@
   "shape": "text",
   "payload": "text",
   "output_schema": null,
+  "array_schema": null
+ },
+ "ddflow_resources": {
+  "command": "resources",
+  "schema": "resources@1",
+  "shape": "object",
+  "payload": [
+   "cpu_pct",
+   "cpu_cores",
+   "psi_cpu",
+   "psi_io",
+   "psi_mem",
+   "mem_available_pct",
+   "disk_used_pct",
+   "inode_used_pct",
+   "pids_used_pct",
+   "fd_used_pct",
+   "filesystems",
+   "reasons"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "resources@1"
+    },
+    "cpu_pct": {},
+    "cpu_cores": {},
+    "psi_cpu": {},
+    "psi_io": {},
+    "psi_mem": {},
+    "mem_available_pct": {},
+    "disk_used_pct": {},
+    "inode_used_pct": {},
+    "pids_used_pct": {},
+    "fd_used_pct": {},
+    "filesystems": {},
+    "reasons": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
   "array_schema": null
  },
  "ddflow_roadmap_review": {
