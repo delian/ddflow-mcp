@@ -96,3 +96,14 @@ def test_completion_still_wants_an_independent_reviewer_until_one_is_named(repo)
     )  # fmt: skip
     _c, out2, err2 = run_cli(repo, "complete", "T1", "--check", "--model", "claude-opus-5")
     assert "reviewer independence not satisfied" not in out2 + err2, out2 + err2
+
+
+def test_a_bare_pass_that_settles_a_reviewed_round_keeps_the_reviewer_and_stays_passed(repo):
+    _item(repo)
+    run_cli(
+        repo, "gate", "record", "T1", "standards", "--outcome", "partial", "--reason", "found 1", "--evidence", "found 1",
+        "--reviewer-model", "gemini-2.5-pro",
+    )  # fmt: skip
+    run_cli(repo, "gate", "record", "T1", "standards", "--outcome", "passed", "--evidence", "fixed")
+    show = json.loads(run_cli(repo, "--json", "show", "T1")[1])
+    assert show["gates"]["standards"]["outcome"] == "passed", show["gates"]["standards"]

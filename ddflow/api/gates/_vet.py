@@ -334,7 +334,15 @@ def _roborev_reviewer(
 
 
 def _anonymous_standards(
-    gate: str, result: str, reason: str, ev: dict[str, Any], by: str, *, skip: bool, cfg=None
+    gate: str,
+    result: str,
+    reason: str,
+    ev: dict[str, Any],
+    by: str,
+    *,
+    skip: bool,
+    cfg=None,
+    prior=None,
 ) -> tuple[str, str, str]:
     """(result, reason, note) for a `standards` PASS no reviewer stands behind. A pass that
     names no reviewer model and carries no verified roborev job or declared family shows no
@@ -347,7 +355,10 @@ def _anonymous_standards(
     if cfg is not None and not cfg.gates.standards_needs_reviewer:
         return result, reason, ""
     roborev = ev.get("roborev") or {}
-    if by or ev.get("model") or ev.get("family") or roborev.get("verified"):
+    # A bare record that settles a review keeps the reviewer of the round it settles (the fold's
+    # `_carry_reviewer`): judge the evidence it will END with, not only what was typed.
+    carried = any((prior or {}).get(k) for k in ("model", "family", "reviewer"))
+    if carried or by or ev.get("model") or ev.get("family") or roborev.get("verified"):
         return result, reason, ""
     why = (
         "no reviewer family or tier recorded (pass `--reviewer-model <model>` of the reviewer "
