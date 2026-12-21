@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "resources.pids_busy_pct"
+new = '80.0'
+why = "Used share of the cgroup process limit (pids.current over pids.max, the tightest level) at which the level is busy; unknown when the limit is unset."
+impact = "additive"

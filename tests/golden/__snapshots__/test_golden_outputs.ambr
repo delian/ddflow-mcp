@@ -836,6 +836,37 @@
           engine's own writes, so it has no approval route. A person at a terminal is
           unaffected. An agent's edit of this knob is a `config.set`, which needs a
           person's approval.
+      autodrive.resume = 'advise'   [default]
+          What an autodrive tick does about a stopped lane with unfinished work: 'off'
+          reads nothing, 'advise' (default) only reports which lanes it would resume
+          and why not the others, 'auto' adopts each resumable lane of THIS controller
+          under its own identity (`lane.owned` adopt, a compare-and-swap, so two
+          controllers never both take it) and relaunches it through the lane backend,
+          inside `lane_cap`, `per_tick`, `retries` and `backoff_s`. It never resumes a
+          lane while dispatch is paused, a lane a peer owns or lives under, an item
+          waiting on an approval or on a held glob (it waits with `ddflow wait`), nor
+          work that needs a person (a dirty tree, a merge), and it never kills a
+          process. Every decision is a `lane.resume` event with actor 'autodrive'. An
+          unrecognised value in a config file is warned about, reported by `doctor`
+          and falls back to 'advise', the strictest (ddflow only reports what it would
+          resume); `config --set`, `ddflow_configure` and the environment refuse it,
+          and so does loading ddflow's own source tree, where the file and the code
+          are one commit.
+      autodrive.lane_cap = 5   [default]
+          Most lanes running at once, resumed ones included (default 5, D-autodrive-
+          answers). A resume that would exceed it is skipped with the reason.
+      autodrive.per_tick = 2   [default]
+          Most lanes one autodrive tick resumes (default 2). 0 resumes none.
+      autodrive.retries = 3   [default]
+          Most resume attempts per lane inside `window_s`, failed launches included
+          (default 3). Past it the lane is left to the operator, with the reason
+          recorded; repeated identical attempts never become another silent wait.
+      autodrive.backoff_s = 300   [default]
+          Seconds to wait after a lane's first resume attempt before the next (default
+          300); it doubles with every further attempt inside `window_s`.
+      autodrive.window_s = 21600   [default]
+          Seconds a resume attempt counts against a lane's `retries` and its backoff
+          (default 21600, six hours).
       baseline.keep = 14   [default]
           Days the baseline store keeps a measured base sha (`.ddflow/local/baseline-
           store/`, git-ignored, per project). An entry older than this is pruned the
@@ -6059,6 +6090,45 @@
           unannounced change stops the release); `config --set`, `ddflow_configure`
           and the environment refuse it, and so does loading ddflow's own source tree,
           where the file and the code are one commit.
+      resources.cpu_busy_pct = 0.0   [default]
+          cpu (load over effective cores, percent) at which the level is busy. 0
+          follows the governor: [schedule.signals.load_per_core] low times 100, so
+          there is one source of truth. A number above 0 overrides it for the level
+          only.
+      resources.cpu_overloaded_pct = 0.0   [default]
+          cpu percent at which the level is overloaded. 0 follows
+          [schedule.signals.load_per_core] high times 100; a number above 0 overrides
+          it for the level only.
+      resources.psi_busy_pct = 10.0   [default]
+          Kernel pressure-stall percent (some avg10, for cpu, io and memory alike) at
+          which the level is busy.
+      resources.psi_overloaded_pct = 30.0   [default]
+          Kernel pressure-stall percent at which the level is overloaded.
+      resources.mem_available_busy_pct = 25.0   [default]
+          Available memory (percent, clamped by a cgroup limit) at or under which the
+          level is busy. Lower is worse for this figure.
+      resources.mem_available_overloaded_pct = 10.0   [default]
+          Available memory percent at or under which the level is overloaded.
+      resources.disk_busy_pct = 85.0   [default]
+          Used share of the worst of the repo, worktree and temp filesystems at which
+          the level is busy.
+      resources.disk_overloaded_pct = 93.0   [default]
+          Used share of the worst filesystem at which the level is overloaded; the
+          hint then says to run ddflow cleanup.
+      resources.inode_busy_pct = 85.0   [default]
+          Used-inode share of the worst filesystem at which the level is busy.
+      resources.inode_overloaded_pct = 95.0   [default]
+          Used-inode share of the worst filesystem at which the level is overloaded.
+      resources.pids_busy_pct = 80.0   [default]
+          Used share of the cgroup process limit (pids.current over pids.max, the
+          tightest level) at which the level is busy; unknown when the limit is unset.
+      resources.pids_overloaded_pct = 95.0   [default]
+          Used share of the process limit at which the level is overloaded.
+      resources.fd_busy_pct = 80.0   [default]
+          Open file descriptors over the soft limit, in percent, at which the level is
+          busy.
+      resources.fd_overloaded_pct = 95.0   [default]
+          Open file descriptor share at which the level is overloaded.
       restart.window_s = 3600   [default]
           How long after a machine restart is seen the per-lane IDLE and ORPHAN_WAIT
           findings of the lanes that died with it are folded into the single RESTARTED

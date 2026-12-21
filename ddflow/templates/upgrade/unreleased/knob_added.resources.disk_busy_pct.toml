@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "resources.disk_busy_pct"
+new = '85.0'
+why = "Used share of the worst of the repo, worktree and temp filesystems at which the level is busy."
+impact = "additive"
