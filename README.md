@@ -1026,5 +1026,5 @@ one of them with its doc.
 | [docs/HANDOFF.md](docs/HANDOFF.md) | History: the 2026-09-27 hand-off between sessions (the integration branch, what stopped where). Not current: the live state is `ddflow brief` |
 | [docs/BACKLOG.md](docs/BACKLOG.md) | History: the findings accepted but not fixed in the first build; migrated into the queue on 2026-09-28, where `ddflow list` is the live view |
 | [templates/drivers/implement-phase.md](ddflow/templates/drivers/implement-phase.md) | The canonical agent-agnostic driver |
-| [templates/drivers/deltas/](ddflow/templates/drivers/deltas/) | Per-agent deltas: Claude, Gemini, Codex, Copilot, Kilo, Cursor |
+| [templates/drivers/deltas/](ddflow/templates/drivers/deltas/) | Per-agent deltas: Claude, Codex, Copilot, Kilo, Cursor |
 | [probes/](probes/) | Runnable probes behind the research verdicts |

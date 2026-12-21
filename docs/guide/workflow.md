@@ -1496,10 +1496,10 @@ part that matters.
   next `pre-commit install` would discard the edit): it advises a `repo: local` hook in
   `.pre-commit-config.yaml` (`ddflow precommit` proposes it), says nothing needs installing
   when the framework already runs ddflow's check, and `--force` replaces the generated hook.
-* **Hooks say which ddflow wrote them.** A git hook, a Claude/Gemini hook command and the
+* **Hooks say which ddflow wrote them.** A git hook, a Claude hook command and the
   frozen-files block `onboard` adds to `.pre-commit-config.yaml` are each a stamped
   region (`# ddflow:begin hooks/pre-commit ddflow=<version> fmt=<level> sha=<digest>` ...
-  `# ddflow:end ...`; the Claude/Gemini command carries its markers as shell comments).
+  `# ddflow:end ...`; the Claude command carries its markers as shell comments).
   `hooks install` refreshes the region and keeps every line around it; an older ddflow
   refuses (`upgrade ddflow to >= X`) to rewrite one a newer format level wrote, and a region
   you edited by hand is copied to `.ddflow/backups/` first. A git hook written before the stamp
@@ -1507,14 +1507,14 @@ part that matters.
   versions) is still ddflow's and, as it always was, is replaced whole (lines you added to
   one are not kept; add them after upgrading). `hooks uninstall` removes the
   region and leaves your own lines.
-* **Hooks find ddflow when they run, and fail open.** The git hooks and the Claude/Gemini
+* **Hooks find ddflow when they run, and fail open.** The git hooks and the Claude
   hook commands record the launcher that installed them, but try it only first: if that
   script or interpreter no longer exists or is no longer executable (a deleted venv, an uninstalled tool, a removed
   worktree) they run `ddflow` from `PATH`, and when there is none they print one line
   (`ddflow: not found ... run: ddflow hooks install`) and let the commit or turn go on.
   A missing tool never blocks a commit, but a check that silently stopped is reported:
   `ddflow hooks status` prints a `DANGLING LAUNCHER` line and `ddflow doctor` a problem
-  (a note when `ddflow` on `PATH` still runs the hook) for each git hook, Claude/Gemini
+  (a note when `ddflow` on `PATH` still runs the hook) for each git hook, Claude
   hook command and `ddflow` MCP entry (`.mcp.json` and the other agents' JSON configs) whose
   recorded path is gone, naming the refresh: `ddflow hooks install` (git hooks),
   `ddflow hooks install --claude` / `--harness <id>` (harness hooks), `ddflow adopt` (MCP entries).
@@ -1579,12 +1579,11 @@ part that matters.
   the agent's own deny reply. Only the shapes are verified against ddflow's tests; each was
   read from the vendor's documentation and **none was observed to block a live client** by
   these tests. Claude Code, Codex, Qwen, Kimi, dsh and Devin get the nested
-  `hookSpecificOutput`; Gemini, Tabnine and VS Code the same plus `decision: deny`; Grok and
+  `hookSpecificOutput`; Tabnine and VS Code the same plus `decision: deny`; Grok and
   OpenHands `decision: deny`; Goose and Hermes `decision: block`; Copilot a top-level
   `permissionDecision`; Cursor `permission: deny`. Antigravity, Cline, Windsurf, Kilo,
   opencode and Vibe get **no reply**: the refusal is only reported on stderr. A reply is not
-  enough on its own: the hook must be installed (ddflow writes no `BeforeTool` hook for
-  Gemini, and no hook file for several agents) and the call must be read (Grok's `toolInput`,
+  enough on its own: the hook must be installed (some agents have no hook file ddflow writes) and the call must be read (Grok's `toolInput`,
   and shell tools not named `bash`, `shell` or `run_shell_command`, are not judged).
   `ddflow harness list` therefore claims a native pre-tool door only for the nested reply.
   A call by a known read tool (`read_file`, `Read`, `grep` and the like) names a path but is

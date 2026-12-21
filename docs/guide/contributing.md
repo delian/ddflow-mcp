@@ -217,7 +217,7 @@ Four backends, because "any LLM" means four wire formats in practice:
 | `openai` *(default)* | anything OpenAI-compatible — which is most things | ollama, vLLM, LM Studio, llama.cpp, sglang, LiteLLM, OpenAI, DeepSeek, Groq, Together, Fireworks, Mistral, OpenRouter, xAI |
 | `anthropic` | the Messages API (system is a top-level field, not a message) | Claude |
 | `gemini` | `generateContent` (key in the query string, not a header) | Gemini |
-| `command` | **anything at all** — a CLI that reads a prompt on stdin and writes the reply to stdout | `claude -p`, `gemini -p`, `codex exec`, `llm -m`, your own script |
+| `command` | **anything at all** — a CLI that reads a prompt on stdin and writes the reply to stdout | `claude -p`, `codex exec`, `llm -m`, your own script |
 
 `command` is the escape hatch that makes the answer to "can it use *X*?" always yes: a
 model with no HTTP API, behind a corporate gateway, or wrapped in an in-house tool is
