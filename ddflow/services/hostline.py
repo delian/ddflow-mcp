@@ -11,6 +11,7 @@ line is empty and the surface is exactly what it was.
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 from collections.abc import Callable
@@ -28,6 +29,7 @@ _READ_BUDGET_S = 1.0
 #: Most repositories remembered at once (a long-lived server sees many paths).
 _CACHE_MAX = 16
 _cache: dict[tuple[str, str], tuple[float, str]] = {}
+_lock = threading.Lock()  # a server answers on several threads: lookup and store are atomic
 
 
 def host_line(
@@ -42,7 +44,8 @@ def host_line(
     injected = probe is not None
     marks = RP.marks_from(cfg.schedule.signals, RP.section_of(cfg))
     key = (str(repo), repr(marks))  # another config's marks judge the same reading differently
-    hit = _cache.get(key)
+    with _lock:
+        hit = _cache.get(key)
     if not injected and hit is not None and clock() - hit[0] < _CACHE_S:
         return hit[1]
     if probe is None:
@@ -52,9 +55,11 @@ def host_line(
     reading = probe.read()
     line = compact(reading, pressure(reading, marks))
     if not injected:
-        if len(_cache) >= _CACHE_MAX:
-            _cache.clear()
-        _cache[key] = (clock(), line)  # stamped after the read, so a slow read still counts once
+        with _lock:
+            _cache.pop(key, None)
+            while len(_cache) >= _CACHE_MAX:
+                del _cache[next(iter(_cache))]  # the oldest goes, a fresh reading stays
+            _cache[key] = (clock(), line)  # stamped after the read, so a slow read counts once
     return line
 
 
