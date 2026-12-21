@@ -1,22 +1,22 @@
 """The one-line host figure every status surface carries (RES-surface-compact).
 
 Ports and adapters: the reading comes through the ``HostResources`` port (the Linux adapter
-``infra.hostprobe`` by default, ``FakeHostResources`` in tests); the clock is a parameter.
+``infra.hostprobe`` by default, ``FakeHostResources`` in tests); the clock is the ``Clock`` port's monotonic (a parameter).
 
 One reading per command: the line is cached for a second per repository, so a command that
 shows it in two places samples once. Sampling is the cheap probe (no subprocess) bounded to
-one second a reader. When ``[resources].surface_line`` is false, or nothing can be read, the
-line is empty and the surface is exactly what it was.
+one second a reader. When ``[resources].surface_line`` is false the line is empty and the surface is exactly what it
+was; when nothing can be read it says ``host: unknown``.
 """
 
 from __future__ import annotations
 
 import threading
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from ..adapters import clock as ADPC
 from ..adapters.host_resources import FIELDS, HostResources
 from ..core.resources import compact, pressure
 from ..infra import hostprobe
@@ -36,7 +36,7 @@ def host_line(
     repo: Path,
     cfg: Any,
     probe: HostResources | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = ADPC.DEFAULT.monotonic,
 ) -> str:
     """``host: ok cpu 41% ...`` for this repository, or ``""`` when the surface line is off."""
     if not cfg.resources.surface_line:
