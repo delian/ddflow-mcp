@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import json
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -54,8 +55,11 @@ class _Registry:
 
     def facts(self) -> tuple[Sequence[RS.Candidate], RS.World]:
         now, events = CLOCK.wall(), self.log.read_all()
+        cfg = self.cfg
+        if cfg.recovery.session_start == "off":  # the plan's own switch is independent of this one
+            cfg = replace(cfg, recovery=replace(cfg.recovery, session_start="propose"))
         got = RL.plan_of(
-            self.repo, self.log, self.cfg, self.st, events, now, self.plan,
+            self.repo, self.log, cfg, self.st, events, now, self.plan,
             recovery=self.recovery, show_all=False, directives=False,
         )  # fmt: skip
         owned = OW.latest(events)
@@ -105,6 +109,7 @@ class _Registry:
                 or rec is None
                 or item is None
                 or item.terminal
+                or OW.beat(self.st, rec, lane) > CK.epoch(e.ts)  # alive since the failure
             ):
                 continue
             out.append(

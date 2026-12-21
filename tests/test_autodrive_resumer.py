@@ -400,3 +400,33 @@ def test_a_lane_adopted_and_failed_to_launch_stays_a_candidate(repo):
     got = reg._failed_launches(events, OW.latest(events), set())
     assert [(c.lane, c.item, c.cls) for c in got] == [("lane-x", "T-x", "RESTARTED_BOOT")]
     assert reg._failed_launches(events, OW.latest(events), {"lane-x"}) == []
+
+
+def test_a_failed_launch_is_not_retried_once_the_lane_shows_life(repo):
+    import time
+
+    from ddflow.api import autodrive_resume as AR
+    from ddflow.core.model import fold
+    from ddflow.infra import procowner as PO
+    from ddflow.infra.log import EventLog
+    from ddflow.services.lanes import owner as OW
+
+    cfg, log = Config(), EventLog(repo, "ctl")
+    log.append("task.added", "T-y", {"title": "y", "globs": ["y.py"]})
+    me = PO.Instance("s1", PO.boot_id(), PO.pid_namespace(), PO.hostname(), 1, "1")
+    OW.record_claim(log, cfg, "lane-y", me)
+    log.append(
+        "lane.resume",
+        "s",
+        {"lane": "lane-y", "item": "T-y", "class": "RESTARTED_BOOT", "epoch": 1, "outcome": "failed",
+         "actor": "autodrive", "attempt": 1, "reason": "", "mode": "auto", "session": ""},
+    )  # fmt: skip
+    time.sleep(0.01)
+    log.append(
+        "lease.acquired",
+        "T-y",
+        {"holder": "lane-y", "at": time.time(), "ttl_s": 5400, "kind": "task"},
+    )
+    events = log.read_all()
+    reg = AR._Registry(repo, log, cfg, fold(events, strict=False), None)
+    assert reg._failed_launches(events, OW.latest(events), set()) == []

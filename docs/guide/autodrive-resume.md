@@ -19,7 +19,7 @@ has not elapsed; or `lane_cap` (running plus resumed, default 5) or `per_tick` i
 Every decision is a `lane.resume` event with `actor = autodrive` and the attempt number. A spawned
 lane is relaunched with `spawn resume` (which refuses a live lane); a harness-native lane is adopted
 and the record carries the launch text for the control session. Nothing is ever killed.
-Entry point: `ddflow.api.autodrive_resume.tick`.
+Entry point: `ddflow.api.autodrive_resume.tick`. It is not yet called by a scheduler or verb (follow-up: register it on the schedule tick's automatic calls or add it to the dispatch tick); `[recovery] session_start = off` does not disable it, `[autodrive] resume` does.
 
 ## Ports and adapters
 
