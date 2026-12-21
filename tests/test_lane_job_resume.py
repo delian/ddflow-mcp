@@ -170,3 +170,41 @@ def test_a_job_that_only_mentions_the_supervisor_is_still_waited_for(proj):
     assert not JW._is_supervisor(
         f"ddflow ci run -- echo {SS.spawn_run.SUPERVISOR}-ci/run.sh", SS.spawn_run.SUPERVISOR
     )
+
+
+def test_an_unparseable_command_does_not_crash_and_a_mention_is_not_a_supervisor():
+    S = SS.spawn_run.SUPERVISOR
+    assert not JW._is_supervisor("sleep 100 # don't stop", S)
+    assert not JW._is_supervisor(f"ddflow ci run -- echo {S}", S)
+
+
+def test_a_newer_run_taking_the_lane_while_waiting_abandons_the_follow_up(proj, monkeypatch):
+    e = _lane(proj)
+    proc = _job(proj, 3, proj / "job.log")
+    monkeypatch.setattr(SS.spawn_run, "resume", lambda *a, **k: pytest.fail("stale: no resume"))
+    real = SS.CLOCK.sleep
+
+    def sleep_then_new_run(s):
+        real(s)
+        now = REG.read(proj, "L1")
+        now.resumes += 1  # an operator resumed the lane meanwhile
+        REG.write(now)
+
+    monkeypatch.setattr(SS.CLOCK, "sleep", sleep_then_new_run)
+    cfg = _cfg(job_resume_wait_s=30, job_resume_poll_s=1)
+    assert SS.job_follow_up(proj, "L1", e, cfg, "unfinished") is True
+    assert "needs-resume" not in REG.read(proj, "L1").detail
+    proc.wait()
+
+
+def test_the_wait_never_sleeps_past_its_bound(proj, monkeypatch):
+    e = _lane(proj)
+    proc = _job(proj, 3, proj / "job.log")
+    slept: list[float] = []
+    monkeypatch.setattr(SS.CLOCK, "sleep", slept.append)
+    monkeypatch.setattr(SS.spawn_run, "resume", lambda *a, **k: pytest.fail("must not resume"))
+    cfg = _cfg(job_resume_wait_s=2, job_resume_poll_s=10)
+    assert SS.job_follow_up(proj, "L1", e, cfg, "unfinished") is True
+    assert slept == [2.0]
+    assert "needs-resume" in REG.read(proj, "L1").detail
+    proc.wait()

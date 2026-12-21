@@ -231,11 +231,15 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
     if wait_s > 0:
         REG.update(repo, lane, detail=f"waiting up to {wait_s:.0f}s for its job {ids} to end")
     while waited < wait_s and live:
-        CLOCK.sleep(float(cfg.lanes.job_resume_poll_s))
-        waited += float(cfg.lanes.job_resume_poll_s)
+        step = min(float(cfg.lanes.job_resume_poll_s), wait_s - waited)
+        CLOCK.sleep(step)
+        waited += step
         live = JW.own_live_jobs(
             _load_fresh(repo, holder)[2].jobs, e.item, holder, spawn_run.SUPERVISOR
         )
+    now = REG.read(repo, lane)
+    if now is None or not JW.same_run(e, now):
+        return True  # another run took the lane while it waited: this follow-up is stale
     if live:
         REG.update(
             repo, lane,

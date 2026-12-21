@@ -51,12 +51,29 @@ def own_live_jobs(
 
 
 def _is_supervisor(command: Any, supervisor: str) -> bool:
-    """True when ``command`` runs the supervisor module itself (``-m <supervisor>`` or the bare
-    module path as an argument), not merely a command whose text mentions it."""
+    """True when ``command`` RUNS the supervisor module (``-m <supervisor>`` or it as argv[0]),
+    not merely mentions it. A command shlex cannot parse is split on whitespace."""
     if not supervisor:
         return False
-    argv = shlex.split(command) if isinstance(command, str) else [str(a) for a in command]
-    return any(a == supervisor for a in argv)
+    if isinstance(command, str):
+        try:
+            argv = shlex.split(command)
+        except ValueError:
+            argv = command.split()
+    else:
+        argv = [str(a) for a in command]
+    return bool(argv) and (
+        argv[0] == supervisor or any(p == "-m" and n == supervisor for p, n in zip(argv, argv[1:]))
+    )
+
+
+def same_run(a: Any, b: Any) -> bool:
+    """True when two registry reads are the same run of a lane (a resume or restart changes one)."""
+    return (a.resumes, a.started_at, a.supervisor_pid) == (
+        b.resumes,
+        b.started_at,
+        b.supervisor_pid,
+    )
 
 
 def tail(log: str) -> str:
