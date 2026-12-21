@@ -5,6 +5,8 @@ and the event log under them) use it and say how many spans they stripped."""
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
 from ddflow import api as A
@@ -105,6 +107,7 @@ def test_private_only_capture_is_empty(repo):
 
 def test_lesson_pattern_is_stripped_before_the_scan(repo):
     (repo / "a.txt").write_text("foo\n")
+    subprocess.run(["git", "-C", str(repo), "add", "a.txt"], check=True)
     out = A.lesson_add(
         repo,
         A.LessonDraft(title="t", rule="r", pattern=f"<private>{SECRET}</private>foo", globs="*.txt"),
