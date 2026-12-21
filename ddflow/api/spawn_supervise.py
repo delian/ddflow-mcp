@@ -32,8 +32,8 @@ from ..services.approvals import question as Q
 from ..services.lane_driver import Result
 from ..services.lanes import budgetstop as BS
 from ..services.lanes import ended as EN
-from ..services.lanes import launch as LN
 from ..services.lanes import jobwait as JW
+from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
 from ..services.lanes import prepare as PR
 from ..services.lanes import registry as REG
