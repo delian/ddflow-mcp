@@ -161,3 +161,11 @@ def test_lesson_globs_are_stripped_before_the_scan(repo):
         agent="a",
     )
     assert out.data["sites"] == 1
+
+
+def test_private_only_lesson_title_records_nothing(repo):
+    out = A.lesson_add(
+        repo, A.LessonDraft(title=f"<private>{SECRET}</private>", rule="r"), agent="a"
+    )
+    assert out.exit != 0
+    assert not [e for e in EventLog(repo).read_all() if e.kind == "lesson.recorded"]

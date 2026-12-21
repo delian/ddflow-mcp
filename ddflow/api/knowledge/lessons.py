@@ -86,6 +86,10 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
         if n:
             draft = replace(draft, **{name: clean})
             spans += n
+    if not draft.title.strip():
+        return O.failed(
+            "lesson.recorded", "a lesson needs a title (nothing is left once private spans go)"
+        )
     minted = IDS.mint(
         cfg, st, "lesson", events=log.read_all, given=draft.id, hash_parts=(draft.title, draft.rule)
     )
