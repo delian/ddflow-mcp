@@ -120,6 +120,10 @@ class LanesConfig:
         doc="Seconds between the supervisor's looks at the lane's own detached job while it waits for it to end (`job_resume_wait_s`). A look reads the log and a process table entry, nothing more.",
         check=_positive,
     )
+    job_resume_ends: list[str] = knob(
+        factory=lambda: ["unfinished", "idle_timeout"],
+        doc="The lane end classes after which the supervisor waits for the lane's own detached job and resumes the session when it ends (`job_resume_wait_s`): `unfinished` (it ended its turn with the item open) and `idle_timeout` (stopped for silence). An operator stop, a budget stop or a crash are not listed: add a class here to resume after it too, remove one to leave it to a manual `ddflow spawn resume`. Empty turns the job-end resume off.",
+    )
     end_model_patterns: list[str] = knob(
         factory=lambda: [
             r"\b404\b",

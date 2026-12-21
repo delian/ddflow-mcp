@@ -214,14 +214,14 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
     when that job ends, bounded by ``[lanes].job_resume_wait_s``; a job that outlives the bound
     (or a wait of 0) leaves the lane `needs-resume` naming the job. The job is never stopped.
     True when the lane had such a job (this follow-up handled it). Only ends of class
-    ``JW.RESUMABLE_ENDS`` qualify: every other class (an operator stop, a crash, a budget stop)
+    ``[lanes].job_resume_ends`` qualify: every other class (an operator stop, a crash, a budget stop)
     is left to the existing re-offer route, which is its resumer.
 
     Ports and adapters: api layer (use-case orchestration); reuses the lane registry (REG), the
     job store via ``_load_fresh``, the CLOCK port and ``spawn_run.resume``; the ownership and
     wording rules are pure functions in ``services/lanes/jobwait.py``. No new port."""
     holder = e.holder or lane
-    if klass not in JW.RESUMABLE_ENDS or not _item_open(repo, e.item, holder):
+    if klass not in cfg.lanes.job_resume_ends or not _item_open(repo, e.item, holder):
         return False
     base = REG.read(repo, lane)  # read BEFORE the job scan: it anchors this follow-up to its run
     if base is None or not JW.same_run(e, base):
@@ -234,7 +234,7 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
     if wait_s > 0:
         REG.update(repo, lane, detail=f"waiting up to {wait_s:.0f}s for its job {ids} to end")
     while waited < wait_s and live:
-        step = min(float(cfg.lanes.job_resume_poll_s), wait_s - waited)
+        step = min(max(float(cfg.lanes.job_resume_poll_s), 0.05), wait_s - waited)
         CLOCK.sleep(step)
         waited += step
         live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder)

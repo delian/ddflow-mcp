@@ -144,7 +144,7 @@ def test_an_operator_stop_is_never_resumed_on_a_job_end(proj, monkeypatch):
     proc = _job(proj, 1.5, proj / "job.log")
     monkeypatch.setattr(SS.spawn_run, "resume", lambda *a, **k: pytest.fail("must not resume"))
     cfg = _cfg(job_resume_wait_s=30, job_resume_poll_s=1)
-    for klass in ("operator_stopped", "budget_stopped", "crash", ""):
+    for klass in ("operator_stopped", "budget_stopped", "crash", ""):  # not in the default list
         assert SS.job_follow_up(proj, "L1", e, cfg, klass) is False
     assert REG.read(proj, "L1").detail == ""
     proc.wait()
@@ -238,5 +238,20 @@ def test_the_supervisor_recording_its_pid_after_the_entry_was_read_is_the_same_r
     assert SS.job_follow_up(
         proj, "L1", e, _cfg(job_resume_wait_s=30, job_resume_poll_s=1), "unfinished"
     )
+    assert calls == ["r"]
+    proc.wait()
+
+
+def test_the_end_classes_that_resume_are_a_knob(proj, monkeypatch):
+    e = _lane(proj)
+    proc = _job(proj, 1.5, proj / "job.log")
+    calls: list[str] = []
+    monkeypatch.setattr(
+        SS.spawn_run, "resume", lambda *a, **k: calls.append("r") or type("R", (), {"exit": 0})()
+    )
+    off = _cfg(job_resume_wait_s=30, job_resume_poll_s=1, job_resume_ends=["crash"])
+    assert SS.job_follow_up(proj, "L1", e, off, "idle_timeout") is False  # no longer listed
+    on = _cfg(job_resume_wait_s=30, job_resume_poll_s=1, job_resume_ends=["crash"])
+    assert SS.job_follow_up(proj, "L1", e, on, "crash") is True  # listed now
     assert calls == ["r"]
     proc.wait()

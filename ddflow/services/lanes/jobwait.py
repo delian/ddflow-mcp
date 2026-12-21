@@ -27,11 +27,6 @@ LOG_TAIL_BYTES = 600
 #: ``command`` (which the log redacts and a look-alike command can imitate).
 SUPERVISOR_ROLE = "lane-supervisor"
 
-#: The ends an automatic resume on a job's end may follow: the lane ended its turn (unfinished) or
-#: was stopped for silence (idle_timeout). An operator's stop, a budget stop, a crash or an auth
-#: failure are deliberate or fatal: those stay on the manual `spawn resume` path.
-RESUMABLE_ENDS = ("unfinished", "idle_timeout")
-
 
 def own_live_jobs(jobs: Mapping[str, Any], item: str, holder: str) -> list[Any]:
     """The jobs ``holder`` started for ``item`` that are still running on this host, oldest first.
