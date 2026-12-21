@@ -46,3 +46,10 @@ def test_the_retired_gemini_flag_is_refused_with_the_same_note(repo):
         assert code == 3 and "retired" in text and "antigravity" in text
         assert "traceback" not in text
     assert not (repo / ".gemini").exists()
+
+
+def test_the_gemini_cli_reviewer_command_preset_is_gone_but_the_api_route_stays():
+    from ddflow.services.review.model import PRESETS
+
+    assert "gemini-cli" not in PRESETS
+    assert "gemini" in PRESETS

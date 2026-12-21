@@ -44,7 +44,7 @@ refuses the call with the id and `ddflow wait --approval ID --timeout N`; the sa
 the same question, and a label ending `(Recommended)` becomes the recommendation. The tool names are
 descriptor data: `[hooks] question_tools`, each also listed in `lane_denied_tools`. A harness with no
 pre-tool door (aider, cody, glm, qodo, replit) cannot intercept: its lane instruction text is the only
-route. A harness with a door but no verified question tool name (for example Gemini `ask_user`)
+route. A harness with a door but no verified question tool name (for example a tool an agent names `ask_user`)
 keeps the plain refusal until a probe names the tool. An interactive session keeps its native tool:
 its user answers it in place.
 

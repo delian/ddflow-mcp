@@ -48,7 +48,7 @@ answer names the file written, and a write in a worktree says that it takes effe
 branch lands. The machine-local `.ddflow/local/config.toml` is one per machine, read from the
 primary by every worktree, and is never written in a worktree. An agent's approval
 (`--approval ID`) binds the checkout it was asked for and is not spent on a write that is
-refused. `ddflow hooks install|uninstall --claude` (and `--gemini`, `--harness`) write an
+refused. `ddflow hooks install|uninstall --claude` (and `--harness`) write an
 agent's committed settings file in the same checkout.
 
 **Config across versions (D-compat).** An older ddflow changes the keys it knows and keeps the

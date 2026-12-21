@@ -17,7 +17,7 @@ delta file exists:
 
 For every fact the descriptor says one of:
 
-- a **value** (`path = ".gemini/settings.json"`);
+- a **value** (`path = ".qwen/settings.json"`);
 - **documented absent** (`none = true`, `style = "none"`, `shape = "none"` with `path = ""`);
 - **nothing**, which means *not verified*. ddflow never guesses: it reports the step
   `unknown`, and `ddflow harness show <id>` lists it under `not verified`. (`harness doctor` reports drift, not missing facts: a clean doctor is not evidence that anything was verified.) Writing `none` for something you did not
