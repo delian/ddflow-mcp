@@ -325,7 +325,7 @@ def _regenerate_tail(  # noqa: PLR0913 -- one keyword per regeneration facet
     previewer: PE.Previewer | None = None,
 ) -> O.Outcome:
     """Regenerate (or check) the pin files, from the snapshot on."""
-    gated = PD.agent_route(verb, check, after_merge, approval, agent)
+    gated = PD.agent_route(verb, check, after_merge, bool(approval or AP.agent_marker(agent)))
     if gated:
         done = PD.first(primary, repo, cfg, only, all_pins, agent, on_progress, _lease_tick)
         if done is not None:

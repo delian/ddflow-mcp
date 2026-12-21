@@ -8,7 +8,6 @@ from pathlib import Path
 
 from ..core import clock
 from ..core import outcome as O
-from ..services import approval as AP
 from ..services import pins as PN
 from ..services import pins_derived as PD
 from ..services import pins_written as PW
@@ -143,10 +142,11 @@ def _record(primary: Path, agent: str, names: list[str], changed: list[str]) -> 
     )
 
 
-def agent_route(verb: str, check: bool, after_merge: bool, approval: str, agent: str) -> bool:
-    """Is this a regeneration an agent re-records (the pins-are-stale gate's case)?"""
-    plain = verb == "regenerate" and not check and not after_merge
-    return plain and bool(approval or AP.agent_marker(agent))
+def agent_route(verb: str, check: bool, after_merge: bool, by_agent: bool) -> bool:
+    """Is this a regeneration an agent re-records (the pins-are-stale gate's case)?
+    ``by_agent``: the caller passed an approval or is an agent (the call to `agent_marker` stays
+    at the gated site, which `services/approvals/sites.py` lists)."""
+    return verb == "regenerate" and not check and not after_merge and by_agent
 
 
 def first(primary, repo, cfg, only, all_pins, agent, on_progress, tick_of) -> O.Outcome | None:
