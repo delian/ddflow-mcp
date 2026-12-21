@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1224 knobs across 107 sections, every one documented in place and listed, with its default
+1225 knobs across 107 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -184,8 +184,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=0c8ae453f1f5 -->
-<details><summary>All 1224 knobs across 107 sections</summary>
+<!-- ddflow:begin README/knobs sha=fb46ffad5ebf -->
+<details><summary>All 1225 knobs across 107 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -476,6 +476,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `gates.required` | `["implement", "unit_tests", "merge"]` |  |
 | `gates.merge_blocked_by_failed` | `["ci"]` |  |
 | `gates.unavailable_is_failure` | `false` |  |
+| `gates.standards_needs_reviewer` | `true` |  |
 | `gates.allow_skip_with_reason` | `true` |  |
 | `gates.skip_followup` | `"auto"` | `auto` \| `warn` \| `off` |
 | `gates.require_outcome` | `true` |  |
