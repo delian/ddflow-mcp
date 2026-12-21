@@ -23,10 +23,19 @@ VERB = "coordinator-report"
 
 
 def coordinator_report(
-    repo: Path, *, since: str = "", rows: int = 0, lines: int = 0, agent: str = ""
+    repo: Path,
+    *,
+    since: str = "",
+    rows: int = 0,
+    lines: int = 0,
+    items: str = "",
+    merges: int = 0,
+    agent: str = "",
 ) -> O.Outcome:
     """The hourly check as data and text. ``rows``: most rows per part and running items
     inspected (0: ``[delta].rows``); ``lines``: most lines of text (0: `[delta].coordinator_lines`).
+    ``items``: comma-separated ids to list with their state, gate step, holder, heartbeat and last
+    merge; ``merges``: the last N merges instead of the window's (0: the window's).
     Read-only: writes no event."""
     log, cfg, st = _load(repo, agent)
     now = CLOCK.wall()
@@ -39,6 +48,7 @@ def coordinator_report(
     )
     parts = {"lanes": _lanes, "main": _main, "approvals": _approvals, "bugs": _bugs}
     cap = max(rows or cfg.delta.rows, 1)
-    data = LR.collect(ctx, parts, cap)
+    chosen = [i.strip() for i in items.split(",") if i.strip()]
+    data = LR.collect(ctx, parts, cap, chosen, max(merges, 0))
     data["text"] = LR.render(data, max(lines or cfg.delta.coordinator_lines, 1), cap)
     return O.ok(VERB, **data)

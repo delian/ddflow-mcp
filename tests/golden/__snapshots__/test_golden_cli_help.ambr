@@ -1011,13 +1011,16 @@
 # ---
 # name: test_help[ddflow coordinator-report]
   '''
-  usage: ddflow coordinator-report [-h] [--since SINCE] [--rows ROWS] [--lines LINES]
+  usage: ddflow coordinator-report [-h] [--since SINCE] [--rows ROWS] [--lines LINES] [--items ITEMS] [--merges MERGES]
   
   options:
-    -h, --help     show this help message and exit
-    --since SINCE  a duration back (90m, 24h) or a date or time; default [delta].coordinator_since
-    --rows ROWS    most rows per part, and running items inspected (default [delta].rows)
-    --lines LINES  most lines of text (default [delta].coordinator_lines)
+    -h, --help       show this help message and exit
+    --since SINCE    a duration back (90m, 24h) or a date or time; default [delta].coordinator_since
+    --rows ROWS      most rows per part, and running items inspected (default [delta].rows)
+    --lines LINES    most lines of text (default [delta].coordinator_lines)
+    --items ITEMS    ID,ID: add each item's state, gate step, holder, heartbeat and merge line
+                     (bounded by --rows)
+    --merges MERGES  list the last N merges, whatever --since says (default: the window's)
   
   '''
 # ---
@@ -3319,6 +3322,15 @@
   
   '''
 # ---
+# name: test_help[ddflow resources]
+  '''
+  usage: ddflow resources [-h]
+  
+  options:
+    -h, --help  show this help message and exit
+  
+  '''
+# ---
 # name: test_help[ddflow restart]
   '''
   usage: ddflow restart [-h]
@@ -5059,13 +5071,13 @@
 # ---
 # name: test_help[ddflow]
   '''
-  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,digest,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work} ...
+  usage: ddflow [-h] [--repo REPO] [--agent AGENT] [--json] [--allow-older-version] [--reason SKEW_REASON] [--version] {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,digest,resources,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work} ...
   
   A portable work-queue kernel for AI coding agents. The event log is the source of truth;
   everything else is derived.
   
   positional arguments:
-    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,digest,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work}
+    {init,phase,task,split,resolve,update,batch,rename,chore,grant,approvals,plan,next,claim,heartbeat,release,wait,approve,gate,complete,abandon,remove,block,unblock,merge,pause,stop,pr,version,promote,flow,brief,external,job,memory,schedule,jobs,lesson,recall,similar,dupes,link,decision,rule,verify,ci,onboard,status,research,bug,session,correct,record,replay,recover,progress,loops,cleanup,doctor,rebuild,render,board,show,report,config,upgrade,export,bisect,cadence,pins,queue,tests,precommit,lanes,vigil,health,decide,completion,docs,metrics,reviewers,review,adopt,history,workflow,help,import,companions,harness,model,prompts,hooks,mcp,search,identify,list,archdeps,changes,checkpoint,constellation,delta,dispatch,suggest,handoff,coordinator-report,lease,main,restart,kill,paths,perf,probe,digest,resources,roadmap,scan,pair,tokens,spawn,stacks,status-report,submodules,sync,tree,deps,verify-filed,watch,waves,work}
       init                create .ddflow/ in this repository
       phase               add, list, complete or close a phase
       task                add a task
@@ -5219,6 +5231,8 @@
       probe               would an item's branch merge clean with main or a peer? (exit 1 =
                           conflict, 2 = could not tell)
       digest              the operator queue: what waits on a person, as askable entries
+      resources           host capacity now: cpu, memory, pressure, disk, inodes, pids (null =
+                          unknown)
       scan                personal-data and payment-card scan: staged change, a range, or files
                           (masked findings)
       pair                a PERSON mints a one-time code for a named client with a role (`tokens
@@ -5459,6 +5473,7 @@
     'ddflow report',
     'ddflow research',
     'ddflow resolve',
+    'ddflow resources',
     'ddflow restart',
     'ddflow review',
     'ddflow reviewers',
