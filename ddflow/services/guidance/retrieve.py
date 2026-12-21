@@ -29,6 +29,7 @@ import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
+from ...core import corrections as CORR
 from ...core import provenance as PV
 from ...core.budget import Budget, approx_tokens
 from ...core.model import State
@@ -126,6 +127,7 @@ def _hits(cfg, st: State, globs, tags, text: str, seen: frozenset[str]) -> list[
     line_chars = cfg.lessons.snippet_chars  # one record is quoted to this many characters
     shared = shared_globs(cfg)
     score = _scores(st, text)
+    inbound = _inbound(st)
     out: list[Hit] = []
     for ls in st.lessons.values():
         if not ls.live or ls.id in seen:
@@ -142,7 +144,7 @@ def _hits(cfg, st: State, globs, tags, text: str, seen: frozenset[str]) -> list[
                     snip,
                     *link,
                     PV.fence("lesson", ls.id, body, PV.lesson_origin(ls)),
-                    full_tokens(ls),
+                    full_tokens(st, "lesson", ls, inbound),
                 )
             )
     for m in st.memories.values():
@@ -158,7 +160,7 @@ def _hits(cfg, st: State, globs, tags, text: str, seen: frozenset[str]) -> list[
                     m.text,
                     *link,
                     PV.fence("memory", m.id, m.text[:line_chars], PV.memory_origin(m)),
-                    full_tokens(m),
+                    full_tokens(st, "memory", m, inbound),
                 )
             )
     for rn in st.research.values():
@@ -175,15 +177,35 @@ def _hits(cfg, st: State, globs, tags, text: str, seen: frozenset[str]) -> list[
                     rn.claim,
                     *link,
                     PV.fence("research", rn.id, body, _research_origin(rn)),
-                    full_tokens(rn),
+                    full_tokens(st, "research", rn, inbound),
                 )
             )
     return sorted(out, key=lambda h: (h.rank, KINDS.index(h.kind), h.id))
 
 
-def full_tokens(record) -> int:
-    """Tokens to open ``record`` whole: its plain data as JSON, which is what a show returns."""
-    return approx_tokens(json.dumps(plain(record), sort_keys=True, default=str, ensure_ascii=False))
+def _inbound(st: State) -> dict[str, list[dict]]:
+    """Target id -> the link entries other records hold on it, once per retrieval."""
+    out: dict[str, list[dict]] = {}
+    for src, rl in st.links.items():
+        for x in rl.links:
+            out.setdefault(x["target"], []).append({**x, "record": src})
+    return out
+
+
+def full_tokens(st: State, kind: str, record, inbound: dict[str, list[dict]]) -> int:
+    """Tokens to open ``record`` whole, as a show returns it: its plain data plus what the
+    log added to it (extensions, links, dismissals, links pointing at it) and its correction
+    trail, as JSON. Approximate: a show also summarises each linked record."""
+    mine = st.links.get(record.id)
+    shown = {
+        "record": plain(record),
+        "additions": list(mine.extensions) if mine else [],
+        "links": list(mine.links) if mine else [],
+        "dismissals": list(mine.dismissals) if mine else [],
+        "linked_from": inbound.get(record.id, []),
+        "corrections": CORR.corrections(st, kind, record.id),
+    }
+    return approx_tokens(json.dumps(shown, sort_keys=True, default=str, ensure_ascii=False))
 
 
 def _research_origin(rn) -> PV.Origin:
