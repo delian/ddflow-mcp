@@ -158,7 +158,7 @@ def test_a_resumed_lanes_own_supervisor_job_is_not_waited_for(proj, monkeypatch)
     cfg = _cfg(job_resume_wait_s=30, job_resume_poll_s=1)
     assert SS.job_follow_up(proj, "L1", e, cfg, "unfinished") is False
     assert proc.poll() is None  # and the process was never touched
-    proc.wait(timeout=60)
+    proc.wait(timeout=30)
 
 
 def test_a_job_that_only_mentions_the_supervisor_is_still_waited_for(proj):

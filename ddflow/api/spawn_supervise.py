@@ -213,7 +213,13 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
     """A lane that ended with its item open while a detached job of its OWN still runs is resumed
     when that job ends, bounded by ``[lanes].job_resume_wait_s``; a job that outlives the bound
     (or a wait of 0) leaves the lane `needs-resume` naming the job. The job is never stopped.
-    True when the lane had such a job (this follow-up handled it)."""
+    True when the lane had such a job (this follow-up handled it). Only ends of class
+    ``JW.RESUMABLE_ENDS`` qualify: every other class (an operator stop, a crash, a budget stop)
+    is left to the existing re-offer route, which is its resumer.
+
+    Ports and adapters: api layer (use-case orchestration); reuses the lane registry (REG), the
+    job store via ``_load_fresh``, the CLOCK port and ``spawn_run.resume``; the ownership and
+    wording rules are pure functions in ``services/lanes/jobwait.py``. No new port."""
     holder = e.holder or lane
     if klass not in JW.RESUMABLE_ENDS or not _item_open(repo, e.item, holder):
         return False
