@@ -193,22 +193,32 @@ def test_without_the_resource_module_the_fd_figure_is_unknown(tmp_path, monkeypa
     assert r.cpu_pct is not None
 
 
-def test_each_cgroup_level_pairs_its_limit_with_its_own_usage(tmp_path):
-    proc = _proc(tmp_path, meminfo="MemTotal: 100000 kB\nMemAvailable: 90000 kB\n")
+def _two_level_memory(tmp_path, parent_used_mib):
+    proc = _proc(tmp_path, meminfo="MemTotal: 104857600 kB\nMemAvailable: 94371840 kB\n")
     (proc / "self" / "cgroup").write_text("0::/a/b\n")
     cg = tmp_path / "cg"
     (cg / "a" / "b").mkdir(parents=True)
     mib = 1024 * 1024
     (cg / "a" / "memory.max").write_text(str(8 * 1024 * mib))
-    (cg / "a" / "memory.current").write_text(str(7 * 1024 * mib))
+    (cg / "a" / "memory.current").write_text(str(parent_used_mib * mib))
     (cg / "a" / "b" / "memory.max").write_text(str(1024 * mib))
     (cg / "a" / "b" / "memory.current").write_text(str(100 * mib))
-    r = HostProbe(
+    return HostProbe(
         proc=proc, cgroup=cg, paths={}, loadavg=lambda: 1.0, ncpu=lambda: 4, platform="linux"
     ).read()
-    assert (
-        r.mem_available_pct is not None and 89.0 < r.mem_available_pct < 91.0
-    )  # 924/1024 MiB, not 0
+
+
+def test_each_cgroup_level_pairs_its_limit_with_its_own_usage(tmp_path):
+    # host has 90 GiB free; /a has 1 GiB left, /a/b has 924 MiB left: the child binds, and its
+    # own usage (100 of 1024 MiB) gives 90.2%, not 0% from pairing its limit with /a's usage
+    r = _two_level_memory(tmp_path, 7 * 1024)
+    assert r.mem_available_pct is not None and 90.0 < r.mem_available_pct < 90.5
+
+
+def test_a_tighter_parent_level_binds_the_memory_figure(tmp_path):
+    # /a has only 51 MiB left (of 8 GiB), less than /a/b's 924 MiB: the parent binds
+    r = _two_level_memory(tmp_path, 8 * 1024 - 51)
+    assert r.mem_available_pct is not None and 0.5 < r.mem_available_pct < 0.7
 
 
 def test_a_deep_cgroup_path_keeps_its_own_innermost_levels(tmp_path):
