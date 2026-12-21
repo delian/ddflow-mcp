@@ -301,3 +301,19 @@ def test_the_mcp_call_passes_all_with_no_document(proj):
     finally:
         OPS.pins_regenerate = real
     assert seen.get("all_pins") is True and seen.get("verb") == "regenerate"
+
+
+@pytest.mark.parametrize("old,new", [(b"value", b"value\n"), (b"value\n", b"value")])
+def test_a_change_of_only_the_final_newline_is_shown(old, new):
+    d = PE.diff_text("p", old, new)
+    assert (d.added, d.removed) == (1, 1)
+    assert any("no newline at end of file" in ln for ln in d.lines)
+
+
+def test_no_temp_directory_makes_the_preview_unavailable_not_an_exception(proj, monkeypatch):
+    def boom(*a, **k):
+        raise PermissionError("no space")
+
+    monkeypatch.setattr(PE.fsio, "TemporaryDirectory", boom)
+    got = PE.ScratchPreviewer().preview(proj, Config.load(proj), only="demo")
+    assert "no space" in got.unavailable

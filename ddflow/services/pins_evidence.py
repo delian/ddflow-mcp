@@ -121,14 +121,14 @@ def diff_text(path: str, old: bytes | None, new: bytes | None) -> FileDiff | Non
         return None
     note = "new file" if old is None else "deleted" if new is None else ""
     try:
-        a = (old or b"").decode("utf-8").splitlines()
-        b = (new or b"").decode("utf-8").splitlines()
+        a = (old or b"").decode("utf-8").splitlines(keepends=True)
+        b = (new or b"").decode("utf-8").splitlines(keepends=True)
     except UnicodeDecodeError:
         return FileDiff(path, 0, 0, (), "binary file changed")
     # the first two lines are the file headers, the `@@` lines hunk headers: positional, so a
     # content line that itself starts with `--` or `++` is kept
     body = list(difflib.unified_diff(a, b, lineterm="", n=0))[2:]
-    changed = [ln for ln in body if ln[:1] in "+-"]
+    changed = [_shown(ln) for ln in body if ln[:1] in "+-"]
     return FileDiff(
         path,
         sum(1 for ln in changed if ln[0] == "+"),
@@ -136,6 +136,13 @@ def diff_text(path: str, old: bytes | None, new: bytes | None) -> FileDiff | Non
         tuple(changed),
         note,
     )
+
+
+def _shown(line: str) -> str:
+    """A diff line without its terminator; a last line that had none says so, so a change of
+    only the end-of-file newline is visible."""
+    text = line.rstrip("\r\n")
+    return text if line != text else text + " [no newline at end of file]"
 
 
 def _expand(root: Path, files: Sequence[str]) -> list[str]:
@@ -206,8 +213,11 @@ class ScratchPreviewer:
         except ValueError as exc:
             return Preview(unavailable=str(exc))
         chosen = [r for r in chosen if not only or r.name == only]
-        with fsio.TemporaryDirectory(prefix="ddflow-preview-") as tmp:
-            return self._run(repo, cfg, only, chosen, Path(tmp))
+        try:
+            with fsio.TemporaryDirectory(prefix="ddflow-preview-") as tmp:
+                return self._run(repo, cfg, only, chosen, Path(tmp))
+        except OSError as exc:  # no temp dir, or it could not be removed: said, never raised
+            return Preview(unavailable=f"scratch directory: {exc}")
 
     @staticmethod
     def _run(repo: Path, cfg: Config, only: str, chosen: list[Any], scratch: Path) -> Preview:
