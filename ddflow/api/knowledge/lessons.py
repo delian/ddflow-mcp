@@ -13,6 +13,7 @@ from ...core import ids as IDS
 from ...core import outcome as O
 from ...core.corrections import corrected as _corrected
 from ...core.plain import plain as _plain
+from ...core.redact import strip_private_fields
 from ...infra.store import Store
 from ...services import inventory as INV
 from ...services import searchcore as SC
@@ -79,6 +80,14 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
     """
 
     log, cfg, st = _load(repo, agent)
+    draft, spans = strip_private_fields(
+        draft,
+        ("title", "rule", "why", "how", "summary", "pattern", "globs", "tags", "seen_in", "id"),
+    )
+    if not draft.title.strip():
+        return O.failed(
+            "lesson.recorded", "a lesson needs a title (nothing is left once private spans go)"
+        )
     minted = IDS.mint(
         cfg, st, "lesson", events=log.read_all, given=draft.id, hash_parts=(draft.title, draft.rule)
     )
@@ -123,7 +132,11 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
     if chk.refusal is not None:
         return chk.refusal
     if chk.extension:
-        return DD.extend(log, cfg, chk, "lesson.recorded", st=st, globs=csv_list(draft.globs))
+        out = DD.extend(log, cfg, chk, "lesson.recorded", st=st, globs=csv_list(draft.globs))
+        out.data["scanned"] = False  # an extension appends text: no pattern was scanned here
+        if spans:
+            out.data["private_spans"] = spans
+        return out
     with transaction_state(log):
         minted = IDS.confirm(
             cfg, "lesson", minted, used=used_now(log), hash_parts=(draft.title, draft.rule)
@@ -133,9 +146,10 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
     # A lesson with no `rule` is recorded, not refused (what is already filed stays valid), but
     # it is said: the brief then shows its why/how, which reads as background, not as the rule.
     warnings = [] if draft.rule.strip() else [NO_RULE if draft.why or draft.how else NO_TEXT]
+    extra = {"private_spans": spans} if spans else {}
     return O.ok(
         "lesson.recorded", id=lid, sites=len(sites), inventory=sites, warnings=warnings,
-        **chk.data(),
+        scanned=bool(draft.pattern), **extra, **chk.data(),
     )  # fmt: skip
 
 
