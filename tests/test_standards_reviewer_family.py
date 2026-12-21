@@ -24,13 +24,6 @@ def _item(repo):
     return "T1"
 
 
-def _outcome(repo, gate):
-    code, out, err = run_cli(repo, "--json", "gate", "status", "T1")
-    assert code == 0, err
-    body = json.loads(out)
-    return body, out
-
-
 def test_a_standards_self_pass_is_recorded_partial_and_says_why(repo):
     _item(repo)
     code, out, err = run_cli(
@@ -88,3 +81,18 @@ def test_a_given_reason_keeps_the_downgrade_cause_too(repo):
     )
     text = run_cli(repo, "gate", "status", "T1")[1] + run_cli(repo, "show", "T1")[1]
     assert "routine review" in text and "no reviewer family or tier recorded" in text, text
+
+
+def test_completion_still_wants_an_independent_reviewer_until_one_is_named(repo):
+    """standards is not a `required` gate by default, so the refusal merge gives is the
+    reviewer-independence rule: a bare standards pass names no reviewer and satisfies none."""
+    _item(repo)
+    run_cli(repo, "gate", "record", "T1", "standards", "--outcome", "passed", "--evidence", "x")
+    _c, out, err = run_cli(repo, "complete", "T1", "--check", "--model", "claude-opus-5")
+    assert "independen" in out + err, out + err
+    run_cli(
+        repo, "gate", "record", "T1", "standards", "--outcome", "passed", "--evidence", "x",
+        "--reviewer-model", "gemini-2.5-pro",
+    )  # fmt: skip
+    _c, out2, err2 = run_cli(repo, "complete", "T1", "--check", "--model", "claude-opus-5")
+    assert "reviewer independence not satisfied" not in out2 + err2, out2 + err2
