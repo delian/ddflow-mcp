@@ -52,7 +52,7 @@ def _facts(
     for e in entries:
         if master and e.master != master:
             continue
-        state = SR._shown(e, REG.supervisor_alive(e), now)
+        state = SR._shown(e, now)
         end_ts, end = ends.get(e.lane, ("", {}))
         # only an end record of THIS run (written after the run started) classifies it: an older
         # run's record must not make a newer run read as a success
