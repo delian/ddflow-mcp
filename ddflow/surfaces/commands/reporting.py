@@ -300,8 +300,42 @@ def contest_block(it) -> str:
     return "\n".join(lines)
 
 
+def _compact_line(r: dict) -> str:
+    if r.get("error"):
+        return f"{r['id']} UNREADABLE: {' '.join(str(r['error']).split())[:160]}"
+    if not r.get("found"):
+        return f"{r['id']} UNKNOWN"
+    needs = ",".join(r["needs"]) or "-"
+    return (
+        f"{r['id']} [{r['kind']}] {r['state']} phase={r['phase'] or '-'} needs={needs} "
+        f"holder={r['holder'] or '-'} step={r['step'] or '-'}"
+    )
+
+
 def cmd_show(a, c: Ctx) -> int:
-    return _show(a, c)
+    ids = list(getattr(a, "ids", None) or [])
+    if not ids and not getattr(a, "compact", False):
+        return _show(a, c)
+    out = A.show_many(
+        c.repo, [a.id, *ids], agent=c.requested_agent,
+        history=bool(getattr(a, "history", False)), compact=bool(getattr(a, "compact", False)),
+    )  # fmt: skip
+    body = out.data["item"]
+    if c.json:
+        emit_json(body)
+    elif getattr(a, "compact", False):
+        print("\n".join(_compact_line(r) for r in body["items"]))
+    else:
+        for r in body["items"]:
+            if r["found"]:
+                _show(a, c, out=out.data["_render"]["outcomes"][r["id"]])
+            else:
+                print(
+                    _compact_line(r)
+                    if r.get("error")
+                    else f"{r['id']} UNKNOWN: no such item or record"
+                )
+    return FAIL if body.get("errors") else OK
 
 
 def cmd_bug_show(a, c: Ctx) -> int:
@@ -341,8 +375,11 @@ def _show_worktree_and_estimate(c: Ctx, it, item_data: dict) -> None:
         )
 
 
-def _show(a, c: Ctx, only: str = "") -> int:  # noqa: C901 -- print dispatch, one branch per field
-    out = A.show(c.repo, a.id, agent=c.requested_agent, history=bool(getattr(a, "history", False)))
+def _show(a, c: Ctx, only: str = "", out=None) -> int:  # noqa: C901 -- print dispatch, one branch per field
+    if out is None:
+        out = A.show(
+            c.repo, a.id, agent=c.requested_agent, history=bool(getattr(a, "history", False))
+        )
     if out.exit == FAIL:
         print(out.reason, file=sys.stderr)
         return FAIL

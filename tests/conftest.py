@@ -155,6 +155,14 @@ def _claims_need_no_author(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _standards_pass_needs_no_reviewer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`[gates].standards_needs_reviewer` (default on) records a `standards` pass that names no
+    reviewer as `partial`; the suite's many tests hand-record a bare standards pass to walk a
+    pipeline. tests/test_standards_reviewer_family.py turns it back on."""
+    monkeypatch.setenv("DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER", "false")
+
+
+@pytest.fixture(autouse=True)
 def _no_baseline_measure(monkeypatch: pytest.MonkeyPatch) -> None:
     """``[baseline].measure`` (default auto) starts a detached whole-suite run when a gate judged
     a failure on a sha with no record; a test that fails a gate must not leave one running.

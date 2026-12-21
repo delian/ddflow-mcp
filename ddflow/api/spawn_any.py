@@ -21,7 +21,6 @@ from ..services.lanes import ended as EN
 from ..services.lanes import registry as REG
 from ..services.spawn import attention as AT
 from . import spawn_result as SRES
-from . import spawn_run as SR
 from . import spawn_settle as SS
 from ._base import _load
 
@@ -52,7 +51,7 @@ def _facts(
     for e in entries:
         if master and e.master != master:
             continue
-        state = SR._shown(e, REG.supervisor_alive(e), now)
+        state = REG.truth(e, now).state
         end_ts, end = ends.get(e.lane, ("", {}))
         # only an end record of THIS run (written after the run started) classifies it: an older
         # run's record must not make a newer run read as a success

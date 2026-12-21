@@ -25,7 +25,6 @@ claude-acp-src = { url = "https://github.com/agentclientprotocol/claude-agent-ac
 codex-acp-src = { url = "https://github.com/agentclientprotocol/codex-acp", ref = "519c2671bfe8" }
 codex-acp-old = { url = "https://github.com/zed-industries/codex-acp", ref = "296069e84163", note = "archived" }
 opencode-src = { url = "https://github.com/anomalyco/opencode", ref = "893e8dc43f05" }
-gemini-src = { url = "https://github.com/google-gemini/gemini-cli", ref = "1fe22af5f800" }
 live-kilo = { path = "probes/probe_acp_mcp_inject.py", note = "run on this machine 2026-11-05" }
 
 [plane.paseo]
@@ -89,11 +88,6 @@ live = { v = "the injected server starts in the session cwd", s = "unverified", 
 inject_mcp = { v = "stdio, http; an sse server refuses the whole request", s = "documented", src = "opencode-src", d = "2026-11-05", ver = "2.2.5", note = "packages/cli/src/acp/service.ts supportedMcpServers" }
 cwd = { v = "session/new honours cwd; load, resume and fork use the session's stored directory", s = "documented", src = "opencode-src", d = "2026-11-05", ver = "2.2.5", note = "packages/cli/src/acp/service.ts; a resumed session cannot be moved to another worktree" }
 live = { v = "the injected server starts in the session cwd", s = "unverified", src = "opencode-src", d = "2026-11-05", note = "not run: opencode not installed; acp-kilo is a separate build, not evidence for this one" }
-
-[plane.acp-gemini]
-inject_mcp = { v = "merged over settings mcpServers; stdio, http, sse", s = "documented", src = "gemini-src", d = "2026-11-05", note = "packages/cli/src/acp/acpSessionManager.ts, acpRpcDispatcher.ts; two files read at the pinned commit, not the whole tree; version not read" }
-cwd = { v = "session cwd loads the settings and the CLI config", s = "documented", src = "gemini-src", d = "2026-11-05", note = "packages/cli/src/acp/acpSessionManager.ts" }
-live = { v = "the injected server starts in the session cwd", s = "unverified", src = "gemini-src", d = "2026-11-05", note = "not run: gemini not installed" }
 
 [plane.acp-kilo]
 inject_mcp = { v = "stdio: started, env passed, initialize then tools/list", s = "verified", src = "live-kilo", d = "2026-11-05", ver = "7.8.18", probe = "python3 -I probes/probe_acp_mcp_inject.py 'kilo acp'", note = "stub server logged all three; http and sse advertised true in initialize, not exercised" }

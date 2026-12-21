@@ -20,6 +20,7 @@ def _cfg(timeout_s=3600):
         ci=NS(
             full_suite_interval_s=60,
             full_suite_max_wait_s=86400,
+            full_suite_backoff_s=0,
             timeout_s=timeout_s,
             suite_queue_grace_s=30,
         )

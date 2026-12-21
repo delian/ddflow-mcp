@@ -48,6 +48,7 @@ def due_now(
     max_wait_s: float,
     idle: bool,
     requests: Sequence[D.Request] | None = None,
+    backoff_s: float = 0.0,
 ) -> tuple[bool, str]:
     """Whether the deferred run is due, and why: the scheduling state (requests, last start, last
     unavailable) read from the store once, for every caller."""
@@ -59,7 +60,32 @@ def due_now(
         max_wait_s=max_wait_s,
         idle=idle,
         last_unavailable=store.last_unavailable(),
+        last_end=store.last_end(),
+        backoff_s=backoff_s,
     )
+
+
+def _settle(
+    store: D.Store,
+    verdict: D.Verdict,
+    record: Callable[[str, str, D.Verdict], None],
+    now: float,
+    clock: Callable[[], float] | None,
+) -> None:
+    """Note what the run did to the store: its start (unless unavailable: that counts for the retry
+    backoff, not the interval), its end when some merge still awaits (no back to back rerun), and
+    each decided merge settled and recorded."""
+    unavailable = verdict.state == D.UNAVAILABLE
+    if not unavailable:
+        store.note_start(now)
+    if any(state not in (D.PASSED, D.FAILED) for state in verdict.items.values()):
+        store.note_end(clock() if clock else now)
+    if unavailable:
+        store.note_unavailable(now)  # the requests stay pending
+        return
+    for item, state in verdict.items.items():
+        record(item, state, verdict)
+    store.settle([i for i, s in verdict.items.items() if s in (D.PASSED, D.FAILED)])
 
 
 def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
@@ -80,15 +106,20 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
     bug_cap: int = D.DEFAULT_BUG_CAP,
     force: bool = False,
     absorb: Callable[[Sequence[str], Sequence[str]], Sequence[str]] | None = None,
+    backoff_s: float = 0.0,
+    clock: Callable[[], float] | None = None,
 ) -> Tick:
     """Run the deferred suite when it is due (or ``force``), once, for every covered merge.
 
     ``absorb(failing, suspects)`` records a sighting on the open bug of each failing file that
-    has one and returns the ids left to file (None: all of them)."""
+    has one and returns the ids left to file (None: all of them). ``backoff_s`` is the wait after a
+    run that settled nothing for some merge (0: a quarter of the interval), counted from the run's
+    end read from ``clock`` (default: ``now``)."""
     pending = store.requests()
     go, why = due_now(
-        store, now=now, interval_s=interval_s, max_wait_s=max_wait_s, idle=idle, requests=pending
-    )
+        store, now=now, interval_s=interval_s, max_wait_s=max_wait_s, idle=idle, requests=pending,
+        backoff_s=backoff_s,
+    )  # fmt: skip
     if not go and not (force and pending):
         return Tick(False, why)
     reqs = D.covered(pending, is_ancestor)
@@ -97,16 +128,8 @@ def tick(  # noqa: PLR0913 -- the ports of one tick, all keyword-only
     verdict = D.run_full(
         command=command, env=env, requests=reqs, runner=runner, execute=execute, search=search
     )
-    if verdict.state != D.UNAVAILABLE:
-        store.note_start(now)  # an unavailable run counts for the retry backoff, not the interval
     plans: list[D.BugPlan] = []
-    if verdict.state == D.UNAVAILABLE:
-        store.note_unavailable(now)  # the requests stay pending
-    else:
-        for item, state in verdict.items.items():
-            record(item, state, verdict)
-        settled = [i for i, s in verdict.items.items() if s in (D.PASSED, D.FAILED)]
-        store.settle(settled)
+    _settle(store, verdict, record, now, clock)
     if verdict.state == D.FAILED and runner is not None:
         suspects = verdict.culprits or verdict.suspects
         with store.filing():  # two runs at once must not both file a file's first bug
@@ -279,6 +302,7 @@ def start_if_due(
         interval_s=cfg.ci.full_suite_interval_s,
         max_wait_s=cfg.ci.full_suite_max_wait_s,
         idle=idle,
+        backoff_s=cfg.ci.full_suite_backoff_s,
     )
     if not go:
         return f"not due: {why}"
@@ -332,7 +356,9 @@ def retry_overdue(
         return ""
     claim = read_claim(Path(repo) / ".ddflow" / "local" / RUN_MARKER) or {}
     at = claim.get("at")
-    if isinstance(at, int | float) and 0 <= now - at < interval * D.RETRY_SHARE:
+    if isinstance(at, int | float) and 0 <= now - at < D.backoff_of(
+        interval, cfg.ci.full_suite_backoff_s
+    ):
         return ""  # the last start is inside the backoff: it ended (or is running) there
     return start_if_due(repo, cfg, now=now, idle=suite_idle(cfg), spawn=spawn)
 

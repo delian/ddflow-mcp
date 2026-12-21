@@ -1,7 +1,7 @@
 # Driver: `implement phase <NAME>`
 
-**This file is the canonical, agent-agnostic driver.** Every agent — Claude Code, Gemini
-CLI, Codex, Copilot, Kilo, Cursor, or a human — follows *this* document. Per-agent files
+**This file is the canonical, agent-agnostic driver.** Every agent — Claude Code,
+Codex, Copilot, Kilo, Cursor, or a human — follows *this* document. Per-agent files
 in `deltas/` contain ONLY the handful of things that genuinely differ (how to loop, how
 to ask a question, how to spawn a subagent, how to reference a file). They are deltas,
 never copies.

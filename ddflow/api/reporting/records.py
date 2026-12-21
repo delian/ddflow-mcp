@@ -142,7 +142,14 @@ def _planning_estimate_block(item, cfg) -> str:
     return f"Planning estimate {plan.lines} changed lines ({plan.size}, {plan.source}).\n\n"
 
 
-def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.Outcome:
+def _held_or_load(repo: Path, agent: str, held):
+    """The queue a caller already loaded (`show_many`), else one load."""
+    return held if held is not None else _load(repo, agent)
+
+
+def show(
+    repo: Path, item: str, *, agent: str = "", history: bool = False, _loaded=None
+) -> O.Outcome:
     """One item, with its gate status -- or one bug or research note, by its id. The wire body is the item
     (or the bug's record) itself.
 
@@ -152,7 +159,7 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
     against its own cwd.
     """
 
-    _log, cfg, st = _load(repo, agent)
+    _log, cfg, st = _held_or_load(repo, agent, _loaded)
     defs = G.load_gates(repo, cfg)
     it = st.items.get(item)
     if it is None and item in st.bugs:
@@ -164,13 +171,18 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
     if it is None or it.removed:
         if it is not None:
             return O.failed(
-                "show", f"no such item {item!r} (it was removed from the queue)", id=item, item=None
+                "show",
+                f"no such item {item!r} (it was removed from the queue)",
+                id=item,
+                item=None,
+                absent=True,
             )
         return O.failed(
             "show",
             missing_item_hint(f"no such item or bug {item!r}", repo),
             id=item,
             item=None,
+            absent=True,
         )
 
     def diff():
@@ -219,6 +231,65 @@ def show(repo: Path, item: str, *, agent: str = "", history: bool = False) -> O.
                 "author": it.author_model if it.state == "done" else "",
             },
         },
+    )
+
+
+def _compact_row(item_id: str, out: O.Outcome) -> dict:
+    """One line of facts for `show --compact`: state, phase, needs, holder, gate step."""
+    if out.exit != O.OK or not isinstance(out.data.get("item"), dict):
+        return {"id": item_id, "found": False}
+    body = out.data["item"]
+    gates = out.data.get("gates") or {}
+    lease = body.get("lease") or {}
+    return {
+        "id": item_id,
+        "found": True,
+        "kind": body.get("kind", ""),
+        "state": body.get("state", ""),
+        "phase": body.get("parent", "") or "",
+        "needs": list(body.get("needs") or []),
+        "holder": lease.get("holder", "") if isinstance(lease, dict) else "",
+        "step": gates.get("current", "") if isinstance(gates, dict) else "",
+    }
+
+
+def show_many(
+    repo: Path, ids: list[str], *, agent: str = "", history: bool = False, compact: bool = False
+) -> O.Outcome:
+    """Several ids in ONE load of the queue: each shown as `show` would (or as a compact row);
+    an unknown id is reported in `missing`, never fatal.
+
+    Ports and adapters: no new port. Reused: `api._base._load` (the one read of the log, config
+    and folded state, the queue port) and `show` for each id's record; new: this use case. The
+    CLI (`surfaces/commands/reporting.cmd_show`) and MCP (`surfaces/declared/reporting`, the
+    `ddflow_show` tool's `ids`/`compact`) are thin callers of it."""
+    loaded = _load(repo, agent)
+    rows: list[dict] = []
+    outcomes: dict[str, O.Outcome] = {}
+    missing: list[str] = []
+    errors: list[str] = []
+    for rid in dict.fromkeys(ids):
+        out = show(repo, rid, agent=agent, history=history, _loaded=loaded)
+        if out.exit != O.OK:
+            if out.data.get("absent"):
+                missing.append(rid)
+                rows.append({"id": rid, "found": False})
+            else:  # a record that exists but could not be read: its reason, never "unknown"
+                errors.append(rid)
+                rows.append({"id": rid, "found": False, "error": out.reason})
+        elif compact:
+            rows.append(_compact_row(rid, out))
+        else:
+            rows.append(
+                {"id": rid, "found": True, **out.data["item"], "gates": out.data.get("gates")}
+            )
+        if out.exit == O.OK:
+            outcomes[rid] = out
+    return O.ok(
+        "show",
+        id=",".join(ids),
+        item={"items": rows, "missing": missing, "errors": errors, "count": len(rows)},
+        _render={"outcomes": outcomes},
     )
 
 

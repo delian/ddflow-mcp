@@ -13,6 +13,7 @@ import importlib
 
 from ...core import outcome as O
 from ...core.defaults import DEFAULT_RENDER_DIR
+from ...core.resources import FIELDS as RES_FIELDS
 from ...views.output_caps import cut_text as _cut_text
 from ...views.output_caps import footer_of as _footer_of
 from ...views.output_caps import from_args as _cap
@@ -393,6 +394,23 @@ COMMANDS: tuple[Command, ...] = (
                 cli_help="",
             ),
             Param(
+                "ids",
+                type="array",
+                help="More ids (one queue load).",
+                positional=True,
+                nargs="*",
+                default=[],
+                metavar="ID",
+                cli_help="more ids, read from the same single load of the queue",
+            ),
+            Param(
+                "compact",
+                type="boolean",
+                help="One row per id.",
+                default=False,
+                cli_help="one line per id: state, phase, needs, holder, gate step",
+            ),
+            Param(
                 "history",
                 type="boolean",
                 help="List every correction of the record, in order.",
@@ -418,6 +436,14 @@ COMMANDS: tuple[Command, ...] = (
         call=lambda repo, a, agent: (
             _api().show_report(repo, a["id"], agent=agent, brief=bool(a.get("brief")))
             if a.get("report")
+            else _api().show_many(
+                repo,
+                [a["id"], *(a.get("ids") or [])],
+                agent=agent,
+                history=bool(a.get("history")),
+                compact=bool(a.get("compact")),
+            )
+            if a.get("ids") or a.get("compact")
             else _api().show(repo, a["id"], agent=agent, history=bool(a.get("history")))
         ),
         payload="item",
@@ -578,6 +604,21 @@ COMMANDS: tuple[Command, ...] = (
         prose=True,
         prose_reason="a rendered queue meant to be put to a person as-is",
         kind="digest",
+    ),
+    Command(
+        path=("resources",),
+        tool="ddflow_resources",
+        tier="all",
+        family="ddflow_view",
+        action="resources",
+        wire_shape=(["resources", "--json"], {}),
+        help_group="Reading the queue",
+        summary="host capacity now: cpu, memory, pressure, disk, inodes, pids (null = unknown)",
+        description="Host capacity now: cpu, memory, pressure, disk, inodes, pids; null is unknown.",
+        params=(),
+        call=lambda repo, a, agent: _api().reporting.resources(repo, agent=agent),
+        payload=(*RES_FIELDS, "level", "signal", "hint", "filesystems", "reasons"),
+        render=lambda out, a: out.data["text"],
     ),
 )
 

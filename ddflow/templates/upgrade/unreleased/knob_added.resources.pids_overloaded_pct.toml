@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "resources.pids_overloaded_pct"
+new = '95.0'
+why = "Used share of the process limit at which the level is overloaded."
+impact = "additive"
