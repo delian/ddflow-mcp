@@ -1,0 +1,141 @@
+"""One pressure level (ok/busy/overloaded) over a Resources reading (RES-pressure-level)."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+from ddflow.adapters.host_resources import Resources
+from ddflow.config_sections.resources import ResourcesConfig
+from ddflow.core.resources import LEVELS, Marks, pressure
+from ddflow.services import resourcepressure as RP
+
+ALWAYS = True  # scans the package source (the getloadavg census), so a selected run keeps it
+DEFAULTS = {k: getattr(ResourcesConfig(), k) for k in ResourcesConfig.__dataclass_fields__}
+ROOT = Path(__file__).resolve().parents[1]
+MARKS = Marks(
+    cpu=(60.0, 80.0),
+    psi=(10.0, 30.0),
+    mem_available=(25.0, 10.0),
+    disk=(85.0, 93.0),
+    inode=(85.0, 95.0),
+    pids=(80.0, 95.0),
+    fd=(80.0, 95.0),
+)
+
+# (field, value just under busy, at busy, at overloaded)
+CASES = [
+    ("cpu_pct", 59.0, 60.0, 80.0),
+    ("psi_cpu", 9.0, 10.0, 30.0),
+    ("psi_io", 9.0, 10.0, 30.0),
+    ("psi_mem", 9.0, 10.0, 30.0),
+    ("mem_available_pct", 26.0, 25.0, 10.0),
+    ("disk_used_pct", 84.0, 85.0, 93.0),
+    ("inode_used_pct", 84.0, 85.0, 95.0),
+    ("pids_used_pct", 79.0, 80.0, 95.0),
+    ("fd_used_pct", 79.0, 80.0, 95.0),
+]
+
+
+@pytest.mark.parametrize(("field", "under", "busy", "over"), CASES)
+def test_each_signal_moves_the_level_at_its_marks(field, under, busy, over):
+    assert pressure(Resources(**{field: under}), MARKS).level == "ok"
+    got = pressure(Resources(**{field: busy}), MARKS)
+    assert got.level == "busy" and got.signal == field
+    got = pressure(Resources(**{field: over}), MARKS)
+    assert got.level == "overloaded" and got.signal == field
+    assert str(over).rstrip("0").rstrip(".") in got.hint or field in got.hint
+
+
+def test_unknown_everywhere_stays_ok_and_says_nothing_was_measured():
+    got = pressure(Resources(), MARKS)
+    assert got.level == "ok" and got.signal == ""
+    assert got.unknown == len(CASES)
+
+
+def test_an_unknown_signal_never_raises_the_level():
+    got = pressure(Resources(cpu_pct=10.0, psi_cpu=None, disk_used_pct=None), MARKS)
+    assert got.level == "ok"
+
+
+def test_the_worst_signal_wins_and_is_named():
+    r = Resources(cpu_pct=65.0, disk_used_pct=94.0, mem_available_pct=20.0)
+    got = pressure(r, MARKS)
+    assert got.level == "overloaded" and got.signal == "disk_used_pct"
+    assert "ddflow cleanup" in got.hint and "94" in got.hint
+
+
+def test_levels_are_ordered():
+    assert LEVELS == ("ok", "busy", "overloaded")
+
+
+def test_cpu_hint_says_to_defer_full_test_runs():
+    got = pressure(Resources(cpu_pct=85.0), MARKS)
+    assert "defer full test runs" in got.hint
+
+
+def test_default_cpu_marks_read_the_governors_load_per_core_marks():
+    marks = RP.marks_from({"load_per_core": {"low": 0.6, "high": 0.8}}, DEFAULTS)
+    assert marks.cpu == (60.0, 80.0)
+
+
+def test_a_config_override_changes_the_level():
+    base = DEFAULTS
+    r = Resources(cpu_pct=70.0)
+    gov = {"load_per_core": {"low": 0.6, "high": 0.8}}
+    assert pressure(r, RP.marks_from(gov, base)).level == "busy"
+    tight = {**base, "cpu_busy_pct": 50.0, "cpu_overloaded_pct": 65.0}
+    assert pressure(r, RP.marks_from(gov, tight)).level == "overloaded"
+
+
+def test_zero_override_means_follow_the_governor_not_zero_percent():
+    base = {**DEFAULTS, "cpu_busy_pct": 0.0, "cpu_overloaded_pct": 0.0}
+    gov = {"load_per_core": {"low": 0.15, "high": 0.75}}
+    assert RP.marks_from(gov, base).cpu == (15.0, 75.0)
+
+
+def test_services_have_no_second_loadavg_reader():
+    """The host load is read in infra/signals (and the probe built on it); the services that
+    already called os.getloadavg are the baseline, and the set only shrinks."""
+    baseline = {
+        "ddflow/services/repro_facts.py",
+        "ddflow/services/perf/env.py",
+        "ddflow/services/flakes.py",
+        "ddflow/services/reprocheck.py",
+    }
+    found = {
+        str(p.relative_to(ROOT))
+        for p in (ROOT / "ddflow" / "services").rglob("*.py")
+        if re.search(r"\bgetloadavg\b", p.read_text("utf-8"))
+    }
+    assert found <= baseline, (
+        f"a new os.getloadavg call site in services: {sorted(found - baseline)}"
+    )
+
+
+def test_the_resources_payload_carries_the_level_the_signal_and_the_hint(
+    tmp_path, monkeypatch, capsys
+):
+    import json
+
+    from ddflow.adapters.fakes.host_resources import FakeHostResources
+    from ddflow.api.reporting import hostview as HV
+    from ddflow.surfaces.cli import main
+
+    monkeypatch.setattr(
+        HV, "_PROBE_FACTORY", lambda repo, wt: FakeHostResources(Resources(disk_used_pct=94.0))
+    )
+    main(["--repo", str(tmp_path), "resources", "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert data["level"] == "overloaded" and data["signal"] == "disk_used_pct"
+    assert "ddflow cleanup" in data["hint"]
+
+
+def test_without_load_marks_the_cpu_default_follows_the_governors_shipped_marks():
+    from ddflow.config_sections.schedule import SHIPPED_MARKS
+
+    got = RP.marks_from({}, DEFAULTS).cpu
+    gov = SHIPPED_MARKS["load_per_core"]
+    assert got == (gov["low"] * 100.0, gov["high"] * 100.0)

@@ -617,7 +617,7 @@ COMMANDS: tuple[Command, ...] = (
         description="Host capacity now: cpu, memory, pressure, disk, inodes, pids; null is unknown.",
         params=(),
         call=lambda repo, a, agent: _api().reporting.resources(repo, agent=agent),
-        payload=(*RES_FIELDS, "filesystems", "reasons"),
+        payload=(*RES_FIELDS, "level", "signal", "hint", "filesystems", "reasons"),
         render=lambda out, a: out.data["text"],
     ),
 )

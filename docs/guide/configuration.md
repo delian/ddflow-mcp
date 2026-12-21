@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1224 knobs across 107 sections, every one documented in place and listed, with its default
+1238 knobs across 108 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -184,8 +184,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=0c8ae453f1f5 -->
-<details><summary>All 1224 knobs across 107 sections</summary>
+<!-- ddflow:begin README/knobs sha=662389e3c6a8 -->
+<details><summary>All 1238 knobs across 108 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -1029,6 +1029,20 @@ README, so that a new knob never pushes the front door past its line limit.
 | `reinstruct.every_seconds` | `240` |  |
 | `reinstruct.max_items` | `3` |  |
 | `release.manifest_lint` | `"block"` | `block` \| `warn` \| `off` |
+| `resources.cpu_busy_pct` | `0.0` |  |
+| `resources.cpu_overloaded_pct` | `0.0` |  |
+| `resources.psi_busy_pct` | `10.0` |  |
+| `resources.psi_overloaded_pct` | `30.0` |  |
+| `resources.mem_available_busy_pct` | `25.0` |  |
+| `resources.mem_available_overloaded_pct` | `10.0` |  |
+| `resources.disk_busy_pct` | `85.0` |  |
+| `resources.disk_overloaded_pct` | `93.0` |  |
+| `resources.inode_busy_pct` | `85.0` |  |
+| `resources.inode_overloaded_pct` | `95.0` |  |
+| `resources.pids_busy_pct` | `80.0` |  |
+| `resources.pids_overloaded_pct` | `95.0` |  |
+| `resources.fd_busy_pct` | `80.0` |  |
+| `resources.fd_overloaded_pct` | `95.0` |  |
 | `restart.window_s` | `3600` |  |
 | `restart.lanes_max` | `10` |  |
 | `restart.settle_lanes` | `true` |  |

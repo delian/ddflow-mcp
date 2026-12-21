@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "resources.psi_overloaded_pct"
+new = '30.0'
+why = "Kernel pressure-stall percent at which the level is overloaded."
+impact = "additive"

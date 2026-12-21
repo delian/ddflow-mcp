@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "resources.mem_available_busy_pct"
+new = '25.0'
+why = "Available memory (percent, clamped by a cgroup limit) at or under which the level is busy."
+impact = "additive"
