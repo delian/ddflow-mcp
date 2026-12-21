@@ -86,7 +86,7 @@ def redact_def_fields(def_kind: str, fields: Mapping[str, object], redactor: Red
     """The ``fields`` of a definition of ``def_kind`` redacted leaf by leaf, except that a field
     in `LOG_EXEMPT_DEF_FIELDS` keeps its e-mail-shaped text (and only that)."""
     out = {}
-    for k, v in fields.items():
+    for k, v in _clean_keys(list(fields.items())):
         keep = (def_kind, k) in LOG_EXEMPT_DEF_FIELDS
         out[k] = _map_leaves(
             v, lambda s, keep=keep: redactor.text(strip_private(s)[0], keep_email=keep).text
@@ -108,12 +108,33 @@ def redact_network(text: str) -> str:
     return p.text
 
 
+def _clean_keys(items) -> list[tuple[object, object]]:
+    """``(key, value)`` pairs with every `<private>` span stripped from a string key (bug
+    Bcdac6b1513). A key that empties or collides with another keeps its value under a
+    numbered key, so stripping loses nothing and no span survives. A key with no mark is
+    returned as it came."""
+    out: list[tuple[object, object]] = []
+    taken = {k for k, _ in items if isinstance(k, str) and strip_private(k)[1] == 0}
+    for k, v in items:
+        name = k
+        if isinstance(k, str) and (clean := strip_private(k))[1]:
+            base, n = clean[0] or "private", 1
+            name = base
+            while name in taken:
+                n += 1
+                name = f"{base}#{n}"
+            taken.add(name)
+        out.append((name, v))
+    return out
+
+
 def _map_leaves(value: object, fn) -> object:
-    """``value`` with ``fn`` applied to every string leaf, whatever its key."""
+    """``value`` with ``fn`` applied to every string leaf, whatever its key; a `<private>`
+    span in a mapping key is stripped too (`_clean_keys`)."""
     if isinstance(value, str):
         return fn(value)
     if isinstance(value, Mapping):
-        return {k: _map_leaves(v, fn) for k, v in value.items()}
+        return {k: _map_leaves(v, fn) for k, v in _clean_keys(list(value.items()))}
     if isinstance(value, (list, tuple)):
         return [_map_leaves(v, fn) for v in value]
     return value
@@ -144,7 +165,7 @@ def redact_event_data(
     skips that network pass and keeps its bytes otherwise."""
     text = LOG_TEXT_FIELDS.get(kind, ())
     out = {}
-    for k, v in data.items():
+    for k, v in _clean_keys(list(data.items())):
         if k == "fields" and kind.startswith("def.") and isinstance(v, Mapping):
             out[k] = redact_def_fields(str(data.get("kind", "")), v, redactor)
         elif k not in text and (k in LOG_VERBATIM_NAMES or (kind, k) in LOG_VERBATIM_FIELDS):
