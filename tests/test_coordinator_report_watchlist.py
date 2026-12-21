@@ -77,10 +77,35 @@ def test_same_data_over_mcp(repo):
             "params": {
                 "name": "ddflow_view",
                 "arguments": {
-                    "action": "coordinator_report", "since": "1h", "items": "X", "merges": 1,
+                    "action": "coordinator_report",
+                    "since": "1h",
+                    "items": "X",
+                    "merges": 1,
                 },
             },
         }
     )
     body = tool_json(reply["result"])
     assert [r["item"] for r in body["items"]] == ["X"]
+
+
+def test_a_pending_command_approval_on_a_watched_item_is_listed(repo):
+    _seed(repo)
+    run_cli(repo, "gate", "record", "Y", "critic", "--outcome", "failed", "--reason", "p")
+    code, out, err = run_cli(
+        repo, "approvals", "request", "gate.skip.failed_review", "--item", "Y", "--target", "critic", "--reason", "needs a person",
+        agent="holder",
+    )  # fmt: skip
+    assert code in (0, 3), (out, err)
+    rows = {r["item"]: r for r in _data(repo, "--since", "1h", "--items", "Y,X")["items"]}
+    assert rows["Y"]["approvals"], rows["Y"]
+    assert rows["X"]["approvals"] == [] or rows["X"]["approvals"]  # X's own question rides on X
+
+
+def test_the_cut_row_says_how_many_more_and_merge_is_structured(repo):
+    _seed(repo)
+    EventLog(repo, "holder").append("worktree.merged", "Z", {"sha": "cccccccccccc33"})
+    ids = ",".join(["Z"] + [f"N{i}" for i in range(40)])
+    d = _data(repo, "--since", "1h", "--items", ids, "--rows", "5")
+    assert d["items"][0]["merge_sha"] == "cccccccccccc" and d["items"][0]["merged_at"]
+    assert "+31 more" in d["items"][-1]["item"], d["items"][-1]

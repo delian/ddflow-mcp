@@ -28,6 +28,7 @@ from .. import gates as G
 from .. import mainwatch as MW
 from ..approvals import view as V
 from ..gates import stale_head as SH
+from ..orchestrator import _pending_by_item as pending_by_item
 
 #: The lines of the default text: a coordinator reads it every hour (`--lines` changes it).
 DEFAULT_LINES = 60
@@ -134,7 +135,8 @@ def merges(ctx: Any, cap: int = 0, bad: list[dict[str, str]] | None = None) -> l
 
 def last_merges(ctx: Any, n: int) -> list[dict[str, Any]]:
     """The last ``n`` merges in the log, whatever the window, oldest first, each item once
-    (its last merge). Event-backed only: no git read, so it is cheap and cannot fail."""
+    (its last merge). Event-backed only: no git subprocess, but reading the log can still raise
+    (`collect` reports that through ``unreadable``)."""
     seen: dict[str, dict[str, Any]] = {}
     for e in ctx.events:
         if e.kind in _MERGE_KINDS and e.kind != "merge.reconciled":
@@ -150,9 +152,9 @@ def watched(ctx: Any, ids: list[str], cap: int = 0) -> list[dict[str, Any]]:
     fatal. At most ``cap`` rows (0: all); the cut is one ``skipped`` row naming what was left."""
     ids = list(dict.fromkeys(i for i in ids if i))
     shown = ids[:cap] if cap > 0 else ids
-    waiting: dict[str, list[str]] = {}
-    for r in V.waiting_for_a_person(ctx.st, ctx.now):
-        waiting.setdefault(r["subject"], []).append(r["id"])
+    # the orchestrator's own rule (a command approval's item is in its canon, a question's is
+    # its subject): questions AND command approvals, pending only
+    waiting = {i: [r["id"] for r in rows] for i, rows in pending_by_item(ctx.st, ctx.now).items()}
     landed = {m["item"]: m for m in last_merges(ctx, 10**9)}
     rows: list[dict[str, Any]] = []
     for i in shown:
@@ -161,7 +163,7 @@ def watched(ctx: Any, ids: list[str], cap: int = 0) -> list[dict[str, Any]]:
             rows.append({"item": i, "found": False})
             continue
         lease = it.lease
-        merged = landed.get(i)
+        merged = landed.get(i) or {}
         rows.append(
             {
                 "item": i,
@@ -170,13 +172,15 @@ def watched(ctx: Any, ids: list[str], cap: int = 0) -> list[dict[str, Any]]:
                 "step": G.status(ctx.st, ctx.cfg, i).current or "",
                 "holder": lease.holder if lease else "",
                 "heartbeat_age_s": round(ctx.now - lease.renewed_at) if lease else None,
-                "merged": f"{merged['sha'] or '-'} at {merged['at']}" if merged else "",
+                "merge_sha": merged.get("sha", ""),
+                "merged_at": merged.get("at", ""),
                 "approvals": waiting.get(i, []),
             }
         )
     if cap > 0 and len(ids) > cap:
         rest = ids[cap:]
-        rows.append({"item": ", ".join(rest[:cap]), "skipped": True, "count": len(rest)})
+        named = ", ".join(rest[:cap]) + (f" +{len(rest) - cap} more" if len(rest) > cap else "")
+        rows.append({"item": named, "skipped": True, "count": len(rest)})
     return rows
 
 
@@ -304,8 +308,8 @@ def _watch_line(r: Mapping[str, Any]) -> str:
         f"{r['item']} [{r['state']}] step {r['step'] or '-'} holder {r['holder'] or '-'} "
         f"heartbeat {beat}"
     )
-    if r["merged"]:
-        line += f" merged {r['merged']}"
+    if r["merged_at"]:
+        line += f" merged {r['merge_sha'] or '-'} at {r['merged_at']}"
     if r["approvals"]:
         line += f" waiting on a person: {', '.join(r['approvals'])}"
     return line
