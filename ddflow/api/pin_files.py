@@ -499,17 +499,18 @@ def _recipe_untouched(primary: Path, repo: Path, cfg, only: str) -> bool:
     return mine is not None and mine == trusted and dirty.ok and not dirty.out.strip()
 
 
-def _recipes_trusted(primary: Path, repo: Path, cfg) -> bool:
-    """Is the recipes file in ``repo`` the primary checkout's own, unmodified? The preview runs
-    the recipes' commands before anyone has consented, so it runs only commands the trusted
-    checkout already defines (the same rule `_recipe_untouched` applies to the standing rule)."""
+def _trusted_recipes(primary: Path, repo: Path, cfg):
+    """The recipes ``repo`` shares with the primary checkout, loaded ONCE (so the very objects
+    checked are the ones the preview runs), or None when they differ or the file is modified.
+    The preview runs recipe commands before anyone has consented, so only commands the trusted
+    checkout already defines are run (the rule `_recipe_untouched` applies to the standing rule)."""
     try:
         mine = PN.load_recipes(repo, cfg)
         trusted = PN.load_recipes(primary, cfg)
     except ValueError:
-        return False
+        return None
     dirty = G.run(repo, "status", "--porcelain", "--", cfg.pins.recipes_file)
-    return mine == trusted and dirty.ok and not dirty.out.strip()
+    return mine if mine == trusted and dirty.ok and not dirty.out.strip() else None
 
 
 def _regenerate_approval(
@@ -586,14 +587,14 @@ def _evidence_for(
         )
         if not cfg.pins.evidence_preview:
             prev = PE.Preview(unavailable="[pins].evidence_preview is off")
-        elif not _recipes_trusted(primary, repo, cfg):
+        elif (trusted := _trusted_recipes(primary, repo, cfg)) is None:
             prev = PE.Preview(
                 unavailable="the recipes file differs from the primary checkout's: its commands "
                 "are not run before a person has decided"
             )
         else:
             prev = (previewer or PE.ScratchPreviewer()).preview(
-                repo, cfg, only=only, tick=_lease_tick(primary, agent)
+                repo, cfg, only=only, recipes=trusted, tick=_lease_tick(primary, agent)
             )
         return PE.evidence_lines(
             prev, items=items, max_lines=cfg.pins.evidence_lines, chars=cfg.approvals.reason_chars

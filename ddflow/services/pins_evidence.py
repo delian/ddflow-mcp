@@ -23,6 +23,10 @@ from ..config import Config
 from ..infra import git as G
 from . import pins as PN
 
+#: The parts of `.ddflow/` that are the log, its blobs and the machine's own state: not copied.
+#: The rest (config, recipes, includes) is, so a recipe sees the configuration it will really see.
+BULKY = tuple(f".ddflow/{d}/" for d in ("events", "blobs", "worktrees", "local", "jobs"))
+
 #: Files a request lists whatever the line budget (a budget of 0 is the diffstat only).
 FILES_SHOWN = 20
 
@@ -181,13 +185,13 @@ def diff_trees(repo: Path, scratch: Path, files: Sequence[str]) -> tuple[FileDif
 
 
 def _copy_tree(repo: Path, cfg: Config, scratch: Path) -> str:
-    """Copy the tree's tracked and unignored files (not `.ddflow/` beyond the recipes file) into
+    """Copy the tree's tracked and unignored files (`.ddflow/` without its log, blobs and local state) into
     ``scratch``; "" when done, else why not."""
     listed = G.run(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
     if not listed.ok:
         return "git could not list the tree"
     for rel in (x for x in listed.out.split("\0") if x):
-        if rel.startswith(".ddflow/") and rel != cfg.pins.recipes_file:
+        if rel.startswith(BULKY) and rel != cfg.pins.recipes_file:
             continue
         src = repo / rel
         if src.is_file():

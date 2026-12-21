@@ -343,3 +343,28 @@ def test_the_request_path_gives_the_previewer_a_tick(proj):
 
     PF.pins_regenerate(proj, only="demo", agent="bot", approval="request", previewer=Spy())
     assert got.get("tick") is not None and callable(got["tick"][0])  # bot holds T1
+
+
+def test_the_preview_runs_the_recipes_that_were_checked(proj):
+    got = {}
+
+    class Spy(FakePreviewer):
+        def preview(self, repo, cfg, **kw):
+            got.update(kw)
+            return super().preview(repo, cfg, **kw)
+
+    PF.pins_regenerate(proj, only="demo", agent="bot", approval="request", previewer=Spy())
+    assert [r.name for r in got["recipes"]] == ["demo"]  # the trusted objects, not a reload
+
+
+def test_the_scratch_tree_keeps_the_config_a_recipe_reads(proj):
+    gen = proj / "gen.py"
+    gen.write_text(
+        gen.read_text().replace(
+            "knobs = sorted", 'assert Path(".ddflow/config.toml").exists()\nknobs = sorted'
+        )
+    )
+    subprocess.run(["git", "-C", str(proj), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(proj), "commit", "-qm", "gen reads config"], check=True)
+    got = PE.ScratchPreviewer().preview(proj, Config.load(proj), only="demo")
+    assert got.unavailable == "" and got.diffs
