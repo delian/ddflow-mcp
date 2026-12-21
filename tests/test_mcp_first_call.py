@@ -86,7 +86,7 @@ def test_a_native_hook_that_injects_the_start_turns_it_off(repo, monkeypatch):
 
 
 def test_the_harness_is_found_from_the_client_name():
-    assert firstcall.harness_of({"name": "gemini-cli"}, {}) == "gemini"
+    assert firstcall.harness_of({"name": "gemini-cli"}, {}) == ""  # retired (D-retire-gemini-cli)
     assert firstcall.harness_of({"name": "claude-code"}, {}) == "claude"
     assert firstcall.harness_of({"name": "who"}, {}) == ""
     assert firstcall.harness_of({}, {"QWEN_CODE_SESSION_ID": "x"}) == "qwen"
@@ -103,7 +103,7 @@ def test_the_start_is_recorded_with_the_harness_name(repo):
 
 
 def test_an_ambiguous_client_name_is_not_guessed():
-    assert firstcall.harness_of({"name": "claude-gemini-bridge"}, {}) == ""
+    assert firstcall.harness_of({"name": "claude-qwen-bridge"}, {}) == ""
     assert firstcall.harness_of({"name": "Kilo Code"}, {}) == "kilo"
 
 
@@ -138,5 +138,5 @@ def test_an_unidentified_client_gets_nothing_when_any_native_hook_delivers(repo)
 
     HW.apply(repo, HR.get("claude"), "install")
     srv = Server(repo)
-    srv.client_info = {"name": "claude-gemini-bridge"}
+    srv.client_info = {"name": "claude-qwen-bridge"}
     assert "ddflow session start" not in "".join(_texts(_call(srv)))

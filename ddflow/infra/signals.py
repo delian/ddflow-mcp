@@ -60,14 +60,42 @@ def _one_line(text: str, limit: int = 160) -> str:
     return line if len(line) <= limit else line[: limit - 1] + "…"
 
 
-def _load() -> float:
+def load_raw() -> float:
+    """The one-minute load average (the one reader every probe shares)."""
     getloadavg = getattr(os, "getloadavg", None)
     if getloadavg is None:
         raise Unavailable("os.getloadavg is not available on this platform")
     try:
-        one_minute = getloadavg()[0]
+        return float(getloadavg()[0])
     except (AttributeError, OSError) as exc:
         raise Unavailable(f"os.getloadavg failed: {exc}") from exc
+
+
+def cpu_count() -> int | None:
+    """Logical cpus of the machine (``os.cpu_count``)."""
+    return os.cpu_count()
+
+
+def usable_cpus() -> int:
+    """Cpus this process may run on: the scheduler affinity, else the machine's count."""
+    getter = getattr(os, "sched_getaffinity", None)
+    return len(getter(0)) if getter else (os.cpu_count() or 0)
+
+
+def statvfs(path: str) -> os.statvfs_result:
+    return os.statvfs(path)
+
+
+def device_of(path: str) -> int:
+    return Path(path).stat().st_dev
+
+
+def open_fd_count(fd_dir: str | Path) -> int:
+    return sum(1 for _ in Path(fd_dir).iterdir())
+
+
+def _load() -> float:
+    one_minute = load_raw()
     cores = os.cpu_count()
     if not cores:
         raise Unavailable("os.cpu_count() reports no core count")
@@ -86,12 +114,18 @@ def _meminfo_kib(text: str) -> dict[str, int]:
     return out
 
 
-def _linux_memory() -> float:
-    with open("/proc/meminfo", encoding="ascii", errors="replace") as fh:
+def linux_meminfo_kib(path: str | Path = "/proc/meminfo") -> tuple[int, int]:
+    """``(MemAvailable, MemTotal)`` in kiB from a meminfo file; Unavailable when absent."""
+    with open(path, encoding="ascii", errors="replace") as fh:
         info = _meminfo_kib(fh.read())
     if "MemAvailable" not in info or not info.get("MemTotal"):
-        raise Unavailable("/proc/meminfo has no MemAvailable/MemTotal")
-    return info["MemAvailable"] / info["MemTotal"]
+        raise Unavailable(f"{path} has no MemAvailable/MemTotal")
+    return info["MemAvailable"], info["MemTotal"]
+
+
+def _linux_memory() -> float:
+    avail, total = linux_meminfo_kib()
+    return avail / total
 
 
 def _run(cmd: list[str], timeout: float) -> str:

@@ -811,6 +811,8 @@
   },
   "lane.resume": {
    "fields": {
+    "actor": ["str"],
+    "attempt": ["int"],
     "class": ["str"],
     "epoch": ["int"],
     "item": ["str"],

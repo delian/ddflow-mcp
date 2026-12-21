@@ -120,12 +120,6 @@ def test_presets_reader_matches_review_presets():
             "model": "claude-sonnet-5",
             "family": "anthropic",
         },
-        "gemini-cli": {
-            "kind": "command",
-            "command": "gemini -m {model} -p",
-            "model": "gemini-2.5-pro",
-            "family": "google",
-        },
         "codex-cli": {
             "kind": "command",
             "command": "codex exec -m {model} -",

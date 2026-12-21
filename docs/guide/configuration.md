@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1223 knobs across 107 sections, every one documented in place and listed, with its default
+1245 knobs across 109 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -48,7 +48,7 @@ answer names the file written, and a write in a worktree says that it takes effe
 branch lands. The machine-local `.ddflow/local/config.toml` is one per machine, read from the
 primary by every worktree, and is never written in a worktree. An agent's approval
 (`--approval ID`) binds the checkout it was asked for and is not spent on a write that is
-refused. `ddflow hooks install|uninstall --claude` (and `--gemini`, `--harness`) write an
+refused. `ddflow hooks install|uninstall --claude` (and `--harness`) write an
 agent's committed settings file in the same checkout.
 
 **Config across versions (D-compat).** An older ddflow changes the keys it knows and keeps the
@@ -184,8 +184,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=94f90cad5a48 -->
-<details><summary>All 1223 knobs across 107 sections</summary>
+<!-- ddflow:begin README/knobs sha=9e98912bc17f -->
+<details><summary>All 1245 knobs across 109 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -237,6 +237,12 @@ README, so that a new knob never pushes the front door past its line limit.
 | `approvals.accept_chat_for_t3` | `false` |  |
 | `approvals.forbid_chat_for_t3` | `false` |  |
 | `approvals.require_approval` | `[]` |  |
+| `autodrive.resume` | `"advise"` | `off` \| `advise` \| `auto` |
+| `autodrive.lane_cap` | `5` |  |
+| `autodrive.per_tick` | `2` |  |
+| `autodrive.retries` | `3` |  |
+| `autodrive.backoff_s` | `300` |  |
+| `autodrive.window_s` | `21600` |  |
 | `baseline.keep` | `14` |  |
 | `baseline.source` | `"recorded"` | `recorded` \| `off` |
 | `baseline.measure` | `"auto"` | `auto` \| `off` |
@@ -309,6 +315,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `ci.suite_scope` | `"auto"` | `auto` \| `off` \| `required` |
 | `ci.full_suite_interval_s` | `14400` |  |
 | `ci.full_suite_max_wait_s` | `86400` |  |
+| `ci.full_suite_backoff_s` | `0` |  |
 | `ci.full_suite_probe_max` | `40` |  |
 | `ci.full_suite_bug_max` | `5` |  |
 | `ci.covering_run_max` | `20` |  |
@@ -475,6 +482,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `gates.required` | `["implement", "unit_tests", "merge"]` |  |
 | `gates.merge_blocked_by_failed` | `["ci"]` |  |
 | `gates.unavailable_is_failure` | `false` |  |
+| `gates.standards_needs_reviewer` | `true` |  |
 | `gates.allow_skip_with_reason` | `true` |  |
 | `gates.skip_followup` | `"auto"` | `auto` \| `warn` \| `off` |
 | `gates.require_outcome` | `true` |  |
@@ -1028,6 +1036,20 @@ README, so that a new knob never pushes the front door past its line limit.
 | `reinstruct.every_seconds` | `240` |  |
 | `reinstruct.max_items` | `3` |  |
 | `release.manifest_lint` | `"block"` | `block` \| `warn` \| `off` |
+| `resources.cpu_busy_pct` | `0.0` |  |
+| `resources.cpu_overloaded_pct` | `0.0` |  |
+| `resources.psi_busy_pct` | `10.0` |  |
+| `resources.psi_overloaded_pct` | `30.0` |  |
+| `resources.mem_available_busy_pct` | `25.0` |  |
+| `resources.mem_available_overloaded_pct` | `10.0` |  |
+| `resources.disk_busy_pct` | `85.0` |  |
+| `resources.disk_overloaded_pct` | `93.0` |  |
+| `resources.inode_busy_pct` | `85.0` |  |
+| `resources.inode_overloaded_pct` | `95.0` |  |
+| `resources.pids_busy_pct` | `80.0` |  |
+| `resources.pids_overloaded_pct` | `95.0` |  |
+| `resources.fd_busy_pct` | `80.0` |  |
+| `resources.fd_overloaded_pct` | `95.0` |  |
 | `restart.window_s` | `3600` |  |
 | `restart.lanes_max` | `10` |  |
 | `restart.settle_lanes` | `true` |  |

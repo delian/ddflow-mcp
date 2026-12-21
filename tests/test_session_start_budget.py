@@ -29,7 +29,9 @@ ALWAYS = True
 #: ceiling by 200 tokens", for the `ddflow tree` action on ddflow_view (about 170 tokens measured).
 #: 33800 -> 34000 on 2026-12-19 by the operator (D-start-cost-ceiling-34000-2026-12-19, Q204e74f093):
 #: "Raise the ceiling 33800 -> 34000", for the `coordinator_report` action on ddflow_view.
-START_COST_CEILING = 34_000
+#: 34000 -> 34100 on 2026-12-21 by the operator (D-start-cost-ceiling-34100-2026-12-21, Q045e9b5c3e):
+#: "Raise the ceiling to 34,100", for the `resources` action on ddflow_view (18 tokens over).
+START_COST_CEILING = 34_100
 
 
 def _adopted(repo):

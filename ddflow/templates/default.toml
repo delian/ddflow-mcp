@@ -59,6 +59,14 @@ accept_chat_for_t3 = false
 forbid_chat_for_t3 = false
 require_approval = []
 
+[autodrive]
+resume = "advise"
+lane_cap = 5
+per_tick = 2
+retries = 3
+backoff_s = 300
+window_s = 21600
+
 [baseline]
 keep = 14
 source = "recorded"
@@ -142,6 +150,7 @@ tests_scope = "selected"
 suite_scope = "auto"
 full_suite_interval_s = 14400
 full_suite_max_wait_s = 86400
+full_suite_backoff_s = 0
 full_suite_probe_max = 40
 full_suite_bug_max = 5
 covering_run_max = 20
@@ -344,6 +353,7 @@ kind_pipelines = {}
 required = ["implement", "unit_tests", "merge"]
 merge_blocked_by_failed = ["ci"]
 unavailable_is_failure = false
+standards_needs_reviewer = true
 allow_skip_with_reason = true
 skip_followup = "auto"
 require_outcome = true
@@ -987,6 +997,22 @@ max_items = 3
 
 [release]
 manifest_lint = "block"
+
+[resources]
+cpu_busy_pct = 0.0
+cpu_overloaded_pct = 0.0
+psi_busy_pct = 10.0
+psi_overloaded_pct = 30.0
+mem_available_busy_pct = 25.0
+mem_available_overloaded_pct = 10.0
+disk_busy_pct = 85.0
+disk_overloaded_pct = 93.0
+inode_busy_pct = 85.0
+inode_overloaded_pct = 95.0
+pids_busy_pct = 80.0
+pids_overloaded_pct = 95.0
+fd_busy_pct = 80.0
+fd_overloaded_pct = 95.0
 
 [restart]
 window_s = 3600

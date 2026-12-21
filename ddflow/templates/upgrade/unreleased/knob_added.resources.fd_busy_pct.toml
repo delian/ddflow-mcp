@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "resources.fd_busy_pct"
+new = '80.0'
+why = "Open file descriptors over the soft limit, in percent, at which the level is busy."
+impact = "additive"

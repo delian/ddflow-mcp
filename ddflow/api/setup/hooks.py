@@ -27,6 +27,7 @@ from ...services import hookwriters as HW
 from ...services import identity as ID
 from ...services import sessions as S
 from ...services.dispatch import nudge as N
+from ...services.harnessreg_schema import RETIRED_HARNESSES
 from ...services.swarm import lanehooks_check as CK
 from .._base import _load
 from ..dispatch import dispatch as _dispatch
@@ -50,10 +51,10 @@ from .session import _check_msg, _record_compaction, _session_start
 _other_open_session = _sib
 
 
-def _agent_hooks(repo: Path, action: str, *, claude: bool, gemini: bool) -> list[str]:
+def _agent_hooks(repo: Path, action: str, *, claude: bool) -> list[str]:
     """Install or remove every table hook of the named harnesses (`claudehooks.HOOKS`)."""
 
-    want = {"claude": claude, "gemini": gemini}
+    want = {"claude": claude}
     msgs: list[str] = []
     # The descriptor decides which rows are this agent's and where they live, as for --harness.
     for h in (s for agent, on in want.items() if on for s in HW.specs(HR.get(agent))):
@@ -68,9 +69,9 @@ def _agent_hooks(repo: Path, action: str, *, claude: bool, gemini: bool) -> list
 
 
 def _agent_hooks_outcome(
-    repo: Path, action: str, claude: bool, gemini: bool, harness: str, *, tree: Path | None = None
+    repo: Path, action: str, claude: bool, harness: str, *, tree: Path | None = None
 ) -> O.Outcome:
-    """`hooks install|uninstall` for the agents' own hooks: the Claude/Gemini flags and any
+    """`hooks install|uninstall` for the agents' own hooks: the Claude flag and any
     harness the descriptors name, all of them when given together (the first problem
     stops the rest and is the answer).
 
@@ -80,9 +81,12 @@ def _agent_hooks_outcome(
     (``installed``) are the repository's, shared by every worktree."""
     tree = tree or repo
     msgs: list[str] = []
-    if claude or gemini:
+    if harness in RETIRED_HARNESSES:  # a clear refusal, nothing written or read
+        why = RETIRED_HARNESSES[harness]
+        return O.refused("hooks", why, message=why, installed=E.installed(repo))
+    if claude:
         try:
-            msgs += _agent_hooks(tree, action, claude=claude, gemini=gemini)
+            msgs += _agent_hooks(tree, action, claude=claude)
         except CH.NewerSettings as exc:  # a newer ddflow's entry: upgrade, not a failure
             return O.refused("hooks", str(exc), message=str(exc), installed=E.installed(repo))
         except CH.SettingsError as exc:
@@ -96,7 +100,7 @@ def _agent_hooks_outcome(
         "hooks",
         message="\n".join(msgs),
         installed=E.installed(repo),
-        **({"session_hook": CH.installed(tree)} if claude or gemini else {}),
+        **({"session_hook": CH.installed(tree)} if claude else {}),
     )
 
 
@@ -435,7 +439,8 @@ def _run_hook(
                 message="",
                 stdout="",
                 result="skipped",
-                note=f"no command-hook descriptor for harness {harness!r}",
+                note=RETIRED_HARNESSES.get(harness)
+                or f"no command-hook descriptor for harness {harness!r}",
                 dry_run=dry_run,
             )
         payload = HI.normalize(plan.normalizer, event, harness, stdin)
@@ -505,7 +510,6 @@ def hooks(  # noqa: PLR0913 -- one keyword per hooks mode; the CLI and MCP map 1
     claude: bool = False,
     msg_file: str = "",
     agent: str = "",
-    gemini: bool = False,
     stdin: str = "",
     event: str = "",
     harness: str = "",
@@ -518,8 +522,7 @@ def hooks(  # noqa: PLR0913 -- one keyword per hooks mode; the CLI and MCP map 1
     committed settings file is installed in that checkout, the primary or a linked worktree.
 
     `claude=True` installs or removes the Claude Code SessionStart and UserPromptSubmit
-    hooks instead (`services.claudehooks`); `gemini=True` the Gemini CLI BeforeAgent
-    one. `session-start` is what the first runs; `prompt` records the operator's prompt
+    hooks instead (`services.claudehooks`). `session-start` is what the first runs; `prompt` records the operator's prompt
     from the hook's JSON on `stdin`. `run`'s `dry_run` computes and shapes the reply
     and writes no event.
     """
@@ -540,9 +543,9 @@ def hooks(  # noqa: PLR0913 -- one keyword per hooks mode; the CLI and MCP map 1
 
         return _check_msg(repo, Config.load(repo), msg_file)
     _log, cfg, _st = _load(repo, agent)
-    if action in ("install", "uninstall") and (claude or gemini or harness):
+    if action in ("install", "uninstall") and (claude or harness):
         tree = W.files_tree(repo, where)
-        return _agent_hooks_outcome(repo, action, claude, gemini, harness, tree=tree)
+        return _agent_hooks_outcome(repo, action, claude, harness, tree=tree)
     if action == "install":
         return _installed_hooks(E, repo, E.install(repo, force=force))
     if action == "uninstall":

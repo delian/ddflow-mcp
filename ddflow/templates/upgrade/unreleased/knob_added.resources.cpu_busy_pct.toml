@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "resources.cpu_busy_pct"
+new = '0.0'
+why = "cpu (load over effective cores, percent) at which the level is busy."
+impact = "additive"
