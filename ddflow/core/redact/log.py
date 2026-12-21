@@ -23,6 +23,7 @@ from ..eventkinds import (
 )
 from .engine import _Pass
 from .pattern import _HOST, _IPV4, _IPV6, _is_private, _loop
+from .private import strip_private
 
 if TYPE_CHECKING:
     from .profiles import Redactor
@@ -87,7 +88,9 @@ def redact_def_fields(def_kind: str, fields: Mapping[str, object], redactor: Red
     out = {}
     for k, v in fields.items():
         keep = (def_kind, k) in LOG_EXEMPT_DEF_FIELDS
-        out[k] = _map_leaves(v, lambda s, keep=keep: redactor.text(s, keep_email=keep).text)
+        out[k] = _map_leaves(
+            v, lambda s, keep=keep: redactor.text(strip_private(s)[0], keep_email=keep).text
+        )
     return out
 
 
@@ -123,8 +126,9 @@ def network_leaves(value: object) -> object:
 
 def redact_leaves(value: object, redactor: Redactor) -> object:
     """``value`` with every string leaf redacted, whatever its key: the keys of a text field
-    come from data (gate names, `def` fields), and nothing looks a leaf up in the log."""
-    return _map_leaves(value, lambda s: redactor.text(s).text)
+    come from data (gate names, `def` fields), and nothing looks a leaf up in the log.
+    A `<private>` span is stripped first (`strip_private`): it never reaches a record."""
+    return _map_leaves(value, lambda s: redactor.text(strip_private(s)[0]).text)
 
 
 def redact_event_data(
@@ -134,19 +138,23 @@ def redact_event_data(
 
     The declared text fields (`LOG_TEXT_FIELDS`) are redacted; so is every field that is not
     a known lookup (`LOG_VERBATIM_NAMES`, `LOG_VERBATIM_FIELDS`): unknown is not text-free.
-    A lookup keeps its bytes except a private address or host in it, `lookup_network`
+    A `<private>` span is stripped from every string first, a lookup too. A lookup then keeps
+    its bytes except a private address or host in it, `lookup_network`
     (`[session].redact_lookup_network`; bug Ba2df74d558); a field in `LOG_NO_NETWORK_FIELDS`
-    is compared byte-for-byte and keeps its bytes exactly."""
+    skips that network pass and keeps its bytes otherwise."""
     text = LOG_TEXT_FIELDS.get(kind, ())
     out = {}
     for k, v in data.items():
         if k == "fields" and kind.startswith("def.") and isinstance(v, Mapping):
             out[k] = redact_def_fields(str(data.get("kind", "")), v, redactor)
         elif k not in text and (k in LOG_VERBATIM_NAMES or (kind, k) in LOG_VERBATIM_FIELDS):
+            # A lookup keeps its bytes, except a `<private>` span: a value with no such tag
+            # is returned as it came (`strip_private` is then the identity).
+            kept = _map_leaves(v, lambda s: strip_private(s)[0])
             if (kind, k) in LOG_NO_NETWORK_FIELDS:
-                out[k] = v
+                out[k] = kept
             else:
-                out[k] = network_leaves(v) if lookup_network else v
+                out[k] = network_leaves(kept) if lookup_network else kept
         else:
             out[k] = redact_leaves(v, redactor)
     return out

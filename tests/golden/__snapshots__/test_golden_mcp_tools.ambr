@@ -1361,7 +1361,7 @@
     'ddflow_view': '''
       {
        "name": "ddflow_view",
-       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins(document), lanes, metrics, health, docs, archdeps, changes, delta, dispatch, handoff, vigil, coordinator_report, paths, perf, digest, resources, roadmap, rules_inventory, scan, stacks, submodules, tree, waves, phase_status.",
+       "description": "Read the queue, history and reports. Set `action`; required arguments in brackets: queue, board, progress, loops, status, render, list(kind), history, cadence, pins, lanes, metrics, health, docs, archdeps, changes, delta, dispatch, handoff, vigil, coordinator_report, paths, perf, digest, resources, roadmap, rules_inventory, scan, stacks, submodules, tree, waves, phase_status.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1508,6 +1508,10 @@
          "approval": {
           "type": "string",
           "description": "regenerate: an agent's route: 'request' files an operator approval, an approval id re-records the pins."
+         },
+         "why": {
+          "type": "string",
+          "description": "regenerate: your reason, shown to the person beside the diff the request carries."
          },
          "tests": {
           "type": "string",

@@ -20,7 +20,9 @@ from .canon import Canon
 SETTLED = GateOutcome.PASSED.value
 
 #: Control characters, line and paragraph separators: none of them survives into the ask.
-CONTROL = re.compile("[\x00-\x1f\x7f-\x9f" + chr(0x2028) + chr(0x2029) + "]+")
+#: Also the bidirectional and zero-width formatting characters, which could reorder what the
+#: person reads.
+CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+")
 
 Flat = Callable[[Any], str]
 
@@ -93,6 +95,8 @@ def lines(state: Any, canon: Canon, limit: int) -> list[str]:
     """The evidence lines for the item ``canon`` is about (one line saying so when none); every
     recorded value is cut to ``limit`` characters."""
     flat: Flat = partial(_flat, limit=limit, where=f"ddflow show {canon.item or '<item>'}")
+    if canon.verb == "pins.regenerate":
+        return []  # its `item` is a recipe name, not a work item: the door adds the claimed item
     item = getattr(state, "items", {}).get(canon.item) if canon.item else None
     if item is None:
         return [f"  evidence: no record of item {flat(canon.item) or '-'} in ddflow's state"]

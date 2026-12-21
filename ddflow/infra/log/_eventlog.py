@@ -337,6 +337,7 @@ class EventLog(_GuardMixin, _ReadMixin):
         # the version stamp and the skew override call this directly. Absent at version 1,
         # so the bytes written are unchanged until a kind's shape changes.
         data = UP.stamp(kind, data)
+        subject = R.strip_private(subject)[0]  # a subject is committed too: never a private span
         # The log is committed: free text goes through the `log` redaction profile HERE,
         # where every write passes, declared per kind (D-unify 6, bug B5deba76d04).
         data = self._redact_data(kind, data)

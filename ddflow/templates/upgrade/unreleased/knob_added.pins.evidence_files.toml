@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "pins.evidence_files"
+new = '20'
+why = "How many changed pin files a `pins regenerate` approval request lists."
+impact = "additive"

@@ -25,12 +25,14 @@ Pure over the folded state: no store, no log, no clock.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 from ...core import provenance as PV
-from ...core.budget import Budget
+from ...core.budget import Budget, approx_tokens
 from ...core.model import State
+from ...core.plain import plain
 from ...core.schedule import conflicts, shared_globs
 from ...infra.store import similar_records
 from .. import lesson_snippet as LS
@@ -59,13 +61,16 @@ class Hit:
     #: Rank key, best first: how the link was made (file, tag, text), then the score.
     rank: tuple
     fence: str
+    #: Tokens to open the whole record (`ddflow show <id>`), by the one estimator.
+    full: int = 0
 
     @property
     def cite(self) -> str:
         return f"{self.kind}:{self.id}"
 
     def line(self) -> str:
-        return f"- [{self.id}] ({self.kind}, {self.why}) {self.fence}"
+        cost = f" ~{self.full} tok" if self.full else ""
+        return f"- [{self.id}] ({self.kind}, {self.why}) {self.fence}{cost}"
 
 
 @dataclass(frozen=True)
@@ -78,9 +83,17 @@ class Retrieval:
     #: ``kind:id`` of everything that bears on the work but is not in the block, ranked.
     left_out: tuple[str, ...] = ()
     guidance: GI.Injection = field(default_factory=GI.Injection)
+    #: Tokens of the shown index lines, and of the full records they stand for (0 without hits).
+    index_tok: int = 0
+    full_tok: int = 0
 
     def as_data(self) -> dict:
-        return {"text": self.text, "shown": list(self.shown), "left_out": list(self.left_out)}
+        return {
+            "text": self.text,
+            "shown": list(self.shown),
+            "left_out": list(self.left_out),
+            "cost": {"index": self.index_tok, "full": self.full_tok},
+        }
 
 
 def _link(globs, tags, shared, rec_globs, rec_tags, score: float, floor: float):
@@ -129,6 +142,7 @@ def _hits(cfg, st: State, globs, tags, text: str, seen: frozenset[str]) -> list[
                     snip,
                     *link,
                     PV.fence("lesson", ls.id, body, PV.lesson_origin(ls)),
+                    full_tokens(ls),
                 )
             )
     for m in st.memories.values():
@@ -144,6 +158,7 @@ def _hits(cfg, st: State, globs, tags, text: str, seen: frozenset[str]) -> list[
                     m.text,
                     *link,
                     PV.fence("memory", m.id, m.text[:line_chars], PV.memory_origin(m)),
+                    full_tokens(m),
                 )
             )
     for rn in st.research.values():
@@ -160,9 +175,15 @@ def _hits(cfg, st: State, globs, tags, text: str, seen: frozenset[str]) -> list[
                     rn.claim,
                     *link,
                     PV.fence("research", rn.id, body, _research_origin(rn)),
+                    full_tokens(rn),
                 )
             )
     return sorted(out, key=lambda h: (h.rank, KINDS.index(h.kind), h.id))
+
+
+def full_tokens(record) -> int:
+    """Tokens to open ``record`` whole: its plain data as JSON, which is what a show returns."""
+    return approx_tokens(json.dumps(plain(record), sort_keys=True, default=str, ensure_ascii=False))
 
 
 def _research_origin(rn) -> PV.Origin:
@@ -170,6 +191,15 @@ def _research_origin(rn) -> PV.Origin:
     if "imported" in rn.tags:
         return PV.Origin(PV.IMPORTED, getattr(rn, "by", ""), ", ".join(rn.sources))
     return PV.Origin(PV.AGENT, getattr(rn, "by", ""))
+
+
+def _cost_totals(hits: Sequence[Hit]) -> tuple[int, int]:
+    """(tokens of the index lines, tokens of the full records they stand for), shown hits only."""
+    return sum(approx_tokens(h.line()) for h in hits), sum(h.full for h in hits)
+
+
+def _cost_line(index_tok: int, full_tok: int) -> str:
+    return f"- _cost: index {index_tok} tok; full bodies {full_tok} tok_"
 
 
 def _left_line(left: Sequence[str]) -> str:
@@ -218,16 +248,20 @@ def retrieve(
     kept, cut = _fit(hits, budget, block, left, gbudget)
     left += [h.cite for h in cut]
     lines = [h.line() for h in kept]
+    index_tok, full_tok = _cost_totals(kept)
     out = [block.rstrip("\n")]
     if lines:
         out += ["", ALSO, ""]
         out += lines
+        out += [_cost_line(index_tok, full_tok)]
     out += ["", _left_line(left), ""]
     return Retrieval(
         text="\n".join(out),
         shown=(*inj.cited, *(h.cite for h in kept)),
         left_out=tuple(left),
         guidance=inj,
+        index_tok=index_tok,
+        full_tok=full_tok,
     )
 
 
@@ -245,7 +279,11 @@ def _fit(
     one behind a large one may still be carried."""
     if budget is None or share is None or not hits:
         return list(hits), []
-    wrapper = budget.cost(ALSO) + budget.cost(_left_line([*left, *(h.cite for h in hits)]))
+    wrapper = (
+        budget.cost(ALSO)
+        + budget.cost(_left_line([*left, *(h.cite for h in hits)]))
+        + budget.cost(_cost_line(*_cost_totals(hits)) + "\n")
+    )
     room = budget.limit - min(budget.cost(block), share.limit) - wrapper
     best: dict[str, Hit] = {}
     for h in hits:

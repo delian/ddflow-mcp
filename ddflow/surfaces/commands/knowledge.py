@@ -16,6 +16,7 @@ from ...api.surf_knowledge import summarise_row
 from ...core import clock
 from ...core import provenance as PV
 from ...core.events import OLDER_MARK, stamp_text
+from ...core.redact import private_note
 from .. import dedupe_flags as D
 from ..context import FAIL, NOTHING, OK, Ctx
 from ..declared.mutation_params import mutation_of
@@ -29,7 +30,9 @@ from .bug_found import _bug_found
 
 def _recorded_line(out, a) -> str:
     """`lesson X recorded`, with the inventory a pattern scanned and a NOTE per warning."""
-    note = f" — inventory: {out.data.get('sites', 0)} site(s) now" if a.pattern else ""
+    scanned = out.data.get("scanned", bool(a.pattern))  # a pattern stripped to nothing is no scan
+    note = f" — inventory: {out.data.get('sites', 0)} site(s) now" if scanned else ""
+    note += _private(out.data)
     return f"lesson {out.data['id']} recorded{note}" + "".join(
         f"\n  NOTE: {w}" for w in out.data.get("warnings", [])
     )
@@ -65,7 +68,7 @@ def cmd_lesson(a, c: Ctx) -> int:
         if out.exit:
             c.out(out.reason, out.body())
             return out.exit
-        c.out(_recorded_line(out, a), out.body(("id", "sites", "inventory")))
+        c.out(_recorded_line(out, a), out.body(("id", "sites", "inventory", "private_spans")))
         return OK
     if a.lesson_cmd == "verify":
         out = A.lessons_verify(c.repo, agent=c.requested_agent)
@@ -167,8 +170,8 @@ def cmd_memory(a, c: Ctx) -> int:
         settled = D.settle(a, c, out)
         if settled is not None:
             return settled
-        msg = out.reason if out.exit else f"remembered {out.data['id']}"
-        c.out(msg, out.body(("id", "replaced")))
+        msg = out.reason if out.exit else f"remembered {out.data['id']}{_private(out.data)}"
+        c.out(msg, out.body(("id", "replaced", "private_spans")))
         return out.exit
     if a.memory_cmd == "forget":
         out = A.memory_forget(c.repo, a.id, reason=a.reason, agent=c.requested_agent)
@@ -485,6 +488,12 @@ def _where(d: dict) -> str:
     return f" in session {d['session']} ({label})"
 
 
+def _private(d: dict) -> str:
+    """'; N private span(s) stripped' when the words held `<private>` spans; else ''."""
+    note = private_note(d.get("private_spans", 0))
+    return f"; {note}" if note else ""
+
+
 def _on_item(d: dict) -> str:
     """' on item ID' for a note attached to an item; '' when the caller named none."""
     item = d.get("item") or ""
@@ -523,11 +532,14 @@ def cmd_session(a, c: Ctx) -> int:
             c.out(f"not recorded:{where[len(' -- NOT recorded:') :]}", out.body(("session", "how")))
         elif a.session_cmd == "prompt":
             c.out(
-                f"recorded ({out.data['redactions']} redaction(s)){where}",
-                out.body(("redactions", "session", "how")),
+                f"recorded ({out.data['redactions']} redaction(s)){where}{_private(out.data)}",
+                out.body(("redactions", "session", "how", "private_spans")),
             )
         else:
-            c.out(f"noted{_on_item(out.data)}{where}", out.body(("session", "how", "item")))
+            c.out(
+                f"noted{_on_item(out.data)}{where}{_private(out.data)}",
+                out.body(("session", "how", "item", "private_spans")),
+            )
         return OK
     if a.session_cmd == "adopt-orphans":
         out = A.session_adopt_orphans(c.repo, agent=c.requested_agent)
