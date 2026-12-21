@@ -1,0 +1,237 @@
+"""`<private>...</private>` spans never reach a record (CM-private-span, D-agent-memory-defaults 8).
+
+`strip_private` is the one function; the write paths (session prompt and note, memory, lesson,
+and the event log under them) use it and say how many spans they stripped."""
+
+from __future__ import annotations
+
+import subprocess
+
+import pytest
+
+from ddflow import api as A
+from ddflow.core.redact import private_note, strip_private
+from ddflow.infra.log import EventLog
+
+SECRET = "hunter-two-moon"
+
+
+@pytest.mark.parametrize(
+    ("text", "clean", "n"),
+    [
+        ("plain words", "plain words", 0),
+        (f"a <private>{SECRET}</private> b", "a  b", 1),
+        (f"<PRIVATE>{SECRET}</Private>x<private>y</private>", "x", 2),
+        (f"a < private >{SECRET}< / private > b", "a  b", 1),
+        # unclosed: strips to the end of the text
+        (f"keep <private>{SECRET} and the rest", "keep ", 1),
+        # nested: the span ends at the matching outer close
+        (f"a<private>x<private>{SECRET}</private>y</private>z", "az", 1),
+        # nested and unclosed: to the end
+        (f"a<private>x<private>{SECRET}</private>y", "a", 1),
+        # a stray close means the opening was lost: all before it goes (fail closed)
+        (f"{SECRET} oops</private> tail", " tail", 1),
+        # a mark cut off before its `>`: an opener hides the rest, a stray closer what came before
+        (f"keep <private {SECRET}", "keep ", 1),
+        (f"{SECRET} </private tail", "", 1),
+    ],
+)
+def test_strip_private_cases(text, clean, n):
+    out, spans = strip_private(text)
+    assert (out, spans) == (clean, n)
+    assert SECRET not in out
+
+
+def test_private_note_text():
+    assert private_note(0) == ""
+    assert private_note(1) == "1 private span(s) stripped"
+
+
+def _stored(repo) -> str:
+    return "\n".join(e.raw if hasattr(e, "raw") else str(e.data) for e in EventLog(repo).read_all())
+
+
+def test_prompt_and_note_store_no_span(repo):
+    p = A.session_prompt(repo, "", f"do it <private>{SECRET}</private> now", agent="a")
+    n = A.session_note(repo, "", f"note <private>{SECRET}</private>", agent="a")
+    assert p.exit == 0 and p.data["private_spans"] == 1
+    assert n.exit == 0 and n.data["private_spans"] == 1
+    assert SECRET not in _stored(repo)
+
+
+def test_memory_and_lesson_store_no_span(repo):
+    m = A.memory_add(repo, f"fact <private>{SECRET}</private> here", agent="a")
+    lsn = A.lesson_add(
+        repo,
+        A.LessonDraft(title="t", rule=f"r <private>{SECRET}</private>", why="w"),
+        agent="a",
+    )
+    assert m.data["private_spans"] == 1 and lsn.data["private_spans"] == 1
+    assert SECRET not in _stored(repo)
+
+
+def test_log_layer_strips_what_an_api_forgot(repo):
+    EventLog(repo).append("session.note", "s1", {"text": f"x <private>{SECRET}</private>"})
+    assert SECRET not in _stored(repo)
+
+
+def test_no_tag_leaves_output_unchanged(repo):
+    out = A.session_prompt(repo, "", "plain prompt", agent="a")
+    assert "private_spans" not in out.data
+
+
+def test_def_fields_strip_private(repo):
+    EventLog(repo).append(
+        "def.recorded",
+        "d1",
+        {
+            "kind": "story",
+            "fields": {"body": f"k <private>{SECRET}</private>", "n": ["<private>x"]},
+        },
+    )
+    stored = _stored(repo)
+    assert SECRET not in stored and "<private>" not in stored
+
+
+def test_private_only_words_record_nothing(repo):
+    p = A.session_prompt(repo, "", f"<private>{SECRET}</private>", agent="a")
+    n = A.session_note(repo, "", f"<private>{SECRET}</private>", agent="a")
+    assert p.exit != 0 and n.exit != 0
+    assert not [e for e in EventLog(repo).read_all() if e.kind.startswith("session.")]
+
+
+def test_private_only_capture_is_empty(repo):
+    from ddflow.config import Config
+    from ddflow.services import sessions as S
+
+    log = EventLog(repo)
+    assert S.capture_prompt(log, Config(), "h1", f"<private>{SECRET}</private>") == "empty"
+    assert not log.read_all()
+
+
+def test_lesson_pattern_is_stripped_before_the_scan(repo):
+    (repo / "a.txt").write_text("foo\n")
+    subprocess.run(["git", "-C", str(repo), "add", "a.txt"], check=True)
+    out = A.lesson_add(
+        repo,
+        A.LessonDraft(
+            title="t", rule="r", pattern=f"<private>{SECRET}</private>foo", globs="*.txt"
+        ),
+        agent="a",
+    )
+    assert out.data["private_spans"] == 1
+    assert out.data["sites"] == 1  # scanned as `foo`, the pattern that is stored
+    assert SECRET not in _stored(repo)
+
+
+def test_lookup_fields_strip_private_too(repo):
+    m = A.memory_add(repo, "fact", tags=f"<private>{SECRET}</private>,keep", agent="a")
+    assert m.data["private_spans"] == 1
+    assert [e.data["tags"] for e in EventLog(repo).read_all() if e.kind == "memory.recorded"] == [
+        ["keep"]
+    ]
+    A.lesson_add(
+        repo, A.LessonDraft(title="t", rule="r", globs=f"<private>{SECRET}</private>"), agent="a"
+    )
+    stored = _stored(repo)
+    assert SECRET not in stored
+    assert "keep" in stored
+
+
+def test_mcp_and_cli_json_carry_the_count(repo):
+    import json
+
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    tag = f"<private>{SECRET}</private>"
+    for argv in (
+        ("session", "prompt", "--text", f"go {tag}"),
+        ("session", "note", "--text", f"go {tag}"),
+        ("memory", "add", f"fact {tag}"),
+        ("lesson", "add", "--title", "t", "--rule", f"r {tag}"),
+    ):
+        code, out, err = run_cli(repo, "--json", *argv)
+        assert code == 0, err
+        assert json.loads(out)["private_spans"] == 1, argv
+    # the MCP projections list `private_spans` too: tests/golden/json/result_schemas.json
+
+
+def test_lesson_globs_are_stripped_before_the_scan(repo):
+    (repo / "a.txt").write_text("foo\n")
+    subprocess.run(["git", "-C", str(repo), "add", "a.txt"], check=True)
+    out = A.lesson_add(
+        repo,
+        A.LessonDraft(
+            title="t", rule="r", pattern="foo", globs=f"<private>{SECRET}</private>*.txt"
+        ),
+        agent="a",
+    )
+    assert out.data["sites"] == 1
+
+
+def test_private_only_lesson_title_records_nothing(repo):
+    out = A.lesson_add(
+        repo, A.LessonDraft(title=f"<private>{SECRET}</private>", rule="r"), agent="a"
+    )
+    assert out.exit != 0
+    assert not [e for e in EventLog(repo).read_all() if e.kind == "lesson.recorded"]
+
+
+def test_decision_strips_and_refuses_private_only(repo):
+    from ddflow.api.decisions import Draft
+
+    bad = A.decision_add(repo, Draft(title="t", decision=f"<private>{SECRET}</private>"), agent="a")
+    assert bad.exit != 0
+    ok = A.decision_add(
+        repo, Draft(title="t", decision=f"use x <private>{SECRET}</private>"), agent="a"
+    )
+    assert ok.exit == 0
+    assert SECRET not in _stored(repo)
+    assert len([e for e in EventLog(repo).read_all() if e.kind == "decision.recorded"]) == 1
+
+
+def test_a_longer_word_is_no_mark():
+    text = "a <privately>x</privately> <private-notes>y"
+    assert strip_private(text) == (text, 0)
+
+
+def test_a_private_span_in_the_session_id_is_not_stored(repo):
+    out = A.session_note(repo, f"s-<private>{SECRET}</private>", "plain note", agent="a")
+    assert out.exit == 0
+    raw = "".join(p.read_text() for p in (repo / ".ddflow").rglob("*.jsonl"))
+    assert SECRET not in raw
+
+
+def test_explicit_ids_and_decline_never_store_a_span(repo):
+    from ddflow.api.decisions import Draft
+
+    tag = f"<private>{SECRET}</private>"
+    A.memory_add(repo, "fact", id=f"m-{tag}", agent="a")
+    A.lesson_add(repo, A.LessonDraft(title="t", rule="r", id=f"l-{tag}"), agent="a")
+    A.decision_add(repo, Draft(title="t", decision="d", id=f"d-{tag}"), agent="a")
+    EventLog(repo).append("session.note", f"s-{tag}", {"text": "x"})  # the log's own backstop
+    bad = A.session_decline(repo, "", tag, agent="a")
+    assert bad.exit != 0
+    ok = A.session_decline(repo, "", f"done {tag}", agent="a")
+    assert ok.exit == 0 and ok.data["private_spans"] == 1
+    raw = "".join(p.read_text() for p in (repo / ".ddflow").rglob("*.jsonl"))
+    assert SECRET not in raw
+
+
+def test_lesson_cli_reports_no_scan_for_a_private_only_pattern(repo):
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    code, out, _e = run_cli(
+        repo,
+        "lesson",
+        "add",
+        "--title",
+        "t",
+        "--rule",
+        "r",
+        "--pattern",
+        f"<private>{SECRET}</private>",
+    )
+    assert code == 0 and "inventory" not in out

@@ -125,7 +125,7 @@ COMMANDS: tuple[Command, ...] = (
             relayed_by=a.get("relayed_by", "") or "",
             agent=agent,
         ),
-        payload=("redactions", "session", "how"),
+        payload=("redactions", "session", "how", "private_spans"),
         params=(
             Param(
                 "session",
@@ -244,7 +244,7 @@ COMMANDS: tuple[Command, ...] = (
         tool="ddflow_session_note",
         description="Record a session note. Assign mode records a lane's ordered work items.",
         call=_note,
-        payload=("session", "how", "item", "declined", *_ASSIGN_KEYS),
+        payload=("session", "how", "item", "declined", "private_spans", *_ASSIGN_KEYS),
         flag_exempt={"--items": "session assign passes its ordered item IDs as MCP `text`"},
         params=(
             Param(

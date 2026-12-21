@@ -30,6 +30,7 @@ def refusals(
     worktree_exists: bool,
     home_kept: bool = True,
     harness_now: str = "",
+    live_note: str = "",
 ) -> list[Refusal]:
     """Why ``lane`` may not be resumed now, each with the exact next call; empty means it may."""
     out: list[Refusal] = []
@@ -37,7 +38,9 @@ def refusals(
         out.append(
             Refusal(
                 "live",
-                f"lane {lane} is still {entry.state}: only an ended lane is resumed",
+                f"lane {lane} is still {entry.state}"
+                + (f" ({live_note})" if live_note else "")
+                + ": only an ended lane is resumed",
                 f"ddflow spawn wait {lane}, or ddflow spawn stop {lane}",
             )
         )

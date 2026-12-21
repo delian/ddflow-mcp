@@ -18,6 +18,7 @@ from ...config import Config
 from ...core import clock
 from ...core import ids as IDS
 from ...core.digest import content_digest
+from ...core.redact.private import strip_private
 from ...core.redact_errors import PatternError, fail_closed_text
 from ...core.slug import safe_filename
 from ...infra.log import EventLog
@@ -34,7 +35,7 @@ def redact(text: str, cfg: Config) -> tuple[str, int]:
     writing to a COMMITTED log, and its failure mode is silence: see `core.redact`.
     """
     try:
-        red = redactor("log", cfg).text(text)
+        red = redactor("log", cfg).text(strip_private(text)[0])
     except PatternError:
         raise
     except Exception:  # fail closed: the placeholder is written, never the raw text
@@ -356,8 +357,10 @@ def capture_prompt(
         return "off"
     if not (text or "").strip():
         return "empty"
-    sid = harness_session_id(harness_id) or resolve(log, model=model, tool=tool)[0]
     clean, n = redact(text, cfg)
+    if not clean.strip():  # nothing but a <private> span: no record, no session
+        return "empty"
+    sid = harness_session_id(harness_id) or resolve(log, model=model, tool=tool)[0]
     events = log.read_all()
     now = time.time()
     fired = now if fired_at is None else min(now, max(fired_at, now - HOOK_START_MAX_S))
