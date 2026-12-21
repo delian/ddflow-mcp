@@ -1,0 +1,240 @@
+"""AD-unattended-resumer: an unattended resumer relaunches stopped lanes inside the lane cap.
+
+A fake lane registry (facts, a compare-and-swap adopt on the owner epoch), a fake launcher, a fake
+decision ledger and the FakeClock stand for the ports. The pure plan and the thin actor are judged
+without a repository, a process or a clock of their own."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import pytest
+
+from ddflow.adapters.fakes.clock import FakeClock
+from ddflow.config import Config
+from ddflow.services.autodrive import act as ACT
+from ddflow.services.autodrive import resume as RS
+
+NOW = 1_700_000_000.0
+
+
+def cand(lane="lane-a", item="T-a", cls="DEAD_OWNER_ORPHAN", epoch=1, **kw):
+    base = {"lane": lane, "item": item, "cls": cls, "epoch": epoch, "decided": True, "own": True}
+    return RS.Candidate(**{**base, **kw})
+
+
+def world(**kw):
+    return RS.World(**{**{"now": NOW, "live": 0}, **kw})
+
+
+def policy(mode="auto", **kw):
+    return RS.Policy(**{**{"mode": mode}, **kw})
+
+
+def by_lane(verdicts):
+    return {v.lane: v for v in verdicts}
+
+
+# --- the pure plan ----------------------------------------------------------------------
+
+
+def test_a_stopped_lane_with_unfinished_work_is_resumed_in_auto():
+    got = RS.plan([cand()], world(), policy())
+    assert [(v.lane, v.action) for v in got] == [("lane-a", RS.RESUME)]
+
+
+@pytest.mark.parametrize("mode", ["off", "advise"])
+def test_off_and_advise_never_resume(mode):
+    got = RS.plan([cand()], world(), policy(mode))
+    assert all(v.action != RS.RESUME for v in got)
+    assert [v.action for v in got] == ([] if mode == "off" else [RS.ADVISE])
+
+
+def test_the_lane_cap_counts_live_lanes_and_this_pass():
+    cs = [cand(f"l{i}", f"T{i}", epoch=i) for i in range(4)]
+    got = RS.plan(cs, world(live=3), policy(lane_cap=5, per_tick=9))
+    acts = [v.action for v in got]
+    assert acts == [RS.RESUME, RS.RESUME, RS.SKIP, RS.SKIP]
+    assert "lane cap" in got[2].reason
+
+
+def test_per_tick_bounds_one_pass():
+    cs = [cand(f"l{i}", f"T{i}") for i in range(4)]
+    got = RS.plan(cs, world(), policy(lane_cap=9, per_tick=1))
+    assert [v.action for v in got].count(RS.RESUME) == 1
+
+
+def test_a_paused_dispatch_resumes_nothing():
+    got = RS.plan([cand()], world(paused=True), policy())
+    assert got[0].action == RS.SKIP and "paused" in got[0].reason
+
+
+def test_a_paused_lane_is_never_resumed():
+    got = by_lane(
+        RS.plan([cand("p"), cand("q", "T-q")], world(paused_lanes=frozenset({"p"})), policy())
+    )
+    assert got["p"].action == RS.SKIP and got["q"].action == RS.RESUME
+
+
+def test_an_item_waiting_on_an_approval_is_not_resumed():
+    got = RS.plan([cand()], world(approvals=frozenset({"T-a"})), policy())
+    assert got[0].action == RS.SKIP and "approval" in got[0].reason
+
+
+def test_an_item_waiting_on_a_held_glob_is_not_resumed():
+    got = RS.plan([cand()], world(held={"T-a": "ddflow/x.py"}), policy())
+    assert got[0].action == RS.SKIP and "ddflow wait" in got[0].reason
+
+
+def test_a_peer_live_lane_and_a_peer_controllers_lane_are_never_taken():
+    got = by_lane(
+        RS.plan([cand("peer", cls="PEER_LIVE"), cand("other", "T-o", own=False)], world(), policy())
+    )
+    assert got["peer"].action == RS.SKIP and got["other"].action == RS.SKIP
+
+
+@pytest.mark.parametrize("cls", ["DIRTY_TREE", "FINISHED_UNMERGED"])
+def test_work_that_needs_a_persons_judgment_is_not_resumed(cls):
+    assert RS.plan([cand(cls=cls)], world(), policy())[0].action == RS.SKIP
+
+
+def test_an_owner_that_cannot_be_checked_is_not_resumed():
+    assert RS.plan([cand(decided=False)], world(), policy())[0].action == RS.SKIP
+
+
+def test_backoff_doubles_and_the_retry_budget_ends_it():
+    p = policy(retries=3, backoff_s=60, window_s=3600)
+    t = lambda *a: {"lane-a": tuple(NOW - x for x in a)}  # noqa: E731
+    assert RS.plan([cand()], world(attempts=t(30)), p)[0].action == RS.SKIP  # 30s < 60s
+    assert RS.plan([cand()], world(attempts=t(90)), p)[0].action == RS.RESUME
+    assert RS.plan([cand()], world(attempts=t(90, 200)), p)[0].action == RS.SKIP  # 90s < 120s
+    spent = RS.plan([cand()], world(attempts=t(900, 1000, 2000)), p)[0]
+    assert spent.action == RS.SKIP and "budget" in spent.reason
+    old = t(9000, 9500, 9900)  # outside the window: forgotten
+    assert RS.plan([cand()], world(attempts=old), p)[0].action == RS.RESUME
+
+
+def test_the_plan_is_pure_and_deterministic():
+    cs = [cand("b", "T-b"), cand("a", "T-a")]
+    assert RS.plan(cs, world(), policy()) == RS.plan(cs, world(), policy())
+
+
+def test_policy_reads_the_config_section():
+    cfg = Config()
+    assert cfg.autodrive.resume == "advise"
+    assert cfg.autodrive.lane_cap == 5
+    assert RS.Policy.of(cfg) == RS.Policy(
+        mode="advise",
+        lane_cap=5,
+        per_tick=cfg.autodrive.per_tick,
+        retries=cfg.autodrive.retries,
+        backoff_s=cfg.autodrive.backoff_s,
+        window_s=cfg.autodrive.window_s,
+    )
+    assert replace(RS.Policy.of(cfg), mode="auto").mode == "auto"
+
+
+# --- the actor over fake ports -----------------------------------------------------------
+
+
+class FakeRegistry:
+    """Lane facts plus a compare-and-swap adopt on the owner epoch, shared by two controllers."""
+
+    def __init__(self, cands, w=None):
+        self.cands, self.w = list(cands), w or world()
+        self.epochs = {c.lane: c.epoch for c in self.cands}
+        self.adopted: list[tuple[str, int]] = []
+
+    def facts(self):
+        return [replace(c, epoch=self.epochs[c.lane]) for c in self.cands], self.w
+
+    def adopt(self, lane, epoch):
+        if self.epochs[lane] != epoch:
+            return False, "the lane moved since it was read"
+        self.epochs[lane] += 1
+        self.adopted.append((lane, epoch))
+        return True, ""
+
+
+class FakeLauncher:
+    def __init__(self, ok=True):
+        self.ok, self.calls = ok, []
+
+    def launch(self, lane, item):
+        self.calls.append((lane, item))
+        return self.ok, "" if self.ok else "supervisor refused"
+
+
+class FakeLedger:
+    def __init__(self):
+        self.rows: list[dict] = []
+
+    def attempts(self):
+        return {}
+
+    def record(self, row):
+        self.rows.append(row)
+
+
+def run(reg, launcher, ledger, mode="auto", **kw):
+    return ACT.run(reg, launcher, ledger, FakeClock(NOW), policy(mode, **kw))
+
+
+def test_a_stopped_lane_is_adopted_launched_once_and_recorded():
+    reg, la, led = FakeRegistry([cand()]), FakeLauncher(), FakeLedger()
+    run(reg, la, led)
+    assert reg.adopted == [("lane-a", 1)] and la.calls == [("lane-a", "T-a")]
+    [row] = [r for r in led.rows if r["outcome"] == "started"]
+    assert row["lane"] == "lane-a" and row["epoch"] == 1 and row["actor"] == "autodrive"
+
+
+def test_the_same_identity_is_used_the_lane_is_never_renamed():
+    reg, la, led = FakeRegistry([cand("impl-x", "T-x")]), FakeLauncher(), FakeLedger()
+    run(reg, la, led)
+    assert la.calls == [("impl-x", "T-x")] and reg.adopted[0][0] == "impl-x"
+
+
+def test_a_second_controller_does_not_double_resume():
+    reg, la1, la2, led = FakeRegistry([cand()]), FakeLauncher(), FakeLauncher(), FakeLedger()
+    stale = reg.facts()  # both controllers read the same epoch before either acts
+    run(reg, la1, led)
+
+    class Stale(FakeRegistry):
+        def facts(self):
+            return stale
+
+    second = Stale([cand()])
+    second.epochs = reg.epochs  # the shared owner log
+    ACT.run(second, la2, led, FakeClock(NOW), policy())
+    assert la1.calls == [("lane-a", "T-a")] and la2.calls == []
+    assert any(r["outcome"] == "skipped" for r in led.rows)
+
+
+@pytest.mark.parametrize("mode", ["off", "advise"])
+def test_off_and_advise_write_nothing_and_start_nothing(mode):
+    reg, la, led = FakeRegistry([cand()]), FakeLauncher(), FakeLedger()
+    got = run(reg, la, led, mode)
+    assert reg.adopted == [] and la.calls == [] and led.rows == []
+    assert (not got) if mode == "off" else got[0].action == RS.ADVISE
+
+
+def test_a_failed_launch_is_recorded_as_an_attempt_and_not_retried_in_the_pass():
+    reg, la, led = FakeRegistry([cand()]), FakeLauncher(ok=False), FakeLedger()
+    run(reg, la, led)
+    assert la.calls == [("lane-a", "T-a")]
+    assert [r["outcome"] for r in led.rows] == ["failed"] and led.rows[0]["attempt"] == 1
+
+
+def test_a_blocked_lane_is_recorded_once_as_skipped_with_the_reason():
+    reg, la, led = (
+        FakeRegistry([cand()], world(approvals=frozenset({"T-a"}))),
+        FakeLauncher(),
+        FakeLedger(),
+    )
+    run(reg, la, led)
+    assert reg.adopted == [] and la.calls == []
+    assert [r["outcome"] for r in led.rows] == ["skipped"] and "approval" in led.rows[0]["reason"]
+
+
+def test_the_actor_never_kills_anything():
+    assert not any(n in dir(ACT) for n in ("kill", "terminate", "signal"))

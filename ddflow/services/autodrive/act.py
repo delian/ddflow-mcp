@@ -1,0 +1,64 @@
+"""The thin actor of the unattended resumer: read the facts, plan, and in ``auto`` adopt, launch, record (AD-unattended-resumer).
+
+Ports (the actor knows no repository, process or clock): ``LaneRegistry`` reads the facts and does
+the fenced adopt (a compare-and-swap on the owner epoch, so a second controller that read the same
+epoch loses and launches nothing); ``Launcher`` starts the agent under the lane's own name (it
+refuses a live lane; ddflow signals nothing); ``Ledger`` records one decision row per verdict.
+Only ``auto`` acts; ``off`` and ``advise`` write and start nothing.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any, Protocol
+
+from ...adapters.clock import Clock
+from . import resume as RS
+
+ACTOR = "autodrive"
+
+
+class LaneRegistry(Protocol):
+    def facts(self) -> tuple[Sequence[RS.Candidate], RS.World]: ...
+
+    def adopt(self, lane: str, epoch: int) -> tuple[bool, str]: ...
+
+
+class Launcher(Protocol):
+    def launch(self, lane: str, item: str) -> tuple[bool, str]: ...
+
+
+class Ledger(Protocol):
+    def record(self, row: Mapping[str, Any]) -> None: ...
+
+
+def _row(v: RS.Verdict, outcome: str, reason: str, mode: str) -> dict[str, Any]:
+    return {
+        "lane": v.lane, "item": v.item, "epoch": v.epoch, "outcome": outcome,
+        "reason": reason[:200], "mode": mode, "actor": ACTOR, "attempt": v.attempt,
+    }  # fmt: skip
+
+
+def run(
+    registry: LaneRegistry, launcher: Launcher, ledger: Ledger, clock: Clock, policy: RS.Policy
+) -> list[RS.Verdict]:
+    """One tick. Returns the verdicts; in ``auto`` each skipped or resumed lane is recorded."""
+    if policy.mode == "off":
+        return []
+    cands, world = registry.facts()
+    verdicts = RS.plan(cands, world, policy)
+    if policy.mode != "auto":
+        return verdicts
+    for v in verdicts:
+        if v.action == RS.SKIP:
+            ledger.record(_row(v, "skipped", v.reason, policy.mode))
+            continue
+        ok, why = registry.adopt(v.lane, v.epoch)
+        if not ok:  # a peer controller took it first: nothing is launched, no attempt is spent
+            ledger.record(
+                _row(RS.Verdict(**{**v.__dict__, "attempt": 0}), "skipped", why, policy.mode)
+            )
+            continue
+        started, detail = launcher.launch(v.lane, v.item)
+        ledger.record(_row(v, "started" if started else "failed", detail, policy.mode))
+    return verdicts

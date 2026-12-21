@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "autodrive.backoff_s"
+new = '300'
+why = "Seconds before a lane's second resume attempt; doubles after."
+impact = "additive"
