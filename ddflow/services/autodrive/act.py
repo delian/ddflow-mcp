@@ -10,6 +10,7 @@ Only ``auto`` acts; ``off`` and ``advise`` write and start nothing.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
 from ...adapters.clock import Clock
@@ -19,6 +20,12 @@ ACTOR = "autodrive"
 
 
 class LaneRegistry(Protocol):
+    def exclusive(self) -> AbstractContextManager[bool]:
+        """One controller at a time reads, adopts and launches (it yields False when the lock is
+        not obtained: the tick then does nothing). Shared with `dispatch --launch`, so the lane cap
+        is judged and spent in one step."""
+        ...
+
     def facts(self) -> tuple[Sequence[RS.Candidate], RS.World]: ...
 
     def adopt(self, lane: str, epoch: int) -> tuple[bool, str]: ...
@@ -49,6 +56,13 @@ def run(
     """One tick. Returns the verdicts; in ``auto`` each skipped or resumed lane is recorded."""
     if policy.mode == "off":
         return []
+    with registry.exclusive() as got:
+        return _tick(registry, launcher, ledger, policy) if got else []
+
+
+def _tick(
+    registry: LaneRegistry, launcher: Launcher, ledger: Ledger, policy: RS.Policy
+) -> list[RS.Verdict]:
     cands, world = registry.facts()
     verdicts = RS.plan(cands, world, policy)
     if policy.mode != "auto":

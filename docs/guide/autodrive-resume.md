@@ -29,5 +29,4 @@ Entry point: `ddflow.api.autodrive_resume.tick`.
   `adopt`), `Launcher` (start a lane under its name), `Ledger` (record a decision row). The plan
   (`services/autodrive/resume`) is pure domain logic. The default adapters live in
   `api/autodrive_resume` (interface layer); tests use fakes.
-- Concurrency: the per-lane adopt is a compare-and-swap; the lane cap is re-read just before each
-  adopt, which narrows (it cannot remove) the window in which two controllers both see a free slot.
+- Concurrency: one controller at a time reads, adopts and launches, under the same project lock as `dispatch --launch` (`.ddflow/local/dispatch.launch.lock`), so the lane cap is judged and spent in one step; a tick that cannot get the lock does nothing. The per-lane adopt stays a compare-and-swap on the owner epoch.

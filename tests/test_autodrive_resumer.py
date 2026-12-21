@@ -6,6 +6,8 @@ without a repository, a process or a clock of their own."""
 
 from __future__ import annotations
 
+import contextlib
+import threading
 from dataclasses import replace
 
 import pytest
@@ -148,6 +150,11 @@ class FakeRegistry:
     def facts(self):
         return [replace(c, epoch=self.epochs[c.lane]) for c in self.cands], self.w
 
+    def exclusive(self):
+        return self.lock
+
+    lock = contextlib.nullcontext(True)
+
     def live(self):
         return self.w.live + self.extra_live
 
@@ -243,6 +250,66 @@ def test_a_blocked_lane_is_recorded_once_as_skipped_with_the_reason():
 
 def test_the_actor_never_kills_anything():
     assert not any(n in dir(ACT) for n in ("kill", "terminate", "signal"))
+
+
+def test_two_controllers_never_overrun_the_cap_together():
+    """Both read a free slot; the exclusive section makes the check and the spend one step."""
+    mutex = threading.Lock()
+
+    class Shared:
+        live_n = 0
+        epochs = {"a": 1, "b": 1}  # noqa: RUF012
+
+        class _Ctx:
+            def __enter__(self):
+                mutex.acquire()
+                return True
+
+            def __exit__(self, *a):
+                mutex.release()
+
+        def exclusive(self):
+            return self._Ctx()
+
+        def facts(self):
+            cs = [cand("a", "T-a"), cand("b", "T-b")]
+            return cs, world(live=self.live_n)
+
+        def live(self):
+            return self.live_n
+
+        def adopt(self, lane, epoch):
+            return True, ""
+
+    reg = Shared()
+
+    class L:
+        calls: list = []  # noqa: RUF012
+
+        def launch(self, lane, item):
+            reg.live_n += 1
+            self.calls.append(lane)
+            return True, ""
+
+    la = L()
+    ts = [
+        threading.Thread(
+            target=run, args=(reg, la, FakeLedger()), kwargs={"lane_cap": 1, "per_tick": 1}
+        )
+        for _ in range(2)
+    ]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert len(la.calls) == 1
+
+
+def test_a_lock_not_obtained_does_nothing():
+    class Busy(FakeRegistry):
+        def exclusive(self):
+            return contextlib.nullcontext(False)
+
+    reg, la, led = Busy([cand()]), FakeLauncher(), FakeLedger()
+    assert run(reg, la, led) == [] and la.calls == [] and led.rows == []
 
 
 def test_the_cap_is_rechecked_just_before_each_adopt():

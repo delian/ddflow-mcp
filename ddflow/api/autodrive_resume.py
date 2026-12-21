@@ -9,14 +9,16 @@ adopted and recorded `failed` with the exact launch text, for the control sessio
 
 from __future__ import annotations
 
+import contextlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..core import clock as CK
+from ..infra import fsio
 from ..services import waiting as WT
 from ..services.ask import engine as ASK
 from ..services.autodrive import act as ACT
@@ -83,6 +85,14 @@ class _Registry:
             item = str(canon.get("item") or "") if isinstance(canon, dict) else ""
             out.append(item or str(row.get("subject") or ""))
         return out
+
+    @contextlib.contextmanager
+    def exclusive(self) -> Iterator[bool]:
+        try:
+            with fsio.file_lock(self.repo / DLAUNCH.LOCK, self.cfg.dispatch.launch_lock_wait_s):
+                yield True
+        except fsio.LockTimeout:
+            yield False
 
     def live(self) -> int:
         now = CLOCK.wall()
