@@ -353,6 +353,7 @@ kind_pipelines = {}
 required = ["implement", "unit_tests", "merge"]
 merge_blocked_by_failed = ["ci"]
 unavailable_is_failure = false
+standards_needs_reviewer = true
 allow_skip_with_reason = true
 skip_followup = "auto"
 require_outcome = true
