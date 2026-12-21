@@ -1,7 +1,7 @@
 """Every operator prompt is recorded by the harness hook, not by the agent's goodwill.
 
 Today a prompt is kept only if the agent calls session_prompt. A UserPromptSubmit hook
-(Claude Code) / BeforeAgent hook (Gemini CLI) runs `ddflow hooks prompt` with the
+(Claude Code) hook runs `ddflow hooks prompt` with the
 harness's JSON on stdin; it must record one redacted session.prompt, never leak a secret
 to the log, never break the user's turn, and not double-record with an agent that also
 records the prompt.
@@ -214,19 +214,16 @@ def test_install_claude_adds_the_prompt_hook_beside_the_operators_own(repo):
     assert data["hooks"]["UserPromptSubmit"] == theirs["hooks"]["UserPromptSubmit"]
 
 
-def test_gemini_hook_prints_json_and_installs_into_gemini_settings(repo):
+def test_a_retired_gemini_hook_still_exits_zero_and_records_nothing(repo):
+    """D-retire-gemini-cli: a `hooks prompt --gemini` line left in a .gemini/settings.json never
+    breaks the turn; the install side refuses with a note."""
     run_cli(repo, "init")
-    code, out, err = _hook(repo, {"session_id": "g1", "prompt": "hello"}, "--gemini")
+    code, _out, err = _hook(repo, {"session_id": "g1", "prompt": "hello"}, "--gemini")
     assert code == 0, err
-    assert json.loads(out) == {}
-    assert len(_events(repo, "session.prompt")) == 1
-    code, _o, err = run_cli(repo, "hooks", "install", "--gemini")
-    assert code == 0, err
-    data = json.loads((repo / ".gemini" / "settings.json").read_text())
-    assert (
-        "hooks run prompt --harness gemini"
-        in data["hooks"]["BeforeAgent"][0]["hooks"][0]["command"]
-    )
+    assert len(_events(repo, "session.prompt")) == 0
+    code, _out, _err = run_cli(repo, "hooks", "install", "--gemini")
+    assert code != 0
+    assert not (repo / ".gemini").exists()
 
 
 def test_adopt_installs_the_prompt_hook_for_claude(repo):

@@ -561,6 +561,8 @@ def deferred(repo: Path, *, run: bool = False, agent: str = "") -> O.Outcome:
         absorb=lambda failing, suspects: suite_run.absorb(failing, suspects, agent),
         bug_cap=cfg.ci.full_suite_bug_max,
         force=run,
+        backoff_s=cfg.ci.full_suite_backoff_s,
+        clock=CLOCK.wall,
     )
     state = result.verdict.state if result.verdict else ""
     after = store.requests()  # what still awaits a run now, not before this one

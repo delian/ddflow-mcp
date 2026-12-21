@@ -1,0 +1,3 @@
+[exempt]
+"ddflow/infra/hostprobe.py:_UNLIMITED_BYTES" = "kernel ABI: a cgroup memory.max at or above 2**60 means no limit, not a tunable"
+"ddflow/infra/hostprobe.py:_CPU_MAX_FIELDS" = "file format: cpu.max is exactly '<quota|max> <period>'"

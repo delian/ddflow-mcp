@@ -35,7 +35,6 @@ V2_DECLARED = {
     "opencode",
     "hermes",
     "codex",
-    "gemini",
     "copilot",
     "cursor",
     "qwen",

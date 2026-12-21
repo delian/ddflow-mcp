@@ -36,7 +36,6 @@ FAMILIES = (
     "claude",
     "codex",
     "cursor",
-    "gemini",
     "opencode-run",
     "opencode-sse",
 )
@@ -48,7 +47,6 @@ BASIS = {
     "claude": "reported",
     "codex": "tokens_only",
     "cursor": "unavailable",
-    "gemini": "tokens_only",
     "opencode-run": "reported",
     "opencode-sse": "reported",
 }
@@ -195,8 +193,8 @@ def test_every_scenario_is_known():
 #: nowhere (every family-specific test would then pass vacuously) is a failure.
 APPLIES = {
     "cost_missing": {"claude", "opencode-run", "opencode-sse"},
-    "hidden_model": {"acp", "claude", "cursor", "gemini", "opencode-sse"},
-    "model_swap": {"acp", "claude", "cursor", "gemini", "opencode-sse"},
+    "hidden_model": {"acp", "claude", "cursor", "opencode-sse"},
+    "model_swap": {"acp", "claude", "cursor", "opencode-sse"},
     "injection": set(FAMILIES),
     "out_of_worktree": set(FAMILIES) - {"opencode-run"},
     "soft_denied": {"acp", "antigravity"},

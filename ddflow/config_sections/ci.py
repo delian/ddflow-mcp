@@ -205,6 +205,11 @@ class CiConfig:
         doc="The longest a merge waits for its deferred whole-suite run (default 86400; 0 = no limit): the oldest request this old forces a run even when the suite slot is busy or one ran a moment ago.",
         check=int_between(0, 31536000),
     )
+    full_suite_backoff_s: int = knob(
+        0,
+        doc="Seconds a deferred whole-suite run waits after a run that ended without settling every merge it covered (failed with no culprit found, or unavailable), counted from that run's end (default 0 = a quarter of `full_suite_interval_s`). The max wait does not override it: an overdue request never starts the next whole suite back to back.",
+        check=int_between(0, 31536000),
+    )
     full_suite_probe_max: int = knob(
         40,
         doc="At most this many probe runs the member search of a failed deferred run may spend narrowing the failing test ids over the covered merges (default 40; 0 = no search: every covered merge stays awaiting and is named a suspect). A runner that cannot narrow by test id never searches.",

@@ -18,7 +18,6 @@ from ddflow.services.parity import answers as parity_answers
 #: (agent, delta, config, shape) exactly as AGENT_TARGETS held them before the descriptors.
 _TARGETS = [
     ("claude", "claude-code.md", ".mcp.json", "mcpServers"),
-    ("gemini", "gemini-cli.md", ".gemini/settings.json", "mcpServers"),
     ("codex", "codex-cli.md", ".codex/config.toml", "toml.mcp_servers"),
     ("copilot", "github-copilot.md", ".github/mcp.json", "copilot"),
     ("vscode", "vscode.md", ".vscode/mcp.json", "servers"),

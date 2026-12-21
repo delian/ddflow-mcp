@@ -138,7 +138,6 @@ it writes, so you can check it or do it by hand.
 | Agent | `--agents` | MCP config it writes | Rules |
 |---|---|---|---|
 | **Claude Code** | `claude` | `.mcp.json` | `CLAUDE.md` + `AGENTS.md` |
-| **Gemini CLI** | `gemini` | `.gemini/settings.json` | `AGENTS.md` |
 | **Codex CLI** | `codex` | `.codex/config.toml` | `AGENTS.md` |
 | **GitHub Copilot (CLI + cloud)** | `copilot` | `.github/mcp.json` | `AGENTS.md` |
 | **VS Code (any agent)** | `vscode` | `.vscode/mcp.json` | `AGENTS.md` |

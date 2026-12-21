@@ -15,8 +15,10 @@ narrowed by id. A pass settles every covered merge. A failure is attributed by t
 merge that breaks a test is failed, the cleared ones are passed, and a bug is filed per failing
 test file naming the suspects. A runner that cannot narrow by id, a flaky or unbuildable probe, an
 unavailable run, a pass that ran no test, a failure the runner cannot name: every covered merge
-stays awaiting and all are named as suspects. Nobody is passed on a guess, and an unavailable run
-is retried after a quarter of the interval. The reason it gave (a temp folder over its cap, a
+stays awaiting and all are named as suspects. Nobody is passed on a guess, and a run that settled
+nothing for some merge (unavailable, or failed with no culprit found) is not rerun until
+`[ci].full_suite_backoff_s` (0: a quarter of the interval) has passed since it ENDED; the max wait
+does not override it, so an overdue request never starts the next whole suite back to back. The reason it gave (a temp folder over its cap, a
 scratch tree that could not be made) is in the run's output, `deferred.log` and a `ci.result`
 event (stage `deferred`, status `unavailable`). The lazy tick starts that retry once the backoff
 ends whenever a request has waited past `[ci].full_suite_max_wait_s`, outside the tick's stage budget.
