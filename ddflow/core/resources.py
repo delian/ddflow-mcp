@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from ..adapters.host_resources import FIELDS, Resources
 
-__all__ = ["FIELDS", "LEVELS", "Marks", "Pressure", "Resources", "line", "pressure"]
+__all__ = ["FIELDS", "LEVELS", "Marks", "Pressure", "Resources", "compact", "line", "pressure"]
 
 #: Worst last. An unknown figure never raises the level (neutral, as in the flow controller).
 LEVELS = ("ok", "busy", "overloaded")
@@ -92,3 +92,24 @@ def pressure(r: Resources, marks: Marks) -> Pressure:
     if best is None:
         return Pressure("ok", unknown=unknown)
     return Pressure(LEVELS[worst], best[0], best[1], best[2], unknown)
+
+
+def compact(r: Resources, p: Pressure) -> str:
+    """One token-lean line for a status surface: ``host: ok cpu 41% io 3% mem 62% free disk
+    71% inodes 12%``. An unknown figure is left out (never printed as 0); a level that is
+    not ok leads with its hint, which names the signal that drove it. Nothing known gives
+    ``host: unknown``."""
+    parts = []
+    for label, value, suffix in (
+        ("cpu", r.cpu_pct, ""),
+        ("io", r.psi_io, ""),
+        ("mem", r.mem_available_pct, " free"),
+        ("disk", r.disk_used_pct, ""),
+        ("inodes", r.inode_used_pct, ""),
+    ):
+        if value is not None:
+            parts.append(f"{label} {value:.0f}%{suffix}")
+    if not parts:
+        return "host: unknown"
+    head = f"host: {p.level}" + (f" ({p.hint})" if p.level != "ok" and p.hint else "")
+    return f"{head} {' '.join(parts)}"

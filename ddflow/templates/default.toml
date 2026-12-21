@@ -1004,6 +1004,7 @@ pids_busy_pct = 80.0
 pids_overloaded_pct = 95.0
 fd_busy_pct = 80.0
 fd_overloaded_pct = 95.0
+surface_line = true
 
 [restart]
 window_s = 3600

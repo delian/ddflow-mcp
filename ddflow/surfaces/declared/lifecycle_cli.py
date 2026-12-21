@@ -327,6 +327,7 @@ def claim_body(out, a) -> Any:
         k
         for k in (
             "guidance",
+            "host",
             "glob_warnings",
             "globs_from_bug",
             "bug",

@@ -21,6 +21,7 @@ from ..services import coordinator_view as CV
 from ..services import fleet as FR
 from ..services import flowstate as FL
 from ..services import harnessreg as HR
+from ..services import hostline as HL
 from ..services import lanes as LN
 from ..services import suitelock as SL
 from ..services.approvals import consume as CN
@@ -521,6 +522,8 @@ def lanes(  # noqa: PLR0913 - one keyword per view's own arguments (directive, i
     data["lanes"] = [ln.as_dict(at) for ln in roster.shown]
     data.update(roster.counts())
     data["text"] = LN.render_ledger(roster.shown, at, roster.footer)
+    if host := HL.host_line(Path(repo), cfg):
+        data["text"] = f"{data['text']}\n{host}"
     has_external = _add_external(data, Path(repo), cfg, st, at)
     if not roster.shown:  # exit 2 is about lanes; the external sessions ride along in the data
         more = f"; {len(data['external'])} user-run session(s) listed as external" * has_external

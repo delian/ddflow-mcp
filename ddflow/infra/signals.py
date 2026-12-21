@@ -281,18 +281,3 @@ def controller_signals(values: Mapping[str, float | None]) -> dict[str, float | 
         "memory_pressure": pressure(values.get("memory_free_frac")),
         "disk_pressure": pressure(values.get("disk_free_frac")),
     }
-
-
-def doctor_notes(source: SignalSource | None = None) -> list[str]:
-    """One NOTE (never a problem) naming the host signals unavailable here and why."""
-    src = source if source is not None else HostSignals()
-    values = src.sample()
-    missing = [n for n in SIGNALS if values.get(n) is None]
-    if not missing:
-        return []
-    detail = "; ".join(f"{n} ({src.reasons.get(n, 'no value')})" for n in missing)
-    return [
-        f"host signals unavailable on this platform: {detail} -- adaptive parallelism "
-        "steers by the signals that remain, and holds at its start value when no host "
-        "signal is available"
-    ]

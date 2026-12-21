@@ -19,6 +19,7 @@ from ...core.records import GateOutcome
 from ...infra import fsio
 from ...infra import worktree as W
 from .. import cmdrunner
+from .. import hostline as HL
 from .. import inflight as INF
 from .. import logblobs as LB
 from .. import resultcache as RC
@@ -235,6 +236,13 @@ def _run_evidence(
     ev = {
         "command": gdef.command,
         **({"command_run": command, "workers": {"n": auto.n, **auto.inputs}} if auto else {}),
+        **(
+            {"host": host}
+            if gdef.id in ("ci", "unit_tests")
+            and cfg is not None
+            and (host := HL.host_line(cwd, cfg))
+            else {}
+        ),
         **command_layer_evidence(gdef, cwd),
         "exit": p.code,
         "elapsed_s": round(p.elapsed_s, 1),
