@@ -152,7 +152,7 @@ def test_an_operator_stop_is_never_resumed_on_a_job_end(proj, monkeypatch):
 def test_a_resumed_lanes_own_supervisor_job_is_not_waited_for(proj, monkeypatch):
     e = _lane(proj)
     proc = _job(
-        proj, 30, proj / "job.log", command=f"{sys.executable} -m {SS.spawn_run.SUPERVISOR} r L1"
+        proj, 3, proj / "job.log", command=f"{sys.executable} -m {SS.spawn_run.SUPERVISOR} r L1"
     )
     monkeypatch.setattr(SS.spawn_run, "resume", lambda *a, **k: pytest.fail("must not resume"))
     cfg = _cfg(job_resume_wait_s=30, job_resume_poll_s=1)
