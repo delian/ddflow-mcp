@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1239 knobs across 108 sections, every one documented in place and listed, with its default
+1249 knobs across 109 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -184,8 +184,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=17a0a5d3813b -->
-<details><summary>All 1239 knobs across 108 sections</summary>
+<!-- ddflow:begin README/knobs sha=d448e2a4b157 -->
+<details><summary>All 1249 knobs across 109 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -237,6 +237,12 @@ README, so that a new knob never pushes the front door past its line limit.
 | `approvals.accept_chat_for_t3` | `false` |  |
 | `approvals.forbid_chat_for_t3` | `false` |  |
 | `approvals.require_approval` | `[]` |  |
+| `autodrive.resume` | `"advise"` | `off` \| `advise` \| `auto` |
+| `autodrive.lane_cap` | `5` |  |
+| `autodrive.per_tick` | `2` |  |
+| `autodrive.retries` | `3` |  |
+| `autodrive.backoff_s` | `300` |  |
+| `autodrive.window_s` | `21600` |  |
 | `baseline.keep` | `14` |  |
 | `baseline.source` | `"recorded"` | `recorded` \| `off` |
 | `baseline.measure` | `"auto"` | `auto` \| `off` |
@@ -476,6 +482,7 @@ README, so that a new knob never pushes the front door past its line limit.
 | `gates.required` | `["implement", "unit_tests", "merge"]` |  |
 | `gates.merge_blocked_by_failed` | `["ci"]` |  |
 | `gates.unavailable_is_failure` | `false` |  |
+| `gates.standards_needs_reviewer` | `true` |  |
 | `gates.allow_skip_with_reason` | `true` |  |
 | `gates.skip_followup` | `"auto"` | `auto` \| `warn` \| `off` |
 | `gates.require_outcome` | `true` |  |
@@ -927,6 +934,9 @@ README, so that a new knob never pushes the front door past its line limit.
 | `pins.progress_s` | `30` |  |
 | `pins.merge_check` | `"fast"` | `fast` \| `all` \| `off` |
 | `pins.refresh_main_ttl_s` | `7200` |  |
+| `pins.evidence_preview` | `true` |  |
+| `pins.evidence_lines` | `12` |  |
+| `pins.evidence_files` | `20` |  |
 | `pins.baseline_globs` | `[]` |  |
 | `pins.mergiraf` | `false` |  |
 | `pins.mergiraf_globs` | `["*.py"]` |  |
