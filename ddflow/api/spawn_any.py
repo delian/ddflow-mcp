@@ -21,7 +21,6 @@ from ..services.lanes import ended as EN
 from ..services.lanes import registry as REG
 from ..services.spawn import attention as AT
 from . import spawn_result as SRES
-from . import spawn_run as SR
 from . import spawn_settle as SS
 from ._base import _load
 
