@@ -15,6 +15,7 @@ the use case in `api/spawn_supervise.job_follow_up`, which calls `spawn resume`.
 from __future__ import annotations
 
 import shlex
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -51,7 +52,7 @@ def own_live_jobs(
 
 
 def _is_supervisor(command: Any, supervisor: str) -> bool:
-    """True when ``command`` is the supervisor launch itself: ``<python> -m <supervisor> ...``
+    """True when ``command`` is the supervisor launch itself: ``<python> -m <supervisor> ...`` (python = ``sys.executable`` or a ``python*`` name)
     (the exact argv ``spawn_run`` builds) or the module as argv[0]. A mention anywhere else, or
     a command shlex cannot parse, is an ordinary job."""
     if not supervisor:
@@ -63,7 +64,10 @@ def _is_supervisor(command: Any, supervisor: str) -> bool:
             return False
     else:
         argv = [str(a) for a in command]
-    return argv[:1] == [supervisor] or argv[1:3] == ["-m", supervisor]
+    if not argv:
+        return False
+    python = argv[0] == sys.executable or Path(argv[0]).name.startswith("python")
+    return argv[0] == supervisor or (python and argv[1:3] == ["-m", supervisor])
 
 
 def same_run(a: Any, b: Any) -> bool:
