@@ -1,5 +1,8 @@
 """The one-line host figure every status surface carries (RES-surface-compact).
 
+Ports and adapters: the reading comes through the ``HostResources`` port (the Linux adapter
+``infra.hostprobe`` by default, ``FakeHostResources`` in tests); the clock is a parameter.
+
 One reading per command: the line is cached for a second per repository, so a command that
 shows it in two places samples once. Sampling is the cheap probe (no subprocess) bounded to
 one second a reader. When ``[resources].surface_line`` is false, or nothing can be read, the
@@ -10,6 +13,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from ..adapters.host_resources import FIELDS, HostResources
@@ -21,36 +25,43 @@ from . import resourcepressure as RP
 _CACHE_S = 1.0
 #: Seconds one reader may take on a loaded host (the probe's own bound).
 _READ_BUDGET_S = 1.0
-_cache: dict[str, tuple[float, str]] = {}
+#: Most repositories remembered at once (a long-lived server sees many paths).
+_CACHE_MAX = 16
+_cache: dict[tuple[str, str], tuple[float, str]] = {}
 
 
-def host_line(repo: Path, cfg: Any, probe: HostResources | None = None) -> str:
+def host_line(
+    repo: Path,
+    cfg: Any,
+    probe: HostResources | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> str:
     """``host: ok cpu 41% ...`` for this repository, or ``""`` when the surface line is off."""
     if not cfg.resources.surface_line:
         return ""
     injected = probe is not None
-    key = str(repo)
-    now = time.monotonic()
+    marks = RP.marks_from(cfg.schedule.signals, RP.section_of(cfg))
+    key = (str(repo), repr(marks))  # another config's marks judge the same reading differently
     hit = _cache.get(key)
-    if not injected and hit is not None and now - hit[0] < _CACHE_S:
+    if not injected and hit is not None and clock() - hit[0] < _CACHE_S:
         return hit[1]
     if probe is None:
         built = hostprobe.default_probe(repo, repo / ".ddflow" / "worktrees")
         built.timeout_s = _READ_BUDGET_S
         probe = built
     reading = probe.read()
-    marks = RP.marks_from(cfg.schedule.signals, RP.section_of(cfg))
     line = compact(reading, pressure(reading, marks))
     if not injected:
-        _cache[key] = (now, line)
+        if len(_cache) >= _CACHE_MAX:
+            _cache.clear()
+        _cache[key] = (clock(), line)  # stamped after the read, so a slow read still counts once
     return line
 
 
 def brief_block(repo: Path, cfg: Any) -> str:
-    """The line plus a blank line for the brief, and only when the host is not ok: a quiet host
-    adds nothing to the start cost and the brief stays deterministic."""
+    """The line plus a blank line for the brief, or ``""`` when the line is off."""
     line = host_line(repo, cfg)
-    return "" if not line or line.startswith("host: ok") else line + "\n\n"
+    return line + "\n\n" if line else ""
 
 
 def text_suffix(repo: Path, cfg: Any) -> str:
@@ -62,6 +73,8 @@ def text_suffix(repo: Path, cfg: Any) -> str:
 def doctor_notes(repo: Path, cfg: Any, probe: HostResources | None = None) -> list[str]:
     """What `ddflow doctor` says about the host (never a problem, only notes): the line when the
     level is not ok, and which figures this platform cannot supply and why."""
+    if not cfg.resources.surface_line:
+        return []
     if probe is None:
         probe = hostprobe.default_probe(repo, repo / ".ddflow" / "worktrees")
         probe.timeout_s = _READ_BUDGET_S  # type: ignore[attr-defined]

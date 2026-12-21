@@ -96,7 +96,7 @@ def pressure(r: Resources, marks: Marks) -> Pressure:
 
 def compact(r: Resources, p: Pressure) -> str:
     """One token-lean line for a status surface: ``host: ok cpu 41% io 3% mem 62% free disk
-    71% inodes 12%``. An unknown figure is left out (never printed as 0); a level that is
+    71% (repo) inodes 12%``. An unknown figure is left out (never printed as 0); a level that is
     not ok leads with its hint, which names the signal that drove it. Nothing known gives
     ``host: unknown``."""
     parts = []
@@ -104,12 +104,12 @@ def compact(r: Resources, p: Pressure) -> str:
         ("cpu", r.cpu_pct, ""),
         ("io", r.psi_io, ""),
         ("mem", r.mem_available_pct, " free"),
-        ("disk", r.disk_used_pct, ""),
+        ("disk", r.disk_used_pct, " (repo)"),
         ("inodes", r.inode_used_pct, ""),
     ):
         if value is not None:
             parts.append(f"{label} {value:.0f}%{suffix}")
-    if not parts:
+    if not parts and p.level == "ok":
         return "host: unknown"
     head = f"host: {p.level}" + (f" ({p.hint})" if p.level != "ok" and p.hint else "")
-    return f"{head} {' '.join(parts)}"
+    return f"{head} {' '.join(parts)}".rstrip()

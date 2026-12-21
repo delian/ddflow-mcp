@@ -36,7 +36,7 @@ def test_ok_is_one_lean_line_with_every_known_figure():
     r = Resources(
         cpu_pct=41.0, psi_io=3.0, mem_available_pct=62.0, disk_used_pct=71.0, inode_used_pct=12.0
     )
-    assert _line(r) == "host: ok cpu 41% io 3% mem 62% free disk 71% inodes 12%"
+    assert _line(r) == "host: ok cpu 41% io 3% mem 62% free disk 71% (repo) inodes 12%"
 
 
 def test_busy_leads_with_the_hint_naming_the_signal():
@@ -125,11 +125,45 @@ def test_the_brief_carries_the_host_line(repo, monkeypatch):
     assert "host: overloaded (disk 95% full: run ddflow cleanup)" in text
 
 
-def test_the_brief_is_silent_when_the_host_is_ok(repo, monkeypatch):
+def test_the_brief_carries_the_ok_line_too(repo, monkeypatch):
     from ddflow.api import brief
 
     _patch_probe(monkeypatch, Resources(cpu_pct=10.0))
-    assert "host: " not in brief(repo).data["text"]
+    assert "host: ok cpu 10%" in brief(repo).data["text"]
+
+
+def test_a_level_driven_by_an_unrendered_figure_is_still_shown():
+    got = _line(Resources(pids_used_pct=97.0))
+    assert got.startswith("host: overloaded (") and "unknown" not in got
+
+
+def test_the_cache_is_stamped_after_the_read_and_bounded(tmp_path, monkeypatch):
+    cfg = Config.load(tmp_path)
+    now = [0.0]
+
+    class Slow:
+        timeout_s = 5.0
+
+        def read(self):
+            now[0] += 0.9  # a slow read must not age the reading before it is stored
+            return Resources(cpu_pct=5.0)
+
+    monkeypatch.setattr(HL.hostprobe, "default_probe", lambda repo, wt: Slow())
+    HL._cache.clear()
+    HL.host_line(tmp_path, cfg, clock=lambda: now[0])
+    now[0] += 0.5
+    HL.host_line(tmp_path, cfg, clock=lambda: now[0])
+    assert now[0] == 1.4  # the second call hit the cache: no second read
+    for i in range(HL._CACHE_MAX + 3):
+        HL.host_line(tmp_path / str(i), cfg, clock=lambda: now[0])
+    assert len(HL._cache) <= HL._CACHE_MAX
+
+
+def test_doctor_notes_are_empty_when_the_knob_is_off(tmp_path):
+    cfg = Config.load(tmp_path)
+    cfg.resources.surface_line = False
+    probe = FakeHostResources(Resources(disk_used_pct=95.0))
+    assert HL.doctor_notes(tmp_path, cfg, probe) == [] and probe.calls == 0
 
 
 def test_next_and_claim_carry_the_line(repo, monkeypatch, capsys):
