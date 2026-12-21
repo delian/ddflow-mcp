@@ -236,3 +236,12 @@ def test_a_begin_marker_with_changed_spacing_is_damaged():
     text = "<!--  ddflow:begin x sha=000000000000 -->\nb\n<!-- ddflow:end x -->\n"
     assert PD.hand_edited(text) == ["x"]
     assert PD.hand_edited("plain text, no regions") == []
+
+
+def test_a_deleted_region_cannot_be_regenerated_into_place(proj):
+    gone = "# Title\n\nhand-written intro\n\nhand-written outro\n"
+    (proj / "doc.md").write_text(gone)
+    code, out, err = run_cli(proj, "pins", "regenerate", "--only", "readme-demo", agent="bot")
+    assert code != 0, out + err  # the generator needs its markers
+    assert (proj / "doc.md").read_text() == gone
+    assert _events(proj, "pins.regenerated") == []
