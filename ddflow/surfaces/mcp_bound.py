@@ -319,7 +319,7 @@ def bound_recall(body: Any, args: dict[str, Any]) -> tuple[Any, str | None]:
     if not isinstance(body, dict):
         return body, None
     if args.get("item"):
-        return {key: body[key] for key in ("shown", "left_out") if key in body}, None
+        return {key: body[key] for key in ("shown", "left_out", "cost") if key in body}, None
     out = {
         k: [{f: v for f, v in hit.items() if f != "raw"} for hit in hits]
         for k, hits in body.items()
