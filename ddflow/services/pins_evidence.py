@@ -19,8 +19,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ..adapters import fsio
+from ..adapters import git as G
 from ..config import Config
-from ..infra import git as G
 from . import pins as PN
 
 #: The parts of `.ddflow/` that are the log, its blobs and the machine's own state: not copied.
@@ -187,10 +187,10 @@ def diff_trees(repo: Path, scratch: Path, files: Sequence[str]) -> tuple[FileDif
 def _copy_tree(repo: Path, cfg: Config, scratch: Path) -> str:
     """Copy the tree's tracked and unignored files (`.ddflow/` without its log, blobs and local state) into
     ``scratch``; "" when done, else why not."""
-    listed = G.run(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    if not listed.ok:
+    listed = G.files(repo, "all")
+    if listed is None:
         return "git could not list the tree"
-    for rel in (x for x in listed.out.split("\0") if x):
+    for rel in listed:
         if rel.startswith(BULKY) and rel != cfg.pins.recipes_file:
             continue
         src = repo / rel
@@ -199,7 +199,7 @@ def _copy_tree(repo: Path, cfg: Config, scratch: Path) -> str:
             shutil.copy2(
                 src, scratch / rel
             )  # a symlink becomes a regular file: never written through
-    G.run(scratch, "init", "-q")
+    G.init_repo(scratch)
     return ""
 
 
