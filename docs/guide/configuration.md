@@ -4,7 +4,7 @@ How configuration works and the id schemes. The generated knob table lives here,
 
 ## Configuration
 
-1250 knobs across 109 sections, every one documented in place and listed, with its default
+1255 knobs across 110 sections, every one documented in place and listed, with its default
 and its values, in the [table below](#all-knobs):
 
 ```console
@@ -184,8 +184,8 @@ hand unless given `--force`) and a test fails when it differs, so its count and 
 drift. A long default is left to `ddflow config --explain`. It lives in this guide, not the
 README, so that a new knob never pushes the front door past its line limit.
 
-<!-- ddflow:begin README/knobs sha=188d9f22c7b8 -->
-<details><summary>All 1250 knobs across 109 sections</summary>
+<!-- ddflow:begin README/knobs sha=254380662cd5 -->
+<details><summary>All 1255 knobs across 110 sections</summary>
 
 | Knob | Default | Values |
 |---|---|---|
@@ -959,6 +959,11 @@ README, so that a new knob never pushes the front door past its line limit.
 | `premerge.test_command` | `"python -m pytest -q -x"` |  |
 | `prices.limit` | `{}` |  |
 | `prices.reset` | `{}` |  |
+| `procs.reap` | `"request"` | `request` \| `off` |
+| `procs.grace_s` | `5` |  |
+| `procs.max_per_pass` | `20` |  |
+| `procs.max_age_s` | `0` |  |
+| `procs.lookalike` | `["roborev daemon"]` |  |
 | `prompts.review_system` | `""` |  |
 | `prompts.review_user` | `""` |  |
 | `prompts.review_checklist` | `""` |  |
