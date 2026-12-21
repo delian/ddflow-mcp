@@ -44,21 +44,21 @@ def host_line(
     injected = probe is not None
     marks = RP.marks_from(cfg.schedule.signals, RP.section_of(cfg))
     key = (str(repo), repr(marks))  # another config's marks judge the same reading differently
-    with _lock:
+    with _lock:  # lookup, read and store are one critical section: one sample per window
         hit = _cache.get(key)
-    if not injected and hit is not None and clock() - hit[0] < _CACHE_S:
-        return hit[1]
-    if probe is None:
-        built = hostprobe.default_probe(repo, repo / ".ddflow" / "worktrees")
-        built.timeout_s = _READ_BUDGET_S
-        probe = built
-    reading = probe.read()
-    line = compact(reading, pressure(reading, marks))
-    if not injected:
-        with _lock:
+        if not injected and hit is not None and clock() - hit[0] < _CACHE_S:
+            _cache[key] = _cache.pop(key)  # a use keeps the reading from being evicted first
+            return hit[1]
+        if probe is None:
+            built = hostprobe.default_probe(repo, repo / ".ddflow" / "worktrees")
+            built.timeout_s = _READ_BUDGET_S
+            probe = built
+        reading = probe.read()
+        line = compact(reading, pressure(reading, marks))
+        if not injected:
             _cache.pop(key, None)
             while len(_cache) >= _CACHE_MAX:
-                del _cache[next(iter(_cache))]  # the oldest goes, a fresh reading stays
+                del _cache[next(iter(_cache))]  # the least recently used goes
             _cache[key] = (clock(), line)  # stamped after the read, so a slow read counts once
     return line
 
