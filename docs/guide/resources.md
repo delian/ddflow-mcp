@@ -27,6 +27,7 @@ could not supply it) and is never `0`; `reasons` names why each unknown field is
   `/sys/fs/cgroup`; any other platform reports only what the shared host-signals source
   (`ddflow/infra/signals.py`: load, memory) supplies and `null` for the rest. Load and
   `meminfo` come from that one source, never a second sampler.
+- Each reader is bounded by `HostProbe.timeout_s` (5 s): a stalled mount makes its figure unknown with a "timed out" reason; the rest of the reading survives.
 - Every reader is injectable (`proc`, `cgroup`, `paths`, `loadavg`, `ncpu`, `statvfs`, ...), so
   the conformance tests use fixture `/proc` and `/sys/fs/cgroup` trees
   (`tests/test_resources_probe.py`).

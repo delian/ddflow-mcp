@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import sys
+import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,10 @@ def _pct(part: float, whole: float) -> float:
 
 
 class HostProbe:
+    #: Seconds one reader may take before its figure is unknown (a stalled mount must not
+    #: hang the whole reading); a caller may set it on the instance.
+    timeout_s: float = 5.0
+
     def __init__(
         self,
         *,
@@ -201,10 +206,30 @@ class HostProbe:
             raise Unavailable("no filesystem could be measured")
         return out
 
+    def _bounded(self, fn: Callable[[], object]) -> object:
+        """Run one reader in a daemon thread and give up after ``timeout_s``: a blocking read
+        (an unreachable network mount) becomes an unknown figure, never a hung command."""
+        box: dict[str, object] = {}
+
+        def run() -> None:
+            try:
+                box["value"] = fn()
+            except BaseException as exc:  # handed back to the caller's guard
+                box["error"] = exc
+
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        worker.join(self.timeout_s)
+        if worker.is_alive():
+            raise Unavailable(f"timed out after {self.timeout_s:g}s (a stalled filesystem?)")
+        if "error" in box:
+            raise box["error"]  # type: ignore[misc]
+        return box.get("value")
+
     # -- port ------------------------------------------------------------------------
     def _guard(self, out: _Fold, names: tuple[str, ...], fn: Callable[[], object]) -> object | None:
         try:
-            return fn()
+            return self._bounded(fn)
         except (
             OSError,
             ValueError,

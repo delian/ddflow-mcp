@@ -312,3 +312,22 @@ def test_an_all_unknown_reading_exits_2_and_a_partial_one_exits_0(tmp_path, monk
     assert main(["--repo", str(tmp_path), "resources", "--json"]) == 2
     monkeypatch.setattr(RR, "_PROBE_FACTORY", lambda repo, wt: FakeProbe(Resources(cpu_pct=1.0)))
     assert main(["--repo", str(tmp_path), "resources", "--json"]) == 0
+
+
+def test_a_stalled_reader_becomes_unknown_and_the_rest_survive(tmp_path):
+    import threading
+
+    gate = threading.Event()
+
+    def stalled(path):
+        gate.wait(30)
+        return os.statvfs_result((4096, 4096, 100, 40, 40, 1000, 900, 900, 0, 255))
+
+    p = _probe(tmp_path, statvfs=stalled)
+    p.timeout_s = 0.2
+    try:
+        r = p.read()
+    finally:
+        gate.set()
+    assert r.disk_used_pct is None and "timed out" in r.reasons["disk_used_pct"]
+    assert r.cpu_pct is not None and r.mem_available_pct == 40.0
