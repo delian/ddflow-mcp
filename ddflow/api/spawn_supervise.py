@@ -248,10 +248,10 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any) -> bool:
 
 
 def _follow_up(repo: Path, lane: str, e: Any, data: Any, events: Any, cfg: Any) -> None:
-    """An ended lane is resumed when its own detached job ends (LN-headless-resume-on-job-end), or
-    for an ask answered while it ran that it never saw (RA-answered-wake); else it is answered if
-    it ended asking the absent user."""
-    if job_follow_up(repo, lane, e, cfg) or ask_wake.after_end(repo, e):
+    """An ended lane is resumed for an ask answered while it ran that it never saw
+    (RA-answered-wake), else when its own detached job ends (LN-headless-resume-on-job-end); else
+    it is answered if it ended asking the absent user."""
+    if ask_wake.after_end(repo, e) or job_follow_up(repo, lane, e, cfg):
         return
     _reoffer(repo, lane, e, data, events, cfg.continuation.max_reoffers)
 

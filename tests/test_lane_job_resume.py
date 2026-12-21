@@ -14,6 +14,7 @@ from conftest import run_cli
 from ddflow.api import spawn_supervise as SS
 from ddflow.config import Config
 from ddflow.infra.log import EventLog
+from ddflow.services.jobs import EXIT_MARK
 from ddflow.services.lanes import jobwait as JW
 from ddflow.services.lanes import registry as REG
 
@@ -36,7 +37,11 @@ def _job(repo, seconds: float, log):
     """The lane's own detached job: a real short process recorded under the lane's identity."""
     log_path = repo / "job.log"
     proc = subprocess.Popen(
-        [sys.executable, "-c", f"import time; time.sleep({seconds}); print('ci green')"],
+        [
+            sys.executable,
+            "-c",
+            f"import time; time.sleep({seconds}); print('ci green'); print({EXIT_MARK!r} + ' 0')",
+        ],
         stdout=log_path.open("w"),
     )
     from ddflow.services import jobs as J
@@ -70,7 +75,8 @@ def test_the_lane_ends_the_job_ends_and_the_session_resumes_once(proj, monkeypat
     proc.wait()
     assert handled is True
     assert len(calls) == 1 and calls[0]["lane"] == "L1" and calls[0]["agent"] == "L1"
-    assert "J1" in calls[0]["task"] and "exit" in calls[0]["task"], calls[0]["task"]
+    task = calls[0]["task"]
+    assert "J1 exited 0" in task and "killed" not in task and "gone" not in task, task
 
 
 def test_a_job_that_outlives_the_bound_is_reported_never_killed(proj, monkeypatch):
@@ -105,3 +111,14 @@ def test_own_live_jobs_ignores_ended_other_holders_and_the_supervisor(proj):
     _job(proj, 0.2, proj / "job.log").wait()
     st = fold(EventLog(proj, "L1").read_all())
     assert JW.own_live_jobs(st.jobs, "T1", "L1") == []  # exited: not live
+
+
+def test_an_answered_ask_is_delivered_before_the_job_wait(proj, monkeypatch):
+    e = _lane(proj)
+    proc = _job(proj, 3, proj / "job.log")
+    seen: list[str] = []
+    monkeypatch.setattr(SS.ask_wake, "after_end", lambda *_a: seen.append("ask") or True)
+    monkeypatch.setattr(SS, "job_follow_up", lambda *_a: seen.append("job") or True)
+    SS._follow_up(proj, "L1", e, {}, [], _cfg())
+    assert seen == ["ask"], seen  # the answer resumed the lane: the job wait never ran
+    proc.wait()
