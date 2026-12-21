@@ -9,6 +9,7 @@ from typing import Any
 from ...adapters import git as GIT
 from ...config import csv_list
 from ...core import outcome as O
+from ...core.redact import strip_private
 from ...core.redact_errors import FAILED_MARKER
 from ...services import continuation as CS
 from ...services import eventcommit as EC
@@ -76,12 +77,14 @@ def session_prompt(
     if not cfg.session.log_prompts:
         # Nothing is recorded, so no session is opened for it either.
         return O.ok("session.prompt", redactions=0, session=session, how="off")
+    text, spans = strip_private(text)
     sid, how = S.resolve(log, session)
     return O.ok(
         "session.prompt",
         redactions=S.prompt(log, cfg, sid, text, item=item, relayed_by=relayed_by),
         session=sid,
         how=how,
+        **({"private_spans": spans} if spans else {}),
     )
 
 
@@ -99,9 +102,16 @@ def session_note(
     if not (text or "").strip():
         return O.failed("session.note", _EMPTY_SESSION_TEXT.format(what="note"), session=session)
     log, cfg, _st = _load(repo, agent)
+    text, spans = strip_private(text)
     sid, how = S.resolve(log, session)
     S.note(log, cfg, sid, text, item=item)
-    return O.ok("session.note", session=sid, how=how, item=item or "")
+    return O.ok(
+        "session.note",
+        session=sid,
+        how=how,
+        item=item or "",
+        **({"private_spans": spans} if spans else {}),
+    )
 
 
 def session_decline(repo: Path, session: str, reason: str, *, agent: str = "") -> O.Outcome:

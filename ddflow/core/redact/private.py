@@ -1,0 +1,46 @@
+"""`<private>...</private>` spans: the author's own mark for words that are never stored.
+
+One pure function, `strip_private`, for every write path (session prompt and note, memory,
+lesson, decision, the event log). It runs BEFORE the redaction profile: a span is removed,
+not masked, so neither its text nor its length reaches a record.
+
+Fails closed on a malformed mark, so a typo never leaves a secret behind:
+  * an unclosed `<private>` strips to the end of the text;
+  * spans nest by depth (`<private>a<private>b</private>c</private>d` keeps only `d`);
+  * a stray `</private>` means its opening was lost, so everything before it goes too.
+Tags match case-insensitively and tolerate inner blanks (`< /Private >`).
+"""
+
+from __future__ import annotations
+
+import re
+
+_TAG = re.compile(r"<\s*(/?)\s*private\s*>", re.IGNORECASE)
+
+
+def strip_private(text: str) -> tuple[str, int]:
+    """``text`` without its private spans, and how many spans were stripped."""
+    if not isinstance(text, str) or "<" not in text:
+        return text, 0
+    out: list[str] = []
+    spans = depth = pos = 0
+    for m in _TAG.finditer(text):
+        closing = bool(m.group(1))
+        if depth == 0:
+            out.append(text[pos : m.start()])
+            if closing:  # opening lost: all that came before is inside the span
+                out.clear()
+                spans += 1
+            else:
+                depth, spans = 1, spans + 1
+        else:
+            depth += -1 if closing else 1
+        pos = m.end()
+    if depth == 0:
+        out.append(text[pos:])
+    return "".join(out), spans
+
+
+def private_note(spans: int) -> str:
+    """What to tell the writer: ``1 private span(s) stripped``; empty when none."""
+    return f"{spans} private span(s) stripped" if spans else ""

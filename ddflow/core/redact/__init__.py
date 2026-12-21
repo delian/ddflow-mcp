@@ -60,6 +60,9 @@ _SUBMODULE_OF = {
     "Profile": "profiles",
     "Redactor": "profiles",
     "redact_argv": "profiles",
+    # private
+    "private_note": "private",
+    "strip_private": "private",
     # log
     "LOG_EXEMPT_DEF_FIELDS": "log",
     "LOG_NO_NETWORK_FIELDS": "log",

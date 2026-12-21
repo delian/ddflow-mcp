@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +13,7 @@ from ...core import ids as IDS
 from ...core import outcome as O
 from ...core.corrections import corrected as _corrected
 from ...core.plain import plain as _plain
+from ...core.redact import strip_private
 from ...infra.store import Store
 from ...services import inventory as INV
 from ...services import searchcore as SC
@@ -79,6 +80,12 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
     """
 
     log, cfg, st = _load(repo, agent)
+    spans = 0
+    for name in ("title", "rule", "why", "how", "summary"):
+        clean, n = strip_private(getattr(draft, name) or "")
+        if n:
+            draft = replace(draft, **{name: clean})
+            spans += n
     minted = IDS.mint(
         cfg, st, "lesson", events=log.read_all, given=draft.id, hash_parts=(draft.title, draft.rule)
     )
@@ -133,9 +140,10 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
     # A lesson with no `rule` is recorded, not refused (what is already filed stays valid), but
     # it is said: the brief then shows its why/how, which reads as background, not as the rule.
     warnings = [] if draft.rule.strip() else [NO_RULE if draft.why or draft.how else NO_TEXT]
+    extra = {"private_spans": spans} if spans else {}
     return O.ok(
         "lesson.recorded", id=lid, sites=len(sites), inventory=sites, warnings=warnings,
-        **chk.data(),
+        **extra, **chk.data(),
     )  # fmt: skip
 
 

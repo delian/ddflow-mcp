@@ -23,6 +23,7 @@ from ..eventkinds import (
 )
 from .engine import _Pass
 from .pattern import _HOST, _IPV4, _IPV6, _is_private, _loop
+from .private import strip_private
 
 if TYPE_CHECKING:
     from .profiles import Redactor
@@ -123,8 +124,9 @@ def network_leaves(value: object) -> object:
 
 def redact_leaves(value: object, redactor: Redactor) -> object:
     """``value`` with every string leaf redacted, whatever its key: the keys of a text field
-    come from data (gate names, `def` fields), and nothing looks a leaf up in the log."""
-    return _map_leaves(value, lambda s: redactor.text(s).text)
+    come from data (gate names, `def` fields), and nothing looks a leaf up in the log.
+    A `<private>` span is stripped first (`strip_private`): it never reaches a record."""
+    return _map_leaves(value, lambda s: redactor.text(strip_private(s)[0]).text)
 
 
 def redact_event_data(

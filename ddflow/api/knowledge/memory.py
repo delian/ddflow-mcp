@@ -10,7 +10,7 @@ import ddflow.api._dedupe as DD
 from ...config import csv_list
 from ...core import ids as IDS
 from ...core import outcome as O
-from ...core.redact import SUPERSEDED_MARKER
+from ...core.redact import SUPERSEDED_MARKER, strip_private
 from ...services import searchcore as SC
 from ...services.logview import transaction_state, used_now, view_events
 from .._base import _load
@@ -35,7 +35,8 @@ def memory_add(
     journal note instead -- which is what a paragraph is.
     """
     log, cfg, st = _load(repo, agent)
-    text = " ".join((text or "").split())
+    text, spans = strip_private(text or "")
+    text = " ".join(text.split())
     if not text:
         return O.failed("memory.recorded", "a memory needs text", id="")
     limit = cfg.memory.max_chars
@@ -89,7 +90,8 @@ def memory_add(
     # `replaced` is decided from the log read under the lock, not the pre-lock snapshot, so it is
     # true exactly when a prior record was actually superseded -- even under a concurrent re-record.
     replaced = bool(id) and bool(prior_events)
-    return O.ok("memory.recorded", id=mid, replaced=replaced, **chk.data())
+    extra = {"private_spans": spans} if spans else {}
+    return O.ok("memory.recorded", id=mid, replaced=replaced, **extra, **chk.data())
 
 
 def _prior_memory_state(log, mid: str) -> tuple[list, set[str]]:
