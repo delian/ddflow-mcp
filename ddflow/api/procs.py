@@ -94,7 +94,7 @@ def _reaping(log, cfg, table, clock, open_, data, lines) -> O.Outcome | None:
     return None
 
 
-def procs(
+def procs(  # noqa: PLR0913 -- one keyword per field of the record/command
     repo: Path,
     *,
     orphans: bool = False,
@@ -115,7 +115,12 @@ def procs(
     log, cfg, _ = _load(repo, agent)
     table, clock = table or PC.DEFAULT, clock or CLK.DEFAULT
     if record:
-        fields = {"kind": kind, "lifetime": lifetime, "owner": owner or agent, "owner_pid": owner_pid}
+        fields = {
+            "kind": kind,
+            "lifetime": lifetime,
+            "owner": owner or agent,
+            "owner_pid": owner_pid,
+        }
         return _record(log, table, record, fields)
     entries = L.entries(log.read_all())
     open_ = [e for e in entries.values() if e.state == M.RUNNING]

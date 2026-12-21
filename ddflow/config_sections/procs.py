@@ -12,7 +12,9 @@ from ._docs import declare, int_at_least, knob
 def _lookalike(value):
     """A list of non-empty text patterns."""
     if not isinstance(value, (list, tuple)):
-        return [], [f"lookalike must be a list of command-line fragments, not {type(value).__name__}"]
+        return [], [
+            f"lookalike must be a list of command-line fragments, not {type(value).__name__}"
+        ]
     kept = [x for x in value if isinstance(x, str) and x.strip()]
     return kept, [f"lookalike entry {x!r} is not non-empty text" for x in value if x not in kept]
 

@@ -61,7 +61,7 @@ def test_a_ledgered_orphan_is_reaped_term_first_by_its_group():
 
 
 def test_a_process_that_ignores_term_is_killed_after_the_grace_and_reverified():
-    log, table, clock, entry = _world(owner_alive=False, stubborn=[500])
+    log, table, clock, _entry = _world(owner_alive=False, stubborn=[500])
     (out,) = _reap(log, table, clock, grace_s=2.0)
     assert out.result == R.KILLED
     assert [s[1] for s in table.signals] == [signal.SIGTERM, signal.SIGKILL]
@@ -75,7 +75,7 @@ def test_a_live_owner_protects_its_process():
 
 
 def test_an_owner_with_a_recycled_pid_is_a_dead_owner_but_the_worker_is_still_checked():
-    log, table, clock, entry = _world(owner_alive=True)
+    log, table, clock, _entry = _world(owner_alive=True)
     table.table[400] = ProcState(400, "8888", ("unrelated",), 400, 1)  # same pid, new life
     (out,) = _reap(log, table, clock)
     assert out.result == R.TERMINATED
@@ -106,7 +106,7 @@ def test_a_process_already_gone_is_just_closed():
 
 
 def test_another_boot_means_the_process_is_gone_and_nothing_is_signalled():
-    log, table, clock, entry = _world(owner_alive=False)
+    log, table, clock, _entry = _world(owner_alive=False)
     table.boot = "boot-2"  # the machine restarted; the same pid and start now mean nothing
     (out,) = _reap(log, table, clock)
     assert out.result == R.GONE and table.signals == []
@@ -120,15 +120,24 @@ def test_never_this_process_nor_its_group_nor_pid_one():
     )
     log = Recorder()
     L.record_started(log, table, 4242, kind="gate", lifetime=M.EPHEMERAL, owner="x", owner_pid=0)
-    L.record_started(log, table, 77, kind="gate", lifetime=M.EPHEMERAL, owner="x", owner_pid=0, group=True)
+    L.record_started(
+        log, table, 77, kind="gate", lifetime=M.EPHEMERAL, owner="x", owner_pid=0, group=True
+    )
     clock = FakeClock(wall=T0 + 5)
     # with no owner they are only candidates once old enough
-    outs = R.reap(log, table, clock, R.Policy(max_age_s=1.0), L.entries(log.events).values(), now=clock.wall() + 10)
+    outs = R.reap(
+        log,
+        table,
+        clock,
+        R.Policy(max_age_s=1.0),
+        L.entries(log.events).values(),
+        now=clock.wall() + 10,
+    )
     assert {o.result for o in outs} == {R.REFUSED} and table.signals == []
 
 
 def test_a_group_signal_is_only_used_when_the_group_is_still_the_recorded_one():
-    log, table, clock, entry = _world(owner_alive=False, group=True)
+    log, table, clock, _entry = _world(owner_alive=False, group=True)
     table.table[500] = ProcState(500, "9000", ("python", "gate.py"), 123, 400)  # moved group
     (out,) = _reap(log, table, clock)
     assert out.result == R.TERMINATED
@@ -137,17 +146,29 @@ def test_a_group_signal_is_only_used_when_the_group_is_still_the_recorded_one():
 
 def test_durable_and_shared_daemon_outlive_their_owner_until_max_age():
     for lifetime in (M.DURABLE, M.SHARED_DAEMON):
-        log, table, clock, entry = _world(lifetime=lifetime, owner_alive=False)
+        log, table, clock, _entry = _world(lifetime=lifetime, owner_alive=False)
         assert _reap(log, table, clock) == [], lifetime
         assert _reap(log, table, clock, max_age_s=60.0) == []  # not old yet
         old = clock.wall() + 3600
-        (out,) = R.reap(log, table, clock, R.Policy(max_age_s=60.0), L.entries(log.events).values(), now=old)
+        (out,) = R.reap(
+            log, table, clock, R.Policy(max_age_s=60.0), L.entries(log.events).values(), now=old
+        )
         assert out.result == R.TERMINATED, lifetime
 
 
 def test_a_live_owner_protects_a_durable_process_even_when_old():
     log, table, clock, _ = _world(lifetime=M.DURABLE, owner_alive=True)
-    assert R.reap(log, table, clock, R.Policy(max_age_s=1.0), L.entries(log.events).values(), now=clock.wall() + 9999) == []
+    assert (
+        R.reap(
+            log,
+            table,
+            clock,
+            R.Policy(max_age_s=1.0),
+            L.entries(log.events).values(),
+            now=clock.wall() + 9999,
+        )
+        == []
+    )
 
 
 def test_each_pass_is_bounded():
@@ -155,19 +176,26 @@ def test_each_pass_is_bounded():
     log, clock = Recorder(), FakeClock(wall=T0 + 5)
     for p in range(500, 510):
         L.record_started(log, table, p, kind="gate", lifetime=M.EPHEMERAL, owner="a", owner_pid=0)
-    outs = R.reap(log, table, clock, R.Policy(max_per_pass=3, max_age_s=1.0), L.entries(log.events).values(), now=clock.wall() + 10)
+    outs = R.reap(
+        log,
+        table,
+        clock,
+        R.Policy(max_per_pass=3, max_age_s=1.0),
+        L.entries(log.events).values(),
+        now=clock.wall() + 10,
+    )
     assert len(outs) == 3 and len(table.signals) == 3
 
 
 def test_report_lists_without_signalling_and_names_why():
-    log, table, clock, entry = _world(owner_alive=False)
+    log, table, clock, _entry = _world(owner_alive=False)
     (a,) = R.report(L.entries(log.events).values(), table, R.Policy(), now=clock.wall())
     assert a.verdict == R.ORPHAN and "owner" in a.reason
     assert table.signals == []
 
 
 def test_report_of_a_live_owner_is_live():
-    log, table, clock, entry = _world(owner_alive=True)
+    log, table, clock, _entry = _world(owner_alive=True)
     (a,) = R.report(L.entries(log.events).values(), table, R.Policy(), now=clock.wall())
     assert a.verdict == R.LIVE
 
@@ -178,7 +206,7 @@ def test_a_lookalike_that_is_not_in_the_ledger_is_only_listed():
         ProcInfo(901, 1, "vim", ("vim", "x"), 1000, "/home/x"),
         ProcInfo(500, 400, "python", ("python", "gate.py"), 1000, "/w"),
     ]
-    log, table, clock, entry = _world(owner_alive=False)  # 500 is ledgered
+    log, table, _clock, _entry = _world(owner_alive=False)  # 500 is ledgered
     found = R.lookalikes(snapshot, L.entries(log.events).values(), ["roborev daemon"])
     assert [p.pid for p in found] == [900]
     found_ledgered = R.lookalikes(snapshot, L.entries(log.events).values(), ["gate.py"])
@@ -202,7 +230,16 @@ def _project(tmp_path, monkeypatch):
     monkeypatch.setenv("DDFLOW_AGENT", "t-lane")
     log = EventLog(tmp_path, agent_id="t-lane")
     table = FakeProcControl([OWNER, WORKER])
-    L.record_started(log, table, 500, kind="gate", lifetime=M.EPHEMERAL, owner="lane-a", owner_pid=400, group=True)
+    L.record_started(
+        log,
+        table,
+        500,
+        kind="gate",
+        lifetime=M.EPHEMERAL,
+        owner="lane-a",
+        owner_pid=400,
+        group=True,
+    )
     table.table.pop(400)  # the owner is gone: the worker is an orphan
     return table
 
@@ -224,7 +261,11 @@ def test_reap_stops_the_orphan_and_records_it(tmp_path, monkeypatch):
     out = api.procs(tmp_path, reap=True, table=table, clock=FakeClock())
     assert out.exit == 0 and out.data["reaped"][0]["result"] == "terminated"
     assert table.inspect(500) is None
-    kinds = [e.kind for e in EventLog(tmp_path, agent_id="t-lane").read_all() if e.kind.startswith("proc.")]
+    kinds = [
+        e.kind
+        for e in EventLog(tmp_path, agent_id="t-lane").read_all()
+        if e.kind.startswith("proc.")
+    ]
     assert kinds == ["proc.started", "proc.reaped"]
     again = api.procs(tmp_path, reap=True, table=table, clock=FakeClock())
     assert again.exit == 2, "nothing left to reap is `nothing`, never success"
@@ -256,14 +297,32 @@ def test_the_command_records_a_descendant_and_refuses_a_stranger(tmp_path, monke
         [me, ProcState(4000, "2", ("bash",), 4000, 1), ProcState(600, "3", ("job",), 600, 4000),
          ProcState(700, "5", ("other",), 700, 1)]
     )  # fmt: skip
-    got = api.procs(tmp_path, record=600, kind="job", lifetime="ephemeral", owner="a", table=table, clock=FakeClock())
+    got = api.procs(
+        tmp_path,
+        record=600,
+        kind="job",
+        lifetime="ephemeral",
+        owner="a",
+        table=table,
+        clock=FakeClock(),
+    )
     assert got.exit == 0 and got.data["recorded"]["pid"] == 600
-    bad = api.procs(tmp_path, record=700, kind="job", lifetime="ephemeral", owner="a", table=table, clock=FakeClock())
+    bad = api.procs(
+        tmp_path,
+        record=700,
+        kind="job",
+        lifetime="ephemeral",
+        owner="a",
+        table=table,
+        clock=FakeClock(),
+    )
     assert bad.exit == 1 and "descendant" in bad.reason
     assert table.signals == []
 
 
-def test_a_secret_in_the_command_line_is_redacted_in_the_log_but_the_process_is_still_matched(tmp_path):
+def test_a_secret_in_the_command_line_is_redacted_in_the_log_but_the_process_is_still_matched(
+    tmp_path,
+):
     from ddflow.infra.log import EventLog
 
     secret = "sk-abcdefghijklmnop1234567890"
@@ -275,6 +334,8 @@ def test_a_secret_in_the_command_line_is_redacted_in_the_log_but_the_process_is_
     assert secret not in on_disk, "the command line is free text: redacted at the log's choke point"
     entries = L.entries(log.read_all()).values()
     (a,) = R.report(entries, table, R.Policy(max_age_s=1.0), now=10**10)
-    assert a.verdict in (R.ORPHAN, R.KEPT) and a.verdict != R.MISMATCH, "matched by digest, not text"
+    assert a.verdict in (R.ORPHAN, R.KEPT) and a.verdict != R.MISMATCH, (
+        "matched by digest, not text"
+    )
     (out,) = R.reap(log, table, FakeClock(), R.Policy(max_age_s=1.0), entries, now=10**10)
     assert out.result == R.TERMINATED

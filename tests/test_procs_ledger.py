@@ -40,8 +40,17 @@ def test_identity_is_boot_pid_start_never_the_pid_alone():
     a = M.identity("boot-1", 500, "9000")
     assert a == M.identity("boot-1", 500, "9000")
     assert a.startswith("PR-") and len(a) == 15
-    assert len({a, M.identity("boot-2", 500, "9000"), M.identity("boot-1", 500, "9001"),
-                M.identity("boot-1", 501, "9000")}) == 4
+    assert (
+        len(
+            {
+                a,
+                M.identity("boot-2", 500, "9000"),
+                M.identity("boot-1", 500, "9001"),
+                M.identity("boot-1", 501, "9000"),
+            }
+        )
+        == 4
+    )
 
 
 def test_record_started_writes_what_the_kernel_says_not_what_the_caller_claims():
@@ -54,7 +63,11 @@ def test_record_started_writes_what_the_kernel_says_not_what_the_caller_claims()
     assert ev.kind == "proc.started" and ev.subject == entry.id == M.identity("boot-1", 500, "9000")
     assert ev.data["argv"] == ["python", "gate.py"] and ev.data["start"] == "9000"
     assert ev.data["boot_id"] == "boot-1" and ev.data["pgid"] == 500
-    assert (ev.data["owner"], ev.data["owner_pid"], ev.data["lifetime"]) == ("lane-a", 400, "ephemeral")
+    assert (ev.data["owner"], ev.data["owner_pid"], ev.data["lifetime"]) == (
+        "lane-a",
+        400,
+        "ephemeral",
+    )
 
 
 def test_a_process_that_is_not_there_is_refused_not_recorded():
@@ -83,7 +96,12 @@ def test_entries_fold_started_ended_and_reaped():
     log, table = Recorder(), _table(_worker())
     e = L.record_started(log, table, 500, kind="gate", lifetime=M.EPHEMERAL, owner="a")
     got = L.entries(log.events)[e.id]
-    assert (got.state, got.pid, got.argv, got.kind) == ("running", 500, ("python", "gate.py"), "gate")
+    assert (got.state, got.pid, got.argv, got.kind) == (
+        "running",
+        500,
+        ("python", "gate.py"),
+        "gate",
+    )
     L.record_ended(log, e.id, reason="finished")
     ended = L.entries(log.events)[e.id]
     assert (ended.state, ended.reason) == ("ended", "finished")
@@ -139,4 +157,6 @@ def test_naming_an_owner_does_not_vouch_for_a_process():
     table = _table(ProcState(4242, "1", ("me",), 4242, 1), ProcState(800, "6", ("owner",), 800, 1),
                    ProcState(801, "7", ("kid",), 800, 800))  # fmt: skip
     with pytest.raises(L.LedgerError):
-        L.register(Recorder(), table, 801, kind="job", lifetime=M.EPHEMERAL, owner="o", owner_pid=800)
+        L.register(
+            Recorder(), table, 801, kind="job", lifetime=M.EPHEMERAL, owner="o", owner_pid=800
+        )

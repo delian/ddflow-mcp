@@ -110,8 +110,6 @@ def test_the_fake_ends_a_signalled_process_but_a_stubborn_one_ignores_term():
 
 
 def test_the_fake_group_signal_reaches_the_group():
-    t = FakeProcControl(
-        [ProcState(20, "1", ("l",), 20, 1), ProcState(21, "2", ("c",), 20, 20)]
-    )
+    t = FakeProcControl([ProcState(20, "1", ("l",), 20, 1), ProcState(21, "2", ("c",), 20, 20)])
     assert t.signal(20, signal.SIGTERM, group=True) is True
     assert t.table == {}

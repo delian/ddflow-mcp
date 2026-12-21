@@ -22,7 +22,6 @@ ENDED = "proc.ended"
 REAPED = "proc.reaped"
 
 
-
 @dataclass(frozen=True)
 class Bounds:
     """How much of a record is kept: the argument count, the characters of each argument and
@@ -31,7 +30,9 @@ class Bounds:
     argv_kept: int = 64
     arg_chars: int = 400
     reason_chars: int = 300
-    hops: int = 64  # how far up the parent chain `register` looks for a process the caller answers for
+    hops: int = (
+        64  # how far up the parent chain `register` looks for a process the caller answers for
+    )
 
 
 BOUNDS = Bounds()
@@ -54,7 +55,9 @@ class LedgerError(ValueError):
 
 
 class Appender(Protocol):
-    def append(self, kind: str, subject: str, data: dict[str, Any] | None = None, **kw: Any) -> Event: ...
+    def append(
+        self, kind: str, subject: str, data: dict[str, Any] | None = None, **kw: Any
+    ) -> Event: ...
 
 
 def _int(d: dict[str, Any], key: str) -> int:
@@ -67,7 +70,7 @@ def _str(d: dict[str, Any], key: str) -> str:
     return v if isinstance(v, str) else ""
 
 
-def record_started(
+def record_started(  # noqa: PLR0913 -- one keyword per field of the record/command
     log: Appender,
     table: ProcControl,
     pid: int,
@@ -130,7 +133,7 @@ def record_started(
 
 def record_ended(log: Appender, entry_id: str, *, reason: str) -> None:
     """Record that the process ended by itself (or is known gone): the ledger stops watching it."""
-    log.append(ENDED, entry_id, {"reason": reason[:BOUNDS.reason_chars]})
+    log.append(ENDED, entry_id, {"reason": reason[: BOUNDS.reason_chars]})
 
 
 def _from_started(ev: Event) -> M.Entry:
