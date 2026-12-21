@@ -1616,11 +1616,11 @@
          },
          "rows": {
           "type": "integer",
-          "description": ""
+          "description": "most rows per part, and running items inspected (default [delta].rows)"
          },
          "lines": {
           "type": "integer",
-          "description": ""
+          "description": "most lines of text (default [delta].coordinator_lines)"
          },
          "items": {
           "type": "string",
