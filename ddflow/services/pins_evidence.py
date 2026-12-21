@@ -13,13 +13,13 @@ from __future__ import annotations
 import difflib
 import re
 import shutil
-import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from ..config import Config
+from ..adapters import fsio
 from ..infra import git as G
 from . import pins as PN
 
@@ -130,9 +130,34 @@ def diff_trees(repo: Path, scratch: Path, files: Sequence[str]) -> tuple[FileDif
     return tuple(d for d in found if d is not None)
 
 
+def _copy_tree(repo: Path, cfg: Config, scratch: Path) -> str:
+    """Copy the tree's tracked and unignored files (not `.ddflow/` beyond the recipes file) into
+    ``scratch``; "" when done, else why not."""
+    listed = G.run(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    if not listed.ok:
+        return "git could not list the tree"
+    for rel in (x for x in listed.out.split("\0") if x):
+        if rel.startswith(".ddflow/") and rel != cfg.pins.recipes_file:
+            continue
+        src = repo / rel
+        if src.is_file():
+            (scratch / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, scratch / rel, follow_symlinks=False)
+    G.run(scratch, "init", "-q")
+    return ""
+
+
+def _trouble(rep: Any) -> str:
+    """Why a scratch regeneration cannot be trusted ("" when it can)."""
+    if rep.problem:
+        return str(rep.problem)
+    bad = [p for p in rep.pins if p.error or p.unavailable]
+    return "; ".join(f"{p.name}: {p.error or p.unavailable}" for p in bad)[:300]
+
+
 class ScratchPreviewer:
-    """Runs the recipes in a throw-away copy of the tree (tracked and unignored files, without
-    `.ddflow/` beyond the recipes file) and diffs the pin files against the real ones."""
+    """Runs the recipes in a throw-away copy of the tree and diffs the pin files against the
+    real ones; the real tree is never written."""
 
     def preview(
         self, repo: Path, cfg: Config, *, only: str, recipes: list[Any] | None = None
@@ -141,35 +166,18 @@ class ScratchPreviewer:
             chosen = recipes if recipes is not None else PN.load_recipes(repo, cfg)
         except ValueError as exc:
             return Preview(unavailable=str(exc))
-        if only:
-            chosen = [r for r in chosen if r.name == only]
-        files = [f for r in chosen for f in r.files]
-        scratch = Path(tempfile.mkdtemp(prefix="ddflow-preview-"))
+        chosen = [r for r in chosen if not only or r.name == only]
+        with fsio.TemporaryDirectory(prefix="ddflow-preview-") as tmp:
+            return self._run(repo, cfg, only, chosen, Path(tmp))
+
+    @staticmethod
+    def _run(repo: Path, cfg: Config, only: str, chosen: list[Any], scratch: Path) -> Preview:
         try:
-            listed = G.run(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-            if not listed.ok:
-                return Preview(unavailable="git could not list the tree")
-            keep = cfg.pins.recipes_file
-            for rel in (x for x in listed.out.split("\0") if x):
-                if rel.startswith(".ddflow/") and rel != keep:
-                    continue
-                src = repo / rel
-                if not src.is_file():
-                    continue
-                dst = scratch / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dst, follow_symlinks=False)
-            G.run(scratch, "init", "-q")
+            if why := _copy_tree(repo, cfg, scratch):
+                return Preview(unavailable=why)
             rep = PN.regenerate(scratch, cfg, only=only, recipes=chosen)
-            if rep.problem:
-                return Preview(unavailable=rep.problem)
-            bad = [p for p in rep.pins if p.error or p.unavailable]
-            if bad:
-                return Preview(
-                    unavailable="; ".join(f"{p.name}: {p.error or p.unavailable}" for p in bad)[:300]
-                )
-            return Preview(diff_trees(repo, scratch, files))
+            if why := _trouble(rep):
+                return Preview(unavailable=why)
+            return Preview(diff_trees(repo, scratch, [f for r in chosen for f in r.files]))
         except OSError as exc:
             return Preview(unavailable=f"scratch copy failed: {exc}")
-        finally:
-            shutil.rmtree(scratch, ignore_errors=True)

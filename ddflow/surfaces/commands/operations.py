@@ -306,7 +306,7 @@ def _pins_regenerate(a, c: Ctx) -> int:
         install=a.install,
         after_merge=a.after_merge,
         verb=PF.pins_document(a),
-        why=getattr(a, "why", "") or "",
+        why=a.why,
         target=a.target or "",
         agent=c.requested_agent,
         approval=getattr(a, "approval", "") or "",
