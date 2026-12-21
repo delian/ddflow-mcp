@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "resources.psi_busy_pct"
+new = '10.0'
+why = "Kernel pressure-stall percent (some avg10, for cpu, io and memory alike) at which the level is busy."
+impact = "additive"
