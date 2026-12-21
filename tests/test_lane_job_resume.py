@@ -269,3 +269,30 @@ def test_a_follow_up_that_lost_its_run_never_writes_the_newer_runs_detail(proj):
     assert REG.read(proj, "L1").detail == "running"
     assert SS._note(proj, "L1", REG.read(proj, "L1"), "fresh") is True
     assert REG.read(proj, "L1").detail == "fresh"
+
+
+def test_a_job_that_ended_just_after_the_lane_ended_still_resumes_it(proj, monkeypatch):
+    import time
+
+    e = _lane(proj)
+    now = REG.read(proj, "L1")
+    now.ended_at = time.time() - 5
+    REG.write(now)
+    proc = _job(proj, 0.2, proj / "job.log")
+    proc.wait()
+    EventLog(proj, "L1").append("job.ended", "J1", {"exit_code": 0})
+    calls: list[str] = []
+    monkeypatch.setattr(
+        SS.spawn_run,
+        "resume",
+        lambda *a, **k: calls.append(k["task"]) or type("R", (), {"exit": 0})(),
+    )
+    cfg = _cfg(job_resume_wait_s=30, job_resume_poll_s=1)
+    assert SS.job_follow_up(proj, "L1", e, cfg, "unfinished") is True
+    assert len(calls) == 1 and "J1" in calls[0]
+
+
+def test_the_wait_bound_rejects_a_non_finite_value():
+    from ddflow.config_sections.lanes import _whole
+
+    assert _whole(float("inf")) != ""

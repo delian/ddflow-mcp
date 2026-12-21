@@ -223,6 +223,20 @@ def _note(repo: Path, lane: str, base: Any, detail: str) -> bool:
         return False
 
 
+def _await_jobs(
+    repo: Path, holder: str, item: str, cfg: Any, live: list[Any]
+) -> tuple[list, float]:
+    """Poll the holder's own live jobs every ``job_resume_poll_s`` for at most ``job_resume_wait_s``;
+    the jobs still running at the bound and the seconds waited. Never stops a job."""
+    waited, wait_s = 0.0, float(cfg.lanes.job_resume_wait_s)
+    while waited < wait_s and live:
+        step = min(float(cfg.lanes.job_resume_poll_s), wait_s - waited)
+        CLOCK.sleep(step)
+        waited += step
+        live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, item, holder)
+    return live, waited
+
+
 def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> bool:
     """A lane that ended with its item open while a detached job of its OWN still runs is resumed
     when that job ends, bounded by ``[lanes].job_resume_wait_s``; a job that outlives the bound
@@ -240,18 +254,16 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
     base = REG.read(repo, lane)  # read BEFORE the job scan: it anchors this follow-up to its run
     if base is None or not JW.same_run(e, base):
         return False
-    live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder)
-    if not live:
+    jobs_now = _load_fresh(repo, holder)[2].jobs
+    live = JW.own_live_jobs(jobs_now, e.item, holder)
+    early = JW.ended_since(jobs_now, e.item, holder, float(base.ended_at or 0))
+    if not live and not early:
         return False
-    waited, wait_s = 0.0, float(cfg.lanes.job_resume_wait_s)
-    ids = ", ".join(j.id for j in live)
+    wait_s = float(cfg.lanes.job_resume_wait_s)
+    ids = ", ".join(j.id for j in [*early, *live])
     if wait_s > 0:
         _note(repo, lane, base, f"waiting up to {wait_s:.0f}s for its job {ids} to end")
-    while waited < wait_s and live:
-        step = min(float(cfg.lanes.job_resume_poll_s), wait_s - waited)
-        CLOCK.sleep(step)
-        waited += step
-        live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder)
+    live, waited = _await_jobs(repo, holder, e.item, cfg, live)
     now = REG.read(repo, lane)
     if now is None or not JW.same_run(base, now):
         return True  # another run took the lane while it waited: this follow-up is stale

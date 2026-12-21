@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ...core.clock import epoch
 from .. import jobs as J
 
 #: Bytes of a finished job's log the continuation quotes (the tail: where the verdict is).
@@ -44,6 +45,24 @@ def own_live_jobs(jobs: Mapping[str, Any], item: str, holder: str) -> list[Any]:
 def same_run(a: Any, b: Any) -> bool:
     """True when two registry reads are the same run of a lane (a resume or restart changes one)."""
     return (a.resumes, a.started_at) == (b.resumes, b.started_at)
+
+
+def ended_since(jobs: Mapping[str, Any], item: str, holder: str, since: float) -> list[Any]:
+    """The holder's own jobs for ``item`` that ENDED at or after ``since`` (epoch seconds): a job
+    that finished in the moment between the lane's end and the follow-up's first look. Needs a
+    ``since`` (0 = unknown: none), and leaves out the supervisor."""
+    if since <= 0:
+        return []
+    out = [
+        j
+        for j in jobs.values()
+        if j.item == item
+        and j.by == holder
+        and j.ended_at
+        and j.role != SUPERVISOR_ROLE
+        and epoch(str(j.ended_at)) >= since
+    ]
+    return sorted(out, key=lambda j: j.started_at)
 
 
 def tail(log: str) -> str:
