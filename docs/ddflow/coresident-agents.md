@@ -1,6 +1,6 @@
 # Coresident agents: a user-run session and ddflow lanes on one host
 
-A person may run an agent session of a harness (kilo, opencode, codex, claude, gemini,
+A person may run an agent session of a harness (kilo, opencode, codex, claude,
 hermes, ...) by hand while ddflow starts lanes of the same harness on the same host. The
 envelope below is generic: it names no harness. Parent task: `HYB-coresident-user-agent`;
 each point is a child task.
