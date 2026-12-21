@@ -41,6 +41,59 @@ def _lookalike_row(p: PS.ProcInfo) -> str:
     )
 
 
+def _record(log, table, pid, fields) -> O.Outcome:
+    try:
+        e = L.register(log, table, pid, **fields)
+    except L.LedgerError as exc:
+        return O.failed(KIND, str(exc))
+    return O.ok(
+        KIND,
+        recorded={"id": e.id, "pid": e.pid, "lifetime": e.lifetime, "kind": e.kind},
+        text=f"recorded {e.id}: pid {e.pid} ({e.kind}, {e.lifetime}, owner {e.owner or e.owner_pid})",
+    )
+
+
+def _listing(found, open_count, orphans_only) -> tuple[dict, list[str]]:
+    shown = [a for a in found if a.verdict == R.ORPHAN] if orphans_only else found
+    data: dict = {
+        "open": open_count,
+        "entries": [
+            {"id": a.entry.id, "pid": a.entry.pid, "verdict": a.verdict, "reason": a.reason,
+             "kind": a.entry.kind, "lifetime": a.entry.lifetime, "owner": a.entry.owner}
+            for a in shown
+        ],
+    }  # fmt: skip
+    return data, [f"{open_count} process(es) in the ledger; {len(shown)} shown", *map(_row, shown)]
+
+
+def _lookalikes(cfg, entries, data, lines) -> None:
+    got = R.lookalikes(PS.DEFAULT.snapshot(), entries.values(), cfg.procs.lookalike)
+    data["lookalikes"] = [{"pid": p.pid, "argv": list(p.argv), "cwd": p.cwd} for p in got]
+    lines += [f"{len(got)} unrecorded lookalike(s) (listed only):", *map(_lookalike_row, got)]
+
+
+def _reaping(log, cfg, table, clock, open_, data, lines) -> O.Outcome | None:
+    """Run the reap; an outcome when it refuses or has nothing to do, None to carry on."""
+    if cfg.procs.reap == "off":
+        return O.refused(
+            KIND,
+            "[procs].reap is off: ddflow stops nothing. Allow it: "
+            "`ddflow config procs.reap request` (MCP: ddflow_configure key=procs.reap value=request)",
+            **data,
+            text="\n".join(lines),
+        )
+    outs = R.reap(log, table, clock, _policy(cfg), open_, now=clock.wall())
+    data["reaped"] = [
+        {"id": o.entry.id, "pid": o.entry.pid, "result": o.result, "reason": o.reason} for o in outs
+    ]
+    lines += [f"{len(outs)} handled:"] + [
+        f"  {o.entry.id}  pid {o.entry.pid}  {o.result}  ({o.reason})" for o in outs
+    ]
+    if not outs:
+        return O.nothing(KIND, "no orphan to reap", **data, text="\n".join(lines))
+    return None
+
+
 def procs(
     repo: Path,
     *,
@@ -56,60 +109,22 @@ def procs(
     table: PC.ProcControl | None = None,
     clock: CLK.Clock | None = None,
 ) -> O.Outcome:
-    """The ledger's open entries (``orphans``: only the orphans), the unrecorded lookalikes
-    (``lookalikes``), or ``reap`` the orphans. ``table`` and ``clock`` default to the host."""
+    """Record a process (``record``), or show the ledger's open entries (``orphans``: only the
+    orphans), the unrecorded lookalikes (``lookalikes``), or ``reap`` the orphans. ``table`` and
+    ``clock`` default to the host."""
     log, cfg, _ = _load(repo, agent)
     table, clock = table or PC.DEFAULT, clock or CLK.DEFAULT
     if record:
-        try:
-            e = L.register(
-                log, table, record, kind=kind, lifetime=lifetime,
-                owner=owner or agent, owner_pid=owner_pid,
-            )  # fmt: skip
-        except L.LedgerError as exc:
-            return O.failed(KIND, str(exc))
-        return O.ok(
-            KIND,
-            recorded={"id": e.id, "pid": e.pid, "lifetime": e.lifetime, "kind": e.kind},
-            text=f"recorded {e.id}: pid {e.pid} ({e.kind}, {e.lifetime}, owner {e.owner or e.owner_pid})",
-        )
-    pol = _policy(cfg)
-    events = log.read_all()
-    entries = L.entries(events)
+        fields = {"kind": kind, "lifetime": lifetime, "owner": owner or agent, "owner_pid": owner_pid}
+        return _record(log, table, record, fields)
+    entries = L.entries(log.read_all())
     open_ = [e for e in entries.values() if e.state == M.RUNNING]
-    found = R.report(open_, table, pol, now=clock.wall())
-    shown = [a for a in found if a.verdict == R.ORPHAN] if orphans or reap else found
-    data: dict = {
-        "open": len(open_),
-        "entries": [
-            {"id": a.entry.id, "pid": a.entry.pid, "verdict": a.verdict, "reason": a.reason,
-             "kind": a.entry.kind, "lifetime": a.entry.lifetime, "owner": a.entry.owner}
-            for a in shown
-        ],
-    }  # fmt: skip
-    lines = [f"{len(open_)} process(es) in the ledger; {len(shown)} shown"] + [_row(a) for a in shown]
+    found = R.report(open_, table, _policy(cfg), now=clock.wall())
+    data, lines = _listing(found, len(open_), orphans or reap)
     if lookalikes:
-        snap = PS.DEFAULT.snapshot()
-        got = R.lookalikes(snap, entries.values(), cfg.procs.lookalike)
-        data["lookalikes"] = [{"pid": p.pid, "argv": list(p.argv), "cwd": p.cwd} for p in got]
-        lines += [f"{len(got)} unrecorded lookalike(s) (listed only):"] + [_lookalike_row(p) for p in got]
+        _lookalikes(cfg, entries, data, lines)
     if reap:
-        if cfg.procs.reap == "off":
-            return O.refused(
-                KIND,
-                "[procs].reap is off: ddflow stops nothing. Allow it: "
-                "`ddflow config procs.reap request` (MCP: ddflow_configure key=procs.reap value=request)",
-                **data,
-                text="\n".join(lines),
-            )
-        outs = R.reap(log, table, clock, pol, open_, now=clock.wall())
-        data["reaped"] = [
-            {"id": o.entry.id, "pid": o.entry.pid, "result": o.result, "reason": o.reason}
-            for o in outs
-        ]
-        lines += [f"{len(outs)} handled:"] + [
-            f"  {o.entry.id}  pid {o.entry.pid}  {o.result}  ({o.reason})" for o in outs
-        ]
-        if not outs:
-            return O.nothing(KIND, "no orphan to reap", **data, text="\n".join(lines))
+        stop = _reaping(log, cfg, table, clock, open_, data, lines)
+        if stop is not None:
+            return stop
     return O.ok(KIND, **data, text="\n".join(lines))
