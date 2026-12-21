@@ -31,13 +31,16 @@ def _selection(only: str, all_pins) -> set[str] | None:
     return {only} if only else None
 
 
-def _restore(repo: Path, before: dict[str, bytes | None], after_names) -> None:
-    for name in after_names:
+def _restore(repo: Path, before: dict[str, bytes | None], after: dict[str, bytes | None]) -> None:
+    """Put every file the run touched back as it was: changed and deleted ones are rewritten
+    (parents recreated), ones the run created are removed."""
+    for name in {*before, *after}:
         old = before.get(name)
         target = Path(repo) / name
         if old is None:
             target.unlink(missing_ok=True)
-        else:
+        elif after.get(name) != old:
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(old)
 
 

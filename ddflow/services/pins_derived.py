@@ -81,14 +81,22 @@ def outside_changed(before: dict[str, bytes | None], after: dict[str, bytes | No
     """The files whose text OUTSIDE the generated regions differs between the two readings. A
     file that holds no region is wholly generated (default.toml): never listed."""
     changed = []
-    for f, new in after.items():
-        old = before.get(f)
-        if old is None or new is None:
-            continue
+    for f in sorted({*before, *after}):
+        old, new = before.get(f), after.get(f)
+        if old is None:
+            continue  # created by the run: a wholly generated file
         try:
-            a, b = old.decode("utf-8"), new.decode("utf-8")
+            a = old.decode("utf-8")
         except UnicodeDecodeError:
             continue
-        if _REGION.search(a) and outside(a) != outside(b):
+        if not _REGION.search(a):
+            continue  # no region: wholly generated, the run may rewrite or drop it
+        if new is None:
+            changed.append(f)  # a document with hand-written text was deleted
+            continue
+        try:
+            if outside(a) != outside(new.decode("utf-8")):
+                changed.append(f)
+        except UnicodeDecodeError:
             changed.append(f)
     return sorted(changed)

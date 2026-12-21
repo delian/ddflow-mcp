@@ -245,3 +245,24 @@ def test_a_deleted_region_cannot_be_regenerated_into_place(proj):
     assert code != 0, out + err  # the generator needs its markers
     assert (proj / "doc.md").read_text() == gone
     assert _events(proj, "pins.regenerated") == []
+
+
+def test_deleting_a_document_that_holds_a_region_is_a_change_outside_it():
+    doc = b"intro\n<!-- ddflow:begin x sha=000000000000 -->\nb\n<!-- ddflow:end x -->\n"
+    assert PD.outside_changed({"d.md": doc}, {}) == ["d.md"]
+    assert PD.outside_changed({"d.txt": b"all generated"}, {}) == []  # no region: may be dropped
+    assert PD.outside_changed({}, {"new.md": doc}) == []  # created by the run
+
+
+def test_a_restore_brings_back_deleted_children_and_removes_created_ones(tmp_path):
+    from ddflow.api import pin_derived as D
+
+    (tmp_path / "gone").mkdir()
+    (tmp_path / "made.txt").write_text("new")
+    (tmp_path / "kept.txt").write_text("changed")
+    before = {"gone/old.txt": b"old", "kept.txt": b"orig"}
+    after = {"made.txt": b"new", "kept.txt": b"changed"}
+    D._restore(tmp_path, before, after)
+    assert (tmp_path / "gone" / "old.txt").read_bytes() == b"old"
+    assert (tmp_path / "kept.txt").read_bytes() == b"orig"
+    assert not (tmp_path / "made.txt").exists()
