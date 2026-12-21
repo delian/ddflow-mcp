@@ -504,6 +504,11 @@
   "0.2.8",
   "1.0"
  ],
+ "ddflow_resources": [
+  "ddflow_view action=resources",
+  "0.2.8",
+  "1.0"
+ ],
  "ddflow_restart": [
   "ddflow_admin action=restart",
   "0.2.8",

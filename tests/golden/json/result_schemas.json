@@ -3320,6 +3320,7 @@
    "main",
    "approvals",
    "running",
+   "items",
    "bugs",
    "merges",
    "unreadable",
@@ -3337,6 +3338,7 @@
     "main": {},
     "approvals": {},
     "running": {},
+    "items": {},
     "bugs": {},
     "merges": {},
     "unreadable": {},
@@ -3887,6 +3889,59 @@
   "shape": "text",
   "payload": "text",
   "output_schema": null,
+  "array_schema": null
+ },
+ "ddflow_resources": {
+  "command": "resources",
+  "schema": "resources@1",
+  "shape": "object",
+  "payload": [
+   "cpu_pct",
+   "cpu_cores",
+   "psi_cpu",
+   "psi_io",
+   "psi_mem",
+   "mem_available_pct",
+   "disk_used_pct",
+   "inode_used_pct",
+   "pids_used_pct",
+   "fd_used_pct",
+   "level",
+   "signal",
+   "hint",
+   "filesystems",
+   "reasons"
+  ],
+  "output_schema": {
+   "type": "object",
+   "properties": {
+    "schema": {
+     "const": "resources@1"
+    },
+    "cpu_pct": {},
+    "cpu_cores": {},
+    "psi_cpu": {},
+    "psi_io": {},
+    "psi_mem": {},
+    "mem_available_pct": {},
+    "disk_used_pct": {},
+    "inode_used_pct": {},
+    "pids_used_pct": {},
+    "fd_used_pct": {},
+    "level": {},
+    "signal": {},
+    "hint": {},
+    "filesystems": {},
+    "reasons": {},
+    "export_refresh": {},
+    "ci": {},
+    "progress": {},
+    "guidance": {},
+    "glob_warnings": {},
+    "refusal": {}
+   },
+   "additionalProperties": true
+  },
   "array_schema": null
  },
  "ddflow_roadmap_review": {
