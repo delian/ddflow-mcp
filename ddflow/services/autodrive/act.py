@@ -30,6 +30,10 @@ class LaneRegistry(Protocol):
 
     def adopt(self, lane: str, epoch: int) -> tuple[bool, str]: ...
 
+    def paused(self) -> bool:
+        """Dispatch is paused, or its state cannot be verified (read fresh, fail closed)."""
+        ...
+
     def live(self) -> int:
         """Lanes running right now, read fresh (another controller may have started one since `facts`)."""
         ...
@@ -45,10 +49,14 @@ class Ledger(Protocol):
 
 def _row(v: RS.Verdict, outcome: str, reason: str, mode: str) -> dict[str, Any]:
     return {
-        "lane": v.lane, "item": v.item, "epoch": v.epoch, "outcome": outcome,
+        "lane": v.lane, "item": v.item, "epoch": v.epoch, "class": v.cls, "outcome": outcome,
         "reason": reason[:200], "mode": mode, "actor": ACTOR,
         "attempt": v.attempt if outcome != "skipped" else 0,  # only a started or failed launch is an attempt
     }  # fmt: skip
+
+
+def _free(v: RS.Verdict) -> RS.Verdict:
+    return RS.Verdict(**{**v.__dict__, "attempt": 0})
 
 
 def run(
@@ -73,12 +81,19 @@ def _tick(
         if v.action == RS.SKIP:
             ledger.record(_row(v, "skipped", v.reason, policy.mode))
             continue
+        if registry.paused():  # a pause may have been recorded since the plan was read
+            ledger.record(
+                _row(
+                    _free(v), "skipped", "dispatch was paused since the plan was read", policy.mode
+                )
+            )
+            continue
         if (
             max(registry.live(), world.live + started_here) >= policy.lane_cap
         ):  # re-read: the cap is a shared fact
             ledger.record(
                 _row(
-                    RS.Verdict(**{**v.__dict__, "attempt": 0}),
+                    _free(v),
                     "skipped",
                     f"lane cap {policy.lane_cap} reached since the plan was read",
                     policy.mode,
@@ -87,9 +102,7 @@ def _tick(
             continue
         ok, why = registry.adopt(v.lane, v.epoch)
         if not ok:  # a peer controller took it first: nothing is launched, no attempt is spent
-            ledger.record(
-                _row(RS.Verdict(**{**v.__dict__, "attempt": 0}), "skipped", why, policy.mode)
-            )
+            ledger.record(_row(_free(v), "skipped", why, policy.mode))
             continue
         started_here += 1
         started, detail = launcher.launch(v.lane, v.item)

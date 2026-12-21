@@ -64,6 +64,9 @@ class Verdict:
     action: str
     reason: str = ""
     attempt: int = 0
+    cls: str = (
+        ""  #: the candidate's RESUME LANES class, kept so a later plan reads the record as before
+    )
 
 
 def _blocked(c: Candidate, w: World, p: Policy) -> tuple[str, int]:
@@ -104,10 +107,12 @@ def plan(cands: Sequence[Candidate], w: World, p: Policy) -> list[Verdict]:
         if not why and w.live + taken >= p.lane_cap:
             why = f"lane cap {p.lane_cap} reached ({w.live} live)"
         if why:
-            out.append(Verdict(c.lane, c.item, c.epoch, SKIP, why, n))
+            out.append(Verdict(c.lane, c.item, c.epoch, SKIP, why, n, c.cls))
             continue
         taken += 1
         out.append(
-            Verdict(c.lane, c.item, c.epoch, RESUME if p.mode == "auto" else ADVISE, "", n + 1)
+            Verdict(
+                c.lane, c.item, c.epoch, RESUME if p.mode == "auto" else ADVISE, "", n + 1, c.cls
+            )
         )
     return out

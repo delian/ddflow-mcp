@@ -155,6 +155,9 @@ class FakeRegistry:
 
     lock = contextlib.nullcontext(True)
 
+    def paused(self):
+        return self.w.paused
+
     def live(self):
         return self.w.live + self.extra_live
 
@@ -266,6 +269,9 @@ def test_two_controllers_never_overrun_the_cap_together():
         def facts(self):
             return [cand(l, f"T-{l}", epoch=epochs[l]) for l in ("a", "b")], world(live=live[0])  # noqa: E741
 
+        def paused(self):
+            return False
+
         def live(self):
             return live[0]
 
@@ -354,3 +360,43 @@ def test_the_exclusive_lock_is_refused_while_held(tmp_path):
         assert outer is True
         with reg.exclusive() as inner:
             assert inner is False
+
+
+def test_the_recorded_class_is_the_candidates_not_the_actors():
+    reg, la, led = FakeRegistry([cand(cls="RESTARTED_BOOT")]), FakeLauncher(), FakeLedger()
+    run(reg, la, led)
+    assert led.rows[0]["class"] == "RESTARTED_BOOT" and led.rows[0]["actor"] == "autodrive"
+
+
+def test_a_pause_recorded_after_the_plan_stops_the_adopt():
+    class PausesLater(FakeRegistry):
+        def paused(self):
+            return True  # recorded between facts() and the adopt
+
+    reg, la, led = PausesLater([cand()]), FakeLauncher(), FakeLedger()
+    run(reg, la, led)
+    assert reg.adopted == [] and la.calls == [] and "paused" in led.rows[0]["reason"]
+
+
+def test_a_lane_adopted_and_failed_to_launch_stays_a_candidate(repo):
+    from ddflow.api import autodrive_resume as AR
+    from ddflow.core.model import fold
+    from ddflow.infra import procowner as PO
+    from ddflow.infra.log import EventLog
+    from ddflow.services.lanes import owner as OW
+
+    cfg, log = Config(), EventLog(repo, "ctl")
+    log.append("task.added", "T-x", {"title": "x", "globs": ["x.py"]})
+    me = PO.Instance("s1", PO.boot_id(), PO.pid_namespace(), PO.hostname(), 1, "1")
+    OW.record_claim(log, cfg, "lane-x", me)
+    log.append(
+        "lane.resume",
+        "s",
+        {"lane": "lane-x", "item": "T-x", "class": "RESTARTED_BOOT", "epoch": 1, "outcome": "failed",
+         "actor": "autodrive", "attempt": 1, "reason": "", "mode": "auto", "session": ""},
+    )  # fmt: skip
+    st, events = fold(log.read_all(), strict=False), log.read_all()
+    reg = AR._Registry(repo, log, cfg, st, None)
+    got = reg._failed_launches(events, OW.latest(events), set())
+    assert [(c.lane, c.item, c.cls) for c in got] == [("lane-x", "T-x", "RESTARTED_BOOT")]
+    assert reg._failed_launches(events, OW.latest(events), {"lane-x"}) == []

@@ -19,6 +19,7 @@ from ..adapters.clock import DEFAULT as CLOCK
 from ..config import Config
 from ..core import clock as CK
 from ..infra import fsio
+from ..services import resume_plan as RP
 from ..services import waiting as WT
 from ..services.ask import engine as ASK
 from ..services.autodrive import act as ACT
@@ -63,6 +64,7 @@ class _Registry:
                          self._own(owned, r["lane"]))
             for r in got["rows"]
         ]  # fmt: skip
+        cands += self._failed_launches(events, owned, {c.lane for c in cands})
         paused = DLAUNCH._verified_pause_state(self.log)
         approvals = frozenset(self._approval_items(now))
         held = {w.item: ", ".join(w.globs) for w in WT.waiters(self.st, self.cfg, now)}
@@ -79,6 +81,43 @@ class _Registry:
             now, live, paused is not False, frozenset(), approvals, held,
             {k: tuple(v) for k, v in attempts.items()},
         )  # fmt: skip
+
+    def _failed_launches(
+        self, events: Sequence[Any], owned: Mapping[str, OW.Owned], seen: set[str]
+    ) -> list[RS.Candidate]:
+        """A lane this tick adopted whose launch failed is now owned by this session, so the plan no
+        longer lists it: it stays a candidate (same class, current epoch) until its retry budget ends."""
+        last: dict[str, Any] = {}
+        for e in events:
+            if (
+                e.kind == KIND
+                and e.data.get("actor") == ACT.ACTOR
+                and e.data.get("outcome") != "skipped"
+            ):
+                last[str(e.data.get("lane"))] = e
+        out = []
+        for lane, e in last.items():
+            item = self.st.items.get(str(e.data.get("item")))
+            rec = owned.get(lane)
+            if (
+                e.data.get("outcome") != "failed"
+                or lane in seen
+                or rec is None
+                or item is None
+                or item.terminal
+            ):
+                continue
+            out.append(
+                RS.Candidate(
+                    lane,
+                    item.id,
+                    str(e.data.get("class") or RP.DEAD_OWNER_ORPHAN),
+                    rec.epoch,
+                    True,
+                    self._own(owned, lane),
+                )
+            )
+        return out
 
     def _approval_items(self, now: float) -> list[str]:
         out = []
@@ -116,6 +155,9 @@ class _Registry:
         }
         return len(names)
 
+    def paused(self) -> bool:
+        return DLAUNCH._verified_pause_state(self.log) is not False
+
     def live(self) -> int:
         """Read fresh: another controller may have started a lane since `facts`."""
         self.st = folded(self.log)
@@ -144,7 +186,7 @@ class _Ledger:
         self.log, self.session = log, session
 
     def record(self, row: Mapping[str, Any]) -> None:
-        self.log.append(KIND, self.session, {**row, "class": "autodrive", "session": ""})
+        self.log.append(KIND, self.session, {**row, "session": ""})
 
 
 def tick(
