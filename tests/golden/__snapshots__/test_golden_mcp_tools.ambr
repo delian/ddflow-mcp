@@ -1064,6 +1064,17 @@
           "type": "string",
           "description": "Item, bug or other record id."
          },
+         "ids": {
+          "type": "array",
+          "description": "More ids: all are read from one load of the queue; an unknown id is reported, not fatal.",
+          "items": {
+           "type": "string"
+          }
+         },
+         "compact": {
+          "type": "boolean",
+          "description": "One row per id (state, phase, needs, holder, gate step)."
+         },
          "report": {
           "type": "boolean",
           "description": "Its completion report."
