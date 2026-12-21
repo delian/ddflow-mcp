@@ -14,6 +14,7 @@ from .delta import delta_report  # noqa: F401
 from .delta_sections import DeltaContext, DeltaPart, left_to_users  # noqa: F401
 from .digest import digest_queue  # noqa: F401
 from .health import FOLD_PROBLEMS_SHOWN, doctor, fold_problem_notes  # noqa: F401
+from .hostview import resources  # noqa: F401
 from .metrics_lanes import lane_wait_metrics  # noqa: F401
 from .overview import STATUS_LIST_LIMIT, loops, progress, status  # noqa: F401
 from .records import addenda, new_reports, record_summary, show, show_many  # noqa: F401

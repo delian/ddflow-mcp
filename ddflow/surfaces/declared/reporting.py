@@ -13,6 +13,7 @@ import importlib
 
 from ...core import outcome as O
 from ...core.defaults import DEFAULT_RENDER_DIR
+from ...core.resources import FIELDS as RES_FIELDS
 from ...views.output_caps import cut_text as _cut_text
 from ...views.output_caps import footer_of as _footer_of
 from ...views.output_caps import from_args as _cap
@@ -603,6 +604,21 @@ COMMANDS: tuple[Command, ...] = (
         prose=True,
         prose_reason="a rendered queue meant to be put to a person as-is",
         kind="digest",
+    ),
+    Command(
+        path=("resources",),
+        tool="ddflow_resources",
+        tier="all",
+        family="ddflow_view",
+        action="resources",
+        wire_shape=(["resources", "--json"], {}),
+        help_group="Reading the queue",
+        summary="host capacity now: cpu, memory, pressure, disk, inodes, pids (null = unknown)",
+        description="Host capacity now: cpu, memory, pressure, disk, inodes, pids; null is unknown.",
+        params=(),
+        call=lambda repo, a, agent: _api().reporting.resources(repo, agent=agent),
+        payload=(*RES_FIELDS, "filesystems", "reasons"),
+        render=lambda out, a: out.data["text"],
     ),
 )
 
