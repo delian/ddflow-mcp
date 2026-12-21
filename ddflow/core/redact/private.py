@@ -7,7 +7,8 @@ not masked, so neither its text nor its length reaches a record.
 Fails closed on a malformed mark, so a typo never leaves a secret behind:
   * an unclosed `<private>` strips to the end of the text;
   * spans nest by depth (`<private>a<private>b</private>c</private>d` keeps only `d`);
-  * a stray `</private>` means its opening was lost, so everything before it goes too.
+  * a stray `</private>` means its opening was lost, so everything before it goes too;
+  * a mark cut off before its `>` counts as a mark that runs to the end of the text.
 Tags match case-insensitively and tolerate inner blanks (`< /Private >`).
 """
 
@@ -18,7 +19,9 @@ from dataclasses import fields as _fields
 from dataclasses import replace
 from typing import Any
 
-_TAG = re.compile(r"<\s*(/?)\s*private\s*>", re.IGNORECASE)
+# A mark is `<private ...>`; one cut off before its `>` runs to the end of the text, so a
+# half-typed mark still hides what follows it. `<privately>` and `<private-x>` are no mark.
+_TAG = re.compile(r"<\s*(/?)\s*private(?![\w-])[^>]*(?:>|\Z)", re.IGNORECASE)
 
 
 def strip_private(text: str) -> tuple[str, int]:

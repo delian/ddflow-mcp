@@ -31,6 +31,9 @@ SECRET = "hunter-two-moon"
         (f"a<private>x<private>{SECRET}</private>y", "a", 1),
         # a stray close means the opening was lost: all before it goes (fail closed)
         (f"{SECRET} oops</private> tail", " tail", 1),
+        # a mark cut off before its `>`: an opener hides the rest, a stray closer what came before
+        (f"keep <private {SECRET}", "keep ", 1),
+        (f"{SECRET} </private tail", "", 1),
     ],
 )
 def test_strip_private_cases(text, clean, n):
@@ -186,3 +189,8 @@ def test_decision_strips_and_refuses_private_only(repo):
     assert ok.exit == 0
     assert SECRET not in _stored(repo)
     assert len([e for e in EventLog(repo).read_all() if e.kind == "decision.recorded"]) == 1
+
+
+def test_a_longer_word_is_no_mark():
+    text = "a <privately>x</privately> <private-notes>y"
+    assert strip_private(text) == (text, 0)
