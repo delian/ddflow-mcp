@@ -31,6 +31,7 @@ class Bounds:
     argv_kept: int = 64
     arg_chars: int = 400
     reason_chars: int = 300
+    hops: int = 64  # how far up the parent chain `register` looks for a process the caller answers for
 
 
 BOUNDS = Bounds()
@@ -180,15 +181,11 @@ def _ended(cur: M.Entry, state: str, why: str, at: float) -> M.Entry:
     return replace(cur, state=state, reason=why, ended_at=at)
 
 
-#: How far up the parent chain `register` looks for a process the caller answers for.
-_HOPS = 64
-
-
 def descends(table: ProcControl, pid: int, anchors: set[int]) -> bool:
     """Whether ``pid`` is a descendant (not the same process) of one of ``anchors``."""
     seen: set[int] = set()
     cur = table.inspect(pid)
-    for _ in range(_HOPS):
+    for _ in range(BOUNDS.hops):
         if cur is None or cur.ppid <= 1 or cur.ppid in seen:
             return False
         if cur.ppid in anchors:
