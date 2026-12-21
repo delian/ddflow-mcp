@@ -430,3 +430,19 @@ def test_a_failed_launch_is_not_retried_once_the_lane_shows_life(repo):
     events = log.read_all()
     reg = AR._Registry(repo, log, cfg, fold(events, strict=False), None)
     assert reg._failed_launches(events, OW.latest(events), set()) == []
+
+
+def test_an_owner_without_controller_metadata_is_not_ours(repo):
+    from ddflow.api import autodrive_resume as AR
+    from ddflow.infra import procowner as PO
+    from ddflow.infra.log import EventLog
+    from ddflow.services.lanes import owner as OW
+
+    cfg, log = Config(), EventLog(repo, "ctl")
+    cfg.controllers.record = False
+    me = PO.Instance("s1", PO.boot_id(), PO.pid_namespace(), PO.hostname(), 1, "1")
+    OW.record_claim(log, cfg, "lane-z", me)
+    events = log.read_all()
+    reg = AR._Registry(repo, log, cfg, None, None)
+    assert reg._own(OW.latest(events), "lane-z") is False
+    assert reg._own(OW.latest(events), "no-owner") is True

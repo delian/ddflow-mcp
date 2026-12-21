@@ -49,8 +49,10 @@ class _Registry:
 
     def _own(self, owned: Mapping[str, OW.Owned], lane: str) -> bool:
         rec = owned.get(lane)
-        if rec is None or self.here is None or not rec.controller:
-            return rec is None or self.here is not None  # no controller on record: the repo's own
+        if rec is None:  # no owner on record: a peer would have recorded one
+            return True
+        if self.here is None or not rec.controller:  # not attributable: fail closed
+            return False
         return rec.controller == OW._controller(self.cfg, self.here, rec.clone, rec.harness, lane)
 
     def facts(self) -> tuple[Sequence[RS.Candidate], RS.World]:
@@ -69,6 +71,8 @@ class _Registry:
             for r in got["rows"]
         ]  # fmt: skip
         cands += self._failed_launches(events, owned, {c.lane for c in cands})
+        running = {e.lane for e in REG.entries(self.repo) if REG.live(e, now)}
+        cands = [c for c in cands if c.lane not in running]  # a live supervisor is never relaunched
         paused = DLAUNCH._verified_pause_state(self.log)
         approvals = frozenset(self._approval_items(now))
         held = {w.item: ", ".join(w.globs) for w in WT.waiters(self.st, self.cfg, now)}
