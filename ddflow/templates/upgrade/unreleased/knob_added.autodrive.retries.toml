@@ -1,0 +1,8 @@
+# One unreleased change; cutting a version folds it into that release.
+
+[[change]]
+kind = "knob_added"
+key = "autodrive.retries"
+new = '3'
+why = "Most resume attempts per lane inside the window."
+impact = "additive"
