@@ -59,13 +59,26 @@ def test_every_index_line_carries_its_fetch_cost():
     got = _rt().retrieve(Config(), st, globs=["src/zebra/x.py"], tags=["zebra"])
     costs = {m["id"]: int(m["n"]) for m in LINE_COST.finditer(got.text)}
     assert set(costs) == {"L-a", "M-a", "R-a"}, got.text
-    for rid, rec in (
-        ("L-a", st.lessons["L-a"]),
-        ("M-a", st.memories["M-a"]),
-        ("R-a", st.research["R-a"]),
+    for rid, _kind, rec in (
+        ("L-a", "lesson", st.lessons["L-a"]),
+        ("M-a", "memory", st.memories["M-a"]),
+        ("R-a", "research", st.research["R-a"]),
     ):
+        # no additions, links or corrections here: the record's own data is the whole show
         assert costs[rid] == approx_tokens(
-            json.dumps(plain(rec), sort_keys=True, default=str, ensure_ascii=False)
+            json.dumps(
+                {
+                    "record": plain(rec),
+                    "additions": [],
+                    "links": [],
+                    "dismissals": [],
+                    "linked_from": [],
+                    "corrections": [],
+                },
+                sort_keys=True,
+                default=str,
+                ensure_ascii=False,
+            )
         )
     assert costs["R-a"] > 1000
 
@@ -127,3 +140,67 @@ def test_mcp_item_recall_carries_the_cost_within_its_bound(repo):
     body = json.loads(text)
     assert set(body["cost"]) == {"index", "full"} and body["cost"]["full"] > 0, body
     assert len(text) < 2000, len(text)
+
+
+def test_the_cost_counts_what_a_show_adds_to_the_record():
+    """Bug B817e63ee08: a show also returns additions, links, dismissals, inbound links and
+    corrections, so a record with a large extension costs more than its own fields."""
+    from ddflow.core.records import RecordLinks
+
+    plain_st = _state()
+    base = {m["id"]: int(m["n"]) for m in LINE_COST.finditer(_got().text)}
+    st = _state()
+    big = "y" * 4000
+    st.links["L-a"] = RecordLinks(
+        id="L-a",
+        additions={"e1": {"event": "e1", "text": big, "who": "a", "at": "2026-01-01T00:00:00Z"}},
+    )
+    st.links["X-1"] = RecordLinks(
+        id="X-1",
+        link_entries={
+            "e2": {
+                "event": "e2",
+                "relation": "extends",
+                "target": "M-a",
+                "by": "a",
+                "at": "2026-01-02T00:00:00Z",
+                "score": 0.9,
+                "source": "now",
+            }
+        },
+    )
+    st.corrections["lesson:L-a"] = [
+        {"at": "t", "by": "a", "reason": "z" * 800, "fields": [{"field": "rule"}]}
+    ]
+    got = _rt().retrieve(Config(), st, globs=["src/zebra/x.py"], tags=["zebra"])
+    after = {m["id"]: int(m["n"]) for m in LINE_COST.finditer(got.text)}
+    assert after["L-a"] >= base["L-a"] + approx_tokens(big) + approx_tokens("z" * 800) - 5
+    assert after["M-a"] > base["M-a"]  # X-1 points at it: a show lists the inbound link
+    assert plain_st.links == {}
+
+
+def test_an_inbound_link_costs_its_source_text_as_a_show_prints_it():
+    """The roborev finding on 443eaee: a show merges each inbound source's summary, text
+    included, so a long linked task makes the record dearer to open."""
+    from ddflow.core.records import RecordLinks
+
+    st = _state()
+    base = {m["id"]: int(m["n"]) for m in LINE_COST.finditer(_got().text)}
+    st.memories["M-src"] = Memory(id="M-src", text="s" * 4000)
+    st.links["M-src"] = RecordLinks(
+        id="M-src",
+        link_entries={
+            "e9": {
+                "event": "e9",
+                "relation": "extends",
+                "target": "M-a",
+                "by": "a",
+                "at": "2026-01-02T00:00:00Z",
+                "score": 0.9,
+                "source": "now",
+            }
+        },
+    )
+    got = _rt().retrieve(Config(), st, globs=["src/zebra/x.py"], tags=["zebra"])
+    after = {m["id"]: int(m["n"]) for m in LINE_COST.finditer(got.text)}
+    assert after["M-a"] >= base["M-a"] + approx_tokens("s" * 4000) - 5
