@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +13,7 @@ from ...core import ids as IDS
 from ...core import outcome as O
 from ...core.corrections import corrected as _corrected
 from ...core.plain import plain as _plain
-from ...core.redact import strip_private
+from ...core.redact import strip_private_fields
 from ...infra.store import Store
 from ...services import inventory as INV
 from ...services import searchcore as SC
@@ -80,12 +80,9 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
     """
 
     log, cfg, st = _load(repo, agent)
-    spans = 0
-    for name in ("title", "rule", "why", "how", "summary", "pattern", "globs"):
-        clean, n = strip_private(getattr(draft, name) or "")
-        if n:
-            draft = replace(draft, **{name: clean})
-            spans += n
+    draft, spans = strip_private_fields(
+        draft, ("title", "rule", "why", "how", "summary", "pattern", "globs", "tags", "seen_in")
+    )
     if not draft.title.strip():
         return O.failed(
             "lesson.recorded", "a lesson needs a title (nothing is left once private spans go)"

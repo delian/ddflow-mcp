@@ -14,6 +14,9 @@ Tags match case-insensitively and tolerate inner blanks (`< /Private >`).
 from __future__ import annotations
 
 import re
+from dataclasses import fields as _fields
+from dataclasses import replace
+from typing import Any
 
 _TAG = re.compile(r"<\s*(/?)\s*private\s*>", re.IGNORECASE)
 
@@ -44,3 +47,17 @@ def strip_private(text: str) -> tuple[str, int]:
 def private_note(spans: int) -> str:
     """What to tell the writer: ``1 private span(s) stripped``; empty when none."""
     return f"{spans} private span(s) stripped" if spans else ""
+
+
+def strip_private_fields(draft: Any, names: tuple[str, ...]) -> tuple[Any, int]:
+    """A dataclass ``draft`` with `strip_private` applied to its string fields ``names``,
+    and the spans stripped in all. A name the dataclass lacks is skipped."""
+    have = {f.name for f in _fields(draft)}
+    changed: dict[str, str] = {}
+    spans = 0
+    for name in names:
+        value = getattr(draft, name, "") if name in have else ""
+        clean, n = strip_private(value) if isinstance(value, str) else (value, 0)
+        if n:
+            changed[name], spans = clean, spans + n
+    return (replace(draft, **changed) if changed else draft), spans

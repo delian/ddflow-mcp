@@ -122,7 +122,11 @@ def test_lesson_pattern_is_stripped_before_the_scan(repo):
 
 
 def test_lookup_fields_strip_private_too(repo):
-    A.memory_add(repo, "fact", tags=f"<private>{SECRET}</private>,keep", agent="a")
+    m = A.memory_add(repo, "fact", tags=f"<private>{SECRET}</private>,keep", agent="a")
+    assert m.data["private_spans"] == 1
+    assert [e.data["tags"] for e in EventLog(repo).read_all() if e.kind == "memory.recorded"] == [
+        ["keep"]
+    ]
     A.lesson_add(
         repo, A.LessonDraft(title="t", rule="r", globs=f"<private>{SECRET}</private>"), agent="a"
     )
@@ -169,3 +173,16 @@ def test_private_only_lesson_title_records_nothing(repo):
     )
     assert out.exit != 0
     assert not [e for e in EventLog(repo).read_all() if e.kind == "lesson.recorded"]
+
+
+def test_decision_strips_and_refuses_private_only(repo):
+    from ddflow.api.decisions import Draft
+
+    bad = A.decision_add(repo, Draft(title="t", decision=f"<private>{SECRET}</private>"), agent="a")
+    assert bad.exit != 0
+    ok = A.decision_add(
+        repo, Draft(title="t", decision=f"use x <private>{SECRET}</private>"), agent="a"
+    )
+    assert ok.exit == 0
+    assert SECRET not in _stored(repo)
+    assert len([e for e in EventLog(repo).read_all() if e.kind == "decision.recorded"]) == 1

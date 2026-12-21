@@ -24,6 +24,7 @@ from ..core import outcome as O
 from ..core import provenance as PV
 from ..core.corrections import corrected as _corrected
 from ..core.plain import plain as _plain
+from ..core.redact import strip_private_fields
 from ..infra.store import Store
 from ..services import searchcore as SC
 from ..services.approvals import view as AV
@@ -115,7 +116,20 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
     The refusal is the point: a record saying what was *discussed* is indistinguishable
     from notes, and the next agent cannot act on it.
     """
-    if not draft.decision:
+    draft, _spans = strip_private_fields(
+        draft,
+        (
+            "title",
+            "decision",
+            "context",
+            "consequences",
+            "alternatives",
+            "globs",
+            "tags",
+            "sources",
+        ),
+    )
+    if not draft.decision.strip():
         return O.failed(
             "decision.recorded",
             "--decision is required: the record must say what was DECIDED, not only "

@@ -138,9 +138,10 @@ def redact_event_data(
 
     The declared text fields (`LOG_TEXT_FIELDS`) are redacted; so is every field that is not
     a known lookup (`LOG_VERBATIM_NAMES`, `LOG_VERBATIM_FIELDS`): unknown is not text-free.
-    A lookup keeps its bytes except a private address or host in it, `lookup_network`
+    A `<private>` span is stripped from every string first, a lookup too. A lookup then keeps
+    its bytes except a private address or host in it, `lookup_network`
     (`[session].redact_lookup_network`; bug Ba2df74d558); a field in `LOG_NO_NETWORK_FIELDS`
-    is compared byte-for-byte and keeps its bytes exactly."""
+    skips that network pass and keeps its bytes otherwise."""
     text = LOG_TEXT_FIELDS.get(kind, ())
     out = {}
     for k, v in data.items():

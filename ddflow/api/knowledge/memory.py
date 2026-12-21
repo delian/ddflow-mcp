@@ -44,6 +44,8 @@ def memory_add(
     """
     log, cfg, st = _load(repo, agent)
     text, spans = strip_private(text or "")
+    tags, tag_spans = strip_private(tags or "")
+    spans += tag_spans
     text = " ".join(text.split())
     if not text:
         return O.failed("memory.recorded", "a memory needs text", id="")
