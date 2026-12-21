@@ -133,6 +133,7 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
         return chk.refusal
     if chk.extension:
         out = DD.extend(log, cfg, chk, "lesson.recorded", st=st, globs=csv_list(draft.globs))
+        out.data["scanned"] = False  # an extension appends text: no pattern was scanned here
         if spans:
             out.data["private_spans"] = spans
         return out
