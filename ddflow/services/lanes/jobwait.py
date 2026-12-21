@@ -14,6 +14,7 @@ the use case in `api/spawn_supervise.job_follow_up`, which calls `spawn resume`.
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -44,9 +45,18 @@ def own_live_jobs(
         if j.item == item
         and j.by == holder
         and not j.ended_at
-        and not (supervisor and supervisor in j.command)
+        and not _is_supervisor(j.command, supervisor)
     ]
     return sorted((j for j in mine if J.status(j).state == "running"), key=lambda j: j.started_at)
+
+
+def _is_supervisor(command: Any, supervisor: str) -> bool:
+    """True when ``command`` runs the supervisor module itself (``-m <supervisor>`` or the bare
+    module path as an argument), not merely a command whose text mentions it."""
+    if not supervisor:
+        return False
+    argv = shlex.split(command) if isinstance(command, str) else [str(a) for a in command]
+    return any(a == supervisor for a in argv)
 
 
 def tail(log: str) -> str:

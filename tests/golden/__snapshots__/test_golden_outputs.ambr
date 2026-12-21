@@ -3669,6 +3669,18 @@
           records `lane.ended` class `idle_timeout` (events do not extend it). 0, the
           default, sets no wall bound: the budget stop and `run_idle_s` bound a lane
           today; set it to cap a lane that keeps chattering without finishing.
+      lanes.job_resume_wait_s = 3600   [default]
+          Seconds a spawned lane's supervisor waits, after the lane ended its turn
+          with its item unfinished, for the lane's OWN detached job (`ddflow job run`)
+          to finish; the same session is then resumed once with the job's result
+          (`ddflow spawn resume`, so `spawn.max_resumes` still bounds it). A job still
+          running at the limit is left running (never killed) and the lane is marked
+          `needs-resume` with the job id. 0 turns the wait off: the lane is only
+          marked `needs-resume`.
+      lanes.job_resume_poll_s = 10   [default]
+          Seconds between the supervisor's looks at the lane's own detached job while
+          it waits for it to end (`job_resume_wait_s`). A look reads the log and a
+          process table entry, nothing more.
       lanes.end_model_patterns = ['\\b404\\b', 'model.{0,40}(not found|unavailable|does not exist|no longer)', 'unknown model']   [default]
           Case-insensitive regular expressions: a lane's `error` event whose message
           matches one ends the run as class `model_unavailable` (the model or route is

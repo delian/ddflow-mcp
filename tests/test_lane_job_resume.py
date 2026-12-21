@@ -159,3 +159,14 @@ def test_a_resumed_lanes_own_supervisor_job_is_not_waited_for(proj, monkeypatch)
     assert SS.job_follow_up(proj, "L1", e, cfg, "unfinished") is False
     assert proc.poll() is None  # and the process was never touched
     proc.wait(timeout=60)
+
+
+def test_a_job_that_only_mentions_the_supervisor_is_still_waited_for(proj):
+    from ddflow.services.lanes import jobwait as JW
+
+    assert JW._is_supervisor(
+        f"{sys.executable} -m {SS.spawn_run.SUPERVISOR} r L1", SS.spawn_run.SUPERVISOR
+    )
+    assert not JW._is_supervisor(
+        f"ddflow ci run -- echo {SS.spawn_run.SUPERVISOR}-ci/run.sh", SS.spawn_run.SUPERVISOR
+    )
