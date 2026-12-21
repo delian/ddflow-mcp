@@ -23,6 +23,10 @@ class LaneRegistry(Protocol):
 
     def adopt(self, lane: str, epoch: int) -> tuple[bool, str]: ...
 
+    def live(self) -> int:
+        """Lanes running right now, read fresh (another controller may have started one since `facts`)."""
+        ...
+
 
 class Launcher(Protocol):
     def launch(self, lane: str, item: str) -> tuple[bool, str]: ...
@@ -49,9 +53,22 @@ def run(
     verdicts = RS.plan(cands, world, policy)
     if policy.mode != "auto":
         return verdicts
+    started_here = 0
     for v in verdicts:
         if v.action == RS.SKIP:
             ledger.record(_row(v, "skipped", v.reason, policy.mode))
+            continue
+        if (
+            max(registry.live(), world.live + started_here) >= policy.lane_cap
+        ):  # re-read: the cap is a shared fact
+            ledger.record(
+                _row(
+                    RS.Verdict(**{**v.__dict__, "attempt": 0}),
+                    "skipped",
+                    f"lane cap {policy.lane_cap} reached since the plan was read",
+                    policy.mode,
+                )
+            )
             continue
         ok, why = registry.adopt(v.lane, v.epoch)
         if not ok:  # a peer controller took it first: nothing is launched, no attempt is spent
@@ -59,6 +76,7 @@ def run(
                 _row(RS.Verdict(**{**v.__dict__, "attempt": 0}), "skipped", why, policy.mode)
             )
             continue
+        started_here += 1
         started, detail = launcher.launch(v.lane, v.item)
         ledger.record(_row(v, "started" if started else "failed", detail, policy.mode))
     return verdicts

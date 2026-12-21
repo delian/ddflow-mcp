@@ -148,6 +148,11 @@ class FakeRegistry:
     def facts(self):
         return [replace(c, epoch=self.epochs[c.lane]) for c in self.cands], self.w
 
+    def live(self):
+        return self.w.live + self.extra_live
+
+    extra_live = 0
+
     def adopt(self, lane, epoch):
         if self.epochs[lane] != epoch:
             return False, "the lane moved since it was read"
@@ -238,3 +243,16 @@ def test_a_blocked_lane_is_recorded_once_as_skipped_with_the_reason():
 
 def test_the_actor_never_kills_anything():
     assert not any(n in dir(ACT) for n in ("kill", "terminate", "signal"))
+
+
+def test_the_cap_is_rechecked_just_before_each_adopt():
+    """Another controller started a lane after the facts were read: nothing is adopted over the cap."""
+
+    class Racing(FakeRegistry):
+        def live(self):
+            return 5  # a peer filled the cap since facts()
+
+    reg, la, led = Racing([cand()], world(live=0)), FakeLauncher(), FakeLedger()
+    run(reg, la, led, lane_cap=5)
+    assert reg.adopted == [] and la.calls == []
+    assert "since the plan was read" in led.rows[0]["reason"]

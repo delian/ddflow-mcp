@@ -84,6 +84,10 @@ class _Registry:
             out.append(item or str(row.get("subject") or ""))
         return out
 
+    def live(self) -> int:
+        now = CLOCK.wall()
+        return sum(1 for e in REG.entries(self.repo) if REG.live(e, now))
+
     def adopt(self, lane: str, epoch: int) -> tuple[bool, str]:
         got = OW.adopt(
             self.log, self.cfg, lane, self.here, epoch=epoch, st=self.st, now=CLOCK.wall()

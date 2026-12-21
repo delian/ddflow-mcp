@@ -20,3 +20,14 @@ Every decision is a `lane.resume` event with `actor = autodrive` and the attempt
 lane is relaunched with `spawn resume` (which refuses a live lane); a harness-native lane is adopted
 and the record carries the launch text for the control session. Nothing is ever killed.
 Entry point: `ddflow.api.autodrive_resume.tick`.
+
+## Ports and adapters
+
+- Reused ports: `adapters.clock.Clock` (fake `FakeClock`); the owner-epoch adopt of
+  `services/lanes/owner` and the spawn registry/`spawn resume` as the default adapters.
+- New ports (`services/autodrive/act`, application layer): `LaneRegistry` (facts, `live`, fenced
+  `adopt`), `Launcher` (start a lane under its name), `Ledger` (record a decision row). The plan
+  (`services/autodrive/resume`) is pure domain logic. The default adapters live in
+  `api/autodrive_resume` (interface layer); tests use fakes.
+- Concurrency: the per-lane adopt is a compare-and-swap; the lane cap is re-read just before each
+  adopt, which narrows (it cannot remove) the window in which two controllers both see a free slot.
