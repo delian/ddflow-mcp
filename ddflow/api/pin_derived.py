@@ -106,6 +106,14 @@ def route(
         return Derived(refusal, True)
     digests = PW.snapshot(repo, files)
     rep = PN.regenerate(repo, cfg, recipes=derived, tick=tick, on_progress=on_progress)
+    if (
+        rep.unavailable
+        and not rep.problem
+        and not rep.failed
+        and not any(p.regenerated for p in rep.pins)
+    ):  # could not run (another regeneration holds the tree): nothing was written, nothing to undo
+        why = "; ".join(f"{p.name}: {p.unavailable}" for p in rep.unavailable)
+        return Derived(O.nothing("pins", f"could not finish: {why}", pins=_rows(rep)), True)
     if rep.problem or rep.failed or rep.unavailable:
         _restore(repo, before, PD.read_all(repo, files))  # a failed run leaves nothing half done
         return Derived(O.failed("pins", _failure(rep), pins=_rows(rep)), True)

@@ -266,3 +266,14 @@ def test_a_restore_brings_back_deleted_children_and_removes_created_ones(tmp_pat
     assert (tmp_path / "gone" / "old.txt").read_bytes() == b"old"
     assert (tmp_path / "kept.txt").read_bytes() == b"orig"
     assert not (tmp_path / "made.txt").exists()
+
+
+def test_a_run_that_could_not_take_the_tree_writes_and_restores_nothing(proj):
+    from ddflow.adapters.fsio import file_lock
+
+    before = (proj / "doc.md").read_text()
+    with file_lock(proj / ".git" / "ddflow-pins.lock", 0):  # another regeneration holds the tree
+        code, out, err = run_cli(proj, "pins", "regenerate", "--only", "readme-demo", agent="bot")
+    assert code == 2, out + err  # could not run: not a failure
+    assert (proj / "doc.md").read_text() == before
+    assert _events(proj, "pins.regenerated") == []
