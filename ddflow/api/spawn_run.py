@@ -412,13 +412,13 @@ def _resume_refusals(
     return refs, t
 
 
-def _relook(repo: Path, lane: str, seen: REG.Entry) -> REG.Entry | None:
+def _relook(repo: Path, lane: str, seen: REG.Entry) -> REG.Entry | None:  # None: entry gone
     """The lane read again after a `live` refusal: the entry to judge afresh when its supervisor
     has exited since the first look (never a refusal on a stale picture), else ``seen``."""
     again = REG.read(repo, lane)
-    if again is None or REG.truth(again, CLOCK.wall()).live:
-        return seen
-    return again
+    if again is None:
+        return None  # the lane's entry is gone: nothing to refuse on
+    return seen if REG.truth(again, CLOCK.wall()).live else again
 
 
 def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
@@ -435,7 +435,9 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
     refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
     if refs and refs[0].code == "live":
         again = _relook(repo, lane, e)
-        if again is not None and again is not e:
+        if again is None:
+            return O.failed("spawn.resume", f"no spawned lane {lane!r} any more: its entry is gone")
+        if again is not e:
             e = again
             ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
             refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
@@ -536,11 +538,9 @@ def _prune(repo: Path, cfg: Any) -> None:
         return
 
 
-def _shown(e: REG.Entry, alive: bool, now: float) -> str:
+def _shown(e: REG.Entry, now: float) -> str:
     """The state `spawn status` reports: the registry's one judgement (`REG.truth`), the same
-    `spawn resume` reads, so the two cannot disagree. ``alive`` is kept for callers that
-    already probed; the judgement probes the supervisor itself."""
-    del alive
+    `spawn resume` reads, so the two cannot disagree."""
     return REG.truth(e, now).state
 
 
@@ -554,7 +554,7 @@ def _listing(repo: Path, cap: int) -> O.Outcome:
     now = CLOCK.wall()
     rows = [
         {
-            "id": e.lane, "state": _shown(e, REG.supervisor_alive(e), now), "item": e.item,
+            "id": e.lane, "state": _shown(e, now), "item": e.item,
             "template": e.template, "master": e.master,
         }
         for e in every[: max(0, cap)]
@@ -584,8 +584,8 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     if e is None:
         names = ", ".join(x.lane for x in REG.entries(repo)[-5:]) or "none"
         return O.failed("spawn.status", f"no spawned lane {lane!r} (known: {names})")
-    alive = REG.supervisor_alive(e)
-    state = _shown(e, alive, CLOCK.wall())
+    seen = REG.truth(e, CLOCK.wall())  # ONE probe: the state and the liveness below agree
+    alive, state = seen.alive, seen.state
     events = REG.read_events(repo, lane, TAIL_EVENTS)
     data = {
         **e.to_dict(),

@@ -391,15 +391,20 @@ class Truth:
     live: bool
     pid: int
     age_s: float
+    alive: bool = False  #: the one probe of the supervisor process this judgement made
 
 
 def truth(e: Entry, now: float = 0.0) -> Truth:
-    alive = live(e, now)
+    """One probe of the supervisor, one judgement: state, liveness and the probe itself agree."""
+    alive = supervisor_alive(e) if e.supervisor_pid else False
+    counts = e.state in LIVE_STATES and (
+        alive if e.supervisor_pid else not now or now - e.started_at <= STARTING_GRACE_S
+    )
     state = e.state
-    if state in LIVE_STATES and not alive:
+    if state in LIVE_STATES and not counts:
         state = "gone"  # the supervisor died without recording an end, or never started
     age = max(0.0, now - e.started_at) if now and e.started_at else 0.0
-    return Truth(state, alive, e.supervisor_pid, age)
+    return Truth(state, counts, e.supervisor_pid, age, alive)
 
 
 def append_event(repo: Path | str, lane: str, row: dict[str, Any], *, max_bytes: int) -> bool:

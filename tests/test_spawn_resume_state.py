@@ -36,7 +36,7 @@ def test_truth_is_one_judgement_for_status_and_resume(proj, monkeypatch):
     monkeypatch.setattr(REG, "supervisor_alive", lambda _e: False)
     t = REG.truth(e, now=61.0)
     assert (t.state, t.live) == ("gone", False)
-    assert SR._shown(e, False, 61.0) == t.state
+    assert SR._shown(e, 61.0) == t.state
 
 
 def test_a_live_refusal_names_the_pid_and_its_age(proj, monkeypatch):
@@ -58,3 +58,20 @@ def test_a_supervisor_that_exits_between_the_looks_is_not_refused_as_live(proj, 
     assert "live" not in codes, codes
     # status now agrees with what resume saw: the supervisor is gone, not running
     assert SR.status(proj, "L1").data["lane"]["state"] == "gone"
+
+
+def test_status_reports_one_probe_not_two(proj, monkeypatch):
+    _entry(proj)
+    looks = iter([True, False, False, False])
+    monkeypatch.setattr(REG, "supervisor_alive", lambda _e: next(looks, False))
+    lane = SR.status(proj, "L1").data["lane"]
+    assert (lane["state"], lane["supervisor_alive"]) in {("running", True), ("gone", False)}, lane
+
+
+def test_a_lane_removed_between_the_looks_is_not_refused_as_live(proj, monkeypatch):
+    e = _entry(proj)
+    monkeypatch.setattr(REG, "supervisor_alive", lambda _e: True)
+    monkeypatch.setattr(SR, "_relook", lambda *a: None)
+    out = SR.resume(proj, "L1")
+    assert out.exit != 3 and "live" not in str(out.data.get("refused", "")), out
+    assert e.lane == "L1"
