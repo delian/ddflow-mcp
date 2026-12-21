@@ -177,3 +177,30 @@ def test_the_cost_counts_what_a_show_adds_to_the_record():
     assert after["L-a"] >= base["L-a"] + approx_tokens(big) + approx_tokens("z" * 800) - 5
     assert after["M-a"] > base["M-a"]  # X-1 points at it: a show lists the inbound link
     assert plain_st.links == {}
+
+
+def test_an_inbound_link_costs_its_source_text_as_a_show_prints_it():
+    """The roborev finding on 443eaee: a show merges each inbound source's summary, text
+    included, so a long linked task makes the record dearer to open."""
+    from ddflow.core.records import RecordLinks
+
+    st = _state()
+    base = {m["id"]: int(m["n"]) for m in LINE_COST.finditer(_got().text)}
+    st.memories["M-src"] = Memory(id="M-src", text="s" * 4000)
+    st.links["M-src"] = RecordLinks(
+        id="M-src",
+        link_entries={
+            "e9": {
+                "event": "e9",
+                "relation": "extends",
+                "target": "M-a",
+                "by": "a",
+                "at": "2026-01-02T00:00:00Z",
+                "score": 0.9,
+                "source": "now",
+            }
+        },
+    )
+    got = _rt().retrieve(Config(), st, globs=["src/zebra/x.py"], tags=["zebra"])
+    after = {m["id"]: int(m["n"]) for m in LINE_COST.finditer(got.text)}
+    assert after["M-a"] >= base["M-a"] + approx_tokens("s" * 4000) - 5
