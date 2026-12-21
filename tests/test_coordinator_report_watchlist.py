@@ -49,8 +49,14 @@ def test_merges_n_lists_the_last_n_whatever_the_window(repo):
     log = EventLog(repo, "holder")
     for i, sha in (("X", "aaaaaaaaaaaa11"), ("Y", "bbbbbbbbbbbb22"), ("Z", "cccccccccccc33")):
         log.append("worktree.merged", i, {"sha": sha})
-    d = _data(repo, "--since", "1h", "--merges", "2")
-    assert [m["item"] for m in d["merges"]] == ["Y", "Z"]
+    import time
+
+    time.sleep(2)  # the merges now lie OUTSIDE a 1 s window: the last N is not the window's
+    d = _data(repo, "--since", "1s", "--merges", "2")
+    assert [(m["item"], m["sha"]) for m in d["merges"]] == [
+        ("Y", "bbbbbbbbbbbb"),
+        ("Z", "cccccccccccc"),
+    ]
 
 
 def test_watchlist_text_stays_under_the_line_cap(repo):
@@ -99,7 +105,11 @@ def test_a_pending_command_approval_on_a_watched_item_is_listed(repo):
     assert code in (0, 3), (out, err)
     rows = {r["item"]: r for r in _data(repo, "--since", "1h", "--items", "Y,X")["items"]}
     assert rows["Y"]["approvals"], rows["Y"]
-    assert rows["X"]["approvals"] == [] or rows["X"]["approvals"]  # X's own question rides on X
+    ask = run_cli(repo, "approvals", "question", "which?", "--item", "X", agent="holder")
+    assert ask[0] == 0, ask
+    again = {r["item"]: r for r in _data(repo, "--since", "1h", "--items", "X")["items"]}
+    # X's own questions ride on X: the _seed one and this one
+    assert len(again["X"]["approvals"]) == len(rows["X"]["approvals"]) + 1, (again["X"], rows["X"])
 
 
 def test_the_cut_row_says_how_many_more_and_merge_is_structured(repo):
