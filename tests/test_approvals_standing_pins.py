@@ -76,6 +76,9 @@ def proj(repo):
     (repo / ".ddflow" / "pins.toml").write_text(RECIPES)
     for args in (("add", ".ddflow/pins.toml"), ("commit", "-qm", "recipes")):
         subprocess.run(["git", "-C", str(repo), *args], check=True)
+    # these recipes are the standing rule's cases: with `[pins].derived` empty no pin is derived
+    # (PIN-derived-auto re-records derived pins without any approval), so the rule is what answers
+    assert run_cli(repo, "config", "pins.derived", "[]", "--local")[0] == 0
     run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "t.py")
     code, _o, err = run_cli(repo, "claim", "T1", "--no-worktree", agent="bot")
     assert code == 0, err
@@ -253,6 +256,7 @@ def _door(repo, monkeypatch, *, local=True):
         (d / "config.toml").write_text(
             f'[approvals]\npolicy = ["{RULE}"]\nstanding_verbs = ["{VERB}"]\n'
             '[lease]\nshared_globs = ["knobs.md"]\n'
+            "[pins]\nderived = []\n"  # derived pins need no approval (PIN-derived-auto)
         )
     return PF.pins_regenerate(repo, only="readme-knobs", agent="bot", start=repo)
 
@@ -289,6 +293,7 @@ def test_a_refused_regen_leaves_the_standing_use_available(proj, monkeypatch):
     (d / "config.toml").write_text(
         f'[approvals]\npolicy = ["{RULE}"]\nstanding_verbs = ["{VERB}"]\n'
         '[lease]\nshared_globs = ["knobs.md"]\n'
+        "[pins]\nderived = []\n"
     )
     out = PF.pins_regenerate(proj, only="readme-knobs", agent="bot", start=proj)
     assert out.exit != 0, out  # the recipe refused to record

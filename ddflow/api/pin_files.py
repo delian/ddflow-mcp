@@ -27,9 +27,11 @@ from ..services.approvals import consume as CN
 from ..services.approvals import policy as PO
 from ..services.approvals.canon import Canon
 from . import pin_all as PA
+from . import pin_derived as PD
 from . import pin_evidence as PEV
 from ._base import _load
 from .guard_launch import would_run as _would_run
+from .pin_all import unknown_only as _unknown_only
 from .pin_evidence import pins_document, pins_no_document  # noqa: F401 -- the surfaces' door
 
 
@@ -323,6 +325,11 @@ def _regenerate_tail(  # noqa: PLR0913 -- one keyword per regeneration facet
     previewer: PE.Previewer | None = None,
 ) -> O.Outcome:
     """Regenerate (or check) the pin files, from the snapshot on."""
+    gated = PD.agent_route(verb, check, after_merge, bool(approval or AP.agent_marker(agent)))
+    if gated:
+        done = PD.first(primary, repo, cfg, only, all_pins, agent, on_progress, _lease_tick)
+        if done is not None:
+            return done  # every pin in scope is derived: no approval, proved by each recipe's check
     files = PN.pin_files(repo, cfg)
     # `.gitattributes` is watched with the pins: the line sync_attributes adds is a regeneration
     # output, committed without a lease like the pin files (DX-pins-gitattributes-dirty).
@@ -341,12 +348,7 @@ def _regenerate_tail(  # noqa: PLR0913 -- one keyword per regeneration facet
     # approval WAS passed, so a bare agent `pins regenerate` re-recorded pins ungated). The
     # check runs BEFORE anything is written: a refused regenerate must touch nothing, not
     # even `.gitattributes` (roborev finding: the recipe write used to land first).
-    if (
-        (approval or AP.agent_marker(agent))
-        and verb == "regenerate"
-        and not check
-        and not after_merge
-    ):
+    if gated:
         gate = _gate_for(
             primary, repo, cfg, all_pins, on_progress, agent, before, only, approval, why, previewer
         )
@@ -421,20 +423,6 @@ def _gate_for(  # noqa: PLR0913, PLR0917 -- one argument per regeneration facet
         why=why,
         previewer=previewer,
     )
-
-
-def _unknown_only(repo: Path, cfg, only: str) -> O.Outcome | None:
-    """The refusal for an ``--only`` name that is no recipe (the message `PN.regenerate` gives),
-    else None; a broken recipes file is left for the regeneration itself to report."""
-    if not only:
-        return None
-    try:
-        names = {r.name for r in PN.load_recipes(repo, cfg)}
-    except ValueError:
-        return None
-    if only in names:
-        return None
-    return O.failed("pins", f"no pin named {only!r} in {cfg.pins.recipes_file}")
 
 
 def _after_merge_note(primary: Path, repo: Path, cfg, before, watched, *, check: bool) -> O.Outcome:
