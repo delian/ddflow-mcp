@@ -1611,6 +1611,14 @@
           "type": "integer",
           "description": ""
          },
+         "items": {
+          "type": "string",
+          "description": "Comma-separated item ids to watch: state, gate step, holder, heartbeat, last merge."
+         },
+         "merges": {
+          "type": "integer",
+          "description": "List the last N merges instead of the window's."
+         },
          "depth": {
           "type": "integer",
           "description": "Depth."
