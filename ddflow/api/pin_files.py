@@ -42,6 +42,16 @@ def pins_document(a) -> str:
     return doc or ("regenerate" if only or every else "")
 
 
+def pins_no_document() -> O.Outcome:
+    """The refusal for `pins` with neither a document nor a regeneration option: one text for
+    the command line and the MCP tool."""
+    return O.failed(
+        "pins",
+        "name an instruction file (which text of it a test pins), or `regenerate` "
+        "(re-record stale pin files; `--only NAME` alone also means it)",
+    )
+
+
 def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the door's flags
     repo: Path,
     *,
@@ -402,7 +412,7 @@ def _finish(
     return out
 
 
-def _gate_for(
+def _gate_for(  # noqa: PLR0913, PLR0917 -- one argument per regeneration facet
     primary, repo, cfg, all_pins, on_progress, agent, before, only, approval, why="", previewer=None
 ):
     """The approval gate of a regeneration; with ``all_pins`` its request names the stale set."""

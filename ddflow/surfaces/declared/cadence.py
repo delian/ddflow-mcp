@@ -59,6 +59,8 @@ COMMANDS: tuple[Command, ...] = (
             )
             if _api().operations.pins_document(a)
             in ("regenerate", "merge-driver", "drivers", "refresh-main")
+            else _api().operations.pins_no_document()
+            if not _api().operations.pins_document(a)
             else _api().pins(
                 repo,
                 a["document"],

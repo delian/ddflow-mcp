@@ -117,11 +117,10 @@ def diff_text(path: str, old: bytes | None, new: bytes | None) -> FileDiff | Non
         b = (new or b"").decode("utf-8").splitlines()
     except UnicodeDecodeError:
         return FileDiff(path, 0, 0, (), "binary file changed")
-    changed = [
-        ln
-        for ln in difflib.unified_diff(a, b, lineterm="", n=0)
-        if ln[:1] in "+-" and not ln.startswith(("+++", "---"))
-    ]
+    # the first two lines are the file headers, the `@@` lines hunk headers: positional, so a
+    # content line that itself starts with `--` or `++` is kept
+    body = list(difflib.unified_diff(a, b, lineterm="", n=0))[2:]
+    changed = [ln for ln in body if ln[:1] in "+-"]
     return FileDiff(
         path,
         sum(1 for ln in changed if ln[0] == "+"),
@@ -172,7 +171,9 @@ def _copy_tree(repo: Path, cfg: Config, scratch: Path) -> str:
         src = repo / rel
         if src.is_file():
             (scratch / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, scratch / rel, follow_symlinks=False)
+            shutil.copy2(
+                src, scratch / rel
+            )  # a symlink becomes a regular file: never written through
     G.run(scratch, "init", "-q")
     return ""
 

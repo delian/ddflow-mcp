@@ -52,7 +52,7 @@ from .cleanup_force import annotate as _force_annotate
 from .cleanup_force import item as _force_item
 from .cleanup_force import sweep as _force_sweep
 from .lifecycle.claim import _tree_of
-from .pin_files import pins_document, pins_regenerate  # noqa: F401 -- `pins`' sibling: the MCP tool calls it here
+from .pin_files import pins_document, pins_no_document, pins_regenerate  # noqa: F401 -- `pins`' sibling: the MCP tool calls it here
 from .schedule_run import record_run
 
 

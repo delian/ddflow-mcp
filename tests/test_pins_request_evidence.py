@@ -216,3 +216,26 @@ def test_more_files_than_budget_says_which_files_got_no_lines():
     out = PE.evidence_lines(PE.Preview(diffs, ""), items=(), max_lines=3, chars=60)
     assert sum(ln.strip().startswith("+l") for ln in out) == 3
     assert any("not quoted" in ln for ln in out)
+
+
+def test_a_line_that_starts_with_the_diff_markers_is_still_counted():
+    d = PE.diff_text("p", b"--before\n++x\n", b"--after\n++x\n")
+    assert (d.added, d.removed) == (1, 1)
+    assert d.lines == ("---before", "+--after")
+
+
+def test_a_pin_that_is_a_symlink_is_never_written_through(proj, tmp_path):
+    outside = tmp_path / "elsewhere.txt"
+    outside.write_text("untouched\n")
+    (proj / "pin.txt").unlink()
+    (proj / "pin.txt").symlink_to(outside)
+    subprocess.run(["git", "-C", str(proj), "add", "-A"], check=True)
+    PE.ScratchPreviewer().preview(proj, Config.load(proj), only="demo")
+    assert outside.read_text() == "untouched\n"  # the real target was not regenerated through
+
+
+def test_pins_with_neither_a_document_nor_an_option_is_refused_on_every_surface():
+    from ddflow.api import operations as OPS
+
+    out = OPS.pins_no_document()
+    assert out.exit == 1 and "regenerate" in out.reason

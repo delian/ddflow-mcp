@@ -350,11 +350,7 @@ def cmd_pins(a, c: Ctx) -> int:
     """Which text of an instruction file is pinned by a test, and which is free."""
     doc = PF.pins_document(a)
     if not doc:
-        print(
-            "ddflow pins: name an instruction file (which text of it a test pins), or "
-            "`regenerate` (re-record stale pin files; `--only NAME` alone also means it)",
-            file=sys.stderr,
-        )
+        print(PF.pins_no_document().reason, file=sys.stderr)
         return FAIL
     if doc in ("regenerate", "merge-driver", "drivers", "refresh-main"):
         return _pins_regenerate(a, c)
