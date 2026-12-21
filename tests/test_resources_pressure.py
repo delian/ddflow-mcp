@@ -21,6 +21,8 @@ MARKS = Marks(
     mem_available=(25.0, 10.0),
     disk=(85.0, 93.0),
     inode=(85.0, 95.0),
+    pids=(80.0, 95.0),
+    fd=(80.0, 95.0),
 )
 
 # (field, value just under busy, at busy, at overloaded)
@@ -32,6 +34,8 @@ CASES = [
     ("mem_available_pct", 26.0, 25.0, 10.0),
     ("disk_used_pct", 84.0, 85.0, 93.0),
     ("inode_used_pct", 84.0, 85.0, 95.0),
+    ("pids_used_pct", 79.0, 80.0, 95.0),
+    ("fd_used_pct", 79.0, 80.0, 95.0),
 ]
 
 
@@ -127,3 +131,11 @@ def test_the_resources_payload_carries_the_level_the_signal_and_the_hint(
     data = json.loads(capsys.readouterr().out)
     assert data["level"] == "overloaded" and data["signal"] == "disk_used_pct"
     assert "ddflow cleanup" in data["hint"]
+
+
+def test_without_load_marks_the_cpu_default_follows_the_governors_shipped_marks():
+    from ddflow.config_sections.schedule import SHIPPED_MARKS
+
+    got = RP.marks_from({}, DEFAULTS).cpu
+    gov = SHIPPED_MARKS["load_per_core"]
+    assert got == (gov["low"] * 100.0, gov["high"] * 100.0)

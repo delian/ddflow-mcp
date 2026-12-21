@@ -11,10 +11,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from ..config_sections.schedule import SHIPPED_MARKS
 from ..core.resources import Marks
-
-#: The governor's shipped marks, used when `[schedule.signals.load_per_core]` is not set.
-_GOVERNOR_FALLBACK = {"low": 0.15, "high": 0.75}
 
 
 def _ordered(busy: float, over: float, higher_worse: bool) -> tuple[float, float]:
@@ -24,9 +22,11 @@ def _ordered(busy: float, over: float, higher_worse: bool) -> tuple[float, float
 
 def marks_from(signals: Mapping[str, Any], section: Mapping[str, float]) -> Marks:
     """`signals` is `[schedule.signals]`, `section` the `[resources]` values (knob name -> value)."""
-    gov = signals.get("load_per_core") or {}
-    low = float(gov.get("low", _GOVERNOR_FALLBACK["low"]))
-    high = float(gov.get("high", _GOVERNOR_FALLBACK["high"]))
+    gov = (
+        signals.get("load_per_core") or SHIPPED_MARKS["load_per_core"]
+    )  # one source: the governor's
+    low = float(gov.get("low", SHIPPED_MARKS["load_per_core"]["low"]))
+    high = float(gov.get("high", SHIPPED_MARKS["load_per_core"]["high"]))
     cpu_busy = float(section["cpu_busy_pct"]) or low * 100.0
     cpu_over = float(section["cpu_overloaded_pct"]) or high * 100.0
 
@@ -41,6 +41,8 @@ def marks_from(signals: Mapping[str, Any], section: Mapping[str, float]) -> Mark
         mem_available=pair("mem_available", False),
         disk=pair("disk", True),
         inode=pair("inode", True),
+        pids=pair("pids", True),
+        fd=pair("fd", True),
     )
 
 
@@ -58,4 +60,8 @@ def section_of(cfg: Any) -> dict[str, float]:
         "disk_overloaded_pct": r.disk_overloaded_pct,
         "inode_busy_pct": r.inode_busy_pct,
         "inode_overloaded_pct": r.inode_overloaded_pct,
+        "pids_busy_pct": r.pids_busy_pct,
+        "pids_overloaded_pct": r.pids_overloaded_pct,
+        "fd_busy_pct": r.fd_busy_pct,
+        "fd_overloaded_pct": r.fd_overloaded_pct,
     }

@@ -1000,6 +1000,10 @@ disk_busy_pct = 85.0
 disk_overloaded_pct = 93.0
 inode_busy_pct = 85.0
 inode_overloaded_pct = 95.0
+pids_busy_pct = 80.0
+pids_overloaded_pct = 95.0
+fd_busy_pct = 80.0
+fd_overloaded_pct = 95.0
 
 [restart]
 window_s = 3600

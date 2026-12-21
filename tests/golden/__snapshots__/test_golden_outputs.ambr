@@ -6088,6 +6088,16 @@
           Used-inode share of the worst filesystem at which the level is busy.
       resources.inode_overloaded_pct = 95.0   [default]
           Used-inode share of the worst filesystem at which the level is overloaded.
+      resources.pids_busy_pct = 80.0   [default]
+          Used share of the cgroup process limit (pids.current over pids.max, the
+          tightest level) at which the level is busy; unknown when the limit is unset.
+      resources.pids_overloaded_pct = 95.0   [default]
+          Used share of the process limit at which the level is overloaded.
+      resources.fd_busy_pct = 80.0   [default]
+          Open file descriptors over the soft limit, in percent, at which the level is
+          busy.
+      resources.fd_overloaded_pct = 95.0   [default]
+          Open file descriptor share at which the level is overloaded.
       restart.window_s = 3600   [default]
           How long after a machine restart is seen the per-lane IDLE and ORPHAN_WAIT
           findings of the lanes that died with it are folded into the single RESTARTED

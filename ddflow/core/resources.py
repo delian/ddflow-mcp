@@ -37,6 +37,8 @@ class Marks:
     mem_available: tuple[float, float]
     disk: tuple[float, float]
     inode: tuple[float, float]
+    pids: tuple[float, float]
+    fd: tuple[float, float]
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,8 @@ _SIGNALS: tuple[tuple[str, str, str, bool, str], ...] = (
     ("mem_available_pct", "mem_available", "memory free", False, "avoid memory-heavy runs"),
     ("disk_used_pct", "disk", "disk", True, "run ddflow cleanup"),
     ("inode_used_pct", "inode", "inodes", True, "run ddflow cleanup"),
+    ("pids_used_pct", "pids", "pids", True, "stop idle agents or processes before starting more"),
+    ("fd_used_pct", "fd", "file descriptors", True, "close idle sessions before opening more"),
 )
 
 

@@ -1,6 +1,6 @@
 """``[resources]``: the marks of the one host pressure level (ok / busy / overloaded).
 
-The level is the worst of the host figures ``ddflow resources`` reads (``core/resources``).
+The level is the worst of the host figures (cpu, stall, memory, disk, inode, pids and fd) ``ddflow resources`` reads (``core/resources``).
 cpu is the one signal with a second owner: its default marks FOLLOW the adaptive-parallelism
 governor's ``[schedule.signals.load_per_core]`` ``low`` and ``high`` (times 100), so the agent
 hint and the governor never disagree about what "busy" is (D-load-and-parallel-defaults).
@@ -71,5 +71,25 @@ class ResourcesConfig:
     inode_overloaded_pct: float = knob(
         95.0,
         doc="Used-inode share of the worst filesystem at which the level is overloaded.",
+        check=_PCT,
+    )
+    pids_busy_pct: float = knob(
+        80.0,
+        doc="Used share of the cgroup process limit (pids.current over pids.max, the tightest level) at which the level is busy; unknown when the limit is unset.",
+        check=_PCT,
+    )
+    pids_overloaded_pct: float = knob(
+        95.0,
+        doc="Used share of the process limit at which the level is overloaded.",
+        check=_PCT,
+    )
+    fd_busy_pct: float = knob(
+        80.0,
+        doc="Open file descriptors over the soft limit, in percent, at which the level is busy.",
+        check=_PCT,
+    )
+    fd_overloaded_pct: float = knob(
+        95.0,
+        doc="Open file descriptor share at which the level is overloaded.",
         check=_PCT,
     )
