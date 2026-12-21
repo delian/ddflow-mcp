@@ -126,6 +126,6 @@ def test_a_passing_standards_command_gate_is_partial_too(repo):
         '[gate.standards]\ncommand = "echo clean"\ncwd = "repo"\n'
     )
     run_cli(repo, "claim", "T1", "--no-worktree")
-    code, out, err = run_cli(repo, "gate", "run", "T1", "standards")
+    _code, out, err = run_cli(repo, "gate", "run", "T1", "standards")
     show = json.loads(run_cli(repo, "--json", "show", "T1")[1])
     assert show["gates"].get("standards", {}).get("outcome") == "partial", (out, err, show["gates"])
