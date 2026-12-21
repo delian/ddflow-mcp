@@ -231,6 +231,7 @@ def operator_gate(
     now: float | None = None,
     auto: bool = True,
     defer: bool = False,
+    extra=None,
 ) -> Decision:
     """The one question an agent-refusing site asks. Never answers for a person. ``auto`` False:
     file no request unless the agent says `--approval request`. ``defer`` True records a standing
@@ -265,6 +266,7 @@ def operator_gate(
         now=now,
         auto=approval_id != REQUEST,
         dedupe=not PO.retry_armed(cfg, canon),
+        extra=extra,
     )
     if filed is None:
         return Decision(
