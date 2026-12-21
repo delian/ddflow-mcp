@@ -25,12 +25,14 @@ Pure over the folded state: no store, no log, no clock.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 from ...core import provenance as PV
 from ...core.budget import Budget, approx_tokens
 from ...core.model import State
+from ...core.plain import plain
 from ...core.schedule import conflicts, shared_globs
 from ...infra.store import similar_records
 from .. import lesson_snippet as LS
@@ -140,7 +142,7 @@ def _hits(cfg, st: State, globs, tags, text: str, seen: frozenset[str]) -> list[
                     snip,
                     *link,
                     PV.fence("lesson", ls.id, body, PV.lesson_origin(ls)),
-                    approx_tokens("\n".join(x for x in (ls.title, ls.rule, ls.why, ls.how) if x)),
+                    full_tokens(ls),
                 )
             )
     for m in st.memories.values():
@@ -156,7 +158,7 @@ def _hits(cfg, st: State, globs, tags, text: str, seen: frozenset[str]) -> list[
                     m.text,
                     *link,
                     PV.fence("memory", m.id, m.text[:line_chars], PV.memory_origin(m)),
-                    approx_tokens(m.text),
+                    full_tokens(m),
                 )
             )
     for rn in st.research.values():
@@ -173,10 +175,15 @@ def _hits(cfg, st: State, globs, tags, text: str, seen: frozenset[str]) -> list[
                     rn.claim,
                     *link,
                     PV.fence("research", rn.id, body, _research_origin(rn)),
-                    approx_tokens(f"{rn.question}\n{rn.claim}"),
+                    full_tokens(rn),
                 )
             )
     return sorted(out, key=lambda h: (h.rank, KINDS.index(h.kind), h.id))
+
+
+def full_tokens(record) -> int:
+    """Tokens to open ``record`` whole: its plain data as JSON, which is what a show returns."""
+    return approx_tokens(json.dumps(plain(record), sort_keys=True, default=str, ensure_ascii=False))
 
 
 def _research_origin(rn) -> PV.Origin:

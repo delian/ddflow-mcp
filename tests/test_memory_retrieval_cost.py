@@ -6,11 +6,13 @@ The budget still bounds the whole block (the new text is counted), the left-out 
 
 from __future__ import annotations
 
+import json
 import re
 
 from ddflow.config import Config
 from ddflow.core.budget import Budget, approx_tokens
-from ddflow.core.records import Lesson, Memory, State
+from ddflow.core.plain import plain
+from ddflow.core.records import Lesson, Memory, ResearchNote, State
 
 FOOTER = re.compile(r"index (\d+) tok; full bodies (\d+) tok")
 LINE_COST = re.compile(r"^- \[(?P<id>[^\]]+)\] .*~(?P<n>\d+) tok", re.M)
@@ -45,19 +47,27 @@ def _got(budget=None):
 
 
 def test_every_index_line_carries_its_fetch_cost():
-    got = _got()
-    costs = {m["id"]: int(m["n"]) for m in LINE_COST.finditer(got.text)}
-    assert set(costs) == {"L-a", "M-a"}, got.text
-    lesson_full = "\n".join(
-        (
-            "flush first",
-            "flush the zebra cache before you rotate it",
-            "a rotation without a flush lost writes",
-            "call flush() then rotate()",
-        )
+    st = _state()
+    st.research["R-a"] = ResearchNote(
+        id="R-a",
+        question="does rotating the zebra cache lose writes?",
+        claim="rotating the zebra cache loses writes",
+        verdict="CONFIRMED",
+        tags=["zebra"],
+        probe_output="x" * 4000,  # a short claim over a long record: the cost is the record's
     )
-    assert costs["L-a"] == approx_tokens(lesson_full)
-    assert costs["M-a"] == approx_tokens("the zebra cache lives on the scratch disk")
+    got = _rt().retrieve(Config(), st, globs=["src/zebra/x.py"], tags=["zebra"])
+    costs = {m["id"]: int(m["n"]) for m in LINE_COST.finditer(got.text)}
+    assert set(costs) == {"L-a", "M-a", "R-a"}, got.text
+    for rid, rec in (
+        ("L-a", st.lessons["L-a"]),
+        ("M-a", st.memories["M-a"]),
+        ("R-a", st.research["R-a"]),
+    ):
+        assert costs[rid] == approx_tokens(
+            json.dumps(plain(rec), sort_keys=True, default=str, ensure_ascii=False)
+        )
+    assert costs["R-a"] > 1000
 
 
 def test_the_footer_totals_match_the_estimator_and_the_lines():
