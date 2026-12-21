@@ -88,14 +88,14 @@ def test_completion_still_wants_an_independent_reviewer_until_one_is_named(repo)
     reviewer-independence rule: a bare standards pass names no reviewer and satisfies none."""
     _item(repo)
     run_cli(repo, "gate", "record", "T1", "standards", "--outcome", "passed", "--evidence", "x")
-    _c, out, err = run_cli(repo, "complete", "T1", "--check", "--model", "claude-opus-5")
-    assert "independen" in out + err, out + err
+    code, out, err = run_cli(repo, "complete", "T1", "--check", "--model", "claude-opus-5")
+    assert code != 0 and "reviewer independence not satisfied" in out + err, (code, out, err)
     run_cli(
         repo, "gate", "record", "T1", "standards", "--outcome", "passed", "--evidence", "x",
         "--reviewer-model", "gemini-2.5-pro",
     )  # fmt: skip
     _c, out2, err2 = run_cli(repo, "complete", "T1", "--check", "--model", "claude-opus-5")
-    assert "reviewer independence not satisfied" not in out2 + err2, out2 + err2
+    assert "independence" not in out2 + err2, out2 + err2
 
 
 def test_a_bare_pass_that_settles_a_reviewed_round_keeps_the_reviewer_and_stays_passed(repo):
