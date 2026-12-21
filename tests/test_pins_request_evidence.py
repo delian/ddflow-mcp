@@ -1,0 +1,190 @@
+"""PIN-request-evidence: a `pins regenerate` approval request is not blind.
+
+The request carries the work item the agent holds, the diffstat and the first changed lines of
+what the regeneration WOULD write (computed in a scratch copy, before anything is filed), and the
+agent's reason through a dedicated `--why` option (the top-level `--reason` is the version-skew
+reason and absorbed it: B247e3119b1). The approval stays bound to the state, not to this text.
+Also: `pins regenerate --only NAME` needs no positional `regenerate` (B46ec2dd418)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from conftest import run_cli
+
+from ddflow.api import pin_files as PF
+from ddflow.config import Config
+from ddflow.core.handlers.asks import asks_of
+from ddflow.core.model import fold
+from ddflow.infra.log import EventLog
+from ddflow.services import approval as AP
+from ddflow.services import pins_evidence as PE
+
+GEN = """\
+import sys
+from pathlib import Path
+
+knobs = sorted(Path("knobs.txt").read_text().split())
+want = f"{len(knobs)} knobs\\n" + "".join(f"- {k}\\n" for k in knobs)
+pin = Path("pin.txt")
+if "--check" in sys.argv:
+    sys.exit(0 if pin.exists() and pin.read_text() == want else 1)
+pin.write_text(want)
+"""
+
+RECIPES = """\
+[[pin]]
+name = "demo"
+files = ["pin.txt"]
+check = ["{python}", "gen.py", "--check"]
+regen = ["{python}", "gen.py"]
+"""
+
+
+@pytest.fixture(autouse=True)
+def _a_person(monkeypatch):
+    for var in ("DDFLOW_AGENT", *AP.HARNESS_MARKERS):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)  # a recipe refuses to run under it
+
+
+@pytest.fixture
+def proj(repo: Path) -> Path:
+    run_cli(repo, "init")
+    (repo / "gen.py").write_text(GEN)
+    (repo / "knobs.txt").write_text("a\n")
+    (repo / ".ddflow" / "pins.toml").write_text(RECIPES)
+    (repo / "pin.txt").write_text("1 knobs\n- a\n")
+    for args in (("add", "-A"), ("commit", "-qm", "base")):
+        subprocess.run(["git", "-C", str(repo), *args], check=True)
+    run_cli(repo, "task", "add", "T1", "--title", "t", "--globs", "t.py")
+    code, _o, err = run_cli(repo, "claim", "T1", "--no-worktree", agent="bot")
+    assert code == 0, err
+    (repo / "knobs.txt").write_text("a\nb\nc\n")  # the pin is stale: regen would add two lines
+    return repo
+
+
+def _text(repo: Path, ask_id: str) -> str:
+    return asks_of(fold(EventLog(repo, "probe").read_all(), strict=False))[ask_id]["text"]
+
+
+def _request(repo: Path, *extra: str) -> str:
+    code, out, err = run_cli(
+        repo, "pins", "regenerate", "--only", "demo", "--approval", "request", *extra, agent="bot"
+    )
+    assert code == 3, out + err
+    ids = [w for w in (out + err).replace(".", " ").split() if w.startswith("Q")]
+    assert ids, out + err
+    return _text(repo, ids[0].strip("`,:'\""))
+
+
+def test_the_request_shows_item_diffstat_changed_lines_and_reason(proj):
+    text = _request(proj, "--why", "knobs b and c were added by my task")
+    assert "(the agent's own claim): T1" in text
+    assert "no record of item" not in text  # the recipe name is not an item
+    assert "pin.txt" in text and "+3 -1" in text  # the diffstat: 3 lines added, 1 removed
+    assert "+3 knobs" in text and "+- b" in text and "+- c" in text and "-1 knobs" in text
+    assert "knobs b and c were added by my task" in text
+    assert "(none given)" not in text
+
+
+def test_why_is_the_dedicated_option_the_top_level_reason_does_not_reach_it(proj):
+    # the old route: `--reason` is the skew reason and never reaches the request
+    text = _request(proj)
+    assert "(none given)" in text
+    assert "(the agent's own claim): T1" in text  # evidence needs no reason
+
+
+def test_the_request_is_still_bound_to_the_state_not_to_the_evidence(proj):
+    one = _request(proj, "--why", "first words")
+    cfg = Config.load(proj)
+    state = fold(EventLog(proj, "probe").read_all(), strict=False)
+    rows = [r for r in asks_of(state).values() if r["verb"] == "pins.regenerate"]
+    assert len(rows) == 1 and "first words" in one
+    # the same command with other words is the SAME request (the reason is not in the digest)
+    again = _request(proj, "--why", "other words")
+    rows = [
+        r
+        for r in asks_of(fold(EventLog(proj, "probe").read_all(), strict=False)).values()
+        if r["verb"] == "pins.regenerate"
+    ]
+    assert len(rows) == 1 and cfg is not None and "first words" in again
+
+
+def test_only_without_the_document_word_regenerates(proj):
+    code, out, err = run_cli(proj, "pins", "--only", "demo", "--check", agent="bot")
+    assert code == 1, out + err  # stale: the check ran (no argparse usage error)
+    assert "demo" in out + err and "usage:" not in out + err
+
+
+def test_a_bare_pins_names_what_is_missing(proj):
+    code, out, err = run_cli(proj, "pins", agent="bot")
+    assert code != 0 and "regenerate" in out + err
+
+
+class FakePreview:
+    """A previewer that never touches the disk: the port, faked."""
+
+    def __init__(self, diffs=(), unavailable=""):
+        self.calls = []
+        self.result = PE.Preview(tuple(diffs), unavailable)
+
+    def preview(self, repo, cfg, *, only, recipes=None):
+        self.calls.append(only)
+        return self.result
+
+
+def test_the_request_uses_the_injected_preview_port(proj):
+    fake = FakePreview([PE.FileDiff("pin.txt", 7, 2, ("+x", "-y"), "")])
+    out = PF.pins_regenerate(
+        proj, only="demo", agent="bot", approval="request", why="because", previewer=fake
+    )
+    assert out.exit == 3 and fake.calls == ["demo"]
+    ask = next(
+        r
+        for r in asks_of(fold(EventLog(proj, "probe").read_all(), strict=False)).values()
+        if r["verb"] == "pins.regenerate"
+    )
+    assert "pin.txt" in ask["text"] and "+7 -2" in ask["text"] and "+x" in ask["text"]
+    assert "because" in ask["text"]
+
+
+def test_a_preview_that_could_not_run_is_said_and_never_blocks_the_request(proj):
+    fake = FakePreview(unavailable="the recipe timed out")
+    out = PF.pins_regenerate(
+        proj, only="demo", agent="bot", approval="request", why="w", previewer=fake
+    )
+    assert out.exit == 3
+    ask = next(
+        r
+        for r in asks_of(fold(EventLog(proj, "probe").read_all(), strict=False)).values()
+        if r["verb"] == "pins.regenerate"
+    )
+    assert "diff unavailable: the recipe timed out" in ask["text"]
+
+
+def test_the_changed_lines_are_bounded_and_flat():
+    lines = tuple(f"+line {i}" for i in range(100))
+    diff = PE.FileDiff("p", 100, 0, lines, "")
+    out = PE.evidence_lines(PE.Preview((diff,), ""), items=("T1",), max_lines=5, chars=40)
+    shown = [ln for ln in out if "+line" in ln]
+    assert len(shown) == 5 and any("95 more" in ln for ln in out)
+    nasty = PE.FileDiff("p", 1, 0, ("+a\x1b[2Jb\nc" + "z" * 200,), "")
+    out = PE.evidence_lines(PE.Preview((nasty,), ""), items=(), max_lines=5, chars=40)
+    assert all("\x1b" not in ln and "\n" not in ln for ln in out)
+
+
+def test_the_scratch_previewer_computes_the_diff_and_leaves_the_tree_alone(proj):
+    cfg = Config.load(proj)
+    before = (proj / "pin.txt").read_text()
+    got = PE.ScratchPreviewer().preview(proj, cfg, only="demo")
+    assert got.unavailable == ""
+    (d,) = got.diffs
+    assert (d.path, d.added, d.removed) == ("pin.txt", 3, 1)
+    assert (proj / "pin.txt").read_text() == before  # nothing was written here
+    assert not list(proj.glob("**/ddflow-preview-*"))

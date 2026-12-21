@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,7 @@ from ..services import install_info as I
 from ..services import leasekeep as LK
 from ..services import mergedrivers as MD
 from ..services import pins as PN
+from ..services import pins_evidence as PE
 from ..services import pins_merge as PM
 from ..services import pins_refresh_main as PRM
 from ..services import pins_written as PW
@@ -28,6 +30,16 @@ from ..services.approvals.canon import Canon
 from . import pin_all as PA
 from ._base import _load
 from .guard_launch import would_run as _would_run
+
+
+def pins_document(a) -> str:
+    """The `pins` verb a call names: its ``document`` word, or `regenerate` when only the
+    regeneration's own options (``--only``/``--all``/``--check``-with-``--only``) are given
+    (B46ec2dd418: `pins --only NAME` was a bare usage error)."""
+    doc = (a.get("document") if hasattr(a, "get") else getattr(a, "document", "")) or ""
+    only = (a.get("only") if hasattr(a, "get") else getattr(a, "only", "")) or ""
+    every = (a.get("all") if hasattr(a, "get") else getattr(a, "all", False)) or False
+    return doc or ("regenerate" if only or every else "")
 
 
 def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the door's flags
@@ -44,6 +56,8 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
     approval: str = "",
     on_progress=None,
     all_pins: bool = False,
+    why: str = "",
+    previewer: PE.Previewer | None = None,
 ) -> O.Outcome:
     """Re-record the stale pin files; with ``check`` list them (exit 1 when any). ``all_pins``
     asks ONE approval for the whole stale set (AA-pins-regenerate-all).
@@ -110,6 +124,8 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
         approval=approval,
         on_progress=on_progress,
         all_pins=all_pins,
+        why=why,
+        previewer=previewer,
     )
 
 
@@ -304,6 +320,8 @@ def _regenerate_tail(  # noqa: PLR0913 -- one keyword per regeneration facet
     approval: str,
     on_progress=None,
     all_pins: bool = False,
+    why: str = "",
+    previewer: PE.Previewer | None = None,
 ) -> O.Outcome:
     """Regenerate (or check) the pin files, from the snapshot on."""
     files = PN.pin_files(repo, cfg)
@@ -330,7 +348,9 @@ def _regenerate_tail(  # noqa: PLR0913 -- one keyword per regeneration facet
         and not check
         and not after_merge
     ):
-        gate = _gate_for(primary, repo, cfg, all_pins, on_progress, agent, before, only, approval)
+        gate = _gate_for(
+            primary, repo, cfg, all_pins, on_progress, agent, before, only, approval, why, previewer
+        )
         if isinstance(gate, O.Outcome):
             return gate
         pending = gate
@@ -382,7 +402,9 @@ def _finish(
     return out
 
 
-def _gate_for(primary, repo, cfg, all_pins, on_progress, agent, before, only, approval):
+def _gate_for(
+    primary, repo, cfg, all_pins, on_progress, agent, before, only, approval, why="", previewer=None
+):
     """The approval gate of a regeneration; with ``all_pins`` its request names the stale set."""
     listed = (
         PA.stale_set(repo, cfg, on_progress, _regenerate_outcome, all_pins) if all_pins else None
@@ -390,7 +412,15 @@ def _gate_for(primary, repo, cfg, all_pins, on_progress, agent, before, only, ap
     if isinstance(listed, O.Outcome):
         return listed
     return _regenerate_approval(
-        primary, repo, agent=agent, before=before, only=only, approval=approval, listed=listed
+        primary,
+        repo,
+        agent=agent,
+        before=before,
+        only=only,
+        approval=approval,
+        listed=listed,
+        why=why,
+        previewer=previewer,
     )
 
 
@@ -464,6 +494,8 @@ def _regenerate_approval(
     only: str,
     approval: str,
     listed: dict[str, str] | None = None,
+    why: str = "",
+    previewer: PE.Previewer | None = None,
 ):
     """The pins-are-stale class route (verb pins.regenerate): consume an operator approval of
     re-recording ``before`` with ``only`` (``approval`` = request or id), else a person. Both an
@@ -496,10 +528,40 @@ def _regenerate_approval(
         return _PendingSpend(
             d.stamp, spend=approval, canon=canon, names=None if listed is None else tuple(listed)
         )
-    decision = CN.operator_gate(log, cfg, canon, approval_id=approval, defer=True)
+    decision = CN.operator_gate(
+        log,
+        cfg,
+        canon,
+        approval_id=approval,
+        reason=why,
+        defer=True,
+        extra=_evidence_for(repo, cfg, _st, log.agent_id, only, previewer),
+    )
     if not decision.ok:
         return O.refused("pins", decision.message)
     return _PendingSpend(decision.stamp, names=None if listed is None else tuple(listed))
+
+
+def _evidence_for(repo: Path, cfg, st, agent: str, only: str, previewer) -> Callable[[], list[str]]:
+    """The request's evidence lines, computed only when a NEW request is filed: the item(s) the
+    agent holds and the diff the regeneration would write (PIN-request-evidence)."""
+
+    def lines() -> list[str]:
+        now = time.time()
+        items = tuple(
+            i.id
+            for i in st.items.values()
+            if i.lease is not None and i.lease.holder == agent and i.lease.live(now, cfg.lease.grace_s)
+        )
+        if cfg.pins.evidence_preview:
+            prev = (previewer or PE.ScratchPreviewer()).preview(repo, cfg, only=only)
+        else:
+            prev = PE.Preview(unavailable="[pins].evidence_preview is off")
+        return PE.evidence_lines(
+            prev, items=items, max_lines=cfg.pins.evidence_lines, chars=cfg.approvals.reason_chars
+        )
+
+    return lines
 
 
 @dataclass(frozen=True)

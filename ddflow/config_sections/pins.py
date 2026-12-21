@@ -67,6 +67,16 @@ class PinsConfig:
         check=int_at_least(1),
     )
 
+    evidence_preview: bool = knob(
+        True,
+        doc="Whether a `pins regenerate` approval request shows the diff the regeneration would write: it is computed in a scratch copy of the tree (the recipes run there, bounded by `timeout_s`) before the request is filed, and only for a NEW request. Off: the request still names the work item and carries the agent's `--why`, and says the diff was not computed.",
+    )
+    evidence_lines: int = knob(
+        12,
+        doc="How many changed lines in all a `pins regenerate` approval request quotes (each clipped to `[approvals].reason_chars`); the per-file diffstat is always shown, and the request says how many lines were left out. 0 shows the diffstat only.",
+        check=int_at_least(0),
+    )
+
     # --- git merge drivers for the files every task touches (LK-baseline-merge-drivers) ---
 
     baseline_globs: list[str] = knob(
