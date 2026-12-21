@@ -209,15 +209,15 @@ def _reoffer(repo: Path, lane: str, e: Any, data: Any, events: Any, cap: int) ->
         )
 
 
-def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any) -> bool:
+def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> bool:
     """A lane that ended with its item open while a detached job of its OWN still runs is resumed
     when that job ends, bounded by ``[lanes].job_resume_wait_s``; a job that outlives the bound
     (or a wait of 0) leaves the lane `needs-resume` naming the job. The job is never stopped.
     True when the lane had such a job (this follow-up handled it)."""
     holder = e.holder or lane
-    if not _item_open(repo, e.item, holder):
+    if klass not in JW.RESUMABLE_ENDS or not _item_open(repo, e.item, holder):
         return False
-    live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder)
+    live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder, spawn_run.SUPERVISOR)
     if not live:
         return False
     waited, wait_s = 0.0, float(cfg.lanes.job_resume_wait_s)
@@ -227,7 +227,9 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any) -> bool:
     while waited < wait_s and live:
         CLOCK.sleep(float(cfg.lanes.job_resume_poll_s))
         waited += float(cfg.lanes.job_resume_poll_s)
-        live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder)
+        live = JW.own_live_jobs(
+            _load_fresh(repo, holder)[2].jobs, e.item, holder, spawn_run.SUPERVISOR
+        )
     if live:
         REG.update(
             repo, lane,
@@ -251,7 +253,9 @@ def _follow_up(repo: Path, lane: str, e: Any, data: Any, events: Any, cfg: Any) 
     """An ended lane is resumed for an ask answered while it ran that it never saw
     (RA-answered-wake), else when its own detached job ends (LN-headless-resume-on-job-end); else
     it is answered if it ended asking the absent user."""
-    if ask_wake.after_end(repo, e) or job_follow_up(repo, lane, e, cfg):
+    if ask_wake.after_end(repo, e) or job_follow_up(
+        repo, lane, e, cfg, (data or {}).get("class", "")
+    ):
         return
     _reoffer(repo, lane, e, data, events, cfg.continuation.max_reoffers)
 

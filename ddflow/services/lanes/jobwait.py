@@ -24,11 +24,28 @@ from .. import jobs as J
 LOG_TAIL_BYTES = 600
 
 
-def own_live_jobs(jobs: Mapping[str, Any], item: str, holder: str) -> list[Any]:
+#: The ends an automatic resume on a job's end may follow: the lane ended its turn (unfinished) or
+#: was stopped for silence (idle_timeout). An operator's stop, a budget stop, a crash or an auth
+#: failure are deliberate or fatal: those stay on the manual `spawn resume` path.
+RESUMABLE_ENDS = ("unfinished", "idle_timeout")
+
+
+def own_live_jobs(
+    jobs: Mapping[str, Any], item: str, holder: str, supervisor: str = ""
+) -> list[Any]:
     """The jobs ``holder`` started for ``item`` that are still running on this host, oldest first.
     A job another agent started, an ended one, or one that cannot be checked from here is not
-    the lane's to wait for."""
-    mine = [j for j in jobs.values() if j.item == item and j.by == holder and not j.ended_at]
+    the lane's to wait for; nor is a lane supervisor (its command names ``supervisor``): a
+    resumed lane's own supervisor is recorded as a job of the holder, and waiting for it would
+    wait for the waiter."""
+    mine = [
+        j
+        for j in jobs.values()
+        if j.item == item
+        and j.by == holder
+        and not j.ended_at
+        and not (supervisor and supervisor in j.command)
+    ]
     return sorted((j for j in mine if J.status(j).state == "running"), key=lambda j: j.started_at)
 
 

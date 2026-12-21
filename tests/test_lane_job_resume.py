@@ -33,7 +33,7 @@ def _lane(repo) -> REG.Entry:
     return e
 
 
-def _job(repo, seconds: float, log):
+def _job(repo, seconds: float, log, command: str = "ddflow ci run"):
     """The lane's own detached job: a real short process recorded under the lane's identity."""
     log_path = repo / "job.log"
     proc = subprocess.Popen(
@@ -48,7 +48,7 @@ def _job(repo, seconds: float, log):
 
     EventLog(repo, "L1").append(
         "job.started", "J1",
-        {"item": "T1", "command": "ddflow ci run", "pid": proc.pid, "host": J.host(),
+        {"item": "T1", "command": command, "pid": proc.pid, "host": J.host(),
          "proc_start": J.proc_start(proc.pid), "log": str(log_path), "cwd": str(repo)},
     )  # fmt: skip
     return proc
@@ -71,7 +71,9 @@ def test_the_lane_ends_the_job_ends_and_the_session_resumes_once(proj, monkeypat
         return type("R", (), {"exit": 0, "reason": ""})()
 
     monkeypatch.setattr(SS.spawn_run, "resume", fake_resume)
-    handled = SS.job_follow_up(proj, "L1", e, _cfg(job_resume_wait_s=30, job_resume_poll_s=1))
+    handled = SS.job_follow_up(
+        proj, "L1", e, _cfg(job_resume_wait_s=30, job_resume_poll_s=1), "unfinished"
+    )
     proc.wait()
     assert handled is True
     assert len(calls) == 1 and calls[0]["lane"] == "L1" and calls[0]["agent"] == "L1"
@@ -83,7 +85,9 @@ def test_a_job_that_outlives_the_bound_is_reported_never_killed(proj, monkeypatc
     e = _lane(proj)
     proc = _job(proj, 4, proj / "job.log")
     monkeypatch.setattr(SS.spawn_run, "resume", lambda *a, **k: pytest.fail("must not resume"))
-    handled = SS.job_follow_up(proj, "L1", e, _cfg(job_resume_wait_s=1, job_resume_poll_s=1))
+    handled = SS.job_follow_up(
+        proj, "L1", e, _cfg(job_resume_wait_s=1, job_resume_poll_s=1), "unfinished"
+    )
     assert handled is True
     assert proc.poll() is None, "the job must keep running"
     detail = REG.read(proj, "L1").detail
@@ -93,14 +97,24 @@ def test_a_job_that_outlives_the_bound_is_reported_never_killed(proj, monkeypatc
 
 def test_no_job_means_nothing_is_handled(proj):
     e = _lane(proj)
-    assert SS.job_follow_up(proj, "L1", e, _cfg(job_resume_wait_s=5, job_resume_poll_s=1)) is False
+    assert (
+        SS.job_follow_up(
+            proj, "L1", e, _cfg(job_resume_wait_s=5, job_resume_poll_s=1), "unfinished"
+        )
+        is False
+    )
 
 
 def test_wait_zero_reports_needs_resume_without_waiting(proj, monkeypatch):
     e = _lane(proj)
     proc = _job(proj, 3, proj / "job.log")
     monkeypatch.setattr(SS.spawn_run, "resume", lambda *a, **k: pytest.fail("must not resume"))
-    assert SS.job_follow_up(proj, "L1", e, _cfg(job_resume_wait_s=0, job_resume_poll_s=1)) is True
+    assert (
+        SS.job_follow_up(
+            proj, "L1", e, _cfg(job_resume_wait_s=0, job_resume_poll_s=1), "unfinished"
+        )
+        is True
+    )
     assert "needs-resume" in REG.read(proj, "L1").detail
     proc.wait()
 
@@ -122,3 +136,26 @@ def test_an_answered_ask_is_delivered_before_the_job_wait(proj, monkeypatch):
     SS._follow_up(proj, "L1", e, {}, [], _cfg())
     assert seen == ["ask"], seen  # the answer resumed the lane: the job wait never ran
     proc.wait()
+
+
+def test_an_operator_stop_is_never_resumed_on_a_job_end(proj, monkeypatch):
+    e = _lane(proj)
+    proc = _job(proj, 1.5, proj / "job.log")
+    monkeypatch.setattr(SS.spawn_run, "resume", lambda *a, **k: pytest.fail("must not resume"))
+    cfg = _cfg(job_resume_wait_s=30, job_resume_poll_s=1)
+    for klass in ("operator_stopped", "budget_stopped", "crash", ""):
+        assert SS.job_follow_up(proj, "L1", e, cfg, klass) is False
+    assert REG.read(proj, "L1").detail == ""
+    proc.wait()
+
+
+def test_a_resumed_lanes_own_supervisor_job_is_not_waited_for(proj, monkeypatch):
+    e = _lane(proj)
+    proc = _job(
+        proj, 30, proj / "job.log", command=f"{sys.executable} -m {SS.spawn_run.SUPERVISOR} r L1"
+    )
+    monkeypatch.setattr(SS.spawn_run, "resume", lambda *a, **k: pytest.fail("must not resume"))
+    cfg = _cfg(job_resume_wait_s=30, job_resume_poll_s=1)
+    assert SS.job_follow_up(proj, "L1", e, cfg, "unfinished") is False
+    assert proc.poll() is None  # and the process was never touched
+    proc.wait(timeout=60)
