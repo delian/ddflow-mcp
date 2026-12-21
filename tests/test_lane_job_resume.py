@@ -33,7 +33,7 @@ def _lane(repo) -> REG.Entry:
     return e
 
 
-def _job(repo, seconds: float, log, command: str = "ddflow ci run"):
+def _job(repo, seconds: float, log, command: str = "ddflow ci run", role: str = ""):
     """The lane's own detached job: a real short process recorded under the lane's identity."""
     log_path = repo / "job.log"
     proc = subprocess.Popen(
@@ -49,7 +49,8 @@ def _job(repo, seconds: float, log, command: str = "ddflow ci run"):
     EventLog(repo, "L1").append(
         "job.started", "J1",
         {"item": "T1", "command": command, "pid": proc.pid, "host": J.host(),
-         "proc_start": J.proc_start(proc.pid), "log": str(log_path), "cwd": str(repo)},
+         "proc_start": J.proc_start(proc.pid), "log": str(log_path), "cwd": str(repo),
+         **({"role": role} if role else {})},
     )  # fmt: skip
     return proc
 
@@ -151,9 +152,7 @@ def test_an_operator_stop_is_never_resumed_on_a_job_end(proj, monkeypatch):
 
 def test_a_resumed_lanes_own_supervisor_job_is_not_waited_for(proj, monkeypatch):
     e = _lane(proj)
-    proc = _job(
-        proj, 3, proj / "job.log", command=f"{sys.executable} -m {SS.spawn_run.SUPERVISOR} r L1"
-    )
+    proc = _job(proj, 3, proj / "job.log", role=JW.SUPERVISOR_ROLE)
     monkeypatch.setattr(SS.spawn_run, "resume", lambda *a, **k: pytest.fail("must not resume"))
     cfg = _cfg(job_resume_wait_s=30, job_resume_poll_s=1)
     assert SS.job_follow_up(proj, "L1", e, cfg, "unfinished") is False
@@ -161,24 +160,35 @@ def test_a_resumed_lanes_own_supervisor_job_is_not_waited_for(proj, monkeypatch)
     proc.wait(timeout=30)
 
 
-def test_a_job_that_only_mentions_the_supervisor_is_still_waited_for(proj):
-    from ddflow.services.lanes import jobwait as JW
+def test_the_lane_launcher_tags_the_supervisor_job_and_the_tag_survives_the_log(proj, monkeypatch):
+    from ddflow.api import jobs as AJ
+    from ddflow.api import spawn_run as SR
+    from ddflow.core.model import fold
 
-    assert JW._is_supervisor(
-        f"{sys.executable} -m {SS.spawn_run.SUPERVISOR} r L1", SS.spawn_run.SUPERVISOR
+    seen: dict = {}
+    monkeypatch.setattr(SR, "job_detach", lambda *a, **k: seen.update(k) or "launched")
+    e = _lane(proj)
+    assert SR._detached(proj, e, "caller") == "launched"
+    assert seen["role"] == JW.SUPERVISOR_ROLE
+    monkeypatch.setattr(AJ, "_launch", lambda *a, **k: (1, type("P", (), {"unit": ""})()))
+    out = AJ.job_detach(proj, "T1", "sleep 1", agent="L1", role=JW.SUPERVISOR_ROLE)
+    jobs = fold(EventLog(proj, "L1").read_all()).jobs
+    assert jobs[out.data["id"]].role == JW.SUPERVISOR_ROLE
+
+
+def test_a_job_that_only_mentions_the_supervisor_module_is_waited_for(proj, monkeypatch):
+    e = _lane(proj)
+    cmd = f"echo -m {SS.spawn_run.SUPERVISOR}"  # looks like the supervisor, is not tagged as one
+    proc = _job(proj, 1.5, proj / "job.log", command=cmd)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        SS.spawn_run, "resume", lambda *a, **k: calls.append("r") or type("R", (), {"exit": 0})()
     )
-    assert not JW._is_supervisor(
-        f"ddflow ci run -- echo {SS.spawn_run.SUPERVISOR}-ci/run.sh", SS.spawn_run.SUPERVISOR
+    assert SS.job_follow_up(
+        proj, "L1", e, _cfg(job_resume_wait_s=30, job_resume_poll_s=1), "unfinished"
     )
-
-
-def test_an_unparseable_command_does_not_crash_and_a_mention_is_not_a_supervisor():
-    S = SS.spawn_run.SUPERVISOR
-    assert not JW._is_supervisor("sleep 100 # don't stop", S)
-    assert not JW._is_supervisor(f"sleep 100 # -m {S} '", S)
-    assert not JW._is_supervisor(f"ddflow ci run -- echo -m {S}", S)
-    assert JW._is_supervisor(f"{sys.executable} -m {S} /repo L1", S)
-    assert not JW._is_supervisor(f"ddflow ci run -- echo {S}", S)
+    assert calls == ["r"]
+    proc.wait()
 
 
 def test_a_newer_run_taking_the_lane_while_waiting_abandons_the_follow_up(proj, monkeypatch):

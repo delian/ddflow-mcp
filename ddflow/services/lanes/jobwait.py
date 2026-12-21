@@ -14,7 +14,6 @@ the use case in `api/spawn_supervise.job_follow_up`, which calls `spawn resume`.
 
 from __future__ import annotations
 
-import shlex
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -23,7 +22,10 @@ from .. import jobs as J
 
 #: Bytes of a finished job's log the continuation quotes (the tail: where the verdict is).
 LOG_TAIL_BYTES = 600
-
+#: The ``role`` the launcher writes on the job record of a lane's supervisor (`api.spawn_run`):
+#: the supervisor is the waiter, so the wait never counts it. A tag at launch, not a parse of
+#: ``command`` (which the log redacts and a look-alike command can imitate).
+SUPERVISOR_ROLE = "lane-supervisor"
 
 #: The ends an automatic resume on a job's end may follow: the lane ended its turn (unfinished) or
 #: was stopped for silence (idle_timeout). An operator's stop, a budget stop, a crash or an auth
@@ -31,39 +33,17 @@ LOG_TAIL_BYTES = 600
 RESUMABLE_ENDS = ("unfinished", "idle_timeout")
 
 
-def own_live_jobs(
-    jobs: Mapping[str, Any], item: str, holder: str, supervisor: str = ""
-) -> list[Any]:
+def own_live_jobs(jobs: Mapping[str, Any], item: str, holder: str) -> list[Any]:
     """The jobs ``holder`` started for ``item`` that are still running on this host, oldest first.
     A job another agent started, an ended one, or one that cannot be checked from here is not
-    the lane's to wait for; nor is a lane supervisor (its command names ``supervisor``): a
-    resumed lane's own supervisor is recorded as a job of the holder, and waiting for it would
-    wait for the waiter."""
+    the lane's to wait for; nor is a job tagged ``SUPERVISOR_ROLE``: a resumed lane's own
+    supervisor is recorded as a job of the holder, and waiting for it would wait for the waiter."""
     mine = [
         j
         for j in jobs.values()
-        if j.item == item
-        and j.by == holder
-        and not j.ended_at
-        and not _is_supervisor(j.command, supervisor)
+        if j.item == item and j.by == holder and not j.ended_at and j.role != SUPERVISOR_ROLE
     ]
     return sorted((j for j in mine if J.status(j).state == "running"), key=lambda j: j.started_at)
-
-
-def _is_supervisor(command: Any, supervisor: str) -> bool:
-    """True when ``command`` is the supervisor launch itself: ``<python> -m <supervisor> ...``
-    (the exact argv ``spawn_run`` builds) or the module as argv[0]. A mention anywhere else, or
-    a command shlex cannot parse, is an ordinary job."""
-    if not supervisor:
-        return False
-    if isinstance(command, str):
-        try:
-            argv = shlex.split(command)
-        except ValueError:
-            return False
-    else:
-        argv = [str(a) for a in command]
-    return argv[:1] == [supervisor] or argv[1:3] == ["-m", supervisor]
 
 
 def same_run(a: Any, b: Any) -> bool:

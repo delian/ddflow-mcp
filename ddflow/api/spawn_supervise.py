@@ -226,7 +226,7 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
     base = REG.read(repo, lane)  # read BEFORE the job scan: it anchors this follow-up to its run
     if base is None or not JW.same_run(e, base):
         return False
-    live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder, spawn_run.SUPERVISOR)
+    live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder)
     if not live:
         return False
     waited, wait_s = 0.0, float(cfg.lanes.job_resume_wait_s)
@@ -237,9 +237,7 @@ def job_follow_up(repo: Path, lane: str, e: Any, cfg: Any, klass: str = "") -> b
         step = min(float(cfg.lanes.job_resume_poll_s), wait_s - waited)
         CLOCK.sleep(step)
         waited += step
-        live = JW.own_live_jobs(
-            _load_fresh(repo, holder)[2].jobs, e.item, holder, spawn_run.SUPERVISOR
-        )
+        live = JW.own_live_jobs(_load_fresh(repo, holder)[2].jobs, e.item, holder)
     now = REG.read(repo, lane)
     if now is None or not JW.same_run(base, now):
         return True  # another run took the lane while it waited: this follow-up is stale
