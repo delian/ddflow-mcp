@@ -8,7 +8,7 @@ the engine's person-only act. The same pending request is returned instead of a 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from ...config import Config
@@ -105,6 +105,7 @@ def file(
     now: float | None = None,
     auto: bool = False,
     dedupe: bool = True,
+    extra: Callable[[], Sequence[str]] | None = None,
 ) -> Filed | None:
     """Request an approval for ``canon`` (or return the identical one still waiting).
 
@@ -129,7 +130,11 @@ def file(
             cfg.approvals.reason_chars,
             uses=1,
             ask_id=ask_id,
-            evidence=EV.lines(state, canon, cfg.approvals.reason_chars),
+            evidence=[
+                *EV.lines(state, canon, cfg.approvals.reason_chars),
+                # computed only now, for a NEW request: never part of the digest
+                *(extra() if extra is not None else ()),
+            ],
         ),
         digest=digest,
         now=now,

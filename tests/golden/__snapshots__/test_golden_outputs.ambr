@@ -5566,6 +5566,21 @@
           on main apart from one this item made stale. A lane that died holding it
           loses it after this long; the owner coming back (for an approval it waited
           on) takes it again.
+      pins.evidence_preview = True   [default]
+          Whether a `pins regenerate` approval request shows the diff the regeneration
+          would write: it is computed in a scratch copy of the tree (the recipes run
+          there, bounded by `timeout_s`) before the request is filed, and only for a
+          NEW request. Off: the request still names the work item and carries the
+          agent's `--why`, and says the diff was not computed.
+      pins.evidence_lines = 12   [default]
+          How many changed lines in all a `pins regenerate` approval request quotes
+          (each clipped to `[approvals].reason_chars`); the per-file diffstat is
+          always shown, and the request says how many lines were left out. 0 shows the
+          diffstat only.
+      pins.evidence_files = 20   [default]
+          How many changed pin files a `pins regenerate` approval request lists (and
+          at least `[pins].evidence_lines` of them): a pin set of thousands of files
+          must not make an unbounded request. The rest are counted, not listed.
       pins.baseline_globs = []   [default]
           Sorted, one-entry-per-line baseline files many tasks edit one line at a time
           (an allowlist, a ratchet baseline): ["tests/baseline/*.txt"]. `ddflow pins

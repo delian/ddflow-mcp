@@ -27,7 +27,6 @@ from ..services import hookdoors as HD
 from ..services import modelreg
 from ..services import workdir as WD
 from ..services.lanes import capacity as CAP
-from ..services.lanes import ended as EN
 from ..services.lanes import endpoint as E
 from ..services.lanes import launch as LN
 from ..services.lanes import launch_template as T
@@ -38,6 +37,7 @@ from ..services.spawn import resume as RSM
 from ..services.spawn import run as R
 from ..services.spawn import stop as ST
 from ..services.swarm import lanehooks as LH
+from . import spawn_look as SL
 from . import spawn_settle as SET
 from ._base import _load
 from .briefing import agent_brief
@@ -389,8 +389,9 @@ def _resume_refusals(
     )
     desc = PR.descriptor(t.harness, repo) if t else None
     flag = desc.headless.resume_flag if desc is not None and desc.headless is not None else ""
+    truth = REG.truth(e, CLOCK.wall())
     refs = RSM.refusals(
-        e.lane, e, ended, live=REG.live(e, CLOCK.wall()), resume_flag=flag,
+        e.lane, e, ended, live=truth.live, live_note=REG.live_note(truth), resume_flag=flag,
         max_resumes=cfg.spawn.max_resumes,
         worktree_exists=bool(e.worktree) and Path(e.worktree).is_dir(),
         home_kept=not (desc is not None and desc.mcp is not None and desc.mcp.config_file),
@@ -414,8 +415,12 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
         names = ", ".join(x.lane for x in REG.entries(repo)[-5:]) or "none"
         return O.failed("spawn.resume", f"no spawned lane {lane!r} (known: {names})")
     log, cfg, st = _load(repo, agent)
-    ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
-    refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
+    got = SL.judged(
+        repo, lane, e, log, lambda x, end: _resume_refusals(repo, cfg, st, x, end, log.agent_id)
+    )
+    if got is None:
+        return O.failed("spawn.resume", f"lane {lane!r} entry is gone")
+    e, ended, refs, t = got
     if refs or t is None:
         return _refused(refs)
     session = RSM.session_of(ended)
@@ -513,15 +518,6 @@ def _prune(repo: Path, cfg: Any) -> None:
         return
 
 
-def _shown(e: REG.Entry, alive: bool, now: float) -> str:
-    """The state `spawn status` reports: a live state whose supervisor is gone reads ``gone``."""
-    if e.state in REG.LIVE_STATES and e.supervisor_pid and not alive:
-        return "gone"  # the supervisor died without recording an end
-    if e.state in REG.LIVE_STATES and not e.supervisor_pid and not REG.live(e, now):
-        return "gone"  # never recorded a supervisor within the starting grace: it never started
-    return e.state
-
-
 def _listing(repo: Path, cap: int) -> O.Outcome:
     """`spawn status` with no lane: the known lanes, newest first, at most ``cap``
     (`spawn.list_rows`), each in the state `spawn status <lane>` reports."""
@@ -532,7 +528,7 @@ def _listing(repo: Path, cap: int) -> O.Outcome:
     now = CLOCK.wall()
     rows = [
         {
-            "id": e.lane, "state": _shown(e, REG.supervisor_alive(e), now), "item": e.item,
+            "id": e.lane, "state": REG.truth(e, now).state, "item": e.item,
             "template": e.template, "master": e.master,
         }
         for e in every[: max(0, cap)]
@@ -562,8 +558,8 @@ def status(repo: Path, lane: str, agent: str = "") -> O.Outcome:
     if e is None:
         names = ", ".join(x.lane for x in REG.entries(repo)[-5:]) or "none"
         return O.failed("spawn.status", f"no spawned lane {lane!r} (known: {names})")
-    alive = REG.supervisor_alive(e)
-    state = _shown(e, alive, CLOCK.wall())
+    seen = REG.truth(e, CLOCK.wall())  # ONE probe: the state and the liveness below agree
+    alive, state = seen.alive, seen.state
     events = REG.read_events(repo, lane, TAIL_EVENTS)
     data = {
         **e.to_dict(),

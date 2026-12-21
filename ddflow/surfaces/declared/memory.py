@@ -172,7 +172,7 @@ COMMANDS: tuple[Command, ...] = (
             answer=_answer(a),
             agent=agent,
         ),
-        payload=("id", "replaced"),
+        payload=("id", "replaced", "private_spans"),
         params=(
             Param("text", help="The fact, in one or two sentences.", cli_help="", positional=True),
             Param(

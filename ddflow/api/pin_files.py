@@ -18,6 +18,7 @@ from ..services import install_info as I
 from ..services import leasekeep as LK
 from ..services import mergedrivers as MD
 from ..services import pins as PN
+from ..services import pins_evidence as PE
 from ..services import pins_merge as PM
 from ..services import pins_refresh_main as PRM
 from ..services import pins_written as PW
@@ -26,8 +27,10 @@ from ..services.approvals import consume as CN
 from ..services.approvals import policy as PO
 from ..services.approvals.canon import Canon
 from . import pin_all as PA
+from . import pin_evidence as PEV
 from ._base import _load
 from .guard_launch import would_run as _would_run
+from .pin_evidence import pins_document, pins_no_document  # noqa: F401 -- the surfaces' door
 
 
 def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the door's flags
@@ -44,6 +47,8 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
     approval: str = "",
     on_progress=None,
     all_pins: bool = False,
+    why: str = "",
+    previewer: PE.Previewer | None = None,
 ) -> O.Outcome:
     """Re-record the stale pin files; with ``check`` list them (exit 1 when any). ``all_pins``
     asks ONE approval for the whole stale set (AA-pins-regenerate-all).
@@ -76,6 +81,8 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
             agent=agent,
             approval=approval,
             on_progress=on_progress,
+            why=why,
+            previewer=previewer,
         )
     if install:
         actions = PM.install(repo, cfg)
@@ -110,10 +117,12 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
         approval=approval,
         on_progress=on_progress,
         all_pins=all_pins,
+        why=why,
+        previewer=previewer,
     )
 
 
-def _refresh_main(
+def _refresh_main(  # noqa: PLR0913 -- one keyword per regeneration facet
     primary: Path,
     repo: Path,
     cfg: Config,
@@ -124,6 +133,8 @@ def _refresh_main(
     agent: str,
     approval: str,
     on_progress,
+    why: str = "",
+    previewer: PE.Previewer | None = None,
 ) -> O.Outcome:
     """`pins refresh-main`: the one lane that re-records main's stale pins (PIN-refresh-main).
 
@@ -166,7 +177,7 @@ def _refresh_main(
         return O.nothing("pins", f"{only} is not stale; still stale on main: {', '.join(names)}")
     return _refresh_loop(
         primary, names, me, f"{base} ({sha[:12]})",
-        only=only, start=start, agent=agent, approval=approval, on_progress=on_progress,
+        only=only, start=start, agent=agent, approval=approval, on_progress=on_progress, why=why, previewer=previewer,
     )  # fmt: skip
 
 
@@ -180,7 +191,7 @@ def _refresh_check(primary: Path, repo: Path, cfg: Config, only: str) -> O.Outco
     return out
 
 
-def _refresh_loop(
+def _refresh_loop(  # noqa: PLR0913 -- one keyword per regeneration facet
     primary: Path,
     names: list[str],
     me: str,
@@ -191,6 +202,8 @@ def _refresh_loop(
     agent: str,
     approval: str,
     on_progress,
+    why: str = "",
+    previewer: PE.Previewer | None = None,
 ) -> O.Outcome:
     """Re-record the stale ``names`` one recipe after another; the owner record is released when
     none is left, kept when a recipe was refused (the lane comes back with its approval)."""
@@ -205,6 +218,8 @@ def _refresh_loop(
             agent=agent,
             approval=approval if not fixed else "",
             on_progress=on_progress,
+            why=why,
+            previewer=previewer,
         )
         if out.exit != O.OK:
             data = {"owner": me, "fixed": [r["name"] for r in fixed], "remaining": left}
@@ -304,6 +319,8 @@ def _regenerate_tail(  # noqa: PLR0913 -- one keyword per regeneration facet
     approval: str,
     on_progress=None,
     all_pins: bool = False,
+    why: str = "",
+    previewer: PE.Previewer | None = None,
 ) -> O.Outcome:
     """Regenerate (or check) the pin files, from the snapshot on."""
     files = PN.pin_files(repo, cfg)
@@ -330,7 +347,9 @@ def _regenerate_tail(  # noqa: PLR0913 -- one keyword per regeneration facet
         and not check
         and not after_merge
     ):
-        gate = _gate_for(primary, repo, cfg, all_pins, on_progress, agent, before, only, approval)
+        gate = _gate_for(
+            primary, repo, cfg, all_pins, on_progress, agent, before, only, approval, why, previewer
+        )
         if isinstance(gate, O.Outcome):
             return gate
         pending = gate
@@ -382,7 +401,9 @@ def _finish(
     return out
 
 
-def _gate_for(primary, repo, cfg, all_pins, on_progress, agent, before, only, approval):
+def _gate_for(  # noqa: PLR0913, PLR0917 -- one argument per regeneration facet
+    primary, repo, cfg, all_pins, on_progress, agent, before, only, approval, why="", previewer=None
+):
     """The approval gate of a regeneration; with ``all_pins`` its request names the stale set."""
     listed = (
         PA.stale_set(repo, cfg, on_progress, _regenerate_outcome, all_pins) if all_pins else None
@@ -390,7 +411,15 @@ def _gate_for(primary, repo, cfg, all_pins, on_progress, agent, before, only, ap
     if isinstance(listed, O.Outcome):
         return listed
     return _regenerate_approval(
-        primary, repo, agent=agent, before=before, only=only, approval=approval, listed=listed
+        primary,
+        repo,
+        agent=agent,
+        before=before,
+        only=only,
+        approval=approval,
+        listed=listed,
+        why=why,
+        previewer=previewer,
     )
 
 
@@ -425,34 +454,7 @@ def _after_merge_note(primary: Path, repo: Path, cfg, before, watched, *, check:
     return O.ok("pins", note=note)
 
 
-def _approval_snapshot(
-    repo: Path, cfg, *, only: str, before: dict[str, str | None]
-) -> dict[str, str | None]:
-    """The snapshot a `pins.regenerate` approval binds: the ``only`` recipe's own files when
-    ``only`` names one (re-recording ANOTHER recipe then leaves this approval valid — B0609df6367),
-    else the whole pin-file set a bare regenerate re-records. ``before`` is that whole set as
-    recorded by the caller, kept verbatim for a bare run so a hand-filed request and the door
-    agree byte for byte; the recipe's own files are re-snapshotted here for a named one."""
-    if not only:
-        return before
-    try:
-        chosen = next((r for r in PN.load_recipes(repo, cfg) if r.name == only), None)
-    except ValueError:
-        chosen = None
-    return PW.snapshot(repo, chosen.files) if chosen is not None else before
-
-
-def _recipe_untouched(primary: Path, repo: Path, cfg, only: str) -> bool:
-    """Is recipe ``only`` here the primary checkout's own definition, and the recipes file
-    unmodified in ``repo``? The standing rule `pins_regenerate` answers only for a recipe whose
-    commands the agent has not edited (a changed `regen` runs whatever it says)."""
-    try:
-        mine = {r.name: r for r in PN.load_recipes(repo, cfg)}.get(only)
-        trusted = {r.name: r for r in PN.load_recipes(primary, cfg)}.get(only)
-    except ValueError:
-        return False
-    dirty = G.run(repo, "status", "--porcelain", "--", cfg.pins.recipes_file)
-    return mine is not None and mine == trusted and dirty.ok and not dirty.out.strip()
+_approval_snapshot = PEV.approval_snapshot  # the door's own; tests read it by this name
 
 
 def _regenerate_approval(
@@ -464,6 +466,8 @@ def _regenerate_approval(
     only: str,
     approval: str,
     listed: dict[str, str] | None = None,
+    why: str = "",
+    previewer: PE.Previewer | None = None,
 ):
     """The pins-are-stale class route (verb pins.regenerate): consume an operator approval of
     re-recording ``before`` with ``only`` (``approval`` = request or id), else a person. Both an
@@ -475,7 +479,7 @@ def _regenerate_approval(
     if (
         not approval
         and PO.PINS_RULE_ID in cfg.approvals.policy
-        and not _recipe_untouched(primary, repo, cfg, only)
+        and not PEV.recipe_untouched(primary, repo, cfg, only)
     ):
         approval = CN.REQUEST  # an edited recipe is never answered by a standing rule: a person is
     canon = Canon(
@@ -483,7 +487,7 @@ def _regenerate_approval(
         agent=log.agent_id,
         item=only,
         args={"only": only, **({"stale": PA.listing(listed)} if listed else {})},
-        state=APCS.pins_state(_approval_snapshot(repo, cfg, only=only, before=before)),
+        state=APCS.pins_state(PEV.approval_snapshot(repo, cfg, only=only, before=before)),
     )
     if approval and approval != CN.REQUEST:
         # An operator-granted approval is one use: validate it here for an early refusal, and
@@ -496,7 +500,25 @@ def _regenerate_approval(
         return _PendingSpend(
             d.stamp, spend=approval, canon=canon, names=None if listed is None else tuple(listed)
         )
-    decision = CN.operator_gate(log, cfg, canon, approval_id=approval, defer=True)
+    decision = CN.operator_gate(
+        log,
+        cfg,
+        canon,
+        approval_id=approval,
+        reason=why,
+        defer=True,
+        extra=PEV.evidence_for(
+            primary,
+            repo,
+            cfg,
+            _st,
+            log.agent_id,
+            only,
+            previewer,
+            lambda: _lease_tick(primary, agent),
+            None if listed is None else tuple(listed),
+        ),
+    )
     if not decision.ok:
         return O.refused("pins", decision.message)
     return _PendingSpend(decision.stamp, names=None if listed is None else tuple(listed))

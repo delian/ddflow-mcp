@@ -216,7 +216,7 @@ COMMANDS: tuple[Command, ...] = (
             ),
             agent=agent,
         ),
-        payload=("id",),
+        payload=("id", "private_spans"),
         params=(
             Param(
                 "id",
