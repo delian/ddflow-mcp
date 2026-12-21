@@ -16,8 +16,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from conftest import run_cli
+from pins_previewer_support import FakePreviewer
 
-from ddflow.adapters.fakes.pins_previewer import FakePreviewer
 from ddflow.api import pin_files as PF
 from ddflow.config import Config
 from ddflow.core.handlers.asks import asks_of

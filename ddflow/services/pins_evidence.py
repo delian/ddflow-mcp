@@ -12,13 +12,12 @@ from __future__ import annotations
 
 import difflib
 import re
-import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from ..adapters import fsio
+from ..adapters import fs, fsio
 from ..adapters import git as G
 from ..config import Config
 from . import pins as PN
@@ -26,9 +25,6 @@ from . import pins as PN
 #: The parts of `.ddflow/` that are the log, its blobs and the machine's own state: not copied.
 #: The rest (config, recipes, includes) is, so a recipe sees the configuration it will really see.
 BULKY = tuple(f".ddflow/{d}/" for d in ("events", "blobs", "worktrees", "local", "jobs"))
-
-#: Files a request lists whatever the line budget (a budget of 0 is the diffstat only).
-FILES_SHOWN = 20
 
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f" + chr(0x2028) + chr(0x2029) + "]+")
 
@@ -70,7 +66,12 @@ def flat(text: object, chars: int) -> str:
 
 
 def evidence_lines(
-    preview: Preview, *, items: Sequence[str], max_lines: int, chars: int
+    preview: Preview,
+    *,
+    items: Sequence[str],
+    max_lines: int,
+    chars: int,
+    max_files: int = 20,
 ) -> list[str]:
     """The request lines: the claimed item(s), a diffstat per file, the first changed lines."""
     out = [
@@ -88,7 +89,7 @@ def evidence_lines(
     out.append(f"  diff: {len(preview.diffs)} file(s), +{total_a} -{total_r}")
     # the files listed are bounded too (the budget, and at least FILES_SHOWN): a pin set of
     # thousands of files must not make an unbounded request
-    listed = preview.diffs[: max(max_lines, FILES_SHOWN)]
+    listed = preview.diffs[: max(max_lines, max_files)]
     share = _shares([len(d.lines) for d in listed], max_lines)
     unquoted = 0
     for d, n in zip(listed, share, strict=True):
@@ -196,9 +197,7 @@ def _copy_tree(repo: Path, cfg: Config, scratch: Path) -> str:
         src = repo / rel
         if src.is_file():
             (scratch / rel).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(
-                src, scratch / rel
-            )  # a symlink becomes a regular file: never written through
+            fs.DEFAULT.copy_file(src, scratch / rel)  # a symlink becomes a regular file
     G.init_repo(scratch)
     return ""
 

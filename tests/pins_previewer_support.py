@@ -1,14 +1,15 @@
-"""Shipped stand-in for the `Previewer` port (`ddflow.services.pins_evidence`): a scripted
-`Preview`, no scratch copy and no recipe run. The same conformance cases run against it and the
-default `ScratchPreviewer` (tests/test_pins_request_evidence.py)."""
+"""Test stand-in for the `Previewer` port (`ddflow.services.pins_evidence`): a scripted
+`Preview`, no scratch copy and no recipe run. It lives with the tests because the port is an
+application-layer one, which the adapters layer may not import. The same conformance cases run
+against it and the default `ScratchPreviewer` (tests/test_pins_request_evidence.py)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
-from ...config import Config
-from ...services.pins_evidence import FileDiff, Preview
+from ddflow.config import Config
+from ddflow.services.pins_evidence import FileDiff, Preview
 
 
 class FakePreviewer:

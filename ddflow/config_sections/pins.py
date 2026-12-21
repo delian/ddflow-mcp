@@ -77,6 +77,12 @@ class PinsConfig:
         check=int_at_least(0),
     )
 
+    evidence_files: int = knob(
+        20,
+        doc="How many changed pin files a `pins regenerate` approval request lists (and at least `[pins].evidence_lines` of them): a pin set of thousands of files must not make an unbounded request. The rest are counted, not listed.",
+        check=int_at_least(0),
+    )
+
     # --- git merge drivers for the files every task touches (LK-baseline-merge-drivers) ---
 
     baseline_globs: list[str] = knob(
