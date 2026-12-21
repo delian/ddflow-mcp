@@ -368,3 +368,14 @@ def test_the_scratch_tree_keeps_the_config_a_recipe_reads(proj):
     subprocess.run(["git", "-C", str(proj), "commit", "-qm", "gen reads config"], check=True)
     got = PE.ScratchPreviewer().preview(proj, Config.load(proj), only="demo")
     assert got.unavailable == "" and got.diffs
+
+
+def test_why_survives_the_top_level_reason_given_beside_it(proj):
+    text = _request(proj, "--why", "dedicated words", "--reason", "version skew words")
+    assert "dedicated words" in text and "version skew words" not in text
+
+
+def test_bidirectional_controls_never_reach_the_request():
+    d = PE.FileDiff("a\u202etxt", 1, 0, ("+x\u2066y\u2069z",), "")
+    out = PE.evidence_lines(PE.Preview((d,), ""), items=("T\u202e1",), max_lines=5, chars=60)
+    assert all(ch not in ln for ln in out for ch in "\u202e\u2066\u2069")

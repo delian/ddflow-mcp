@@ -20,8 +20,9 @@ The approval stays bound to the state of the pin files, never to this text.
 The diff is computed through the `Previewer` port (`ddflow/services/pins_evidence.py`). The default
 adapter, `ScratchPreviewer`, copies the tracked and unignored files into a temporary directory
 (a symlinked pin becomes a regular file, so nothing is ever written through it), runs the recipes
-there and diffs the pin files against the real ones; the real tree is not written. The shipped
-fake is `ddflow/adapters/fakes/pins_previewer.py`. A preview that cannot run (a recipe timed out,
+there and diffs the pin files against the real ones; the real tree is not written. The fake
+is `tests/pins_previewer_support.py`: the port is an application-layer one, which the adapters
+layer may not import, so its fake lives with the tests. A preview that cannot run (a recipe timed out,
 a pin file is unreadable) is shown as `diff unavailable: <why>` and never blocks the request.
 `[pins].evidence_preview = false` skips the preview altogether.
 

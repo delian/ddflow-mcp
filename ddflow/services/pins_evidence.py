@@ -26,7 +26,7 @@ from . import pins as PN
 #: The rest (config, recipes, includes) is, so a recipe sees the configuration it will really see.
 BULKY = tuple(f".ddflow/{d}/" for d in ("events", "blobs", "worktrees", "local", "jobs"))
 
-_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f" + chr(0x2028) + chr(0x2029) + "]+")
+_CONTROL = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+")
 
 
 @dataclass(frozen=True)

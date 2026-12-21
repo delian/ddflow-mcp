@@ -82,6 +82,7 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
             approval=approval,
             on_progress=on_progress,
             why=why,
+            previewer=previewer,
         )
     if install:
         actions = PM.install(repo, cfg)
@@ -121,7 +122,7 @@ def pins_regenerate(  # noqa: PLR0913 -- one keyword per regeneration facet; the
     )
 
 
-def _refresh_main(
+def _refresh_main(  # noqa: PLR0913 -- one keyword per regeneration facet
     primary: Path,
     repo: Path,
     cfg: Config,
@@ -133,6 +134,7 @@ def _refresh_main(
     approval: str,
     on_progress,
     why: str = "",
+    previewer: PE.Previewer | None = None,
 ) -> O.Outcome:
     """`pins refresh-main`: the one lane that re-records main's stale pins (PIN-refresh-main).
 
@@ -175,7 +177,7 @@ def _refresh_main(
         return O.nothing("pins", f"{only} is not stale; still stale on main: {', '.join(names)}")
     return _refresh_loop(
         primary, names, me, f"{base} ({sha[:12]})",
-        only=only, start=start, agent=agent, approval=approval, on_progress=on_progress, why=why,
+        only=only, start=start, agent=agent, approval=approval, on_progress=on_progress, why=why, previewer=previewer,
     )  # fmt: skip
 
 
@@ -189,7 +191,7 @@ def _refresh_check(primary: Path, repo: Path, cfg: Config, only: str) -> O.Outco
     return out
 
 
-def _refresh_loop(
+def _refresh_loop(  # noqa: PLR0913 -- one keyword per regeneration facet
     primary: Path,
     names: list[str],
     me: str,
@@ -201,6 +203,7 @@ def _refresh_loop(
     approval: str,
     on_progress,
     why: str = "",
+    previewer: PE.Previewer | None = None,
 ) -> O.Outcome:
     """Re-record the stale ``names`` one recipe after another; the owner record is released when
     none is left, kept when a recipe was refused (the lane comes back with its approval)."""
@@ -216,6 +219,7 @@ def _refresh_loop(
             approval=approval if not fixed else "",
             on_progress=on_progress,
             why=why,
+            previewer=previewer,
         )
         if out.exit != O.OK:
             data = {"owner": me, "fixed": [r["name"] for r in fixed], "remaining": left}
