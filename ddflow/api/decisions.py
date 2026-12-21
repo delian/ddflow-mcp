@@ -127,6 +127,7 @@ def decision_add(repo: Path, draft: Draft, *, agent: str = "") -> O.Outcome:
             "globs",
             "tags",
             "sources",
+            "id",
         ),
     )
     if not draft.decision.strip():

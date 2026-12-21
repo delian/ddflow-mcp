@@ -30,7 +30,8 @@ from .bug_found import _bug_found
 
 def _recorded_line(out, a) -> str:
     """`lesson X recorded`, with the inventory a pattern scanned and a NOTE per warning."""
-    note = f" — inventory: {out.data.get('sites', 0)} site(s) now" if a.pattern else ""
+    scanned = out.data.get("scanned", bool(a.pattern))  # a pattern stripped to nothing is no scan
+    note = f" — inventory: {out.data.get('sites', 0)} site(s) now" if scanned else ""
     note += _private(out.data)
     return f"lesson {out.data['id']} recorded{note}" + "".join(
         f"\n  NOTE: {w}" for w in out.data.get("warnings", [])

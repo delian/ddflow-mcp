@@ -201,3 +201,37 @@ def test_a_private_span_in_the_session_id_is_not_stored(repo):
     assert out.exit == 0
     raw = "".join(p.read_text() for p in (repo / ".ddflow").rglob("*.jsonl"))
     assert SECRET not in raw
+
+
+def test_explicit_ids_and_decline_never_store_a_span(repo):
+    from ddflow.api.decisions import Draft
+
+    tag = f"<private>{SECRET}</private>"
+    A.memory_add(repo, "fact", id=f"m-{tag}", agent="a")
+    A.lesson_add(repo, A.LessonDraft(title="t", rule="r", id=f"l-{tag}"), agent="a")
+    A.decision_add(repo, Draft(title="t", decision="d", id=f"d-{tag}"), agent="a")
+    EventLog(repo).append("session.note", f"s-{tag}", {"text": "x"})  # the log's own backstop
+    bad = A.session_decline(repo, "", tag, agent="a")
+    assert bad.exit != 0
+    ok = A.session_decline(repo, "", f"done {tag}", agent="a")
+    assert ok.exit == 0 and ok.data["private_spans"] == 1
+    raw = "".join(p.read_text() for p in (repo / ".ddflow").rglob("*.jsonl"))
+    assert SECRET not in raw
+
+
+def test_lesson_cli_reports_no_scan_for_a_private_only_pattern(repo):
+    from conftest import run_cli
+
+    run_cli(repo, "init")
+    code, out, _e = run_cli(
+        repo,
+        "lesson",
+        "add",
+        "--title",
+        "t",
+        "--rule",
+        "r",
+        "--pattern",
+        f"<private>{SECRET}</private>",
+    )
+    assert code == 0 and "inventory" not in out

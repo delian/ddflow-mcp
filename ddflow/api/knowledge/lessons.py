@@ -81,7 +81,8 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
 
     log, cfg, st = _load(repo, agent)
     draft, spans = strip_private_fields(
-        draft, ("title", "rule", "why", "how", "summary", "pattern", "globs", "tags", "seen_in")
+        draft,
+        ("title", "rule", "why", "how", "summary", "pattern", "globs", "tags", "seen_in", "id"),
     )
     if not draft.title.strip():
         return O.failed(
@@ -147,7 +148,7 @@ def lesson_add(repo: Path, draft: LessonDraft, *, agent: str = "") -> O.Outcome:
     extra = {"private_spans": spans} if spans else {}
     return O.ok(
         "lesson.recorded", id=lid, sites=len(sites), inventory=sites, warnings=warnings,
-        **extra, **chk.data(),
+        scanned=bool(draft.pattern), **extra, **chk.data(),
     )  # fmt: skip
 
 
