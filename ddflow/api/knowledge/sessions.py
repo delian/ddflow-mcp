@@ -70,6 +70,7 @@ def session_prompt(
     """
 
     text, spans = strip_private(text or "")
+    session = strip_private(session or "")[0]  # an id is a subject: never a span
     if not text.strip():
         return O.failed(
             "session.prompt", _EMPTY_SESSION_TEXT.format(what="prompt"), session=session
@@ -100,6 +101,7 @@ def session_note(
 ) -> O.Outcome:
 
     text, spans = strip_private(text or "")
+    session = strip_private(session or "")[0]  # an id is a subject: never a span
     if not text.strip():
         return O.failed("session.note", _EMPTY_SESSION_TEXT.format(what="note"), session=session)
     log, cfg, _st = _load(repo, agent)

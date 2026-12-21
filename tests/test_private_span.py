@@ -194,3 +194,10 @@ def test_decision_strips_and_refuses_private_only(repo):
 def test_a_longer_word_is_no_mark():
     text = "a <privately>x</privately> <private-notes>y"
     assert strip_private(text) == (text, 0)
+
+
+def test_a_private_span_in_the_session_id_is_not_stored(repo):
+    out = A.session_note(repo, f"s-<private>{SECRET}</private>", "plain note", agent="a")
+    assert out.exit == 0
+    raw = "".join(p.read_text() for p in (repo / ".ddflow").rglob("*.jsonl"))
+    assert SECRET not in raw
