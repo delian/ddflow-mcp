@@ -5,6 +5,11 @@ their turn on an idle timeout and never resume on the wakeup they scheduled. The
 this module to find the jobs the lane started under its own identity that still run, to say what
 each did once it ended, and to word the continuation. Pure over the folded jobs: no process is
 signalled, a job is never stopped.
+
+Ports and adapters: no new port. Reused: `services.jobs` (job status and the log's exit marker,
+the one reader of a job's process) and the filesystem read of the job's own log. New: this module
+(the service layer: it finds and words, it never waits or resumes); the wait and the resume are
+the use case in `api/spawn_supervise.job_follow_up`, which calls `spawn resume`.
 """
 
 from __future__ import annotations
