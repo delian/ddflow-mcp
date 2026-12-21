@@ -28,6 +28,7 @@ def test_the_due_decision_is_one_function_both_callers_use(tmp_path):
         max_wait_s=0,
         idle=True,
         last_unavailable=0.0,
+        last_end=0.0,
     )
     for fn in (DR.tick, DR.start_if_due):
         assert "D.due(" not in inspect.getsource(fn), fn.__name__  # no private copy of the state

@@ -66,7 +66,7 @@ def test_an_overdue_request_is_retried_once_the_backoff_ends(repo, monkeypatch):
     _suite_repo(repo)
     cfg = NS(
         ci=NS(
-            full_suite_interval_s=400, full_suite_max_wait_s=50, timeout_s=3600,
+            full_suite_interval_s=400, full_suite_max_wait_s=50, full_suite_backoff_s=0, timeout_s=3600,
             suite_queue_grace_s=30,
         )
     )  # fmt: skip
@@ -86,7 +86,7 @@ def test_an_overdue_request_is_retried_once_the_backoff_ends(repo, monkeypatch):
 
 def test_nothing_overdue_nothing_started(repo):
     _suite_repo(repo)
-    cfg = NS(ci=NS(full_suite_interval_s=400, full_suite_max_wait_s=50))
+    cfg = NS(ci=NS(full_suite_interval_s=400, full_suite_max_wait_s=50, full_suite_backoff_s=0))
     DR.store_for(repo).add(D.Request("T1", "a" * 40, 1000.0))
     assert DR.retry_overdue(repo, cfg, now=1010.0, spawn=lambda *a: 1 / 0) == ""
 
@@ -99,3 +99,34 @@ def test_the_lazy_tick_calls_the_retry_outside_its_stage(repo, monkeypatch):
     DR.store_for(repo).add(D.Request("T1", "a" * 40, 1.0))
     ST.lazy(repo, via="brief")
     assert called
+
+
+def test_a_custom_backoff_shorter_than_a_quarter_interval_is_not_held_by_the_claim(
+    repo, monkeypatch
+):
+    _suite_repo(repo)
+    monkeypatch.setattr(DR, "suite_idle", lambda c: False)
+    cfg = NS(
+        ci=NS(
+            full_suite_interval_s=400, full_suite_max_wait_s=50, full_suite_backoff_s=20, timeout_s=3600,
+            suite_queue_grace_s=30,
+        )
+    )  # fmt: skip
+    DR.store_for(repo).add(D.Request("T1", "a" * 40, 1000.0))
+    seen: list[str] = []
+    spawn = lambda cmd, cwd, log: seen.append(cmd) or 4242  # noqa: E731
+    DR.retry_overdue(repo, cfg, now=5000.0, spawn=spawn)  # claim at 5000
+    DR.store_for(repo).note_unavailable(5010.0)
+    DR.retry_overdue(repo, cfg, now=5040.0, spawn=spawn)  # claim is 40 s old: past the 20 s backoff
+    assert len(seen) == 2
+
+
+def test_the_backoff_reason_names_the_configured_wait():
+    kw = {
+        "requests": [D.Request("a", "s", 1000.0)],
+        "interval_s": 14_400,
+        "max_wait_s": 1,
+        "idle": True,
+    }
+    why = D.due(now=100_500, last_start=0, last_unavailable=100_000, backoff_s=900, **kw)[1]
+    assert "900 s" in why and "quarter" not in why

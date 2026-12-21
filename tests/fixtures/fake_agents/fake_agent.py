@@ -35,7 +35,6 @@ VERSIONS = {
     "opencode": "1.19.0",
     "hermes": "Hermes Agent v0.23.3",
     "codex": "codex-cli 0.50.0",
-    "gemini": "0.9.0",
     "copilot": "0.0.350",
 }
 FINAL = "FAKE-FINAL-ANSWER"

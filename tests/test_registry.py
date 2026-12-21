@@ -211,7 +211,7 @@ SEARCH_SOURCES = [
 ]
 ITEM_KINDS = ["task", "phase", "bug", "doc", "research", "job"]
 HARNESSES = [
-    "claude", "gemini", "codex", "copilot", "vscode", "kilo", "cursor", "kimi", "opencode",
+    "claude", "codex", "copilot", "vscode", "kilo", "cursor", "kimi", "opencode",
     "glm", "qwen", "antigravity", "devin", "qodo", "tabnine", "aider", "cline", "windsurf",
     "replit", "openhands", "goose", "cody", "dsh", "grok", "vibe", "hermes",
 ]  # fmt: skip
