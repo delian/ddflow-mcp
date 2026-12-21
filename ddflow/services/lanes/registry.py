@@ -407,6 +407,13 @@ def truth(e: Entry, now: float = 0.0) -> Truth:
     return Truth(state, counts, e.supervisor_pid, age, alive)
 
 
+def live_note(t: Truth) -> str:
+    """The supervisor a `live` refusal cites: its pid and how long it has run."""
+    if not t.live:
+        return ""
+    return f"supervisor pid {t.pid or 'not yet recorded'}, running for {t.age_s:.0f}s"
+
+
 def append_event(repo: Path | str, lane: str, row: dict[str, Any], *, max_bytes: int) -> bool:
     """Append one canonical event row to the lane's events file; False once the file is
     ``max_bytes`` long (it is bounded: the log of the lane's end, not this file, is the record)."""

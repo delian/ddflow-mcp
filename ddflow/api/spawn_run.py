@@ -379,13 +379,6 @@ def _detach(
     return job
 
 
-def _live_note(t: REG.Truth) -> str:
-    """The supervisor a `live` refusal cites: its pid and how long it has run."""
-    if not t.live:
-        return ""
-    return f"supervisor pid {t.pid or 'not yet recorded'}, running for {t.age_s:.0f}s"
-
-
 def _resume_refusals(
     repo: Path, cfg: Any, st: Any, e: REG.Entry, ended: Any, caller: str
 ) -> tuple[list[R.Refusal], T.Template | None]:
@@ -398,7 +391,7 @@ def _resume_refusals(
     flag = desc.headless.resume_flag if desc is not None and desc.headless is not None else ""
     truth = REG.truth(e, CLOCK.wall())
     refs = RSM.refusals(
-        e.lane, e, ended, live=truth.live, live_note=_live_note(truth), resume_flag=flag,
+        e.lane, e, ended, live=truth.live, live_note=REG.live_note(truth), resume_flag=flag,
         max_resumes=cfg.spawn.max_resumes,
         worktree_exists=bool(e.worktree) and Path(e.worktree).is_dir(),
         home_kept=not (desc is not None and desc.mcp is not None and desc.mcp.config_file),
@@ -410,15 +403,6 @@ def _resume_refusals(
     if t is None and not refs:
         refs.append(R.Refusal("no_template", f"no lane template {e.template!r}", "ddflow lanes"))
     return refs, t
-
-
-def _relook(repo: Path, lane: str, seen: REG.Entry) -> REG.Entry | None:  # None: entry gone
-    """The lane read again after a `live` refusal: the entry to judge afresh when its supervisor
-    has exited since the first look (never a refusal on a stale picture), else ``seen``."""
-    again = REG.read(repo, lane)
-    if again is None:
-        return None  # the lane's entry is gone: nothing to refuse on
-    return seen if REG.truth(again, CLOCK.wall()).live else again
 
 
 def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
@@ -433,11 +417,11 @@ def resume(repo: Path, lane: str, task: str = "", agent: str = "") -> O.Outcome:
     log, cfg, st = _load(repo, agent)
     ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
     refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
-    if refs and refs[0].code == "live":
-        again = _relook(repo, lane, e)
+    if refs and refs[0].code == "live":  # re-read: one look may be stale
+        again = REG.read(repo, lane)
         if again is None:
-            return O.failed("spawn.resume", f"no spawned lane {lane!r} any more: its entry is gone")
-        if again is not e:
+            return O.failed("spawn.resume", f"lane {lane!r} entry is gone")
+        if again.to_dict() != e.to_dict() or not REG.truth(again, CLOCK.wall()).live:
             e = again
             ended = EN.ended_by_lane(log.read_all()).get(lane, ("", None))[1]
             refs, t = _resume_refusals(repo, cfg, st, e, ended, log.agent_id)
@@ -538,12 +522,6 @@ def _prune(repo: Path, cfg: Any) -> None:
         return
 
 
-def _shown(e: REG.Entry, now: float) -> str:
-    """The state `spawn status` reports: the registry's one judgement (`REG.truth`), the same
-    `spawn resume` reads, so the two cannot disagree."""
-    return REG.truth(e, now).state
-
-
 def _listing(repo: Path, cap: int) -> O.Outcome:
     """`spawn status` with no lane: the known lanes, newest first, at most ``cap``
     (`spawn.list_rows`), each in the state `spawn status <lane>` reports."""
@@ -554,7 +532,7 @@ def _listing(repo: Path, cap: int) -> O.Outcome:
     now = CLOCK.wall()
     rows = [
         {
-            "id": e.lane, "state": _shown(e, now), "item": e.item,
+            "id": e.lane, "state": REG.truth(e, now).state, "item": e.item,
             "template": e.template, "master": e.master,
         }
         for e in every[: max(0, cap)]
