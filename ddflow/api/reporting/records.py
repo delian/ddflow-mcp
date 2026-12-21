@@ -257,7 +257,12 @@ def show_many(
     repo: Path, ids: list[str], *, agent: str = "", history: bool = False, compact: bool = False
 ) -> O.Outcome:
     """Several ids in ONE load of the queue: each shown as `show` would (or as a compact row);
-    an unknown id is reported in `missing`, never fatal."""
+    an unknown id is reported in `missing`, never fatal.
+
+    Ports and adapters: no new port. Reused: `api._base._load` (the one read of the log, config
+    and folded state, the queue port) and `show` for each id's record; new: this use case. The
+    CLI (`surfaces/commands/reporting.cmd_show`) and MCP (`surfaces/declared/reporting`, the
+    `ddflow_show` tool's `ids`/`compact`) are thin callers of it."""
     loaded = _load(repo, agent)
     rows: list[dict] = []
     outcomes: dict[str, O.Outcome] = {}
