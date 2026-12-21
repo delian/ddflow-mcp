@@ -63,6 +63,12 @@ def host_line(
     return line
 
 
+def gate_evidence(gate_id: str, cwd: Path, cfg: Any) -> dict[str, str]:
+    """``{"host": line}`` for the compute gates (ci, unit_tests), else nothing."""
+    line = host_line(cwd, cfg) if cfg is not None and gate_id in ("ci", "unit_tests") else ""
+    return {"host": line} if line else {}
+
+
 def brief_block(repo: Path, cfg: Any) -> str:
     """The line plus a blank line for the brief, or ``""`` when the line is off."""
     line = host_line(repo, cfg)

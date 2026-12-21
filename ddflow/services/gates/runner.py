@@ -236,13 +236,7 @@ def _run_evidence(
     ev = {
         "command": gdef.command,
         **({"command_run": command, "workers": {"n": auto.n, **auto.inputs}} if auto else {}),
-        **(
-            {"host": host}
-            if gdef.id in ("ci", "unit_tests")
-            and cfg is not None
-            and (host := HL.host_line(cwd, cfg))
-            else {}
-        ),
+        **HL.gate_evidence(gdef.id, cwd, cfg),
         **command_layer_evidence(gdef, cwd),
         "exit": p.code,
         "elapsed_s": round(p.elapsed_s, 1),
@@ -392,8 +386,7 @@ def _keep_output_log(
 ) -> None:
     if keep_output is None:
         return
-    # The full output the digest is over, so the digest can be checked. A log that
-    # cannot be written is said so in the evidence; it does not change the outcome.
+    # The output the digest is over, so it can be checked; an unwritable log is said so, not fatal.
     try:
         ev["output_log"] = keep_output(out)
         if log_host:
@@ -420,8 +413,7 @@ def _run_command_gate_uncached(
             "PYTHONDONTWRITEBYTECODE": "1",
             "PYTHONPYCACHEPREFIX": str(no_cache),
         }
-        full_env.update(gdef.env)
-        full_env.update(env or {})
+        full_env |= {**gdef.env, **(env or {})}
         # A gate command that runs `ddflow ...` must get THIS tree's code, not the primary
         # checkout's on PATH: the shim only shadows the `ddflow` name, so the branch's gate
         # logic (runner, baseline, ci_marker) is what its own gate runs exercise (B627636de73).
