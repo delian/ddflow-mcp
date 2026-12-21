@@ -23,6 +23,9 @@ from ..config import Config
 from ..infra import git as G
 from . import pins as PN
 
+#: Files a request lists whatever the line budget (a budget of 0 is the diffstat only).
+FILES_SHOWN = 20
+
 _CONTROL = re.compile("[\x00-\x1f\x7f-\x9f" + chr(0x2028) + chr(0x2029) + "]+")
 
 
@@ -73,15 +76,20 @@ def evidence_lines(
     total_a = sum(d.added for d in preview.diffs)
     total_r = sum(d.removed for d in preview.diffs)
     out.append(f"  diff: {len(preview.diffs)} file(s), +{total_a} -{total_r}")
-    share = _shares([len(d.lines) for d in preview.diffs], max_lines)
+    # the files listed are bounded too (the budget, and at least FILES_SHOWN): a pin set of
+    # thousands of files must not make an unbounded request
+    listed = preview.diffs[: max(max_lines, FILES_SHOWN)]
+    share = _shares([len(d.lines) for d in listed], max_lines)
     unquoted = 0
-    for d, n in zip(preview.diffs, share, strict=True):
+    for d, n in zip(listed, share, strict=True):
         note = f" ({flat(d.note, chars)})" if d.note else ""
         out.append(f"    {flat(d.path, chars)}  +{d.added} -{d.removed}{note}")
         out.extend(f"      {flat(ln, chars)}" for ln in d.lines[:n])
         if len(d.lines) > n:
             out.append(f"      ({len(d.lines) - n} more changed lines)")
         unquoted += 1 if d.lines and n == 0 else 0
+    if len(preview.diffs) > len(listed):
+        out.append(f"  ({len(preview.diffs) - len(listed)} more changed file(s) not listed)")
     if unquoted:
         out.append(
             f"  ({unquoted} changed file(s) not quoted: the [pins].evidence_lines budget is spent)"

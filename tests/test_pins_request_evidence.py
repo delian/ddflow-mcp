@@ -239,3 +239,9 @@ def test_pins_with_neither_a_document_nor_an_option_is_refused_on_every_surface(
 
     out = OPS.pins_no_document()
     assert out.exit == 1 and "regenerate" in out.reason
+
+
+def test_the_listed_files_are_bounded_too():
+    many = tuple(PE.FileDiff(f"f{i}", 1, 0, (), "binary") for i in range(10_000))
+    out = PE.evidence_lines(PE.Preview(many, ""), items=(), max_lines=0, chars=60)
+    assert len(out) < 40 and any("more changed file(s) not listed" in ln for ln in out)
