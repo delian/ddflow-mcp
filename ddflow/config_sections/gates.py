@@ -83,7 +83,7 @@ class GatesConfig:
     )
     standards_needs_reviewer: bool = knob(
         True,
-        doc="If true (default), a `standards` pass recorded with no reviewer identity (no `--reviewer-model`, no verified roborev job, no declared family) is recorded `partial`, never `passed`: without a reviewer family or tier it cannot meet the reviewer-independence rule, so merge refuses it until a reviewer that ran is named or a person accepts the gap. False records the pass as typed. Change it for the project (`ddflow config --set gates.standards_needs_reviewer false`), for this machine (add --local), per run (DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER), or over MCP with `ddflow_configure`.",
+        doc="If true (default), a `standards` pass recorded with no reviewer identity (no `--reviewer-model`, no verified roborev job, no declared family) is recorded `partial`, never `passed`: without a reviewer family or tier it cannot meet the reviewer-independence rule, so merge refuses it until the pass is re-recorded naming the reviewer that ran (`--reviewer-model`) or the operator sets the gate aside (`ddflow gate skip`). False records the pass as typed. Change it for the project (`ddflow config --set gates.standards_needs_reviewer false`), for this machine (add --local), per run (DDFLOW_GATES_STANDARDS_NEEDS_REVIEWER), or over MCP with `ddflow_configure`.",
     )
     allow_skip_with_reason: bool = knob(
         True,

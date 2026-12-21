@@ -2,7 +2,7 @@
 
 RES-probe-port showed `standards passed by impl-resources, no reviewer family recorded`: a self
 pass typed by an agent. The independence rule needs a reviewer identity; without one the gate
-is recorded `partial`, so status shows it and merge refuses it until a person accepts it.
+is recorded `partial`, so status shows it and merge refuses it until the pass names its reviewer or the operator skips the gate.
 """
 
 from __future__ import annotations
@@ -69,3 +69,22 @@ def test_the_knob_turns_it_off(repo, monkeypatch):
     run_cli(repo, "gate", "record", "T1", "standards", "--outcome", "passed", "--evidence", "x")
     show = json.loads(run_cli(repo, "--json", "show", "T1")[1])
     assert show["gates"]["standards"]["outcome"] == "passed"
+
+
+def test_a_given_reason_keeps_the_downgrade_cause_too(repo):
+    _item(repo)
+    run_cli(
+        repo,
+        "gate",
+        "record",
+        "T1",
+        "standards",
+        "--outcome",
+        "passed",
+        "--reason",
+        "routine review",
+        "--evidence",
+        "x",
+    )
+    text = run_cli(repo, "gate", "status", "T1")[1] + run_cli(repo, "show", "T1")[1]
+    assert "routine review" in text and "no reviewer family or tier recorded" in text, text

@@ -339,7 +339,8 @@ def _anonymous_standards(
     """(result, reason, note) for a `standards` PASS no reviewer stands behind. A pass that
     names no reviewer model and carries no verified roborev job or declared family shows no
     reviewer family or tier, so it cannot meet the independence rule: it is recorded
-    ``partial`` (a coverage gap merge refuses until a person accepts it), never ``passed``
+    ``partial`` (a coverage gap merge refuses until the pass is re-recorded naming the reviewer that
+    ran, or the operator skips the gate), never ``passed``
     (GR-standards-needs-reviewer-family)."""
     if skip or gate != "standards" or result != "passed":
         return result, reason, ""
@@ -352,7 +353,11 @@ def _anonymous_standards(
         "no reviewer family or tier recorded (pass `--reviewer-model <model>` of the reviewer "
         "that ran, e.g. from `roborev review --since <sha>`)"
     )
-    return "partial", reason or why, f"NOTE: standards recorded partial, not passed: {why}."
+    return (
+        "partial",
+        " -- ".join(filter(None, [reason, why])),
+        f"NOTE: standards recorded partial, not passed: {why}.",
+    )
 
 
 def _route_advice(repo: Path, item: str, gate: str) -> str:
